@@ -1103,6 +1103,7 @@ name = "bald-elf-archive-patch"
 version = "1.0.0"
 dependencies = [
  "bald-ar",
+ "bald-elf-archive-units",
  "bald-elf-drift",
  "bald-elf-image-headers",
  "bald-elf-types",
@@ -1164,6 +1165,15 @@ dependencies = [
  "bald-rayon",
  "bald-relink-reuse",
  "bald-resolve-extract-types",
+]
+
+[[package]]
+name = "bald-elf-archive-units"
+version = "1.0.0"
+dependencies = [
+ "bald-input-cache-format",
+ "bald-rustc-unit-name",
+ "rustc-hash",
 ]
 
 [[package]]
@@ -1910,6 +1920,7 @@ dependencies = [
  "bald-elf-image-headers",
  "bald-elf-incr-endbr",
  "bald-elf-incr-errata",
+ "bald-elf-replace-relink",
  "bald-elf-types",
  "bald-elf64-view",
  "bald-fast-relink",
@@ -1949,6 +1960,121 @@ dependencies = [
 
 [[package]]
 name = "bald-elf-relr"
+version = "1.0.0"
+
+[[package]]
+name = "bald-elf-replace"
+version = "1.0.0"
+dependencies = [
+ "bald-elf-replace-eh",
+ "bald-elf-replace-elf",
+ "bald-elf-replace-image",
+ "bald-elf-replace-object",
+ "bald-elf-replace-plan",
+ "bald-elf-replace-reloc",
+ "bald-elf-replace-state",
+ "bald-elf-types",
+ "rustc-hash",
+]
+
+[[package]]
+name = "bald-elf-replace-debug"
+version = "1.0.0"
+dependencies = [
+ "bald-elf-replace-elf",
+ "bald-elf-replace-object",
+ "bald-elf-types",
+]
+
+[[package]]
+name = "bald-elf-replace-eh"
+version = "1.0.0"
+dependencies = [
+ "bald-elf-replace-elf",
+ "bald-elf-types",
+ "rustc-hash",
+]
+
+[[package]]
+name = "bald-elf-replace-elf"
+version = "1.0.0"
+dependencies = [
+ "bald-elf-types",
+]
+
+[[package]]
+name = "bald-elf-replace-image"
+version = "1.0.0"
+dependencies = [
+ "bald-elf-replace-elf",
+ "bald-elf-types",
+ "rustc-hash",
+]
+
+[[package]]
+name = "bald-elf-replace-object"
+version = "1.0.0"
+dependencies = [
+ "bald-elf-replace-elf",
+ "bald-elf-types",
+]
+
+[[package]]
+name = "bald-elf-replace-plan"
+version = "1.0.0"
+dependencies = [
+ "bald-elf-replace-eh",
+ "bald-elf-replace-elf",
+ "bald-elf-replace-image",
+ "bald-elf-replace-object",
+ "bald-elf-replace-reloc",
+ "bald-elf-types",
+ "rustc-hash",
+]
+
+[[package]]
+name = "bald-elf-replace-relink"
+version = "1.0.0"
+dependencies = [
+ "bald-args-common",
+ "bald-args-elf",
+ "bald-elf-archive-patch",
+ "bald-elf-archive-units",
+ "bald-elf-replace",
+ "bald-elf-replace-elf",
+ "bald-elf-replace-image",
+ "bald-elf-replace-object",
+ "bald-elf-replace-plan",
+ "bald-elf-replace-state",
+ "bald-elf-types",
+ "bald-fast-relink-commit",
+ "bald-fast-relink-plan",
+ "bald-fast-relink-probe",
+ "bald-input-cache-fingerprint",
+ "bald-input-cache-format",
+ "bald-input-cache-io",
+ "bald-input-cache-patch",
+ "bald-input-cache-state",
+ "bald-input-fingerprint",
+ "bald-input-load",
+ "bald-input-name",
+ "bald-output-io",
+ "bald-output-patch",
+ "bald-rustc-unit-name",
+ "bald-timing",
+ "memmap2",
+]
+
+[[package]]
+name = "bald-elf-replace-reloc"
+version = "1.0.0"
+dependencies = [
+ "bald-elf-types",
+ "bald-reloc-scan",
+]
+
+[[package]]
+name = "bald-elf-replace-state"
 version = "1.0.0"
 
 [[package]]

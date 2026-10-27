@@ -1,0 +1,285 @@
+//! What a re-placing patch leaves for the next one (`<cache>.elf-replace`):
+//! its segments, the tables it moved, and where each object it re-placed is.
+
+/// A patch segment: where it loads, where its bytes are, how much of it
+/// patches use.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Area {
+    pub vaddr: u64,
+    pub offset: u64,
+    pub used: u64,
+    pub capacity: u64,
+}
+
+impl Area {
+    pub fn end(self) -> u64 {
+        self.vaddr + self.capacity
+    }
+}
+
+/// A table a patch moved to the end of the file, with room to grow.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Region {
+    pub name: Vec<u8>,
+    pub offset: u64,
+    pub size: u64,
+    pub capacity: u64,
+    /// Where the section was in the full link's file, and its size there:
+    /// the cache's placements index that copy.
+    pub origin: u64,
+    pub origin_size: u64,
+}
+
+/// A name an object defines, its address and the room there.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Name {
+    pub name: Vec<u8>,
+    pub address: u64,
+    pub room: u64,
+    pub function: bool,
+}
+
+/// An object a patch re-placed.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Object {
+    /// Its cache key, with a codegen unit's session name dropped.
+    pub key: String,
+    /// A hash of its bytes as placed.
+    pub hash: u64,
+    /// Its loaded sections: address, size, executable.
+    pub ranges: Vec<(u64, u64, bool)>,
+    pub names: Vec<Name>,
+    /// Its debug contributions: section, offset in it, size.
+    pub debug: Vec<(Vec<u8>, u64, u64)>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct State {
+    /// The cache generation of the full link the image came from.
+    pub generation: [u8; 16],
+    /// The patched output's size: a state for another output is not used.
+    pub output_size: u64,
+    pub code: Area,
+    pub rodata: Area,
+    pub data: Area,
+    /// The moved `.eh_frame`, `.eh_frame_hdr` and `.rela.dyn`, in `rodata`.
+    pub eh_frame: Area,
+    pub eh_frame_hdr: Area,
+    pub rela_dyn: Area,
+    /// Non-loaded tables moved to the end of the file.
+    pub regions: Vec<Region>,
+    /// The full link's `.symtab` (offset, size, first global) and `.strtab`
+    /// (offset, size), still in the file: the cache's symbol slots of the
+    /// objects no patch re-placed index it.
+    pub original_symbols: [u64; 5],
+    /// The offset in the moved `.debug_abbrev` of the table emptied units
+    /// use, once a patch added it.
+    pub empty_abbreviations: Option<u64>,
+    pub objects: Vec<Object>,
+}
+
+const MAGIC: &[u8; 8] = b"BALDERP\x03";
+
+struct Writer(Vec<u8>);
+
+impl Writer {
+    fn u64(&mut self, value: u64) {
+        self.0.extend_from_slice(&value.to_le_bytes());
+    }
+    fn bytes(&mut self, bytes: &[u8]) {
+        self.u64(bytes.len() as u64);
+        self.0.extend_from_slice(bytes);
+    }
+    fn area(&mut self, area: Area) {
+        for value in [area.vaddr, area.offset, area.used, area.capacity] {
+            self.u64(value);
+        }
+    }
+}
+
+struct Reader<'a>(&'a [u8]);
+
+impl<'a> Reader<'a> {
+    fn u64(&mut self) -> Option<u64> {
+        let (head, tail) = self.0.split_at_checked(8)?;
+        self.0 = tail;
+        Some(u64::from_le_bytes(head.try_into().ok()?))
+    }
+    fn bytes(&mut self) -> Option<&'a [u8]> {
+        let len = usize::try_from(self.u64()?).ok()?;
+        let (head, tail) = self.0.split_at_checked(len)?;
+        self.0 = tail;
+        Some(head)
+    }
+    fn count(&mut self) -> Option<usize> {
+        let count = usize::try_from(self.u64()?).ok()?;
+        // Every counted record takes at least eight bytes.
+        (count <= self.0.len() / 8).then_some(count)
+    }
+    fn area(&mut self) -> Option<Area> {
+        Some(Area {
+            vaddr: self.u64()?,
+            offset: self.u64()?,
+            used: self.u64()?,
+            capacity: self.u64()?,
+        })
+    }
+}
+
+impl State {
+    pub fn encode(&self) -> Vec<u8> {
+        let mut w = Writer(MAGIC.to_vec());
+        w.0.extend_from_slice(&self.generation);
+        w.u64(self.output_size);
+        for area in [
+            self.code,
+            self.rodata,
+            self.data,
+            self.eh_frame,
+            self.eh_frame_hdr,
+            self.rela_dyn,
+        ] {
+            w.area(area);
+        }
+        for value in self.original_symbols {
+            w.u64(value);
+        }
+        w.u64(self.empty_abbreviations.unwrap_or(u64::MAX));
+        w.u64(self.regions.len() as u64);
+        for region in &self.regions {
+            w.bytes(&region.name);
+            w.u64(region.offset);
+            w.u64(region.size);
+            w.u64(region.capacity);
+            w.u64(region.origin);
+            w.u64(region.origin_size);
+        }
+        w.u64(self.objects.len() as u64);
+        for object in &self.objects {
+            w.bytes(object.key.as_bytes());
+            w.u64(object.hash);
+            w.u64(object.ranges.len() as u64);
+            for &(address, size, executable) in &object.ranges {
+                w.u64(address);
+                w.u64(size);
+                w.u64(u64::from(executable));
+            }
+            w.u64(object.names.len() as u64);
+            for name in &object.names {
+                w.bytes(&name.name);
+                w.u64(name.address);
+                w.u64(name.room);
+                w.u64(u64::from(name.function));
+            }
+            w.u64(object.debug.len() as u64);
+            for (section, offset, size) in &object.debug {
+                w.bytes(section);
+                w.u64(*offset);
+                w.u64(*size);
+            }
+        }
+        w.0
+    }
+
+    pub fn decode(bytes: &[u8]) -> Option<Self> {
+        let rest = bytes.strip_prefix(MAGIC)?;
+        let (generation, rest) = rest.split_at_checked(16)?;
+        let mut r = Reader(rest);
+        let mut state = State {
+            generation: generation.try_into().ok()?,
+            output_size: r.u64()?,
+            code: r.area()?,
+            rodata: r.area()?,
+            data: r.area()?,
+            eh_frame: r.area()?,
+            eh_frame_hdr: r.area()?,
+            rela_dyn: r.area()?,
+            original_symbols: [r.u64()?, r.u64()?, r.u64()?, r.u64()?, r.u64()?],
+            empty_abbreviations: Some(r.u64()?).filter(|&at| at != u64::MAX),
+            ..State::default()
+        };
+        for _ in 0..r.count()? {
+            state.regions.push(Region {
+                name: r.bytes()?.to_vec(),
+                offset: r.u64()?,
+                size: r.u64()?,
+                capacity: r.u64()?,
+                origin: r.u64()?,
+                origin_size: r.u64()?,
+            });
+        }
+        for _ in 0..r.count()? {
+            let key = String::from_utf8(r.bytes()?.to_vec()).ok()?;
+            let hash = r.u64()?;
+            let mut object = Object {
+                key,
+                hash,
+                ..Object::default()
+            };
+            for _ in 0..r.count()? {
+                object.ranges.push((r.u64()?, r.u64()?, r.u64()? != 0));
+            }
+            for _ in 0..r.count()? {
+                object.names.push(Name {
+                    name: r.bytes()?.to_vec(),
+                    address: r.u64()?,
+                    room: r.u64()?,
+                    function: r.u64()? != 0,
+                });
+            }
+            for _ in 0..r.count()? {
+                object.debug.push((r.bytes()?.to_vec(), r.u64()?, r.u64()?));
+            }
+            state.objects.push(object);
+        }
+        r.0.is_empty().then_some(state)
+    }
+
+    pub fn region(&self, name: &[u8]) -> Option<&Region> {
+        self.regions.iter().find(|r| r.name == name)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn states_round_trip() {
+        let state = State {
+            generation: [7; 16],
+            output_size: 12345,
+            original_symbols: [1, 2, 3, 4, 5],
+            code: Area {
+                vaddr: 0x10_0000,
+                offset: 0x2000,
+                used: 64,
+                capacity: 4096,
+            },
+            regions: vec![Region {
+                name: b".symtab".to_vec(),
+                offset: 1,
+                size: 2,
+                capacity: 3,
+                origin: 4,
+                origin_size: 5,
+            }],
+            objects: vec![Object {
+                key: "lib.a(x.o)".into(),
+                hash: 9,
+                ranges: vec![(0x1000, 16, true)],
+                names: vec![Name {
+                    name: b"f".to_vec(),
+                    address: 0x1000,
+                    room: 16,
+                    function: true,
+                }],
+                debug: vec![(b".debug_info".to_vec(), 6, 7)],
+            }],
+            empty_abbreviations: Some(8),
+            ..State::default()
+        };
+        assert_eq!(State::decode(&state.encode()), Some(state));
+        assert_eq!(State::decode(b"BALDERP\x03"), None);
+    }
+}

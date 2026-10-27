@@ -1,0 +1,40 @@
+[package]
+name = "bald-elf-replace-relink"
+include.workspace = true
+license.workspace = true
+license-file.workspace = true
+description.workspace = true
+version = "1.0.0"
+edition.workspace = true
+
+[dependencies]
+bald-args-common = { path = "../bald-args-common" }
+bald-args-elf = { path = "../bald-args-elf" }
+bald-elf-archive-patch = { path = "../bald-elf-archive-patch" }
+bald-elf-archive-units = { path = "../bald-elf-archive-units" }
+bald-elf-replace = { path = "../bald-elf-replace" }
+bald-elf-replace-elf = { path = "../bald-elf-replace-elf" }
+bald-elf-replace-image = { path = "../bald-elf-replace-image" }
+bald-elf-replace-object = { path = "../bald-elf-replace-object" }
+bald-elf-replace-plan = { path = "../bald-elf-replace-plan" }
+bald-elf-replace-state = { path = "../bald-elf-replace-state" }
+bald-elf-types = { path = "../bald-elf-types" }
+bald-fast-relink-commit = { path = "../bald-fast-relink-commit" }
+bald-fast-relink-plan = { path = "../bald-fast-relink-plan" }
+bald-fast-relink-probe = { path = "../bald-fast-relink-probe" }
+bald-input-cache-fingerprint = { path = "../bald-input-cache-fingerprint" }
+bald-input-cache-format = { path = "../bald-input-cache-format" }
+bald-input-cache-io = { path = "../bald-input-cache-io" }
+bald-input-cache-patch = { path = "../bald-input-cache-patch" }
+bald-input-cache-state = { path = "../bald-input-cache-state" }
+bald-input-fingerprint = { path = "../bald-input-fingerprint" }
+bald-input-load = { path = "../bald-input-load" }
+bald-input-name = { path = "../bald-input-name" }
+bald-output-io = { path = "../bald-output-io" }
+bald-output-patch = { path = "../bald-output-patch" }
+bald-rustc-unit-name = { path = "../bald-rustc-unit-name" }
+bald-timing = { path = "../bald-timing" }
+memmap2.workspace = true
+
+[lints]
+workspace = true

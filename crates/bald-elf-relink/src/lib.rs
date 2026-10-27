@@ -21,11 +21,17 @@ pub struct Plan {
     endbr: Option<bald_elf_incr_endbr::Pending>,
     errata: Option<bald_elf_incr_errata::patch::Pending>,
     code_session: Option<std::sync::Arc<bald_relink_reuse::Session>>,
+    replace: Option<bald_elf_replace_relink::Attempt>,
 }
 
 pub fn cached(context: &InputContext<'_>, args: &LinkArgs<'_, '_>) -> Plan {
     let cache = context.cache_read();
     let mut verdict = prove(cache, args);
+    // After a re-placing patch, the in-place patch's records describe
+    // another image: every later edit is re-placed or linked in full.
+    if matches!(verdict, FastVerdict::Patch(_)) && bald_elf_replace_relink::active(cache) {
+        verdict = FastVerdict::Full(FastRelinkMiss::PatchProofFailed);
+    }
     names::prepare(cache, &mut verdict);
     if let FastVerdict::Patch(plan) = &mut verdict {
         plan.output.lld = args.elf.linking.ld_lld;
@@ -131,7 +137,8 @@ pub fn cached(context: &InputContext<'_>, args: &LinkArgs<'_, '_>) -> Plan {
             verdict = FastVerdict::Full(FastRelinkMiss::MapNeedsRebuild);
         }
     }
-    if matches!(verdict, FastVerdict::Full(_)) {
+    let replace = bald_elf_replace_relink::prepare(context, args, &verdict);
+    if matches!(verdict, FastVerdict::Full(_)) && replace.is_none() {
         bald_relink_artifact::forget(context);
     }
     Plan {
@@ -139,6 +146,7 @@ pub fn cached(context: &InputContext<'_>, args: &LinkArgs<'_, '_>) -> Plan {
         endbr,
         errata,
         code_session,
+        replace,
         map,
         mode: if args.elf.output_kind.is_relocatable() {
             bald_output_io::OutputMode::Regular
@@ -236,6 +244,13 @@ pub fn complete(
     stats: bool,
     timer: &mut Timer,
 ) -> Option<Result<()>> {
+    if let Some(attempt) = &plan.replace {
+        match bald_elf_replace_relink::run(attempt, cache, output, transaction, timer) {
+            Ok(()) => return Some(Ok(())),
+            Err(reason) if stats => eprintln!("bald: incremental re-place declined: {reason}"),
+            Err(_) => {}
+        }
+    }
     let result = bald_fast_relink::complete_fast_relink_mode(
         cache,
         plan.verdict,

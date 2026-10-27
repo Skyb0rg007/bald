@@ -306,8 +306,9 @@ pub struct LayoutArgs {
     /// data whose address is significant.
     pub ignore_data_address_equality: bool,
     /// `--spare-program-headers=N`: leave N unused entries in the program
-    /// header table for a post-link tool to fill in.
-    pub spare_program_headers: u64,
+    /// header table for a post-link tool to fill in. Unset, an
+    /// `--incremental` link leaves four for a re-placing patch, others none.
+    pub spare_program_headers: Option<u64>,
     /// `--rosegment` (default) / `--no-rosegment`: whether read-only data
     /// gets a LOAD segment of its own or shares the executable one.
     pub rosegment: bool,

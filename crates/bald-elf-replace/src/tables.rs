@@ -1,0 +1,220 @@
+//! The image tables a re-placing patch rebuilds: `.eh_frame`, its search
+//! table, `.rela.dyn` and the program headers.
+
+use crate::Writes;
+use crate::apply::Applied;
+use bald_elf_replace_elf::{Rela, Segment};
+use bald_elf_replace_image::Image;
+use bald_elf_replace_object::Object;
+use bald_elf_replace_plan::{Old, Plan};
+use bald_elf_replace_reloc::Context;
+use bald_elf_replace_state::{Area, State};
+use bald_elf_types::{
+    DT_RELA, DT_RELACOUNT, DT_RELASZ, PF_R, PF_W, PF_X, PT_GNU_EH_FRAME, PT_LOAD, R_X86_64_RELATIVE,
+};
+
+/// Where the rebuilt tables are: address, file offset, size.
+pub struct Tables {
+    pub eh_frame: (u64, u64, u64),
+    pub eh_frame_hdr: (u64, u64, u64),
+    pub rela_dyn: Option<(u64, u64, u64)>,
+}
+
+fn extent(area: Area, size: u64) -> (u64, u64, u64) {
+    (area.vaddr, area.offset, size)
+}
+
+fn segment_at(image: &Image<'_>, index: usize) -> u64 {
+    image.elf.header.phoff + (index * bald_elf_replace_elf::SEGMENT_SIZE) as u64
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn rewrite(
+    image: &Image<'_>,
+    state: &mut State,
+    first: bool,
+    objects: &[(&Object<'_>, &Old)],
+    plan: &Plan,
+    applied: &Applied,
+    writes: &mut Writes,
+) -> Result<Tables, String> {
+    let old_code = |address: u64| {
+        objects.iter().any(|(_, old)| {
+            (old.ranges.iter()).any(|&(start, size, executable)| {
+                executable && start <= address && address < start + size
+            })
+        })
+    };
+    // The records as they are, moved where they can grow on a first patch.
+    let mut records = if first {
+        let index = image
+            .elf
+            .find(b".eh_frame")
+            .ok_or("the image has no .eh_frame")?;
+        let section = image.elf.sections[index];
+        let bytes = image
+            .elf
+            .bytes(index)
+            .ok_or("the image's .eh_frame is malformed")?;
+        let frames = bald_elf_replace_eh::parse(bytes)?;
+        let mut moved =
+            bald_elf_replace_eh::moved(bytes, &frames, section.addr, state.eh_frame.vaddr)
+                .ok_or("the image's .eh_frame cannot move")?;
+        moved.truncate(frames.end);
+        moved
+    } else {
+        bald_elf_replace_elf::span(image.elf.data, state.eh_frame.offset, state.eh_frame.used)
+            .ok_or("the moved .eh_frame is gone")?
+            .to_vec()
+    };
+    let frames = bald_elf_replace_eh::parse(&records)?;
+    for fde in &frames.fdes {
+        let begin = bald_elf_replace_eh::initial_location(&records, fde, state.eh_frame.vaddr)
+            .ok_or("an FDE is malformed")?;
+        if old_code(begin) {
+            bald_elf_replace_eh::empty(&mut records, fde).ok_or("an FDE is malformed")?;
+        }
+    }
+    let context = Context {
+        pie: image.pie,
+        relax: false,
+    };
+    for laid in &plan.objects {
+        let Some(selected) = &laid.eh else {
+            continue;
+        };
+        let at = records.len();
+        let mut bytes = selected.bytes.clone();
+        for rela in &selected.relocations {
+            let target = laid
+                .targets
+                .get(rela.sym as usize)
+                .copied()
+                .flatten()
+                .ok_or("an unwind record's symbol was not resolved")?;
+            let applied = bald_elf_replace_reloc::apply(
+                &mut bytes,
+                state.eh_frame.vaddr + at as u64,
+                false,
+                (rela.kind, rela.offset, rela.addend),
+                &target,
+                &context,
+            )?;
+            if applied.is_some() {
+                return Err("an unwind record would need a dynamic relocation".into());
+            }
+        }
+        records.extend_from_slice(&bytes);
+    }
+    let used = records.len() as u64;
+    records.extend_from_slice(&[0; 4]);
+    if records.len() as u64 > state.eh_frame.capacity {
+        return Err("the moved .eh_frame is full".into());
+    }
+    let frames = bald_elf_replace_eh::parse(&records)?;
+    let header = bald_elf_replace_eh::header(
+        &records,
+        &frames,
+        state.eh_frame.vaddr,
+        state.eh_frame_hdr.vaddr,
+    )
+    .ok_or("the .eh_frame_hdr table cannot be built")?;
+    if header.len() as u64 > state.eh_frame_hdr.capacity {
+        return Err("the moved .eh_frame_hdr is full".into());
+    }
+    state.eh_frame.used = used;
+    state.eh_frame_hdr.used = header.len() as u64;
+    let eh_size = records.len() as u64;
+    writes.put(state.eh_frame.offset, records);
+    let hdr_size = header.len() as u64;
+    writes.put(state.eh_frame_hdr.offset, header);
+    let index = image
+        .eh_frame_header()
+        .ok_or("the image has no PT_GNU_EH_FRAME")?;
+    let hdr = Segment {
+        kind: PT_GNU_EH_FRAME,
+        flags: PF_R,
+        offset: state.eh_frame_hdr.offset,
+        vaddr: state.eh_frame_hdr.vaddr,
+        filesz: hdr_size,
+        memsz: hdr_size,
+        align: 4,
+    };
+    writes.put(segment_at(image, index), hdr.encode().to_vec());
+    let rela_dyn = rela_dyn(image, state, objects, applied, writes)?;
+    if first {
+        let spare = image.spare_segments();
+        for (n, (area, flags)) in [
+            (state.code, PF_R | PF_X),
+            (state.rodata, PF_R),
+            (state.data, PF_R | PF_W),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let load = Segment {
+                kind: PT_LOAD,
+                flags,
+                offset: area.offset,
+                vaddr: area.vaddr,
+                filesz: area.capacity,
+                memsz: area.capacity,
+                align: 0x1000,
+            };
+            writes.put(segment_at(image, spare[n]), load.encode().to_vec());
+        }
+    }
+    Ok(Tables {
+        eh_frame: extent(state.eh_frame, eh_size),
+        eh_frame_hdr: extent(state.eh_frame_hdr, hdr_size),
+        rela_dyn,
+    })
+}
+
+/// `.rela.dyn` without the changed objects' old entries and with their new
+/// ones, relative relocations first.
+fn rela_dyn(
+    image: &Image<'_>,
+    state: &mut State,
+    objects: &[(&Object<'_>, &Old)],
+    applied: &Applied,
+    writes: &mut Writes,
+) -> Result<Option<(u64, u64, u64)>, String> {
+    let Some((_, current)) = image.rela_dyn() else {
+        if applied.dynamic.is_empty() {
+            return Ok(None);
+        }
+        return Err("the image has no .rela.dyn for new dynamic relocations".into());
+    };
+    let dynamic = image.dynamic.as_ref().ok_or("the image has no .dynamic")?;
+    let in_old = |address: u64| {
+        objects.iter().any(|(_, old)| {
+            (old.ranges.iter()).any(|&(start, size, _)| start <= address && address < start + size)
+        })
+    };
+    let mut records: Vec<Rela> = current.into_iter().filter(|r| !in_old(r.offset)).collect();
+    records.extend_from_slice(&applied.dynamic);
+    records.sort_by_key(|r| r.kind != R_X86_64_RELATIVE);
+    let relative = (records.iter()).take_while(|r| r.kind == R_X86_64_RELATIVE);
+    let relative = relative.count() as u64;
+    let bytes: Vec<u8> = records.iter().flat_map(|r| r.encode()).collect();
+    let size = bytes.len() as u64;
+    if size > state.rela_dyn.capacity {
+        return Err("the moved .rela.dyn is full".into());
+    }
+    state.rela_dyn.used = size;
+    writes.put(state.rela_dyn.offset, bytes);
+    let mut set = |tag: i64, value: u64| -> Result<(), String> {
+        let (at, _) = dynamic
+            .get(tag as u64)
+            .ok_or("a dynamic entry is missing")?;
+        writes.put(at + 8, value.to_le_bytes().to_vec());
+        Ok(())
+    };
+    set(DT_RELA, state.rela_dyn.vaddr)?;
+    set(DT_RELASZ, size)?;
+    if dynamic.get(DT_RELACOUNT as u64).is_some() {
+        set(DT_RELACOUNT, relative)?;
+    }
+    Ok(Some(extent(state.rela_dyn, size)))
+}

@@ -13,7 +13,7 @@ use bald_input_fingerprint::probe_hash;
 use bald_input_name::NoteTime;
 use bald_input_note::Note;
 use bald_input_patch_bytes::InputBytes;
-use rustc_hash::{FxHashMap, FxHashSet};
+use rustc_hash::FxHashSet;
 use std::sync::Arc;
 
 struct Member<'a> {
@@ -48,6 +48,37 @@ fn members(data: &[u8]) -> Option<Vec<Member<'_>>> {
         at = member.next;
     }
     Some(result)
+}
+
+/// A regular archive's members, metadata included: (name, bytes).
+pub fn regular_members(data: &[u8]) -> Option<Vec<(&str, &[u8])>> {
+    Some(
+        members(data)?
+            .into_iter()
+            .map(|m| (m.name, m.data))
+            .collect(),
+    )
+}
+
+/// Whether member `key`'s bytes `data` are the ones the cache recorded: an
+/// in-place patch of it would change nothing.
+pub fn member_unchanged(
+    loaded: &Loaded<'_>,
+    output: &[u8],
+    c: &PatchCandidate<'_>,
+    key: &str,
+    data: &[u8],
+) -> bool {
+    object(
+        loaded,
+        output,
+        c,
+        data.to_vec().into(),
+        probe_hash(data),
+        None,
+        key,
+    )
+    .is_some_and(|file| file.drifted.is_empty())
 }
 
 /// An ordered membership proof, not a digest of member contents. The member
@@ -261,14 +292,8 @@ pub fn build(
         .index
         .get(c.cache_path.as_bytes())
         .filter(|e| e.patch_intact())?;
-    let units = std::cell::OnceCell::new();
-    let recorded_key = |key: &str| -> Option<String> {
-        if loaded.index.contains_key(key.as_bytes()) {
-            return Some(key.to_owned());
-        }
-        let units = units.get_or_init(|| recorded_units(loaded, c.cache_path));
-        units.get(&*unit_key(key))?.clone()
-    };
+    let keys = bald_elf_archive_units::RecordedKeys::new(loaded, c.cache_path);
+    let recorded_key = |key: &str| keys.get(key);
     if archive.patch != archive_blob(c.cache_path, &data, |key| recorded_key(key).is_some())? {
         return None;
     }
@@ -367,36 +392,6 @@ pub fn build(
         None => InputBytes::view(shared?, 0..combined.input_size as usize)?,
     };
     Some(combined)
-}
-
-/// `key` (`archive(member)`) with its member's codegen unit name.
-fn unit_key(key: &str) -> std::borrow::Cow<'_, str> {
-    match key.strip_suffix(')') {
-        Some(head) => match bald_rustc_unit_name::unit_name(head) {
-            std::borrow::Cow::Owned(unit) => format!("{unit})").into(),
-            std::borrow::Cow::Borrowed(_) => key.into(),
-        },
-        None => key.into(),
-    }
-}
-
-/// The recorded member keys of `archive` by unit key; `None` where two
-/// recorded members share a unit.
-fn recorded_units(loaded: &Loaded<'_>, archive: &str) -> FxHashMap<String, Option<String>> {
-    let mut units = FxHashMap::default();
-    for key in loaded.index.keys() {
-        let Some(key) = std::str::from_utf8(key).ok().filter(|key| {
-            key.strip_prefix(archive)
-                .is_some_and(|rest| rest.starts_with('(') && rest.ends_with(')'))
-        }) else {
-            continue;
-        };
-        units
-            .entry(unit_key(key).into_owned())
-            .and_modify(|seen| *seen = None)
-            .or_insert_with(|| Some(key.to_owned()));
-    }
-    units
 }
 
 /// What can make an unselected ELF member selected: its global

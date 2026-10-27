@@ -1,0 +1,16 @@
+[package]
+name = "bald-elf-archive-units"
+include.workspace = true
+license.workspace = true
+license-file.workspace = true
+description.workspace = true
+version = "1.0.0"
+edition.workspace = true
+
+[dependencies]
+bald-input-cache-format = { path = "../bald-input-cache-format" }
+bald-rustc-unit-name = { path = "../bald-rustc-unit-name" }
+rustc-hash.workspace = true
+
+[lints]
+workspace = true

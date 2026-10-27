@@ -1,0 +1,358 @@
+//! The little-endian ELF64 records a re-placing patch reads and writes, in
+//! both the relocatable objects it lays out and the image it patches.
+
+use bald_elf_types::{SHN_LORESERVE, SHN_UNDEF, SHN_XINDEX, SHT_NOBITS, SHT_SYMTAB_SHNDX};
+
+/// An ELF64 little-endian file's header fields a patch uses.
+#[derive(Clone, Copy, Debug)]
+pub struct Header {
+    pub kind: u16,
+    pub machine: u16,
+    pub entry: u64,
+    pub phoff: u64,
+    pub shoff: u64,
+    pub phnum: usize,
+    pub shnum: usize,
+    pub shstrndx: usize,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Segment {
+    pub kind: u32,
+    pub flags: u32,
+    pub offset: u64,
+    pub vaddr: u64,
+    pub filesz: u64,
+    pub memsz: u64,
+    pub align: u64,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Section {
+    pub name: u32,
+    pub kind: u32,
+    pub flags: u64,
+    pub addr: u64,
+    pub offset: u64,
+    pub size: u64,
+    pub link: u32,
+    pub info: u32,
+    pub align: u64,
+    pub entsize: u64,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Symbol {
+    pub name: u32,
+    pub info: u8,
+    pub other: u8,
+    /// The section index, `SHN_XINDEX` entries resolved.
+    pub shndx: u32,
+    pub value: u64,
+    pub size: u64,
+}
+
+impl Symbol {
+    pub fn binding(self) -> u8 {
+        self.info >> 4
+    }
+    pub fn kind(self) -> u8 {
+        self.info & 0xf
+    }
+    pub fn visibility(self) -> u8 {
+        self.other & 3
+    }
+    /// Defined in a section of the file (not undefined, absolute or common).
+    pub fn in_section(self) -> bool {
+        self.shndx != u32::from(SHN_UNDEF) && self.shndx < u32::from(SHN_LORESERVE)
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Rela {
+    pub offset: u64,
+    pub sym: u32,
+    pub kind: u32,
+    pub addend: i64,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Dyn {
+    pub tag: u64,
+    pub value: u64,
+}
+
+pub fn u16_at(data: &[u8], at: usize) -> Option<u16> {
+    Some(u16::from_le_bytes(
+        data.get(at..at.checked_add(2)?)?.try_into().ok()?,
+    ))
+}
+pub fn u32_at(data: &[u8], at: usize) -> Option<u32> {
+    Some(u32::from_le_bytes(
+        data.get(at..at.checked_add(4)?)?.try_into().ok()?,
+    ))
+}
+pub fn u64_at(data: &[u8], at: usize) -> Option<u64> {
+    Some(u64::from_le_bytes(
+        data.get(at..at.checked_add(8)?)?.try_into().ok()?,
+    ))
+}
+
+/// `data[at..at + len]`, with offsets from file fields.
+pub fn span(data: &[u8], at: u64, len: u64) -> Option<&[u8]> {
+    let start = usize::try_from(at).ok()?;
+    data.get(start..start.checked_add(usize::try_from(len).ok()?)?)
+}
+
+/// The NUL-terminated string at `at` of `table`.
+pub fn string(table: &[u8], at: u32) -> Option<&[u8]> {
+    let tail = table.get(usize::try_from(at).ok()?..)?;
+    Some(&tail[..tail.iter().position(|&b| b == 0)?])
+}
+
+/// The default symbol visibility (`st_other & 3`).
+pub const STV_DEFAULT: u8 = 0;
+pub const STV_HIDDEN: u8 = 2;
+
+pub const SEGMENT_SIZE: usize = 56;
+pub const SECTION_SIZE: usize = 64;
+pub const SYMBOL_SIZE: usize = 24;
+pub const RELA_SIZE: usize = 24;
+pub const DYN_SIZE: usize = 16;
+
+impl Segment {
+    pub fn read(data: &[u8], at: usize) -> Option<Self> {
+        Some(Self {
+            kind: u32_at(data, at)?,
+            flags: u32_at(data, at + 4)?,
+            offset: u64_at(data, at + 8)?,
+            vaddr: u64_at(data, at + 16)?,
+            filesz: u64_at(data, at + 32)?,
+            memsz: u64_at(data, at + 40)?,
+            align: u64_at(data, at + 48)?,
+        })
+    }
+    pub fn encode(self) -> [u8; SEGMENT_SIZE] {
+        let mut out = [0; SEGMENT_SIZE];
+        out[..4].copy_from_slice(&self.kind.to_le_bytes());
+        out[4..8].copy_from_slice(&self.flags.to_le_bytes());
+        out[8..16].copy_from_slice(&self.offset.to_le_bytes());
+        out[16..24].copy_from_slice(&self.vaddr.to_le_bytes());
+        out[24..32].copy_from_slice(&self.vaddr.to_le_bytes());
+        out[32..40].copy_from_slice(&self.filesz.to_le_bytes());
+        out[40..48].copy_from_slice(&self.memsz.to_le_bytes());
+        out[48..56].copy_from_slice(&self.align.to_le_bytes());
+        out
+    }
+}
+
+impl Section {
+    pub fn read(data: &[u8], at: usize) -> Option<Self> {
+        Some(Self {
+            name: u32_at(data, at)?,
+            kind: u32_at(data, at + 4)?,
+            flags: u64_at(data, at + 8)?,
+            addr: u64_at(data, at + 16)?,
+            offset: u64_at(data, at + 24)?,
+            size: u64_at(data, at + 32)?,
+            link: u32_at(data, at + 40)?,
+            info: u32_at(data, at + 44)?,
+            align: u64_at(data, at + 48)?,
+            entsize: u64_at(data, at + 56)?,
+        })
+    }
+    pub fn encode(self) -> [u8; SECTION_SIZE] {
+        let mut out = [0; SECTION_SIZE];
+        out[..4].copy_from_slice(&self.name.to_le_bytes());
+        out[4..8].copy_from_slice(&self.kind.to_le_bytes());
+        out[8..16].copy_from_slice(&self.flags.to_le_bytes());
+        out[16..24].copy_from_slice(&self.addr.to_le_bytes());
+        out[24..32].copy_from_slice(&self.offset.to_le_bytes());
+        out[32..40].copy_from_slice(&self.size.to_le_bytes());
+        out[40..44].copy_from_slice(&self.link.to_le_bytes());
+        out[44..48].copy_from_slice(&self.info.to_le_bytes());
+        out[48..56].copy_from_slice(&self.align.to_le_bytes());
+        out[56..64].copy_from_slice(&self.entsize.to_le_bytes());
+        out
+    }
+    /// The section's bytes in the file; none for `SHT_NOBITS`.
+    pub fn bytes(self, data: &[u8]) -> Option<&[u8]> {
+        if self.kind == SHT_NOBITS {
+            return Some(&[]);
+        }
+        span(data, self.offset, self.size)
+    }
+}
+
+impl Symbol {
+    /// The symbol at `at`, its raw 16-bit section index unresolved.
+    pub fn read(data: &[u8], at: usize) -> Option<Self> {
+        Some(Self {
+            name: u32_at(data, at)?,
+            info: *data.get(at + 4)?,
+            other: *data.get(at + 5)?,
+            shndx: u32::from(u16_at(data, at + 6)?),
+            value: u64_at(data, at + 8)?,
+            size: u64_at(data, at + 16)?,
+        })
+    }
+    /// The entry, with `shndx` written as `SHN_XINDEX` when it does not fit.
+    pub fn encode(self) -> [u8; SYMBOL_SIZE] {
+        let mut out = [0; SYMBOL_SIZE];
+        out[..4].copy_from_slice(&self.name.to_le_bytes());
+        out[4] = self.info;
+        out[5] = self.other;
+        let shndx = u16::try_from(self.shndx).unwrap_or(SHN_XINDEX);
+        out[6..8].copy_from_slice(&shndx.to_le_bytes());
+        out[8..16].copy_from_slice(&self.value.to_le_bytes());
+        out[16..24].copy_from_slice(&self.size.to_le_bytes());
+        out
+    }
+}
+
+impl Rela {
+    pub fn read(data: &[u8], at: usize) -> Option<Self> {
+        let info = u64_at(data, at + 8)?;
+        Some(Self {
+            offset: u64_at(data, at)?,
+            sym: (info >> 32) as u32,
+            kind: info as u32,
+            addend: u64_at(data, at + 16)? as i64,
+        })
+    }
+    pub fn encode(self) -> [u8; RELA_SIZE] {
+        let mut out = [0; RELA_SIZE];
+        out[..8].copy_from_slice(&self.offset.to_le_bytes());
+        let info = (u64::from(self.sym) << 32) | u64::from(self.kind);
+        out[8..16].copy_from_slice(&info.to_le_bytes());
+        out[16..24].copy_from_slice(&self.addend.to_le_bytes());
+        out
+    }
+}
+
+impl Dyn {
+    pub fn encode(self) -> [u8; DYN_SIZE] {
+        let mut out = [0; DYN_SIZE];
+        out[..8].copy_from_slice(&self.tag.to_le_bytes());
+        out[8..].copy_from_slice(&self.value.to_le_bytes());
+        out
+    }
+}
+
+/// An ELF64 little-endian file: its header, program headers and sections.
+pub struct Elf<'a> {
+    pub data: &'a [u8],
+    pub header: Header,
+    pub segments: Vec<Segment>,
+    pub sections: Vec<Section>,
+    /// `SHT_SYMTAB_SHNDX` contents, for symbols whose index is `SHN_XINDEX`.
+    extended: Option<&'a [u8]>,
+}
+
+impl<'a> Elf<'a> {
+    pub fn parse(data: &'a [u8]) -> Option<Self> {
+        if data.get(..4)? != b"\x7fELF" || data.get(4..6)? != [2, 1] {
+            return None;
+        }
+        let phoff = u64_at(data, 32)?;
+        let shoff = u64_at(data, 40)?;
+        let mut header = Header {
+            kind: u16_at(data, 16)?,
+            machine: u16_at(data, 18)?,
+            entry: u64_at(data, 24)?,
+            phoff,
+            shoff,
+            phnum: usize::from(u16_at(data, 56)?),
+            shnum: usize::from(u16_at(data, 60)?),
+            shstrndx: usize::from(u16_at(data, 62)?),
+        };
+        let shoff = usize::try_from(shoff).ok()?;
+        if shoff != 0 {
+            let first = Section::read(data, shoff)?;
+            if header.shnum == 0 {
+                header.shnum = usize::try_from(first.size).ok()?;
+            }
+            if header.shstrndx == usize::from(SHN_XINDEX) {
+                header.shstrndx = usize::try_from(first.link).ok()?;
+            }
+        }
+        let phoff = usize::try_from(phoff).ok()?;
+        let segments = (0..header.phnum)
+            .map(|i| Segment::read(data, phoff.checked_add(i.checked_mul(SEGMENT_SIZE)?)?))
+            .collect::<Option<Vec<_>>>()?;
+        let sections = if shoff == 0 {
+            Vec::new()
+        } else {
+            (0..header.shnum)
+                .map(|i| Section::read(data, shoff.checked_add(i.checked_mul(SECTION_SIZE)?)?))
+                .collect::<Option<Vec<_>>>()?
+        };
+        let extended = sections
+            .iter()
+            .find(|s| s.kind == SHT_SYMTAB_SHNDX)
+            .and_then(|s| s.bytes(data));
+        Some(Self {
+            data,
+            header,
+            segments,
+            sections,
+            extended,
+        })
+    }
+
+    pub fn section_name(&self, index: usize) -> Option<&'a [u8]> {
+        let names = self.sections.get(self.header.shstrndx)?.bytes(self.data)?;
+        string(names, self.sections.get(index)?.name)
+    }
+
+    /// The first section named `name`.
+    pub fn find(&self, name: &[u8]) -> Option<usize> {
+        (0..self.sections.len()).find(|&i| self.section_name(i) == Some(name))
+    }
+
+    pub fn bytes(&self, index: usize) -> Option<&'a [u8]> {
+        self.sections.get(index)?.bytes(self.data)
+    }
+
+    /// The symbols of table `index`, extended section indices resolved.
+    pub fn symbols(&self, index: usize) -> Option<Vec<Symbol>> {
+        let table = self.bytes(index)?;
+        let count = table.len() / SYMBOL_SIZE;
+        (0..count)
+            .map(|i| {
+                let mut symbol = Symbol::read(table, i * SYMBOL_SIZE)?;
+                if symbol.shndx == u32::from(SHN_XINDEX) {
+                    symbol.shndx = u32_at(self.extended?, i * 4)?;
+                }
+                Some(symbol)
+            })
+            .collect()
+    }
+
+    /// The name of `symbol` in table `index`.
+    pub fn symbol_name(&self, index: usize, symbol: Symbol) -> Option<&'a [u8]> {
+        let strings = self.bytes(usize::try_from(self.sections.get(index)?.link).ok()?)?;
+        string(strings, symbol.name)
+    }
+
+    /// The records of `SHT_RELA` section `index`.
+    pub fn relas(&self, index: usize) -> Option<Vec<Rela>> {
+        let table = self.bytes(index)?;
+        (0..table.len() / RELA_SIZE)
+            .map(|i| Rela::read(table, i * RELA_SIZE))
+            .collect()
+    }
+
+    /// The file offset of loaded address `vaddr`, if a `PT_LOAD` maps it
+    /// from the file.
+    pub fn offset_of(&self, vaddr: u64) -> Option<u64> {
+        self.segments
+            .iter()
+            .find(|s| {
+                s.kind == bald_elf_types::PT_LOAD
+                    && s.vaddr <= vaddr
+                    && vaddr < s.vaddr.saturating_add(s.filesz)
+            })
+            .map(|s| s.offset + (vaddr - s.vaddr))
+    }
+}

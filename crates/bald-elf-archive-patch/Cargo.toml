@@ -16,6 +16,7 @@ bald-input-cache-fingerprint = { path = "../bald-input-cache-fingerprint" }
 bald-input-types = { path = "../bald-input-types" }
 bald-input-storage = { path = "../bald-input-storage" }
 bald-ar = { path = "../bald-ar" }
+bald-elf-archive-units = { path = "../bald-elf-archive-units" }
 bald-elf-image-headers = { path = "../bald-elf-image-headers" }
 bald-elf-types = { path = "../bald-elf-types" }
 bald-rustc-unit-name = { path = "../bald-rustc-unit-name" }
