@@ -3,7 +3,6 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, Result, bail};
 use bald_args_diagnostics::Diagnostics;
 use bald_args_elf::{BuildId, DebugCompress, HashStyle, OrphanHandling, Unresolved};
-use bald_args_elf_formats::MemtagMode;
 use bald_args_state::{PrintRequest, ZOptions};
 use bald_elf_types::{
     DF_1_GLOBAL, DF_1_INITFIRST, DF_1_INTERPOSE, DF_1_LOADFLTR, DF_1_NODEFLIB, DF_1_NODELETE,
@@ -651,15 +650,6 @@ pub fn parse_section_address(text: &str, lld: bool) -> Result<u64> {
         value.wrapping_neg()
     } else {
         value
-    })
-}
-
-pub fn parse_memtag_mode(mode: &str) -> Result<MemtagMode> {
-    Ok(match mode {
-        "none" => MemtagMode::None,
-        "sync" => MemtagMode::Sync,
-        "async" => MemtagMode::Async,
-        other => bail!("--android-memtag-mode: expected none, sync or async, got {other}"),
     })
 }
 

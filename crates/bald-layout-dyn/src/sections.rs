@@ -178,6 +178,7 @@ pub(super) fn configure_dynamic_sections(
                     .any(|id| resolution.globals[id.index()].variant_cc),
             )
             + u64::from(opts.gnu_flags_1 != 0)
+            + 3 * u64::from(opts.memtag.is_some())
             + plt.sections.map_or(0, |plt| {
                 bald_layout_dyn_got::plt_tags(opts.arch, plt.ibt, plt.pac)
                     + if opts.mark_plt && opts.arch == bald_elf_types::Arch::X86_64 {
@@ -228,6 +229,7 @@ pub(super) fn configure_dynamic_sections(
             gnu_version_r_sec: versions.requirements,
             gnu_version_d_sec: versions.definitions,
             dyn_count,
+            memtag: opts.memtag,
         },
     }
 }

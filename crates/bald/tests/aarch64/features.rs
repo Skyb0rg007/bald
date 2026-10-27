@@ -314,6 +314,131 @@ fn android_memtag_note_is_the_one_the_loader_reads() {
     assert!(segments.contains("NOTE"), "{segments}");
 }
 
+/// LLD 23 spells memory tagging `-z memtag-mode=`, `-z memtag-heap`,
+/// `-z memtag-stack` and `--android-memtag-note`: the mode alone gives a
+/// dynamic AArch64 output DT_AARCH64_MEMTAG_MODE/HEAP/STACK, the note needs
+/// `--android-memtag-note` and comes before the package-metadata note, and
+/// with no mode the switches are warned no-ops. Bald as ld.lld must agree.
+/// (LLD 23 crashes writing a dynamic executable's tags, so dynamic outputs
+/// here are shared libraries.)
+#[test]
+fn lld_memtag_spellings_match_lld() {
+    if !tools() {
+        eprintln!("skipping: no clang/llvm tools");
+        return;
+    }
+    let a = A::new();
+    let obj = a.cc("mt.c", "void _start(void){}\n");
+    let driver = a.path("driver");
+    std::fs::create_dir_all(&driver).unwrap();
+    make_file_link(env!("CARGO_BIN_EXE_bald"), driver.join("ld.lld")).unwrap();
+    let link = |lld: bool, out: &str, flags: &[&str]| {
+        let mut command = if lld {
+            reference_lld(Flavor::LdLld)
+        } else {
+            let mut command = Command::new(driver.join("ld.lld"));
+            command.env("BALD_CACHE", "off").arg("--no-fork");
+            command
+        };
+        let out = command
+            .args(["-e", "_start", "-o"])
+            .arg(a.path(out))
+            .args(flags)
+            .arg(&obj)
+            .output()
+            .unwrap();
+        let stderr = String::from_utf8_lossy(&out.stderr).replace("bald:", "ld.lld:");
+        (out.status.success(), stderr)
+    };
+    let notes = |out: &str| -> (Vec<String>, String, String) {
+        let path = a.path(out);
+        let sections = readelf_stdout(&["-SW"], &path);
+        let names = sections
+            .lines()
+            .filter(|line| line.contains(" NOTE "))
+            .filter_map(|line| line.split_whitespace().find(|w| w.starts_with(".note")))
+            .map(str::to_owned)
+            .collect();
+        let memtag = if sections.contains(".note.android.memtag") {
+            readelf_stdout(&["-x", ".note.android.memtag", "-W"], &path)
+                .lines()
+                .filter(|line| line.trim_start().starts_with("0x"))
+                .flat_map(|line| line.split_whitespace().skip(1).take(4))
+                .filter(|word| word.len() == 8 && word.bytes().all(|b| b.is_ascii_hexdigit()))
+                .collect()
+        } else {
+            String::new()
+        };
+        let tags = readelf_stdout(&["-dW"], &path)
+            .lines()
+            .filter(|line| line.contains("0x000000007000000"))
+            .map(|line| {
+                let words: Vec<_> = line.split_whitespace().collect();
+                format!("{} {}\n", words[0], words[words.len() - 1])
+            })
+            .collect();
+        (names, memtag, tags)
+    };
+    for flags in [
+        &["-z", "memtag-mode=sync"][..],
+        &["-z", "memtag-mode=sync", "--android-memtag-note"],
+        &[
+            "-z",
+            "memtag-mode=async",
+            "-z",
+            "memtag-heap",
+            "-z",
+            "memtag-stack",
+            "--android-memtag-note",
+            "--package-metadata=abc",
+            "--build-id=0x0102",
+        ],
+        &["-z", "memtag-mode=sync", "-z", "memtag-mode=none"],
+        &[
+            "-z",
+            "memtag-heap",
+            "-z",
+            "memtag-stack",
+            "--android-memtag-note",
+        ],
+        &["-shared", "-z", "memtag-mode=sync", "-z", "memtag-heap"],
+        &[
+            "-shared",
+            "-z",
+            "memtag-mode=async",
+            "-z",
+            "memtag-stack",
+            "--android-memtag-note",
+            "--package-metadata=abc",
+        ],
+        &["-z", "memtag-mode=bogus"],
+    ] {
+        let lld = link(true, "lld", flags);
+        let bald = link(false, "bald", flags);
+        if lld.0 {
+            assert_eq!(bald, lld, "{flags:?}");
+            assert_eq!(notes("bald"), notes("lld"), "{flags:?}");
+        } else {
+            assert!(!bald.0, "{flags:?}: {}", bald.1);
+            assert!(
+                bald.1.contains("unknown -z memtag-mode= value: bogus"),
+                "{}",
+                bald.1
+            );
+        }
+    }
+    // GNU ld 2.44 has no such keyword.
+    let out = Command::new(env!("CARGO_BIN_EXE_bald"))
+        .args(["--no-fork", "-e", "_start", "-z", "memtag-mode=sync", "-o"])
+        .arg(a.path("gnu"))
+        .arg(&obj)
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("-z memtag-mode=sync ignored"), "{stderr}");
+    assert!(!readelf_stdout(&["-SW"], &a.path("gnu")).contains("memtag"));
+}
+
 /// An `adrp`/`ldr` GOT load of an address fixed relative to the code becomes
 /// `adrp`/`add`, as lld and mold do: no slot, no load. A target the loader
 /// may preempt, an absolute value, or one with a pair whose load does not

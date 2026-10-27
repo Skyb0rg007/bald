@@ -527,9 +527,7 @@ pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
         spare_program_headers: (args.elf.layout.spare_program_headers)
             .unwrap_or(if args.elf.linking.incremental { 4 } else { 0 }),
         headerless: args.elf.optimization.oformat.is_some(),
-        memtag_mode: args.elf.optimization.memtag_mode,
-        memtag_heap: args.elf.optimization.memtag_heap,
-        memtag_stack: args.elf.optimization.memtag_stack,
+        memtag: args.elf.optimization.memtag,
         cet: args.elf.linking.z_flags.cet,
         execute_only: args.elf.optimization.execute_only,
         // `-z nognustack` writes no PT_GNU_STACK, whose p_memsz is the size.
