@@ -84,7 +84,9 @@ BALD_REFERENCE="$REF" "$ROOT/scripts/update-benchmark-linkers.sh"
 #                    deterministic judge on noisy containers
 #   strace           records the actual files opened by untimed provenance links
 #   libzstd-dev      the static zstd LLVM's libraries need in the W6/W8 link
+#   bison flex texinfo  build GNU ld 2.44 below
 APT_PKGS=(hyperfine lld llvm llvm-dev libzstd-dev mingw-w64 musl-tools valgrind strace
+          bison flex texinfo
           pkg-config libfreetype-dev libx11-dev libxext-dev libgl-dev libegl-dev
           g++-aarch64-linux-gnu g++-riscv64-linux-gnu qemu-user-static)
 # Wine's package name differs across releases; prefer wine64, fall back to wine.
@@ -123,6 +125,27 @@ for tool in aarch64-linux-gnu-g++ riscv64-linux-gnu-g++ \
     command -v "$tool" >/dev/null 2>&1 \
         && "$tool" --version | head -1 || log "$tool not found"
 done
+
+# --- reference GNU ld 2.44 -----------------------------------------------
+# The script-layout suites compare against GNU ld 2.44 (system_ld() in
+# bald-test-support-elf); Ubuntu 24.04's ld is 2.42 and lays sections out
+# differently, so those tests fail against it. Build 2.44 the way
+# provision-test-env.sh does, and point cargo at it through
+# BALD_REFERENCE_GNU_LD in the user's cargo config: setup runs once, outside
+# the sessions' shells, so an exported variable would not reach them.
+GNU_LD=$($SUDO "$ROOT/scripts/build-gnu-ld.sh" "${BALD_TEST_PREFIX:-/opt/bald-test}")
+"$GNU_LD" --version | head -1
+CARGO_CONFIG="${CARGO_HOME:-$HOME/.cargo}/config.toml"
+mkdir -p "$(dirname "$CARGO_CONFIG")"
+touch "$CARGO_CONFIG"
+if grep -q '^BALD_REFERENCE_GNU_LD *=' "$CARGO_CONFIG"; then
+    sed -i "s|^BALD_REFERENCE_GNU_LD *=.*|BALD_REFERENCE_GNU_LD = \"$GNU_LD\"|" "$CARGO_CONFIG"
+elif grep -q '^\[env\]' "$CARGO_CONFIG"; then
+    sed -i "/^\[env\]/a BALD_REFERENCE_GNU_LD = \"$GNU_LD\"" "$CARGO_CONFIG"
+else
+    printf '\n[env]\nBALD_REFERENCE_GNU_LD = "%s"\n' "$GNU_LD" >> "$CARGO_CONFIG"
+fi
+log "BALD_REFERENCE_GNU_LD=$GNU_LD (set in $CARGO_CONFIG)"
 
 # --- Rust aarch64 cross target --------------------------------------------
 # Lets the crates be built for aarch64 and run under qemu, which is how the

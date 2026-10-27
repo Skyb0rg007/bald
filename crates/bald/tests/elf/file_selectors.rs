@@ -89,7 +89,7 @@ impl Fixture {
             "objects" => {
                 c.args(&self.objects);
             }
-            "start-lib" if tool != Path::new("ld") => {
+            "start-lib" if tool == bald_executable() => {
                 c.arg("--start-lib").args(&self.objects).arg("--end-lib");
             }
             "start-lib" => {
