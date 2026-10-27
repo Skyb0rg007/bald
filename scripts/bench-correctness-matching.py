@@ -126,6 +126,13 @@ def main():
     checked(['perf', 'stat', '-x,', '-e', 'instructions:u', '--', 'true'], env=environment)
     objects, script = corpus(args.work / 'corpus', args.symbols)
     arms = {'baseline': args.baseline_dir.resolve(), 'candidate': args.candidate_dir.resolve()}
+    cases = [(f'{kind}-{mode}', binary, mode, 'elf') for kind, binary in [('standalone', 'bald-elf'), ('dispatcher', 'bald')]
+             for mode in ['ld', 'ld.lld']]
+    cases += [(f'{kind}-lldmap', binary, 'lld-link', 'pe') for kind, binary in [('standalone', 'bald-pe'), ('dispatcher', 'bald')]]
+    cases = [case for case in cases if not args.only or args.only in case[0]]
+    if not cases:
+        parser.error('--only did not select a benchmark case')
+    required = sorted({binary for _, binary, _, _ in cases})
     report = {'created_utc': datetime.now(timezone.utc).isoformat(), 'host': platform.platform(),
               'source': {'baseline': args.baseline_source, 'candidate': args.candidate_source},
               'harness_sha256': digest(Path(__file__)), 'cpu': args.cpu, 'symbols': args.symbols,
@@ -144,7 +151,7 @@ def main():
 
     for arm, directory in arms.items():
         report['binaries'][arm] = {}
-        for binary in ['bald', 'bald-elf', 'bald-pe']:
+        for binary in required:
             source = directory / binary
             snapshot = args.work / 'binaries' / arm / binary
             snapshot.parent.mkdir(parents=True, exist_ok=True)
@@ -157,13 +164,8 @@ def main():
             report['binaries'][arm][binary] = {'source': str(source), 'path': str(snapshot),
                                              'sha256': digest(snapshot), 'size': snapshot.stat().st_size}
     save()
-    cases = [(f'{kind}-{mode}', binary, mode, 'elf') for kind, binary in [('standalone', 'bald-elf'), ('dispatcher', 'bald')]
-             for mode in ['ld', 'ld.lld']]
-    cases += [(f'{kind}-lldmap', binary, 'lld-link', 'pe') for kind, binary in [('standalone', 'bald-pe'), ('dispatcher', 'bald')]]
     failed = []
     for name, binary, mode, output_kind in cases:
-        if args.only and args.only not in name:
-            continue
         for route in (['cold', 'null'] if output_kind == 'elf' else ['cold']):
             commands, envs, rows = {}, {}, {arm: [] for arm in arms}
             for arm in arms:
@@ -197,7 +199,7 @@ def main():
                     result = checked(perf_command, env=envs[arm])
                     elapsed = (time.perf_counter_ns() - start) / 1_000_000
                     stderr = result.stderr.decode(errors='replace')
-                    actual_null = 'null-link' in stderr or 'null link' in stderr
+                    actual_null = bool(re.search(r'(^|\n)bald:\s+null[- ]link:\s+', stderr))
                     if (route == 'null') != actual_null:
                         raise RuntimeError((name, route, arm, 'unexpected actual route', stderr))
                     perf = counter.read_text()
