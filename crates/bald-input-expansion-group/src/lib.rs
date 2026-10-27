@@ -19,6 +19,20 @@ pub enum RawGroup<'link> {
 }
 
 impl<'link> RawGroup<'link> {
+    pub fn observe_memory(&self, memory: &mut Option<bald_script_types::memory::Memory>) {
+        if let Self::Script(_, _, scripts, _) = self {
+            for script in scripts {
+                if let Some(sections) = &script.sections {
+                    if let Some(state) = memory {
+                        state.observe(sections);
+                    } else {
+                        *memory = bald_script_types::memory::Memory::capture(Some(sections));
+                    }
+                }
+            }
+        }
+    }
+
     pub fn complete(
         &mut self,
         registry: &mut registry::Registry,

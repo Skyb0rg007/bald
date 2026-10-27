@@ -32,6 +32,7 @@ cases = [[], ["--stack=0x200000,0x2000", "--stack=0x300000"],
          ["--stack=+0x300000"], ["--image-base=+0x150000000"],
          ["--major-os-version=7 "], ["--heap=0x300000 "],
          ["--stack=\u00a032768"], ["--file-alignment=512\u2003"]]
+pairs = 0
 with tempfile.TemporaryDirectory(prefix="bald-pe-numeric-") as directory:
     directory = Path(directory)
     source = directory / "entry.c"
@@ -54,5 +55,6 @@ with tempfile.TemporaryDirectory(prefix="bald-pe-numeric-") as directory:
                 if result.returncode:
                     assert not output.exists(), (args, result.stderr)
             assert results[0] == results[1], (name, flags, results)
+            pairs += 1
             pairs += 1
 print(f"PE numeric policies: {pairs} differential pairs passed")

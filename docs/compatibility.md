@@ -896,7 +896,13 @@ their own sections below.
   not, and switch off its address-overlap check.
   A region declared twice is GNU ld's warning:
   the later `ORIGIN` and `LENGTH` apply, and both attribute lists (lld
-  refuses the script). `objcopy -O binary` images are byte-identical
+  refuses the script). Region and alias identities carry across separately
+  opened scripts, including nested input scripts. GNU reads explicit `-T`
+  declarations before positional inputs; LLD keeps their input positions.
+  Section `TYPE` expressions can read these regions and aliases. GNU uses
+  final region declarations and page constants; LLD evaluates at the parser
+  phase. Region expressions depending on script symbols remain unsupported
+  in `TYPE`, as before. `objcopy -O binary` images are byte-identical
   to GNU ld's; a fuzzer compares against ld.
 - `PHDRS` (`FILEHDR`, `PHDRS`, `FLAGS`, `:name`, `:NONE`). As in GNU ld, a
   declared LOAD lays its sections out in the file by load address
@@ -1025,7 +1031,8 @@ their own sections below.
   and its assignments outside `SECTIONS`, `PROVIDE` and expressions over the
   link's symbols included, as top-level script assignments: like a `-T`
   script's, an absolute one may be reached PC-relative from a PIE.
-  `OUTPUT_FORMAT`/`OUTPUT_ARCH` there are ignored; a `-r` link takes only
+  GNU ignores `OUTPUT_FORMAT`/`OUTPUT_ARCH` there; `ld.lld` applies the first
+  `OUTPUT_FORMAT`, including raw binary output. A `-r` link takes only
   constant assignments from one. A `SECTIONS` command describing output
   sections there draws GNU ld's "did you forget -T?" warning. GNU positional
   output sections follow the built-in script and its final location counter,

@@ -351,7 +351,6 @@ pub fn finish<'link>(
         .then_some(pe_args.force_multiple),
         order: pe_args.order.clone(),
         separate_debug_directory: pe_args.no_dbg_dir_merge,
-        // GNU ld's `--build-id` writes the record lld-link's /BUILD-ID does.
         build_id: pe_args.build_id || (!pe_args.lld_link && !ld_lld && gnu_build_id.is_some()),
         build_id_guid: gnu_build_id
             .flatten()
@@ -695,7 +694,6 @@ pub fn finish<'link>(
     timer.phase("pe-write");
     Ok(())
 }
-
 /// A COFF object of one section, `.CRT$XCV` (after the C++ initializers'
 /// `.CRT$XCU`, before the table's end), of 32 null entries.
 fn spare_initializers(machine: u16) -> Vec<u8> {

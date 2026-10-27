@@ -108,7 +108,7 @@ impl MemoryAttributes {
 /// One `MEMORY` region: a named address range output sections are
 /// allocated from, and whose exhaustion is an error rather than a silent
 /// overlap.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct MemoryRegion {
     /// Number of section commands preceding this declaration (DEFINED visibility).
     pub command_index: usize,

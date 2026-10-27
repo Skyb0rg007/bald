@@ -567,7 +567,7 @@ impl<'a> ExprParser for Parser<'a> {
                 pages: self.st.pages,
                 regions: &self.st.fill_regions,
                 aliases: &self.st.fill_aliases,
-                depth: std::cell::Cell::new(0),
+                active: std::cell::RefCell::new(Vec::new()),
                 missing_regions: Some(&missing),
             },
         )

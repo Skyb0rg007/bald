@@ -1,4 +1,5 @@
 //! Independent input file-read primitives.
+pub mod locks;
 use std::fs::File;
 #[cfg(windows)]
 pub mod chunks;

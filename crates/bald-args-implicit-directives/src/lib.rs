@@ -8,12 +8,15 @@ pub fn apply(
     common: &mut CommonArgs<'_>,
     elf: &mut ElfArgs,
     script: &mut ImplicitScript,
+    format_selected: &mut bool,
 ) -> Result<()> {
     if elf.linking.ld_lld
+        && !*format_selected
         && elf.script.script_targets.is_empty()
         && let Some((explicit, format)) = script.output_format.take()
         && let Some(name) = selected_target(explicit, &format, elf.optimization.big_endian)?
     {
+        *format_selected = true;
         if let Some(raw) = bald_args_elf_formats::RawFormat::from_name(name) {
             elf.optimization.oformat.get_or_insert(raw);
         } else {

@@ -1,3 +1,4 @@
+pub mod memory;
 use bald_script_sections::Sections;
 
 /// One `INPUT(...)`/`GROUP(...)` entry.

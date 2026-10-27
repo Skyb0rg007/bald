@@ -67,7 +67,11 @@ fn thin_members_use_the_native_archive_parent_instead_of_its_display_name() {
                 members.into_iter().next().unwrap().materialize().unwrap()
             }
             LoadedInput::WholeArchive(mut members) => members.remove(0),
-            _ => panic!("unexpected archive classification"),
+            LoadedInput::Object(_)
+            | LoadedInput::Dylib(..)
+            | LoadedInput::ObjcArchive(..)
+            | LoadedInput::Bitcode(..)
+            | LoadedInput::ArchiveBitcode { .. } => panic!("unexpected archive classification"),
         };
         assert_eq!(object.symbols[0].n_value, 7);
     }

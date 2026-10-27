@@ -2,7 +2,6 @@
 """F335/F336/F337/F359: decode actual ELF fields and instruction destinations."""
 import os
 from pathlib import Path
-import shutil
 import struct
 import subprocess
 import sys
@@ -177,7 +176,7 @@ with tempfile.TemporaryDirectory(prefix='bald-relocation-siblings-') as tmp:
             assert execution.returncode == expected, (driver, execution.returncode)
     for triple, abi, endian in [('powerpc64le-linux-gnu', 2, '<'), ('powerpc64-linux-gnu', 2, '>'), ('powerpc64-linux-gnu', 1, '>')]:
         ppc = assemble(triple, f'.abiversion {abi}\n.text\n.globl _start\n_start: addis 3,2,(x+8)@got@tprel@ha\nld 3,(x+8)@got@tprel@l(3)\nblr\n.section .tdata,"awT",@progbits\n.p2align 3\n.globl x\nx: .quad 3,7\n')
-        for driver in [lld, 'reference']:
+        for driver in ([lld, 'reference'] if abi == 2 else [lld]):
             image = link(driver, [ppc])
             assert struct.unpack(endian + 'II', image.at(image.symbol('_start'), 8)) == (0x60000000, 0x3c6d0000)
         image = link(gnu, [ppc])

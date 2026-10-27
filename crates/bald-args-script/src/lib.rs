@@ -209,15 +209,50 @@ fn load_linker_script(path: &str, state: &mut LinkerScriptState<'_, '_>) -> Resu
         texts.borrow_mut().push(text.clone());
         Ok(text)
     };
-    let mut script = bald_script::parse_linking_bytes_with_pages(
+    let mut memory = bald_script_types::memory::Memory::capture(state.sections.as_ref());
+    let mut parsed = bald_script_parse::parse_linking_bytes_with_memory(
         &text,
         Some(&load),
         state.linker_version,
         state.lld,
         state.pages,
         state.default_max_page_size,
-    )
-    .with_context(|| format!("failed to parse linker script {path}"))?;
+        memory.as_ref(),
+    );
+    if parsed.is_err() && state.lld {
+        let (prior, files) = bald_args_script_files::memory::before(
+            state.inputs,
+            root,
+            memory.as_ref(),
+            state.pages,
+            Some(&load),
+        );
+        if prior.is_some() {
+            memory = prior;
+            for (file, bytes) in files {
+                state.aux_files.push(file);
+                include_hash.set(include_hash.get().rotate_left(9) ^ fnv1a(&bytes));
+            }
+            parsed = bald_script_parse::parse_linking_bytes_with_memory(
+                &text,
+                Some(&load),
+                state.linker_version,
+                true,
+                state.pages,
+                state.default_max_page_size,
+                memory.as_ref(),
+            );
+        }
+    }
+    let replay_memory = memory.as_ref().map(|memory| {
+        memory.without_declarations(
+            state
+                .cli_script_order
+                .as_ref()
+                .and_then(|order| order.memory.last().map(|(_, memory)| memory)),
+        )
+    });
+    let mut script = parsed.with_context(|| format!("failed to parse linker script {path}"))?;
     if script.invalid_input_target {
         bail!("{path}: INPUT uses an unsupported TARGET");
     }
@@ -255,13 +290,14 @@ fn load_linker_script(path: &str, state: &mut LinkerScriptState<'_, '_>) -> Resu
         text = [earlier.text, vec![b'\n'], text].concat();
         includes = [earlier.includes, includes].concat();
         *replay.borrow_mut() = includes.clone().into_iter();
-        let joined = bald_script::parse_linking_bytes_with_pages(
+        let joined = bald_script_parse::parse_linking_bytes_with_memory(
             &text,
             Some(&load),
             state.linker_version,
             state.lld,
             state.pages,
             state.default_max_page_size,
+            replay_memory.as_ref(),
         )
         .with_context(|| format!("failed to parse linker script {path}"))?;
         script.sections = joined.sections;
@@ -290,6 +326,7 @@ fn load_linker_script(path: &str, state: &mut LinkerScriptState<'_, '_>) -> Resu
             state.sections.as_ref(),
             &script.input_command_ends,
             script.output.is_some(),
+            replay_memory.as_ref(),
         );
     }
     if let Some(e) = script.entry {
@@ -672,11 +709,12 @@ pub fn apply_implicit_scripts(
     let mut assigns = Vec::new();
     let mut literal_bindings = None;
     let wrap = elf.dynamic.wrap.clone();
+    let mut format_selected = false;
     for mut script in scripts {
         if let Some(bindings) = script.bindings.take() {
             literal_bindings = Some(bindings);
         }
-        bald_args_implicit_directives::apply(common, elf, &mut script)?;
+        bald_args_implicit_directives::apply(common, elf, &mut script, &mut format_selected)?;
         bald_script_wrap::rename_implicit(&mut script, &wrap);
         if let Some(layout) = script.sections.take() {
             if let Some(capture) = &mut provides {

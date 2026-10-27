@@ -100,6 +100,26 @@ _start: mov $7,%edi; mov $60,%eax; syscall
                 self.compare(f'SECTIONS {{ {name} : {{ target = .; *(.tag) }} }}', mode, True,
                              decode=lambda p: META.metadata(p, ['target'], [name]), execute=mode == 'ld')
 
+    def test_lld_segment_spellings_are_script_paths(self):
+        for name in ('rodata-segment', 'ldata-segment', 'rodata-segment=0x400000', 'ldata-segment=0x400000'):
+            (self.work / name).write_text('SECTIONS { . = 0x400000; .text : { *(.text) } } marker = 17;')
+            results = []
+            for tool, output in ((self.work / 'ld.lld', 'candidate'), (reference_lld('ld.lld'), 'reference')):
+                result = self.run_tool([tool, '-T' + name, 'entry.o', '-o', output])
+                self.assertEqual(result.returncode, 0, result.stderr)
+                results.append(META.metadata(self.work / output, ['marker'], ['.text']))
+            self.assertEqual(*results)
+
+    def test_first_raw_format_ignores_later_native_format(self):
+        for name, text in [('first.ld', 'OUTPUT_FORMAT(binary) SECTIONS { .text : { *(.text) } .tag : { *(.tag) } /DISCARD/ : { *(.data .bss .note.GNU-stack) } }'), ('later.ld', 'OUTPUT_FORMAT(elf32-i386)')]:
+            (self.work / name).write_text(text)
+        results = []
+        for tool, output in ((self.work / 'ld.lld', 'candidate'), (reference_lld('ld.lld'), 'reference')):
+            result = self.run_tool([tool, 'entry.o', 'first.ld', 'later.ld', '-o', output])
+            self.assertEqual(result.returncode, 0, result.stderr)
+            results.append((self.work / output).read_bytes())
+        self.assertEqual(*results)
+
     def test_positional_lld_binary_output(self):
         for byte in (7, 19):
             self.compare('OUTPUT_FORMAT(binary) SECTIONS { .text : { *(.text) } '

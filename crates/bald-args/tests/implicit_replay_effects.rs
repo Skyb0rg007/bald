@@ -371,3 +371,20 @@ fn invocation_owned_bindings_reuse_unique_layouts_and_replace_only_live_identiti
         assert!(current.place(second.as_str(), b".text", 6).is_none());
     }
 }
+
+#[test]
+fn positional_raw_format_blocks_later_native_constraints() {
+    let mut args = args(true);
+    args.elf.script.script_targets = vec!["elf64-x86-64".into()];
+    let (_, elf) = apply(
+        &args,
+        vec![
+            format("OUTPUT_FORMAT(binary)", false),
+            format("OUTPUT_FORMAT(elf32-i386)", false),
+        ],
+    )
+    .unwrap()
+    .unwrap();
+    assert!(elf.script.script_targets.is_empty());
+    assert!(elf.optimization.oformat.is_some());
+}
