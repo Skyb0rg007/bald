@@ -496,6 +496,7 @@ pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
         pie: args.elf.output_kind.is_pie(),
         execstack: (args.elf.layout.execstack).or(gnu_stack.map(|stack| stack.exec)),
         missing_stack_note: gnu_stack.and_then(|stack| stack.missing),
+        just_symbols: &args.elf.linking.just_symbols,
         build_id: args.elf.layout.build_id.as_ref(),
         package_metadata: args.elf.layout.package_metadata.as_deref(),
         no_section_headers: args.elf.layout.no_section_headers,

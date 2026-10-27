@@ -204,3 +204,28 @@ fn lld_stack_ignores_missing_notes() {
         ],
     );
 }
+
+/// The x86 feature AND: every regular input counts, retained or not (GNU
+/// ld and ld.lld merge before garbage collection); an unextracted member
+/// and a shared library do not. A `-b binary` blob clears it in GNU ld,
+/// which merges it as an input without properties, but not in ld.lld. A
+/// `--just-symbols` file is an input too: GNU ld merges its notes as an
+/// object's, ld.lld reads none and so clears the AND.
+#[test]
+fn feature_and_counts_the_reference_population() {
+    let Some(t) = fixture() else { return };
+    assert_cases(
+        &t,
+        &[false, true],
+        &[
+            &["cet.o", "bare.o", "--gc-sections"],
+            &["cet.o", "data.o"],
+            &["cet.o", "empty.o"],
+            &["cet.o", "libbare.a"],
+            &["cet.o", "--format=binary", "blob.bin", "--format=default"],
+            &["--format=binary", "blob.bin", "--format=default", "cet.o"],
+            &["cet.o", "--just-symbols=bare.o"],
+            &["cet.o", "--just-symbols=ibt.o"],
+        ],
+    );
+}

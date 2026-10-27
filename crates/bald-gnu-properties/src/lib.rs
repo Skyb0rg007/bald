@@ -1,5 +1,6 @@
 //! `.note.gnu.property` merging and the CET and AArch64 branch-protection
 //! requests that adjust it.
+mod just_symbols;
 mod metadata;
 
 use anyhow::{Result, bail};
@@ -34,28 +35,25 @@ pub fn merge(
     diagnostics: &bald_args_diagnostics::Diagnostics,
     files: &[FileRef<'_>],
     property_inputs: &[InputSectionId],
+    just_symbols: &[String],
     cet: CetOptions,
-    x86: bool,
-    aarch64: bool,
-    lld: bool,
+    target: Target,
 ) -> Result<Vec<GnuProperty>> {
-    // (value, distinct-file count, last file counted) per AND or OR_AND
-    // property.
-    let mut and_props: FxHashMap<u32, (u32, usize, Option<std::num::NonZeroU32>)> =
-        FxHashMap::default();
-    let mut or_and_props: FxHashMap<u32, (u32, usize, Option<std::num::NonZeroU32>)> =
-        FxHashMap::default();
-    let mut or_props: FxHashMap<u32, u32> = FxHashMap::default();
+    let Target { x86, aarch64, lld } = target;
+    let mut merged = Merged::default();
     // Virtual COMMON blocks, appended after the objects, carry no notes.
     let virtual_files = (files.iter().rev())
         .take_while(|file| file.common_storage.is_some())
         .count();
     let files = &files[..files.len() - virtual_files];
-    // A `-b binary` blob (EM_NONE) holds no code: as GNU ld merges only the
-    // target's ELF objects, it neither clears an AND property nor is
-    // reported as lacking one.
+    // A `-b binary` blob (EM_NONE, unlike the IR COMDAT holder Bald makes
+    // no groups) holds no code and is never reported as lacking a property.
+    // GNU ld still merges it as an input without properties, which clears
+    // every AND and OR_AND property; ld.lld merges ELF objects only.
     let has_code = |file: &FileRef<'_>| file.e_machine != 0;
-    let code_files = files.iter().filter(|file| has_code(file)).count();
+    let blob = |file: &FileRef<'_>| file.e_machine == 0 && file.comdat_groups.is_empty();
+    let member = |file: &&FileRef<'_>| has_code(file) || (!lld && blob(file));
+    let code_files = files.iter().filter(member).count();
     // Per-file feature bits, only when a report asks who lacks them.
     let (feature, reports) = feature_reports(cet, x86, aarch64, lld);
     let report = !reports.is_empty();
@@ -75,6 +73,11 @@ pub fn merge(
         (x86 || kind < GNU_PROPERTY_LOPROC)
             && (is_and_property(kind) || is_or_property(kind) || is_or_and_property(kind))
     };
+    // `--just-symbols` files are inputs too: GNU ld merges each one's notes
+    // as an object's (and reports it), ld.lld reads none and counts each as
+    // lacking every feature.
+    let just_symbols = just_symbols::read(just_symbols, lld, four_byte, diagnostics);
+    let code_files = code_files + just_symbols.len();
     let parsed = property_inputs
         .par_iter()
         .map(
@@ -128,25 +131,43 @@ pub fn merge(
                     value,
                 );
             }
-            if aarch64 && kind == GNU_PROPERTY_AARCH64_FEATURE_1_AND {
-                let bits = &mut aarch64_bits[section.file().index()];
-                *bits = Some(bits.unwrap_or(0) | value);
-            } else if is_and_property(kind) {
-                let e = and_props.entry(kind).or_insert((u32::MAX, 0, None));
-                e.0 &= value;
-                count_file(e, fi);
-                if report && kind == feature {
+            match merged.add(fi, kind, value, aarch64) {
+                Contribution::Aarch64(value) => {
+                    let bits = &mut aarch64_bits[section.file().index()];
+                    *bits = Some(bits.unwrap_or(0) | value);
+                }
+                Contribution::And(kind, value) if report && kind == feature => {
                     feature_bits[section.file().index()] |= value;
                 }
-            } else if is_or_and_property(kind) {
-                let e = or_and_props.entry(kind).or_insert((0, 0, None));
-                e.0 |= value;
-                count_file(e, fi);
-            } else if is_or_property(kind) {
-                *or_props.entry(kind).or_insert(0) |= value;
+                _ => {}
             }
         }
     }
+    for (index, (_, properties)) in just_symbols.iter().enumerate() {
+        let fi = std::num::NonZeroU32::new(u32::try_from(files.len() + index + 1)?)
+            .expect("one more than an index");
+        let (mut aarch64_value, mut feature_value) = (None, 0);
+        for &(kind, value) in properties {
+            match merged.add(fi, kind, value, aarch64) {
+                Contribution::Aarch64(value) => {
+                    aarch64_value = Some(aarch64_value.unwrap_or(0) | value);
+                }
+                Contribution::And(kind, value) if kind == feature => feature_value |= value,
+                _ => {}
+            }
+        }
+        if aarch64 {
+            aarch64_bits.push(aarch64_value);
+        }
+        if report {
+            feature_bits.push(feature_value);
+        }
+    }
+    let Merged {
+        and_props,
+        or_and_props,
+        or_props,
+    } = merged;
     let mut props: FxHashMap<u32, u32> = and_props
         .into_iter()
         .chain(or_and_props)
@@ -159,9 +180,10 @@ pub fn merge(
         .chain(or_props)
         .collect();
     if aarch64 {
-        let all = (aarch64_bits.iter().zip(files))
-            .filter(|(_, file)| has_code(file))
-            .try_fold(u32::MAX, |all, (&bits, _)| Some(all & bits?));
+        let objects = (aarch64_bits.iter().zip(files)).filter(|(_, file)| member(file));
+        let all = (objects.map(|(bits, _)| bits))
+            .chain(&aarch64_bits[files.len()..])
+            .try_fold(u32::MAX, |all, &bits| Some(all & bits?));
         if let Some(bits) = all.filter(|&bits| bits != 0 && code_files != 0) {
             props.insert(GNU_PROPERTY_AARCH64_FEATURE_1_AND, bits);
         }
@@ -206,6 +228,7 @@ pub fn merge(
     }
     if report {
         let names = files.iter().map(|file| (file.name, has_code(file)));
+        let names = names.chain(just_symbols.iter().map(|(name, _)| (*name, true)));
         let inputs = (names.zip(feature_bits))
             .filter_map(|((name, code), bits)| code.then_some((name, bits)));
         report_missing(diagnostics, inputs, &reports)?;
@@ -224,6 +247,63 @@ pub fn merge(
     );
     props.sort_unstable(); // the gABI requires ascending pr_type order
     Ok(props)
+}
+
+/// The property spaces that apply and the personality whose reports and
+/// contributor population the merge follows.
+#[derive(Clone, Copy)]
+pub struct Target {
+    /// x86-64 or i386 output.
+    pub x86: bool,
+    /// AArch64 output.
+    pub aarch64: bool,
+    /// ld.lld rather than GNU ld.
+    pub lld: bool,
+}
+
+/// The AND, OR_AND and OR properties merged so far: (value, distinct-file
+/// count, last file counted) for the first two.
+#[derive(Default)]
+struct Merged {
+    and_props: FxHashMap<u32, (u32, usize, Option<std::num::NonZeroU32>)>,
+    or_and_props: FxHashMap<u32, (u32, usize, Option<std::num::NonZeroU32>)>,
+    or_props: FxHashMap<u32, u32>,
+}
+
+/// What an input's property added that its caller tracks per input.
+enum Contribution {
+    /// GNU_PROPERTY_AARCH64_FEATURE_1_AND, merged with build attributes.
+    Aarch64(u32),
+    And(u32, u32),
+    Other,
+}
+
+impl Merged {
+    fn add(
+        &mut self,
+        fi: std::num::NonZeroU32,
+        kind: u32,
+        value: u32,
+        aarch64: bool,
+    ) -> Contribution {
+        if aarch64 && kind == GNU_PROPERTY_AARCH64_FEATURE_1_AND {
+            return Contribution::Aarch64(value);
+        }
+        if is_and_property(kind) {
+            let e = self.and_props.entry(kind).or_insert((u32::MAX, 0, None));
+            e.0 &= value;
+            count_file(e, fi);
+            return Contribution::And(kind, value);
+        }
+        if is_or_and_property(kind) {
+            let e = self.or_and_props.entry(kind).or_insert((0, 0, None));
+            e.0 |= value;
+            count_file(e, fi);
+        } else if is_or_property(kind) {
+            *self.or_props.entry(kind).or_insert(0) |= value;
+        }
+        Contribution::Other
+    }
 }
 
 /// Count file `fi` once towards a property's distinct-file count.

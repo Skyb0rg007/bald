@@ -79,6 +79,7 @@ pub fn bin_finish_options<'opts>(
             bald_elf_types::Arch::X86_64 | bald_elf_types::Arch::X86
         ),
         aarch64: opts.target.arch.is_aarch64(),
+        just_symbols: opts.image.just_symbols,
         sframe_relocation: bald_sframe::start_relocation(opts.target.arch)
             .filter(|_| !opts.image.relocatable && opts.script.sections.is_none()),
         elf32: opts.target.arch.is_32bit(),
