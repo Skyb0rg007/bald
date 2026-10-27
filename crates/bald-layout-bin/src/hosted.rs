@@ -16,7 +16,7 @@ pub fn set_aside(outsecs: &mut OutSecs) -> Vec<HostedInputs> {
         let Some(&section) = outsecs.by_name.get(name) else {
             continue;
         };
-        let osec = &mut outsecs.secs[section.index()];
+        let osec = &mut outsecs.secs[section];
         if osec.size == 0 {
             continue;
         }
@@ -36,7 +36,7 @@ pub fn place_after(bin: &mut Bin<'_>) {
     let mut hosted = std::mem::take(&mut bin.hosted);
     let mut shifts = Vec::new();
     for inputs in &mut hosted {
-        let osec = &mut bin.outsecs.secs[inputs.section.index()];
+        let osec = &mut bin.outsecs.secs[inputs.section];
         inputs.contents = osec.size;
         let shift = align_up(osec.size, inputs.align);
         osec.size = shift + inputs.size;
@@ -68,7 +68,7 @@ fn own_hosts<'a>(
     plans: &'a [ScriptSecPlan],
 ) -> impl Iterator<Item = OutputSectionId> + 'a {
     plans.iter().filter_map(|plan| {
-        let name = &outsecs.secs[plan.out_sec.index()].name;
+        let name = &outsecs.secs[plan.out_sec].name;
         plan.items
             .iter()
             .any(|item| matches!(item, ScriptItem::Synthetic { name: n } if **n == **name))
@@ -81,14 +81,14 @@ fn own_hosts<'a>(
 pub fn clear_own(outsecs: &mut OutSecs, plans: &[ScriptSecPlan]) {
     let own: Vec<OutputSectionId> = own_hosts(outsecs, plans).collect();
     for section in own {
-        outsecs.secs[section.index()].size = 0;
+        outsecs.secs[section].size = 0;
     }
 }
 
 /// The sizes of the linker's contents in those sections so far.
 pub fn own_contents(outsecs: &OutSecs, plans: &[ScriptSecPlan]) -> Vec<(OutputSectionId, u64)> {
     own_hosts(outsecs, plans)
-        .map(|section| (section, outsecs.secs[section.index()].size))
+        .map(|section| (section, outsecs.secs[section].size))
         .collect()
 }
 
@@ -96,6 +96,6 @@ pub fn own_contents(outsecs: &OutSecs, plans: &[ScriptSecPlan]) -> Vec<(OutputSe
 /// the walk sizes them again around the contents.
 pub fn restore_own(outsecs: &mut OutSecs, own: Vec<(OutputSectionId, u64)>) {
     for (section, size) in own {
-        outsecs.secs[section.index()].size = size;
+        outsecs.secs[section].size = size;
     }
 }

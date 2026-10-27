@@ -45,6 +45,10 @@ impl<'a> TopParser for Parser<'a> {
                     self.expect("{")?;
                     acc.saw_sections = true;
                     self.sections_body(&mut acc.commands)?;
+                    // LLD recognizes INSERT only as the immediate SECTIONS trailer.
+                    if self.st.lld && self.eat("INSERT") {
+                        parse_insert(self, acc)?;
+                    }
                 }
                 // lld's: descriptions that replace SECTIONS' own of the same
                 // name, or join the built-in layout when there is none.
@@ -126,7 +130,7 @@ impl<'a> TopParser for Parser<'a> {
                     acc.sane_expr |= parse_ld_feature(self)?;
                 }
                 // The opposite: leave them for whoever loads the library.
-                "INHIBIT_COMMON_ALLOCATION" => {
+                "INHIBIT_COMMON_ALLOCATION" if !self.st.lld => {
                     acc.script.inhibit_common = true;
                     self.eat(";");
                 }
@@ -152,7 +156,7 @@ impl<'a> TopParser for Parser<'a> {
                     acc.commands.push(Command::Assign(a));
                     self.assignment_end()?;
                 }
-                "INSERT" => parse_insert(self, acc)?,
+                "INSERT" if !self.st.lld => parse_insert(self, acc)?,
                 "MEMORY" => parse_memory(self, acc)?,
                 "PHDRS" => parse_phdrs(self, acc)?,
                 "INCLUDE" => parse_top_include(self, acc)?,
@@ -259,8 +263,8 @@ impl<'a> TopParser for Parser<'a> {
         loop {
             self.skip_ws();
             if self.eat(")") {
-                if !self.st.lld && as_needed && out.len() == first {
-                    return Err("AS_NEEDED requires an input filename".into());
+                if !self.st.lld && out.len() == first {
+                    return Err("INPUT, GROUP and AS_NEEDED require an input filename".into());
                 }
                 return Ok(());
             }
@@ -318,7 +322,7 @@ impl<'a> TopParser for Parser<'a> {
                 return Ok(());
             }
             if self.eat(";") {
-                continue;
+                return Err("unexpected standalone `;` inside SECTIONS".into());
             }
             if self.pos >= self.src.len() {
                 return Err("unterminated SECTIONS block".into());
@@ -493,6 +497,8 @@ impl<'a> TopParser for Parser<'a> {
                             self.st.lld,
                             self.st.pages,
                             self.st.default_max_page_size,
+                            &self.st.fill_regions,
+                            &self.st.fill_aliases,
                         )?;
                         sec.type_expression = deferred.then(|| Box::new(expression));
                         value

@@ -63,7 +63,7 @@ pub fn plan<'link>(
     }
     let mut next_map = first_map;
     for plan in plans.iter_mut() {
-        if outsecs[plan.out_sec.index()].is_nobits() {
+        if outsecs[plan.out_sec].is_nobits() {
             continue;
         }
         let mut classes: FxHashMap<(u64, u64, u64), usize> = FxHashMap::default();
@@ -135,7 +135,7 @@ pub fn plan<'link>(
                 placement.set_merge_map(MergeMapId::from_usize_unchecked(next_map));
                 next_map += 1;
             }
-            outsecs[plan.out_sec.index()].inputs |= 2;
+            outsecs[plan.out_sec].inputs.add_merged();
             plan.address_sensitive = true;
             plan.items[item] = ScriptItem::Merged {
                 block: u32::try_from(blocks.len())
@@ -430,7 +430,7 @@ pub fn finish<'link>(
                     .iter()
                     .map(|w| shifted(*w, base))
                     .collect::<Result<_>>()?;
-                let size = outsecs[block.out_sec.index()].size;
+                let size = outsecs[block.out_sec].size;
                 Some((merge_writes.push_group(block.out_sec, writes, size)?, first))
             }
             _ => None,
@@ -475,7 +475,7 @@ pub fn rebase<'link>(
         if let Some((group, first)) = block.group {
             let first = u32::try_from(base + u64::from(first))
                 .internal_context("internal error: merged block offset overflows")?;
-            merge_writes.move_group(group, first, outsecs[block.out_sec.index()].size)?;
+            merge_writes.move_group(group, first, outsecs[block.out_sec].size)?;
         }
     }
     Ok(())

@@ -399,7 +399,7 @@ pub fn write(
         })
         .collect::<Result<Vec<_>>>()?;
     starts.extend(plan.synthetic.iter().enumerate().map(|(index, fde)| {
-        let start = outsecs[fde.section.index()].addr + fde.offset;
+        let start = outsecs[fde.section].addr + fde.offset;
         (start, plan.fdes.len() + index)
     }));
     starts.par_sort_unstable();
@@ -408,7 +408,7 @@ pub fn write(
     }
     let be = plan.big_endian;
     let u32_bytes = |v: u32| if be { v.to_be_bytes() } else { v.to_le_bytes() };
-    let base = section.offset as usize;
+    let base = section.offset.get() as usize;
     let table = &mut out[base..base + plan.size() as usize];
     let synthetic_fres = plan.synthetic.iter().map(|fde| fde.fres.len() as u32 / 3);
     let num_fres =

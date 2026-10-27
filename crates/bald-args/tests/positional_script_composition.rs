@@ -36,6 +36,13 @@ fn positional_layouts_compose_with_explicit_layouts_in_document_order() {
                     Some(OsStr::new(program)),
                 );
                 std::fs::remove_file(&path).unwrap();
+                if program == "ld.lld" && first == "before = 7; INSERT AFTER .text;" {
+                    assert!(
+                        result.is_err(),
+                        "LLD requires INSERT immediately after SECTIONS"
+                    );
+                    continue;
+                }
                 let ControlFlow::Continue(mut args) = result.unwrap() else {
                     panic!("unexpected informational option")
                 };

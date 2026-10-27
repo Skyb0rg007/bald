@@ -8,6 +8,7 @@
 //! each atom is and how much room it has, which names other objects can
 //! see, and where the import slots are.
 
+use bald_id::NonMaxU32;
 use bald_macho_incr_slots_state::{local_slots, objc_slots, selector_refs};
 
 /// The state of the image whose `LC_UUID` is `uuid`.
@@ -52,8 +53,9 @@ pub struct SectionState {
 pub struct GlobalState {
     pub name: String,
     pub addr: u64,
-    /// The defining object, or `u32::MAX` for a linker-made definition.
-    pub definer: u32,
+    /// The defining object, or None for a linker-made definition (stored
+    /// as `u32::MAX`).
+    pub definer: Option<NonMaxU32>,
     pub flags: u8,
 }
 
@@ -209,13 +211,14 @@ impl IncrState {
         for (index, global) in globals_sorted.iter().enumerate() {
             globals.extend_from_slice(&name(&global.name));
             globals.extend_from_slice(&global.addr.to_le_bytes());
-            globals.extend_from_slice(&global.definer.to_le_bytes());
+            globals.extend_from_slice(&NonMaxU32::encode(global.definer).to_le_bytes());
             globals.extend_from_slice(&u32::from(global.flags).to_le_bytes());
             globals.extend_from_slice(&users[index].to_le_bytes());
             globals.extend_from_slice(&copies[index].0.to_le_bytes());
             globals.extend_from_slice(&copies[index].1.to_le_bytes());
             globals.extend_from_slice(&0u32.to_le_bytes());
-            if let Some(list) = defines.get_mut(global.definer as usize) {
+            if let Some(list) = (global.definer).and_then(|object| defines.get_mut(object.index()))
+            {
                 list.push(index as u32);
             }
         }
@@ -376,8 +379,7 @@ impl IncrState {
 
     /// Replace the state at `path` atomically.
     pub fn save(&self, path: &std::path::Path) -> Option<()> {
-        use std::io::Write as _;
-        bald_atomic_write::replace_with(path, |file| file.write_all(&self.encode())).ok()
+        bald_atomic_write::replace(path, &self.encode()).ok()
     }
 }
 
@@ -413,7 +415,7 @@ pub struct StateView<'a> {
 pub struct Global<'a> {
     pub name: &'a str,
     pub addr: u64,
-    pub definer: u32,
+    pub definer: Option<NonMaxU32>,
     pub flags: u8,
 }
 
@@ -573,7 +575,7 @@ impl<'a> StateView<'a> {
         Global {
             name: self.name(record),
             addr: u64_at(record, 8),
-            definer: u32_at(record, 16),
+            definer: NonMaxU32::new(u32_at(record, 16)),
             flags: u32_at(record, 20) as u8,
         }
     }
@@ -805,9 +807,7 @@ impl<'a> StateView<'a> {
 
 /// Where the state for the relink cache at `cache` lives.
 pub fn path_beside(cache: &std::path::Path) -> std::path::PathBuf {
-    let mut path = cache.as_os_str().to_owned();
-    path.push(".macho-incremental");
-    path.into()
+    bald_input_cache_io::side_file(cache, ".macho-incremental")
 }
 
 /// The key of an atom: a hash of the bytes naming it.

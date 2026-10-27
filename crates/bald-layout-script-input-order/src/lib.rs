@@ -330,7 +330,7 @@ pub fn order(
                             .any(|input| input.name == *name && input.size != 0) =>
                     {
                         if name.starts_with(b".note") && *name != b".note.gnu.property" {
-                            outsecs[plan.out_sec.index()].sh_type = if data {
+                            outsecs[plan.out_sec].sh_type = if data {
                                 bald_elf_types::SHT_PROGBITS
                             } else {
                                 bald_elf_types::SHT_NOTE
@@ -360,7 +360,7 @@ fn remember_types(
     outsecs: &mut [bald_layout_merge_types::OutputSection],
 ) {
     for plan in plans.iter().filter(|plan| plan.metadata_input_available()) {
-        let output = &mut outsecs[plan.out_sec.index()];
+        let output = &mut outsecs[plan.out_sec];
         let mut data = false;
         let kind = plan
             .items

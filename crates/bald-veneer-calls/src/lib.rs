@@ -4,6 +4,7 @@
 use bald_elf_arm::branch::{place_state, thunk_target};
 use bald_elf_arm::{R_ARM_CALL, R_ARM_JUMP24, R_ARM_PC24, R_ARM_PLT32};
 use bald_elf_types::{R_AARCH64_CALL26, R_AARCH64_JUMP26, SHF_EXECINSTR, STT_FUNC, STT_GNU_IFUNC};
+use bald_id::NonMaxU32;
 use bald_input_types::{FileRef, GlobalId, SymbolId, SymbolValue};
 use bald_layout_merge_types::{OutputSection, OutputSectionId};
 use bald_layout_placement::{DROPPED, EH_FRAME_SEC, MERGE_SEC, Placement};
@@ -35,6 +36,7 @@ pub struct VeneerLayout<'view, 'link> {
     /// An aarch64 BTI image: a veneer's `br x16` needs a landing pad at its
     /// target (see `bald-veneer-pads`).
     pub bti: bool,
+    pub lld: bool,
 }
 
 impl VeneerLayout<'_, '_> {
@@ -68,7 +70,7 @@ impl VeneerLayout<'_, '_> {
                     .max()
             })
             .max()
-            .unwrap_or(self.outsecs[output.index()].size)
+            .unwrap_or(self.outsecs[output].size)
     }
 
     /// The architecture, as a diagnostic names it.
@@ -189,7 +191,7 @@ impl<'view, 'link> WeakPlt<'view, 'link> {
             .resolution
             .globals
             .get(global.index())?
-            .is_undefined_weak()
+            .is_unbound_weak()
         {
             return None;
         }
@@ -230,7 +232,7 @@ pub fn file_calls(
                     .out_sec
                     .output_section()
                     .expect("non-output placements were filtered above");
-                let osec = &layout.outsecs[out_sec.index()];
+                let osec = &layout.outsecs[out_sec];
                 if osec.flags & SHF_EXECINSTR == 0 {
                     continue;
                 }
@@ -296,13 +298,15 @@ pub fn file_calls(
                         };
                         let origin = (u32::try_from(shndx).ok())
                             .zip(u32::try_from(rela.r_offset).ok())
-                            .zip(u32::try_from(sym).ok().filter(|&sym| sym != u32::MAX))
+                            .zip(u32::try_from(sym).ok().and_then(NonMaxU32::new))
                             .zip(i32::try_from(rela.r_addend).ok())
-                            .map_or(Origin::UNKNOWN, |(((shndx, at), sym), addend)| Origin {
-                                shndx,
-                                at,
-                                sym,
-                                addend,
+                            .map_or(Origin::UNKNOWN, |(((shndx, at), sym), addend)| {
+                                Origin::Known {
+                                    shndx,
+                                    at,
+                                    sym,
+                                    addend,
+                                }
                             });
                         calls(Call {
                             index: 0,
@@ -316,6 +320,19 @@ pub fn file_calls(
                     let Some(mut value) = values.get(sym).and_then(|value| value.get()) else {
                         continue;
                     };
+                    // An ignored strong LLD branch targets the next instruction,
+                    // so it cannot need a range or interworking thunk.
+                    if value == 0
+                        && layout.lld
+                        && sym >= obj.first_global
+                        && layout.resolution.is_some_and(|resolution| {
+                            let g = resolution.file_globals[file_idx][sym - obj.first_global];
+                            let g = &resolution.globals[g.index()];
+                            g.is_undefined_weak() && !g.is_unbound_weak()
+                        })
+                    {
+                        continue;
+                    }
                     // ARM keeps its pipeline bias for a PLT entry too.
                     let plt = layout.shared_plt.zip(sym.checked_sub(obj.first_global));
                     let plt = plt.and_then(|(plt, at)| plt.entry(layout.outsecs, file_idx, at));
@@ -336,10 +353,7 @@ pub fn file_calls(
                         && sym >= obj.first_global
                         && layout.resolution.is_some_and(|resolution| {
                             let global = resolution.file_globals[file_idx][sym - obj.first_global];
-                            matches!(
-                                resolution.globals[global.index()].def,
-                                bald_resolve_types::Definition::WeakUndef
-                            )
+                            resolution.globals[global.index()].is_unbound_weak()
                         });
                     let Some(target) =
                         thunk_target(arm, rela.rtype(), value, rela.r_addend, place, undef_weak)

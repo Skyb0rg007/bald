@@ -191,7 +191,7 @@ pub fn finish<'link>(
     // each nonzero definition-file field independently. Thus a definition
     // reserve can replace `--stack` while an omitted commit keeps the command
     // line's commit, and VERSION 0.5 changes only the minor component.
-    let mut header = bald_pe_gnu_defaults::header(pe_args, machine, &objects, strip_all);
+    let mut header = bald_pe_gnu_defaults::header(pe_args, machine, &objects, strip_all, ld_lld);
     // `.drectve` /SUBSYSTEM and /STACK replace the command line's; a
     // subsystem version sets the OS version too.
     if let Some(version) = settings.subsystem_version {
@@ -339,7 +339,7 @@ pub fn finish<'link>(
         // A 32-bit image has no 64-bit address space to randomize in.
         high_entropy_va: pe_args.high_entropy_va && !i386,
         file_characteristics: lld_options::file_characteristics(pe_args) | header.characteristics,
-        dll_characteristics: lld_options::dll_characteristics(pe_args, dll),
+        dll_characteristics: lld_options::dll_characteristics(pe_args, dll, ld_lld),
         checksum: release,
         repro: pe_args.repro,
         function_pad_min,
@@ -351,18 +351,19 @@ pub fn finish<'link>(
         .then_some(pe_args.force_multiple),
         order: pe_args.order.clone(),
         separate_debug_directory: pe_args.no_dbg_dir_merge,
-        // GNU ld's `--build-id` writes the record lld-link's /BUILD-ID does.
-        build_id: pe_args.build_id || (!pe_args.lld_link && gnu_build_id.is_some()),
-        build_id_guid: gnu_build_id.flatten().filter(|_| !pe_args.lld_link),
-        gnu_debug_directory: !pe_args.lld_link,
-        debug_record: pe_args.lld_link && pe_args.debug_directory,
+        build_id: pe_args.build_id || (!pe_args.lld_link && !ld_lld && gnu_build_id.is_some()),
+        build_id_guid: gnu_build_id
+            .flatten()
+            .filter(|_| !pe_args.lld_link && !ld_lld),
+        gnu_debug_directory: !pe_args.lld_link && !ld_lld,
+        debug_record: ld_lld || (pe_args.lld_link && pe_args.debug_directory),
         require_entry: pe_args.lld_link && !pe_args.no_entry,
         call_graph_profile_sort: pe_args.call_graph_profile_sort,
         call_graph_order: pe_args.call_graph_order.clone(),
         guard_cf: pe_args.guard_cf,
         // lld-link's: on for x86 unless MinGW (GNU ld writes no table).
         safe_seh: i386 && pe_args.lld_link && pe_args.safe_seh.unwrap_or(!pe_args.lld_mingw),
-        gnu_symbols: !pe_args.lld_link,
+        gnu_symbols: !pe_args.lld_link && !ld_lld,
         gnu_ld: !pe_args.lld_link && !ld_lld,
         // GNU ld's unless `-s`; lld-link's with /DEBUG:DWARF or SYMTAB.
         coff_symbols: if pe_args.lld_link {
@@ -487,15 +488,14 @@ pub fn finish<'link>(
     };
     // Windows application links and Linux COFF benchmarks support bounded
     // overlap. Chromium-sized images regressed in native trials, so keep
-    // their established late-write path.
+    // their established late-write path. Without a PDB, the image is
+    // written while the next patch's state is recorded.
     const MAX_PARALLEL_IMAGE_BYTES: usize = 256 * 1024 * 1024;
     let overlap_image = cfg!(any(windows, target_os = "linux"))
         && rayon::current_num_threads() > 1
         && conventional(output, &["exe", "dll"])
-        && pe_args
-            .pdb
-            .as_ref()
-            .is_some_and(|path| conventional(path, &["pdb"]));
+        && (pe_args.pdb.as_ref())
+            .map_or(opts.incremental_record, |path| conventional(path, &["pdb"]));
     let write_image = |image: &[u8]| {
         bald_output_io::write_fresh_file(
             output,
@@ -555,7 +555,9 @@ pub fn finish<'link>(
                 link_with_pdb_output_timed(&objects, &imports, &opts, timer, &mut write_pdb)?
             }
         } else {
-            link_with_pdb_timed(&objects, &imports, &opts, timer)?
+            let image: &bald_pe_write_link::ImageWriter<'_> = &write_image;
+            let image = overlap_image.then_some((image, MAX_PARALLEL_IMAGE_BYTES));
+            link_with_pdb_timed(&objects, &imports, &opts, timer, image)?
         })
     })?;
     timer.phase("pe-link");
@@ -661,24 +663,22 @@ pub fn finish<'link>(
             .cache_recorder()
             .record_code_root(opts.incremental_generation);
     }
-    let packed = linked.incremental_state.as_deref().is_some_and(|bytes| {
-        match relink_files::save_state(
-            input_context,
-            bytes,
-            linked.incremental_uses.as_ref(),
-            linked.incremental.as_deref(),
-        ) {
-            Ok(packed) => packed,
-            Err(why) => {
-                diagnostics.warn(format_args!("{why}"));
-                false
-            }
+    // The next patch's state is written once the build is released.
+    let (state, uses, patch) = (
+        linked.incremental_state,
+        linked.incremental_uses,
+        linked.incremental,
+    );
+    let retain = patch.is_some();
+    input_context.defer_before_cache(move |context| {
+        let saved = state
+            .as_deref()
+            .map(|b| relink_files::save_state(context, b, uses.as_ref(), patch.as_deref()));
+        if let (Some(bytes), None | Some(Ok(false) | Err(_))) = (&patch, saved) {
+            relink_files::save_patch(context, bytes);
         }
     });
-    if let Some(bytes) = &linked.incremental {
-        if !packed {
-            relink_files::save_patch(input_context, bytes);
-        }
+    if retain {
         // Once committed, keep the outputs for a relink after rustc deletes them.
         if let Some(cache) = input_context.cache_read().cache_path() {
             let (output, pdb, cache) = (
@@ -694,7 +694,6 @@ pub fn finish<'link>(
     timer.phase("pe-write");
     Ok(())
 }
-
 /// A COFF object of one section, `.CRT$XCV` (after the C++ initializers'
 /// `.CRT$XCU`, before the table's end), of 32 null entries.
 fn spare_initializers(machine: u16) -> Vec<u8> {

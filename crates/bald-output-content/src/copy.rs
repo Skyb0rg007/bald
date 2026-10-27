@@ -163,11 +163,11 @@ impl MergeWriter<'_> {
     fn write(self, split: bool) {
         let split_chunk = split.then_some(4096usize);
         self.groups.par_iter().for_each(|group| {
-            let output_section = &self.outsecs[group.outsec.index()];
+            let output_section = &self.outsecs[group.outsec];
             if output_section.flags & SHF_COMPRESSED != 0 {
                 return;
             }
-            let base = self.validated.offset(output_section.offset);
+            let base = self.validated.offset(output_section.offset.get());
             let compare = self.compare_metadata && output_section.flags & SHF_ALLOC == 0;
             let write_chunk = |writes: &[MergeWrite<'_>]| {
                 for write in writes {
@@ -290,13 +290,13 @@ impl OrderedCopy<'_, '_, '_> {
         let first_chunk = self
             .writer
             .validated
-            .offset(output_section.offset)
+            .offset(output_section.offset.get())
             .div_ceil(DIGEST_CHUNK)
             .max(1);
         let end_chunk = (self
             .writer
             .validated
-            .offset(output_section.offset + output_section.size)
+            .offset((output_section.offset + output_section.size).get())
             / DIGEST_CHUNK)
             .min(digest.boundary_chunk);
         hash_missing_chunks(
@@ -391,7 +391,7 @@ pub(super) fn run<'a>(
         // code-fill pass over bytes the jobs just wrote.
         let arch = layout.relocation.arch;
         request.plan.spans.par_iter().for_each(|span| {
-            let section = &layout.relocation.outsecs[span.output_section.index()];
+            let section = &layout.relocation.outsecs[span.output_section];
             let code = (section.flags & SHF_EXECINSTR != 0).then_some(arch);
             let range = span.range();
             let jobs = &request.plan.jobs[range.clone()];
@@ -517,7 +517,7 @@ fn run_fresh<'link>(
                     .internal_context("internal error: fresh copy-job output range overflows")?;
                 let job = Job {
                     section: section_id,
-                    output: writer.validated.range(output_offset, size)?,
+                    output: writer.validated.range(output_offset.get(), size)?,
                     addr: output_section
                         .addr
                         .checked_add(placement.offset)
@@ -525,7 +525,7 @@ fn run_fresh<'link>(
                 };
                 if record {
                     let section = SectionId::from_usize_unchecked(section_index);
-                    file_jobs.push(SectionCopyRecord::new(section, output_offset, size));
+                    file_jobs.push(SectionCopyRecord::new(section, output_offset.get(), size));
                     file_dels.extend(
                         writer
                             .layout

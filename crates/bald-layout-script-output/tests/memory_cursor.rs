@@ -1,3 +1,5 @@
+use bald_address_domains::FileOffset;
+use bald_address_domains::Lma;
 use bald_layout_merge_types::{OutputSection, OutputSectionId};
 use bald_layout_script_output::{data_writes, write_relocatable_bytes};
 use bald_layout_script_state::{EmptySections, ObjSym, ScriptSymbols};
@@ -72,13 +74,13 @@ fn fixture(lld: bool) -> (Sections, Vec<OutputSection>, Vec<ScriptDataSite>) {
         size: 40,
         entsize: 0,
         addr: 0x700007,
-        lma: 0x800000,
-        offset: 0,
+        lma: Lma::new(0x800000),
+        offset: FileOffset::new(0),
         rank: 0,
-        inputs: 1,
+        inputs: bald_output_section_bits::HostedInputs::ORDINARY,
         script_name_primary: true,
-        backend_metadata: 0,
-        script_input_policy: 0,
+        backend_metadata: bald_output_section_bits::BackendMetadata::NONE,
+        script_input_policy: bald_output_section_bits::ScriptInputPolicy::NONE,
     };
     let sites = (0..5)
         .map(|id| {

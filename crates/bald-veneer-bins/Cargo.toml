@@ -8,6 +8,7 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-id = { path = "../bald-id" }
 bald-layout-merge-types = { path = "../bald-layout-merge-types" }
 bald-parallel-write = { path = "../bald-parallel-write" }
 rayon.workspace = true

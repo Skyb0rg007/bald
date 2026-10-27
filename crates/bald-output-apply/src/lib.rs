@@ -319,13 +319,13 @@ fn apply_relocations_loop<
         && layout.arch == Arch::X86_64
         && shared_dyn.is_none();
     // Dynamic executables route undefined weak calls through the PLT.
-    // ARM unwind data can also name a personality routine's PLT.
+    // ARM unwind data and AArch64 PLT32 data can also name a PLT entry.
     let weak_calls = layout
         .dynamic
         .as_ref()
         .is_some_and(|dynamic| !dynamic.shared)
         && obj.sections[shndx].sh_flags
-            & if ARM {
+            & if ARM || A64 {
                 bald_elf_types::SHF_ALLOC
             } else {
                 bald_elf_types::SHF_EXECINSTR
@@ -593,10 +593,22 @@ fn apply_relocations_loop<
         {
             // Like B/BL, an unresolved weak branch falls through when no
             // PLT entry can bind it. This matches lld's P+4 treatment.
-            let displacement = if s == 0
-                && bald_output_apply_routing::undefined_weak(obj, resolution, job, sym_idx)
-                    .is_some()
-            {
+            let unresolved = (s == 0 && sym_idx >= obj.first_global)
+                .then(|| {
+                    let g = resolution.file_globals[job.section.file().index()]
+                        [sym_idx - obj.first_global];
+                    &resolution.globals[g.index()]
+                })
+                .filter(|g| g.is_undefined_weak());
+            if !layout.lld && unresolved.is_some_and(|g| !g.is_unbound_weak()) {
+                return Err(reloc_err(
+                    obj,
+                    rtype,
+                    sym_idx,
+                    "conditional branch to undefined symbol not allowed",
+                ));
+            }
+            let displacement = if unresolved.is_some() {
                 4
             } else {
                 s.wrapping_add(a).wrapping_sub(p)

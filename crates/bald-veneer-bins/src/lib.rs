@@ -1,6 +1,7 @@
 //! Branch sites bucketed by output section and address, so that each thunk
 //! group scans only the calls of its own batch rather than every call.
 
+use bald_id::NonMaxU32;
 use bald_layout_merge_types::{OutputSection, OutputSectionId};
 use rayon::prelude::*;
 
@@ -22,64 +23,59 @@ pub struct Call {
 
 /// Where an aarch64 branch comes from, so that routing can find it again in
 /// another layout without walking every relocation.
-#[derive(Clone, Copy)]
-pub struct Origin {
-    pub shndx: u32,
-    /// The relocation's offset in its input section.
-    pub at: u32,
-    pub sym: u32,
-    pub addend: i32,
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Origin {
+    Known {
+        shndx: u32,
+        /// The relocation's offset in its input section.
+        at: u32,
+        sym: NonMaxU32,
+        addend: i32,
+    },
+    /// A branch routing must find by walking the relocations.
+    Unknown(Unknown),
 }
 
-impl Origin {
-    /// A branch routing must find by walking the relocations.
-    pub const UNKNOWN: Self = Self {
-        shndx: 0,
-        at: 0,
-        sym: u32::MAX,
-        addend: 0,
-    };
-
-    /// An ARM-state branch (BL, BLX or B), whose origin is not known
-    /// either, and which reaches twice as far as a Thumb one.
-    pub const UNKNOWN_WIDE: Self = Self {
-        addend: 1,
-        ..Self::UNKNOWN
-    };
-
+/// What is known of a branch whose relocation routing must find again.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Unknown {
+    Branch,
+    /// An ARM-state branch (BL, BLX or B), which reaches twice as far as a
+    /// Thumb one.
+    Wide,
     /// A PowerPC64 TOC interworking call needs a thunk at every distance.
-    pub const UNKNOWN_FORCED: Self = Self {
-        addend: 2,
-        ..Self::UNKNOWN
-    };
-
-    pub const UNKNOWN_SHORT: Self = Self {
-        addend: 3,
-        ..Self::UNKNOWN
-    };
-
+    Forced,
+    /// A Thumb conditional branch.
+    ArmShort,
     /// A PowerPC64 conditional branch has a signed 16-bit displacement.
-    pub const UNKNOWN_PPC64_SHORT: Self = Self {
-        addend: 4,
-        ..Self::UNKNOWN
-    };
+    Ppc64Short,
+}
+
+// The unknown kinds fill the never-`u32::MAX` symbol's niche, as the old
+// sentinel symbol did.
+const _: [(); 16] = [(); std::mem::size_of::<Origin>()];
+
+impl Origin {
+    pub const UNKNOWN: Self = Self::Unknown(Unknown::Branch);
+    pub const UNKNOWN_WIDE: Self = Self::Unknown(Unknown::Wide);
+    pub const UNKNOWN_FORCED: Self = Self::Unknown(Unknown::Forced);
+    pub const UNKNOWN_SHORT: Self = Self::Unknown(Unknown::ArmShort);
+    pub const UNKNOWN_PPC64_SHORT: Self = Self::Unknown(Unknown::Ppc64Short);
 
     #[inline]
     pub fn conditional_range(self) -> Option<i64> {
-        if self.addend.wrapping_sub(3) as u64 > 1 || self.known() {
-            return None;
+        match self {
+            Self::Unknown(Unknown::ArmShort) => Some(ARM_CONDITIONAL_RANGE),
+            Self::Unknown(Unknown::Ppc64Short) => Some(PPC64_CONDITIONAL_RANGE),
+            Self::Known { .. }
+            | Self::Unknown(Unknown::Branch | Unknown::Wide | Unknown::Forced) => None,
         }
-        Some(if self.addend == 3 {
-            ARM_CONDITIONAL_RANGE
-        } else {
-            PPC64_CONDITIONAL_RANGE
-        })
     }
 
     #[inline]
     #[must_use]
     pub fn known(self) -> bool {
-        self.sym != u32::MAX
+        matches!(self, Self::Known { .. })
     }
 }
 
@@ -94,13 +90,13 @@ impl Call {
     #[must_use]
     pub fn in_reach(&self, range: i64) -> bool {
         let o = self.origin;
-        if !o.known() && o.addend == Origin::UNKNOWN_FORCED.addend {
+        if o == Origin::UNKNOWN_FORCED {
             return false;
         }
         let range = o
             .conditional_range()
             .map_or(range, |short| range.min(short));
-        let wide = !o.known() && o.addend == Origin::UNKNOWN_WIDE.addend;
+        let wide = o == Origin::UNKNOWN_WIDE;
         let (back, ahead) = if wide {
             (2 * range + 56, 2 * range + 68)
         } else {
@@ -172,13 +168,13 @@ impl Bins {
         let mut bins = 0usize;
         for (rank, output) in outputs.iter().enumerate() {
             ranks[output.index()] = rank as u32;
-            let count = (outsecs[output.index()].size >> SHIFT) as usize + 1;
+            let count = (outsecs[*output].size >> SHIFT) as usize + 1;
             runs.push((bins, count));
             bins += count;
         }
         let bin = |call: &Call| {
             let (first, count) = runs[ranks[call.out_sec.index()] as usize];
-            let offset = call.site.wrapping_sub(outsecs[call.out_sec.index()].addr);
+            let offset = call.site.wrapping_sub(outsecs[call.out_sec].addr);
             first + ((offset >> SHIFT) as usize).min(count - 1)
         };
         let mut bases = Vec::with_capacity(by_file.len() + 1);

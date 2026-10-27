@@ -11,7 +11,6 @@ pub struct Plan {
 
 #[derive(Clone, Copy)]
 pub struct AtomOptions<'a> {
-    pub reuse: Option<&'a bald_relink_reuse::Session>,
     pub icf: IcfMode,
     /// Exported targets may be rebound by dyld even when defined strongly.
     pub flat_namespace: bool,
@@ -116,13 +115,7 @@ pub fn plan(
     let (mut folds, live) = rayon::join(
         || {
             let mut folds = if opts.icf.folds_code() {
-                bald_macho_icf::compute_reusing(
-                    objects_view,
-                    opts.icf,
-                    object_names,
-                    opts.flat_namespace,
-                    opts.reuse,
-                )
+                bald_macho_icf::compute(objects_view, opts.icf, object_names, opts.flat_namespace)
             } else {
                 Folds::default()
             };
@@ -172,44 +165,14 @@ pub fn plan(
                     (globals.all || globals.exported.is_some_and(|keep| keep(alias.as_bytes())))
                         .then_some(alias.as_bytes())
                 }));
-                let build = || {
-                    bald_macho_live::compute_reusing(
-                        objects_view,
-                        &roots,
-                        globals,
-                        (names, object_names),
-                        edges,
-                        !opts.why_live.is_empty(),
-                        opts.reuse,
-                        opts.aliases,
-                    )
-                };
-                // A cold link has no retained graph to prove. In particular,
-                // do not hash all symbols and relocations just to discard the key.
-                let Some(reuse) = opts.reuse else {
-                    return Some(build());
-                };
-                // The graph key already proves every definition. Key the
-                // export policy rather than formatting all expanded names.
-                let policy = format!(
-                    "{roots:?}|{dylib}|{:?}|{:?}|{}|{}|{:?}",
-                    opts.exported,
-                    opts.unexported,
+                Some(bald_macho_live::compute_rooted(
+                    objects_view,
+                    &roots,
+                    globals,
+                    (names, object_names),
+                    edges,
                     !opts.why_live.is_empty(),
-                    names.len(),
-                    opts.aliases
-                );
-                let key = bald_macho_graph_key::key(objects_view, policy.as_bytes(), false);
-                let shape: Vec<_> = objects_view
-                    .iter()
-                    .map(|object| object.sections.len())
-                    .collect();
-                Some(bald_macho_live_state::LiveSections::retained(
-                    Some(reuse),
-                    key,
-                    &shape,
-                    names.len(),
-                    build,
+                    opts.aliases,
                 ))
             }
             None if !opts.dead_strip => {

@@ -1,4 +1,5 @@
 //! Existing object/member constructors shared by input expansion.
+pub mod kind;
 use anyhow::Result;
 use bald_input_binary_object::binary_object;
 use bald_input_cache_format::Key;

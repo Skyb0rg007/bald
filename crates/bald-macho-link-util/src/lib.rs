@@ -1,5 +1,5 @@
 use anyhow::{Result, bail};
-use bald_binary_read::{FixedRecord, read_u32_le};
+use bald_binary_read::FixedRecord;
 use bald_error::InternalErrorExt as _;
 use bald_macho_chain_encoding::Auth;
 use bald_macho_core::{Def, MachoPlacements, OutSec, SegOut};
@@ -10,7 +10,7 @@ use bald_macho_loh::import_ord;
 use bald_macho_names::{NameId, NameTable, ObjectNames};
 use bald_macho_types::{
     ARM64_RELOC_AUTHENTICATED_POINTER, ARM64_RELOC_SUBTRACTOR, ARM64_RELOC_UNSIGNED,
-    CPU_TYPE_X86_64, LC_UUID, RelocationInfo, S_THREAD_LOCAL_VARIABLES, X86_64_RELOC_SUBTRACTOR,
+    CPU_TYPE_X86_64, RelocationInfo, S_THREAD_LOCAL_VARIABLES, X86_64_RELOC_SUBTRACTOR,
 };
 use rayon::prelude::*;
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -88,28 +88,6 @@ fn auth_and_addend(
     }
     let field = relocation_field(obj.section_bytes(sec), r.r_address as usize)?.u64_le::<0>();
     Ok(Some(bald_macho_chain_encoding::decode_auth(field)))
-}
-
-/// Byte offset of the 16-byte payload of the LC_UUID load command.
-///
-/// Walks the commands rather than trusting a computed position: the command
-/// set varies with output kind, chained-vs-classic fixups and dylib count, and
-/// a stale offset here would silently stamp the UUID over something else.
-pub fn find_uuid_field(out: &[u8]) -> Option<usize> {
-    let ncmds = read_u32_le(out, 16)? as usize;
-    let mut off = 32usize;
-    for _ in 0..ncmds {
-        let cmd = read_u32_le(out, off)?;
-        let size = read_u32_le(out, off.checked_add(4)?)? as usize;
-        if size < 8 {
-            return None;
-        }
-        if cmd == LC_UUID && off.checked_add(24)? <= out.len() {
-            return off.checked_add(8);
-        }
-        off = off.checked_add(size)?;
-    }
-    None
 }
 
 /// Inputs used to find in-image pointers that dyld must slide.

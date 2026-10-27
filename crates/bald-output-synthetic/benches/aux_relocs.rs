@@ -1,4 +1,6 @@
 //! Complete auxiliary relocation writing; fixtures and oracle are untimed.
+use bald_address_domains::FileOffset;
+use bald_address_domains::Lma;
 use bald_elf_abi::{Rel32, Rela, Rela32};
 use bald_elf_byteorder::{Class, swap_records};
 use bald_elf_types::{Arch, SHT_PROGBITS};
@@ -19,14 +21,14 @@ fn section(offset: u64) -> OutputSection {
         size: 0,
         entsize: 0,
         addr: 0,
-        lma: 0,
-        offset,
+        lma: Lma::new(0),
+        offset: FileOffset::new(offset),
         rank: 0,
-        inputs: 0,
+        inputs: bald_output_section_bits::HostedInputs::NONE,
         script_command: None,
         script_name_primary: true,
-        backend_metadata: 0,
-        script_input_policy: 0,
+        backend_metadata: bald_output_section_bits::BackendMetadata::NONE,
+        script_input_policy: bald_output_section_bits::ScriptInputPolicy::NONE,
     }
 }
 fn main() {
@@ -98,7 +100,7 @@ fn main() {
             } else {
                 bytemuck::cast_slice(&rel.entries)
             };
-            let start = sections[table].offset as usize;
+            let start = sections[table].offset.get() as usize;
             expected[start..start + bytes.len()].copy_from_slice(bytes);
             if arch.big_endian() {
                 let class = Class::of(arch.is_32bit());

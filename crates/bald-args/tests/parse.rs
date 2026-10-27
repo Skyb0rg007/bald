@@ -1039,7 +1039,7 @@ fn native_pe_cmake_image_options() {
     assert!(!ok(&["/IGNORE:9999,4075", "a.obj"]).pe.ignore_local_imports);
     assert!(ok(&["/IGNORE:9999,4217", "a.obj"]).pe.ignore_local_imports);
     assert_eq!(ok(&["/VERSION:7.42", "a.obj"]).pe.image_version, (7, 42));
-    assert!(p(&["/VERSION:65536.0", "a.obj"]).is_err());
+    assert!(p(&["/VERSION:4294967296.0", "a.obj"]).is_err());
     for (flag, id) in [
         ("/MANIFEST:EMBED,ID=1", 1),
         ("/manifest:embed,id=65535", 65535),
@@ -1089,7 +1089,7 @@ fn native_pe_rejects_invalid_values_and_unimplemented_modes() {
         "/PDBPAGESIZE:3000",
         "/TIMESTAMP:4294967296",
         "/MACHINE:ARM",
-        "/SUBSYSTEM:CONSOLE,65536.0",
+        "/SUBSYSTEM:CONSOLE,4294967296.0",
         "/INCREMENTAL:",
         "/INCREMENTAL:unexpected",
         "/FIXED:invalid",

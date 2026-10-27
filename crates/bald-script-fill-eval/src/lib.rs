@@ -3,14 +3,18 @@ use bald_script_decls::MemoryRegion;
 use bald_script_env::BaseEnv;
 use bald_script_expr::Expr;
 use bald_script_operators::{BinOp, ConstantKind};
-use std::cell::{Cell, RefCell};
+use std::cell::RefCell;
+
+// Each region query enters the general expression evaluator. Keep this
+// independent nesting bound small enough for the default Rust test stack.
+const REGION_QUERY_LIMIT: usize = 32;
 
 pub struct FillEnv<'a> {
     pub lld: bool,
     pub pages: (Option<u64>, Option<u64>),
     pub regions: &'a [MemoryRegion],
     pub aliases: &'a [(bald_script_name::Name, bald_script_name::Name)],
-    pub depth: Cell<usize>,
+    pub active: RefCell<Vec<(usize, bool)>>,
     pub missing_regions: Option<&'a RefCell<Vec<bald_script_name::Name>>>,
 }
 impl FillEnv<'_> {
@@ -30,16 +34,17 @@ impl FillEnv<'_> {
             .iter()
             .find(|(alias, _)| alias == name)
             .map_or(name, |(_, target)| target.as_bytes());
-        let region = self
+        let (index, region) = self
             .regions
             .iter()
+            .enumerate()
             .rev()
-            .find(|region| region.name == name)?;
-        let depth = self.depth.get();
-        if depth >= 256 {
+            .find(|(_, region)| region.name == name)?;
+        let key = (index, origin);
+        if self.active.borrow().contains(&key) || self.active.borrow().len() >= REGION_QUERY_LIMIT {
             return None;
         }
-        self.depth.set(depth + 1);
+        self.active.borrow_mut().push(key);
         let value = bald_script_expr::eval(
             if origin {
                 &region.origin
@@ -49,7 +54,7 @@ impl FillEnv<'_> {
             self,
         )
         .ok();
-        self.depth.set(depth);
+        self.active.borrow_mut().pop();
         value
     }
 }
@@ -313,10 +318,14 @@ pub fn resolve_types(
     max_page_size: u64,
     common_page_size: u64,
 ) -> bald_script_parse_state::Result<()> {
-    let env = bald_script_expr::ConstEnv {
+    let regions = sections.regions().to_vec();
+    let aliases = sections.aliases().to_vec();
+    let env = TypeEnv {
+        active: RefCell::new(Vec::new()),
         lld: sections.lld,
-        max_page_size,
-        common_page_size,
+        pages: (max_page_size, common_page_size),
+        regions: &regions,
+        aliases: &aliases,
     };
     sections.resolve_types(|expression| -> bald_script_parse_state::Result<u32> {
         let value = bald_script_expr::eval(expression, &env).map_err(|error| error.to_string())?;
@@ -331,14 +340,16 @@ pub fn type_preview(
     lld: bool,
     pages: (Option<u64>, Option<u64>),
     default_max: u64,
+    regions: &[MemoryRegion],
+    aliases: &[(bald_script_name::Name, bald_script_name::Name)],
 ) -> bald_script_parse_state::Result<(u32, bool)> {
     if lld {
         let env = FillEnv {
             lld,
             pages,
-            regions: &[],
-            aliases: &[],
-            depth: Cell::new(0),
+            regions,
+            aliases,
+            active: RefCell::new(Vec::new()),
             missing_regions: None,
         };
         let value = evaluate(expression.clone(), &env)?;
@@ -346,14 +357,19 @@ pub fn type_preview(
             .map(|value| (value, false))
             .map_err(|_| "section TYPE exceeds u32".into());
     }
-    let deferred = contains_pages(expression);
-    let env = bald_script_expr::ConstEnv {
+    let deferred = contains_late_values(expression);
+    let env = TypeEnv {
+        active: RefCell::new(Vec::new()),
         lld,
-        max_page_size: pages
-            .0
-            .unwrap_or(default_max.max(4096))
-            .max(pages.1.unwrap_or(4096)),
-        common_page_size: pages.1.unwrap_or(4096).min(pages.0.unwrap_or(u64::MAX)),
+        regions,
+        aliases,
+        pages: (
+            pages
+                .0
+                .unwrap_or(default_max.max(4096))
+                .max(pages.1.unwrap_or(4096)),
+            pages.1.unwrap_or(4096).min(pages.0.unwrap_or(u64::MAX)),
+        ),
     };
     let value = bald_script_expr::eval(expression, &env)
         .map_err(|error| error.to_string().into())
@@ -368,9 +384,11 @@ pub fn type_preview(
     }
 }
 #[expect(clippy::wildcard_enum_match_arm)]
-fn contains_pages(e: &Expr) -> bool {
+fn contains_late_values(e: &Expr) -> bool {
     match e {
-        Expr::Constant(_) => true,
+        // GNU TYPE observes final region definitions, including redeclarations
+        // and page constants reachable through any ORIGIN/LENGTH dependency.
+        Expr::Constant(_) | Expr::Origin(_) | Expr::Length(_) => true,
         Expr::Neg(a)
         | Expr::Not(a)
         | Expr::LogicalNot(a)
@@ -379,17 +397,89 @@ fn contains_pages(e: &Expr) -> bool {
         | Expr::DataSegmentEnd(a)
         | Expr::SegmentStart(_, a)
         | Expr::Assert(a, _)
-        | Expr::Align(None, a) => contains_pages(a),
+        | Expr::Align(None, a) => contains_late_values(a),
         Expr::Bin(_, a, b)
         | Expr::Max(a, b)
         | Expr::Min(a, b)
         | Expr::DataSegmentAlign(a, b)
         | Expr::DataSegmentRelroEnd(a, b)
-        | Expr::Align(Some(a), b) => contains_pages(a) || contains_pages(b),
-        Expr::Cond(c, a, b) => contains_pages(c) || contains_pages(a) || contains_pages(b),
+        | Expr::Align(Some(a), b) => contains_late_values(a) || contains_late_values(b),
+        Expr::Cond(c, a, b) => {
+            contains_late_values(c) || contains_late_values(a) || contains_late_values(b)
+        }
         Expr::Chain(first, rest) => {
-            contains_pages(first) || rest.iter().any(|(_, child)| contains_pages(child))
+            contains_late_values(first) || rest.iter().any(|(_, child)| contains_late_values(child))
         }
         _ => false,
+    }
+}
+
+/// TYPE reads actual region values in both personalities, unlike GNU FILL's
+/// early placeholder values. The recursion guard is shared by nested regions.
+struct TypeEnv<'a> {
+    active: RefCell<Vec<(usize, bool)>>,
+    lld: bool,
+    pages: (u64, u64),
+    regions: &'a [MemoryRegion],
+    aliases: &'a [(bald_script_name::Name, bald_script_name::Name)],
+}
+impl BaseEnv for TypeEnv<'_> {
+    fn lld(&self) -> bool {
+        self.lld
+    }
+    fn dot(&self) -> u64 {
+        0
+    }
+    fn symbol(&self, _: &[u8]) -> Option<u64> {
+        None
+    }
+    fn section(&self, _: &[u8]) -> Option<(u64, u64)> {
+        None
+    }
+    fn headers_size(&self) -> u64 {
+        0
+    }
+    fn max_page_size(&self) -> u64 {
+        self.pages.0
+    }
+    fn common_page_size(&self) -> u64 {
+        self.pages.1
+    }
+    fn region_origin(&self, name: &[u8]) -> Option<u64> {
+        self.region(name, true)
+    }
+    fn region_length(&self, name: &[u8]) -> Option<u64> {
+        self.region(name, false)
+    }
+}
+impl TypeEnv<'_> {
+    fn region(&self, name: &[u8], origin: bool) -> Option<u64> {
+        let name = self
+            .aliases
+            .iter()
+            .find(|(alias, _)| alias == name)
+            .map_or(name, |(_, target)| target.as_bytes());
+        let (index, region) = self
+            .regions
+            .iter()
+            .enumerate()
+            .rev()
+            .find(|(_, region)| region.name == name)?;
+        let key = (index, origin);
+        if self.active.borrow().contains(&key) || self.active.borrow().len() >= REGION_QUERY_LIMIT {
+            return None;
+        }
+        self.active.borrow_mut().push(key);
+        let value = bald_script_expr::eval(
+            if origin {
+                &region.origin
+            } else {
+                &region.length
+            },
+            self,
+        )
+        .ok();
+        self.active.borrow_mut().pop();
+        value
     }
 }

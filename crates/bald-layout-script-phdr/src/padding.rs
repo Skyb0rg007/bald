@@ -1,5 +1,7 @@
 //! BFD reserves a LOAD's original physical extent when AT moves it backwards.
 use anyhow::{Context, Result};
+use bald_address_domains::FileOffset;
+use bald_address_domains::Lma;
 use bald_elf_abi::Phdr;
 use bald_elf_types::PT_LOAD;
 use bald_layout_merge_types::{OutputSection, OutputSectionId};
@@ -41,8 +43,9 @@ pub(super) fn apply(
         let base = lowest
             .lma
             .saturating_sub(lowest.addr.saturating_sub(header.p_vaddr));
-        let padding = base.saturating_sub(header.p_paddr);
-        if sc.default_precedes && lowest.script_index().is_none() && header.p_paddr > base {
+        let padding = base.saturating_since(Lma::new(header.p_paddr));
+        if sc.default_precedes && lowest.script_index().is_none() && Lma::new(header.p_paddr) > base
+        {
             bald_layout_script_output::map_prefix_at(
                 sections,
                 &members[index],
@@ -59,7 +62,7 @@ pub(super) fn apply(
             .iter()
             .map(|&s| &sections[s])
             .filter(|s| !s.is_nobits())
-            .map(|s| header.p_offset + (s.lma - base))
+            .map(|s| FileOffset::new(header.p_offset) + (s.lma - base))
             .min();
         headers[index].p_memsz = headers[index]
             .p_memsz
@@ -82,7 +85,7 @@ pub(super) fn apply(
                 .context("PHDRS AT section offset exceeds the address space")?;
         }
         for (other, header) in headers.iter_mut().enumerate() {
-            if other != index && header.p_offset >= first {
+            if other != index && header.p_offset >= first.get() {
                 header.p_offset = header
                     .p_offset
                     .checked_add(padding)

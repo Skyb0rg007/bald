@@ -115,7 +115,7 @@ impl ObjSym {
             ObjSym::Bound(bound) => bound.value(outsecs),
             ObjSym::Sec { sec, off, .. }
             | ObjSym::Common { sec, off, .. }
-            | ObjSym::Output(sec, off) => outsecs[sec.index()].addr.wrapping_add(off),
+            | ObjSym::Output(sec, off) => outsecs[sec].addr.wrapping_add(off),
         })
     }
 }
@@ -456,7 +456,7 @@ impl BaseEnv for LayoutEnv<'_> {
                 if self.relocatable && self.sc.default_precedes && o.script_index().is_none() {
                     0
                 } else {
-                    o.lma
+                    o.lma.get()
                 }
             })
             .or_else(|| self.empty.load_addresses.get(name).copied())
@@ -617,7 +617,7 @@ impl Replayed {
             combined.data.append(&mut section.data);
             combined.bases.merged.append(&mut section.merged);
             for fill in section.fills {
-                if !outsecs[fill.out_sec.index()].is_nobits() {
+                if !outsecs[fill.out_sec].is_nobits() {
                     combined.fills.push(fill);
                 }
             }
@@ -895,7 +895,7 @@ impl PassInputs<'_> {
     pub fn empty_backend_orphan(&self, output: &OutputSection) -> bool {
         !self.lld
             && output.size == 0
-            && output.backend_metadata != 0
+            && output.backend_metadata.produced()
             && output.script_index().is_none()
             && self
                 .layout
@@ -955,7 +955,7 @@ impl PassInputs<'_> {
     }
     /// Empty inputs lose their headers unless KEEP (or, as in LLD, any input) retains them.
     pub fn stripped_empty_section(&self, section: usize, output: &OutputSection) -> bool {
-        if self.relocatable || output.size != 0 || self.lld && output.inputs != 0 {
+        if self.relocatable || output.size != 0 || self.lld && output.inputs.any() {
             return false;
         }
         let Some(plan) = self

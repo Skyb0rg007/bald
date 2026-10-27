@@ -86,11 +86,11 @@ pub fn write_iplt(
     let Some(ifunc_sections) = layout.ifunc_sections else {
         return Ok(());
     };
-    let rela_plt = &layout.outsecs[rela_plt_sec.index()];
+    let rela_plt = &layout.outsecs[rela_plt_sec];
     let word_size = layout.arch.word_size();
     let stride = layout.arch.reloc_entry_size();
-    let igot = &layout.outsecs[ifunc_sections.igot.index()];
-    let mut offset = (rela_plt.offset + dynamic.plt_symbol_count as u64 * stride) as usize;
+    let igot = &layout.outsecs[ifunc_sections.igot];
+    let mut offset = (rela_plt.offset + dynamic.plt_symbol_count as u64 * stride).get() as usize;
     for (index, &resolver) in layout.iplt_resolvers.iter().enumerate() {
         let relocation = Rela {
             r_offset: igot.addr + index as u64 * word_size,
@@ -118,11 +118,11 @@ pub fn write_dynamic(
         }
         return Ok(());
     };
-    let rela_dyn = &layout.outsecs[rela_dyn_sec.index()];
+    let rela_dyn = &layout.outsecs[rela_dyn_sec];
     // DT_RELACOUNT reserves the relative prefix despite interleaved discovery.
     let stride = layout.arch.reloc_entry_size() as usize;
-    let mut relative_offset = rela_dyn.offset as usize;
-    let mut symbolic_offset = rela_dyn.offset as usize + dynamic.relacount as usize * stride;
+    let mut relative_offset = rela_dyn.offset.get() as usize;
+    let mut symbolic_offset = rela_dyn.offset.get() as usize + dynamic.relacount as usize * stride;
     write_imports_and_ifuncs(out, resolution, layout, dynamic, &mut symbolic_offset)?;
     write_tls(out, resolution, layout, dynamic, &mut symbolic_offset)?;
     let (symbolic, irelative, tp_words) = if layout.pie {
@@ -149,7 +149,7 @@ pub fn write_dynamic(
         let symbolic = collect_non_pie_symbolic(files, resolution, layout, dynamic)?;
         (symbolic, Vec::new(), Vec::new())
     };
-    let prefix = (rela_dyn.offset, dynamic.relacount, stride);
+    let prefix = (rela_dyn.offset.get(), dynamic.relacount, stride);
     bald_output_record_copy::coverage::check_end(prefix, relative_offset)?;
     for (address, global_index, kind, addend) in symbolic {
         let global = GlobalId::from_u32(global_index);
@@ -267,7 +267,7 @@ fn write_ifunc_records(
         let Some(ifunc_sections) = layout.ifunc_sections else {
             return Ok(());
         };
-        let igot = &layout.outsecs[ifunc_sections.igot.index()];
+        let igot = &layout.outsecs[ifunc_sections.igot];
         // An ELFv1 slot is a descriptor (`R_PPC64_JMP_IREL`).
         let word_size = match layout.arch {
             Arch::Ppc64V1 => bald_elf_ppc64::V1_DESCRIPTOR,
@@ -299,7 +299,15 @@ fn write_tls(
     for &(entry, got_offset) in &layout.got.entries {
         let address = layout.got_addr + got_offset;
         match entry {
-            GotEntry::TpOff(target) | GotEntry::NegTpOff(target) => {
+            GotEntry::TpOff(_) | GotEntry::TpOffAt(..) | GotEntry::NegTpOff(_) => {
+                let (target, addend) = if let GotEntry::NegTpOff(target) = entry {
+                    (target, 0)
+                } else {
+                    layout
+                        .got
+                        .tpoff_entry(entry)
+                        .internal_context("internal error: missing GOT TP-relative target")?
+                };
                 // i386's negated slot has its own type, and the loader adds
                 // the block's offset where it subtracts it for the other.
                 let negated = matches!(entry, GotEntry::NegTpOff(_));
@@ -317,7 +325,7 @@ fn write_tls(
                         Rela {
                             r_offset: address,
                             r_info: ((symbol.get() as u64) << 32) | relocation_type,
-                            r_addend: 0,
+                            r_addend: addend,
                         },
                     )?;
                 } else if layout.shared {
@@ -333,6 +341,7 @@ fn write_tls(
                                 layout.values,
                             )
                             .wrapping_sub(tls_base) as i64)
+                                .wrapping_add(addend)
                                 .wrapping_mul(if negated { -1 } else { 1 }),
                         },
                     )?;
@@ -859,14 +868,14 @@ pub fn write_relr(
     };
     // Entries are machine words: four bytes in an ELFCLASS32 image.
     let size = layout.arch.word_size();
-    let section = &layout.outsecs[relr_sec.index()];
+    let section = &layout.outsecs[relr_sec];
     let (need, have) = (words.len() as u64 * size, section.size);
     if need > have {
         bail!("internal error: .relr.dyn needs {need:#x} bytes but has {have:#x}");
     }
     // Layout only grows it: pad, as lld does, with words relocating nothing.
     let filler = std::iter::repeat_n(&1, ((have - need) / size) as usize);
-    let (size, mut offset) = (size as usize, section.offset as usize);
+    let (size, mut offset) = (size as usize, section.offset.get() as usize);
     for &word in words.iter().chain(filler) {
         out[offset..offset + size].copy_from_slice(&word.to_le_bytes()[..size]);
         offset += size;

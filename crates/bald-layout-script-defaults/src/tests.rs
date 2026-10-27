@@ -22,7 +22,7 @@ fn default_bounds_replace_only_final_definitions_and_skip_appended_sections() {
         ),
     ] {
         let id = outputs.add_unique(name, SHF_ALLOC | SHF_WRITE, kind);
-        let output = &mut outputs.secs[id.index()];
+        let output = &mut outputs.secs[id];
         output.addr = address;
         output.size = size;
         output.script_command = command;
@@ -122,11 +122,11 @@ fn default_bounds_replace_only_final_definitions_and_skip_appended_sections() {
 fn early_tail_walks_empty_large_descriptions_without_changing_owner() {
     let mut outputs = OutSecs::default();
     let text = outputs.add_unique(b".text", SHF_ALLOC, SHT_PROGBITS);
-    outputs.secs[text.index()].addr = 0x401000;
-    outputs.secs[text.index()].size = 12;
+    outputs.secs[text].addr = 0x401000;
+    outputs.secs[text].size = 12;
     let data = outputs.add_unique(b".data", SHF_ALLOC | SHF_WRITE, SHT_PROGBITS);
-    outputs.secs[data.index()].addr = 0x402000;
-    outputs.secs[data.index()].size = 4;
+    outputs.secs[data].addr = 0x402000;
+    outputs.secs[data].size = 4;
     for (arch, page, tail) in [
         (Arch::X86_64, 0x1000, 0x404008),
         (Arch::X86_64, 0x2000, 0x406008),
@@ -136,7 +136,7 @@ fn early_tail_walks_empty_large_descriptions_without_changing_owner() {
         assert_eq!(cursors.tail.value, tail);
         assert_eq!(cursors.tail.owner, Some(data));
     }
-    outputs.secs[data.index()].size = 0x1000;
+    outputs.secs[data].size = 0x1000;
     assert_eq!(
         super::cursor(&outputs.secs, &[text, data], (Arch::X86_64, 0x1000, true))
             .tail
@@ -144,8 +144,8 @@ fn early_tail_walks_empty_large_descriptions_without_changing_owner() {
         0x403000
     );
     let bss = outputs.add_unique(b".bss", SHF_ALLOC | SHF_WRITE, SHT_NOBITS);
-    outputs.secs[bss.index()].addr = 0x403000;
-    outputs.secs[bss.index()].size = 8;
+    outputs.secs[bss].addr = 0x403000;
+    outputs.secs[bss].size = 8;
     let cursors = super::cursor(
         &outputs.secs,
         &[text, data, bss],
@@ -154,8 +154,8 @@ fn early_tail_walks_empty_large_descriptions_without_changing_owner() {
     assert_eq!(cursors.tail.value, 0x405008);
     assert_eq!(cursors.tail.owner, Some(bss));
     let large = outputs.add_unique(b".lrodata", SHF_ALLOC, SHT_PROGBITS);
-    outputs.secs[large.index()].addr = 0x404008;
-    outputs.secs[large.index()].size = 4;
+    outputs.secs[large].addr = 0x404008;
+    outputs.secs[large].size = 4;
     let cursors = super::cursor(
         &outputs.secs,
         &[text, data, bss, large],
@@ -236,11 +236,11 @@ fn absent_default_address_overrides_affect_only_the_sizing_cursor() {
     script.default_precedes = true;
     let mut outputs = OutSecs::default();
     let text = outputs.add_unique(b".text", SHF_ALLOC, SHT_PROGBITS);
-    outputs.secs[text.index()].addr = 0x401000;
-    outputs.secs[text.index()].size = 12;
+    outputs.secs[text].addr = 0x401000;
+    outputs.secs[text].size = 12;
     let data = outputs.add_unique(b".data", SHF_ALLOC | SHF_WRITE, SHT_PROGBITS);
-    outputs.secs[data.index()].addr = 0x402000;
-    outputs.secs[data.index()].size = 4;
+    outputs.secs[data].addr = 0x402000;
+    outputs.secs[data].size = 4;
     for (arch, address, tail, image) in [
         (Arch::X86_64, 0x403000, 0x403000, 0x402008),
         (Arch::X86_64, 0x403001, 0x405008, 0x402008),

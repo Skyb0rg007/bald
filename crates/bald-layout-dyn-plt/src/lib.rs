@@ -61,7 +61,7 @@ pub fn configure_plt_relocations(
         (b".rel.plt".as_slice(), SHT_REL)
     };
     let rela_plt = outsecs.get_sec(name, SHF_ALLOC, section_type);
-    let section = &mut outsecs.secs[rela_plt.index()];
+    let section = &mut outsecs.secs[rela_plt];
     let payload_alignment = word;
     section.size = (metadata.plt_syms.len() as u64 + ifunc_count) * rel_bytes;
     section.set_generated_alignment(payload_alignment);
@@ -88,7 +88,7 @@ pub fn configure_plt_relocations(
         (b".plt".as_slice(), b".got.plt".as_slice())
     };
     let plt = outsecs.get_payload_sec(code_name, plt_flags, SHT_PROGBITS);
-    let section = &mut outsecs.secs[plt.index()];
+    let section = &mut outsecs.secs[plt];
     let payload_alignment = 16;
     // An ARM entry opens with a 4-byte Thumb stub; the entry's address, which
     // is also an import's canonical address, is the ARM code after it.
@@ -139,7 +139,7 @@ pub fn configure_plt_relocations(
         };
     }
     let got_plt = outsecs.get_sec(table_name, SHF_ALLOC | SHF_WRITE, SHT_PROGBITS);
-    let section = &mut outsecs.secs[got_plt.index()];
+    let section = &mut outsecs.secs[got_plt];
     if gnu_ppc {
         // A script's `.plt : { *(.plt) }` made it with the flags other
         // targets' `.plt` has; ppc64's holds data, not code.
@@ -184,7 +184,7 @@ pub fn configure_reserved_got_plt(
         return None;
     }
     let id = outsecs.get_sec(b".got.plt", SHF_ALLOC | SHF_WRITE, SHT_PROGBITS);
-    let section = &mut outsecs.secs[id.index()];
+    let section = &mut outsecs.secs[id];
     let payload_alignment = arch.word_size();
     section.size = arch.got_plt_reserved() * arch.word_size();
     section.set_generated_alignment(payload_alignment);

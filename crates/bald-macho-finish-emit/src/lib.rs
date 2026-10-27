@@ -11,10 +11,10 @@ use bald_macho_finish_dyld::DyldBlobs;
 use bald_macho_ids::{OutputSectionId, OutputSymbolId, TlvpSlotId};
 use bald_macho_input::MachoObject;
 use bald_macho_link_synthetics::common::Symbol as CommonSymbol;
-use bald_macho_link_util::find_uuid_field;
 use bald_macho_linkedit::{LinkeditLayout, LinkeditPayload};
 use bald_macho_map::{MapInputs, render_map};
 use bald_macho_names::{NameId, NameTable, ObjectNames};
+use bald_macho_read::uuid_field;
 use bald_macho_types::{INDIRECT_SYMBOL_LOCAL, N_EXT, N_WEAK_DEF};
 use bald_macho_write::{BuiltSymtab, SymtabInputs, build_symtab};
 use bald_symbol_pattern::bytes::BytePattern;
@@ -153,7 +153,7 @@ impl PendingSignature {
     /// UUID field, and the signature. Every other byte is final already.
     pub fn deferred(&self, image: &[u8]) -> [std::ops::Range<usize>; 2] {
         let page = 1usize << bald_macho_types::CS_PAGE_SIZE_LOG2;
-        let uuid = find_uuid_field(image).map_or(0..0, |field| {
+        let uuid = uuid_field(image).map_or(0..0, |field| {
             let start = field / page * page;
             start
                 ..(field + 16)
@@ -948,7 +948,7 @@ fn write_uuid(
     output: &mut [u8],
     page_hashes: &[[u8; 32]],
 ) -> Result<Option<std::ops::Range<usize>>> {
-    let Some(offset) = find_uuid_field(output) else {
+    let Some(offset) = uuid_field(output) else {
         return Ok(None);
     };
     let uuid = uuid_from_page_hashes(page_hashes);

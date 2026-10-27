@@ -6,6 +6,7 @@ use bald_test_support_base::elf_core::{TestDir, output_ok};
 use bald_test_support_base::elf_tools::{
     available, clang_object, read_at_va, readelf_stdout, sym_addr,
 };
+use bald_test_support_elf_rewrite::retype_relocations;
 use bald_test_support_lld::{Flavor, reference_lld_path};
 use std::path::Path;
 use std::process::{Command, Output};
@@ -436,11 +437,14 @@ fn loongarch_pcadd_checks_high_part_carry_before_truncation() {
         return;
     }
     let t = TestDir::new();
+    // R_LARCH_PCALA_HI20/LO12 (71/72) stand in for R_LARCH_PCADD_HI20/LO12
+    // (128/129); the low record names `.Lhi`, the high instruction's anchor.
     let object = clang_object(
         &t.path("pair.s"),
-        ".text\n.globl _start\n_start:\n.Lhi:\n.reloc .,R_LARCH_PCADD_HI20,value\n.word 0x1c000004\n.reloc .,R_LARCH_PCADD_LO12,.Lhi\n.word 0x02c00084\n",
+        ".text\n.globl _start\n_start:\n.Lhi:\n.reloc .,R_LARCH_PCALA_HI20,value\n.word 0x1c000004\n.reloc .,R_LARCH_PCALA_LO12,.Lhi\n.word 0x02c00084\n",
         &["--target=loongarch64-linux-gnu"],
     );
+    retype_relocations(&object, &[(71, 128), (72, 129)]);
     for delta in [-0x80000800i64, -0x80000801, 0x7ffff7ff, 0x7ffff800] {
         let def = format!("--defsym=value=_start+({delta})");
         let valid = (-0x80000800..0x7ffff800).contains(&delta);

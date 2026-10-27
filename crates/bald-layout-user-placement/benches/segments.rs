@@ -1,4 +1,6 @@
 //! Time complete section-order assignment; section setup and validation are untimed.
+use bald_address_domains::FileOffset;
+use bald_address_domains::Lma;
 use std::{cell::Cell, hint::black_box, time::Instant};
 
 use bald_elf_types::{SHF_ALLOC, SHF_EXECINSTR, SHF_TLS, SHF_WRITE, SHT_NOBITS, SHT_PROGBITS};
@@ -19,13 +21,13 @@ fn section(name: &[u8], flags: u64, sh_type: u32, size: u64, align: u64) -> Outp
         script_command: None,
         entsize: 0,
         addr: 0,
-        lma: 0,
-        offset: 0,
+        lma: Lma::new(0),
+        offset: FileOffset::new(0),
         rank: 0,
-        inputs: 1,
+        inputs: bald_output_section_bits::HostedInputs::ORDINARY,
         script_name_primary: true,
-        backend_metadata: 0,
-        script_input_policy: 0,
+        backend_metadata: bald_output_section_bits::BackendMetadata::NONE,
+        script_input_policy: bald_output_section_bits::ScriptInputPolicy::NONE,
     }
 }
 
@@ -69,7 +71,7 @@ fn fingerprint(layout: &OrderedLayout, sections: &[OutputSection]) -> u64 {
         add(*value);
     }
     for s in sections {
-        for n in [s.addr, s.lma, s.offset] {
+        for n in [s.addr, s.lma.get(), s.offset.get()] {
             add(n);
         }
     }

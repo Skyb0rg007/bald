@@ -21,6 +21,7 @@ pub mod registration;
 pub struct ImplicitScript {
     /// Original top-level input index, shared by scripts nested through INPUT.
     pub position: usize,
+    pub replay_search_dirs: Option<Vec<std::path::PathBuf>>,
     /// Expanded raw-unit boundary at script opening, relative until flattened.
     pub load_position: usize,
     pub opening_phase: ProvidePhase,
@@ -47,8 +48,7 @@ pub struct ImplicitScript {
     pub entry: Option<bald_script_name::Name>,
     /// `EXTERN(symbol ...)`: undefined references, as `-u` makes.
     pub externs: Vec<bald_script_name::Name>,
-    /// Assignments outside SECTIONS (`PROVIDE` and `HIDDEN` too), which
-    /// join the link's top-level script assignments as `--defsym`'s do.
+    /// Assignments outside SECTIONS, joining the link like `--defsym`.
     pub assignments: Vec<Assign>,
     /// A SECTIONS command that describes output sections: GNU ld warns
     /// that `-T` was probably meant, and lld applies it as `-T` would.
@@ -80,9 +80,8 @@ impl ImplicitScript {
     }
 }
 
-/// Parse text that may be a linker script. Returns None for data that
-/// cannot be one. A script that asks nothing of the link (empty, comments
-/// only, or only `TARGET(...)`) is still one, as GNU ld and lld accept it.
+/// Parse possible linker-script text, including scripts without directives.
+/// Return None for data that cannot be a script.
 /// Syntax errors stay errors so their precise diagnostics are not replaced
 /// by a generic "unrecognized file type".
 /// `load` reads the files its `INCLUDE`s name.
@@ -104,14 +103,23 @@ pub fn parse_with_pages(
     lld: bool,
     pages: (Option<u64>, Option<u64>),
 ) -> Result<Option<Script>> {
-    // File size does not distinguish a script from binary data: generated
-    // command lists and comments can legitimately exceed a megabyte.
+    parse_with_memory(data, load, lld, pages, None)
+}
+
+pub fn parse_with_memory(
+    data: &[u8],
+    load: Option<&IncludeLoader<'_>>,
+    lld: bool,
+    pages: (Option<u64>, Option<u64>),
+    memory: Option<&bald_script_types::memory::Memory>,
+) -> Result<Option<Script>> {
     if data.contains(&0) || data.starts_with(b"\x7fELF") {
         return Ok(None);
     }
-    let mut script =
-        bald_script::parse_linking_bytes_with_pages(data, load, false, lld, pages, 0x1000)
-            .map_err(bald_error::Error::into_anyhow)?;
+    let mut script = bald_script_parse::parse_linking_bytes_with_memory(
+        data, load, false, lld, pages, 0x1000, memory,
+    )
+    .map_err(bald_error::Error::into_anyhow)?;
     if !lld && script.has_invalid_characters {
         return Ok(None);
     }
@@ -136,12 +144,6 @@ pub fn parse_with_pages(
     Ok(Some(script))
 }
 
-/// What `script` asks of the link besides its files. OUTPUT_FORMAT and
-/// OUTPUT_ARCH are accepted and ignored: the objects decide the output's
-/// architecture. A SECTIONS command that describes output sections travels
-/// whole, to become the layout as a `-T` script's would. (A `-T` script
-/// that only lists files is expanded here too, after its other commands
-/// were applied with the options.)
 pub fn directives(path: &str, script: &mut Script) -> Result<ImplicitScript> {
     let assignments = (script.sections.as_ref()).map(|sections| {
         sections
@@ -154,6 +156,7 @@ pub fn directives(path: &str, script: &mut Script) -> Result<ImplicitScript> {
         Some(None) => (Vec::new(), script.sections.take()),
     };
     Ok(ImplicitScript {
+        replay_search_dirs: None,
         position: 0,
         load_position: 0,
         opening_phase: ProvidePhase::BeforeDefault,
@@ -266,10 +269,10 @@ mod tests {
     }
 }
 
-/// Cold CLI history and GNU observations retained through positional loading.
 #[derive(Clone, Default)]
 pub struct CliScriptOrder {
     pub events: Vec<(usize, CliScriptEvent)>,
+    pub memory: Vec<(usize, bald_script_types::memory::Memory)>,
     pub original_sections: Option<Sections>,
     pub gnu_provides: Vec<PositionalProvide>,
     pub gnu_defaults: Vec<PositionalDefault>,
@@ -387,16 +390,22 @@ impl CommandOrder {
     }
 }
 
-/// Explicit scripts whose INPUT entries are argv inputs emit each command slice
-/// at its actual input boundary, including the commands following the last file.
 pub fn record_explicit(
     slot: &mut Option<Box<CliScriptOrder>>,
     position: usize,
     sections: Option<&Sections>,
     boundaries: &[usize],
     deferred: bool,
+    memory_seed: Option<&bald_script_types::memory::Memory>,
 ) {
     let order = slot.get_or_insert_default();
+    if let Some(mut memory) = bald_script_types::memory::Memory::capture(sections) {
+        if let Some(seed) = memory_seed {
+            memory.inherited_regions = seed.regions.iter().map(|r| r.name.clone()).collect();
+            memory.inherited_aliases = seed.aliases.iter().map(|(a, _)| a.clone()).collect();
+        }
+        order.memory.push((position, memory));
+    }
     let start = order
         .events
         .iter()

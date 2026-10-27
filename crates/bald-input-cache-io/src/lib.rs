@@ -84,6 +84,14 @@ fn statfs_moves(statfs: impl FnOnce(&mut libc::statfs) -> libc::c_int) -> bool {
     }
 }
 
+/// The file a relink cache keeps beside itself at `cache`, named by
+/// `suffix`: the cache's path with `suffix` appended.
+pub fn side_file(cache: &std::path::Path, suffix: &str) -> std::path::PathBuf {
+    let mut path = cache.as_os_str().to_owned();
+    path.push(suffix);
+    path.into()
+}
+
 pub fn stat_id(md: &std::fs::Metadata) -> MetadataIdentity {
     metadata_identity(md)
 }

@@ -89,7 +89,7 @@ pub fn build<'link>(inputs: EmitRelocInputs<'_, 'link>) -> Result<EmitRelocOutpu
     // minus the relocation sections this flag is creating, which ld does
     // not name either and no record points at.
     let named_sec = |section: OutputSectionId| {
-        let osec = &outsecs[section.index()];
+        let osec = &outsecs[section];
         osec.sh_type != SHT_RELA || osec.flags & SHF_ALLOC != 0
     };
     let section_syms: Vec<(Sym, &'link [u8])> = order
@@ -103,12 +103,12 @@ pub fn build<'link>(inputs: EmitRelocInputs<'_, 'link>) -> Result<EmitRelocOutpu
                     st_info: (STB_LOCAL << 4) | STT_SECTION,
                     st_other: 0,
                     st_shndx: shndx,
-                    st_value: outsecs[i.index()].addr,
+                    st_value: outsecs[i].addr,
                     st_size: 0,
                 },
                 // Named, as ld names them: a reader showing a relocation
                 // against a section should print the section.
-                storage.with_arena(|arena| arena.aligned_copy(&outsecs[i.index()].name)),
+                storage.with_arena(|arena| arena.aligned_copy(&outsecs[i].name)),
             )
         })
         .collect();
@@ -177,7 +177,7 @@ pub fn build<'link>(inputs: EmitRelocInputs<'_, 'link>) -> Result<EmitRelocOutpu
                 if icf_folded.contains(&InputSectionId::from_usize_unchecked(fi, shndx)) {
                     continue;
                 }
-                let sec_addr = outsecs[output_section.index()].addr;
+                let sec_addr = outsecs[output_section].addr;
                 let unallocated = obj.sections[shndx].sh_flags & bald_elf_types::SHF_ALLOC == 0;
                 // Relaxation moved this section's bytes about: a surviving
                 // record points at where its instruction ended up, and a
@@ -186,7 +186,7 @@ pub fn build<'link>(inputs: EmitRelocInputs<'_, 'link>) -> Result<EmitRelocOutpu
                 let legacy = bald_layout_placement::legacy::Array::for_section(
                     obj,
                     shndx,
-                    &outsecs[output_section.index()].name,
+                    &outsecs[output_section].name,
                 )?;
                 let relas = obj.relas_for(shndx)?;
                 for (relocation_index, rela) in relas.iter().enumerate() {
@@ -368,7 +368,7 @@ pub fn build<'link>(inputs: EmitRelocInputs<'_, 'link>) -> Result<EmitRelocOutpu
                             let addr = fm.map_addr(outsecs, in_off.max(0) as u64).ok()?;
                             Some((
                                 section_sym[fm.outsec.index()],
-                                addr as i64 - outsecs[fm.outsec.index()].addr as i64,
+                                addr as i64 - outsecs[fm.outsec].addr as i64,
                             ))
                         };
                         let in_merge = target.is_some_and(|tp| tp.out_sec == MERGE_SEC);

@@ -8,6 +8,7 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-id = { path = "../bald-id" }
 bald-code-addresses = { path = "../bald-code-addresses" }
 bald-macho-incr-slots-state = { path = "../bald-macho-incr-slots-state" }
 bald-macho-core = { path = "../bald-macho-core" }

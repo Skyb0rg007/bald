@@ -571,7 +571,7 @@ impl DynInfo {
     /// PLT entry address for a gidx (entry 0 is PLT0).
     pub fn plt_addr(&self, outsecs: &[OutputSection], gidx: GlobalId) -> Option<u64> {
         let (section, offset) = self.plt_entry(gidx)?;
-        Some(outsecs[section.index()].addr + offset)
+        Some(outsecs[section].addr + offset)
     }
 
     /// The section-relative PLT entry for a gidx.

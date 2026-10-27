@@ -65,7 +65,7 @@ pub fn write_plt(
         header_size,
         got_addr,
     } = sections;
-    let base = plt.offset as usize;
+    let base = plt.offset.get() as usize;
     let tail = plt.addr + PLT_TAIL;
     put_all(out, base + PLT_TAIL as usize, &TAIL);
     // mold's PLT0: find this code's address, point r11 at `.got.plt`'s
@@ -125,7 +125,7 @@ pub fn write_iplt_stub(
     slot: u64,
     got_addr: u64,
 ) {
-    let base = iplt.offset as usize;
+    let base = iplt.offset.get() as usize;
     let tail = 16 * count as u64;
     let at = 16 * index as u64;
     write_stub(

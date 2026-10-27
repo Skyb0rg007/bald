@@ -7,6 +7,8 @@
 //! and `create_phdr` step for step, so the same order gives the same image.
 
 use anyhow::Result;
+use bald_address_domains::FileOffset;
+use bald_address_domains::Lma;
 use rustc_hash::FxHashMap;
 
 use bald_arithmetic::align_up_pow2 as align_up;
@@ -42,9 +44,9 @@ pub fn sort(
     let mut missing = Vec::new();
     let mut keys = vec![0; outsecs.len()];
     for &id in order.iter() {
-        match token_of(tokens, &outsecs[id.index()]) {
+        match token_of(tokens, &outsecs[id]) {
             Some(key) => keys[id.index()] = key,
-            None => missing.push(String::from_utf8_lossy(&outsecs[id.index()].name).into_owned()),
+            None => missing.push(String::from_utf8_lossy(&outsecs[id].name).into_owned()),
         }
     }
     if !missing.is_empty() {
@@ -143,7 +145,7 @@ pub fn assign(inputs: &OrderInputs<'_>, outsecs: &mut [OutputSection]) -> Result
         .map(|&id| {
             (
                 id,
-                token_of(inputs.tokens, &outsecs[id.index()]).unwrap_or(usize::MAX),
+                token_of(inputs.tokens, &outsecs[id]).unwrap_or(usize::MAX),
             )
         })
         .filter(|&(_, key)| key != usize::MAX)
@@ -238,7 +240,7 @@ fn place(
                 while let Some(&(id, key)) = alloc.get(next)
                     && key == j
                 {
-                    let s = &outsecs[id.index()];
+                    let s = &outsecs[id];
                     let item = Item {
                         section: Some(id),
                         addr: 0,
@@ -272,10 +274,10 @@ fn place(
     let off = file_offsets(&mut items, page, headers_size, headers.is_some());
     for item in &items {
         if let Some(id) = item.section {
-            let s = &mut outsecs[id.index()];
+            let s = &mut outsecs[id];
             s.addr = item.addr;
-            s.lma = item.addr;
-            s.offset = item.offset;
+            s.lma = Lma::at_vma(item.addr);
+            s.offset = FileOffset::new(item.offset);
         }
     }
     let mut segments = load_segments(&items, page, positions);
@@ -288,15 +290,8 @@ fn place(
     }
     let relro_items: Vec<&Item> = items
         .iter()
-        .skip_while(|item| {
-            !item
-                .section
-                .is_some_and(|id| (inputs.relro)(&outsecs[id.index()]))
-        })
-        .take_while(|item| {
-            item.section
-                .is_some_and(|id| (inputs.relro)(&outsecs[id.index()]))
-        })
+        .skip_while(|item| !item.section.is_some_and(|id| (inputs.relro)(&outsecs[id])))
+        .take_while(|item| item.section.is_some_and(|id| (inputs.relro)(&outsecs[id])))
         .collect();
     let relro = relro_items
         .first()

@@ -157,7 +157,7 @@ pub fn positions(
     // Build-id hosts acquire their input type only after orphan placement.
     let metadata_types: Vec<_> = outsecs
         .iter()
-        .filter(|input| input.backend_metadata != 0 && input.size != 0 && input.name.as_ref() == b".note.gnu.property")
+        .filter(|input| input.backend_metadata.produced() && input.size != 0 && input.name.as_ref() == b".note.gnu.property")
         .filter_map(|input| {
             if let Some(command) = input.script_index() {
                 return Some((command, input.backend_type()));

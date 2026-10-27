@@ -168,10 +168,10 @@ pub fn write_dynamic<'link>(
     relocs::write_dynamic(out, files, resolution, relocation_layout, relocation_info)?;
     relocs::write_relr(out, relocation_layout, relocation_info, layout.relr)?;
     let packed_size = if sections.android_reloc_count > 0 {
-        let section = &layout.outsecs[sections.rela_dyn_sec.unwrap().index()];
+        let section = &layout.outsecs[sections.rela_dyn_sec.unwrap()];
         Some(bald_android_relocs::pack_into(
             out,
-            section.offset,
+            section.offset.get(),
             section.size,
             sections.android_reloc_count,
             !layout.arch.is_32bit(),
@@ -281,8 +281,8 @@ fn swap_tables(
     };
     let mut bytes = |section: Option<OutputSectionId>, swap: &dyn Fn(&mut [u8])| {
         if let Some(section) = section {
-            let section = &outsecs[section.index()];
-            let start = section.offset as usize;
+            let section = &outsecs[section];
+            let start = section.offset.get() as usize;
             swap(&mut out[start..start + section.size as usize]);
         }
     };

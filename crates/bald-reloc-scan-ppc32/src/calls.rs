@@ -5,7 +5,7 @@ use bald_elf_abi::Rela;
 use bald_elf_ppc32::{PLT_ENTRY_SIZE, R_PPC_LOCAL24PC, R_PPC_PLTREL24, R_PPC_REL24};
 use bald_input_types::{GlobalId, ObjectFile};
 use bald_layout_types::{GlobalSet, Layout, PltSlotId};
-use bald_resolve_types::{Definition, Resolution};
+use bald_resolve_types::Resolution;
 use rustc_hash::FxHashMap;
 
 /// The addend a branch relocation adds to its callee, or `None` for a
@@ -42,7 +42,7 @@ impl<'a, 'link> Calls<'a, 'link> {
             preemptible: dynamic.map(|dynamic| &dynamic.metadata.preemptible),
             plt: dynamic.and_then(|dynamic| {
                 let plt = dynamic.layout.plt.entries()?;
-                let code = &outsecs[plt.code.index()];
+                let code = &outsecs[plt.code];
                 Some((code.addr + plt.header_size, &dynamic.metadata.plt_map))
             }),
         }
@@ -67,10 +67,7 @@ impl<'a, 'link> Calls<'a, 'link> {
             return Some(value);
         }
         let global = self.resolution.file_globals[file][sym - obj.first_global];
-        let weak = matches!(
-            self.resolution.globals[global.index()].def,
-            Definition::WeakUndef
-        );
+        let weak = self.resolution.globals[global.index()].is_unbound_weak();
         // A weak reference the loader may still bind has a PLT entry in a
         // library as in an executable: its value is 0, not that entry.
         let bound =

@@ -8,6 +8,7 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-script-decls = { path = "../bald-script-decls" }
 bald-script-clause-policy = { path = "../bald-script-clause-policy" }
 bald-version-script-lex = { path = "../bald-version-script-lex" }
 bald-script-name = { path = "../bald-script-name" }

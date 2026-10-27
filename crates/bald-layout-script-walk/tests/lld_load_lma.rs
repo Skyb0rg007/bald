@@ -1,3 +1,5 @@
+use bald_address_domains::FileOffset;
+use bald_address_domains::Lma;
 use bald_layout_merge_types::{OutputSection, OutputSectionId};
 use bald_layout_script_state::{PassInputs, ScriptLayoutInputs};
 use bald_script_sections::Command;
@@ -149,13 +151,13 @@ fn declared_loads_use_first_member_lma_independently_of_phdr_at() {
                 size,
                 entsize: 0,
                 addr: 0,
-                lma: 0,
-                offset: 0,
+                lma: Lma::new(0),
+                offset: FileOffset::new(0),
                 rank: 0,
-                inputs: 1,
+                inputs: bald_output_section_bits::HostedInputs::ORDINARY,
                 script_name_primary: true,
-                backend_metadata: 0,
-                script_input_policy: 0,
+                backend_metadata: bald_output_section_bits::BackendMetadata::NONE,
+                script_input_policy: bald_output_section_bits::ScriptInputPolicy::NONE,
             }
         })
         .collect();
@@ -203,7 +205,10 @@ fn declared_loads_use_first_member_lma_independently_of_phdr_at() {
         )
         .unwrap();
         assert_eq!(
-            outputs.iter().map(|output| output.lma).collect::<Vec<_>>(),
+            outputs
+                .iter()
+                .map(|output| output.lma.get())
+                .collect::<Vec<_>>(),
             expected,
             "{source}, lld={lld}"
         );

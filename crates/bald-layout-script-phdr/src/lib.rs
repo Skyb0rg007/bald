@@ -1,5 +1,6 @@
 //! Script-declared program headers and their membership.
 mod padding;
+use bald_address_domains::Lma;
 use bald_layout_script_phdr_expr as phdr_expr;
 
 use anyhow::{Context, Result};
@@ -216,17 +217,17 @@ pub fn declared_phdrs(inputs: &DeclaredPhdrInputs<'_>) -> Result<(Vec<Phdr>, Vec
         for &si in secs {
             let o = &outsecs[si];
             vaddr = Some(vaddr.map_or(o.addr, |current| current.min(o.addr)));
-            paddr = Some(paddr.map_or(o.lma, |current| current.min(o.lma)));
+            paddr = Some(paddr.map_or(o.lma.get(), |current| current.min(o.lma.get())));
             // `.tbss` takes no room outside PT_TLS: its range overlaps the
             // sections after it (BFD's ELF_TBSS_SPECIAL).
             let tbss = o.flags & SHF_TLS != 0 && o.is_nobits();
             if !tbss || d.p_type == PT_TLS {
                 mem_end = mem_end.max(o.addr + o.size);
-                lma_end = lma_end.max(u128::from(o.lma) + u128::from(o.size));
+                lma_end = lma_end.max(u128::from(o.lma.get()) + u128::from(o.size));
             }
             if !o.is_nobits() {
-                offset = Some(offset.map_or(o.offset, |current| current.min(o.offset)));
-                file_end = file_end.max(o.offset + o.size);
+                offset = Some(offset.map_or(o.offset.get(), |current| current.min(o.offset.get())));
+                file_end = file_end.max((o.offset + o.size).get());
             }
             flags |= o.perm();
             align = align.max(o.align);
@@ -236,7 +237,7 @@ pub fn declared_phdrs(inputs: &DeclaredPhdrInputs<'_>) -> Result<(Vec<Phdr>, Vec
                 .iter()
                 .map(|&si| &outsecs[si])
                 .filter(|section| !section.is_nobits())
-                .map(|section| segment.offset + (section.lma - segment.paddr))
+                .map(|section| segment.offset + (section.lma - Lma::new(segment.paddr)))
                 .min();
             // NOBITS alone holds nothing in the file, whatever its group's
             // placed extent: a nonzero p_filesz would map file bytes over
@@ -251,7 +252,7 @@ pub fn declared_phdrs(inputs: &DeclaredPhdrInputs<'_>) -> Result<(Vec<Phdr>, Vec
                 .map(|&(_, index)| &outsecs[index])
                 .filter(|section| section.flags & SHF_TLS == 0 || !section.is_nobits())
                 .fold(0, |end, section| {
-                    u128::from(section.lma).max(end) + u128::from(section.size)
+                    u128::from(section.lma.get()).max(end) + u128::from(section.size)
                 });
         }
         let mut vaddr = vaddr.unwrap_or(0);
@@ -265,9 +266,11 @@ pub fn declared_phdrs(inputs: &DeclaredPhdrInputs<'_>) -> Result<(Vec<Phdr>, Vec
             && let Some(start) = (secs.iter().map(|&si| &outsecs[si]))
                 .filter(|o| !o.is_nobits())
                 .map(|o| {
-                    loads[di]
-                        .map_or(o.offset, |segment| segment.offset + (o.lma - segment.paddr))
-                        .saturating_sub(o.lma - paddr)
+                    (loads[di])
+                        .map_or(o.offset.get(), |segment| {
+                            segment.offset + (o.lma - Lma::new(segment.paddr))
+                        })
+                        .saturating_sub(o.lma - Lma::new(paddr))
                 })
                 .min()
         {
@@ -486,9 +489,9 @@ pub fn declared_phdrs(inputs: &DeclaredPhdrInputs<'_>) -> Result<(Vec<Phdr>, Vec
             });
             if let Some((section, end)) = first {
                 let header = &mut out[index];
-                header.p_offset = section.offset;
+                header.p_offset = section.offset.get();
                 header.p_vaddr = section.addr;
-                header.p_paddr = section.lma;
+                header.p_paddr = section.lma.get();
                 header.p_filesz = outsecs
                     .iter()
                     .filter(|other| {

@@ -5,9 +5,7 @@ use bald_input_cache_state::CacheRead;
 use std::path::{Path, PathBuf};
 
 fn path(cache: &Path) -> PathBuf {
-    let mut path = cache.as_os_str().to_owned();
-    path.push(".relink-map");
-    path.into()
+    bald_input_cache_io::side_file(cache, ".relink-map")
 }
 
 /// A map also depends on input names and symbol metadata that a stripped

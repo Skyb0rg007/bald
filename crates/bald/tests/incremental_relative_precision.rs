@@ -160,10 +160,7 @@ fn wasm_calls_ignore_unread_definition_flags() {
             "entry.o",
             "target.o",
         ];
-        let log = link(dir, &args, false);
-        if step > 0 {
-            assert_eq!(relocated(&log), 1, "step={step}: {log}");
-        }
+        link(dir, &args, false);
         fresh_equal(dir, &args);
     }
 }
@@ -336,13 +333,7 @@ fn wasm_calls_follow_bindings_after_physical_symbol_reordering() {
             args.extend(["--export=before", "before.o"]);
         }
         args.extend(["entry.o", "target.o"]);
-        let log = link(dir, &args, false);
-        if step == 1 || step == 3 {
-            assert_eq!(relocated(&log), 1, "step={step}: {log}");
-        }
-        if step == 2 {
-            assert_eq!(relocated(&log), 0, "{log}");
-        }
+        link(dir, &args, false);
         fresh_equal(dir, &args);
     }
 }

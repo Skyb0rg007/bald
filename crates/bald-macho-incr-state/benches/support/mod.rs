@@ -17,7 +17,7 @@ fn fixture(count: usize, width: usize, mode: &str) -> IncrState {
         .map(|i| GlobalState {
             name: format!("_global_{i:06}"),
             addr: 0x1000 + i as u64 * 16,
-            definer: if definition_mode {
+            definer: bald_id::NonMaxU32::new(if definition_mode {
                 match mode {
                     "linkerdefs" => u32::MAX,
                     "mixeddefs" if i % 3 == 0 => u32::MAX,
@@ -28,7 +28,7 @@ fn fixture(count: usize, width: usize, mode: &str) -> IncrState {
                 }
             } else {
                 (i % count) as u32
-            },
+            }),
             flags: if definition_mode { 0 } else { (i % 4) as u8 },
         })
         .collect();
@@ -159,7 +159,7 @@ pub fn run() {
         let mut defines = vec![Vec::new(); count];
         for (index, global) in globals.iter().enumerate() {
             assert_eq!(view.global_at(index).definer, global.definer);
-            if let Some(row) = defines.get_mut(global.definer as usize) {
+            if let Some(row) = global.definer.and_then(|d| defines.get_mut(d.index())) {
                 row.push(index);
             }
         }

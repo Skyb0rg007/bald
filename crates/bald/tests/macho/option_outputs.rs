@@ -349,3 +349,66 @@ fn binary_reexport_override_matches_apple_linker() {
         );
     }
 }
+
+#[cfg(unix)]
+#[test]
+fn dependency_info_preserves_native_bytes_for_inputs_and_output() {
+    use std::ffi::OsString;
+    use std::os::unix::ffi::OsStringExt;
+    if !have_arm64_clang() {
+        eprintln!("skipping: Mach-O LLVM tools unavailable");
+        return;
+    }
+    let t = Md::new();
+    let original = t.cc("main.c", "int main(void) { return 0; }");
+    let raw = t
+        .path("base")
+        .with_file_name(OsString::from_vec(b"a\xff.o".to_vec()));
+    let replacement = t.path("a\u{fffd}.o");
+    std::fs::copy(&original, &raw).unwrap();
+    let helper = t.cc("helper.c", "int helper(void) { return 7; }");
+    std::fs::copy(&helper, &replacement).unwrap();
+    let out = t.path("out-é");
+    let ledger = t.path("dependencies");
+    for linker in [std::path::PathBuf::from(env!("CARGO_BIN_EXE_bald")), ld64()] {
+        success(
+            Command::new(&linker)
+                .args([
+                    "-arch",
+                    "arm64",
+                    "-platform_version",
+                    "macos",
+                    "11.0",
+                    "11.0",
+                    "-e",
+                    "_main",
+                    "-o",
+                ])
+                .arg(&out)
+                .arg(&raw)
+                .arg(&replacement)
+                .args((linker != ld64()).then_some("-static"))
+                .arg("-dependency_info")
+                .arg(&ledger),
+        );
+        let bytes = std::fs::read(&ledger).unwrap();
+        let records: Vec<_> = bytes
+            .split(|byte| *byte == 0)
+            .filter(|record| !record.is_empty())
+            .collect();
+        for path in [&raw, &replacement] {
+            let mut expected = vec![0x10];
+            expected.extend_from_slice(path.as_os_str().as_encoded_bytes());
+            assert!(
+                records.contains(&expected.as_slice()),
+                "missing native input {path:?}"
+            );
+        }
+        let mut expected = vec![0x40];
+        expected.extend_from_slice(out.as_os_str().as_encoded_bytes());
+        assert!(
+            records.contains(&expected.as_slice()),
+            "missing native output"
+        );
+    }
+}

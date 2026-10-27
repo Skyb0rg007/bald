@@ -1,5 +1,6 @@
 //! Output-section ordering, segment construction, and address placement.
 use anyhow::{Context, Result};
+use bald_address_domains::FileOffset;
 use bald_args_diagnostics::Diagnostics;
 use bald_args_elf::Magic::{NMagic, OMagic};
 use bald_args_elf::{Magic, OrphanHandling};
@@ -105,7 +106,7 @@ fn order_sections(
         // INSERT moves script sections after ordinary ranking.
         script => {
             order.sort_by_key(|id| {
-                let s = &outsecs[id.index()];
+                let s = &outsecs[*id];
                 (s.rank, builtin_tie_rank(&s.name, s.flags, s.sh_type))
             });
             if let Some(sc) = script {
@@ -124,9 +125,9 @@ fn order_sections(
     if let Some(align) = tls_align
         && let Some(&first) = order
             .iter()
-            .find(|section| outsecs[section.index()].flags & SHF_TLS != 0)
+            .find(|section| outsecs[**section].flags & SHF_TLS != 0)
     {
-        let osec = &mut outsecs[first.index()];
+        let osec = &mut outsecs[first];
         osec.align = osec.align.max(align);
     }
     Ok((order, script_anchors))
@@ -330,7 +331,7 @@ fn assign_addresses(
                 && relro_addr < section.addr + section.size
         })
         .map(|section| section.offset + (relro_addr - section.addr))
-        .unwrap_or(relro_addr.saturating_sub(base));
+        .unwrap_or(FileOffset::new(relro_addr.saturating_sub(base)));
     layout_non_allocated_sections(outsecs, order, &mut off);
     if script_plans
         .first()
@@ -351,7 +352,7 @@ fn assign_addresses(
         script_syms,
         script_sym_sections,
         relro_addr,
-        relro_offset,
+        relro_offset: relro_offset.get(),
         relro_size,
     })
 }
@@ -392,7 +393,7 @@ fn ordered_addresses(
     let relro_offset = outsecs
         .iter()
         .find(|s| s.flags & SHF_ALLOC != 0 && !s.is_nobits() && s.addr == relro_addr)
-        .map_or(0, |s| s.offset);
+        .map_or(0, |s| s.offset.get());
     AssignedAddresses {
         headers_addr: ordered.headers_addr,
         segments: ordered.segments,
@@ -413,16 +414,16 @@ fn layout_non_allocated_sections(
     off: &mut u64,
 ) {
     for &i in order {
-        let section = &mut outsecs[i.index()];
+        let section = &mut outsecs[i];
         if section.flags & SHF_ALLOC != 0 {
             continue;
         }
         if section.is_nobits() {
-            section.offset = *off;
+            section.offset = FileOffset::new(*off);
             continue;
         }
         *off = align_up(*off, section.align.max(1));
-        section.offset = *off;
+        section.offset = FileOffset::new(*off);
         *off += section.size;
     }
 }
@@ -494,8 +495,7 @@ pub fn prepare<'link>(
     script::keep_empty_common(
         &mut script_plans,
         common_sec,
-        !common_offsets.is_empty()
-            && common_sec.is_some_and(|id| outsecs.secs[id.index()].size == 0),
+        !common_offsets.is_empty() && common_sec.is_some_and(|id| outsecs.secs[id].size == 0),
         opts.script,
     );
     let OutSecs {
@@ -578,7 +578,7 @@ pub fn prepare<'link>(
         order_sections(diagnostics, &mut outsecs, &placements, &opts, &input_types)?;
     let has_tls = outsecs
         .iter()
-        .any(|s| s.flags & SHF_TLS != 0 && (s.size != 0 || s.inputs != 0));
+        .any(|s| s.flags & SHF_TLS != 0 && (s.size != 0 || s.inputs.any()));
     let replacing_script = opts
         .script
         .filter(|sc| bald_layout_script_order::owns_addresses(sc, &outsecs));
@@ -591,7 +591,7 @@ pub fn prepare<'link>(
     let relro_phdr = relro_enabled
         && (replacing_script.is_some()
             || order.iter().any(|&id| {
-                let section = &outsecs[id.index()];
+                let section = &outsecs[id];
                 section.flags & SHF_ALLOC != 0 && section.size > 0 && in_relro(section, opts.now)
             }));
     let interp_phdr = bald_layout_script_types::interpreter_section(
@@ -607,7 +607,7 @@ pub fn prepare<'link>(
         + eh_hdr_sec.is_some() as u64
         + note_groups.len() as u64
         // ld writes PT_GNU_PROPERTY only for a section of that name.
-        + metadata.gnu_property.as_ref().is_some_and(|_| order.iter().any(|id| outsecs[id.index()].name.as_ref() == b".note.gnu.property" && outsecs[id.index()].flags & SHF_ALLOC != 0)) as u64
+        + metadata.gnu_property.as_ref().is_some_and(|_| order.iter().any(|id| outsecs[*id].name.as_ref() == b".note.gnu.property" && outsecs[*id].flags & SHF_ALLOC != 0)) as u64
         + metadata.sframe.is_some() as u64
         + relro_phdr as u64
         + (arch.is_arm() && bald_arm_exidx::segment(&outsecs).is_some()) as u64
@@ -867,9 +867,7 @@ pub fn prepare<'link>(
     }
     validate_section_addresses(&mut outsecs, &order, opts.check_sections, arch, opts.script)?;
     validate_tls_adjacent(&outsecs, &order)?;
-    let got_addr = got_sec
-        .map(|section| outsecs[section.index()].addr)
-        .unwrap_or(0);
+    let got_addr = got_sec.map(|section| outsecs[section].addr).unwrap_or(0);
     let got_base = if matches!(arch, Arch::X86 | Arch::X86_64) {
         dyn_info
             .as_ref()
@@ -881,21 +879,21 @@ pub fn prepare<'link>(
                     .or(d.layout.plt.reserved())
             })
             .or_else(|| by_name.get(b".got.plt".as_slice()).copied())
-            .map(|section| outsecs[section.index()].addr)
+            .map(|section| outsecs[section].addr)
             .unwrap_or(got_addr)
     } else {
         got_addr
     };
     let iplt_addr = ifunc_sections
-        .map(|sections| outsecs[sections.iplt.index()].addr)
+        .map(|sections| outsecs[sections.iplt].addr)
         .unwrap_or(0);
     let igot_addr = ifunc_sections
-        .map(|sections| outsecs[sections.igot.index()].addr)
+        .map(|sections| outsecs[sections.igot].addr)
         .unwrap_or(0);
     let rela_iplt_bounds = ifunc_sections
         .and_then(|sections| sections.rela_iplt)
         .map(|section| {
-            let s = &outsecs[section.index()];
+            let s = &outsecs[section];
             (s.addr, s.addr + s.size)
         })
         .unwrap_or((0, 0));
