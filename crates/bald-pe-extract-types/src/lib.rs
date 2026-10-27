@@ -321,13 +321,11 @@ impl<'a> SymbolPlan<'a> {
         // references it. Forwarded exports deliberately do not create a local
         // undefined reference.
         // GNU processes .drectve exports after archive extraction.
-        if !gnu {
-            for name in o
-                .directive_values(b"export")
-                .filter_map(coff_local_export_target)
-            {
-                push(Cow::Owned(name.to_vec()), false);
-            }
+        for name in o
+            .export_directives(gnu)
+            .filter_map(coff_local_export_target)
+        {
+            push(Cow::Owned(name.to_vec()), false);
         }
         plan
     }

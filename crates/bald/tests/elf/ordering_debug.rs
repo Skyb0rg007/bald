@@ -467,7 +467,9 @@ fn default_symver_versions_exports_with_the_soname() {
     assert!(syms.contains("exported@@libdsv.so.3"), "{syms}");
     let versions = readelf_stdout(&["-V", "-W"], &lib);
     assert!(versions.contains("Flags: BASE"), "{versions}");
-    assert_eq!(versions.matches("libdsv.so.3").count(), 3, "{versions}");
+    // GNU 2.44 versions the synthesized ABS name under its own node too.
+    assert!(syms.contains("libdsv.so.3@@libdsv.so.3"), "{syms}");
+    assert_eq!(versions.matches("libdsv.so.3").count(), 4, "{versions}");
 
     // Without a soname, ld names the version after the output file.
     let bare = t.path("libbare.so");

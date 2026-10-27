@@ -3806,3 +3806,9 @@ an optional sign, `0x` hexadecimal, a leading zero for octal, or decimal.
 GNU `0b` behavior depends on the reference's C library build and is not
 promised. LLVM integer options use their signed or unsigned decimal/base-zero
 reader, including `0b` and lowercase `0o`, without leading spaces or plus.
+
+GNU PE links continue to accept Windows-producer `/EXPORT:` and `-EXPORT:`
+directives as a compatibility extension, using their existing LLVM grammar
+and archive/LTO roots. GNU's exact lowercase `-export` spelling uses the GNU
+DEF grammar and is processed after archive extraction. Producer syntax is
+retained while parsing, including when one object mixes both spellings.

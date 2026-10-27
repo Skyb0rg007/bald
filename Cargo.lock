@@ -9410,6 +9410,7 @@ dependencies = [
  "bald-coff",
  "bald-pe-definition",
  "bald-pe-export-request",
+ "memchr",
 ]
 
 [[package]]

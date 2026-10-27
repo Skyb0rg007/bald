@@ -2,88 +2,121 @@
 use anyhow::Result;
 use bald_coff::CoffObject;
 use bald_pe_definition::{ModuleDefinition, parse_module_definition};
-use bald_pe_export_request::ExportRequest;
+use bald_pe_export_request::{ExportRequest, parse_export};
 
-fn commands<'a>(object: &'a CoffObject<'_>) -> impl Iterator<Item = (&'a [u8], &'a [u8])> {
-    object
-        .sections
-        .iter()
-        .filter(|s| object.section_name(s) == b".drectve")
-        .flat_map(|section| {
-            let data = object.section_data(section);
-            let mut offset = 0;
-            std::iter::from_fn(move || {
-                loop {
-                    while offset < data.len()
-                        && (data[offset].is_ascii_whitespace() || data[offset] == 0)
-                    {
-                        offset += 1;
-                    }
-                    if offset == data.len() {
-                        return None;
-                    }
-                    let start = offset;
-                    offset += 1;
-                    while offset < data.len()
-                        && data[offset] != 0
-                        && data[offset] != b'\n'
-                        && !(data[offset] == b'-' && data[offset - 1].is_ascii_whitespace())
-                    {
-                        offset += 1;
-                    }
-                    let end = offset;
-                    if data.get(offset) == Some(&0) {
-                        offset += 1;
-                    }
-                    if data[start] != b'-' {
-                        continue;
-                    }
-                    let text = &data[start + 1..end];
-                    let key_end = text
-                        .iter()
-                        .position(|b| !b.is_ascii_alphabetic())
-                        .unwrap_or(text.len());
-                    if !matches!(text.get(key_end), Some(b':' | b' ')) {
-                        continue;
-                    }
-                    return Some((&text[..key_end], text[key_end + 1..].trim_ascii()));
-                }
-            })
-        })
+fn commands(data: &[u8]) -> impl Iterator<Item = (&[u8], &[u8])> {
+    let mut offset = 0;
+    std::iter::from_fn(move || {
+        loop {
+            while offset < data.len() && (data[offset].is_ascii_whitespace() || data[offset] == 0) {
+                offset += 1;
+            }
+            if offset == data.len() {
+                return None;
+            }
+            let start = offset;
+            offset += 1;
+            while offset < data.len()
+                && data[offset] != 0
+                && data[offset] != b'\n'
+                && !(data[offset] == b'-' && data[offset - 1].is_ascii_whitespace())
+            {
+                offset += 1;
+            }
+            let end = offset;
+            if data.get(offset) == Some(&0) {
+                offset += 1;
+            }
+            if data[start] != b'-' {
+                continue;
+            }
+            let text = &data[start + 1..end];
+            let key_end = text
+                .iter()
+                .position(|b| !b.is_ascii_alphabetic())
+                .unwrap_or(text.len());
+            if !matches!(text.get(key_end), Some(b':' | b' ')) {
+                continue;
+            }
+            return Some((&text[..key_end], text[key_end + 1..].trim_ascii()));
+        }
+    })
 }
 
 /// GNU's parser retains exports emitted before a corrupt attribute tail.
 pub fn exports(object: &CoffObject<'_>) -> Result<Vec<ExportRequest>> {
     let mut result = Vec::new();
-    for (_, value) in commands(object).filter(|(key, _)| *key == b"export") {
-        let parse = |value: &[u8]| {
-            parse_module_definition(
-                &object.name,
-                &[b"EXPORTS\n".as_slice(), value, b"\n"].concat(),
-                true,
-            )
-        };
-        let mut end = value.len();
-        loop {
-            match parse(&value[..end]) {
-                Ok(definition) => {
-                    result.extend(definition.exports);
-                    break;
-                }
-                Err(error) if bald_pe_definition::invalid_export_ordinal(&error) => {
-                    return Err(error);
-                }
-                Err(_) => {}
+    let mut sources = object
+        .directive_sources()
+        .filter(|d| !d.value.0.is_empty())
+        .peekable();
+    while let Some(source) = sources.next() {
+        if !source.value.0.eq_ignore_ascii_case(b"export") {
+            continue;
+        }
+        if !source.gnu_export {
+            if let Some(value) = source.value.1.as_deref() {
+                result.push(parse_export(value, &object.name)?);
             }
-            // The GNU parser commits complete exports/attributes before its
-            // first syntax error. Reuse the DEF parser on token prefixes;
-            // only malformed directives take this cold recovery path.
-            let Some(previous) = (0..end).rev().find(|&at| {
-                value[at].is_ascii_whitespace() || matches!(value[at], b',' | b'@' | b'=')
-            }) else {
-                break;
+            continue;
+        }
+        let mut raw = source.raw_tail;
+        if let Some(next) = sources
+            .peek()
+            .filter(|next| next.source_section == source.source_section)
+        {
+            let offset = next
+                .raw_tail
+                .as_ptr()
+                .addr()
+                .wrapping_sub(raw.as_ptr().addr());
+            if offset < raw.len() {
+                raw = &raw[..offset];
+            }
+        }
+        if let Some(value) = raw
+            .strip_prefix(b"-export:")
+            .or_else(|| raw.strip_prefix(b"-export "))
+            && let Some(Ok(request)) =
+                bald_pe_definition::simple_gnu_export(&object.name, value.trim_ascii())
+        {
+            result.push(request);
+            continue;
+        }
+        for (_, value) in commands(raw).filter(|(key, _)| *key == b"export") {
+            if let Some(Ok(request)) = bald_pe_definition::simple_gnu_export(&object.name, value) {
+                result.push(request);
+                continue;
+            }
+            let parse = |value: &[u8]| {
+                parse_module_definition(
+                    &object.name,
+                    &[b"EXPORTS\n".as_slice(), value, b"\n"].concat(),
+                    true,
+                )
             };
-            end = previous;
+            let mut end = value.len();
+            loop {
+                match parse(&value[..end]) {
+                    Ok(definition) => {
+                        result.extend(definition.exports);
+                        break;
+                    }
+                    Err(error) if bald_pe_definition::invalid_export_ordinal(&error) => {
+                        return Err(error);
+                    }
+                    Err(_) => {}
+                }
+                // The GNU parser commits complete exports/attributes before its
+                // first syntax error. Reuse the DEF parser on token prefixes;
+                // only malformed directives take this cold recovery path.
+                let Some(previous) = (0..end).rev().find(|&at| {
+                    value[at].is_ascii_whitespace() || matches!(value[at], b',' | b'@' | b'=')
+                }) else {
+                    break;
+                };
+                end = previous;
+            }
         }
     }
     Ok(result)
@@ -95,14 +128,13 @@ pub fn exports(object: &CoffObject<'_>) -> Result<Vec<ExportRequest>> {
 pub fn settings<'a>(objects: impl IntoIterator<Item = &'a CoffObject<'a>>) -> ModuleDefinition {
     let mut settings = ModuleDefinition::default();
     for object in objects {
-        for section in object
-            .sections
-            .iter()
-            .filter(|s| object.section_name(s) == b".drectve")
-        {
-            let bytes = object.section_data(section);
+        for bytes in object.raw_directives() {
             let mut at = 0;
             while at < bytes.len() {
+                let Some(next) = memchr::memchr(b'-', &bytes[at..]) else {
+                    break;
+                };
+                at += next;
                 let (target, prefix) = if bytes[at..].starts_with(b"-stack") {
                     (&mut settings.stack, 6)
                 } else if bytes[at..].starts_with(b"-heap") {

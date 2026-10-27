@@ -191,7 +191,7 @@ pub fn parse_export(value: &[u8], source: &str) -> Result<ExportRequest> {
 /// Common model invariant for both .def and /EXPORT inputs.
 pub fn noname_requires_ordinal(noname: bool, ordinal: Option<u16>) -> Result<()> {
     if noname && ordinal.is_none() {
-        bail!("NONAME must follow an export ordinal");
+        bail!("a NONAME export requires an explicit ordinal before NONAME");
     }
     Ok(())
 }

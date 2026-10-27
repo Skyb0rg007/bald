@@ -6,8 +6,72 @@ use std::borrow::Cow;
 /// section unless quoting had to be undone.
 pub type Directive<'a> = (Cow<'a, [u8]>, Option<Cow<'a, [u8]>>);
 
+/// A parsed option with its producer syntax retained for GNU compatibility.
+pub struct SourceDirective<'a> {
+    pub value: Directive<'a>,
+    pub gnu_export: bool,
+    pub source_section: u32,
+    pub raw_tail: &'a [u8],
+}
+
+/// Cache the allocation-free common case; multiple sections use a lazy scan.
+#[derive(Default)]
+pub struct RawSectionsCache<'a> {
+    first: Option<&'a [u8]>,
+    multiple: bool,
+}
+impl<'a> RawSectionsCache<'a> {
+    pub fn push(&mut self, data: &'a [u8]) {
+        self.multiple |= self.first.replace(data).is_some();
+    }
+    pub fn iter<I: Iterator<Item = &'a [u8]>>(&self, fallback: I) -> RawSections<'a, I> {
+        if self.multiple {
+            RawSections::Multiple(fallback)
+        } else {
+            RawSections::Single(self.first.into_iter())
+        }
+    }
+}
+pub enum RawSections<'a, I> {
+    Single(std::option::IntoIter<&'a [u8]>),
+    Multiple(I),
+}
+impl<'a, I: Iterator<Item = &'a [u8]>> Iterator for RawSections<'a, I> {
+    type Item = &'a [u8];
+    fn next(&mut self) -> Option<Self::Item> {
+        match self {
+            Self::Single(one) => one.next(),
+            Self::Multiple(many) => many.next(),
+        }
+    }
+}
+
 /// Append the options `data` holds, in order.
 pub fn append<'a>(data: &'a [u8], directives: &mut Vec<Directive<'a>>) {
+    parse(data, |directive, _, _| directives.push(directive));
+}
+
+/// Retain whether an export used GNU's exact lowercase dash spelling.
+pub fn append_sources<'a>(data: &'a [u8], directives: &mut Vec<SourceDirective<'a>>) {
+    append_section(data, 0, directives);
+}
+
+pub fn append_section<'a>(
+    data: &'a [u8],
+    source_section: u32,
+    directives: &mut Vec<SourceDirective<'a>>,
+) {
+    parse(data, |value, gnu_export, raw_tail| {
+        directives.push(SourceDirective {
+            value,
+            gnu_export,
+            source_section,
+            raw_tail,
+        })
+    });
+}
+
+fn parse<'a>(data: &'a [u8], mut push: impl FnMut(Directive<'a>, bool, &'a [u8])) {
     // `.drectve` is a command-line fragment, split as lld-link's
     // TokenizeWindowsCommandLine splits one: whitespace separates options
     // only outside quotes, and the quotes themselves are dropped wherever
@@ -18,16 +82,19 @@ pub fn append<'a>(data: &'a [u8], directives: &mut Vec<Directive<'a>>) {
         while at < data.len() && separator(data[at]) {
             at += 1;
         }
+        let start = at;
         let (end, token) = token(data, at);
         at = end;
         if !token.is_empty() && split(&token).is_none() {
             // A bare token (an input, or an option behind a byte-order
             // mark), which lld-link refuses: an empty name with the token
             // as its value.
-            directives.push((Cow::Borrowed(b""), Some(token)));
+            push((Cow::Borrowed(b""), Some(token)), false, &data[start..]);
             continue;
         }
-        directives.extend(match token {
+        let raw = &data[start..end];
+        let gnu_export = raw.starts_with(b"-export:") || raw == b"-export";
+        let directive = match token {
             Cow::Borrowed(token) => {
                 split(token).map(|(name, value)| (Cow::Borrowed(name), value.map(Cow::Borrowed)))
             }
@@ -37,7 +104,10 @@ pub fn append<'a>(data: &'a [u8], directives: &mut Vec<Directive<'a>>) {
                     value.map(|value| Cow::Owned(value.to_vec())),
                 )
             }),
-        });
+        };
+        if let Some(directive) = directive {
+            push(directive, gnu_export, &data[start..]);
+        }
     }
 }
 
@@ -196,6 +266,65 @@ mod tests {
                 (b"y", None),
             ])
         );
+    }
+
+    #[test]
+    fn export_producer_syntax_is_retained_without_changing_tokens() {
+        let mut parsed = Vec::new();
+        append_sources(
+            b"-export:a,@3 /EXPORT:b,@4 /export:c -EXPORT:d",
+            &mut parsed,
+        );
+        assert_eq!(
+            parsed.iter().map(|d| d.gnu_export).collect::<Vec<_>>(),
+            [true, false, false, false]
+        );
+        assert_eq!(
+            parsed
+                .iter()
+                .map(|d| d.value.0.as_ref())
+                .collect::<Vec<_>>(),
+            [b"export".as_slice(), b"EXPORT", b"export", b"EXPORT"]
+        );
+    }
+
+    #[test]
+    fn raw_provenance_respects_quoted_spelling_and_corrupt_fragments() {
+        for data in [
+            b"\"-export:a,@3\" -ex\"port\":b /EXPORT:c".as_slice(),
+            b" -export:\"unterminated",
+            b"\0\0",
+            b"/export:\"a\\\"b\" -x:",
+        ] {
+            let mut legacy = Vec::new();
+            append(data, &mut legacy);
+            let mut sources = Vec::new();
+            append_sources(data, &mut sources);
+            assert_eq!(legacy.len(), sources.len());
+            for (old, new) in legacy.iter().zip(&sources) {
+                assert_eq!(old, &new.value);
+            }
+        }
+        let mut sources = Vec::new();
+        append_sources(b"\"-export:a,@3\" -ex\"port\":b /EXPORT:c", &mut sources);
+        assert!(sources.iter().all(|s| !s.gnu_export));
+    }
+
+    #[test]
+    fn raw_section_cache_only_visits_fallback_for_multiples() {
+        for count in 0..=2 {
+            let mut cache = RawSectionsCache::default();
+            for _ in 0..count {
+                cache.push(b"x");
+            }
+            let visited = std::cell::Cell::new(false);
+            let fallback = [b"a".as_slice(), b"b"]
+                .into_iter()
+                .inspect(|_| visited.set(true));
+            let values: Vec<_> = cache.iter(fallback).collect();
+            assert_eq!(visited.get(), count > 1);
+            assert_eq!(values.len(), count);
+        }
     }
 
     #[test]

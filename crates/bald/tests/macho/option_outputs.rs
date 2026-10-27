@@ -153,7 +153,7 @@ fn redirected_reexports_are_tracked_and_do_not_change_install_names() {
     let umbrella = t.path("umbrella.tbd");
     let replacement = t.path("replacement.tbd");
     let install = "/unavailable/libnested.dylib";
-    std::fs::write(&umbrella, format!("--- !tapi-tbd-v3\narchs: [ arm64 ]\nplatform: macosx\ninstall-name: /example/libumbrella.dylib\nreexported-libraries:\n  - archs: [ arm64 ]\n    libraries: [ '{install}' ]\n...\n")).unwrap();
+    std::fs::write(&umbrella, format!("--- !tapi-tbd-v3\narchs: [ arm64 ]\nplatform: macosx\ninstall-name: /example/libumbrella.dylib\nexports:\n  - archs: [ arm64 ]\n    re-exports: [ '{install}' ]\n...\n")).unwrap();
     let stub = |symbol: &str| {
         format!(
             "--- !tapi-tbd-v3\narchs: [ arm64 ]\nplatform: macosx\ninstall-name: {install}\nexports:\n  - archs: [ arm64 ]\n    symbols: [ {symbol} ]\n...\n"

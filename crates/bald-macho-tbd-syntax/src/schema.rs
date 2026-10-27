@@ -16,7 +16,8 @@ pub fn key(version: u32, section: &str, key: &str) -> Result<()> {
             "swift-abi-version" => version >= 3,
             _ => false,
         },
-        "exports" | "reexports" | "undefineds" => match key {
+        "exports" | "reexports" => symbol(version, key).is_some(),
+        "undefineds" => match key {
             "archs" => version < 4,
             "targets" => version == 4,
             "symbols" | "objc-classes" | "objc-ivars" => true,
@@ -51,4 +52,37 @@ pub fn section(key: &str) -> &'static str {
         "uuids" => "uuids",
         _ => "",
     }
+}
+
+/// A validated export field drives both schema checking and streaming parsing.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum SymbolKey {
+    Targets,
+    Clients,
+    Reexports,
+    Weak,
+    Symbols,
+    Tls,
+    Classes,
+    Ivars,
+    Eh,
+}
+
+#[inline]
+pub fn symbol(version: u32, key: &str) -> Option<SymbolKey> {
+    Some(match key {
+        "archs" if version < 4 => SymbolKey::Targets,
+        "targets" if version == 4 => SymbolKey::Targets,
+        "symbols" => SymbolKey::Symbols,
+        "thread-local-symbols" => SymbolKey::Tls,
+        "objc-classes" => SymbolKey::Classes,
+        "objc-ivars" => SymbolKey::Ivars,
+        "objc-eh-types" if version >= 3 => SymbolKey::Eh,
+        "weak-symbols" if version == 4 => SymbolKey::Weak,
+        "weak-def-symbols" if version < 4 => SymbolKey::Weak,
+        "re-exports" if version < 4 => SymbolKey::Reexports,
+        "allowed-clients" if version == 1 => SymbolKey::Clients,
+        "allowable-clients" if (2..=3).contains(&version) => SymbolKey::Clients,
+        _ => return None,
+    })
 }

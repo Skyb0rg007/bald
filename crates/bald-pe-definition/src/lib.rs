@@ -1,8 +1,4 @@
-//! Parser for the export-bearing subset of Windows module-definition files.
-//!
-//! DEF identifiers remain byte strings in structured export requests. Command-line
-//! exports and DEF statements share emission without serializing names through
-//! the delimiter-sensitive `/EXPORT:` grammar.
+//! Windows module-definition parser retaining byte-string export identities.
 
 use anyhow::{Context, Result, bail, ensure};
 use bald_pe_export_request::ExportRequest;
@@ -13,41 +9,30 @@ mod statements;
 
 #[derive(Debug, Default, Eq, PartialEq)]
 pub struct ModuleDefinition {
-    /// `LIBRARY` or `NAME` argument, used as the export-directory/import name.
     pub name: Option<BString>,
-    /// Whether `name` is a `LIBRARY`'s (a DLL's) rather than a `NAME`'s.
     pub library: bool,
-    /// Nonzero values override command-line/default PE settings, matching
-    /// lld-link's field-by-field application of module definitions.
+    /// Nonzero DEF fields override command-line/default settings.
     pub image_base: Option<u64>,
     pub stack: Option<(u64, Option<u64>)>,
     pub heap: Option<(u64, Option<u64>)>,
     pub image_version: Option<(u16, u16)>,
-    /// Structured requests retaining literal DEF identifier bytes.
     pub exports: Vec<ExportRequest>,
-    /// Section attributes translated to the shared /SECTION grammar.
     pub directives: Vec<String>,
-    /// GNU ld's `IMPORTS`.
     pub imports: Vec<DefImport>,
 }
 
-/// One `IMPORTS` entry, as GNU ld's deffilep.y reads it:
-/// `[internal =] module[.ext].(name | ordinal) [== its_name]`.
+/// GNU IMPORTS: [internal=] module[.ext].(name|ordinal) [==its_name].
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct DefImport {
     /// The name the link refers to it by; the import's own name if none.
     pub internal: Option<BString>,
-    /// The DLL, with `.dll` unless the entry named an extension.
     pub module: BString,
-    /// The name to import, or `None` for `ordinal`.
     pub name: Option<BString>,
     pub ordinal: Option<u16>,
-    /// `== its_name`: the name the DLL exports it by, if not `name`.
     pub its_name: Option<BString>,
 }
 
 impl DefImport {
-    /// The symbol name the link resolves, without i386's `_`.
     pub fn symbol(&self) -> &BStr {
         (self.internal.as_ref().map(|s| s.as_bstr()))
             .or(self.name.as_ref().map(|s| s.as_bstr()))
@@ -422,9 +407,38 @@ fn is_attribute(token: &Token, keyword: &str, gnu: bool) -> bool {
     })
 }
 
-/// The export statements of an EXPORTS block, each line's tokens with its
-/// number. As in lld-link and GNU ld, an export may span lines and a line
-/// may hold several: a word that is no attribute starts the next export.
+/// Fast lowering of conservative unquoted names/aliases through the same
+/// checked export model. Other spellings must use the full DEF lexer.
+pub fn simple_gnu_export(source: &str, value: &[u8]) -> Option<Result<ExportRequest>> {
+    let (name, target) = match value.iter().position(|&b| b == b'=') {
+        Some(at) => (&value[..at], Some(&value[at + 1..])),
+        None => (value, None),
+    };
+    let simple = |name: &[u8]| {
+        name.first()
+            .is_some_and(|b| b.is_ascii_lowercase() || *b == b'_')
+            && name.iter().all(|b| b.is_ascii_alphanumeric() || *b == b'_')
+    };
+    if !simple(name) || target.is_some_and(|name| !simple(name)) {
+        return None;
+    }
+    let word = |text| Token::Word {
+        text: BStr::new(text),
+        quoted: false,
+    };
+    let mut at = 0;
+    Some(match target {
+        Some(target) => export_spec(
+            source,
+            &[(1, word(name)), (1, Token::Equal), (1, word(target))],
+            &mut at,
+            true,
+        ),
+        None => export_spec(source, &[(1, word(name))], &mut at, true),
+    })
+}
+
+/// Located EXPORTS tokens: each non-attribute word starts the next export.
 fn export_specs(source: &str, tokens: &[(usize, Token)], gnu: bool) -> Result<Vec<ExportRequest>> {
     let mut specs = Vec::new();
     let mut at = 0;
