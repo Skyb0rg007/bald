@@ -237,15 +237,25 @@ fn icf_keeps_script_output_section_ownership() {
         return;
     }
     let mut t = TestDir::new();
-    let object = t.obj(
-        "icf.s",
-        ".globl _start\n.section .text._start,\"ax\"\n_start:\nlea f1(%rip), %rax\n\
+    let source = ".globl _start\n.section .text._start,\"ax\"\n_start:\nlea f1(%rip), %rax\n\
          lea f2(%rip), %rcx\nsub %rcx, %rax\njz same\ncall f2\nmov %eax, %edi\n\
          mov $60, %eax\nsyscall\nsame:\nmov $99, %edi\nmov $60, %eax\nsyscall\n\
          .section .text.f1,\"ax\"\n.globl f1\n.type f1,@function\nf1: mov $7, %eax\nret\n\
-         .section .text.f2,\"ax\"\n.globl f2\n.type f2,@function\nf2: mov $7, %eax\nret\n",
-        &[],
-    );
+         .section .text.f2,\"ax\"\n.globl f2\n.type f2,@function\nf2: mov $7, %eax\nret\n";
+    // A mergeable string section makes ICF run the pre-layout classification,
+    // whose matched output names separation reads; the plain object asks the
+    // script directly.
+    let objects = [
+        ("direct", t.obj("icf.s", source, &[])),
+        (
+            "prescan",
+            t.obj(
+                "icf_merge.s",
+                &format!("{source}.section .rodata.str1.1,\"aMS\",@progbits,1\n.asciz \"x\"\n"),
+                &[],
+            ),
+        ),
+    ];
     let bald_lld = t.path("ld.lld");
     make_file_link(bald_executable(), &bald_lld).unwrap();
     let split = "SECTIONS {\n . = 0x400000 + SIZEOF_HEADERS;\n\
@@ -263,7 +273,11 @@ fn icf_keeps_script_output_section_ownership() {
         bald_lld,
         reference_lld_path(Flavor::LdLld),
     ] {
-        for (name, script, expected) in &cases {
+        for ((name, script, expected), (route, object)) in cases
+            .iter()
+            .flat_map(|case| objects.iter().map(move |object| (case, object)))
+        {
+            let name = format!("{name}-{route}");
             let script_path = t.path(&format!("{name}.ld"));
             std::fs::write(&script_path, script).unwrap();
             let out = t.path(&format!("{name}.out"));
@@ -272,7 +286,7 @@ fn icf_keeps_script_output_section_ownership() {
                 .env("BALD_CACHE", "off")
                 .args(["--icf=all", "-e", "_start", "-T"])
                 .arg(&script_path)
-                .arg(&object)
+                .arg(object)
                 .arg("-o")
                 .arg(&out)
                 .output()
