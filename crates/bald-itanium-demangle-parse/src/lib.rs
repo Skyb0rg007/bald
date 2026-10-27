@@ -1,7 +1,7 @@
 //! Itanium names and types, with GNU and LLVM template binding rules.
 use bald_itanium_demangle_ast::{
-    BFLOAT16, CHAR8, DECIMAL32, FLOAT_N, HALF, Id, Kind, NULLPTR, STANDARD_SUBSTITUTIONS, Text,
-    Tree, operator,
+    BFLOAT16, CHAR8, DECIMAL32, FLOAT_N, HALF, Id, Kind, NULLPTR, Text, Tree, operator,
+    standard_substitution,
 };
 /// Deeper nesting than this is refused rather than risking the stack.
 const MAX_DEPTH: u32 = 256;
@@ -986,7 +986,7 @@ impl<'a> Parser<'a> {
             return self.subs.get(id).copied();
         }
         let verbose = prefix && matches!(self.peek(), b'C' | b'D');
-        let &(_, simple, full, last) = STANDARD_SUBSTITUTIONS.iter().find(|s| s.0 == c)?;
+        let (simple, full, last) = standard_substitution(c)?;
         if !last.is_empty() {
             self.last_name = Some(self.static_name(Kind::SubStd, last));
         }

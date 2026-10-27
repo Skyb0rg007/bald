@@ -63,7 +63,7 @@ pub enum Kind {
     RvalueReference,
     Complex,
     Imaginary,
-    /// `num` indexes [`BUILTINS`].
+    /// `num` indexes [`builtin_info`].
     Builtin,
     /// `_Float<num>` with an optional `x` suffix (`text`).
     ExtendedBuiltin,
@@ -75,7 +75,7 @@ pub enum Kind {
     ArgList,
     TemplateArgList,
     InitializerList,
-    /// `num` indexes [`OPERATORS`].
+    /// `num` indexes [`operator_info`].
     Operator,
     /// `num` is the argument count, `left` the name.
     ExtendedOperator,
@@ -296,50 +296,24 @@ pub enum LiteralStyle {
     Void,
 }
 
-/// Builtin types: `a`..`z` by letter, then the `D` extensions.
-pub const BUILTINS: [(&str, LiteralStyle); 36] = {
-    use LiteralStyle::{
-        Bool, Default, Float, Int, Long, LongLong, Unsigned, UnsignedLong, UnsignedLongLong, Void,
-    };
-    [
-        ("signed char", Default),
-        ("bool", Bool),
-        ("char", Default),
-        ("double", Float),
-        ("long double", Float),
-        ("float", Float),
-        ("__float128", Float),
-        ("unsigned char", Default),
-        ("int", Int),
-        ("unsigned int", Unsigned),
-        ("", Default),
-        ("long", Long),
-        ("unsigned long", UnsignedLong),
-        ("__int128", Default),
-        ("unsigned __int128", Default),
-        ("", Default),
-        ("", Default),
-        ("", Default),
-        ("short", Default),
-        ("unsigned short", Default),
-        ("", Default),
-        ("void", Void),
-        ("wchar_t", Default),
-        ("long long", LongLong),
-        ("unsigned long long", UnsignedLongLong),
-        ("...", Default),
-        ("decimal32", Default),
-        ("decimal64", Default),
-        ("decimal128", Default),
-        ("half", Float),
-        ("char8_t", Default),
-        ("char16_t", Default),
-        ("char32_t", Default),
-        ("decltype(nullptr)", Default),
-        ("_Float", Float),
-        ("std::bfloat16_t", Float),
-    ]
-};
+// The generated records contain integer spans into one ASCII pool.
+type NameSpan = (u16, u16);
+type OperatorRecord = (u16, NameSpan, NameSpan, u8);
+type SubstitutionRecord = (u8, NameSpan, NameSpan, NameSpan);
+include!(concat!(env!("OUT_DIR"), "/tables.rs"));
+
+#[inline]
+fn table_text(span: NameSpan) -> &'static str {
+    let start = usize::from(span.0);
+    &TABLE_NAMES[start..start + usize::from(span.1)]
+}
+
+/// A builtin type's printed name and literal policy.
+#[inline]
+pub fn builtin_info(index: usize) -> (&'static str, LiteralStyle) {
+    let (start, len, style) = BUILTIN_RECORDS[index];
+    (table_text((start, len)), style)
+}
 
 /// Builtin indices of the `D` extensions.
 pub const DECIMAL32: i64 = 26;
@@ -350,131 +324,27 @@ pub const FLOAT_N: i64 = 34;
 pub const BFLOAT16: i64 = 35;
 
 /// Operators: mangled code, printed name, operand count.
-pub const OPERATORS: [(&str, &str, u8); 73] = [
-    ("aN", "&=", 2),
-    ("aS", "=", 2),
-    ("aa", "&&", 2),
-    ("ad", "&", 1),
-    ("an", "&", 2),
-    ("at", "alignof ", 1),
-    ("aw", "co_await ", 1),
-    ("az", "alignof ", 1),
-    ("cc", "const_cast", 2),
-    ("cl", "()", 2),
-    ("cm", ",", 2),
-    ("co", "~", 1),
-    ("dV", "/=", 2),
-    ("dX", "[...]=", 3),
-    ("da", "delete[] ", 1),
-    ("dc", "dynamic_cast", 2),
-    ("de", "*", 1),
-    ("di", "=", 2),
-    ("dl", "delete ", 1),
-    ("ds", ".*", 2),
-    ("dt", ".", 2),
-    ("dv", "/", 2),
-    ("dx", "]=", 2),
-    ("eO", "^=", 2),
-    ("eo", "^", 2),
-    ("eq", "==", 2),
-    ("fL", "...", 3),
-    ("fR", "...", 3),
-    ("fl", "...", 2),
-    ("fr", "...", 2),
-    ("ge", ">=", 2),
-    ("gs", "::", 1),
-    ("gt", ">", 2),
-    ("ix", "[]", 2),
-    ("lS", "<<=", 2),
-    ("le", "<=", 2),
-    ("li", "operator\"\" ", 1),
-    ("ls", "<<", 2),
-    ("lt", "<", 2),
-    ("mI", "-=", 2),
-    ("mL", "*=", 2),
-    ("mi", "-", 2),
-    ("ml", "*", 2),
-    ("mm", "--", 1),
-    ("na", "new[]", 3),
-    ("ne", "!=", 2),
-    ("ng", "-", 1),
-    ("nt", "!", 1),
-    ("nw", "new", 3),
-    ("nx", "noexcept", 1),
-    ("oR", "|=", 2),
-    ("oo", "||", 2),
-    ("or", "|", 2),
-    ("pL", "+=", 2),
-    ("pl", "+", 2),
-    ("pm", "->*", 2),
-    ("pp", "++", 1),
-    ("ps", "+", 1),
-    ("pt", "->", 2),
-    ("qu", "?", 3),
-    ("rM", "%=", 2),
-    ("rS", ">>=", 2),
-    ("rc", "reinterpret_cast", 2),
-    ("rm", "%", 2),
-    ("rs", ">>", 2),
-    ("sP", "sizeof...", 1),
-    ("sZ", "sizeof...", 1),
-    ("sc", "static_cast", 2),
-    ("ss", "<=>", 2),
-    ("st", "sizeof ", 1),
-    ("sz", "sizeof ", 1),
-    ("tr", "throw", 0),
-    ("tw", "throw ", 1),
-];
-
-/// The operator spelled `code`, as an index into [`OPERATORS`].
+/// The operator spelled by its two-byte ABI code.
 pub fn operator(code: &[u8]) -> Option<i64> {
-    OPERATORS
-        .iter()
-        .position(|(c, _, _)| c.as_bytes() == code)
+    let bytes: [u8; 2] = code.try_into().ok()?;
+    OPERATOR_RECORDS
+        .binary_search_by_key(&u16::from_be_bytes(bytes), |row| row.0)
+        .ok()
         .map(|index| index as i64)
 }
 
-/// (code, name, operand count) of operator `index`.
+/// (ABI code, printed name, operand count) of operator `index`.
+#[inline]
 pub fn operator_info(index: i64) -> (&'static str, &'static str, u8) {
-    OPERATORS[index as usize]
+    let (_, code, name, arity) = OPERATOR_RECORDS[index as usize];
+    (table_text(code), table_text(name), arity)
 }
 
-/// Standard abbreviations: letter, plain expansion, expansion before a
-/// constructor or destructor, and the name constructors take from it.
-pub const STANDARD_SUBSTITUTIONS: [(u8, &str, &str, &str); 7] = [
-    (b't', "std", "std", ""),
-    (b'a', "std::allocator", "std::allocator", "allocator"),
-    (
-        b'b',
-        "std::basic_string",
-        "std::basic_string",
-        "basic_string",
-    ),
-    (
-        b's',
-        "std::string",
-        "std::basic_string<char, std::char_traits<char>, std::allocator<char> >",
-        "basic_string",
-    ),
-    (
-        b'i',
-        "std::istream",
-        "std::basic_istream<char, std::char_traits<char> >",
-        "basic_istream",
-    ),
-    (
-        b'o',
-        "std::ostream",
-        "std::basic_ostream<char, std::char_traits<char> >",
-        "basic_ostream",
-    ),
-    (
-        b'd',
-        "std::iostream",
-        "std::basic_iostream<char, std::char_traits<char> >",
-        "basic_iostream",
-    ),
-];
+/// Plain, constructor/destructor, and final-name spellings of an abbreviation.
+pub fn standard_substitution(code: u8) -> Option<(&'static str, &'static str, &'static str)> {
+    let (_, plain, full, last) = SUBSTITUTION_RECORDS.iter().find(|row| row.0 == code)?;
+    Some((table_text(*plain), table_text(*full), table_text(*last)))
+}
 
 /// Parentheses protect template argument expressions from `>`/`>>` tokens.
 #[derive(Clone, Copy, Default)]

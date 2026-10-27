@@ -499,86 +499,27 @@ pub fn literal(bytes: &mut Vec<u8>, size: i64, wide: bool, arena: &mut Arena) ->
     }
     arena.finish(start)
 }
+include!(concat!(env!("OUT_DIR"), "/operators.rs"));
+
+/// Microsoft encodes an operator with zero, one, or two underscore prefixes.
+/// Integer spans preserve constant-time lookup without per-name loader fixups.
 pub fn operator(code: &str) -> Option<&'static str> {
-    Some(match code {
-        "0" => "{ctor}",
-        "1" => "{dtor}",
-        "2" => "operator new",
-        "3" => "operator delete",
-        "4" => "operator=",
-        "5" => "operator>>",
-        "6" => "operator<<",
-        "7" => "operator!",
-        "8" => "operator==",
-        "9" => "operator!=",
-        "A" => "operator[]",
-        "B" => "{conversion}",
-        "C" => "operator->",
-        "D" => "operator*",
-        "E" => "operator++",
-        "F" => "operator--",
-        "G" => "operator-",
-        "H" => "operator+",
-        "I" => "operator&",
-        "J" => "operator->*",
-        "K" => "operator/",
-        "L" => "operator%",
-        "M" => "operator<",
-        "N" => "operator<=",
-        "O" => "operator>",
-        "P" => "operator>=",
-        "Q" => "operator,",
-        "R" => "operator()",
-        "S" => "operator~",
-        "T" => "operator^",
-        "U" => "operator|",
-        "V" => "operator&&",
-        "W" => "operator||",
-        "X" => "operator*=",
-        "Y" => "operator+=",
-        "Z" => "operator-=",
-        "_0" => "operator/=",
-        "_1" => "operator%=",
-        "_2" => "operator>>=",
-        "_3" => "operator<<=",
-        "_4" => "operator&=",
-        "_5" => "operator|=",
-        "_6" => "operator^=",
-        "_7" => "`vftable'",
-        "_8" => "`vbtable'",
-        "_9" => "`vcall'",
-        "_A" => "`typeof'",
-        "_B" => "`local static guard'",
-        "_D" => "`vbase dtor'",
-        "_E" => "`vector deleting dtor'",
-        "_F" => "`default ctor closure'",
-        "_G" => "`scalar deleting dtor'",
-        "_H" => "`vector ctor iterator'",
-        "_I" => "`vector dtor iterator'",
-        "_J" => "`vector vbase ctor iterator'",
-        "_K" => "`virtual displacement map'",
-        "_L" => "`eh vector ctor iterator'",
-        "_M" => "`eh vector dtor iterator'",
-        "_N" => "`eh vector vbase ctor iterator'",
-        "_O" => "`copy ctor closure'",
-        "_S" => "`local vftable'",
-        "_T" => "`local vftable ctor closure'",
-        "_U" => "operator new[]",
-        "_V" => "operator delete[]",
-        "_X" => "`placement delete closure'",
-        "_Y" => "`placement delete[] closure'",
-        "__A" => "`managed vector ctor iterator'",
-        "__B" => "`managed vector dtor iterator'",
-        "__C" => "`eh vector copy ctor iterator'",
-        "__D" => "`eh vector vbase copy ctor iterator'",
-        "__G" => "`vector copy ctor iterator'",
-        "__H" => "`vector vbase copy ctor iterator'",
-        "__I" => "`managed vector copy ctor iterator'",
-        "__J" => "`local static thread guard'",
-        "__L" => "operator co_await",
-        "__M" => "operator<=>",
+    let (base, byte) = match code.as_bytes() {
+        [byte] => (0, *byte),
+        [b'_', byte] => (36, *byte),
+        [b'_', b'_', byte] => (72, *byte),
         _ => return None,
-    })
+    };
+    let slot = match byte {
+        b'0'..=b'9' => byte - b'0',
+        b'A'..=b'Z' => byte - b'A' + 10,
+        _ => return None,
+    };
+    let (start, len) = OPERATOR_SPANS[base + usize::from(slot)];
+    if len == 0 {
+        return None;
+    }
+    Some(&OPERATOR_NAMES[usize::from(start)..usize::from(start) + usize::from(len)])
 }
 
 #[cfg(test)]

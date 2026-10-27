@@ -3,7 +3,7 @@
 //! packs resolve, and the special names' prefixes. Expressions print in
 //! `bald-itanium-demangle`, reached through [`Printer::new`]'s hook.
 
-use bald_itanium_demangle_ast::{BUILTINS, Id, Kind, LiteralStyle, Tree, operator_info};
+use bald_itanium_demangle_ast::{Id, Kind, LiteralStyle, Tree, builtin_info, operator_info};
 
 /// A modifier waiting to be printed: libiberty's `d_print_mod`.
 #[derive(Clone, Copy)]
@@ -333,7 +333,7 @@ impl<'t, 'a> Printer<'t, 'a> {
             | Kind::Noexcept
             | Kind::ThrowSpec => self.modifier(id, None),
             Kind::Builtin => {
-                let text = BUILTINS[node.num as usize].0;
+                let text = builtin_info(node.num as usize).0;
                 self.s(if self.llvm && text == "decltype(nullptr)" {
                     "std::nullptr_t"
                 } else {
@@ -972,7 +972,7 @@ impl<'t, 'a> Printer<'t, 'a> {
     }
     pub fn literal_style(&self, ty: Id) -> Option<LiteralStyle> {
         let node = self.tree.node(ty);
-        (node.kind == Kind::Builtin).then(|| BUILTINS[node.num as usize].1)
+        (node.kind == Kind::Builtin).then(|| builtin_info(node.num as usize).1)
     }
 }
 /// The `index`-th entry of a template argument list; a negative index
