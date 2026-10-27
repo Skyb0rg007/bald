@@ -7148,6 +7148,7 @@ dependencies = [
  "bald-memory-advice",
  "bald-native-types",
  "bald-output-io",
+ "bald-output-retain",
  "bald-output-stage",
  "bald-performance-policy",
  "bald-pool",
