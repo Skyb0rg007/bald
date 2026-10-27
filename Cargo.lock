@@ -2348,6 +2348,7 @@ dependencies = [
  "bald-rayon",
  "bald-relink-reuse",
  "bald-resolve-types",
+ "bald-script-sections",
  "rustc-hash",
 ]
 

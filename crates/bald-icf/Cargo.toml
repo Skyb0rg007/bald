@@ -21,6 +21,7 @@ bald-icf-refine = { path = "../bald-icf-refine" }
 bald-icf-types = { path = "../bald-icf-types" }
 bald-input-types = { path = "../bald-input-types" }
 bald-resolve-types = { path = "../bald-resolve-types" }
+bald-script-sections = { path = "../bald-script-sections" }
 anyhow.workspace = true
 rayon.workspace = true
 rustc-hash.workspace = true

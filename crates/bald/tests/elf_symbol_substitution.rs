@@ -172,3 +172,74 @@ fn script_aliases_read_borrowed_dso_definitions_link_time_storage() {
         }
     }
 }
+
+/// ICF substitutes one section's definitions for another's. LLD folds only
+/// sections in one output section: a script that places identical code in
+/// two output sections keeps both, with their addresses, symbols and
+/// NOCROSSREFS ownership. Folding within one output section remains.
+#[test]
+fn icf_keeps_script_output_section_ownership() {
+    if !elf_x86_64_host() {
+        eprintln!("skipping: x86-64 ELF host required");
+        return;
+    }
+    let mut t = TestDir::new();
+    let object = t.obj(
+        "icf.s",
+        ".globl _start\n.section .text._start,\"ax\"\n_start:\nlea f1(%rip), %rax\n\
+         lea f2(%rip), %rcx\nsub %rcx, %rax\njz same\ncall f2\nmov %eax, %edi\n\
+         mov $60, %eax\nsyscall\nsame:\nmov $99, %edi\nmov $60, %eax\nsyscall\n\
+         .section .text.f1,\"ax\"\n.globl f1\n.type f1,@function\nf1: mov $7, %eax\nret\n\
+         .section .text.f2,\"ax\"\n.globl f2\n.type f2,@function\nf2: mov $7, %eax\nret\n",
+        &[],
+    );
+    let bald_lld = t.path("ld.lld");
+    make_file_link(bald_executable(), &bald_lld).unwrap();
+    let split = "SECTIONS {\n . = 0x400000 + SIZEOF_HEADERS;\n\
+                 .text : { *(.text._start) *(.text.f1) }\n\
+                 .other ALIGN(0x1000) : { *(.text.f2) }\n}\n";
+    let same = "SECTIONS {\n . = 0x400000 + SIZEOF_HEADERS;\n\
+                .text : { *(.text._start) *(.text.f1) *(.text.f2) }\n}\n";
+    let cases = [
+        ("split", split.to_string(), Some(7)),
+        ("same", same.to_string(), Some(99)),
+        ("xref", format!("NOCROSSREFS(.text .other)\n{split}"), None),
+    ];
+    for linker in [
+        bald_executable(),
+        bald_lld,
+        reference_lld_path(Flavor::LdLld),
+    ] {
+        for (name, script, expected) in &cases {
+            let script_path = t.path(&format!("{name}.ld"));
+            std::fs::write(&script_path, script).unwrap();
+            let out = t.path(&format!("{name}.out"));
+            let _ = std::fs::remove_file(&out);
+            let output = Command::new(&linker)
+                .env("BALD_CACHE", "off")
+                .args(["--icf=all", "-e", "_start", "-T"])
+                .arg(&script_path)
+                .arg(&object)
+                .arg("-o")
+                .arg(&out)
+                .output()
+                .unwrap();
+            let context = format!("{} {name}", linker.display());
+            match expected {
+                Some(code) => {
+                    assert!(
+                        output.status.success(),
+                        "{context}: {}",
+                        String::from_utf8_lossy(&output.stderr)
+                    );
+                    let status = Command::new(&out).status().unwrap();
+                    assert_eq!(status.code(), Some(*code), "{context}");
+                }
+                None => {
+                    assert!(!output.status.success(), "{context} must be rejected");
+                    assert!(!out.exists(), "{context} published an image");
+                }
+            }
+        }
+    }
+}
