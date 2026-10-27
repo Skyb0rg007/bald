@@ -192,6 +192,8 @@ pub struct OwnerInputs<'a, 'link> {
     pub common: Option<OutputSectionId>,
     pub tls_common: Option<OutputSectionId>,
     pub lld: bool,
+    /// Imports whose COPY slot or PLT entry defines them in this image.
+    pub dynamic: Option<&'a bald_layout_types::DynInfo>,
 }
 
 /// Only invoked for a requested check. Ordinary links neither allocate nor
@@ -203,6 +205,9 @@ pub fn record<'link>(
     use bald_script_expr::{SectionRef, eval::SymbolSection};
     let mut owners = CrossRefOwners::default();
     common::record(&input, resolution, &mut owners);
+    if let Some(dynamic) = input.dynamic {
+        common::imports(&input, dynamic, resolution, &mut owners);
+    }
     let early = match (input.lld, input.script, input.symbols) {
         (true, Some(script), Some(symbols)) if !symbols.values.is_empty() => Some(early::sections(
             script, symbols, &input, resolution, &owners,
@@ -299,6 +304,7 @@ pub fn partial<'link>(
             common: bin.common_sec,
             tls_common: bin.tls_common_sec,
             lld: policy.lld,
+            dynamic: None,
         },
     )?;
     check(

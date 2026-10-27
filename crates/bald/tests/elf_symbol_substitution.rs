@@ -123,11 +123,11 @@ impl Fixture {
         }
     }
 
-    fn assert_rejects(&self, linker: &Path, name: &str, script: &str, extra: &Path) {
+    fn assert_rejects(&self, linker: &Path, name: &str, script: &str, extra: &Path, needle: &str) {
         let (out, output) = self.link(linker, name, script, extra);
         assert!(!output.status.success(), "{name} must be rejected");
         assert!(
-            String::from_utf8_lossy(&output.stderr).contains("dfunc"),
+            String::from_utf8_lossy(&output.stderr).contains(needle),
             "{name}: {}",
             String::from_utf8_lossy(&output.stderr)
         );
@@ -168,7 +168,60 @@ fn script_aliases_read_borrowed_dso_definitions_link_time_storage() {
     for linker in [f.bald_lld.clone(), reference_lld_path(Flavor::LdLld)] {
         for (name, script) in scripts {
             f.assert_runs(&linker, &format!("lld-{name}"), script, &f.canonical);
-            f.assert_rejects(&linker, &format!("lld-{name}-call"), script, &f.call);
+            f.assert_rejects(
+                &linker,
+                &format!("lld-{name}-call"),
+                script,
+                &f.call,
+                "dfunc",
+            );
+        }
+    }
+}
+
+/// An import's COPY slot or PLT entry is its definition in this image, so
+/// NOCROSSREFS owns it by that output section: GNU ld 2.44 and LLD both
+/// prohibit a restricted reference to copied data in `.bss`; GNU also to
+/// any PLT entry, LLD only to a canonical one. Unrestricted controls link.
+#[test]
+fn cross_references_own_imports_by_their_link_time_storage() {
+    let Some(f) = fixture() else {
+        return;
+    };
+    // Prohibited links name only the import; controls read it through an alias.
+    let script = |restricted: &str, data: &str| {
+        format!("NOCROSSREFS(.text {restricted})\nvalias = {data}; falias = touch;\n")
+    };
+    let mut linkers = vec![(bald_executable(), false)];
+    linkers.extend(system_ld().map(|ld| (PathBuf::from(ld), false)));
+    linkers.push((f.bald_lld.clone(), true));
+    linkers.push((reference_lld_path(Flavor::LdLld), true));
+    for (linker, lld) in &linkers {
+        for (kind, extra) in [("call", &f.call), ("canonical", &f.canonical)] {
+            let prohibited_plt = !lld || kind == "canonical";
+            for (restricted, prohibited, symbol) in [
+                (".bss", true, "dvar"),
+                (".plt", prohibited_plt, "dfunc"),
+                (".data", false, ""),
+            ] {
+                let name = format!("xref-{lld}-{kind}{restricted}");
+                let script = script(restricted, if prohibited { "touch" } else { "dvar" });
+                if prohibited {
+                    f.assert_rejects(linker, &name, &script, extra, symbol);
+                    continue;
+                }
+                let (out, output) = f.link(linker, &name, &script, extra);
+                assert!(
+                    output.status.success(),
+                    "{name}: {}",
+                    String::from_utf8_lossy(&output.stderr)
+                );
+                assert_eq!(
+                    Command::new(&out).status().unwrap().code(),
+                    Some(7),
+                    "{name}"
+                );
+            }
         }
     }
 }

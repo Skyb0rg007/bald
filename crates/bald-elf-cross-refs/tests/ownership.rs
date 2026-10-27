@@ -134,6 +134,7 @@ fn script_ownership_is_typed_not_inferred_from_numeric_ranges() {
                 common: None,
                 tls_common: None,
                 lld,
+                dynamic: None,
             },
         )
         .unwrap();
@@ -217,6 +218,7 @@ fn allocated_common_and_linker_bounds_have_explicit_owners() {
             common: Some(OutputSectionId::from_u32(0)),
             tls_common: None,
             lld: true,
+            dynamic: None,
         },
     )
     .unwrap();
@@ -321,6 +323,7 @@ fn lld_early_conditional_aliases_and_reassignments_preserve_typed_owners() {
             common: None,
             tls_common: None,
             lld: true,
+            dynamic: None,
         },
     )
     .unwrap();
@@ -397,6 +400,7 @@ fn unallocated_common_uses_logical_owner_without_changing_symbol_values() {
                     common: None,
                     tls_common: None,
                     lld: true,
+                    dynamic: None,
                 },
             )
             .unwrap();
@@ -505,6 +509,7 @@ fn named_and_indexed_owners_keep_distinct_raw_identities() {
                 common: None,
                 tls_common: None,
                 lld,
+                dynamic: None,
             },
         )
         .unwrap();
