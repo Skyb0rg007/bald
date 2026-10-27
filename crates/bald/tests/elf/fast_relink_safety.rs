@@ -863,3 +863,57 @@ fn output_edits_before_a_forked_teardown_relink() {
         }
     }
 }
+
+/// Run a relink that aborts just before its final cache marker
+/// (`BALD_INTERNAL_TEST_COMMIT_CRASH`), every other cache field written.
+fn crashed_relink(t: &TestDir) {
+    use std::os::unix::process::ExitStatusExt as _;
+    let out = Command::new(bald_test_support_base::bald_executable())
+        .env("BALD_INTERNAL_TEST_COMMIT_CRASH", "1")
+        .args(["--no-fork", "--stats", "-o"])
+        .arg(t.path("out"))
+        .args(&t.objects)
+        .output()
+        .unwrap();
+    assert_eq!(
+        out.status.signal(),
+        Some(libc::SIGABRT),
+        "the patch did not reach its commit: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+}
+
+/// A crash after a patch wrote everything but the final output identity
+/// must leave a cache no relink trusts: the next link is full and matches a
+/// fresh one. On whole-second timestamps the patched output can keep the
+/// old times, so only the recorded content digest tells it apart.
+#[test]
+fn a_crash_before_the_commit_marker_forces_a_full_link() {
+    if !x86_64_host() {
+        return;
+    }
+    let mount = CoarseMount::new();
+    for coarse in [false, true] {
+        let mut t = match (&mount, coarse) {
+            (_, false) => TestDir::new(),
+            (Some(mount), true) => TestDir {
+                dir: tempfile::tempdir_in(mount.path()).unwrap(),
+                objects: Vec::new(),
+            },
+            (None, true) => continue,
+        };
+        t.compile("a.s", FAST_A_ASM, &[]);
+        t.compile("start.s", FAST_START_ASM, &[]);
+        if coarse {
+            CoarseMount::start_of_second();
+        }
+        let (_, output) = t.link(&["--no-fork", "--stats"]);
+        assert_verdict(&output, "full");
+        edit_value(&t, 0x2a, 0x2b);
+        crashed_relink(&t);
+        let (cached, output) = t.link(&["--no-fork", "--stats"]);
+        assert_verdict(&output, "full");
+        let fresh = link_image(&t, "fresh", &[], UNCACHED);
+        assert_eq!(std::fs::read(cached).unwrap(), fresh, "coarse: {coarse}");
+    }
+}

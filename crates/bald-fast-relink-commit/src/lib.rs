@@ -93,6 +93,7 @@ pub fn commit_patch(cache: CacheCommit<'_>, plan: &FastPatchPlan) {
         return;
     }
     settle_output_best_effort(cache);
+    crash_point();
     if let Some(identity) = patched_identity(cache, out, plan.output.build_id) {
         // The output identity is the final commit marker. A failed write
         // leaves the previous identity in place and forces a safe miss.
@@ -157,6 +158,7 @@ pub fn commit_foreign(
         digests.note_patched(out, dirty);
     }
     settle_output_best_effort(cache);
+    crash_point();
     if let Some(identity) = patched_identity(cache, out, None) {
         write_commit_marker_best_effort(&file, CacheHeader::output_identity_patch(identity));
     }
@@ -350,6 +352,7 @@ fn commit_patch_mapped(
         write_field(&mut cache, offset, bytes)
     });
     settle_output_best_effort(cache_session);
+    crash_point();
     if fields_valid
         && let Some(identity) = patched_identity(cache_session, out, plan.output.build_id)
     {
@@ -373,6 +376,14 @@ fn write_field(cache: &mut [u8], offset: usize, bytes: &[u8]) -> bool {
     };
     destination.copy_from_slice(bytes);
     true
+}
+
+/// Abort here when a test asks (`bald_env::commit_crash`): everything but
+/// the commit marker is written, the riskiest point for a crash.
+pub fn crash_point() {
+    if bald_env::commit_crash() {
+        std::process::abort();
+    }
 }
 
 /// Rewrite the notes check after note fields changed in `file`, a cache

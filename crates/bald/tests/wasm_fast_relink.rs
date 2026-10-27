@@ -76,7 +76,13 @@ impl Relink {
     /// links keep the file name, which names the module. Others name a
     /// cache, which turns caching on without `--incremental`.
     fn link(&self, output: &str, extra: &[&str]) -> Output {
+        self.link_with_env(output, extra, &[])
+    }
+
+    /// [`Relink::link`] with environment variables `envs` set.
+    fn link_with_env(&self, output: &str, extra: &[&str], envs: &[(&str, &str)]) -> Output {
         let mut command = Command::new(env!("CARGO_BIN_EXE_bald"));
+        command.envs(envs.iter().copied());
         if output.starts_with("scratch/") {
             std::fs::create_dir_all(self.path("scratch")).unwrap();
             command.env("BALD_CACHE", "0");
@@ -1229,4 +1235,30 @@ fn large_archive_hashes_keep_member_order_through_edits() {
     t.compile("padding0.c", &source(0, 2), &["-O1"]);
     assert!(pack());
     relink(&t, &[], "patch");
+}
+
+/// A crash after a patch wrote everything but the final output identity
+/// (`BALD_INTERNAL_TEST_COMMIT_CRASH`) must leave a cache no relink trusts:
+/// the next link is full and matches a scratch link.
+#[cfg(unix)]
+#[test]
+fn a_crash_before_the_commit_marker_forces_a_full_link() {
+    use std::os::unix::process::ExitStatusExt as _;
+    if skip() {
+        return;
+    }
+    let t = two_objects(&[]);
+    relink(&t, &[], "full");
+    t.compile("value.c", VALUE_C, &["-O1", "-DVALUE=7"]);
+    relink(&t, &[], "patch");
+    t.compile("value.c", VALUE_C, &["-O1", "-DVALUE=1000"]);
+    let crashed = t.link_with_env("out.wasm", &[], &[("BALD_INTERNAL_TEST_COMMIT_CRASH", "1")]);
+    assert_eq!(
+        crashed.status.signal(),
+        Some(libc::SIGABRT),
+        "the patch did not reach its commit: {}",
+        String::from_utf8_lossy(&crashed.stderr)
+    );
+    relink(&t, &[], "full");
+    relink(&t, &[], "null");
 }

@@ -1,5 +1,7 @@
 //! Transactional publication of prepared PE patches and their cache proofs.
-use bald_fast_relink_commit::{loaded_cache_file, patched_identity, reseal_notes, write_header};
+use bald_fast_relink_commit::{
+    crash_point, loaded_cache_file, patched_identity, reseal_notes, write_header,
+};
 use bald_input_cache_state::CacheCommit;
 use bald_input_load::InputContext;
 use bald_output_retain::side::save_bytes;
@@ -210,6 +212,7 @@ pub fn commit(
                 write_header(&cache_file, &patch)?;
             }
             // The commit marker.
+            crash_point();
             write_header(&cache_file, &CacheHeader::output_identity_patch(identity))?;
             if let Some(pending) = &c.absolute {
                 pending.record();

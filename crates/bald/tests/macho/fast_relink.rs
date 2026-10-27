@@ -3241,3 +3241,67 @@ fn incremental_imports_apply_sdk_deployment_directives() {
     let (_, stats) = link_incremental(&p, &[&main, &padding], true);
     assert!(patched(&stats), "{stats}");
 }
+
+/// Run bald as `link` (`incremental`: as `link_incremental`) would, but
+/// aborting just before the final cache marker
+/// (`BALD_INTERNAL_TEST_COMMIT_CRASH`), every other cache field written.
+#[cfg(unix)]
+fn crashed_relink(p: &Project, inputs: &[&Path], incremental: bool) {
+    use std::os::unix::process::ExitStatusExt as _;
+    let (dir, cache) = if incremental {
+        ("inc", "inc-cache")
+    } else {
+        ("cached", "relink-cache")
+    };
+    let mut command = Command::new(env!("CARGO_BIN_EXE_bald"));
+    if incremental {
+        command.arg("--incremental");
+    }
+    let out = command
+        .args(["--no-fork", "--stats", "-arch", "arm64", "-syslibroot"])
+        .arg(&p.sdk.path)
+        .args(["-lSystem", "-o"])
+        .arg(p.t.path(dir).join("app"))
+        .args(inputs)
+        .env("BALD_CACHE", p.t.path(cache))
+        .env("BALD_INTERNAL_TEST_COMMIT_CRASH", "1")
+        .output()
+        .unwrap();
+    assert_eq!(
+        out.status.signal(),
+        Some(libc::SIGABRT),
+        "the patch did not reach its commit: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+}
+
+/// A crash after a patch wrote everything but the final output identity
+/// must leave a cache no relink trusts, for the plain patch and the
+/// incremental one: the next link is full, and matches a scratch link.
+#[cfg(unix)]
+#[test]
+fn a_crash_before_the_commit_marker_forces_a_full_link() {
+    let Some(p) = Project::new() else { return };
+    let main = p.object("main.c", MAIN);
+    let lib = p.archive("liboffset.a", &[&p.object("offset.c", &offset(2))]);
+    let scale_o = p.object("scale.c", &scale(1));
+    p.relink(&[&main, &scale_o, &lib], "122\n");
+    p.settle();
+    let scale_o = p.object("scale.c", &scale(5));
+    crashed_relink(&p, &[&main, &scale_o, &lib], false);
+    let stats = p.relink(&[&main, &scale_o, &lib], "126\n");
+    assert!(!patched(&stats) && !stats.contains("null-link"), "{stats}");
+
+    let (_, stats) = link_incremental(&p, &[&main, &scale_o, &lib], false);
+    assert!(!patched(&stats), "{stats}");
+    p.settle();
+    let scale_o = p.object("scale.c", &scale(9));
+    crashed_relink(&p, &[&main, &scale_o, &lib], true);
+    let (out, stats) = link_incremental(&p, &[&main, &scale_o, &lib], false);
+    assert!(!patched(&stats) && !stats.contains("null-link"), "{stats}");
+    let (scratch, _) = p.link("scratch-inc", &[&main, &scale_o, &lib], false);
+    if can_execute_macho() {
+        assert_eq!(String::from_utf8_lossy(&run(&out).stdout), "130\n");
+        assert_eq!(String::from_utf8_lossy(&run(&scratch).stdout), "130\n");
+    }
+}
