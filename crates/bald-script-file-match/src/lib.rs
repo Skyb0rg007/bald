@@ -389,6 +389,12 @@ pub struct ScopedExclusions {
 }
 
 impl ScopedExclusions {
+    /// Section groups affect ordering, but do not constrain the source file.
+    #[inline]
+    pub fn has_file_exclusions(&self) -> bool {
+        !self.sections.is_empty() || self.common.is_some()
+    }
+
     pub fn add_group(&mut self, start: usize, end: usize) {
         self.groups.push((start, end));
     }

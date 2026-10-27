@@ -585,7 +585,7 @@ pub fn bind_linker_file(
         return;
     }
     let differs = |spec: &bald_script_sections::InputSpec| {
-        if spec.file.is_any() && spec.exclude.is_empty() && spec.file.scopes().is_none() {
+        if !spec.file_sensitive() {
             return false;
         }
         bald_script_linker_made::LINKER_MADE

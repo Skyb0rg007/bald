@@ -126,6 +126,17 @@ pub type SortGroup = (Vec<String>, Vec<SortPattern>);
 /// Filename wildcard token; quoted names preserve every original byte.
 pub fn filename_token<'a>(p: &mut Parser<'a>) -> Result<&'a [u8]> {
     let mut first = p.peek();
+    // The ubiquitous standalone wildcard needs no byte-class scan. Only
+    // proven token boundaries take this path; continuations keep normal lexing.
+    if first == Some(b'*')
+        && p.src
+            .get(p.pos + 1)
+            .is_none_or(|byte| byte.is_ascii_whitespace() || matches!(*byte, b'(' | b')'))
+    {
+        let start = p.pos;
+        p.pos += 1;
+        return Ok(&p.src[start..p.pos]);
+    }
     let lld = p.st.lld;
     if !lld && first.is_some_and(|byte| !byte.is_ascii()) {
         p.skip_file_noise();
@@ -176,6 +187,50 @@ pub fn filename_token<'a>(p: &mut Parser<'a>) -> Result<&'a [u8]> {
 mod tests {
     use super::filename_token;
     use bald_script_parse_state::{Parser, State};
+    #[test]
+    fn star_tokens_preserve_boundaries_continuations_quotes_and_comments() {
+        for lld in [false, true] {
+            for (text, expected) in [
+                (b"*(.text)".as_slice(), b"*".as_slice()),
+                (b"* (.text)", b"*"),
+                (b"*\t", b"*"),
+                (b"*\n", b"*"),
+                (b"*\x0b", b"*"),
+                (b"*)", b"*"),
+                (b"*", b"*"),
+                (b"*.o(.text)", b"*.o"),
+                (b"**(.text)", b"**"),
+                (b"*?.o(.text)", b"*?.o"),
+                (b"*:[a-z](.text)", b"*:[a-z]"),
+                (br"*\?.o(.text)", br"*\?.o"),
+                (b"*/* comment */(.text)", b"*"),
+                (b"*/ordinary(.text)", b"*/ordinary"),
+                (b"\"*\xff.o\"(.text)", b"*\xff.o"),
+            ] {
+                let mut state = State {
+                    lld,
+                    ..State::default()
+                };
+                let mut p = Parser {
+                    src: text,
+                    pos: 0,
+                    st: &mut state,
+                    load: None,
+                    include_eof: false,
+                    output_address: false,
+                };
+                let token = filename_token(&mut p).unwrap();
+                assert_eq!(token, expected, "{lld}: {text:?}");
+                assert!(
+                    (text.as_ptr().addr()..text.as_ptr().addr() + text.len())
+                        .contains(&token.as_ptr().addr())
+                );
+                if text.starts_with(b"*/*") {
+                    assert_eq!(p.peek(), Some(b'('));
+                }
+            }
+        }
+    }
     #[test]
     fn filename_tokens_keep_quoted_bytes_and_split_unquoted_noise() {
         for (lld, expected) in [

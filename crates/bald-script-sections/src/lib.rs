@@ -85,8 +85,13 @@ pub struct InputSpec {
     pub reject_flags: u64,
 }
 impl InputSpec {
+    #[inline]
     pub fn matches(&self, file: Source<'_>, section: &[u8], flags: u64) -> bool {
-        if self.file.scopes().is_none() {
+        if self
+            .file
+            .scopes()
+            .is_none_or(|scope| !scope.has_file_exclusions())
+        {
             return self.matches_flags(flags)
                 && self.sections.iter().any(|pattern| pattern.matches(section))
                 && self.matches_file(file);
@@ -114,6 +119,15 @@ impl InputSpec {
     }
     pub fn matches_flags(&self, flags: u64) -> bool {
         flags & self.want_flags == self.want_flags && flags & self.reject_flags == 0
+    }
+    #[inline]
+    pub fn file_sensitive(&self) -> bool {
+        !self.file.is_any()
+            || !self.exclude.is_empty()
+            || self
+                .file
+                .scopes()
+                .is_some_and(|scope| scope.has_file_exclusions())
     }
     pub fn add_section(&mut self, name: &str, exclusions: Vec<FilePattern>) {
         let pattern = Pattern::parse(name);
@@ -150,9 +164,6 @@ const _: () = assert!(
     std::mem::size_of::<InputSpec>()
         == std::mem::size_of::<FilePattern>() + 3 * std::mem::size_of::<Vec<Pattern>>() + 32
 );
-fn file_sensitive_spec(spec: &InputSpec) -> bool {
-    !spec.file.is_any() || !spec.exclude.is_empty() || spec.file.scopes().is_some()
-}
 fn spec_index(commands: &[Command]) -> (SpecIndex, bool) {
     let mut idx = SpecIndex::default();
     let mut sensitive = false;
@@ -160,7 +171,7 @@ fn spec_index(commands: &[Command]) -> (SpecIndex, bool) {
         match cmd {
             Command::Discard(specs) => {
                 for (ii, spec) in specs.iter().enumerate() {
-                    sensitive |= file_sensitive_spec(spec);
+                    sensitive |= spec.file_sensitive();
                     idx.add(
                         SpecAt {
                             ordinary: true,
@@ -174,7 +185,7 @@ fn spec_index(commands: &[Command]) -> (SpecIndex, bool) {
             Command::Output(os) => {
                 for (ii, c) in os.body.iter().enumerate() {
                     if let SecCommand::Input(spec) = c {
-                        sensitive |= file_sensitive_spec(spec);
+                        sensitive |= spec.file_sensitive();
                         idx.add(
                             SpecAt {
                                 ordinary: !os.overwrite,
