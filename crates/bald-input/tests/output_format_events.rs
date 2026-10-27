@@ -216,3 +216,36 @@ fn searched_format_alternatives_use_final_endian_flags_and_explicit_target() {
     std::fs::write(&inner, "OUTPUT_FORMAT(elf64-little)").unwrap();
     assert!(targets("ld", &["-T".to_owned(), path]).is_ok());
 }
+
+#[test]
+fn searched_script_formats_match_target_aliases_without_merging_endianness_or_generic_formats() {
+    let dir = tempfile::tempdir().unwrap();
+    let inner = dir.path().join("inner.ld");
+    let outer = dir.path().join("outer.ld");
+    for (target, declaration, compatible) in [
+        ("elf32-shl", "elf32-sh-linux", true),
+        ("elf32-sh-linux", "elf32-shl", true),
+        ("elf32-sh", "elf32-shbig-linux", true),
+        ("elf32-shbig-linux", "elf32-sh", true),
+        ("elf32-shl", "elf32-shbig-linux", false),
+        ("elf32-shbig-linux", "elf32-sh-linux", false),
+        ("elf32-shl", "elf32-little", false),
+        ("elf32-little", "elf32-sh-linux", false),
+        ("elf64-x86-64", "elf32-sh-linux", false),
+        ("elf64-x86-64", "elf64-x86-64-freebsd", false),
+        ("elf64-x86-64-freebsd", "elf64-x86-64", false),
+        ("elf64-x86-64-freebsd", "elf64-x86-64-freebsd", true),
+    ] {
+        std::fs::write(&inner, format!("OUTPUT_FORMAT({declaration})")).unwrap();
+        std::fs::write(
+            &outer,
+            format!("OUTPUT_FORMAT({target}) INPUT(\"{}\")", inner.display()),
+        )
+        .unwrap();
+        assert_eq!(
+            targets("ld", &["-T".into(), outer.to_str().unwrap().into()]).is_ok(),
+            compatible,
+            "{declaration} against {target}",
+        );
+    }
+}
