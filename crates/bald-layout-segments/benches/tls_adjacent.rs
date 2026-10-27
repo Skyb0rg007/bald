@@ -24,13 +24,13 @@ fn section(
         addr,
         lma: addr,
         offset: 0,
-        inputs: 1,
+        inputs: bald_output_section_bits::HostedInputs::ORDINARY,
         script_command: None,
         entsize: 0,
         rank: 0,
         script_name_primary: true,
-        backend_metadata: 0,
-        script_input_policy: 0,
+        backend_metadata: bald_output_section_bits::BackendMetadata::NONE,
+        script_input_policy: bald_output_section_bits::ScriptInputPolicy::NONE,
     }
 }
 
@@ -110,7 +110,7 @@ fn main() {
                     s.flags &= !SHF_ALLOC;
                 } else {
                     s.size = 0;
-                    s.inputs = 0;
+                    s.inputs = bald_output_section_bits::HostedInputs::NONE;
                 }
             }
             sections.push(s);

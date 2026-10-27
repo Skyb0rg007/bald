@@ -737,11 +737,11 @@ mod tests {
             lma: addr,
             offset,
             rank: 0,
-            inputs: 0,
+            inputs: bald_output_section_bits::HostedInputs::NONE,
             script_command: None,
             script_name_primary: true,
-            backend_metadata: 0,
-            script_input_policy: 0,
+            backend_metadata: bald_output_section_bits::BackendMetadata::NONE,
+            script_input_policy: bald_output_section_bits::ScriptInputPolicy::NONE,
         };
         // As in Chrome ARM64, the debug range precedes a later executable
         // section in the internal table and numerically covers its address.
@@ -790,11 +790,11 @@ mod tests {
             lma: 0x1000,
             offset: 0,
             rank: 0,
-            inputs: 0,
+            inputs: bald_output_section_bits::HostedInputs::NONE,
             script_command: None,
             script_name_primary: true,
-            backend_metadata: 0,
-            script_input_policy: 0,
+            backend_metadata: bald_output_section_bits::BackendMetadata::NONE,
+            script_input_policy: bald_output_section_bits::ScriptInputPolicy::NONE,
         }];
         // The highest byte at or after the stub (offset 64) that `write`
         // touches, whatever was there before.

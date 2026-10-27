@@ -275,7 +275,7 @@ pub(super) fn bin<'link, const COMMON: bool>(
                 }
             };
             let osec = &mut outsecs.secs[idx.index()];
-            osec.inputs |= 1;
+            osec.inputs.add_ordinary();
             // Merge flags and promote NOBITS when a contributor has contents.
             osec.flags |= shdr.sh_flags & (SHF_ALLOC | SHF_WRITE | SHF_EXECINSTR | SHF_TLS);
             if relocatable || shdr.sh_flags & SHF_MERGE != 0 || osec.entsize != 0 {

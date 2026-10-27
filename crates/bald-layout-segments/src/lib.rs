@@ -283,7 +283,7 @@ pub fn drop_empty_sections(
         let inputs = || fed().0.get(s.index()).copied().unwrap_or(false);
         // LLD retains zero-size input sections, including their symbol identity.
         if keep_inputs
-            && (o.inputs != 0
+            && (o.inputs.any()
                 || script.is_some_and(|sc| {
                     bald_layout_script_types::output_description(sc, o)
                         .is_some_and(|description| description.overlay_lead)
@@ -453,7 +453,7 @@ pub fn validate_tls_adjacent(outsecs: &[OutputSection], order: &[OutputSectionId
         .iter()
         .map(|section| &outsecs[section.index()])
         .filter(|s| {
-            s.flags & SHF_ALLOC != 0 && (s.size != 0 || s.flags & SHF_TLS != 0 && s.inputs != 0)
+            s.flags & SHF_ALLOC != 0 && (s.size != 0 || s.flags & SHF_TLS != 0 && s.inputs.any())
         });
     let is_tls = |s: &&OutputSection| s.flags & SHF_TLS != 0;
     let mut tail = placed.clone().skip_while(|s| !is_tls(s));
@@ -517,7 +517,7 @@ fn tls_gap_intruder<'a>(
 
 pub fn tls_layout(outsecs: &[OutputSection], arch: Arch, page: u64) -> (Option<TlsInfo>, u64) {
     let mut sections = outsecs.iter().filter(|section| {
-        section.flags & SHF_TLS != 0 && (section.size != 0 || section.inputs != 0)
+        section.flags & SHF_TLS != 0 && (section.size != 0 || section.inputs.any())
     });
     let Some(first) = sections.next() else {
         return (None, 0);
@@ -642,10 +642,10 @@ mod tests {
             lma: addr,
             offset: 0,
             rank: 0,
-            inputs: 1,
+            inputs: bald_output_section_bits::HostedInputs::ORDINARY,
             script_name_primary: false,
-            backend_metadata: 0,
-            script_input_policy: 0,
+            backend_metadata: bald_output_section_bits::BackendMetadata::NONE,
+            script_input_policy: bald_output_section_bits::ScriptInputPolicy::NONE,
         };
         let order: Vec<_> = (0..3).map(OutputSectionId::from_u32).collect();
         let mut outsecs = vec![
@@ -683,10 +683,10 @@ mod tests {
             lma: 0,
             offset: 0xec,
             rank: 0,
-            inputs: 1,
+            inputs: bald_output_section_bits::HostedInputs::ORDINARY,
             script_name_primary: false,
-            backend_metadata: 0,
-            script_input_policy: 0,
+            backend_metadata: bald_output_section_bits::BackendMetadata::NONE,
+            script_input_policy: bald_output_section_bits::ScriptInputPolicy::NONE,
         }];
         for (arch, tcb) in [(Arch::Aarch64, 16), (Arch::Arm, 8), (Arch::Sh4, 8)] {
             let (tls, tp) = super::tls_layout(&outsecs, arch, 0x1000);
@@ -710,10 +710,10 @@ mod tests {
             lma: addr,
             offset: 0,
             rank: 0,
-            inputs: 1,
+            inputs: bald_output_section_bits::HostedInputs::ORDINARY,
             script_name_primary: false,
-            backend_metadata: 0,
-            script_input_policy: 0,
+            backend_metadata: bald_output_section_bits::BackendMetadata::NONE,
+            script_input_policy: bald_output_section_bits::ScriptInputPolicy::NONE,
         };
         let order: Vec<_> = (0..2).map(OutputSectionId::from_u32).collect();
         let mut outsecs = vec![

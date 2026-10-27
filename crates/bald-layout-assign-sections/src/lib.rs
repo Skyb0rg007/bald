@@ -576,7 +576,7 @@ pub fn prepare<'link>(
         order_sections(diagnostics, &mut outsecs, &placements, &opts, &input_types)?;
     let has_tls = outsecs
         .iter()
-        .any(|s| s.flags & SHF_TLS != 0 && (s.size != 0 || s.inputs != 0));
+        .any(|s| s.flags & SHF_TLS != 0 && (s.size != 0 || s.inputs.any()));
     let replacing_script = opts
         .script
         .filter(|sc| bald_layout_script_order::owns_addresses(sc, &outsecs));

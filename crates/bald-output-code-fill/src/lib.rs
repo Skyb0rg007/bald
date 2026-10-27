@@ -179,7 +179,7 @@ pub fn write_code_fill(
     }
     for map in layout.merge {
         let section = &layout.outsecs[map.outsec.index()];
-        if section.inputs & 2 != 0 && section.flags & SHF_EXECINSTR != 0 {
+        if section.inputs.merged() && section.flags & SHF_EXECINSTR != 0 {
             let frags = map.fragments();
             let start = frags.iter().map(|f| f.out_off).min().unwrap_or(0);
             let end = frags.iter().map(|f| f.out_off + f.len).max().unwrap_or(0);
@@ -432,11 +432,11 @@ mod tests {
                 lma: 0,
                 offset,
                 rank: 0,
-                inputs: 0,
+                inputs: bald_output_section_bits::HostedInputs::NONE,
                 script_command: None,
                 script_name_primary: true,
-                backend_metadata: 0,
-                script_input_policy: 0,
+                backend_metadata: bald_output_section_bits::BackendMetadata::NONE,
+                script_input_policy: bald_output_section_bits::ScriptInputPolicy::NONE,
             });
             offset += size + 512;
         }

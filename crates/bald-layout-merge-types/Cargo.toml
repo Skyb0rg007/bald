@@ -8,6 +8,7 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-output-section-bits = { path = "../bald-output-section-bits" }
 rayon.workspace = true
 anyhow.workspace = true
 bytemuck.workspace = true

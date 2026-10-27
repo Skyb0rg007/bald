@@ -511,8 +511,8 @@ pub fn apply_script_order(
         bald_layout_script_flags::apply(&mut outsecs.secs[idx.index()], os, writes_bytes, lld);
         let output = &outsecs.secs[idx.index()];
         if fed.get(idx.index()) == Some(&true)
-            || output.backend_metadata != 0
-            || output.inputs & 2 != 0
+            || output.backend_metadata.produced()
+            || output.inputs.merged()
         {
             inherited_flags = output.flags & (SHF_ALLOC | SHF_WRITE);
         }
@@ -524,9 +524,11 @@ pub fn apply_script_order(
             )),
             None => None,
         };
-        outsecs.secs[idx.index()].script_input_policy |= subalign
-            .filter(|&align| align < 8)
-            .map_or(0, |align| (align.trailing_zeros() as u8 + 1) << 6);
+        if let Some(align) = subalign {
+            outsecs.secs[idx.index()]
+                .script_input_policy
+                .cap_subalign(align);
+        }
         let mut sec_align = subalign.map_or(outsecs.secs[idx.index()].align, |_| 1);
         // `: ALIGN(n)` raises section alignment; `.name ALIGN(n) :` sets
         // only its address, except under INSERT's ordinary layout.
@@ -810,13 +812,13 @@ pub fn linker_made(outsecs: &[OutputSection]) -> Vec<LinkerMade> {
         outsecs
             .iter()
             .enumerate()
-            .filter(|(_, section)| section.backend_metadata != 0),
+            .filter(|(_, section)| section.backend_metadata.produced()),
     );
     bald_script_linker_made::LINKER_MADE
         .iter()
         .filter_map(|&(name, _)| {
             let &(id, section) = candidates.iter().find(|(_, o)| o.name.as_ref() == name)?;
-            let empty = section.backend_metadata & 64 != 0;
+            let empty = section.backend_metadata.empty_payload();
             Some(LinkerMade {
                 name,
                 id: Some(OutputSectionId::from_usize_unchecked(id)),

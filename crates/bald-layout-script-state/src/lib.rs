@@ -895,7 +895,7 @@ impl PassInputs<'_> {
     pub fn empty_backend_orphan(&self, output: &OutputSection) -> bool {
         !self.lld
             && output.size == 0
-            && output.backend_metadata != 0
+            && output.backend_metadata.produced()
             && output.script_index().is_none()
             && self
                 .layout
@@ -955,7 +955,7 @@ impl PassInputs<'_> {
     }
     /// Empty inputs lose their headers unless KEEP (or, as in LLD, any input) retains them.
     pub fn stripped_empty_section(&self, section: usize, output: &OutputSection) -> bool {
-        if self.relocatable || output.size != 0 || self.lld && output.inputs != 0 {
+        if self.relocatable || output.size != 0 || self.lld && output.inputs.any() {
             return false;
         }
         let Some(plan) = self

@@ -22,7 +22,7 @@ fn addressed_empty_positional_descriptions_do_not_rebind_default_prefix() {
         let mut outputs = OutSecs::default();
         let prefix = outputs.get_sec(b".text", 6, 1);
         outputs.secs[prefix.index()].size = 43;
-        outputs.secs[prefix.index()].inputs = 1;
+        outputs.secs[prefix.index()].inputs = bald_output_section_bits::HostedInputs::ORDINARY;
         apply_script_order(
             &script,
             &mut outputs,

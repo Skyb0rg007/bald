@@ -537,11 +537,9 @@ impl OutSecs {
             .get(name)
             .is_some_and(|id| self.secs[id.index()].script_command.is_some())
         {
-            if let Some(index) = self
-                .secs
-                .iter()
-                .position(|section| section.name.as_ref() == name && section.backend_metadata != 0)
-            {
+            if let Some(index) = self.secs.iter().position(|section| {
+                section.name.as_ref() == name && section.backend_metadata.produced()
+            }) {
                 return OutputSectionId::from_usize_unchecked(index);
             }
             return self.add_unique(name, flags, sh_type);
@@ -792,8 +790,7 @@ pub fn update_output_size(
     synthetic_padding: u64,
 ) {
     output.size = size;
-    output.inputs =
-        (output.inputs & !4) | (u8::from(plan.zero_contents && output.inputs & 3 != 0) << 2);
+    output.inputs.set_cleared(plan.zero_contents);
     if output.flags & SHF_ALLOC == 0
         && output_description(script, output).is_some_and(|description| description.nonalloc)
         && plan
@@ -948,7 +945,7 @@ pub fn lld_empty_header(
         .iter()
         .filter(|section| {
             section.script_index().is_some_and(|index| index < command)
-                && (section.inputs != 0 || section.size != 0)
+                && (section.inputs.any() || section.size != 0)
         })
         .max_by_key(|section| section.script_index())
         .map_or(SHF_ALLOC, |section| section.flags & (SHF_ALLOC | SHF_WRITE));

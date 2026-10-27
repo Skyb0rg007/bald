@@ -20,7 +20,11 @@ fn section(i: usize, kind: usize, geometry: usize, len: usize) -> OutputSection 
             SHT_PROGBITS
         },
         size: if matches!(kind, 3 | 4 | 6 | 7) { 0 } else { 16 },
-        inputs: u8::from(kind != 4),
+        inputs: if kind == 4 {
+            bald_output_section_bits::HostedInputs::NONE
+        } else {
+            bald_output_section_bits::HostedInputs::ORDINARY
+        },
         addr: 0x1000
             + match geometry {
                 0 => i * 16,
@@ -35,8 +39,8 @@ fn section(i: usize, kind: usize, geometry: usize, len: usize) -> OutputSection 
         entsize: 0,
         rank: 0,
         script_name_primary: true,
-        backend_metadata: 0,
-        script_input_policy: 0,
+        backend_metadata: bald_output_section_bits::BackendMetadata::NONE,
+        script_input_policy: bald_output_section_bits::ScriptInputPolicy::NONE,
     }
 }
 

@@ -7,7 +7,7 @@ pub fn validate_tls_adjacent(outsecs: &[OutputSection], order: &[OutputSectionId
         .iter()
         .map(|section| &outsecs[section.index()])
         .filter(|s| {
-            s.flags & SHF_ALLOC != 0 && (s.size != 0 || s.flags & SHF_TLS != 0 && s.inputs != 0)
+            s.flags & SHF_ALLOC != 0 && (s.size != 0 || s.flags & SHF_TLS != 0 && s.inputs.any())
         })
         .collect();
     let is_tls = |s: &&OutputSection| s.flags & SHF_TLS != 0;

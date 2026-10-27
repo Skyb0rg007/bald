@@ -16,10 +16,10 @@ pub fn empty_section(name: &[u8], flags: u64, sh_type: u32) -> OutputSection {
         lma: 0,
         offset: 0,
         rank: 0,
-        inputs: 0,
+        inputs: bald_output_section_bits::HostedInputs::NONE,
         script_command: None,
         script_name_primary: true,
-        backend_metadata: 0,
-        script_input_policy: 0,
+        backend_metadata: bald_output_section_bits::BackendMetadata::NONE,
+        script_input_policy: bald_output_section_bits::ScriptInputPolicy::NONE,
     }
 }

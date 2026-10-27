@@ -24,8 +24,8 @@ fn partial_overlay_load_addresses_follow_each_frontend_phase() {
             let command = sections.commands().iter().position(|command| matches!(command, Command::Output(section) if section.name == name)).unwrap();
             OutputSection { name: name.to_vec().into_boxed_slice(), flags: 2, sh_type: 1,
                 script_command: NonZeroU32::new(command as u32 + 1), align: 1, size,
-                entsize: 0, addr: 0, lma: 0, offset: 0, rank: 0, inputs: 1,
-                script_name_primary: true, backend_metadata: 0, script_input_policy: 0 }
+                entsize: 0, addr: 0, lma: 0, offset: 0, rank: 0, inputs: bald_output_section_bits::HostedInputs::ORDINARY,
+                script_name_primary: true, backend_metadata: bald_output_section_bits::BackendMetadata::NONE, script_input_policy: bald_output_section_bits::ScriptInputPolicy::NONE }
         }).collect();
         bald_layout_script_walk::one_pass(
             &mut outputs,

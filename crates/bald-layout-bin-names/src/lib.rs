@@ -916,22 +916,22 @@ pub fn mark_metadata_storage(
         }
     }
     for plan in plans {
-        outsecs[plan.out_sec.index()].script_input_policy =
-            (outsecs[plan.out_sec.index()].script_input_policy & 0xc0)
-                | u8::from(plan.items.iter().any(|item| match item {
-                    bald_layout_script_types::ScriptItem::Input { .. }
-                    | bald_layout_script_types::ScriptItem::Merged { .. } => plan.memory_eligible,
-                    bald_layout_script_types::ScriptItem::Synthetic { name } => {
-                        let allocated = name.starts_with(b".note")
-                            && sections.iter().flatten().any(|id| {
-                                outsecs[id.index()].name.as_ref() == *name
-                                    && outsecs[id.index()].size != 0
-                            });
-                        plan.memory_eligible |= allocated;
-                        allocated
-                    }
-                    _ => false,
-                }));
+        let allocated = plan.items.iter().any(|item| match item {
+            bald_layout_script_types::ScriptItem::Input { .. }
+            | bald_layout_script_types::ScriptItem::Merged { .. } => plan.memory_eligible,
+            bald_layout_script_types::ScriptItem::Synthetic { name } => {
+                let allocated = name.starts_with(b".note")
+                    && sections.iter().flatten().any(|id| {
+                        outsecs[id.index()].name.as_ref() == *name && outsecs[id.index()].size != 0
+                    });
+                plan.memory_eligible |= allocated;
+                allocated
+            }
+            _ => false,
+        });
+        outsecs[plan.out_sec.index()]
+            .script_input_policy
+            .restart(allocated);
     }
 }
 
