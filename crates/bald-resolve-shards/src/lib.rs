@@ -451,11 +451,9 @@ pub struct ResolvePolicy {
     pub allow_multiple_def: bool,
     pub lld_duplicates: bool,
     pub demangle: bool,
-    pub stats: bool,
 }
 
 pub fn resolve_mid<'link>(
-    cache: bald_input_cache_state::CacheRead<'_>,
     storage: &'link LinkStorage,
     files: &[FileRef<'link>],
     discarded: &[Option<Vec<bool>>],
@@ -466,9 +464,7 @@ pub fn resolve_mid<'link>(
         allow_multiple_def,
         lld_duplicates,
         demangle,
-        stats,
     } = policy;
-    let reuse = bald_relink_reuse::Session::open_derived(cache, "elf-resolution");
     let name_hash_keys = storage.name_hash().keys();
     let Phase1 {
         per_file,
@@ -507,22 +503,6 @@ pub fn resolve_mid<'link>(
     let shard_out: Vec<ShardOut<'link>> = (0..NSHARDS)
         .into_par_iter()
         .map(|s| {
-            let key = bald_resolve_shard_cache::reuse_key(
-                reuse.as_deref(),
-                files,
-                &per_file,
-                &wrapped,
-                discarded,
-                s,
-                [allow_multiple_def, lld_duplicates, demangle],
-            );
-            if let Some((session, key)) = reuse.as_deref().zip(key)
-                && let Some(state) = bald_resolve_shard_cache::load(
-                    session, key, s, storage, files, &per_file, fg_out,
-                )
-            {
-                return state;
-            }
             // Exact occurrence count for THIS shard (hash imbalance made the
             // average-based capacity grow-and-rehash the unlucky shards).
             // The final input count and every per-file offset are u32-bounded,
@@ -869,7 +849,7 @@ pub fn resolve_mid<'link>(
             tls_touched.sort_unstable();
             tls_touched.dedup();
             tls_touched.retain(|&index| globals[index as usize].rank != RANK_UNDEF);
-            let state = ShardOut {
+            ShardOut {
                 map,
                 globals,
                 errors,
@@ -877,19 +857,9 @@ pub fn resolve_mid<'link>(
                 positional_history,
                 undefined,
                 tls_candidates: tls_touched,
-            };
-            if let Some((session, key)) = reuse.as_deref().zip(key) {
-                bald_resolve_shard_cache::record(session, key, s, &state, &per_file, fg_out);
             }
-            state
         })
         .collect();
-    if let Some(session) = reuse {
-        session.save();
-        if stats {
-            session.report_phase("resolution");
-        }
-    }
     ResolveMid {
         name_hash_keys,
         shard_out,

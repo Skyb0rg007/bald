@@ -9,14 +9,6 @@ fn checked(output: Output) -> String {
     );
     String::from_utf8(output.stderr).unwrap()
 }
-fn resolution_counts(log: &str) -> (usize, usize) {
-    let row = log
-        .lines()
-        .find(|l| l.starts_with("bald: incremental resolution:"))
-        .unwrap();
-    let fields: Vec<_> = row.split_whitespace().collect();
-    (fields[4].parse().unwrap(), fields[7].parse().unwrap())
-}
 /// x86-64 applies relocations directly instead of retaining their results:
 /// the proof costs more than the arithmetic (`bald-elf-reuse`'s `cheap`).
 fn retains_relocations(triple: &str) -> bool {
@@ -295,11 +287,8 @@ fn elf_report_and_lto_vetoes_keep_independently_proved_work() {
             }
             checked(compiler.output().unwrap());
             let (log, report) = link(false);
-            if index > 0 {
-                assert!(log.contains("incremental resolution: reused "), "{log}");
-                if !partial {
-                    assert!(log.contains("incremental layout: reused 1 groups"), "{log}");
-                }
+            if index > 0 && !partial {
+                assert!(log.contains("incremental layout: reused 1 groups"), "{log}");
             }
             let (_, fresh_report) = link(true);
             if !lto {
@@ -412,10 +401,6 @@ fn shared_got_and_tls_relocations_reuse_across_unrelated_body_edits() {
             } else {
                 assert!(!log.contains("incremental replan:"), "{triple}: {log}");
             }
-            assert!(
-                resolution_counts(&log).0 > 0 && resolution_counts(&log).1 == 0,
-                "{triple}: {log}"
-            );
             link(dir, true, true);
             assert_eq!(
                 std::fs::read(dir.join("out")).unwrap(),
@@ -426,7 +411,7 @@ fn shared_got_and_tls_relocations_reuse_across_unrelated_body_edits() {
     }
 }
 #[test]
-fn binding_metadata_changes_invalidate_resolution_and_match_scratch() {
+fn binding_metadata_changes_match_scratch() {
     let dir = tempfile::tempdir().unwrap();
     let dir = dir.path();
     compile(
@@ -435,22 +420,13 @@ fn binding_metadata_changes_invalidate_resolution_and_match_scratch() {
         "fixed",
         "__attribute__((weak)) int target(void) {return 7;} int fixed(void) {return target();}",
     );
-    for (index, source) in [
+    for source in [
         "int edit(void) {return 1;}",
         "int target(void) {return 9;} int edit(void) {return target();}",
         "int edit(void) {return 1;}",
-    ]
-    .iter()
-    .enumerate()
-    {
+    ] {
         compile(dir, "x86_64-linux-gnu", "edit", source);
-        let log = link(dir, false, false);
-        if index > 0 {
-            assert!(log.contains("incremental resolution:"), "{log}");
-            if index == 1 {
-                assert!(resolution_counts(&log).1 > 0, "{log}");
-            }
-        }
+        link(dir, false, false);
         link(dir, false, true);
         assert_eq!(
             std::fs::read(dir.join("out")).unwrap(),

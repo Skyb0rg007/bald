@@ -213,12 +213,10 @@ pub fn run<'link>(
             }
             Ok(result)
         };
-    let report_reuse = timer.prints_stats();
     let (resolve_arm, pre_core) = bald_join::join(
         rayon::current_num_threads() == 1,
         || -> anyhow::Result<ResolveArm<'link>> {
             let mid = bald_resolve_shards::resolve_mid(
-                input_context.cache_read(),
                 input_context.storage(),
                 files,
                 &discarded,
@@ -227,7 +225,6 @@ pub fn run<'link>(
                     allow_multiple_def: resolve.allow_multiple_definitions,
                     lld_duplicates: resolve.lld_duplicates,
                     demangle: diagnostics.demangles(),
-                    stats: report_reuse,
                 },
             );
             // Marking is a linear walk of the precomputed graph. Proving and

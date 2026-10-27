@@ -173,7 +173,22 @@ pub fn restore(output: &Path, cache: &Path, expected: bald_input_name::MetadataI
         && identity.mtime_ns == expected.mtime_ns
         && (!cfg!(windows) || identity == expected)
         && intact(&kept)
-        && clone(&kept, output)
+        && put_back(&kept, output)
+}
+
+/// Restore `kept` at `output`. Linux moves it there rather than copy the
+/// whole output on the caller's path; the output then has one link, so a
+/// full link may still rewrite it in place, and the deferred retain makes
+/// the next copy.
+#[cfg(target_os = "linux")]
+fn put_back(kept: &Path, output: &Path) -> bool {
+    let _ = std::fs::remove_file(stamp_path(kept));
+    std::fs::rename(kept, output).is_ok() || clone(kept, output)
+}
+
+#[cfg(not(target_os = "linux"))]
+fn put_back(kept: &Path, output: &Path) -> bool {
+    clone(kept, output)
 }
 
 /// Drop the kept copy, when the cache it belongs to is no longer good.
