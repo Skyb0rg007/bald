@@ -24,6 +24,11 @@ fn corpus_matches_wasm_ld_23() {
 #[test]
 fn llvm_special_names_and_template_spacing() {
     for (symbol, expected) in [
+        (
+            "_Z1fIJiiEEvDTsZT_E",
+            "void f<int, int>(decltype(sizeof...(int, int)))",
+        ),
+        ("_Z1fIXsPiLi1ELi2EEEEvv", "void f<sizeof... (int, 1, 2)>()"),
         ("_ZN3BoxIS_IiEE1fEv", "Box<Box<int>>::f()"),
         ("_ZTH1x", "thread-local initialization routine for x"),
         ("_ZTW1x", "thread-local wrapper routine for x"),

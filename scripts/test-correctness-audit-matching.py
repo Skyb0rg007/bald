@@ -102,6 +102,8 @@ def cpp_matching(directory, mode, cases):
 
 
 LLVM = [
+    ('_Z1fIJiiEEvDTsZT_E', 'void f<int, int>(decltype(sizeof...(int, int)))'),
+    ('_Z1fIXsPiLi1ELi2EEEEvv', 'void f<sizeof... (int, 1, 2)>()'),
     ('_Z1fIcTk1DIlEiEvT_T0_', 'void f<char, int>(char, int)'),
     ('_Z1fIiEvDTqufp_fp_fp_E', 'void f<int>(decltype(fp ? fp : fp))'),
     ('_Z1fIiEvDTszfp_E', 'void f<int>(decltype(sizeof (fp)))'),
