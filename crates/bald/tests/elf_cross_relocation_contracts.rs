@@ -6,6 +6,7 @@ use bald_test_support_base::elf_core::{TestDir, output_ok};
 use bald_test_support_base::elf_tools::{
     available, clang_object, read_at_va, readelf_stdout, sym_addr,
 };
+use bald_test_support_elf_rewrite::retype_relocations;
 use bald_test_support_lld::{Flavor, reference_lld_path};
 use std::path::Path;
 use std::process::{Command, Output};
@@ -430,35 +431,6 @@ fn riscv_tlsdesc_local_exec_checks_the_rounded_high_part() {
     }
 }
 
-/// Rewrite relocation types in an ELF64 little-endian object's RELA tables.
-/// Assemblers before LLVM 22 and binutils 2.46 do not know the psABI v2.40
-/// `PCADD` names, and neither accepts a numeric `.reloc` type, so fixtures
-/// emit a stand-in type and the record is retyped here.
-fn retype_loongarch_relocs(object: &Path, map: &[(u32, u32)]) {
-    let mut bytes = std::fs::read(object).unwrap();
-    let word = |b: &[u8], at: usize| u64::from_le_bytes(b[at..at + 8].try_into().unwrap());
-    let shoff = word(&bytes, 40) as usize;
-    let count = u16::from_le_bytes(bytes[60..62].try_into().unwrap()) as usize;
-    let mut rewritten = vec![0; map.len()];
-    for i in 0..count {
-        let h = shoff + 64 * i;
-        if u32::from_le_bytes(bytes[h + 4..h + 8].try_into().unwrap()) != 4 {
-            continue;
-        }
-        let (offset, size) = (word(&bytes, h + 24) as usize, word(&bytes, h + 32) as usize);
-        for rela in (offset..offset + size).step_by(24) {
-            let info = rela + 8;
-            let rtype = u32::from_le_bytes(bytes[info..info + 4].try_into().unwrap());
-            if let Some(at) = map.iter().position(|&(from, _)| from == rtype) {
-                bytes[info..info + 4].copy_from_slice(&map[at].1.to_le_bytes());
-                rewritten[at] += 1;
-            }
-        }
-    }
-    assert!(rewritten.iter().all(|&n| n == 1), "{map:?}: {rewritten:?}");
-    std::fs::write(object, &bytes).unwrap();
-}
-
 #[test]
 fn loongarch_pcadd_checks_high_part_carry_before_truncation() {
     if !clang_ready() {
@@ -472,7 +444,7 @@ fn loongarch_pcadd_checks_high_part_carry_before_truncation() {
         ".text\n.globl _start\n_start:\n.Lhi:\n.reloc .,R_LARCH_PCALA_HI20,value\n.word 0x1c000004\n.reloc .,R_LARCH_PCALA_LO12,.Lhi\n.word 0x02c00084\n",
         &["--target=loongarch64-linux-gnu"],
     );
-    retype_loongarch_relocs(&object, &[(71, 128), (72, 129)]);
+    retype_relocations(&object, &[(71, 128), (72, 129)]);
     for delta in [-0x80000800i64, -0x80000801, 0x7ffff7ff, 0x7ffff800] {
         let def = format!("--defsym=value=_start+({delta})");
         let valid = (-0x80000800..0x7ffff800).contains(&delta);

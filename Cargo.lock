@@ -74,6 +74,7 @@ dependencies = [
  "bald-test-support-base",
  "bald-test-support-dynamic",
  "bald-test-support-elf",
+ "bald-test-support-elf-rewrite",
  "bald-test-support-incremental",
  "bald-test-support-lld",
  "bald-test-support-lto",
