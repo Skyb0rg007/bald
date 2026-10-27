@@ -1702,7 +1702,7 @@ fn upward_library_options_are_ignored_by_lld() {
     assert!(!missing.status.success());
     let stderr = String::from_utf8_lossy(&missing.stderr);
     assert!(stderr.contains("undefined symbol _up2_fn"), "{stderr}");
-    let inputs = [&main, &stub, &dylibs[0], &dylibs[1]];
+    let inputs: [&Path; 4] = [&main, &stub, &dylibs[0], &dylibs[1]];
     let (path, output) = ld64_link(&t, "arm64", "a.out", &inputs, &upward);
     assert_success(&output, "bald");
     let stderr = String::from_utf8_lossy(&output.stderr);
