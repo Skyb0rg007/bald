@@ -293,7 +293,17 @@ def main():
         save()
         raise RuntimeError('the immutable corpus changed during the run')
     report['completed_utc'] = datetime.now(timezone.utc).isoformat()
+    report['median_instruction_limit'] = 1.01 if use_perf else None
+    report['failed_instruction_cells'] = [
+        {'case': cell['case'], 'route': cell['route'],
+         'ratio': cell['candidate_over_baseline']['instructions']}
+        for cell in report['cells']
+        if use_perf and cell['candidate_over_baseline']['instructions'] > 1.01
+    ]
+    report['all_instruction_cells_pass'] = not report['failed_instruction_cells'] if use_perf else None
     save()
+    if report['failed_instruction_cells']:
+        raise SystemExit('median instruction limit exceeded: '+str(report['failed_instruction_cells']))
 
 
 if __name__ == '__main__':
