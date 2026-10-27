@@ -310,3 +310,35 @@ fn discard_descriptions_end_trailer_expressions_without_narrowing_hex() {
         );
     }
 }
+
+#[test]
+fn section_type_reads_regions_and_canonical_aliases() {
+    for lld in [false, true] {
+        for (expression, want) in [
+            ("ORIGIN(R)", 7),
+            ("LENGTH(alias)", 19),
+            ("ORIGIN(alias) + LENGTH(R)", 26),
+        ] {
+            let text = format!(
+                "MEMORY {{ R : ORIGIN = 7, LENGTH = 19 }} REGION_ALIAS(\"alias\", R) SECTIONS {{ .probe (TYPE = {expression}) : {{ BYTE(1) }} }}"
+            );
+            let script = parse_linking_bytes_with_pages(
+                text.as_bytes(),
+                None,
+                false,
+                lld,
+                (None, None),
+                4096,
+            )
+            .unwrap();
+            assert_eq!(
+                script.sections.unwrap().output(b".probe").unwrap().sh_type,
+                Some(want)
+            );
+        }
+    }
+    let script = parse_linking_bytes_with_pages(b"MEMORY { R : ORIGIN = 7, LENGTH = 19 } REGION_ALIAS(\"alias\", R) SECTIONS { .probe (TYPE = ORIGIN(alias) + CONSTANT(MAXPAGESIZE)) : { BYTE(1) } }", None, false, false, (None, None), 4096).unwrap();
+    let mut sections = script.sections.unwrap();
+    bald_script_fill_eval::resolve_types(&mut sections, 8192, 4096).unwrap();
+    assert_eq!(sections.output(b".probe").unwrap().sh_type, Some(8199));
+}

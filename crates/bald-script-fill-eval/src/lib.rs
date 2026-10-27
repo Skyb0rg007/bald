@@ -313,10 +313,14 @@ pub fn resolve_types(
     max_page_size: u64,
     common_page_size: u64,
 ) -> bald_script_parse_state::Result<()> {
-    let env = bald_script_expr::ConstEnv {
+    let regions = sections.regions().to_vec();
+    let aliases = sections.aliases().to_vec();
+    let env = TypeEnv {
+        depth: Cell::new(0),
         lld: sections.lld,
-        max_page_size,
-        common_page_size,
+        pages: (max_page_size, common_page_size),
+        regions: &regions,
+        aliases: &aliases,
     };
     sections.resolve_types(|expression| -> bald_script_parse_state::Result<u32> {
         let value = bald_script_expr::eval(expression, &env).map_err(|error| error.to_string())?;
@@ -331,13 +335,15 @@ pub fn type_preview(
     lld: bool,
     pages: (Option<u64>, Option<u64>),
     default_max: u64,
+    regions: &[MemoryRegion],
+    aliases: &[(bald_script_name::Name, bald_script_name::Name)],
 ) -> bald_script_parse_state::Result<(u32, bool)> {
     if lld {
         let env = FillEnv {
             lld,
             pages,
-            regions: &[],
-            aliases: &[],
+            regions,
+            aliases,
             depth: Cell::new(0),
             missing_regions: None,
         };
@@ -347,13 +353,18 @@ pub fn type_preview(
             .map_err(|_| "section TYPE exceeds u32".into());
     }
     let deferred = contains_pages(expression);
-    let env = bald_script_expr::ConstEnv {
+    let env = TypeEnv {
+        depth: Cell::new(0),
         lld,
-        max_page_size: pages
-            .0
-            .unwrap_or(default_max.max(4096))
-            .max(pages.1.unwrap_or(4096)),
-        common_page_size: pages.1.unwrap_or(4096).min(pages.0.unwrap_or(u64::MAX)),
+        regions,
+        aliases,
+        pages: (
+            pages
+                .0
+                .unwrap_or(default_max.max(4096))
+                .max(pages.1.unwrap_or(4096)),
+            pages.1.unwrap_or(4096).min(pages.0.unwrap_or(u64::MAX)),
+        ),
     };
     let value = bald_script_expr::eval(expression, &env)
         .map_err(|error| error.to_string().into())
@@ -391,5 +402,74 @@ fn contains_pages(e: &Expr) -> bool {
             contains_pages(first) || rest.iter().any(|(_, child)| contains_pages(child))
         }
         _ => false,
+    }
+}
+
+/// TYPE reads actual region values in both personalities, unlike GNU FILL's
+/// early placeholder values. The recursion guard is shared by nested regions.
+struct TypeEnv<'a> {
+    depth: Cell<usize>,
+    lld: bool,
+    pages: (u64, u64),
+    regions: &'a [MemoryRegion],
+    aliases: &'a [(bald_script_name::Name, bald_script_name::Name)],
+}
+impl BaseEnv for TypeEnv<'_> {
+    fn lld(&self) -> bool {
+        self.lld
+    }
+    fn dot(&self) -> u64 {
+        0
+    }
+    fn symbol(&self, _: &[u8]) -> Option<u64> {
+        None
+    }
+    fn section(&self, _: &[u8]) -> Option<(u64, u64)> {
+        None
+    }
+    fn headers_size(&self) -> u64 {
+        0
+    }
+    fn max_page_size(&self) -> u64 {
+        self.pages.0
+    }
+    fn common_page_size(&self) -> u64 {
+        self.pages.1
+    }
+    fn region_origin(&self, name: &[u8]) -> Option<u64> {
+        self.region(name, true)
+    }
+    fn region_length(&self, name: &[u8]) -> Option<u64> {
+        self.region(name, false)
+    }
+}
+impl TypeEnv<'_> {
+    fn region(&self, name: &[u8], origin: bool) -> Option<u64> {
+        let name = self
+            .aliases
+            .iter()
+            .find(|(alias, _)| alias == name)
+            .map_or(name, |(_, target)| target.as_bytes());
+        let region = self
+            .regions
+            .iter()
+            .rev()
+            .find(|region| region.name == name)?;
+        let depth = self.depth.get();
+        if depth >= 256 {
+            return None;
+        }
+        self.depth.set(depth + 1);
+        let value = bald_script_expr::eval(
+            if origin {
+                &region.origin
+            } else {
+                &region.length
+            },
+            self,
+        )
+        .ok();
+        self.depth.set(depth);
+        value
     }
 }
