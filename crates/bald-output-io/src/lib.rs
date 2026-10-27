@@ -37,8 +37,13 @@ struct TransactionState {
     status: TransactionStatus,
     touched: Vec<TrackedOutput>,
     displaced: Vec<DisplacedOutput>,
-    after_publish: Vec<Box<dyn FnOnce() + Send>>,
+    after_publish: Vec<(Effect, Effect)>,
+    /// Retractions of the deferred records a publish ran; a rollback runs
+    /// them, and commit, the terminal success, discards them.
+    published: Vec<Effect>,
 }
+
+type Effect = Box<dyn FnOnce() + Send>;
 
 impl TransactionState {
     fn require_open(&self) -> Result<()> {
@@ -201,19 +206,41 @@ impl OutputTransaction {
         }
         let after_publish = std::mem::take(after_publish);
         drop(state);
-        for record in after_publish {
-            record();
+        if after_publish.is_empty() {
+            return Ok(());
         }
+        let mut retractions = Vec::with_capacity(after_publish.len());
+        for (record, retract) in after_publish {
+            record();
+            retractions.push(retract);
+        }
+        let mut state = self.state();
+        if state.status == TransactionStatus::RolledBack {
+            // A concurrent rollback already ran: withdraw these records too.
+            drop(state);
+            retractions.into_iter().rev().for_each(|retract| retract());
+            return Err(bald_error::internal("output transaction has ended"));
+        }
+        state.published.extend(retractions);
         Ok(())
     }
     /// Run `record` once every output is in place at its path, after the
     /// next successful `publish`: what it reads (a ctime the rename moves)
-    /// is then what a later link will see. Rollback drops the callback;
-    /// registering or publishing after commit/rollback returns an error.
-    pub fn after_publish(&self, record: impl FnOnce() + Send + 'static) -> Result<()> {
+    /// is then what a later link will see. Publication precedes the
+    /// invocation's success, so a rollback after `record` ran runs `retract`
+    /// (newest first, before outputs are restored) to withdraw what `record`
+    /// wrote; a rollback before it drops both. Commit discards `retract`.
+    /// Registering or publishing after commit/rollback returns an error.
+    pub fn after_publish(
+        &self,
+        record: impl FnOnce() + Send + 'static,
+        retract: impl FnOnce() + Send + 'static,
+    ) -> Result<()> {
         let mut state = self.state();
         state.require_open()?;
-        state.after_publish.push(Box::new(record));
+        state
+            .after_publish
+            .push((Box::new(record), Box::new(retract)));
         Ok(())
     }
     /// Publish every tracked output and make it durable from the
@@ -222,16 +249,17 @@ impl OutputTransaction {
     pub fn commit(&self) -> Result<()> {
         self.publish()?;
         let mut state = self.state();
-        debug_assert_eq!(state.status, TransactionStatus::Open);
+        state.require_open()?;
         state.status = TransactionStatus::Committed;
         state.touched.clear();
+        state.published.clear();
         Ok(())
     }
     /// Remove outputs this link touched and restore any predecessor which was
     /// renamed aside. Identity checks prevent deleting an unrelated file that
     /// replaced the output path concurrently.
     pub fn rollback(&self) -> Result<()> {
-        let (touched, displaced) = {
+        let (touched, displaced, published) = {
             let mut state = self.state();
             match state.status {
                 TransactionStatus::RolledBack => return Ok(()),
@@ -247,8 +275,13 @@ impl OutputTransaction {
             (
                 std::mem::take(&mut state.touched),
                 std::mem::take(&mut state.displaced),
+                std::mem::take(&mut state.published),
             )
         };
+        // Withdraw records of the abandoned generation before its files go.
+        for retract in published.into_iter().rev() {
+            retract();
+        }
 
         let mut failures = Vec::new();
         for output in touched.into_iter().rev() {

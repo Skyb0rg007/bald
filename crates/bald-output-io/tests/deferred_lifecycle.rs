@@ -9,10 +9,13 @@ fn rollback_cancels_and_drops_callbacks_and_rejects_later_publication() {
     let weak = Arc::downgrade(&resource);
     let output_effects = effects.clone();
     transaction
-        .after_publish(move || {
-            drop(resource);
-            output_effects.lock().unwrap().push(1);
-        })
+        .after_publish(
+            move || {
+                drop(resource);
+                output_effects.lock().unwrap().push(1);
+            },
+            || panic!("an effect that never ran is not retracted"),
+        )
         .unwrap();
     transaction.rollback().unwrap();
     assert!(
@@ -25,7 +28,7 @@ fn rollback_cancels_and_drops_callbacks_and_rejects_later_publication() {
     let output_effects = effects.clone();
     assert!(
         transaction
-            .after_publish(move || output_effects.lock().unwrap().push(2))
+            .after_publish(move || output_effects.lock().unwrap().push(2), || {})
             .is_err()
     );
     assert!(effects.lock().unwrap().is_empty());
@@ -43,12 +46,15 @@ fn publish_drains_callbacks_once_and_commit_is_terminal() {
     let observed = observations.clone();
     let published = output.clone();
     transaction
-        .after_publish(move || {
-            observed
-                .lock()
-                .unwrap()
-                .push(std::fs::read(published).unwrap())
-        })
+        .after_publish(
+            move || {
+                observed
+                    .lock()
+                    .unwrap()
+                    .push(std::fs::read(published).unwrap())
+            },
+            || panic!("committed effects are not retracted"),
+        )
         .unwrap();
     transaction.publish().unwrap();
     transaction.publish().unwrap();
@@ -58,7 +64,10 @@ fn publish_drains_callbacks_once_and_commit_is_terminal() {
     );
     let observed = observations.clone();
     transaction
-        .after_publish(move || observed.lock().unwrap().push(b"second".to_vec()))
+        .after_publish(
+            move || observed.lock().unwrap().push(b"second".to_vec()),
+            || panic!("committed effects are not retracted"),
+        )
         .unwrap();
     transaction.commit().unwrap();
     assert!(transaction.publish().is_err());
@@ -66,7 +75,7 @@ fn publish_drains_callbacks_once_and_commit_is_terminal() {
     assert!(transaction.rollback().is_err());
     assert!(
         transaction
-            .after_publish(|| panic!("ended transaction cannot run this"))
+            .after_publish(|| panic!("ended transaction cannot run this"), || {})
             .is_err()
     );
     assert_eq!(observations.lock().unwrap().len(), 2);
@@ -86,7 +95,7 @@ fn failed_publication_then_rollback_does_not_execute_deferred_effects() {
     let effects = Arc::new(Mutex::new(0));
     let recorded = effects.clone();
     transaction
-        .after_publish(move || *recorded.lock().unwrap() += 1)
+        .after_publish(move || *recorded.lock().unwrap() += 1, || {})
         .unwrap();
     assert!(transaction.publish().is_err());
     let _ = transaction.rollback();
