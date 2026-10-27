@@ -4,6 +4,7 @@
 
 use anyhow::{Context, Result, bail};
 use bald_error::{ErrorKind, ResultExt as _};
+use bald_macho_tbd_syntax::schema::SymbolKey as Key;
 use std::path::Path;
 
 mod reexports;
@@ -24,27 +25,17 @@ use bald_macho_types::{
 pub struct MachoDylib {
     pub install_name: String,
     pub exports: Vec<Vec<u8>>,
-    /// The exports that are weak definitions, whether wanted or not. An
-    /// image defining one of these, like an `operator new` replacement, must
-    /// advertise MH_WEAK_DEFINES so dyld coalesces the library's uses to it.
+    /// Weak definitions, wanted or not, require MH_WEAK_DEFINES for coalescing.
     pub weak_exports: Vec<Vec<u8>>,
     pub thread_local_exports: Vec<Vec<u8>>,
-    /// `reexported-libraries` from a text stub: install names whose exports
-    /// this library republishes as its own. Following them is not optional:
-    /// most of Foundation's Objective-C classes live in CoreFoundation.
+    /// Required re-exported install names whose symbols this library republishes.
     pub reexported: Vec<String>,
-    /// The dependency's own LC_ID_DYLIB versions, packed. A client records
-    /// these in its LC_LOAD_DYLIB, and dyld refuses at load time to satisfy
-    /// it with a library whose compatibility version is LOWER.
+    /// Packed LC_ID_DYLIB versions; dyld requires at least this compatibility.
     pub compatibility_version: u32,
     pub current_version: u32,
-    /// How many of `exports` are the library's own, before those of the
-    /// libraries it re-exports. A library loaded directly binds its own
-    /// symbols rather than an umbrella that re-exports them, as in Apple
-    /// `ld`, where `_objc_msgSend` binds to libobjc, not to Foundation.
+    /// Own exports precede re-exports and retain direct-library binding ownership.
     pub own_exports: usize,
-    /// The libraries a text stub describes in its later documents, whose
-    /// exports `exports` holds after the stub's own.
+    /// Later stub documents whose exports follow the root library's own.
     pub inlined: Vec<Inlined>,
     /// Explicit clients permitted to link this library directly.
     pub allowable_clients: Vec<String>,
@@ -87,10 +78,12 @@ pub fn parse_loader_bytes(
     parse_dylib_bytes_impl(name, whole, cputype, subtype, true).with_kind(ErrorKind::MalformedInput)
 }
 
-/// A binary dylib's `LC_RPATH` entries, unexpanded; none for a text stub
-/// or anything unreadable. Only a re-export that is not found otherwise
+/// Binary LC_RPATH or target-filtered v5 stub paths, unexpanded. Only a re-export that is not found otherwise
 /// needs them, so they are read on that miss rather than with the exports.
-pub fn rpaths(whole: &[u8], cputype: i32, subtype: Option<i32>) -> Vec<String> {
+pub fn rpaths(whole: &[u8], cputype: i32, subtype: Option<i32>, arch: Option<&str>) -> Vec<String> {
+    if tbd_v5::is_json_tbd(whole) {
+        return tbd_v5::rpaths(whole, arch);
+    }
     let data = if is_fat(whole) {
         fat_slice_for("", whole, cputype, subtype).unwrap_or(&[])
     } else {
@@ -367,7 +360,6 @@ fn parse_yaml_records<const EXPORTS: bool>(
     arch: Option<&str>,
     keep: &dyn Fn(&[u8]) -> bool,
 ) -> Result<MachoDylib> {
-    // v4 targets are "<arch>-<platform>"; v2/v3 archs are bare arch names.
     let arch_matches = |entries: &str| -> bool {
         match arch {
             None => true,
@@ -395,6 +387,7 @@ fn parse_yaml_records<const EXPORTS: bool>(
     let mut document_ended = false;
     // Which spelling the objc-class lists use: see `objc_name`.
     let mut tbd_version = 4u32;
+    let mut schema_section = "";
     let mut exports: Vec<Vec<u8>> = Vec::new();
     let mut weak_exports: Vec<Vec<u8>> = Vec::new();
     let mut thread_local_exports = Vec::new();
@@ -459,6 +452,7 @@ fn parse_yaml_records<const EXPORTS: bool>(
             {
                 tbd_version = n;
             }
+            schema_section = "";
             document_ended = false;
             if explicit_start {
                 continue;
@@ -471,6 +465,10 @@ fn parse_yaml_records<const EXPORTS: bool>(
         let trimmed = line.trim_start();
         let top_level = !line.starts_with(' ') && !trimmed.starts_with('-');
         if top_level {
+            if let Some((key, _)) = trimmed.split_once(':') {
+                bald_macho_tbd_syntax::schema::key(tbd_version, "", key)?;
+                schema_section = bald_macho_tbd_syntax::schema::section(key);
+            }
             entry_live = true;
             in_exports = matches!(trimmed, "exports:" | "reexports:");
             in_reex_libs = trimmed == "reexported-libraries:";
@@ -527,6 +525,14 @@ fn parse_yaml_records<const EXPORTS: bool>(
                 }
             }
             continue;
+        }
+        if !in_exports
+            && let Some((key, _)) = trimmed
+                .strip_prefix("- ")
+                .unwrap_or(trimmed)
+                .split_once(':')
+        {
+            bald_macho_tbd_syntax::schema::key(tbd_version, schema_section, key.trim())?;
         }
         if in_clients {
             if trimmed.starts_with("- ") {
@@ -587,8 +593,12 @@ fn parse_yaml_records<const EXPORTS: bool>(
         let Some((key, value)) = body.split_once(':') else {
             continue;
         };
-        match key.trim() {
-            "targets" | "archs" => {
+        let field =
+            bald_macho_tbd_syntax::schema::symbol(tbd_version, key.trim()).ok_or_else(|| {
+                anyhow::anyhow!("unknown key `{}` in TBD v{tbd_version} exports", key.trim())
+            })?;
+        match field {
+            Key::Targets => {
                 entry_live = arch_matches(value);
                 client_entry_live = tbd_list(value).next().is_some();
                 if !client_entry_live {
@@ -596,7 +606,7 @@ fn parse_yaml_records<const EXPORTS: bool>(
                     document.allowable_clients = client_policy_before_record;
                 }
             }
-            "allowable-clients" | "allowed-clients" if document_live && client_entry_live => {
+            Key::Clients if document_live && client_entry_live => {
                 document.allowable_clients = true;
                 if doc_index <= 0 {
                     allowable_clients.extend(tbd_list(value).map(str::to_owned));
@@ -604,10 +614,10 @@ fn parse_yaml_records<const EXPORTS: bool>(
             }
             // TAPI v1-v3 list re-exported libraries inside the exports
             // entries; v4 moved them to `reexported-libraries`.
-            "re-exports" if document_live && entry_live => {
+            Key::Reexports if document_live && entry_live => {
                 reexported.extend(tbd_list(value).map(str::to_string))
             }
-            "weak-symbols" | "weak-def-symbols" if document_live && entry_live => {
+            Key::Weak if document_live && entry_live => {
                 for name in tbd_list(value) {
                     weak_exports.push(name.as_bytes().to_vec());
                     if EXPORTS && keep(name.as_bytes()) {
@@ -615,17 +625,17 @@ fn parse_yaml_records<const EXPORTS: bool>(
                     }
                 }
             }
-            "symbols" | "thread-local-symbols" if document_live && entry_live && EXPORTS => {
+            Key::Symbols | Key::Tls if document_live && entry_live && EXPORTS => {
                 for name in tbd_list(value) {
                     if keep(name.as_bytes()) {
-                        if key.trim() == "thread-local-symbols" {
+                        if field == Key::Tls {
                             thread_local_exports.push(name.as_bytes().to_vec());
                         }
                         exports.push(name.as_bytes().to_vec());
                     }
                 }
             }
-            "objc-classes" if document_live && entry_live && EXPORTS => {
+            Key::Classes if document_live && entry_live && EXPORTS => {
                 for name in tbd_list(value) {
                     let name = objc_name(name, tbd_version);
                     for v in [
@@ -638,8 +648,8 @@ fn parse_yaml_records<const EXPORTS: bool>(
                     }
                 }
             }
-            key @ ("objc-ivars" | "objc-eh-types") if document_live && entry_live && EXPORTS => {
-                let prefix = if key == "objc-ivars" {
+            Key::Ivars | Key::Eh if document_live && entry_live && EXPORTS => {
+                let prefix = if field == Key::Ivars {
                     "_OBJC_IVAR_$_"
                 } else {
                     "_OBJC_EHTYPE_$_"
@@ -651,7 +661,14 @@ fn parse_yaml_records<const EXPORTS: bool>(
                     }
                 }
             }
-            _ => {}
+            Key::Clients
+            | Key::Reexports
+            | Key::Weak
+            | Key::Symbols
+            | Key::Tls
+            | Key::Classes
+            | Key::Ivars
+            | Key::Eh => {}
         }
     }
 

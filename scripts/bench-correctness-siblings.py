@@ -113,6 +113,7 @@ def main():
     parser.add_argument('--cpu', type=int)
     parser.add_argument('--prepare-only', action='store_true')
     parser.add_argument('--include-dispatcher', action='store_true')
+    parser.add_argument('--cross-cutting-controls', action='store_true', help='also measure response files, YAML records and both PE export producers')
     args = parser.parse_args()
     args.work = args.work.resolve()
     args.work.mkdir(parents=True, exist_ok=True)
@@ -134,6 +135,24 @@ def main():
         'pe-objects': ('bald-pe', ['--no-fork', '--threads=1', '--stats', '-m', 'i386pep', '-e', 'entry', '--subsystem', 'console', *objects['pe']]),
         'wasm-objects': ('bald-wasm', ['--threads=1', '--stats', '--no-entry', '--export=entry', *objects['wasm']]),
     }
+    if args.cross_cutting_controls:
+        response = args.work / 'corpus' / 'ordinary.rsp'
+        response.write_text('\n'.join(json.dumps(str(path)) for path in objects['elf']) + '\n')
+        cases['elf-response'] = ('bald-elf', ['--no-fork', '--threads=1', '--stats', '-e', '_start', '@'+str(response)])
+        stub = args.work / 'corpus' / 'records.tbd'
+        stub.write_text('--- !tapi-tbd\ntbd-version: 4\ntargets: [ x86_64-macos ]\ninstall-name: /bench/stub\nexports:\n' + ''.join(f'  - targets: [ x86_64-macos ]\n    symbols: [ _external{i} ]\n' for i in range(4096)))
+        cases['macho-tbd-records'] = ('bald-macho', [*cases['macho-objects'][1], str(stub)])
+        exports_source = args.work / 'corpus' / 'exports.s'
+        directives = ' '.join(f'-export:pub{i}=step{i}' for i in range(args.objects))
+        exports_source.write_text('.section .drectve,"yn"\n.ascii " '+directives+'"\n')
+        exports_object = exports_source.with_suffix('.o')
+        checked(['clang', '--target=x86_64-w64-windows-gnu', '-c', exports_source, '-o', exports_object])
+        cases['pe-gnu-exports'] = ('bald-pe', [*cases['pe-objects'][1], str(exports_object)])
+        windows_source = args.work / 'corpus' / 'windows-exports.s'
+        windows_source.write_text(exports_source.read_text().replace('-export:', '/EXPORT:'))
+        windows_object = windows_source.with_suffix('.o')
+        checked(['clang', '--target=x86_64-w64-windows-gnu', '-c', windows_source, '-o', windows_object])
+        cases['pe-windows-exports'] = ('bald-pe', [*cases['pe-objects'][1], str(windows_object)])
     if args.include_dispatcher:
         for name, (_, flags) in list(cases.items()):
             flavor = ['-flavor', 'wasm'] if name.startswith('wasm') else ['-flavor', 'darwin'] if name.startswith('macho') else []

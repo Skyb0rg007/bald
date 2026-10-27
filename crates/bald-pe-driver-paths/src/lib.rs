@@ -2,7 +2,7 @@ pub mod inputs;
 pub mod machine;
 pub mod overlay;
 pub mod scripts;
-use anyhow::{Context, Result, bail};
+use anyhow::{Result, bail};
 use bald_input_storage::par_collect_ok;
 use bald_pe_extract_types::ParsedCoff;
 use rayon::prelude::*;
@@ -19,16 +19,17 @@ fn find_pe_default_library(
     recorder: bald_input_cache_state::CacheRecorder<'_>,
     overlay: Option<&bald_vfs_overlay::Overlay>,
 ) -> Result<(PathBuf, bool)> {
-    let name = std::str::from_utf8(name).context("/DEFAULTLIB name is not valid UTF-8")?;
+    let name = bald_input_file_name::restore(name);
+    let name = name.as_ref();
     if name.is_empty() {
         bail!("/DEFAULTLIB has an empty library name");
     }
-    let filename = if name.contains('.') {
-        name.to_string()
-    } else {
-        format!("{name}.lib")
-    };
-    let path = PathBuf::from(&filename);
+    let mut filename = name.to_vec();
+    if !filename.contains(&b'.') {
+        filename.extend_from_slice(b".lib");
+    }
+    let encoded = bald_input_file_name::encode(&filename);
+    let path = bald_input_file_name::path(&encoded).into_owned();
     if let Some(overlay) = overlay {
         let mapped = self::overlay::find_file(&path, dirs, overlay, recorder);
         if bald_input_probe::exists(recorder, &mapped) {
@@ -50,20 +51,24 @@ fn find_pe_default_library(
             return Ok((candidate, true));
         }
     }
-    if !filename.contains(['/', '\\']) {
-        let stem = Path::new(&filename)
+    if !filename.contains(&b'/') && !filename.contains(&b'\\') {
+        let stem = path
             .file_stem()
-            .and_then(std::ffi::OsStr::to_str)
-            .unwrap_or(&filename);
-        let mingw = format!("lib{stem}.a");
+            .unwrap_or(path.as_os_str())
+            .as_encoded_bytes();
+        let mut mingw = b"lib".to_vec();
+        mingw.extend_from_slice(stem);
+        mingw.extend_from_slice(b".a");
+        let encoded = bald_input_file_name::encode(&mingw);
+        let mingw = bald_input_file_name::path(&encoded);
         for dir in dirs {
-            let candidate = dir.join(&mingw);
+            let candidate = dir.join(mingw.as_ref());
             if bald_input_probe::exists(recorder, &candidate) {
                 return Ok((candidate, true));
             }
         }
-        if bald_input_probe::exists(recorder, Path::new(&mingw)) {
-            return Ok((PathBuf::from(mingw), true));
+        if bald_input_probe::exists(recorder, mingw.as_ref()) {
+            return Ok((mingw.into_owned(), true));
         }
     }
     // Preserve the Windows spelling in the eventual diagnostic.
@@ -149,11 +154,8 @@ mod input_tests {
     }
 }
 
-fn pe_library_key(path: &Path) -> String {
-    std::fs::canonicalize(path)
-        .unwrap_or_else(|_| path.to_path_buf())
-        .to_string_lossy()
-        .to_ascii_lowercase()
+fn pe_library_key(path: &Path) -> PathBuf {
+    std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
 }
 
 // Input paths and search directories are fixed for a link. Cache filesystem
@@ -161,15 +163,15 @@ fn pe_library_key(path: &Path) -> String {
 #[derive(Clone)]
 struct ResolvedLibrary {
     path: PathBuf,
-    key: String,
-    spelling: String,
+    key: PathBuf,
+    spelling: Vec<u8>,
     found: bool,
 }
 
 #[derive(Default)]
 pub struct DefaultLibraryCache {
     overlay: Option<bald_vfs_overlay::Overlay>,
-    loaded: FxHashSet<String>,
+    loaded: FxHashSet<PathBuf>,
     loaded_names: FxHashSet<Vec<u8>>,
     resolved: FxHashMap<Vec<u8>, ResolvedLibrary>,
     /// Whether a command-line `/DEFAULTLIB` has been loaded.
@@ -185,9 +187,9 @@ impl DefaultLibraryCache {
 
     pub fn mark_loaded(&mut self, path: &Path) {
         self.loaded.insert(pe_library_key(path));
-        if let Some(name) = path.file_name().and_then(|name| name.to_str()) {
+        if let Some(name) = path.file_name() {
             self.loaded_names
-                .insert(name.to_ascii_lowercase().into_bytes());
+                .insert(name.as_encoded_bytes().to_ascii_lowercase());
         }
     }
     fn resolve(
@@ -200,7 +202,7 @@ impl DefaultLibraryCache {
             let (path, found) =
                 find_pe_default_library(name, dirs, recorder, self.overlay.as_ref())?;
             let key = pe_library_key(&path);
-            let spelling = path.to_string_lossy().to_ascii_lowercase();
+            let spelling = path.as_os_str().as_encoded_bytes().to_ascii_lowercase();
             self.resolved.insert(
                 name.to_vec(),
                 ResolvedLibrary {
@@ -232,7 +234,7 @@ pub fn next_pe_default_library(
         return Ok(None);
     }
     let mut visited_names: FxHashSet<Vec<u8>> = Default::default();
-    let mut suppressed: FxHashSet<String> = Default::default();
+    let mut suppressed: FxHashSet<Vec<u8>> = Default::default();
     // lld-link reads the command line's `/DEFAULTLIB`s only after the inputs
     // and the libraries their directives name, so a library an object asks
     // for defines a name first. Once it has read them, all of them precede a
@@ -258,7 +260,7 @@ pub fn next_pe_default_library(
                 let library = cache.resolve(name, dirs, recorder)?;
                 let spelling = if deferred
                     && !library.found
-                    && library.path.as_os_str().as_encoded_bytes() != library.spelling.as_bytes()
+                    && library.path.as_os_str().as_encoded_bytes() != library.spelling.as_slice()
                 {
                     // LLD retries unresolved command-line suppressions after
                     // machine discovery, using the already folded spelling.
@@ -319,7 +321,7 @@ struct Request<'r> {
     name: &'r [u8],
     source: &'r str,
     suppress_all: bool,
-    suppressed: &'r FxHashSet<String>,
+    suppressed: &'r FxHashSet<Vec<u8>>,
 }
 
 impl Request<'_> {
@@ -341,10 +343,7 @@ impl Request<'_> {
         // filename, even when that archive lives outside every /LIBPATH.
         // Keep explicit path requests distinct.
         if !name.contains(&b'/') && !name.contains(&b'\\') {
-            let mut filename = name.to_ascii_lowercase();
-            if !filename.contains(&b'.') {
-                filename.extend_from_slice(b".lib");
-            }
+            let filename = name.to_ascii_lowercase();
             if cache.loaded_names.contains(&filename) {
                 return Ok(None);
             }

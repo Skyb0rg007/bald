@@ -580,8 +580,8 @@ pub fn prepare<'link>(
     let replacing_script = opts
         .script
         .filter(|sc| bald_layout_script_order::owns_addresses(sc, &outsecs));
-    // lld protects a script's RELRO sections without DATA_SEGMENT_RELRO_END.
-    let lld_relro = (replacing_script.filter(|sc| opts.lld && !sc.marks_relro_end()))
+    // lld takes a script's RELRO region from its RELRO sections.
+    let lld_relro = (replacing_script.filter(|_| opts.lld))
         .filter(|sc| relro && !sc.default_precedes && sc.phdrs().is_empty())
         .map(|_| opts.now);
     let relro_enabled = relro

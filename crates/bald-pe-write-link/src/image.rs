@@ -129,7 +129,7 @@ fn write_debug_directory(file: &mut [u8], prepared: &Prepared<'_>) -> Result<()>
     let record_range = output_range(file.len(), record_offset, record_size, "CodeView record")?;
     let record = record_range.start;
     let required_record_size = 24usize
-        .checked_add(debug.pdb_path.len())
+        .checked_add(bald_input_file_name::decode(&debug.pdb_path).len())
         .and_then(|size| size.checked_add(1))
         .context("PE CodeView record size overflows usize")?;
     if required_record_size > record_size {
@@ -153,8 +153,8 @@ fn write_debug_directory(file: &mut [u8], prepared: &Prepared<'_>) -> Result<()>
         file[record + 4..record + 20].copy_from_slice(&debug.guid);
         write_u32(file, record + 20, 1);
     }
-    let path = &debug.pdb_path;
-    file[record + 24..record + 24 + path.len()].copy_from_slice(path.as_bytes());
+    let path = bald_input_file_name::decode(&debug.pdb_path);
+    file[record + 24..record + 24 + path.len()].copy_from_slice(&path);
     Ok(())
 }
 

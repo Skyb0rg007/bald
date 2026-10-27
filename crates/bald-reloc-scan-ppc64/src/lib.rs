@@ -680,7 +680,18 @@ impl<A: Abi> RelocScan for Ppc64<A> {
             | R_PPC64_GOT_TLSGD_PCREL34 => {
                 match gd_form(shared, interposable, section.markers(s.cx.obj)) {
                     TlsForm::Keep => out.got.push(GotEntry::TlsIndex(s.got_target())),
-                    TlsForm::InitialExec => out.got.push(GotEntry::TpOff(s.got_target())),
+                    TlsForm::InitialExec => {
+                        out.got.push(if !s.cx.common.lld && s.rela.r_addend != 0 {
+                            GotEntry::TpOffAt(
+                                s.cx.file,
+                                bald_input_types::SectionRelocationId::from_usize_unchecked(
+                                    s.shndx, s.index,
+                                ),
+                            )
+                        } else {
+                            GotEntry::TpOff(s.got_target())
+                        })
+                    }
                     TlsForm::LocalExec => {}
                 }
                 out.import_if(s.interposable(), ImportKind::Tls);

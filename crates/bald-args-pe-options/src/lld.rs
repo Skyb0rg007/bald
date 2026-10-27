@@ -189,11 +189,13 @@ pub fn handle<'arg>(
         }
         "errorlimit" => {
             let text = value.unwrap_or("");
-            let Ok(limit) = text.parse::<usize>() else {
+            let Some(limit) = bald_args_spelling::numbers::llvm_signed(text, 10)
+                .and_then(|n| i32::try_from(n).ok())
+            else {
                 bail!("/errorlimit: number expected, but got {text}");
             };
-            state.diagnostics.error_limit = limit;
-            diagnostics.set_error_limit(limit);
+            state.diagnostics.error_limit = limit as usize;
+            diagnostics.set_error_limit(limit as usize);
         }
         "time" => {
             no_value()?;
@@ -201,8 +203,10 @@ pub fn handle<'arg>(
         }
         "threads" => {
             let text = value.unwrap_or("");
-            match text.parse::<usize>() {
-                Ok(n) if n > 0 => state.common.threads = Some(n),
+            match bald_args_spelling::numbers::llvm_unsigned(text, 0)
+                .and_then(|n| usize::try_from(n).ok())
+            {
+                Some(n) if n > 0 => state.common.threads = Some(n),
                 _ => bail!("/threads: expected a positive integer, but got '{text}'"),
             }
         }

@@ -138,7 +138,7 @@ fn run(
             *hash = hash.rotate_left(17) ^ value.as_deref().map_or(0, bald_args_values::fnv1a);
             if name == "LD_RUN_PATH" {
                 parsed.elf.dynamic.run_path =
-                    value.map(|value| String::from_utf8_lossy(&value).into_owned());
+                    value.map(|value| bald_input_file_name::encode(&value).into_owned());
             }
         }
         // lld's dynamic relocation format, which GNU ld knows nothing of.

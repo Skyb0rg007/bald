@@ -1059,7 +1059,9 @@ their own sections below.
 
 - `-N`/`--omagic` and `-n`/`--nmagic` produce a single LOAD segment (`-n`
   page-aligns data; `-N` packs it after text).
-- `--no-rosegment` merges read-only data into the executable segment.
+- `--no-rosegment` merges read-only data into the executable segment; a
+  LOAD with no code in it (the headers and notes ahead of a moved text)
+  stays read-only, as in GNU ld and lld.
 - `-z nosectionheader` omits section headers.
 - `--spare-program-headers=N` reserves PT_NULL entries.
 - `--unique=PATTERN` gives each matching input section its own output
@@ -1086,7 +1088,9 @@ their own sections below.
 - `-z separate-loadable-segments` is the default: every LOAD segment starts
   on a new page in memory and file. `-z separate-code` pads only around the
   executable segment; `-z noseparate-code` pads nowhere (the RELRO boundary is
-  still padded).
+  still padded) and, as in GNU ld, maps read-only data with the code in one
+  R+X segment (as ld.lld, Bald keeps it a segment of its own unless
+  `--no-rosegment`).
 - `-Trodata-segment=ADDR` places the read-only segment after text.
   Under a script both are what `SEGMENT_START("rodata-segment", ...)` and
   `SEGMENT_START("ldata-segment", ...)` read, as in GNU ld.
@@ -3780,3 +3784,31 @@ defines, the stack pointer, `__memory_base` (0), `__table_base` and the
 Exports follow wasm-ld's symbol order: memory first, early linker symbols,
 input names in their first-seen order, then optional linker symbols and
 writer-generated symbols. Data-address globals follow that order too.
+
+### Compatibility option spellings
+
+Bald accepts the GNU, gold, mold and LLVM option vocabulary in either ELF
+personality; values and target-specific effects still follow the selected
+frontend. The additional spellings include mold's `-nopie`/`--nopie`, gold's
+`--no-threads`, and gold's `--demangle[=STYLE]` with `none`, `auto`, `gnu-v3`, `java`, `gnat`, `dlang`
+or `rust`. Obsolete `gnu` and unknown style names are rejected. Gold forwards `--plugin-opt`
+values to its plugin; mold accepts unknown values without applying them when
+there is no LTO input. Bald retains these spellings on that basis. Native IR
+still passes its options to the selected backend for validation.
+
+These spellings were checked with GNU gold 1.16 (binutils 2.42) and mold
+2.30.0. Gold's option definitions are in
+[gold/options.h](https://sourceware.org/git/?p=binutils-gdb.git;a=blob;f=gold/options.h),
+and mold describes its compatibility vocabulary in its
+[manual](https://github.com/rui314/mold/blob/main/docs/mold.md).
+GNU numeric options use the pre-C23 `strtoul` grammar: leading ASCII space,
+an optional sign, `0x` hexadecimal, a leading zero for octal, or decimal.
+GNU `0b` behavior depends on the reference's C library build and is not
+promised. LLVM integer options use their signed or unsigned decimal/base-zero
+reader, including `0b` and lowercase `0o`, without leading spaces or plus.
+
+GNU PE links continue to accept Windows-producer `/EXPORT:` and `-EXPORT:`
+directives as a compatibility extension, using their existing LLVM grammar
+and archive/LTO roots. GNU's exact lowercase `-export` spelling uses the GNU
+DEF grammar and is processed after archive extraction. Producer syntax is
+retained while parsing, including when one object mixes both spellings.

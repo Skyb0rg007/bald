@@ -8,6 +8,7 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-args-spelling = { path = "../bald-args-spelling" }
 bstr.workspace = true
 bald-call-graph-types = { path = "../bald-call-graph-types" }
 anyhow.workspace = true

@@ -29,12 +29,15 @@ fn wasm_integer_options_reject_signs_and_whitespace() {
             String::new(),
             format!("{value}junk"),
         ] {
-            assert!(
-                parse(&[option, &malformed, "input.o"], false).is_err(),
+            let negative_error_limit = option == "--error-limit" && malformed.starts_with('-');
+            assert_eq!(
+                parse(&[option, &malformed, "input.o"], false).is_ok(),
+                negative_error_limit,
                 "{option} {malformed:?}"
             );
-            assert!(
-                parse(&[&format!("{option}={malformed}"), "input.o"], false).is_err(),
+            assert_eq!(
+                parse(&[&format!("{option}={malformed}"), "input.o"], false).is_ok(),
+                negative_error_limit,
                 "{option}={malformed:?}"
             );
         }

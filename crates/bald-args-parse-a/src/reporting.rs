@@ -85,30 +85,13 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
         // output section: what a build does to find code that depends on
         // a layout nothing promised.
         "--reverse-sections" => state.elf_layout.section_order = SectionOrder::Reverse,
+        "--shuffle-sections" if state.common.lld => shuffle(next(arg)?, state.elf_layout, true)?,
         "--shuffle-sections" => state.elf_layout.section_order = SectionOrder::Shuffle(0),
-        s if s.starts_with("--shuffle-sections=") => {
-            let value = &s["--shuffle-sections=".len()..];
-            let seed = |seed: &str| match seed {
-                "-1" => Ok(u64::MAX),
-                seed => parse_u64(seed).map_err(|_| anyhow::anyhow!("{s}: bad seed")),
-            };
-            state.elf_layout.section_order = match value.rsplit_once('=') {
-                // lld's form; each adds a rule after the earlier ones.
-                Some((glob, value)) => {
-                    let mut rules = match &state.elf_layout.section_order {
-                        SectionOrder::ShuffleMatching(rules) => rules.to_vec(),
-                        SectionOrder::Input
-                        | SectionOrder::Reverse
-                        | SectionOrder::Shuffle(_)
-                        | SectionOrder::SortByName
-                        | SectionOrder::SortByAlignment => Vec::new(),
-                    };
-                    rules.push((glob.into(), seed(value)?));
-                    SectionOrder::ShuffleMatching(rules.into())
-                }
-                None => SectionOrder::Shuffle(seed(value)?),
-            }
-        }
+        s if s.starts_with("--shuffle-sections=") => shuffle(
+            &s["--shuffle-sections=".len()..],
+            state.elf_layout,
+            state.common.lld,
+        )?,
         // --compress-sections=<glob>=<zlib|zstd|none>: the general form
         // of --compress-debug-sections. Last matching rule wins, as in
         // lld.
@@ -227,4 +210,32 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
         _ => return Ok(false),
     }
     Ok(true)
+}
+
+fn shuffle(value: &str, layout: &mut ElfLayoutState, lld: bool) -> Result<()> {
+    let seed = |text: &str| {
+        bald_args_spelling::numbers::llvm_signed(text, 0)
+            .map(|n| n as u64)
+            .ok_or_else(|| anyhow::anyhow!("--shuffle-sections: bad seed {text}"))
+    };
+    layout.section_order = match value.split_once('=') {
+        Some((glob, value)) => {
+            if glob.is_empty() {
+                bail!("--shuffle-sections: expected nonempty section glob");
+            }
+            let mut rules = match &layout.section_order {
+                SectionOrder::ShuffleMatching(rules) => rules.to_vec(),
+                SectionOrder::Input
+                | SectionOrder::Reverse
+                | SectionOrder::Shuffle(_)
+                | SectionOrder::SortByName
+                | SectionOrder::SortByAlignment => Vec::new(),
+            };
+            rules.push((glob.into(), seed(value)?));
+            SectionOrder::ShuffleMatching(rules.into())
+        }
+        None if !lld => SectionOrder::Shuffle(seed(value)?),
+        None => bail!("--shuffle-sections: expected <section_glob>=<seed>"),
+    };
+    Ok(())
 }

@@ -270,6 +270,48 @@ pub fn write(
     std::fs::write(path, records).with_context(|| format!("writing {}", path.display()))
 }
 
+/// GNU's symbolsrec target adds a textual symbol prelude to ordinary S-records.
+pub fn write_symbols(
+    path: &Path,
+    name: &str,
+    files: &[FileRef<'_>],
+    outsecs: &[OutputSection],
+    placements: &[&mut [Placement]],
+    symbols: &bald_layout_types::SymtabPlan<'_>,
+) -> Result<()> {
+    use std::io::Write as _;
+    let elf = std::fs::read(path)?;
+    let mut records = Vec::new();
+    writeln!(records, "$$ {name}\r")?;
+    for (symbol, name) in symbols
+        .local_chunks
+        .iter()
+        .flat_map(|chunk| chunk.iter())
+        .chain(symbols.global_syms.iter())
+    {
+        if !name.is_empty()
+            && !matches!(
+                symbol.sym_type(),
+                bald_elf_types::STT_FILE | bald_elf_types::STT_SECTION
+            )
+        {
+            records.extend_from_slice(b"  ");
+            records.extend_from_slice(name);
+            let value = symbol.st_value;
+            writeln!(records, " ${value:x}\r")?;
+        }
+    }
+    records.extend_from_slice(b"$$ \r\n");
+    records.extend_from_slice(&srec(
+        &elf,
+        &pieces(files, outsecs, placements),
+        entry(&elf),
+        name,
+    )?);
+    std::fs::write(path, records)?;
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::{Piece, ihex, srec};

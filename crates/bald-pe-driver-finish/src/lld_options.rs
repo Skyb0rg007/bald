@@ -142,20 +142,6 @@ pub fn dll_characteristics(pe_args: &PeArgs, dll: bool, ld_lld: bool) -> u16 {
     bits
 }
 
-/// `/LINKREPROFULLPATHRSP`: each input by absolute path, quoted, one a line.
-pub fn full_path_rsp(paths: &[std::path::PathBuf]) -> Vec<u8> {
-    let mut out = String::new();
-    for path in paths {
-        let text = path.to_string_lossy();
-        if text.starts_with('<') {
-            continue;
-        }
-        let absolute = std::path::absolute(path).unwrap_or_else(|_| path.clone());
-        out.push_str(&format!("\"{}\"\n", absolute.display()));
-    }
-    out.into_bytes()
-}
-
 /// lld-link's `* Linker *` environment block: the working directory (or
 /// `/PDBSOURCEPATH`), the program and PDB paths made absolute under it as
 /// pdbMakeAbsolute() makes them, and the options, quoted.
@@ -165,10 +151,18 @@ pub fn pdb_environment(
     source_path: Option<&std::path::Path>,
     inputs: &[bald_args_common::Input<'_>],
 ) -> [String; 4] {
-    let cwd =
-        std::env::current_dir().map_or_else(|_| String::new(), |cwd| cwd.display().to_string());
-    let base = source_path.map_or_else(|| cwd.clone(), |path| path.display().to_string());
-    let exe = std::env::args().next().unwrap_or_default();
+    let cwd = std::env::current_dir().map_or_else(
+        |_| String::new(),
+        |cwd| bald_input_file_name::of_path(&cwd).into_owned(),
+    );
+    let base = source_path.map_or_else(
+        || cwd.clone(),
+        |path| bald_input_file_name::of_path(path).into_owned(),
+    );
+    let exe = std::env::args_os()
+        .next()
+        .map(|path| bald_input_file_name::encode(path.as_encoded_bytes()).into_owned())
+        .unwrap_or_default();
     // Response files expanded and inputs left out, as link.exe does; so
     // are Bald's own process controls, which say nothing about the link.
     let inputs: rustc_hash::FxHashSet<&str> = inputs
@@ -187,14 +181,14 @@ pub fn pdb_environment(
                     .is_some_and(|rest| rest.is_empty() || rest.starts_with('='))
             })
     };
-    let args: Vec<String> = bald_response::Arguments::load()
-        .map(|arguments| arguments.iter().filter(option).map(str::to_owned).collect())
+    let command = bald_response::Arguments::load()
+        .map(|arguments| bald_pe_write_types::pdb_command_line(arguments.iter(), option))
         .unwrap_or_default();
     [
         base.clone(),
         bald_pe_write_types::pdb_absolute_path(&base, &exe),
-        bald_pe_write_types::pdb_absolute_path(&base, &pdb.display().to_string()),
-        bald_pdb_linker::command_line(&args),
+        bald_pe_write_types::pdb_absolute_path(&base, &bald_input_file_name::of_path(pdb)),
+        command,
     ]
 }
 
@@ -210,10 +204,10 @@ pub fn pdb_record_path(
 ) -> String {
     let Some(pattern) = alt_path else {
         if !lld_link {
-            return pdb.to_string_lossy().into_owned();
+            return bald_input_file_name::of_path(pdb).into_owned();
         }
         let absolute = std::path::absolute(pdb).unwrap_or_else(|_| pdb.to_owned());
-        return absolute.to_string_lossy().into_owned();
+        return bald_input_file_name::of_path(&absolute).into_owned();
     };
     // Both separators end a Windows-style file name.
     let file_name = |path: &std::path::Path| {

@@ -22,6 +22,22 @@ impl Node {
             Self::Scalar(_) | Self::Sequence(_) => None,
         }
     }
+    fn validate_keys(&self, version: u32, section: &str) -> Result<()> {
+        if let Self::Mapping(nodes) = self {
+            for pair in nodes.as_chunks::<2>().0 {
+                let key = pair[0].scalar()?;
+                super::schema::key(version, section, key)?;
+                if section.is_empty()
+                    && let Self::Sequence(entries) = pair[1].as_ref()
+                {
+                    for entry in entries {
+                        entry.validate_keys(version, key)?;
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
     fn scalar(&self) -> Result<&str> {
         match self {
             Self::Scalar(value) => Ok(value),
@@ -258,6 +274,7 @@ pub fn as_json(text: &str, arch: Option<&str>) -> Result<Value> {
             .map(|n| n.scalar()?.parse::<u32>().context("invalid tbd-version"))
             .transpose()?
             .unwrap_or(initial_version);
+        node.validate_keys(format, "")?;
         let selected = targets(&node)?;
         let live = arch.is_none_or(|arch| {
             (selected.is_empty()

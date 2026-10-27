@@ -116,7 +116,7 @@ impl Options {
         if let Some(trace) = &self.input_trace {
             trace.push(line);
         } else {
-            println!("{line}");
+            trace::print_line(&line);
         }
     }
     pub fn trace_weak_definition(&self, name: &str, weak: bool) {

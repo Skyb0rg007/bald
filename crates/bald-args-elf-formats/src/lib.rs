@@ -29,6 +29,8 @@ pub enum RawFormat {
     Ihex,
     /// Motorola S-records.
     Srec,
+    /// Motorola records preceded by GNU symbol records.
+    Symbolsrec,
 }
 
 impl RawFormat {
@@ -38,6 +40,7 @@ impl RawFormat {
             "binary" => Self::Binary,
             "ihex" => Self::Ihex,
             "srec" => Self::Srec,
+            "symbolsrec" => Self::Symbolsrec,
             _ => return None,
         })
     }

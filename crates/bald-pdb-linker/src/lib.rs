@@ -51,15 +51,20 @@ pub fn symbols(
         + 1
         + [environment.cwd, environment.exe, environment.pdb]
             .iter()
-            .map(|value| value.len() + 5)
+            .map(|value| bald_input_file_name::restore(value.as_bytes()).len() + 5)
             .sum::<usize>()
         + 6;
-    let mut command_len = environment
-        .command
-        .len()
-        .min(0xff00usize.saturating_sub(fixed));
-    while !environment.command.is_char_boundary(command_len) {
-        command_len -= 1;
+    let command = bald_input_file_name::restore(environment.command.as_bytes());
+    let mut command_len = command.len().min(0xff00usize.saturating_sub(fixed));
+    let text = if matches!(command, std::borrow::Cow::Borrowed(_)) {
+        Some(environment.command)
+    } else {
+        std::str::from_utf8(&command).ok()
+    };
+    if let Some(text) = text {
+        while !text.is_char_boundary(command_len) {
+            command_len -= 1;
+        }
     }
     let record = begin_symbol_record(&mut out, 0x113d);
     out.push(0);
@@ -70,13 +75,13 @@ pub fn symbols(
         environment.exe,
         "pdb",
         environment.pdb,
-        "cmd",
-        &environment.command[..command_len],
     ] {
-        out.extend_from_slice(field.as_bytes());
+        out.extend_from_slice(&bald_input_file_name::restore(field.as_bytes()));
         out.push(0);
     }
-    out.push(0);
+    out.extend_from_slice(b"cmd\0");
+    out.extend_from_slice(&command[..command_len]);
+    out.extend_from_slice(&[0, 0]);
     finish_symbol_record(&mut out, record)?;
     for section in sections(image)? {
         section_record(
@@ -168,12 +173,13 @@ pub fn thunk_symbols(
 /// The DBI's EC name table holding the PDB path, which the linker module
 /// names by its offset, 1.
 pub fn ec_names(pdb: &str) -> Vec<u8> {
+    let pdb = bald_input_file_name::restore(pdb.as_bytes());
     let mut buffer = vec![0];
-    buffer.extend_from_slice(pdb.as_bytes());
+    buffer.extend_from_slice(&pdb);
     buffer.push(0);
     // NMT's growth from one bucket: two after the first string.
     let mut buckets = [0u32; 2];
-    buckets[hash_string_v1(pdb.as_bytes()) as usize % 2] = 1;
+    buckets[hash_string_v1(&pdb) as usize % 2] = 1;
     let mut out = Vec::new();
     push32(&mut out, 0xeffe_effe);
     push32(&mut out, 1);

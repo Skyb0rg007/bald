@@ -915,7 +915,7 @@ mod tests {
 
     #[test]
     fn assert_is_checked_where_it_stands() {
-        let s = parse("SECTIONS { .text : { *(.text) } ASSERT(. < 0x1000, \"too big\"); }");
+        let s = parse("SECTIONS { .text : { *(.text) } ASSERT(. < 0x1000, \"too big\") }");
         let sec = s.sections.unwrap();
         let Command::Assert(e, msg) = &sec.commands()[1] else {
             panic!("{:?}", sec.commands())

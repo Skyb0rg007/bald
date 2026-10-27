@@ -80,7 +80,6 @@ pub enum BuildId {
     /// lld, emitted verbatim. Boxed so the enum keeps `Hex`'s size.
     Uuid(Box<[u8; 16]>),
 }
-
 /// Output debug-section compression, from `--compress-debug-sections`.
 #[derive(Clone, Copy, PartialEq, Eq, Default, Debug)]
 pub enum DebugCompress {
@@ -405,6 +404,8 @@ pub struct LinkingArgs {
     pub orphan_handling: OrphanHandling,
     /// `--print-gc-sections`: report each section `--gc-sections` removed.
     pub print_gc_sections: bool,
+    pub print_gc_sections_file: Option<std::path::PathBuf>,
+    pub target_options: Vec<&'static str>,
     /// The `-z` requests that carry a value: loader flag bits and the stack
     /// size.
     pub z_flags: ZFlags,
@@ -528,8 +529,8 @@ pub struct DynamicArgs {
     pub defsyms: Vec<(String, u64)>,
     /// --defsym name=other: define `name` as an alias of symbol `other`.
     pub defsym_aliases: Vec<(String, String)>,
-    /// GNU assignment name, command-line input position and PROVIDE flag.
-    pub extraction_definitions: Vec<(Vec<u8>, usize, bool)>,
+    /// GNU assignment: name, input boundary, PROVIDE flag and enclosing group.
+    pub extraction_definitions: Vec<(Vec<u8>, usize, bool, u32)>,
     /// -Bsymbolic / -Bsymbolic-functions intra-library binding.
     pub bsymbolic: Bsymbolic,
     /// -u/--undefined/--require-defined: enter these as strong undefined
@@ -602,6 +603,8 @@ pub struct DiagnosticsArgs {
 /// Validated linker-script state retained for layout.
 #[derive(Clone)]
 pub struct ScriptArgs {
+    pub script_position: Option<usize>,
+    pub script_group: u32,
     /// Whether an explicit or positional script already declared STARTUP.
     pub startup_declared: bool,
     pub cli_script_order: Option<Box<bald_input_script::CliScriptOrder>>,
@@ -728,7 +731,6 @@ impl OptimizationArgs {
     }
 }
 
-/// Borrowed argument view passed through the ELF linker pipeline.
 pub struct LinkArgs<'view, 'arg> {
     pub common: &'view CommonArgs<'arg>,
     pub elf: &'view ElfArgs,

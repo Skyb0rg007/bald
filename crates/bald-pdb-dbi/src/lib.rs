@@ -61,9 +61,11 @@ pub fn dbi_stream(
                 .context("too many source files in one PDB module")?,
         );
         put32(&mut out, start + 60, module.ec_name);
-        out.extend_from_slice(module.module_name.as_bytes());
+        out.extend_from_slice(&bald_input_file_name::restore(
+            module.module_name.as_bytes(),
+        ));
         out.push(0);
-        out.extend_from_slice(module.obj_name.as_bytes());
+        out.extend_from_slice(&bald_input_file_name::restore(module.obj_name.as_bytes()));
         out.push(0);
         pad4(&mut out);
     }
@@ -236,7 +238,7 @@ fn build_file_info(modules: &[DbiModule<'_>]) -> Result<Vec<u8>> {
                     let offset =
                         u32::try_from(name_bytes.len()).context("PDB source names exceed 4 GiB")?;
                     entry.insert(offset);
-                    name_bytes.extend_from_slice(source.as_bytes());
+                    name_bytes.extend_from_slice(&bald_input_file_name::restore(source.as_bytes()));
                     name_bytes.push(0);
                     offset
                 }

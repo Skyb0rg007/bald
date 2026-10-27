@@ -53,31 +53,40 @@ fn scalar_and_sequence_aliases_are_resolved_before_selection() {
     for (value, replacement) in [
         (
             "install-name: /usr/lib/libTest.dylib",
-            "metadata: &name /usr/lib/libTest.dylib\ninstall-name: *name",
+            "parent-umbrella:\n  - targets: [ arm64-macos ]\n    umbrella: &name /usr/lib/libTest.dylib\ninstall-name: *name",
         ),
         (
             "current-version: 2.3.4",
-            "metadata: &version 2.3.4\ncurrent-version: *version",
+            "parent-umbrella:\n  - targets: [ arm64-macos ]\n    umbrella: &version 2.3.4\ncurrent-version: *version",
         ),
         (
             "compatibility-version: 1.2.3",
-            "metadata: &version 1.2.3\ncompatibility-version: *version",
-        ),
-        (
-            "    symbols: [ _foo ]",
-            "    metadata: &name _foo\n    symbols: [ *name ]",
+            "parent-umbrella:\n  - targets: [ arm64-macos ]\n    umbrella: &version 1.2.3\ncompatibility-version: *version",
         ),
         (
             "targets: [ arm64-macos ]",
-            "metadata: &selector [ arm64-macos ]\ntargets: *selector",
+            "undefineds:\n  - targets: &selector [ arm64-macos ]\ntargets: *selector",
         ),
         (
-            "    symbols: [ _foo ]",
-            "    metadata: &symbols [ _foo ]\n    symbols: *symbols",
+            "exports:",
+            "undefineds:\n  - targets: [ arm64-macos ]\n    symbols: [ &name _foo ]\nexports:",
         ),
     ] {
-        correct(&BASE.replacen(value, replacement, 1));
+        let text = BASE.replacen(value, replacement, 1);
+        let text = if replacement.contains("&name _foo") {
+            text.replace("symbols: [ _foo ]", "symbols: [ *name ]")
+        } else {
+            text
+        };
+        correct(&text);
     }
+    let text = BASE
+        .replace(
+            "exports:",
+            "undefineds:\n  - symbols: &symbols [ _foo ]\nexports:",
+        )
+        .replace("symbols: [ _foo ]", "symbols: *symbols");
+    correct(&text);
     correct(&BASE.replace(
         "    targets: [ arm64-macos ]",
         "    targets: &selector [ arm64-macos ]",
@@ -86,14 +95,17 @@ fn scalar_and_sequence_aliases_are_resolved_before_selection() {
 
 #[test]
 fn mapping_and_record_container_aliases_keep_entry_boundaries() {
-    let text = BASE.replace("exports:\n  - targets: [ arm64-macos ]\n    symbols: [ _foo ]\n    weak-symbols: [ _weak ]", "metadata: &entry\n  targets: [ arm64-macos ]\n  symbols: [ _foo ]\n  weak-symbols: [ _weak ]\nexports: [ *entry ]");
+    let text = BASE
+        .replace(
+            "exports:\n  - targets:",
+            "undefineds:\n  - &entry\n    targets:",
+        )
+        .to_owned()
+        + "exports: [ *entry ]\n";
     correct(&text);
-    let text = BASE.replace("exports:", "metadata: &entries").to_owned() + "exports: *entries\n";
+    let text = BASE.replace("exports:", "undefineds: &entries").to_owned() + "exports: *entries\n";
     correct(&text);
-    let excluded = BASE.replace(
-        "exports:",
-        "metadata: &entry\n  targets: [ x86_64-macos ]\n  symbols: [ _excluded ]\nexports:",
-    ) + "  - *entry\n";
+    let excluded = BASE.replace("exports:", "undefineds:\n  - &entry\n    targets: [ x86_64-macos ]\n    symbols: [ _excluded ]\nexports:") + "  - *entry\n";
     correct(&excluded);
 }
 
@@ -182,7 +194,7 @@ fn normalization_retains_empty_inlined_client_policy_and_tls_filters() {
 
 #[test]
 fn cross_target_allowable_clients_remain_library_wide_after_normalization() {
-    let base = "--- !tapi-tbd\ninstall-name: /root\nallowable-clients:\n  - targets: [ x86_64-macos ]\n    clients: [ Allowed ]\nexports:\n  - targets: [ x86_64-macos ]\n    allowable-clients: [ Other ]\n";
+    let base = "--- !tapi-tbd\ninstall-name: /root\nallowable-clients:\n  - targets: [ x86_64-macos ]\n    clients: [ Allowed ]\n  - targets: [ x86_64-macos ]\n    clients: [ Other ]\n";
     for metadata in [false, true] {
         let mut ordinary = check(base, metadata).unwrap();
         let mut properties = check(&base.replacen("/root", "&root /root", 1), metadata).unwrap();

@@ -8,6 +8,7 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-input-file-name = { path = "../bald-input-file-name" }
 bald-macho-link-synthetics = { path = "../bald-macho-link-synthetics" }
 bald-macho-dylib = { path = "../bald-macho-dylib" }
 bald-macho-core = { path = "../bald-macho-core" }

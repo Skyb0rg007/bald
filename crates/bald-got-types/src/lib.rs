@@ -1,4 +1,5 @@
 //! GOT keys and tables, with rare PPC64 addends kept off ordinary slot storage.
+pub mod tls;
 use bald_elf_types::Arch;
 use bald_input_types::{FileId, GlobalId, SectionRelocationId, SymbolId};
 use rustc_hash::{FxHashMap, FxHashSet};

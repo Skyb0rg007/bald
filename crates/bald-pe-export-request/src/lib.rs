@@ -118,7 +118,7 @@ pub fn parse_export(value: &[u8], source: &str) -> Result<ExportRequest> {
     let mut data = false;
     let mut private = false;
     let mut constant = false;
-    let (mut export_as, mut import_name) = (None, None);
+    let (mut export_as, import_name) = (None, None);
     let mut rest = value.get(spec_end + 1..);
     while let Some(remaining) = rest {
         let (option, after) = match memchr::memchr(b',', remaining) {
@@ -127,6 +127,7 @@ pub fn parse_export(value: &[u8], source: &str) -> Result<ExportRequest> {
         };
         rest = after;
         if option.eq_ignore_ascii_case(b"noname") {
+            noname_requires_ordinal(true, ordinal).with_context(|| source.to_owned())?;
             noname = true;
         } else if option.eq_ignore_ascii_case(b"data") {
             data = true;
@@ -142,7 +143,7 @@ pub fn parse_export(value: &[u8], source: &str) -> Result<ExportRequest> {
             export_as = Some(text(name));
             break;
         } else if let Some(import) = option.strip_prefix(b"==").filter(|name| !name.is_empty()) {
-            import_name = Some(text(import));
+            bail!("{source}: unsupported /EXPORT option `=={}`", text(import));
         } else if let Some(number) = option.strip_prefix(b"@") {
             let text = std::str::from_utf8(number)
                 .with_context(|| format!("{source}: /EXPORT ordinal is not ASCII"))?;
@@ -185,6 +186,14 @@ pub fn parse_export(value: &[u8], source: &str) -> Result<ExportRequest> {
             })
         }),
     })
+}
+
+/// Common model invariant for both .def and /EXPORT inputs.
+pub fn noname_requires_ordinal(noname: bool, ordinal: Option<u16>) -> Result<()> {
+    if noname && ordinal.is_none() {
+        bail!("a NONAME export requires an explicit ordinal before NONAME");
+    }
+    Ok(())
 }
 
 pub fn collect_exports(
@@ -249,11 +258,8 @@ mod tests {
 
     #[test]
     fn import_names_come_from_translated_definitions() {
-        let request = parse_export(b"foo,@2,NONAME,==bar,EXPORTAS,baz", "test").unwrap();
-        assert_eq!(
-            request.import_name().map(|s| s.as_bytes()),
-            Some(b"bar".as_slice())
-        );
+        let request = parse_export(b"foo,@2,NONAME,EXPORTAS,baz", "test").unwrap();
+        assert_eq!(request.import_name().map(|s| s.as_bytes()), None);
         assert_eq!(
             request.export_as().map(|s| s.as_bytes()),
             Some(b"baz".as_slice())

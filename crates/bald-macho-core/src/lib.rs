@@ -117,6 +117,16 @@ pub enum OutputMode {
 }
 
 impl OutputKind {
+    pub fn from_flags(shared: bool, bundle: bool) -> Self {
+        if bundle {
+            Self::Bundle
+        } else if shared {
+            Self::Dylib
+        } else {
+            Self::Executable
+        }
+    }
+
     /// The linker-defined symbol at the image's Mach-O header.
     pub const fn header_symbol(self) -> &'static [u8] {
         match self {

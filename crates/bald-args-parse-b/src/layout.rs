@@ -1,7 +1,7 @@
 use super::{
     CommonState, DiagnosticsState, ElfDynamicState, ElfLayoutState, ElfLinkState, Magic,
     OptimizationState, Result, bail, parse_hash_style, parse_memtag_mode, parse_section_address,
-    parse_section_start, parse_u64, parse_unresolved, read_remap_file,
+    parse_section_start, parse_unresolved, read_remap_file,
 };
 
 pub(super) struct State<'state> {
@@ -93,16 +93,9 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
             .elf_dynamic
             .undefined_glob
             .push(s["--undefined-glob=".len()..].to_string()),
-        "--error-limit" => {
-            state.diagnostics.error_limit =
-                parse_u64(next(arg)?).map_err(|e| anyhow::anyhow!("--error-limit: {e}"))? as usize;
-            diagnostics.set_error_limit(state.diagnostics.error_limit);
-        }
+        "--error-limit" => set_error_limit(next(arg)?, state.diagnostics, diagnostics)?,
         s if s.starts_with("--error-limit=") => {
-            state.diagnostics.error_limit = parse_u64(&s["--error-limit=".len()..])
-                .map_err(|e| anyhow::anyhow!("--error-limit: {e}"))?
-                as usize;
-            diagnostics.set_error_limit(state.diagnostics.error_limit);
+            set_error_limit(&s["--error-limit=".len()..], state.diagnostics, diagnostics)?
         }
         // ---- semantics bald can carry out
         "--no-allow-multiple-definition" => state.elf_link.z.allow_multiple_def = false,
@@ -136,4 +129,16 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
         _ => return Ok(false),
     }
     Ok(true)
+}
+
+fn set_error_limit(
+    text: &str,
+    state: &mut DiagnosticsState,
+    diagnostics: &bald_args_diagnostics::Diagnostics,
+) -> Result<()> {
+    let value = bald_args_spelling::numbers::llvm_signed(text, 10)
+        .ok_or_else(|| anyhow::anyhow!("--error-limit: number expected, but got {text}"))?;
+    state.error_limit = value as usize;
+    diagnostics.set_error_limit(state.error_limit);
+    Ok(())
 }

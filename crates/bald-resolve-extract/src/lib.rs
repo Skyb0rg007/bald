@@ -17,6 +17,7 @@ pub struct Selection {
 /// The names extraction starts from besides the inputs' own references.
 #[derive(Clone, Copy, Default)]
 pub struct Roots<'a> {
+    pub expressions: Option<&'a bald_resolve_extract_types::expressions::Plan>,
     /// `-u` and the other command-line roots.
     pub undefined: &'a [bald_script_name::Name],
     /// GNU assignments: name, expanded input position and PROVIDE flag.
@@ -25,12 +26,9 @@ pub struct Roots<'a> {
     pub forced: &'a [bald_script_name::Name],
     pub wrap: &'a [String],
     pub lto: LtoObjects<'a>,
-    /// The ld.lld driver: choose among several archives' providers of a
-    /// name as lld does, the first on the command line, rather than as GNU
-    /// ld's scan does.
+    /// LLD chooses the first archive provider on the command line.
     pub ld_lld: bool,
-    /// No archive member upgrades a common symbol (lld's default, or
-    /// `--no-fortran-common`).
+    /// LLD/default --no-fortran-common keeps common symbols.
     pub keep_commons: bool,
     /// GNU references (for the second, DSOs') allowed to stay undefined do not extract backward.
     pub skip_backward: bool,
@@ -43,11 +41,9 @@ pub struct LtoObjects<'a> {
     /// The index of the first, and how many there are.
     pub start: usize,
     pub count: usize,
-    /// The names the IR referenced before codegen. A reference to any other
-    /// name was added by codegen and is read after every input.
+    /// Pre-codegen IR references; generated references are read after all inputs.
     pub references: &'a [String],
-    /// Those of them the IR referenced strongly and did not define: they
-    /// extract from the first object as if it still referenced them.
+    /// Strong undefined IR references extract from the first generated object.
     pub undefined: &'a [bald_script_name::Name],
 }
 
@@ -96,8 +92,7 @@ pub fn select_live_raw_pipelined<'link>(
     engine::select_live_inputs(storage, files, roots, pre, on_parsed, why)
 }
 
-/// Select materialized archive members and optionally overlap full parsing of
-/// extracted members with the serial reachability drain.
+/// Select materialized members while optionally pipelining their full parses.
 pub fn select_live_pipelined<'link>(
     storage: &'link bald_input_storage::LinkStorage,
     files: &[LoadedFile<'link>],

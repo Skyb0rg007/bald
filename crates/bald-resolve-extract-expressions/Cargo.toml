@@ -1,0 +1,23 @@
+[package]
+name = "bald-resolve-extract-expressions"
+include.workspace = true
+license.workspace = true
+license-file.workspace = true
+description.workspace = true
+version = "1.0.0"
+edition.workspace = true
+
+[dependencies]
+bald-resolve-extract-types = { path = "../bald-resolve-extract-types" }
+bald-input-types = { path = "../bald-input-types" }
+bald-script-name = { path = "../bald-script-name" }
+bald-input-storage = { path = "../bald-input-storage" }
+bald-input-name = { path = "../bald-input-name" }
+bald-resolve-extract-seeds = { path = "../bald-resolve-extract-seeds" }
+bald-resolve-extract-queue = { path = "../bald-resolve-extract-queue" }
+bald-resolve-lazy-table = { path = "../bald-resolve-lazy-table" }
+anyhow.workspace = true
+rustc-hash.workspace = true
+
+[lints]
+workspace = true

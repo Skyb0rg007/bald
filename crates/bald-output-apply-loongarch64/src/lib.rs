@@ -882,7 +882,18 @@ pub fn apply_section<'link>(
                     }
                 }
                 TlsDescForm::InitialExec => {
-                    let g = slot(sym, GotEntry::TpOff)?.wrapping_add_signed(a);
+                    let target = bald_reloc::got_target(
+                        obj,
+                        resolution,
+                        InputSymbolId::new(file, SymbolId::from_usize_unchecked(sym)),
+                    )?;
+                    let g = layout.got_addr
+                        + layout.got.tls_offset(
+                            target,
+                            GotEntry::TpOff,
+                            a,
+                            bald_got_types::tls::Addend::Reject,
+                        )?;
                     write32(dst, off, j20(0x1a00_0004, hi20(g, p) as u64)); // pcalau12i $a0
                 }
                 TlsDescForm::LocalExec => {
@@ -893,7 +904,18 @@ pub fn apply_section<'link>(
             R_LARCH_TLS_DESC_CALL => match desc() {
                 TlsDescForm::Descriptor => {}
                 TlsDescForm::InitialExec => {
-                    let g = slot(sym, GotEntry::TpOff)?.wrapping_add_signed(a);
+                    let target = bald_reloc::got_target(
+                        obj,
+                        resolution,
+                        InputSymbolId::new(file, SymbolId::from_usize_unchecked(sym)),
+                    )?;
+                    let g = layout.got_addr
+                        + layout.got.tls_offset(
+                            target,
+                            GotEntry::TpOff,
+                            a,
+                            bald_got_types::tls::Addend::Reject,
+                        )?;
                     // ld.d $a0, $a0 (ld.w on LA32)
                     let ld = if layout.arch.is_32bit() {
                         0x2880_0084

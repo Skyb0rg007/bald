@@ -4,7 +4,6 @@ use anyhow::{Result, bail};
 use std::ffi::CString;
 use std::ffi::c_void;
 use std::os::fd::{AsRawFd, OwnedFd};
-use std::path::Path;
 /// An unnamed writable fd to stage a claimed file's bytes in.
 ///
 /// The plugin API hands the plugin an fd plus an offset, and an archive
@@ -34,7 +33,7 @@ pub fn anon_fd() -> Result<OwnedFd> {
 /// `libfoo.a(member.o)`; the memfd fallback gives those bytes an independent
 /// descriptor without requiring a filesystem extraction.
 pub fn claim_fd(name: &str, data: &[u8]) -> Result<OwnedFd> {
-    if let Ok(file) = std::fs::File::open(Path::new(name))
+    if let Ok(file) = std::fs::File::open(bald_input_file_name::path(name).as_ref())
         && file
             .metadata()
             .is_ok_and(|metadata| metadata.len() == data.len() as u64)

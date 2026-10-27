@@ -49,7 +49,7 @@ fn corrupt_entry_path_cannot_transfer_an_objects_output_slots() {
     object(dir, "b", ".data\n.weak value\nvalue:.long 9\n");
     std::fs::write(
         dir.join("layout.ld"),
-        "SECTIONS { . = 0x10000; .text : { *(.text*) } .data : { data_start=.; *(.data) } }",
+        "SECTIONS { . = 0x10000; .text : { *(.text*) } .data : { data_start = .; *(.data) } }",
     )
     .unwrap();
     let args = &[

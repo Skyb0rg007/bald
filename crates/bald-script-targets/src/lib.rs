@@ -103,7 +103,21 @@ pub fn format_arch(name: &str) -> Option<Arch> {
     })
 }
 
+/// SH's Linux and generic target spellings share the same input identity.
+/// Other identities (including FreeBSD and generic machine-less ELF) stay
+/// distinct even when they map to the same relocation architecture.
+pub fn input_formats_equivalent(left: &str, right: &str) -> bool {
+    left == right
+        || matches!(
+            (format_arch(left), format_arch(right)),
+            (Some(Arch::Sh4), Some(Arch::Sh4)) | (Some(Arch::Sh4Be), Some(Arch::Sh4Be))
+        )
+}
+
 pub fn format_matches(name: &str, arch: Arch, lld: bool) -> Option<bool> {
+    if name == "default" && !lld {
+        return Some(true);
+    }
     if let Some(want) = format_arch(name) {
         return Some(want == arch || want == Arch::Ppc64V1 && arch == Arch::Ppc64Be);
     }

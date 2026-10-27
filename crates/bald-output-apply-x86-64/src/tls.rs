@@ -1,14 +1,12 @@
+use crate::{ApplyInput, internal_reloc_err, reloc_err};
 use anyhow::Result;
 use bald_binary_write::write_u32_le as write32;
+use bald_got_types::tls::Addend;
 use bald_got_types::{GotEntry, GotTarget};
 use bald_input_types::{InputSymbolId, SymbolId};
-
 use bald_output_apply_util::{check_i32, write32_at_off, write64_at_off};
 use bald_reloc::got_target;
 use bald_reloc_scan::{GdForm, LdForm, tlsdesc_relaxable, tlsgd_form, tlsld_form};
-
-use crate::{ApplyInput, internal_reloc_err, reloc_err};
-
 #[derive(Clone, Copy)]
 pub(crate) enum Kind {
     TpOffset32,
@@ -21,10 +19,8 @@ pub(crate) enum Kind {
     Descriptor,
     DescriptorCall,
 }
-
 #[inline(always)]
 pub(crate) fn apply(dst: &mut [u8], input: ApplyInput<'_, '_>, kind: Kind) -> Result<bool> {
-    // SAFETY for unchecked stores: apply validated the relocation field before dispatch.
     match kind {
         Kind::TpOffset32 | Kind::TpOffset64 | Kind::DtpOffset32 | Kind::DtpOffset64 => {
             apply_offset(dst, input, kind)?;
@@ -46,10 +42,17 @@ pub(crate) fn apply(dst: &mut [u8], input: ApplyInput<'_, '_>, kind: Kind) -> Re
         }
     }
 }
-
-/// The address of the relocated symbol's GOT entry of one kind.
 #[inline(always)]
 fn got_entry(input: ApplyInput<'_, '_>, kind: fn(GotTarget) -> GotEntry) -> Result<i64> {
+    tls_entry(input, kind, 0, Addend::Ignore)
+}
+#[inline(always)]
+fn tls_entry(
+    input: ApplyInput<'_, '_>,
+    kind: fn(GotTarget) -> GotEntry,
+    addend: i64,
+    policy: Addend,
+) -> Result<i64> {
     let target = got_target(
         input.obj,
         input.resolution,
@@ -58,10 +61,20 @@ fn got_entry(input: ApplyInput<'_, '_>, kind: fn(GotTarget) -> GotEntry) -> Resu
             SymbolId::from_u32(input.rela.sym()),
         ),
     )?;
-    Ok((input.layout.got_addr + input.layout.got.offset_of(kind(target))?) as i64)
+    Ok((input.layout.got_addr + input.layout.got.tls_offset(target, kind, addend, policy)?) as i64)
 }
-
-/// Store `value` as the relocation's signed 32-bit field.
+#[inline(always)]
+fn local_offset(input: ApplyInput<'_, '_>) -> i64 {
+    let bias = if input.layout.lld {
+        input.addend.wrapping_add(4)
+    } else {
+        0
+    };
+    input
+        .symbol
+        .wrapping_sub(input.thread_pointer)
+        .wrapping_add(bias)
+}
 #[inline(always)]
 fn put_i32(dst: &mut [u8], input: ApplyInput<'_, '_>, value: i64, what: &str) -> Result<()> {
     check_i32(value).map_err(|_| reloc_err(input.obj, input.rtype, input.sym_idx, what))?;
@@ -69,8 +82,6 @@ fn put_i32(dst: &mut [u8], input: ApplyInput<'_, '_>, value: i64, what: &str) ->
     unsafe { write32_at_off(dst, input.off, value as u32) };
     Ok(())
 }
-
-/// Whether the scan left this TLS access for the loader.
 #[inline(always)]
 fn imported(input: ApplyInput<'_, '_>) -> bool {
     let ApplyInput {
@@ -88,7 +99,6 @@ fn imported(input: ApplyInput<'_, '_>) -> bool {
             & bald_reloc_scan::GF_INTERPOSABLE
             != 0
 }
-
 #[inline(always)]
 fn apply_offset(dst: &mut [u8], input: ApplyInput<'_, '_>, kind: Kind) -> Result<()> {
     let ApplyInput {
@@ -99,7 +109,6 @@ fn apply_offset(dst: &mut [u8], input: ApplyInput<'_, '_>, kind: Kind) -> Result
         dynamic_thread_pointer,
         ..
     } = input;
-    // SAFETY for unchecked stores: apply validated the relocation field before dispatch.
     match kind {
         Kind::TpOffset32 => put_i32(
             dst,
@@ -139,7 +148,6 @@ fn apply_offset(dst: &mut [u8], input: ApplyInput<'_, '_>, kind: Kind) -> Result
     }
     Ok(())
 }
-
 #[inline(always)]
 fn apply_got_tp_offset(dst: &mut [u8], input: ApplyInput<'_, '_>) -> Result<()> {
     let ApplyInput {
@@ -148,25 +156,17 @@ fn apply_got_tp_offset(dst: &mut [u8], input: ApplyInput<'_, '_>) -> Result<()> 
         rela,
         off,
         rtype,
-        symbol,
         addend,
         place,
-        thread_pointer,
         ..
     } = input;
-    // IE → LE, exactly where the scan left out the slot.
     if !layout.shared
         && !imported(input)
         && let Some(rewrite) = bald_reloc_scan::gottpoff_relaxable(rtype, src, rela.r_offset)
     {
         let apx = rtype == bald_elf_types::R_X86_64_CODE_4_GOTTPOFF;
         bald_reloc_scan::rewrite_gottpoff(dst, off, src, rela.r_offset as usize, rewrite, apx);
-        let bias = if layout.lld {
-            addend.wrapping_add(4)
-        } else {
-            0
-        };
-        let offset = symbol.wrapping_sub(thread_pointer).wrapping_add(bias);
+        let offset = local_offset(input);
         return put_i32(dst, input, offset, "TP offset out of range");
     }
     if addend != -4 {
@@ -185,7 +185,6 @@ fn apply_got_tp_offset(dst: &mut [u8], input: ApplyInput<'_, '_>) -> Result<()> 
         "GOT out of range",
     )
 }
-
 #[inline(always)]
 fn apply_general_dynamic(dst: &mut [u8], input: ApplyInput<'_, '_>) -> Result<bool> {
     let ApplyInput {
@@ -196,14 +195,10 @@ fn apply_general_dynamic(dst: &mut [u8], input: ApplyInput<'_, '_>) -> Result<bo
         off,
         rtype,
         sym_idx,
-        symbol,
         addend,
         place,
-        thread_pointer,
         ..
     } = input;
-
-    // A shared library keeps the general-dynamic sequence and its tls_index.
     if layout.shared {
         let slot = got_entry(input, GotEntry::TlsIndex)?;
         put_i32(
@@ -222,29 +217,33 @@ fn apply_general_dynamic(dst: &mut [u8], input: ApplyInput<'_, '_>) -> Result<bo
             "internal error: unrelaxable TLSGD at apply time",
         ));
     };
-
     match (form, imported(input)) {
         (GdForm::Small, true) => {
-            // GD → IE: mov %fs:0,%rax; add x@gottpoff(%rip),%rax.
             const IE: [u8; 12] = [0x64, 0x48, 0x8b, 0x04, 0x25, 0, 0, 0, 0, 0x48, 0x03, 0x05];
             dst[off - 4..off + 8].copy_from_slice(&IE);
-            let value = got_entry(input, GotEntry::TpOff)? - (place + 12);
+            let value = tls_entry(
+                input,
+                GotEntry::TpOff,
+                if layout.lld {
+                    addend.wrapping_add(4)
+                } else {
+                    0
+                },
+                Addend::Address,
+            )? - (place + 12);
             check_i32(value)
                 .map_err(|_| reloc_err(obj, rtype, sym_idx, "GOT TP offset out of range"))?;
             write32(dst, off + 8, value as u32);
         }
         (GdForm::Small, false) => {
-            // GD → LE: mov %fs:0,%rax; add $x@tpoff,%rax.
             const LE: [u8; 12] = [0x64, 0x48, 0x8b, 0x04, 0x25, 0, 0, 0, 0, 0x48, 0x81, 0xc0];
             dst[off - 4..off + 8].copy_from_slice(&LE);
-            let value = symbol.wrapping_sub(thread_pointer);
+            let value = local_offset(input);
             check_i32(value)
                 .map_err(|_| reloc_err(obj, rtype, sym_idx, "TP offset out of range"))?;
             write32(dst, off + 8, value as u32);
         }
-        // The large model's 22 bytes, as GNU ld rewrites them:
-        // mov %fs:0,%rax; add x@gottpoff(%rip),%rax / lea x@tpoff(%rax),%rax;
-        // nopw 0(%rax,%rax).
+        // Large model: MOV FS, ADD/LEA TP offset, then a six-byte NOP.
         (GdForm::Large, imported) => {
             const MOV_FS: [u8; 9] = [0x64, 0x48, 0x8b, 0x04, 0x25, 0, 0, 0, 0];
             const NOPW: [u8; 6] = [0x66, 0x0f, 0x1f, 0x44, 0, 0];
@@ -252,10 +251,19 @@ fn apply_general_dynamic(dst: &mut [u8], input: ApplyInput<'_, '_>) -> Result<bo
             dst[off + 13..off + 19].copy_from_slice(&NOPW);
             let value = if imported {
                 dst[off + 6..off + 9].copy_from_slice(&[0x48, 0x03, 0x05]);
-                got_entry(input, GotEntry::TpOff)? - (place + 13)
+                tls_entry(
+                    input,
+                    GotEntry::TpOff,
+                    if layout.lld {
+                        addend.wrapping_add(4)
+                    } else {
+                        0
+                    },
+                    Addend::Address,
+                )? - (place + 13)
             } else {
                 dst[off + 6..off + 9].copy_from_slice(&[0x48, 0x8d, 0x80]);
-                symbol.wrapping_sub(thread_pointer)
+                local_offset(input)
             };
             check_i32(value)
                 .map_err(|_| reloc_err(obj, rtype, sym_idx, "TP offset out of range"))?;
@@ -264,7 +272,6 @@ fn apply_general_dynamic(dst: &mut [u8], input: ApplyInput<'_, '_>) -> Result<bo
     }
     Ok(true)
 }
-
 #[inline(always)]
 fn apply_local_dynamic(dst: &mut [u8], input: ApplyInput<'_, '_>) -> Result<bool> {
     let ApplyInput {
@@ -281,7 +288,6 @@ fn apply_local_dynamic(dst: &mut [u8], input: ApplyInput<'_, '_>) -> Result<bool
         dynamic_thread_pointer,
         ..
     } = input;
-
     if layout.shared {
         let entry = layout.got_addr + layout.got.offset_of(GotEntry::TlsLdIndex)?;
         put_i32(
@@ -292,7 +298,6 @@ fn apply_local_dynamic(dst: &mut [u8], input: ApplyInput<'_, '_>) -> Result<bool
         )?;
         return Ok(false);
     }
-
     let tls_size = (thread_pointer - dynamic_thread_pointer) as u32;
     match tlsld_form(src, rela.r_offset) {
         Some(LdForm::Direct) => {
@@ -305,8 +310,7 @@ fn apply_local_dynamic(dst: &mut [u8], input: ApplyInput<'_, '_>) -> Result<bool
             dst[off - 3..off + 6].copy_from_slice(&LE);
             write32(dst, off + 6, tls_size);
         }
-        // The large model's 22 bytes: mov %fs:0,%rax; sub $tls_size,%rax;
-        // nopl 0(%rax).
+        // Large model: MOV FS, SUB TLS size, then a seven-byte NOP.
         Some(LdForm::Large) => {
             const LE: [u8; 11] = [0x64, 0x48, 0x8b, 0x04, 0x25, 0, 0, 0, 0, 0x48, 0x2d];
             const NOPL: [u8; 7] = [0x0f, 0x1f, 0x80, 0, 0, 0, 0];
@@ -325,7 +329,6 @@ fn apply_local_dynamic(dst: &mut [u8], input: ApplyInput<'_, '_>) -> Result<bool
     }
     Ok(true)
 }
-
 #[inline(always)]
 fn apply_descriptor(dst: &mut [u8], input: ApplyInput<'_, '_>) -> Result<()> {
     let ApplyInput {
@@ -336,13 +339,10 @@ fn apply_descriptor(dst: &mut [u8], input: ApplyInput<'_, '_>) -> Result<()> {
         off,
         rtype,
         sym_idx,
-        symbol,
         addend,
         place,
-        thread_pointer,
         ..
     } = input;
-
     if layout.shared {
         let slot = got_entry(input, GotEntry::TlsDesc)?;
         return put_i32(
@@ -361,15 +361,22 @@ fn apply_descriptor(dst: &mut [u8], input: ApplyInput<'_, '_>) -> Result<()> {
             "internal error: unrelaxable TLSDESC at apply time",
         ));
     }
-
     if imported(input) {
-        // DESC → IE: preserve the destination register and load its GOT slot.
         dst[off - 2] = 0x8b;
-        let slot = got_entry(input, GotEntry::TpOff)?;
+        let slot = tls_entry(
+            input,
+            GotEntry::TpOff,
+            if layout.lld {
+                addend.wrapping_add(4)
+            } else {
+                0
+            },
+            Addend::Address,
+        )?;
         put_i32(
             dst,
             input,
-            slot.wrapping_add(addend).wrapping_sub(place),
+            slot.wrapping_sub(4).wrapping_sub(place),
             "GOT TP offset out of range",
         )?;
     } else {
@@ -383,20 +390,12 @@ fn apply_descriptor(dst: &mut [u8], input: ApplyInput<'_, '_>) -> Result<()> {
             dst[off - 1] = 0xc0 | (register & 7);
         }
         dst[off - 2] = 0xc7;
-        put_i32(
-            dst,
-            input,
-            symbol.wrapping_sub(thread_pointer),
-            "TP offset out of range",
-        )?;
+        put_i32(dst, input, local_offset(input), "TP offset out of range")?;
     }
     Ok(())
 }
-
 #[inline(always)]
 fn apply_descriptor_call(dst: &mut [u8], input: ApplyInput<'_, '_>) {
-    // Executables replace call *(%rax) with a two-byte nop; shared libraries
-    // keep the loader's real descriptor call.
     if !input.layout.shared {
         dst[input.off] = 0x66;
         dst[input.off + 1] = 0x90;

@@ -83,7 +83,7 @@ pub struct Search<'a> {
 
 impl Search<'_> {
     /// `dirs` re-rooted under the SDK, then the system `defaults` unless -Z.
-    fn dirs(&self, dirs: &[PathBuf], defaults: [&str; 2]) -> Vec<PathBuf> {
+    pub fn dirs(&self, dirs: &[PathBuf], defaults: [&str; 2]) -> Vec<PathBuf> {
         let mut out = search_dirs(self.syslibroot, dirs);
         if !self.no_defaults {
             let root = self

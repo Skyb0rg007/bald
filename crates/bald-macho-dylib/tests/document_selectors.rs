@@ -19,6 +19,11 @@ fn excluded_documents_rollback_every_contribution_in_both_routes() {
                     )
                 };
                 let records = "install-name: /inline\nexports:\n - archs: [ arm64 ]\n   symbols: [ _strong ]\n   weak-def-symbols: [ _weak ]\n   thread-local-symbols: [ _tls ]\n   re-exports: [ /dependency ]\n";
+                let records = if legacy {
+                    records.to_owned()
+                } else {
+                    records.replace(" - archs: [ arm64 ]", " - targets: [ arm64-macos ]").replace("weak-def-symbols:", "weak-symbols:").replace("   re-exports: [ /dependency ]", "reexported-libraries:\n - targets: [ arm64-macos ]\n   libraries: [ /dependency ]")
+                };
                 let inline = if late {
                     format!("{tag}{records}{select}")
                 } else {

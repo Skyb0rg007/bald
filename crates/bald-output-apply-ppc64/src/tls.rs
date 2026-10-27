@@ -50,7 +50,7 @@ pub(crate) fn general_dynamic<A: Abi>(
             put_half::<A>(s, dst, rela, sym, slot.wrapping_sub(s.toc))?;
         }
         TlsForm::InitialExec => {
-            let slot = s.slot(sym, GotEntry::TpOff)?;
+            let slot = s.tls_offset_slot(sym, rela.r_addend, true)?;
             match rtype {
                 R_PPC64_GOT_TLSGD_PCREL34 => {
                     write_prefixed::<A>(dst, off, PLD_R3_PCREL);

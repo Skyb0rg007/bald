@@ -29,6 +29,7 @@ pub struct PipelineOptions {
 
 #[derive(Clone, Copy)]
 pub struct Roots<'a> {
+    pub expressions: Option<&'a bald_resolve_extract_types::expressions::Plan>,
     pub undefined: &'a [bald_script_name::Name],
     pub definitions: &'a [(Vec<u8>, usize, bool)],
     pub undefined_glob: &'a [String],
@@ -240,15 +241,22 @@ fn prepare_population<'link, P: ArchivePopulation<'link>>(
             pipeline.fill(storage, cache, idx, object);
         }
     };
+    let expression_key = options.roots.expressions.map(|plan| {
+        use std::hash::{Hash, Hasher};
+        let mut hash = rustc_hash::FxHasher::default();
+        plan.hash(&mut hash);
+        hash.finish()
+    });
     let policy = format!(
-        "{:?}|{:?}|{}|{}|{}|{}|{:?}",
+        "{:?}|{:?}|{}|{}|{}|{}|{:?}|{:?}",
         options.roots.undefined,
         options.roots.wrap,
         options.roots.ld_lld,
         options.roots.keep_commons,
         options.roots.lto.start,
         options.roots.lto.count,
-        options.roots.lto.references
+        options.roots.lto.references,
+        expression_key
     );
     let closure =
         bald_elf_archive_reuse::Plan::open(cache.read(), population.units(), policy.as_bytes());
@@ -276,6 +284,7 @@ fn prepare_population<'link, P: ArchivePopulation<'link>>(
         population.select_live(
             storage,
             resolve::Roots {
+                expressions: options.roots.expressions,
                 undefined: &roots,
                 definitions: options.roots.definitions,
                 forced: options.roots.undefined,

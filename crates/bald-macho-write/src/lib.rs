@@ -273,10 +273,7 @@ impl<'data> SymtabBuilder<'data> {
     ) -> Result<u32> {
         let (bytes, hash) = match name {
             records::Name::Bytes(bytes) => (*bytes, bald_name_table::hash_bytes(bytes)),
-            records::Name::Owned(text) => (
-                text.as_bytes(),
-                bald_name_table::hash_bytes(text.as_bytes()),
-            ),
+            records::Name::Owned(text) => (text.as_slice(), bald_name_table::hash_bytes(text)),
             records::Name::Named(id) => {
                 let offset = self.named[id.index()];
                 if offset != 0 {
@@ -461,7 +458,7 @@ pub fn object_symbols(input: &SymtabInputs<'_>, object_id: ObjectId) -> Result<O
                 } => Some((
                     match name {
                         records::Name::Bytes(bytes) => bytes.to_vec(),
-                        records::Name::Owned(text) => text.into_bytes(),
+                        records::Name::Owned(text) => text,
                         records::Name::Named(id) => input.names.get(id).to_vec(),
                     },
                     Nlist64 {

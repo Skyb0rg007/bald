@@ -1,10 +1,7 @@
 //! Zero-copy COFF (Windows object) definitions and reader.
 //!
-//! Input `.obj` files are mmapped and the fixed-layout headers are cast
-//! directly onto the bytes as `Pod`. The two packed records COFF defines —
-//! the 18-byte symbol and the 10-byte relocation, neither naturally aligned —
-//! are read field-by-field instead of cast, so no `repr(packed)` references
-//! are ever formed.
+//! Mapped headers use Pod; packed 18-byte symbols and 10-byte relocations
+//! are decoded field by field to avoid unaligned references.
 
 use anyhow::{Context, Result, bail};
 use bald_binary_read::FixedRecord;
@@ -18,7 +15,6 @@ use bald_coff_types::{
     RelocationTableError, SYMBOL_SIZE, SectionHeader, Symbol, SymbolId, SymbolRecord,
 };
 
-/// A parsed COFF object: borrowed views over the mmapped file.
 pub struct CoffObject<'a> {
     pub name: String,
     pub data: &'a [u8],
@@ -26,12 +22,10 @@ pub struct CoffObject<'a> {
     pub sections: Vec<SectionHeader>,
     /// COMDAT choices already resolved against LTO selection objects.
     pub selected_comdats: Vec<Option<bool>>,
-    /// `/FUNCTIONPADMIN` bytes before each code section of a hot-patchable
-    /// object.
+    /// /FUNCTIONPADMIN bytes before a hot-patchable code section.
     pub hotpatch_padding: u32,
     pub symbols: Vec<Symbol>,
-    // Retain the validated raw table so rarely used auxiliary records remain
-    // zero-copy and need no per-symbol storage.
+    // Retain auxiliary records as zero-copy input views.
     symbol_records: &'a [u8],
     symbol_size: usize,
     defined_external_count: usize,
@@ -39,10 +33,11 @@ pub struct CoffObject<'a> {
     section_names: Vec<SectionName>,
     droppable_sections: Vec<u8>,
     directives: Vec<Directive<'a>>,
+    raw_directives: RawSectionsCache<'a>,
     relocations: Vec<RelocationTable<'a>>,
 }
 
-use bald_coff_directives::Directive;
+use bald_coff_directives::{RawSectionsCache, SourceDirective as Directive};
 
 #[derive(Clone, Copy)]
 struct SectionName {
@@ -61,9 +56,7 @@ impl<'a> CoffObject<'a> {
         if data.len() < std::mem::size_of::<FileHeader>() {
             bail!("{name}: too small for a COFF header");
         }
-        // Headers are read unaligned: an archive member starts at whatever
-        // offset its header left it at, and `sec_off` carries the object's
-        // own size_of_optional_header.
+        // Archive headers can be unaligned; sec_off includes the optional header.
         let bigobj = bald_coff_archive::is_bigobj(data);
         if !bigobj && data.starts_with(&[0, 0, 0xff, 0xff]) {
             return Err(bald_error::unsupported(format!(
@@ -295,6 +288,7 @@ impl<'a> CoffObject<'a> {
         let mut section_names = Vec::with_capacity(sections.len());
         let mut droppable_sections = Vec::with_capacity(sections.len());
         let mut directives = Vec::new();
+        let mut raw_directives = RawSectionsCache::default();
         for (i, section) in sections.iter().enumerate() {
             // `start == usize::MAX` marks a name inline in the header.
             let (section_name, cached) = if section.name[0] != b'/' {
@@ -339,7 +333,9 @@ impl<'a> CoffObject<'a> {
                 (&string[..end], cached)
             };
             if section_name == b".drectve" {
-                bald_coff_directives::append(section_bytes(data, section), &mut directives);
+                let raw = section_bytes(data, section);
+                raw_directives.push(raw);
+                bald_coff_directives::append_section(raw, i as u32, &mut directives);
             }
             droppable_sections.push(if section_is_droppable(section, section_name) {
                 // DWARF, which an image keeps only when asked (`keep_dwarf`).
@@ -367,13 +363,12 @@ impl<'a> CoffObject<'a> {
             section_names,
             droppable_sections,
             directives,
+            raw_directives,
             relocations,
         })
     }
 
-    /// Resolve a symbol's name: inline 8 bytes (NUL-padded) or, when the first
-    /// four bytes are zero, an offset into the string table. Inline names are
-    /// borrowed from the symbol itself, so the result is tied to `sym`.
+    /// Resolve inline or string-table names, borrowed from sym or mapped input.
     pub fn symbol_name<'s>(&'s self, sym: &'s Symbol) -> &'s [u8] {
         let raw = &sym.name_raw;
         if let Some(off) = sym.long_name_offset() {
@@ -384,8 +379,7 @@ impl<'a> CoffObject<'a> {
         }
     }
 
-    /// Borrow a validated symbol name directly from the input bytes. Unlike
-    /// `symbol_name`, inline names also survive the decoded object's lifetime.
+    /// Borrow names directly from validated input, surviving decoded metadata.
     pub fn symbol_name_at(&self, index: SymbolId) -> &'a [u8] {
         let sym = &self.symbols[index.index()];
         let at = if let Some(off) = sym.long_name_offset() {
@@ -396,10 +390,7 @@ impl<'a> CoffObject<'a> {
         &self.data[at..at + sym.name_len as usize]
     }
 
-    /// Symbol-table identity named by a weak external's auxiliary record.
-    /// COFF uses this for aliases such as clang's `__attribute__((weak))`:
-    /// resolve the public name normally first, then use the linked symbol when
-    /// no strong definition exists.
+    /// A weak external's auxiliary target, used when no strong definition exists.
     pub fn weak_fallback_index(&self, index: SymbolId) -> Option<SymbolId> {
         let sym = self.symbols.get(index.index())?;
         if sym.storage_class != IMAGE_SYM_CLASS_WEAK_EXTERNAL {
@@ -411,7 +402,6 @@ impl<'a> CoffObject<'a> {
         ])))
     }
 
-    /// Decode both fields from a weak record once for consumers of its policy.
     #[inline(always)]
     pub fn weak_external(&self, index: SymbolId) -> Option<(SymbolId, u32)> {
         let sym = self.symbols.get(index.index())?;
@@ -441,13 +431,11 @@ impl<'a> CoffObject<'a> {
             .get(start..start.checked_add(self.symbol_size)?)
     }
 
-    /// Number of primary external symbols defined in an input section.
     pub fn defined_external_count(&self) -> usize {
         self.defined_external_count
     }
 
-    /// A section's name (same encoding: inline, or a `/<decimal>` or
-    /// `//<base64>` string offset).
+    /// Section names use inline bytes or decimal/base64 string-table offsets.
     pub fn section_name<'s>(&'s self, sh: &'s SectionHeader) -> &'s [u8] {
         if sh.name[0] == b'/' {
             // "/<decimal offset>" into the string table (long section names).
@@ -474,7 +462,6 @@ impl<'a> CoffObject<'a> {
         }
     }
 
-    /// Whether a section contains metadata that is not laid out in the image.
     #[inline]
     pub fn is_droppable_section(&self, index: usize) -> bool {
         self.droppable_sections[index] != 0
@@ -491,12 +478,10 @@ impl<'a> CoffObject<'a> {
         }
     }
 
-    /// Whether `keep_dwarf` keeps section `index`.
     pub fn is_kept_dwarf(&self, index: usize) -> bool {
         self.droppable_sections[index] == 3
     }
 
-    /// `/DISCARD-SECTION`: leave a section out of the image.
     pub fn discard_section(&mut self, index: usize) {
         self.droppable_sections[index] = 1;
     }
@@ -507,20 +492,36 @@ impl<'a> CoffObject<'a> {
         &s[..end]
     }
 
-    /// The raw bytes of a section's contents (empty for .bss / uninitialized).
     pub fn section_data(&self, sh: &SectionHeader) -> &'a [u8] {
         section_bytes(self.data, sh)
     }
 
-    /// MSVC linker options embedded in `.drectve` sections, in input order.
-    ///
-    /// COFF directives are ASCII command-line fragments such as
-    /// `/include:registration_anchor`. Linkers accept option names
-    /// case-insensitively and accept either `/` or `-` as the introducer.
-    /// Values may be quoted by compiler drivers; surrounding quotes are not
-    /// part of the symbol or filename they name.
+    /// COFF linker options in input order, with Windows quoting undone.
     pub fn directives(&self) -> impl ExactSizeIterator<Item = (&[u8], Option<&[u8]>)> + '_ {
-        (self.directives.iter()).map(|(name, value)| (&**name, value.as_deref()))
+        (self.directives.iter())
+            .map(|directive| (&*directive.value.0, directive.value.1.as_deref()))
+    }
+
+    pub fn directive_sources(&self) -> impl Iterator<Item = &Directive<'a>> {
+        self.directives.iter()
+    }
+    pub fn raw_directives(&self) -> impl Iterator<Item = &[u8]> {
+        self.raw_directives.iter(
+            self.sections
+                .iter()
+                .filter(|s| self.section_name(s) == b".drectve")
+                .map(|s| self.section_data(s)),
+        )
+    }
+    /// Windows exports remain supported under GNU links; native GNU exports
+    /// use their DEF grammar and are processed after archive extraction.
+    pub fn export_directives(&self, gnu: bool) -> impl Iterator<Item = &[u8]> {
+        self.directives.iter().filter_map(move |directive| {
+            let (name, value) = &directive.value;
+            (name.eq_ignore_ascii_case(b"export") && (!gnu || !directive.gnu_export))
+                .then_some(value.as_deref())
+                .flatten()
+        })
     }
 
     /// Values of one MSVC linker option embedded in `.drectve` sections.

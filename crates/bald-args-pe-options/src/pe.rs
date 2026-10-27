@@ -19,9 +19,7 @@ pub fn handle(
     let (key, value) = arg[1..]
         .split_once(':')
         .map_or((&arg[1..], None), |(k, v)| (k, Some(v)));
-    // GNU ld, ld.lld and ld64 spell these names with one dash too (`-map
-    // FILE`, `-demangle`, `-entry SYM`, ...). Outside an lld-link invocation
-    // a dash takes them only with an lld-link `:value`.
+    // Outside lld-link, only a dash with :value selects these shared names.
     if arg.starts_with('-')
         && value.is_none()
         && !program_is_lld_link
@@ -111,8 +109,7 @@ pub fn handle(
         }
         "subsystem" => {
             let (name, version) = bald_args_pe_values::subsystem(required()?)?;
-            // lld-link parses only the last `/subsystem`: an earlier
-            // version does not survive a later bare name.
+            // A later bare /subsystem resets the earlier version.
             state.pe.subsystem = name;
             state.pe.subsystem_version = version.unwrap_or((6, 0));
         }
@@ -120,8 +117,7 @@ pub fn handle(
         "version" => state.pe.image_version = version_pair(required()?)?,
         // `/BASE:address[,size]`: lld-link ignores the size.
         "base" => {
-            let address = required()?.split(',').next().unwrap_or_default();
-            state.common.image_base = Some(number(address)?);
+            state.common.image_base = Some(bald_args_pe_values::numbers(required()?, false)?.0);
         }
         "stack" | "heap" => {
             let (reserve, commit) = bald_args_pe_values::size_pair(required()?)?;
@@ -130,8 +126,7 @@ pub fn handle(
             } else {
                 (&mut state.pe.heap_reserve, &mut state.pe.heap_commit)
             };
-            // lld-link parses only the last `/stack` (`/heap`): an earlier
-            // commit size does not survive a later bare reserve size.
+            // A later bare /stack or /heap resets the earlier commit size.
             *reserve_field = reserve;
             *commit_field = commit.unwrap_or(0x1000);
         }
@@ -146,7 +141,6 @@ pub fn handle(
                 .push(format!("/{}:{}", key.to_ascii_lowercase(), required()?));
         }
         "nodefaultlib" | "disallowlib" => {
-            // lld-link suppresses nothing for an empty name.
             if let Some(name) = value {
                 if !name.is_empty() {
                     state.pe.directives.push(format!("/nodefaultlib:{name}"));
@@ -200,7 +194,7 @@ pub fn handle(
                 state.pe.manifest_side_by_side = false;
             }
             Some(mode) if mode.starts_with("embed,id=") => {
-                let id = mode[9..].parse::<u16>()?;
+                let id = u16::try_from(number(&mode[9..])?)?;
                 state.pe.manifest_embed = true;
                 state.pe.manifest_side_by_side = false;
                 state.pe.manifest_id = Some(id);
@@ -236,8 +230,7 @@ pub fn handle(
             state.pe.profile = true;
         }
         "incremental" => state.elf_link.incremental = boolean(value)?,
-        // These select existing invariants: relocatable images,
-        // non-tail-merged sections, and deterministic input section ordering.
+        // Relocatable images, non-tail-merged sections and deterministic ordering.
         "fixed" => state.pe.fixed = boolean(value)?,
         "safeseh" => state.pe.safe_seh = Some(boolean(value)?),
         "noseh" => {
@@ -246,8 +239,14 @@ pub fn handle(
         }
         "nxcompat" => state.pe.nx_compat = boolean(value)?,
         "dynamicbase" => state.pe.dynamic_base = Some(boolean(value)?),
-        "align" => state.pe.section_alignment = u32::try_from(number(required()?)?)?,
-        "filealign" => state.pe.file_alignment = u32::try_from(number(required()?)?)?,
+        "align" => {
+            state.pe.section_alignment =
+                u32::try_from(bald_args_pe_values::numbers(required()?, false)?.0)?
+        }
+        "filealign" => {
+            state.pe.file_alignment =
+                u32::try_from(bald_args_pe_values::numbers(required()?, false)?.0)?
+        }
 
         "call-graph-ordering-file" => bald_args_parse_c::optimization::call_graph_file(
             required()?,
@@ -262,7 +261,6 @@ pub fn handle(
             }
         }
         "nologo" => no_value()?,
-        // A read-ahead hint: Bald's input loading needs none.
         "prefetch-inputs" if value.is_none_or(|value| value.eq_ignore_ascii_case("no")) => {}
         "ignore" => {
             // 4217 silences Bald's LNK4217; it has no other of these warnings,

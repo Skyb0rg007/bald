@@ -7,6 +7,7 @@ use bald_args_state::{ParseAction, PrintRequest};
 pub(super) struct State<'state, 'arg> {
     pub input: InputScope<'state, 'arg>,
     pub input_position: usize,
+    pub input_group: u32,
     pub common: &'state mut CommonState,
     pub diagnostics: &'state mut DiagnosticsState,
     pub elf_dynamic: &'state mut ElfDynamicState,
@@ -33,9 +34,9 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
         }
         // Only branch threading follows -O2 and above, as in lld. Joined
         // and separate spellings share Mach-O's last-option-wins slot.
-        "-O" => state.macho.optimize = opt_level(next("-O")?)?,
-        s if s.starts_with("-O") && s.len() > 2 && s[2..].bytes().all(|b| b.is_ascii_digit()) => {
-            state.macho.optimize = opt_level(&s[2..])?;
+        "-O" => state.macho.optimize = opt_level(next("-O")?, state.common.lld)?,
+        s if s.starts_with("-O") && s.len() > 2 => {
+            state.macho.optimize = opt_level(&s[2..], state.common.lld)?;
         }
         // Accept unknown-architecture options; unsupported machines and known
         // architecture mismatches still receive the usual input diagnostics.
@@ -103,7 +104,16 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
                 state.elf_link.sysroot.clone().unwrap_or_default(),
             )));
         }
-        "--print-gc-sections" => state.elf_link.print_gc_sections = true,
+        "--print-gc-sections" => {
+            state.elf_link.print_gc_sections = true;
+            state.elf_link.print_gc_sections_file = None;
+        }
+        s if s.starts_with("--print-gc-sections=") && state.common.lld => {
+            let file = &s["--print-gc-sections=".len()..];
+            state.elf_link.print_gc_sections = !file.is_empty();
+            state.elf_link.print_gc_sections_file =
+                (!matches!(file, "" | "-")).then(|| file.into());
+        }
         "--no-print-gc-sections" => state.elf_link.print_gc_sections = false,
         "--start-stop" => state.elf_link.z.flags.symbols.start_stop_all = true,
         "--fatal-warnings" => state.common.fatal_warnings = true,
@@ -219,6 +229,7 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
             next(arg)?,
             state.common.lld,
             state.input_position,
+            state.input_group,
             diagnostics,
         )?,
         "-plugin" => state
@@ -333,11 +344,15 @@ fn pack_dyn_relocs(link: &mut ElfLinkState, mode: &str) -> Result<()> {
     Ok(())
 }
 /// A `-O` level: lld accepts 0 through 3 (larger values act as 3).
-fn opt_level(level: &str) -> Result<u8> {
-    level
-        .parse::<u64>()
+fn opt_level(level: &str, lld: bool) -> Result<u8> {
+    let number = if lld {
+        bald_args_spelling::numbers::llvm_signed(level, 10).map(|n| n as u64)
+    } else {
+        Some(bald_args_spelling::numbers::strtoul(level).0.unwrap_or(0))
+    };
+    number
         .map(|level| level.min(3) as u8)
-        .map_err(|_| anyhow::anyhow!("-O: expected a number, got {level:?}"))
+        .ok_or_else(|| anyhow::anyhow!("-O: expected a number, got {level:?}"))
 }
 /// `-m`: check the emulation, and take a PE one's machine (i386, AMD64 or
 /// ARM64), which decides i386 name decoration and which libraries a search
@@ -373,7 +388,26 @@ fn z_option(
         diagnostics.warn(format_args!("-z {value} ignored"));
         return Ok(());
     }
-    handle_z(diagnostics, value, &mut link.z)?;
+    if let Some((name, _)) = bald_args_spelling::targets::option(value) {
+        link.target_options.retain(|&item| item != name);
+        if !lld
+            || !matches!(value, "gcs=implicit" | "zicfilp=implicit") && !value.ends_with("=none")
+        {
+            link.target_options.push(name);
+        }
+    }
+    if value.starts_with("zicfilp=") {
+        if lld
+            && !matches!(
+                value,
+                "zicfilp=never" | "zicfilp=implicit" | "zicfilp=unlabeled" | "zicfilp=func-sig"
+            )
+        {
+            bail!("unknown -z {value} value");
+        }
+        return Ok(());
+    }
+    handle_z(diagnostics, value, &mut link.z, lld)?;
     if value == "undefs" {
         link.unresolved = bald_args_elf::Unresolved::IgnoreInObjectFiles
             .with_shlib_undefined(link.allow_shlib_undefined);

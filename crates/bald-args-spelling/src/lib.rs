@@ -1,6 +1,7 @@
 //! How a long option is spelled: GNU ld and lld take one dash or two.
 
 pub mod numbers;
+pub mod targets;
 
 include!(concat!(env!("OUT_DIR"), "/long_options.rs"));
 
@@ -391,7 +392,11 @@ pub fn demangle_option(arg: &str) -> Option<bool> {
     let on = match name {
         "demangle" => true,
         "no-demangle" => false,
-        _ => name.strip_prefix("demangle=")? != "none",
+        _ => match name.strip_prefix("demangle=")? {
+            "none" => false,
+            "auto" | "gnu-v3" | "java" | "gnat" | "dlang" | "rust" => true,
+            _ => return None,
+        },
     };
     Some(on)
 }
@@ -510,8 +515,8 @@ pub fn lld_only_option(arg: &str) -> bool {
 /// Split LLVM's auto-sensed integer radix from its digits. Sign validation and
 /// numeric width belong to the caller; a leading zero selects octal.
 pub fn auto_radix_digits(text: &str) -> (u32, &str) {
-    for (prefixes, radix) in [(["0x", "0X"], 16), (["0b", "0B"], 2), (["0o", "0O"], 8)] {
-        if let Some(digits) = prefixes.iter().find_map(|prefix| text.strip_prefix(prefix)) {
+    for (prefix, radix) in [("0x", 16), ("0X", 16), ("0b", 2), ("0B", 2), ("0o", 8)] {
+        if let Some(digits) = text.strip_prefix(prefix) {
             return (radix, digits);
         }
     }

@@ -80,7 +80,7 @@ fn build_module_symbols(module: &Module<'_>) -> Result<Vec<u8>> {
     if !symbols::has_object_name(module) {
         let record = begin_symbol_record(&mut out, 0x1101); // S_OBJNAME
         push32(&mut out, 0); // signature
-        out.extend_from_slice(module.name.as_bytes());
+        out.extend_from_slice(&bald_input_file_name::restore(module.name.as_bytes()));
         out.push(0);
         finish_symbol_record(&mut out, record)?;
     }

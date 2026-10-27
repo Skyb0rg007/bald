@@ -23,6 +23,31 @@ fn relocation_offset(object: &Path, kind: &str) -> u64 {
     u64::from_str_radix(row.split_whitespace().next().unwrap(), 16).unwrap()
 }
 
+fn relocation_offset_by_type(object: &Path, kinds: &[u32]) -> (u64, u32) {
+    // r_info is ABI-defined even when the external reader has an older
+    // relocation-name table. ELF32 reserves its low byte for the type.
+    let elf32 = std::fs::read(object).unwrap()[4] == 1;
+    let records = output_ok(
+        Command::new("llvm-readelf").arg("-rW").arg(object),
+        "numeric input relocations",
+    );
+    let records = String::from_utf8(records.stdout).unwrap();
+    records
+        .lines()
+        .find_map(|line| {
+            let mut fields = line.split_whitespace();
+            let offset = u64::from_str_radix(fields.next()?, 16).ok()?;
+            let info = u64::from_str_radix(fields.next()?, 16).ok()?;
+            let kind = if elf32 {
+                (info & 255) as u32
+            } else {
+                info as u32
+            };
+            kinds.contains(&kind).then_some((offset, kind))
+        })
+        .unwrap_or_else(|| panic!("missing relocation types {kinds:?}: {records}"))
+}
+
 fn instruction(image: &Path, address: u64, big: bool) -> u32 {
     let bytes = read_at_va(image, address, 4).try_into().unwrap();
     if big {
@@ -84,8 +109,29 @@ fn check(target: &str) {
             "loongarch64" => ("R_LARCH_TLS_IE_PC_HI20", "R_LARCH_TLS_IE_PC_LO12"),
             _ => unreachable!(),
         };
-        let high = relocation_offset(&object, high_kind);
-        let low = relocation_offset(&object, low_kind);
+        let mut pcadd = false;
+        let (high, low) = if target == "loongarch32" {
+            // LLVM18 emits PCALA (87/88 for IE, 97/76 for GD); newer
+            // compilers may emit PCADD (132/133 and 136/137). Check the
+            // numeric ABI pair, then decode the matching PC-base semantics.
+            let (high, kind) =
+                relocation_offset_by_type(&object, if gd { &[136, 97] } else { &[132, 87] });
+            pcadd = matches!(kind, 132 | 136);
+            let low_kind = if pcadd {
+                if gd { 137 } else { 133 }
+            } else if gd {
+                76
+            } else {
+                88
+            };
+            let (low, _) = relocation_offset_by_type(&object, &[low_kind]);
+            (high, low)
+        } else {
+            (
+                relocation_offset(&object, high_kind),
+                relocation_offset(&object, low_kind),
+            )
+        };
         for mode in ["-pie", "-no-pie", "-shared"] {
             for threads in ["--threads=1", "--threads=4"] {
                 let image = t.path("image");
@@ -148,7 +194,7 @@ fn check(target: &str) {
                     _ => {
                         let hi = instruction(&image, get + high, false);
                         let lo = instruction(&image, get + low, false);
-                        let base = if target == "loongarch32" {
+                        let base = if pcadd {
                             get + high
                         } else {
                             (get + high) & !0xfff
@@ -212,7 +258,7 @@ fn sparc64_runtime_weak_tls_instructions_follow_the_scanned_form() {
 }
 
 #[test]
-fn loongarch32_runtime_weak_tls_pcadd_pairs_reach_their_got_slots() {
+fn loongarch32_runtime_weak_tls_pairs_reach_their_got_slots() {
     check("loongarch32");
 }
 

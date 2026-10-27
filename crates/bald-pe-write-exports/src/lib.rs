@@ -47,7 +47,16 @@ pub fn collect(
     opts: ExportOptions<'_>,
     i386: bool,
 ) -> Result<Vec<ExportRequest>> {
-    let mut requests = collect_exports(objects, opts.requests)?;
+    let mut requests = if opts.filter.lld {
+        collect_exports(objects, opts.requests)?
+    } else {
+        let mut requests = Vec::new();
+        for object in objects {
+            requests.extend(bald_pe_gnu_directives::exports(object)?);
+        }
+        requests.extend_from_slice(opts.requests);
+        requests
+    };
     // GNU ld numbers a NONAME export without an ordinal; lld-link refuses it.
     if opts.stdcall.msvc
         && let Some(request) = requests.iter().find(|r| r.noname && r.ordinal.is_none())

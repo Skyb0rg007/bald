@@ -134,7 +134,14 @@ pub fn set_build_id(layout: &mut bald_args_state::ElfLayoutState, style: &str, l
     }
 }
 
-pub fn handle_z(diagnostics: &Diagnostics, kw: &str, z: &mut ZOptions) -> Result<()> {
+pub fn handle_z(diagnostics: &Diagnostics, kw: &str, z: &mut ZOptions, lld: bool) -> Result<()> {
+    let number = |text| {
+        if lld {
+            bald_args_spelling::numbers::llvm_unsigned(text, 0)
+        } else {
+            bald_args_spelling::numbers::gnu_unsigned(text)
+        }
+    };
     match kw {
         // The last of these and `-z nognustack` wins, as in ld.lld.
         "execstack" | "noexecstack" => {
@@ -184,7 +191,7 @@ pub fn handle_z(diagnostics: &Diagnostics, kw: &str, z: &mut ZOptions) -> Result
         "nosectionheader" => z.no_section_headers = true,
         "sectionheader" => z.no_section_headers = false,
         s if s.starts_with("max-page-size=") => {
-            let v = parse_c_u64(&s["max-page-size=".len()..])
+            let v = number(&s["max-page-size=".len()..])
                 .ok_or_else(|| anyhow::anyhow!("-z {s}: bad value"))?;
             // Any power of two, as in GNU ld: glibc's tests ask for 0x100 to
             // check that the loader refuses segments aligned below a page.
@@ -215,8 +222,7 @@ pub fn handle_z(diagnostics: &Diagnostics, kw: &str, z: &mut ZOptions) -> Result
                         .map(|byte| (false, byte))
                         .or_else(|| value.strip_prefix("suffix-").map(|byte| (true, byte)))
                         .with_context(|| format!("-z {s}: unknown padding"))?;
-                    let byte = parse_u64(byte)
-                        .ok()
+                    let byte = bald_args_spelling::numbers::gnu_unsigned(byte)
                         .and_then(|byte| u8::try_from(byte).ok())
                         .with_context(|| format!("-z {s}: the padding must be one byte"))?;
                     bald_args_elf::CallNop { suffix, byte }
@@ -243,7 +249,8 @@ pub fn handle_z(diagnostics: &Diagnostics, kw: &str, z: &mut ZOptions) -> Result
         }
         s if s.starts_with("stack-size=") => {
             z.flags.stack_size = Some(
-                parse_c_u64(&s["stack-size=".len()..])
+                number(&s["stack-size=".len()..])
+                    .filter(|value| lld || *value <= i64::MAX as u64)
                     .ok_or_else(|| anyhow::anyhow!("-z {s}: bad value"))?,
             );
         }
@@ -344,7 +351,8 @@ pub fn handle_z(diagnostics: &Diagnostics, kw: &str, z: &mut ZOptions) -> Result
         // These change segment permissions/layout, synthesized GNU properties,
         // GC roots, or dynamic-symbol policy. None is safe to consume as a
         // compatibility no-op.
-        "execute-only" | "norelro-nonalloc" => {
+        "execute-only" => diagnostics.warn(format_args!("-z {kw} ignored")),
+        "norelro-nonalloc" => {
             bail!("-z {kw} is not implemented")
         }
         // lld's dynamic relocation format: bald writes the target's own,
@@ -360,7 +368,7 @@ pub fn handle_z(diagnostics: &Diagnostics, kw: &str, z: &mut ZOptions) -> Result
             let (glob, value) = rule.rsplit_once('=').ok_or_else(|| {
                 anyhow::anyhow!("-z dead-reloc-in-nonalloc: expected <section_glob>=<value>")
             })?;
-            let value = parse_c_u64(value).ok_or_else(|| {
+            let value = bald_args_spelling::numbers::llvm_unsigned(value, 0).ok_or_else(|| {
                 anyhow::anyhow!(
                     "-z dead-reloc-in-nonalloc: expected a non-negative integer, but got '{value}'"
                 )
@@ -368,7 +376,7 @@ pub fn handle_z(diagnostics: &Diagnostics, kw: &str, z: &mut ZOptions) -> Result
             z.flags.dead_reloc.push((glob.to_string(), value));
         }
         s if s.starts_with("common-page-size=") => {
-            let v = parse_c_u64(&s["common-page-size=".len()..])
+            let v = number(&s["common-page-size=".len()..])
                 .ok_or_else(|| anyhow::anyhow!("-z {s}: bad value"))?;
             if !v.is_power_of_two() {
                 bail!("-z common-page-size={v:#x}: must be a power of two");
@@ -760,6 +768,7 @@ fn defsym_rhs(val: &str, lld: bool) -> DefsymRhs {
                 .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'.' | b'$'))
                 && !val.starts_with(|c: char| c.is_ascii_digit())
                 && !matches!(val, "." | "SIZEOF_HEADERS")
+                && (lld || !val.starts_with('$'))
                 && !(val.len() > 1
                     && (matches!(val.as_bytes().last(), Some(b'h' | b'H'))
                         || !lld && matches!(val.as_bytes().last(), Some(b'x' | b'X')))
@@ -778,6 +787,7 @@ pub fn push_defsym(
     text: &str,
     lld: bool,
     position: usize,
+    group: u32,
     diagnostics: &Diagnostics,
 ) -> Result<()> {
     use bald_args_state::DefsymKind;
@@ -789,7 +799,7 @@ pub fn push_defsym(
     if !lld {
         state
             .extraction_definitions
-            .push((name.as_bytes().to_vec(), position, false));
+            .push((name.as_bytes().to_vec(), position, false, group));
     }
     match (name, rhs) {
         (n, DefsymRhs::Abs(v)) => {

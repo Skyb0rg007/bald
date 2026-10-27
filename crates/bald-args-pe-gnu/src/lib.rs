@@ -177,16 +177,7 @@ fn now() -> u32 {
 /// C's `strtoul(text, NULL, 0)` for an address: `0x` hexadecimal, `0`
 /// octal, else decimal, as far as the digits go; 0 without digits.
 fn strtoul(text: &str) -> u64 {
-    let text = text.trim_start();
-    let (radix, digits) = match text.strip_prefix("0x").or_else(|| text.strip_prefix("0X")) {
-        Some(hex) => (16, hex),
-        None if text.starts_with('0') => (8, text),
-        None => (10, text),
-    };
-    let end = digits
-        .find(|c: char| !c.is_digit(radix))
-        .unwrap_or(digits.len());
-    u64::from_str_radix(&digits[..end], radix).unwrap_or(0)
+    bald_args_spelling::numbers::strtoul(text).0.unwrap_or(0)
 }
 
 /// C's `strtoll(text, NULL, 10)`: leading space, a sign and the digits

@@ -51,16 +51,6 @@ pub struct LinkRequest<'view, 'arg> {
     pub incremental: bool,
 }
 
-fn output_kind(shared: bool, bundle: bool) -> OutputKind {
-    if bundle {
-        OutputKind::Bundle
-    } else if shared {
-        OutputKind::Dylib
-    } else {
-        OutputKind::Executable
-    }
-}
-
 /// Whether `objects` laid out with incremental room stay within an arm64
 /// branch's reach (when `arm64`) and the image size the writer takes.
 fn incremental_fits(objects: &[bald_macho_input::MachoObject<'_>], arm64: bool) -> bool {
@@ -304,9 +294,10 @@ fn link_inner(
                                 binds_to_weak: false,
                             },
                             symbols: bald_macho_incr_linkedit::linkedit::SymbolOptions {
-                                header_symbol: output_kind(shared, macho_args.bundle)
+                                header_symbol: OutputKind::from_flags(shared, macho_args.bundle)
                                     .header_symbol(),
                                 discard_locals: discard_locals || strip_all,
+                                oso_prefix: macho_args.oso_prefix.as_deref(),
                                 debug_map: !(strip_debug || strip_all),
                                 exported: macho_args.exported_symbols.as_deref(),
                                 unexported: macho_args.unexported_symbols.as_deref(),
@@ -432,7 +423,7 @@ fn link_inner(
     let ld64 = bald_macho_driver_ld64::apply(
         diagnostics,
         macho_args,
-        output_kind(shared, macho_args.bundle),
+        OutputKind::from_flags(shared, macho_args.bundle),
         Arch::from_cputype(target_cputype),
         soname,
         &missing_autolinks,
@@ -514,6 +505,9 @@ fn link_inner(
             .filter(|name| name.bytes().any(|byte| b"*?[".contains(&byte)))
             .cloned()
             .collect::<Vec<_>>(),
+        library_paths: lib_dirs,
+        framework_paths: &macho_args.framework_dirs,
+        no_default_search: macho_args.no_default_search,
         syslibroot: &macho_args.syslibroot,
         executable: (!shared && !macho_args.bundle).then_some(output),
         implicit_dylibs: !macho_args.no_implicit_dylibs && !macho_args.flat_namespace,
@@ -637,7 +631,7 @@ fn link_inner(
         retain_link: input_context.storage().is_one_shot(),
         record_patch: cfg!(unix) && !side_outputs && input_context.cache_read().is_enabled(),
         warn_unused_dylibs: macho_args.warn_unused_dylibs,
-        kind: output_kind(shared, macho_args.bundle),
+        kind: OutputKind::from_flags(shared, macho_args.bundle),
         entry,
         demangle: macho_args.demangle,
         platform_version: macho_args.platform_version,
@@ -730,7 +724,7 @@ fn link_inner(
     let mut dylib_uses = bald_macho_driver_ld64::dylib_uses(
         diagnostics,
         macho_args,
-        output_kind(shared, macho_args.bundle),
+        OutputKind::from_flags(shared, macho_args.bundle),
         &paths,
         (dylib_paths.iter()).map(|(path, _, weak, _)| (path.as_path(), *weak)),
         (explicit_dylibs, &implicit_parents),
@@ -793,8 +787,12 @@ fn link_inner(
         }
     }
     if let (Some(path), Some(map)) = (map_file, linked.map.as_ref()) {
-        write_artifact(path, map.as_bytes(), output_transaction)
-            .with_context(|| format!("cannot write map file {}", path.display()))?;
+        write_artifact(
+            path,
+            &bald_input_file_name::restore(map.as_bytes()),
+            output_transaction,
+        )
+        .with_context(|| format!("cannot write map file {}", path.display()))?;
     }
     let patch = linked.patch.take();
     #[cfg(unix)]

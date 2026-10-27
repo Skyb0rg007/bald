@@ -52,9 +52,9 @@ struct Search<'s, 'link> {
     target: (u16, bool, bool),
     lib: &'static str,
     sysroot: String,
-    rpath_link: String,
-    rpath: String,
-    environment: Vec<String>,
+    rpath_link: Vec<PathBuf>,
+    rpath: Vec<PathBuf>,
+    environment: Vec<PathBuf>,
     /// The scripts' `SEARCH_DIR`s in the order GNU ld adds them: the `-T`
     /// scripts', the default script's unless one replaced it, then those
     /// of the scripts read as inputs. `-L` directories are not searched.
@@ -123,17 +123,21 @@ fn search<'link>(
     let sysroot = (args.elf.linking.sysroot.as_deref())
         .map(|root| root.to_string_lossy().trim_end_matches('/').to_string())
         .unwrap_or_default();
-    let rpath_link = args.elf.dynamic.rpath_link.join(":");
-    let rpath = paths::add_sysroot(&args.common.rpath.join(":"), &sysroot);
+    let rpath_link = paths::option_lists(&args.elf.dynamic.rpath_link, "")?;
+    let rpath = paths::option_lists(&args.common.rpath, &sysroot)?;
     let mut environment = Vec::new();
     if paths::native(arch) {
         let mut variables = vec!["LD_LIBRARY_PATH"];
         if rpath_link.is_empty() && rpath.is_empty() {
             variables.insert(0, "LD_RUN_PATH");
         }
-        environment.extend(variables.into_iter().filter_map(|name| {
-            std::env::var_os(name).map(|value| value.to_string_lossy().into_owned())
-        }));
+        for variable in variables {
+            if let Some(value) = std::env::var_os(variable)
+                && !value.is_empty()
+            {
+                environment.extend(bald_input_file_name::split_paths(&value, b':'));
+            }
+        }
     }
     let default_dirs = if args.elf.script.replaces_default_script {
         Vec::new()
@@ -190,10 +194,7 @@ fn search<'link>(
             By::Line(_) => native_parent.as_deref().unwrap_or(Path::new(&parent.name)),
             By::Loaded(index) => &loaded_paths[index],
         };
-        let runpath: Vec<String> = (parent.runpath.iter())
-            .map(|entry| String::from_utf8_lossy(entry).into_owned())
-            .collect();
-        let runpath = runpath.join(":");
+        let runpath = parent.runpath.join(&b':');
         let place = speculative.then(|| {
             (
                 parent_path.parent().unwrap_or(Path::new("")).to_path_buf(),
@@ -251,11 +252,11 @@ impl<'link> Search<'_, 'link> {
     /// GNU ld's search for one entry: twice, the first time passing over a
     /// library that looks built against other versions of the libraries on
     /// the line.
-    fn find(&mut self, name: &Path, by: &Path, runpath: &str) -> Result<Option<Hit<'link>>> {
+    fn find(&mut self, name: &Path, by: &Path, runpath: &[u8]) -> Result<Option<Hit<'link>>> {
         for force in [false, true] {
             let mut lists = vec![self.rpath_link.clone(), self.rpath.clone()];
-            lists.extend(self.environment.iter().cloned());
-            lists.push(paths::add_sysroot(runpath, &self.sysroot));
+            lists.push(self.environment.clone());
+            lists.push(paths::native_list(runpath, &self.sysroot)?);
             for list in &lists {
                 if let Some(found) = self.search_list(list, name, by, force)? {
                     return Ok(Some(found));
@@ -284,7 +285,7 @@ impl<'link> Search<'_, 'link> {
     /// is whatever the list.
     fn search_list(
         &mut self,
-        list: &str,
+        list: &[PathBuf],
         name: &Path,
         by: &Path,
         force: bool,
@@ -295,8 +296,8 @@ impl<'link> Search<'_, 'link> {
         if list.is_empty() {
             return Ok(None);
         }
-        for dir in list.split(':') {
-            if let Some(found) = self.search_dir(Path::new(dir), name, by, force)? {
+        for dir in list {
+            if let Some(found) = self.search_dir(dir, name, by, force)? {
                 return Ok(Some(found));
             }
         }

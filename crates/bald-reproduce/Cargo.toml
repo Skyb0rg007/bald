@@ -8,6 +8,8 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-input-file-name = { path = "../bald-input-file-name" }
+bald-native-argv = { path = "../bald-native-argv" }
 anyhow.workspace = true
 rustc-hash.workspace = true
 rayon.workspace = true

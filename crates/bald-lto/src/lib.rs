@@ -9,6 +9,7 @@ use std::ffi::{CStr, CString, c_char, c_int, c_void};
 use std::os::fd::{AsRawFd, OwnedFd};
 use std::path::PathBuf;
 
+use bald_input_file_name::path as native_path;
 #[cfg(unix)]
 use bald_lto_abi::OnloadFailed;
 #[cfg(all(unix, not(all(target_vendor = "apple", target_arch = "aarch64"))))]
@@ -187,20 +188,17 @@ fn with_active_claims<R>(f: impl FnOnce(&mut Claims) -> R) -> Option<R> {
     })
 }
 
-/// Record a string the plugin hands over (a path or library name) in the
-/// active call's added inputs.
+/// Record native plugin paths and library names in the active call.
 fn add_input(name: *const c_char, add: impl FnOnce(&mut AddedInputs, &str)) -> c_int {
     if name.is_null() {
         return LDPS_ERR;
     }
     // SAFETY: the plugin supplies a non-null, NUL-terminated string.
-    let Ok(s) = unsafe { CStr::from_ptr(name) }.to_str() else {
-        return LDPS_ERR;
-    };
+    let s = bald_input_file_name::encode(unsafe { CStr::from_ptr(name) }.to_bytes());
     with_active_context(|context| {
         // SAFETY: the context contains the live `LtoPlugin::added_inputs`
         // borrow installed for this call; see `with_active_claims`.
-        add(unsafe { &mut *context.added_inputs }, s);
+        add(unsafe { &mut *context.added_inputs }, &s);
         LDPS_OK
     })
     .unwrap_or(LDPS_ERR)
@@ -323,7 +321,9 @@ unsafe extern "C" fn cb_get_symbols<const V3: bool>(
 }
 
 unsafe extern "C" fn cb_add_input_file(name: *const c_char) -> c_int {
-    add_input(name, |added, s| added.files.push(PathBuf::from(s)))
+    add_input(name, |added, s| {
+        added.files.push(native_path(s).into_owned())
+    })
 }
 
 unsafe extern "C" fn cb_add_input_library(name: *const c_char) -> c_int {
@@ -332,7 +332,7 @@ unsafe extern "C" fn cb_add_input_library(name: *const c_char) -> c_int {
 
 unsafe extern "C" fn cb_set_extra_library_path(path: *const c_char) -> c_int {
     add_input(path, |added, s| {
-        added.extra_library_paths.push(PathBuf::from(s))
+        added.extra_library_paths.push(native_path(s).into_owned())
     })
 }
 
@@ -617,7 +617,7 @@ impl<'link> LtoPlugin<'link> {
         };
         let push_str =
             |tv: &mut Vec<LdPluginTv>, strings: &mut Vec<CString>, tag, s: &str| -> Result<()> {
-                let c = CString::new(s)?;
+                let c = CString::new(bald_input_file_name::restore(s.as_bytes()).as_ref())?;
                 tv.push(LdPluginTv {
                     tag,
                     value: c.as_ptr() as usize,
@@ -731,7 +731,7 @@ impl<'link> LtoPlugin<'link> {
         let file_size = i64::try_from(data.len())
             .map_err(|_| anyhow::anyhow!("{name}: LTO input is too large for the plugin ABI"))?;
         let fd = claim_fd(name, data)?;
-        let cfile_name = CString::new(name)?;
+        let cfile_name = CString::new(bald_input_file_name::decode(name).as_ref())?;
         let idx = self.claims.syms.len();
         self.claims.syms.push(Vec::new());
         self.claims.comdat_keys.push(Vec::new());

@@ -8,19 +8,34 @@ use bald_input_load::{InputContext, mmap_input};
 use bald_posix_glob::matches;
 use std::path::{Path, PathBuf};
 
-/// `ldelf_add_sysroot`: the sysroot in front of each absolute entry.
-pub fn add_sysroot(path: &str, sysroot: &str) -> String {
-    if sysroot.is_empty() {
-        return path.to_string();
+/// Decode retained option spellings before splitting: native path components
+/// can contain bytes that never form a Unicode string.
+pub fn option_lists(values: &[String], sysroot: &str) -> anyhow::Result<Vec<PathBuf>> {
+    let mut out = Vec::new();
+    for value in values {
+        out.extend(native_list(
+            &bald_input_file_name::restore(value.as_bytes()),
+            sysroot,
+        )?);
     }
-    let entries = path.split(':').map(|entry| {
-        if entry.starts_with('/') {
-            format!("{sysroot}{entry}")
-        } else {
-            entry.to_string()
-        }
-    });
-    entries.collect::<Vec<_>>().join(":")
+    Ok(out)
+}
+
+pub fn native_list(value: &[u8], sysroot: &str) -> anyhow::Result<Vec<PathBuf>> {
+    if value.is_empty() {
+        return Ok(Vec::new());
+    }
+    value
+        .split(|&byte| byte == b':')
+        .map(|entry| {
+            let path = bald_script_text::native_path(entry).map_err(anyhow::Error::msg)?;
+            Ok(if !sysroot.is_empty() && path.is_absolute() {
+                Path::new(sysroot).join(path.strip_prefix("/").unwrap_or(&path))
+            } else {
+                path
+            })
+        })
+        .collect()
 }
 
 /// The default script's `SEARCH_DIR`s of a Debian-style GNU ld for `arch`,
@@ -344,7 +359,7 @@ pub fn expand_native(
 
 #[cfg(test)]
 mod tests {
-    use super::{add_sysroot, expand_native, matches};
+    use super::{expand_native, matches, native_list};
 
     #[test]
     fn tokens_expand_as_ldelf_does() {
@@ -364,8 +379,14 @@ mod tests {
 
     #[test]
     fn sysroot_prefixes_absolute_entries() {
-        assert_eq!(add_sysroot("/a:b:/c", "/s"), "/s/a:b:/s/c");
-        assert_eq!(add_sysroot("/a", ""), "/a");
+        assert_eq!(
+            native_list(b"/a:b:/c", "/s").unwrap(),
+            ["/s/a", "b", "/s/c"].map(std::path::PathBuf::from)
+        );
+        assert_eq!(
+            native_list(b"/a", "").unwrap(),
+            [std::path::PathBuf::from("/a")]
+        );
     }
 
     #[test]

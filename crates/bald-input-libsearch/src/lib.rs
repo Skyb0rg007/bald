@@ -268,7 +268,7 @@ pub fn check_input_format(
             .selected_text(big)
             .map_err(|error| error.into_anyhow())?;
         anyhow::ensure!(
-            name == target,
+            bald_script_targets::input_formats_equivalent(name, target),
             "OUTPUT_FORMAT {name:?} is incompatible with input target {target:?}"
         );
     }

@@ -17,7 +17,15 @@ impl Trace {
     }
     pub fn flush(&self) {
         for line in std::mem::take(&mut self.state.lock().unwrap().0) {
-            println!("{line}");
+            print_line(&line);
         }
     }
+}
+
+/// Report native input names as bytes at the output boundary.
+pub fn print_line(line: &str) {
+    use std::io::Write;
+    let mut stdout = std::io::stdout().lock();
+    let _ = stdout.write_all(&bald_input_file_name::restore(line.as_bytes()));
+    let _ = writeln!(stdout);
 }

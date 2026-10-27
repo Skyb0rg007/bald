@@ -5,7 +5,6 @@ pub mod capacity;
 mod early;
 mod positions;
 mod registers;
-mod script_roots;
 
 use anyhow::{Result, bail};
 use bald_args_elf::{LinkArgs, OutputKind as ElfOutputKind};
@@ -56,7 +55,7 @@ pub fn prepare_link_expanded<'link>(
         .dynamic
         .extraction_definitions
         .iter()
-        .map(|(name, position, provide)| {
+        .map(|(name, position, provide, _)| {
             (
                 name.clone(),
                 input_positions
@@ -74,6 +73,7 @@ pub fn prepare_link_expanded<'link>(
         .as_ref()
         .map(|order| order.gnu_provides.clone())
         .unwrap_or_default();
+    let mut expression_plan = bald_elf_expression_demand::plan(args, input_positions, raw.len());
     let (extract_only, entry_root) = extraction_roots(args);
     let mut raw = raw;
     let mut dependent_libraries = bald_elf_driver_inputs::DependentLibraries::default();
@@ -81,6 +81,7 @@ pub fn prepare_link_expanded<'link>(
         input_context,
         args,
         bald_resolve_extract::Roots {
+            expressions: Some(&expression_plan),
             undefined: &extract_only,
             definitions: &definitions,
             forced: &args.elf.dynamic.undefined,
@@ -94,7 +95,7 @@ pub fn prepare_link_expanded<'link>(
         &mut raw,
         None,
     )?;
-    let mut raw = copy_needed(input_context, args, raw)?;
+    let mut raw = copy_needed(input_context, args, raw, &expression_plan)?;
     // What GNU ld loads for the shared libraries' DT_NEEDED, before the
     // plugin runs: their references keep IR definitions exported.
     let line: Vec<_> = (raw.iter())
@@ -112,8 +113,13 @@ pub fn prepare_link_expanded<'link>(
     if args.elf.linking.fat_lto_objects {
         lto::fat::extract(input_context.storage(), &mut raw)?;
     }
-    let original_positions =
-        positions::capture(&raw, !definitions.is_empty() || !provides.is_empty());
+    let original_positions = positions::capture(
+        &raw,
+        !definitions.is_empty()
+            || !provides.is_empty()
+            || !expression_plan.reads.is_empty()
+            || !expression_plan.provides.is_empty(),
+    );
     let lto::RunOutput {
         raw_inputs: raw,
         plugin: lto,
@@ -179,6 +185,7 @@ pub fn prepare_link_expanded<'link>(
                         dynamic_list: args.elf.dynamic.dynamic_list.as_ref(),
                         needed: &needed.libraries,
                         extraction: bald_resolve_extract::Roots {
+                            expressions: Some(&expression_plan),
                             undefined: &lto_roots,
                             definitions: &definitions,
                             forced: &args.elf.dynamic.undefined,
@@ -209,6 +216,7 @@ pub fn prepare_link_expanded<'link>(
                     input_context,
                     args,
                     bald_resolve_extract::Roots {
+                        expressions: Some(&expression_plan),
                         undefined: &extract_only,
                         definitions: &definitions,
                         forced: &args.elf.dynamic.undefined,
@@ -230,7 +238,7 @@ pub fn prepare_link_expanded<'link>(
                     }
                     result.trace.discard();
                     drop(result);
-                    raw = copy_needed(input_context, args, original)?;
+                    raw = copy_needed(input_context, args, original, &expression_plan)?;
                     let line: Vec<_> = raw
                         .iter()
                         .filter_map(|unit| match unit {
@@ -257,6 +265,22 @@ pub fn prepare_link_expanded<'link>(
     };
     trace.emit();
     if let Some(original) = original_positions {
+        positions::remap(
+            &original,
+            &raw,
+            expression_plan
+                .reads
+                .iter_mut()
+                .flat_map(|r| [&mut r.position, &mut r.scan_position])
+                .chain(expression_plan.provides.iter_mut().flat_map(|p| {
+                    std::iter::once(&mut p.position).chain(
+                        p.reads
+                            .iter_mut()
+                            .flat_map(|r| [&mut r.position, &mut r.scan_position]),
+                    )
+                })),
+            (lto_objects.start, lto_objects.count),
+        );
         positions::remap(
             &original,
             &raw,
@@ -287,6 +311,7 @@ pub fn prepare_link_expanded<'link>(
             gc: args.elf.layout.gc_sections && !args.elf.output_kind.is_relocatable(),
         },
         roots: bald_elf_archive_prepare::Roots {
+            expressions: Some(&expression_plan),
             undefined: &args.elf.dynamic.undefined,
             definitions: &definitions,
             extract_only: &extract_only,
@@ -493,12 +518,8 @@ fn check_bitcode_targets(raw: &[input_types::RawInput<'_>], live: Option<&[bool]
     Ok(())
 }
 
-/// The names besides `-u` that extract archive members before any input
-/// refers to them: the entry symbol, and every symbol a `--defsym` or script
-/// expression reads. GNU ld and lld enter all of them as undefined. Names a
-/// script assigns itself, and those only `DEFINED()` tests, are not roots;
-/// nor is the default entry of a shared library or under a replacing `-T`
-/// script, which GNU ld leaves alone.
+/// The entry root is independent of positional expression demands. GNU's
+/// default entry comes from its implicit default script only.
 fn extraction_roots(args: &LinkArgs<'_, '_>) -> (Vec<bald_script_name::Name>, bool) {
     let mut roots = Vec::new();
     if args.elf.output_kind.is_relocatable() {
@@ -514,29 +535,6 @@ fn extraction_roots(args: &LinkArgs<'_, '_>) -> (Vec<bald_script_name::Name>, bo
     if entry_root && !common.entry_name().is_empty() {
         roots.push(common.entry_name().into());
     }
-    let aliases = args.elf.dynamic.defsym_aliases.iter();
-    roots.extend(aliases.map(|(_, target)| target.as_str().into()));
-    if let Some(script) = script {
-        let reads = if script.phdrs().is_empty() {
-            script.value_refs()
-        } else {
-            script_roots::value_refs(script)
-        };
-        if reads.is_empty() {
-            return (roots, entry_root);
-        }
-        let assigned: std::collections::HashSet<&[u8]> = script
-            .symbols()
-            .into_iter()
-            .map(|(name, ..)| name)
-            .collect();
-        let reads = reads.into_iter();
-        roots.extend(
-            reads
-                .filter(|name| !assigned.contains(name))
-                .map(Into::into),
-        );
-    }
     (roots, entry_root)
 }
 
@@ -546,6 +544,7 @@ fn copy_needed<'link>(
     input_context: &InputContext<'link>,
     args: &LinkArgs<'_, '_>,
     mut raw: Vec<input_types::RawInput<'link>>,
+    expression_plan: &bald_resolve_extract_types::expressions::Plan,
 ) -> Result<Vec<input_types::RawInput<'link>>> {
     let line: Vec<_> = (raw.iter())
         .filter_map(|unit| match unit {
@@ -573,6 +572,7 @@ fn copy_needed<'link>(
             input_context.storage(),
             &raw,
             bald_resolve_extract::Roots {
+                expressions: Some(expression_plan),
                 undefined: &roots,
                 forced: &args.elf.dynamic.undefined,
                 wrap: &args.elf.dynamic.wrap,

@@ -75,3 +75,31 @@ fn malformed_transport_rejects_nul_and_invalid_hex() {
         assert!(parse.file(text).is_err());
     }
 }
+
+#[test]
+fn native_path_options_keep_handoff_bytes_free_of_nuls() {
+    use bald_native_argv::PathOption;
+    let args = transport(vec![
+        "-rpath".into(),
+        raw(b"lib\xff"),
+        raw(b"--rpath-link=other\xc3"),
+        raw(b"/DEFAULTLIB:x\xff.lib"),
+    ])
+    .unwrap();
+    assert!(args.iter().all(|arg| !arg.contains('\0')));
+    let snapshot = args.join("\0");
+    let mut argv: Vec<_> = snapshot.split('\0').collect();
+    let mut parse = Parse::prepare(&mut argv);
+    for (at, expected) in [b"lib\xff".as_slice(), b"other\xc3", b"x\xff.lib"]
+        .into_iter()
+        .enumerate()
+    {
+        let (kind, value) = parse.path_option(argv[at]).unwrap().unwrap();
+        assert!(matches!(
+            (at, kind),
+            (0, PathOption::Rpath) | (1, PathOption::RpathLink) | (2, PathOption::DefaultLibrary)
+        ));
+        assert_eq!(bald_input_file_name::decode(&value).as_ref(), expected);
+    }
+    parse.finish().unwrap();
+}

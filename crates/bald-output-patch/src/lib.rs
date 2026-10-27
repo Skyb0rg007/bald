@@ -211,7 +211,7 @@ pub fn write_elf_headers(
             p_align,
         }
     }));
-    if let Some(relro) = layout.relro {
+    let relro = layout.relro.map(|relro| {
         let mut phdr = readonly_phdr(PT_GNU_RELRO, relro.offset, relro.addr, relro.size, 1);
         // The region is rounded out to a page its LOAD may only reserve in
         // memory (nothing written follows `.got`): the file holds no more of
@@ -226,113 +226,81 @@ pub fn write_elf_headers(
                 .size
                 .min((seg.vaddr + seg.filesz).saturating_sub(relro.addr));
         }
-        phdrs.push(phdr);
-    }
-    if let Some(dynamic) = layout.dynamic.and_then(|sections| sections.dynamic) {
-        let dynsec = layout
-            .outsecs
-            .get(dynamic.index())
-            .internal_context("internal error: missing dynamic output section")?;
-        phdrs.push(Phdr {
-            p_type: PT_DYNAMIC,
-            // glibc relocates the table in place unless PT_DYNAMIC says it
-            // is read-only, which `-z rodynamic` needs it to say.
-            p_flags: PF_R
-                | if dynsec.flags & bald_elf_types::SHF_WRITE != 0 {
-                    PF_W
-                } else {
-                    0
-                },
-            p_offset: dynsec.offset.get(),
-            p_vaddr: dynsec.addr,
-            p_paddr: dynsec.addr,
-            p_filesz: dynsec.size,
-            p_memsz: dynsec.size,
-            p_align: dynsec.align,
-        });
-    }
-    if let Some(gp) = layout.gnu_property_sec {
-        phdrs.push(section_phdr(
-            layout.outsecs,
-            gp,
-            "GNU property",
-            PT_GNU_PROPERTY,
-            if arch.is_32bit() { 4 } else { 8 },
-        )?);
-    }
-    for segment in layout.note_segments {
-        phdrs.push(readonly_phdr(
+        phdr
+    });
+    let dynamic = match layout.dynamic.and_then(|sections| sections.dynamic) {
+        Some(dynamic) => {
+            let dynsec = layout
+                .outsecs
+                .get(dynamic.index())
+                .internal_context("internal error: missing dynamic output section")?;
+            Some(Phdr {
+                p_type: PT_DYNAMIC,
+                // glibc relocates the table in place unless PT_DYNAMIC says
+                // it is read-only, which `-z rodynamic` needs it to say.
+                p_flags: PF_R
+                    | if dynsec.flags & bald_elf_types::SHF_WRITE != 0 {
+                        PF_W
+                    } else {
+                        0
+                    },
+                p_offset: dynsec.offset.get(),
+                p_vaddr: dynsec.addr,
+                p_paddr: dynsec.addr,
+                p_filesz: dynsec.size,
+                p_memsz: dynsec.size,
+                p_align: dynsec.align,
+            })
+        }
+        None => None,
+    };
+    let property = (layout.gnu_property_sec)
+        .map(|gp| {
+            let align = if arch.is_32bit() { 4 } else { 8 };
+            section_phdr(layout.outsecs, gp, "GNU property", PT_GNU_PROPERTY, align)
+        })
+        .transpose()?;
+    let notes = layout.note_segments.iter().map(|segment| {
+        readonly_phdr(
             PT_NOTE,
             segment.offset,
             segment.address,
             segment.size,
             segment.align,
-        ));
-    }
-    if let Some(hdr_sec) = layout.eh_hdr_sec {
-        phdrs.push(section_phdr(
-            layout.outsecs,
-            hdr_sec,
-            "EH-frame header",
-            PT_GNU_EH_FRAME,
-            4,
-        )?);
-    }
-    if let Some(sframe) = layout.sframe_sec {
-        phdrs.push(section_phdr(
-            layout.outsecs,
-            sframe,
-            "SFrame",
-            PT_GNU_SFRAME,
-            8,
-        )?);
-    }
-    if let Some(tls) = layout.tls {
-        phdrs.push(Phdr {
-            p_type: PT_TLS,
-            p_flags: PF_R,
-            p_offset: tls.offset,
-            p_vaddr: tls.vaddr,
-            p_paddr: tls.paddr,
-            p_filesz: tls.filesz,
-            p_memsz: tls.memsz,
-            p_align: tls.align,
-        });
-    }
+        )
+    });
+    let eh_frame = (layout.eh_hdr_sec)
+        .map(|hdr| section_phdr(layout.outsecs, hdr, "EH-frame header", PT_GNU_EH_FRAME, 4))
+        .transpose()?;
+    let sframe = (layout.sframe_sec)
+        .map(|sframe| section_phdr(layout.outsecs, sframe, "SFrame", PT_GNU_SFRAME, 8))
+        .transpose()?;
+    let tls = layout.tls.map(|tls| Phdr {
+        p_type: PT_TLS,
+        p_flags: PF_R,
+        p_offset: tls.offset,
+        p_vaddr: tls.vaddr,
+        p_paddr: tls.paddr,
+        p_filesz: tls.filesz,
+        p_memsz: tls.memsz,
+        p_align: tls.align,
+    });
     // The unwind index table, which the EHABI unwinder finds through this.
-    if let Some(exidx) = arch
-        .is_arm()
+    let exidx = (arch.is_arm())
         .then(|| bald_arm_exidx::segment(layout.outsecs))
         .flatten()
-    {
-        phdrs.push(readonly_phdr(
-            bald_elf_arm::PT_ARM_EXIDX,
-            exidx.offset.get(),
-            exidx.addr,
-            exidx.size,
-            4,
-        ));
-    }
+        .map(|exidx| {
+            let (offset, size) = (exidx.offset.get(), exidx.size);
+            readonly_phdr(bald_elf_arm::PT_ARM_EXIDX, offset, exidx.addr, size, 4)
+        });
     // Binutils reconstructs this segment when stripping RISC-V images. It
     // must have a program-header slot even though the attributes are not loaded.
-    if arch.is_riscv() {
-        for sec in layout
-            .outsecs
-            .iter()
-            .filter(|s| s.sh_type == bald_elf_types::SHT_RISCV_ATTRIBUTES)
-        {
-            phdrs.push(readonly_phdr(
-                PT_RISCV_ATTRIBUTES,
-                sec.offset.get(),
-                sec.addr,
-                sec.size,
-                sec.align,
-            ));
-        }
-    }
+    let riscv = (layout.outsecs.iter())
+        .filter(|s| arch.is_riscv() && s.sh_type == bald_elf_types::SHT_RISCV_ATTRIBUTES)
+        .map(|s| readonly_phdr(PT_RISCV_ATTRIBUTES, s.offset.get(), s.addr, s.size, s.align));
     // `-z stack-size=N` asks the loader for a stack of N bytes, and the
     // header's p_memsz is the whole of how that is said.
-    phdrs.extend(layout.gnu_stack.map(|size| Phdr {
+    let stack = layout.gnu_stack.map(|size| Phdr {
         p_type: PT_GNU_STACK,
         p_flags: PF_R | PF_W | if layout.stack_exec { PF_X } else { 0 },
         p_offset: 0,
@@ -340,12 +308,28 @@ pub fn write_elf_headers(
         p_paddr: 0,
         p_filesz: 0,
         p_memsz: size,
-        p_align: if !layout.lld && arch == Arch::X86_64 {
-            16
-        } else {
-            0
-        },
-    }));
+        p_align: gnu_stack_align(arch, layout.lld),
+    });
+    // The rest in the reference linker's order. lld's createPhdrs: TLS,
+    // DYNAMIC, GNU_RELRO, GNU_EH_FRAME, GNU_STACK, GNU_PROPERTY, the NOTEs,
+    // then the machine's own (ARM_EXIDX, RISCV_ATTRIBUTES). BFD's
+    // _bfd_elf_map_sections_to_segments: DYNAMIC, the NOTEs, TLS,
+    // GNU_PROPERTY, GNU_EH_FRAME, GNU_SFRAME, GNU_STACK, GNU_RELRO, with
+    // RISC-V's modify_segment_map putting RISCV_ATTRIBUTES right after
+    // PHDR and INTERP.
+    if layout.lld {
+        phdrs.extend(tls.into_iter().chain(dynamic).chain(relro).chain(eh_frame));
+        phdrs.extend(sframe.into_iter().chain(stack).chain(property).chain(notes));
+        phdrs.extend(exidx.into_iter().chain(riscv));
+    } else {
+        let lead = (phdrs.iter())
+            .take_while(|p| matches!(p.p_type, PT_PHDR | PT_INTERP))
+            .count();
+        phdrs.splice(lead..lead, riscv);
+        phdrs.extend(dynamic.into_iter().chain(notes).chain(tls).chain(property));
+        phdrs.extend(eh_frame.into_iter().chain(sframe).chain(exidx).chain(stack));
+        phdrs.extend(relro);
+    }
     // A segment that describes sections inside a LOAD is loaded where they
     // are: its p_paddr follows the LOAD's, which a script's AT can move.
     let loads: Vec<(u64, u64, u64)> = layout
@@ -386,6 +370,36 @@ pub fn write_elf_headers(
         layout.phnum,
         &phdrs,
     )
+}
+
+/// PT_GNU_STACK's p_align: BFD's `elf_backend_stack_align`, 16 unless a
+/// backend says otherwise (SH: 8); lld writes 0.
+pub fn gnu_stack_align(arch: Arch, lld: bool) -> u64 {
+    if lld {
+        return 0;
+    }
+    match arch {
+        Arch::Sh4 | Arch::Sh4Be => 8,
+        Arch::X86_64
+        | Arch::X86
+        | Arch::Aarch64
+        | Arch::Aarch64Be
+        | Arch::Arm
+        | Arch::ArmBe
+        | Arch::Riscv64
+        | Arch::Riscv64Be
+        | Arch::Riscv32
+        | Arch::Riscv32Be
+        | Arch::LoongArch64
+        | Arch::LoongArch32
+        | Arch::Ppc64
+        | Arch::Ppc64Be
+        | Arch::Ppc64V1
+        | Arch::Ppc32
+        | Arch::S390x
+        | Arch::Sparc64
+        | Arch::M68k => 16,
+    }
 }
 
 /// A read-only segment whose file and memory images are the same size.

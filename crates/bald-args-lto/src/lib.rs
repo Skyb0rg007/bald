@@ -80,12 +80,18 @@ pub fn handle<'a>(
         let level = if level.is_empty() {
             bald_args_values::required_value(argv, arg)?
         } else {
-            level.strip_prefix('=').unwrap_or(level)
+            if state.common.lld {
+                level
+            } else {
+                level.strip_prefix('=').unwrap_or(level)
+            }
         };
+        let level = bald_args_spelling::numbers::llvm_unsigned(level, 10).filter(|n| *n <= 3);
         ensure!(
-            matches!(level, "0" | "1" | "2" | "3"),
+            level.is_some(),
             "{arg}: LTO optimization level must be 0, 1, 2 or 3"
         );
+        let level = level.unwrap();
         state
             .common
             .llvm_options
@@ -115,4 +121,25 @@ pub fn handle<'a>(
         return Ok(true);
     }
     Ok(false)
+}
+
+/// ELF LLD also uses the thread spelling as the default ThinLTO job count.
+/// That second reader is decimal, even though --threads itself is base zero.
+/// An explicit --thinlto-jobs overrides it regardless of argument order.
+pub fn validate_thread_jobs(state: &ParseState<'_>) -> Result<()> {
+    if !state.common.lld || state.pe.machine.is_some() || state.macho.ld64_syntax {
+        return Ok(());
+    }
+    let Some(value) = state.common.invalid_thread_jobs.as_deref() else {
+        return Ok(());
+    };
+    if state
+        .macho
+        .lld_lto
+        .iter()
+        .any(|(arg, _)| arg.split('=').next() == Some("--thinlto-jobs"))
+    {
+        return Ok(());
+    }
+    anyhow::bail!("--thinlto-jobs: invalid job count: {value}")
 }

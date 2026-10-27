@@ -507,7 +507,7 @@ fn build_names_with_extra<'a>(
         }
         let id = u32::try_from(buffer.len()).context("PDB name table exceeds 4 GiB")?;
         ids.insert(source, id);
-        buffer.extend_from_slice(source.as_bytes());
+        buffer.extend_from_slice(&bald_input_file_name::restore(source.as_bytes()));
         buffer.push(0);
     }
     let requested_capacity = ids
@@ -520,8 +520,10 @@ fn build_names_with_extra<'a>(
         .context("PDB name-bucket capacity overflows usize")?;
     let mut buckets = vec![0u32; capacity];
     for (&name, &id) in &ids {
-        let mut i = usize::try_from(hash_string_v1(name.as_bytes()))
-            .context("PDB name hash exceeds usize")?
+        let mut i = usize::try_from(hash_string_v1(&bald_input_file_name::restore(
+            name.as_bytes(),
+        )))
+        .context("PDB name hash exceeds usize")?
             & (capacity - 1);
         while buckets[i] != 0 {
             i = (i + 1) & (capacity - 1);

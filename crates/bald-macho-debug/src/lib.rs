@@ -18,7 +18,7 @@ pub struct OsoPathResolver {
 }
 
 impl OsoPathResolver {
-    pub fn resolve(&mut self, name: &str) -> std::io::Result<String> {
+    pub fn resolve(&mut self, name: &str) -> std::io::Result<Vec<u8>> {
         self.resolve_with(name, std::env::current_dir)
     }
 
@@ -26,25 +26,41 @@ impl OsoPathResolver {
         &mut self,
         name: &str,
         resolve_cwd: impl FnOnce() -> std::io::Result<PathBuf>,
-    ) -> std::io::Result<String> {
+    ) -> std::io::Result<Vec<u8>> {
         // An archive member is spelled `libfoo.a(bar.o)`; only the part before
         // the parenthesis is a path.
         let (path, member) = match name.find('(') {
             Some(i) if name.ends_with(')') => (&name[..i], &name[i..]),
             _ => (name, ""),
         };
-        let path = Path::new(path);
+        let path = bald_input_file_name::path(path);
         if path.is_absolute() {
-            return Ok(format!("{}{member}", path.display()));
+            return Ok(oso_name(&path, member));
         }
         if let Some(cwd) = self.cwd.as_deref() {
-            return Ok(format!("{}{member}", cwd.join(path).display()));
+            return Ok(oso_name(&cwd.join(path.as_ref()), member));
         }
         let cwd = resolve_cwd()?;
-        let resolved = format!("{}{member}", cwd.join(path).display());
+        let resolved = oso_name(&cwd.join(path.as_ref()), member);
         self.cwd = Some(cwd);
         Ok(resolved)
     }
+}
+
+/// Apply ld64's byte prefix to an absolute N_OSO name, for cold and retained links.
+pub fn strip_oso_prefix(path: &mut Vec<u8>, prefix: Option<&str>) {
+    if let Some(prefix) = prefix {
+        let prefix = bald_input_file_name::decode(prefix);
+        if path.starts_with(&prefix) {
+            path.drain(..prefix.len());
+        }
+    }
+}
+
+fn oso_name(path: &Path, member: &str) -> Vec<u8> {
+    let mut bytes = path.as_os_str().as_encoded_bytes().to_vec();
+    bytes.extend_from_slice(&bald_input_file_name::restore(member.as_bytes()));
+    bytes
 }
 
 /// The source path a debug-info object was compiled from.
@@ -486,8 +502,11 @@ mod path_tests {
                 panic!("cached working directory should be reused")
             })
             .unwrap();
-        assert_eq!(first, build.join("one.o").display().to_string());
-        assert_eq!(second, format!("{}(two.o)", build.join("lib.a").display()));
+        assert_eq!(first, build.join("one.o").as_os_str().as_encoded_bytes());
+        assert_eq!(
+            second,
+            format!("{}(two.o)", build.join("lib.a").display()).as_bytes()
+        );
     }
 
     #[test]
@@ -500,7 +519,7 @@ mod path_tests {
                 panic!("absolute object path must not query the working directory")
             })
             .unwrap();
-        assert_eq!(path, name);
+        assert_eq!(path, name.as_bytes());
         assert!(resolver.cwd.is_none());
     }
 

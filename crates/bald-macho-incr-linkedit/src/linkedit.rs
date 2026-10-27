@@ -32,6 +32,7 @@ pub struct SymbolOptions<'a> {
     pub header_symbol: &'static [u8],
     pub discard_locals: bool,
     pub debug_map: bool,
+    pub oso_prefix: Option<&'a str>,
     pub exported: Option<&'a [BytePattern]>,
     pub unexported: Option<&'a [BytePattern]>,
     /// `-alias` pairs, (real name, alias).
@@ -47,10 +48,12 @@ pub struct Tail {
 }
 
 /// What a debug map spells an object as: `N_OSO` by its absolute path.
-fn resolved(name: &str) -> String {
-    bald_macho_debug::OsoPathResolver::default()
+fn resolved(name: &str, prefix: Option<&str>) -> Vec<u8> {
+    let mut name = bald_macho_debug::OsoPathResolver::default()
         .resolve(name)
-        .unwrap_or_else(|_| name.to_owned())
+        .unwrap_or_else(|_| bald_input_file_name::restore(name.as_bytes()).into_owned());
+    bald_macho_debug::strip_oso_prefix(&mut name, prefix);
+    name
 }
 
 /// The NUL-terminated string at file offset `at`.
@@ -164,30 +167,40 @@ pub fn rebuild(
         )
     };
 
-    let dropped: FxHashSet<String> = (mini.old.iter().chain(&mini.removed))
+    let dropped: FxHashSet<Vec<u8>> = (mini.old.iter().chain(&mini.removed))
         .filter(|&&index| index < state.object_count())
-        .map(|&index| resolved(state.object_name(index)))
+        .map(|&index| resolved(state.object_name(index), options.oso_prefix))
         .collect();
-    let paths: FxHashMap<String, String> = (renamed.iter())
-        .map(|(old, new)| (resolved(old), resolved(new)))
+    let paths: FxHashMap<Vec<u8>, Vec<u8>> = (renamed.iter())
+        .map(|(old, new)| {
+            (
+                resolved(old, options.oso_prefix),
+                resolved(new, options.oso_prefix),
+            )
+        })
         .collect();
-    let raw_names: FxHashMap<&str, &str> = renamed
+    let raw_names: FxHashMap<Vec<u8>, Vec<u8>> = renamed
         .iter()
-        .map(|(old, new)| (old.as_str(), new.as_str()))
+        .map(|(old, new)| {
+            (
+                bald_input_file_name::restore(old.as_bytes()).into_owned(),
+                bald_input_file_name::restore(new.as_bytes()).into_owned(),
+            )
+        })
         .collect();
     // Each debug-map group's object path, read up front and in parallel:
     // there is one per object, and each is a separate read of the file.
     let oso: Vec<usize> = (1..nlocal)
         .filter(|&index| symbols[index].n_type == N_OSO && symbols[index - 1].n_type == N_SO)
         .collect();
-    let oso_paths: FxHashMap<usize, String> = {
+    let oso_paths: FxHashMap<usize, Vec<u8>> = {
         use rayon::prelude::*;
         (oso.par_iter())
             .map(|&index| {
                 let at = u64::from(symtab.stroff) + u64::from(symbols[index].n_strx);
                 let path =
                     read_string(file, at, string_end).ok_or("a debug-map path cannot be read")?;
-                Ok((index, String::from_utf8_lossy(&path).into_owned()))
+                Ok((index, path))
             })
             .collect::<Result<_, String>>()?
     };
@@ -243,7 +256,7 @@ pub fn rebuild(
                 write_string(
                     overlay,
                     u64::from(symtab.stroff) + u64::from(next.n_strx),
-                    new.as_bytes(),
+                    &new,
                 )?;
                 let name =
                     string(overlay, symbol.n_strx).ok_or("a debug-map name cannot be read")?;
@@ -306,7 +319,7 @@ pub fn rebuild(
         exported: options.exported,
         unexported: options.unexported,
         aliases: options.aliases,
-        oso_prefix: None,
+        oso_prefix: options.oso_prefix,
         local_symbols: None,
     };
     // Reuse discarded symbols' names: appending them again shifts every
@@ -670,37 +683,25 @@ pub fn export_trie(image: &OutputImage) -> (u64, usize) {
 
 /// `path` under a renamed object's new path: the whole name, or an archive's
 /// path before its member.
-fn rename_path(path: &str, renamed: &FxHashMap<String, String>) -> Option<String> {
+fn rename_path(path: &[u8], renamed: &FxHashMap<Vec<u8>, Vec<u8>>) -> Option<Vec<u8>> {
     if let Some(new) = renamed.get(path) {
         return Some(new.clone());
     }
-    let (archive, member) = path.split_at(path.find('(')?);
-    renamed.get(archive).map(|new| format!("{new}{member}"))
+    let at = path.iter().position(|&b| b == b'(')?;
+    let new = renamed.get(&path[..at])?;
+    Some([new.as_slice(), &path[at..]].concat())
 }
 
-/// An `N_SO` naming an object by its raw name, when its DWARF names no
-/// source, follows the object's rename.
+/// Rename the raw object-name N_SO alongside its N_OSO group.
 fn rename(
     overlay: &mut Overlay<'_, '_>,
     symbol: &Nlist64,
     name: &[u8],
-    raw: &FxHashMap<&str, &str>,
+    raw: &FxHashMap<Vec<u8>, Vec<u8>>,
     stroff: u32,
 ) -> Result<(), String> {
-    let text = String::from_utf8_lossy(name);
-    let new = raw
-        .get(text.as_ref())
-        .map(|new| new.to_string())
-        .or_else(|| {
-            let (archive, member) = text.split_at(text.find('(')?);
-            raw.get(archive).map(|new| format!("{new}{member}"))
-        });
-    match new {
-        Some(new) => write_string(
-            overlay,
-            u64::from(stroff) + u64::from(symbol.n_strx),
-            new.as_bytes(),
-        ),
+    match rename_path(name, raw) {
+        Some(new) => write_string(overlay, u64::from(stroff) + u64::from(symbol.n_strx), &new),
         None => Ok(()),
     }
 }

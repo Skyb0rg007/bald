@@ -179,6 +179,7 @@ pub fn finish_link_expanded<'link>(
         };
     let rpath_joined = bald_elf_link_options::output_rpath(args);
     let opts = build_link_options(LinkOptionsInputs {
+        diagnostics,
         early_defined: early_defined.as_deref(),
         tuning: layout_tuning,
         args,
@@ -276,6 +277,7 @@ pub fn finish_link_expanded<'link>(
                 version_script: args.elf.dynamic.version_script.as_ref(),
                 dynamic_list: args.elf.dynamic.dynamic_list.as_ref(),
                 start_stop_gc: args.elf.linking.z_flags.symbols.start_stop_gc,
+                collected_sections_file: args.elf.linking.print_gc_sections_file.as_deref(),
                 print_collected_sections: args.elf.linking.print_gc_sections
                     && args.elf.layout.gc_sections,
                 script: args.elf.script.script_sections.as_deref(),
@@ -387,6 +389,7 @@ pub fn finish_link_expanded<'link>(
             file_indices.push(file_indices[owner]);
         }
         build_link_options(LinkOptionsInputs {
+            diagnostics,
             early_defined: early_defined.as_deref(),
             tuning: layout_tuning,
             args,
@@ -893,6 +896,16 @@ pub fn finish_link_expanded<'link>(
         Some(RawFormat::Binary) => bald_output_binary::write_binary_image(&staged, outsecs)?,
         Some(RawFormat::Ihex) => {
             bald_output_records::write(&staged, None, &files, outsecs, placements)?
+        }
+        Some(RawFormat::Symbolsrec) => {
+            bald_output_records::write_symbols(
+                &staged,
+                &output_name,
+                &files,
+                outsecs,
+                placements,
+                &layout.symbols.symtab,
+            )?;
         }
         Some(RawFormat::Srec) => {
             let name = Some(&*output_name);

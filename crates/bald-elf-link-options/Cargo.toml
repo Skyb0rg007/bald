@@ -8,6 +8,8 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-args-spelling = { path = "../bald-args-spelling" }
+bald-args-diagnostics = { path = "../bald-args-diagnostics" }
 bald-script-targets = { path = "../bald-script-targets" }
 bald-script-early = { path = "../bald-script-early" }
 bald-arm-attributes = { path = "../bald-arm-attributes" }
@@ -19,6 +21,7 @@ bald-elf-loongarch = { path = "../bald-elf-loongarch" }
 bald-elf-arm = { path = "../bald-elf-arm" }
 bald-elf-stack-policy = { path = "../bald-elf-stack-policy" }
 bald-args-elf = { path = "../bald-args-elf" }
+bald-layout-control = { path = "../bald-layout-control" }
 anyhow.workspace = true
 bald-error = { path = "../bald-error" }
 rustc-hash.workspace = true

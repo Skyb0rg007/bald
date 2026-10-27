@@ -92,14 +92,18 @@ pub fn expand_whole_archives<'a>(
                     )?,
                     coff_archive::Member::Import(import) => {
                         let mut import = coff_archive::parse_short_import(import)?;
-                        import.library = path.display().to_string();
+                        import.library = bald_input_file_name::of_path(&path).into_owned();
                         import.member = (out_paths.len(), *offset);
                         whole_imports.push(import);
                         continue;
                     }
                     coff_archive::Member::Meta => continue,
                 };
-                out_paths.push(PathBuf::from(format!("{}({name})", path.display())));
+                let mut member_path = path.as_os_str().to_owned();
+                member_path.push("(");
+                member_path.push(bald_input_file_name::path(name).as_os_str());
+                member_path.push(")");
+                out_paths.push(PathBuf::from(member_path));
                 out_datas.push(bytes);
                 lazy.push(mode.lazy);
             }

@@ -8,6 +8,8 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-resolve-extract-types = { path = "../bald-resolve-extract-types" }
+bald-elf-expression-demand = { path = "../bald-elf-expression-demand" }
 bald-elf-provide-facts = { path = "../bald-elf-provide-facts" }
 bald-layout-placement = { path = "../bald-layout-placement" }
 bald-script-expr = { path = "../bald-script-expr" }

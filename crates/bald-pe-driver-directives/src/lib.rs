@@ -5,7 +5,11 @@ use anyhow::{Context, Result, ensure};
 /// unsupported kinds together so a large application does not require one
 /// expensive replay per previously ignored switch.
 /// lld-link refuses a bare token (an empty name); GNU ld warns and skips it.
-pub fn validate(objects: &[bald_coff::CoffObject<'_>], lld_link: bool) -> Result<()> {
+pub fn validate(
+    objects: &[bald_coff::CoffObject<'_>],
+    gnu: bool,
+    diagnostics: &bald_args_diagnostics::Diagnostics,
+) -> Result<()> {
     let mut unsupported = std::collections::BTreeMap::new();
     for object in objects {
         for (name, value) in object.directives() {
@@ -13,11 +17,14 @@ pub fn validate(objects: &[bald_coff::CoffObject<'_>], lld_link: bool) -> Result
                 && let Some(value) = value
             {
                 ensure!(
-                    !lld_link,
+                    gnu,
                     "{} is not allowed in .drectve ({})",
                     String::from_utf8_lossy(value),
                     object.name
                 );
+                continue;
+            }
+            if gnu && matches!(name, b"heap" | b"attr") {
                 continue;
             }
             let lower = name.to_ascii_lowercase();
@@ -50,6 +57,14 @@ pub fn validate(objects: &[bald_coff::CoffObject<'_>], lld_link: bool) -> Result
             ) {
                 continue;
             }
+            if gnu {
+                diagnostics.warn(format_args!(
+                    "unrecognized .drectve /{} in {}",
+                    String::from_utf8_lossy(name),
+                    object.name
+                ));
+                continue;
+            }
             unsupported.entry(lower).or_insert(&object.name);
         }
     }
@@ -79,6 +94,8 @@ pub struct ImageSettings {
     /// `/STACK` reserve and commit, which replace the command line's.
     pub stack_reserve: Option<u64>,
     pub stack_commit: Option<u64>,
+    pub heap_reserve: Option<u64>,
+    pub heap_commit: Option<u64>,
     /// `/RELEASE`: write the checksum.
     pub release: bool,
 }
@@ -89,6 +106,38 @@ impl ImageSettings {
         match &self.subsystem {
             Some(name) => name.as_deref(),
             None => command_line,
+        }
+    }
+}
+
+/// GNU's -stack/-heap commands use DEF number semantics and override .def/CLI.
+pub fn gnu_image_settings<'a>(
+    objects: impl IntoIterator<Item = &'a bald_coff::CoffObject<'a>>,
+) -> ImageSettings {
+    let model = bald_pe_gnu_directives::settings(objects);
+    ImageSettings {
+        stack_reserve: model.stack.map(|value| value.0),
+        stack_commit: model.stack.and_then(|value| value.1),
+        heap_reserve: model.heap.map(|value| value.0),
+        heap_commit: model.heap.and_then(|value| value.1),
+        ..ImageSettings::default()
+    }
+}
+
+pub fn override_gnu_sizes(
+    settings: &ImageSettings,
+    pe32: bool,
+    stack: (&mut u64, &mut u64),
+    heap: (&mut u64, &mut u64),
+) {
+    for (value, target) in [
+        (settings.stack_reserve, stack.0),
+        (settings.stack_commit, stack.1),
+        (settings.heap_reserve, heap.0),
+        (settings.heap_commit, heap.1),
+    ] {
+        if let Some(value) = value {
+            *target = if pe32 { u64::from(value as u32) } else { value };
         }
     }
 }
@@ -174,8 +223,13 @@ pub fn object_bytes<'a>(
     directives: impl IntoIterator<Item = &'a [u8]>,
 ) -> Result<Vec<u8>> {
     let mut data = Vec::new();
-    for directive in directives {
-        ensure!(!directive.contains(&0), "invalid NUL in PE directive");
+    for mut directive in directives {
+        let restored;
+        if directive.contains(&0) {
+            restored = bald_input_file_name::restore(directive);
+            directive = &restored;
+            ensure!(!directive.contains(&0), "invalid NUL in PE directive");
+        }
         let colon = directive
             .iter()
             .position(|&byte| byte == b':')
@@ -273,7 +327,12 @@ mod tests {
             -subsystem:console /stack:0x400000 /RELEASE";
         let bytes = directive_object(0x8664, data).unwrap();
         let parsed = bald_coff::CoffObject::parse("pragma.obj", &bytes).unwrap();
-        validate(std::slice::from_ref(&parsed), true).unwrap();
+        validate(
+            std::slice::from_ref(&parsed),
+            false,
+            &bald_args_diagnostics::Diagnostics::default(),
+        )
+        .unwrap();
         let settings = image_settings([&parsed]).unwrap();
         assert_eq!(
             settings,
@@ -283,6 +342,8 @@ mod tests {
                 subsystem_version: Some((6, 2)),
                 stack_reserve: Some(0x40_0000),
                 stack_commit: Some(0x3000),
+                heap_reserve: None,
+                heap_commit: None,
                 release: true,
             }
         );
@@ -294,12 +355,50 @@ mod tests {
         let bytes = directive_object(0x8664, b"foo.lib /include:x").unwrap();
         let parsed = bald_coff::CoffObject::parse("bare.obj", &bytes).unwrap();
         let objects = std::slice::from_ref(&parsed);
-        let error = validate(objects, true).unwrap_err();
+        let error = validate(
+            objects,
+            false,
+            &bald_args_diagnostics::Diagnostics::default(),
+        )
+        .unwrap_err();
         assert_eq!(
             error.to_string(),
             "foo.lib is not allowed in .drectve (bare.obj)"
         );
-        validate(objects, false).unwrap();
+        validate(
+            objects,
+            true,
+            &bald_args_diagnostics::Diagnostics::default(),
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn gnu_directive_sizes_narrow_only_for_pe32_output() {
+        let settings = ImageSettings {
+            stack_reserve: Some(u64::MAX),
+            stack_commit: Some(0xffff_ffff_8000_0000),
+            heap_reserve: Some(0xffff_ffff_8000_0000),
+            heap_commit: Some(u64::MAX),
+            ..ImageSettings::default()
+        };
+        for pe32 in [true, false] {
+            let (mut sr, mut sc, mut hr, mut hc) = (0, 0, 0, 0);
+            super::override_gnu_sizes(&settings, pe32, (&mut sr, &mut sc), (&mut hr, &mut hc));
+            assert_eq!(
+                (sr, sc, hr, hc),
+                if pe32 {
+                    (0xffff_ffff, 0x8000_0000, 0x8000_0000, 0xffff_ffff)
+                } else {
+                    (
+                        u64::MAX,
+                        0xffff_ffff_8000_0000,
+                        0xffff_ffff_8000_0000,
+                        u64::MAX,
+                    )
+                }
+            );
+        }
     }
 
     #[test]
@@ -307,7 +406,12 @@ mod tests {
         let bytes = object(0x8664, &["-exclude-symbols:a,b".into()]).unwrap();
         let parsed = bald_coff::CoffObject::parse("rust.o", &bytes).unwrap();
         let objects = [parsed];
-        validate(&objects, true).unwrap();
+        validate(
+            &objects,
+            false,
+            &bald_args_diagnostics::Diagnostics::default(),
+        )
+        .unwrap();
         let mut symbols = vec!["cli".to_owned()];
         excluded_symbols(&objects, &mut symbols);
         assert_eq!(symbols, ["cli", "a", "b"]);

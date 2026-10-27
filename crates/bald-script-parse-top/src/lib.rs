@@ -97,6 +97,19 @@ impl<'a> TopParser for Parser<'a> {
                     acc.script.search_dirs.push(self.script_filename()?);
                     self.expect(")")?;
                 }
+                "HLL" | "SYSLIB" if !self.st.lld => {
+                    self.expect("(")?;
+                    while !self.eat(")") {
+                        self.file_word()?;
+                        self.eat(",");
+                    }
+                }
+                "MAP" if !self.st.lld => {
+                    self.expect("(")?;
+                    self.file_word()?;
+                    self.expect(")")?;
+                }
+                "FLOAT" | "NOFLOAT" if !self.st.lld => {}
                 "OUTPUT_FORMAT" => parse_output_format(self, acc)?,
                 "OUTPUT" => {
                     self.expect("(")?;
@@ -342,7 +355,6 @@ impl<'a> TopParser for Parser<'a> {
                 "ASSERT" => {
                     let (e, msg) = self.assert_call()?;
                     out.push(Command::Assert(e, msg));
-                    self.eat(";");
                 }
                 // As anywhere else: GNU ld's grammar reads it as a
                 // statement that may stand inside SECTIONS. LLD reads an
@@ -355,12 +367,10 @@ impl<'a> TopParser for Parser<'a> {
                         .keep(lld)
                         .offer(&mut self.st.entry, name);
                     self.expect(")")?;
-                    self.eat(";");
                 }
                 "/DISCARD/" => out.push(Command::Discard(discard_section(self)?)),
                 "INCLUDE" => {
                     let path = self.file_word()?;
-                    self.eat(";");
                     let mut acc = Acc::default();
                     self.include(
                         &path,

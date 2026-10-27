@@ -335,16 +335,9 @@ pub fn assign(
                 load_address: section.lma.get(),
             })
             .collect();
-        // A region lld's RELRO rule took from the sections moves no
-        // DATA_SEGMENT_ALIGN.
-        let from_sections = segments.lld.is_some_and(|lld| lld.relro.is_some());
+        // lld's DATA_SEGMENT_ALIGN does not move for the RELRO region.
         let next_relro = if lld {
-            pass.relro.filter(|_| !from_sections).map(|bounds| {
-                bald_script_relro_types::RelroAdjustment::Span(
-                    bounds.content_end.saturating_sub(bounds.start),
-                    bounds.align,
-                )
-            })
+            None
         } else {
             relro_adjuster.next(pass.relro, outsecs, order)
         };
@@ -410,12 +403,14 @@ pub fn assign(
             // Its page padding must still be mapped on kernels whose pages
             // are smaller than DATA_SEGMENT_ALIGN's maximum. Keep it NOBITS
             // padding, and leave explicitly declared PHDRS under script control.
+            // (lld's region ends with its `.relro_padding`, past the LOAD.)
             if phdrs.is_none()
                 && let Some(bounds) = live_relro
-                && let Some(segment) = pass
-                    .segments
-                    .iter_mut()
-                    .find(|s| s.vaddr <= bounds.start && bounds.content_end <= s.vaddr + s.memsz)
+                && let Some(segment) = pass.segments.iter_mut().find(|s| {
+                    let end = s.vaddr + s.memsz;
+                    s.vaddr <= bounds.start
+                        && (bounds.content_end <= end || lld && bounds.start < end)
+                })
             {
                 segment.memsz = segment.memsz.max(bounds.region_end - segment.vaddr);
                 pass.image_end = pass.image_end.max(bounds.region_end);

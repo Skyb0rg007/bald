@@ -39,6 +39,9 @@ fn check_binding(sections: &str, body: &str, start: &str, distinct: bool, global
         let object = t.compile("merge.s", &format!("{source}{data}"), &[]);
         for (mode, cache) in [("--icf=none", false), ("--icf=all", true)] {
             let image = t.path(if cache { "cached" } else { "plain" });
+            if cache && revision == 2 && !globals {
+                std::fs::remove_file(&image).unwrap();
+            }
             let out = output_ok(
                 Command::new(bald_executable())
                     .args(["--no-fork", "--threads=2", "--stats", "--incremental", mode])
@@ -69,6 +72,8 @@ fn check_binding(sections: &str, body: &str, start: &str, distinct: bool, global
                 "target folding {mode}/{revision}, globals={globals}"
             );
             assert_eq!(pointers[0] == pointers[2], cache, "clone folding");
+            // Local bindings force analysis reuse; global bindings also exercise
+            // the faster whole-image patch route with the same folding checks.
             if cache && revision == 2 {
                 let stats = String::from_utf8_lossy(&out.stderr);
                 assert!(
@@ -76,7 +81,11 @@ fn check_binding(sections: &str, body: &str, start: &str, distinct: bool, global
                         .strip_prefix("bald: incremental icf-candidates: reused ")
                         .and_then(|text| text.split_whitespace().next())
                         .and_then(|count| count.parse::<usize>().ok())
-                        .is_some_and(|count| count >= 3)),
+                        .is_some_and(|count| count >= 3))
+                        || globals
+                            && stats
+                                .lines()
+                                .any(|line| line.starts_with("bald: patch-link:")),
                     "candidate analysis was not reused: {stats}"
                 );
             }

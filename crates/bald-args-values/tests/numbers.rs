@@ -10,7 +10,7 @@ fn z(options: &[&str]) -> ZOptions {
     let diagnostics = Diagnostics::default();
     let mut z = ZOptions::default();
     for option in options {
-        handle_z(&diagnostics, option, &mut z).unwrap();
+        handle_z(&diagnostics, option, &mut z, false).unwrap();
     }
     z
 }
@@ -28,7 +28,7 @@ fn z_values_read_a_leading_zero_as_octal() {
     let diagnostics = Diagnostics::default();
     for bad in ["stack-size=0x10junk", "stack-size=", "max-page-size=-4096"] {
         assert!(
-            handle_z(&diagnostics, bad, &mut ZOptions::default()).is_err(),
+            handle_z(&diagnostics, bad, &mut ZOptions::default(), false).is_err(),
             "{bad}"
         );
     }

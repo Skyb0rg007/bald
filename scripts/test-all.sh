@@ -170,6 +170,24 @@ for binary in target/release/bald target/release/bald-wasm; do
 done
 echo
 
+echo "== correctness cross-cutting repairs =="
+for binary in target/release/bald target/release/bald-elf; do
+    python3 scripts/test-correctness-tls-reuse.py "$binary" || exit 1
+    python3 scripts/test-correctness-expression-demands.py "$binary" || exit 1
+done
+python3 scripts/test-correctness-cross-frontends.py target/release/bald || exit 1
+python3 scripts/test-correctness-cross-frontends.py target/release/bald-elf -k Script || exit 1
+python3 scripts/test-correctness-cross-frontends.py target/release/bald-pe -k Pe || exit 1
+python3 scripts/test-correctness-cross-options.py target/release/bald || exit 1
+for format in elf pe wasm; do
+    BALD_TEST_FORMAT="$format" python3 scripts/test-correctness-cross-options.py "target/release/bald-$format" || exit 1
+done
+python3 scripts/test-correctness-native-identities.py target/release/bald || exit 1
+for format in elf macho pe wasm; do
+    BALD_TEST_FORMAT="$format" python3 scripts/test-correctness-native-identities.py "target/release/bald-$format" || exit 1
+done
+echo
+
 echo "== required native LTO helper =="
 # The LTO tests build their helper into the profile directory on demand;
 # this copy serves the scripts. Here a missing LLVM fails instead of skipping.

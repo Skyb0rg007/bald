@@ -57,8 +57,7 @@ pub fn load<'link>(
         && !pe_args.ignore_env
         && let Some(lib) = std::env::var_os("LIB")
     {
-        let lib = lib.to_string_lossy().into_owned();
-        search_dirs.extend(lib.split(';').map(std::path::PathBuf::from));
+        search_dirs.extend(bald_input_file_name::split_paths(&lib, b';'));
     }
     let lib_dirs = search_dirs.as_slice();
     let overlay =
@@ -128,24 +127,13 @@ pub fn load<'link>(
     let mut module_definition: Option<ModuleDefinition> = None;
     for input in inputs {
         match &input.kind {
-            InputKind::NativeFile(path) => anyhow::bail!(
-                "{}: non-UTF-8 filelist paths require a Mach-O link",
-                path.display()
-            ),
-            kind @ (InputKind::File(_) | InputKind::ScriptFile(_)) => {
-                let p = match kind {
-                    InputKind::File(path) => path.as_ref(),
-                    InputKind::ScriptFile(file) => file.path.to_str().ok_or_else(|| {
-                        anyhow::anyhow!(
-                            "{}: non-UTF-8 input path requires an ELF or Mach-O link",
-                            file.path.display()
-                        )
-                    })?,
-                    InputKind::NativeFile(_) | InputKind::Lib(_) | InputKind::Framework(_) => {
-                        unreachable!()
-                    }
+            kind @ (InputKind::File(_) | InputKind::ScriptFile(_) | InputKind::NativeFile(_)) => {
+                let mut path = match kind {
+                    InputKind::File(path) => std::path::PathBuf::from(path.as_ref()),
+                    InputKind::ScriptFile(file) => file.path.clone(),
+                    InputKind::NativeFile(path) => path.clone(),
+                    InputKind::Lib(_) | InputKind::Framework(_) => unreachable!(),
                 };
-                let mut path = std::path::PathBuf::from(p);
                 // Native link commands name SDK libraries directly. As with
                 // link.exe, search a bare name in /LIBPATH and LIB only after
                 // checking the working directory; explicit paths stay exact.
@@ -154,7 +142,7 @@ pub fn load<'link>(
                 let is_file = |p: &std::path::Path| {
                     bald_input_probe::is_file(input_context.cache_recorder(), p)
                 };
-                let obj = pe_args.lld_link && !p.contains('.');
+                let obj = pe_args.lld_link && !path.as_os_str().as_encoded_bytes().contains(&b'.');
                 if overlay.is_none()
                     && path.components().count() == 1
                     && (pe_args.lld_link
@@ -602,7 +590,7 @@ pub fn load<'link>(
     for import in &mut whole_imports {
         import.member.0 = paths
             .iter()
-            .position(|path| path.to_string_lossy() == import.library)
+            .position(|path| bald_input_file_name::of_path(path) == import.library)
             .context("whole import archive disappeared from inputs")?;
     }
     let mut extraction_cache = ExtractionCache {
@@ -633,6 +621,7 @@ pub fn load<'link>(
                 requests: &explicit_exports,
                 i386,
                 msvc: pe_args.lld_link,
+                gnu: !pe_args.lld_link && !request.ld_lld,
                 mingw: pe_args.lld_mingw,
                 fixup: pe_args.stdcall.fixup,
             },
@@ -651,10 +640,11 @@ pub fn load<'link>(
                 object.name
             );
         }
-        // GNU ld takes no image settings from `.drectve`: its /ENTRY,
-        // /SUBSYSTEM, /STACK and /RELEASE are unrecognized there.
+        // Each frontend reads its own directive grammar.
         settings = if pe_args.lld_link {
             directives::image_settings(objects.iter().map(|object| &**object))?
+        } else if !request.ld_lld {
+            directives::gnu_image_settings(objects.iter().map(|object| &**object))
         } else {
             directives::ImageSettings::default()
         };

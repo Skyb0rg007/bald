@@ -135,6 +135,10 @@ pub struct InputState<'arg> {
 }
 
 impl InputState<'_> {
+    pub fn group(&self) -> u32 {
+        if self.in_group { self.groups } else { 0 }
+    }
+
     /// Append `-Y`'s directories to the search path, after the `-L` ones.
     pub fn finish_default_dirlist(&mut self) {
         if let Some(list) = self.default_dirlist.take() {
@@ -231,6 +235,7 @@ pub struct CommonState {
     pub fork: bool,
     pub quick_exit: bool,
     pub threads: Option<usize>,
+    pub invalid_thread_jobs: Option<String>,
     pub icf: IcfArg,
     pub llvm_options: Vec<String>,
     pub fatal_warnings: bool,
@@ -314,6 +319,8 @@ pub struct ElfLinkState {
     pub just_symbols: Vec<String>,
     pub z: ZOptions,
     pub print_gc_sections: bool,
+    pub print_gc_sections_file: Option<std::path::PathBuf>,
+    pub target_options: Vec<&'static str>,
     pub orphan_handling: OrphanHandling,
     pub verbose: bool,
     pub gc_keep_exported: bool,
@@ -539,7 +546,7 @@ pub struct ElfDynamicState {
     pub wrap: Vec<String>,
     pub defsyms: Vec<(String, u64)>,
     pub defsym_aliases: Vec<(String, String)>,
-    pub extraction_definitions: Vec<(Vec<u8>, usize, bool)>,
+    pub extraction_definitions: Vec<(Vec<u8>, usize, bool, u32)>,
     /// `--defsym name=expr` with any other expression: (name, expr text),
     /// assignments the link's script evaluates.
     pub defsym_exprs: Vec<(String, String)>,
@@ -593,27 +600,22 @@ pub struct ScriptState {
     pub startup_file: Option<PathBuf>,
     pub output_from_script: Option<PathBuf>,
     pub script_entry: Option<bald_script_name::Name>,
-    /// Apply LINKER_VERSION only to scripts following --enable-linker-version.
     pub linker_version: bool,
-    /// A script asked for `FORCE_GROUP_ALLOCATION`.
     pub force_group_allocation: bool,
-    /// GNU literal file producers observe the final command-line input mode.
     pub literal_input_mode: Option<bald_args_common::NamedFilePosition>,
-    /// How many inputs preceded the first `-T` script with sections.
     pub script_position: Option<usize>,
+    pub script_group: u32,
     /// `script_sections` holds only `--defsym` expressions, no `-T` script.
     pub defsyms_only: bool,
     /// INSERT source texts that a subsequent script reparses as its continuation.
     pub insert_text: InsertScripts,
-    /// Warnings the `-T` scripts raised, not yet reported.
     pub warnings: Vec<String>,
     /// Script SEARCH_DIRs and whether a script replaced the default directory set.
     pub search_dirs: (Vec<PathBuf>, bool),
 }
 
 impl ParseState<'_> {
-    /// Script ENTRY loses to -e. Replacing GNU scripts without ENTRY use start,
-    /// then .text (or no entry for libraries); LLD keeps the default _start.
+    /// -e wins over script ENTRY; replacing GNU scripts otherwise prefer start.
     pub fn take_script_entry(&mut self) {
         if self.common.entry_explicit {
             return;
@@ -637,7 +639,6 @@ impl ParseState<'_> {
         }
     }
 
-    /// Apply raw-image mode and select GNU's first native ELF target constraint.
     pub fn finish_output_format(&mut self) -> anyhow::Result<()> {
         use bald_args_elf_formats::RawFormat;
         let targets = &mut self.script.script_targets;
@@ -663,6 +664,9 @@ impl ParseState<'_> {
             };
         }
 
+        if self.common.lld && raw.is_some_and(|format| format != RawFormat::Binary) {
+            anyhow::bail!("unknown output format");
+        }
         // GNU's --oformat replaces the script's format. LLD's --oformat=elf*
         // only leaves oFormatBinary unset, which a script's binary still sets.
         if !self.optimization.oformat_explicit
@@ -686,8 +690,7 @@ impl ParseState<'_> {
     }
 }
 
-/// INSERT scripts and INCLUDE contents, in encounter order. A later script
-/// reparses these texts, retaining the INCLUDE file each original script found.
+/// INSERT/INCLUDE texts in encounter order, retaining the resolved INCLUDE files.
 #[derive(Default)]
 pub struct InsertScripts {
     pub text: Vec<u8>,
@@ -700,9 +703,7 @@ pub struct OptimizationState {
     pub relax_gp: bool,
     /// Explicit `--[no-]branch-to-branch`; unset follows lld: on at `-O2`.
     pub branch_to_branch: Option<bool>,
-    /// The linker `-O N` level, taken from `macho.optimize` at the end of
-    /// parsing: every spelling of `-O` records its level there, so the last
-    /// one wins.
+    /// The final -O level, recorded through macho.optimize for every spelling.
     pub opt_level: Option<u8>,
     pub optimize_bb_jumps: bool,
     pub fix_cortex_a53_843419: bool,
@@ -713,7 +714,6 @@ pub struct OptimizationState {
     pub big_endian: Option<bool>,
     /// `--be8` (true) / `--be32` (false): big-endian ARM's image form.
     pub arm_be8: Option<bool>,
-    /// The byte order the `-m` emulation names.
     pub emulation: Option<bald_elf_types::Arch>,
     pub emulation_error: Option<String>,
     pub remap_inputs: Vec<(Vec<u8>, PathBuf)>,
@@ -726,8 +726,7 @@ pub struct OptimizationState {
     pub call_graph_profile_sort: bald_call_graph_types::CallGraphProfileSort,
     pub call_graph_order: Vec<NamedCallGraphEdge>,
     pub oformat: Option<bald_args_elf_formats::RawFormat>,
-    /// Whether `--oformat` was given: it then beats the script's
-    /// `OUTPUT_FORMAT`, even naming an ELF format (ld's lang_get_output_target).
+    /// Explicit --oformat overrides the script, even when naming an ELF format.
     pub oformat_explicit: bool,
     pub print_memory_usage: bool,
     pub check_sections: bool,
@@ -749,6 +748,7 @@ impl Default for CommonState {
             fork: true,
             quick_exit: true,
             threads: None,
+            invalid_thread_jobs: None,
             icf: IcfArg::None,
             llvm_options: Vec::new(),
             fatal_warnings: false,
@@ -828,6 +828,8 @@ impl Default for ElfLinkState {
             just_symbols: Vec::new(),
             z: ZOptions::default(),
             print_gc_sections: false,
+            print_gc_sections_file: None,
+            target_options: Vec::new(),
             orphan_handling: OrphanHandling::default(),
             verbose: false,
             gc_keep_exported: false,
@@ -970,7 +972,6 @@ pub struct ZOptions {
     pub allow_multiple_def: bool,
     pub max_page_size: Option<u64>,
     pub no_section_headers: bool,
-    /// Explicit -z relro/norelro; otherwise --section-order disables RELRO.
     pub relro_explicit: bool,
     pub keep_text_section_prefix: bool,
     pub separate_code: Option<bald_layout_control::SeparateCode>,

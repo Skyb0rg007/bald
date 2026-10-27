@@ -1,4 +1,5 @@
 //! Shared PE writer output records.
+mod native;
 
 use bstr::{BStr, BString, ByteSlice};
 bald_id::define_u32_id! {
@@ -332,6 +333,9 @@ pub fn pdb_hidden_objects<'a>(names: impl IntoIterator<Item = &'a str>) -> usize
 /// Whether lld-link's pdbMakeAbsolute() leaves `name` as it is: absolute in
 /// POSIX or Windows style, or empty.
 pub fn is_absolute_pdb_path(name: &str) -> bool {
+    if name.starts_with('\0') {
+        return native::is_absolute(&bald_input_file_name::decode(name));
+    }
     let bytes = name.as_bytes();
     let windows_absolute = (bytes.len() > 2
         && bytes[0].is_ascii_alphabetic()
@@ -347,6 +351,9 @@ pub fn is_absolute_pdb_path(name: &str) -> bool {
 /// given that style's separators, and has `.` and `..` resolved. Absolute
 /// paths stay as they are.
 pub fn pdb_absolute_path(base: &str, path: &str) -> String {
+    if base.contains('\0') || path.contains('\0') {
+        return native::absolute(base, path);
+    }
     if is_absolute_pdb_path(path) {
         return path.to_owned();
     }
@@ -406,7 +413,7 @@ pub fn absolute_sources(module: &mut bald_pdb_model::Module<'_>, source_path: Op
     let cwd = || {
         std::env::current_dir()
             .ok()
-            .map(|d| d.display().to_string())
+            .map(|d| bald_input_file_name::of_path(&d).into_owned())
     };
     if let Some(base) = source_path.map(str::to_owned).or_else(cwd) {
         let names = module.sources.iter_mut();
@@ -428,9 +435,10 @@ pub fn name_as_full_link<'a>(
     absolute_sources(module, source_path);
     let absolute = |path: &str| match source_path {
         Some(base) => pdb_absolute_path(base, path),
-        None => {
-            std::path::absolute(path).map_or_else(|_| path.to_owned(), |p| p.display().to_string())
-        }
+        None => std::path::absolute(bald_input_file_name::path(path).as_ref()).map_or_else(
+            |_| path.to_owned(),
+            |p| bald_input_file_name::of_path(&p).into_owned(),
+        ),
     };
     let member = archives.into_iter().find_map(|archive| {
         let member = module.name.strip_prefix(archive)?.strip_prefix('(')?;
@@ -438,6 +446,46 @@ pub fn name_as_full_link<'a>(
     });
     module.dbi_name =
         Some(member.unwrap_or_else(|| (absolute(&module.name), absolute(&module.name))));
+}
+
+/// PDB command options with native argv transport consumed before persistence.
+pub fn pdb_command_line<'a>(
+    args: impl Iterator<Item = &'a str>,
+    keep: impl Fn(&&str) -> bool,
+) -> String {
+    native::command_line(args, keep)
+}
+
+/// `/LINKREPROFULLPATHRSP`: absolute native input paths, Windows-quoted.
+pub fn full_path_rsp(paths: &[std::path::PathBuf]) -> Vec<u8> {
+    let mut out = Vec::new();
+    for path in paths {
+        if path.as_os_str().as_encoded_bytes().starts_with(b"<") {
+            continue;
+        }
+        let path = std::path::absolute(path).unwrap_or_else(|_| path.clone());
+        out.push(b'"');
+        let mut slashes = 0;
+        for &byte in path.as_os_str().as_encoded_bytes() {
+            if byte == b'\\' {
+                slashes += 1;
+                continue;
+            }
+            out.extend(std::iter::repeat_n(
+                b'\\',
+                if byte == b'"' {
+                    slashes * 2 + 1
+                } else {
+                    slashes
+                },
+            ));
+            slashes = 0;
+            out.push(byte);
+        }
+        out.extend(std::iter::repeat_n(b'\\', slashes * 2));
+        out.extend_from_slice(b"\"\n");
+    }
+    out
 }
 
 #[cfg(test)]

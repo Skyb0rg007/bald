@@ -72,6 +72,14 @@ fn eval_segment(e: &Expr, env: &dyn Env) -> Result<u64, bald_error::Diagnostic> 
                 eval::eval_absolute(off, env)?,
                 eval::eval_absolute(exp, env)?,
             );
+            if env.lld() {
+                // lld ignores both operands: `.` to the next maximum page,
+                // which its `.relro_padding` reaches first under -z relro.
+                let (dot, page) = (env.dot(), env.max_page_size().max(1));
+                let end = dot.wrapping_add(page - 1) & !(page - 1);
+                env.note_relro_end(dot, end, dot);
+                return Ok(end);
+            }
             if !env.relro_enabled() {
                 return Ok(exp);
             }
@@ -186,6 +194,23 @@ impl Expr {
     /// Whether the expression reads a symbol value, including guarded branches.
     pub fn reads_value(&self, name: &[u8]) -> bool {
         self.any(&|e| matches!(e, Expr::Sym(n) if n == name))
+    }
+
+    /// Archive demand follows frontend policy: LLD includes value reads
+    /// guarded by DEFINED, while GNU leaves those guards lazy.
+    #[expect(clippy::wildcard_enum_match_arm)]
+    pub fn extraction_refs<'a>(&'a self, out: &mut Vec<&'a [u8]>, lld: bool) {
+        if !lld {
+            return self.value_refs(out);
+        }
+        match self {
+            Expr::Sym(name) => out.push(name),
+            _ => {
+                for child in self.children() {
+                    child.extraction_refs(out, true);
+                }
+            }
+        }
     }
 
     /// PROVIDE value references, excluding DEFINED queries and guarded reads.
