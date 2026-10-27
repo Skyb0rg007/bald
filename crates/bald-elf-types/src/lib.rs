@@ -944,15 +944,18 @@ pub fn parse_gnu_properties(
     data: &[u8],
     big: bool,
     elf32: bool,
+    sh_addralign: u64,
     four_byte: impl Fn(u32) -> bool,
 ) -> Result<Vec<(u32, u32)>, String> {
     Ok(
-        bald_elf_property_read::read(data, big, elf32, |kind, size| !four_byte(kind) || size == 4)?
-            .into_iter()
-            .filter_map(|(kind, bytes)| {
-                let value = u32::from_le_bytes(bytes.try_into().ok()?);
-                Some((kind, if big { value.swap_bytes() } else { value }))
-            })
-            .collect(),
+        bald_elf_property_read::read(data, big, elf32, sh_addralign, |kind, size| {
+            !four_byte(kind) || size == 4
+        })?
+        .into_iter()
+        .filter_map(|(kind, bytes)| {
+            let value = u32::from_le_bytes(bytes.try_into().ok()?);
+            Some((kind, if big { value.swap_bytes() } else { value }))
+        })
+        .collect(),
     )
 }
