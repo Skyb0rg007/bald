@@ -210,12 +210,8 @@ pub fn record<'link>(
         _ => None,
     };
     if let Some(symbols) = input.symbols.filter(|symbols| !symbols.values.is_empty()) {
-        let named: rustc_hash::FxHashMap<_, _> = input
-            .sections
-            .iter()
-            .enumerate()
-            .map(|(index, section)| (section.name.as_ref(), index as u32))
-            .collect();
+        // Numeric output identities and absolute symbols need no name index.
+        let named = std::cell::OnceCell::new();
         for name in symbols.values.keys() {
             let Some(global) = resolution.lookup_idx(name) else {
                 continue;
@@ -244,6 +240,14 @@ pub fn record<'link>(
                     owners.symbols.insert(global, *index);
                 }
                 Some(SectionRef::Name(name)) => {
+                    let named: &rustc_hash::FxHashMap<_, _> = named.get_or_init(|| {
+                        input
+                            .sections
+                            .iter()
+                            .enumerate()
+                            .map(|(index, section)| (section.name.as_ref(), index as u32))
+                            .collect()
+                    });
                     if let Some(&index) = named.get(name.as_bytes()) {
                         owners.symbols.insert(global, index);
                     } else {

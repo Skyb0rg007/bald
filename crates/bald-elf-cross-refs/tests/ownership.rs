@@ -442,3 +442,86 @@ fn unallocated_common_uses_logical_owner_without_changing_symbol_values() {
         }
     }
 }
+
+#[test]
+fn named_and_indexed_owners_keep_distinct_raw_identities() {
+    let context = NameHashContext::default();
+    let keys = context.keys();
+    let mut resolution = resolution(keys, Vec::new());
+    let storage = bald_input_storage::LinkStorage::new();
+    resolution.shards = (0..NSHARDS)
+        .map(|_| Shard::new_in(bald_input_storage::ArenaAlloc::new(&storage)))
+        .collect();
+    let names: [&[u8]; 4] = [b"indexed", b"named", b"unmaterialized", b"absolute"];
+    let ids: Vec<_> = names
+        .iter()
+        .map(|&name| {
+            let id = intern_extra(&mut resolution.shards, &mut resolution.globals, keys, name);
+            resolution.globals[id.index()].def = Definition::LinkerDefined;
+            id
+        })
+        .collect();
+    let outputs = vec![
+        section(b"raw\xff", 2, 1, 8, 1, 0x400000),
+        section(b"raw\xef\xbf\xbd", 2, 1, 8, 1, 0x400000),
+        section(b"raw\xff", 2, 1, 8, 1, 0x500000),
+    ];
+    let sections = [
+        (
+            b"indexed".to_vec(),
+            SymbolSection::Section(SectionRef::Output(0)),
+        ),
+        (
+            b"named".to_vec(),
+            SymbolSection::Section(SectionRef::Name(b"raw\xff".as_slice().into())),
+        ),
+        (
+            b"unmaterialized".to_vec(),
+            SymbolSection::Section(SectionRef::Name(b"empty\xff".as_slice().into())),
+        ),
+        (b"absolute".to_vec(), SymbolSection::Absolute),
+    ]
+    .into_iter()
+    .collect();
+    let values = names
+        .into_iter()
+        .map(|name| (name.to_vec(), 0x400000))
+        .collect();
+    for lld in [false, true] {
+        record(
+            &mut resolution,
+            OwnerInputs {
+                files: &[],
+                placements: &[],
+                script: None,
+                page: 0x1000,
+                header_size: 0,
+                symbols: Some(bald_layout_script_state::ScriptSymbols {
+                    values: &values,
+                    sections: &sections,
+                }),
+                sections: &outputs,
+                commons: &[],
+                common: None,
+                tls_common: None,
+                lld,
+            },
+        )
+        .unwrap();
+        let owners: Vec<_> = ids
+            .iter()
+            .map(|&id| target_section(&[], &resolution, &[], &outputs, 0, BoundPolicy::Final, id))
+            .collect();
+        // An explicit index remains exact. Name lookup preserves the previous
+        // last matching output, with raw bytes distinct from Unicode repair.
+        assert_eq!(
+            owners,
+            vec![
+                Some(TargetSection::Output(OutputSectionId::from_u32(0))),
+                Some(TargetSection::Output(OutputSectionId::from_u32(2))),
+                Some(TargetSection::Named(b"empty\xff")),
+                None,
+            ]
+        );
+    }
+}
