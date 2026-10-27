@@ -38,7 +38,7 @@ pub fn eh_frame_label(
         && offset - u64::from(previous.in_off) < u64::from(previous.len)
     {
         return Some(
-            layout.sections.outsecs[eh_sec.index()].addr + eh.base + previous.out_off + offset
+            layout.sections.outsecs[eh_sec].addr + eh.base + previous.out_off + offset
                 - u64::from(previous.in_off),
         );
     }
@@ -46,7 +46,7 @@ pub fn eh_frame_label(
         .frags
         .get(at)
         .map_or(eh.size.saturating_sub(4), |f| f.out_off);
-    Some(layout.sections.outsecs[eh_sec.index()].addr + eh.base + out_off)
+    Some(layout.sections.outsecs[eh_sec].addr + eh.base + out_off)
 }
 #[derive(Clone, Copy)]
 pub struct GlobalOut<'link> {
@@ -117,7 +117,7 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
             .sections
             .order
             .iter()
-            .map(|section| &layout.sections.outsecs[section.index()])
+            .map(|section| &layout.sections.outsecs[*section])
             .zip(layout.sections.order.iter())
             .filter(|(o, _)| o.flags & SHF_ALLOC != 0 && o.flags & SHF_TLS == 0)
             .filter(|_| !prep.sec_shndx.is_empty())
@@ -307,7 +307,7 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
             .by_name
             .get(name)
             .map(|section| {
-                let section = &self.layout.sections.outsecs[section.index()];
+                let section = &self.layout.sections.outsecs[*section];
                 (section.addr, section.addr + section.size)
             })
             .unwrap_or((0, 0))
@@ -344,7 +344,7 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
             .by_name
             .get(name)
             .map(|section| {
-                let section = &self.layout.sections.outsecs[section.index()];
+                let section = &self.layout.sections.outsecs[*section];
                 (section.lma.get(), (section.lma + section.size).get())
             })
             .unwrap_or((0, 0))
@@ -785,7 +785,7 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
                         .sections
                         .order
                         .iter()
-                        .find(|s| self.layout.sections.outsecs[s.index()].flags & SHF_ALLOC != 0)
+                        .find(|s| self.layout.sections.outsecs[**s].flags & SHF_ALLOC != 0)
                         .map(|s| {
                             symbol_section(self.prep.sec_shndx.get(s.index()).copied().unwrap_or(0))
                         })

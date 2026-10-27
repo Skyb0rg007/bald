@@ -101,7 +101,7 @@ pub fn plan_sections(
                 (b".rel".as_slice(), SHT_REL)
             };
             let entsize = arch.reloc_entry_size();
-            let name = [prefix, outsecs[target.index()].name.as_ref()]
+            let name = [prefix, outsecs[target].name.as_ref()]
                 .concat()
                 .into_boxed_slice();
             let section = OutputSectionId::from_usize_unchecked(outsecs.len());

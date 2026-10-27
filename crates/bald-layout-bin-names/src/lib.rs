@@ -864,7 +864,7 @@ pub fn clear_absent_property_storage(
                         }
                 )
         }) {
-            outsecs[plan.out_sec.index()].size = 0;
+            outsecs[plan.out_sec].size = 0;
         }
     }
 }
@@ -921,17 +921,16 @@ pub fn mark_metadata_storage(
             | bald_layout_script_types::ScriptItem::Merged { .. } => plan.memory_eligible,
             bald_layout_script_types::ScriptItem::Synthetic { name } => {
                 let allocated = name.starts_with(b".note")
-                    && sections.iter().flatten().any(|id| {
-                        outsecs[id.index()].name.as_ref() == *name && outsecs[id.index()].size != 0
-                    });
+                    && sections
+                        .iter()
+                        .flatten()
+                        .any(|id| outsecs[*id].name.as_ref() == *name && outsecs[*id].size != 0);
                 plan.memory_eligible |= allocated;
                 allocated
             }
             _ => false,
         });
-        outsecs[plan.out_sec.index()]
-            .script_input_policy
-            .restart(allocated);
+        outsecs[plan.out_sec].script_input_policy.restart(allocated);
     }
 }
 

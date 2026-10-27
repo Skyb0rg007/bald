@@ -96,7 +96,7 @@ impl Drift {
             let mut align = 1;
             for id in order.get(seg.first..=seg.last).unwrap_or_default() {
                 segment[id.index()] = index as u32;
-                align = align.max(outsecs[id.index()].align);
+                align = align.max(outsecs[*id].align);
             }
             segment_align.push(align);
         }

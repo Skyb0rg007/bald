@@ -163,7 +163,7 @@ impl MergeWriter<'_> {
     fn write(self, split: bool) {
         let split_chunk = split.then_some(4096usize);
         self.groups.par_iter().for_each(|group| {
-            let output_section = &self.outsecs[group.outsec.index()];
+            let output_section = &self.outsecs[group.outsec];
             if output_section.flags & SHF_COMPRESSED != 0 {
                 return;
             }
@@ -391,7 +391,7 @@ pub(super) fn run<'a>(
         // code-fill pass over bytes the jobs just wrote.
         let arch = layout.relocation.arch;
         request.plan.spans.par_iter().for_each(|span| {
-            let section = &layout.relocation.outsecs[span.output_section.index()];
+            let section = &layout.relocation.outsecs[span.output_section];
             let code = (section.flags & SHF_EXECINSTR != 0).then_some(arch);
             let range = span.range();
             let jobs = &request.plan.jobs[range.clone()];

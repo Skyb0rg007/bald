@@ -135,7 +135,7 @@ pub fn open_and_plan(request: OpenPlanRequest<'_, '_>) -> Result<OpenPlan> {
     let nested = if reused {
         let mut nested = nested_ranges(job_layout.outsecs);
         for &(section, start, end) in job_layout.linker_contents {
-            let offset = job_layout.outsecs[section.index()].offset;
+            let offset = job_layout.outsecs[section].offset;
             let contents = ((offset + start).get(), (offset + end).get());
             let at = nested.partition_point(|&range| range < contents);
             nested.insert(at, contents);
@@ -143,7 +143,7 @@ pub fn open_and_plan(request: OpenPlanRequest<'_, '_>) -> Result<OpenPlan> {
         // So are a script's data commands in code: no-op padding restarts
         // after `BYTE(1)` as in a fresh output (ranges kept disjoint).
         for write in job_layout.script_writes {
-            let output = &job_layout.outsecs[write.out_sec.index()];
+            let output = &job_layout.outsecs[write.out_sec];
             if output.flags & bald_elf_types::SHF_EXECINSTR == 0 || write.pattern.is_empty() {
                 continue;
             }
@@ -175,7 +175,7 @@ pub fn open_and_plan(request: OpenPlanRequest<'_, '_>) -> Result<OpenPlan> {
             bald_bucket_sort::sort_slice_by_key(section_jobs, |job| job.output.start() as u64);
         }
         if reused {
-            let output = &job_layout.outsecs[span.output_section.index()];
+            let output = &job_layout.outsecs[span.output_section];
             let pieces_to = if output.flags & bald_elf_types::SHF_EXECINSTR != 0 {
                 &mut upfront_code
             } else {
@@ -294,7 +294,7 @@ pub fn open_and_plan(request: OpenPlanRequest<'_, '_>) -> Result<OpenPlan> {
             .groups()
             .iter()
             .filter_map(|group| {
-                let section = &job_layout.outsecs[group.outsec.index()];
+                let section = &job_layout.outsecs[group.outsec];
                 if section.flags & bald_elf_types::SHF_COMPRESSED != 0 {
                     return None;
                 }

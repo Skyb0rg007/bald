@@ -20,7 +20,7 @@ pub fn write_discovered(
         .iter()
         .zip(merge.iter())
         .filter(|(_, fragments)| {
-            outsecs[fragments.outsec.index()].flags & SHF_COMPRESSED == 0
+            outsecs[fragments.outsec].flags & SHF_COMPRESSED == 0
                 && fragments.owns_fragments()
                 && fragments.fragments().iter().any(|fragment| fragment.owned)
         })
@@ -34,7 +34,7 @@ pub fn write_discovered(
     let write_input = |(section, fragments): &(&InputSectionId, &FragMap),
                        chunk_fragments: Option<usize>|
      -> Result<()> {
-        let output_section = &outsecs[fragments.outsec.index()];
+        let output_section = &outsecs[fragments.outsec];
         let data = files[section.file().index()].section_bytes(section.section().index())?;
         let write_fragments = |items: &[MergeFrag]| {
             for fragment in items {

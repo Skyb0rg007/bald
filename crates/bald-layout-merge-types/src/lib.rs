@@ -80,6 +80,8 @@ pub struct MergeRoot {
 
 const _: [(); 16] = [(); std::mem::size_of::<MergeRoot>()];
 
+bald_id::id_indexes!(OutputSectionId => OutputSection);
+
 #[derive(Clone)]
 pub struct OutputSection {
     pub name: Box<[u8]>,
@@ -717,7 +719,7 @@ impl<'link> FragMap<'link> {
     /// Map an input-section offset to its absolute output address.
     #[inline]
     pub fn map_addr(&self, outsecs: &[OutputSection], in_off: u64) -> Result<u64> {
-        Ok(outsecs[self.outsec.index()].addr + self.map_offset(in_off)?)
+        Ok(outsecs[self.outsec].addr + self.map_offset(in_off)?)
     }
 
     /// Map an input-section offset to its byte offset within the output

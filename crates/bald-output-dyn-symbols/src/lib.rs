@@ -124,7 +124,7 @@ pub fn write_symbols<'link>(
     // (`_end` after `.bss`), then one starting there. TLS sections hold
     // offsets, not places.
     let mut by_addr: Vec<(u64, u64, u16)> = (layout.order.iter())
-        .map(|&section| (&layout.outsecs[section.index()], sec_shndx[section.index()]))
+        .map(|&section| (&layout.outsecs[section], sec_shndx[section.index()]))
         .filter(|(o, _)| o.flags & SHF_ALLOC != 0 && o.flags & SHF_TLS == 0)
         .map(|(o, shndx)| (o.addr, o.addr + o.size, shndx))
         .collect();

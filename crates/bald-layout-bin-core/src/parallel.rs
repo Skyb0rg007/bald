@@ -166,7 +166,7 @@ pub(super) fn bin<'link>(
                     *e = (key.0, key.1, idx);
                     idx
                 };
-                let osec = &mut outsecs.secs[idx.index()];
+                let osec = &mut outsecs.secs[idx];
                 osec.inputs.add_ordinary();
                 osec.flags |= c.wx;
                 if osec.sh_type == SHT_NOBITS && c.sh_type != SHT_NOBITS {

@@ -126,7 +126,7 @@ pub fn validate_reused_gaps(
     }
     for span in spans {
         let range = span.range();
-        let output_section = &outsecs[span.output_section.index()];
+        let output_section = &outsecs[span.output_section];
         let section_end = output_section
             .offset
             .checked_add(output_section.size)

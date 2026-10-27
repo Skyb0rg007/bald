@@ -67,7 +67,7 @@ pub fn replay_all(
     let made = linker_made(outsecs);
     for plan in plans {
         let mut out = replay_script_section(plan, 0, &made, placements, None)?;
-        let osec = &mut outsecs[plan.out_sec.index()];
+        let osec = &mut outsecs[plan.out_sec];
         osec.size = out.size;
         if let Some(base) = out.commons_base
             && rebase_commons
@@ -445,7 +445,7 @@ pub fn apply_script_order(
                 .by_name
                 .get(os.name.as_bytes())
                 .copied()
-                .filter(|index| !sc.default_precedes && outsecs.secs[index.index()].script_command.is_none())
+                .filter(|index| !sc.default_precedes && outsecs.secs[*index].script_command.is_none())
         }) {
             Some(i) => i,
             // Data commands create output even without inputs.
@@ -503,13 +503,13 @@ pub fn apply_script_order(
                 outsecs.get_script_sec(os.name.as_bytes(), flags, if relocatable && first == b".note.gnu.property" { bald_elf_types::SHT_NOTE } else { linker_made_type(first) }, ci)
             }
         };
-        outsecs.secs[idx.index()].script_command = NonZeroU32::new(ci as u32 + 1);
+        outsecs.secs[idx].script_command = NonZeroU32::new(ci as u32 + 1);
         outsecs.by_command.insert(ci, idx);
-        let memory_eligible = outsecs.secs[idx.index()].flags & SHF_ALLOC != 0;
-        bald_layout_script_flags::validate_type(&outsecs.secs[idx.index()], os, lld)
+        let memory_eligible = outsecs.secs[idx].flags & SHF_ALLOC != 0;
+        bald_layout_script_flags::validate_type(&outsecs.secs[idx], os, lld)
             .map_err(anyhow::Error::msg)?;
-        bald_layout_script_flags::apply(&mut outsecs.secs[idx.index()], os, writes_bytes, lld);
-        let output = &outsecs.secs[idx.index()];
+        bald_layout_script_flags::apply(&mut outsecs.secs[idx], os, writes_bytes, lld);
+        let output = &outsecs.secs[idx];
         if fed.get(idx.index()) == Some(&true)
             || output.backend_metadata.produced()
             || output.inputs.merged()
@@ -525,11 +525,9 @@ pub fn apply_script_order(
             None => None,
         };
         if let Some(align) = subalign {
-            outsecs.secs[idx.index()]
-                .script_input_policy
-                .cap_subalign(align);
+            outsecs.secs[idx].script_input_policy.cap_subalign(align);
         }
-        let mut sec_align = subalign.map_or(outsecs.secs[idx.index()].align, |_| 1);
+        let mut sec_align = subalign.map_or(outsecs.secs[idx].align, |_| 1);
         // `: ALIGN(n)` raises section alignment; `.name ALIGN(n) :` sets
         // only its address, except under INSERT's ordinary layout.
         let declared = os
@@ -570,7 +568,7 @@ pub fn apply_script_order(
                         // script needs no such help — the replay sees the
                         // real address — and raising it there would move a
                         // section the script placed by hand.
-                        if insert_mode && outsecs.secs[idx.index()].flags & SHF_ALLOC != 0 {
+                        if insert_mode && outsecs.secs[idx].flags & SHF_ALLOC != 0 {
                             sec_align = sec_align.max(power_of_two(n));
                         }
                     }
@@ -666,8 +664,8 @@ pub fn apply_script_order(
         {
             bald_layout_script_types::own_contents_first(&mut items, &mut order_groups, own);
         }
-        outsecs.secs[idx.index()].align = sec_align;
-        let address_sensitive = outsecs.secs[idx.index()].flags & SHF_ALLOC != 0
+        outsecs.secs[idx].align = sec_align;
+        let address_sensitive = outsecs.secs[idx].flags & SHF_ALLOC != 0
             || subalign.is_some_and(|align| align > 1)
             || items.iter().any(|item| match item {
                 ScriptItem::Data { .. }
@@ -689,7 +687,7 @@ pub fn apply_script_order(
                 | property_input_policy
                 | (u8::from(os.name.starts_with(".note")) << 5),
             memory_eligible,
-            zero_contents: os.noload && outsecs.secs[idx.index()].flags & SHF_ALLOC == 0,
+            zero_contents: os.noload && outsecs.secs[idx].flags & SHF_ALLOC == 0,
             out_sec: idx,
             subalign,
             items,
@@ -708,7 +706,7 @@ pub fn apply_script_order(
                 zero: files[c.section.file().index()].sections[c.section.section().index()].sh_type
                     == SHT_NOBITS,
             });
-            let osec = &mut outsecs.secs[osec_i.index()];
+            let osec = &mut outsecs.secs[osec_i];
             osec.align = osec.align.max(header_align(c.align, plan.subalign));
         }
         plan.order_groups
@@ -891,11 +889,11 @@ pub fn apply_backend_inputs(
             }
         }
         if let Some(flags) = flags {
-            outsecs[plan.out_sec.index()].flags = flags;
+            outsecs[plan.out_sec].flags = flags;
         } else if let Some(description) =
-            bald_layout_script_types::output_description(sc, &outsecs[plan.out_sec.index()])
+            bald_layout_script_types::output_description(sc, &outsecs[plan.out_sec])
         {
-            let output = &mut outsecs[plan.out_sec.index()];
+            let output = &mut outsecs[plan.out_sec];
             let name_flags = name_flags(&output.name, lld, false);
             output.flags = bald_layout_script_flags::script_only_flags(description, name_flags);
             if relocatable
@@ -929,20 +927,20 @@ pub fn apply_backend_inputs(
             }
             _ => None,
         }) {
-            outsecs[plan.out_sec.index()].sh_type = sh_type;
+            outsecs[plan.out_sec].sh_type = sh_type;
         }
         if flags.is_none()
-            && outsecs[plan.out_sec.index()].name.starts_with(b".note")
-            && (relocatable || !outsecs[plan.out_sec.index()].is_nobits())
+            && outsecs[plan.out_sec].name.starts_with(b".note")
+            && (relocatable || !outsecs[plan.out_sec].is_nobits())
         {
-            outsecs[plan.out_sec.index()].sh_type = bald_elf_types::SHT_NOTE;
+            outsecs[plan.out_sec].sh_type = bald_elf_types::SHT_NOTE;
         }
     }
     for item in &plan.items {
         if let ScriptItem::Synthetic { name } = item
             && let Some(input) = linker_made.iter().find(|m| m.name == *name)
         {
-            let host = &mut outsecs[plan.out_sec.index()];
+            let host = &mut outsecs[plan.out_sec];
             host.align = host.align.max(if input.size == 0 {
                 input.align
             } else {
@@ -961,11 +959,11 @@ pub fn apply_backend_inputs(
             }
         }
     }
-    if let Some(command) = outsecs[plan.out_sec.index()].script_command
+    if let Some(command) = outsecs[plan.out_sec].script_command
         && let Command::Output(description) = &sc.commands()[command.get() as usize - 1]
     {
         bald_layout_script_flags::apply(
-            &mut outsecs[plan.out_sec.index()],
+            &mut outsecs[plan.out_sec],
             description,
             plan.items
                 .iter()

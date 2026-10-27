@@ -343,7 +343,7 @@ fn warn_unloaded_sections(
     diagnostics: &Diagnostics,
 ) {
     for id in order {
-        let o = &outsecs[id.index()];
+        let o = &outsecs[*id];
         if o.flags & bald_elf_types::SHF_ALLOC == 0 || o.size == 0 || o.is_nobits() {
             continue;
         }

@@ -98,7 +98,7 @@ pub fn write(
     android_relr_tags: bool,
     layout: TableLayout<'_>,
 ) -> Result<()> {
-    let section = |index: OutputSectionId| &outsecs[index.index()];
+    let section = |index: OutputSectionId| &outsecs[index];
     // i386 is the one REL target; RV32 is ELFCLASS32 and RELA.
     let rel = !arch.uses_rela();
     let mut entries = Vec::with_capacity(layout.dyn_count as usize);

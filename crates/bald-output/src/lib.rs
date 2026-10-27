@@ -188,7 +188,7 @@ fn write_parallel(request: ParallelWriteRequest<'_, '_>) -> Result<ParallelWrite
         && layout.metadata.build_id.as_ref().is_some_and(|metadata| {
             matches!(&metadata.value, BuildId::Hash(n)
                 if *n <= bald_layout_types::BUILD_ID_LEN)
-                && !layout.sections.outsecs[metadata.section.index()].is_nobits()
+                && !layout.sections.outsecs[metadata.section].is_nobits()
         })
         && rayon::current_num_threads() >= 8
         && !layout.target.arch.big_endian();
@@ -879,7 +879,7 @@ fn write_inner(
             .metadata
             .build_id
             .as_ref()
-            .filter(|metadata| !layout.sections.outsecs[metadata.section.index()].is_nobits())
+            .filter(|metadata| !layout.sections.outsecs[metadata.section].is_nobits())
             .map(|metadata| {
                 (
                     bald_output_synthetic::note_offset(

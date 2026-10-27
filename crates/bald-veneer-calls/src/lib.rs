@@ -69,7 +69,7 @@ impl VeneerLayout<'_, '_> {
                     .max()
             })
             .max()
-            .unwrap_or(self.outsecs[output.index()].size)
+            .unwrap_or(self.outsecs[output].size)
     }
 
     /// The architecture, as a diagnostic names it.
@@ -231,7 +231,7 @@ pub fn file_calls(
                     .out_sec
                     .output_section()
                     .expect("non-output placements were filtered above");
-                let osec = &layout.outsecs[out_sec.index()];
+                let osec = &layout.outsecs[out_sec];
                 if osec.flags & SHF_EXECINSTR == 0 {
                     continue;
                 }

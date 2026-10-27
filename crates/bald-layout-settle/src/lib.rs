@@ -47,7 +47,7 @@ pub fn settle<'link>(
         let words = match relr {
             Some(relr) => {
                 let words = bald_reloc::relr_words(files, resolution, &layout, word)?;
-                let size = layout.sections.outsecs[relr.index()].size;
+                let size = layout.sections.outsecs[relr].size;
                 let needed = words.len() as u64 * word;
                 relr_fits = needed <= size;
                 hints.relr = if relr_fits { size } else { needed };
@@ -88,7 +88,7 @@ pub fn wide_eh_frame_hdr(files: &[FileRef<'_>], layout: &Layout<'_>) -> Result<b
         return Ok(false);
     };
     let outsecs = &layout.sections.outsecs;
-    let hdr = outsecs[hdr_sec.index()].addr;
+    let hdr = outsecs[hdr_sec].addr;
     let fits = |address: u64| i32::try_from(address.wrapping_sub(hdr) as i64).is_ok();
     let (low, high) = (outsecs.iter())
         .filter(|section| section.flags & SHF_ALLOC != 0 && section.size != 0)
@@ -99,7 +99,7 @@ pub fn wide_eh_frame_hdr(files: &[FileRef<'_>], layout: &Layout<'_>) -> Result<b
         return Ok(false);
     }
     let eh = &synthetic.eh;
-    let eh_addr = outsecs[eh_sec.index()].addr + eh.base;
+    let eh_addr = outsecs[eh_sec].addr + eh.base;
     if !fits(eh_addr.wrapping_sub(4)) {
         return Ok(true);
     }
@@ -131,7 +131,7 @@ pub fn wide_eh_frame_hdr(files: &[FileRef<'_>], layout: &Layout<'_>) -> Result<b
                 let placement = layout.sections.placements[file].get(section.index())?;
                 let output = placement.out_sec.output_section()?;
                 Some(
-                    (outsecs[output.index()].addr + placement.offset)
+                    (outsecs[output].addr + placement.offset)
                         .wrapping_add(obj.symbols[symbol].st_value)
                         .wrapping_add_signed(rela.r_addend),
                 )

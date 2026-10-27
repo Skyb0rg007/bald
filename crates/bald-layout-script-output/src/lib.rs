@@ -351,7 +351,7 @@ pub fn place_absorbed(
             (o.addr, o.lma, o.offset)
         };
         let noload = outsecs[within].is_nobits();
-        let synthetic = &mut outsecs[id.index()];
+        let synthetic = &mut outsecs[id];
         if noload && bald_layout_script_types::metadata_name(&synthetic.name) {
             synthetic.sh_type = SHT_NOBITS;
         }

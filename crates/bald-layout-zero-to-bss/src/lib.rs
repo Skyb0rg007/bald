@@ -33,7 +33,7 @@ pub fn split_nobits(core: &mut BinCore<'_>, files: &[FileRef<'_>], deletions: &D
     };
     let mut mixed = vec![false; secs.len()];
     for (out, _, _, _, nobits) in placed() {
-        let sec = &secs[out.index()];
+        let sec = &secs[out];
         if nobits && !sec.is_nobits() && !is_c_identifier(&sec.name) {
             mixed[out.index()] = true;
         }
@@ -56,7 +56,7 @@ pub fn split_nobits(core: &mut BinCore<'_>, files: &[FileRef<'_>], deletions: &D
         let size = size - deletions.total(InputSectionId::from_usize_unchecked(file, shndx));
         let target = if nobits {
             *nobits_twin[out.index()].get_or_insert_with(|| {
-                let mut twin = secs[out.index()].clone();
+                let mut twin = secs[out].clone();
                 twin.sh_type = SHT_NOBITS;
                 twin.size = 0;
                 twin.align = 1;
@@ -66,7 +66,7 @@ pub fn split_nobits(core: &mut BinCore<'_>, files: &[FileRef<'_>], deletions: &D
         } else {
             out
         };
-        let sec = &mut secs[target.index()];
+        let sec = &mut secs[target];
         sec.align = sec.align.max(align);
         sec.size = align_up(sec.size, align);
         let placement = &mut core.placements[file][shndx];

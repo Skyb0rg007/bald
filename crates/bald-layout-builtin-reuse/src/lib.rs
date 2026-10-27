@@ -238,7 +238,7 @@ pub fn positional_snapshot(
     let relro_enabled = relro && (dynamic || !headerless);
     let ordinary_relro = relro_enabled
         && order.iter().any(|id| {
-            let section = &outsecs[id.index()];
+            let section = &outsecs[*id];
             section.flags & bald_elf_types::SHF_ALLOC != 0
                 && section.size != 0
                 && in_relro(section, now)

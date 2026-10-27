@@ -430,19 +430,19 @@ impl OutSecs {
             return index;
         }
         let index = match self.by_name.get(name).copied() {
-            Some(previous) if self.secs[previous.index()].script_command.is_some() => {
+            Some(previous) if self.secs[previous].script_command.is_some() => {
                 let index = self.add_unique(name, flags & !SHF_GROUP, array_type(name, sh_type));
-                let earlier = Some(command) < self.secs[previous.index()].script_index();
-                self.secs[index.index()].script_name_primary = earlier;
+                let earlier = Some(command) < self.secs[previous].script_index();
+                self.secs[index].script_name_primary = earlier;
                 if earlier {
-                    self.secs[previous.index()].script_name_primary = false;
+                    self.secs[previous].script_name_primary = false;
                     *self.by_name.get_mut(name).unwrap() = index;
                 }
                 index
             }
             _ => self.get_sec(name, flags, sh_type),
         };
-        self.secs[index.index()].script_command = std::num::NonZeroU32::new(command as u32 + 1);
+        self.secs[index].script_command = std::num::NonZeroU32::new(command as u32 + 1);
         self.by_command.insert(command, index);
         index
     }
@@ -489,7 +489,7 @@ impl OutSecs {
         // Ordinary tables favor read-only hits; wide tables amortize entries.
         if self.by_name.len() < 256
             && let Some(&index) = self.by_name.get(name)
-            && (self.secs[index.index()].sh_type == SHT_NOTE) == (sh_type == SHT_NOTE)
+            && (self.secs[index].sh_type == SHT_NOTE) == (sh_type == SHT_NOTE)
         {
             return index;
         }
@@ -506,11 +506,11 @@ impl OutSecs {
                 return index;
             }
         };
-        if (self.secs[index.index()].sh_type == SHT_NOTE) != (sh_type == SHT_NOTE) {
+        if (self.secs[index].sh_type == SHT_NOTE) != (sh_type == SHT_NOTE) {
             if !lld {
                 return self.note_class(name, flags, sh_type);
             }
-            self.secs[index.index()].sh_type = SHT_PROGBITS;
+            self.secs[index].sh_type = SHT_PROGBITS;
         }
         index
     }
@@ -535,7 +535,7 @@ impl OutSecs {
         if self
             .by_name
             .get(name)
-            .is_some_and(|id| self.secs[id.index()].script_command.is_some())
+            .is_some_and(|id| self.secs[*id].script_command.is_some())
         {
             if let Some(index) = self.secs.iter().position(|section| {
                 section.name.as_ref() == name && section.backend_metadata.produced()
@@ -929,7 +929,7 @@ pub fn lld_empty_header(
     made: &[LinkerMade],
     script: &bald_script_sections::Sections,
 ) {
-    let output = &outsecs[plan.out_sec.index()];
+    let output = &outsecs[plan.out_sec];
     if output.size != 0
         || !plan
             .items
@@ -949,7 +949,7 @@ pub fn lld_empty_header(
         })
         .max_by_key(|section| section.script_index())
         .map_or(SHF_ALLOC, |section| section.flags & (SHF_ALLOC | SHF_WRITE));
-    let output = &mut outsecs[plan.out_sec.index()];
+    let output = &mut outsecs[plan.out_sec];
     let Some(description) = output_description(script, output) else {
         return;
     };
@@ -980,7 +980,7 @@ pub fn update_output(
 ) {
     update_output_size(
         plan,
-        &mut outsecs[plan.out_sec.index()],
+        &mut outsecs[plan.out_sec],
         size,
         made,
         relocatable,

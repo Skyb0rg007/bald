@@ -168,13 +168,13 @@ impl Bins {
         let mut bins = 0usize;
         for (rank, output) in outputs.iter().enumerate() {
             ranks[output.index()] = rank as u32;
-            let count = (outsecs[output.index()].size >> SHIFT) as usize + 1;
+            let count = (outsecs[*output].size >> SHIFT) as usize + 1;
             runs.push((bins, count));
             bins += count;
         }
         let bin = |call: &Call| {
             let (first, count) = runs[ranks[call.out_sec.index()] as usize];
-            let offset = call.site.wrapping_sub(outsecs[call.out_sec.index()].addr);
+            let offset = call.site.wrapping_sub(outsecs[call.out_sec].addr);
             first + ((offset >> SHIFT) as usize).min(count - 1)
         };
         let mut bases = Vec::with_capacity(by_file.len() + 1);

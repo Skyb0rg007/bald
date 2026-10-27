@@ -686,7 +686,7 @@ pub fn write_eh_frame<'link>(
     let Some(eh_sec) = layout.eh_sec else {
         return Ok(());
     };
-    let osec = &layout.outsecs[eh_sec.index()];
+    let osec = &layout.outsecs[eh_sec];
     if layout.eh.base.saturating_add(layout.eh.size) > osec.size {
         bail!(
             ".eh_frame plan requires {:#x} bytes at {:#x}, but its output section has {:#x}",
@@ -812,7 +812,7 @@ pub fn write_eh_frame<'link>(
     let Some(hdr_sec) = layout.eh_hdr_sec else {
         return Ok(());
     };
-    let hdr = &layout.outsecs[hdr_sec.index()];
+    let hdr = &layout.outsecs[hdr_sec];
     let width = if layout.eh.wide_hdr { 8 } else { 4 };
     let header_size = fde_table
         .len()

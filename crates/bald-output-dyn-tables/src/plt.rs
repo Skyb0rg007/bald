@@ -32,27 +32,27 @@ pub fn write(
     layout: PltLayout<'_>,
 ) -> Result<()> {
     if let Some(id) = layout.reserved_got_plt {
-        let got = &outsecs[id.index()];
+        let got = &outsecs[id];
         if got.sh_type != bald_elf_types::SHT_NOBITS {
             write_word(
                 out,
                 arch,
                 got.offset.get() as usize,
-                outsecs[layout.dynamic_sec.index()].addr,
+                outsecs[layout.dynamic_sec].addr,
             );
         }
     }
     let Some(sections) = layout.sections else {
         return Ok(());
     };
-    let plt = &outsecs[sections.code.index()];
-    let got_plt = &outsecs[sections.got.index()];
-    let rela_plt = &outsecs[sections.relocations.index()];
+    let plt = &outsecs[sections.code];
+    let got_plt = &outsecs[sections.got];
+    let rela_plt = &outsecs[sections.relocations];
     let symbols = PltSymbols {
         symbols: layout.symbols,
         dynsym_map: layout.dynsym_map,
     };
-    let dynamic_addr = outsecs[layout.dynamic_sec.index()].addr;
+    let dynamic_addr = outsecs[layout.dynamic_sec].addr;
     let ppc64_sections = bald_output_plt_ppc64::PltSections {
         plt,
         got_plt,

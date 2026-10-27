@@ -130,7 +130,7 @@ pub fn write_code_fill(
                 file.found
                     .iter()
                     .filter(|&&(sec, _, _)| jumbled[sec.index()])
-                    .map(|&(sec, off, size)| (layout.outsecs[sec.index()].offset + off, size, sec))
+                    .map(|&(sec, off, size)| (layout.outsecs[sec].offset + off, size, sec))
                     .collect()
             })
             .collect();
@@ -169,19 +169,19 @@ pub fn write_code_fill(
         }
     }
     for &(section, start, end) in layout.linker_contents {
-        let at = layout.outsecs[section.index()].offset.get() as usize;
+        let at = layout.outsecs[section].offset.get() as usize;
         veneer_spans.push((at + start as usize, at + end as usize));
     }
     // `BYTE(1) . = ALIGN(8);` in code: ld pads after the byte, so the no-ops
     // restart there rather than running under it.
     for write in layout.script_writes {
         if exec.get(write.out_sec.index()).is_some_and(|&e| e) && !write.pattern.is_empty() {
-            let at = (layout.outsecs[write.out_sec.index()].offset + write.offset).get() as usize;
+            let at = (layout.outsecs[write.out_sec].offset + write.offset).get() as usize;
             veneer_spans.push((at, at + write.len as usize));
         }
     }
     for map in layout.merge {
-        let section = &layout.outsecs[map.outsec.index()];
+        let section = &layout.outsecs[map.outsec];
         if section.inputs.merged() && section.flags & SHF_EXECINSTR != 0 {
             let frags = map.fragments();
             let start = frags.iter().map(|f| f.out_off).min().unwrap_or(0);
@@ -196,12 +196,12 @@ pub fn write_code_fill(
     // Only x86's no-ops vary in length; elsewhere the split changes nothing.
     if layout.image.incremental && matches!(layout.arch, Arch::X86_64 | Arch::X86) {
         let slotted = |section: OutputSectionId| {
-            exec[section.index()] && layout.outsecs[section.index()].name.starts_with(b".text")
+            exec[section.index()] && layout.outsecs[section].name.starts_with(b".text")
         };
         let ends = (per_file.iter().flat_map(|file| &file.found))
             .filter(|&&(section, _, size)| size > 0 && slotted(section))
             .map(|&(section, offset, size)| {
-                let at = layout.outsecs[section.index()].offset + offset;
+                let at = layout.outsecs[section].offset + offset;
                 let end = (at + bald_input_types::incremental_slot_of(size)).get() as usize;
                 (end, end)
             });
@@ -225,7 +225,7 @@ pub fn write_code_fill(
     let outsecs = &layout.outsecs;
     let veneer_spans = &veneer_spans;
     let fill_gap = |&(sec, offset, len): &(OutputSectionId, u64, u64)| {
-        let osec = &outsecs[sec.index()];
+        let osec = &outsecs[sec];
         let start = (osec.offset + offset).get() as usize;
         let end = (start + len as usize).min(out_len);
         let mut at = start;
@@ -276,8 +276,7 @@ fn jumbled_gaps(
     // chunk reach, as an offset in the section. Sections occupy disjoint
     // file ranges, so a chunk whose last section continues the one before
     // it holds no other.
-    let reach =
-        |s: OutputSectionId, at: FileOffset, size: u64| at - outsecs[s.index()].offset + size;
+    let reach = |s: OutputSectionId, at: FileOffset, size: u64| at - outsecs[s].offset + size;
     let summaries: Vec<(OutputSectionId, u64)> = chunks
         .par_iter()
         .map(|chunk| {
@@ -302,7 +301,7 @@ fn jumbled_gaps(
         });
     }
     let tail = |(section, at): (OutputSectionId, u64)| {
-        let size = outsecs[section.index()].size;
+        let size = outsecs[section].size;
         (size > at).then_some((section, at, size - at))
     };
     let mut gaps: Vec<Vec<_>> = chunks
@@ -311,7 +310,7 @@ fn jumbled_gaps(
         .map(|(chunk, mut current)| {
             let mut gaps = Vec::new();
             for &(at, size, s) in chunk.iter() {
-                let off = at - outsecs[s.index()].offset;
+                let off = at - outsecs[s].offset;
                 if current.is_none_or(|(section, _)| section != s) {
                     gaps.extend(current.and_then(tail));
                     current = Some((s, 0));
@@ -399,12 +398,12 @@ mod tests {
         let mut fills = Vec::new();
         let mut current: Option<(OutputSectionId, u64)> = None;
         for &(at, size, s) in pieces {
-            let off = at - outsecs[s.index()].offset;
+            let off = at - outsecs[s].offset;
             if current.is_none_or(|(section, _)| section != s) {
                 if let Some((section, at)) = current
-                    && outsecs[section.index()].size > at
+                    && outsecs[section].size > at
                 {
-                    fills.push((section, at, outsecs[section.index()].size - at));
+                    fills.push((section, at, outsecs[section].size - at));
                 }
                 current = Some((s, 0));
             }
@@ -415,9 +414,9 @@ mod tests {
             *at = (*at).max(off + size);
         }
         if let Some((section, at)) = current
-            && outsecs[section.index()].size > at
+            && outsecs[section].size > at
         {
-            fills.push((section, at, outsecs[section.index()].size - at));
+            fills.push((section, at, outsecs[section].size - at));
         }
         fills
     }

@@ -115,7 +115,7 @@ impl ObjSym {
             ObjSym::Bound(bound) => bound.value(outsecs),
             ObjSym::Sec { sec, off, .. }
             | ObjSym::Common { sec, off, .. }
-            | ObjSym::Output(sec, off) => outsecs[sec.index()].addr.wrapping_add(off),
+            | ObjSym::Output(sec, off) => outsecs[sec].addr.wrapping_add(off),
         })
     }
 }
@@ -617,7 +617,7 @@ impl Replayed {
             combined.data.append(&mut section.data);
             combined.bases.merged.append(&mut section.merged);
             for fill in section.fills {
-                if !outsecs[fill.out_sec.index()].is_nobits() {
+                if !outsecs[fill.out_sec].is_nobits() {
                     combined.fills.push(fill);
                 }
             }

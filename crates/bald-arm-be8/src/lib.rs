@@ -77,7 +77,7 @@ fn code_ranges(
         let Some(output) = placement.out_sec.output_section() else {
             continue;
         };
-        let base = outsecs[output.index()].offset + placement.offset;
+        let base = outsecs[output].offset + placement.offset;
         if value < end {
             ranges.push((
                 (base + value).get() as usize,

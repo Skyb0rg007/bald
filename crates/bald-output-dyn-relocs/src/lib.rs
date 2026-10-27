@@ -86,10 +86,10 @@ pub fn write_iplt(
     let Some(ifunc_sections) = layout.ifunc_sections else {
         return Ok(());
     };
-    let rela_plt = &layout.outsecs[rela_plt_sec.index()];
+    let rela_plt = &layout.outsecs[rela_plt_sec];
     let word_size = layout.arch.word_size();
     let stride = layout.arch.reloc_entry_size();
-    let igot = &layout.outsecs[ifunc_sections.igot.index()];
+    let igot = &layout.outsecs[ifunc_sections.igot];
     let mut offset = (rela_plt.offset + dynamic.plt_symbol_count as u64 * stride).get() as usize;
     for (index, &resolver) in layout.iplt_resolvers.iter().enumerate() {
         let relocation = Rela {
@@ -118,7 +118,7 @@ pub fn write_dynamic(
         }
         return Ok(());
     };
-    let rela_dyn = &layout.outsecs[rela_dyn_sec.index()];
+    let rela_dyn = &layout.outsecs[rela_dyn_sec];
     // DT_RELACOUNT reserves the relative prefix despite interleaved discovery.
     let stride = layout.arch.reloc_entry_size() as usize;
     let mut relative_offset = rela_dyn.offset.get() as usize;
@@ -267,7 +267,7 @@ fn write_ifunc_records(
         let Some(ifunc_sections) = layout.ifunc_sections else {
             return Ok(());
         };
-        let igot = &layout.outsecs[ifunc_sections.igot.index()];
+        let igot = &layout.outsecs[ifunc_sections.igot];
         // An ELFv1 slot is a descriptor (`R_PPC64_JMP_IREL`).
         let word_size = match layout.arch {
             Arch::Ppc64V1 => bald_elf_ppc64::V1_DESCRIPTOR,
@@ -859,7 +859,7 @@ pub fn write_relr(
     };
     // Entries are machine words: four bytes in an ELFCLASS32 image.
     let size = layout.arch.word_size();
-    let section = &layout.outsecs[relr_sec.index()];
+    let section = &layout.outsecs[relr_sec];
     let (need, have) = (words.len() as u64 * size, section.size);
     if need > have {
         bail!("internal error: .relr.dyn needs {need:#x} bytes but has {have:#x}");

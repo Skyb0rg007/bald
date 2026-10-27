@@ -92,7 +92,7 @@ pub fn plan<'link>(
             let Some(out) = placement.out_sec.output_section() else {
                 continue;
             };
-            if view.outsecs[out.index()].flags & SHF_WRITE != 0 {
+            if view.outsecs[out].flags & SHF_WRITE != 0 {
                 continue;
             }
             sections.push((out, placement.offset, id));
@@ -137,7 +137,7 @@ pub fn plan<'link>(
         else {
             continue;
         };
-        let next_addr = view.outsecs[out.index()].addr + next_offset;
+        let next_addr = view.outsecs[out].addr + next_offset;
         let target = |sym, addend| {
             bald_branch_chain::resolved_target(
                 files,

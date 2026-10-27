@@ -30,10 +30,10 @@ pub fn build_load_segments(
     if !scripted {
         for (pos, &i) in order.iter().enumerate() {
             // Non-alloc sections (a strict suffix, by rank) join no segment.
-            if outsecs[i.index()].flags & SHF_ALLOC == 0 {
+            if outsecs[i].flags & SHF_ALLOC == 0 {
                 continue;
             }
-            let perm = match outsecs[i.index()].perm() {
+            let perm = match outsecs[i].perm() {
                 PF_R if !rosegment => PF_R | PF_X,
                 p => p,
             };
@@ -49,7 +49,7 @@ pub fn build_load_segments(
             }
             // A section placed by hand starts its own LOAD segment even when
             // its permissions match the previous one.
-            let name = &outsecs[i.index()].name;
+            let name = &outsecs[i].name;
             let placed = section_start
                 .iter()
                 .any(|(n, _)| n.as_bytes() == name.as_ref());
@@ -62,7 +62,7 @@ pub fn build_load_segments(
             // zero-filled tail (`.ldata` after `.bss`).
             let after_bss = segments.last().is_some_and(|seg| {
                 let prev = &outsecs[order[seg.last].index()];
-                prev.is_nobits() && prev.flags & SHF_TLS == 0 && !outsecs[i.index()].is_nobits()
+                prev.is_nobits() && prev.flags & SHF_TLS == 0 && !outsecs[i].is_nobits()
             });
             match segments.last_mut() {
                 Some(seg) if seg.flags == perm && !placed && !resumes && !after_bss => {
@@ -146,7 +146,7 @@ pub fn header_indices(outsecs: &[OutputSection], order: &[OutputSectionId]) -> V
     };
     let mut by_addr: Vec<(u64, u64, u32)> = order
         .iter()
-        .map(|&s| (&outsecs[s.index()], indices[s.index()]))
+        .map(|&s| (&outsecs[s], indices[s.index()]))
         .filter(|(o, _)| o.flags & SHF_ALLOC != 0)
         .map(|(o, index)| (o.addr, o.size, index))
         .collect();
@@ -179,7 +179,7 @@ fn single_header_index(
 ) -> u32 {
     let (mut below, mut above, mut containing, mut overflowing) = (None, None, None, None);
     for &id in order {
-        let s = &outsecs[id.index()];
+        let s = &outsecs[id];
         if s.flags & SHF_ALLOC == 0 {
             continue;
         }
@@ -230,18 +230,18 @@ pub fn removed_section_neighbour(
         matches!(command, bald_script_sections::Command::Output(os) if os.name.as_bytes() == name)
     })?;
     let after = |s: &OutputSectionId| {
-        outsecs[s.index()]
+        outsecs[*s]
             .script_index()
             .is_some_and(|index| index > command)
     };
-    let alloc = |s: &&OutputSectionId| outsecs[s.index()].flags & SHF_ALLOC != 0;
+    let alloc = |s: &&OutputSectionId| outsecs[**s].flags & SHF_ALLOC != 0;
     let split = order.iter().position(after).unwrap_or(order.len());
     let prev = order[..split].iter().rev().find(alloc).copied();
     let next = order[split..].iter().find(alloc).copied();
     let (Some(prev), Some(next)) = (prev, next) else {
         return prev.or(next);
     };
-    let (p, n) = (&outsecs[prev.index()], &outsecs[next.index()]);
+    let (p, n) = (&outsecs[prev], &outsecs[next]);
     let differ = |flag: u64| (p.flags ^ n.flags) & flag != 0;
     let earlier = if (p.sh_type == SHT_NOBITS) != (n.sh_type == SHT_NOBITS) || differ(SHF_TLS) {
         true
@@ -270,7 +270,7 @@ pub fn drop_empty_sections(
     keep_inputs: bool,
     fed: impl FnOnce() -> (Vec<bool>, Vec<bool>),
 ) {
-    if order.iter().all(|s| outsecs[s.index()].size != 0) {
+    if order.iter().all(|s| outsecs[*s].size != 0) {
         return;
     }
     // Which sections inputs feed is a walk over every input section's
@@ -281,7 +281,7 @@ pub fn drop_empty_sections(
     let fed = || fed_cell.get_or_init(|| fed_fn.take().expect("computed once")());
     let replacing = script.filter(|sc| sc.insert().is_none());
     let kept = |s: OutputSectionId| {
-        let o = &outsecs[s.index()];
+        let o = &outsecs[s];
         let inputs = || fed().0.get(s.index()).copied().unwrap_or(false);
         // LLD retains zero-size input sections, including their symbol identity.
         if keep_inputs
@@ -325,7 +325,7 @@ pub fn drop_empty_sections(
         }
     };
     order.retain(|&s| {
-        outsecs[s.index()].size != 0 || named.get(s.index()).copied().unwrap_or(false) || kept(s)
+        outsecs[s].size != 0 || named.get(s.index()).copied().unwrap_or(false) || kept(s)
     });
 }
 
@@ -381,7 +381,7 @@ pub fn validate_section_addresses(
         .iter()
         .copied()
         .filter(|&i| {
-            let section = &outsecs[i.index()];
+            let section = &outsecs[i];
             section.flags & SHF_ALLOC != 0
                 && section.size != 0
                 // A TLS NOBITS section is a thread-block image, not a range
@@ -393,7 +393,7 @@ pub fn validate_section_addresses(
     // that first, and names the later section first.
     let mut loaded: Vec<&OutputSection> = placed
         .iter()
-        .map(|&i| &outsecs[i.index()])
+        .map(|&i| &outsecs[i])
         .filter(|section| !section.is_nobits())
         .collect();
     loaded.sort_by_key(|section| section.lma);
@@ -412,10 +412,10 @@ pub fn validate_section_addresses(
             )));
         }
     }
-    placed.sort_by_key(|section| outsecs[section.index()].addr);
+    placed.sort_by_key(|section| outsecs[*section].addr);
     // Two sections starting at one address are overlays, hand-written or
     // not, and ld then checks no addresses at all.
-    let addr = |section: &OutputSectionId| outsecs[section.index()].addr;
+    let addr = |section: &OutputSectionId| outsecs[*section].addr;
     if placed
         .windows(2)
         .any(|pair| addr(&pair[0]) == addr(&pair[1]))
@@ -424,7 +424,7 @@ pub fn validate_section_addresses(
     }
     let overlay_of = |section: OutputSectionId| -> Option<u32> {
         script
-            .and_then(|sc| sc.output(&outsecs[section.index()].name))
+            .and_then(|sc| sc.output(&outsecs[section].name))
             .and_then(|os| os.overlay)
     };
     for pair in placed.windows(2) {
@@ -451,12 +451,9 @@ pub fn validate_section_addresses(
 /// template — with nothing else between them, or ld's "TLS sections are not
 /// adjacent". Only a script can arrange otherwise.
 pub fn validate_tls_adjacent(outsecs: &[OutputSection], order: &[OutputSectionId]) -> Result<()> {
-    let placed = order
-        .iter()
-        .map(|section| &outsecs[section.index()])
-        .filter(|s| {
-            s.flags & SHF_ALLOC != 0 && (s.size != 0 || s.flags & SHF_TLS != 0 && s.inputs.any())
-        });
+    let placed = order.iter().map(|section| &outsecs[*section]).filter(|s| {
+        s.flags & SHF_ALLOC != 0 && (s.size != 0 || s.flags & SHF_TLS != 0 && s.inputs.any())
+    });
     let is_tls = |s: &&OutputSection| s.flags & SHF_TLS != 0;
     let mut tail = placed.clone().skip_while(|s| !is_tls(s));
     let Some(mut previous) = tail.next() else {
@@ -600,7 +597,7 @@ pub fn note_groups(
 ) -> Vec<(usize, usize, u64)> {
     let mut groups: Vec<(usize, usize, u64)> = Vec::new();
     for (pos, &i) in order.iter().enumerate() {
-        let osec = &outsecs[i.index()];
+        let osec = &outsecs[i];
         if osec.sh_type != SHT_NOTE || osec.flags & SHF_ALLOC == 0 || osec.size == 0 {
             continue;
         }

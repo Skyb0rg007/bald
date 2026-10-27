@@ -399,7 +399,7 @@ pub fn write(
         })
         .collect::<Result<Vec<_>>>()?;
     starts.extend(plan.synthetic.iter().enumerate().map(|(index, fde)| {
-        let start = outsecs[fde.section.index()].addr + fde.offset;
+        let start = outsecs[fde.section].addr + fde.offset;
         (start, plan.fdes.len() + index)
     }));
     starts.par_sort_unstable();

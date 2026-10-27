@@ -34,9 +34,7 @@ pub fn events(
         |ci: usize| matches!(&commands[ci], Command::Output(o) if o.overwrite_orphan);
     let present_orphans: Vec<usize> = order
         .iter()
-        .filter_map(|section| {
-            output_command(&outsecs[section.index()]).filter(|&ci| overwrite_orphan(ci))
-        })
+        .filter_map(|section| output_command(&outsecs[*section]).filter(|&ci| overwrite_orphan(ci)))
         .collect();
     let mut late_orphans = Vec::new();
     // Each INSERT's commands run where it puts them; a script that replaces
@@ -61,7 +59,7 @@ pub fn events(
             order
                 .iter()
                 .rposition(|section| {
-                    let output = &outsecs[section.index()];
+                    let output = &outsecs[*section];
                     output.flags & SHF_ALLOC != 0
                         && output_command(output).is_some_and(|command| range.contains(&command))
                 })
@@ -70,7 +68,7 @@ pub fn events(
                     order
                         .iter()
                         .rposition(|section| {
-                            let output = &outsecs[section.index()];
+                            let output = &outsecs[*section];
                             if insert.section.is_empty() {
                                 output.flags & SHF_ALLOC != 0 && output_command(output).is_none()
                             } else {

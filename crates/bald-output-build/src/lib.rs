@@ -287,7 +287,7 @@ pub fn apply_compressed_sections(
     // it shrank), so anchor the cursor there and re-place the rest.
     let mut cursor: Option<u64> = None;
     for &i in order {
-        let osec = &mut outsecs[i.index()];
+        let osec = &mut outsecs[i];
         if osec.flags & SHF_ALLOC != 0 {
             continue;
         }
@@ -537,7 +537,7 @@ pub fn build_jobs<'link>(
         .filter(|&i| totals[i] > 0)
         .map(OutputSectionId::from_usize_unchecked)
         .collect();
-    order.sort_unstable_by_key(|&section| layout.outsecs[section.index()].offset);
+    order.sort_unstable_by_key(|&section| layout.outsecs[section].offset);
     let mut spans: Vec<JobSpan> = Vec::with_capacity(order.len());
     // Per-outsec base slot; unreached sections keep 0 and are never scattered.
     let mut base = vec![0u32; nsec];
@@ -580,7 +580,7 @@ pub fn build_jobs<'link>(
     let mut jobs = UninitVec::<Job>::new(total_jobs);
     let job_out = jobs.writer();
     let make_job = |file_index: usize, staged: StagedJob| -> Job {
-        let output_section = &layout.outsecs[staged.outsec.index()];
+        let output_section = &layout.outsecs[staged.outsec];
         let section_index = staged.shndx.index();
         let section = InputSectionId::new(
             bald_input_types::FileId::from_usize_unchecked(file_index),
@@ -650,7 +650,7 @@ fn build_sparse_jobs(
                 let Some(output_id) = placement.out_sec.output_section() else {
                     continue;
                 };
-                let output = &layout.outsecs[output_id.index()];
+                let output = &layout.outsecs[output_id];
                 let input = InputSectionId::from_usize_unchecked(fi, si);
                 if section.sh_type == SHT_NOBITS
                     || section.sh_size == 0
@@ -701,7 +701,7 @@ fn build_sparse_jobs(
     // exactly as in the dense prefix/scatter path.
     grouped.par_sort_unstable_by_key(|(output, job)| {
         (
-            layout.outsecs[output.index()].offset,
+            layout.outsecs[*output].offset,
             output.index(),
             job.section.file().index(),
             job.section.section().index(),

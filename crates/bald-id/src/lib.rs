@@ -51,6 +51,42 @@ macro_rules! define_u32_id {
     };
 }
 
+/// Index slices and vectors of `$element` by `$id` (which has an `index`
+/// method), so `table[id]` names its key type and an ID of another table
+/// does not compile. Invoke it in the crate defining `$id` or `$element`.
+/// Integer indexing stays available for positional loops.
+#[macro_export]
+macro_rules! id_indexes {
+    ($id:ty => $element:ty) => {
+        impl ::std::ops::Index<$id> for [$element] {
+            type Output = $element;
+            #[inline(always)]
+            fn index(&self, id: $id) -> &$element {
+                &self[id.index()]
+            }
+        }
+        impl ::std::ops::IndexMut<$id> for [$element] {
+            #[inline(always)]
+            fn index_mut(&mut self, id: $id) -> &mut $element {
+                &mut self[id.index()]
+            }
+        }
+        impl ::std::ops::Index<$id> for ::std::vec::Vec<$element> {
+            type Output = $element;
+            #[inline(always)]
+            fn index(&self, id: $id) -> &$element {
+                &self[id.index()]
+            }
+        }
+        impl ::std::ops::IndexMut<$id> for ::std::vec::Vec<$element> {
+            #[inline(always)]
+            fn index_mut(&mut self, id: $id) -> &mut $element {
+                &mut self[id.index()]
+            }
+        }
+    };
+}
+
 /// A `u32` that is never `u32::MAX`. `Option<NonMaxU32>` keeps four bytes,
 /// as the `u32::MAX` sentinel did, but a reader must decide the `None` case
 /// instead of indexing with the sentinel. The value is stored inverted, so

@@ -34,20 +34,18 @@ impl Bound {
     pub fn value(self, outsecs: &[OutputSection]) -> u64 {
         match self {
             Self::Base(base) => base,
-            Self::Start(section) => outsecs[section.index()].addr,
+            Self::Start(section) => outsecs[section].addr,
             Self::Stop(section) => {
-                let section = &outsecs[section.index()];
+                let section = &outsecs[section];
                 section.addr + section.size
             }
             Self::BssStart => match named(outsecs, b".bss") {
-                Some(section) => outsecs[section.index()].addr,
+                Some(section) => outsecs[section].addr,
                 None => Self::FileBackedEnd.value(outsecs),
             },
-            Self::FileBackedEnd | Self::ExecEnd | Self::ImageEnd => {
-                self.last(outsecs).map_or(0, |section| {
-                    outsecs[section.index()].addr + outsecs[section.index()].size
-                })
-            }
+            Self::FileBackedEnd | Self::ExecEnd | Self::ImageEnd => self
+                .last(outsecs)
+                .map_or(0, |section| outsecs[section].addr + outsecs[section].size),
         }
     }
 

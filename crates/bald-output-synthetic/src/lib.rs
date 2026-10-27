@@ -174,7 +174,7 @@ fn write_debug_blobs(out: &mut [u8], outsecs: &[OutputSection], debug_blobs: &[D
     // zlib stream) was assembled before the write; drop it in verbatim. The
     // section carries no copy jobs, so this is the only writer of its bytes.
     for blob in debug_blobs {
-        let off = outsecs[blob.section.index()].offset.get() as usize;
+        let off = outsecs[blob.section].offset.get() as usize;
         copy_bytes(&mut out[off..off + blob.bytes.len()], &blob.bytes);
     }
 }
@@ -186,8 +186,8 @@ fn write_iplt(out: &mut [u8], layout: IpltLayout<'_>) -> Result<(), Elf32RangeEr
     // (crt processes them) or .rela.dyn for a dynamic/PIE link (ld.so does);
     // the latter is emitted in write_dynamic.
     let sections = layout.sections;
-    let iplt = &layout.outsecs[sections.iplt.index()];
-    let igot = &layout.outsecs[sections.igot.index()];
+    let iplt = &layout.outsecs[sections.iplt];
+    let igot = &layout.outsecs[sections.igot];
     // ppc32's stubs are PLT entries; everyone else's fit in 16 bytes.
     let stride = if layout.arch == Arch::Ppc32 {
         bald_elf_ppc32::PLT_ENTRY_SIZE
@@ -364,7 +364,7 @@ fn write_iplt(out: &mut [u8], layout: IpltLayout<'_>) -> Result<(), Elf32RangeEr
             bald_elf_byteorder::write(out, slot_off, word as usize, big, resolver);
         }
         if let Some(rela_sec) = sections.rela_iplt {
-            let rela = &layout.outsecs[rela_sec.index()];
+            let rela = &layout.outsecs[rela_sec];
             let r = Rela {
                 r_offset: slot_addr,
                 r_info: r_irelative(layout.arch) as u64,
@@ -550,7 +550,7 @@ pub fn note_offset(
         .iter()
         .find(|(id, _, _)| *id == section)
         .map_or(0, |(_, start, _)| *start);
-    (outsecs[section.index()].offset + relative).get() as usize
+    (outsecs[section].offset + relative).get() as usize
 }
 
 fn write_notes(out: &mut [u8], layout: NoteLayout<'_>, own: &[(OutputSectionId, u64, u64)]) {
@@ -561,7 +561,7 @@ fn write_notes(out: &mut [u8], layout: NoteLayout<'_>, own: &[(OutputSectionId, 
     };
     // --- Merged .note.gnu.property contents.
     if let Some(properties) = layout.gnu_property
-        && !layout.outsecs[properties.section.index()].is_nobits()
+        && !layout.outsecs[properties.section].is_nobits()
     {
         let o = note_offset(layout.outsecs, own, properties.section);
         write32(out, o, 4); // namesz "GNU\0"
@@ -592,7 +592,7 @@ fn write_notes(out: &mut [u8], layout: NoteLayout<'_>, own: &[(OutputSectionId, 
         }
     }
     if let Some(attributes) = layout.riscv_attributes
-        && !layout.outsecs[attributes.section.index()].is_nobits()
+        && !layout.outsecs[attributes.section].is_nobits()
     {
         let offset = note_offset(layout.outsecs, own, attributes.section);
         out[offset..offset + attributes.value.len()].copy_from_slice(attributes.value);
@@ -601,7 +601,7 @@ fn write_notes(out: &mut [u8], layout: NoteLayout<'_>, own: &[(OutputSectionId, 
     // --- Package metadata note: "FDO" plus the distribution's JSON,
     // NUL-terminated, which is the whole of what the note is.
     if let Some(package) = layout.package
-        && !layout.outsecs[package.section.index()].is_nobits()
+        && !layout.outsecs[package.section].is_nobits()
     {
         let o = note_offset(layout.outsecs, own, package.section);
         let json = package.value;
@@ -618,7 +618,7 @@ fn write_notes(out: &mut [u8], layout: NoteLayout<'_>, own: &[(OutputSectionId, 
     // --- Android memory-tagging note: "Android\0" and four bytes
     // saying which mode the loader should run this program in.
     if let Some(memtag) = layout.memtag
-        && !layout.outsecs[memtag.section.index()].is_nobits()
+        && !layout.outsecs[memtag.section].is_nobits()
     {
         let o = note_offset(layout.outsecs, own, memtag.section);
         write32(out, o, 8); // namesz "Android\0"
@@ -630,7 +630,7 @@ fn write_notes(out: &mut [u8], layout: NoteLayout<'_>, own: &[(OutputSectionId, 
 
     // --- Build-ID note header (descriptor filled after the file is complete).
     if let Some(build_id) = layout.build_id
-        && !layout.outsecs[build_id.section.index()].is_nobits()
+        && !layout.outsecs[build_id.section].is_nobits()
     {
         let o = note_offset(layout.outsecs, own, build_id.section);
         write32(out, o, 4); // namesz "GNU\0"
@@ -660,7 +660,7 @@ pub fn write_auxiliary(
     script_writes: &[ScriptWrite],
 ) -> anyhow::Result<()> {
     for relocations in emit_relocs {
-        let section = &outsecs[relocations.section.index()];
+        let section = &outsecs[relocations.section];
         let start = section.offset.get() as usize;
         let narrowed: Vec<Rel32>;
         let narrowed_rela: Vec<Rela32>;
@@ -691,7 +691,7 @@ pub fn write_auxiliary(
     }
 
     for write in script_writes {
-        let section = &outsecs[write.out_sec.index()];
+        let section = &outsecs[write.out_sec];
         if section.is_nobits() || write.pattern.is_empty() {
             continue;
         }

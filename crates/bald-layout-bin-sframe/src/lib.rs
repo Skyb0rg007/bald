@@ -44,7 +44,7 @@ pub fn merge(
     for input in &inputs {
         placements[input.file().index()][input.section().index()].out_sec = DROPPED;
     }
-    let osec = &mut outsecs.secs[output.index()];
+    let osec = &mut outsecs.secs[output];
     osec.align = 8;
     osec.size = plan.size();
     Ok(Some(MetadataSection::new(output, plan)))

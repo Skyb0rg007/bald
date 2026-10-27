@@ -303,7 +303,7 @@ pub fn layout(
         grouped[s] = true;
     }
     for index in order {
-        let o = &mut outsecs[index.index()];
+        let o = &mut outsecs[*index];
         if o.flags & SHF_ALLOC != 0 && !grouped[index.index()] {
             if o.size != 0 && !o.is_nobits() {
                 offset = congruent(offset, o.addr, page);
