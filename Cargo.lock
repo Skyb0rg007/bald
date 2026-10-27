@@ -3623,6 +3623,7 @@ dependencies = [
  "bald-elf-types",
  "bald-error",
  "bald-input-types",
+ "bald-riscv-isa-implications",
 ]
 
 [[package]]
@@ -11878,6 +11879,10 @@ version = "1.0.0"
 dependencies = [
  "bald-elf-types",
 ]
+
+[[package]]
+name = "bald-riscv-isa-implications"
+version = "1.0.0"
 
 [[package]]
 name = "bald-run-wrapper"
