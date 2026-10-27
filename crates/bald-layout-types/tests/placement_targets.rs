@@ -1,5 +1,6 @@
 //! Layout field-grouping guard and placement-target identities.
 
+use bald_comdat_twins::index::TwinIndex;
 use bald_got_types::{GotEntry, GotTable, GotTarget};
 use bald_input_types::{GlobalId, InputSectionId, SectionRelocationId};
 use bald_layout_merge_types::OutputSectionId;
@@ -58,7 +59,12 @@ fn grouping_adds_at_most_two_words_to_the_flat_layout() {
         + std::mem::size_of::<Vec<(bald_input_types::DynamicSymbolId, bald_elf_abi::Sym)>>() // sparc_registers
         + std::mem::size_of::<DynamicPlt>()
         - std::mem::size_of::<Option<PltSections>>()
-        - std::mem::size_of::<rustc_hash::FxHashSet<InputSectionId>>(); // icf_folded
+        - std::mem::size_of::<rustc_hash::FxHashSet<InputSectionId>>() // icf_folded
+        + std::mem::size_of::<Vec<(Vec<u8>, usize)>>() // dynamic script_dso_definitions
+        + std::mem::size_of::<u16>() // target.output_machine
+        // debug_twins became a per-file lazy COMDAT twin index
+        + std::mem::size_of::<std::sync::OnceLock<TwinIndex<'static>>>()
+        - std::mem::size_of::<std::sync::OnceLock<FxHashMap<InputSectionId, InputSectionId>>>();
     assert!(
         std::mem::size_of::<Layout<'static>>()
             <= FLAT_LAYOUT_SIZE + 2 * std::mem::size_of::<usize>(),
