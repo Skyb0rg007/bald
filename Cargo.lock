@@ -3994,6 +3994,7 @@ name = "bald-layout-control"
 version = "1.0.0"
 dependencies = [
  "anyhow",
+ "bald-elf-types",
 ]
 
 [[package]]

@@ -58,7 +58,7 @@ fn fixed_vma_keeps_frontend_memory_eligibility_and_explicit_region_controls() {
                                 provided_symbols: &Default::default(),
                                 base: 0x400000,
                                 page: 4096,
-                                separate_code: false,
+                                segments: bald_layout_placement::SegmentRules::gnu(false),
                                 headerless: false,
                                 load_headers: false,
                                 always_made: &[],

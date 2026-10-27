@@ -1,3 +1,4 @@
+use bald_elf_types::{PF_W, PF_X};
 use bald_input_types::InputSectionId;
 use bald_layout_merge_types::{MergeMapId, OutputSectionId};
 use rustc_hash::FxHashMap;
@@ -605,6 +606,53 @@ impl Deletions {
         }
         out.extend_from_slice(&input[pos..]);
         std::borrow::Cow::Owned(out)
+    }
+}
+
+/// Where a script's LOAD segments end besides ld's page and address rules.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SegmentRules {
+    /// Code gets LOAD segments of its own (`-z separate-code`).
+    pub separate_code: bool,
+    /// Run as ld.lld: a segment also ends where a section's permissions are
+    /// incompatible with its first section's.
+    pub lld: Option<LldSegments>,
+}
+
+impl SegmentRules {
+    /// GNU ld's rules: no segment ends for permissions alone.
+    pub fn gnu(separate_code: bool) -> Self {
+        Self {
+            separate_code,
+            lld: None,
+        }
+    }
+}
+
+/// ld.lld's permission rule for segments.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct LldSegments {
+    /// `--rosegment` (the default): read-only data does not share code's
+    /// segment. `--no-rosegment` lets a read-only section join an
+    /// executable one, and the reverse.
+    pub rosegment: bool,
+}
+
+impl LldSegments {
+    /// The rule when run as ld.lld (`lld`), else none.
+    pub fn when(lld: bool, rosegment: bool) -> Option<Self> {
+        lld.then_some(Self { rosegment })
+    }
+
+    /// Whether lld starts a new LOAD for a section of permissions `next`
+    /// in one whose first section has `lead` (lld's `incompatible`; every
+    /// bald section is readable, so `--no-xosegment` changes nothing).
+    pub fn breaks(self, lead: u32, next: u32) -> bool {
+        let mut incompatible = lead ^ next;
+        if next & PF_W == 0 && !self.rosegment {
+            incompatible &= !PF_X;
+        }
+        incompatible != 0
     }
 }
 

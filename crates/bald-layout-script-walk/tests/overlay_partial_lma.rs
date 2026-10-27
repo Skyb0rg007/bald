@@ -41,7 +41,7 @@ fn partial_overlay_load_addresses_follow_each_frontend_phase() {
                     provided_symbols: &Default::default(),
                     base: 0x400000,
                     page: 4096,
-                    separate_code: false,
+                    segments: bald_layout_placement::SegmentRules::gnu(false),
                     headerless,
                     load_headers: false,
                     always_made: &[],

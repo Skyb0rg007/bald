@@ -947,7 +947,7 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
                 bald_layout_script_segments::SegmentPolicy {
                     headerless: self.inputs.layout.headerless,
                     page: self.inputs.layout.page,
-                    separate_code: self.inputs.layout.separate_code,
+                    rules: self.inputs.layout.segments,
                     load_headers: self.inputs.layout.load_headers,
                     script: self.inputs.layout.sections,
                     regions: &self.regions,
