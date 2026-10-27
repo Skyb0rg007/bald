@@ -391,6 +391,10 @@ pub fn declared_phdrs(inputs: &DeclaredPhdrInputs<'_>) -> Result<(Vec<Phdr>, Vec
             },
             p_align: match d.p_type {
                 PT_LOAD => page.max(align),
+                // lld aligns a segment to its widest member, the headers
+                // included: the table to the word, the ELF header to 1.
+                _ if lld && d.phdrs => align.max(arch.word_size()),
+                _ if lld && d.filehdr => align.max(1),
                 _ if align == 0 => {
                     if lld {
                         0

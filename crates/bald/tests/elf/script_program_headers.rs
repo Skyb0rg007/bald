@@ -279,3 +279,54 @@ fn script_layouts_follow_omagic_and_nmagic_segments() {
         }
     }
 }
+
+/// A declared segment holding the program-header table (`PHDRS`) takes the
+/// table's alignment, the word, and one holding the ELF header
+/// (`FILEHDR`) at least 1: lld aligns a segment to its widest member, the
+/// headers included, and GNU ld gives both the word. Run as ld.lld, bald
+/// wrote 0 for both.
+#[test]
+fn declared_header_segments_take_the_headers_alignment() {
+    if !x86_64_host() {
+        return;
+    }
+    let mut t = TestDir::new();
+    let obj = t.obj("p.s", PROGRAM, &[]);
+    let script = write_file(
+        &t,
+        "phdrs.ld",
+        "PHDRS { hdr PT_PHDR PHDRS; ehdr PT_NOTE FILEHDR; interp PT_INTERP;\n\
+         text PT_LOAD FILEHDR PHDRS; data PT_LOAD; dyn PT_DYNAMIC; }\n\
+         SECTIONS { . = SIZEOF_HEADERS; .interp : { *(.interp) } :text :interp\n\
+         .text : { *(.text) } :text .rodata : { *(.rodata) } :text\n\
+         . = ALIGN(0x1000); .data : { *(.data) } :data .dynamic : { *(.dynamic) } :data :dyn }\n",
+    );
+    let loader = "/lib64/ld-linux-x86-64.so.2";
+    let args = [
+        "-pie",
+        "--dynamic-linker",
+        loader,
+        "-T",
+        script.to_str().unwrap(),
+    ];
+    let aligns = |image: &Path| -> Vec<(String, u64)> {
+        (phdrs(image).into_iter())
+            .filter(|p| matches!(p.kind.as_str(), "PHDR" | "NOTE"))
+            .map(|p| (p.kind, p.align))
+            .collect()
+    };
+    let mut cases = vec![(Linker::BaldLld, Linker::Lld, 1)];
+    if system_ld().is_some() {
+        cases.push((Linker::Bald, Linker::GnuLd, 8));
+    }
+    for (ours, reference, filehdr) in cases {
+        let expected = vec![("PHDR".to_owned(), 8), ("NOTE".to_owned(), filehdr)];
+        link(&t, reference, &args, &[&obj], "theirs");
+        assert_eq!(aligns(&t.path("theirs")), expected, "{reference:?}");
+        link(&t, ours, &args, &[&obj], "ours");
+        assert_eq!(aligns(&t.path("ours")), expected, "{ours:?}");
+        if Path::new(loader).exists() {
+            assert_eq!(run(&t.path("ours")).status.code(), Some(7), "{ours:?}");
+        }
+    }
+}
