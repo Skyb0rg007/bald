@@ -585,6 +585,22 @@ pub fn tls_layout(outsecs: &[OutputSection], arch: Arch, page: u64) -> (Option<T
     (Some(tls), tp_addr)
 }
 
+/// Whether the image has a PT_PHDR (given a LOAD maps the headers). GNU ld
+/// writes one only beside PT_INTERP (`_bfd_elf_map_sections_to_segments`):
+/// a shared library or a static PIE has none. lld writes one for every
+/// image whose headers it loads, a static executable's too, and `-N`/`-n`
+/// load none. Nothing needs it there: glibc takes a library's or a static
+/// PIE's load bias from its mapping or `_DYNAMIC`, and the kernel finds
+/// AT_PHDR from `e_phoff` in the LOAD that maps it.
+pub fn has_phdr_header(
+    interp: bool,
+    lld: bool,
+    magic: bald_args_elf::Magic,
+    headerless: bool,
+) -> bool {
+    interp || (lld && magic == bald_args_elf::Magic::Normal && !headerless)
+}
+
 /// Runs of allocated notes that share one PT_NOTE, as index ranges into the
 /// section order.
 ///

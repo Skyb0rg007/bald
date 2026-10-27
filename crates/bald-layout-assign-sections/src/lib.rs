@@ -29,8 +29,8 @@ use bald_layout_script_pass as script;
 use bald_layout_script_state::{ObjSym, ScriptLayoutInputs, ScriptSymbols};
 use bald_layout_script_types::{EhFrames, OutSecs, ScriptDataSite, ScriptDot, ScriptWrite};
 use bald_layout_segments::{
-    build_load_segments, note_groups, tls_layout, validate_elf_program_header_count,
-    validate_section_addresses, validate_tls_adjacent,
+    build_load_segments, has_phdr_header, note_groups, tls_layout,
+    validate_elf_program_header_count, validate_section_addresses, validate_tls_adjacent,
 };
 use bald_layout_user_placement as user_placement;
 use bald_resolve_types::Resolution;
@@ -602,6 +602,7 @@ pub fn prepare<'link>(
         &script_plans,
         dyn_info.as_ref().and_then(|d| d.layout.interp_phdr),
     );
+    let phdr = has_phdr_header(interp_phdr.is_some(), opts.lld, opts.magic, opts.headerless);
     let attribute_phdrs = script::attribute_phdrs(&outsecs, arch);
     let fixed_extra_phdrs = opts.gnu_stack as u64
         + attribute_phdrs
@@ -613,8 +614,7 @@ pub fn prepare<'link>(
         + metadata.sframe.is_some() as u64
         + relro_phdr as u64
         + (arch.is_arm() && bald_arm_exidx::segment(&outsecs).is_some()) as u64
-        + if dyn_info.is_some() { 2 } else { interp_phdr.is_some() as u64 }
-        + interp_phdr.is_some() as u64;
+        + dyn_info.is_some() as u64 + interp_phdr.is_some() as u64 + phdr as u64;
     let mut extra_phdrs = opts
         .spare_program_headers
         .checked_add(fixed_extra_phdrs)
@@ -732,7 +732,7 @@ pub fn prepare<'link>(
             // GNU ld and lld give headers the script left out of every LOAD
             // no PT_PHDR, nor a slot for one (an interpreter needs them).
             let mut plan = assigned.plan;
-            let slot = dyn_info.is_some() && interp_phdr.is_none() && plan.phdrs.is_none();
+            let slot = phdr && interp_phdr.is_none() && plan.phdrs.is_none();
             let headers = (ehdr_size(arch), plan.headers_size);
             let unmapped = slot && header_segment(&plan.segments, headers.0, headers.1).is_none();
             plan.phnum -= u64::from(unmapped);
@@ -969,6 +969,7 @@ pub fn prepare<'link>(
                 page,
                 note_groups,
                 one_segment,
+                phdr,
                 phnum,
                 spare_program_headers,
                 segments,
