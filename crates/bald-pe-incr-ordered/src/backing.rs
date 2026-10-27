@@ -79,10 +79,9 @@ pub fn ensure(
         for entry in (0..u64::from(size)).step_by(28) {
             let at =
                 usize::try_from(base + entry).map_err(|_| "debug file offset exceeds usize")?;
-            let address = image
-                .read(at + 20, 4)
+            let rva = image
+                .read_u32(at + 20)
                 .ok_or("debug payload address is unreadable")?;
-            let rva = u32::from_le_bytes(address.as_ref().try_into().unwrap());
             if rva != 0 {
                 let pointer = updated
                     .file_offset(u64::from(rva))

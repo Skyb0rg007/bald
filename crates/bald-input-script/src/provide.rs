@@ -50,7 +50,8 @@ fn position(source: &ImplicitScript, assignment: AssignId) -> usize {
         .max(source.load_position + offset)
 }
 
-fn bound(name: &[u8]) -> bool {
+/// The GNU ld symbols that name a layout boundary of the image.
+pub fn bound(name: &[u8]) -> bool {
     matches!(
         name,
         b"_end"

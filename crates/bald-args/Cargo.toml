@@ -31,10 +31,10 @@ bald-args-spelling = { path = "../bald-args-spelling" }
 bald-args-parse-a = { path = "../bald-args-parse-a" }
 bald-args-parse-b = { path = "../bald-args-parse-b" }
 bald-args-parse-c = { path = "../bald-args-parse-c" }
-bald-elf-types = { path = "../bald-elf-types" }
 bald-version-script = { path = "../bald-version-script" }
 
 [dev-dependencies]
+bald-elf-types = { path = "../bald-elf-types" }
 bald-input-script = { path = "../bald-input-script" }
 bald-script = { path = "../bald-script" }
 bald-script-expr = { path = "../bald-script-expr" }

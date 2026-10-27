@@ -394,13 +394,6 @@ impl<'a> InputContext<'a> {
             .store(true, Ordering::Relaxed);
     }
 
-    /// Restore dependency reporting when a backend reuses a cached input ledger.
-    pub fn record_cached_dependency(&self, path: &Path) {
-        if self.record_dependencies {
-            self.dependencies.record(path);
-        }
-    }
-
     /// Record every file the cached link read as a dependency of this one:
     /// a null link or patch opens none of them, yet depends on them all.
     pub fn record_cached_dependencies(&self) {

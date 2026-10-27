@@ -570,10 +570,44 @@ const _: [(); 12] = [(); std::mem::size_of::<VersionRequirement>()];
 impl DynInfo {
     /// PLT entry address for a gidx (entry 0 is PLT0).
     pub fn plt_addr(&self, outsecs: &[OutputSection], gidx: GlobalId) -> Option<u64> {
+        let (section, offset) = self.plt_entry(gidx)?;
+        Some(outsecs[section.index()].addr + offset)
+    }
+
+    /// The section-relative PLT entry for a gidx.
+    pub fn plt_entry(&self, gidx: GlobalId) -> Option<(OutputSectionId, u64)> {
         let sections = self.layout.plt.entries()?;
         let entry = *self.metadata.plt_map.get(&gidx)?;
-        let sec = &outsecs[sections.code.index()];
-        Some(sec.addr + sections.entry_offset(entry.get() as u64))
+        Some((sections.code, sections.entry_offset(entry.get() as u64)))
+    }
+
+    /// The storage that defines an import in this image, section-relative:
+    /// the PLT entry its value publishes, else its COPY slot (an offset into
+    /// `.bss` or `.data.rel.ro` until symbol assignment rebases it). One
+    /// query serves every consumer that substitutes it for the import:
+    /// script reads and NOCROSSREFS ownership. LLD counts only storage that
+    /// replaced the import (COPY, canonical PLT); GNU ld any PLT entry. A
+    /// weak x86 executable import reached only by calls has no address.
+    pub fn link_storage(
+        &self,
+        gidx: GlobalId,
+        weak: bool,
+        section: impl Fn(&[u8]) -> Option<OutputSectionId>,
+    ) -> Option<(OutputSectionId, u64)> {
+        let metadata = &self.metadata;
+        let canonical = metadata.canonical_plts.contains(&gidx);
+        if let Some(entry) = self.plt_entry(gidx) {
+            let calls_only =
+                weak && !metadata.shared && matches!(metadata.arch, Arch::X86_64 | Arch::X86);
+            return (canonical || !(calls_only || metadata.lld)).then_some(entry);
+        }
+        let copy = metadata.copies.iter().find(|copy| copy.global == gidx)?;
+        let name: &[u8] = if copy.readonly {
+            b".data.rel.ro"
+        } else {
+            b".bss"
+        };
+        Some((section(name)?, copy.address))
     }
 }
 

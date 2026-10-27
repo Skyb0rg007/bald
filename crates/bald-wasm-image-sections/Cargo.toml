@@ -12,7 +12,7 @@ bald-binary-write = { path = "../bald-binary-write" }
 bald-wasm-binary = { path = "../bald-wasm-binary" }
 bald-wasm-compress = { path = "../bald-wasm-compress" }
 bald-wasm-const-expr = { path = "../bald-wasm-const-expr" }
-bald-wasm-image-patch = { path = "../bald-wasm-image-patch" }
+bald-wasm-patch = { path = "../bald-wasm-patch" }
 bald-wasm-object = { path = "../bald-wasm-object" }
 bald-wasm-options = { path = "../bald-wasm-options" }
 bald-wasm-wrap = { path = "../bald-wasm-wrap" }

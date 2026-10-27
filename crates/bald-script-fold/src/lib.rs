@@ -3,16 +3,6 @@
 use bald_script_expr::{ConstEnv, Expr, eval};
 use bald_script_operators::BinOp;
 
-/// Fold the constant parts of an expression into numbers, as ld's parser
-/// does: a node whose operands are all numbers becomes one, except `ALIGN`,
-/// `ABSOLUTE`, `NEXT` and the `DATA_SEGMENT` commands. It matters because a
-/// folded node then reads like any written number — an absolute address
-/// outside sections — where `LOG2CEIL` or a comparison left alone would
-/// yield a plain number.
-pub fn fold_constants(e: Expr) -> bald_error::Result<Expr> {
-    fold_constants_for(e, false)
-}
-
 pub fn fold_constants_for(e: Expr, lld: bool) -> bald_error::Result<Expr> {
     let fold = |e: Box<Expr>| fold_constants_for(*e, lld).map(Box::new);
     let e = match e {

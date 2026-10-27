@@ -10,7 +10,6 @@ fn spec(rank: u32, file: &str, pattern: &str) -> bald_script_sections::InputSpec
         keep: false,
         sort: Default::default(),
         pattern_sorts: vec![],
-        sort_none: false,
         file_sort: Default::default(),
         want_flags: 0,
         reject_flags: 0,

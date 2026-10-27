@@ -18,7 +18,6 @@ bald-gc-pre = { path = "../bald-gc-pre" }
 bald-input-types = { path = "../bald-input-types" }
 bald-layout-bin-merge-scan = { path = "../bald-layout-bin-merge-scan" }
 bald-link-lto = { path = "../bald-link-lto" }
-bald-lto = { path = "../bald-lto" }
 bald-pool-policy = { path = "../bald-pool-policy" }
 
 [lints]

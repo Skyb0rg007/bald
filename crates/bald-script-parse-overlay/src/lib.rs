@@ -100,6 +100,7 @@ pub fn parse<'a>(
         return Ok(());
     }
     members[0].addr = addr;
+    members[0].overlay_lead = true;
     members[0].at = at;
     // GNU OVERLAY defaults its run region to the requested load region.
     let run_region = if !parser.st.lld && trailer.region.is_none() {

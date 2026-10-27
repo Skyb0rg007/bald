@@ -286,7 +286,7 @@ pub fn drop_empty_sections(
             && (o.inputs != 0
                 || script.is_some_and(|sc| {
                     bald_layout_script_types::output_description(sc, o)
-                        .is_some_and(|description| description.overlay.is_some())
+                        .is_some_and(|description| description.overlay_lead)
                 }))
         {
             return true;

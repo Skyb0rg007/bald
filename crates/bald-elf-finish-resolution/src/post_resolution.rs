@@ -30,6 +30,7 @@ pub struct IcfOptions<'a> {
     pub exports_all: bool,
     pub version_script: Option<&'a bald_version_script::VersionScript>,
     pub dynamic_list: Option<&'a bald_version_script::DynamicList>,
+    pub script: Option<&'a bald_script_sections::Sections>,
 }
 
 #[derive(Clone, Copy)]
@@ -197,6 +198,7 @@ fn compute_icf(
         exported: &exported,
         ignore_data_address_equality: options.ignore_data_address_equality,
         diagnostics,
+        script: options.script,
     };
     let folds = bald_icf::compute(files, discarded, resolution, mode, arch, &policy)?;
     if let Some(reuse) = reuse {

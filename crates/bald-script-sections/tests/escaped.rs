@@ -12,7 +12,6 @@ fn sections(pattern: &str) -> Sections {
         keep: false,
         sort: SortKind::None,
         pattern_sorts: vec![],
-        sort_none: false,
         file_sort: FileSort::None,
         want_flags: 0,
         reject_flags: 0,

@@ -10,7 +10,7 @@ pub struct Input<'ctx, 'a> {
     pub element_ids: &'ctx hashbrown::HashMap<(usize, usize), u32>,
     pub archive_pool: &'ctx Option<bald_wasm_inputs::inputs::ArchivePool>,
     pub passive_data: &'ctx Vec<(usize, usize)>,
-    pub patcher: &'ctx bald_wasm_image_patch::Context<'ctx, 'a>,
+    pub patcher: &'ctx bald_wasm_patch::Patcher<'ctx, 'a>,
     pub output: &'ctx mut Vec<u8>,
     pub p: &'ctx mut Vec<u8>,
     pub code_tail: Result<Vec<u8>>,

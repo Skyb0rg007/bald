@@ -9,7 +9,6 @@ edition.workspace = true
 
 [dependencies]
 bald-script-sort-kind = { path = "../bald-script-sort-kind" }
-bald-script-sections = { path = "../bald-script-sections" }
 
 [lints]
 workspace = true

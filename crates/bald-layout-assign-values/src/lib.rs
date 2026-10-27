@@ -205,11 +205,7 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
             if let Definition::Dynamic { weak, .. } = global.def
                 && !self.layout.synthetic.dyn_info.as_ref().is_some_and(|d| {
                     (bulk.unwrap_or(&d.metadata.copies).iter()).any(|c| c.global == index)
-                        || (!(weak
-                            && !d.metadata.shared
-                            && matches!(d.metadata.arch, Arch::X86_64 | Arch::X86)
-                            && !d.metadata.canonical_plts.contains(&index))
-                            && d.plt_addr(&self.layout.sections.outsecs, index).is_some())
+                        || d.link_storage(index, weak, |_| None).is_some()
                 })
             {
                 anyhow::bail!(

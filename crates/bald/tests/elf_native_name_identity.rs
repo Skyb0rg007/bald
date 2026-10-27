@@ -299,3 +299,25 @@ fn dependency_file_names_native_inputs_beside_lossy_decoys() {
         assert!(!reference.contains(&0));
     }
 }
+
+/// Diagnostics print native input names as GNU ld and LLD do, never the
+/// link-internal encoding, and keep the U+FFFD decoy distinct.
+#[test]
+fn diagnostics_name_native_inputs_beside_lossy_decoys() {
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    assemble(dir, b"main.o", ".globl _start\n_start: call f\n ret\n");
+    assemble(dir, b"a\xff.o", ".globl f\nf: ret\n");
+    let decoy = [b"a".as_slice(), DECOY, b".o"].concat();
+    assemble(dir, &decoy, ".globl f\nf: ret\n");
+    let output = bald(dir)
+        .args([native(b"main.o"), native(b"a\xff.o"), native(&decoy)])
+        .args(["-o", "out"])
+        .output()
+        .unwrap();
+    assert!(!output.status.success());
+    let stderr = output.stderr;
+    assert!(!stderr.contains(&0), "{}", stderr.escape_ascii());
+    assert_eq!(count(&stderr, b"a\xff.o"), 1, "{}", stderr.escape_ascii());
+    assert_eq!(count(&stderr, &decoy), 1, "{}", stderr.escape_ascii());
+}

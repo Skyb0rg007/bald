@@ -13,7 +13,6 @@ bald-macho-input = { path = "../bald-macho-input" }
 bald-macho-incr-chain-pages = { path = "../bald-macho-incr-chain-pages" }
 bald-macho-incr-chain-imports = { path = "../bald-macho-incr-chain-imports" }
 bald-binary-read = { path = "../bald-binary-read" }
-bald-macho-types = { path = "../bald-macho-types" }
 bald-macho-chain-encoding = { path = "../bald-macho-chain-encoding" }
 bald-macho-core = { path = "../bald-macho-core" }
 bald-macho-dyld = { path = "../bald-macho-dyld" }
@@ -22,7 +21,6 @@ bald-macho-ids = { path = "../bald-macho-ids" }
 bald-macho-incr-image = { path = "../bald-macho-incr-image" }
 bald-macho-incr-thunks = { path = "../bald-macho-incr-thunks" }
 bald-macho-incr-place = { path = "../bald-macho-incr-place" }
-bald-macho-incr-state = { path = "../bald-macho-incr-state" }
 bald-macho-link-util = { path = "../bald-macho-link-util" }
 bald-macho-names = { path = "../bald-macho-names" }
 bald-macho-thunks = { path = "../bald-macho-thunks" }

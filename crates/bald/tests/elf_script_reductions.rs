@@ -70,10 +70,26 @@ fn observe(image: &Path) -> String {
     for line in String::from_utf8_lossy(&table.stdout).lines() {
         let fields: Vec<&str> = line.split_whitespace().collect();
         if fields.len() >= 6 && fields[0].parse::<u32>().is_ok() && fields[1] != ".comment" {
+            // objdump derives an LMA from the segment holding the section,
+            // which says nothing for an empty header outside every load.
+            let empty = u64::from_str_radix(fields[2], 16) == Ok(0);
+            let lma = if empty { "-" } else { fields[4] };
             out += &format!(
-                "{} vma={} lma={} size={}\n",
-                fields[1], fields[3], fields[4], fields[2]
+                "{} vma={} lma={lma} size={}\n",
+                fields[1], fields[3], fields[2]
             );
+        }
+    }
+    // The order of contributions inside `.out`, when a case has one.
+    let dump = Command::new("objdump")
+        .args(["-s", "-j", ".out"])
+        .arg(image)
+        .output()
+        .unwrap();
+    for line in String::from_utf8_lossy(&dump.stdout).lines() {
+        if line.starts_with(' ') {
+            out += line;
+            out.push('\n');
         }
     }
     out
@@ -170,6 +186,11 @@ fn only_the_first_output_format_selects_raw_or_elf_output() {
             ("binary then elf", &binary_then_elf, &["a.o"]),
             ("included", &included, &["a.o"]),
             ("selected triple", &triple, &["-EL", "a.o"]),
+            (
+                "--oformat=elf beside a script binary",
+                &binary_then_elf,
+                &["--oformat=elf64-x86-64", "a.o"],
+            ),
         ],
     );
 }
@@ -196,6 +217,86 @@ fn input_prefix_clauses_keep_their_frontend_cardinality() {
             ("exclusion before flags", &misordered, &["a.o"]),
             ("flags before exclusion", &ordered, &["a.o"]),
             ("second filter before code", text, &["a.o"]),
+        ],
+    );
+}
+
+const SORTED: &str = ".text\n.globl _start\n_start: ret\n\
+    .section .data.b,\"aw\"\n.byte 0x12\n\
+    .section .data.a,\"aw\"\n.balign 4\n.byte 0x11\n\
+    .section .data.c,\"aw\"\n.balign 16\n.byte 0x13\n\
+    .section .data.a1,\"aw\"\n.balign 2\n.byte 0x14\n";
+const SORTED2: &str = ".section .data.a,\"aw\"\n.balign 8\n.byte 0x31\n\
+    .section .data.b,\"aw\"\n.balign 2\n.byte 0x32\n\
+    .section .data.0,\"aw\"\n.byte 0x33\n";
+
+#[test]
+fn sort_none_patterns_stay_unsorted_under_sort_section() {
+    if !elf_x86_64_host() || system_ld().is_none() {
+        return;
+    }
+    let mut t = TestDir::new();
+    t.obj("s1.s", SORTED, &[]);
+    t.obj("s2.s", SORTED2, &[]);
+    let case = |body: &str| {
+        format!(
+            "SECTIONS {{ .text 0x401000 : {{ *(.text) }} .out 0x500000 : {{ {body} }} \
+             /DISCARD/ : {{ *(.data.*) }} }}"
+        )
+    };
+    let leading = case("*(SORT_NONE(.data.a*) .data.c .data.0)");
+    let middle = case("*(.data.c SORT_NONE(.data.a*) .data.b)");
+    let sorted_first = case("*(SORT_BY_ALIGNMENT(.data.c) SORT_NONE(.data.a*) .data.b)");
+    let all_none = case("*(SORT_NONE(.data.*))");
+    for option in ["--sort-section=name", "--sort-section=alignment"] {
+        assert_cases(
+            &t,
+            &[
+                ("leading SORT_NONE", &leading, &[option, "s1.o", "s2.o"]),
+                ("middle SORT_NONE", &middle, &[option, "s1.o", "s2.o"]),
+                ("after a sort", &sorted_first, &[option, "s1.o", "s2.o"]),
+                ("only SORT_NONE", &all_none, &[option, "s1.o", "s2.o"]),
+            ],
+        );
+    }
+}
+
+const OVERLAID: &str = ".text\n.globl _start\n_start: mov $60,%eax; mov $7,%edi; syscall\n\
+    .section .one,\"ax\"\n.byte 1,1,1,1\n\
+    .section .two,\"ax\"\n.byte 2,2,2,2,2,2,2,2,2,2\n\
+    .data\n.quad 0\n";
+
+#[test]
+fn overlay_group_effects_do_not_depend_on_emitted_members() {
+    if !elf_x86_64_host() || system_ld().is_none() {
+        return;
+    }
+    let mut t = TestDir::new();
+    t.obj("o.s", OVERLAID, &[]);
+    let case = |overlay: &str| {
+        format!(
+            "SECTIONS {{ .text 0x400000 : {{ *(.text) }} {overlay} marker = .; \
+             .after : {{ *(.data) }} }}"
+        )
+    };
+    let group = |members: &str| format!("OVERLAY 0x500000 : AT(0x600000) {{ {members} }}");
+    let first_empty = case(&group(".e1 { } .one { *(.one) } .two { *(.two) }"));
+    let last_empty = case(&group(".one { *(.one) } .two { *(.two) } .e1 { }"));
+    let all_empty = case(&format!(
+        "/DISCARD/ : {{ *(.one) *(.two) }} {}",
+        group(".e1 { } .e2 { }")
+    ));
+    let symbol_body = case(&group(".e1 { s = .; } .one { *(.one) } .two { *(.two) }"));
+    let no_address = case("OVERLAY : AT(0x600000) { .e1 { } .one { *(.one) } .two { *(.two) } }")
+        .replace("} OVERLAY", "} . = 0x500010; OVERLAY");
+    assert_cases(
+        &t,
+        &[
+            ("empty lead member", &first_empty, &["o.o"]),
+            ("empty last member", &last_empty, &["o.o"]),
+            ("only empty members", &all_empty, &["o.o"]),
+            ("lead with only a symbol", &symbol_body, &["o.o"]),
+            ("empty lead without address", &no_address, &["o.o"]),
         ],
     );
 }

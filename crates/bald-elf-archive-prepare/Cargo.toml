@@ -28,7 +28,6 @@ bald-input-storage = { path = "../bald-input-storage" }
 bald-input-types = { path = "../bald-input-types" }
 bald-layout-bin-merge-scan = { path = "../bald-layout-bin-merge-scan" }
 bald-link-lto = { path = "../bald-link-lto" }
-bald-lto = { path = "../bald-lto" }
 bald-output-io = { path = "../bald-output-io" }
 bald-resolve-extract = { path = "../bald-resolve-extract" }
 bald-timing = { path = "../bald-timing" }

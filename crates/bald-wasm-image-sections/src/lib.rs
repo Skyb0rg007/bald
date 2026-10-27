@@ -41,7 +41,7 @@ pub struct Input<'ctx, 'a> {
     pub table64: bool,
     pub imports: &'ctx Vec<(bald_wasm_object::object::Import<'a>, u32)>,
     pub function_count: u32,
-    pub patcher: &'ctx bald_wasm_image_patch::Context<'ctx, 'a>,
+    pub patcher: &'ctx bald_wasm_patch::Patcher<'ctx, 'a>,
     pub output: &'ctx mut Vec<u8>,
     pub p: &'ctx mut Vec<u8>,
 }

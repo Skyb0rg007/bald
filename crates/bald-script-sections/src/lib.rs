@@ -28,9 +28,6 @@ pub struct InputSpec {
     pub sort: SortKind,
     /// Sort and SORT_NONE scope for each section pattern.
     pub pattern_sorts: Vec<(SortKind, bool)>,
-    /// `SORT_NONE(...)` around the section patterns: input order, which
-    /// `--sort-section` must leave alone.
-    pub sort_none: bool,
     /// `SORT(file)(...)`: how the files they come from are ordered.
     pub file_sort: FileSort,
     /// `INPUT_SECTION_FLAGS(...)`: flags an input section must have, and
@@ -224,6 +221,10 @@ pub struct OutputSection {
     /// the same address and is stored at a different one, so a program can
     /// swap them in and out of the same memory.
     pub overlay: Option<u32>,
+    /// The group's lead (first) member. It carries the group's address and
+    /// load address, and its statement keeps the group's effects even when
+    /// it is empty: GNU still positions the group, LLD keeps its header.
+    pub overlay_lead: bool,
     /// `SPECIAL`: one of ppc32's per-PLT-ABI `.got`/`.plt` descriptions.
     pub special: bool,
     pub body: Vec<SecCommand>,

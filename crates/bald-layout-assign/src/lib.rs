@@ -134,6 +134,7 @@ pub fn assign_addresses<'link>(
                 common: symbols.common_sec,
                 tls_common: symbols.tls_common_sec,
                 lld: options.sections.lld,
+                dynamic: layout.synthetic.dyn_info.as_ref(),
             },
         )?;
     }

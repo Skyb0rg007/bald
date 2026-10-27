@@ -229,15 +229,16 @@ impl<'a> Evaluator<'a> {
         };
         let value = match &base {
             Base::Offset(_) | Base::ForcedOffset(_) => section_offset_value(value, 0),
-            Base::Section(s) | Base::DotSection(s) | Base::ForcedAbsolute(s)
-                if value == u64::MAX =>
-            {
+            // LLD's section offset -1 is the section's end; this value is
+            // an address, so -1 is the address below the section's start.
+            Base::Section(s) | Base::DotSection(s) | Base::ForcedAbsolute(s) => {
                 match self.env.section_ref(s) {
-                    Some((0, size)) => size,
+                    Some((address, size)) if value == address.wrapping_sub(1) => {
+                        address.wrapping_add(size)
+                    }
                     _ => value,
                 }
             }
-            Base::Section(_) | Base::DotSection(_) | Base::ForcedAbsolute(_) => value,
             _ => {
                 self.from_dot = false;
                 value

@@ -18,11 +18,11 @@ bald-wasm-binary = { path = "../bald-wasm-binary" }
 bald-wasm-options = { path = "../bald-wasm-options" }
 anyhow.workspace = true
 hashbrown.workspace = true
-bald-input-storage = { path = "../bald-input-storage" }
 bald-wasm-const-expr = { path = "../bald-wasm-const-expr" }
 
 [lints]
 workspace = true
 
 [dev-dependencies]
+bald-input-storage = { path = "../bald-input-storage" }
 bald-binary-write = { path = "../bald-binary-write" }

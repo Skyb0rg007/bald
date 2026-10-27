@@ -73,15 +73,15 @@ pub fn prove<'link>(
         .iter()
         .map(|(old, new)| (new.as_str(), old.as_str()))
         .collect();
-    let identity = bald_input_cache_io::stat_file(&file)
+    let (metadata, identity) = bald_input_cache_io::stat_file_with_metadata(&file)
         .ok_or_else(|| String::from("the output cannot be read"))?;
     // Retention restores the cache's validated image to a fresh inode.
-    let same_file = changes.cache.output_restored
-        || ((identity.inode, identity.device) == (loaded.out_ino, loaded.out_dev)
-            && file
-                .metadata()
-                .is_ok_and(|md| bald_input_name::change_time_ns(&md) == loaded.out_ctime_ns));
-    if !same_file || (identity.size, identity.mtime_ns) != (loaded.out_size, loaded.out_mtime_ns) {
+    if !bald_input_cache_io::is_loaded_output(
+        loaded,
+        &metadata,
+        identity,
+        changes.cache.output_restored,
+    ) {
         return Err("the output changed".into());
     }
     let image = OutputImage::read(&file)

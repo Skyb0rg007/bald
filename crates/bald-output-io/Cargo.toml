@@ -11,12 +11,12 @@ edition.workspace = true
 bald-output-clone = { path = "../bald-output-clone" }
 bald-output-stage = { path = "../bald-output-stage" }
 anyhow.workspace = true
-libc.workspace = true
 memmap2.workspace = true
 bald-error = { path = "../bald-error" }
 bald-special-output = { path = "../bald-special-output" }
 
 [dev-dependencies]
+libc.workspace = true
 tempfile.workspace = true
 rayon.workspace = true
 

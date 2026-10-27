@@ -27,8 +27,6 @@ pub enum SortKind {
     ByNameReverse,
     /// `SORT_BY_INIT_PRIORITY(REVERSE(...))`: highest priority number first.
     ByInitPriorityReverse,
-    /// Frontend-specific composed sort; interpreted by bald-script-sort-policy.
-    Composed(u8),
     ByNameReverseThenAlignment,
     ByAlignmentThenNameReverse,
     Lld {

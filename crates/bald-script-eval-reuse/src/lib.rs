@@ -1,6 +1,7 @@
 //! Retain successful script expression results with the environment reads
 //! they actually consumed. Untaken branches introduce no dependencies.
 use bald_relink_reuse::{Key, Session};
+use bald_script_env_methods::{Query, observe};
 use bald_script_expr::eval::SymbolSection;
 use bald_script_expr::{Env, Expr, SectionRef};
 use serde::{Deserialize, Serialize};
@@ -34,7 +35,7 @@ struct Trace<'a> {
 impl Trace<'_> {
     fn read<T: Serialize>(
         &self,
-        method: u8,
+        query: Query,
         name: Option<&[u8]>,
         section: Option<&SectionRef>,
         value: T,
@@ -42,7 +43,7 @@ impl Trace<'_> {
         match serde_json::to_value(&value) {
             Ok(encoded) => self.reads.borrow_mut().push(Read {
                 effects: self.effects.borrow().len(),
-                method,
+                method: query.id(),
                 name: name.map(Into::into),
                 section: section.cloned(),
                 value: encoded,
@@ -54,93 +55,158 @@ impl Trace<'_> {
 }
 impl Env for Trace<'_> {
     fn lld(&self) -> bool {
-        self.read(20, None, None, self.env.lld())
+        self.read(Query::Lld, None, None, self.env.lld())
     }
     fn dot(&self) -> u64 {
-        self.read(0, None, None, self.env.dot())
+        self.read(Query::Dot, None, None, self.env.dot())
     }
     fn dot_section(&self) -> Option<SectionRef> {
-        self.read(21, None, None, self.env.dot_section())
+        self.read(Query::DotSection, None, None, self.env.dot_section())
     }
     fn dot_provenance(&self) -> (Option<SectionRef>, bool) {
-        self.read(26, None, None, self.env.dot_provenance())
+        self.read(Query::DotProvenance, None, None, self.env.dot_provenance())
     }
     fn symbol(&self, name: &[u8]) -> Option<u64> {
-        self.read(1, Some(name), None, self.env.symbol(name))
+        self.read(Query::Symbol, Some(name), None, self.env.symbol(name))
     }
     fn symbol_provenance(
         &self,
         name: &[u8],
     ) -> (Option<SectionRef>, bald_script_expr::SymbolOrigin) {
-        self.read(25, Some(name), None, self.env.symbol_provenance(name))
+        self.read(
+            Query::SymbolProvenance,
+            Some(name),
+            None,
+            self.env.symbol_provenance(name),
+        )
     }
     fn symbol_from_dot(&self, name: &[u8]) -> bool {
-        self.read(24, Some(name), None, self.env.symbol_from_dot(name))
+        self.read(
+            Query::SymbolFromDot,
+            Some(name),
+            None,
+            self.env.symbol_from_dot(name),
+        )
     }
     fn symbol_section(&self, name: &[u8]) -> Option<SectionRef> {
-        self.read(2, Some(name), None, self.env.symbol_section(name))
+        self.read(
+            Query::SymbolSection,
+            Some(name),
+            None,
+            self.env.symbol_section(name),
+        )
     }
     fn sane_expr(&self) -> bool {
-        self.read(3, None, None, self.env.sane_expr())
+        self.read(Query::SaneExpr, None, None, self.env.sane_expr())
     }
     fn defined(&self, name: &[u8]) -> bool {
-        self.read(4, Some(name), None, self.env.defined(name))
+        self.read(Query::Defined, Some(name), None, self.env.defined(name))
     }
     fn section(&self, name: &[u8]) -> Option<(u64, u64)> {
-        self.read(5, Some(name), None, self.env.section(name))
+        self.read(Query::Section, Some(name), None, self.env.section(name))
     }
     fn section_identity(&self, name: &[u8]) -> SectionRef {
-        self.read(6, Some(name), None, self.env.section_identity(name))
+        self.read(
+            Query::SectionIdentity,
+            Some(name),
+            None,
+            self.env.section_identity(name),
+        )
     }
     fn section_ref(&self, section: &SectionRef) -> Option<(u64, u64)> {
-        self.read(7, None, Some(section), self.env.section_ref(section))
+        self.read(
+            Query::SectionRef,
+            None,
+            Some(section),
+            self.env.section_ref(section),
+        )
     }
     fn section_exists(&self, name: &[u8]) -> bool {
-        self.read(8, Some(name), None, self.env.section_exists(name))
+        self.read(
+            Query::SectionExists,
+            Some(name),
+            None,
+            self.env.section_exists(name),
+        )
     }
     fn section_lma(&self, name: &[u8]) -> Option<u64> {
-        self.read(9, Some(name), None, self.env.section_lma(name))
+        self.read(
+            Query::SectionLma,
+            Some(name),
+            None,
+            self.env.section_lma(name),
+        )
     }
     fn region(&self, name: &[u8]) -> Option<(u64, u64)> {
-        self.read(10, Some(name), None, self.env.region(name))
+        self.read(Query::Region, Some(name), None, self.env.region(name))
     }
     fn region_origin(&self, name: &[u8]) -> Option<u64> {
-        self.read(22, Some(name), None, self.env.region_origin(name))
+        self.read(
+            Query::RegionOrigin,
+            Some(name),
+            None,
+            self.env.region_origin(name),
+        )
     }
     fn region_length(&self, name: &[u8]) -> Option<u64> {
-        self.read(23, Some(name), None, self.env.region_length(name))
+        self.read(
+            Query::RegionLength,
+            Some(name),
+            None,
+            self.env.region_length(name),
+        )
     }
     fn data_segment_page_size(&self) -> u64 {
-        self.read(11, None, None, self.env.data_segment_page_size())
+        self.read(
+            Query::DataSegmentPageSize,
+            None,
+            None,
+            self.env.data_segment_page_size(),
+        )
     }
     fn relro_adjustment(&self) -> Option<bald_script_relro_types::RelroAdjustment> {
-        self.read(12, None, None, self.env.relro_adjustment())
+        self.read(
+            Query::RelroAdjustment,
+            None,
+            None,
+            self.env.relro_adjustment(),
+        )
     }
     fn defers(&self, name: &[u8]) -> bool {
-        self.read(13, Some(name), None, self.env.defers(name))
+        self.read(Query::Defers, Some(name), None, self.env.defers(name))
     }
     fn headers_size(&self) -> u64 {
-        self.read(14, None, None, self.env.headers_size())
+        self.read(Query::HeadersSize, None, None, self.env.headers_size())
     }
     fn max_page_size(&self) -> u64 {
-        self.read(15, None, None, self.env.max_page_size())
+        self.read(Query::MaxPageSize, None, None, self.env.max_page_size())
     }
     fn common_page_size(&self) -> u64 {
-        self.read(16, None, None, self.env.common_page_size())
+        self.read(
+            Query::CommonPageSize,
+            None,
+            None,
+            self.env.common_page_size(),
+        )
     }
     fn segment_start(&self, name: &str) -> Option<u64> {
         self.read(
-            17,
+            Query::SegmentStart,
             Some(name.as_bytes()),
             None,
             self.env.segment_start(name),
         )
     }
     fn section_align(&self, name: &[u8]) -> Option<u64> {
-        self.read(18, Some(name), None, self.env.section_align(name))
+        self.read(
+            Query::SectionAlign,
+            Some(name),
+            None,
+            self.env.section_align(name),
+        )
     }
     fn relro_enabled(&self) -> bool {
-        self.read(19, None, None, self.env.relro_enabled())
+        self.read(Query::RelroEnabled, None, None, self.env.relro_enabled())
     }
     fn note_relro_end(&self, raw: u64, rounded: u64, prefix_end: u64) {
         self.env.note_relro_end(raw, rounded, prefix_end);
@@ -157,41 +223,20 @@ impl Env for Trace<'_> {
         self.reusable.set(false);
         self.env.note_assert(message)
     }
+    fn effect_checkpoint(&self) -> Option<Box<dyn FnOnce() + '_>> {
+        // Restoring the inner environment would not rewind `effects`; the
+        // caller of the trace owns the only transaction.
+        None
+    }
 }
+/// Replay a recorded read through the reader shared with the conformance test.
 fn matches(read: &Read, env: &dyn Env) -> Option<bool> {
-    let value = match read.method {
-        0 => serde_json::to_value(env.dot()).ok()?,
-        1 => serde_json::to_value(env.symbol(read.name.as_deref()?)).ok()?,
-        2 => serde_json::to_value(env.symbol_section(read.name.as_deref()?)).ok()?,
-        3 => serde_json::to_value(env.sane_expr()).ok()?,
-        4 => serde_json::to_value(env.defined(read.name.as_deref()?)).ok()?,
-        5 => serde_json::to_value(env.section(read.name.as_deref()?)).ok()?,
-        6 => serde_json::to_value(env.section_identity(read.name.as_deref()?)).ok()?,
-        7 => serde_json::to_value(env.section_ref(read.section.as_ref()?)).ok()?,
-        8 => serde_json::to_value(env.section_exists(read.name.as_deref()?)).ok()?,
-        9 => serde_json::to_value(env.section_lma(read.name.as_deref()?)).ok()?,
-        10 => serde_json::to_value(env.region(read.name.as_deref()?)).ok()?,
-        11 => serde_json::to_value(env.data_segment_page_size()).ok()?,
-        12 => serde_json::to_value(env.relro_adjustment()).ok()?,
-        13 => serde_json::to_value(env.defers(read.name.as_deref()?)).ok()?,
-        14 => serde_json::to_value(env.headers_size()).ok()?,
-        15 => serde_json::to_value(env.max_page_size()).ok()?,
-        16 => serde_json::to_value(env.common_page_size()).ok()?,
-        17 => serde_json::to_value(
-            env.segment_start(std::str::from_utf8(read.name.as_deref()?).ok()?),
-        )
-        .ok()?,
-        18 => serde_json::to_value(env.section_align(read.name.as_deref()?)).ok()?,
-        19 => serde_json::to_value(env.relro_enabled()).ok()?,
-        20 => serde_json::to_value(env.lld()).ok()?,
-        21 => serde_json::to_value(env.dot_section()).ok()?,
-        22 => serde_json::to_value(env.region_origin(read.name.as_deref()?)).ok()?,
-        23 => serde_json::to_value(env.region_length(read.name.as_deref()?)).ok()?,
-        24 => serde_json::to_value(env.symbol_from_dot(read.name.as_deref()?)).ok()?,
-        25 => serde_json::to_value(env.symbol_provenance(read.name.as_deref()?)).ok()?,
-        26 => serde_json::to_value(env.dot_provenance()).ok()?,
-        _ => return None,
-    };
+    let value = observe(
+        env,
+        Query::from_id(read.method)?,
+        read.name.as_deref(),
+        read.section.as_ref(),
+    )?;
     Some(value == read.value)
 }
 pub fn eval_in_section(

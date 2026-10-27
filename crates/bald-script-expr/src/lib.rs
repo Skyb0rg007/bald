@@ -72,6 +72,7 @@ pub enum SymbolOrigin {
     Offset,
 }
 
+/// New members must be classified in `bald-script-env-methods` and decided by every adapter.
 pub trait Env {
     fn lld(&self) -> bool {
         false

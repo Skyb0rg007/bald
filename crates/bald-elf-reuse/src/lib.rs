@@ -10,6 +10,7 @@ mod branches;
 mod cheap;
 mod needs;
 mod scope;
+pub mod slots;
 mod state;
 
 pub struct Reuse {
@@ -187,12 +188,7 @@ impl Reuse {
             );
             let got = bald_reloc::got_target(object, resolution, target).ok();
             if scope.needs.got {
-                for kind in [
-                    bald_got_types::GotEntry::Addr as fn(_) -> _,
-                    bald_got_types::GotEntry::TpOff,
-                    bald_got_types::GotEntry::TlsIndex,
-                    bald_got_types::GotEntry::TlsDesc,
-                ] {
+                for kind in slots::per_target(layout.arch) {
                     key.optional(
                         got.and_then(|target| layout.got.offsets.get(&kind(target)).copied()),
                     );

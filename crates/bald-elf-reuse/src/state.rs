@@ -20,7 +20,7 @@ fn target(k: &mut Key, target: GotTarget) {
 }
 pub fn key(l: RelocationLayout<'_, '_>, r: &Resolution<'_>, scope: &Scope) -> [u8; 16] {
     let mut k = Key::default();
-    k.bytes(b"elf-relocation-state-v8");
+    k.bytes(b"elf-relocation-state-v9");
     k.bytes(&scope.metadata);
     let unallocated = l.files[scope.file].sections[scope.section.section().index()].sh_flags
         & bald_elf_types::SHF_ALLOC
@@ -127,18 +127,9 @@ pub fn key(l: RelocationLayout<'_, '_>, r: &Resolution<'_>, scope: &Scope) -> [u
     for t in targets {
         target(&mut k, t);
         if scope.needs.got {
-            for kind in [
-                GotEntry::Addr as fn(_) -> _,
-                GotEntry::TpOff,
-                GotEntry::NegTpOff,
-                GotEntry::TlsIndex,
-                GotEntry::TlsDesc,
-            ] {
+            for kind in crate::slots::per_target(l.arch) {
                 k.optional(l.got.offsets.get(&kind(t)).copied());
             }
-        }
-        if scope.needs.got && l.arch.is_ppc64() {
-            k.optional(l.got.offsets.get(&GotEntry::DtpOff(t)).copied());
         }
         let slot = l.iplt.slots.get(&t).map(|s| s.index());
         k.optional(slot.map(|s| s as u64));

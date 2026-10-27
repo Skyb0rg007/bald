@@ -13,7 +13,6 @@ bald-layout-placement = { path = "../bald-layout-placement" }
 bald-script-expr = { path = "../bald-script-expr" }
 bald-script-sections = { path = "../bald-script-sections" }
 bald-input-storage = { path = "../bald-input-storage" }
-bald-resolve-types = { path = "../bald-resolve-types" }
 bald-input-script = { path = "../bald-input-script" }
 rustc-hash.workspace = true
 bald-script-early = { path = "../bald-script-early" }

@@ -585,10 +585,6 @@ impl<'a> Parser<'a> {
     pub fn wild_slice(&mut self) -> Result<&'a [u8]> {
         self.token_bytes(|b| pattern_char(b) || b == b':', "a name")
     }
-    pub fn wild_bytes(&mut self) -> Result<bald_script_name::Name> {
-        self.token_bytes(|b| pattern_char(b) || b == b':', "a name")
-            .map(Into::into)
-    }
     /// An expression-mode identifier (or the location counter, `.`).
     pub fn ident(&mut self) -> Result<String> {
         self.token(ident_char, "a symbol name")
@@ -879,17 +875,6 @@ impl<'a> Parser<'a> {
             "a filename",
         )?;
         bald_script_text::native_path(bytes).map_err(Into::into)
-    }
-
-    pub fn file_words(&mut self) -> Result<Vec<std::path::PathBuf>> {
-        self.expect("(")?;
-        let mut paths = Vec::new();
-        while !self.eat(")") {
-            if !self.eat(",") {
-                paths.push(self.file_word()?);
-            }
-        }
-        Ok(paths)
     }
 
     pub fn skip_file_noise(&mut self) {

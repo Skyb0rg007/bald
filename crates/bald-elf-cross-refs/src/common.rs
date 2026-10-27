@@ -95,3 +95,28 @@ pub(super) fn record(
         }
     }
 }
+
+/// An import is owned by the storage that defines it in this image, through
+/// the same query script reads use, never by its numeric address.
+pub(super) fn imports(
+    input: &OwnerInputs<'_, '_>,
+    dynamic: &bald_layout_types::DynInfo,
+    resolution: &Resolution<'_>,
+    owners: &mut CrossRefOwners,
+) {
+    let section = |name: &[u8]| {
+        (input.sections.iter())
+            .position(|section| section.name.as_ref() == name)
+            .map(bald_layout_merge_types::OutputSectionId::from_usize_unchecked)
+    };
+    let metadata = &dynamic.metadata;
+    let globals =
+        (metadata.copies.iter().map(|copy| copy.global)).chain(metadata.plt_syms.iter().copied());
+    for global in globals {
+        if let Definition::Dynamic { weak, .. } = resolution.globals[global.index()].def
+            && let Some((output, _)) = dynamic.link_storage(global, weak, section)
+        {
+            owners.symbols.entry(global).or_insert(output.get());
+        }
+    }
+}

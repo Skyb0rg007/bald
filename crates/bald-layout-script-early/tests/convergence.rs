@@ -32,7 +32,7 @@ fn forward_zero_defers_but_settled_zero_remains_an_error() {
     };
     let objects = [(
         b"input".to_vec(),
-        ObjSym::Output(OutputSectionId::from_u32(0)),
+        ObjSym::Output(OutputSectionId::from_u32(0), 0),
     )]
     .into_iter()
     .collect();

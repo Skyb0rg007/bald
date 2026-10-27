@@ -41,20 +41,6 @@ pub fn parse_archive<'link>(
         .map(|archive| archive.members)
 }
 
-/// GNU ld's view of an archive: a thin member is known by the path it is
-/// opened by, the archive's directory joined to its stored name, so
-/// `archive:member` patterns match `sub/deep/f.o` for `deep/f.o` in
-/// `sub/libt.a`. Mach-O and wasm keep the stored name, as their linkers
-/// do (debug maps name the member by it).
-pub fn parse_archive_with_stats<'link>(
-    context: &InputContext<'link>,
-    archive_path: &'link str,
-    data: &'link [u8],
-    thin: bool,
-) -> Result<ExpandedArchive<'link>> {
-    parse_archive_impl::<false>(context, archive_path, data, thin, true, true, None)
-}
-
 /// Expand an archive opened through a native script path. The textual name
 /// is diagnostic only; thin members resolve against the original native path.
 pub fn parse_archive_at_path_with_stats<'link>(

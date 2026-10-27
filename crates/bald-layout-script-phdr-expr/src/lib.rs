@@ -581,3 +581,79 @@ mod partial_tests {
         }
     }
 }
+
+#[cfg(test)]
+mod member_decisions {
+    use super::*;
+    use bald_script_env_methods::probe::Distinct;
+    use bald_script_env_methods::{Hook, Query};
+
+    #[test]
+    fn every_env_member_has_an_explicit_phase_decision() {
+        let probe = Distinct::default();
+        let phase = Phase {
+            layout: &probe,
+            partial: false,
+            warnings: None,
+            flags: false,
+            elf_header_size: 64,
+            unresolved: Cell::new(false),
+            dot_used: Cell::new(false),
+            warned_regions: RefCell::new(Vec::new()),
+            source: None,
+            region_depth: Cell::new(0),
+            region_error: RefCell::new(None),
+        };
+        for query in Query::ALL {
+            let forward = match query {
+                Query::Lld
+                | Query::Symbol
+                | Query::Defined
+                | Query::SectionIdentity
+                | Query::Region
+                | Query::MaxPageSize
+                | Query::CommonPageSize
+                | Query::SegmentStart
+                | Query::SectionAlign => true,
+                // Fields come from the paired final region, or from early
+                // MEMORY values for LLD FLAGS; never the layout's cursor walk.
+                Query::RegionOrigin | Query::RegionLength => false,
+                // The PHDRS phase has no location counter and zero section
+                // VMAs, so placement provenance and dialect bases cannot
+                // change a value; sizes, headers and existence follow the
+                // frontend phase rather than the final layout.
+                Query::Dot
+                | Query::DotSection
+                | Query::DotProvenance
+                | Query::SymbolSection
+                | Query::SymbolProvenance
+                | Query::SymbolFromDot
+                | Query::SaneExpr
+                | Query::Section
+                | Query::SectionRef
+                | Query::SectionExists
+                | Query::SectionLma
+                | Query::HeadersSize => false,
+                // Final layout is settled: no forward-reference deferral.
+                // DATA_SEGMENT_* here neither replays nor joins the layout's
+                // data-segment state; it uses the trait's GNU defaults.
+                Query::Defers
+                | Query::RelroAdjustment
+                | Query::RelroEnabled
+                | Query::DataSegmentPageSize => false,
+            };
+            assert!(!forward || probe.forwards(&phase, query), "{query:?}");
+        }
+        for hook in Hook::ALL {
+            let forward = match hook {
+                // PHDRS expressions must not record layout effects or join
+                // the layout's convergence transaction; ASSERT fails here.
+                Hook::EffectCheckpoint
+                | Hook::NoteRelroEnd
+                | Hook::NoteDataSegment
+                | Hook::NoteAssert => false,
+            };
+            assert_eq!(probe.forwards_hook(&phase, hook), forward, "{hook:?}");
+        }
+    }
+}

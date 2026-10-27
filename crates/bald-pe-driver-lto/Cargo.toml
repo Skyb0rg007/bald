@@ -21,7 +21,6 @@ anyhow.workspace = true
 bald-error = { path = "../bald-error" }
 bald-coff = { path = "../bald-coff" }
 bald-input-load = { path = "../bald-input-load" }
-bald-pe-write-plan = { path = "../bald-pe-write-plan" }
 bald-pe-write-types = { path = "../bald-pe-write-types" }
 rayon.workspace = true
 rustc-hash.workspace = true

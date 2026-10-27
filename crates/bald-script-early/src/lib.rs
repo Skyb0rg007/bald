@@ -88,6 +88,7 @@ pub fn check(
                 continue;
             }
             let env = Early {
+                sections,
                 section_address,
                 first_input_section: Cell::new(None),
                 zero_symbols,
@@ -116,6 +117,7 @@ pub fn check(
 }
 
 struct Early<'a> {
+    sections: &'a bald_script_sections::Sections,
     assignments: &'a [(&'a Assign, bool)],
     cursor: Cell<usize>,
     lld: bool,
@@ -135,6 +137,15 @@ impl Early<'_> {
     }
 }
 impl Env for Early<'_> {
+    /// Command-line segment bases reach the script after parsing. The parse
+    /// check cannot see them; the link-time check reads them as layout does.
+    fn segment_start(&self, name: &str) -> Option<u64> {
+        if self.inputs.is_none() {
+            self.unavailable.set(true);
+            return None;
+        }
+        self.sections.overrides().segment(name)
+    }
     fn lld(&self) -> bool {
         self.lld
     }

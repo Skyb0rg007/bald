@@ -663,7 +663,11 @@ impl ParseState<'_> {
             };
         }
 
-        if !self.optimization.oformat_explicit {
+        // GNU's --oformat replaces the script's format. LLD's --oformat=elf*
+        // only leaves oFormatBinary unset, which a script's binary still sets.
+        if !self.optimization.oformat_explicit
+            || self.common.lld && self.optimization.oformat.is_none() && raw.is_some()
+        {
             self.optimization.oformat = raw;
         }
         if self.optimization.oformat.is_none() {

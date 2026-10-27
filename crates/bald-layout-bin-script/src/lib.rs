@@ -448,7 +448,7 @@ pub fn apply_script_order(
         }) {
             Some(i) => i,
             // Data commands create output even without inputs.
-            None if lld && os.overlay.is_some() => outsecs.get_script_sec(
+            None if lld && os.overlay_lead => outsecs.get_script_sec(
                 os.name.as_bytes(), flags, empty_output_type(os.name.as_bytes()), ci,
             ),
             None if writes_bytes => outsecs.get_script_sec(

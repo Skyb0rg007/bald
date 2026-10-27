@@ -9,7 +9,6 @@ edition.workspace = true
 
 [dependencies]
 bald-macho-chain-encoding = { path = "../bald-macho-chain-encoding" }
-bald-macho-ids = { path = "../bald-macho-ids" }
 rustc-hash.workspace = true
 
 [lints]
@@ -18,3 +17,6 @@ workspace = true
 [[bench]]
 name = "chains"
 harness = false
+
+[dev-dependencies]
+bald-macho-ids = { path = "../bald-macho-ids" }
