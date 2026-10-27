@@ -11,7 +11,7 @@ impl Inputs for View {
     fn defined_at(&self, name: &[u8], assignment: &Assign) -> bool {
         self.0
             .iter()
-            .find(|fact| fact.assignment == assignment.id && fact.name == name)
+            .find(|fact| fact.assignment == Some(assignment.id) && fact.name == name)
             .map_or_else(|| self.defined(name), |fact| fact.value)
     }
     fn max_page_size(&self) -> u64 {
