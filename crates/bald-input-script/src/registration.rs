@@ -69,6 +69,20 @@ impl Mode {
 }
 
 pub type Bindings = BTreeMap<Vec<u8>, Arc<[(usize, usize)]>>;
+/// Empty producer sets are meaningful: applicability depends on key presence.
+pub fn applies_to(sections: &Sections, sources: &Bindings) -> bool {
+    sections.file_sensitive()
+        && sections
+            .commands
+            .iter()
+            .flat_map(Command::input_specs)
+            .any(|spec| {
+                spec.file
+                    .named_file_bytes()
+                    .is_some_and(|name| sources.contains_key(name))
+            })
+}
+
 pub fn bind_sections(sections: &mut Sections, sources: &Bindings) {
     for command in &mut sections.commands {
         let mut bind = |spec: &mut bald_script_sections::InputSpec| {

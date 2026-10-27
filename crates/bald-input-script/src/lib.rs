@@ -60,7 +60,12 @@ impl ImplicitScript {
         self.output_format.is_some()
             || self.bindings.is_some()
             || !self.target_constraints.is_empty()
-            || self.entry.is_some()
+            || self.has_other_directives()
+    }
+
+    /// Effects beyond format replay and invocation-local literal bindings.
+    pub fn has_other_directives(&self) -> bool {
+        self.entry.is_some()
             || !self.externs.is_empty()
             || !self.assignments.is_empty()
             || self.sections.is_some()

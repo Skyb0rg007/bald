@@ -12,17 +12,9 @@ pub fn apply(
     if elf.linking.ld_lld
         && elf.script.script_targets.is_empty()
         && let Some((explicit, format)) = script.output_format.take()
+        && let Some(name) = selected_target(explicit, &format, elf.optimization.big_endian)?
     {
-        let name = format
-            .selected_text(elf.optimization.big_endian)
-            .map_err(|error| error.into_anyhow())?;
-        // Existing Bald raw-format extensions were applied during argument parsing.
-        if !(explicit
-            && format.uniform()
-            && bald_args_elf_formats::RawFormat::from_name(name).is_some())
-        {
-            elf.script.script_targets.push(name.to_owned());
-        }
+        elf.script.script_targets.push(name.to_owned());
     }
     if let Some(output) = script.output.take()
         && elf.linking.ld_lld
@@ -94,4 +86,88 @@ pub fn prepare_formats(elf: &mut ElfArgs, scripts: &[ImplicitScript]) {
     if elf.linking.ld_lld && scripts.iter().any(|script| script.output_format.is_some()) {
         elf.script.script_targets.clear();
     }
+}
+
+/// Borrow format names until an actual argument override is required.
+enum FormatReplay<'script> {
+    Keep,
+    Replace(Option<&'script str>),
+}
+impl FormatReplay<'_> {
+    fn changes(&self, targets: &[String]) -> bool {
+        match self {
+            Self::Keep => false,
+            Self::Replace(None) => !targets.is_empty(),
+            Self::Replace(Some(name)) => targets.len() != 1 || targets[0] != *name,
+        }
+    }
+}
+
+fn selected_target(
+    explicit: bool,
+    format: &bald_script_types::OutputFormat,
+    big: Option<bool>,
+) -> Result<Option<&str>> {
+    let name = format
+        .selected_text(big)
+        .map_err(|error| error.into_anyhow())?;
+    // Explicit uniform raw extensions were already applied during argument parsing.
+    Ok((!explicit
+        || !format.uniform()
+        || bald_args_elf_formats::RawFormat::from_name(name).is_none())
+    .then_some(name))
+}
+
+fn format_replay<'script>(
+    elf: &ElfArgs,
+    scripts: &'script [ImplicitScript],
+) -> Result<FormatReplay<'script>> {
+    if !elf.linking.ld_lld {
+        return Ok(FormatReplay::Keep);
+    }
+    let mut replay = FormatReplay::Keep;
+    for script in scripts {
+        if let Some((explicit, format)) = &script.output_format {
+            replay = FormatReplay::Replace(selected_target(
+                *explicit,
+                format,
+                elf.optimization.big_endian,
+            )?);
+            if matches!(replay, FormatReplay::Replace(Some(_))) {
+                break;
+            }
+        }
+    }
+    Ok(replay)
+}
+
+/// Check borrowed effects before cloning complete common/ELF/layout arguments.
+/// Legacy target names have already served input validation; only typed replay
+/// changes the selected output constraint here, exactly as `apply` does.
+pub fn needs_override(
+    common: &CommonArgs<'_>,
+    elf: &ElfArgs,
+    scripts: &[ImplicitScript],
+) -> Result<bool> {
+    if scripts.iter().any(ImplicitScript::has_other_directives)
+        || elf.linking.no_define_common && !common.shared
+        || elf.script.cli_script_order.is_some()
+        || !elf.dynamic.defsym_aliases.is_empty()
+        || elf.script.script_sections.as_deref().is_some_and(|layout| {
+            layout.lld != elf.linking.ld_lld
+                || layout.default_bounds_provided != elf.output_kind.is_shared()
+                || elf.script.defsyms_only && !layout.lld && !layout.default_precedes
+        })
+    {
+        return Ok(true);
+    }
+    if let Some(sections) = elf.script.script_sections.as_deref()
+        && scripts
+            .iter()
+            .filter_map(|script| script.bindings.as_ref())
+            .any(|bindings| bald_input_script::registration::applies_to(sections, bindings))
+    {
+        return Ok(true);
+    }
+    Ok(format_replay(elf, scripts)?.changes(&elf.script.script_targets))
 }

@@ -563,6 +563,10 @@ pub fn implicit_script_args<'arg>(
     if scripts.is_empty() {
         return Ok(None);
     }
+    if !bald_args_implicit_directives::needs_override(args.common, args.elf, scripts)? {
+        scripts.clear();
+        return Ok(None);
+    }
     let (mut common, mut elf) = (args.common.clone(), args.elf.clone());
     bald_args_implicit_directives::prepare_formats(&mut elf, scripts);
     apply_implicit_scripts(&mut common, &mut elf, std::mem::take(scripts))?;
