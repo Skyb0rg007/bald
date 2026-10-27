@@ -156,8 +156,14 @@ fn segments(image: &Path) -> Vec<(String, Vec<String>)> {
 /// executable's too. PT_NOTE: each covers a run of adjacent, equally aligned
 /// notes, so lld's note order (the inputs', then `.note.gnu.build-id`, then
 /// `.note.gnu.property`) gives a glibc program two of them, not three. GNU
-/// ld 2.44 places its notes elsewhere (`.note.ABI-tag` after `.eh_frame`),
-/// so only their number is compared there. The images still run, and the
+/// ld 2.44's default script puts `.note.gnu.build-id` first and
+/// `.note.ABI-tag` and `.note.package` after `.eh_frame`; the other notes
+/// join the build ID, most aligned first (`.note.gnu.property`, then 8- and
+/// 4-aligned input notes around the build ID): three. Without a build ID
+/// they join the ABI tag instead. Each PT_NOTE's
+/// sections, and the LOAD holding each note, are compared exactly against
+/// 2.44; older GNU ld (Ubuntu's cross linkers are 2.42) has no notes in its
+/// script, so nothing is compared with it. The images still run, and the
 /// libraries still load, without PT_PHDR.
 #[test]
 fn program_header_and_note_headers_match_the_reference() {
@@ -192,19 +198,46 @@ fn program_header_and_note_headers_match_the_reference() {
     let (program, library) = (program.to_str().unwrap(), library.to_str().unwrap());
     let ours = tool_dir(&t, "bald", &bald_executable());
     let lld = tool_dir(&t, "lld", &reference_lld_path(Flavor::LdLld));
-    // (driver, its GNU ld, flags giving it a GNU property note, native)
+    // Input notes aligned to 4 and 8, for GNU ld to sort around its own.
+    let extra = t.path("notes.c");
+    std::fs::write(
+        &extra,
+        r#"__asm__(".pushsection .note.four,\"a\",@note\n.p2align 2\n"
+        ".long 4,4,1\n.asciz \"XYZ\"\n.long 0\n.popsection\n"
+        ".pushsection .note.eight,\"a\",@note\n.p2align 3\n"
+        ".long 4,8,1\n.asciz \"ABC\"\n.quad 0\n.popsection\n");
+"#,
+    )
+    .unwrap();
+    let extra_object = t.path("notes.o");
+    let built = Command::new("gcc")
+        .args(["-fcf-protection=full", "-c"])
+        .arg(&extra)
+        .arg("-o")
+        .arg(&extra_object)
+        .status();
+    assert!(built.unwrap().success());
+    let extra_object = extra_object.to_str().unwrap();
+    let gnu_extras: [&[&str]; 3] = [
+        &[],
+        &[extra_object, r#"-Wl,--package-metadata={"a":1}"#],
+        &[extra_object, "-Wl,--build-id=none"],
+    ];
+    // (driver, its GNU ld, flags giving it a GNU property note, native,
+    // whether that ld's script places notes as 2.44's does)
     let mut targets = vec![(
         "gcc".to_owned(),
         tool_dir(&t, "gnu", &which(gnu)),
         "-fcf-protection=full",
         true,
+        script_places_notes(&which(gnu)),
     )];
     let have = |tool: &str| Command::new(tool).arg("--version").output().is_ok();
     for cross in ["aarch64-linux-gnu", "riscv64-linux-gnu"] {
         let (cc, ld) = (format!("{cross}-gcc"), format!("{cross}-ld"));
         if have(&cc) && have(&ld) {
             let tools = tool_dir(&t, cross, &which(&ld));
-            targets.push((cc, tools, "-O0", false));
+            targets.push((cc, tools, "-O0", false, script_places_notes(&which(&ld))));
         }
     }
     let configs: [&[&str]; 5] = [
@@ -219,28 +252,33 @@ fn program_header_and_note_headers_match_the_reference() {
         let notes = s.iter().filter(|(ty, _)| ty == "NOTE");
         notes.map(|(_, sections)| sections.clone()).collect()
     };
-    for (cc, gnu, property, native) in &targets {
+    for (cc, gnu, property, native, script_notes) in &targets {
         for (tools, fuse) in [
             (gnu.as_str(), "-fuse-ld=bfd"),
             (lld.as_str(), "-fuse-ld=lld"),
         ] {
-            for config in configs {
+            let gnu = fuse.ends_with("bfd");
+            let extras = &gnu_extras[..if *native && gnu { 3 } else { 1 }];
+            let runs = configs
+                .iter()
+                .flat_map(|c| extras.iter().map(move |e| (*c, *e)));
+            for (config, extra) in runs {
                 // This riscv64 glibc has no rcrt1.o.
                 if cc.starts_with("riscv") && config[0] == "-static-pie" {
                     continue;
                 }
-                let args = [&["-Wl,--build-id", property][..], config].concat();
+                let args = [&["-Wl,--build-id", property][..], extra, config].concat();
                 let (theirs, mine) = (t.path("theirs"), t.path("ours"));
                 gcc(cc, tools, fuse, &args, &theirs);
                 gcc(cc, &ours, fuse, &args, &mine);
                 let (theirs, mine) = (segments(&theirs), segments(&mine));
-                let what = format!("{cc} {fuse} {config:?}");
+                let what = format!("{cc} {fuse} {config:?} {extra:?}");
                 assert_eq!(phdr(&mine), phdr(&theirs), "PT_PHDR: {what}");
-                let (ours_notes, their_notes) = (notes(&mine), notes(&theirs));
-                if fuse.ends_with("lld") {
-                    assert_eq!(ours_notes, their_notes, "PT_NOTE: {what}");
-                } else {
-                    assert_eq!(ours_notes.len(), their_notes.len(), "PT_NOTE: {what}");
+                if !gnu || *script_notes {
+                    assert_eq!(notes(&mine), notes(&theirs), "PT_NOTE: {what}");
+                }
+                if gnu && *script_notes {
+                    assert_eq!(note_loads(&mine), note_loads(&theirs), "LOAD: {what}");
                 }
                 if !native {
                     continue;
@@ -256,6 +294,23 @@ fn program_header_and_note_headers_match_the_reference() {
             }
         }
     }
+}
+
+/// Each allocated note section and the index of the LOAD holding it.
+fn note_loads(segments: &[(String, Vec<String>)]) -> Vec<(String, usize)> {
+    let loads = segments.iter().filter(|(ty, _)| ty == "LOAD").enumerate();
+    let notes = loads.flat_map(|(i, (_, sections))| {
+        let notes = sections.iter().filter(|s| s.starts_with(".note"));
+        notes.map(move |s| (s.clone(), i))
+    });
+    notes.collect()
+}
+
+/// Whether GNU ld `program`'s default script names `.note.ABI-tag`, as
+/// 2.44's does; Ubuntu's 2.42 leaves it an orphan.
+fn script_places_notes(program: &Path) -> bool {
+    let output = Command::new(program).arg("--verbose").output().unwrap();
+    String::from_utf8_lossy(&output.stdout).contains(".note.ABI-tag :")
 }
 
 /// The absolute path of `tool`, searched in `PATH` when it has no slash.

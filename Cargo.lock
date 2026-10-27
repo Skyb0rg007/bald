@@ -3720,11 +3720,13 @@ dependencies = [
  "bald-layout-bin-names",
  "bald-layout-bin-script",
  "bald-layout-bin-types",
+ "bald-layout-builtin-order",
  "bald-layout-builtin-reuse",
  "bald-layout-builtin-segments",
  "bald-layout-control",
  "bald-layout-dyn",
  "bald-layout-emit-relocs",
+ "bald-layout-gnu-notes",
  "bald-layout-merge-types",
  "bald-layout-placement",
  "bald-layout-script-imports",
@@ -4172,6 +4174,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-layout-builtin-order"
+version = "1.0.0"
+dependencies = [
+ "bald-elf-types",
+ "bald-layout-merge-types",
+]
+
+[[package]]
 name = "bald-layout-builtin-reuse"
 version = "1.0.0"
 dependencies = [
@@ -4595,6 +4605,14 @@ dependencies = [
  "bald-resolve-types",
  "bald-veneer-calls",
  "bald-veneer-routes",
+]
+
+[[package]]
+name = "bald-layout-gnu-notes"
+version = "1.0.0"
+dependencies = [
+ "bald-elf-types",
+ "bald-layout-merge-types",
 ]
 
 [[package]]
@@ -13281,6 +13299,7 @@ version = "1.0.0"
 dependencies = [
  "anyhow",
  "bald-args-diagnostics",
+ "bald-args-gnu-defaults",
  "bald-args-spelling",
  "bald-lld-lto-options",
  "bald-native-argv",

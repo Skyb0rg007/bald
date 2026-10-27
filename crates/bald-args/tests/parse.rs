@@ -72,6 +72,24 @@ fn printed(args: &[&str]) -> String {
     }
 }
 
+/// Build systems and the kernel's ld-version.sh detect LLD by the `LLD`
+/// token of `--version`; every LLD-named program must print it.
+#[test]
+fn lld_named_programs_report_lld() {
+    for program in ["ld.lld", "lld-link", "ld64.lld", "/usr/bin/lld-link.exe"] {
+        let outcome = bald_args::parse_with_diagnostics_and_program(
+            &Default::default(),
+            ["--version"].into_iter(),
+            Some(std::ffi::OsStr::new(program)),
+        )
+        .unwrap();
+        let ControlFlow::Break(text) = outcome else {
+            panic!("{program} --version linked");
+        };
+        assert_eq!(text, bald_args_gnu_defaults::version(true), "{program}");
+    }
+}
+
 #[test]
 fn dash_v_with_inputs_still_links() {
     for flag in ["-v", "-V"] {

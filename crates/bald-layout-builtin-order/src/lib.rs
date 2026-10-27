@@ -1,0 +1,84 @@
+//! The order of output sections when no script places them.
+
+use bald_elf_types::{SHF_ALLOC, SHF_TLS, SHF_WRITE, SHT_NOBITS};
+use bald_layout_merge_types::OutputSection;
+
+/// Rank of `.eh_frame` and its neighbours in the read-only data.
+const UNWIND: u32 = 29;
+
+/// A section's place without a script: its rank, then ties broken to keep
+/// ABI groups together; ordinary orphans retain input order.
+pub fn key(s: &OutputSection, lld: bool) -> (u32, bool, u8) {
+    // NOBITS RELRO tails follow file-backed tables so they cannot split LOADs.
+    let nobits = s.sh_type == SHT_NOBITS;
+    if s.flags & (SHF_ALLOC | SHF_WRITE) == SHF_ALLOC
+        && let Some((rank, tie)) = unwind_place(&s.name, lld)
+    {
+        return (rank, nobits, tie);
+    }
+    (s.rank, nobits, abi_tie_rank(&s.name, s.flags, lld))
+}
+
+/// The read-only unwind tables' order. GNU ld 2.44's default script lists
+/// `.eh_frame_hdr`, `.eh_frame`, `.sframe`, `.gcc_except_table`,
+/// `.gnu_extab` and `.exception_ranges` after the read-only data, in that
+/// order. lld keeps input sections such as `.gcc_except_table` in input
+/// order among the read-only data and makes `.eh_frame_hdr`, then
+/// `.eh_frame`, after them. bald's output sections are not made in input
+/// order, so in lld mode `.gcc_except_table` keeps its rank after the other
+/// read-only data: where lld's order follows an input it does not match,
+/// but it does for the common `.rodata`, `.gcc_except_table` pair.
+fn unwind_place(name: &[u8], lld: bool) -> Option<(u32, u8)> {
+    let starts = |prefix: &[u8]| name.starts_with(prefix);
+    Some(match name {
+        b".eh_frame_hdr" => (UNWIND, 0),
+        b".eh_frame" => (UNWIND, 1),
+        _ if lld => return None,
+        b".sframe" => (UNWIND, 2),
+        _ if starts(b".gcc_except_table") => (UNWIND, 3),
+        _ if starts(b".gnu_extab") => (UNWIND, 4),
+        _ if starts(b".exception_ranges") => (UNWIND, 5),
+        _ => return None,
+    })
+}
+
+fn abi_tie_rank(name: &[u8], flags: u64, lld: bool) -> u8 {
+    if flags & SHF_TLS != 0 {
+        // Initialized TLS follows the rank-29 unwind tables and precedes
+        // .tbss.
+        return 8;
+    }
+    match name {
+        // Keep the TOC directly after the GOT, within reach of GOT+0x8000.
+        b".got" => 1,
+        b".got2" => 2,
+        b".toc" => 3,
+        // lld makes its property note after every input section and its
+        // build ID: last of the notes, so a glibc program's ABI tag and
+        // build ID share one PT_NOTE.
+        b".note.gnu.property" if lld => 1,
+        _ => 0,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::unwind_place;
+
+    #[test]
+    fn unwind_tables_follow_each_personality() {
+        let gnu = [
+            &b".eh_frame_hdr"[..],
+            b".eh_frame",
+            b".sframe",
+            b".gcc_except_table",
+            b".gnu_extab",
+            b".exception_ranges",
+        ];
+        let places: Vec<_> = gnu.iter().map(|n| unwind_place(n, false)).collect();
+        assert!(places.windows(2).all(|w| w[0] < w[1]), "{places:?}");
+        assert_eq!(unwind_place(b".gcc_except_table", true), None);
+        assert!(unwind_place(b".eh_frame_hdr", true) < unwind_place(b".eh_frame", true));
+        assert_eq!(unwind_place(b".rodata", false), None);
+    }
+}

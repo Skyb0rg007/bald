@@ -10,6 +10,7 @@ edition.workspace = true
 [dependencies]
 bald-native-argv = { path = "../bald-native-argv" }
 bald-args-spelling = { path = "../bald-args-spelling" }
+bald-args-gnu-defaults = { path = "../bald-args-gnu-defaults" }
 bald-wasm-binary = { path = "../bald-wasm-binary" }
 bald-wasm-options = { path = "../bald-wasm-options" }
 anyhow.workspace = true
