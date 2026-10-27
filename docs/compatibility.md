@@ -1097,7 +1097,10 @@ their own sections below.
   LOAD of its own) and `.lbss` follow `.bss`. Like lld 18 (without its later
   `-z lrodata-after-bss`), a non-PIE whose `.lrodata` passes 2 GiB pushes
   the text out of reach of 32-bit absolute relocations; GNU ld puts
-  `.lrodata` after `.bss` instead. Generally, file contents after a NOBITS
+  `.lrodata` after `.bss` instead. When `-Ttext` (or `--section-start=.text`)
+  moves the text of the built-in layout, `.lrodata` follows `.bss` there too,
+  as in GNU ld, rather than staying behind at the default image base (lld
+  lays it out right after the moved `.text`). Generally, file contents after a NOBITS
   section start a new LOAD segment in the built-in layout.
 - `-z common-page-size=N` feeds `CONSTANT(COMMONPAGESIZE)` and
   `DATA_SEGMENT_ALIGN`. `--sort-common[=ascending|descending]` (default

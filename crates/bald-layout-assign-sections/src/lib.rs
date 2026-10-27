@@ -78,8 +78,9 @@ fn order_sections(
         section_start,
         ..
     } = *opts;
+    let text_start = script.is_none() && section_start.iter().any(|(name, _)| name == ".text");
     for osec in &mut *outsecs {
-        osec.rank = user_placement::large_data_rank(control, &osec.name)
+        osec.rank = user_placement::large_data_rank(control, &osec.name, text_start)
             .unwrap_or_else(|| section_rank(&osec.name, osec.flags, osec.sh_type));
         // Hand-placed orphans come last so they split no ordinary segment.
         if script.is_none()
