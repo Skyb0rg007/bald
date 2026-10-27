@@ -7,19 +7,19 @@ fn generated_lookup_keeps_first_marked_section_and_backend_properties() {
     let mut outputs = OutSecs::default();
     outputs.add_unique(b".dynamic", SHF_ALLOC, SHT_DYNAMIC);
     let first = outputs.add_unique(b".dynamic", SHF_ALLOC | SHF_WRITE, SHT_DYNAMIC);
-    outputs.secs[first.index()].size = 24;
-    outputs.secs[first.index()].set_generated_alignment(16);
+    outputs.secs[first].size = 24;
+    outputs.secs[first].set_generated_alignment(16);
     let later = outputs.add_unique(b".dynamic", SHF_ALLOC | SHF_WRITE, SHT_DYNAMIC);
-    outputs.secs[later.index()].size = 48;
-    outputs.secs[later.index()].set_generated_alignment(8);
+    outputs.secs[later].size = 48;
+    outputs.secs[later].set_generated_alignment(8);
     let property = outputs.add_unique(b".note.gnu.property", 0, SHT_PROGBITS);
-    outputs.secs[property.index()].size = 12;
-    outputs.secs[property.index()].set_metadata_alignment(4);
+    outputs.secs[property].size = 12;
+    outputs.secs[property].set_metadata_alignment(4);
     let pending = outputs.add_unique(b".dynstr", SHF_ALLOC, SHT_STRTAB);
-    outputs.secs[pending.index()].set_generated_alignment(1);
-    outputs.secs[pending.index()].size = 99;
+    outputs.secs[pending].set_generated_alignment(1);
+    outputs.secs[pending].size = 99;
     let unknown = outputs.add_unique(b".ordinary", SHF_ALLOC, SHT_PROGBITS);
-    outputs.secs[unknown.index()].set_generated_alignment(4);
+    outputs.secs[unknown].set_generated_alignment(4);
 
     let generated = linker_made(&outputs.secs);
     assert_eq!(generated.len(), 3);

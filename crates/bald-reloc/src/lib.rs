@@ -616,12 +616,7 @@ pub fn relr_input_packable(output: &OutputSection, align: u64, offset: u64, word
 /// The input alignment guaranteed after script placement.
 #[inline]
 pub fn relr_input_alignment(output: &OutputSection, natural: u64) -> u64 {
-    let cap = output.script_input_policy >> 6;
-    if cap == 0 {
-        natural
-    } else {
-        natural.min(1 << (cap - 1))
-    }
+    (output.script_input_policy.subalign()).map_or(natural, |cap| natural.min(cap))
 }
 
 /// Whether relaxation changes the split between ordinary and packed
@@ -839,7 +834,7 @@ pub fn relr_addresses(
         let capped = layout
             .outsecs
             .iter()
-            .any(|section| section.script_input_policy & 0xc0 != 0);
+            .any(|section| section.script_input_policy.subalign().is_some());
         match (layout.deletions.is_empty(), capped) {
             (true, false) => relr_input_addresses::<false, false>(files, resolution, layout)?,
             (true, true) => relr_input_addresses::<false, true>(files, resolution, layout)?,

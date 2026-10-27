@@ -8,7 +8,7 @@ pub fn header_indices(outsecs: &[OutputSection], order: &[OutputSectionId]) -> V
     }
     let mut by_addr: Vec<(u64, u64, u32)> = order
         .iter()
-        .map(|&s| (&outsecs[s.index()], indices[s.index()]))
+        .map(|&s| (&outsecs[s], indices[s.index()]))
         .filter(|(o, _)| o.flags & SHF_ALLOC != 0)
         .map(|(o, index)| (o.addr, o.size, index))
         .collect();

@@ -76,7 +76,7 @@ pub fn place(
         placements[fi][si]
             .out_sec
             .output_section()
-            .is_some_and(|out| movable(&files[fi], si, &outsecs[out.index()]))
+            .is_some_and(|out| movable(&files[fi], si, &outsecs[out]))
     })?;
     // The existing script replay owns all offsets, symbols, fill and data sites
     // in planned outputs. Ordinary orphan outputs still use ordinary placement.

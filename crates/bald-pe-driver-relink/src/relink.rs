@@ -512,6 +512,22 @@ fn patch(
             .into(),
         ));
     }
+    // Prove the plan against a read-only map first: most declines (a symbol
+    // count, a moved section) need no private copy of the whole image.
+    if let Some(mapped) = std::fs::File::open(request.output)
+        .ok()
+        .filter(|file| bald_input_cache_io::stat_file(file) == Some(identity))
+        // SAFETY: a read-only map of the output whose identity was just
+        // checked; the copy below is read and checked again before use.
+        .and_then(|file| unsafe { memmap2::Mmap::map(&file) }.ok())
+    {
+        let proof = if preserve_geometry {
+            incremental::prepare_fixed_geometry(encoded, &changed, &mapped)
+        } else {
+            incremental::prepare(encoded, &changed, &mapped)
+        };
+        proof.map_err(both)?;
+    }
     let (mut image, _) = request
         .output
         .to_str()

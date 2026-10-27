@@ -330,16 +330,11 @@ pub fn bin_finish<'link>(inputs: BinInputs<'_, 'link>, core: BinCore<'link>) -> 
             }
             None => outsecs.get_sec(cname, SHF_ALLOC | SHF_WRITE, SHT_NOBITS),
         };
-        outsecs.secs[bss.index()].flags |= SHF_ALLOC | SHF_WRITE;
+        outsecs.secs[bss].flags |= SHF_ALLOC | SHF_WRITE;
         if let Some(description) = opts.script.and_then(|script| {
-            bald_layout_script_types::output_description(script, &outsecs.secs[bss.index()])
+            bald_layout_script_types::output_description(script, &outsecs.secs[bss])
         }) {
-            bald_layout_script_flags::apply(
-                &mut outsecs.secs[bss.index()],
-                description,
-                false,
-                opts.lld,
-            );
+            bald_layout_script_flags::apply(&mut outsecs.secs[bss], description, false, opts.lld);
         }
         common_sec = Some(bss);
         // In a script-planned section the commons are a block the replay reserves: their offsets are relative to it, and rebased once the
@@ -376,9 +371,7 @@ pub fn bin_finish<'link>(inputs: BinInputs<'_, 'link>, core: BinCore<'link>) -> 
                 common_offsets.push((gidx, size));
                 size += csize;
             }
-            outsecs.secs[bss.index()].align = outsecs.secs[bss.index()]
-                .align
-                .max(plan.subalign.unwrap_or(align));
+            outsecs.secs[bss].align = outsecs.secs[bss].align.max(plan.subalign.unwrap_or(align));
             // Script ordering reserved the first matching COMMON command's
             // position before allocation knew the block's size and alignment.
             if let Some(item) = plan
@@ -393,7 +386,7 @@ pub fn bin_finish<'link>(inputs: BinInputs<'_, 'link>, core: BinCore<'link>) -> 
             }
         } else {
             for &(gidx, size, align) in &commons {
-                let osec = &mut outsecs.secs[bss.index()];
+                let osec = &mut outsecs.secs[bss];
                 osec.align = osec.align.max(align);
                 osec.size = align_up(osec.size, align);
                 common_offsets.push((gidx, osec.size));
@@ -425,7 +418,7 @@ pub fn bin_finish<'link>(inputs: BinInputs<'_, 'link>, core: BinCore<'link>) -> 
             common_offsets.push((id, bytes));
             bytes += size;
         }
-        let osec = &mut outsecs.secs[sec.index()];
+        let osec = &mut outsecs.secs[sec];
         osec.flags |= flags;
         osec.align = osec.align.max(alignment);
         osec.size = align_up(osec.size, alignment) + bytes;
@@ -485,7 +478,7 @@ pub fn bin_finish<'link>(inputs: BinInputs<'_, 'link>, core: BinCore<'link>) -> 
             SHT_RISCV_ATTRIBUTES
         };
         let sec = outsecs.get_sec(name, 0, sh_type);
-        let osec = &mut outsecs.secs[sec.index()];
+        let osec = &mut outsecs.secs[sec];
         osec.flags = bald_layout_bin_names::attribute_flags(&script_plans, sec, osec.flags);
         osec.set_metadata_alignment(1);
         osec.size = attributes.len() as u64;
@@ -497,7 +490,7 @@ pub fn bin_finish<'link>(inputs: BinInputs<'_, 'link>, core: BinCore<'link>) -> 
         } else {
             let note_type = bald_layout_bin_names::property_type(files, &property_inputs);
             let s = outsecs.get_sec(b".note.gnu.property", SHF_ALLOC, note_type);
-            let osec = &mut outsecs.secs[s.index()];
+            let osec = &mut outsecs.secs[s];
             osec.sh_type = note_type;
             let align = if opts.elf32 { 4 } else { 8 };
             osec.set_metadata_alignment(align);
@@ -534,7 +527,7 @@ pub fn bin_finish<'link>(inputs: BinInputs<'_, 'link>, core: BinCore<'link>) -> 
     });
     let build_id = if let Some(bid) = build_id {
         let s = outsecs.get_sec(b".note.gnu.build-id", SHF_ALLOC, SHT_NOTE);
-        let osec = &mut outsecs.secs[s.index()];
+        let osec = &mut outsecs.secs[s];
         osec.set_metadata_alignment(4);
         // namesz(4) descsz(4) type(4) + "GNU\0"(4) + the descriptor, whose
         // descriptor uses its exact size, including an odd-length literal ID.
@@ -550,7 +543,7 @@ pub fn bin_finish<'link>(inputs: BinInputs<'_, 'link>, core: BinCore<'link>) -> 
         .filter(|_| !discarded(b".note.package"))
         .map(|json| {
             let s = outsecs.get_sec(b".note.package", SHF_ALLOC, SHT_NOTE);
-            let osec = &mut outsecs.secs[s.index()];
+            let osec = &mut outsecs.secs[s];
             osec.set_metadata_alignment(4);
             // namesz/descsz/type + "FDO\0" + the JSON with its terminator.
             osec.size = 16 + align_up(json.len() as u64 + 1, 4);
@@ -563,7 +556,7 @@ pub fn bin_finish<'link>(inputs: BinInputs<'_, 'link>, core: BinCore<'link>) -> 
         .filter(|_| !discarded(b".note.android.memtag"))
         .map(|mode| {
             let s = outsecs.get_sec(b".note.android.memtag", SHF_ALLOC, SHT_NOTE);
-            let osec = &mut outsecs.secs[s.index()];
+            let osec = &mut outsecs.secs[s];
             osec.set_metadata_alignment(4);
             // namesz/descsz/type + "Android\0" + the four-byte descriptor.
             osec.size = 12 + 8 + 4;
@@ -623,7 +616,7 @@ pub fn bin_finish<'link>(inputs: BinInputs<'_, 'link>, core: BinCore<'link>) -> 
     )?;
     let own = hosted::own_contents(&outsecs, &script_plans);
     let rebase_commons = opts.script.is_none_or(|sc| sc.insert().is_some())
-        && common_sec.is_none_or(|section| outsecs.secs[section.index()].flags & SHF_ALLOC != 0);
+        && common_sec.is_none_or(|section| outsecs.secs[section].flags & SHF_ALLOC != 0);
     let replayed = bald_layout_bin_script::replay_all(
         &script_plans,
         &mut outsecs.secs,

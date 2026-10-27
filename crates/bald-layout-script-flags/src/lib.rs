@@ -25,7 +25,7 @@ pub fn apply(
     // contents while READONLY strips the inputs' SHF_WRITE.
     if let Some(sh_type) = description.sh_type
         && (lld
-            || section.inputs & 3 == 0
+            || !section.inputs.any()
             || (writes_bytes && description.readonly && section.flags & SHF_WRITE != 0))
     {
         section.sh_type = sh_type;
@@ -49,7 +49,7 @@ pub fn validate_type(
     lld: bool,
 ) -> Result<(), String> {
     if lld
-        && section.inputs & 3 != 0
+        && section.inputs.any()
         && let Some(wanted) = description.sh_type
         && wanted != SHT_NOBITS
         && wanted != section.sh_type

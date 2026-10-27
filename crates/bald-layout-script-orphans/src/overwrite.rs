@@ -81,7 +81,7 @@ fn plan(
             Some(ci) if marked(ci) => Some(Entry::Orphan(oi)),
             Some(_) => None,
             None if sc.claim_linker_made(&output.name).is_none()
-                && (output.backend_metadata == 0
+                && (!output.backend_metadata.produced()
                     || !outsecs
                         .iter()
                         .any(|host| host.name == output.name && host.script_index().is_some())) =>
@@ -102,13 +102,13 @@ fn plan(
                 if output.overwrite_orphan
                     && !output.nonalloc
                     && !fed.get(oi).copied().unwrap_or(false)
-                    && outsecs[oi].backend_metadata == 0
-                    && outsecs[oi].inputs & 2 == 0
+                    && !outsecs[oi].backend_metadata.produced()
+                    && !outsecs[oi].inputs.merged()
                 {
                     inherits.push((oi, inherited));
                 } else if fed.get(oi).copied().unwrap_or(false)
-                    || outsecs[oi].backend_metadata != 0
-                    || outsecs[oi].inputs & 2 != 0
+                    || outsecs[oi].backend_metadata.produced()
+                    || outsecs[oi].inputs.merged()
                 {
                     let flags = outsecs[oi].flags;
                     inherited = if flags & SHF_WRITE != 0 {
@@ -145,7 +145,7 @@ fn plan(
             Entry::Command(_) => unreachable!(),
         };
         let synthetic = match entry {
-            Entry::Orphan(oi) if outsecs[oi].backend_metadata != 0 => {
+            Entry::Orphan(oi) if outsecs[oi].backend_metadata.produced() => {
                 // LLD's createSyntheticSections order breaks equal-rank
                 // ties. Ordinary input orphans keep their input order.
                 match outsecs[oi].name.as_ref() {
@@ -177,9 +177,9 @@ fn plan(
         let oi = output_of(entry)?;
         let output = &outsecs[oi];
         (fed.get(oi).copied().unwrap_or(false)
-            || output.backend_metadata != 0
-            || output.inputs & 2 != 0)
-            .then(|| rank(output))
+            || output.backend_metadata.produced()
+            || output.inputs.merged())
+        .then(|| rank(output))
     };
     // LLD leaves the initial image-start assignment ahead of every orphan.
     let begin = list.iter().position(|entry| match entry {

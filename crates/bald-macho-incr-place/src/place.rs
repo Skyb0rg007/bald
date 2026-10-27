@@ -32,7 +32,6 @@ pub struct Split {
     /// (MH_BINDS_TO_WEAK), which a patch does not redo.
     pub binds_to_weak: bool,
 }
-
 /// The changed objects, ready to relocate.
 pub struct Mini {
     pub arch: bald_macho_core::Arch,
@@ -66,7 +65,6 @@ pub struct Mini {
     /// Where each section's free reserve now begins.
     pub cursors: Vec<u64>,
 }
-
 /// Reserved bytes for the jump at a moved function's public address.
 pub const THUNK_SIZE: u64 = 12;
 
@@ -209,7 +207,7 @@ pub fn prepare(
                 continue;
             }
             match global_of(name) {
-                Some(global) if !old_set.contains(&global.definer) => {
+                Some(global) if !global.definer.is_some_and(|d| old_set.contains(&d.get())) => {
                     return fail(format!(
                         "{} defines {}, defined elsewhere",
                         object.name,
@@ -315,15 +313,15 @@ pub fn prepare(
                 continue;
             }
             if let Some(global) = global_of(name) {
-                if old_set.contains(&global.definer) || global.definer == u32::MAX {
+                let Some(definer) = global.definer.filter(|d| !old_set.contains(&d.get())) else {
                     return fail(format!(
                         "{} needs {}, which the image does not hold",
                         object.name, global.name
                     ));
-                }
+                };
                 if global.addr == 0 && global.flags & GlobalState::ABSOLUTE == 0 {
                     // Dead stripping dropped it: its object joins the patch.
-                    pull.push(global.definer as usize);
+                    pull.push(definer.index());
                     continue;
                 }
                 // An absolute value is not slid, so pointers to it are
@@ -732,7 +730,9 @@ pub fn prepare(
         let room = if global.flags & GlobalState::THUNK != 0 {
             THUNK_SIZE
         } else {
-            (state.atoms(global.definer as usize))
+            // A linker-made definition has no atom to make room in.
+            (global.definer.into_iter())
+                .flat_map(|definer| state.atoms(definer.index()))
                 .find(|atom| atom.addr <= global.addr && global.addr < atom.addr + atom.slot)
                 .map_or(0, |atom| atom.addr + atom.slot - global.addr)
         };

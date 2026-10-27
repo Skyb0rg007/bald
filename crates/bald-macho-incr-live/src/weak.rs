@@ -3,6 +3,7 @@
 //! that loses is not placed, and references reach the winner. A weak name
 //! stays visible unless every copy, winning or not, is hidden.
 
+use bald_id::NonMaxU32;
 use bald_macho_core::Def;
 use bald_macho_incr_state::{Global, GlobalState, StateView};
 use bald_macho_input::MachoObject;
@@ -93,7 +94,9 @@ impl Copies {
             let rest = self.outside(state, index);
             if global.flags & GlobalState::WEAK != 0
                 && global.addr != 0
-                && !replaced.contains(&global.definer)
+                && !global
+                    .definer
+                    .is_some_and(|definer| replaced.contains(&definer.get()))
                 && rest.was_visible != (rest.visible != 0)
                 && !held(global.name.as_bytes())
             {
@@ -135,18 +138,20 @@ pub fn choose_weak<'state>(
             match global_of(name) {
                 // A copy no changed object holds won, and is in the image.
                 Some(global)
-                    if !replaced.contains(&global.definer)
+                    if !global
+                        .definer
+                        .is_some_and(|definer| replaced.contains(&definer.get()))
                         && (global.addr != 0 || global.flags & GlobalState::ABSOLUTE != 0) =>
                 {
-                    if global.definer == u32::MAX {
+                    let Some(definer) = global.definer else {
                         return Err(format!("{} is weak and linker-made", global.name));
-                    }
+                    };
                     // A new earlier weak copy can replace this winner. Added
                     // objects have appended state indices, not link-order ranks.
                     // A previously added archive member can acquire a copy later.
                     if global.flags & GlobalState::WEAK != 0
                         && copies.iter().any(|&(object, _)| {
-                            old[object] < global.definer as usize
+                            old[object] < definer.index()
                                 || old[object] >= state.object_count()
                                 || (state.object_name(old[object]).contains('(')
                                     && !state.weak_copies(old[object]).any(|(index, _)| {
@@ -179,9 +184,9 @@ pub fn choose_weak<'state>(
                 Some(global)
                     if global.addr != 0
                         && rest.copies != 0
-                        && copies
-                            .first()
-                            .is_some_and(|&(object, _)| old[object] as u32 != global.definer) =>
+                        && copies.first().is_some_and(|&(object, _)| {
+                            NonMaxU32::new(old[object] as u32) != global.definer
+                        }) =>
                 {
                     return Err(format!("another copy of weak {} would win", global.name));
                 }

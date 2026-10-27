@@ -191,7 +191,7 @@ impl Section<'_, '_> {
             let shndx = SectionId::from_u32(self.obj.sym_shndx(sym));
             let placement = &self.layout.placements[file][shndx.index()];
             let map = &self.layout.merge[placement.merge_map().index()];
-            let base = self.layout.outsecs[map.outsec.index()].addr;
+            let base = self.layout.outsecs[map.outsec].addr;
             let offset = self.obj.symbols[sym]
                 .st_value
                 .wrapping_add(rela.r_addend as u64);
@@ -295,7 +295,7 @@ fn apply_in<'link, A: Abi>(
             layout.shared,
             layout.outsecs,
             layout.dynamic.as_ref().and_then(|dynamic| {
-                let plt = &layout.outsecs[dynamic.plt_sec?.index()];
+                let plt = &layout.outsecs[dynamic.plt_sec?];
                 Some((plt.addr + dynamic.plt_header_size, dynamic.plt_map))
             }),
             A::V1,

@@ -1,3 +1,5 @@
+use bald_address_domains::FileOffset;
+use bald_address_domains::Lma;
 use bald_elf_abi::Elf32RangeError;
 use bald_elf_types::Arch;
 use bald_input_types::{DynamicSymbolId, GlobalId};
@@ -23,13 +25,13 @@ fn section(offset: u64, addr: u64) -> OutputSection {
         size: 128,
         entsize: 0,
         addr,
-        lma: addr,
-        offset,
+        lma: Lma::at_vma(addr),
+        offset: FileOffset::new(offset),
         rank: 0,
-        inputs: 0,
+        inputs: bald_output_section_bits::HostedInputs::NONE,
         script_name_primary: true,
-        backend_metadata: 0,
-        script_input_policy: 0,
+        backend_metadata: bald_output_section_bits::BackendMetadata::NONE,
+        script_input_policy: bald_output_section_bits::ScriptInputPolicy::NONE,
     }
 }
 

@@ -109,7 +109,7 @@ pub(super) fn apply_arm<const BE: bool>(dst: &mut [u8], input: ApplyInput<'_, '_
             .dynamic
             .as_ref()
             .and_then(|dynamic| dynamic.plt_sec)
-            .map(|plt| &layout.outsecs[plt.index()])
+            .map(|plt| &layout.outsecs[plt])
             .is_some_and(|plt| (plt.addr..plt.addr + plt.size).contains(&(s as u64)));
     let undef_weak = s == 0
         && global.is_some_and(|global| {

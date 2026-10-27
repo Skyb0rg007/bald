@@ -26,7 +26,7 @@ pub fn render_map(
     let mut out = Vec::new();
     let _ = writeln!(out, "{:<24} {:>18} {:>10}", "SECTION", "VMA", "SIZE");
     for &i in layout.order {
-        let osec = &layout.outsecs[i.index()];
+        let osec = &layout.outsecs[i];
         let name = String::from_utf8_lossy(&osec.name);
         let _ = writeln!(out, "{:<24} {:>#18x} {:>#10x}", name, osec.addr, osec.size);
         for (fi, obj) in files.iter().enumerate() {

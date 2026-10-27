@@ -9,6 +9,7 @@
 //! where the permissions change, as lld's `createPhdrs` ends one.
 
 use anyhow::Result;
+use bald_address_domains::{FileOffset, Lma};
 use bald_elf_types::{PF_R, SHF_ALLOC, SHF_EXECINSTR, SHF_TLS, SHF_WRITE};
 use bald_layout_merge_types::{OutputSection, OutputSectionId};
 use bald_layout_placement::{Segment, SegmentRules};
@@ -96,13 +97,13 @@ pub fn layout(
             Some((last_lma, last_vma, last_size, last_loaded)) => {
                 let end = last_lma.wrapping_add(last_size);
                 let next_page = (end.wrapping_add(page - 1) & !(page - 1)).wrapping_add(page);
-                if last_lma.wrapping_sub(last_vma) != o.lma.wrapping_sub(o.addr)
-                    || o.lma < end
+                if last_lma.wrapping_sub(last_vma) != o.lma.get().wrapping_sub(o.addr)
+                    || o.lma.get() < end
                     || end < last_lma
                     || !policy.regions.is_empty() && region_of(last_vma) != region_of(o.addr)
                 {
                     true
-                } else if (end.wrapping_sub(1) & !(page - 1)) == (o.lma & !(page - 1)) {
+                } else if (end.wrapping_sub(1) & !(page - 1)) == (o.lma.get() & !(page - 1)) {
                     // Two file pages cannot map onto one memory page. (lld
                     // gives other permissions a LOAD of their own even here,
                     // which glibc's loader refuses and the kernel maps with
@@ -113,7 +114,7 @@ pub fn layout(
                     // code meeting non-code, writable after read-only, or
                     // (lld) a change of permissions.
                     let rules = policy.rules;
-                    (next_page > last_lma && next_page <= o.lma)
+                    (next_page > last_lma && next_page <= o.lma.get())
                         || (!last_loaded && loaded)
                         || (rules.separate_code && executable != (o.flags & SHF_EXECINSTR != 0))
                         || (!writable && o.flags & SHF_WRITE != 0)
@@ -130,7 +131,7 @@ pub fn layout(
         writable |= o.flags & SHF_WRITE != 0;
         executable |= o.flags & SHF_EXECINSTR != 0;
         let size = if is_tbss(o) { 0 } else { o.size };
-        last = Some((o.lma, o.addr, size, loaded));
+        last = Some((o.lma.get(), o.addr, size, loaded));
         if let Some(group) = groups.last_mut() {
             group.push((position, s));
         }
@@ -172,15 +173,16 @@ pub fn layout(
     };
     let mut headers_in_first = !policy.headerless
         && first.is_some_and(|o| {
-            o.lma & (page - 1) >= headers_size
-                || (policy.load_headers && o.lma >= headers_size && o.addr >= headers_size)
+            o.lma.get() & (page - 1) >= headers_size
+                || (policy.load_headers && o.lma.get() >= headers_size && o.addr >= headers_size)
         });
     if headers_in_first
         && policy.rules.separate_code
         && let Some(o) = first.filter(|o| o.flags & SHF_EXECINSTR != 0)
     {
-        let mut header_lma = o.lma.wrapping_sub(headers_size) & !(page - 1);
-        let shares_page = (header_lma + headers_size - 1) & !(page - 1) == o.lma & !(page - 1);
+        let mut header_lma = o.lma.get().wrapping_sub(headers_size) & !(page - 1);
+        let shares_page =
+            (header_lma + headers_size - 1) & !(page - 1) == o.lma.get() & !(page - 1);
         if !shares_page || header_lma >= page {
             if shares_page {
                 header_lma -= page;
@@ -213,7 +215,7 @@ pub fn layout(
             // its address allows, and the segment starts that far below
             // it: ld refuses a segment that would start below address 0.
             let first = congruent(headers_size, o.addr, alignment);
-            if o.addr < first || o.lma < first {
+            if o.addr < first || o.lma.get() < first {
                 return Err(bald_error::invalid_invocation(
                     "not enough room for program headers, try linking with -N",
                 ));
@@ -227,7 +229,7 @@ pub fn layout(
             first: lead_position,
             last: lead_position,
             vaddr,
-            paddr: o.lma - (o.addr - vaddr),
+            paddr: o.lma.get() - (o.addr - vaddr),
             offset: segment_offset,
             filesz: 0,
             memsz: 0,
@@ -246,22 +248,24 @@ pub fn layout(
                 // NOBITS does not consume its AT> region, but does consume
                 // space within a declared LOAD before subsequent bytes.
                 if !is_tbss(o) {
-                    o.lma = u64::try_from(u128::from(o.lma).max(lma_end)).map_err(|_| {
-                        bald_error::invalid_invocation(
-                            "section load address exceeds the address space",
-                        )
-                    })?;
-                    lma_end = u128::from(o.lma) + u128::from(o.size);
+                    o.lma = Lma::new(u64::try_from(u128::from(o.lma.get()).max(lma_end)).map_err(
+                        |_| {
+                            bald_error::invalid_invocation(
+                                "section load address exceeds the address space",
+                            )
+                        },
+                    )?);
+                    lma_end = u128::from(o.lma.get()) + u128::from(o.size);
                 }
-                segment.offset + o.lma.wrapping_sub(segment.paddr)
+                segment.offset + o.lma.get().wrapping_sub(segment.paddr)
             } else {
                 segment.offset + (o.addr - segment.vaddr)
             };
             if o.is_nobits() {
                 let held = declared && !is_tbss(o) && last_loaded.is_some_and(|last| at < last);
-                o.offset = if held { section_offset } else { offset };
+                o.offset = FileOffset::new(if held { section_offset } else { offset });
             } else {
-                o.offset = section_offset;
+                o.offset = FileOffset::new(section_offset);
                 let filesz = section_offset + o.size - segment.offset;
                 segment.filesz = if declared {
                     segment.filesz.max(filesz)
@@ -299,14 +303,14 @@ pub fn layout(
         grouped[s] = true;
     }
     for index in order {
-        let o = &mut outsecs[index.index()];
+        let o = &mut outsecs[*index];
         if o.flags & SHF_ALLOC != 0 && !grouped[index.index()] {
             if o.size != 0 && !o.is_nobits() {
                 offset = congruent(offset, o.addr, page);
-                o.offset = offset;
+                o.offset = FileOffset::new(offset);
                 offset += o.size;
             } else {
-                o.offset = offset;
+                o.offset = FileOffset::new(offset);
             }
         }
     }

@@ -66,7 +66,7 @@ pub fn assign_reusing(
         .filter(|input| input.size != 0)
         .collect();
     for plan in &mut bin.script_plans {
-        bald_layout_script_types::partial_noload_array(plan, &mut outsecs[plan.out_sec.index()]);
+        bald_layout_script_types::partial_noload_array(plan, &mut outsecs[plan.out_sec]);
         if plan
             .items
             .iter()
@@ -83,7 +83,7 @@ pub fn assign_reusing(
         if plan.name_derived_note()
             && bald_layout_script_types::restore_script_only_note_type(
                 plan,
-                &mut outsecs[plan.out_sec.index()],
+                &mut outsecs[plan.out_sec],
                 &linker_made,
             )
             && plan.noload()
@@ -187,7 +187,12 @@ pub fn assign_reusing(
         let next: FxHashMap<Vec<u8>, SectionSnapshot> = outsecs
             .iter()
             .filter(|o| o.script_name_primary)
-            .map(|o| (o.name.to_vec(), SectionSnapshot::new(o.addr, o.lma, o.size)))
+            .map(|o| {
+                (
+                    o.name.to_vec(),
+                    SectionSnapshot::new(o.addr, o.lma.get(), o.size),
+                )
+            })
             .collect();
         let settled = common_settled
             && next == snapshot
@@ -268,7 +273,7 @@ fn hide_absent_property_plans(
         .iter()
         .enumerate()
         .filter(|(_, plan)| {
-            outsecs[plan.out_sec.index()].size == 0
+            outsecs[plan.out_sec].size == 0
                 && !plan.items.is_empty()
                 && plan.items.iter().all(|item| {
                     matches!(
@@ -290,7 +295,7 @@ fn hide_absent_property_plans(
     let mut hidden = FxHashSet::default();
     for index in absent {
         let plan = &mut plans[index];
-        let output = &mut outsecs[plan.out_sec.index()];
+        let output = &mut outsecs[plan.out_sec];
         if !addressed.contains(output.name.as_ref()) {
             plan.input_policy |= 4;
             output.align = 0;

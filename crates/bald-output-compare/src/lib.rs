@@ -134,7 +134,7 @@ pub unsafe fn run<F>(
     };
 
     spans.par_iter().for_each(|span| {
-        let section = &context.layout.outsecs[span.output_section.index()];
+        let section = &context.layout.outsecs[span.output_section];
         let code = (section.flags & SHF_EXECINSTR != 0).then_some(context.layout.arch);
         let limit = if section.flags & SHF_ALLOC == 0 {
             metadata_limit

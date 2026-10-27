@@ -108,7 +108,7 @@ pub fn relocatable_order(
     order: &mut [OutputSectionId],
 ) -> Vec<i64> {
     order.sort_by_key(|section| {
-        let command = outsecs[section.index()].script_index();
+        let command = outsecs[*section].script_index();
         (command.is_none(), command.unwrap_or(section.index()))
     });
     let last = sc.commands().len() as i64 - 1;
@@ -152,7 +152,7 @@ pub fn orphans<'a>(
 /// linker's own, which no script could have named.
 pub fn fed_sections(outsecs: &[OutputSection], placements: &[&mut [Placement]]) -> Vec<bool> {
     // A merged block's inputs name fragment maps, not the section.
-    let mut fed: Vec<bool> = outsecs.iter().map(|o| o.inputs & 2 != 0).collect();
+    let mut fed: Vec<bool> = outsecs.iter().map(|o| o.inputs.merged()).collect();
     for file in placements {
         for p in file.iter() {
             if let Some(slot) = p
@@ -180,7 +180,7 @@ pub fn absorbed_into(
     if fed.get(section).copied().unwrap_or(false) {
         return None;
     }
-    if o.backend_metadata != 0
+    if o.backend_metadata.produced()
         && o.script_index().is_none()
         && let Some(host) = outsecs
             .iter()
@@ -413,7 +413,7 @@ pub fn insert_order(
     let trailing = sc.insert_trailing();
     let mut leading = Vec::new();
     order.retain(|&section| {
-        if outsecs[section.index()]
+        if outsecs[section]
             .script_index()
             .is_some_and(|ci| trailing.contains(&ci))
         {
@@ -434,19 +434,17 @@ pub fn insert_order(
             insert::effective_anchor(sc, ins.section.as_bytes(), ins.after, |ci| {
                 order
                     .iter()
-                    .any(|section| outsecs[section.index()].script_index() == Some(ci))
+                    .any(|section| outsecs[*section].script_index() == Some(ci))
             });
         let (anchor, after) = if !sc.lld
             && insert::default_anchor(arch, anchor)
-            && !order
-                .iter()
-                .any(|id| outsecs[id.index()].name.as_ref() == anchor)
+            && !order.iter().any(|id| outsecs[*id].name.as_ref() == anchor)
         {
             let rank = section_rank(anchor, flags_from_name(anchor), SHT_PROGBITS);
             order
                 .iter()
                 .find_map(|id| {
-                    let output = &outsecs[id.index()];
+                    let output = &outsecs[*id];
                     (output.script_index().is_none() && output.rank > rank)
                         .then_some((output.name.as_ref(), false))
                 })
@@ -456,7 +454,7 @@ pub fn insert_order(
         };
         // No name: after the last allocated section the script does not own.
         let is_anchor = |section: &OutputSectionId| {
-            let output = &outsecs[section.index()];
+            let output = &outsecs[*section];
             if anchor.is_empty() {
                 output.flags & SHF_ALLOC != 0 && !names.contains(&output.name.as_ref())
             } else {
@@ -482,7 +480,7 @@ pub fn insert_order(
                 order[..at]
                     .iter()
                     .filter(|section| {
-                        !outsecs[section.index()]
+                        !outsecs[**section]
                             .script_index()
                             .is_some_and(|index| commands.contains(&index))
                     })
@@ -496,7 +494,7 @@ pub fn insert_order(
         {
             if let Some(p) = order
                 .iter()
-                .position(|section| outsecs[section.index()].script_index() == Some(command))
+                .position(|section| outsecs[*section].script_index() == Some(command))
             {
                 moved.push(order.remove(p));
             }

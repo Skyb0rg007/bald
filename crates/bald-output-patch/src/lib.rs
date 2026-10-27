@@ -247,7 +247,7 @@ pub fn write_elf_headers(
                 } else {
                     0
                 },
-            p_offset: dynsec.offset,
+            p_offset: dynsec.offset.get(),
             p_vaddr: dynsec.addr,
             p_paddr: dynsec.addr,
             p_filesz: dynsec.size,
@@ -311,7 +311,7 @@ pub fn write_elf_headers(
     {
         phdrs.push(readonly_phdr(
             bald_elf_arm::PT_ARM_EXIDX,
-            exidx.offset,
+            exidx.offset.get(),
             exidx.addr,
             exidx.size,
             4,
@@ -327,7 +327,7 @@ pub fn write_elf_headers(
         {
             phdrs.push(readonly_phdr(
                 PT_RISCV_ATTRIBUTES,
-                sec.offset,
+                sec.offset.get(),
                 sec.addr,
                 sec.size,
                 sec.align,
@@ -414,7 +414,13 @@ fn section_phdr(
     let sec = outsecs
         .get(id.index())
         .with_internal_context(|| format!("internal error: missing {what} output section"))?;
-    Ok(readonly_phdr(p_type, sec.offset, sec.addr, sec.size, align))
+    Ok(readonly_phdr(
+        p_type,
+        sec.offset.get(),
+        sec.addr,
+        sec.size,
+        align,
+    ))
 }
 
 fn encoded_section_counts(shnum: u64) -> Result<(u16, u16)> {

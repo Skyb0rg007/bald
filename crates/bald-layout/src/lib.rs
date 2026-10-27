@@ -208,7 +208,7 @@ fn compute_impl<'link>(
         };
         let planning = finish_with(prepared.duplicate(b.storage), true, resolution)?;
         let size = bald_reloc::relr_size(b.files, resolution, &planning, retry.arch.word_size())?;
-        prepared.bin.outsecs.secs[relr.index()].size = size;
+        prepared.bin.outsecs.secs[relr].size = size;
         let layout = finish_with(prepared, false, resolution)?;
         return settle(diagnostics, cache, &plan, resolution, layout, Some(relr));
     }
@@ -374,7 +374,7 @@ fn compute_inner<'link>(
         .and_then(|d| d.layout.relr_dyn_sec);
     if let (Some(relr), Some(prepared), 0) = (relr, retained.prepared.as_mut(), hints.relr) {
         let word = retry.arch.word_size();
-        prepared.bin.outsecs.secs[relr.index()].size =
+        prepared.bin.outsecs.secs[relr].size =
             bald_reloc::relr_size(plan.build_inputs.files, resolution, &layout, word)?;
     }
     let mut patches = errata::Patches::default();
@@ -928,9 +928,9 @@ fn prepare<'link>(
     if let (Some(sframe), Some(plt)) = (bin.metadata.sframe.as_mut(), plt)
         && options.scan.arch == bald_elf_types::Arch::X86_64
     {
-        let size = bin.outsecs.secs[plt.code.index()].size;
+        let size = bin.outsecs.secs[plt.code].size;
         (sframe.value).add_x86_64_plt(plt.code, size, plt.header_size, plt.entry_size, plt.ibt);
-        bin.outsecs.secs[sframe.section.index()].size = sframe.value.size();
+        bin.outsecs.secs[sframe.section].size = sframe.value.size();
     }
     // Every linker-made section is sized now: inputs of the same name go
     // after its contents.

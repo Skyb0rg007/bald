@@ -156,7 +156,7 @@ impl<'a, 'link> Classes<'a, 'link> {
             return OutputSectionId::from_usize_unchecked(index);
         }
         let index = outputs.add_unique(name, flags, kind);
-        outputs.secs[index.index()].script_name_primary = false;
+        outputs.secs[index].script_name_primary = false;
         index
     }
 }
@@ -185,6 +185,6 @@ pub fn add_backend_tables(script: &Sections, outputs: &mut OutSecs, machine: u16
             continue;
         }
         let index = outputs.get_sec(name, flags, kind);
-        outputs.secs[index.index()].set_generated_alignment(align);
+        outputs.secs[index].set_generated_alignment(align);
     }
 }

@@ -236,8 +236,8 @@ fn configure_interpreter(
 ) -> Option<OutputSectionId> {
     if !shared && has_dsos && !interp.is_empty() {
         let section = outsecs.get_sec(b".interp", SHF_ALLOC, SHT_PROGBITS);
-        outsecs.secs[section.index()].size = interp.len() as u64 + 1;
-        outsecs.secs[section.index()].set_generated_alignment(1);
+        outsecs.secs[section].size = interp.len() as u64 + 1;
+        outsecs.secs[section].set_generated_alignment(1);
         Some(section)
     } else {
         None
@@ -255,17 +255,17 @@ fn configure_symbol_tables(
     } = opts;
     let word = arch.word_size();
     let dynsym = outsecs.get_sec(b".dynsym", SHF_ALLOC, SHT_DYNSYM);
-    let section = &mut outsecs.secs[dynsym.index()];
+    let section = &mut outsecs.secs[dynsym];
     section.size = nsym * sym_size(arch);
     section.set_generated_alignment(word);
 
     let dynstr = outsecs.get_sec(b".dynstr", SHF_ALLOC, SHT_STRTAB);
-    outsecs.secs[dynstr.index()].size = metadata.dynstr.len() as u64;
-    outsecs.secs[dynstr.index()].set_generated_alignment(1);
+    outsecs.secs[dynstr].size = metadata.dynstr.len() as u64;
+    outsecs.secs[dynstr].set_generated_alignment(1);
 
     let hash = if hash_style != bald_args_elf::HashStyle::Gnu {
         let hash = outsecs.get_sec(b".hash", SHF_ALLOC, SHT_HASH);
-        let section = &mut outsecs.secs[hash.index()];
+        let section = &mut outsecs.secs[hash];
         let hash_word = arch.sysv_hash_word();
         section.size = hash_word * (2 + nsym.max(1) + nsym);
         section.set_generated_alignment(if opts.lld { hash_word } else { word });
@@ -275,7 +275,7 @@ fn configure_symbol_tables(
     };
     let gnu_hash = if hash_style != bald_args_elf::HashStyle::Sysv {
         let hash = outsecs.get_sec(b".gnu.hash", SHF_ALLOC, SHT_GNU_HASH);
-        let section = &mut outsecs.secs[hash.index()];
+        let section = &mut outsecs.secs[hash];
         section.size =
             bald_elf_hash::GnuHashShape::new(metadata.gnu_hash_nexports, word as u32 * 8)
                 .table_size(metadata.gnu_hash_nexports, word);
@@ -300,7 +300,7 @@ fn configure_version_sections(
 ) -> VersionSections {
     let symbol_versions = if !metadata.verneeds.is_empty() || !metadata.verdefs.is_empty() {
         let versym = outsecs.get_sec(b".gnu.version", SHF_ALLOC, SHT_GNU_VERSYM);
-        let section = &mut outsecs.secs[versym.index()];
+        let section = &mut outsecs.secs[versym];
         let payload_alignment = 2;
         section.size = nsym * 2;
         section.set_generated_alignment(payload_alignment);
@@ -315,7 +315,7 @@ fn configure_version_sections(
             .iter()
             .map(|version| 16 + version.auxes.len() as u64 * 16)
             .sum();
-        let section = &mut outsecs.secs[verneed.index()];
+        let section = &mut outsecs.secs[verneed];
         let payload_alignment = word;
         section.size = size;
         section.set_generated_alignment(payload_alignment);
@@ -330,7 +330,7 @@ fn configure_version_sections(
             .iter()
             .map(|version| 20 + 8 + version.parent_name_offsets.len() as u64 * 8)
             .sum();
-        let section = &mut outsecs.secs[verdef.index()];
+        let section = &mut outsecs.secs[verdef];
         let payload_alignment = 4;
         section.size = size;
         section.set_generated_alignment(payload_alignment);
@@ -387,7 +387,7 @@ fn configure_dynamic_relocations(
             section_type
         };
         let index = outsecs.get_sec(name, SHF_ALLOC, section_type);
-        let section = &mut outsecs.secs[index.index()];
+        let section = &mut outsecs.secs[index];
         let payload_alignment = plan.arch.word_size();
         section.size = if plan.android_packed_relocs {
             bald_android_relocs::bound(plan.count)
@@ -409,7 +409,7 @@ fn configure_dynamic_relocations(
                 SHT_RELR
             },
         );
-        let section = &mut outsecs.secs[index.index()];
+        let section = &mut outsecs.secs[index];
         let payload_alignment = plan.arch.word_size();
         section.size = relr_size;
         section.set_generated_alignment(payload_alignment);
@@ -484,7 +484,7 @@ fn configure_dynamic_table(
         SHF_ALLOC | SHF_WRITE
     };
     let dynamic = outsecs.get_sec(b".dynamic", flags, SHT_DYNAMIC);
-    let section = &mut outsecs.secs[dynamic.index()];
+    let section = &mut outsecs.secs[dynamic];
     let payload_alignment = word;
     section.size = dyn_count * word * 2;
     section.set_generated_alignment(payload_alignment);

@@ -153,8 +153,8 @@ fn early_chunks(copy: &CopyRequest<'_, '_>) -> Option<digest::EarlyChunks> {
     let layout = copy.inputs.layout;
     let outsecs = layout.relocation.outsecs;
     let range = |id: OutputSectionId, from: u64, to: u64| {
-        let offset = outsecs[id.index()].offset;
-        (offset + from, offset + to)
+        let offset = outsecs[id].offset;
+        ((offset + from).get(), (offset + to).get())
     };
     let groups = layout.merge_writes.groups();
     // Without a retained plan, discover merged strings after copying.
@@ -166,7 +166,7 @@ fn early_chunks(copy: &CopyRequest<'_, '_>) -> Option<digest::EarlyChunks> {
             sections: &mut outsecs
                 .iter()
                 .filter(|section| !section.is_nobits())
-                .map(|section| (section.offset, section.offset + section.size)),
+                .map(|section| (section.offset.get(), (section.offset + section.size).get())),
             groups: &mut groups.iter().map(|group| {
                 let (first, last) = group.first_and_last();
                 let end = last.out_off + last.bytes().len() as u32;
@@ -179,9 +179,11 @@ fn early_chunks(copy: &CopyRequest<'_, '_>) -> Option<digest::EarlyChunks> {
             }),
             others: &mut script
                 .map(|write| range(write.out_sec, write.offset, write.offset + write.len))
-                .chain(discovered.into_iter().flatten().map(|fragments| {
-                    range(fragments.outsec, 0, outsecs[fragments.outsec.index()].size)
-                }))
+                .chain(
+                    discovered.into_iter().flatten().map(|fragments| {
+                        range(fragments.outsec, 0, outsecs[fragments.outsec].size)
+                    }),
+                )
                 .chain(
                     layout
                         .linker_contents
@@ -289,7 +291,7 @@ pub fn write_content(request: ContentRequest<'_, '_>, output: &mut [u8]) -> Resu
             }
             if let Some(sframe) = layout.sframe {
                 let outsecs = layout.relocation.outsecs;
-                let section = &outsecs[sframe.section.index()];
+                let section = &outsecs[sframe.section];
                 let (files, values) = (copy.inputs.files, layout.relocation.values);
                 bald_sframe::write(output, &sframe.value, section, outsecs, files, values)?;
             }

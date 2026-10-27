@@ -275,7 +275,7 @@ pub fn finalize_headers(
         if matches!(section.sh_type, SHT_REL | SHT_RELA) {
             finalize_header(
                 image,
-                (section.offset, section.size),
+                (section.offset.get(), section.size),
                 shoff,
                 index + 1,
                 wide,

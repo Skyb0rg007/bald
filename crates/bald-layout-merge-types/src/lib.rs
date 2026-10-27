@@ -1,11 +1,13 @@
 //! Output-section and merge-fragment data structures.
 
 use anyhow::Result;
+use bald_address_domains::{FileOffset, Lma};
 use bald_elf_types::{PF_R, PF_W, PF_X, SHF_EXECINSTR, SHF_WRITE, SHT_NOBITS};
 use bald_error::InternalErrorExt as _;
 use bald_input_storage::LinkStorage;
 use bald_input_types::{FileId, SectionId};
 use bald_merge_radix::{BLOCK_BUCKETS, FRAG_BUCKET_SHIFT, PreparedOffsetMap};
+use bald_output_section_bits::{BackendMetadata, HostedInputs, ScriptInputPolicy};
 use bald_parallel_write::SeededOnce;
 use std::mem::MaybeUninit;
 
@@ -78,6 +80,8 @@ pub struct MergeRoot {
 
 const _: [(); 16] = [(); std::mem::size_of::<MergeRoot>()];
 
+bald_id::id_indexes!(OutputSectionId => OutputSection);
+
 #[derive(Clone)]
 pub struct OutputSection {
     pub name: Box<[u8]>,
@@ -96,64 +100,48 @@ pub struct OutputSection {
     /// section an `AT` address: firmware runs `.data` from RAM but is
     /// flashed with it sitting after `.text` in ROM. Equal to `addr`
     /// everywhere else.
-    pub lma: u64,
+    pub lma: Lma,
     /// Assigned file offset (for NOBITS: position where it would start).
-    pub offset: u64,
+    pub offset: FileOffset,
     pub rank: u32,
-    /// Bit 0: ordinary input sections; bit 1: script-merged fragments whose
-    /// placements name fragment maps instead of this output section.
-    /// Bit 2: NOLOAD clears all input contents, including file-backed hosts.
-    pub inputs: u8,
+    pub inputs: HostedInputs,
     /// The first live description of this name, used by named script expressions.
     pub script_name_primary: bool,
-    /// Low six bits: generated alignment log2 plus one; zero without a producer.
-    /// Bit 6: the producer's payload is empty, even if ordinary inputs are hosted.
-    /// High bit: a property payload was originally PROGBITS.
-    pub backend_metadata: u8,
-    /// Bit 0: allocated inputs; bits 1-4: type; bit 5: known type.
-    /// Bits 6-7: sub-word SUBALIGN log2 + 1; zero keeps natural alignment.
-    pub script_input_policy: u8,
+    pub backend_metadata: BackendMetadata,
+    pub script_input_policy: ScriptInputPolicy,
 }
 
 impl OutputSection {
     #[inline]
     pub fn set_metadata_alignment(&mut self, alignment: u64) {
-        self.backend_metadata = (alignment.trailing_zeros() as u8 + 1)
-            | (u8::from(
-                self.sh_type == bald_elf_types::SHT_PROGBITS
-                    && self.name.as_ref() == b".note.gnu.property",
-            ) << 7);
-        let forced = self.script_input_policy >> 6;
-        self.align = self.align.max(if forced == 0 {
-            alignment
-        } else {
-            1 << (forced - 1)
-        });
+        self.backend_metadata = BackendMetadata::metadata(
+            alignment,
+            self.sh_type == bald_elf_types::SHT_PROGBITS
+                && self.name.as_ref() == b".note.gnu.property",
+        );
+        self.align = self
+            .align
+            .max(self.script_input_policy.subalign().unwrap_or(alignment));
     }
 
     #[inline]
     pub fn backend_alignment(&self) -> u64 {
-        if self.backend_metadata == 0 {
-            self.align
-        } else {
-            1 << ((self.backend_metadata & 63) - 1)
-        }
+        self.backend_metadata.alignment().unwrap_or(self.align)
     }
 
     #[inline]
     pub fn set_generated_alignment(&mut self, alignment: u64) {
-        self.backend_metadata =
-            (alignment.trailing_zeros() as u8 + 1) | (u8::from(self.size == 0) << 6);
+        self.backend_metadata = BackendMetadata::generated(alignment, self.size == 0);
         self.align = self.align.max(alignment);
     }
 
     #[inline]
     pub fn backend_type(&self) -> u32 {
-        if self.backend_metadata == 0 {
+        if !self.backend_metadata.produced() {
             return self.sh_type;
         }
         match self.name.as_ref() {
-            b".note.gnu.property" if self.backend_metadata & 128 != 0 => {
+            b".note.gnu.property" if self.backend_metadata.progbits_property() => {
                 bald_elf_types::SHT_PROGBITS
             }
             name if name.starts_with(b".note") => bald_elf_types::SHT_NOTE,
@@ -165,29 +153,17 @@ impl OutputSection {
 
     #[inline]
     pub fn allocated_script_inputs(&self) -> bool {
-        self.script_input_policy & 1 != 0
+        self.script_input_policy.allocated()
     }
 
     #[inline]
     pub fn remember_script_input_type(&mut self, kind: Option<u32>) {
-        let code = kind
-            .and_then(|kind| SCRIPT_INPUT_TYPES.iter().position(|value| *value == kind))
-            .unwrap_or(if kind.is_some() { 15 } else { 0 });
-        self.script_input_policy = (self.script_input_policy & 0xc1)
-            | ((code as u8) << 1)
-            | (u8::from(kind.is_some()) << 5);
+        self.script_input_policy.set_input_type(kind);
     }
 
     #[inline]
     pub fn script_input_type(&self) -> Option<u32> {
-        let code = (self.script_input_policy >> 1) & 15;
-        (self.script_input_policy & 32 != 0).then(|| {
-            if code == 15 {
-                self.sh_type
-            } else {
-                SCRIPT_INPUT_TYPES[usize::from(code)]
-            }
-        })
+        self.script_input_policy.input_type(self.sh_type)
     }
 
     pub fn script_index(&self) -> Option<usize> {
@@ -195,7 +171,7 @@ impl OutputSection {
             .map(|command| (command.get() - 1) as usize)
     }
     pub fn ignores_input_contents(&self) -> bool {
-        self.inputs & 4 != 0
+        self.inputs.cleared()
     }
     pub fn is_nobits(&self) -> bool {
         self.sh_type == SHT_NOBITS
@@ -204,25 +180,6 @@ impl OutputSection {
         segment_perm(self.flags)
     }
 }
-
-const SCRIPT_INPUT_TYPES: [u32; 16] = [
-    0,
-    7,
-    1,
-    0x7000_0003,
-    0x6fff_fff5,
-    11,
-    3,
-    5,
-    0x6fff_fff6,
-    0x6fff_ffff,
-    0x6fff_fffd,
-    0x6fff_fffe,
-    4,
-    9,
-    19,
-    6,
-];
 
 #[cfg(target_pointer_width = "64")]
 const _: [(); 88] = [(); std::mem::size_of::<OutputSection>()];
@@ -762,7 +719,7 @@ impl<'link> FragMap<'link> {
     /// Map an input-section offset to its absolute output address.
     #[inline]
     pub fn map_addr(&self, outsecs: &[OutputSection], in_off: u64) -> Result<u64> {
-        Ok(outsecs[self.outsec.index()].addr + self.map_offset(in_off)?)
+        Ok(outsecs[self.outsec].addr + self.map_offset(in_off)?)
     }
 
     /// Map an input-section offset to its byte offset within the output

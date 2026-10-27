@@ -179,11 +179,8 @@ fn merge_manifests(
         key.extend_from_slice(&bytes);
     }
     let digest = twox_hash::XxHash3_128::oneshot(&key).to_le_bytes();
-    let memo = cache.read().cache_path().map(|path| {
-        let mut path = path.as_os_str().to_owned();
-        path.push(".manifest");
-        std::path::PathBuf::from(path)
-    });
+    let memo =
+        (cache.read().cache_path()).map(|path| bald_input_cache_io::side_file(path, ".manifest"));
     if let Some(saved) = memo.as_ref().and_then(|path| std::fs::read(path).ok())
         && let Some(manifest) = saved.strip_prefix(digest.as_slice())
     {

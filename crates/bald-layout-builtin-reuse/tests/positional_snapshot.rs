@@ -1,3 +1,5 @@
+use bald_address_domains::FileOffset;
+use bald_address_domains::Lma;
 use bald_args_diagnostics::Diagnostics;
 use bald_args_elf::Magic;
 use bald_elf_types::Arch;
@@ -15,13 +17,13 @@ fn section(name: &[u8], flags: u64) -> OutputSection {
         size: 16,
         entsize: 0,
         addr: 0,
-        lma: 0,
-        offset: 0,
+        lma: Lma::new(0),
+        offset: FileOffset::new(0),
         rank: 0,
-        inputs: 1,
+        inputs: bald_output_section_bits::HostedInputs::ORDINARY,
         script_name_primary: true,
-        backend_metadata: 0,
-        script_input_policy: 0,
+        backend_metadata: bald_output_section_bits::BackendMetadata::NONE,
+        script_input_policy: bald_output_section_bits::ScriptInputPolicy::NONE,
     }
 }
 fn options<'a>(
@@ -60,7 +62,11 @@ fn default_code_and_data_keep_their_ordinary_page_separation() {
     .unwrap();
     assert_eq!(sections[0].addr, 0x401000);
     assert_eq!(sections[1].addr, 0x402000);
-    assert!(sections.iter().all(|section| section.addr == section.lma));
+    assert!(
+        sections
+            .iter()
+            .all(|section| section.addr == section.lma.get())
+    );
     assert_eq!(snapshot.headers_size, 64 + 4 * 56);
     assert_eq!(snapshot.relro, None);
 }

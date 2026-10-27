@@ -196,7 +196,7 @@ pub fn section_names(
     let mut bytes = vec![0];
     let mut offsets = Vec::with_capacity(outsecs.len());
     for &i in order {
-        let section = &outsecs[i.index()];
+        let section = &outsecs[i];
         offsets.push(bytes.len() as u32);
         bytes.extend_from_slice(&section.name);
         bytes.push(0);
@@ -595,7 +595,7 @@ pub fn write_tail(
             layout
                 .order
                 .iter()
-                .position(|section| layout.outsecs[section.index()].name.as_ref() == name)
+                .position(|section| layout.outsecs[*section].name.as_ref() == name)
                 .map(|p| numbering.output(p))
                 .unwrap_or(0)
         };
@@ -615,7 +615,7 @@ pub fn write_tail(
 
         let mut shdrs: Vec<Shdr> = vec![bytemuck::Zeroable::zeroed()];
         for (k, &i) in layout.order.iter().enumerate() {
-            let osec = &layout.outsecs[i.index()];
+            let osec = &layout.outsecs[i];
             let links = links.get(i.index()).copied().unwrap_or_default();
             if let Some(target) = links.relocation_target {
                 shdrs.push(Shdr {
@@ -627,7 +627,7 @@ pub fn write_tail(
                     },
                     sh_flags: osec.flags,
                     sh_addr: 0,
-                    sh_offset: osec.offset,
+                    sh_offset: osec.offset.get(),
                     sh_size: osec.size,
                     sh_link: symtab_shndx,
                     sh_info: target,
@@ -697,7 +697,7 @@ pub fn write_tail(
                 sh_type: osec.sh_type,
                 sh_flags,
                 sh_addr: osec.addr,
-                sh_offset: osec.offset,
+                sh_offset: osec.offset.get(),
                 sh_size: osec.size,
                 sh_link,
                 sh_info,

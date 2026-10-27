@@ -67,7 +67,7 @@ fn collect(
                     let base = placement
                         .out_sec
                         .output_section()
-                        .map(|output| &layout.outsecs[output.index()])
+                        .map(|output| &layout.outsecs[output])
                         .filter(|output| output.flags & SHF_WRITE == 0)
                         .map(|output| output.addr + placement.offset);
                     section = Some((si, file.relas_for(si)?, base));

@@ -109,23 +109,13 @@ fn name16(bytes: &[u8], at: usize) -> Option<String> {
 impl OutputImage {
     /// Each validated dylib load's ordinal, command offset, and command kind.
     pub fn dylib_commands(&self) -> impl Iterator<Item = (i64, usize, u32)> + '_ {
-        let (mut at, mut ordinal) = (32, 0);
-        std::iter::from_fn(move || {
-            while at + 8 <= self.head.len() {
-                let offset = at;
-                let command = read_u32_le(&self.head, at)?;
-                let size = read_u32_le(&self.head, at + 4)? as usize;
-                if size < 8 {
-                    return None;
-                }
-                at = at.checked_add(size)?;
-                if DYLIB_LOADS.contains(&command) {
-                    ordinal += 1;
-                    return Some((ordinal, offset, command));
-                }
-            }
-            None
-        })
+        bald_binary_read::pod::<bald_macho_types::MachHeader64>(&self.head, 0)
+            .and_then(|header| bald_macho_read::command_iter(&self.head, &header).ok())
+            .into_iter()
+            .flatten()
+            .filter(|(_, command, _)| DYLIB_LOADS.contains(&command.cmd))
+            .zip(1..)
+            .map(|((at, command, _), ordinal)| (ordinal, at, command.cmd))
     }
 
     /// The image's commands, if it is a 64-bit, chained-fixup, signed image
@@ -137,7 +127,6 @@ impl OutputImage {
             return None;
         }
         let arch = bald_macho_core::Arch::from_cputype(read_u32_le(&head, 4)? as i32)?;
-        let commands = read_u32_le(&head, 16)? as usize;
         head.resize(32 + read_u32_le(&head, 20)? as usize, 0);
         read_exact_at(file, &mut head[32..], 32).ok()?;
         let (mut uuid_field, mut symtab, mut dysymtab, mut dyld_info) = (None, None, None, None);
@@ -145,12 +134,9 @@ impl OutputImage {
         let mut sections = Vec::new();
         let mut linkedit = [LinkeditData::default(); 5];
         let mut dylibs = Vec::new();
-        let mut at = 32;
-        for _ in 0..commands {
-            let (command, size) = (
-                read_u32_le(&head, at)?,
-                read_u32_le(&head, at + 4)? as usize,
-            );
+        let header: bald_macho_types::MachHeader64 = bald_binary_read::pod(&head, 0)?;
+        for (at, command, bytes) in bald_macho_read::command_iter(&head, &header).ok()? {
+            let (command, size) = (command.cmd, bytes.len());
             let data = |offset| -> Option<LinkeditData> {
                 Some(LinkeditData {
                     command: offset,
@@ -234,7 +220,6 @@ impl OutputImage {
                 LC_CODE_SIGNATURE => linkedit[4] = data(at)?,
                 _ => {}
             }
-            at = at.checked_add(size).filter(|_| size >= 8)?;
         }
         let [chained, exports, function_starts, data_in_code, signature] = linkedit;
         if (chained.command == 0) == dyld_info.is_none() || signature.command == 0 {

@@ -1,5 +1,6 @@
 //! Geometry and completion checks for a wholly rewritten relative prefix.
 use anyhow::{Context, Result, ensure};
+use bald_address_domains::FileOffset;
 use bald_layout_types::Layout;
 
 fn expected_end((start, count, stride): (u64, u64, usize)) -> Result<u64> {
@@ -34,15 +35,15 @@ pub fn plan(layout: &Layout<'_>) -> Result<Option<(u64, u64)>> {
         .get(id.index())
         .context("relative prefix has no output section")?;
     let end = expected_end((
-        section.offset,
+        section.offset.get(),
         count,
         layout.target.arch.reloc_entry_size() as usize,
     ))?;
     ensure!(
-        end - section.offset <= section.size && end <= layout.image.file_data_end,
+        FileOffset::new(end) - section.offset <= section.size && end <= layout.image.file_data_end,
         "relative prefix exceeds its output section or file data"
     );
-    Ok(Some((section.offset, end)))
+    Ok(Some((section.offset.get(), end)))
 }
 
 /// Refuse to publish a retained prefix unless every promised byte was written.
@@ -87,10 +88,10 @@ pub fn unwind_plan(layout: &Layout<'_>, selected: bool) -> Result<Option<(u64, u
         .checked_add(eh.size)
         .context("EH file range overflows")?;
     ensure!(
-        end <= layout.image.file_data_end,
+        end <= FileOffset::new(layout.image.file_data_end),
         "EH exceeds output file data"
     );
-    Ok((start < end).then_some((start, end)))
+    Ok((start < end).then_some((start.get(), end.get())))
 }
 
 #[cfg(test)]

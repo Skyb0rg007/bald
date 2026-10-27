@@ -232,7 +232,7 @@ pub fn finish<'link>(inputs: FinishInputs<'_, 'link>) -> Result<Layout<'link>> {
             let start = &outsecs[order[first].index()];
             let end = &outsecs[order[last].index()];
             NoteSegment::new(
-                start.offset,
+                start.offset.get(),
                 start.addr,
                 end.addr + end.size - start.addr,
                 align.max(1),

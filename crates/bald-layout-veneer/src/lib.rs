@@ -142,7 +142,7 @@ impl Islands {
                 continue;
             }
             if prefix.last() != Some(&0) {
-                let section = &mut bin.outsecs.secs[output.index()];
+                let section = &mut bin.outsecs.secs[output];
                 section.align = section.align.max(self.align);
             }
             // Thunks first, then pads: the replayed script body makes room
@@ -171,11 +171,11 @@ impl Islands {
                 continue;
             }
             // A group after the last section starts at its next word.
-            let size = bin.outsecs.secs[output.index()].size;
+            let size = bin.outsecs.secs[output].size;
             let padding = thunks
                 .and_then(|section| section.positions.last())
                 .map_or(0, |&last| last.saturating_sub(size));
-            bin.outsecs.secs[output.index()].size += total + padding;
+            bin.outsecs.secs[output].size += total + padding;
         }
     }
 
@@ -192,14 +192,14 @@ impl Islands {
     /// island-free `offset` of `output` (the start of anything there).
     fn address(&self, outsecs: &[OutputSection], output: OutputSectionId, offset: u64) -> u64 {
         let pads = self.pads.shift(output, offset, true);
-        outsecs[output.index()].addr + offset + self.thunk_shift(output, offset) + pads
+        outsecs[output].addr + offset + self.thunk_shift(output, offset) + pads
     }
 
     /// Each pad's target address and its own, in `outsecs`.
     fn pad_addresses(&self, outsecs: &[OutputSection]) -> FxHashMap<u64, u64> {
         let mut addresses = FxHashMap::default();
         for section in self.pads.sections() {
-            let base = outsecs[section.output.index()].addr;
+            let base = outsecs[section.output].addr;
             for (position, before, target) in section.pads() {
                 let pad = base + position + self.thunk_shift(section.output, position) + before;
                 addresses.insert(self.address(outsecs, section.output, target), pad);
@@ -223,7 +223,7 @@ impl Islands {
             .sum();
         let pads = self.pads.shift(section.output, position, false);
         let start = position.next_multiple_of(4);
-        Ok(outsecs[section.output.index()].addr + start + shift + pads)
+        Ok(outsecs[section.output].addr + start + shift + pads)
     }
 
     /// Whether the entries the exact route leaves unused are too few to
@@ -237,7 +237,7 @@ impl Islands {
         let sections: u64 = self
             .sections
             .iter()
-            .map(|section| outsecs[section.output.index()].size)
+            .map(|section| outsecs[section.output].size)
             .sum();
         unused.saturating_mul(256) <= sections
     }
@@ -436,7 +436,7 @@ fn plan_spaced(
     let bins = bald_veneer_bins::Bins::new(&by_file, &outputs, layout.outsecs);
 
     for output in outputs {
-        let osec = &layout.outsecs[output.index()];
+        let osec = &layout.outsecs[output];
         let mut section = IslandSection {
             output,
             positions: Vec::new(),
@@ -753,12 +753,18 @@ fn far_parts(
             for file_idx in chunk {
                 let obj = &files[file_idx];
                 for planned_call in &far[file_idx] {
-                    let Origin {
+                    // Planning keeps far calls only when every origin is known.
+                    let Origin::Known {
                         shndx,
                         at,
                         sym,
                         addend,
-                    } = planned_call.origin;
+                    } = planned_call.origin
+                    else {
+                        return Err(bald_error::internal(
+                            "aarch64 thunk plan kept a branch of unknown origin",
+                        ));
+                    };
                     let placement = layout.placements[file_idx]
                         .get(shndx as usize)
                         .filter(|p| p.out_sec.output_section() == Some(planned_call.out_sec));
@@ -767,7 +773,7 @@ fn far_parts(
                         obj,
                         file_idx,
                         shndx as usize,
-                        sym as usize,
+                        sym.index(),
                         addend.into(),
                     );
                     let (Some(placement), Some(target)) = (placement, target) else {
@@ -775,7 +781,7 @@ fn far_parts(
                             "aarch64 branch changed its section or symbol during thunk layout",
                         ));
                     };
-                    let osec = &layout.outsecs[planned_call.out_sec.index()];
+                    let osec = &layout.outsecs[planned_call.out_sec];
                     let call = Call {
                         site: osec.addr + placement.offset + u64::from(at),
                         target,
@@ -906,12 +912,12 @@ pub fn finalize(
     for (group, routed) in groups.into_iter().zip(&route.groups) {
         let (mut group_redirects, group_veneers) = group?;
         let output = islands.sections[routed.island.section].output;
-        let osec = &outsecs[output.index()];
+        let osec = &outsecs[output];
         // OVERLAY members share addresses: a site there is found by its
         // file offset, as each member has its own veneers (GNU ld's too).
         if shares_addresses(outsecs, osec) {
             for (site, veneer) in &mut group_redirects {
-                aliased.push((osec.offset + (*site - osec.addr), *veneer));
+                aliased.push(((osec.offset + (*site - osec.addr)).get(), *veneer));
                 *veneer = bald_veneer_routes::ALIASED;
             }
         }

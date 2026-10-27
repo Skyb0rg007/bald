@@ -254,8 +254,7 @@ impl Snapshot {
 
     /// Replace the snapshot at `path` atomically.
     pub fn save(&self, path: &std::path::Path) -> Option<()> {
-        use std::io::Write as _;
-        bald_atomic_write::replace_with(path, |file| file.write_all(&self.encode())).ok()
+        bald_atomic_write::replace(path, &self.encode()).ok()
     }
 }
 
@@ -291,9 +290,7 @@ pub fn follow(path: &std::path::Path, before: OutputStamp, after: OutputStamp) {
 
 /// Where the snapshot for the relink cache at `cache` lives.
 pub fn path_beside(cache: &std::path::Path) -> std::path::PathBuf {
-    let mut path = cache.as_os_str().to_owned();
-    path.push(".wasm-patch");
-    path.into()
+    bald_input_cache_io::side_file(cache, ".wasm-patch")
 }
 
 fn write_chunk(out: &mut Vec<u8>, chunk: ChunkRecord) {

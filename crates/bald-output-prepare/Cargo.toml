@@ -8,6 +8,7 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-address-domains = { path = "../bald-address-domains" }
 bald-execution = { path = "../bald-execution" }
 bald-output-populate = { path = "../bald-output-populate" }
 bald-output-prepopulate = { path = "../bald-output-prepopulate" }

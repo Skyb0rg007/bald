@@ -47,8 +47,8 @@ fn weak_flags_keep_the_selected_owner_atom_value_and_name() {
         value,
     };
     let definer = |_, def: &Def| match def {
-        Def::Section { obj, .. } => obj.index() as u32,
-        Def::Common { .. } | Def::Absolute { .. } => u32::MAX,
+        Def::Section { obj, .. } => bald_id::NonMaxU32::new(obj.get()),
+        Def::Common { .. } | Def::Absolute { .. } => None,
     };
     let globals = FxHashMap::from_iter([
         (same, definition(0, 0, 16)),

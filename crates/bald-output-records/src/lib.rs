@@ -49,8 +49,8 @@ pub fn pieces(
         spans.sort_unstable();
         let mut piece = |start: u64, end: u64| {
             pieces.push(Piece {
-                lma: section.lma + start,
-                offset: section.offset + start,
+                lma: (section.lma + start).get(),
+                offset: (section.offset + start).get(),
                 size: end - start,
             })
         };

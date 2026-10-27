@@ -7,6 +7,7 @@ pub mod slots;
 #[cfg(test)]
 mod weak_tests;
 
+use bald_id::NonMaxU32;
 use bald_macho_core::{Def, MachoPlacements, OutSec};
 use bald_macho_ids::{AtomId, InputSymbolId, ObjectId, SymbolId};
 use bald_macho_incr_state::GlobalState;
@@ -178,7 +179,7 @@ fn global_constraints(
     objects: &[MachoObject<'_>],
     names: &ObjectNames,
     globals: &FxHashMap<NameId, Def>,
-    definer: impl Fn(NameId, &Def) -> u32,
+    definer: impl Fn(NameId, &Def) -> Option<NonMaxU32>,
 ) -> (FxHashSet<NameId>, FxHashSet<NameId>) {
     let (mut outside, mut weak) = (FxHashSet::default(), FxHashSet::default());
     for (oi, object) in objects.iter().enumerate() {
@@ -192,7 +193,7 @@ fn global_constraints(
             let Some(def) = globals.get(&name) else {
                 continue;
             };
-            if external && definer(name, def) != oi as u32 {
+            if external && definer(name, def) != NonMaxU32::new(oi as u32) {
                 outside.insert(name);
             }
             if weak_def
@@ -225,9 +226,9 @@ pub fn globals(source: &PatchSource<'_>, link: &IncrementalSource<'_>) -> Vec<Gl
         .collect();
     // Which object defines each name, and which names another object uses.
     let definer = |name: NameId, def: &Def| match def {
-        Def::Section { obj, .. } => obj.index() as u32,
-        Def::Absolute { .. } => absolute.get(&name).copied().unwrap_or(u32::MAX),
-        Def::Common { .. } => u32::MAX,
+        Def::Section { obj, .. } => NonMaxU32::new(obj.get()),
+        Def::Absolute { .. } => absolute.get(&name).copied().and_then(NonMaxU32::new),
+        Def::Common { .. } => None,
     };
     let (seen_outside, weak_definitions) =
         global_constraints(&source.objects, &link.object_names, &link.globals, definer);

@@ -50,6 +50,10 @@ name = "bald-aarch64-errata-types"
 version = "1.0.0"
 
 [[package]]
+name = "bald-address-domains"
+version = "1.0.0"
+
+[[package]]
 name = "bald-alloc-pages"
 version = "1.0.0"
 dependencies = [
@@ -879,6 +883,7 @@ dependencies = [
 name = "bald-fast-relink-commit"
 version = "1.0.0"
 dependencies = [
+ "bald-env",
  "bald-fast-relink-plan",
  "bald-input-cache-format",
  "bald-input-cache-io",
@@ -1514,12 +1519,14 @@ name = "bald-layout-merge-types"
 version = "1.0.0"
 dependencies = [
  "anyhow",
+ "bald-address-domains",
  "bald-elf-types",
  "bald-error",
  "bald-id",
  "bald-input-storage",
  "bald-input-types",
  "bald-merge-radix",
+ "bald-output-section-bits",
  "bald-parallel-write",
  "bald-rayon",
  "bytemuck",
@@ -1560,7 +1567,9 @@ dependencies = [
 name = "bald-layout-section-init"
 version = "1.0.0"
 dependencies = [
+ "bald-address-domains",
  "bald-layout-merge-types",
+ "bald-output-section-bits",
 ]
 
 [[package]]
@@ -1968,6 +1977,10 @@ dependencies = [
  "libc",
  "memmap2",
 ]
+
+[[package]]
+name = "bald-output-section-bits"
+version = "1.0.0"
 
 [[package]]
 name = "bald-output-stage"

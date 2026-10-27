@@ -183,7 +183,7 @@ fn has_inputs(outsecs: &OutSecs, placements: &[&mut [Placement]], name: &[u8]) -
     let Some(&section) = outsecs.by_name.get(name) else {
         return false;
     };
-    outsecs.secs[section.index()].size > 0
+    outsecs.secs[section].size > 0
         || placements.iter().any(|file| {
             file.iter()
                 .any(|p| p.out_sec.output_section() == Some(section))
@@ -372,7 +372,7 @@ pub fn build_dynamic_shape(
         && outsecs
             .by_name
             .get(b".preinit_array".as_slice())
-            .is_some_and(|&s| outsecs.secs[s.index()].size != 0)
+            .is_some_and(|&s| outsecs.secs[s].size != 0)
     {
         anyhow::bail!(".preinit_array section is not allowed in DSO");
     }
@@ -464,7 +464,7 @@ pub fn attach_eh_frame(
         return (None, None);
     }
     let sec = outsecs.get_sec(b".eh_frame", SHF_ALLOC, SHT_PROGBITS);
-    let osec = &mut outsecs.secs[sec.index()];
+    let osec = &mut outsecs.secs[sec];
     let payload_alignment = 8;
     osec.size = eh.size;
     osec.set_generated_alignment(payload_alignment);
@@ -472,7 +472,7 @@ pub fn attach_eh_frame(
         return (Some(sec), None);
     }
     let table = outsecs.get_sec(b".eh_frame_hdr", SHF_ALLOC, SHT_PROGBITS);
-    let osec = &mut outsecs.secs[table.index()];
+    let osec = &mut outsecs.secs[table];
     let payload_alignment = 4;
     // version/enc bytes (4) + eh_frame_ptr + fde_count (4) + table pairs.
     let width = if eh.wide_hdr { 8 } else { 4 };

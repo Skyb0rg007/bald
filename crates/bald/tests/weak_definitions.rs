@@ -2,6 +2,7 @@
 
 use bald_test_support_base::bald_executable;
 use bald_test_support_base::elf_tools::{available, read_at_va, readelf, readelf_stdout};
+use bald_test_support_elf_rewrite::retype_relocations;
 use bald_test_support_lld::{Flavor, reference_lld};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
@@ -169,6 +170,12 @@ fn loongarch64_bound_weak_tls_matches_strong_references() {
     tls("loongarch64");
 }
 
+// LLVM before 22 and binutils before 2.46 cannot name the psABI v2.40 PCADD
+// relocations (128..=137), and neither takes a numeric `.reloc` type, so the
+// fixtures emit PCALA_HI20/LO12 (71/72) and retype them to each flavor.
+const PCADD_HI_STANDIN: &str = "R_LARCH_PCALA_HI20";
+const PCADD_LO_STANDIN: &str = "R_LARCH_PCALA_LO12";
+
 // Decode PCADDU12I plus a signed low immediate. Unlike PCALA, the high
 // instruction adds to its own PC without clearing the page offset.
 fn pcadd_target(t: &Fixture, image: &str) -> u64 {
@@ -192,7 +199,14 @@ fn loongarch_pcadd_pairs_reach_the_right_address_and_tls_slots() {
             continue;
         };
         let word = if target == "loongarch32" { 4 } else { 8 };
-        for kind in ["", "GOT_", "TLS_IE_", "TLS_LD_", "TLS_GD_"] {
+        // psABI v2.40 numbers each flavor's HI20 here and its LO12 one above.
+        for (kind, high) in [
+            ("", 128),
+            ("GOT_", 130),
+            ("TLS_IE_", 132),
+            ("TLS_LD_", 134),
+            ("TLS_GD_", 136),
+        ] {
             let tls = kind.starts_with("TLS_");
             let provider = t.assembly("pcadd-provider", &format!(
                 ".section {},\"{}\",@progbits\n.space 64\n.globl val\n.type val,@{}\nval:.long 42\n",
@@ -205,15 +219,10 @@ fn loongarch_pcadd_pairs_reach_the_right_address_and_tls_slots() {
                 ""
             };
             let text = format!(
-                ".text\n.globl get\n.type get,@function\n{ty}\n.Lanchor:\nnop\nget:\n.reloc ., R_LARCH_{kind}PCADD_HI20, val+4\npcaddu12i $a0, 0\nnop\n.reloc ., R_LARCH_{kind}PCADD_LO12, .Lanchor+4\naddi.w $a0, $a0, 0\n.size get,.-get\n"
+                ".text\n.globl get\n.type get,@function\n{ty}\n.Lanchor:\nnop\nget:\n.reloc ., {PCADD_HI_STANDIN}, val+4\npcaddu12i $a0, 0\nnop\n.reloc ., {PCADD_LO_STANDIN}, .Lanchor+4\naddi.w $a0, $a0, 0\n.size get,.-get\n"
             );
-            std::fs::write(t.path("pcadd.s"), &text).unwrap();
-            let probe = t.compiler("pcadd.s", "pcadd.o", &[]);
-            if !probe.status.success() {
-                eprintln!("skipping: assembler lacks {target} PCADD relocations: {probe:?}");
-                break;
-            }
-            let object = t.path("pcadd.o");
+            let object = t.assembly("pcadd", &text);
+            retype_relocations(&object, &[(71, high), (72, high + 1)]);
             let flags = ["--no-pie", "-e", "get"];
             let out = t.link("pcadd-bald", &[&object, &provider], &flags);
             assert!(out.status.success(), "{target} {kind}: {out:?}");
@@ -267,13 +276,9 @@ fn loongarch32_pcadd_preserves_tls_type_errors_and_refuses_orphan_lows() {
     let Some(t) = Fixture::new("loongarch32") else {
         return;
     };
-    std::fs::write(t.path("pcadd.s"), ".text\n.globl get\nget:\n.Lanchor:\n.reloc ., R_LARCH_TLS_IE_PCADD_HI20, val\npcaddu12i $a0,0\n.reloc ., R_LARCH_TLS_IE_PCADD_LO12, .Lanchor\nld.w $a0,$a0,0\n").unwrap();
-    let probe = t.compiler("pcadd.s", "pcadd.o", &[]);
-    if !probe.status.success() {
-        eprintln!("skipping: assembler lacks PCADD relocations");
-        return;
-    }
-    let object = t.path("pcadd.o");
+    // R_LARCH_TLS_IE_PCADD_HI20/LO12 are 132/133.
+    let object = t.assembly("pcadd", &format!(".text\n.globl get\nget:\n.Lanchor:\n.reloc ., {PCADD_HI_STANDIN}, val\npcaddu12i $a0,0\n.reloc ., {PCADD_LO_STANDIN}, .Lanchor\nld.w $a0,$a0,0\n"));
+    retype_relocations(&object, &[(71, 132), (72, 133)]);
     let plain = t.assembly(
         "plain",
         ".data\n.globl val\n.type val,@object\nval:.long 42\n",
@@ -294,8 +299,14 @@ fn loongarch32_pcadd_preserves_tls_type_errors_and_refuses_orphan_lows() {
             "{out:?}"
         );
     }
-    for high in ["", ".reloc ., R_LARCH_GOT_PCADD_HI20, val\n"] {
-        let orphan = t.assembly("orphan", &format!(".text\n.globl get\nget:\n.Lanchor:\n{high}pcaddu12i $a0,0\n.reloc ., R_LARCH_TLS_IE_PCADD_LO12, .Lanchor\nld.w $a0,$a0,0\n"));
+    // A TLS_IE low (133) alone, then after a GOT high (130).
+    let got_high = format!(".reloc ., {PCADD_HI_STANDIN}, val\n");
+    for (high, map) in [
+        ("", &[(72, 133)][..]),
+        (got_high.as_str(), &[(71, 130), (72, 133)]),
+    ] {
+        let orphan = t.assembly("orphan", &format!(".text\n.globl get\nget:\n.Lanchor:\n{high}pcaddu12i $a0,0\n.reloc ., {PCADD_LO_STANDIN}, .Lanchor\nld.w $a0,$a0,0\n"));
+        retype_relocations(&orphan, map);
         let out = t.link("bad", &[&orphan, &plain], &["--no-pie", "-e", "get"]);
         assert!(!out.status.success());
         assert!(
