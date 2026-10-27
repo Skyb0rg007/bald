@@ -87,10 +87,7 @@ fn dash_v_with_inputs_still_links() {
 fn informational_options_return_output_without_terminating_the_process() {
     assert_eq!(
         printed(&["--version", "--definitely-not-an-option"]),
-        format!(
-            "bald {} (compatible with GNU linkers)\n",
-            env!("CARGO_PKG_VERSION")
-        )
+        bald_args_gnu_defaults::version(false)
     );
     // GNU ld's -v without inputs only prints the version.
     assert_eq!(printed(&["-v"]), printed(&["--version"]));
@@ -208,7 +205,7 @@ fn entry_forms() {
 
 #[test]
 fn lib_and_libpath_forms() {
-    let a = ok(&["-L", "/x", "-L/y", "-l", "foo", "-lbar", "a.o"]);
+    let a = ok(&["-nostdlib", "-L", "/x", "-L/y", "-l", "foo", "-lbar", "a.o"]);
     assert_eq!(
         a.common
             .lib_dirs
@@ -409,11 +406,8 @@ fn groups_must_be_balanced_brackets() {
     assert!(p(&["--start-group", "a.a", "--end-group", "-(", "b.a", "-)"]).is_ok());
     let stray = p(&["a.o", "--end-group"]).err().unwrap().to_string();
     assert!(stray.contains("group ended before it began"), "{stray}");
-    let nested = p(&["-(", "-(", "a.a", "-)", "-)"])
-        .err()
-        .unwrap()
-        .to_string();
-    assert!(nested.contains("may not nest groups"), "{nested}");
+    let nested = ok(&["-(", "-(", "a.a", "-)", "b.a", "-)"]);
+    assert!(nested.common.inputs.iter().all(|input| input.group == 1));
 }
 
 #[test]
@@ -810,6 +804,7 @@ fn platform_version_is_parsed_and_validated() {
 #[test]
 fn sysroot_expands_marked_library_paths_independent_of_option_order() {
     let args = ok(&[
+        "-nostdlib",
         "-L=/usr/lib",
         "-L$SYSROOT/lib64",
         "-L${SYSROOT}/opt/lib",
@@ -828,7 +823,7 @@ fn sysroot_expands_marked_library_paths_independent_of_option_order() {
     );
     assert_eq!(args.elf.linking.sysroot, Some(PathBuf::from("/sdk")));
     assert_eq!(
-        ok(&["-L=/host/lib", "o.o"]).common.lib_dirs,
+        ok(&["-nostdlib", "-L=/host/lib", "o.o"]).common.lib_dirs,
         vec![PathBuf::from("/host/lib")]
     );
 }

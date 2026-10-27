@@ -191,10 +191,12 @@ version = "1.0.0"
 dependencies = [
  "anyhow",
  "bald-aarch64-errata-types",
+ "bald-args-build-elf",
  "bald-args-common",
  "bald-args-defsym-order",
  "bald-args-diagnostics",
  "bald-args-elf",
+ "bald-args-gnu-defaults",
  "bald-args-lto",
  "bald-args-native",
  "bald-args-parse-a",
@@ -219,9 +221,19 @@ dependencies = [
  "bald-script-expr",
  "bald-script-sections",
  "bald-script-sort-section",
+ "bald-script-targets",
  "bald-script-wrap",
  "bald-version-script",
  "tempfile",
+]
+
+[[package]]
+name = "bald-args-build-elf"
+version = "1.0.0"
+dependencies = [
+ "bald-args-common",
+ "bald-args-elf",
+ "bald-args-state",
 ]
 
 [[package]]
@@ -249,6 +261,7 @@ dependencies = [
  "bald-script",
  "bald-script-decls",
  "bald-script-expr",
+ "bald-script-linker-made",
  "bald-script-sections",
  "bald-script-sort-section",
  "bald-script-wrap",
@@ -286,6 +299,13 @@ dependencies = [
 [[package]]
 name = "bald-args-elf-formats"
 version = "1.0.0"
+
+[[package]]
+name = "bald-args-gnu-defaults"
+version = "1.0.0"
+dependencies = [
+ "bald-elf-types",
+]
 
 [[package]]
 name = "bald-args-implicit-directives"
@@ -570,6 +590,7 @@ dependencies = [
  "bald-args-common",
  "bald-args-elf",
  "bald-args-elf-formats",
+ "bald-args-gnu-defaults",
  "bald-args-macho",
  "bald-args-pe",
  "bald-balanced-order-types",
@@ -604,6 +625,7 @@ dependencies = [
  "bald-args-diagnostics",
  "bald-args-elf",
  "bald-args-elf-formats",
+ "bald-args-gnu-defaults",
  "bald-args-pe-values",
  "bald-args-spelling",
  "bald-args-state",
@@ -1794,6 +1816,7 @@ version = "1.0.0"
 dependencies = [
  "anyhow",
  "bald-args-elf",
+ "bald-args-gnu-defaults",
  "bald-dynamic",
  "bald-elf-types",
  "bald-env",
@@ -3025,7 +3048,9 @@ version = "1.0.0"
 dependencies = [
  "anyhow",
  "bald-args-common",
+ "bald-args-gnu-defaults",
  "bald-chroot",
+ "bald-elf-types",
  "bald-env",
  "bald-execution",
  "bald-input-be64",

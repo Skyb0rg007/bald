@@ -42,41 +42,7 @@ pub fn native_list(value: &[u8], sysroot: &str) -> anyhow::Result<Vec<PathBuf>> 
 /// with `=` replaced by the sysroot: the multiarch directories, the
 /// `lib<suffix>` ones, the plain ones, then the tool directory.
 pub fn default_dirs(arch: Arch, sysroot: &str) -> Vec<String> {
-    let (triple, suffixes): (&str, &[&str]) = match arch {
-        Arch::X86_64 => ("x86_64-linux-gnu", &["64"]),
-        Arch::X86 => ("i386-linux-gnu", &["32"]),
-        Arch::Aarch64 => ("aarch64-linux-gnu", &[]),
-        Arch::Aarch64Be => ("aarch64_be-linux-gnu", &[]),
-        Arch::Arm => ("arm-linux-gnueabihf", &[]),
-        Arch::ArmBe => ("armeb-linux-gnueabihf", &[]),
-        Arch::Riscv64 => ("riscv64-linux-gnu", &["64/lp64d", "64"]),
-        Arch::Riscv64Be => ("riscv64be-linux-gnu", &["64/lp64d", "64"]),
-        Arch::Riscv32 => ("riscv32-linux-gnu", &["32/ilp32d", "32"]),
-        Arch::Riscv32Be => ("riscv32be-linux-gnu", &["32/ilp32d", "32"]),
-        Arch::LoongArch64 => ("loongarch64-linux-gnu", &["64"]),
-        Arch::LoongArch32 => ("loongarch32-linux-gnu", &[]),
-        Arch::Ppc64 => ("powerpc64le-linux-gnu", &["64"]),
-        Arch::Ppc64V1 | Arch::Ppc64Be => ("powerpc64-linux-gnu", &["64"]),
-        Arch::Ppc32 => ("powerpc-linux-gnu", &["32"]),
-        Arch::S390x => ("s390x-linux-gnu", &["64"]),
-        Arch::Sparc64 => ("sparc64-linux-gnu", &["64"]),
-        Arch::M68k => ("m68k-linux-gnu", &[]),
-        Arch::Sh4 => ("sh4-linux-gnu", &[]),
-        Arch::Sh4Be => ("sh4eb-linux-gnu", &[]),
-    };
-    let mut dirs: Vec<String> = ["/usr/local/lib/", "/lib/", "/usr/lib/"]
-        .iter()
-        .map(|prefix| format!("{prefix}{triple}"))
-        .collect();
-    for prefix in ["/usr/local/lib", "/lib", "/usr/lib"] {
-        dirs.extend(suffixes.iter().map(|suffix| format!("{prefix}{suffix}")));
-    }
-    dirs.extend(["/usr/local/lib", "/lib", "/usr/lib"].map(String::from));
-    dirs.extend((suffixes.iter()).map(|suffix| format!("/usr/{triple}/lib{suffix}")));
-    dirs.push(format!("/usr/{triple}/lib"));
-    dirs.into_iter()
-        .map(|dir| format!("{sysroot}{dir}"))
-        .collect()
+    bald_args_gnu_defaults::search_paths(arch, sysroot)
 }
 
 /// Whether GNU ld for `arch` would be a native linker on this host, which

@@ -125,7 +125,7 @@ fn assign_options<'opts>(opts: &Options<'opts>) -> bald_layout_assign::AssignOpt
             pie: opts.image.pie,
             shared: opts.image.shared,
             e_flags: opts.target.e_flags,
-            gnu_osabi: opts.target.gnu_osabi,
+            osabi: opts.target.osabi,
             x86_call_nop: opts.target.x86_call_nop,
             x86_relax: opts.target.relax,
             lld: opts.dynamic.lld_exports,

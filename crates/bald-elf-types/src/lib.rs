@@ -267,6 +267,7 @@ impl Arch {
     pub fn default_image_base(self) -> u64 {
         match self {
             Arch::X86 => 0x0804_8000,
+            Arch::Riscv64 | Arch::Riscv64Be | Arch::Riscv32 | Arch::Riscv32Be => 0x1_0000,
             Arch::Arm | Arch::ArmBe => 0x1_0000,
             // GNU ld's s390x text-segment start.
             Arch::S390x => 0x100_0000,

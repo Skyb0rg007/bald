@@ -1,4 +1,5 @@
 use anyhow::{Context, Result};
+use bald_elf_types::Arch;
 use bald_input_cache_state as cache;
 #[cfg(windows)]
 use bald_input_io::chunks::{READ_CHUNK, read_in_chunks};
@@ -45,6 +46,7 @@ pub struct InputContext<'a> {
     verbose: bool,
     remap: Option<Remap<'a>>,
     sysroot: Option<PathBuf>,
+    default_library_target: Option<Option<Arch>>,
     /// `--chroot`: where this link finds absolute paths (see `bald_chroot`).
     chroot: Option<PathBuf>,
     /// The existing output file, which no input named by path may be.
@@ -89,6 +91,7 @@ impl<'a> InputContext<'a> {
             verbose,
             remap,
             sysroot: None,
+            default_library_target: None,
             chroot: None,
             output: None,
             cleanup_pool: Mutex::new(None),
@@ -231,9 +234,30 @@ impl<'a> InputContext<'a> {
 
     /// Configure GNU linker-script path resolution without changing direct inputs.
     pub fn with_sysroot(mut self, root: Option<&Path>) -> Self {
-        self.sysroot =
-            root.map(|root| std::path::absolute(root).unwrap_or_else(|_| root.to_path_buf()));
+        self.sysroot = root
+            .filter(|root| !root.as_os_str().is_empty())
+            .map(|root| std::path::absolute(root).unwrap_or_else(|_| root.to_path_buf()));
         self
+    }
+    /// GNU defaults are chosen after the existing library-target probe.
+    pub fn with_default_library_dirs(mut self, enabled: bool, emulation: Option<Arch>) -> Self {
+        self.default_library_target = enabled.then_some(emulation);
+        self
+    }
+    pub fn default_library_dirs(&self, inferred: Option<Arch>) -> Vec<PathBuf> {
+        let Some(emulation) = self.default_library_target else {
+            return Vec::new();
+        };
+        let arch = emulation
+            .or(inferred)
+            .unwrap_or_else(bald_args_gnu_defaults::host);
+        bald_args_gnu_defaults::search_paths(arch, "")
+            .into_iter()
+            .map(|dir| match &self.sysroot {
+                Some(root) => root.join(dir.trim_start_matches('/')),
+                None => PathBuf::from(dir),
+            })
+            .collect()
     }
 
     /// Look up this link's absolute paths under `root` (`--chroot`).

@@ -377,8 +377,8 @@ pub struct ContentOptions {
 /// Input selection and symbol-resolution controls.
 #[derive(Clone)]
 pub struct LinkingArgs {
-    /// `-static` ahead of every input: forbid shared objects; prefer .a in
-    /// -l search.
+    pub standard_library_dirs: bool,
+    /// Leading -static forbids shared objects; search state stays positional.
     pub static_mode: bool,
     /// What an undefined reference does: fail (the default),
     /// `--warn-unresolved-symbols`, or `--noinhibit-exec`.
@@ -684,8 +684,8 @@ pub struct OptimizationArgs {
     /// `--be8` / `--be32`: a big-endian ARM image with little-endian code
     /// (BE8, what ARMv6 and later run) or big-endian code (BE32).
     pub arm_be8: Option<bool>,
-    /// Explicit ELF emulation: constrains machine, class and byte order.
     pub emulation: Option<bald_elf_types::Arch>,
+    pub osabi: Option<u8>,
     /// Raw output format, including script `OUTPUT_FORMAT`.
     pub oformat: Option<bald_args_elf_formats::RawFormat>,
     /// `--print-memory-usage`: report how much of each MEMORY region the

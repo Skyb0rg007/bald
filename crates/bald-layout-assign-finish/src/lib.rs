@@ -31,7 +31,7 @@ pub struct FinishOptions<'a> {
     pub pie: bool,
     pub shared: bool,
     pub e_flags: u32,
-    pub gnu_osabi: bool,
+    pub osabi: u8,
     pub x86_call_nop: bald_args_elf::CallNop,
     pub x86_relax: bool,
     pub lld: bool,
@@ -252,7 +252,7 @@ pub fn finish<'link>(inputs: FinishInputs<'_, 'link>) -> Result<Layout<'link>> {
                 }
                 _ => opts.e_flags,
             },
-            gnu_osabi: opts.gnu_osabi,
+            osabi: opts.osabi,
             x86_call_nop: opts.x86_call_nop,
             x86_relax: opts.x86_relax,
             lld: opts.lld,

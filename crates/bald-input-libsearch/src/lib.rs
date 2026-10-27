@@ -60,6 +60,17 @@ impl Target {
         elf.then(|| Self([header[4], header[5], header[18], header[19]]))
     }
 
+    /// Reuse the probed ELF identity without reopening an input.
+    pub fn arch(self) -> Option<bald_elf_types::Arch> {
+        let [class, endian, lo, hi] = self.0;
+        let machine = match endian {
+            1 => u16::from_le_bytes([lo, hi]),
+            2 => u16::from_be_bytes([lo, hi]),
+            _ => return None,
+        };
+        bald_elf_types::Arch::from_ident(machine, class == 1, endian == 2)
+    }
+
     /// The target of the file at `path`: an object's, or an archive's
     /// first object member's. `None` for anything else (a linker script,
     /// bitcode, a thin archive) or an unreadable file.

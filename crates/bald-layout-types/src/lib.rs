@@ -671,7 +671,7 @@ pub struct TargetLayout {
     /// Processor-specific ELF header flags to emit (riscv64 float-ABI/RVC).
     pub e_flags: u32,
     /// The output claims the GNU ABI (some input did).
-    pub gnu_osabi: bool,
+    pub osabi: u8,
     /// `-z call-nop=`: how a relaxed x86 GOT call is padded.
     pub x86_call_nop: bald_args_elf::CallNop,
     /// x86-64 GOT-load relaxation (`--no-relax` turns it off, as in GNU ld
