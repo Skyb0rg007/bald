@@ -115,7 +115,7 @@ impl Target {
 /// The `-L` directories of one link, each listed lazily and at most once.
 pub struct LibrarySearch<'a> {
     dirs: Cow<'a, [PathBuf]>,
-    defaults: OnceLock<Option<Box<LibrarySearch<'a>>>>,
+    defaults: OnceLock<Option<Box<LibrarySearch<'static>>>>,
     target: Option<Target>,
     listings: Vec<OnceLock<Option<FxHashSet<OsString>>>>,
     probes: Vec<AtomicUsize>,
@@ -134,12 +134,13 @@ impl<'a> LibrarySearch<'a> {
             defaults: OnceLock::new(),
         }
     }
-    fn defaults(&self, context: &InputContext<'_>) -> Option<&Self> {
+    fn defaults(&self, context: &InputContext<'_>) -> Option<&LibrarySearch<'static>> {
         self.defaults
             .get_or_init(|| {
                 let dirs = context.default_library_dirs(self.target.and_then(Target::arch));
-                (!dirs.is_empty())
-                    .then(|| Box::new(Self::from_dirs(Cow::Owned(dirs)).with_target(self.target)))
+                (!dirs.is_empty()).then(|| {
+                    Box::new(LibrarySearch::from_dirs(Cow::Owned(dirs)).with_target(self.target))
+                })
             })
             .as_deref()
     }
