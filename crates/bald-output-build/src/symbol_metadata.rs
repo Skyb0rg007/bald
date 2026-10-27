@@ -65,6 +65,24 @@ pub fn record_slots<'link>(
                     SymbolTableId::from_u32(entry + k as u32),
                 ));
             }
+            // Without origins (no --incremental), still place the FILE
+            // name the link synthesized first in the chunk: rustc renames
+            // its codegen units on every link, and the rename repair
+            // rewrites that name.
+            let object = files[fi];
+            if idxs.is_empty()
+                && local_chunks[fi]
+                    .first()
+                    .is_some_and(|(symbol, _)| symbol.st_info == bald_elf_types::STT_FILE)
+                && !object.symbols[..object.first_global.min(object.symbols.len())]
+                    .iter()
+                    .any(|symbol| symbol.sym_type() == bald_elf_types::STT_FILE)
+            {
+                per_file[fi].push(SymbolSlot::new(
+                    SymbolId::from_u32(0),
+                    SymbolTableId::from_u32(entry),
+                ));
+            }
         }
         entry += local_chunks[fi].len() as u32;
     }

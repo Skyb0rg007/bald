@@ -815,6 +815,42 @@ fn rustc_shaped_relinks_restore_the_deleted_output() {
 }
 
 #[test]
+fn positional_renames_patch_without_incremental() {
+    if !x86_64_host() {
+        return;
+    }
+    // rustc renames its codegen units on every link, without --incremental
+    // too. An object naming its own FILE keeps that name; one without has
+    // a FILE name synthesized from its path, which the patch rewrites.
+    for prefix in [".file \"unit.s\"\n", ""] {
+        let mut t = TestDir::new();
+        t.compile("a.s", &format!("{prefix}{FAST_A_ASM}"), &[]);
+        t.compile("start.s", FAST_START_ASM, &[]);
+        let args = ["--no-fork", "--stats"];
+        let (_, out) = t.link(&args);
+        assert_verdict(&out, "full");
+        let renamed = t.path("b.o");
+        std::fs::rename(&t.objects[0], &renamed).unwrap();
+        t.objects[0] = renamed;
+        let (exe, out) = t.link(&args);
+        assert_verdict(&out, if prefix.is_empty() { "patch" } else { "null" });
+        assert_eq!(run(&exe).status.code(), Some(0x2a));
+        assert_fresh_image(&t, &exe, &["--no-fork"]);
+        let edited = t.obj(
+            "c.s",
+            &format!("{prefix}{}", FAST_A_ASM.replace("$0x2a", "$0x4d")),
+            &[],
+        );
+        std::fs::remove_file(&t.objects[0]).unwrap();
+        t.objects[0] = edited;
+        let (exe, out) = t.link(&args);
+        assert_verdict(&out, "patch");
+        assert_eq!(run(&exe).status.code(), Some(0x4d));
+        assert_fresh_image(&t, &exe, &["--no-fork"]);
+    }
+}
+
+#[test]
 fn fast_relink_follows_positional_input_renames() {
     if !x86_64_host() {
         return;

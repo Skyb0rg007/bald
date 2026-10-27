@@ -684,10 +684,11 @@ fn write_inner(
     };
 
     let symtab_off = align_up(layout.image.file_data_end, 8);
-    // Patch support (--incremental): record where each input symbol's
-    // output symtab entry lives, so a size-drift patch can repair st_size
-    // in place. Only standalone objects with cache records keep theirs.
-    if cache::incremental_enabled(cache.read()) && !strip {
+    // Patch support: record where each input symbol's output symtab entry
+    // lives, so a size-drift patch (--incremental) can repair st_size in
+    // place, and a renamed input (rustc's codegen units, every link) its
+    // FILE name. Only standalone objects with cache records keep theirs.
+    if cache.is_enabled() && !strip {
         cache::record_symtab_base(cache, symtab_off);
         bald_output_build::symbol_metadata::record_slots(cache, files, &layout.symbols.symtab);
     }
