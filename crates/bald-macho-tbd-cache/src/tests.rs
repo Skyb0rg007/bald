@@ -4,7 +4,6 @@ use bald_macho_dylib::{Inlined, MachoDylib};
 fn row() -> MachoDylib {
     MachoDylib {
         install_name: "/usr/lib/libouter.dylib".into(),
-        parent_umbrella: "Outer".into(),
         exports: [
             b"_a".as_slice(),
             b"_weak",
@@ -24,7 +23,6 @@ fn row() -> MachoDylib {
         own_exports: 3,
         inlined: vec![Inlined {
             install_name: "/usr/lib/libinner.dylib".into(),
-            parent_umbrella: "Inner".into(),
             exports: 3..5,
             weak_exports: 1..2,
             compatibility_version: 0x30405,

@@ -2,12 +2,11 @@
 use bald_cache_codec::{Cursor, write_blob, write_u64, write_usize};
 use bald_macho_dylib::{Inlined, MachoDylib};
 
-const MAGIC: &[u8; 8] = b"BTBDS002";
+const MAGIC: &[u8; 8] = b"BTBDS001";
 
 pub(crate) fn encode(row: &MachoDylib, identity: u64, key: &[u8; 32]) -> Vec<u8> {
     let mut payload = Vec::new();
     write_blob(&mut payload, row.install_name.as_bytes());
-    write_blob(&mut payload, row.parent_umbrella.as_bytes());
     write_u64(&mut payload, u64::from(row.compatibility_version));
     write_u64(&mut payload, u64::from(row.current_version));
     write_usize(&mut payload, row.own_exports);
@@ -26,7 +25,6 @@ pub(crate) fn encode(row: &MachoDylib, identity: u64, key: &[u8; 32]) -> Vec<u8>
     write_usize(&mut payload, row.inlined.len());
     for library in &row.inlined {
         write_blob(&mut payload, library.install_name.as_bytes());
-        write_blob(&mut payload, library.parent_umbrella.as_bytes());
         for value in [
             library.exports.start,
             library.exports.end,
@@ -65,7 +63,6 @@ pub(crate) fn decode(bytes: &[u8], identity: u64, key: &[u8; 32]) -> Option<Mach
     }
     let mut input = Cursor::new(payload);
     let install_name = input.string()?;
-    let parent_umbrella = input.string()?;
     let compatibility_version = u32::try_from(input.word()?).ok()?;
     let current_version = u32::try_from(input.word()?).ok()?;
     let own_exports = input.num()?;
@@ -77,14 +74,12 @@ pub(crate) fn decode(bytes: &[u8], identity: u64, key: &[u8; 32]) -> Option<Mach
     let thread_local_exports = input.list(8, |input| Some(input.blob()?.to_vec()))?;
     let reexported = input.list(8, Cursor::string)?;
     let allowable_clients = input.list(8, Cursor::string)?;
-    let inlined = input.list(80, |input| {
+    let inlined = input.list(72, |input| {
         let install_name = input.string()?;
-        let parent_umbrella = input.string()?;
         let exports = input.num()?..input.num()?;
         let weak_exports = input.num()?..input.num()?;
         Some(Inlined {
             install_name,
-            parent_umbrella,
             exports,
             weak_exports,
             compatibility_version: u32::try_from(input.word()?).ok()?,
@@ -111,7 +106,6 @@ pub(crate) fn decode(bytes: &[u8], identity: u64, key: &[u8; 32]) -> Option<Mach
     }
     Some(MachoDylib {
         install_name,
-        parent_umbrella,
         exports,
         weak_exports,
         thread_local_exports,

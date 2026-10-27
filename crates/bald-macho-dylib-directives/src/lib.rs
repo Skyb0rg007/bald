@@ -193,7 +193,6 @@ fn previous(
                 own_exports: 0,
                 inlined: Vec::new(),
                 allowable_clients: Vec::new(),
-                parent_umbrella: String::new(),
             });
             moved.last_mut().unwrap()
         }
@@ -230,7 +229,6 @@ mod tests {
             own_exports: exports.len(),
             inlined: Vec::new(),
             allowable_clients: Vec::new(),
-            parent_umbrella: String::new(),
         }
     }
 

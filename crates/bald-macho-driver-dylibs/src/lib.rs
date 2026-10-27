@@ -529,7 +529,6 @@ fn split_inlined(stub: &mut MachoDylib, inlined: bald_macho_dylib::Inlined) -> M
             .cloned()
             .collect(),
         install_name: inlined.install_name,
-        parent_umbrella: inlined.parent_umbrella,
         own_exports: exports.len(),
         exports,
         weak_exports: stub.weak_exports.drain(inlined.weak_exports).collect(),
@@ -695,7 +694,6 @@ mod tests {
             own_exports: exports.len(),
             inlined: Vec::new(),
             allowable_clients: Vec::new(),
-            parent_umbrella: String::new(),
         }
     }
 
