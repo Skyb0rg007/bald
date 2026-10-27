@@ -581,30 +581,27 @@ impl DynInfo {
         Some((sections.code, sections.entry_offset(entry.get() as u64)))
     }
 
-    /// Section-relative link-time storage of an imported definition, as a
-    /// script expression reads it before final addresses: the PLT entry its
-    /// value publishes, else its COPY slot (an offset into `.bss` or
-    /// `.data.rel.ro` until symbol assignment rebases it). LLD reads only
-    /// storage that replaced the import (COPY, canonical PLT); GNU ld any
-    /// PLT entry. `calls_only` mirrors value assignment's weak x86 calls.
-    pub fn script_storage(
+    /// The storage that defines an import in this image, section-relative:
+    /// the PLT entry its value publishes, else its COPY slot (an offset into
+    /// `.bss` or `.data.rel.ro` until symbol assignment rebases it). One
+    /// query serves every consumer that substitutes it for the import:
+    /// script reads and NOCROSSREFS ownership. LLD counts only storage that
+    /// replaced the import (COPY, canonical PLT); GNU ld any PLT entry. A
+    /// weak x86 executable import reached only by calls has no address.
+    pub fn link_storage(
         &self,
         gidx: GlobalId,
-        calls_only: bool,
+        weak: bool,
         section: impl Fn(&[u8]) -> Option<OutputSectionId>,
     ) -> Option<(OutputSectionId, u64)> {
-        let canonical = self.metadata.canonical_plts.contains(&gidx);
+        let metadata = &self.metadata;
+        let canonical = metadata.canonical_plts.contains(&gidx);
         if let Some(entry) = self.plt_entry(gidx) {
-            if calls_only && !canonical {
-                return None;
-            }
-            return (!self.metadata.lld || canonical).then_some(entry);
+            let calls_only =
+                weak && !metadata.shared && matches!(metadata.arch, Arch::X86_64 | Arch::X86);
+            return (canonical || !(calls_only || metadata.lld)).then_some(entry);
         }
-        let copy = self
-            .metadata
-            .copies
-            .iter()
-            .find(|copy| copy.global == gidx)?;
+        let copy = metadata.copies.iter().find(|copy| copy.global == gidx)?;
         let name: &[u8] = if copy.readonly {
             b".data.rel.ro"
         } else {

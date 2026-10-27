@@ -1222,6 +1222,7 @@ dependencies = [
  "bald-layout-placement",
  "bald-layout-script-bounds",
  "bald-layout-script-state",
+ "bald-layout-types",
  "bald-resolve-types",
  "bald-script-expr",
  "bald-script-memory",
@@ -4511,7 +4512,6 @@ dependencies = [
 name = "bald-layout-script-imports"
 version = "1.0.0"
 dependencies = [
- "bald-elf-types",
  "bald-layout-merge-types",
  "bald-layout-script-state",
  "bald-layout-types",

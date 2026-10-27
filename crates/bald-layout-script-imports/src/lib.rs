@@ -7,7 +7,6 @@
 //! guessing it from a numeric address. Only dynamic links whose script
 //! names an import reach this module.
 
-use bald_elf_types::Arch;
 use bald_layout_merge_types::OutputSectionId;
 use bald_layout_script_state::ObjSym;
 use bald_layout_types::DynInfo;
@@ -35,10 +34,8 @@ pub fn add(
         let Definition::Dynamic { weak, .. } = resolution.globals[global.index()].def else {
             return None;
         };
-        let calls_only =
-            weak && !metadata.shared && matches!(metadata.arch, Arch::X86_64 | Arch::X86);
         dynamic
-            .script_storage(global, calls_only, &section)
+            .link_storage(global, weak, &section)
             .map(|(sec, off)| ObjSym::Output(sec, off))
     };
     if !metadata.lld {
