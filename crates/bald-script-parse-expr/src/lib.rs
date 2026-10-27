@@ -227,7 +227,18 @@ impl<'a> ExprParser for Parser<'a> {
             let mut quoted = self.peek() == Some(b'"');
             let mut bytes = bald_script_parse_selectors::filename_token(self)?;
             let mut w = std::str::from_utf8(bytes).unwrap_or("");
+            // GNU: [INPUT_SECTION_FLAGS(...)] [EXCLUDE_FILE(...)] file, each once.
+            let mut prefix = bald_script_clause_policy::Sequence::default();
             while !quoted && (w == "INPUT_SECTION_FLAGS" || (!self.st.lld && w == "EXCLUDE_FILE")) {
+                if !prefix.advance(if w == "EXCLUDE_FILE" { 2 } else { 1 }, false) {
+                    if self.st.lld {
+                        // LLD reads a second INPUT_SECTION_FLAGS as a file pattern.
+                        break;
+                    }
+                    return Err(
+                        format!("repeated or misordered `{w}` before the input file").into(),
+                    );
+                }
                 if w == "EXCLUDE_FILE" {
                     let exclude = self.input_exclusions()?;
                     if !self.st.lld {

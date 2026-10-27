@@ -140,8 +140,9 @@ impl Script {
 
     /// Preserve the first destination and its encounter order among input files.
     pub fn set_output(&mut self, output: std::path::PathBuf) {
-        if self.output.is_none() {
-            self.output = Some(output);
+        // Both frontends keep the first OUTPUT (Repeated::Output).
+        let keep = bald_script_clause_policy::Repeated::Output.keep(false);
+        if keep.offer(&mut self.output, output).is_none() {
             self.output_after_inputs = self.inputs.len();
         }
     }
