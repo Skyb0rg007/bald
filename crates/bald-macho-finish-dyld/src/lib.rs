@@ -24,6 +24,7 @@ pub struct DyldContext<'a> {
     pub globals: &'a FxHashMap<NameId, Def>,
     pub import_ordinals: &'a FxHashMap<NameId, DylibOrdinal>,
     pub weak_imports: &'a FxHashSet<NameId>,
+    pub imported_weak_defs: &'a FxHashSet<NameId>,
     /// Exported weak definitions of this image that dyld may coalesce with
     /// another image's copy: classic references need rebases and weak binds.
     pub weak_defs: &'a FxHashSet<NameId>,
@@ -114,6 +115,7 @@ pub fn plan(input: DyldInput<'_>) -> Result<DyldPlan<'_>> {
                 globals,
                 import_ordinals,
                 weak_imports,
+                imported_weak_defs,
                 weak_defs,
                 strong_overrides,
                 interposable,
@@ -306,7 +308,26 @@ pub fn plan(input: DyldInput<'_>) -> Result<DyldPlan<'_>> {
             }
             rebase_blob = macho_dyld::encode_rebase(rebases)?;
         }
-        binds_to_weak = !weak_binds.is_empty();
+        // Imported weak definitions keep their provider bind. Classic dyld
+        // additionally coalesces each location, without rebasing its initial zero.
+        let imported_weak = |bind: &Bind| {
+            names
+                .find(&bind.name)
+                .is_some_and(|name| imported_weak_defs.contains(&name))
+        };
+        binds_to_weak = !weak_binds.is_empty()
+            || (!imported_weak_defs.is_empty() && binds.iter().any(imported_weak));
+        if !chained && !imported_weak_defs.is_empty() {
+            weak_binds.extend(binds.iter().filter(|bind| imported_weak(bind)).map(|bind| {
+                WeakBind {
+                    seg: bind.seg,
+                    seg_off: bind.seg_off,
+                    name: bind.name.clone(),
+                    addend: bind.addend,
+                    auth: bind.auth,
+                }
+            }));
+        }
         if chained {
             // A chained import with the weak-lookup ordinal is the analogue
             // of a weak-bind opcode.

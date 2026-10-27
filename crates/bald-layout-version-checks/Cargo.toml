@@ -12,7 +12,7 @@ bstr.workspace = true
 anyhow.workspace = true
 bald-version-script = { path = "../bald-version-script" }
 bald-resolve-types = { path = "../bald-resolve-types" }
-bald-itanium-demangle = { path = "../bald-itanium-demangle" }
+bald-demangle = { path = "../bald-demangle" }
 bald-error = { path = "../bald-error" }
 bald-args-diagnostics = { path = "../bald-args-diagnostics" }
 rustc-hash.workspace = true

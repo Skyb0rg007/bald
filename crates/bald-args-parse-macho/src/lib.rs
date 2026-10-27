@@ -3,6 +3,7 @@
 //! `-macos_version_min` as an `-m` emulation, `-oso_prefix` as `-o`.
 
 mod more;
+mod obsolete;
 
 use anyhow::{Context as _, Result, bail};
 use bald_args_macho::MachoArgs;
@@ -83,7 +84,10 @@ pub fn handle<'arg, I: Iterator<Item = &'arg str>>(
         "-soname" | "-h" | "--soname" => state.common.soname = Some(next(arg)?.to_string()),
         "-E" | "--export-dynamic" | "-export-dynamic" => state.elf_link.export_dynamic = true,
         "--no-export-dynamic" => state.elf_link.export_dynamic = false,
-        "-syslibroot" => state.macho.syslibroot = Some(PathBuf::from(next("-syslibroot")?)),
+        "-syslibroot" => state
+            .macho
+            .syslibroot
+            .push(PathBuf::from(next("-syslibroot")?)),
         "-dead_strip" => state.macho.dead_strip = true,
         "-demangle" => state.macho.demangle = true,
         "-keep_private_externs" => state.macho.keep_private_externs = true,

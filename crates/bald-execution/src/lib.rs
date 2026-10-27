@@ -3,7 +3,9 @@
 use std::cell::RefCell;
 use std::io;
 use std::num::NonZeroUsize;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
+static NEXT_GENERATION: AtomicU64 = AtomicU64::new(1);
 
 pub mod threads;
 
@@ -12,6 +14,7 @@ thread_local! {
 }
 
 struct State {
+    generation: u64,
     maximum: Option<NonZeroUsize>,
     mask: u32,
     workers: Mutex<usize>,
@@ -28,7 +31,10 @@ pub struct Scope {
 
 impl Scope {
     pub fn enter(maximum: Option<NonZeroUsize>) -> io::Result<Self> {
+        let generation = NEXT_GENERATION.fetch_add(1, Ordering::Relaxed);
+        assert_ne!(generation, 0, "execution generation exhausted");
         let state = Arc::new(State {
+            generation,
             maximum,
             mask: creation_mask()?,
             workers: Mutex::new(0),
@@ -55,6 +61,11 @@ impl Drop for Scope {
                 .unwrap_or_else(|p| p.into_inner());
         }
     }
+}
+
+/// Invocation identity propagated to workers; None outside an embedded call.
+pub fn generation() -> Option<u64> {
+    CURRENT.with(|slot| slot.borrow().as_ref().map(|state| state.generation))
 }
 
 pub fn embedded() -> bool {

@@ -65,6 +65,8 @@ pub fn plan<'a>(
         }
     }
 
+    // Descriptor order follows library discovery, rather than relocation use.
+    needed.sort_by_key(|import| available[import.symbol.as_slice()].member);
     let (delayed, needed): (Vec<_>, Vec<_>) = needed.into_iter().partition(|n| {
         delay_load
             .iter()

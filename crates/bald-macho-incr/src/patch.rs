@@ -565,6 +565,7 @@ pub fn patch(
             .write(run_at, &run)
             .ok_or("a new atom lies outside the file")?;
     }
+    crate::coalescing::check_imports(request, &image, &state, &relocated.fixups)?;
     let dyld = match image.dyld_info {
         Some(info) => {
             let read = |(offset, size): (u32, u32)| {

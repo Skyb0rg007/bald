@@ -62,7 +62,7 @@ fn bin_sections(objects: &[MachoObject], live: &Reachability, folds: &Folds) -> 
     for (object_index, object) in objects.iter().enumerate() {
         for (section_index, section) in object.sections.iter().enumerate() {
             let atom = AtomId::from_indices_unchecked(object_index, section_index);
-            if live.dropped[object_index][section_index] || section.segname == "__DWARF" {
+            if live.dropped[object_index][section_index] {
                 continue;
             }
             let key = (section.segname.clone(), section.sectname.clone());

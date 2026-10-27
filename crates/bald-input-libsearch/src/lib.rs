@@ -18,6 +18,7 @@ use bald_input_cache_state as cache;
 use bald_input_load::InputContext;
 use bald_input_storage::LinkStorage;
 use rustc_hash::FxHashSet;
+use std::borrow::Cow;
 use std::ffi::{OsStr, OsString};
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
@@ -58,6 +59,17 @@ impl Target {
         let e_type = header.get(16..18)?;
         let elf = header.starts_with(b"\x7fELF") && matches!(e_type, [1 | 3, 0] | [0, 1 | 3]);
         elf.then(|| Self([header[4], header[5], header[18], header[19]]))
+    }
+
+    /// Reuse the probed ELF identity without reopening an input.
+    pub fn arch(self) -> Option<bald_elf_types::Arch> {
+        let [class, endian, lo, hi] = self.0;
+        let machine = match endian {
+            1 => u16::from_le_bytes([lo, hi]),
+            2 => u16::from_be_bytes([lo, hi]),
+            _ => return None,
+        };
+        bald_elf_types::Arch::from_ident(machine, class == 1, endian == 2)
     }
 
     /// The target of the file at `path`: an object's, or an archive's
@@ -102,7 +114,8 @@ impl Target {
 
 /// The `-L` directories of one link, each listed lazily and at most once.
 pub struct LibrarySearch<'a> {
-    dirs: &'a [PathBuf],
+    dirs: Cow<'a, [PathBuf]>,
+    defaults: OnceLock<Option<Box<LibrarySearch<'static>>>>,
     target: Option<Target>,
     listings: Vec<OnceLock<Option<FxHashSet<OsString>>>>,
     probes: Vec<AtomicUsize>,
@@ -110,12 +123,34 @@ pub struct LibrarySearch<'a> {
 
 impl<'a> LibrarySearch<'a> {
     pub fn new(dirs: &'a [PathBuf]) -> Self {
+        Self::from_dirs(Cow::Borrowed(dirs))
+    }
+    fn from_dirs(dirs: Cow<'a, [PathBuf]>) -> Self {
         Self {
-            dirs,
-            target: None,
             listings: dirs.iter().map(|_| OnceLock::new()).collect(),
             probes: dirs.iter().map(|_| AtomicUsize::new(0)).collect(),
+            dirs,
+            target: None,
+            defaults: OnceLock::new(),
         }
+    }
+    fn defaults(&self, context: &InputContext<'_>) -> Option<&LibrarySearch<'static>> {
+        self.defaults
+            .get_or_init(|| {
+                let dirs = context.default_library_dirs(self.target.and_then(Target::arch));
+                (!dirs.is_empty()).then(|| {
+                    Box::new(LibrarySearch::from_dirs(Cow::Owned(dirs)).with_target(self.target))
+                })
+            })
+            .as_deref()
+    }
+    /// Explicit paths precede lazy GNU defaults, including for script INPUTs.
+    pub fn all_dirs(&self, context: &InputContext<'_>) -> impl Iterator<Item = &PathBuf> {
+        self.dirs.iter().chain(
+            std::iter::once_with(move || self.defaults(context))
+                .flatten()
+                .flat_map(|search| search.dirs.iter()),
+        )
     }
 
     /// Skip libraries built for anything but `target`.
@@ -128,8 +163,8 @@ impl<'a> LibrarySearch<'a> {
         self.target
     }
 
-    pub fn dirs(&self) -> &'a [PathBuf] {
-        self.dirs
+    pub fn dirs(&self) -> &[PathBuf] {
+        &self.dirs
     }
 
     /// Whether a library found for `-l<name>` suits the output; GNU ld
@@ -192,6 +227,20 @@ impl<'a> LibrarySearch<'a> {
     /// `lib<name>.a` (only the archive under `-static`); `-l:file` searches
     /// for the literal file name.
     pub fn find(
+        &self,
+        input_context: &InputContext<'_>,
+        name: &str,
+        static_mode: bool,
+    ) -> Result<PathBuf> {
+        self.find_here(input_context, name, static_mode)
+            .or_else(|error| {
+                self.defaults(input_context).map_or_else(
+                    || Err(error),
+                    |search| search.find_here(input_context, name, static_mode),
+                )
+            })
+    }
+    fn find_here(
         &self,
         input_context: &InputContext<'_>,
         name: &str,
@@ -356,6 +405,29 @@ pub fn retain_string(storage: &LinkStorage, value: String) -> &str {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn configured_defaults_stay_lazy_until_explicit_paths_are_exhausted() {
+        let directory = tempfile::tempdir().unwrap();
+        std::fs::write(directory.path().join("liblocal.a"), b"!<arch>\n").unwrap();
+        let storage = LinkStorage::new();
+        let context = InputContext::new(
+            &storage,
+            cache::CacheRecorder::disabled(),
+            false,
+            false,
+            None,
+        )
+        .with_default_library_dirs(true, Some(bald_elf_types::Arch::X86_64));
+        let dirs = [directory.path().to_path_buf()];
+        let search = LibrarySearch::new(&dirs);
+        assert!(search.find(&context, "local", true).is_ok());
+        assert!(search.defaults.get().is_none());
+        assert_eq!(search.all_dirs(&context).next(), Some(&dirs[0]));
+        assert!(search.defaults.get().is_none());
+        assert!(search.all_dirs(&context).count() > 1);
+        assert!(search.defaults.get().is_some());
+    }
 
     /// The original search: stat every candidate in order.
     fn probed(dirs: &[PathBuf], name: &str, static_mode: bool) -> Option<PathBuf> {

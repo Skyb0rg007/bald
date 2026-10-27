@@ -159,10 +159,10 @@ pub(crate) fn apply(dst: &mut [u8], input: ApplyInput<'_, '_>, kind: Kind) -> Re
             dst[off] = v as i8 as u8;
         }
         // Z + A, or 0 under the loader's symbolic record (as lld writes).
-        // Signed, as in lld: GNU ld takes 32 unsigned bits instead.
+        // GNU takes unsigned bits; LLD retains its signed check.
         Kind::Size32 => {
             let v = size(input).map_or(0, |size| (size as i64).wrapping_add(a));
-            check_i32(v)
+            bald_output_apply_util::check_word32(v, layout.lld)
                 .map_err(|_| reloc_err(obj, rtype, sym_idx, "out of range for R_X86_64_SIZE32"))?;
             unsafe { write32_at_off(dst, off, v as u32) };
         }

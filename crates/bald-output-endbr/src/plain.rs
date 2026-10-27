@@ -40,11 +40,14 @@ fn heads(layout: EndbrLayout<'_, '_>, file: usize, object: &FileRef<'_>) -> Vec<
         let Ok(relocations) = object.relas_for(section) else {
             continue;
         };
+        let source = object.section_bytes(section).unwrap_or_default();
         for relocation in relocations {
             if bald_elf_incr_endbr::references::direct(
                 layout.arch,
                 relocation.rtype(),
                 header.sh_flags & SHF_EXECINSTR != 0,
+                source,
+                relocation.r_offset,
             ) {
                 continue;
             }

@@ -108,6 +108,7 @@ fn check(count: usize, directives: &[u8], size: u64, overflow: bool, alias: bool
         Vec::new(),
         Default::default(),
         false,
+        bald_pe_section_plan::DefaultMerges::None,
         None,
     );
     assert_eq!(a.is_ok(), b.is_ok(), "{directives:?}");
@@ -165,4 +166,200 @@ fn generated_chains_conflicts_cycles_and_missing_sources() {
         }
         check(4096, directives.as_bytes(), 17, false, false);
     }
+}
+
+#[test]
+fn msvc_defaults_follow_user_chains_without_overriding_explicit_sources() {
+    let bytes = object_bytes(b"/merge:.rdata=CONST /merge:.idata=USER");
+    let objects = [CoffObject::parse("<command line>", &bytes).unwrap()];
+    let make = || Discovered {
+        outsecs: Vec::new(),
+        out_index: Default::default(),
+        placements: vec![Vec::new()],
+        contributions: Vec::new(),
+    };
+    let plan = bald_pe_section_placement::place(
+        &objects,
+        make(),
+        Vec::new(),
+        Default::default(),
+        false,
+        bald_pe_section_plan::DefaultMerges::Msvc,
+        None,
+    )
+    .unwrap();
+    assert!(
+        plan.deferred_merges
+            .contains(&(b".idata".as_slice(), b"USER".as_slice()))
+    );
+    assert!(
+        plan.deferred_merges
+            .contains(&(b".didat".as_slice(), b"CONST".as_slice()))
+    );
+    assert!(
+        plan.deferred_merges
+            .iter()
+            .all(|(from, _)| { !matches!(*from, b".xdata" | b".bss" | b".00cfg") })
+    );
+    let destination = &plan.outsecs[plan.out_index[b"CONST".as_slice()].index()];
+    assert_eq!(destination.chars, 0x40000040);
+    let gnu = bald_pe_section_placement::place(
+        &objects,
+        make(),
+        Vec::new(),
+        Default::default(),
+        false,
+        bald_pe_section_plan::DefaultMerges::None,
+        None,
+    )
+    .unwrap();
+    assert!(
+        !gnu.deferred_merges
+            .iter()
+            .any(|(from, _)| *from == b".didat")
+    );
+}
+
+#[test]
+fn lld_mingw_adds_constructor_merges_and_preserves_user_priority() {
+    let bytes = object_bytes(b"/merge:.CRT=USER /merge:.rdata=CONST");
+    let objects = [CoffObject::parse("<command line>", &bytes).unwrap()];
+    let plan = bald_pe_section_placement::place(
+        &objects,
+        Discovered {
+            outsecs: Vec::new(),
+            out_index: Default::default(),
+            placements: vec![Vec::new()],
+            contributions: Vec::new(),
+        },
+        Vec::new(),
+        Default::default(),
+        false,
+        bald_pe_section_plan::DefaultMerges::MinGw,
+        None,
+    )
+    .unwrap();
+    for from in [
+        b".idata".as_slice(),
+        b".didat",
+        b".edata",
+        b".ctors",
+        b".dtors",
+    ] {
+        assert!(
+            plan.deferred_merges.contains(&(from, b"CONST".as_slice())),
+            "missing merge for {from:?}"
+        );
+    }
+    assert!(
+        plan.deferred_merges
+            .iter()
+            .all(|(from, _)| { !matches!(*from, b".CRT" | b".xdata" | b".bss" | b".00cfg") })
+    );
+}
+
+#[test]
+fn lld_defaults_precede_native_object_directives() {
+    let bytes = object_bytes(b"/merge:.CRT=USER /merge:.idata=USER /merge:.rdata=CONST");
+    let objects = [CoffObject::parse("native-directives.obj", &bytes).unwrap()];
+    let plan = bald_pe_section_placement::place(
+        &objects,
+        Discovered {
+            outsecs: Vec::new(),
+            out_index: Default::default(),
+            placements: vec![Vec::new()],
+            contributions: Vec::new(),
+        },
+        Vec::new(),
+        Default::default(),
+        false,
+        bald_pe_section_plan::DefaultMerges::MinGw,
+        None,
+    )
+    .unwrap();
+    assert!(
+        plan.deferred_merges
+            .contains(&(b".idata".as_slice(), b"CONST".as_slice()))
+    );
+    assert_eq!(plan.warnings.len(), 2);
+    assert!(
+        plan.warnings
+            .iter()
+            .all(|warning| warning.ends_with("already merged into .rdata"))
+    );
+}
+
+#[test]
+fn default_ordinary_aliases_are_placed_before_directory_reservations() {
+    let bytes = object_bytes(b"");
+    let objects = [CoffObject::parse("ordinary.obj", &bytes).unwrap()];
+    let names: [&[u8]; 5] = [b".bss", b".xdata", b".CRT", b".data", b".rdata"];
+    let outsecs = names
+        .iter()
+        .enumerate()
+        .map(|(i, name)| OutSec {
+            name: name.to_vec(),
+            chars: if i == 0 || i == 3 {
+                0xc0000040
+            } else {
+                0x40000040
+            },
+            align: 8,
+            size: 16,
+            rva: 0,
+            file_off: 0,
+            has_raw: i != 0,
+        })
+        .collect();
+    let out_index = names
+        .iter()
+        .enumerate()
+        .map(|(i, &name)| (name, OutputSectionId::from_usize_unchecked(i)))
+        .collect();
+    let plan = bald_pe_section_placement::place(
+        &objects,
+        Discovered {
+            outsecs,
+            out_index,
+            placements: vec![
+                (0..5)
+                    .map(|i| Placement {
+                        out: OutputSectionId::from_usize_unchecked(i),
+                        ..Default::default()
+                    })
+                    .collect(),
+            ],
+            contributions: Vec::new(),
+        },
+        Vec::new(),
+        Default::default(),
+        false,
+        bald_pe_section_plan::DefaultMerges::MinGw,
+        None,
+    )
+    .unwrap();
+    for (source, target) in [
+        (b".bss".as_slice(), b".data".as_slice()),
+        (b".xdata", b".rdata"),
+        (b".CRT", b".rdata"),
+    ] {
+        assert_eq!(plan.out_index[source], plan.out_index[target]);
+        assert!(!plan.deferred_merges.iter().any(|(from, _)| *from == source));
+    }
+    assert_eq!(
+        plan.placements[0][0].out,
+        plan.out_index[b".data".as_slice()]
+    );
+    assert_eq!(
+        plan.placements[0][1].out,
+        plan.out_index[b".rdata".as_slice()]
+    );
+    assert_eq!(
+        plan.placements[0][2].out,
+        plan.out_index[b".rdata".as_slice()]
+    );
+    assert!(
+        plan.deferred_merges
+            .contains(&(b".idata".as_slice(), b".rdata".as_slice()))
+    );
 }

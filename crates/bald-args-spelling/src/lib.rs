@@ -4,6 +4,7 @@ pub mod numbers;
 pub mod targets;
 
 include!(concat!(env!("OUT_DIR"), "/long_options.rs"));
+include!(concat!(env!("OUT_DIR"), "/driver_options.rs"));
 
 /// GNU and lld both accept a long option with one dash or two; bald's arms
 /// each spell it one way. This maps the other spelling onto the arm's, value
@@ -444,6 +445,12 @@ impl<'a, 'arg, I: Iterator<Item = &'arg str>> JoinedValues<'a, 'arg, I> {
         dirs
     }
 
+    /// Retry an expanded option before reading another operand.
+    pub fn prepend(&mut self, value: &'arg str) {
+        debug_assert!(self.value.is_none());
+        self.value = Some(value);
+    }
+
     /// The option part of a joined `--name=value`, queueing the value as
     /// the next argument; anything else unchanged.
     pub fn split(&mut self, arg: &'arg str) -> &'arg str {
@@ -533,19 +540,79 @@ pub fn auto_radix_digits(text: &str) -> (u32, &str) {
 /// or without Windows' `.exe`, which lld drops in any case before reading
 /// its name. (`file_stem` would leave `ld` of `ld.lld`.)
 pub fn names_ld_lld(program: &std::ffi::OsStr) -> bool {
-    let Some(name) = std::path::Path::new(program)
-        .file_name()
-        .and_then(|name| name.to_str())
-    else {
-        return false;
-    };
-    let name = match name.len().checked_sub(4) {
+    program_name(program).is_some_and(|name| {
+        name == "ld.lld" || name.starts_with("ld.lld-") || name.ends_with("-ld.lld")
+    })
+}
+
+/// Whether `program` was run as lld-link or ld64.lld, whose `--version`
+/// names LLD as ld.lld's does.
+pub fn names_lld_link_or_ld64(program: &std::ffi::OsStr) -> bool {
+    program_name(program).is_some_and(|name| {
+        name.eq_ignore_ascii_case("lld-link") || name.eq_ignore_ascii_case("ld64.lld")
+    })
+}
+
+fn program_name(program: &std::ffi::OsStr) -> Option<&str> {
+    let name = std::path::Path::new(program).file_name()?.to_str()?;
+    Some(match name.len().checked_sub(4) {
         Some(stem) if name.is_char_boundary(stem) && name[stem..].eq_ignore_ascii_case(".exe") => {
             &name[..stem]
         }
         _ => name,
+    })
+}
+
+/// Resolve only unknown GNU long names; ordinary exact options keep their fast path.
+pub fn gnu_abbreviation(arg: &str) -> Result<Option<String>, String> {
+    let Some(rest) = arg.strip_prefix("--").or_else(|| arg.strip_prefix('-')) else {
+        return Ok(None);
     };
-    name == "ld.lld" || name.starts_with("ld.lld-")
+    let (name, value) = rest
+        .split_once('=')
+        .map_or((rest, None), |(n, v)| (n, Some(v)));
+    if name.len() < 2
+        || parsed_long_option(name)
+        || parsed_single_option(name)
+        || short_with_one_dash(name) && !arg.starts_with("--")
+    {
+        return Ok(None);
+    }
+    let resolve = |second: bool| {
+        let mut matches = GNU_LONG_OPTIONS
+            .iter()
+            .filter_map(|&(start, len, identity)| {
+                if (identity & 1 != 0) != second {
+                    return None;
+                }
+                let start = usize::from(start);
+                let full = &GNU_OPTION_NAMES[start..start + usize::from(len)];
+                full.starts_with(name).then_some((full, identity))
+            });
+        let Some((full, identity)) = matches.next() else {
+            return Ok(None);
+        };
+        if full == name {
+            return Ok(None);
+        }
+        if matches.any(|(_, other)| other != identity) {
+            return Err(format!("option `{arg}` is ambiguous"));
+        }
+        Ok(Some(full))
+    };
+    let first = resolve(false);
+    let full = match first {
+        Ok(Some(full)) => Some(full),
+        other if arg.starts_with("--") => match resolve(true) {
+            Ok(None) => other?,
+            result => result?,
+        },
+        other => other?,
+    };
+    Ok(full.map(|full| match value {
+        Some(v) => format!("--{full}={v}"),
+        None => format!("--{full}"),
+    }))
 }
 
 #[cfg(test)]

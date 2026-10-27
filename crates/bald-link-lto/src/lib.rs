@@ -64,7 +64,10 @@ pub struct SymbolOptions<'a> {
 #[derive(Clone, Copy)]
 pub struct LibraryOptions<'a> {
     pub directories: &'a [PathBuf],
+    /// Positional search state inherited by each plugin-added library.
     pub link_static: bool,
+    /// A static output rejects a DSO even when positional search selects it.
+    pub static_output: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -216,7 +219,7 @@ fn integrate_generated<'link>(
                 as_needed: true,
                 copy_needed: false,
                 whole_archive: false,
-                link_static: false,
+                link_static: library_options.link_static,
                 binary: false,
                 lazy: false,
                 group: 0,
@@ -226,7 +229,7 @@ fn integrate_generated<'link>(
             input_context,
             &inputs,
             &library_dirs,
-            library_options.link_static,
+            library_options.static_output,
             &kept,
         )?;
         kept.extend(added);

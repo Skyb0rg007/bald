@@ -3,6 +3,20 @@
 //! switches.
 use bald_args_pe::PeArgs;
 
+/// The configured PE target retained in a MinGW driver's program name.
+pub fn program_machine(program: Option<&std::ffi::OsStr>) -> Option<u16> {
+    let name = std::path::Path::new(program?).file_name()?.to_str()?;
+    if !name.contains("mingw32") {
+        return None;
+    }
+    Some(match name.split('-').next()? {
+        "i386" | "i486" | "i586" | "i686" => 0x14c,
+        "x86_64" | "amd64" => 0x8664,
+        "aarch64" | "arm64" => 0xaa64,
+        _ => return None,
+    })
+}
+
 /// The long options GNU ld's PE emulations add (`ld/emultempl/pep.em`),
 /// with `out-implib`.
 fn long_option_name(name: &str) -> bool {

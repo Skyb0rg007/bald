@@ -278,7 +278,12 @@ fn block_records(text: &str) -> impl Iterator<Item = std::borrow::Cow<'_, str>> 
 pub fn matches_target(requested: &str, candidate: &str) -> bool {
     let (arch, platform) = requested.split_once('-').unwrap_or((requested, ""));
     let (other_arch, other_platform) = candidate.split_once('-').unwrap_or((candidate, ""));
-    (arch == other_arch || (arch == "arm64" && other_arch == "arm64e"))
+    let cpu = |arch| match arch {
+        "arm64e" => "arm64",
+        "x86_64h" => "x86_64",
+        other => other,
+    };
+    (cpu(arch) == cpu(other_arch))
         && (platform.is_empty() || other_platform.is_empty() || platform == other_platform)
 }
 

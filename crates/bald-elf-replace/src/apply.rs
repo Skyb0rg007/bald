@@ -1,0 +1,259 @@
+//! Copy each live section of the changed objects to its new address and
+//! relocate it; write the stubs, slots and thunks the plan needs.
+
+use crate::Changed;
+use bald_elf_replace_elf::Rela;
+use bald_elf_replace_elf::Writes;
+use bald_elf_replace_image::Image;
+use bald_elf_replace_object::Object;
+use bald_elf_replace_plan::{Areas, Old, Plan, Slot};
+use bald_elf_replace_reloc::{Context, Dynamic};
+use bald_elf_replace_state::{Area, Name, State};
+use bald_elf_types::{
+    R_X86_64_64, R_X86_64_GLOB_DAT, R_X86_64_RELATIVE, SHF_ALLOC, SHF_EXECINSTR, SHT_NOBITS,
+};
+
+pub struct Applied {
+    /// The dynamic relocations the re-placed sections and slots need.
+    pub dynamic: Vec<Rela>,
+}
+
+/// The bytes a patch adds to one segment: `[start, start + len)`.
+struct Span {
+    area: Area,
+    start: u64,
+    bytes: Vec<u8>,
+}
+
+impl Span {
+    fn new(area: Area, end: u64, fill: u8) -> Self {
+        let start = area.vaddr + area.used;
+        Self {
+            area,
+            start,
+            bytes: vec![fill; usize::try_from(end - start).unwrap_or(0)],
+        }
+    }
+    fn holds(&self, address: u64) -> bool {
+        self.start <= address && address < self.start + self.bytes.len() as u64
+    }
+}
+
+pub fn dynamic(address: u64, value: Dynamic) -> Rela {
+    match value {
+        Dynamic::Relative(addend) => Rela {
+            offset: address,
+            sym: 0,
+            kind: R_X86_64_RELATIVE,
+            addend,
+        },
+        Dynamic::Symbolic(sym, addend) => Rela {
+            offset: address,
+            sym,
+            kind: R_X86_64_64,
+            addend,
+        },
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn apply(
+    image: &Image<'_>,
+    state: &State,
+    objects: &[(&Object<'_>, &Old)],
+    plan: &Plan,
+    areas: &Areas,
+    options: &bald_elf_replace_plan::Options,
+    writes: &mut Writes,
+) -> Result<Applied, String> {
+    let context = Context {
+        pie: options.pie,
+        relax: options.relax,
+    };
+    let mut spans = [
+        Span::new(state.code, areas.code.next, 0xcc),
+        Span::new(state.rodata, areas.rodata.next, 0),
+        Span::new(state.data, areas.data.next, 0),
+    ];
+    let offset_of = |address: u64| {
+        image
+            .elf
+            .offset_of(address)
+            .ok_or("a re-placed address is not in the image's file")
+    };
+    let mut put = |writes: &mut Writes, address: u64, bytes: &[u8]| -> Result<(), String> {
+        if let Some(span) = spans.iter_mut().find(|s| s.holds(address)) {
+            let at = usize::try_from(address - span.start).map_err(|_| "bad address")?;
+            span.bytes
+                .get_mut(at..at + bytes.len())
+                .ok_or("a section overruns its segment")?
+                .copy_from_slice(bytes);
+        } else {
+            writes.put(offset_of(address)?, bytes.to_vec());
+        }
+        Ok(())
+    };
+    // Code nothing runs any more traps, as the full link's padding does.
+    for &(start, size, executable) in &plan.freed {
+        if executable {
+            put(
+                writes,
+                start,
+                &vec![0xcc; usize::try_from(size).unwrap_or(0)],
+            )?;
+        }
+    }
+    let mut dynamics = Vec::new();
+    for (k, (object, _)) in objects.iter().enumerate() {
+        let laid = &plan.objects[k];
+        for (i, &live) in laid.live.iter().enumerate() {
+            let Some(address) = laid.address[i].filter(|_| live) else {
+                continue;
+            };
+            let section = object.elf.sections[i];
+            if section.flags & SHF_ALLOC == 0 {
+                continue;
+            }
+            // Zero-filled data is zero where it goes: an image's own or a
+            // patch segment's space no patch used before.
+            if section.kind == SHT_NOBITS {
+                if !object.relocations_of(i).is_empty() {
+                    return Err("zero-filled data has relocations".into());
+                }
+                continue;
+            }
+            let mut bytes = (object.elf.bytes(i))
+                .ok_or("a section is malformed")?
+                .to_vec();
+            let executable = section.flags & SHF_EXECINSTR != 0;
+            for rela in object.relocations_of(i) {
+                let target = laid
+                    .targets
+                    .get(rela.sym as usize)
+                    .copied()
+                    .flatten()
+                    .ok_or("a relocation's symbol was not resolved")?;
+                let applied = bald_elf_replace_reloc::apply(
+                    &mut bytes,
+                    address,
+                    executable,
+                    (rela.kind, rela.offset, rela.addend),
+                    &target,
+                    &context,
+                )?;
+                if let Some(value) = applied {
+                    if executable {
+                        return Err("code would need a dynamic relocation".into());
+                    }
+                    dynamics.push(dynamic(address + rela.offset, value));
+                }
+            }
+            put(writes, address, &bytes)?;
+        }
+    }
+    for &(at, slot) in &plan.slots {
+        match slot {
+            Slot::Address(value) => {
+                put(writes, at, &value.to_le_bytes())?;
+                if options.pie {
+                    dynamics.push(dynamic(at, Dynamic::Relative(value as i64)));
+                }
+            }
+            Slot::Import(sym) => {
+                put(writes, at, &[0; 8])?;
+                dynamics.push(Rela {
+                    offset: at,
+                    sym,
+                    kind: R_X86_64_GLOB_DAT,
+                    addend: 0,
+                });
+            }
+        }
+    }
+    for &(at, slot) in &plan.stubs {
+        let rel =
+            i32::try_from(slot as i64 - (at as i64 + 6)).map_err(|_| "a stub is out of range")?;
+        let mut stub = vec![0xff, 0x25];
+        stub.extend_from_slice(&rel.to_le_bytes());
+        stub.extend_from_slice(&[0xcc, 0xcc]);
+        put(writes, at, &stub)?;
+    }
+    for &(at, to) in &plan.thunks {
+        let rel =
+            i32::try_from(to as i64 - (at as i64 + 5)).map_err(|_| "a thunk is out of range")?;
+        let mut thunk = vec![0xe9];
+        thunk.extend_from_slice(&rel.to_le_bytes());
+        put(writes, at, &thunk)?;
+    }
+    for span in spans {
+        let offset = span.area.offset + (span.start - span.area.vaddr);
+        writes.put(offset, span.bytes);
+    }
+    Ok(Applied { dynamic: dynamics })
+}
+
+/// The state record of changed object `k` as the plan placed it.
+pub fn record(
+    changed: &Changed<'_>,
+    plan: &Plan,
+    k: usize,
+    debug: Vec<(Vec<u8>, u64, u64)>,
+) -> bald_elf_replace_state::Object {
+    let laid = &plan.objects[k];
+    let object = &changed.object;
+    let mut ranges: Vec<(u64, u64, bool)> = (0..object.elf.sections.len())
+        .filter_map(|i| {
+            let address = laid.address[i].filter(|_| laid.live[i])?;
+            let section = object.elf.sections[i];
+            (section.flags & SHF_ALLOC != 0).then_some((
+                address,
+                section.size,
+                section.flags & SHF_EXECINSTR != 0,
+            ))
+        })
+        .collect();
+    // An unchanged object keeps what it had, and has what the patch added.
+    let present = changed.old.present.as_ref().map(|present| {
+        ranges.extend_from_slice(&changed.old.ranges);
+        let mut entries: Vec<(u64, u64)> = (present.iter())
+            .map(|(&i, &address)| (i as u64, address))
+            .chain((0..laid.live.len()).filter_map(|i| {
+                laid.address[i]
+                    .filter(|_| laid.live[i])
+                    .map(|a| (i as u64, a))
+            }))
+            .collect();
+        entries.sort_unstable();
+        entries
+    });
+    // A moved function's old slot holds its thunk: the object still owns it.
+    for pinned in plan.defined[k].values() {
+        let inside = |&(start, size, _): &(u64, u64, bool)| {
+            start <= pinned.address && pinned.address < start + size.max(1)
+        };
+        if !ranges.iter().any(inside) {
+            ranges.push((pinned.address, pinned.room, pinned.function));
+        }
+    }
+    let names = plan.defined[k]
+        .iter()
+        .map(|(name, pinned)| Name {
+            name: name.clone(),
+            address: pinned.address,
+            room: pinned.room,
+            function: pinned.function,
+        })
+        .collect();
+    bald_elf_replace_state::Object {
+        key: changed.key.clone(),
+        hash: changed.hash,
+        ranges,
+        names,
+        debug: if present.is_some() {
+            changed.old.debug.clone()
+        } else {
+            debug
+        },
+        present,
+    }
+}

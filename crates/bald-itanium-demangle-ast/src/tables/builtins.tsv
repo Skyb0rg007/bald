@@ -1,0 +1,36 @@
+signed char	Default
+bool	Bool
+char	Default
+double	Float
+long double	Float
+float	Float
+__float128	Float
+unsigned char	Default
+int	Int
+unsigned int	Unsigned
+	Default
+long	Long
+unsigned long	UnsignedLong
+__int128	Default
+unsigned __int128	Default
+	Default
+	Default
+	Default
+short	Default
+unsigned short	Default
+	Default
+void	Void
+wchar_t	Default
+long long	LongLong
+unsigned long long	UnsignedLongLong
+...	Default
+decimal32	Default
+decimal64	Default
+decimal128	Default
+half	Float
+char8_t	Default
+char16_t	Default
+char32_t	Default
+decltype(nullptr)	Default
+_Float	Float
+std::bfloat16_t	Float

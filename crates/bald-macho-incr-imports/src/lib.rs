@@ -27,17 +27,18 @@ type Contents = (Vec<(u64, Vec<u8>)>, Vec<(u64, Fixup)>);
 
 /// Where the link found dylibs: the SDK, and `-dylib_file` overrides.
 pub struct DylibSearch<'a> {
-    pub syslibroot: &'a Option<PathBuf>,
+    pub syslibroot: &'a [PathBuf],
     pub implicit_dylibs: bool,
     pub platform: u32,
     pub overrides: &'a [(String, PathBuf)],
     min_os: Option<u32>,
+    loader: Option<&'a std::path::Path>,
     recorded: std::cell::OnceCell<FxHashMap<String, Option<PathBuf>>>,
 }
 
 impl<'a> DylibSearch<'a> {
     pub fn new(
-        syslibroot: &'a Option<PathBuf>,
+        syslibroot: &'a [PathBuf],
         overrides: &'a [(String, PathBuf)],
         implicit_dylibs: bool,
         platform: u32,
@@ -48,10 +49,15 @@ impl<'a> DylibSearch<'a> {
             implicit_dylibs,
             platform,
             min_os: None,
+            loader: None,
             recorded: std::cell::OnceCell::new(),
         }
     }
 
+    pub fn with_loader(mut self, loader: Option<&'a std::path::Path>) -> Self {
+        self.loader = loader;
+        self
+    }
     /// Match SDK export directives to the full link's deployment target.
     pub fn with_min_os(mut self, min_os: u32) -> Self {
         self.min_os = Some(min_os);
@@ -319,6 +325,19 @@ pub fn weak_exports(
     let mut queue = image.dylibs.clone();
     let mut seen = FxHashSet::default();
     let mut weak = FxHashSet::default();
+    if let Some(loader) = search.loader {
+        let bytes =
+            bald_input_load::mmap_input(context, loader).map_err(|error| error.to_string())?;
+        let (arch, subtype) = target(image);
+        let library = bald_macho_dylib::parse_loader_bytes(
+            "bundle loader",
+            bytes,
+            arch.cputype(),
+            Some(subtype),
+        )
+        .map_err(|error| error.to_string())?;
+        weak.extend(library.weak_exports);
+    }
     while let Some(install) = queue.pop() {
         if !seen.insert(install.clone()) {
             continue;

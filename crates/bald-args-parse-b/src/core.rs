@@ -95,9 +95,8 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
             state.elf_layout.dynamic_linker = s[2..].to_string();
             state.elf_layout.dynamic_linker_given = true;
         }
-        // Before opening objects, report the native architecture's ELF format.
         "--print-output-format" => {
-            return Ok(ParseAction::Print(PrintRequest::OutputFormat));
+            state.common.information.print_output_format = true;
         }
         "--print-sysroot" => {
             return Ok(ParseAction::Print(PrintRequest::Sysroot(
@@ -147,12 +146,15 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
             state.elf_layout.eh_frame_hdr = arg == "--eh-frame-hdr";
             state.elf_layout.eh_frame_hdr_explicit = true;
         }
-        "-nostdlib" => state.pe.no_default_libraries = true,
+        "-nostdlib" => {
+            state.pe.no_default_libraries = true;
+            state.common.information.no_standard_libraries = true;
+        }
         // Groups need no rescans here (extraction is a fixpoint), but GNU
         // ld refuses a stray or nested bracket.
         "--start-group" | "-(" => {
             state.input.lld_bracket(true, false);
-            if state.input.set_in_group(true) {
+            if state.input.set_in_group(true) && state.common.lld {
                 bail!("{arg}: may not nest groups");
             }
         }
@@ -361,6 +363,7 @@ fn emulation(state: &mut State<'_, '_>, emulation: &str) -> Result<()> {
     match check_emulation(emulation) {
         Ok(target) => {
             state.optimization.emulation = target;
+            state.optimization.osabi = emulation.ends_with("_fbsd").then_some(9);
             state.optimization.emulation_error = None;
         }
         Err(error) => {

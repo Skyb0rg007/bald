@@ -374,13 +374,13 @@ pub fn parse(
                 return Ok(None);
             }
             "--version" => {
-                println!("bald-wasm {}", env!("CARGO_PKG_VERSION"));
+                print!("{}", bald_args_gnu_defaults::version(true));
                 return Ok(None);
             }
             // As in wasm-ld, -v prints the version and still links; only
             // a command line without input files stops there.
             "-v" => {
-                println!("bald-wasm {}", env!("CARGO_PKG_VERSION"));
+                print!("{}", bald_args_gnu_defaults::version(true));
                 print_version = true;
             }
             "-m" => {

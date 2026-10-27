@@ -1677,12 +1677,10 @@ fn json_text_stubs_link() {
     }
 }
 
-/// `-upward_library`, `-upward-l` and `-upward_framework` name dependencies
-/// (not `-u` with a joined symbol) that a dylib loads with
-/// LC_LOAD_UPWARD_DYLIB, as ld64 writes it. ld64 ignores them, warning,
-/// for any other output.
+/// Pinned ld64.lld ignores upward-library options, with their operands.
+/// Explicitly loaded libraries retain ordinary dependency commands.
 #[test]
-fn upward_libraries_are_upward_dependencies() {
+fn upward_library_options_are_ignored_by_lld() {
     let Some((t, stub)) = stub_libsystem() else {
         return;
     };
@@ -1700,10 +1698,15 @@ fn upward_libraries_are_upward_dependencies() {
         lib_dir.to_str().unwrap(),
         "-upward-lup2",
     ];
-    let (path, output) = ld64_link(&t, "arm64", "a.out", &[&main, &stub], &upward);
+    let (_, missing) = ld64_link(&t, "arm64", "missing", &[&main, &stub], &upward);
+    assert!(!missing.status.success());
+    let stderr = String::from_utf8_lossy(&missing.stderr);
+    assert!(stderr.contains("undefined symbol _up2_fn"), "{stderr}");
+    let inputs = [&main, &stub, &dylibs[0], &dylibs[1]];
+    let (path, output) = ld64_link(&t, "arm64", "a.out", &inputs, &upward);
     assert_success(&output, "bald");
     let stderr = String::from_utf8_lossy(&output.stderr);
-    assert!(stderr.contains("ignoring upward dylib option"), "{stderr}");
+    assert!(stderr.contains("ignored by ld64.lld"), "{stderr}");
     let image = std::fs::read(&path).unwrap();
     let loads = command_strings(&image, 0xc);
     for name in ["/x/libup1.dylib", "/x/libup2.dylib"] {
@@ -1714,12 +1717,16 @@ fn upward_libraries_are_upward_dependencies() {
         &upward,
     ]
     .concat();
-    let image = ld64_link_ok(&t, "arm64", "libmain.dylib", &[&main, &stub], &flags);
-    assert_eq!(
-        command_strings(&image, 0x8000_0023),
-        ["/x/libup1.dylib", "/x/libup2.dylib"]
-    );
-    assert_eq!(command_strings(&image, 0xc), ["/usr/lib/libSystem.B.dylib"]);
+    let image = ld64_link_ok(&t, "arm64", "libmain.dylib", &inputs, &flags);
+    assert!(command_strings(&image, 0x8000_0023).is_empty());
+    let loads = command_strings(&image, 0xc);
+    for name in [
+        "/usr/lib/libSystem.B.dylib",
+        "/x/libup1.dylib",
+        "/x/libup2.dylib",
+    ] {
+        assert!(loads.iter().any(|load| load == name), "{name}: {loads:?}");
+    }
 }
 
 /// `_objc_msgSend$<selector>` calls on x86-64 get ld64.lld's 13-byte

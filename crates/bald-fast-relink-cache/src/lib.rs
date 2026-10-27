@@ -188,9 +188,10 @@ fn prove<'arg, P: Send>(
     }
     // rustc deletes its output before each link: the copy kept beside the
     // cache, if it is the cached output, takes its place.
-    let output_restored = cache.cache_path().is_some_and(|cache_path| {
-        bald_output_retain::restore(output, cache_path, loaded.output().identity())
-    });
+    let output_restored = bald_output_retain::restored(output)
+        || cache.cache_path().is_some_and(|cache_path| {
+            bald_output_retain::restore(output, cache_path, loaded.output().identity())
+        });
     if !output_restored && !output_is_current(loaded, output) {
         return Err(FastRelinkMiss::OutputChanged);
     }

@@ -162,12 +162,27 @@ pub fn restore(output: &Path, cache: &Path, expected: bald_input_name::MetadataI
     let Some((metadata, identity)) = bald_input_cache_io::stat_path(&kept) else {
         return false;
     };
-    metadata.is_file()
+    let restored = metadata.is_file()
         && identity.size == expected.size
         && identity.mtime_ns == expected.mtime_ns
         && (!cfg!(windows) || identity == expected)
         && intact(&kept)
-        && put_back(&kept, output)
+        && put_back(&kept, output);
+    if restored && let Ok(mut last) = RESTORED.lock() {
+        *last = Some(output.to_path_buf());
+    }
+    restored
+}
+
+/// The output this process last restored.
+static RESTORED: std::sync::Mutex<Option<PathBuf>> = std::sync::Mutex::new(None);
+
+/// Whether this process restored `output`: a later proof in the same link
+/// then knows the file there is the cached output, though a copy of it.
+pub fn restored(output: &Path) -> bool {
+    RESTORED
+        .lock()
+        .is_ok_and(|last| last.as_deref() == Some(output))
 }
 
 /// Restore `kept` at `output`. Linux moves it there rather than copy the

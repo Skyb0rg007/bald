@@ -36,7 +36,7 @@ impl Wildcards {
                     star_globs += 1;
                     filter.other = true;
                 }
-                Pattern::Suffix(_) | Pattern::Glob(_) => {
+                Pattern::Suffix(_) | Pattern::Glob(_) | Pattern::LlvmGlob(_) => {
                     filter.other = true;
                 }
             }

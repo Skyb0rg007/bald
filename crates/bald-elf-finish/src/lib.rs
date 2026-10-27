@@ -529,6 +529,7 @@ pub fn finish_link_expanded<'link>(
             bald_output_rel::RelocatableOutput {
                 script_data: &script_data,
                 output_machine: opts.target.output_machine,
+                osabi: opts.target.osabi,
                 cache: input_context.cache_recorder(),
                 stats: args.common.stats,
                 compression_reuse: args.elf.linking.incremental,

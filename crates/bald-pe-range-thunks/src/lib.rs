@@ -167,7 +167,7 @@ pub fn sites<'a>(
 /// the branch, or shared with an earlier island in reach. Later `text`
 /// contributions and `tail` (the import thunks reserved past the inputs)
 /// move up by the islands before them. Branches from other sections get
-/// their thunks at the end of `text`.
+/// islands in their own output section.
 pub fn place(
     objects: &[CoffObject<'_>],
     sections: &mut SectionPlan<'_>,
@@ -274,18 +274,18 @@ pub fn place(
         .checked_add(shift)
         .context("ARM64 range-extension thunks overflow .text")?;
 
+    // Other executable outputs need their own islands: .text may itself be
+    // outside their branches' reach. Keep the common single-output path free
+    // of another grouping allocation.
     if !elsewhere.is_empty() {
-        let base = align_up(output.size, 4);
-        let mut slots: FxHashMap<Target<'_>, u64> = FxHashMap::default();
+        let mut groups: FxHashMap<OutputSectionId, Vec<Site<'_>>> = FxHashMap::default();
         for site in elsewhere {
-            let next = base + slots.len() as u64 * THUNK_SIZE;
-            let slot = *slots.entry(site.target).or_insert(next);
-            thunks.insert(
-                RelocationSite::from_indices_unchecked(site.object, site.section, site.relocation),
-                RangeThunk::new(text, slot, site.addend(), slot == next),
-            );
+            let out = sections.placements[site.object][site.section].out;
+            groups.entry(out).or_default().push(site);
         }
-        output.size = base + slots.len() as u64 * THUNK_SIZE;
+        for (out, sites) in groups {
+            thunks.extend(place(objects, sections, out, sites, &mut 0)?);
+        }
     }
     Ok(thunks)
 }
@@ -372,4 +372,77 @@ fn thunk_bytes<'f>(
     // SAFETY: `place` gives each slot one writing site, in an island no
     // input contribution overlaps.
     Ok((thunk_rva, unsafe { file.range(thunk_file..thunk_end) }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use bald_pe_write_plan::Placement;
+    #[test]
+    fn islands_stay_in_each_callers_output_section() {
+        let mut bytes = vec![0u8; 116];
+        bytes[..2].copy_from_slice(&0xaa64u16.to_le_bytes());
+        bytes[2..4].copy_from_slice(&2u16.to_le_bytes());
+        for i in 0..2 {
+            let at = 20 + i * 40;
+            bytes[at..at + 5].copy_from_slice(if i == 0 { b".text" } else { b".far\0" });
+            bytes[at + 16..at + 20].copy_from_slice(&8u32.to_le_bytes());
+            bytes[at + 20..at + 24].copy_from_slice(&(100u32 + i as u32 * 8).to_le_bytes());
+            bytes[at + 36..at + 40].copy_from_slice(&0x60300020u32.to_le_bytes());
+        }
+        let objects = [CoffObject::parse("two-outputs", &bytes).unwrap()];
+        let ids = [
+            OutputSectionId::from_usize_unchecked(0),
+            OutputSectionId::from_usize_unchecked(1),
+        ];
+        let mut sections = SectionPlan {
+            comdats: Vec::new(),
+            out_index: FxHashMap::default(),
+            traditional_import: None,
+            warnings: Vec::new(),
+            deferred_merges: Vec::new(),
+            placements: vec![
+                ids.iter()
+                    .map(|&out| Placement {
+                        out,
+                        ..Placement::default()
+                    })
+                    .collect(),
+            ],
+            outsecs: [b".text".as_slice(), b".far"]
+                .iter()
+                .enumerate()
+                .map(|(i, name)| OutSec {
+                    name: name.to_vec(),
+                    chars: 0x60000020,
+                    align: 4,
+                    size: 8,
+                    rva: 0x1000 + i as u64 * 0x9000000,
+                    file_off: 0,
+                    has_raw: true,
+                })
+                .collect(),
+        };
+        let sites = (0..2)
+            .map(|section| Site {
+                object: 0,
+                section,
+                relocation: 0,
+                offset: 0,
+                bits: 28,
+                #[cfg(target_pointer_width = "64")]
+                addend: 0,
+                target: Target::Absolute(0, 0),
+            })
+            .collect();
+        let mut tail = 8;
+        let thunks = place(&objects, &mut sections, ids[0], sites, &mut tail).unwrap();
+        for (i, &id) in ids.iter().enumerate() {
+            let thunk = thunks[&RelocationSite::from_indices_unchecked(0, i, 0)];
+            assert_eq!(thunk.out, id);
+            assert_eq!(thunk.off, 8);
+            assert_eq!(sections.outsecs[i].size, 20);
+        }
+        assert_eq!(tail, 20);
+    }
 }

@@ -8,6 +8,8 @@
 //! expressions.
 
 mod expr;
+mod float;
+mod llvm_expr;
 
 use bald_itanium_demangle_print::Printer;
 

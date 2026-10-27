@@ -345,6 +345,7 @@ pub struct RelocatableOutput<'a, 'cache> {
     pub compression_reuse: bool,
     pub path: &'a Path,
     pub output_machine: u16,
+    pub osabi: u8,
     /// `--compress-debug-sections`/`--compress-sections`: the
     /// `ELFCOMPRESS_*` type for a section name, if it is to be compressed.
     pub compress: Option<&'a bald_output_rel_compress::Scheme<'a>>,
@@ -443,7 +444,7 @@ fn write_payload_tables(plan: &RelPlan, layout: &OutputLayout, out: &mut Image) 
 fn write_elf_header(
     files: &[FileRef<'_>],
     layout: &OutputLayout,
-    (arch, output_machine, e_flags): (Arch, u16, u32),
+    (arch, output_machine, e_flags, osabi): (Arch, u16, u32, u8),
     out: &mut Image,
 ) -> Result<()> {
     let mut ident = [0u8; 16];
@@ -455,7 +456,8 @@ fn write_elf_header(
     };
     ident[5] = ELFDATA2LSB;
     ident[6] = EV_CURRENT;
-    if files.iter().any(|file| file.gnu_osabi) {
+    ident[EI_OSABI] = osabi;
+    if osabi == 0 && files.iter().any(|file| file.gnu_osabi) {
         ident[EI_OSABI] = ELFOSABI_GNU;
     }
     let header = Ehdr {
@@ -819,7 +821,7 @@ pub fn write<'link>(
     e_flags: u32,
 ) -> Result<()> {
     let reuse = bald_relink_reuse::Session::open_derived(output.cache.read(), "elf-partial");
-    let (stats, output_machine) = (output.stats, output.output_machine);
+    let (stats, output_machine, osabi) = (output.stats, output.output_machine, output.osabi);
     let compression_cache = (output.cache.read(), output.stats, output.compression_reuse);
     let (symbols, mut options) = (output.script_symbols, output.symbols);
     options.elf32 = arch.is_32bit();
@@ -878,7 +880,12 @@ pub fn write<'link>(
     }
     bald_output_rel_metadata::write(bin, &layout.sections, note_offsets, arch, &mut output)?;
     write_payload_tables(&plan, &layout, &mut output)?;
-    write_elf_header(files, &layout, (arch, output_machine, e_flags), &mut output)?;
+    write_elf_header(
+        files,
+        &layout,
+        (arch, output_machine, e_flags, osabi),
+        &mut output,
+    )?;
     write_section_headers(files, bin, &plan, &layout, arch, options.lld, &mut output)?;
     if arch.big_endian() {
         swap_tables(bin, &plan, &layout, &mut output)?;

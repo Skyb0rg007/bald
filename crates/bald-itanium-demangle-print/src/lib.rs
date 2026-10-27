@@ -3,7 +3,7 @@
 //! packs resolve, and the special names' prefixes. Expressions print in
 //! `bald-itanium-demangle`, reached through [`Printer::new`]'s hook.
 
-use bald_itanium_demangle_ast::{BUILTINS, Id, Kind, LiteralStyle, Tree, operator_info};
+use bald_itanium_demangle_ast::{Id, Kind, LiteralStyle, Tree, builtin_info, operator_info};
 
 /// A modifier waiting to be printed: libiberty's `d_print_mod`.
 #[derive(Clone, Copy)]
@@ -34,6 +34,7 @@ pub struct Printer<'t, 'a> {
     pub tree: &'t mut Tree<'a>,
     pub out: Vec<u8>,
     llvm: bool,
+    pub expression_context: bald_itanium_demangle_ast::ExpressionContext,
     last_char: u8,
     pub failed: bool,
     expression: fn(&mut Printer<'t, 'a>, Id),
@@ -58,6 +59,7 @@ impl<'t, 'a> Printer<'t, 'a> {
             tree,
             out: Vec::new(),
             llvm: false,
+            expression_context: bald_itanium_demangle_ast::ExpressionContext::default(),
             last_char: 0,
             failed: false,
             expression,
@@ -125,7 +127,6 @@ impl<'t, 'a> Printer<'t, 'a> {
     pub fn right(&self, id: Id) -> Option<Id> {
         self.tree.right(id)
     }
-
     fn push_mod(&mut self, node: Id) -> usize {
         self.mods.push(Mod {
             node,
@@ -136,7 +137,6 @@ impl<'t, 'a> Printer<'t, 'a> {
         self.modifiers = Some(self.mods.len() - 1);
         self.mods.len() - 1
     }
-
     fn push_scope(&mut self, decl: Option<Id>) {
         self.scopes.push(Scope {
             decl,
@@ -144,7 +144,6 @@ impl<'t, 'a> Printer<'t, 'a> {
         });
         self.templates = Some(self.scopes.len() - 1);
     }
-
     pub fn comp(&mut self, id: Option<Id>) {
         let Some(id) = id else {
             self.failed = true;
@@ -166,12 +165,10 @@ impl<'t, 'a> Printer<'t, 'a> {
         self.stack.pop();
         self.printing[id as usize] -= 1;
     }
-
     fn special(&mut self, prefix: &str, id: Id) {
         self.s(prefix);
         self.comp(self.left(id));
     }
-
     #[expect(clippy::wildcard_enum_match_arm)]
     fn inner(&mut self, id: Id) {
         let node = *self.tree.node(id);
@@ -228,6 +225,7 @@ impl<'t, 'a> Printer<'t, 'a> {
                 self.modifiers = hold;
                 self.current_template = hold_current;
             }
+            Kind::ParameterPack => self.comp(index_arg(self.tree, node.left, self.pack_index)),
             Kind::TemplateParam => {
                 if i64::from(self.lambda_arg) > node.num + 1 {
                     return self.lambda_parm(node.num);
@@ -335,7 +333,7 @@ impl<'t, 'a> Printer<'t, 'a> {
             | Kind::Noexcept
             | Kind::ThrowSpec => self.modifier(id, None),
             Kind::Builtin => {
-                let text = BUILTINS[node.num as usize].0;
+                let text = builtin_info(node.num as usize).0;
                 self.s(if self.llvm && text == "decltype(nullptr)" {
                     "std::nullptr_t"
                 } else {
@@ -415,7 +413,9 @@ impl<'t, 'a> Printer<'t, 'a> {
             Kind::Number => self.num(node.num),
             Kind::Decltype => {
                 self.s(if self.llvm { "decltype(" } else { "decltype (" });
+                self.expression_context.parentheses += 1;
                 self.comp(node.left);
+                self.expression_context.parentheses -= 1;
                 self.c(b')');
             }
             Kind::Lambda => self.lambda(id),
@@ -445,7 +445,6 @@ impl<'t, 'a> Printer<'t, 'a> {
             _ => (self.expression)(self, id),
         }
     }
-
     /// A closure type: its template head, if any, names its parameters
     /// `$T0`, `$N1`..., and its own synthesized ones print as `auto:N`.
     #[expect(clippy::wildcard_enum_match_arm)]
@@ -474,33 +473,46 @@ impl<'t, 'a> Printer<'t, 'a> {
                 }
                 self.lambda_arg += 1;
                 self.comp(Some(id));
-                self.c(b' ');
+                if !self.llvm {
+                    self.c(b' ');
+                }
                 // Like libiberty, go on from a pack's own parameter, so
                 // that any after the pack are not printed.
                 let named = match self.kind(id) {
                     Kind::TemplatePackParm => self.left(id),
                     _ => Some(id),
                 };
-                self.lambda_parm_name(named, self.lambda_arg - 1);
+                if !self.llvm {
+                    self.lambda_parm_name(named, self.lambda_arg - 1);
+                }
                 parm = named.and_then(|named| self.right(named));
             }
             self.c(b'>');
             params = self.right(head);
         }
         self.lambda_arg += 1;
+        let requires = self.right(id);
+        if let Some(before) = requires.and_then(|r| self.left(r)) {
+            self.s(" requires ");
+            self.comp(Some(before));
+            self.c(b' ');
+        }
         self.c(b'(');
         self.comp(params);
         self.lambda_arg = saved;
         self.templates = hold;
         if self.llvm {
             self.c(b')');
+            if let Some(after) = requires.and_then(|r| self.right(r)) {
+                self.s(" requires ");
+                self.comp(Some(after));
+            }
         } else {
             self.s(")#");
             self.num(self.tree.node(id).num + 1);
             self.c(b'}');
         }
     }
-
     /// Template parameter `index` of the lambda being printed.
     fn lambda_parm(&mut self, index: i64) {
         let decl = self.templates.and_then(|scope| self.scopes[scope].decl);
@@ -513,7 +525,6 @@ impl<'t, 'a> Printer<'t, 'a> {
         }
         self.lambda_parm_name(parm, index as u32);
     }
-
     fn lambda_parm_name(&mut self, parm: Option<Id>, index: u32) {
         let prefix = match parm.map(|p| self.kind(p)) {
             Some(Kind::TemplateTypeParm) => "$T",
@@ -522,32 +533,39 @@ impl<'t, 'a> Printer<'t, 'a> {
             _ => return self.fail(),
         };
         self.s(prefix);
-        self.num(i64::from(index));
+        let index = if self.llvm {
+            parm.map_or(index, |id| self.tree.node(id).num as u32)
+        } else {
+            index
+        };
+        if !self.llvm || index > 0 {
+            self.num(i64::from(index) - i64::from(self.llvm));
+        }
     }
-
     pub fn fail(&mut self) {
         self.failed = true;
     }
-
     fn default_arg(&mut self, id: Id) {
         self.s("{default arg#");
         self.num(self.tree.node(id).num + 1);
         self.s("}::");
     }
-
     fn template_args(&mut self, args: Option<Id>) {
         if !self.llvm && self.last() == b'<' {
             self.c(b' ');
         }
         self.c(b'<');
+        let context = self.expression_context;
+        self.expression_context.template = true;
+        self.expression_context.parentheses = 0;
         self.comp(args);
+        self.expression_context = context;
         // Avoid `>>`, which C++ once read as a shift.
         if !self.llvm && self.last() == b'>' {
             self.c(b' ');
         }
         self.c(b'>');
     }
-
     fn typed_name(&mut self, id: Id) {
         let hold = self.modifiers.take();
         let mut pushed = Vec::new();
@@ -623,7 +641,6 @@ impl<'t, 'a> Printer<'t, 'a> {
         }
         self.modifiers = hold;
     }
-
     fn reference(&mut self, id: Id) {
         let mut dc = id;
         let mut inner = None;
@@ -656,6 +673,12 @@ impl<'t, 'a> Printer<'t, 'a> {
             };
             sub = arg;
         }
+        if self.kind(sub) == Kind::ParameterPack {
+            let Some(arg) = index_arg(self.tree, self.left(sub), self.pack_index) else {
+                return self.fail();
+            };
+            sub = arg;
+        }
         // Reference collapsing: & + && = &.
         let sub_kind = self.kind(sub);
         if sub_kind == Kind::Reference || sub_kind == self.kind(dc) {
@@ -668,7 +691,6 @@ impl<'t, 'a> Printer<'t, 'a> {
             self.templates = t;
         }
     }
-
     fn modifier(&mut self, id: Id, inner: Option<Id>) {
         let m = self.push_mod(id);
         let inner = inner.or(self.left(id));
@@ -678,7 +700,6 @@ impl<'t, 'a> Printer<'t, 'a> {
         }
         self.modifiers = self.mods[m].next;
     }
-
     /// The template argument a template parameter names, indexing into a
     /// pack by the expansion being printed.
     pub fn lookup(&mut self, param: Id) -> Option<Id> {
@@ -688,7 +709,6 @@ impl<'t, 'a> Printer<'t, 'a> {
         }
         Some(arg)
     }
-
     /// The argument a template parameter names, a whole pack for a pack.
     /// Naming one outside any template fails the name, as in libiberty.
     pub fn lookup_raw(&mut self, param: Id) -> Option<Id> {
@@ -698,7 +718,6 @@ impl<'t, 'a> Printer<'t, 'a> {
         };
         index_arg(self.tree, self.right(decl), self.tree.node(param).num)
     }
-
     fn array(&mut self, id: Id) {
         let hold = self.modifiers;
         let first = self.push_mod(id);
@@ -733,7 +752,6 @@ impl<'t, 'a> Printer<'t, 'a> {
         let mods = self.modifiers;
         self.array_type(id, mods);
     }
-
     #[expect(clippy::wildcard_enum_match_arm)]
     fn mod_list(&mut self, mods: Option<usize>, suffix: bool) {
         let Some(index) = mods else { return };
@@ -789,7 +807,6 @@ impl<'t, 'a> Printer<'t, 'a> {
         self.templates = hold;
         self.mod_list(entry.next, suffix);
     }
-
     #[expect(clippy::wildcard_enum_match_arm)]
     fn print_mod(&mut self, id: Id) {
         match self.kind(id) {
@@ -819,8 +836,12 @@ impl<'t, 'a> Printer<'t, 'a> {
             Kind::RvalueReferenceThis => self.s(" &&"),
             Kind::RvalueReference => self.s("&&"),
             Kind::XobjMemberFunction => {}
-            Kind::Complex => self.s(" _Complex"),
-            Kind::Imaginary => self.s(" _Imaginary"),
+            Kind::Complex => self.s(if self.llvm { " complex" } else { " _Complex" }),
+            Kind::Imaginary => self.s(if self.llvm {
+                " imaginary"
+            } else {
+                " _Imaginary"
+            }),
             Kind::PtrmemType => {
                 if self.last() != b'(' {
                     self.c(b' ');
@@ -837,7 +858,6 @@ impl<'t, 'a> Printer<'t, 'a> {
             _ => self.comp(Some(id)),
         }
     }
-
     #[expect(clippy::wildcard_enum_match_arm)]
     fn function_type(&mut self, id: Id, mods: Option<usize>) {
         let (mut need_paren, mut need_space, mut xobj) = (false, false, false);
@@ -895,7 +915,6 @@ impl<'t, 'a> Printer<'t, 'a> {
         self.mod_list(mods, true);
         self.modifiers = hold;
     }
-
     fn array_type(&mut self, id: Id, mods: Option<usize>) {
         let mut need_space = true;
         if mods.is_some() {
@@ -931,7 +950,6 @@ impl<'t, 'a> Printer<'t, 'a> {
         }
         self.c(b']');
     }
-
     /// A conversion operator's type, with the enclosing template's
     /// arguments in scope.
     fn conversion(&mut self, id: Id) {
@@ -942,25 +960,21 @@ impl<'t, 'a> Printer<'t, 'a> {
         self.comp(self.left(id));
         self.templates = hold;
     }
-
     /// Within a lambda's parameters, where template parameters print as
     /// `auto:N` rather than their arguments.
     pub fn in_lambda(&self) -> bool {
         self.lambda_arg > 0
     }
-
     /// Index packs by `index` while printing an expansion (-1 for whole
     /// packs), returning the previous index.
     pub fn with_pack_index(&mut self, index: i64) -> i64 {
         std::mem::replace(&mut self.pack_index, index)
     }
-
     pub fn literal_style(&self, ty: Id) -> Option<LiteralStyle> {
         let node = self.tree.node(ty);
-        (node.kind == Kind::Builtin).then(|| BUILTINS[node.num as usize].1)
+        (node.kind == Kind::Builtin).then(|| builtin_info(node.num as usize).1)
     }
 }
-
 /// The `index`-th entry of a template argument list; a negative index
 /// names the whole list.
 pub fn index_arg(tree: &Tree<'_>, mut list: Option<Id>, index: i64) -> Option<Id> {

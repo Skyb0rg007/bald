@@ -409,6 +409,7 @@ pub struct MachoOpts<'a> {
     pub dead_strip_dylibs: bool,
     /// `-bundle_loader`: the loading executable's exports.
     pub loader_exports: &'a [Vec<u8>],
+    pub loader_weak_exports: &'a [Vec<u8>],
     /// `-why_live`: symbols to report the reference chains of.
     pub why_live: &'a [String],
     /// `-u`: names that must be defined; dead stripping keeps them.

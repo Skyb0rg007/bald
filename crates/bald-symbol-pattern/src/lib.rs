@@ -25,9 +25,26 @@ pub enum Pattern {
     StarGlob(StarGlob),
     /// Anything else: `?` or character classes.
     Glob(String),
+    /// LLVM character classes and question marks consume bytes in every locale.
+    LlvmGlob(String),
 }
 
 impl Pattern {
+    /// Only GNU question marks/classes can consume locale-dependent characters.
+    pub fn needs_locale(&self) -> bool {
+        cfg!(unix)
+            && match self {
+                Self::Glob(text) => locale_syntax(text.as_bytes()),
+                Self::Raw(raw) => raw.needs_locale(),
+                Self::Exact(_)
+                | Self::Prefix(_)
+                | Self::Suffix(_)
+                | Self::Any
+                | Self::StarGlob(_)
+                | Self::LlvmGlob(_) => false,
+            }
+    }
+
     /// The exact name this pattern matches, or the pattern itself when it
     /// can match more than one name.
     pub fn into_exact(self) -> Result<Vec<u8>, Self> {
@@ -39,7 +56,8 @@ impl Pattern {
             | Pattern::Suffix(_)
             | Pattern::Any
             | Pattern::StarGlob(_)
-            | Pattern::Glob(_) => Err(self),
+            | Pattern::Glob(_)
+            | Pattern::LlvmGlob(_) => Err(self),
         }
     }
     #[inline]
@@ -74,7 +92,8 @@ impl Pattern {
             | Self::Suffix(_)
             | Self::Any
             | Self::StarGlob(_)
-            | Self::Glob(_) => None,
+            | Self::Glob(_)
+            | Self::LlvmGlob(_) => None,
         }
     }
     pub fn expression_bytes(&self) -> std::borrow::Cow<'_, [u8]> {
@@ -85,7 +104,8 @@ impl Pattern {
             | Self::Suffix(_)
             | Self::Any
             | Self::StarGlob(_)
-            | Self::Glob(_) => match self.expression() {
+            | Self::Glob(_)
+            | Self::LlvmGlob(_) => match self.expression() {
                 std::borrow::Cow::Borrowed(text) => text.as_bytes().into(),
                 std::borrow::Cow::Owned(text) => text.into_bytes().into(),
             },
@@ -135,7 +155,11 @@ impl Pattern {
         if !b.iter().any(|c| matches!(c, b'?' | b'[' | b'\\')) {
             return Pattern::StarGlob(StarGlob::new(s));
         }
-        Pattern::Glob(s.to_string())
+        if LLVM {
+            Pattern::LlvmGlob(s.to_string())
+        } else {
+            Pattern::Glob(s.to_string())
+        }
     }
     pub fn matches(&self, name: &[u8]) -> bool {
         match self {
@@ -145,7 +169,8 @@ impl Pattern {
             Pattern::Suffix(p) => name.ends_with(p.as_bytes()),
             Pattern::Any => true,
             Pattern::StarGlob(g) => g.matches(name),
-            Pattern::Glob(g) => glob_match(g.as_bytes(), name),
+            Pattern::Glob(g) => gnu_match(g.as_bytes(), name),
+            Pattern::LlvmGlob(g) => glob_match(g.as_bytes(), name),
         }
     }
 
@@ -158,7 +183,11 @@ impl Pattern {
     /// The pattern's literal text, for callers indexing on its prefix.
     pub fn text(&self) -> &str {
         match self {
-            Pattern::Exact(s) | Pattern::Prefix(s) | Pattern::Suffix(s) | Pattern::Glob(s) => s,
+            Pattern::Exact(s)
+            | Pattern::Prefix(s)
+            | Pattern::Suffix(s)
+            | Pattern::Glob(s)
+            | Pattern::LlvmGlob(s) => s,
             Pattern::Raw(raw) => &raw.display,
             Pattern::StarGlob(g) => &g.text,
             Pattern::Any => "*",
@@ -175,7 +204,8 @@ impl Pattern {
             | Pattern::Exact(_)
             | Pattern::Any
             | Pattern::StarGlob(_)
-            | Pattern::Glob(_) => self.text().into(),
+            | Pattern::Glob(_)
+            | Pattern::LlvmGlob(_) => self.text().into(),
         }
     }
 }
@@ -263,7 +293,7 @@ pub fn matches_glob_bytes(pattern: &[u8], name: &[u8]) -> bool {
         .iter()
         .any(|c| matches!(c, b'*' | b'?' | b'[' | b'\\'))
     {
-        glob_match(pattern, name)
+        gnu_match(pattern, name)
     } else {
         pattern == name
     }
@@ -273,6 +303,33 @@ pub fn matches_glob_bytes(pattern: &[u8], name: &[u8]) -> bool {
 /// This skips a second metacharacter scan in compiled byte-policy consumers.
 #[inline]
 pub fn matches_wildcard_bytes(pattern: &[u8], name: &[u8]) -> bool {
+    glob_match(pattern, name)
+}
+
+fn locale_syntax(bytes: &[u8]) -> bool {
+    let mut bytes = bytes.iter();
+    while let Some(byte) = bytes.next() {
+        match byte {
+            b'\\' => {
+                bytes.next();
+            }
+            b'?' | b'[' => return true,
+            _ => {}
+        }
+    }
+    false
+}
+
+/// GNU's locale fallback stays cold; ordinary ASCII/prefix/star patterns keep
+/// the allocation-free matcher, while LLVM always uses byte semantics.
+pub(crate) fn gnu_match(pattern: &[u8], name: &[u8]) -> bool {
+    #[cfg(unix)]
+    if !name.is_ascii()
+        && locale_syntax(pattern)
+        && let Ok(matched) = bald_locale_fnmatch::matches_symbols(pattern, name)
+    {
+        return matched;
+    }
     glob_match(pattern, name)
 }
 
@@ -292,7 +349,11 @@ fn glob_match(pat: &[u8], s: &[u8]) -> bool {
             pi += 2;
             si += 1;
         } else if pi < pat.len() && pat[pi] == b'[' {
-            if let Some((matched, next)) = match_class(&pat[pi..], s[si]) {
+            let class = match_class(&pat[pi..], s[si]);
+            if matches!(class, ClassMatch::UnclosedRange) {
+                return false;
+            }
+            if let ClassMatch::Set(matched, next) = class {
                 if matched {
                     pi += next;
                     si += 1;
@@ -333,7 +394,12 @@ fn glob_match(pat: &[u8], s: &[u8]) -> bool {
 
 /// Match a `[...]` class at the front of `pat` against byte `c`. Returns
 /// `(matched, bytes_consumed)` or None if the class is malformed.
-fn match_class(pat: &[u8], c: u8) -> Option<(bool, usize)> {
+enum ClassMatch {
+    Set(bool, usize),
+    UnclosedRange,
+    Malformed,
+}
+fn match_class(pat: &[u8], c: u8) -> ClassMatch {
     debug_assert_eq!(pat[0], b'[');
     let mut i = 1;
     let negate = pat.get(i) == Some(&b'!') || pat.get(i) == Some(&b'^');
@@ -360,15 +426,22 @@ fn match_class(pat: &[u8], c: u8) -> Option<(bool, usize)> {
                 b"space" => c.is_ascii_whitespace() || c == 0x0b,
                 b"upper" => c.is_ascii_uppercase(),
                 b"xdigit" => c.is_ascii_hexdigit(),
-                _ => return None,
+                _ => return ClassMatch::Malformed,
             };
             i += end + 4;
             continue;
         }
-        let (first, width) = class_byte(&pat[i..])?;
+        let Some((first, width)) = class_byte(&pat[i..]) else {
+            return ClassMatch::Malformed;
+        };
         i += width;
+        if pat.get(i) == Some(&b'-') && i + 1 == pat.len() {
+            return ClassMatch::UnclosedRange;
+        }
         if pat.get(i) == Some(&b'-') && pat.get(i + 1).is_some_and(|&b| b != b']') {
-            let (last, width) = class_byte(&pat[i + 1..])?;
+            let Some((last, width)) = class_byte(&pat[i + 1..]) else {
+                return ClassMatch::Malformed;
+            };
             matched |= first <= c && c <= last;
             i += 1 + width;
         } else {
@@ -376,9 +449,9 @@ fn match_class(pat: &[u8], c: u8) -> Option<(bool, usize)> {
         }
     }
     if i >= pat.len() {
-        return None; // unterminated class
+        return ClassMatch::Malformed; // unterminated class
     }
-    Some((matched ^ negate, i + 1))
+    ClassMatch::Set(matched ^ negate, i + 1)
 }
 
 /// Length of a valid bracket expression, including POSIX named classes.
@@ -387,7 +460,10 @@ pub fn character_class_len(pattern: &[u8]) -> Option<usize> {
     if pattern.first() != Some(&b'[') {
         return None;
     }
-    match_class(pattern, 0).map(|(_, len)| len)
+    match match_class(pattern, 0) {
+        ClassMatch::Set(_, len) => Some(len),
+        ClassMatch::UnclosedRange | ClassMatch::Malformed => None,
+    }
 }
 
 fn class_byte(pat: &[u8]) -> Option<(u8, usize)> {

@@ -5,7 +5,7 @@ pub fn of<'a>(layout: &'a Layout<'_>) -> ElfHeaderLayout<'a> {
     ElfHeaderLayout {
         arch: layout.target.arch,
         output_machine: layout.target.output_machine,
-        gnu_osabi: layout.target.gnu_osabi,
+        osabi: layout.target.osabi,
         lld: layout.target.lld,
         pie: layout.image.pie,
         gnu_pie_executable: layout.image.pie && !layout.dynamic.shared && !layout.target.lld,

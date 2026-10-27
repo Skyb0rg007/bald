@@ -1,0 +1,183 @@
+//! A changed relocatable object as a re-placing patch lays it out: its
+//! sections, symbols, relocations and COMDAT groups, and which sections a
+//! `--gc-sections` link keeps.
+
+use bald_elf_replace_elf::{Elf, Rela, Symbol, u32_at};
+use bald_elf_types::{
+    EM_X86_64, ET_REL, SHF_ALLOC, SHT_FINI_ARRAY, SHT_GROUP, SHT_INIT_ARRAY, SHT_NOTE,
+    SHT_PREINIT_ARRAY, SHT_REL, SHT_RELA, SHT_SYMTAB, STT_SECTION,
+};
+
+pub struct Object<'a> {
+    pub elf: Elf<'a>,
+    pub symtab: usize,
+    pub symbols: Vec<Symbol>,
+    /// Each section's relocation table, if it has one.
+    pub relocations: Vec<Option<usize>>,
+    /// Each section's group, an index into `groups`.
+    pub group_of: Vec<Option<usize>>,
+    pub groups: Vec<Group<'a>>,
+}
+
+/// A `SHT_GROUP` section: its signature and members.
+pub struct Group<'a> {
+    pub signature: &'a [u8],
+    pub comdat: bool,
+    pub members: Vec<usize>,
+}
+
+impl<'a> Object<'a> {
+    /// The object, or why a patch cannot lay it out.
+    pub fn parse(data: &'a [u8]) -> Result<Self, String> {
+        let elf = Elf::parse(data).ok_or("a changed object is not ELF64 little-endian")?;
+        if elf.header.kind != ET_REL || elf.header.machine != EM_X86_64 {
+            return Err("a changed object is not an x86-64 relocatable object".into());
+        }
+        let symtab = (0..elf.sections.len())
+            .find(|&i| elf.sections[i].kind == SHT_SYMTAB)
+            .ok_or("a changed object has no symbol table")?;
+        let symbols = elf
+            .symbols(symtab)
+            .ok_or("a changed object's symbols are malformed")?;
+        let mut relocations = vec![None; elf.sections.len()];
+        let mut group_of = vec![None; elf.sections.len()];
+        let mut groups = Vec::new();
+        for (i, section) in elf.sections.iter().enumerate() {
+            match section.kind {
+                SHT_REL => return Err("a changed object has REL relocations".into()),
+                SHT_RELA => {
+                    let target =
+                        usize::try_from(section.info).map_err(|_| "bad relocation target")?;
+                    let slot = relocations
+                        .get_mut(target)
+                        .ok_or("a relocation table names no section")?;
+                    if slot.replace(i).is_some() {
+                        return Err("a section has two relocation tables".into());
+                    }
+                }
+                SHT_GROUP => {
+                    let body = elf.bytes(i).ok_or("a group is malformed")?;
+                    let flags = u32_at(body, 0).ok_or("a group is empty")?;
+                    let signature = symbols
+                        .get(usize::try_from(section.info).map_err(|_| "bad group signature")?)
+                        .and_then(|&symbol| {
+                            // A section symbol's group is named after the section.
+                            if symbol.kind() == STT_SECTION {
+                                elf.section_name(usize::try_from(symbol.shndx).ok()?)
+                            } else {
+                                elf.symbol_name(symtab, symbol)
+                            }
+                        })
+                        .ok_or("a group's signature is malformed")?;
+                    let members = (1..body.len() / 4)
+                        .map(|k| u32_at(body, k * 4).and_then(|m| usize::try_from(m).ok()))
+                        .collect::<Option<Vec<_>>>()
+                        .ok_or("a group's members are malformed")?;
+                    for &member in &members {
+                        *group_of.get_mut(member).ok_or("a group names no section")? =
+                            Some(groups.len());
+                    }
+                    groups.push(Group {
+                        signature,
+                        comdat: flags & 1 != 0,
+                        members,
+                    });
+                }
+                _ => {}
+            }
+        }
+        Ok(Self {
+            elf,
+            symtab,
+            symbols,
+            relocations,
+            group_of,
+            groups,
+        })
+    }
+
+    pub fn section_name(&self, index: usize) -> &'a [u8] {
+        self.elf.section_name(index).unwrap_or_default()
+    }
+
+    pub fn symbol_name(&self, index: usize) -> &'a [u8] {
+        self.symbols
+            .get(index)
+            .and_then(|&symbol| self.elf.symbol_name(self.symtab, symbol))
+            .unwrap_or_default()
+    }
+
+    /// The relocations against section `index`.
+    pub fn relocations_of(&self, index: usize) -> Vec<Rela> {
+        self.relocations
+            .get(index)
+            .copied()
+            .flatten()
+            .and_then(|table| self.elf.relas(table))
+            .unwrap_or_default()
+    }
+
+    /// Whether section `index` is one a link places in memory.
+    pub fn allocated(&self, index: usize) -> bool {
+        self.elf
+            .sections
+            .get(index)
+            .is_some_and(|s| s.flags & SHF_ALLOC != 0)
+    }
+
+    /// Sections whose place in their output section is their meaning.
+    pub fn ordered(&self, index: usize) -> bool {
+        let section = self.elf.sections[index];
+        let name = self.section_name(index);
+        matches!(
+            section.kind,
+            SHT_INIT_ARRAY | SHT_FINI_ARRAY | SHT_PREINIT_ARRAY
+        ) || name.starts_with(b".ctors")
+            || name.starts_with(b".dtors")
+            || name.starts_with(b".init")
+            || name.starts_with(b".fini")
+            || (section.kind == SHT_NOTE && section.flags & SHF_ALLOC != 0)
+    }
+
+    /// The sections a `--gc-sections` link keeps, from `roots`: each kept
+    /// section keeps every section its relocations reach, other than those
+    /// `skip` names (`.eh_frame`, whose records follow their functions, and
+    /// sections a discarded group holds).
+    pub fn live(
+        &self,
+        roots: impl IntoIterator<Item = usize>,
+        skip: &dyn Fn(usize) -> bool,
+    ) -> Vec<bool> {
+        let mut live = vec![false; self.elf.sections.len()];
+        let mut pending: Vec<usize> = Vec::new();
+        for root in roots {
+            if let Some(slot) = live.get_mut(root)
+                && !*slot
+            {
+                *slot = true;
+                pending.push(root);
+            }
+        }
+        while let Some(section) = pending.pop() {
+            for rela in self.relocations_of(section) {
+                let Some(symbol) = self.symbols.get(rela.sym as usize) else {
+                    continue;
+                };
+                if !symbol.in_section() {
+                    continue;
+                }
+                let target = symbol.shndx as usize;
+                if skip(target) {
+                    continue;
+                }
+                if let Some(slot) = live.get_mut(target)
+                    && !*slot
+                {
+                    *slot = true;
+                    pending.push(target);
+                }
+            }
+        }
+        live
+    }
+}

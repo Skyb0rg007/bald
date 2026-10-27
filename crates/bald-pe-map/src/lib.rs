@@ -355,36 +355,7 @@ fn demangle(name: &[u8], i386: bool, demangler: &mut Demangler) -> Option<String
 
 /// `llvm::demangle`: appends `name` demangled, if it demangles.
 fn llvm_demangle(name: &[u8], demangler: &mut Demangler, out: &mut Vec<u8>) -> bool {
-    itanium(name, true, out)
-        || name
-            .strip_prefix(b"_")
-            .is_some_and(|rest| itanium(rest, false, out))
-        || demangler.demangle(name, out)
-}
-
-/// `nonMicrosoftDemangle`, for Itanium names only (`_Z` or `__Z`, after an
-/// optional `.`). Bald leaves Rust (`_R`) and D (`_D`) names and Itanium
-/// block invocations (`___Z`) mangled.
-fn itanium(name: &[u8], leading_dot: bool, out: &mut Vec<u8>) -> bool {
-    let (dot, name) = match name.strip_prefix(b".") {
-        Some(rest) if leading_dot => (true, rest),
-        _ => (false, name),
-    };
-    let underscores = name.iter().take_while(|&&c| c == b'_').count();
-    if !(1..=2).contains(&underscores) || name.get(underscores) != Some(&b'Z') {
-        return false;
-    }
-    let Some(text) = cpp_demangle::Symbol::new(&name[underscores - 1..])
-        .ok()
-        .and_then(|symbol| symbol.demangle().ok())
-    else {
-        return false;
-    };
-    if dot {
-        out.push(b'.');
-    }
-    out.extend_from_slice(text.as_bytes());
-    true
+    bald_demangle::llvm_into(name, demangler, out)
 }
 
 #[cfg(test)]

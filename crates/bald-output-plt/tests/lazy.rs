@@ -120,3 +120,51 @@ fn elf32_relocation_addresses_are_checked() {
         assert!(write(arch, u64::from(u32::MAX) - 0x4000, 2).is_err());
     }
 }
+
+#[test]
+fn i386_ibt_bound_and_lazy_paths_preserve_argument_registers() {
+    let plt = section(16, 0x2000);
+    let got = section(160, 0x8000);
+    let rel = section(256, 0x9000);
+    let globals = [GlobalId::from_u32(3), GlobalId::from_u32(1)];
+    let mut map = DynsymMap::default();
+    map.insert(globals[0], DynamicSymbolId::from_u32(7));
+    map.insert(globals[1], DynamicSymbolId::from_u32(5));
+    for pic in [false, true] {
+        let mut bytes = vec![0; 352];
+        bald_output_plt::write_plt_i386(
+            &mut bytes,
+            PltSymbols {
+                symbols: &globals,
+                dynsym_map: &map,
+            },
+            &plt,
+            &got,
+            &rel,
+            pic,
+            true,
+        )
+        .unwrap();
+        // PLT0 pushes GOT[1] directly, without a scratch argument register.
+        assert_eq!(&bytes[16..18], &[0xff, if pic { 0xb3 } else { 0x35 }]);
+        for i in 0..2 {
+            let entry = 32 + i * 32;
+            assert_eq!(&bytes[entry..entry + 4], &[0xf3, 0x0f, 0x1e, 0xfb]);
+            assert_eq!(
+                &bytes[entry + 4..entry + 6],
+                &[0xff, if pic { 0xa3 } else { 0x25 }]
+            );
+            let lazy = u32::from_le_bytes(bytes[172 + i * 4..176 + i * 4].try_into().unwrap());
+            assert_eq!(lazy, 0x2000 + 16 + i as u32 * 32 + 10);
+            assert_eq!(&bytes[entry + 10..entry + 14], &[0xf3, 0x0f, 0x1e, 0xfb]);
+            assert_eq!(bytes[entry + 14], 0x68); // push relocation offset
+            assert_eq!(
+                u32::from_le_bytes(bytes[entry + 15..entry + 19].try_into().unwrap()),
+                i as u32 * 8
+            );
+            assert_eq!(bytes[entry + 19], 0xe9); // direct jump PLT0
+            let disp = i32::from_le_bytes(bytes[entry + 20..entry + 24].try_into().unwrap());
+            assert_eq!(entry as i64 + 24 + i64::from(disp), 16);
+        }
+    }
+}

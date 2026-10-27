@@ -43,7 +43,7 @@ pub struct MachoArgs {
     pub headerpad: Option<u64>,
     pub headerpad_max: bool,
     /// SDK root used to re-root ld64 search paths.
-    pub syslibroot: Option<PathBuf>,
+    pub syslibroot: Vec<PathBuf>,
     /// `(platform id, minimum OS, SDK)` in `LC_BUILD_VERSION` encoding.
     pub platform_version: (u32, u32, u32),
     /// `-sdk_version`: the SDK a `-<platform>_version_min` records, which
@@ -54,6 +54,7 @@ pub struct MachoArgs {
     /// `-fixup_chains` / `-no_fixup_chains`, when given; otherwise the
     /// deployment target decides.
     pub fixup_chains: Option<bool>,
+    pub preload: bool,
     /// The `-O<n>` level; ld64 deduplicates from 1.
     pub optimize: u8,
     /// `-deduplicate` / `-no_deduplicate`, when given.
@@ -220,11 +221,12 @@ impl Default for MachoArgs {
             reexported_symbols: None,
             headerpad: None,
             headerpad_max: false,
-            syslibroot: None,
+            syslibroot: Vec::new(),
             platform_version: (1, 11 << 16, 11 << 16),
             sdk_version: None,
             explicit_platform_version: false,
             fixup_chains: None,
+            preload: false,
             optimize: 0,
             deduplicate: None,
             ignore_optimization_hints: false,
@@ -531,6 +533,15 @@ impl MachoArgs {
 }
 
 impl MachoArgs {
+    pub fn finish_syslibroots(&mut self) {
+        if self
+            .syslibroot
+            .last()
+            .is_some_and(|root| root == std::path::Path::new("/"))
+        {
+            self.syslibroot.clear();
+        }
+    }
     pub fn export_patterns(&self) -> impl Iterator<Item = &BytePattern> {
         self.exported_symbols
             .iter()

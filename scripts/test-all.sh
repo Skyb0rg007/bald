@@ -186,6 +186,29 @@ python3 scripts/test-correctness-native-identities.py target/release/bald || exi
 for format in elf macho pe wasm; do
     BALD_TEST_FORMAT="$format" python3 scripts/test-correctness-native-identities.py "target/release/bald-$format" || exit 1
 done
+
+# F398–F451: test both the dispatcher and the shipping format-specific drivers.
+for binary in target/release/bald target/release/bald-elf; do
+    python3 scripts/test-correctness-audit-arguments.py "$binary" || exit 1
+    python3 scripts/test-correctness-locale-cache.py "$binary" || exit 1
+done
+python3 scripts/test-correctness-audit-inputs.py target/release/bald || exit 1
+for format in macho wasm; do
+    BALD_TEST_FORMAT="$format" python3 scripts/test-correctness-audit-inputs.py "target/release/bald-$format" || exit 1
+done
+python3 scripts/test-correctness-audit-matching.py target/release/bald || exit 1
+for format in elf pe; do
+    BALD_TEST_FORMAT="$format" python3 scripts/test-correctness-audit-matching.py "target/release/bald-$format" || exit 1
+done
+CORRECTNESS_AUDIT_OUTPUTS=$(mktemp -d)
+trap 'rm -f "$LOG"; rm -rf "$CORRECTNESS_AUDIT_OUTPUTS"' EXIT
+python3 scripts/test-correctness-audit-outputs.py --bald target/release/bald --out "$CORRECTNESS_AUDIT_OUTPUTS/all" || exit 1
+for format in elf macho pe; do
+    python3 scripts/test-correctness-audit-outputs.py --bald "target/release/bald-$format" --format "$format" --out "$CORRECTNESS_AUDIT_OUTPUTS/$format" || exit 1
+done
+rm -rf "$CORRECTNESS_AUDIT_OUTPUTS"
+trap 'rm -f "$LOG"' EXIT
+
 echo
 
 echo "== required native LTO helper =="

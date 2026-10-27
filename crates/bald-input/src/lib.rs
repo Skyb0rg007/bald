@@ -28,12 +28,8 @@ use bald_input_cache_state as cache;
 use bald_input_elf32 as elf32;
 
 use bald_args_common::{Input, InputKind};
-/// Expand `-l` names and archives into a flat list of raw input units,
-/// preserving command-line order. Splitting this from the parse lets the
-/// driver interpose an LTO claim pass between expansion and parsing.
-///
-/// The inputs rank after every one of `preceding`, the link's inputs read
-/// before them (a plugin's or `.deplibs` libraries).
+/// Expand libraries and archives in command-line order, after `preceding`.
+/// The driver may interpose an LTO claim pass before parsing the units.
 pub fn expand_inputs<'arg: 'link, 'link>(
     input_context: &InputContext<'link>,
     inputs: &[Input<'arg>],
@@ -437,7 +433,11 @@ fn resolve_input<'arg: 'link, 'link>(
             None,
         ),
         InputKind::Lib(name) => {
-            let resolved = libraries.find(input_context, name, static_mode || input.link_static)?;
+            let resolved = libraries.find(
+                input_context,
+                name,
+                input.link_static || (static_mode && input_context.lld()),
+            )?;
             searched_library(input_context.storage(), name, resolved)
         }
         InputKind::ScriptFile(file) => (
@@ -601,7 +601,12 @@ fn expand_input_script<'link>(
     // INPUT base and is an input of the relink cache.
     let load = |name: &Path| -> bald_error::Result<Vec<u8>> {
         let found = std::iter::once(name.to_path_buf())
-            .chain(context.libraries.dirs().iter().map(|dir| dir.join(name)))
+            .chain(
+                context
+                    .libraries
+                    .all_dirs(context.input)
+                    .map(|dir| dir.join(name)),
+            )
             .find_map(|candidate| probe(context.input, candidate).ok())
             .unwrap_or_else(|| PathBuf::from(name));
         included.borrow_mut().insert(
@@ -768,58 +773,59 @@ fn expand_input_script<'link>(
         let storage = context.input.storage();
         // A script's -l is searched like the command line's, under the
         // -Bstatic in force where the script was read.
-        let (resolved, dso_name) = if let Some(lib) =
-            entry.path.to_str().and_then(|path| path.strip_prefix("-l"))
-        {
-            let found =
-                (context.libraries).find(context.input, lib, context.static_mode || link_static)?;
-            let (path, identity) = searched_library(storage, lib, found);
-            (path, identity)
-        } else {
-            let direct = context.input.script_input_path(path.as_path(), &entry.path);
-            // A relative entry: next to the script, then in the working
-            // directory, then on the -L path, as GNU ld and lld search.
-            let resolved = if direct.is_absolute() {
-                probe(context.input, direct).unwrap_or_else(|path| path)
+        let (resolved, dso_name) =
+            if let Some(lib) = entry.path.to_str().and_then(|path| path.strip_prefix("-l")) {
+                let found = (context.libraries).find(
+                    context.input,
+                    lib,
+                    link_static || (context.static_mode && context.input.lld()),
+                )?;
+                let (path, identity) = searched_library(storage, lib, found);
+                (path, identity)
             } else {
-                let included = entry
-                    .include
-                    .as_ref()
-                    .filter(|_| context.input.lld())
-                    .and_then(|name| included.borrow().get(name.as_os_str()).cloned());
-                let parent = if let Some(included) = &included {
-                    bald_script_text::script_parent(included)
+                let direct = context.input.script_input_path(path.as_path(), &entry.path);
+                // A relative entry: next to the script, then in the working
+                // directory, then on the -L path, as GNU ld and lld search.
+                let resolved = if direct.is_absolute() {
+                    probe(context.input, direct).unwrap_or_else(|path| path)
                 } else {
-                    input_parent
+                    let included = entry
+                        .include
+                        .as_ref()
+                        .filter(|_| context.input.lld())
+                        .and_then(|name| included.borrow().get(name.as_os_str()).cloned());
+                    let parent = if let Some(included) = &included {
+                        bald_script_text::script_parent(included)
+                    } else {
+                        input_parent
+                    };
+                    let local = if parent.as_os_str() == "." {
+                        // Cloning "." then appending reallocates for every entry.
+                        let mut local = PathBuf::with_capacity(entry.path.as_os_str().len() + 2);
+                        local.push(parent);
+                        local.push(&entry.path);
+                        local
+                    } else {
+                        parent.join(&entry.path)
+                    };
+                    probe(context.input, local)
+                        .or_else(|_| probe(context.input, direct.clone()))
+                        .unwrap_or_else(|_| {
+                            context
+                                .libraries
+                                .all_dirs(context.input)
+                                .map(|dir| dir.join(&entry.path))
+                                .find_map(|candidate| probe(context.input, candidate).ok())
+                                .unwrap_or(direct)
+                        })
                 };
-                let local = if parent.as_os_str() == "." {
-                    // Cloning "." then appending reallocates for every entry.
-                    let mut local = PathBuf::with_capacity(entry.path.as_os_str().len() + 2);
-                    local.push(parent);
-                    local.push(&entry.path);
-                    local
-                } else {
-                    parent.join(&entry.path)
-                };
-                probe(context.input, local)
-                    .or_else(|_| probe(context.input, direct.clone()))
-                    .unwrap_or_else(|_| {
-                        context
-                            .libraries
-                            .dirs()
-                            .iter()
-                            .map(|dir| dir.join(&entry.path))
-                            .find_map(|candidate| probe(context.input, candidate).ok())
-                            .unwrap_or(direct)
-                    })
+                if checks_entries {
+                    context
+                        .input
+                        .check_not_output(&entry.path.to_string_lossy(), &resolved)?;
+                }
+                (retain_file_path(storage, resolved), None)
             };
-            if checks_entries {
-                context
-                    .input
-                    .check_not_output(&entry.path.to_string_lossy(), &resolved)?;
-            }
-            (retain_file_path(storage, resolved), None)
-        };
         let nested = ExpansionContext {
             memory: memory.as_ref(),
             ..*context

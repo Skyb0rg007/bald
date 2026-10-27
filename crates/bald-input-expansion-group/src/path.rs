@@ -78,11 +78,9 @@ pub fn library_target(input_context: &InputContext<'_>, inputs: &[Input<'_>]) ->
     inputs.iter().find_map(|input| {
         let path = match &input.kind {
             InputKind::File(path) => Path::new(&**path),
+            InputKind::NativeFile(path) => path,
             InputKind::ScriptFile(file) if !file.producer => file.path.as_path(),
-            InputKind::NativeFile(_)
-            | InputKind::ScriptFile(_)
-            | InputKind::Lib(_)
-            | InputKind::Framework(_) => return None,
+            InputKind::ScriptFile(_) | InputKind::Lib(_) | InputKind::Framework(_) => return None,
         };
         let mut head = [0u8; 20];
         let mut file = std::fs::File::open(input_context.resolve(path)).ok()?;
