@@ -3719,6 +3719,7 @@ dependencies = [
  "bald-layout-bin-names",
  "bald-layout-bin-script",
  "bald-layout-bin-types",
+ "bald-layout-builtin-order",
  "bald-layout-builtin-reuse",
  "bald-layout-builtin-segments",
  "bald-layout-control",
@@ -4169,6 +4170,14 @@ dependencies = [
  "bald-layout-options",
  "bald-reloc-scan",
  "bald-sframe",
+]
+
+[[package]]
+name = "bald-layout-builtin-order"
+version = "1.0.0"
+dependencies = [
+ "bald-elf-types",
+ "bald-layout-merge-types",
 ]
 
 [[package]]
