@@ -221,6 +221,10 @@ pub struct OutputSection {
     /// the same address and is stored at a different one, so a program can
     /// swap them in and out of the same memory.
     pub overlay: Option<u32>,
+    /// The group's lead (first) member. It carries the group's address and
+    /// load address, and its statement keeps the group's effects even when
+    /// it is empty: GNU still positions the group, LLD keeps its header.
+    pub overlay_lead: bool,
     /// `SPECIAL`: one of ppc32's per-PLT-ABI `.got`/`.plt` descriptions.
     pub special: bool,
     pub body: Vec<SecCommand>,

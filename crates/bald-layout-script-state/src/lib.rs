@@ -937,7 +937,7 @@ impl PassInputs<'_> {
             || self.lld
                 && output.size == 0
                 && bald_layout_script_types::output_description(self.layout.sections, output)
-                    .is_some_and(|description| description.overlay.is_some())
+                    .is_some_and(|description| description.overlay_lead)
         {
             return false;
         }
@@ -973,7 +973,7 @@ impl PassInputs<'_> {
         else {
             return false;
         };
-        if self.lld && description.overlay.is_some() {
+        if self.lld && description.overlay_lead {
             return false;
         }
         if description.body.iter().any(

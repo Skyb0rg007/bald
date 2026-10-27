@@ -1,5 +1,6 @@
 //! Script-declared program headers and synthetic data writes.
 mod partial;
+pub mod pass;
 
 use bald_script_symbol_types::snapshots::Region;
 use std::cell::Cell;
