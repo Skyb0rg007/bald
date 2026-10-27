@@ -450,6 +450,17 @@ their own sections below.
   without shared libraries (every `-static` one), which has no `.dynsym`:
   it roots nothing for `--gc-sections` and keeps no LTO definition. A
   static PIE honours it.
+- Deliberate difference: a raw `ld -pie` with no `-dynamic-linker` and no
+  shared-library inputs gets neither PT_INTERP nor (run as GNU ld) PT_PHDR.
+  GNU ld 2.44 adds both, naming its built-in interpreter
+  `/lib/ld64.so.1`, which does not exist on Linux, so its output cannot
+  start ("required file not found"). Bald's is a static-PIE-shaped image
+  (ET_DYN, PT_DYNAMIC, DF_1_PIE) that the kernel loads directly; it runs
+  as-is when it needs no relocation or relocates itself, as static-PIE
+  start-up code does. With shared-library inputs Bald names the target's
+  glibc loader (`/lib64/ld-linux-x86-64.so.2` on x86-64) where GNU ld 2.44
+  again writes `/lib/ld64.so.1`. Run as ld.lld, Bald writes no PT_INTERP
+  without shared-library inputs either and keeps PT_PHDR, as LLD 23 does.
 - The linker defines `__bss_start`, `_edata`, `edata`, `_end`, `end`,
   `_etext` and `etext` (without a SECTIONS script) wherever something names
   them, a linked shared library's definition included, and exports them:
@@ -3168,6 +3179,12 @@ shared libraries, `-r`, `--emit-relocs`, `--gc-sections`, `--icf`.
   ("unresolvable") in both modes, where GNU ld 2.44 and LLD 23 write a
   meaningless value; in a shared library one naming its preemptible IFUNC
   measures to the IFUNC's PLT entry in both modes, as GNU ld does.
+  Deliberate choice: the psABI defines `R_LARCH_GOT_PCADD_HI20`,
+  `TLS_GD_PCADD_HI20` and `TLS_LD_PCADD_HI20` without an addend
+  (`GOT+G-PC`, `GOT+GD-PC`); Bald adds A to the slot address, as LLD 23
+  does, so the instruction pair names slot + A. `TLS_IE_PCADD_HI20` must
+  have a zero addend, an error otherwise: LLD 23 adds A there too, which
+  points the load past the TP-offset slot.
   ABS_HI20/LO12/64_* and (on LA64) `R_LARCH_32` against a movable symbol are
   refused in a PIE or shared library ("recompile with -fPIC"), as in lld.
   On LA64 a `pcalau12i` high part (PCALA, GOT_PC, TLS IE/GD/LD) must reach
