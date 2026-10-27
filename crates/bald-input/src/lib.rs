@@ -156,13 +156,7 @@ fn expand_inputs_mode<'arg: 'link, 'link>(
     let mut ranks = bald_input_rank::scan_ranks(inputs, after.unwrap_or(0));
     // Resolve and expand in parallel; report errors in command-line order.
 
-    let target = library_target(input_context, inputs);
-    let defaults = input_context.default_library_dirs(target.and_then(|target| target.arch()));
-    let mut directories = Cow::Borrowed(lib_dirs);
-    if !defaults.is_empty() {
-        directories.to_mut().extend(defaults);
-    }
-    let libraries = LibrarySearch::new(&directories).with_target(target);
+    let libraries = LibrarySearch::new(lib_dirs).with_target(library_target(input_context, inputs));
     let deferred_floor = std::sync::OnceLock::new();
     let format_fallback = std::sync::OnceLock::new();
     let context = ExpansionContext {
@@ -607,7 +601,12 @@ fn expand_input_script<'link>(
     // INPUT base and is an input of the relink cache.
     let load = |name: &Path| -> bald_error::Result<Vec<u8>> {
         let found = std::iter::once(name.to_path_buf())
-            .chain(context.libraries.dirs().iter().map(|dir| dir.join(name)))
+            .chain(
+                context
+                    .libraries
+                    .all_dirs(context.input)
+                    .map(|dir| dir.join(name)),
+            )
             .find_map(|candidate| probe(context.input, candidate).ok())
             .unwrap_or_else(|| PathBuf::from(name));
         included.borrow_mut().insert(
@@ -814,8 +813,7 @@ fn expand_input_script<'link>(
                         .unwrap_or_else(|_| {
                             context
                                 .libraries
-                                .dirs()
-                                .iter()
+                                .all_dirs(context.input)
                                 .map(|dir| dir.join(&entry.path))
                                 .find_map(|candidate| probe(context.input, candidate).ok())
                                 .unwrap_or(direct)

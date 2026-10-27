@@ -4,6 +4,7 @@ pub mod numbers;
 pub mod targets;
 
 include!(concat!(env!("OUT_DIR"), "/long_options.rs"));
+include!(concat!(env!("OUT_DIR"), "/driver_options.rs"));
 
 /// GNU and lld both accept a long option with one dash or two; bald's arms
 /// each spell it one way. This maps the other spelling onto the arm's, value
@@ -554,34 +555,6 @@ pub fn names_ld_lld(program: &std::ffi::OsStr) -> bool {
     name == "ld.lld" || name.starts_with("ld.lld-") || name.ends_with("-ld.lld")
 }
 
-#[cfg(test)]
-mod tests {
-    use super::JoinedValues;
-    use std::path::PathBuf;
-
-    #[test]
-    fn lld_collects_every_library_path_ahead_of_the_parse() {
-        let argv = [
-            "-T",
-            "t.ld",
-            "-L",
-            "a",
-            "-Lb",
-            "--library-path=c",
-            "-library-path",
-            "d",
-        ];
-        let mut rest = argv.into_iter();
-        let dirs = JoinedValues::new(&mut rest, true).lld_library_dirs();
-        assert_eq!(dirs, ["a", "b", "c", "d"].map(PathBuf::from));
-        assert!(
-            JoinedValues::new(&mut rest, false)
-                .lld_library_dirs()
-                .is_empty()
-        );
-    }
-}
-
 /// Resolve only unknown GNU long names; ordinary exact options keep their fast path.
 pub fn gnu_abbreviation(arg: &str) -> Result<Option<String>, String> {
     let Some(rest) = arg.strip_prefix("--").or_else(|| arg.strip_prefix('-')) else {
@@ -625,4 +598,32 @@ pub fn gnu_abbreviation(arg: &str) -> Result<Option<String>, String> {
         Some(v) => format!("--{full}={v}"),
         None => format!("--{full}"),
     }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::JoinedValues;
+    use std::path::PathBuf;
+
+    #[test]
+    fn lld_collects_every_library_path_ahead_of_the_parse() {
+        let argv = [
+            "-T",
+            "t.ld",
+            "-L",
+            "a",
+            "-Lb",
+            "--library-path=c",
+            "-library-path",
+            "d",
+        ];
+        let mut rest = argv.into_iter();
+        let dirs = JoinedValues::new(&mut rest, true).lld_library_dirs();
+        assert_eq!(dirs, ["a", "b", "c", "d"].map(PathBuf::from));
+        assert!(
+            JoinedValues::new(&mut rest, false)
+                .lld_library_dirs()
+                .is_empty()
+        );
+    }
 }

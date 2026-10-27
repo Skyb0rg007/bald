@@ -45,20 +45,10 @@ fn parse_with_diagnostics_inner<'arg, I: Iterator<Item = &'arg str>>(
     let chroot = bald_chroot::prescan(argv.iter().copied());
     let pe_gnu = bald_args_pe_gnu::emulation(program, &argv);
     let lld = program.is_some_and(names_ld_lld);
-    let default_emulation = (!lld)
-        .then(|| std::env::var("LDEMULATION").ok())
-        .flatten()
-        .or_else(|| bald_args_gnu_defaults::program_emulation(program).map(str::to_owned));
     let mut argv = argv.into_iter();
     match parse_options(
         diagnostics,
-        (
-            chroot,
-            pe_gnu,
-            slash::Flags::for_program(program),
-            lld,
-            default_emulation,
-        ),
+        (chroot, pe_gnu, slash::Flags::for_program(program), lld),
         native_argv,
         &mut bald_args_spelling::JoinedValues::new(&mut argv, lld),
     )? {
@@ -78,6 +68,23 @@ fn parse_with_diagnostics_inner<'arg, I: Iterator<Item = &'arg str>>(
                     "{}",
                     bald_args_gnu_defaults::version(lld)
                 );
+            }
+            if !pe_gnu
+                && !state.macho.ld64_syntax
+                && !state.pe.lld_link
+                && state.optimization.emulation.is_none()
+                && state.optimization.emulation_error.is_none()
+            {
+                let name = (!lld)
+                    .then(|| std::env::var("LDEMULATION").ok())
+                    .flatten()
+                    .or_else(|| {
+                        bald_args_gnu_defaults::program_emulation(program).map(str::to_owned)
+                    });
+                if let Some(name) = name {
+                    state.optimization.emulation = bald_args_values::check_emulation(&name)?;
+                    state.optimization.osabi = name.ends_with("_fbsd").then_some(9);
+                }
             }
             if let Some(error) = &state.optimization.emulation_error {
                 bail!("{error}");
@@ -112,13 +119,7 @@ fn parse_with_diagnostics_inner<'arg, I: Iterator<Item = &'arg str>>(
 type OptionsOutcome<'arg> = ControlFlow<PrintRequest, ParseState<'arg>>;
 fn parse_options<'arg, I: Iterator<Item = &'arg str> + Clone>(
     diagnostics: &Diagnostics,
-    (chroot, pe_gnu, mut pe_flags, lld, default_emulation): (
-        Option<PathBuf>,
-        bool,
-        slash::Flags,
-        bool,
-        Option<String>,
-    ),
+    (chroot, pe_gnu, mut pe_flags, lld): (Option<PathBuf>, bool, slash::Flags, bool),
     native_argv: bald_native_argv::Parse,
     argv: &mut bald_args_spelling::JoinedValues<'_, 'arg, I>,
 ) -> Result<OptionsOutcome<'arg>> {
@@ -126,15 +127,6 @@ fn parse_options<'arg, I: Iterator<Item = &'arg str> + Clone>(
     state.common.chroot = chroot;
     state.input.native_argv = native_argv;
     state.set_lld(lld, argv.lld_library_dirs());
-    if !pe_gnu && let Some(name) = default_emulation {
-        match bald_args_values::check_emulation(&name) {
-            Ok(arch) => {
-                state.optimization.emulation = arch;
-                state.optimization.osabi = name.ends_with("_fbsd").then_some(9);
-            }
-            Err(error) => state.optimization.emulation_error = Some(error.to_string()),
-        }
-    }
     let mut empty_input = false;
     while let Some(arg) = argv.next() {
         if state.input.native_argv.active() && bald_args_native::handle(&mut state, arg)? {
@@ -225,6 +217,8 @@ fn parse_options<'arg, I: Iterator<Item = &'arg str> + Clone>(
         if !lld
             && !pe_gnu
             && !state.macho.ld64_syntax
+            && !original_arg.starts_with("--")
+            && original_arg.len() > 2
             && let Some(expanded) =
                 bald_args_spelling::gnu_abbreviation(original_arg).map_err(anyhow::Error::msg)?
         {
@@ -693,6 +687,9 @@ fn finish_parse<'arg>(
 }
 
 fn finish_information(state: &mut ParseState<'_>, pe_gnu: bool) -> Option<String> {
+    if !state.common.information.print_output_format && !state.elf_link.verbose {
+        return None;
+    }
     let arch = state
         .optimization
         .emulation

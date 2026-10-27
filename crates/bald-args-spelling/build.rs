@@ -109,12 +109,12 @@ fn main() {
         .map(|(name, identity)| format!("({name:?}, {identity:?})"))
         .collect::<Vec<_>>()
         .join(",");
-    let code = format!(
-        "fn parsed_long_option(name: &str) -> bool {{ matches!(name, {patterns}) }}\nfn parsed_single_option(name: &str) -> bool {{ matches!(name, {single_patterns}) }}\npub const LONG_OPTIONS_HELP: &str = {help:?};\nconst GNU_LONG_OPTIONS: &[(&str, &str)] = &[{options}];\n"
-    );
+    let output = Path::new(&std::env::var_os("OUT_DIR").unwrap()).to_path_buf();
     std::fs::write(
-        Path::new(&std::env::var_os("OUT_DIR").unwrap()).join("long_options.rs"),
-        code,
+        output.join("long_options.rs"),
+        format!("fn parsed_long_option(name: &str) -> bool {{ matches!(name, {patterns}) }}\n"),
     )
     .unwrap();
+    std::fs::write(output.join("driver_options.rs"),
+        format!("fn parsed_single_option(name: &str) -> bool {{ matches!(name, {single_patterns}) }}\npub const LONG_OPTIONS_HELP: &str = {help:?};\nconst GNU_LONG_OPTIONS: &[(&str, &str)] = &[{options}];\n")).unwrap();
 }
