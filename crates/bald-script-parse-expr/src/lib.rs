@@ -16,7 +16,10 @@ pub trait ExprParser {
     fn section_body_command(&mut self) -> Result<SecCommand>;
     fn section_body_commands(&mut self, out: &mut Vec<SecCommand>) -> Result<()>;
     fn string_bytes(&mut self, bytes: &[u8], out: &mut Vec<SecCommand>);
-    fn input_item(&mut self) -> Result<InputSpec>;
+    fn input_item(&mut self) -> Result<InputSpec> {
+        self.input_item_for(false)
+    }
+    fn input_item_for(&mut self, require_list: bool) -> Result<InputSpec>;
     fn input_flags(&mut self, spec: &mut InputSpec) -> Result<()>;
     fn input_exclusions(&mut self) -> Result<Vec<FilePattern>>;
     fn assignment_end(&mut self) -> Result<()>;
@@ -52,7 +55,7 @@ impl<'a> ExprParser for Parser<'a> {
         match w {
             "KEEP" if self.src[self.pos - 1] != b'"' => {
                 self.expect("(")?;
-                let mut spec = self.input_item()?;
+                let mut spec = self.input_item_for(self.st.lld)?;
                 self.expect(")")?;
                 spec.keep = true;
                 self.st.spec_flags[spec.rank.index()].0 = true;
@@ -65,7 +68,11 @@ impl<'a> ExprParser for Parser<'a> {
             }
             "ASSERT" if self.src[self.pos - 1] != b'"' => {
                 let (e, msg) = self.assert_call()?;
-                self.eat(";");
+                if self.st.lld {
+                    self.eat(";");
+                } else {
+                    self.expect(";")?;
+                }
                 // An assertion inside a section body is checked where it
                 // stands; model it as a dot assignment that cannot move `.`.
                 let id = self.st.next_assign_id;
@@ -204,7 +211,7 @@ impl<'a> ExprParser for Parser<'a> {
     }
     /// `file(sections...)`, `(sections...)` (any file), or a bare `file`.
     #[expect(clippy::wildcard_enum_match_arm)]
-    fn input_item(&mut self) -> Result<InputSpec> {
+    fn input_item_for(&mut self, require_list: bool) -> Result<InputSpec> {
         let rank = self.st.rank;
         self.st.rank =
             self.st.rank.checked_add(1).ok_or_else(|| {
@@ -282,11 +289,17 @@ impl<'a> ExprParser for Parser<'a> {
                 spec.exclude.extend(exclude.iter().cloned());
                 spec.file_sort = bald_script_sort_policy::file(&chain)?;
                 self.st.spec_flags[InputSpecId::from_u32(rank).index()].2 = spec.file_sort;
+                if self.peek() != Some(b'(') {
+                    return Err("filename sorting requires an input section list".into());
+                }
             } else {
                 spec.file = FilePattern::parse_bytes_for(bytes, self.st.lld, quoted)?;
             }
         }
         if !self.eat("(") {
+            if require_list {
+                return Err("KEEP requires an input section list".into());
+            }
             // A bare file name: every section of that file.
             spec.add_section("*", Vec::new());
             spec.common = true;
@@ -470,7 +483,6 @@ impl<'a> ExprParser for Parser<'a> {
             self.expect("&")?;
         }
     }
-
     #[inline]
     fn assignment_end(&mut self) -> Result<()> {
         if self.eat(";") || !self.st.lld && self.eat(",") {
@@ -725,7 +737,6 @@ impl<'a> ExprParser for Parser<'a> {
         self.st.expr_depth -= 1;
         e
     }
-
     fn unary_operand(&mut self) -> Result<Expr> {
         self.skip_ws();
         if self.eat("-") {
@@ -745,7 +756,6 @@ impl<'a> ExprParser for Parser<'a> {
         }
         self.primary()
     }
-
     fn primary(&mut self) -> Result<Expr> {
         self.skip_ws();
         if self.eat("(") {
@@ -785,13 +795,12 @@ impl<'a> ExprParser for Parser<'a> {
                 return Ok(Expr::Num(value));
             }
             return Ok(match name.as_str() {
-                "SIZEOF_HEADERS" | "sizeof_headers" => Expr::SizeOfHeaders,
+                "SIZEOF_HEADERS" => Expr::SizeOfHeaders,
                 _ => Expr::Sym(name.into()),
             });
         }
         self.call(name)
     }
-
     /// Built-in calls stay out of the frame each parenthesis level pays for.
     #[inline(never)]
     #[expect(clippy::wildcard_enum_match_arm)]
@@ -919,7 +928,6 @@ impl<'a> ExprParser for Parser<'a> {
             }
         }
     }
-
     fn number(&mut self) -> Result<Expr> {
         self.skip_ws();
         let start = self.pos;
@@ -939,7 +947,6 @@ impl<'a> ExprParser for Parser<'a> {
         Ok(Expr::Num(value))
     }
 }
-
 /// The keywords that wrap patterns to put what they match in order.
 fn is_sort_keyword(word: impl AsRef<[u8]>) -> bool {
     matches!(
@@ -952,7 +959,6 @@ fn is_sort_keyword(word: impl AsRef<[u8]>) -> bool {
             | b"REVERSE"
     )
 }
-
 /// The bytes `ASCIZ` writes for a string: GNU ld understands `\n`, `\r`,
 /// `\t` and octal bytes (two digits when starting with 4–7); other escapes
 /// stands for itself.
