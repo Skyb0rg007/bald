@@ -38,12 +38,19 @@ pub fn rename_implicit(script: &mut ImplicitScript, wrap: &[String]) {
         return;
     }
     let wrapped: FxHashSet<&str> = wrap.iter().map(String::as_str).collect();
-    let mut pending = Vec::new();
-    for assign in &mut script.assignments {
-        rename_expr(&wrapped, &mut assign.expr, &mut pending);
-    }
-    if let Some(sections) = &mut script.sections {
-        sections.edit_commands(|commands| rename_sections(&wrapped, commands, &mut Vec::new()));
+    // One stack serves the assignments and the commands, so the walk is
+    // inside the edit: the stack's borrows must outlive both.
+    let assignments = &mut script.assignments;
+    let rename_all = |commands: &mut [Command]| {
+        let mut pending = Vec::new();
+        for assign in assignments {
+            rename_expr(&wrapped, &mut assign.expr, &mut pending);
+        }
+        rename_sections(&wrapped, commands, &mut pending);
+    };
+    match &mut script.sections {
+        Some(sections) => sections.edit_commands(|commands| rename_all(commands)),
+        None => rename_all(&mut []),
     }
 }
 
