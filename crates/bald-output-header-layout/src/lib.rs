@@ -35,6 +35,7 @@ pub fn of<'a>(layout: &'a Layout<'_>) -> ElfHeaderLayout<'a> {
         outsecs: &layout.sections.outsecs,
         segments: &layout.image.segments,
         load_align: layout.image.load_align,
+        phdr: layout.image.phdr,
         relro: (layout.dynamic.relro_size > 0).then_some(RelroSegment {
             offset: layout.dynamic.relro_offset,
             addr: layout.dynamic.relro_addr,

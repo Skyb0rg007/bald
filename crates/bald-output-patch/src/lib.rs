@@ -61,6 +61,8 @@ pub struct ElfHeaderLayout<'a> {
     pub outsecs: &'a [OutputSection],
     pub segments: &'a [Segment],
     pub load_align: u64,
+    /// A PT_PHDR when a LOAD maps the headers.
+    pub phdr: bool,
     pub relro: Option<RelroSegment>,
     pub gnu_property_sec: Option<OutputSectionId>,
     pub note_segments: &'a [NoteSegment],
@@ -142,7 +144,8 @@ pub fn write_elf_headers(
     let mut phdrs: Vec<Phdr> = Vec::with_capacity(
         usize::try_from(layout.phnum).context("program-header count exceeds address space")?,
     );
-    if let Some(dynamic) = layout.dynamic {
+    let interp = layout.dynamic.and_then(|dynamic| dynamic.interp);
+    if layout.phdr {
         let table_size = layout
             .phnum
             .checked_mul(phdr_len)
@@ -151,7 +154,8 @@ pub fn write_elf_headers(
         // may leave the headers out of every LOAD, and then there is no
         // address to give: an image with an interpreter needs one, which ld
         // reports as this error; anything else goes without PT_PHDR, as
-        // GNU ld and lld leave it out (layout counted no slot for it).
+        // GNU ld and lld leave it out (layout counted no slot for it). Which
+        // images have one at all is `has_phdr_header`'s rule.
         let table_end = ehdr_len
             .checked_add(table_size)
             .context("program-header table size overflows")?;
@@ -163,7 +167,7 @@ pub fn write_elf_headers(
                 table_size,
                 arch.word_size(),
             )),
-            None if dynamic.interp.is_some() => {
+            None if interp.is_some() => {
                 return Err(bald_error::invalid_invocation(
                     "PHDR segment not covered by LOAD segment: the script leaves no room \
                      for the program headers below its first section",
@@ -171,15 +175,15 @@ pub fn write_elf_headers(
             }
             None => {}
         }
-        if let Some(is) = dynamic.interp {
-            phdrs.push(section_phdr(
-                layout.outsecs,
-                is,
-                "interpreter",
-                PT_INTERP,
-                1,
-            )?);
-        }
+    }
+    if let Some(is) = interp {
+        phdrs.push(section_phdr(
+            layout.outsecs,
+            is,
+            "interpreter",
+            PT_INTERP,
+            1,
+        )?);
     }
     phdrs.extend(layout.segments.iter().map(|seg| {
         // Under -N/-n nothing in the image is page-separated, and saying
