@@ -84,8 +84,8 @@ pub enum ObjSym {
     /// Absolute value.
     Abs(u64),
     Undefined(u64),
-    /// A backend symbol relative to a linker-created output section.
-    Output(OutputSectionId),
+    /// Backend storage at an offset in a linker-created output section.
+    Output(OutputSectionId, u64),
     /// A name the linker defines at the image's bounds (`_end`, `__start_SEC`).
     Bound(bald_layout_script_bounds::Bound),
     /// Allocated COMMON, whose block can move during script replay.
@@ -111,11 +111,10 @@ impl ObjSym {
         Some(match *self {
             ObjSym::DefinedOnly => return None,
             ObjSym::Abs(v) | ObjSym::Undefined(v) => v,
-            ObjSym::Output(sec) => outsecs[sec.index()].addr,
             ObjSym::Bound(bound) => bound.value(outsecs),
-            ObjSym::Sec { sec, off, .. } | ObjSym::Common { sec, off, .. } => {
-                outsecs[sec.index()].addr.wrapping_add(off)
-            }
+            ObjSym::Sec { sec, off, .. }
+            | ObjSym::Common { sec, off, .. }
+            | ObjSym::Output(sec, off) => outsecs[sec.index()].addr.wrapping_add(off),
         })
     }
 }
@@ -373,7 +372,7 @@ impl Env for LayoutEnv<'_> {
                     .section(self.outsecs)
                     .map(|sec| SectionRef::Output(sec.index() as u32)),
                 ObjSym::Undefined(_) => Some(SectionRef::Undefined),
-                ObjSym::Sec { sec, .. } | ObjSym::Common { sec, .. } | ObjSym::Output(sec) => {
+                ObjSym::Sec { sec, .. } | ObjSym::Common { sec, .. } | ObjSym::Output(sec, _) => {
                     Some(SectionRef::Output(sec.index() as u32))
                 }
             };
@@ -835,7 +834,7 @@ pub fn add_backend_symbols(
                 .lookup(name)
                 .is_none_or(|global| matches!(global.def, Definition::LinkerDefined))
         {
-            symbols.insert(name.to_vec(), ObjSym::Output(section));
+            symbols.insert(name.to_vec(), ObjSym::Output(section, 0));
         }
     }
 }

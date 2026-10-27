@@ -3495,6 +3495,7 @@ dependencies = [
  "bald-layout-emit-relocs",
  "bald-layout-merge-types",
  "bald-layout-placement",
+ "bald-layout-script-imports",
  "bald-layout-script-input-order",
  "bald-layout-script-order",
  "bald-layout-script-output",
@@ -4532,6 +4533,19 @@ dependencies = [
  "bald-input-types",
  "bald-layout-merge-types",
  "bald-layout-script-types",
+ "bald-script-sections",
+ "rustc-hash",
+]
+
+[[package]]
+name = "bald-layout-script-imports"
+version = "1.0.0"
+dependencies = [
+ "bald-elf-types",
+ "bald-layout-merge-types",
+ "bald-layout-script-state",
+ "bald-layout-types",
+ "bald-resolve-types",
  "bald-script-sections",
  "rustc-hash",
 ]

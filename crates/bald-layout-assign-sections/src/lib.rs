@@ -618,11 +618,14 @@ pub fn prepare<'link>(
     let mut script_objsyms =
         bald_layout_script_state::object_symbols(opts.script, resolution, files, &placements);
     if let Some(dynamic) = &dyn_info {
-        for (name, _) in &dynamic.metadata.script_dso_definitions {
-            script_objsyms
-                .entry(name.clone())
-                .or_insert(ObjSym::DefinedOnly);
-        }
+        let section = |name: &[u8]| by_name.get(name).copied();
+        bald_layout_script_imports::add(
+            opts.script,
+            resolution,
+            dynamic,
+            section,
+            &mut script_objsyms,
+        );
     }
     let completed = dyn_info.as_ref().and_then(|info| {
         with_dso_definitions(opts.early_defined, &info.metadata.script_dso_definitions)

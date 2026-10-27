@@ -10,8 +10,8 @@ impl bald_script_early::Inputs for Inputs<'_> {
             {
                 Some(val)
             }
-            ObjSym::Output(_) if self.0.layout.sections.lld || body || self.0.relocatable => {
-                Some(0)
+            ObjSym::Output(_, off) if self.0.layout.sections.lld || body || self.0.relocatable => {
+                Some(off)
             }
             _ => None,
         }
@@ -48,7 +48,7 @@ impl bald_script_early::Inputs for Inputs<'_> {
     fn input_section(&self, name: &[u8]) -> Option<(usize, usize)> {
         match *self.0.layout.object_symbols.get(name)? {
             ObjSym::Sec { input, .. } => Some((input.file().index(), input.section().index())),
-            ObjSym::Common { sec, .. } | ObjSym::Output(sec) => Some((usize::MAX, sec.index())),
+            ObjSym::Common { sec, .. } | ObjSym::Output(sec, _) => Some((usize::MAX, sec.index())),
             _ => None,
         }
     }
@@ -109,7 +109,7 @@ fn pending(
         }
         Expr::Sym(name) => {
             if let Some(
-                ObjSym::Sec { sec, .. } | ObjSym::Common { sec, .. } | ObjSym::Output(sec),
+                ObjSym::Sec { sec, .. } | ObjSym::Common { sec, .. } | ObjSym::Output(sec, _),
             ) = env.objsyms.get(name.as_bytes())
             {
                 return section(sec.index());
