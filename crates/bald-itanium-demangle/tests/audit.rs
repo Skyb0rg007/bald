@@ -114,3 +114,21 @@ fn llvm_parser_and_printer_follow_their_own_policies() {
         assert!(demangle(name.as_bytes()).is_none());
     }
 }
+
+#[test]
+fn empty_function_parameters_preserve_nested_qualifiers_and_constraints() {
+    for (name, expected) in [
+        ("_Z1fFvvE", "f(void ())"),
+        ("_Z1fPFvvRE", "f(void (*)() &)"),
+        ("_Z1fPFvvOE", "f(void (*)() &&)"),
+    ] {
+        assert_eq!(demangle(name.as_bytes()).as_deref(), Some(expected));
+        assert_eq!(demangle_llvm(name.as_bytes()).as_deref(), Some(expected));
+    }
+    assert_eq!(
+        demangle_llvm(b"_Z1fIiEvvQsrT_1x").as_deref(),
+        Some("void f<int>() requires T::x")
+    );
+    assert!(demangle(b"_Z1fvR").is_none());
+    assert!(demangle_llvm(b"_Z1fvR").is_none());
+}

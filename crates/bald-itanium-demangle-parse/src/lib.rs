@@ -5,9 +5,7 @@ use bald_itanium_demangle_ast::{
 };
 /// Deeper nesting than this is refused rather than risking the stack.
 const MAX_DEPTH: u32 = 256;
-/// The productions `bald-itanium-demangle-expr` supplies: expressions call
-/// back into types and names, so the grammar spans the crates. C++20's
-/// modules and closure types are `bald-itanium-demangle-modern`'s.
+/// Recursive productions delegated to the expression and modern-grammar crates.
 pub struct Hooks {
     pub expression: fn(&mut Parser<'_>) -> R<Id>,
     pub expr_primary: fn(&mut Parser<'_>) -> R<Id>,
@@ -104,7 +102,6 @@ impl<'a> Parser<'a> {
     pub fn add_substitution(&mut self, id: Id) {
         self.subs.push(id);
     }
-    /// Guard a recursive production against runaway nesting.
     pub fn enter(&mut self) -> R<()> {
         self.depth += 1;
         (self.depth <= MAX_DEPTH).then_some(())
@@ -115,10 +112,13 @@ impl<'a> Parser<'a> {
     }
     pub fn encoding(&mut self, top_level: bool) -> R<Id> {
         self.enter()?;
-        let levels = self.llvm.then(|| std::mem::take(&mut self.context.levels));
+        let levels = (self.llvm && !self.context.levels.is_empty())
+            .then(|| std::mem::take(&mut self.context.levels));
         let result = self.encoding_inner(top_level);
         if let Some(levels) = levels {
             self.context.levels = levels;
+        } else if self.llvm {
+            self.context.levels.clear();
         }
         self.leave(result)
     }
@@ -131,16 +131,16 @@ impl<'a> Parser<'a> {
         let name = self.name();
         self.tagging = hold;
         let name = name?;
-        if self.llvm {
+        if self.llvm && self.context.forward_refs.len() != forward_begin {
             self.context
                 .resolve_forward(&mut self.tree, forward_begin)?;
         }
-        // LLVM also ends a data name's encoding at a clone suffix.
+
         if matches!(self.peek(), 0 | b'E') || (self.llvm && self.peek() == b'.') {
             return Some(name);
         }
         let mut function = self.bare_function_type(self.has_return_type(name))?;
-        // A local name's own return type would read as the enclosing one's.
+
         if !self.llvm
             && !top_level
             && self.tree.kind(name) == Kind::LocalName
@@ -528,10 +528,7 @@ impl<'a> Parser<'a> {
                     return None;
                 }
                 self.pos += 2;
-                // An inheriting constructor is named after the base it
-                // inherits from: the last name its type read. (libiberty
-                // also goes on past a type that fails to parse; such
-                // garbage is refused here.)
+                // GNU uses the inherited base's name; LLVM keeps the enclosing class.
                 let enclosing = self.last_name;
                 if inheriting {
                     if self.llvm {
@@ -585,6 +582,14 @@ impl<'a> Parser<'a> {
         Some(self.numbered(Kind::Operator, None, index))
     }
     pub fn parmlist(&mut self) -> R<Id> {
+        if self.peek() == b'v'
+            && (matches!(self.peek_next(), 0 | b'E' | b'.' | b'Q')
+                || matches!(self.peek_next(), b'R' | b'O')
+                    && self.tree.input.get(self.pos + 2) == Some(&b'E'))
+        {
+            self.pos += 1;
+            return Some(self.add(Kind::ArgList, None, None));
+        }
         let mut types = Vec::new();
         loop {
             let c = self.peek();
@@ -634,7 +639,8 @@ impl<'a> Parser<'a> {
     pub fn ty(&mut self) -> R<Id> {
         self.enter()?;
         let hold = std::mem::replace(&mut self.tagging, false);
-        let params = self.llvm.then(|| self.context.levels.clone());
+        let params =
+            (self.llvm && !self.context.levels.is_empty()).then(|| self.context.levels.clone());
         let result = self.ty_inner();
         self.tagging = hold;
         if let Some(params) = params {

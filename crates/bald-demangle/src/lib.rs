@@ -3,17 +3,15 @@ mod dlang;
 
 /// GNU strips target-label prefixes, then tries Rust before Itanium.
 pub fn gnu(name: &[u8]) -> Option<String> {
+    if name.starts_with(b"_Z") && !legacy_rust(name) {
+        return bald_itanium_demangle::demangle(name);
+    }
     let prefix = name
         .iter()
         .take_while(|&&b| matches!(b, b'.' | b'$'))
         .count();
     let input = &name[prefix..];
-    let legacy = input.starts_with(b"_ZN")
-        && input.len() >= 20
-        && input[input.len() - 20..].starts_with(b"17h")
-        && input[input.len() - 17..input.len() - 1]
-            .iter()
-            .all(u8::is_ascii_hexdigit);
+    let legacy = legacy_rust(input);
     let result = if input.starts_with(b"_R") || legacy {
         rust(input)
     } else {
@@ -25,6 +23,9 @@ pub fn gnu(name: &[u8]) -> Option<String> {
 
 /// LLVM tries non-Microsoft names, retries after one underscore, then MSVC.
 pub fn llvm(name: &[u8]) -> Option<String> {
+    if name.starts_with(b"_Z") {
+        return bald_itanium_demangle::demangle_llvm(name);
+    }
     non_microsoft(name, true)
         .or_else(|| non_microsoft(name.strip_prefix(b"_")?, false))
         .or_else(|| {
@@ -45,6 +46,16 @@ pub fn llvm_into(name: &[u8], msvc: &mut bald_msvc_demangle::Demangler, out: &mu
     } else {
         (name.starts_with(b"?") || name.starts_with(b".?")) && msvc.demangle(name, out)
     }
+}
+
+#[inline]
+fn legacy_rust(input: &[u8]) -> bool {
+    input.starts_with(b"_ZN")
+        && input.len() >= 20
+        && input[input.len() - 20..].starts_with(b"17h")
+        && input[input.len() - 17..input.len() - 1]
+            .iter()
+            .all(u8::is_ascii_hexdigit)
 }
 
 fn rust(name: &[u8]) -> Option<String> {
