@@ -261,3 +261,41 @@ fn trace_and_archive_reports_split_members_by_provenance() {
     assert_eq!(stats, std::fs::read(dir.join("ref.stats")).unwrap());
     assert_eq!(why, std::fs::read(dir.join("ref.why")).unwrap());
 }
+
+/// `--dependency-file` names each native input by its bytes, as GNU ld and
+/// lld do, so distinct inputs never share one lossy make target.
+#[test]
+fn dependency_file_names_native_inputs_beside_lossy_decoys() {
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    let start = ".globl _start\n_start: call f\n call g\n mov $60, %eax\n mov $7, %edi\n syscall\n";
+    assemble(dir, b"main.o", start);
+    assemble(dir, b"a\xff.o", ".globl f\nf: ret\n");
+    let decoy = [b"a".as_slice(), DECOY, b".o"].concat();
+    assemble(dir, &decoy, ".globl g\ng: ret\n");
+    let inputs = [native(b"main.o"), native(b"a\xff.o"), native(&decoy)];
+    let link = |command: &mut Command, tool: &str| {
+        run(command.current_dir(dir).args(inputs).args([
+            "-o",
+            tool,
+            "--dependency-file",
+            &format!("{tool}.d"),
+        ]));
+        std::fs::read(dir.join(format!("{tool}.d"))).unwrap()
+    };
+    let mut references = vec![link(&mut reference_lld(Flavor::LdLld), "lld")];
+    if let Some(ld) = system_ld() {
+        references.push(link(&mut Command::new(ld), "gnu"));
+    }
+    let deps = link(&mut bald(dir), "bald");
+    for reference in references.iter().chain([&deps]) {
+        assert_eq!(
+            count(reference, b"a\xff.o"),
+            2,
+            "{}",
+            reference.escape_ascii()
+        );
+        assert_eq!(count(reference, &decoy), 2, "{}", reference.escape_ascii());
+        assert!(!reference.contains(&0));
+    }
+}
