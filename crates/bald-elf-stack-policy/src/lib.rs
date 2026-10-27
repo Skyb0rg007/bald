@@ -85,7 +85,9 @@ pub fn gnu<'link>(
     for &file in files.iter().filter(|&&file| contributes(file)) {
         // Only an unallocated data section can be the note; the header test
         // keeps relocation, symbol and code sections' names unread.
-        let stack = (file.sections.iter()).find(|section| {
+        // Assemblers emit it after the code sections, so search from the
+        // end (GNU ld reads the first of several, which no tool writes).
+        let stack = (file.sections.iter().rev()).find(|section| {
             section.sh_flags & SHF_ALLOC == 0
                 && matches!(section.sh_type, SHT_PROGBITS | SHT_NOTE | SHT_NOBITS)
                 && file.section_name(section) == b".note.GNU-stack"
