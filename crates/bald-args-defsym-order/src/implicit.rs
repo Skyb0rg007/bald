@@ -145,7 +145,7 @@ pub fn prepare(elf: &mut ElfArgs, scripts: &[ImplicitScript]) -> Result<Option<O
     {
         original.set_overrides(finalized.overrides().clone());
         original.set_common_page_size(finalized.common_page_size());
-        original.norelro = finalized.norelro;
+        original.z = finalized.z;
         if finalized.discards_orphans() {
             original.set_discard_orphans();
         }

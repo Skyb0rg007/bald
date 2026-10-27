@@ -387,7 +387,7 @@ impl BaseEnv for LayoutEnv<'_> {
         self.sc.sane_expr()
     }
     fn relro_enabled(&self) -> bool {
-        !self.sc.norelro
+        !self.sc.z.norelro || self.sc.lld // lld's DATA_SEGMENT_RELRO_END ignores -z norelro
     }
     fn section_identity(&self, name: &[u8]) -> bald_script_env::SectionRef {
         self.outsecs
