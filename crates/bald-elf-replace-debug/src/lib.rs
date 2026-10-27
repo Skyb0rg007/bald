@@ -7,7 +7,9 @@ pub mod rewrite;
 
 use bald_elf_replace_elf::{u16_at, u32_at};
 use bald_elf_replace_object::Object;
-use bald_elf_types::{R_X86_64_32, R_X86_64_64, R_X86_64_NONE, STT_SECTION};
+use bald_elf_types::{
+    R_X86_64_32, R_X86_64_64, R_X86_64_DTPOFF32, R_X86_64_DTPOFF64, R_X86_64_NONE, STT_SECTION,
+};
 
 /// One object's bytes in a debug section: where they start, how many.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -55,24 +57,44 @@ pub enum Resolved {
 }
 
 /// Relocate an object's debug section `index` copied to `bytes`, its symbols
-/// resolved by `resolve`.
+/// resolved by `resolve`. `tls` is the image's thread-local block, which a
+/// thread-local variable's location is an offset in.
 pub fn relocate(
     object: &Object<'_>,
     index: usize,
     bytes: &mut [u8],
     resolve: &dyn Fn(usize) -> Result<Resolved, String>,
+    tls: Option<u64>,
 ) -> Result<(), String> {
     let name = object.section_name(index);
     for rela in object.relocations_of(index) {
         let at = usize::try_from(rela.offset).map_err(|_| "bad debug relocation")?;
-        let value = match resolve(rela.sym as usize)? {
+        let resolved = resolve(rela.sym as usize)?;
+        let mut value = match resolved {
             Resolved::Address(address) | Resolved::Offset(address) => {
                 address.wrapping_add(rela.addend as u64)
             }
             Resolved::Discarded => tombstone(name),
         };
+        let thread_local = matches!(rela.kind, R_X86_64_DTPOFF64 | R_X86_64_DTPOFF32);
+        if thread_local && let Resolved::Address(_) = resolved {
+            let block = tls.ok_or("a thread-local location without a thread-local block")?;
+            value = value.wrapping_sub(block);
+        }
         match rela.kind {
             R_X86_64_NONE => {}
+            R_X86_64_DTPOFF32 => {
+                let value =
+                    i32::try_from(value as i64).map_err(|_| "a TLS offset is out of range")?;
+                bytes
+                    .get_mut(at..at + 4)
+                    .ok_or("a debug relocation is outside its section")?
+                    .copy_from_slice(&value.to_le_bytes());
+            }
+            R_X86_64_DTPOFF64 => bytes
+                .get_mut(at..at + 8)
+                .ok_or("a debug relocation is outside its section")?
+                .copy_from_slice(&value.to_le_bytes()),
             R_X86_64_32 => {
                 let value = u32::try_from(value).map_err(|_| "a debug offset is out of range")?;
                 bytes

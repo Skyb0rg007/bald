@@ -254,8 +254,13 @@ pub fn complete(
     if let Some(attempt) = &plan.replace {
         match bald_elf_replace_relink::run(attempt, cache, output, transaction, timer) {
             Ok(()) => return Some(Ok(())),
-            Err(reason) if stats => eprintln!("bald: incremental re-place declined: {reason}"),
-            Err(_) => {}
+            Err(reason) => {
+                // What the attempt cost before the full link.
+                timer.phase("replace-declined");
+                if stats {
+                    eprintln!("bald: incremental re-place declined: {reason}");
+                }
+            }
         }
     }
     let result = bald_fast_relink::complete_fast_relink_mode(

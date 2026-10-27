@@ -79,9 +79,12 @@ pub fn apply(
         image
             .elf
             .offset_of(address)
-            .ok_or("a re-placed address is not in the image's file")
+            .ok_or_else(|| format!("a re-placed address, {address:#x}, is not in the image's file"))
     };
     let mut put = |writes: &mut Writes, address: u64, bytes: &[u8]| -> Result<(), String> {
+        if bytes.is_empty() {
+            return Ok(());
+        }
         if let Some(span) = spans.iter_mut().find(|s| s.holds(address)) {
             let at = usize::try_from(address - span.start).map_err(|_| "bad address")?;
             span.bytes

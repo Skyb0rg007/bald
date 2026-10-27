@@ -126,6 +126,18 @@ impl<'a> Image<'a> {
         found
     }
 
+    /// The names `.dynsym` imports.
+    pub fn import_names(&self) -> FxHashSet<&'a [u8]> {
+        let Some(table) = self.dynsym else {
+            return FxHashSet::default();
+        };
+        let symbols = self.elf.symbols(table).unwrap_or_default();
+        (symbols.iter().skip(1))
+            .filter(|symbol| symbol.shndx == u32::from(SHN_UNDEF))
+            .filter_map(|symbol| self.elf.symbol_name(table, *symbol))
+            .collect()
+    }
+
     /// The imports among `names`, with their GOT slots.
     pub fn imports(&self, names: &FxHashSet<&[u8]>) -> FxHashMap<Vec<u8>, Import> {
         let mut found: FxHashMap<Vec<u8>, Import> = FxHashMap::default();

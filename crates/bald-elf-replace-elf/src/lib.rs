@@ -1,7 +1,9 @@
 //! The little-endian ELF64 records a re-placing patch reads and writes, in
 //! both the relocatable objects it lays out and the image it patches.
 
-use bald_elf_types::{SHN_LORESERVE, SHN_UNDEF, SHN_XINDEX, SHT_NOBITS, SHT_SYMTAB_SHNDX};
+use bald_elf_types::{
+    SHN_LORESERVE, SHN_UNDEF, SHN_XINDEX, SHT_NOBITS, SHT_SYMTAB, SHT_SYMTAB_SHNDX,
+};
 
 /// An ELF64 little-endian file's header fields a patch uses.
 #[derive(Clone, Copy, Debug)]
@@ -260,6 +262,32 @@ impl Dyn {
         out[8..].copy_from_slice(&self.value.to_le_bytes());
         out
     }
+}
+
+/// An ELF64 little-endian object's symbol table, its string table and the
+/// index of its first global, read without the rest of its section headers.
+pub fn symbol_tables(data: &[u8]) -> Option<(&[u8], &[u8], usize)> {
+    if data.get(..4)? != b"\x7fELF" || data.get(4..6)? != [2, 1] {
+        return None;
+    }
+    let shoff = usize::try_from(u64_at(data, 40)?).ok()?;
+    let mut count = usize::from(u16_at(data, 60)?);
+    if count == 0 && shoff != 0 {
+        count = usize::try_from(Section::read(data, shoff)?.size).ok()?;
+    }
+    let header = |i: usize| shoff.checked_add(i.checked_mul(SECTION_SIZE)?);
+    let symtab = (0..count).find_map(|i| {
+        let at = header(i)?;
+        (u32_at(data, at + 4)? == SHT_SYMTAB)
+            .then(|| Section::read(data, at))
+            .flatten()
+    })?;
+    let strtab = Section::read(data, header(usize::try_from(symtab.link).ok()?)?)?;
+    Some((
+        span(data, symtab.offset, symtab.size)?,
+        span(data, strtab.offset, strtab.size)?,
+        usize::try_from(symtab.info).ok()?,
+    ))
 }
 
 /// An ELF64 little-endian file: its header, program headers and sections.

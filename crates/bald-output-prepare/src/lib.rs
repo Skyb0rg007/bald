@@ -599,8 +599,11 @@ pub fn map_output(request: MapRequest<'_>) -> Result<MappedOutput> {
         let ranges = upfront_ranges.internal_context(
             "internal error: reused output is missing its validated clear ranges",
         )?;
+        // A large gap (an `--incremental` link's room after a debug
+        // section) becomes a hole rather than written zeros.
         let pieces: Vec<(usize, usize)> = ranges
             .into_iter()
+            .flat_map(|(start, end)| punch(file, start, end))
             .flat_map(|(start, end)| {
                 (start..end)
                     .step_by(ZERO_CHUNK)
@@ -623,6 +626,33 @@ pub fn map_output(request: MapRequest<'_>) -> Result<MappedOutput> {
         prepared_covers_output,
         population: Population { stop, handle },
     })
+}
+
+/// The parts of `start..end` still to clear by writing: all of it, or the
+/// ends around the pages a hole now holds.
+fn punch(file: &std::fs::File, start: usize, end: usize) -> Vec<(usize, usize)> {
+    const PAGE: usize = 4096;
+    let (first, last) = (start.div_ceil(PAGE) * PAGE, end / PAGE * PAGE);
+    if last <= first || last - first < 8 << 20 || !punch_hole(file, first, last - first) {
+        return vec![(start, end)];
+    }
+    vec![(start, first), (last, end)]
+}
+
+#[cfg(target_os = "linux")]
+fn punch_hole(file: &std::fs::File, at: usize, len: usize) -> bool {
+    use std::os::fd::AsRawFd as _;
+    let (Ok(at), Ok(len)) = (libc::off_t::try_from(at), libc::off_t::try_from(len)) else {
+        return false;
+    };
+    let mode = libc::FALLOC_FL_PUNCH_HOLE | libc::FALLOC_FL_KEEP_SIZE;
+    // SAFETY: an open descriptor and a range within the file.
+    unsafe { libc::fallocate(file.as_raw_fd(), mode, at, len) == 0 }
+}
+
+#[cfg(not(target_os = "linux"))]
+fn punch_hole(_file: &std::fs::File, _at: usize, _len: usize) -> bool {
+    false
 }
 
 fn grow_prepared_mapping(

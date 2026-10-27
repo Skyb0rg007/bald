@@ -2,8 +2,8 @@
 //! objects stop defining or start needing: whether one still uses a name
 //! that goes, and which defines a name the image dropped.
 
-use bald_elf_archive_units::RecordedKeys;
-use bald_elf_replace_elf::Elf;
+use bald_elf_archive_units::AllRecordedKeys;
+use bald_elf_replace_elf::{SYMBOL_SIZE, Symbol, string};
 use bald_elf_replace_state::State;
 use bald_elf_types::{SHN_UNDEF, SHT_SYMTAB, STB_LOCAL};
 use bald_fast_relink_plan::ForeignChanges;
@@ -12,20 +12,23 @@ use rayon::prelude::*;
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::cell::OnceCell;
 
-/// An object the link has, and is not changing.
+/// An object the relink is not changing that defines a name asked about.
 pub struct Held<'a> {
-    /// The key the cache records it under.
+    /// The key the cache records it under, or for an archive member the
+    /// link did not select, `archive(member)`.
     pub key: String,
+    pub selected: bool,
     pub data: &'a [u8],
 }
 
 /// What the unchanged objects say about some names.
 #[derive(Default)]
 pub struct Seen {
+    /// The names the objects the link has use.
     pub used: FxHashSet<Vec<u8>>,
-    /// The object each name's definition is in, an index into
-    /// [`Shelf::held`]; `None` for an archive member the link did not select.
-    pub defined: FxHashMap<Vec<u8>, Option<usize>>,
+    /// The object each name's definition is in, an index into the held
+    /// objects: one the link has if any does.
+    pub defined: FxHashMap<Vec<u8>, usize>,
     /// An input that could not be read, so `used` may miss a use.
     pub incomplete: Option<String>,
 }
@@ -36,6 +39,22 @@ pub struct Shelf<'l, 'c> {
     changes: &'c ForeignChanges,
     state: Option<&'l State>,
     maps: OnceCell<Vec<(String, Option<memmap2::Mmap>)>>,
+}
+
+/// Every object's symbol tables, read once for a patch, and an input that
+/// could not be read.
+pub struct Tables<'a> {
+    tables: Vec<Table<'a>>,
+    incomplete: Option<String>,
+}
+
+/// An object's symbols: the object, its symbol and string tables, and the
+/// index of its first global.
+struct Table<'a> {
+    member: Member<'a>,
+    symtab: &'a [u8],
+    strtab: &'a [u8],
+    first_global: usize,
 }
 
 /// What one object says: names it uses, names it defines, and whether it
@@ -49,6 +68,8 @@ struct Member<'a> {
     input: usize,
     name: Option<&'a str>,
     data: &'a [u8],
+    /// The key the cache or the state records it under, if the link has it.
+    recorded: Option<String>,
 }
 
 impl<'l, 'c> Shelf<'l, 'c> {
@@ -98,138 +119,165 @@ impl<'l, 'c> Shelf<'l, 'c> {
 
     /// Every unchanged object the link has or could select, and an input
     /// that could not be read. `changed` holds the changed objects' keys.
-    fn objects(&self, changed: &FxHashSet<String>) -> (Vec<Member<'_>>, Option<String>) {
+    fn objects(&self) -> (Vec<Member<'_>>, Option<String>) {
         let mut objects = Vec::new();
         let mut incomplete = None;
         let maps = self.maps();
-        for (input, (path, map)) in maps.iter().enumerate() {
-            let Some(data) = map.as_deref() else {
-                incomplete = Some(path.clone());
+        let placed: FxHashSet<&str> = (self.state.iter().flat_map(|s| &s.objects))
+            .map(|o| o.key.as_str())
+            .collect();
+        let keys = AllRecordedKeys::new(self.loaded);
+        let inputs = (maps
+            .iter()
+            .map(|(path, map)| (path.as_str(), map.as_deref())))
+        .chain((self.changes.files.iter()).map(|f| (f.cache_path.as_str(), Some(f.data))));
+        for (input, (path, data)) in inputs.enumerate() {
+            let Some(data) = data else {
+                incomplete = Some(path.to_owned());
                 continue;
             };
+            let changed = input >= maps.len();
             if !data.starts_with(b"!<arch>\n") {
-                objects.push(Member {
-                    input,
-                    name: None,
-                    data,
-                });
+                if !changed {
+                    objects.push(Member {
+                        input,
+                        name: None,
+                        data,
+                        recorded: Some(path.to_owned()),
+                    });
+                }
                 continue;
             }
             let Some(members) = bald_elf_archive_patch::regular_members(data) else {
-                incomplete = Some(path.clone());
+                incomplete = Some(path.to_owned());
                 continue;
             };
-            objects.extend(members.into_iter().map(|(name, data)| Member {
-                input,
-                name: Some(name),
-                data,
-            }));
-        }
-        for (k, input) in self.changes.files.iter().enumerate() {
-            if !input.data.starts_with(b"!<arch>\n") {
-                continue;
-            }
-            let Some(members) = bald_elf_archive_patch::regular_members(input.data) else {
-                incomplete = Some(input.cache_path.clone());
-                continue;
-            };
+            // A rebuilt archive's members are renamed: each is its unit.
             for (name, data) in members {
-                let key = format!("{}({name})", input.cache_path);
-                if !changed.contains(&crate::old::stable(&key)) {
-                    objects.push(Member {
-                        input: maps.len() + k,
-                        name: Some(name),
-                        data,
-                    });
-                }
+                let key = format!("{path}({name})");
+                let recorded = keys.get(&key).or_else(|| {
+                    placed
+                        .contains(bald_elf_replace_old::stable(&key).as_str())
+                        .then_some(key)
+                });
+                objects.push(Member {
+                    input,
+                    name: Some(name),
+                    data,
+                    recorded,
+                });
             }
         }
         (objects, incomplete)
     }
 
-    /// The key the cache records `member` under, if the link has it.
-    fn recorded(&self, member: &Member<'_>) -> Option<String> {
+    /// `member`'s key: `archive(member)`, or a file's path.
+    fn key(&self, member: &Member<'_>) -> String {
         let maps = self.maps();
-        let Some(k) = member.input.checked_sub(maps.len()) else {
-            let path = &maps[member.input].0;
-            let Some(name) = member.name else {
-                return Some(path.clone());
-            };
-            let key = format!("{path}({name})");
-            return self
-                .loaded
-                .index
-                .contains_key(key.as_bytes())
-                .then_some(key);
+        let path = match member.input.checked_sub(maps.len()) {
+            Some(k) => &self.changes.files[k].cache_path,
+            None => &maps[member.input].0,
         };
-        // A rebuilt archive's members are renamed: each is its unit.
-        let input = &self.changes.files[k];
-        let key = format!("{}({})", input.cache_path, member.name?);
-        RecordedKeys::new(self.loaded, &input.cache_path)
-            .get(&key)
-            .or_else(|| {
-                let stable = crate::old::stable(&key);
-                (self.state?.objects.iter())
-                    .any(|o| o.key == stable)
-                    .then_some(key)
-            })
+        match member.name {
+            Some(name) => format!("{path}({name})"),
+            None => path.clone(),
+        }
     }
 
-    /// What the unchanged objects say about `names`, and those objects.
-    pub fn scan(
-        &self,
-        names: &FxHashSet<Vec<u8>>,
-        changed: &FxHashSet<String>,
-    ) -> (Seen, Vec<Held<'_>>) {
-        let (objects, incomplete) = self.objects(changed);
-        let finders: Vec<memchr::memmem::Finder<'_>> =
-            names.iter().map(memchr::memmem::Finder::new).collect();
-        let found: Vec<Found> = (objects.par_iter())
+    /// The key the cache records `member` under, if the link has it.
+    fn recorded(&self, member: &Member<'_>) -> Option<String> {
+        member.recorded.clone()
+    }
+
+    /// Every object's symbol tables.
+    pub fn tables(&self) -> Tables<'_> {
+        let (objects, mut incomplete) = self.objects();
+        let read: Vec<Result<Option<Table<'_>>, Member<'_>>> = (objects.into_par_iter())
             .map(|member| {
+                if let Some((symtab, strtab, first_global)) =
+                    bald_elf_replace_elf::symbol_tables(member.data)
+                {
+                    return Ok(Some(Table {
+                        member,
+                        symtab,
+                        strtab,
+                        first_global,
+                    }));
+                }
+                // An object without a symbol table names nothing; one that
+                // is not ELF is not linked. A malformed one may use anything.
+                match bald_elf_replace_elf::Elf::parse(member.data) {
+                    Some(elf) if !elf.sections.iter().any(|s| s.kind == SHT_SYMTAB) => Ok(None),
+                    None if !member.data.starts_with(b"\x7fELF") => Ok(None),
+                    Some(_) | None => Err(member),
+                }
+            })
+            .collect();
+        let mut tables = Vec::with_capacity(read.len());
+        for table in read {
+            match table {
+                Ok(table) => tables.extend(table),
+                Err(member) => incomplete = incomplete.or_else(|| Some(self.key(&member))),
+            }
+        }
+        Tables { tables, incomplete }
+    }
+
+    /// What the objects other than `skip` (by their bytes' address) say
+    /// about `names`, and those of them that define one.
+    pub fn scan<'t>(
+        &self,
+        tables: &Tables<'t>,
+        names: &FxHashSet<Vec<u8>>,
+        skip: &FxHashSet<usize>,
+    ) -> (Seen, Vec<Held<'t>>) {
+        let incomplete = tables.incomplete.clone();
+        let tables = &tables.tables;
+        // One pass over each object's strings finds whether it names any.
+        let Ok(finder) = aho_corasick::AhoCorasick::new(names.iter()) else {
+            let seen = Seen {
+                incomplete: Some("the names to look for".into()),
+                ..Seen::default()
+            };
+            return (seen, Vec::new());
+        };
+        let found: Vec<Found> = (tables.par_iter())
+            .map(|table| {
                 let (mut used, mut defined) = (Vec::new(), Vec::new());
-                let Some(elf) = Elf::parse(member.data) else {
-                    return (used, defined, member.data.starts_with(b"\x7fELF"));
-                };
-                let Some(table) =
-                    (0..elf.sections.len()).find(|&i| elf.sections[i].kind == SHT_SYMTAB)
-                else {
-                    return (used, defined, false);
-                };
-                // Most objects name none of the names: their strings say so.
-                let strings = (elf.sections.get(table))
-                    .and_then(|symtab| elf.bytes(symtab.link as usize))
-                    .unwrap_or_default();
-                if !finders.iter().any(|finder| finder.find(strings).is_some()) {
+                if skip.contains(&(table.member.data.as_ptr() as usize))
+                    || !finder.is_match(table.strtab)
+                {
                     return (used, defined, false);
                 }
-                let Some(symbols) = elf.symbols(table) else {
-                    return (used, defined, true);
-                };
-                for symbol in symbols {
+                let count = table.symtab.len() / SYMBOL_SIZE;
+                for index in table.first_global.min(count)..count {
+                    let Some(symbol) = Symbol::read(table.symtab, index * SYMBOL_SIZE) else {
+                        return (used, defined, true);
+                    };
                     if symbol.binding() == STB_LOCAL {
                         continue;
                     }
-                    let Some(name) = elf
-                        .symbol_name(table, symbol)
-                        .filter(|n| names.contains(*n))
+                    let Some(name) =
+                        string(table.strtab, symbol.name).filter(|n| names.contains(*n))
                     else {
                         continue;
                     };
                     if symbol.shndx == u32::from(SHN_UNDEF) {
                         used.push(name.to_vec());
-                    } else if symbol.in_section() {
+                    } else {
                         defined.push(name.to_vec());
                     }
                 }
                 (used, defined, false)
             })
             .collect();
+        let objects: Vec<&Member<'_>> = tables.iter().map(|t| &t.member).collect();
         let mut seen = Seen {
             incomplete,
             ..Seen::default()
         };
         let mut held = Vec::new();
-        for ((used, defined, unreadable), member) in found.into_iter().zip(&objects) {
+        for ((used, defined, unreadable), member) in found.into_iter().zip(objects) {
             if unreadable {
                 seen.incomplete = Some(format!("{:?}", member.name));
             }
@@ -244,17 +292,17 @@ impl<'l, 'c> Shelf<'l, 'c> {
             if defined.is_empty() {
                 continue;
             }
-            let index = key.map(|key| {
-                held.push(Held {
-                    key,
-                    data: member.data,
-                });
-                held.len() - 1
+            let selected = key.is_some();
+            held.push(Held {
+                key: key.unwrap_or_else(|| self.key(member)),
+                selected,
+                data: member.data,
             });
+            let index = held.len() - 1;
             for name in defined {
                 // A selected definition wins over an unselected one.
                 let slot = seen.defined.entry(name).or_insert(index);
-                if slot.is_none() {
+                if !held[*slot].selected && selected {
                     *slot = index;
                 }
             }

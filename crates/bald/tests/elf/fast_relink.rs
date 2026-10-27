@@ -2156,12 +2156,14 @@ fn rebuilt_archives_patch_members_and_reject_selection_changes() {
         pack(true);
         assert_verdict(&link(false).1, "full");
         // An unselected member's body cannot change selection; its
-        // definitions can.
+        // definitions can, which the in-place patch refuses. In an rlib the
+        // re-placing patch sees that nothing needs the new name: the image
+        // stays a fresh link's.
         for (source, verdict) in [
             (".global unused\n.text\nunused: nop; ret\n", "patch"),
             (
                 ".global unused\n.global extra\n.text\nunused: nop; ret\nextra: ret\n",
-                "full",
+                "null",
             ),
         ] {
             std::fs::write(t.path("unused.s"), source).unwrap();

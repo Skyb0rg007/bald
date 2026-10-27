@@ -4,7 +4,7 @@
 
 use bald_elf_archive_patch::{archive_blob, member_unchanged, regular_members};
 use bald_elf_archive_units::RecordedKeys;
-use bald_elf_replace_elf::{SYMBOL_SIZE, Symbol, span, string};
+use bald_elf_replace_elf::{SYMBOL_SIZE, Symbol, span, string, symbol_tables};
 use bald_elf_replace_image::Image;
 use bald_elf_replace_object::Object;
 use bald_elf_replace_plan::{Old, Pinned};
@@ -15,7 +15,11 @@ use bald_elf_types::{
 use bald_fast_relink_plan::{ChangedInput, ForeignChanges};
 use bald_input_cache_format::Loaded;
 use bald_input_cache_patch::PatchCandidate;
-use rustc_hash::FxHashMap;
+use rayon::prelude::*;
+use rustc_hash::{FxHashMap, FxHashSet};
+
+/// The changed objects, and the members found unchanged with their hashes.
+pub type Found<'a> = (Vec<Input<'a>>, Vec<(String, u64)>);
 
 /// A changed object of a changed input.
 pub struct Input<'a> {
@@ -26,7 +30,7 @@ pub struct Input<'a> {
     pub old: Old,
 }
 
-pub(crate) fn stable(key: &str) -> String {
+pub fn stable(key: &str) -> String {
     match key.strip_suffix(')').and_then(|head| head.split_once('(')) {
         Some((archive, member)) => format!(
             "{}({})",
@@ -37,7 +41,7 @@ pub(crate) fn stable(key: &str) -> String {
     }
 }
 
-pub(crate) fn from_state(state: &State, key: &str) -> Option<Old> {
+pub fn from_state(state: &State, key: &str) -> Option<Old> {
     let record = state.objects.iter().find(|o| o.key == key)?;
     let mut old = Old {
         ranges: record.ranges.clone(),
@@ -61,7 +65,7 @@ pub(crate) fn from_state(state: &State, key: &str) -> Option<Old> {
 
 /// Where the full link put the object the cache records as `key`. With the
 /// object, which is unchanged, also where each of its sections is.
-pub(crate) fn from_cache(
+pub fn from_cache(
     loaded: &Loaded<'_>,
     image: &Image<'_>,
     state: Option<&State>,
@@ -187,6 +191,71 @@ pub(crate) fn from_cache(
     Ok(old)
 }
 
+/// What a changed archive's member is.
+enum Verdict<'a> {
+    /// What the image has, as the state or its hash knew.
+    Same,
+    /// What the image has, which the cache's proof showed: its key and hash.
+    Unchanged(String, u64),
+    Changed(String, u64, &'a [u8], Origin),
+}
+
+/// Where a changed member is now: placed by a patch (its state key), or as
+/// the full link put it (its cache key).
+enum Origin {
+    Placed(String),
+    Recorded(String),
+}
+
+/// The members of rlib `archive` the image has that `members` lacks, as
+/// objects that define nothing.
+fn removed(
+    loaded: &Loaded<'_>,
+    image: &Image<'_>,
+    state: Option<&State>,
+    archive: &str,
+    members: &[(&str, &[u8])],
+) -> Result<Vec<Input<'static>>, String> {
+    let now: FxHashSet<String> = (members.iter())
+        .map(|(name, _)| stable(&format!("{archive}({name})")))
+        .collect();
+    let prefix = format!("{archive}(");
+    let stable_prefix = format!("{}(", stable(archive));
+    let mut gone = Vec::new();
+    let mut seen = FxHashSet::default();
+    if let Some(state) = state {
+        for record in &state.objects {
+            if record.key.starts_with(&stable_prefix) && !now.contains(&record.key) {
+                seen.insert(record.key.clone());
+                let old = from_state(state, &record.key).ok_or("no state record")?;
+                gone.push((record.key.clone(), old));
+            }
+        }
+    }
+    for key in loaded.index.keys() {
+        let Some(key) = std::str::from_utf8(key)
+            .ok()
+            .filter(|k| k.starts_with(&prefix))
+        else {
+            continue;
+        };
+        let unit = stable(key);
+        if now.contains(&unit) || !seen.insert(unit.clone()) {
+            continue;
+        }
+        gone.push((unit, from_cache(loaded, image, state, key, None)?));
+    }
+    Ok(gone
+        .into_iter()
+        .map(|(key, old)| Input {
+            key,
+            hash: 0,
+            data: bald_elf_replace_object::empty(),
+            old: changed(old),
+        })
+        .collect())
+}
+
 /// `old` for an object that changed: it is laid out again in full.
 fn changed(old: Old) -> Old {
     Old {
@@ -210,15 +279,25 @@ fn candidate(input: &ChangedInput) -> PatchCandidate<'_> {
     }
 }
 
-/// The objects of `changes` that changed, with where each is now.
+/// The objects of `changes` that changed, with where each is now; and the
+/// archive members found to hold what the image has, with their hashes.
 pub fn changed_objects<'a>(
     loaded: &Loaded<'_>,
     data: &[u8],
     state: Option<&State>,
     changes: &'a ForeignChanges,
-) -> Result<Vec<Input<'a>>, String> {
+) -> Result<Found<'a>, String> {
     let image = Image::parse(data)?;
     let mut found = Vec::new();
+    let imports = image.import_names();
+    let known: FxHashMap<&str, u64> = (state.iter().flat_map(|s| &s.unchanged))
+        .map(|(key, hash)| (key.as_str(), *hash))
+        .collect();
+    let mut verified = Vec::new();
+    let records: FxHashMap<&str, &bald_elf_replace_state::Object> =
+        (state.iter().flat_map(|s| &s.objects))
+            .map(|o| (o.key.as_str(), o))
+            .collect();
     let hash = bald_input_fingerprint::probe_hash;
     for input in &changes.files {
         let bytes: &'a [u8] = input.data;
@@ -237,54 +316,100 @@ pub fn changed_objects<'a>(
             continue;
         }
         let keys = RecordedKeys::new(loaded, &input.cache_path);
-        let placed =
-            |key: &str| state.is_some_and(|s| s.objects.iter().any(|o| o.key == stable(key)));
-        // The members a full link would select are the ones it did.
-        let recorded_blob = loaded
-            .index
-            .get(input.cache_path.as_bytes())
-            .map(|entry| entry.patch)
-            .ok_or("a changed archive is not one the cache recorded")?;
-        let blob = archive_blob(&input.cache_path, bytes, |key| {
-            keys.get(key).is_some() || placed(key)
-        })
-        .ok_or("a changed archive is malformed")?;
-        if blob != recorded_blob {
-            return Err(
-                "an archive's membership, or what an unselected member defines, changed".into(),
-            );
+        let members = regular_members(bytes).ok_or("a changed archive is malformed")?;
+        // rustc gives a crate's items to codegen units as it sees fit: an
+        // rlib's members may come and go. A member that went defines
+        // nothing now; one that came is selected when something needs it.
+        if members.iter().any(|&(name, _)| name == "lib.rmeta") {
+            found.extend(removed(loaded, &image, state, &input.cache_path, &members)?);
+            // A member the link did not select is selected for a name the
+            // image takes from a shared library, if it now defines one.
+            let unselected = (members.iter())
+                .filter(|(name, _)| keys.get(&format!("{}({name})", input.cache_path)).is_none());
+            for (_, member) in unselected {
+                let Some((symtab, strtab, first_global)) = symbol_tables(member) else {
+                    continue;
+                };
+                let imported = (first_global..symtab.len() / SYMBOL_SIZE)
+                    .filter_map(|i| Symbol::read(symtab, i * SYMBOL_SIZE))
+                    .filter(|symbol| symbol.in_section())
+                    .filter_map(|symbol| string(strtab, symbol.name))
+                    .find(|name| imports.contains(name));
+                if let Some(name) = imported {
+                    return Err(format!(
+                        "an archive member the link did not select defines {}, which the image imports",
+                        String::from_utf8_lossy(name)
+                    ));
+                }
+            }
+        } else {
+            // The members a full link would select are the ones it did.
+            let recorded_blob = (loaded.index.get(input.cache_path.as_bytes()))
+                .map(|entry| entry.patch)
+                .ok_or("a changed archive is not one the cache recorded")?;
+            let blob = archive_blob(&input.cache_path, bytes, |key| {
+                keys.get(key).is_some() || records.contains_key(stable(key).as_str())
+            })
+            .ok_or("a changed archive is malformed")?;
+            if blob != recorded_blob {
+                return Err(
+                    "an archive's membership, or what an unselected member defines, changed".into(),
+                );
+            }
         }
         let candidate = candidate(input);
-        for (name, member) in regular_members(bytes).ok_or("a changed archive is malformed")? {
-            let now = format!("{}({name})", input.cache_path);
-            let key = stable(&now);
-            let digest = hash(member);
-            if let Some(record) = state.and_then(|s| s.objects.iter().find(|o| o.key == key)) {
-                if record.hash != digest {
-                    found.push(Input {
-                        key: key.clone(),
-                        hash: digest,
-                        data: member,
-                        old: changed(
-                            from_state(state.ok_or("no state")?, &key).ok_or("no state record")?,
-                        ),
-                    });
+        // Which members changed, and where each was: a placed member by its
+        // hash, a recorded one by the cache's proof.
+        let verdicts: Vec<Verdict<'_>> = (members.par_iter())
+            .map(|&(name, member)| {
+                let now = format!("{}({name})", input.cache_path);
+                let key = stable(&now);
+                if let Some(record) = records.get(key.as_str()) {
+                    let digest = hash(member);
+                    if record.hash == digest {
+                        return Verdict::Same;
+                    }
+                    return Verdict::Changed(key.clone(), digest, member, Origin::Placed(key));
                 }
-                continue;
+                let Some(recorded) = keys.get(&now) else {
+                    return Verdict::Same; // a member the full link did not select
+                };
+                // A member a patch found unchanged before is unchanged while
+                // its bytes are: the costlier proof only for the others.
+                let digest = hash(member);
+                if known.get(key.as_str()) == Some(&digest) {
+                    return Verdict::Same;
+                }
+                if member_unchanged(loaded, data, &candidate, &recorded, member) {
+                    return Verdict::Unchanged(key, digest);
+                }
+                Verdict::Changed(key, digest, member, Origin::Recorded(recorded))
+            })
+            .collect();
+        let mut changes = Vec::new();
+        for verdict in verdicts {
+            match verdict {
+                Verdict::Same => {}
+                Verdict::Unchanged(key, digest) => verified.push((key, digest)),
+                Verdict::Changed(key, digest, member, origin) => {
+                    changes.push((key, digest, member, origin))
+                }
             }
-            let Some(recorded) = keys.get(&now) else {
-                continue; // a member the full link did not select
+        }
+        for (key, digest, member, origin) in changes {
+            let old = match origin {
+                Origin::Placed(key) => {
+                    changed(from_state(state.ok_or("no state")?, &key).ok_or("no state record")?)
+                }
+                Origin::Recorded(key) => from_cache(loaded, &image, state, &key, None)?,
             };
-            if member_unchanged(loaded, data, &candidate, &recorded, member) {
-                continue;
-            }
             found.push(Input {
                 key,
                 hash: digest,
                 data: member,
-                old: from_cache(loaded, &image, state, &recorded, None)?,
+                old,
             });
         }
     }
-    Ok(found)
+    Ok((found, verified))
 }

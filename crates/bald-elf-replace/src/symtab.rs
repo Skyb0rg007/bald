@@ -74,10 +74,11 @@ pub fn rewrite(
             let value = if local {
                 base + symbol.value
             } else {
-                match plan.defined[k].get(name) {
-                    Some(pinned) => pinned.address,
-                    None => base + symbol.value,
-                }
+                // A weak copy that lost names nothing: the winner's entry stays.
+                let Some(pinned) = plan.defined[k].get(name) else {
+                    continue;
+                };
+                pinned.address
             };
             let offset = u32::try_from(strtab.len()).map_err(|_| ".strtab is too large")?;
             strtab.extend_from_slice(name);

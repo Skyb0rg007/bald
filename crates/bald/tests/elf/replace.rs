@@ -333,6 +333,55 @@ fn names_keep_their_addresses_across_changed_objects() {
     assert_runs_like_fresh(&t, &inputs, &log, "replace");
 }
 
+/// An rlib's codegen units come and go as rustc partitions a crate: a
+/// function moves from a unit that goes to one that comes, and another unit
+/// starts calling a function in a unit the link had not selected.
+#[test]
+fn rlib_members_that_come_and_go_are_re_placed() {
+    if !elf_x86_64_host() {
+        return;
+    }
+    let mut t = TestDir::new();
+    let main = t.obj(
+        "main.c",
+        "#include <stdio.h>\nint f(int);\nint g(int);\nint (*kept)(int) = f;\n\
+         int main(int c, char **v) { printf(\"%d %d %d\\n\", f(c), g(c), kept(c) + (kept == f)); return 0; }\n",
+        FLAGS,
+    );
+    let rmeta = t.obj("rmeta.c", "", FLAGS);
+    std::fs::copy(rmeta, t.path("lib.rmeta")).unwrap();
+    let archive = t.path("libcrate.rlib");
+    let pack = |t: &TestDir, members: &[&str]| {
+        let _ = std::fs::remove_file(&archive);
+        let mut command = Command::new("ar");
+        command.arg("rcs").arg(&archive);
+        for member in members {
+            command.arg(t.path(member));
+        }
+        output_ok(&mut command, "pack the rlib");
+    };
+    t.obj("a.c", "int f(int x) { return x * 5; }\n", FLAGS);
+    t.obj("b.c", "int g(int x) { return x + 7; }\n", FLAGS);
+    pack(&t, &["lib.rmeta", "a.o", "b.o"]);
+    let inputs = [main, archive.clone()];
+    assert_eq!(route(&link(&t, &inputs, false).1), "full");
+    // `f` moves to a new unit, its body edited.
+    t.obj("c.c", "int f(int x) { return x * 6 + 1; }\n", FLAGS);
+    pack(&t, &["lib.rmeta", "b.o", "c.o"]);
+    let (_, log) = link(&t, &inputs, false);
+    assert_runs_like_fresh(&t, &inputs, &log, "replace");
+    // `g` calls a function only a new unit defines.
+    t.obj(
+        "b.c",
+        "int h(int);\nint g(int x) { return h(x) + 7; }\n",
+        FLAGS,
+    );
+    t.obj("d.c", "int h(int x) { return x * x; }\n", FLAGS);
+    pack(&t, &["lib.rmeta", "b.o", "c.o", "d.o"]);
+    let (_, log) = link(&t, &inputs, false);
+    assert_runs_like_fresh(&t, &inputs, &log, "replace");
+}
+
 #[test]
 fn edited_archive_members_are_re_placed() {
     if !elf_x86_64_host() {

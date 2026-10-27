@@ -39,6 +39,11 @@ full. Later patches append to the same segments.
 The image's other loaded bytes stay where they are. Unchanged objects are
 never touched, so every address they use stays valid.
 
+The full link also leaves room in the file after each debug section: half
+its size plus 64 KiB, as a hole. A patch appends to a debug section there
+while it fits, rather than moving it. A reused output's room is punched out
+rather than written with zeros.
+
 ## The rule that keeps it local
 
 * A changed object's global definitions that the image already had are
@@ -65,9 +70,14 @@ never touched, so every address they use stays valid.
   `--gc-sections`, such as a library function first called by the edit or a
   generic instantiation another crate shares. Such an object keeps everything
   the image has of it where it is; the patch adds only the sections the
-  changed objects reach, and what they reach in turn. A name only an
-  unselected archive member defines, or a new import, links in full, as does
-  adding writable data to an unchanged object.
+  changed objects reach, and what they reach in turn. A name an archive
+  member the link did not select defines selects it, laid out whole, as a
+  full link would; a weak reference selects nothing. A new import links in
+  full, as does adding writable data to an unchanged object.
+* rustc hands a crate's items to codegen units as it sees fit, so an rlib's
+  members come and go between builds. A member that went is a changed
+  object that now defines nothing; one that came is an unselected member.
+  A function moving from one to the other keeps its address.
 * With `--gc-sections`, the live sections are the ones reachable from the
   pinned globals' definitions, across all the objects the patch lays out.
   Unwind records and exception tables of live functions are live.
@@ -90,12 +100,15 @@ never touched, so every address they use stays valid.
 * **Symbol tables.** `.symtab` and `.strtab` are rewritten at the end of the
   file. Changed objects' symbols are replaced, and pinned names keep their
   canonical address.
-* **Debug sections.** Each debug section a patch adds to moves once to the
-  end of the file, with room to grow. The changed objects' contributions are
-  appended there and relocated. Their old compile units become empty units,
-  and their old address-range sets become empty sets, so a debugger sees one
-  description of each function. An image without a debug section a changed
-  object adds to links in full.
+* **Debug sections.** The changed objects' contributions are appended to
+  each debug section they add to, in the room after it, and relocated. A
+  section whose room runs out moves to the end of the file, with room to
+  grow. The objects' old compile units become empty units, and their old
+  address-range sets become empty sets, so a debugger sees one description
+  of each function. An image without a debug section a changed object adds
+  to links in full. Sections a patch adds from an unchanged object get no
+  debug information: the object's compile unit, which the image already
+  has, does not describe them.
 * **Section headers** are rewritten at the end of the file, with entries for
   the patch segments' contents.
 * **The build ID** is recomputed over the finished file.

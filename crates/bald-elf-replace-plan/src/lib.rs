@@ -158,6 +158,19 @@ pub fn plan(
     areas: &mut Areas,
     options: &Options,
 ) -> Result<Plan, String> {
+    // A full link reads unwind records from sections named after
+    // `.eh_frame` too; a patch knows only `.eh_frame` itself.
+    for (object, _) in objects {
+        if let Some(i) = (0..object.elf.sections.len()).find(|&i| {
+            let name = object.section_name(i);
+            name.starts_with(b".eh_frame") && name != b".eh_frame" && object.allocated(i)
+        }) {
+            return Err(format!(
+                "{} holds unwind records a patch does not read",
+                String::from_utf8_lossy(object.section_name(i))
+            ));
+        }
+    }
     let names = names_of(objects);
     // A name several objects define binds to one of them, which the image
     // does not record: a changed object defining or using it links in full.
@@ -400,8 +413,9 @@ fn definitions_of<'o>(
             if !in_old(other.value) {
                 if symbol.binding() != STB_WEAK {
                     return Err(format!(
-                        "{} is defined by another object too",
-                        String::from_utf8_lossy(name)
+                        "{} is defined by another object too, at {:#x}",
+                        String::from_utf8_lossy(name),
+                        other.value
                     ));
                 }
                 // A weak copy that loses: the name stays its definer's.

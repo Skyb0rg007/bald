@@ -132,11 +132,35 @@ fn fde_search_table_dependencies_survive_body_patches() {
             std::fs::write(&object, &bytes).unwrap();
             let (image, output) = t.link(&flags);
             assert!(output.status.success(), "{:?}", output);
-            if !unrelocated_pc && value == 2 {
+            // After a re-placing patch only re-placing patches apply.
+            let replaced = String::from_utf8_lossy(&output.stderr).contains("replace-link");
+            if !unrelocated_pc && value == 2 && !replaced {
                 assert_verdict(&output, "patch");
             }
+            let fresh = link_image(&t, "fresh", &flags, UNCACHED);
+            if replaced {
+                // A re-placed image matches a fresh one in behaviour: it runs,
+                // and its live FDE covers the edited range.
+                assert_eq!(run(&image).status.code(), Some(0));
+                let covers = |dump: String| {
+                    dump.lines().any(|line| {
+                        line.contains(" FDE ")
+                            && line.split("pc=").nth(1).and_then(|range| {
+                                // `a..b` (GNU) or `a...b` (LLVM).
+                                let (from, to) =
+                                    range.split_whitespace().next()?.split_once("..")?;
+                                let to = to.trim_start_matches('.');
+                                let at = |hex: &str| u64::from_str_radix(hex, 16).ok();
+                                Some(at(to)? - at(from)? == u64::from(value))
+                            }) == Some(true)
+                    })
+                };
+                let dump = readelf_ok(&["--debug-dump=frames"], &image);
+                assert!(covers(dump.clone()), "{value}: {dump}");
+                continue;
+            }
             assert!(
-                std::fs::read(image).unwrap() == link_image(&t, "fresh", &flags, UNCACHED),
+                std::fs::read(image).unwrap() == fresh,
                 "stale FDE search table: {}",
                 String::from_utf8_lossy(&output.stderr)
             );

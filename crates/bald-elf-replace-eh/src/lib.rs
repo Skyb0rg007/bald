@@ -264,7 +264,11 @@ pub fn select(
     live: &dyn Fn(usize) -> bool,
 ) -> Result<Selected, String> {
     let frames = parse(data)?;
-    let by_offset: FxHashMap<u64, &Rela> = relocations.iter().map(|r| (r.offset, r)).collect();
+    // `R_X86_64_NONE` relocates nothing.
+    let by_offset: FxHashMap<u64, &Rela> = (relocations.iter())
+        .filter(|r| r.kind != 0)
+        .map(|r| (r.offset, r))
+        .collect();
     let mut selected = Selected {
         bytes: Vec::new(),
         relocations: Vec::new(),
@@ -286,10 +290,12 @@ pub fn select(
         at
     };
     for fde in &frames.fdes {
-        let Some(function) = by_offset
-            .get(&(fde.begin as u64))
-            .and_then(|r| section_of(r))
-        else {
+        // A full link keeps an FDE whose initial location is a constant;
+        // nothing ties it to a function a patch places.
+        let Some(rela) = by_offset.get(&(fde.begin as u64)) else {
+            return Err("an FDE's initial location is not relocated".into());
+        };
+        let Some(function) = section_of(rela) else {
             continue; // an FDE of a discarded function
         };
         if !live(function) {

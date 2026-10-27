@@ -9,7 +9,7 @@ use rustc_hash::FxHashMap;
 pub struct RecordedKeys<'a, 'b> {
     loaded: &'b Loaded<'a>,
     archive: &'b str,
-    units: std::cell::OnceCell<FxHashMap<String, Option<String>>>,
+    units: std::sync::OnceLock<FxHashMap<String, Option<String>>>,
 }
 
 impl<'a, 'b> RecordedKeys<'a, 'b> {
@@ -17,7 +17,7 @@ impl<'a, 'b> RecordedKeys<'a, 'b> {
         Self {
             loaded,
             archive,
-            units: std::cell::OnceCell::new(),
+            units: std::sync::OnceLock::new(),
         }
     }
 
@@ -60,4 +60,41 @@ fn recorded_units(loaded: &Loaded<'_>, archive: &str) -> FxHashMap<String, Optio
             .or_insert_with(|| Some(key.to_owned()));
     }
     units
+}
+
+/// Every archive's recorded member keys by unit key, read in one pass over
+/// the cache's index: for looking up the members of many archives.
+pub struct AllRecordedKeys<'a, 'b> {
+    loaded: &'b Loaded<'a>,
+    units: FxHashMap<&'b str, FxHashMap<String, Option<String>>>,
+}
+
+impl<'a, 'b> AllRecordedKeys<'a, 'b> {
+    pub fn new(loaded: &'b Loaded<'a>) -> Self {
+        let mut units: FxHashMap<&'b str, FxHashMap<String, Option<String>>> = FxHashMap::default();
+        for key in loaded.index.keys() {
+            let Some(key) = std::str::from_utf8(key).ok() else {
+                continue;
+            };
+            let Some((archive, _)) = key.strip_suffix(')').and_then(|k| k.rsplit_once('(')) else {
+                continue;
+            };
+            units
+                .entry(archive)
+                .or_default()
+                .entry(unit_key(key).into_owned())
+                .and_modify(|seen| *seen = None)
+                .or_insert_with(|| Some(key.to_owned()));
+        }
+        Self { loaded, units }
+    }
+
+    /// As [`RecordedKeys::get`], for a member key `archive(member)`.
+    pub fn get(&self, key: &str) -> Option<String> {
+        if self.loaded.index.contains_key(key.as_bytes()) {
+            return Some(key.to_owned());
+        }
+        let (archive, _) = key.strip_suffix(')')?.rsplit_once('(')?;
+        self.units.get(archive)?.get(&*unit_key(key))?.clone()
+    }
 }

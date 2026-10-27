@@ -9,6 +9,7 @@ edition.workspace = true
 
 [dependencies]
 bald-address-domains = { path = "../bald-address-domains" }
+bald-layout-debug-slack = { path = "../bald-layout-debug-slack" }
 bald-script-early = { path = "../bald-script-early" }
 bald-relink-reuse = { path = "../bald-relink-reuse" }
 bald-layout-builtin-reuse = { path = "../bald-layout-builtin-reuse" }

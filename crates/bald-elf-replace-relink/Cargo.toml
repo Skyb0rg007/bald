@@ -16,6 +16,7 @@ bald-elf-replace = { path = "../bald-elf-replace" }
 bald-elf-replace-elf = { path = "../bald-elf-replace-elf" }
 bald-elf-replace-image = { path = "../bald-elf-replace-image" }
 bald-elf-replace-object = { path = "../bald-elf-replace-object" }
+bald-elf-replace-old = { path = "../bald-elf-replace-old" }
 bald-elf-replace-plan = { path = "../bald-elf-replace-plan" }
 bald-elf-replace-state = { path = "../bald-elf-replace-state" }
 bald-elf-types = { path = "../bald-elf-types" }
@@ -34,7 +35,7 @@ bald-output-io = { path = "../bald-output-io" }
 bald-output-patch = { path = "../bald-output-patch" }
 bald-rustc-unit-name = { path = "../bald-rustc-unit-name" }
 bald-timing = { path = "../bald-timing" }
-memchr.workspace = true
+aho-corasick.workspace = true
 memmap2.workspace = true
 rayon.workspace = true
 rustc-hash.workspace = true

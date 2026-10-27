@@ -860,6 +860,10 @@ pub fn prepare<'link>(
             script_fills,
         )?,
     };
+    let file_data_end = match opts.incremental && opts.script.is_none() {
+        true => bald_layout_debug_slack::add(&mut outsecs, &order, file_data_end),
+        false => file_data_end,
+    };
     let base = headers_addr.unwrap_or(base);
     if let Some(physical) = opts.control.physical_image_base {
         user_placement::apply_physical_image_base(physical, page, &mut segments, &mut outsecs);

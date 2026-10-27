@@ -8,8 +8,8 @@ use bald_elf_replace_elf::{Writes, span};
 use bald_elf_replace_image::Image;
 use bald_elf_replace_object::Object;
 use bald_elf_replace_plan::{Old, Plan};
-use bald_elf_replace_state::State;
-use bald_elf_types::{SHF_COMPRESSED, SHT_NOBITS, STB_LOCAL};
+use bald_elf_replace_state::{Region, State};
+use bald_elf_types::{PT_TLS, SHF_ALLOC, SHF_COMPRESSED, SHT_NOBITS, STB_LOCAL};
 
 /// The sections whose old contributions a patch empties, which the state
 /// records.
@@ -18,14 +18,17 @@ const RECORDED: [&[u8]; 2] = [b".debug_info", b".debug_aranges"];
 /// An object's contributions to debug sections: section, offset in it, size.
 pub type Contributions = Vec<(Vec<u8>, u64, u64)>;
 
-/// Room a moved debug section has to grow, past a quarter of its size.
-const SLACK: u64 = 1 << 20;
+/// Room a moved debug section has to grow, past three quarters of its size.
+const SLACK: u64 = 1 << 18;
 
 /// An output debug section a patch changes.
 struct Output<'n> {
     name: &'n [u8],
     /// Its bytes now: file offset, size.
     from: (u64, u64),
+    /// For a section the full link placed, the bytes free after it in the
+    /// file: an `--incremental` link leaves room there.
+    room: u64,
     /// Its size once the patch appended to it.
     size: u64,
     /// Its file offset after the patch.
@@ -46,18 +49,27 @@ fn output<'n>(
     if let Some(i) = outputs.iter().position(|o| o.name == name) {
         return Ok(i);
     }
-    let from = match state.regions.iter().find(|r| r.name == name) {
-        Some(region) => (region.offset, region.size),
+    let (from, room) = match state.regions.iter().find(|r| r.name == name) {
+        Some(region) => ((region.offset, region.size), 0),
         None => {
             let index = (image.elf.find(name))
                 .ok_or_else(|| format!("the image has no {} to add to", lossy(name)))?;
             let section = image.elf.sections[index];
-            (section.offset, section.size)
+            let end = section.offset + section.size;
+            // Up to the next thing in the file.
+            let next = (image.elf.sections.iter())
+                .filter(|s| s.kind != SHT_NOBITS && s.size != 0 && s.offset >= end)
+                .map(|s| s.offset)
+                .chain([image.elf.header.shoff].into_iter().filter(|&at| at >= end))
+                .min()
+                .unwrap_or(end);
+            ((section.offset, section.size), next - end)
         }
     };
     outputs.push(Output {
         name,
         from,
+        room,
         size: from.1,
         offset: from.0,
     });
@@ -90,9 +102,12 @@ pub fn rewrite(
         for i in (0..object.elf.sections.len()).filter(|_| old.present.is_none()) {
             let name = object.section_name(i);
             let section = object.elf.sections[i];
+            // An allocated one (rustc's `.debug_gdb_scripts`) is laid out
+            // as data.
             if !(name.starts_with(b".debug") || name.starts_with(b".zdebug"))
                 || section.size == 0
                 || section.kind == SHT_NOBITS
+                || section.flags & SHF_ALLOC != 0
             {
                 continue;
             }
@@ -140,7 +155,20 @@ pub fn rewrite(
     }
     for output in &mut outputs {
         let existed = state.regions.iter().any(|r| r.name == output.name);
-        let (offset, moved) = state.make_room(output.name, output.size, SLACK);
+        // Where the full link left room, the section grows where it is.
+        if !existed && output.size <= output.from.1 + output.room {
+            state.regions.push(Region {
+                name: output.name.to_vec(),
+                offset: output.from.0,
+                size: output.size,
+                capacity: output.from.1 + output.room,
+                origin: output.from.0,
+                origin_size: output.from.1,
+            });
+            continue;
+        }
+        // Each patch appends whole contributions: room for many, as a hole.
+        let (offset, moved) = state.make_room(output.name, output.size, output.size / 2 + SLACK);
         if !existed && let Some(region) = state.regions.last_mut() {
             (region.origin, region.origin_size) = output.from;
         }
@@ -173,6 +201,9 @@ pub fn rewrite(
             writes.put(outputs[o].offset + at, bytes);
         }
     }
+    let tls = (image.elf.segments.iter())
+        .find(|s| s.kind == PT_TLS)
+        .map(|s| s.vaddr);
     let mut recorded = Vec::with_capacity(objects.len());
     for (k, (object, _)) in objects.iter().enumerate() {
         let laid = &plan.objects[k];
@@ -202,7 +233,7 @@ pub fn rewrite(
             let mut bytes = (object.elf.bytes(i))
                 .ok_or("a debug section is malformed")?
                 .to_vec();
-            relocate(object, i, &mut bytes, &resolve)?;
+            relocate(object, i, &mut bytes, &resolve, tls)?;
             let name = object.section_name(i);
             if RECORDED.contains(&name) {
                 own.push((name.to_vec(), start, bytes.len() as u64));

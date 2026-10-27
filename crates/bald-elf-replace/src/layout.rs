@@ -52,16 +52,17 @@ pub fn first(image: &Image<'_>, generation: [u8; 16], file_len: u64) -> State {
         align(file_len, page),
     );
     let text = section_size(image, b".text");
-    let code = at.take((text / 4).max(4 * MIB), page);
+    // An object without function sections moves its whole text.
+    let code = at.take((text / 2).max(2 * MIB), page);
     // The read-only segment: the moved tables, then constants.
     let start = (at.0, at.1);
-    let eh_frame = at.take(section_size(image, b".eh_frame") * 2 + MIB, 16);
-    let eh_frame_hdr = at.take(section_size(image, b".eh_frame_hdr") * 2 + MIB / 4, 16);
-    let rela_dyn = at.take(section_size(image, b".rela.dyn") * 2 + MIB / 4, 16);
-    let constants = at.take((section_size(image, b".rodata") / 4).max(4 * MIB), 16);
+    let eh_frame = at.take(section_size(image, b".eh_frame") * 2 + MIB / 4, 16);
+    let eh_frame_hdr = at.take(section_size(image, b".eh_frame_hdr") * 2 + MIB / 16, 16);
+    let rela_dyn = at.take(section_size(image, b".rela.dyn") * 2 + MIB / 16, 16);
+    let constants = at.take((section_size(image, b".rodata") / 4).max(MIB), 16);
     let read_only = align(at.0 - start.0, page);
     at = At(start.0 + read_only, start.1 + read_only);
-    let data = at.take((section_size(image, b".data") / 4).max(MIB), page);
+    let data = at.take((section_size(image, b".data") / 4).max(MIB / 4), page);
     State {
         generation,
         output_size: file_len,
@@ -81,6 +82,7 @@ pub fn first(image: &Image<'_>, generation: [u8; 16], file_len: u64) -> State {
         original_symbols: original_symbols(image),
         empty_abbreviations: None,
         objects: Vec::new(),
+        unchanged: Vec::new(),
     }
 }
 

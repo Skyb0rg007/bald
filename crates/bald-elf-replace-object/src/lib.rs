@@ -5,7 +5,7 @@
 use bald_elf_replace_elf::{Elf, Rela, Symbol, u32_at};
 use bald_elf_types::{
     EM_X86_64, ET_REL, SHF_ALLOC, SHT_FINI_ARRAY, SHT_GROUP, SHT_INIT_ARRAY, SHT_NOTE,
-    SHT_PREINIT_ARRAY, SHT_REL, SHT_RELA, SHT_SYMTAB, STT_SECTION,
+    SHT_PREINIT_ARRAY, SHT_REL, SHT_RELA, SHT_STRTAB, SHT_SYMTAB, STT_SECTION,
 };
 
 pub struct Object<'a> {
@@ -24,6 +24,49 @@ pub struct Group<'a> {
     pub signature: &'a [u8],
     pub comdat: bool,
     pub members: Vec<usize>,
+}
+
+/// An x86-64 relocatable object that holds and defines nothing: what an
+/// archive member that went away is now.
+pub fn empty() -> &'static [u8] {
+    static EMPTY: std::sync::LazyLock<Vec<u8>> = std::sync::LazyLock::new(|| {
+        let names = b"\0.symtab\0.strtab\0.shstrtab\0";
+        let mut out = vec![0u8; 64];
+        out[..7].copy_from_slice(&[0x7f, b'E', b'L', b'F', 2, 1, 1]);
+        out[16..18].copy_from_slice(&ET_REL.to_le_bytes());
+        out[18..20].copy_from_slice(&EM_X86_64.to_le_bytes());
+        out[20..24].copy_from_slice(&1u32.to_le_bytes());
+        out[52..54].copy_from_slice(&64u16.to_le_bytes());
+        out[58..60].copy_from_slice(&64u16.to_le_bytes());
+        out[60..62].copy_from_slice(&4u16.to_le_bytes());
+        out[62..64].copy_from_slice(&3u16.to_le_bytes());
+        // The null symbol, an empty string table, the section names.
+        out.extend_from_slice(&[0; 25]);
+        out.extend_from_slice(names);
+        out.resize(out.len().div_ceil(8) * 8, 0);
+        let shoff = out.len() as u64;
+        out[40..48].copy_from_slice(&shoff.to_le_bytes());
+        let sections: [(u32, u32, u64, u64, u32, u32, u64); 4] = [
+            (0, 0, 0, 0, 0, 0, 0),
+            (1, SHT_SYMTAB, 64, 24, 2, 1, 24),
+            (9, SHT_STRTAB, 88, 1, 0, 0, 0),
+            (17, SHT_STRTAB, 89, names.len() as u64, 0, 0, 0),
+        ];
+        for (name, kind, offset, size, link, info, entsize) in sections {
+            out.extend_from_slice(&name.to_le_bytes());
+            out.extend_from_slice(&kind.to_le_bytes());
+            out.extend_from_slice(&0u64.to_le_bytes());
+            out.extend_from_slice(&0u64.to_le_bytes());
+            out.extend_from_slice(&offset.to_le_bytes());
+            out.extend_from_slice(&size.to_le_bytes());
+            out.extend_from_slice(&link.to_le_bytes());
+            out.extend_from_slice(&info.to_le_bytes());
+            out.extend_from_slice(&1u64.to_le_bytes());
+            out.extend_from_slice(&entsize.to_le_bytes());
+        }
+        out
+    });
+    &EMPTY
 }
 
 impl<'a> Object<'a> {
@@ -179,5 +222,17 @@ impl<'a> Object<'a> {
             }
         }
         live
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_empty_object_defines_nothing() {
+        let object = Object::parse(empty()).unwrap();
+        assert_eq!(object.symbols.len(), 1);
+        assert_eq!(object.section_name(1), b".symtab");
     }
 }

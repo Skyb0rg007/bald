@@ -2065,6 +2065,29 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-elf-replace-old"
+version = "1.0.0"
+dependencies = [
+ "bald-elf-archive-patch",
+ "bald-elf-archive-units",
+ "bald-elf-replace-elf",
+ "bald-elf-replace-image",
+ "bald-elf-replace-object",
+ "bald-elf-replace-plan",
+ "bald-elf-replace-state",
+ "bald-elf-types",
+ "bald-fast-relink-plan",
+ "bald-input-cache-fingerprint",
+ "bald-input-cache-format",
+ "bald-input-cache-patch",
+ "bald-input-fingerprint",
+ "bald-input-name",
+ "bald-rayon",
+ "bald-rustc-unit-name",
+ "rustc-hash",
+]
+
+[[package]]
 name = "bald-elf-replace-plan"
 version = "1.0.0"
 dependencies = [
@@ -2081,6 +2104,7 @@ dependencies = [
 name = "bald-elf-replace-relink"
 version = "1.0.0"
 dependencies = [
+ "aho-corasick",
  "bald-args-common",
  "bald-args-elf",
  "bald-elf-archive-patch",
@@ -2089,6 +2113,7 @@ dependencies = [
  "bald-elf-replace-elf",
  "bald-elf-replace-image",
  "bald-elf-replace-object",
+ "bald-elf-replace-old",
  "bald-elf-replace-plan",
  "bald-elf-replace-state",
  "bald-elf-types",
@@ -2108,7 +2133,6 @@ dependencies = [
  "bald-rayon",
  "bald-rustc-unit-name",
  "bald-timing",
- "memchr",
  "memmap2",
  "rustc-hash",
 ]
@@ -3680,6 +3704,7 @@ dependencies = [
  "bald-layout-builtin-reuse",
  "bald-layout-builtin-segments",
  "bald-layout-control",
+ "bald-layout-debug-slack",
  "bald-layout-dyn",
  "bald-layout-emit-relocs",
  "bald-layout-merge-types",
@@ -4208,6 +4233,16 @@ version = "1.0.0"
 dependencies = [
  "anyhow",
  "bald-elf-types",
+]
+
+[[package]]
+name = "bald-layout-debug-slack"
+version = "1.0.0"
+dependencies = [
+ "bald-address-domains",
+ "bald-arithmetic",
+ "bald-elf-types",
+ "bald-layout-merge-types",
 ]
 
 [[package]]

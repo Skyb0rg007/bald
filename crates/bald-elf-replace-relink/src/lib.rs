@@ -2,13 +2,13 @@
 //! objects changed, where they are in the image now, and the commit.
 
 mod complete;
-mod old;
 mod unchanged;
 
 use bald_args_elf::{LinkArgs, OutputKind};
 use bald_elf_replace::{Changed, Options};
 use bald_elf_replace_object::Object;
 use bald_elf_replace_state::State;
+use bald_elf_types::SHF_TLS;
 use bald_fast_relink_plan::{FastRelinkMiss, FastVerdict, ForeignChanges, ForeignVerdict};
 use bald_input_cache_state::{CacheCommit, CacheRead};
 use bald_input_load::InputContext;
@@ -19,6 +19,34 @@ pub struct Attempt {
     changes: ForeignChanges,
     gc: bool,
     relax: bool,
+    /// Why the in-place patch declined, for `--stats`.
+    miss: FastRelinkMiss,
+    stats: bool,
+}
+
+/// Add `verified` to the members the state knows unchanged; a member a
+/// patch placed is its record's.
+fn remember(state: &mut State, verified: Vec<(String, u64)>) {
+    let placed: rustc_hash::FxHashSet<&str> =
+        state.objects.iter().map(|o| o.key.as_str()).collect();
+    let mut known: rustc_hash::FxHashMap<String, u64> = std::mem::take(&mut state.unchanged)
+        .into_iter()
+        .chain(verified)
+        .filter(|(key, _)| !placed.contains(key.as_str()))
+        .collect();
+    let mut unchanged: Vec<(String, u64)> = known.drain().collect();
+    unchanged.sort_unstable();
+    state.unchanged = unchanged;
+}
+
+fn save_state(cache: &std::path::Path, state: &State) {
+    let saved = state_path(cache);
+    let temporary = bald_input_cache_io::side_file(cache, ".elf-replace.tmp");
+    if std::fs::write(&temporary, state.encode()).is_err()
+        || std::fs::rename(&temporary, &saved).is_err()
+    {
+        let _ = std::fs::remove_file(&saved);
+    }
 }
 
 fn state_path(cache: &std::path::Path) -> std::path::PathBuf {
@@ -83,6 +111,8 @@ pub fn prepare(
             changes,
             gc: elf.layout.gc_sections,
             relax: elf.optimization.relax,
+            miss: *miss,
+            stats: args.common.stats,
         }),
         ForeignVerdict::Full(miss) => Err(Some(format!("its changed inputs: {miss:?}"))),
         ForeignVerdict::Null(_) => Err(None),
@@ -111,8 +141,20 @@ pub fn run(
     // patch reads it before it writes anything.
     let map = unsafe { memmap2::Mmap::map(&file) }.map_err(|_| "the output cannot be mapped")?;
     let image: &[u8] = &map;
-    let inputs = old::changed_objects(loaded, image, state.as_ref(), &attempt.changes)?;
+    let (inputs, verified) = bald_elf_replace_old::changed_objects(loaded, image, state.as_ref(), &attempt.changes)?;
     timer.phase("replace-inputs");
+    if inputs.is_empty() {
+        // The changed inputs hold the objects the image has: it stays.
+        drop(map);
+        bald_fast_relink_commit::commit_foreign(cache, &attempt.changes, &[]);
+        if let Some(mut state) = state {
+            remember(&mut state, verified);
+            save_state(cache_path, &state);
+        }
+        bald_input_cache_state::set_recent_fast_relink_best_effort(cache, true);
+        timer.phase("null-link");
+        return Ok(());
+    }
     let mut changed = Vec::with_capacity(inputs.len());
     for input in inputs {
         changed.push(Changed {
@@ -122,10 +164,29 @@ pub fn run(
             old: input.old,
         });
     }
+    // Thread-local data stays where the full link put it; check before the
+    // costlier work.
+    let tls = |c: &Changed<'_>| {
+        (c.object.elf.sections.iter()).any(|s| s.flags & SHF_TLS != 0 && s.size != 0)
+    };
+    if changed.iter().any(tls) {
+        return Err("a changed object has thread-local data".into());
+    }
     let shelf = unchanged::Shelf::new(loaded, &attempt.changes, state.as_ref());
     let parsed = bald_elf_replace_image::Image::parse(image)?;
+    let named = changed.len();
     let (changed, unused) = complete::complete(loaded, &parsed, state.as_ref(), changed, &shelf)?;
     timer.phase("replace-scan");
+    if attempt.stats {
+        let bytes: usize = changed.iter().map(|c| c.object.elf.data.len()).sum();
+        eprintln!(
+            "bald: incremental re-place: {} objects changed, {} added from unchanged inputs, {} MB, after {:?}",
+            named,
+            changed.len() - named,
+            bytes >> 20,
+            attempt.miss
+        );
+    }
     let options = Options {
         gc: attempt.gc,
         relax: attempt.relax,
@@ -146,8 +207,9 @@ pub fn run(
     let mut dirty = Vec::with_capacity(patched.writes.bytes.len());
     let written = (|| -> std::io::Result<()> {
         file.set_len(patched.length)?;
-        let mut buffer = vec![0; 4 << 20];
+        let mut buffer = Vec::new();
         for &(from, to, length) in &patched.writes.copies {
+            buffer.resize(4 << 20, 0);
             let mut done = 0;
             while done < length {
                 let chunk = &mut buffer[..(length - done).min(4 << 20) as usize];
@@ -178,13 +240,9 @@ pub fn run(
     }
     timer.phase("replace-write");
     bald_fast_relink_commit::commit_foreign(cache, &attempt.changes, &dirty);
-    let saved = state_path(cache_path);
-    let temporary = bald_input_cache_io::side_file(cache_path, ".elf-replace.tmp");
-    if std::fs::write(&temporary, patched.state.encode()).is_err()
-        || std::fs::rename(&temporary, &saved).is_err()
-    {
-        let _ = std::fs::remove_file(&saved);
-    }
+    let mut state = patched.state;
+    remember(&mut state, verified);
+    save_state(cache_path, &state);
     bald_input_cache_state::set_recent_fast_relink_best_effort(cache, true);
     timer.phase("replace-link");
     Ok(())

@@ -79,6 +79,9 @@ pub struct State {
     /// use, once a patch added it.
     pub empty_abbreviations: Option<u64>,
     pub objects: Vec<Object>,
+    /// Archive members a patch found to hold the bytes the image has, by
+    /// key, with a hash of those bytes: rustc rewrites an rlib whole.
+    pub unchanged: Vec<(String, u64)>,
 }
 
 impl State {
@@ -120,7 +123,7 @@ impl State {
     }
 }
 
-const MAGIC: &[u8; 8] = b"BALDERP\x04";
+const MAGIC: &[u8; 8] = b"BALDERP\x05";
 
 struct Writer(Vec<u8>);
 
@@ -230,6 +233,11 @@ impl State {
                 None => w.u64(u64::MAX),
             }
         }
+        w.u64(self.unchanged.len() as u64);
+        for (key, hash) in &self.unchanged {
+            w.bytes(key.as_bytes());
+            w.u64(*hash);
+        }
         w.0
     }
 
@@ -292,6 +300,10 @@ impl State {
             }
             state.objects.push(object);
         }
+        for _ in 0..r.count()? {
+            let key = String::from_utf8(r.bytes()?.to_vec()).ok()?;
+            state.unchanged.push((key, r.u64()?));
+        }
         r.0.is_empty().then_some(state)
     }
 
@@ -338,6 +350,7 @@ mod tests {
                 present: Some(vec![(3, 0x9000)]),
             }],
             empty_abbreviations: Some(8),
+            unchanged: vec![("lib.rlib(a.o)".into(), 9)],
             ..State::default()
         };
         assert_eq!(State::decode(&state.encode()), Some(state));
