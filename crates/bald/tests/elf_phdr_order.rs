@@ -153,8 +153,11 @@ fn segments(image: &Path) -> Vec<(String, Vec<String>)> {
 
 /// PT_PHDR: GNU ld writes it only beside PT_INTERP (no shared library or
 /// static PIE has one), lld whenever the headers are loaded, a static
-/// executable's too. PT_NOTE: GNU ld 2.44 places its notes elsewhere
-/// (`.note.ABI-tag` after `.eh_frame`), so only their number is compared. The images still run, and the
+/// executable's too. PT_NOTE: each covers a run of adjacent, equally aligned
+/// notes, so lld's note order (the inputs', then `.note.gnu.build-id`, then
+/// `.note.gnu.property`) gives a glibc program two of them, not three. GNU
+/// ld 2.44 places its notes elsewhere (`.note.ABI-tag` after `.eh_frame`),
+/// so only their number is compared there. The images still run, and the
 /// libraries still load, without PT_PHDR.
 #[test]
 fn program_header_and_note_headers_match_the_reference() {
@@ -234,7 +237,9 @@ fn program_header_and_note_headers_match_the_reference() {
                 let what = format!("{cc} {fuse} {config:?}");
                 assert_eq!(phdr(&mine), phdr(&theirs), "PT_PHDR: {what}");
                 let (ours_notes, their_notes) = (notes(&mine), notes(&theirs));
-                if !fuse.ends_with("lld") {
+                if fuse.ends_with("lld") {
+                    assert_eq!(ours_notes, their_notes, "PT_NOTE: {what}");
+                } else {
                     assert_eq!(ours_notes.len(), their_notes.len(), "PT_NOTE: {what}");
                 }
                 if !native {
