@@ -16,11 +16,14 @@ use bald_layout_placement::Segment;
 /// segments for a pair of its own after everything else, the way GNU ld's
 /// default script puts it at `SEGMENT_START("ldata-segment", .)`: first
 /// `.lrodata`, then `.ldata`. `.lbss` stays behind `.bss`, as it does there.
-pub fn large_data_rank(control: &LayoutControl, name: &[u8]) -> Option<u32> {
-    control.ldata_segment?;
+/// A built-in layout whose `.text` has a start address (`-Ttext`) also puts
+/// `.lrodata` there, after the moved text: GNU ld does so in any case, and
+/// LLD lays it out after a moved `.text` as well, while the run ahead of the
+/// text would leave it at the default image base.
+pub fn large_data_rank(control: &LayoutControl, name: &[u8], text_start: bool) -> Option<u32> {
     match name {
-        b".lrodata" => Some(45),
-        b".ldata" => Some(46),
+        b".lrodata" if text_start || control.ldata_segment.is_some() => Some(45),
+        b".ldata" if control.ldata_segment.is_some() => Some(46),
         _ => None,
     }
 }
@@ -37,8 +40,9 @@ pub fn segment_addresses(
     if control.rodata_segment.is_none() && control.ldata_segment.is_none() {
         return placed;
     }
-    let large =
-        |seg: &Segment| large_data_rank(control, &outsecs[order[seg.first].index()].name).is_some();
+    let large = |seg: &Segment| {
+        large_data_rank(control, &outsecs[order[seg.first].index()].name, false).is_some()
+    };
     if let Some(addr) = control.ldata_segment
         && let Some(i) = segments.iter().position(&large)
     {

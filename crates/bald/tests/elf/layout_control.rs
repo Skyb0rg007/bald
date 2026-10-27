@@ -998,3 +998,57 @@ fn a_nobits_only_load_names_an_offset_inside_the_file() {
         );
     }
 }
+
+/// Exits 37 after reading `.text`, `.rodata`, `.data`, `.bss` and the x86-64
+/// large-model `.lrodata`.
+const LARGE_RODATA: &str = ".globl _start\n.text\n_start:\n\
+    mov ro(%rip), %rdi\n add rw(%rip), %rdi\n add zz(%rip), %rdi\n\
+    movabs $lro, %rax\n add (%rax), %rdi\n mov $60, %eax\n syscall\n\
+    .section .rodata,\"a\"\nro: .quad 30\n.data\nrw: .quad 4\n.bss\nzz: .zero 8\n\
+    .section .lrodata,\"al\",@progbits\nlro: .quad 3\n";
+
+/// `-Ttext` moves the text and what the reference linkers lay out after it.
+/// GNU ld 2.44 puts `.lrodata` after `.bss` in any case, and LLD 23 lays it
+/// out right after a moved `.text`; neither leaves it at the default image
+/// base, where Bald kept it as a stray LOAD far from the rest of the image.
+#[test]
+fn large_rodata_follows_a_moved_text() {
+    if !x86_64_host() {
+        return;
+    }
+    let mut t = TestDir::new();
+    t.compile("large.s", LARGE_RODATA, &[]);
+    for (flavor, args) in [
+        (&[][..], &["-Ttext=0x100000"][..]),
+        (&[], &["-Ttext=0x10000", "-z", "noseparate-code"]),
+        (&[], &["--section-start=.text=0x800000"]),
+        (&["-flavor", "gnu"], &["-Ttext=0x800000"]),
+    ] {
+        let exe = t.path("large-out");
+        let out = Command::new(bald_executable())
+            .args(flavor)
+            .args(args)
+            .arg("-o")
+            .arg(&exe)
+            .arg(t.path("large.o"))
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{args:?}: {}", stderr(&out));
+        assert_eq!(run(&exe).status.code(), Some(37), "{args:?}");
+        let text = section(&exe, ".text").addr;
+        let lrodata = section(&exe, ".lrodata").addr;
+        assert!(
+            lrodata > text,
+            "{args:?}: .lrodata {lrodata:#x}, .text {text:#x}"
+        );
+        if flavor.is_empty() {
+            assert!(lrodata > section(&exe, ".bss").addr, "{args:?}");
+        }
+        let l = loads(&exe);
+        assert!(
+            l.iter()
+                .all(|load| load.vaddr + PAGE >= text && load.vaddr < text + 0x10_0000),
+            "{args:?}: {l:x?}"
+        );
+    }
+}

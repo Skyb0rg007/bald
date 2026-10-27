@@ -126,3 +126,41 @@ fn lld_quoted_file_globs_are_literal_and_outer_exclusions_are_consumed() {
         }
     }
 }
+
+/// Inside an output section GNU ld 2.44 and LLD 23 both keep `/*` within a
+/// filename or section-pattern token (`a.o/*x*/` is one pattern, matching no
+/// file); only a `/*` that starts a token opens a comment.
+#[test]
+fn comment_openers_inside_selector_tokens_stay_in_the_pattern() {
+    for lld in [false, true] {
+        for (selector, expected) in [
+            ("a.o(.text)", true),
+            ("a.o/*x*/(.text)", false),
+            ("a.o /*x*/(.text)", true),
+            ("*/*x*/(.text)", false),
+            ("* /*x*/ (.text)", true),
+            ("*(.text/*x*/)", false),
+            ("*(.text /*x*/)", true),
+            ("*(/*x*/.text)", true),
+            ("*(.te/*x*/xt)", false),
+            ("*(.text/*x*/ .data)", false),
+            ("*/*(.text)", false),
+            ("*a.o/*x*/(.text)", false),
+            ("*(SORT(.text/*x*/))", false),
+            ("*(SORT(.text /*x*/))", true),
+            ("KEEP(a.o/*x*/(.text))", false),
+            ("KEEP(*(.text/*x*/))", false),
+        ] {
+            let script = format!("SECTIONS {{ .chosen : {{ {selector} }} }}");
+            let sections = parse_linking_bytes_for(script.as_bytes(), None, false, lld)
+                .unwrap_or_else(|error| panic!("lld={lld} {selector}: {error}"))
+                .sections
+                .unwrap();
+            let chosen = matches!(
+                sections.place("a.o", b".text", 0),
+                Some(Place::Into { name, .. }) if name == b".chosen"
+            );
+            assert_eq!(chosen, expected, "lld={lld} {selector}");
+        }
+    }
+}

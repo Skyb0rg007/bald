@@ -60,7 +60,8 @@ fn preplacement_dot_values_are_offsets_and_later_reads_follow_the_owner() {
                     page: 4096,
                     segments: bald_layout_placement::SegmentRules {
                         separate_code: false,
-                        lld: bald_layout_placement::LldSegments::when(true, true),
+                        lld: bald_layout_placement::LldSegments::when(true, true, None),
+                        paging: bald_layout_placement::Paging::Demand,
                     },
                     headerless: true,
                     load_headers: false,

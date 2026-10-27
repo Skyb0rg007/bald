@@ -335,8 +335,11 @@ pub fn assign(
                 load_address: section.lma.get(),
             })
             .collect();
+        // A region lld's RELRO rule took from the sections moves no
+        // DATA_SEGMENT_ALIGN.
+        let from_sections = segments.lld.is_some_and(|lld| lld.relro.is_some());
         let next_relro = if lld {
-            pass.relro.map(|bounds| {
+            pass.relro.filter(|_| !from_sections).map(|bounds| {
                 bald_script_relro_types::RelroAdjustment::Span(
                     bounds.content_end.saturating_sub(bounds.start),
                     bounds.align,
