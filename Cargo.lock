@@ -517,18 +517,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "bald-args-script-named"
-version = "1.0.0"
-dependencies = [
- "anyhow",
- "bald-args-common",
- "bald-args-values",
- "bald-chroot",
- "bald-script-sections",
- "bald-script-text",
-]
-
-[[package]]
 name = "bald-args-spelling"
 version = "1.0.0"
 
