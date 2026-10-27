@@ -249,7 +249,7 @@ pub fn collect_call_graph(
     }
     if profile_sort {
         for (fi, obj) in files.iter().enumerate() {
-            if !obj.has_cg_profile {
+            if !obj.section_features.has_cg_profile() {
                 continue;
             }
             for (idx, shdr) in obj.sections.iter().enumerate() {

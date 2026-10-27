@@ -275,7 +275,6 @@ fn materialize_owned<'link>(
                     u32::try_from(owner_index).context("COMMON owner exceeds input limits")? + 1,
                 ),
                 section_features: Default::default(),
-                has_cg_profile: false,
                 has_deplibs: false,
                 attributes_section: None,
                 sections,
