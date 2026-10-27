@@ -4,7 +4,7 @@ use bald_coff::CoffObject;
 use bald_coff_types::{
     IMAGE_SCN_CNT_UNINITIALIZED_DATA, IMAGE_SCN_MEM_EXECUTE, align_of_characteristics,
 };
-use bald_pe_section_plan::{Discovered, SectionPlan};
+use bald_pe_section_plan::{DefaultMerges, Discovered, SectionPlan};
 use bald_pe_write_plan::{OutSec, Placement, TraditionalImportPlan};
 use bald_pe_write_types::{InputSectionRef, OutputSectionId};
 use rustc_hash::FxHashMap;
@@ -15,6 +15,7 @@ pub fn place<'a>(
     comdat_info: Vec<Vec<Option<bald_pe_comdat::Comdat<'a>>>>,
     folds: FxHashMap<InputSectionRef, InputSectionRef>,
     guard_cf: bool,
+    default_merges: DefaultMerges,
     slotted: Option<&rustc_hash::FxHashSet<String>>,
 ) -> Result<SectionPlan<'a>> {
     let slotted: Vec<bool> = objects
@@ -79,7 +80,7 @@ pub fn place<'a>(
         warnings: Vec::new(),
         deferred_merges: Vec::new(),
     };
-    merge::apply(objects, &mut plan)?;
+    merge::apply(objects, &mut plan, default_merges)?;
     Ok(plan)
 }
 

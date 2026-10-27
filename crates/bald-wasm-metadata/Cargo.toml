@@ -13,9 +13,7 @@ bald-wasm-object = { path = "../bald-wasm-object" }
 bald-wasm-binary = { path = "../bald-wasm-binary" }
 bald-wasm-options = { path = "../bald-wasm-options" }
 rayon.workspace = true
-bald-itanium-demangle = { path = "../bald-itanium-demangle" }
-bald-msvc-demangle = { path = "../bald-msvc-demangle" }
-rustc-demangle = "0.1.27"
+bald-demangle = { path = "../bald-demangle" }
 hashbrown.workspace = true
 
 [lints]

@@ -498,10 +498,10 @@ pub fn expand_sysroot_path(path: &Path, sysroot: Option<&Path>) -> PathBuf {
         return path.to_path_buf();
     };
     match sysroot {
-        Some(root) => root.join(tail.trim_start_matches('/')),
+        Some(root) if !root.as_os_str().is_empty() => root.join(tail.trim_start_matches('/')),
         // With no sysroot the marker is dropped: `=dir` is `dir`, and
         // `=/usr/lib` is `/usr/lib`.
-        None => PathBuf::from(tail),
+        Some(_) | None => PathBuf::from(tail),
     }
 }
 
@@ -782,7 +782,7 @@ pub fn push_defsym(
 ) -> Result<()> {
     use bald_args_state::DefsymKind;
     let (name, rhs) = parse_defsym_for(text, lld, Some(diagnostics))?;
-    if lld {
+    {
         let number = (state.defsyms.len(), matches!(&rhs, DefsymRhs::Abs(_)));
         bald_input_script::cli::push(&mut state.cli_script_order, position, text, number);
     }
@@ -872,8 +872,8 @@ pub const VERSION: &str = concat!(
 /// The stdout response to an informational option.
 pub fn print_text(request: PrintRequest) -> String {
     let text = match request {
-        PrintRequest::Help => HELP.to_string(),
-        PrintRequest::Version => VERSION.to_string(),
+        PrintRequest::Help => format!("{HELP}\n{}", bald_args_spelling::LONG_OPTIONS_HELP),
+        PrintRequest::Version => return bald_args_gnu_defaults::version(false),
         PrintRequest::TargetHelp => "bald: no target-specific options; see --help".to_string(),
         PrintRequest::OutputFormat => if cfg!(target_arch = "aarch64") {
             "elf64-littleaarch64"

@@ -8,6 +8,7 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-macho-rel-debug = { path = "../bald-macho-rel-debug" }
 bald-symbol-pattern = { path = "../bald-symbol-pattern" }
 bald-macho-partial-reuse = { path = "../bald-macho-partial-reuse" }
 bald-relink-reuse = { path = "../bald-relink-reuse" }

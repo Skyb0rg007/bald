@@ -630,9 +630,9 @@ impl VersionScript {
     fn demangle(&self, name: &[u8]) -> Option<Vec<u8>> {
         self.has_cpp.then(|| {
             (if self.lld {
-                bald_itanium_demangle::demangle_llvm(name)
+                bald_demangle::llvm(name)
             } else {
-                bald_itanium_demangle::demangle(name)
+                bald_demangle::gnu(name)
             })
             .map_or_else(|| name.to_vec(), String::into_bytes)
         })

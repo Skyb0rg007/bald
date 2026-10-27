@@ -45,7 +45,7 @@ fn expression_2(p: &mut Parser<'_>) -> R<Id> {
         }
         // LLVM also reads an enclosing function's parameter, `fL <level> p`,
         // and the parameter's own qualifiers.
-        (b'f', b'L') if p.llvm => {
+        (b'f', b'L') if p.llvm && p.tree.input.get(p.pos + 2).is_some_and(u8::is_ascii_digit) => {
             p.pos += 2;
             if !p.peek().is_ascii_digit() {
                 return None;
@@ -236,8 +236,19 @@ pub(crate) fn expr_primary(p: &mut Parser<'_>) -> R<Id> {
     } else {
         let ty = p.ty()?;
         let node = *p.tree.node(ty);
+        if p.llvm && node.kind == Kind::Builtin && node.num == NULLPTR {
+            p.check(b'0');
+            if !p.check(b'E') {
+                return None;
+            }
+            return Some(p.static_name(Kind::Name, "nullptr"));
+        }
         if node.kind == Kind::Builtin && node.num == NULLPTR && p.check(b'E') {
-            return Some(ty);
+            return Some(if p.llvm {
+                p.static_name(Kind::Name, "nullptr")
+            } else {
+                ty
+            });
         }
         let kind = if p.check(b'n') {
             Kind::LiteralNeg
@@ -253,6 +264,19 @@ pub(crate) fn expr_primary(p: &mut Parser<'_>) -> R<Id> {
         }
         if p.pos == start {
             return None;
+        }
+        if p.llvm && node.kind == Kind::Builtin && matches!(node.num, 3..=5) {
+            let length = match node.num {
+                3 => 16,
+                4 => 20,
+                _ => 8,
+            };
+            if kind == Kind::LiteralNeg
+                || p.pos - start != length
+                || !p.tree.input[start..p.pos].iter().all(u8::is_ascii_hexdigit)
+            {
+                return None;
+            }
         }
         let value = p.name_from(start, p.pos - start);
         p.add(kind, Some(ty), Some(value))

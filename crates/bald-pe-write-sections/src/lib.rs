@@ -4,7 +4,7 @@ use bald_coff::CoffObject;
 use bald_pe_comdat::{comdat_info, select_comdats};
 use bald_pe_section_gc::gc::{self, GcOptions};
 use bald_pe_section_icf::{IcfOptions, addrsig, icf};
-use bald_pe_section_plan::{CallGraphOptions, SectionPlan};
+use bald_pe_section_plan::{CallGraphOptions, DefaultMerges, SectionPlan};
 use bald_pe_write_plan::IcfMode;
 use rayon::prelude::*;
 use rustc_hash::FxHashMap;
@@ -127,6 +127,11 @@ pub fn plan_with_security_timed<'a>(
         comdat_info,
         folds,
         discovery.guard_cf,
+        match (discovery.lld_link, discovery.mingw_names) {
+            (_, true) => DefaultMerges::MinGw,
+            (true, false) => DefaultMerges::Msvc,
+            (false, false) => DefaultMerges::None,
+        },
         slotted,
     )?;
     if discovery.warn_multiple {

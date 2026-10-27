@@ -100,6 +100,36 @@ fn unsupported(name: &str) -> Option<(&'static str, &'static str)> {
 /// does, warning: each with how many values it takes and why.
 fn ignored(arg: &str) -> Option<(usize, &'static str)> {
     Some(match arg {
+        "-single_module"
+        | "-multi_module"
+        | "-prebind"
+        | "-noprebind"
+        | "-prebind_allow_overlap"
+        | "-prebind_all_twolevel_modules"
+        | "-noprebind_all_twolevel_modules"
+        | "-nofixprebinding"
+        | "-seglinkedit"
+        | "-noseglinkedit"
+        | "-sectorder_detail"
+        | "-run_init_lazily"
+        | "-nomultidefs"
+        | "-twolevel_namespace_hints"
+        | "-whatsloaded"
+        | "-no_compact_linkedit"
+        | "-allow_heap_execute"
+        | "-no_zero_fill_sections"
+        | "-warn_stabs"
+        | "-warn_commons"
+        | "-no_order_inits"
+        | "-no_order_data"
+        | "-dylinker"
+        | "-bitcode_hide_symbols"
+        | "-bitcode_verify" => (0, "it is obsolete"),
+        "-bitcode_symbol_map"
+        | "-bitcode_process_mode"
+        | "-segs_read_only_addr"
+        | "-segs_read_write_addr"
+        | "-seg_addr_table_filename" => (1, "it is obsolete"),
         "-random_uuid" => (0, "the UUID hashes the output"),
         "-bitcode_bundle" => (0, "bitcode bundles are obsolete"),
         "-keep_dwarf_unwind" => (0, "__eh_frame keeps what compact unwind needs"),

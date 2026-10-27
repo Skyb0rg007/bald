@@ -17,7 +17,7 @@ bald-error = { path = "../bald-error" }
 bald-symbol-pattern = { path = "../bald-symbol-pattern" }
 bald-version-script-lex = { path = "../bald-version-script-lex" }
 rustc-hash.workspace = true
-bald-itanium-demangle = { path = "../bald-itanium-demangle" }
+bald-demangle = { path = "../bald-demangle" }
 
 [lints]
 workspace = true

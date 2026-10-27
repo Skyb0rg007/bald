@@ -305,8 +305,8 @@ pub struct LayoutArgs {
     /// data whose address is significant.
     pub ignore_data_address_equality: bool,
     /// `--spare-program-headers=N`: leave N unused entries in the program
-    /// header table for a post-link tool to fill in.
-    pub spare_program_headers: u64,
+    /// header table for a post-link tool. Unset: four if `--incremental`.
+    pub spare_program_headers: Option<u64>,
     /// `--rosegment` (default) / `--no-rosegment`: whether read-only data
     /// gets a LOAD segment of its own or shares the executable one.
     pub rosegment: bool,
@@ -377,8 +377,8 @@ pub struct ContentOptions {
 /// Input selection and symbol-resolution controls.
 #[derive(Clone)]
 pub struct LinkingArgs {
-    /// `-static` ahead of every input: forbid shared objects; prefer .a in
-    /// -l search.
+    pub standard_library_dirs: bool,
+    /// Leading -static forbids shared objects; search state stays positional.
     pub static_mode: bool,
     /// What an undefined reference does: fail (the default),
     /// `--warn-unresolved-symbols`, or `--noinhibit-exec`.
@@ -681,8 +681,8 @@ pub struct OptimizationArgs {
     /// `--be8` / `--be32`: a big-endian ARM image with little-endian code
     /// (BE8, what ARMv6 and later run) or big-endian code (BE32).
     pub arm_be8: Option<bool>,
-    /// Explicit ELF emulation: constrains machine, class and byte order.
     pub emulation: Option<bald_elf_types::Arch>,
+    pub osabi: Option<u8>,
     /// Raw output format, including script `OUTPUT_FORMAT`.
     pub oformat: Option<bald_args_elf_formats::RawFormat>,
     /// `--print-memory-usage`: report how much of each MEMORY region the

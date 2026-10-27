@@ -113,3 +113,49 @@ fn valid_function_export_is_preserved() {
     let parsed = parse("valid.o".into(), &bytes).unwrap();
     assert_eq!(parsed.exports, vec![("foo".into(), 0)]);
 }
+
+fn producer_object(fields: &[(&str, &[&str])]) -> Vec<u8> {
+    let mut payload = Vec::new();
+    name(&mut payload, "producers");
+    payload.push(fields.len() as u8);
+    for (field, tools) in fields {
+        name(&mut payload, field);
+        payload.push(tools.len() as u8);
+        for tool in *tools {
+            name(&mut payload, tool);
+            name(&mut payload, "1");
+        }
+    }
+    object(&[(0, &payload)])
+}
+#[test]
+fn producer_fields_and_names_follow_the_object_contract() {
+    for fields in [
+        vec![("bogus", &["tool"][..])],
+        vec![("language", &["C", "C"][..])],
+        vec![("language", &["C"][..]), ("language", &["Rust"][..])],
+    ] {
+        assert!(parse("bad.o".into(), &producer_object(&fields)).is_err());
+    }
+    let fields = [
+        ("language", &["C", "Rust"][..]),
+        ("processed-by", &["C"][..]),
+        ("sdk", &["SDK"][..]),
+    ];
+    let bytes = producer_object(&fields);
+    let parsed = parse("valid.o".into(), &bytes).unwrap();
+    assert_eq!(parsed.producers.len(), 4);
+}
+#[test]
+fn future_linking_subsections_are_opaque_but_not_repeatable() {
+    let mut bytes = b"\0asm\x01\0\0\0".to_vec();
+    let mut linking = Vec::new();
+    name(&mut linking, "linking");
+    linking.extend_from_slice(&[2, 9, 3, 1, 2, 3]);
+    section(&mut bytes, 0, &linking);
+    assert!(parse("future.o".into(), &bytes).is_ok());
+    linking.extend_from_slice(&[9, 0]);
+    let mut repeated = b"\0asm\x01\0\0\0".to_vec();
+    section(&mut repeated, 0, &linking);
+    assert!(parse("duplicate.o".into(), &repeated).is_err());
+}

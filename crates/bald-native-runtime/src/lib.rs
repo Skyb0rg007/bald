@@ -617,6 +617,10 @@ fn run(
             parsed.elf.layout.max_page_size,
             parsed.elf.linking.z_flags.common_page_size,
         ))
+        .with_default_library_dirs(
+            elf_input && parsed.elf.linking.standard_library_dirs,
+            parsed.elf.optimization.emulation,
+        )
         .with_sysroot(parsed.elf.linking.sysroot.as_deref())
         .with_chroot(parsed.common.chroot.as_deref())
         .with_output(existing_output)

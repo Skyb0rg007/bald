@@ -96,9 +96,9 @@ pub fn check(
             // Undefined-version checks use the same frontend identity as
             // export selection, including explicit .symver definitions.
             let name = (if script.lld {
-                bald_itanium_demangle::demangle_llvm(base)
+                bald_demangle::llvm(base)
             } else {
-                bald_itanium_demangle::demangle(base)
+                bald_demangle::gnu(base)
             })
             .map_or_else(|| base.to_vec(), String::into_bytes);
             let node = if let Some(at) = at {

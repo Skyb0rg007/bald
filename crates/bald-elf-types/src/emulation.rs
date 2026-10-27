@@ -4,8 +4,8 @@ use super::Arch;
 /// Floating-ABI suffixes do not override the input e_flags ABI selector.
 impl Arch {
     pub fn from_emulation(name: &str) -> Option<Self> {
-        Some(match name {
-            "elf_x86_64" => Arch::X86_64,
+        Some(match name.strip_suffix("_fbsd").unwrap_or(name) {
+            "elf_x86_64" | "elf_amd64" => Arch::X86_64,
             "elf_i386" => Arch::X86,
             "aarch64linux" | "aarch64elf" => Arch::Aarch64,
             "aarch64linuxb" | "aarch64elfb" => Arch::Aarch64Be,

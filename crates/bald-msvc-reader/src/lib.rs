@@ -248,7 +248,7 @@ impl Reader<'_, '_> {
             let code = self.input.get(start..self.pos)?;
             if code == "__K" {
                 let n = self.raw()?;
-                return self.concat(&[Name::Static("operator \"\" "), n]);
+                return self.concat(&[Name::Static("operator \"\""), n]);
             }
             return match operator(code) {
                 Some(s) => Some(Name::Static(s)),
@@ -307,21 +307,53 @@ impl Reader<'_, '_> {
         self.charge(n)
     }
     fn template_arg(&mut self) -> Result<Name> {
-        if self.eat(b"$0") {
+        let auto = self.eat(b"$M");
+        if auto {
+            self.ty()?;
+        }
+        if self.eat(if auto { b"0" } else { b"$0" }) {
             let n = self.number()?;
             return Some(self.numeric(n));
         }
-        if self.eat(b"$1") {
-            if self.peek() != b'?' {
-                return Some(Name::Static("&"));
+        let value_start = self.pos;
+        let marker = if auto { true } else { self.eat(b"$") };
+        if marker && matches!(self.peek(), b'1' | b'H' | b'I' | b'J' | b'F' | b'G') {
+            let marker = self.take()?;
+            let count = match marker {
+                b'1' => 0,
+                b'H' => 1,
+                b'I' | b'F' => 2,
+                _ => 3,
+            };
+            let mut parts = [EMPTY; 10];
+            parts[0] = Name::Static(if count == 0 { "&" } else { "{" });
+            let mut used = 1;
+            if !matches!(marker, b'F' | b'G') && self.peek() == b'?' {
+                parts[used] = self.symbol()?;
+                used += 1;
+                if count != 0 {
+                    parts[used] = Name::Static(", ");
+                    used += 1;
+                }
             }
-            let n = self.symbol()?;
-            return self.concat(&[Name::Static("&"), n]);
+            for index in 0..count {
+                if index != 0 {
+                    parts[used] = Name::Static(", ");
+                    used += 1;
+                }
+                let number = self.number()?;
+                parts[used] = self.numeric(number);
+                used += 1;
+            }
+            if count != 0 {
+                parts[used] = Name::Static("}");
+                used += 1;
+            }
+            return self.concat(&parts[..used]);
         }
-        if self.eat(b"$H") {
-            let n = self.number()?;
-            let n = self.numeric(n);
-            return self.concat(&[Name::Static("{"), n, Name::Static("}")]);
+        self.pos = value_start;
+        if self.eat(b"$E") {
+            return self.symbol();
         }
         if self.eat(b"$D") {
             let n = self.number()?;

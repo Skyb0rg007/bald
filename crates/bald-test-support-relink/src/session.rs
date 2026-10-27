@@ -104,6 +104,10 @@ impl LinkRun {
 
 /// The relink path a `--stats` diagnostic reports.
 pub fn verdict(stderr: &str) -> &'static str {
+    // ELF's re-placing patch reports its own phase.
+    if stderr.contains("replace-link") {
+        return "replace";
+    }
     if stderr.contains("patch-link") {
         // PE's re-placing patch reports its own phase when it succeeds.
         if stderr.contains(" pe-replace:") {

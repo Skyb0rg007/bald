@@ -3,6 +3,7 @@
 pub struct RawPattern {
     pub bytes: Vec<u8>,
     pub exact: bool,
+    lld: bool,
     pub display: String,
 }
 impl RawPattern {
@@ -35,6 +36,7 @@ impl RawPattern {
         Ok(Self {
             bytes,
             exact,
+            lld,
             display,
         })
     }
@@ -42,7 +44,11 @@ impl RawPattern {
         if self.exact {
             self.bytes == name
         } else {
-            crate::glob_match(&self.bytes, name)
+            if self.lld {
+                crate::glob_match(&self.bytes, name)
+            } else {
+                crate::gnu_match(&self.bytes, name)
+            }
         }
     }
 }

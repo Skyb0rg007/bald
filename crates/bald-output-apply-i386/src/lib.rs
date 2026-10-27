@@ -26,7 +26,7 @@ use bald_elf_types::{
     R_386_TLS_LE_32,
 };
 
-fn check_range(v: i64, bits: u32, signed: bool) -> bool {
+fn check_range(v: i64, bits: u32, signed: bool, lld: bool) -> bool {
     if signed {
         let lim = 1i64 << (bits - 1);
         v >= -lim && v < lim
@@ -35,7 +35,7 @@ fn check_range(v: i64, bits: u32, signed: bool) -> bool {
         // but code that computes `sym - 4` and stores it in a byte is
         // relying on wrapping; accept either reading of the bits.
         let lim = 1i64 << bits;
-        v >= -(lim >> 1) && v < lim
+        v >= if lld { -(lim >> 1) } else { -lim } && v < lim
     }
 }
 
@@ -64,6 +64,7 @@ pub struct ApplyInput {
     pub got_slot: Option<u64>,
     /// An executable: a TLS descriptor sequence is relaxed.
     pub relax_desc: bool,
+    pub lld: bool,
 }
 
 /// Apply one i386 relocation.
@@ -79,6 +80,7 @@ pub fn apply(dst: &mut [u8], input: ApplyInput, err: &dyn Fn(&str) -> anyhow::Er
         got,
         got_slot,
         relax_desc,
+        lld,
     } = input;
     // Every arm writes at most four bytes; the narrow ones check their own
     // width below.
@@ -101,7 +103,7 @@ pub fn apply(dst: &mut [u8], input: ApplyInput, err: &dyn Fn(&str) -> anyhow::Er
         R_386_PC32 | R_386_PLT32 => write32(dst, off, (s + a - p) as u32),
         R_386_16 => {
             let v = wrap32(s + a);
-            if !check_range(v, 16, false) {
+            if !check_range(v, 16, false, lld) {
                 return Err(err("out of range for R_386_16"));
             }
             dst[off..off + 2].copy_from_slice(&(v as u16).to_le_bytes());
@@ -117,14 +119,14 @@ pub fn apply(dst: &mut [u8], input: ApplyInput, err: &dyn Fn(&str) -> anyhow::Er
         }
         R_386_8 => {
             let v = wrap32(s + a);
-            if !check_range(v, 8, false) {
+            if !check_range(v, 8, false, lld) {
                 return Err(err("out of range for R_386_8"));
             }
             dst[off] = v as u8;
         }
         R_386_PC8 => {
             let v = wrap32(s + a - p);
-            if !check_range(v, 8, true) {
+            if !check_range(v, 8, true, lld) {
                 return Err(err("out of range for R_386_PC8"));
             }
             dst[off] = v as i8 as u8;
@@ -290,6 +292,7 @@ mod tests {
             got: 0,
             got_slot: None,
             relax_desc: false,
+            lld: false,
         }
     }
 
@@ -303,7 +306,17 @@ mod tests {
         assert_eq!(dst[..2], [0xfe, 0xff]);
         apply(&mut dst, input(R_386_8, 0xffff_ff80), &err).unwrap();
         assert_eq!(dst[0], 0x80);
-        assert!(apply(&mut dst, input(R_386_8, 0xffff_ff7f), &err).is_err());
+        apply(&mut dst, input(R_386_8, 0xffff_ff00), &err).unwrap();
+        assert_eq!(dst[0], 0);
+        assert!(apply(&mut dst, input(R_386_8, 0xffff_feff), &err).is_err());
+        apply(&mut dst, input(R_386_16, 0xffff_0000), &err).unwrap();
+        assert!(apply(&mut dst, input(R_386_16, 0xfffe_ffff), &err).is_err());
+        for (rtype, symbol) in [(R_386_8, 0xffff_ff7f), (R_386_16, 0xffff_7fff)] {
+            let mut lld = input(rtype, symbol);
+            lld.lld = true;
+            assert!(apply(&mut dst, lld, &err).is_err());
+            apply(&mut dst, input(rtype, symbol), &err).unwrap();
+        }
         assert!(apply(&mut dst, input(R_386_16, 0x1_0000), &err).is_err());
     }
 

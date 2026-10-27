@@ -14,9 +14,9 @@ pub fn pattern(word: &str, lld: bool) -> Result<Pattern, &'static str> {
 #[inline(never)]
 pub fn demangle(name: &[u8], lld: bool) -> Vec<u8> {
     (if lld {
-        bald_itanium_demangle::demangle_llvm(name)
+        bald_demangle::llvm(name)
     } else {
-        bald_itanium_demangle::demangle(name)
+        bald_demangle::gnu(name)
     })
     .map_or_else(|| name.to_vec(), String::into_bytes)
 }

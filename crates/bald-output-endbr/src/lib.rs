@@ -244,6 +244,7 @@ fn referenced_heads(
         let Ok(relocations) = object.relas_for(section) else {
             continue;
         };
+        let source = object.section_bytes(section).unwrap_or_default();
         for (ordinal, relocation) in relocations.iter().enumerate() {
             let mut targets = [None; 2];
             let index = relocation.sym() as usize;
@@ -288,6 +289,8 @@ fn referenced_heads(
                         layout.arch,
                         relocation.rtype(),
                         header.sh_flags & SHF_EXECINSTR != 0,
+                        source,
+                        relocation.r_offset,
                     ),
                 });
             }
@@ -377,8 +380,11 @@ pub fn referenced_in<'link>(
     record: bool,
 ) -> References {
     let mut keep_globals = Vec::new();
-    let mut keep_addresses = Vec::with_capacity(3 + layout.relocations.veneers.len());
+    let mut keep_addresses = Vec::with_capacity(
+        3 + layout.relocations.veneers.len() + layout.synthetic.iplt_resolvers.len(),
+    );
     keep_addresses.push(layout.image.entry_addr);
+    keep_addresses.extend_from_slice(&layout.synthetic.iplt_resolvers);
     if let Some(dynamic) = &layout.dynamic.info {
         keep_globals.extend_from_slice(&dynamic.metadata.dynsyms);
         for id in [dynamic.layout.init_symbol, dynamic.layout.fini_symbol]

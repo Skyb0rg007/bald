@@ -100,6 +100,8 @@ pub struct OrderedCommands {
     commands: Vec<Command>,
     /// New command ends for each old boundary in the selected layout.
     boundaries: Vec<usize>,
+    lld: bool,
+    gnu_bounds: Vec<(String, u64)>,
 }
 
 /// Restore the explicit script before CLI finalization, then assemble commands
@@ -117,7 +119,6 @@ pub fn prepare(elf: &mut ElfArgs, scripts: &[ImplicitScript]) -> Result<Option<O
         return Ok(None);
     }
     if elf.script.cli_script_order.is_none()
-        && elf.linking.ld_lld
         && !elf.dynamic.defsyms.is_empty()
         && scripts
             .iter()
@@ -164,6 +165,16 @@ pub fn prepare(elf: &mut ElfArgs, scripts: &[ImplicitScript]) -> Result<Option<O
     );
     let mut ordered = OrderedCommands {
         commands: Vec::new(),
+        lld: elf.linking.ld_lld,
+        gnu_bounds: if elf.linking.ld_lld {
+            Vec::new()
+        } else {
+            numbers
+                .iter()
+                .filter(|(name, _)| bald_script_linker_made::unconditional_bound(name.as_bytes()))
+                .cloned()
+                .collect()
+        },
         boundaries: vec![0; source_len + 1],
     };
     let mut deferred = rustc_hash::FxHashMap::default();
@@ -261,11 +272,11 @@ impl OrderedCommands {
             }
             CliScriptEvent::Frozen(assign) => self.commands.push(Command::Assign(*assign)),
             CliScriptEvent::Defsym(text) => {
-                let (name, rhs) = bald_args_values::parse_defsym(&text, true)?;
+                let (name, rhs) = bald_args_values::parse_defsym(&text, self.lld)?;
                 let expr = match rhs {
                     DefsymRhs::Abs(value) => Expr::Num(value),
                     DefsymRhs::Alias(target) => Expr::Sym(target.into()),
-                    DefsymRhs::Expr(text) => bald_script::parse_expression_for(&text, true)
+                    DefsymRhs::Expr(text) => bald_script::parse_expression_for(&text, self.lld)
                         .with_context(|| format!("--defsym {name}={text}"))?,
                 };
                 if expr.reads_dot() {
@@ -335,7 +346,13 @@ pub fn finish(elf: &mut ElfArgs, ordered: Option<OrderedCommands>) {
         }
     }
     sections.replace_commands(ordered.commands);
-    sections.lld = true;
+    sections.lld = elf.linking.ld_lld;
+    elf.dynamic.defsyms.extend(
+        ordered
+            .gnu_bounds
+            .into_iter()
+            .filter(|(name, _)| sections.default_overrides(name.as_bytes())),
+    );
     bald_script_wrap::rename_references(Some(sections), &mut [], &elf.dynamic.wrap);
     if let order @ (bald_args_elf::SectionOrder::SortByName
     | bald_args_elf::SectionOrder::SortByAlignment) = &elf.layout.section_order

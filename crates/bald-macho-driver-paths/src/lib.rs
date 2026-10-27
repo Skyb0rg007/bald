@@ -71,7 +71,7 @@ fn xcode_lto_library() -> Option<PathBuf> {
 
 /// How `-l` and `-framework` names are looked up.
 pub struct Search<'a> {
-    pub syslibroot: &'a Option<PathBuf>,
+    pub syslibroot: &'a [PathBuf],
     /// `-search_dylibs_first`: every directory is searched for a dylib
     /// before any is searched for an archive.
     pub dylibs_first: bool,
@@ -86,11 +86,13 @@ impl Search<'_> {
     pub fn dirs(&self, dirs: &[PathBuf], defaults: [&str; 2]) -> Vec<PathBuf> {
         let mut out = search_dirs(self.syslibroot, dirs);
         if !self.no_defaults {
-            let root = self
-                .syslibroot
-                .clone()
-                .unwrap_or_else(|| PathBuf::from("/"));
-            out.extend(defaults.iter().map(|d| root.join(d)));
+            for dir in defaults {
+                if self.syslibroot.is_empty() {
+                    out.push(Path::new("/").join(dir));
+                } else {
+                    out.extend(self.syslibroot.iter().map(|root| root.join(dir)));
+                }
+            }
         }
         out
     }
@@ -161,7 +163,7 @@ pub fn find_framework(
     } else {
         &[&suffixed, name]
     };
-    for dir in search.dirs(fw_dirs, ["System/Library/Frameworks", "Library/Frameworks"]) {
+    for dir in search.dirs(fw_dirs, ["Library/Frameworks", "System/Library/Frameworks"]) {
         let base = dir.join(format!("{name}.framework"));
         for binary in binaries {
             for cand in [
@@ -190,14 +192,15 @@ pub fn find_framework(
 /// The re-rooted path is tried first and the literal one kept as a fallback,
 /// which costs a stat on a miss and keeps a `-L` pointing at a real directory
 /// outside the SDK working.
-fn search_dirs(syslibroot: &Option<PathBuf>, dirs: &[PathBuf]) -> Vec<PathBuf> {
-    let mut out = Vec::with_capacity(dirs.len() * 2);
+fn search_dirs(syslibroot: &[PathBuf], dirs: &[PathBuf]) -> Vec<PathBuf> {
+    let mut out = Vec::with_capacity(dirs.len() * (syslibroot.len() + 1));
     for d in dirs {
-        if let Some(root) = syslibroot
-            && !d.starts_with(root)
-            && let Ok(rel) = d.strip_prefix("/")
-        {
-            out.push(root.join(rel));
+        if let Ok(rel) = d.strip_prefix("/") {
+            for root in syslibroot {
+                if !d.starts_with(root) {
+                    out.push(root.join(rel));
+                }
+            }
         }
         out.push(d.clone());
     }

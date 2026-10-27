@@ -1242,9 +1242,13 @@ their own sections below.
   test (`crates/bald/tests/elf/metadata_diagnostics.rs`) walks all three help
   texts and fails on any unknown flag, covering one- and two-dash spellings
   (`-gc-sections`, `--Bstatic`).
-- `--version` prints `bald <version> (compatible with GNU linkers)` and
-  exits; the "GNU" is what meson and libtool look for. `-v` and `-V` print
-  the same line and, as in GNU ld, go on to link any inputs.
+- ELF `--version` reports the Bald implementation version and a compatibility
+  level in the active driver's syntax: `GNU ld (bald <version>; GNU Binutils
+  compatible) 2.44` or `bald LLD 23.1.1 compatible (bald <version>)`. These
+  first lines are recognised by Linux's `ld-version.sh`, GCC configure,
+  Meson and libtool. The compatibility versions describe the selected driver,
+  not an upstream implementation. `-v` and `-V` print the same line and, as
+  in GNU ld, continue linking any inputs.
 - As in GNU ld (getopt's long-only mode), a multi-letter option with one
   dash is the long option of that name (`-eh-frame-hdr`, `-entry=main`,
   `-unresolved-symbols ignore-all`, `-orphan-handling=error`, `-hash-style
@@ -1254,7 +1258,9 @@ their own sections below.
   `-undefined-version` makes `ndefined-version` undefined, and
   `-architecture`, `-format`, `-no-omagic` are refused), and names starting
   with `l`, which ld reads as `-l` (`-library=b` is the library `ibrary=b`);
-  abbreviations are not accepted. Otherwise, as
+  GNU mode resolves unambiguous long-option abbreviations using GNU's
+  regular and two-dash-only option tables, including alias identities and
+  ambiguity errors. LLD mode requires complete names. Otherwise, as
   getopt allows, short options take joined values (`-uSYM`, `-RPATH`,
   `-aarchive`). An unknown `-z` keyword warns and is ignored (run as GNU ld, `-z rel` and `-z rela` warn and are
   ignored, as in ld.bfd, while run as ld.lld they are refused except where

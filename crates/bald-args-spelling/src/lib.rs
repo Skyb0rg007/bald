@@ -444,6 +444,12 @@ impl<'a, 'arg, I: Iterator<Item = &'arg str>> JoinedValues<'a, 'arg, I> {
         dirs
     }
 
+    /// Retry an expanded option before reading another operand.
+    pub fn prepend(&mut self, value: &'arg str) {
+        debug_assert!(self.value.is_none());
+        self.value = Some(value);
+    }
+
     /// The option part of a joined `--name=value`, queueing the value as
     /// the next argument; anything else unchanged.
     pub fn split(&mut self, arg: &'arg str) -> &'arg str {
@@ -545,7 +551,7 @@ pub fn names_ld_lld(program: &std::ffi::OsStr) -> bool {
         }
         _ => name,
     };
-    name == "ld.lld" || name.starts_with("ld.lld-")
+    name == "ld.lld" || name.starts_with("ld.lld-") || name.ends_with("-ld.lld")
 }
 
 #[cfg(test)]
@@ -574,4 +580,49 @@ mod tests {
                 .is_empty()
         );
     }
+}
+
+/// Resolve only unknown GNU long names; ordinary exact options keep their fast path.
+pub fn gnu_abbreviation(arg: &str) -> Result<Option<String>, String> {
+    let Some(rest) = arg.strip_prefix("--").or_else(|| arg.strip_prefix('-')) else {
+        return Ok(None);
+    };
+    let (name, value) = rest
+        .split_once('=')
+        .map_or((rest, None), |(n, v)| (n, Some(v)));
+    if name.len() < 2
+        || parsed_long_option(name)
+        || parsed_single_option(name)
+        || short_with_one_dash(name) && !arg.starts_with("--")
+    {
+        return Ok(None);
+    }
+    let resolve = |second: bool| {
+        let mut matches = GNU_LONG_OPTIONS.iter().filter(|(full, identity)| {
+            identity.starts_with("two@") == second && full.starts_with(name)
+        });
+        let Some(&(full, identity)) = matches.next() else {
+            return Ok(None);
+        };
+        if full == name {
+            return Ok(None);
+        }
+        if matches.any(|(_, other)| *other != identity) {
+            return Err(format!("option `{arg}` is ambiguous"));
+        }
+        Ok(Some(full))
+    };
+    let first = resolve(false);
+    let full = match first {
+        Ok(Some(full)) => Some(full),
+        other if arg.starts_with("--") => match resolve(true) {
+            Ok(None) => other?,
+            result => result?,
+        },
+        other => other?,
+    };
+    Ok(full.map(|full| match value {
+        Some(v) => format!("--{full}={v}"),
+        None => format!("--{full}"),
+    }))
 }

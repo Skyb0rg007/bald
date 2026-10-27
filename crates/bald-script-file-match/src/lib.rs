@@ -271,6 +271,7 @@ fn is_empty(pattern: &Pattern) -> bool {
 fn matches_name(pattern: &Pattern, name: &[u8]) -> bool {
     let locale = match pattern {
         Pattern::Raw(raw) => !raw.exact,
+        Pattern::LlvmGlob(_) => false,
         Pattern::Glob(text) => {
             !name.is_ascii()
                 || text.as_bytes().contains(&b'[') && !literal_ascii_classes(text.as_bytes())

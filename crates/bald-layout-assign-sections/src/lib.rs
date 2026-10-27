@@ -20,7 +20,7 @@ use bald_layout_placement::{
     BASE_ADDR, Deletions, LldSegments, Paging, Placement, Segment, SegmentRules, ehdr_size,
     header_segment, phdr_size,
 };
-use bald_layout_script_order::rank::{builtin_order_key, section_rank};
+use bald_layout_script_order::rank::section_rank;
 use bald_layout_script_order::{
     Plan, anchors, fed_sections, insert_order, order_keys, report_orphans,
 };
@@ -106,7 +106,10 @@ fn order_sections(
         }
         // INSERT moves script sections after ordinary ranking.
         script => {
-            order.sort_by_key(|id| builtin_order_key(&outsecs[*id], opts.lld));
+            order.sort_by_key(|id| bald_layout_builtin_order::key(&outsecs[*id], opts.lld));
+            if !opts.lld {
+                bald_layout_gnu_notes::place(outsecs, &mut order, opts.shared);
+            }
             if let Some(sc) = script {
                 insert_order(sc, opts.arch, outsecs, &mut order)?;
             }

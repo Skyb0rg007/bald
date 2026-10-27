@@ -199,6 +199,7 @@ pub fn apply_site(
             got: layout.got_base as i64,
             got_slot,
             relax_desc: !layout.shared,
+            lld: layout.lld,
         },
         err,
     )
