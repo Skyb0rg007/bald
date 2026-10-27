@@ -88,6 +88,22 @@ class Arguments(Audit):
             self.executes(output, value)
         self.expect_reference('ld.lld', [main], flags, success=False)
         self.compare('ld.lld', [main], flags, success=False)
+        # Reuse the existing ELF target probe for an unprefixed cross link,
+        # including a native byte filename. Host defaults cannot find this archive.
+        cross = self.obj('arm-main', '.text\n.globl _start\n_start: bl foo\nret\n', 'aarch64-linux-gnu')
+        member = self.obj('arm-member', '.text\n.globl foo\nfoo: ret\n', 'aarch64-linux-gnu')
+        library = self.root/'sdk/usr/lib/aarch64-linux-gnu/libfoo.a'
+        library.parent.mkdir(parents=True)
+        self.checked(['llvm-ar', 'rcs', library, member])
+        if os.name == 'posix':
+            native = self.root/os.fsdecode(b'arm-main\xff.o')
+            native.write_bytes(cross.read_bytes())
+            cross = native
+        cross_flags = ['--sysroot='+str(self.root/'sdk'), '-lfoo']
+        self.expect_reference('ld.lld', [cross], ['-m', 'aarch64linux', '-L'+str(library.parent), *cross_flags])
+        if not REFERENCE_ONLY:
+            output, _ = self.compare('bald', [cross], cross_flags)
+            self.assertEqual(struct.unpack_from('<H', output.read_bytes(), 18)[0], 183)
 
     def test_elf_F426_freebsd_emulations_stamp_the_osabi(self):
         cases = [('elf_i386_fbsd', 'i386-linux-gnu'), ('elf_x86_64_fbsd', 'x86_64-linux-gnu'),
