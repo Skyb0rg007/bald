@@ -48,6 +48,8 @@ pub struct AddressPolicy<'a> {
     pub exported: &'a [InputSectionId],
     pub ignore_data_address_equality: bool,
     pub diagnostics: &'a Diagnostics,
+    /// A script that may place identical sections in different outputs.
+    pub script: Option<&'a bald_script_sections::Sections>,
 }
 
 pub fn compute(
@@ -133,7 +135,7 @@ pub fn compute(
             !locations.fingerprints.is_empty(),
         )
     });
-    let candidates: Vec<Option<Cand>> = locations
+    let mut candidates: Vec<Option<Cand>> = locations
         .order
         .par_iter()
         .enumerate()
@@ -151,6 +153,9 @@ pub fn compute(
             candidate
         })
         .collect();
+    if let Some(script) = policy.script {
+        separate_outputs(files, script, &locations.order, &mut candidates);
+    }
     let classes = refine_classes_reusing(
         files,
         &fde_indexes,
@@ -189,6 +194,39 @@ pub fn compute(
             SectionFold::new(locations.order[i], locations.order[leader(representative)])
         })
         .collect())
+}
+
+/// Folding substitutes one section's definitions for another's, so it
+/// must not move code between output sections: LLD folds only within one.
+/// The seed is an exact partition key (unequal seeds never share a class),
+/// so mixing the script's output name into it keeps each output's sections
+/// apart. Sections the script leaves to orphan placement share key zero.
+/// Applied after reuse records, so cached candidates stay script-neutral.
+fn separate_outputs(
+    files: &[FileRef],
+    script: &bald_script_sections::Sections,
+    order: &[InputSectionId],
+    candidates: &mut [Option<Cand>],
+) {
+    use bald_script_sections::Place;
+    candidates
+        .par_iter_mut()
+        .zip(order)
+        .for_each(|(candidate, &section)| {
+            let Some(candidate) = candidate else {
+                return;
+            };
+            let file = &files[section.file().index()];
+            let header = &file.sections[section.section().index()];
+            let name = file.section_name(header);
+            let source = file.origin.source(file.name);
+            if let Some(Place::Into { name, .. }) = script.place(source, name, header.sh_flags) {
+                let key = name.iter().fold(name.len() as u64, |key, &byte| {
+                    bald_icf_types::h(key, byte as u64)
+                });
+                candidate.seed = bald_icf_types::h(candidate.seed, key);
+            }
+        });
 }
 
 #[inline]

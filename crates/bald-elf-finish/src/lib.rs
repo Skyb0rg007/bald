@@ -345,6 +345,7 @@ pub fn finish_link_expanded<'link>(
                     version_script: args.elf.dynamic.version_script.as_ref(),
                     dynamic_list: args.elf.dynamic.dynamic_list.as_ref(),
                     print_sections: args.elf.layout.print_icf_sections,
+                    script: args.elf.script.script_sections.as_deref(),
                 },
             },
             timer,
