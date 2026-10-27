@@ -516,7 +516,12 @@ pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
         // whatever `--rosegment` says; lld keeps its R segment.
         rosegment: args.elf.layout.rosegment
             && (args.elf.linking.ld_lld
-                || args.elf.layout.control.separate_code != Some(SeparateCode::Off)),
+                || args
+                    .elf
+                    .layout
+                    .control
+                    .builtin_separate_code(arch, args.elf.optimization.execute_only)
+                    != SeparateCode::Off),
         spare_program_headers: args.elf.layout.spare_program_headers,
         headerless: args.elf.optimization.oformat.is_some(),
         memtag_mode: args.elf.optimization.memtag_mode,

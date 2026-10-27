@@ -124,6 +124,7 @@ fn run(
             ));
         }
         parsed.elf.linking.ld_lld = true;
+        parsed.elf.layout.control.ld_lld = true;
         parsed.elf.linking.z_flags.symbols.ld_lld = true;
         // The same arguments link differently under ld.lld: a cached link
         // the other driver made is no match.

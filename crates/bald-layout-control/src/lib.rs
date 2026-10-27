@@ -90,11 +90,40 @@ pub struct LayoutControl {
     pub rodata_segment: Option<u64>,
     /// `-Tldata-segment=ADDR`: address of the x86-64 large-data segment.
     pub ldata_segment: Option<u64>,
+    /// Linking as ld.lld, whose defaults differ from GNU ld's (see
+    /// [`LayoutControl::builtin_separate_code`]).
+    pub ld_lld: bool,
 }
 
 impl LayoutControl {
     pub fn separate_code(&self) -> SeparateCode {
         self.separate_code.unwrap_or_default()
+    }
+
+    /// The separation the built-in layout uses: as `-z separate-*` says,
+    /// else GNU ld's per-target default — binutils enables `-z separate-code`
+    /// only for x86 Linux (ld/configure.tgt), so elsewhere its LOADs share
+    /// pages — and bald's own (every LOAD on its own pages) on x86, as
+    /// ld.lld or for `--execute-only` code, which may share no page with
+    /// readable data.
+    pub fn builtin_separate_code(
+        &self,
+        arch: bald_elf_types::Arch,
+        execute_only: bool,
+    ) -> SeparateCode {
+        match self.separate_code {
+            Some(separate) => separate,
+            None if !self.ld_lld
+                && !execute_only
+                && !matches!(
+                    arch,
+                    bald_elf_types::Arch::X86_64 | bald_elf_types::Arch::X86
+                ) =>
+            {
+                SeparateCode::Off
+            }
+            None => SeparateCode::Loadable,
+        }
     }
 
     /// Whether a linker script's code gets segments of its own: as

@@ -279,7 +279,7 @@ pub fn positional_snapshot(
             SeparateCode::Code
         }
         (true, None) => SeparateCode::Off,
-        _ => control.separate_code(),
+        _ => control.builtin_separate_code(arch, execute_only),
     };
     let (mut relro_start, mut relro_end) = (None, 0);
     bald_layout_builtin_segments::layout_reusing(

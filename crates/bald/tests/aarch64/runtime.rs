@@ -99,3 +99,54 @@ int main(void) {
     assert!(t.dynamic_tag("m", "RELR").is_some());
     t.expect("m", "0 0\n1 1\n2 2\n");
 }
+
+/// Each LOAD's permissions, in order, as `readelf -lW` prints them.
+fn load_flags(t: &Cross, name: &str) -> Vec<String> {
+    t.readelf(&["-l"], name)
+        .lines()
+        .filter(|line| line.trim_start().starts_with("LOAD"))
+        .map(|line| {
+            let fields: Vec<&str> = line.split_whitespace().collect();
+            fields[6..fields.len() - 1].concat()
+        })
+        .collect()
+}
+
+/// binutils turns `-z separate-code` on by default only for x86 Linux
+/// (ld/configure.tgt), so GNU ld for AArch64 maps the headers, code and
+/// read-only data with one R+X LOAD and the data with an RW one. bald's GNU
+/// personality follows that per-target default, and `-z separate-code`
+/// still separates them as GNU ld does; every image runs.
+#[test]
+fn default_separate_code_follows_gnu_ld_per_target() {
+    let Some(t) = Cross::glibc(
+        "aarch64-linux-gnu-",
+        &["qemu-aarch64-static", "qemu-aarch64"],
+        "/usr/aarch64-linux-gnu",
+        false,
+        "skipping: no aarch64 cross toolchain, sysroot or qemu",
+    ) else {
+        return;
+    };
+    t.write(
+        "m.c",
+        "#include <stdio.h>\nstatic const char msg[] = \"ro\";\nint rw = 41;\n\
+         int main(void) { printf(\"%s %d\\n\", msg, rw + 1); return 0; }\n",
+    );
+    t.cc(&["-O1", "-c", "m.c", "-o", "m.o"]);
+    for (extra, want) in [
+        (&["-static"][..], &["RE", "RW"][..]),
+        (
+            &["-static", "-Wl,-z,separate-code"],
+            &["R", "RE", "R", "RW"],
+        ),
+        (&["-static", "-Wl,-z,noseparate-code"], &["RE", "RW"]),
+        (&[], &["RE", "RW"]),
+    ] {
+        t.gnu(&[&["m.o", "-o", "gnu"], extra].concat());
+        t.cc(&[&["m.o", "-o", "bald"], extra].concat());
+        assert_eq!(load_flags(&t, "gnu"), want, "GNU ld {extra:?}");
+        assert_eq!(load_flags(&t, "bald"), want, "bald {extra:?}");
+        t.expect("bald", "ro 42\n");
+    }
+}

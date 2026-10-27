@@ -15,7 +15,7 @@ use bald_test_support_lld::{Flavor, reference_lld};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
-use bald_test_support_base::cross::{gnu_and_qemu, link_glibc, run_glibc};
+use bald_test_support_base::cross::{Cross, gnu_and_qemu, link_glibc, run_glibc};
 use bald_test_support_base::elf_core::output_ok;
 use bald_test_support_base::elf_tools::{read_at_va, readelf, readelf_stdout, sym_addr};
 use bald_test_support_base::fs::make_file_link;
@@ -2694,4 +2694,55 @@ fn a_missing_stack_alignment_attribute_imposes_none() {
     assert_eq!(stack_align(&partial), None);
     let (_, conflict) = t.link("conflict", "plain", &[&eight, &sixteen]);
     assert!(!conflict.status.success(), "8 and 16 were accepted");
+}
+
+/// Each LOAD's permissions, in order, as `readelf -lW` prints them.
+fn load_flags(t: &Cross, name: &str) -> Vec<String> {
+    t.readelf(&["-l"], name)
+        .lines()
+        .filter(|line| line.trim_start().starts_with("LOAD"))
+        .map(|line| {
+            let fields: Vec<&str> = line.split_whitespace().collect();
+            fields[6..fields.len() - 1].concat()
+        })
+        .collect()
+}
+
+/// binutils turns `-z separate-code` on by default only for x86 Linux
+/// (ld/configure.tgt), so GNU ld for riscv64 maps the headers, code and
+/// read-only data with one R+X LOAD and the data with an RW one. bald's GNU
+/// personality follows that per-target default, and `-z separate-code`
+/// still separates them as GNU ld does; every image runs.
+#[test]
+fn default_separate_code_follows_gnu_ld_per_target() {
+    let Some(t) = Cross::glibc(
+        "riscv64-linux-gnu-",
+        &["qemu-riscv64-static", "qemu-riscv64"],
+        "/usr/riscv64-linux-gnu",
+        false,
+        "skipping: no riscv64 cross toolchain, sysroot or qemu",
+    ) else {
+        return;
+    };
+    t.write(
+        "m.c",
+        "#include <stdio.h>\nstatic const char msg[] = \"ro\";\nint rw = 41;\n\
+         int main(void) { printf(\"%s %d\\n\", msg, rw + 1); return 0; }\n",
+    );
+    t.cc(&["-O1", "-c", "m.c", "-o", "m.o"]);
+    for (extra, want) in [
+        (&["-static"][..], &["RE", "RW"][..]),
+        (
+            &["-static", "-Wl,-z,separate-code"],
+            &["R", "RE", "R", "RW"],
+        ),
+        (&["-static", "-Wl,-z,noseparate-code"], &["RE", "RW"]),
+        (&[], &["RE", "RW"]),
+    ] {
+        t.gnu(&[&["m.o", "-o", "gnu"], extra].concat());
+        t.cc(&[&["m.o", "-o", "bald"], extra].concat());
+        assert_eq!(load_flags(&t, "gnu"), want, "GNU ld {extra:?}");
+        assert_eq!(load_flags(&t, "bald"), want, "bald {extra:?}");
+        t.expect("bald", "ro 42\n");
+    }
 }

@@ -830,7 +830,7 @@ pub fn prepare<'link>(
                 separate: match (opts.headerless, opts.control.separate_code) {
                     (true, None) if matches!(arch, Arch::X86_64 | Arch::X86) => SeparateCode::Code,
                     (true, None) => SeparateCode::Off,
-                    _ => opts.control.separate_code(),
+                    _ => opts.control.builtin_separate_code(arch, opts.execute_only),
                 },
                 headers_apart,
                 // ld keeps RELRO when its RELRO statements match anything,

@@ -1085,8 +1085,11 @@ their own sections below.
 - `-z keep-text-section-prefix` keeps `.text.hot`, `.text.unknown`,
   `.text.unlikely`, `.text.startup`, `.text.exit` and (as lld does)
   `.text.split` separate (binning is then serial).
-- `-z separate-loadable-segments` is the default: every LOAD segment starts
-  on a new page in memory and file. `-z separate-code` pads only around the
+- `-z separate-loadable-segments` is the default on x86, in ld.lld mode and
+  for `--execute-only`: every LOAD segment starts on a new page in memory and
+  file. Elsewhere the GNU-style default is `-z noseparate-code`, as GNU ld's
+  (binutils enables `-z separate-code` by default for x86 Linux only), so an
+  AArch64 or RISC-V executable has GNU ld's two LOADs. `-z separate-code` pads only around the
   executable segment; `-z noseparate-code` pads nowhere (the RELRO boundary is
   still padded) and, as in GNU ld, maps read-only data with the code in one
   R+X segment (as ld.lld, Bald keeps it a segment of its own unless
