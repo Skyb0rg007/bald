@@ -127,11 +127,21 @@ fn output_section_readonly_and_type_attributes_reach_elf_headers() {
         ".text\n.globl _start\n_start: ret\n.section .payload,\"aw\",@progbits\n.byte 7\n",
         &[],
     );
-    for attrs in [
-        "(READONLY)",
-        "(READONLY (TYPE = SHT_NOTE))",
-        "(READONLY TYPE = SHT_NOTE)",
-        "(TYPE = 7)",
+    // Expectations follow GNU ld 2.44: it rejects `(READONLY TYPE = ...)` as a
+    // syntax error, and a bare `(TYPE = 7)` keeps the writable PROGBITS input's
+    // type and flags; only the nested READONLY form retypes the section.
+    let result = link(
+        &t,
+        &object,
+        "SECTIONS { .payload (READONLY TYPE = SHT_NOTE) : { *(.payload) } }",
+        &[],
+    );
+    assert!(!result.status.success());
+    for (attrs, sh_type) in [
+        ("(READONLY)", "PROGBITS"),
+        ("(READONLY (TYPE = SHT_NOTE))", "NOTE"),
+        ("(READONLY (TYPE = 7))", "NOTE"),
+        ("(TYPE = 7)", "PROGBITS"),
     ] {
         let script = format!(
             "SECTIONS {{ .text 0x400000 : {{ *(.text) }} .payload {attrs} : {{ BYTE(1); *(.payload) }} }}"
@@ -149,18 +159,12 @@ fn output_section_readonly_and_type_attributes_reach_elf_headers() {
             .iter()
             .position(|field| *field == ".payload")
             .unwrap();
+        assert_eq!(fields[at + 1], sh_type, "{rows}");
         assert_eq!(
-            fields[at + 1],
-            if attrs.contains("TYPE") {
-                "NOTE"
-            } else {
-                "PROGBITS"
-            },
+            fields[at + 6].contains('W'),
+            !attrs.contains("READONLY"),
             "{rows}"
         );
-        if attrs.contains("READONLY") {
-            assert!(!fields[at + 6].contains('W'), "{rows}");
-        }
         assert_eq!(section_bytes(&t.path("image"), ".payload"), [1, 7]);
     }
 }
@@ -562,19 +566,28 @@ fn implicit_startup_precedes_inputs_and_output_selects_the_artifact() {
         format!("STARTUP({}) OUTPUT(selected.out)", startup.display()),
     )
     .unwrap();
-    let result = Command::new(bald_executable())
-        .current_dir(t.path(""))
-        .env("BALD_CACHE", "off")
-        .arg("--no-fork")
-        .arg(&ordinary)
-        .arg(t.path("startup.ld"))
-        .output()
-        .unwrap();
-    assert!(
-        result.status.success(),
-        "{}",
-        String::from_utf8_lossy(&result.stderr)
-    );
+    let link = |flags: &[&str]| {
+        let result = Command::new(bald_executable())
+            .current_dir(t.path(""))
+            .env("BALD_CACHE", "off")
+            .arg("--no-fork")
+            .arg(&ordinary)
+            .args(flags)
+            .arg(t.path("startup.ld"))
+            .output()
+            .unwrap();
+        assert!(
+            result.status.success(),
+            "{flags:?}: {}",
+            String::from_utf8_lossy(&result.stderr)
+        );
+    };
+    // GNU ld 2.44 ignores STARTUP and OUTPUT in a positional (implicit) script:
+    // it writes a.out without the startup object. Under -T it honors both.
+    link(&[]);
+    assert!(t.path("a.out").exists() && !t.path("selected.out").exists());
+    std::fs::remove_file(t.path("a.out")).unwrap();
+    link(&["-T"]);
     let image = t.path("selected.out");
     assert_eq!(Command::new(&image).status().unwrap().code(), Some(42));
     assert!(
@@ -582,19 +595,7 @@ fn implicit_startup_precedes_inputs_and_output_selects_the_artifact() {
             < bald_test_support_base::elf_tools::sym_addr(&image, "ordinary")
     );
     assert!(!t.path("a.out").exists());
-    let result = Command::new(bald_executable())
-        .current_dir(t.path(""))
-        .env("BALD_CACHE", "off")
-        .args(["--no-fork", "-o", "a.out"])
-        .arg(&ordinary)
-        .arg(t.path("startup.ld"))
-        .output()
-        .unwrap();
-    assert!(
-        result.status.success(),
-        "{}",
-        String::from_utf8_lossy(&result.stderr)
-    );
+    link(&["-o", "a.out", "-T"]);
     assert!(t.path("a.out").exists());
 }
 
