@@ -13295,6 +13295,7 @@ version = "1.0.0"
 dependencies = [
  "anyhow",
  "bald-args-diagnostics",
+ "bald-args-gnu-defaults",
  "bald-args-spelling",
  "bald-lld-lto-options",
  "bald-native-argv",

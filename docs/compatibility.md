@@ -1224,7 +1224,9 @@ their own sections below.
   level in the active driver's syntax: `GNU ld (bald <version>; GNU Binutils
   compatible) 2.44` or `bald LLD 23.1.1 compatible (bald <version>)`. These
   first lines are recognised by Linux's `ld-version.sh`, GCC configure,
-  Meson and libtool. The compatibility versions describe the selected driver,
+  Meson and libtool. Run as lld-link, ld64.lld or wasm-ld, `--version`
+  prints the same LLD line, which CMake and Meson detect LLD by. The
+  compatibility versions describe the selected driver,
   not an upstream implementation. `-v` and `-V` print the same line and, as
   in GNU ld, continue linking any inputs.
 - As in GNU ld (getopt's long-only mode), a multi-letter option with one

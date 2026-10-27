@@ -539,19 +539,27 @@ pub fn auto_radix_digits(text: &str) -> (u32, &str) {
 /// or without Windows' `.exe`, which lld drops in any case before reading
 /// its name. (`file_stem` would leave `ld` of `ld.lld`.)
 pub fn names_ld_lld(program: &std::ffi::OsStr) -> bool {
-    let Some(name) = std::path::Path::new(program)
-        .file_name()
-        .and_then(|name| name.to_str())
-    else {
-        return false;
-    };
-    let name = match name.len().checked_sub(4) {
+    program_name(program).is_some_and(|name| {
+        name == "ld.lld" || name.starts_with("ld.lld-") || name.ends_with("-ld.lld")
+    })
+}
+
+/// Whether `program` was run as lld-link or ld64.lld, whose `--version`
+/// names LLD as ld.lld's does.
+pub fn names_lld_link_or_ld64(program: &std::ffi::OsStr) -> bool {
+    program_name(program).is_some_and(|name| {
+        name.eq_ignore_ascii_case("lld-link") || name.eq_ignore_ascii_case("ld64.lld")
+    })
+}
+
+fn program_name(program: &std::ffi::OsStr) -> Option<&str> {
+    let name = std::path::Path::new(program).file_name()?.to_str()?;
+    Some(match name.len().checked_sub(4) {
         Some(stem) if name.is_char_boundary(stem) && name[stem..].eq_ignore_ascii_case(".exe") => {
             &name[..stem]
         }
         _ => name,
-    };
-    name == "ld.lld" || name.starts_with("ld.lld-") || name.ends_with("-ld.lld")
+    })
 }
 
 #[cfg(test)]

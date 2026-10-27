@@ -5,7 +5,7 @@ use bald_args_common::{CommonArgs, Input, InputKind};
 use bald_args_diagnostics::Diagnostics;
 use bald_args_elf::{OrphanHandling, OutputKind, SectionOrder};
 use bald_args_pe_options::slash;
-use bald_args_spelling::{canonical_option, names_ld_lld};
+use bald_args_spelling::{canonical_option, names_ld_lld, names_lld_link_or_ld64};
 use bald_args_state::{CommonState, InputState, ParseAction, ParseState, PrintRequest};
 use bald_args_types::Args;
 use bald_args_values::{expand_sysroot_path, print_text};
@@ -45,6 +45,9 @@ fn parse_with_diagnostics_inner<'arg, I: Iterator<Item = &'arg str>>(
     let chroot = bald_chroot::prescan(argv.iter().copied());
     let pe_gnu = bald_args_pe_gnu::emulation(program, &argv);
     let lld = program.is_some_and(names_ld_lld);
+    // lld-link and ld64.lld also answer --version here; like their LLD
+    // namesakes they name LLD, which build systems detect them by.
+    let lld_version = lld || program.is_some_and(names_lld_link_or_ld64);
     let default_emulation = (!lld)
         .then(|| std::env::var("LDEMULATION").ok())
         .flatten()
@@ -70,13 +73,15 @@ fn parse_with_diagnostics_inner<'arg, I: Iterator<Item = &'arg str>>(
                 .map_err(anyhow::Error::msg)?;
             if state.common.print_version {
                 if state.input.inputs.is_empty() {
-                    return Ok(ControlFlow::Break(bald_args_gnu_defaults::version(lld)));
+                    return Ok(ControlFlow::Break(bald_args_gnu_defaults::version(
+                        lld_version,
+                    )));
                 }
                 use std::io::Write as _;
                 let _ = write!(
                     std::io::stdout(),
                     "{}",
-                    bald_args_gnu_defaults::version(lld)
+                    bald_args_gnu_defaults::version(lld_version)
                 );
             }
             if let Some(error) = &state.optimization.emulation_error {
@@ -102,9 +107,9 @@ fn parse_with_diagnostics_inner<'arg, I: Iterator<Item = &'arg str>>(
             }
             Ok(ControlFlow::Continue(args))
         }
-        ControlFlow::Break(PrintRequest::Version) => {
-            Ok(ControlFlow::Break(bald_args_gnu_defaults::version(lld)))
-        }
+        ControlFlow::Break(PrintRequest::Version) => Ok(ControlFlow::Break(
+            bald_args_gnu_defaults::version(lld_version),
+        )),
         ControlFlow::Break(request) => Ok(ControlFlow::Break(print_text(request))),
     }
 }
