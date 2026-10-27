@@ -379,8 +379,7 @@ impl IncrState {
 
     /// Replace the state at `path` atomically.
     pub fn save(&self, path: &std::path::Path) -> Option<()> {
-        use std::io::Write as _;
-        bald_atomic_write::replace_with(path, |file| file.write_all(&self.encode())).ok()
+        bald_atomic_write::replace(path, &self.encode()).ok()
     }
 }
 
@@ -808,9 +807,7 @@ impl<'a> StateView<'a> {
 
 /// Where the state for the relink cache at `cache` lives.
 pub fn path_beside(cache: &std::path::Path) -> std::path::PathBuf {
-    let mut path = cache.as_os_str().to_owned();
-    path.push(".macho-incremental");
-    path.into()
+    bald_input_cache_io::side_file(cache, ".macho-incremental")
 }
 
 /// The key of an atom: a hash of the bytes naming it.

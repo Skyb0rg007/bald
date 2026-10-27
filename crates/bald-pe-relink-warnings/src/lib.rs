@@ -9,9 +9,7 @@ const MAGIC: &[u8; 8] = b"BPEWARN1";
 
 /// Where a cache's warnings are kept.
 pub fn path(cache: &Path) -> PathBuf {
-    let mut path = cache.as_os_str().to_owned();
-    path.push(".pe-warnings");
-    path.into()
+    bald_input_cache_io::side_file(cache, ".pe-warnings")
 }
 
 /// Drop the recorded warnings before a full link: a relink finds none, and
