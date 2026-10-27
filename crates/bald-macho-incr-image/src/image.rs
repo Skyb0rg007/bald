@@ -109,11 +109,13 @@ fn name16(bytes: &[u8], at: usize) -> Option<String> {
 impl OutputImage {
     /// Each validated dylib load's ordinal, command offset, and command kind.
     pub fn dylib_commands(&self) -> impl Iterator<Item = (i64, usize, u32)> + '_ {
-        bald_macho_types::load_commands(&self.head)
-            .map_while(|command| command)
-            .filter(|command| DYLIB_LOADS.contains(&command.kind))
+        bald_binary_read::pod::<bald_macho_types::MachHeader64>(&self.head, 0)
+            .and_then(|header| bald_macho_read::command_iter(&self.head, &header).ok())
+            .into_iter()
+            .flatten()
+            .filter(|(_, command, _)| DYLIB_LOADS.contains(&command.cmd))
             .zip(1..)
-            .map(|(command, ordinal)| (ordinal, command.at, command.kind))
+            .map(|((at, command, _), ordinal)| (ordinal, at, command.cmd))
     }
 
     /// The image's commands, if it is a 64-bit, chained-fixup, signed image
@@ -132,12 +134,9 @@ impl OutputImage {
         let mut sections = Vec::new();
         let mut linkedit = [LinkeditData::default(); 5];
         let mut dylibs = Vec::new();
-        for command in bald_macho_types::load_commands(&head) {
-            let bald_macho_types::CommandAt {
-                at,
-                kind: command,
-                size,
-            } = command?;
+        let header: bald_macho_types::MachHeader64 = bald_binary_read::pod(&head, 0)?;
+        for (at, command, bytes) in bald_macho_read::command_iter(&head, &header).ok()? {
+            let (command, size) = (command.cmd, bytes.len());
             let data = |offset| -> Option<LinkeditData> {
                 Some(LinkeditData {
                     command: offset,

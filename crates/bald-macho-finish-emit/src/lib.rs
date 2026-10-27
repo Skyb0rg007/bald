@@ -14,7 +14,7 @@ use bald_macho_link_synthetics::common::Symbol as CommonSymbol;
 use bald_macho_linkedit::{LinkeditLayout, LinkeditPayload};
 use bald_macho_map::{MapInputs, render_map};
 use bald_macho_names::{NameId, NameTable, ObjectNames};
-use bald_macho_types::uuid_field;
+use bald_macho_read::uuid_field;
 use bald_macho_types::{INDIRECT_SYMBOL_LOCAL, N_EXT, N_WEAK_DEF};
 use bald_macho_write::{BuiltSymtab, SymtabInputs, build_symtab};
 use bald_symbol_pattern::bytes::BytePattern;

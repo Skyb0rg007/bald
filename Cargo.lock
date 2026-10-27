@@ -5519,6 +5519,8 @@ name = "bald-macho-copy-shape"
 version = "1.0.0"
 dependencies = [
  "bald-ar",
+ "bald-binary-read",
+ "bald-macho-read",
  "bald-macho-types",
 ]
 
@@ -5917,6 +5919,7 @@ version = "1.0.0"
 dependencies = [
  "anyhow",
  "bald-arithmetic",
+ "bald-binary-read",
  "bald-execution",
  "bald-macho-commands",
  "bald-macho-core",
@@ -5929,6 +5932,7 @@ dependencies = [
  "bald-macho-linkedit",
  "bald-macho-map",
  "bald-macho-names",
+ "bald-macho-read",
  "bald-macho-sign",
  "bald-macho-types",
  "bald-macho-write",
@@ -6164,6 +6168,7 @@ version = "1.0.0"
 dependencies = [
  "bald-binary-read",
  "bald-macho-core",
+ "bald-macho-read",
  "bald-macho-types",
  "bald-rayon",
  "libc",
@@ -6692,6 +6697,7 @@ name = "bald-macho-patch-proof"
 version = "1.0.0"
 dependencies = [
  "bald-ar",
+ "bald-binary-read",
  "bald-execution",
  "bald-fast-relink-plan",
  "bald-input-archive",
@@ -6703,6 +6709,7 @@ dependencies = [
  "bald-macho-incr-image",
  "bald-macho-input",
  "bald-macho-patch-snapshot",
+ "bald-macho-read",
  "bald-macho-sign",
  "bald-macho-types",
  "bald-rayon",
@@ -6729,6 +6736,7 @@ dependencies = [
  "bald-macho-ids",
  "bald-macho-input",
  "bald-macho-names",
+ "bald-macho-read",
  "bald-macho-types",
  "bald-rayon",
  "rustc-hash",

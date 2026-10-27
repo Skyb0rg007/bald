@@ -297,7 +297,7 @@ pub fn path_beside(cache: &std::path::Path) -> std::path::PathBuf {
 
 /// The `LC_UUID` of a Mach-O image, from its load commands.
 pub fn image_uuid(image: &[u8]) -> Option<[u8; 16]> {
-    let field = bald_macho_types::uuid_field(image)?;
+    let field = bald_macho_read::uuid_field(image)?;
     image.get(field..field + 16)?.try_into().ok()
 }
 

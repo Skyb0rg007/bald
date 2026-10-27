@@ -53,9 +53,9 @@ impl OutputImage {
         head.resize(32 + commands_size, 0);
         file.read_exact_at(&mut head[32..], 32).ok()?;
         let (mut uuid_field, mut symtab, mut signature) = (None, None, None);
-        for command in bald_macho_types::load_commands(&head) {
-            let bald_macho_types::CommandAt { at, kind, .. } = command?;
-            match kind as usize {
+        let header: bald_macho_types::MachHeader64 = bald_binary_read::pod(&head, 0)?;
+        for (at, command, _) in bald_macho_read::command_iter(&head, &header).ok()? {
+            match command.cmd as usize {
                 LC_UUID => uuid_field = Some(at + 8),
                 LC_SYMTAB => {
                     symtab = Some((

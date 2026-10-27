@@ -3,7 +3,7 @@
 //! still change without discarding an incremental patch.
 use bald_binary_read::{pod, read_u32_le, slice};
 use bald_input_fingerprint::probe_hash;
-use bald_macho_types::{LC_LINKER_OPTION, LC_SEGMENT_64, LoadCommand, MachHeader64};
+use bald_macho_types::{LC_LINKER_OPTION, LC_SEGMENT_64, MachHeader64};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Loading {
@@ -23,17 +23,10 @@ impl Loading {
     /// relocations or symbols. Section geometry is not a loading dependency.
     pub fn of(data: &[u8]) -> Option<Self> {
         let header: MachHeader64 = pod(data, 0)?;
-        let commands = slice(data, 32, header.sizeofcmds as usize)?;
         let mut fingerprint = probe_hash(data.get(4..12)?);
         let mut objc = false;
         let mut autolink = false;
-        let mut at = 0usize;
-        for _ in 0..header.ncmds {
-            let command: LoadCommand = pod(commands, at)?;
-            if command.cmdsize < 8 {
-                return None;
-            }
-            let bytes = slice(commands, at, command.cmdsize as usize)?;
+        for (_, command, bytes) in bald_macho_read::command_iter(data, &header).ok()? {
             match command.cmd {
                 LC_LINKER_OPTION => {
                     autolink = true;
@@ -50,7 +43,6 @@ impl Loading {
                 }
                 _ => {}
             }
-            at = at.checked_add(bytes.len())?;
         }
         Some(Self {
             fingerprint,
