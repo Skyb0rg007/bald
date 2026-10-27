@@ -1128,6 +1128,7 @@ dependencies = [
  "bald-gc-pre",
  "bald-input-cache-state",
  "bald-input-materialize",
+ "bald-input-origin",
  "bald-input-storage",
  "bald-input-types",
  "bald-layout-bin-merge-scan",
@@ -1751,6 +1752,7 @@ dependencies = [
  "bald-env",
  "bald-input-cache-state",
  "bald-input-elf32",
+ "bald-input-file-name",
  "bald-input-load",
  "bald-input-name",
  "bald-input-storage",
@@ -1960,6 +1962,8 @@ dependencies = [
  "bald-args-diagnostics",
  "bald-dynamic",
  "bald-elf-types",
+ "bald-input-file-name",
+ "bald-input-origin",
  "bald-input-types",
  "bald-layout-merge-types",
  "bald-layout-placement",
@@ -2115,6 +2119,7 @@ dependencies = [
  "bald-input-cache-notes",
  "bald-input-cache-patch",
  "bald-input-cache-state",
+ "bald-input-file-name",
  "bald-input-fingerprint",
  "bald-input-name",
  "bald-input-patch-bytes",
@@ -2744,6 +2749,7 @@ dependencies = [
  "bald-input-cache-notes",
  "bald-input-cache-types",
  "bald-input-copy-hash",
+ "bald-input-file-name",
  "bald-input-fingerprint",
  "bald-input-name",
  "bald-input-note",
@@ -3022,6 +3028,9 @@ dependencies = [
 [[package]]
 name = "bald-input-origin"
 version = "1.0.0"
+dependencies = [
+ "bald-input-file-name",
+]
 
 [[package]]
 name = "bald-input-parse"

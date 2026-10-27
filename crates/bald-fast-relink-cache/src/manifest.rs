@@ -163,8 +163,8 @@ fn decode_rename<'arg: 'link, 'link>(
 }
 
 fn disk_path<'a>(root: Option<&Path>, path: &'a str) -> Cow<'a, str> {
-    match bald_chroot::resolve(root, Path::new(path)) {
+    match bald_chroot::resolve(root, &bald_input_file_name::path(path)) {
         Cow::Borrowed(_) => Cow::Borrowed(path),
-        Cow::Owned(path) => Cow::Owned(path.to_string_lossy().into_owned()),
+        Cow::Owned(path) => Cow::Owned(bald_input_file_name::of_path(&path).into_owned()),
     }
 }
