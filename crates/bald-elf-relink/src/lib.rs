@@ -137,7 +137,14 @@ pub fn cached(context: &InputContext<'_>, args: &LinkArgs<'_, '_>) -> Plan {
             verdict = FastVerdict::Full(FastRelinkMiss::MapNeedsRebuild);
         }
     }
-    let replace = bald_elf_replace_relink::prepare(context, args, &verdict);
+    let replace = match bald_elf_replace_relink::prepare(context, args, &verdict) {
+        Ok(attempt) => Some(attempt),
+        Err(Some(reason)) if args.common.stats => {
+            eprintln!("bald: incremental re-place not tried: {reason}");
+            None
+        }
+        Err(_) => None,
+    };
     if matches!(verdict, FastVerdict::Full(_)) && replace.is_none() {
         bald_relink_artifact::forget(context);
     }

@@ -1967,6 +1967,7 @@ version = "1.0.0"
 name = "bald-elf-replace"
 version = "1.0.0"
 dependencies = [
+ "bald-elf-replace-debug",
  "bald-elf-replace-eh",
  "bald-elf-replace-elf",
  "bald-elf-replace-image",
@@ -1983,7 +1984,10 @@ name = "bald-elf-replace-debug"
 version = "1.0.0"
 dependencies = [
  "bald-elf-replace-elf",
+ "bald-elf-replace-image",
  "bald-elf-replace-object",
+ "bald-elf-replace-plan",
+ "bald-elf-replace-state",
  "bald-elf-types",
 ]
 
@@ -2061,9 +2065,12 @@ dependencies = [
  "bald-input-name",
  "bald-output-io",
  "bald-output-patch",
+ "bald-rayon",
  "bald-rustc-unit-name",
  "bald-timing",
+ "memchr",
  "memmap2",
+ "rustc-hash",
 ]
 
 [[package]]

@@ -3,6 +3,8 @@
 //! units and address ranges emptied, so a debugger sees one description of
 //! each function (`docs/elf-incremental.md`).
 
+pub mod rewrite;
+
 use bald_elf_replace_elf::{u16_at, u32_at};
 use bald_elf_replace_object::Object;
 use bald_elf_types::{R_X86_64_32, R_X86_64_64, R_X86_64_NONE, STT_SECTION};

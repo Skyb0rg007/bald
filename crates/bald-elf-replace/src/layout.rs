@@ -102,19 +102,3 @@ fn original_symbols(image: &Image<'_>) -> [u64; 5] {
         strtab.size,
     ]
 }
-
-/// The end of the file data the state's segments and regions take.
-pub fn end(state: &State) -> u64 {
-    let segments = [state.code, state.rodata, state.data]
-        .iter()
-        .map(|a| a.offset + a.capacity)
-        .max()
-        .unwrap_or(0);
-    state
-        .regions
-        .iter()
-        .map(|r| r.offset + r.capacity)
-        .max()
-        .unwrap_or(0)
-        .max(segments)
-}

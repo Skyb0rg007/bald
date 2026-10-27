@@ -104,6 +104,29 @@ pub fn span(data: &[u8], at: u64, len: u64) -> Option<&[u8]> {
     data.get(start..start.checked_add(usize::try_from(len).ok()?)?)
 }
 
+/// What a patch does to a file: copies within it (from, to, length), made
+/// first from the file as it was, then writes. Later writes win where they
+/// overlap.
+#[derive(Default)]
+pub struct Writes {
+    pub copies: Vec<(u64, u64, u64)>,
+    pub bytes: Vec<(u64, Vec<u8>)>,
+}
+
+impl Writes {
+    pub fn put(&mut self, offset: u64, bytes: Vec<u8>) {
+        if !bytes.is_empty() {
+            self.bytes.push((offset, bytes));
+        }
+    }
+
+    pub fn copy(&mut self, from: u64, to: u64, length: u64) {
+        if length != 0 && from != to {
+            self.copies.push((from, to, length));
+        }
+    }
+}
+
 /// The NUL-terminated string at `at` of `table`.
 pub fn string(table: &[u8], at: u32) -> Option<&[u8]> {
     let tail = table.get(usize::try_from(at).ok()?..)?;

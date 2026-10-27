@@ -1,13 +1,11 @@
 //! The section header table after a re-placing patch, the non-loaded tables
 //! it points to, and the ELF header fields that name them.
 
-use crate::Writes;
-use crate::layout;
 use crate::symtab::Symbols;
 use crate::tables::Tables;
-use bald_elf_replace_elf::{SECTION_SIZE, Section};
+use bald_elf_replace_elf::{SECTION_SIZE, Section, Writes};
 use bald_elf_replace_image::Image;
-use bald_elf_replace_state::{Region, State};
+use bald_elf_replace_state::State;
 use bald_elf_types::{SHF_ALLOC, SHF_EXECINSTR, SHF_WRITE, SHN_LORESERVE, SHT_PROGBITS};
 
 pub const AREA_NAMES: [&[u8]; 3] = [b".bald.text", b".bald.rodata", b".bald.data"];
@@ -46,29 +44,9 @@ pub fn section_of<'a>(image: &'a Image<'_>, state: &'a State) -> impl Fn(u64) ->
     }
 }
 
-/// Put `bytes` in region `name`: where it is while it fits, else at the end
-/// of the file with room to grow. Returns its file offset.
+/// Put `bytes` in region `name`. Returns its file offset.
 fn place(state: &mut State, name: &[u8], bytes: Vec<u8>, writes: &mut Writes) -> u64 {
-    let size = bytes.len() as u64;
-    let offset = match state.regions.iter_mut().find(|r| r.name == name) {
-        Some(region) if region.capacity >= size => {
-            region.size = size;
-            region.offset
-        }
-        _ => {
-            let offset = layout::end(state).div_ceil(8) * 8;
-            state.regions.retain(|r| r.name != name);
-            state.regions.push(Region {
-                name: name.to_vec(),
-                offset,
-                size,
-                capacity: size + size / 4 + 4096,
-                origin: 0,
-                origin_size: 0,
-            });
-            offset
-        }
-    };
+    let (offset, _) = state.make_room(name, bytes.len() as u64, 4096);
     writes.put(offset, bytes);
     offset
 }
@@ -91,6 +69,11 @@ pub fn rewrite(
         }
     };
     set(b".eh_frame", tables.eh_frame);
+    for region in &state.regions {
+        if region.name.starts_with(b".debug") {
+            set(&region.name, (0, region.offset, region.size));
+        }
+    }
     set(b".eh_frame_hdr", tables.eh_frame_hdr);
     if let Some(rela_dyn) = tables.rela_dyn {
         set(b".rela.dyn", rela_dyn);

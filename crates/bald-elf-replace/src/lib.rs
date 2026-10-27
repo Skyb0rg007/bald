@@ -8,6 +8,7 @@ mod layout;
 mod symtab;
 mod tables;
 
+use bald_elf_replace_elf::Writes;
 use bald_elf_replace_image::Image;
 use bald_elf_replace_object::Object;
 use bald_elf_replace_plan::{Areas, Cursor, Old};
@@ -25,28 +26,17 @@ pub struct Changed<'a> {
 pub struct Options {
     pub gc: bool,
     pub relax: bool,
+    /// Globals the changed objects may stop defining: nothing else uses them.
+    pub unused: rustc_hash::FxHashSet<Vec<u8>>,
 }
 
-/// What a patch writes: file offsets and bytes, in order, and the file's new
-/// length. A build ID's descriptor, if the image has one, is to be filled in
-/// once these are written.
+/// What a patch writes, and the file's new length. A build ID's descriptor,
+/// if the image has one, is to be filled in once these are written.
 pub struct Patched {
-    pub writes: Vec<(u64, Vec<u8>)>,
+    pub writes: Writes,
     pub length: u64,
     pub build_id: Option<(u64, usize)>,
     pub state: State,
-}
-
-/// A collector of file writes. Later writes win where they overlap.
-#[derive(Default)]
-pub struct Writes(pub Vec<(u64, Vec<u8>)>);
-
-impl Writes {
-    pub fn put(&mut self, offset: u64, bytes: Vec<u8>) {
-        if !bytes.is_empty() {
-            self.0.push((offset, bytes));
-        }
-    }
 }
 
 fn cursor(area: Area) -> Cursor {
@@ -86,6 +76,7 @@ pub fn patch(
         gc: options.gc,
         pie: image.pie,
         relax: options.relax,
+        unused: options.unused.clone(),
     };
     let plan = bald_elf_replace_plan::plan(&image, &objects, &mut areas, &options)?;
     let mut writes = Writes::default();
@@ -111,16 +102,18 @@ pub fn patch(
         &applied,
         &mut writes,
     )?;
+    let debug =
+        bald_elf_replace_debug::rewrite::rewrite(&image, &mut state, &objects, &plan, &mut writes)?;
     let symbols = symtab::rewrite(&image, &state, &objects, &plan, &tables)?;
     let headers = headers::rewrite(&image, &mut state, first, &tables, symbols, &mut writes)?;
-    for (k, changed) in changed.iter().enumerate() {
+    for ((k, changed), debug) in changed.iter().enumerate().zip(debug) {
         state.objects.retain(|object| object.key != changed.key);
-        state.objects.push(apply::record(changed, &plan, k));
+        state.objects.push(apply::record(changed, &plan, k, debug));
     }
-    let length = layout::end(&state).max(data.len() as u64);
+    let length = state.end().max(data.len() as u64);
     state.output_size = length;
     Ok(Patched {
-        writes: writes.0,
+        writes,
         length,
         build_id: headers.build_id,
         state,

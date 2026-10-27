@@ -51,6 +51,9 @@ pub struct Object {
     pub names: Vec<Name>,
     /// Its debug contributions: section, offset in it, size.
     pub debug: Vec<(Vec<u8>, u64, u64)>,
+    /// For an object no relink changed, which patches only added sections
+    /// to: where each of its sections the image has is (index, address).
+    pub present: Option<Vec<(u64, u64)>>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -78,7 +81,46 @@ pub struct State {
     pub objects: Vec<Object>,
 }
 
-const MAGIC: &[u8; 8] = b"BALDERP\x03";
+impl State {
+    /// The end of the file data the segments and regions take.
+    pub fn end(&self) -> u64 {
+        let segments = [self.code, self.rodata, self.data].map(|a| a.offset + a.capacity);
+        (self.regions.iter())
+            .map(|r| r.offset + r.capacity)
+            .chain(segments)
+            .max()
+            .unwrap_or(0)
+    }
+
+    /// Room for `size` bytes of region `name`: where it is while it fits,
+    /// else at the end of the file with room to grow, keeping its origin.
+    /// Returns its file offset and whether it moved.
+    pub fn make_room(&mut self, name: &[u8], size: u64, slack: u64) -> (u64, bool) {
+        let at = self.regions.iter().position(|r| r.name == name);
+        if let Some(region) = at.map(|i| &mut self.regions[i])
+            && region.capacity >= size
+        {
+            region.size = size;
+            return (region.offset, false);
+        }
+        let offset = self.end().div_ceil(8) * 8;
+        let (origin, origin_size) = at.map_or((0, 0), |i| {
+            let old = self.regions.remove(i);
+            (old.origin, old.origin_size)
+        });
+        self.regions.push(Region {
+            name: name.to_vec(),
+            offset,
+            size,
+            capacity: size + size / 4 + slack,
+            origin,
+            origin_size,
+        });
+        (offset, true)
+    }
+}
+
+const MAGIC: &[u8; 8] = b"BALDERP\x04";
 
 struct Writer(Vec<u8>);
 
@@ -177,6 +219,16 @@ impl State {
                 w.u64(*offset);
                 w.u64(*size);
             }
+            match &object.present {
+                Some(present) => {
+                    w.u64(present.len() as u64);
+                    for &(index, address) in present {
+                        w.u64(index);
+                        w.u64(address);
+                    }
+                }
+                None => w.u64(u64::MAX),
+            }
         }
         w.0
     }
@@ -230,6 +282,14 @@ impl State {
             for _ in 0..r.count()? {
                 object.debug.push((r.bytes()?.to_vec(), r.u64()?, r.u64()?));
             }
+            let present = r.u64()?;
+            if present != u64::MAX {
+                let mut entries = Vec::new();
+                for _ in 0..present {
+                    entries.push((r.u64()?, r.u64()?));
+                }
+                object.present = Some(entries);
+            }
             state.objects.push(object);
         }
         r.0.is_empty().then_some(state)
@@ -275,6 +335,7 @@ mod tests {
                     function: true,
                 }],
                 debug: vec![(b".debug_info".to_vec(), 6, 7)],
+                present: Some(vec![(3, 0x9000)]),
             }],
             empty_abbreviations: Some(8),
             ..State::default()

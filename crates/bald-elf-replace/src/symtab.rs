@@ -6,7 +6,7 @@ use crate::tables::Tables;
 use bald_elf_replace_elf::{STV_DEFAULT, Symbol, string};
 use bald_elf_replace_image::Image;
 use bald_elf_replace_object::Object;
-use bald_elf_replace_plan::{Old, Plan};
+use bald_elf_replace_plan::{Old, Plan, Spans};
 use bald_elf_replace_state::State;
 use bald_elf_types::{STB_LOCAL, STT_FILE, STT_SECTION};
 
@@ -35,12 +35,8 @@ pub fn rewrite(
         .ok_or("the image's .strtab is malformed")?
         .to_vec();
     let first_global = usize::try_from(section.info).map_err(|_| "bad .symtab")?;
-    let in_old = |address: u64| {
-        objects.iter().any(|(_, old)| {
-            (old.ranges.iter())
-                .any(|&(start, size, _)| start <= address && address < start + size.max(1))
-        })
-    };
+    let replaced_spans = Spans::replaced(objects, false);
+    let in_old = |address: u64| replaced_spans.contains(address);
     let replaced = |symbol: &Symbol| {
         symbol.in_section()
             && !matches!(symbol.kind(), STT_FILE | STT_SECTION)

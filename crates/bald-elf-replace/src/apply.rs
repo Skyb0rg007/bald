@@ -1,8 +1,9 @@
 //! Copy each live section of the changed objects to its new address and
 //! relocate it; write the stubs, slots and thunks the plan needs.
 
-use crate::{Changed, Writes};
+use crate::Changed;
 use bald_elf_replace_elf::Rela;
+use bald_elf_replace_elf::Writes;
 use bald_elf_replace_image::Image;
 use bald_elf_replace_object::Object;
 use bald_elf_replace_plan::{Areas, Old, Plan, Slot};
@@ -113,16 +114,17 @@ pub fn apply(
             if section.flags & SHF_ALLOC == 0 {
                 continue;
             }
-            let size = usize::try_from(section.size).map_err(|_| "a section is too large")?;
-            let mut bytes = if section.kind == SHT_NOBITS {
-                vec![0; size]
-            } else {
-                object
-                    .elf
-                    .bytes(i)
-                    .ok_or("a section is malformed")?
-                    .to_vec()
-            };
+            // Zero-filled data is zero where it goes: an image's own or a
+            // patch segment's space no patch used before.
+            if section.kind == SHT_NOBITS {
+                if !object.relocations_of(i).is_empty() {
+                    return Err("zero-filled data has relocations".into());
+                }
+                continue;
+            }
+            let mut bytes = (object.elf.bytes(i))
+                .ok_or("a section is malformed")?
+                .to_vec();
             let executable = section.flags & SHF_EXECINSTR != 0;
             for rela in object.relocations_of(i) {
                 let target = laid
@@ -191,7 +193,12 @@ pub fn apply(
 }
 
 /// The state record of changed object `k` as the plan placed it.
-pub fn record(changed: &Changed<'_>, plan: &Plan, k: usize) -> bald_elf_replace_state::Object {
+pub fn record(
+    changed: &Changed<'_>,
+    plan: &Plan,
+    k: usize,
+    debug: Vec<(Vec<u8>, u64, u64)>,
+) -> bald_elf_replace_state::Object {
     let laid = &plan.objects[k];
     let object = &changed.object;
     let mut ranges: Vec<(u64, u64, bool)> = (0..object.elf.sections.len())
@@ -205,6 +212,20 @@ pub fn record(changed: &Changed<'_>, plan: &Plan, k: usize) -> bald_elf_replace_
             ))
         })
         .collect();
+    // An unchanged object keeps what it had, and has what the patch added.
+    let present = changed.old.present.as_ref().map(|present| {
+        ranges.extend_from_slice(&changed.old.ranges);
+        let mut entries: Vec<(u64, u64)> = (present.iter())
+            .map(|(&i, &address)| (i as u64, address))
+            .chain((0..laid.live.len()).filter_map(|i| {
+                laid.address[i]
+                    .filter(|_| laid.live[i])
+                    .map(|a| (i as u64, a))
+            }))
+            .collect();
+        entries.sort_unstable();
+        entries
+    });
     // A moved function's old slot holds its thunk: the object still owns it.
     for pinned in plan.defined[k].values() {
         let inside = |&(start, size, _): &(u64, u64, bool)| {
@@ -228,6 +249,11 @@ pub fn record(changed: &Changed<'_>, plan: &Plan, k: usize) -> bald_elf_replace_
         hash: changed.hash,
         ranges,
         names,
-        debug: Vec::new(),
+        debug: if present.is_some() {
+            changed.old.debug.clone()
+        } else {
+            debug
+        },
+        present,
     }
 }

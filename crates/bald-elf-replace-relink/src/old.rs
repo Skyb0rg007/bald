@@ -6,12 +6,16 @@ use bald_elf_archive_patch::{archive_blob, member_unchanged, regular_members};
 use bald_elf_archive_units::RecordedKeys;
 use bald_elf_replace_elf::{SYMBOL_SIZE, Symbol, span, string};
 use bald_elf_replace_image::Image;
+use bald_elf_replace_object::Object;
 use bald_elf_replace_plan::{Old, Pinned};
 use bald_elf_replace_state::State;
-use bald_elf_types::{SHF_ALLOC, SHF_EXECINSTR, SHT_NOBITS, STT_FUNC};
+use bald_elf_types::{
+    SHF_ALLOC, SHF_EXECINSTR, SHF_TLS, SHT_NOBITS, STB_GLOBAL, STT_FUNC, STT_SECTION,
+};
 use bald_fast_relink_plan::{ChangedInput, ForeignChanges};
 use bald_input_cache_format::Loaded;
 use bald_input_cache_patch::PatchCandidate;
+use rustc_hash::FxHashMap;
 
 /// A changed object of a changed input.
 pub struct Input<'a> {
@@ -22,7 +26,7 @@ pub struct Input<'a> {
     pub old: Old,
 }
 
-fn stable(key: &str) -> String {
+pub(crate) fn stable(key: &str) -> String {
     match key.strip_suffix(')').and_then(|head| head.split_once('(')) {
         Some((archive, member)) => format!(
             "{}({})",
@@ -33,10 +37,13 @@ fn stable(key: &str) -> String {
     }
 }
 
-fn from_state(state: &State, key: &str) -> Option<Old> {
+pub(crate) fn from_state(state: &State, key: &str) -> Option<Old> {
     let record = state.objects.iter().find(|o| o.key == key)?;
     let mut old = Old {
         ranges: record.ranges.clone(),
+        debug: record.debug.clone(),
+        present: (record.present.as_ref())
+            .map(|present| present.iter().map(|&(i, a)| (i as usize, a)).collect()),
         ..Old::default()
     };
     for name in &record.names {
@@ -52,12 +59,14 @@ fn from_state(state: &State, key: &str) -> Option<Old> {
     Some(old)
 }
 
-/// Where the full link put the object the cache records as `key`.
-fn from_cache(
+/// Where the full link put the object the cache records as `key`. With the
+/// object, which is unchanged, also where each of its sections is.
+pub(crate) fn from_cache(
     loaded: &Loaded<'_>,
     image: &Image<'_>,
     state: Option<&State>,
     key: &str,
+    unchanged: Option<&Object<'_>>,
 ) -> Result<Old, String> {
     let entry = loaded
         .index
@@ -66,7 +75,28 @@ fn from_cache(
     let blob = bald_input_cache_fingerprint::decode_patch_blob(entry.patch)
         .ok_or("a changed object's cache record is unreadable")?;
     let mut old = Old::default();
-    for &(offset, size) in blob.jobs.values() {
+    // The full link's debug sections, where it put them.
+    let debug: Vec<(&[u8], u64, u64)> = [b".debug_info".as_slice(), b".debug_aranges"]
+        .into_iter()
+        .filter_map(|name| {
+            let moved = state.and_then(|s| s.regions.iter().find(|r| r.name == name));
+            match moved {
+                Some(region) => Some((name, region.origin, region.origin_size)),
+                None => {
+                    let section = image.elf.sections[image.elf.find(name)?];
+                    Some((name, section.offset, section.size))
+                }
+            }
+        })
+        .collect();
+    let mut present = FxHashMap::default();
+    for (&input, &(offset, size)) in &blob.jobs {
+        if let Some(&(name, start, _)) =
+            (debug.iter()).find(|&&(_, start, length)| start <= offset && offset < start + length)
+        {
+            old.debug.push((name.to_vec(), offset - start, size));
+            continue;
+        }
         let Some(section) = image.elf.sections.iter().find(|s| {
             s.flags & SHF_ALLOC != 0
                 && s.kind != SHT_NOBITS
@@ -75,11 +105,10 @@ fn from_cache(
         }) else {
             continue;
         };
-        old.ranges.push((
-            section.addr + (offset - section.offset),
-            size,
-            section.flags & SHF_EXECINSTR != 0,
-        ));
+        let address = section.addr + (offset - section.offset);
+        present.insert(input.index(), address);
+        old.ranges
+            .push((address, size, section.flags & SHF_EXECINSTR != 0));
     }
     // The full link's symbol table, which the slots index.
     let [symtab_at, symtab_size, _, strtab_at, strtab_size] = match state {
@@ -95,6 +124,31 @@ fn from_cache(
         span(image.elf.data, symtab_at, symtab_size).ok_or("the full link's .symtab is gone")?;
     let strtab =
         span(image.elf.data, strtab_at, strtab_size).ok_or("the full link's .strtab is gone")?;
+    // Zero-filled sections have no bytes to copy: their symbols say where
+    // they went.
+    if let Some(object) = unchanged {
+        for (&input, &slot) in &blob.sym_slots {
+            let Some(symbol) = object.symbols.get(input.index()).filter(|s| s.in_section()) else {
+                continue;
+            };
+            let section = symbol.shndx as usize;
+            if present.contains_key(&section)
+                || object
+                    .elf
+                    .sections
+                    .get(section)
+                    .is_none_or(|s| s.kind != SHT_NOBITS)
+            {
+                continue;
+            }
+            let output = Symbol::read(symtab, slot.index() * SYMBOL_SIZE)
+                .ok_or("a symbol slot is out of range")?;
+            if output.in_section() && symbol.kind() != STT_SECTION {
+                present.insert(section, output.value.wrapping_sub(symbol.value));
+            }
+        }
+        old.present = Some(present);
+    }
     for (&input, &slot) in &blob.sym_slots {
         if input.index() < entry.first_global as usize {
             continue;
@@ -105,6 +159,14 @@ fn from_cache(
             continue;
         }
         let name = string(strtab, symbol.name).ok_or("a symbol's name is malformed")?;
+        // Zero-filled data has no bytes in the file: the cache records no
+        // placement, and the symbol gives it.
+        let output = image.elf.sections.get(symbol.shndx as usize);
+        if output.is_some_and(|s| s.kind == SHT_NOBITS && s.flags & SHF_TLS == 0)
+            && symbol.binding() == STB_GLOBAL
+        {
+            old.ranges.push((symbol.value, symbol.size.max(1), false));
+        }
         // A slot names the definition the name resolved to, which can be
         // another object's (a weak copy that lost): only its own count.
         let Some(&(start, size, _)) = (old.ranges.iter())
@@ -123,6 +185,14 @@ fn from_cache(
         );
     }
     Ok(old)
+}
+
+/// `old` for an object that changed: it is laid out again in full.
+fn changed(old: Old) -> Old {
+    Old {
+        present: None,
+        ..old
+    }
 }
 
 fn candidate(input: &ChangedInput) -> PatchCandidate<'_> {
@@ -155,8 +225,8 @@ pub fn changed_objects<'a>(
         if !bytes.starts_with(b"!<arch>\n") {
             let key = stable(&input.cache_path);
             let old = match state.and_then(|s| from_state(s, &key)) {
-                Some(old) => old,
-                None => from_cache(loaded, &image, state, &input.cache_path)?,
+                Some(old) => changed(old),
+                None => from_cache(loaded, &image, state, &input.cache_path, None)?,
             };
             found.push(Input {
                 key,
@@ -195,7 +265,9 @@ pub fn changed_objects<'a>(
                         key: key.clone(),
                         hash: digest,
                         data: member,
-                        old: from_state(state.ok_or("no state")?, &key).ok_or("no state record")?,
+                        old: changed(
+                            from_state(state.ok_or("no state")?, &key).ok_or("no state record")?,
+                        ),
                     });
                 }
                 continue;
@@ -210,7 +282,7 @@ pub fn changed_objects<'a>(
                 key,
                 hash: digest,
                 data: member,
-                old: from_cache(loaded, &image, state, &recorded)?,
+                old: from_cache(loaded, &image, state, &recorded, None)?,
             });
         }
     }

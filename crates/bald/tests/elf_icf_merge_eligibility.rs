@@ -34,7 +34,9 @@ fn check_binding(sections: &str, body: &str, start: &str, distinct: bool, global
     source += ".data\n.globl probes\nprobes: .quad f,g,h\n";
     for revision in [1, 2] {
         t.objects.clear();
-        let object = t.compile("merge.s", &format!("{source}.quad {revision}\n"), &[]);
+        // The second revision grows the data, so its relink is a full one.
+        let data = ".quad 1\n".repeat(revision);
+        let object = t.compile("merge.s", &format!("{source}{data}"), &[]);
         for (mode, cache) in [("--icf=none", false), ("--icf=all", true)] {
             let image = t.path(if cache { "cached" } else { "plain" });
             let out = output_ok(

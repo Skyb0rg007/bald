@@ -46,23 +46,31 @@ never touched, so every address they use stays valid.
   where it was is written there again. One that no longer fits moves to the
   code segment, and its old address becomes a `jmp rel32` to the new body.
   References, the changed object's own included, keep the old address, so
-  function identity holds. Pinned data that would move links in full.
+  function identity holds. Pinned data that would move links in full. A name
+  keeps its address when it moves to another changed object, as rustc moves
+  generic instantiations between codegen units.
 * Everything else the changed object defines may move anywhere: only that
   object refers to it, and it is relocated in full. That covers local
   functions and constants, exception tables, unwind records and debug
   contributions.
 * A changed object may define new globals. A global defined elsewhere stays
   with its definer. A COMDAT group another object provides stays that
-  object's. A global the changed objects no longer define links in full,
-  because something else may still refer to it.
-* Every undefined name a changed object uses must already resolve in the
-  image: to a global in `.symtab`, to an import in `.dynsym`, or to nothing
-  for a weak reference. A name that would need a new archive member or a
-  new import links in full.
-* With `--gc-sections`, a changed object's live sections are the ones
-  reachable from its pinned and new globals' definitions. Unwind records and
-  exception tables of live functions are live. A live section that refers to
-  a name the image dropped links in full.
+  object's.
+* A global the changed objects no longer define may go only when no
+  unchanged object uses it and the image does not export it. The patch reads
+  the unchanged inputs' symbol tables to tell.
+* Every undefined name a changed object uses must resolve: to a global in
+  `.symtab`, to an import in `.dynsym`, to nothing for a weak reference, or to
+  an **unchanged object's section the full link dropped** with
+  `--gc-sections`, such as a library function first called by the edit or a
+  generic instantiation another crate shares. Such an object keeps everything
+  the image has of it where it is; the patch adds only the sections the
+  changed objects reach, and what they reach in turn. A name only an
+  unselected archive member defines, or a new import, links in full, as does
+  adding writable data to an unchanged object.
+* With `--gc-sections`, the live sections are the ones reachable from the
+  pinned globals' definitions, across all the objects the patch lays out.
+  Unwind records and exception tables of live functions are live.
 
 ## What a patch rewrites
 
@@ -82,8 +90,12 @@ never touched, so every address they use stays valid.
 * **Symbol tables.** `.symtab` and `.strtab` are rewritten at the end of the
   file. Changed objects' symbols are replaced, and pinned names keep their
   canonical address.
-* **Debug sections** are not re-placed yet: a changed object with debug
-  information links in full.
+* **Debug sections.** Each debug section a patch adds to moves once to the
+  end of the file, with room to grow. The changed objects' contributions are
+  appended there and relocated. Their old compile units become empty units,
+  and their old address-range sets become empty sets, so a debugger sees one
+  description of each function. An image without a debug section a changed
+  object adds to links in full.
 * **Section headers** are rewritten at the end of the file, with entries for
   the patch segments' contents.
 * **The build ID** is recomputed over the finished file.
