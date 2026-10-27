@@ -1,7 +1,6 @@
 use anyhow::{Context, Result, bail};
 use bald_args_common::{Input, InputKind};
 use bald_args_defsym_order::append_assignments;
-use bald_args_script_named::{NamedFileSearch, load as load_named_files_first};
 use bald_args_values::fnv1a;
 use bald_error::{ErrorKind, ResultExt as _};
 use bald_script_expr::{Assign, AssignId, Expr};
