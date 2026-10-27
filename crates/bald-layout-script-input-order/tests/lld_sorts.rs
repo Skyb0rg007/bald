@@ -1,5 +1,5 @@
 use bald_layout_script_input_order::compare_contributions;
-use bald_script_sections::{FileSort, SectionOrder, SortKind};
+use bald_script_sort_kind::{FileSort, SectionOrder, SortKind};
 
 fn sorted(outer: SectionOrder, inner: Option<SectionOrder>) -> Vec<&'static [u8]> {
     let mut inputs = vec![

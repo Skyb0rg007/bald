@@ -6,8 +6,8 @@ use bald_input_types::FileRef;
 use bald_layout_script_types::{
     LinkerMade, ScriptInputKey, ScriptItem, ScriptOrderGroup, ScriptSecPlan, SortedInputs,
 };
-use bald_script_sections::FileSort;
-use bald_script_sections::{SectionOrder, SortKind};
+use bald_script_sort_kind::FileSort;
+use bald_script_sort_kind::{SectionOrder, SortKind};
 
 fn source_name<'link>(key: ScriptInputKey, files: &[FileRef<'link>]) -> &'link [u8] {
     match key {

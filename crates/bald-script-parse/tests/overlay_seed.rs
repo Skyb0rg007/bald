@@ -32,7 +32,7 @@ fn completed_parser_seeds_first_symbol_iteration_without_lookahead() {
     let sections = bald_script_parse::parse("SECTIONS { OVERLAY 0x500000 : AT(0x800000) { .one { BYTE(1) } .two { BYTE(2) } } } ordinary = 3;").unwrap().sections.unwrap();
     let visits = Cell::new(0);
     let assignments = sections
-        .commands
+        .commands()
         .iter()
         .filter_map(|command| match command {
             Command::Assign(assignment) => Some(assignment),
@@ -41,7 +41,7 @@ fn completed_parser_seeds_first_symbol_iteration_without_lookahead() {
         .inspect(|_| visits.set(visits.get() + 1));
     let count = assignments.clone().count();
     visits.set(0);
-    assert_eq!(sections.commands.effective(assignments).count(), count);
+    assert_eq!(sections.commands().effective(assignments).count(), count);
     assert_eq!(visits.get(), count);
 }
 

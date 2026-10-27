@@ -673,7 +673,7 @@ pub fn validate(
             inputs.anchors.len()
         )));
     }
-    let command_count = inputs.layout.sections.commands.len();
+    let command_count = inputs.layout.sections.commands().len();
     for (section, &anchor) in inputs.anchors.iter().enumerate() {
         if anchor < -1 || usize::try_from(anchor).is_ok_and(|anchor| anchor >= command_count) {
             return Err(bald_error::internal(format!(

@@ -73,7 +73,7 @@ pub type Bindings = BTreeMap<Vec<u8>, Arc<[(usize, usize)]>>;
 pub fn applies_to(sections: &Sections, sources: &Bindings) -> bool {
     sections.file_sensitive()
         && sections
-            .commands
+            .commands()
             .iter()
             .flat_map(Command::input_specs)
             .any(|spec| {
@@ -84,26 +84,31 @@ pub fn applies_to(sections: &Sections, sources: &Bindings) -> bool {
 }
 
 pub fn bind_sections(sections: &mut Sections, sources: &Bindings) {
-    for command in &mut sections.commands {
-        let mut bind = |spec: &mut bald_script_sections::InputSpec| {
-            if let Some(ids) = spec
-                .file
-                .named_file_bytes()
-                .and_then(|name| sources.get(name))
-            {
-                spec.file.bind_registration(ids.clone());
-            }
-        };
-        match command {
-            Command::Discard(specs) => specs.iter_mut().for_each(&mut bind),
-            Command::Output(output) => output.body.iter_mut().for_each(|item| {
-                if let SecCommand::Input(spec) = item {
-                    bind(spec);
-                }
-            }),
-            _ => {}
-        }
+    if sources.is_empty() {
+        return;
     }
+    sections.edit_commands(|commands| {
+        for command in commands {
+            let mut bind = |spec: &mut bald_script_sections::InputSpec| {
+                if let Some(ids) = spec
+                    .file
+                    .named_file_bytes()
+                    .and_then(|name| sources.get(name))
+                {
+                    spec.file.bind_registration(ids.clone());
+                }
+            };
+            match command {
+                Command::Discard(specs) => specs.iter_mut().for_each(&mut bind),
+                Command::Output(output) => output.body.iter_mut().for_each(|item| {
+                    if let SecCommand::Input(spec) = item {
+                        bind(spec);
+                    }
+                }),
+                _ => {}
+            }
+        }
+    });
 }
 /// Registration occurs before opening any selector-supplied files. Resolving
 /// only after every parsed script is known lets later INPUT share a literal.

@@ -5,7 +5,8 @@ use bald_fast_relink_cache::{fast_relink, foreign_relink};
 use bald_fast_relink_plan::{FastVerdict, ForeignVerdict};
 use bald_input_cache_state::{CacheRead, CacheRecorder};
 use bald_layout_bin_names::is_crt_list_file;
-use bald_script_sections::{Command, FileSort, InputSpec, SecCommand, Sections};
+use bald_script_sections::{Command, InputSpec, SecCommand, Sections};
+use bald_script_sort_kind::FileSort;
 use std::borrow::Cow;
 
 pub fn direct_input_paths<'view, 'arg: 'view>(
@@ -51,7 +52,7 @@ pub fn elf_input_names_matter(
         !spec.file.is_any() || !spec.exclude.is_empty() || spec.file_sort != FileSort::None
     };
     let script_names = script.is_some_and(|script| {
-        script.commands.iter().any(|command| match command {
+        script.commands().iter().any(|command| match command {
             Command::Discard(specs) => specs.iter().any(named),
             Command::Output(section) => section.body.iter().any(|command| match command {
                 SecCommand::Input(spec) => named(spec),

@@ -10,7 +10,7 @@ use rustc_hash::FxHashMap;
 #[inline(never)]
 pub fn capture(script: &Sections, mid: &ResolveMid<'_>) -> Vec<(Vec<u8>, RejectedSymbol)> {
     if !script
-        .commands
+        .commands()
         .iter()
         .enumerate()
         .any(|(i, _)| script.dropped(i))
@@ -18,7 +18,7 @@ pub fn capture(script: &Sections, mid: &ResolveMid<'_>) -> Vec<(Vec<u8>, Rejecte
         return Vec::new();
     }
     let mut names = FxHashMap::default();
-    for (i, command) in script.commands.iter().enumerate() {
+    for (i, command) in script.commands().iter().enumerate() {
         let (top, body): (Option<&bald_script_expr::Assign>, &[SecCommand]) = match command {
             Command::Assign(a) => (Some(a), &[]),
             Command::Output(o) => (None, &o.body),
@@ -112,7 +112,7 @@ pub fn extend_absolute<'a>(
     assigned: &mut FxHashMap<&'a [u8], &'a bald_script_expr::Expr>,
 ) -> rustc_hash::FxHashSet<&'a [u8]> {
     let mut names = rustc_hash::FxHashSet::default();
-    for (index, command) in script.commands.iter().enumerate() {
+    for (index, command) in script.commands().iter().enumerate() {
         if !script.dropped(index) {
             continue;
         }

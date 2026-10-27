@@ -1,4 +1,4 @@
-use bald_script_sections::{SectionOrder, SortKind};
+use bald_script_sort_kind::{SectionOrder, SortKind};
 use bald_script_sort_policy::{compare, section, tie};
 
 fn kind(words: &[&str], lld: bool) -> SortKind {

@@ -45,7 +45,7 @@ fn memory_cursor_retains_the_final_raw_walk_including_empty_orphan_resets() {
             let mut outputs: Vec<_> = names
                 .iter()
                 .map(|&(name, size, flags)| {
-                    let command = script.commands.iter().position(
+                    let command = script.commands().iter().position(
                     |command| matches!(command, Command::Output(section) if section.name == name),
                 );
                     OutputSection {
@@ -75,7 +75,7 @@ fn memory_cursor_retains_the_final_raw_walk_including_empty_orphan_resets() {
                 .map(|output| {
                     output
                         .script_index()
-                        .map_or(script.commands.len() as i64 - 1, |n| n as i64)
+                        .map_or(script.commands().len() as i64 - 1, |n| n as i64)
                 })
                 .collect();
             let dots = script

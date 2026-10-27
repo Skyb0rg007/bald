@@ -12,7 +12,7 @@ pub fn build<'a>(
 ) -> Result<FxHashMap<AssignId, BodyAssignment<'a>>> {
     let mut body_assignments = FxHashMap::default();
     for body in sections
-        .commands
+        .commands()
         .iter()
         .filter_map(|command| match command {
             Command::Output(output) => Some(&output.body),

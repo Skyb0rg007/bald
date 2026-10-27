@@ -1,4 +1,5 @@
-use bald_script_sections::{Command, FileSort, InputSpec, InputSpecId, Place, Sections, SortKind};
+use bald_script_sections::{Command, InputSpec, InputSpecId, Place, Sections};
+use bald_script_sort_kind::{FileSort, SortKind};
 use bald_symbol_pattern::Pattern;
 
 fn sections(pattern: &str) -> Sections {

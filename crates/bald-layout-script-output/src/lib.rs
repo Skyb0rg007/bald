@@ -154,7 +154,7 @@ fn data_writes_for(
     let placed = vec![true; outsecs.len()];
     let prev = FxHashMap::default();
     let mut by_id: FxHashMap<DataCommandId, &DataCommand> = FxHashMap::default();
-    for cmd in &sc.commands {
+    for cmd in sc.commands().iter() {
         if let Command::Output(os) = cmd {
             for c in &os.body {
                 if let SecCommand::Data(d) = c

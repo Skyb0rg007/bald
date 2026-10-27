@@ -226,7 +226,7 @@ fn type_preview_does_not_reject_valid_final_page_options() {
     )
     .unwrap();
     let mut sections = script.sections.unwrap();
-    assert!(sections.has_deferred_types);
+    assert!(sections.has_deferred_types());
     bald_script_fill_eval::resolve_types(&mut sections, 1, 1).unwrap();
     assert_eq!(sections.output(b".custom").unwrap().sh_type, Some(u32::MAX));
     assert!(bald_script_fill_eval::resolve_types(&mut sections, 4096, 4096).is_err());
@@ -257,7 +257,7 @@ fn lld_type_keeps_its_own_parse_phase() {
         )
         .unwrap();
         let sections = script.sections.unwrap();
-        assert!(!sections.has_deferred_types);
+        assert!(!sections.has_deferred_types());
         assert_eq!(
             sections.output(b".custom").unwrap().sh_type,
             Some(0x70000000)

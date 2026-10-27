@@ -1,5 +1,6 @@
 use bald_script::{parse_linking_bytes_for, parse_linking_for};
-use bald_script_sections::{InputSpecId, SectionOrder, SortKind};
+use bald_script_sections::InputSpecId;
+use bald_script_sort_kind::{SectionOrder, SortKind};
 
 fn sort(expression: &str, lld: bool) -> bald_script_types::Script {
     parse_linking_for(

@@ -14,7 +14,7 @@ fn raw_section_names_remain_distinct_from_unicode_decoys() {
             text.extend(b"\"); } ");
             let script = bald_script::parse_linking_bytes_for(&text, None, false, lld).unwrap();
             let sections = script.sections.unwrap();
-            let Command::Output(output) = &sections.commands[0] else {
+            let Command::Output(output) = &sections.commands()[0] else {
                 panic!("missing output");
             };
             assert_eq!(output.name.as_bytes(), name);
@@ -23,7 +23,7 @@ fn raw_section_names_remain_distinct_from_unicode_decoys() {
             };
             assert!(input.sections[0].matches(name));
             assert!(!input.sections[0].matches(b".raw_other"));
-            let Command::Assign(assignment) = &sections.commands[1] else {
+            let Command::Assign(assignment) = &sections.commands()[1] else {
                 panic!("missing query");
             };
             let Expr::SizeOf(query) = &assignment.expr else {
@@ -42,10 +42,10 @@ fn adjacent_raw_outputs_and_globs_keep_native_identity() {
             None, false, lld,
         ).unwrap();
         let sections = script.sections.unwrap();
-        let Command::Output(first) = &sections.commands[0] else {
+        let Command::Output(first) = &sections.commands()[0] else {
             panic!("missing first output");
         };
-        let Command::Output(second) = &sections.commands[1] else {
+        let Command::Output(second) = &sections.commands()[1] else {
             panic!("missing second output");
         };
         assert_eq!(first.name.as_bytes(), b"a_\xff");

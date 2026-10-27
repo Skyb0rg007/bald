@@ -348,7 +348,7 @@ fn load_linker_script(path: &str, state: &mut LinkerScriptState<'_, '_>) -> Resu
 /// them, which `sections` holds from the last INSERT on, as GNU ld does.
 fn splice_inserts(sections: &mut Sections) -> Result<()> {
     let inserts = std::mem::take(&mut sections.inserts);
-    let mut moved = std::mem::take(&mut sections.commands);
+    let mut moved = sections.edit_commands(std::mem::take);
     let mut base = moved.split_off(inserts.last().map_or(0, |insert| insert.end));
     let mut moved = moved.into_iter();
     let mut start = 0;
@@ -785,7 +785,7 @@ fn replace_layout(
     mut layout: Sections,
 ) -> Result<()> {
     // A MEMORY command alone describes no output section: ld says nothing.
-    if (layout.commands.iter()).any(|command| matches!(command, Command::Output(_))) {
+    if (layout.commands().iter()).any(|command| matches!(command, Command::Output(_))) {
         eprintln!("bald: warning: {path} contains output sections; did you forget -T?");
     }
     let previous = elf.script.script_sections.take();
@@ -798,7 +798,7 @@ fn replace_layout(
                 && previous.regions().is_empty()
                 && previous.phdrs().is_empty()
                 && previous
-                    .commands
+                    .commands()
                     .iter()
                     .all(|command| matches!(command, Command::Assign(assign) if !assign.is_dot()))
             {
@@ -807,7 +807,7 @@ fn replace_layout(
             layout = bald_script_append::append(previous, layout);
         } else {
             let assigns = previous
-                .commands
+                .commands()
                 .iter()
                 .filter_map(|command| match command {
                     Command::Assign(assign) => Some(assign.clone()),
@@ -828,7 +828,7 @@ fn replace_layout(
         layout.inserts.push(bald_script_decls::Insert {
             after: true,
             section: Default::default(),
-            end: layout.commands.len(),
+            end: layout.commands().len(),
         });
     }
     let (starts, control) = (&elf.layout.section_start, &elf.layout.control);
@@ -855,7 +855,7 @@ fn replace_layout(
 fn only_adds_sections(layout: &Sections) -> bool {
     layout.regions().is_empty()
         && layout.phdrs().is_empty()
-        && layout.commands.iter().all(|command| match command {
+        && layout.commands().iter().all(|command| match command {
             Command::Assign(assign) => !assign.is_dot(),
             Command::Output(output) => {
                 !bald_script_decls::default_script_section(output.name.as_bytes())
@@ -903,7 +903,7 @@ pub fn check_insert_phdrs(sections: Option<&Sections>) -> Result<()> {
     let Some(sections) = sections.filter(|sections| sections.phdrs().is_empty()) else {
         return Ok(());
     };
-    for command in &sections.commands {
+    for command in sections.commands().iter() {
         if let Command::Output(os) = command
             && let Some(name) = os.phdrs.iter().find(|name| *name != "NONE")
         {

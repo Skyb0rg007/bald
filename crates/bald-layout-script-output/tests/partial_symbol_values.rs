@@ -122,14 +122,6 @@ fn partial_data_projects_typed_symbols_after_raw_memory_fields_are_evaluated() {
         .collect();
     assert_eq!(
         actual,
-        [
-            0xffff_ffff_ffef_f123,
-            0,
-            0x100000001,
-            0,
-            0,
-            56,
-            57
-        ]
+        [0xffff_ffff_ffef_f123, 0, 0x100000001, 0, 0, 56, 57]
     );
 }

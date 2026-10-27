@@ -34,7 +34,7 @@ fn assignments(args: &Args<'_>) -> Vec<(Vec<u8>, Expr)> {
     let script = args.elf.script.script_sections.as_ref().unwrap();
     let mut ids = Vec::new();
     let values = script
-        .commands
+        .commands()
         .iter()
         .filter_map(|command| {
             let Command::Assign(assign) = command else {
@@ -270,7 +270,7 @@ fn positional_providers_bind_final_ids_across_interleaved_layouts() {
     .unwrap();
     let sections = args.elf.script.script_sections.as_ref().unwrap();
     let mut ids = Vec::new();
-    for command in &sections.commands {
+    for command in sections.commands().iter() {
         match command {
             Command::Assign(a) if a.provide => ids.push(a.id),
             Command::Output(output) => {

@@ -25,7 +25,7 @@ impl<'a, 'link> Classes<'a, 'link> {
         discarded: &'a [Option<Vec<bool>>],
     ) -> Self {
         let mut names: FxHashMap<_, Vec<_>> = script
-            .commands
+            .commands()
             .iter()
             .enumerate()
             .filter_map(|(index, command)| match command {
@@ -38,7 +38,7 @@ impl<'a, 'link> Classes<'a, 'link> {
             })
             .collect();
         if !names.is_empty() {
-            for (command, item) in script.commands.iter().enumerate() {
+            for (command, item) in script.commands().iter().enumerate() {
                 if let Command::Output(o) = item
                     && !script.dropped(command)
                     && let Some(descriptions) = names.get_mut(o.name.as_bytes())
@@ -62,7 +62,7 @@ impl<'a, 'link> Classes<'a, 'link> {
     // Resolve actual input classes only for a colliding orphan.
     fn class(&self, description: &Description) -> Option<(bool, bool, u32)> {
         *description.class.get_or_init(|| {
-            let Command::Output(output) = &self.script.commands[description.command] else {
+            let Command::Output(output) = &self.script.commands()[description.command] else {
                 unreachable!()
             };
             if !output.noload && !output.nonalloc {

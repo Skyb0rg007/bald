@@ -21,13 +21,12 @@ fn check(expressions: Vec<Expr>) {
         .map(|(i, e)| assignment(i, e))
         .collect();
     for a in &assigns {
-        original.commands.push(Command::Assign(a.clone()));
-        original
-            .commands
-            .push(Command::Assert(a.expr.clone(), "unchanged message".into()));
-        original
-            .commands
-            .push(Command::Output(Box::new(OutputSection {
+        original.edit_commands(|commands| commands.push(Command::Assign(a.clone())));
+        original.edit_commands(|commands| {
+            commands.push(Command::Assert(a.expr.clone(), "unchanged message".into()))
+        });
+        original.edit_commands(|commands| {
+            commands.push(Command::Output(Box::new(OutputSection {
                 name: "unchanged-section".into(),
                 addr: Some(a.expr.clone()),
                 align: Some(a.expr.clone()),
@@ -35,7 +34,8 @@ fn check(expressions: Vec<Expr>) {
                 at: Some(a.expr.clone()),
                 body: vec![SecCommand::Assign(a.clone())],
                 ..Default::default()
-            })));
+            })))
+        });
     }
     for wrap in [
         vec![],

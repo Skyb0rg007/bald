@@ -50,15 +50,17 @@ fn main() {
             provide: false,
             hidden: false,
         };
-        original.commands.push(if mode == "body" {
-            Command::Output(Box::new(OutputSection {
-                name: format!(".out{i}").into(),
-                addr: Some(Expr::Num(4096)),
-                body: vec![SecCommand::Assign(assign)],
-                ..Default::default()
-            }))
-        } else {
-            Command::Assign(assign)
+        original.edit_commands(|commands| {
+            commands.push(if mode == "body" {
+                Command::Output(Box::new(OutputSection {
+                    name: format!(".out{i}").into(),
+                    addr: Some(Expr::Num(4096)),
+                    body: vec![SecCommand::Assign(assign)],
+                    ..Default::default()
+                }))
+            } else {
+                Command::Assign(assign)
+            })
         });
     }
     let wrap = if shape == "off" {
@@ -72,7 +74,8 @@ fn main() {
         let mut script = original.clone();
         let mut implicit = ImplicitScript::default();
         if mode == "implicit" {
-            implicit.assignments = std::mem::take(&mut script.commands)
+            implicit.assignments = script
+                .edit_commands(std::mem::take)
                 .into_iter()
                 .map(|c| match c {
                     Command::Assign(a) => a,

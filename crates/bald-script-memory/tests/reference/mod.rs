@@ -158,7 +158,7 @@ pub fn evaluate(
             .collect());
     }
     let mut assignments = FxHashMap::default();
-    for (index, command) in sections.commands.iter().enumerate() {
+    for (index, command) in sections.commands().iter().enumerate() {
         match command {
             Command::Assign(assign) if !assign.is_dot() => {
                 assignments.insert(assign.name.as_bytes(), (index, &assign.expr));

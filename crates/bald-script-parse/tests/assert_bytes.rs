@@ -19,11 +19,11 @@ fn assert_messages_are_bytes_in_every_context_and_truth_value() {
             .concat();
             let script = parse_linking_bytes_for(&source, None, false, lld).unwrap();
             let sections = script.sections.unwrap();
-            let Command::Assert(_, message) = &sections.commands[0] else {
+            let Command::Assert(_, message) = &sections.commands()[0] else {
                 panic!()
             };
             assert_eq!(message.as_bytes(), b"raw\xff\x80\xc3");
-            let Command::Output(output) = &sections.commands[1] else {
+            let Command::Output(output) = &sections.commands()[1] else {
                 panic!()
             };
             let SecCommand::Assign(assignment) = &output.body[1] else {

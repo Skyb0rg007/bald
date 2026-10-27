@@ -11,7 +11,7 @@ fn script(phdrs: &str, body: &str) -> Sections {
 }
 
 fn output(script: &Sections, command: usize) -> OutputSection {
-    let Command::Output(description) = &script.commands[command] else {
+    let Command::Output(description) = &script.commands()[command] else {
         panic!()
     };
     OutputSection {

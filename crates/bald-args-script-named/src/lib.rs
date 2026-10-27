@@ -99,15 +99,17 @@ fn retarget_named_file(sections: &mut Sections, name: &[u8], path: &[u8]) {
             spec.file.rename_named_file_bytes(path);
         }
     };
-    for command in &mut sections.commands {
-        match command {
-            Command::Discard(specs) => specs.iter_mut().for_each(&mut retarget),
-            Command::Output(output) => (output.body.iter_mut()).for_each(|item| {
-                if let SecCommand::Input(spec) = item {
-                    retarget(spec);
-                }
-            }),
-            _ => {}
+    sections.edit_commands(|commands| {
+        for command in commands {
+            match command {
+                Command::Discard(specs) => specs.iter_mut().for_each(&mut retarget),
+                Command::Output(output) => (output.body.iter_mut()).for_each(|item| {
+                    if let SecCommand::Input(spec) = item {
+                        retarget(spec);
+                    }
+                }),
+                _ => {}
+            }
         }
-    }
+    });
 }

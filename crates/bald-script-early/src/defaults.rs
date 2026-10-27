@@ -26,7 +26,7 @@ fn bit(name: &[u8]) -> u8 {
     }
 }
 fn assignments(script: &Sections) -> impl Iterator<Item = &Assign> {
-    script.commands.iter().flat_map(|command| {
+    script.commands().iter().flat_map(|command| {
         let (top, body): (Option<&Assign>, &[SecCommand]) = match command {
             Command::Assign(a) if !a.is_dot() => (Some(a), &[]),
             Command::Output(output) => (None, &output.body),

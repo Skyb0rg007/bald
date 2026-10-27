@@ -129,13 +129,13 @@ pub fn positions(
 ) -> Vec<Option<(i64, u32)>> {
     if lld
         || sc
-            .commands
+            .commands()
             .iter()
             .any(|c| matches!(c, Command::Output(o) if o.overwrite_orphan))
     {
         return overwrite::positions(sc, outsecs, fed, command_sections, lld);
     }
-    let commands = &sc.commands;
+    let commands = &sc.commands();
     let script_names = |name: &[u8]| {
         commands.iter().enumerate().any(|(ci, c)| {
             matches!(c, Command::Output(os) if os.name.as_bytes() == name) && !sc.dropped(ci)
@@ -523,12 +523,12 @@ pub fn empty_overwrite_positions(
     outsecs: &[OutputSection],
     fed: &[bool],
 ) -> Vec<(usize, Option<OrphanAnchor>)> {
-    let mut by_command = vec![None; sc.commands.len()];
+    let mut by_command = vec![None; sc.commands().len()];
     for (oi, output) in outsecs.iter().enumerate() {
         if let Some(ci) = output.script_index() {
             by_command[ci] = Some(oi);
         }
     }
-    if !sc.commands.iter().enumerate().any(|(ci, command)| matches!(command, Command::Output(output) if output.overwrite_orphan && by_command[ci].is_none())) { return Vec::new(); }
+    if !sc.commands().iter().enumerate().any(|(ci, command)| matches!(command, Command::Output(output) if output.overwrite_orphan && by_command[ci].is_none())) { return Vec::new(); }
     overwrite::empty_positions(sc, outsecs, fed, &by_command)
 }

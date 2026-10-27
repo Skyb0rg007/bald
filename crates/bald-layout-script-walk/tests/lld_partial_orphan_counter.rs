@@ -21,7 +21,7 @@ fn lld_partial_orphans_do_not_replace_the_script_location_counter() {
         ]
         .into_iter()
         .map(|(name, size, flags)| {
-            let command = script.commands.iter().position(
+            let command = script.commands().iter().position(
                 |command| matches!(command, Command::Output(section) if section.name == name),
             );
             OutputSection {

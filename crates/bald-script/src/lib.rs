@@ -91,7 +91,8 @@ mod tests {
     use bald_script_expr::{Env, Expr, eval};
     use bald_script_parse_expr::ExprParser;
     use bald_script_parse_state::{Parser, State};
-    use bald_script_sections::{Command, Place, SecCommand, SortKind};
+    use bald_script_sections::{Command, Place, SecCommand};
+    use bald_script_sort_kind::SortKind;
     use bald_script_types::{Script, ScriptInput};
 
     struct TestEnv {
@@ -424,7 +425,7 @@ mod tests {
             let rank = bald_script_sections::InputSpecId::from_u32(0);
             (sec.sort_kind(rank), sec.file_sort(rank))
         };
-        use bald_script_sections::FileSort;
+        use bald_script_sort_kind::FileSort;
         for (body, kind) in [
             ("*(REVERSE(.t.*))", SortKind::ByNameReverse),
             ("*(SORT_BY_NAME(REVERSE(.t.*)))", SortKind::ByNameReverse),
@@ -604,13 +605,13 @@ mod tests {
              }",
         );
         let sec = s.sections.unwrap();
-        assert_eq!(sec.commands.len(), 3);
-        let Command::Output(text) = &sec.commands[0] else {
+        assert_eq!(sec.commands().len(), 3);
+        let Command::Output(text) = &sec.commands()[0] else {
             panic!("not an output section")
         };
         assert_eq!(text.fill.as_ref().unwrap().bytes, [0x90, 0x90, 0x90, 0x90]);
         assert_eq!(text.phdrs, vec!["text".to_string()]);
-        let Command::Output(data) = &sec.commands[2] else {
+        let Command::Output(data) = &sec.commands()[2] else {
             panic!("the comma swallowed the next description")
         };
         assert_eq!(data.name, ".data");
@@ -625,13 +626,13 @@ mod tests {
              }",
         );
         let sec = s.sections.unwrap();
-        let Command::Output(text) = &sec.commands[0] else {
+        let Command::Output(text) = &sec.commands()[0] else {
             panic!()
         };
         assert_eq!(text.addr, Some(Expr::Num(0x8000)));
         assert_eq!(text.align, Some(Expr::Num(16)));
         assert_eq!(text.subalign, Some(Expr::Num(4)));
-        let Command::Output(data) = &sec.commands[1] else {
+        let Command::Output(data) = &sec.commands()[1] else {
             panic!()
         };
         assert_eq!(data.body.len(), 3);
@@ -865,7 +866,7 @@ mod tests {
         );
         let sec = s.sections.unwrap();
         assert!(sec.marks_relro_end());
-        let Command::Assign(a) = &sec.commands[0] else {
+        let Command::Assign(a) = &sec.commands()[0] else {
             panic!()
         };
         assert_eq!(eval(&a.expr, &TestEnv { dot: 0x4020a8 }).unwrap(), 0x403000);
@@ -910,8 +911,8 @@ mod tests {
     fn assert_is_checked_where_it_stands() {
         let s = parse("SECTIONS { .text : { *(.text) } ASSERT(. < 0x1000, \"too big\"); }");
         let sec = s.sections.unwrap();
-        let Command::Assert(e, msg) = &sec.commands[1] else {
-            panic!("{:?}", sec.commands)
+        let Command::Assert(e, msg) = &sec.commands()[1] else {
+            panic!("{:?}", sec.commands())
         };
         assert_eq!(msg, "too big");
         assert_eq!(eval(e, &TestEnv { dot: 0x100 }).unwrap(), 1);

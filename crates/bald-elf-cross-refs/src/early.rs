@@ -129,7 +129,7 @@ impl OutputIndex<'_> {
         self.entries.get_or_init(|| {
             let mut index: FxHashMap<_, _> = self
                 .script
-                .commands
+                .commands()
                 .iter()
                 .filter_map(|command| {
                     if let Command::Output(output) = command {

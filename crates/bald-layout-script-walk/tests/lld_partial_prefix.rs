@@ -15,7 +15,7 @@ fn preplacement_dot_values_are_offsets_and_later_reads_follow_the_owner() {
             .sections
             .unwrap();
         let command = script
-            .commands
+            .commands()
             .iter()
             .position(|c| matches!(c, Command::Output(_)))
             .unwrap();

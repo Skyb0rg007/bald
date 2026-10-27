@@ -49,7 +49,7 @@ fn empty_overlays_preserve_frontend_dot_without_synthesizing_a_section() {
             let script = parse_linking_for(&text, None, false, lld).unwrap();
             let sections = script.sections.unwrap();
             assert_eq!(sections.names().count(), 0);
-            let commands = &sections.commands;
+            let commands = &sections.commands();
             let dot = commands.iter().find_map(|command| match command {
                 Command::Assign(assign) if assign.name == "." => Some(&assign.expr),
                 _ => None,

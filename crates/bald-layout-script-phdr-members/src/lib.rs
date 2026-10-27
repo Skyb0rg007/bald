@@ -46,7 +46,7 @@ pub fn phdr_members(
         Ok(Some(assigned))
     };
     let mut current = sc
-        .commands
+        .commands()
         .iter()
         .enumerate()
         .find_map(|(index, command)| match command {
@@ -59,7 +59,7 @@ pub fn phdr_members(
     // A positional script's default-owned prefix is also mapped by later
     // LOAD tags. Explicit script-owned sections then resume ordinary inheritance.
     if sc.default_precedes {
-        for (index, command) in sc.commands.iter().enumerate() {
+        for (index, command) in sc.commands().iter().enumerate() {
             if let Command::Output(output) = command
                 && !sc.dropped(index)
                 && let Some(assigned) = assigned(output)?
@@ -86,7 +86,7 @@ pub fn phdr_members(
         // in ld (`lang_record_phdrs`): a loader zeroing p_memsz would
         // clear what NOLOAD keeps (`.noinit`).
         let own = match output.script_index() {
-            Some(command) => match sc.commands.get(command) {
+            Some(command) => match sc.commands().get(command) {
                 Some(Command::Output(os)) => Some(&**os),
                 _ => None,
             },
@@ -96,7 +96,7 @@ pub fn phdr_members(
         match output.script_index() {
             Some(command) => {
                 for c in read.min(command)..=command {
-                    if let Some(Command::Output(os)) = sc.commands.get(c)
+                    if let Some(Command::Output(os)) = sc.commands().get(c)
                         && !sc.dropped(c)
                         && let Some(segments) = assigned(os)?
                     {

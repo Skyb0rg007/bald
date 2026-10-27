@@ -121,7 +121,7 @@ pub fn orphan_region(
     let Ok(anchor) = usize::try_from(anchor) else {
         return Ok(implicit);
     };
-    let declared = script.commands[..=anchor.min(script.commands.len() - 1)]
+    let declared = script.commands()[..=anchor.min(script.commands().len() - 1)]
         .iter()
         .enumerate()
         .rev()

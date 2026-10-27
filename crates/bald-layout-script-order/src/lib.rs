@@ -111,7 +111,7 @@ pub fn relocatable_order(
         let command = outsecs[section.index()].script_index();
         (command.is_none(), command.unwrap_or(section.index()))
     });
-    let last = sc.commands.len() as i64 - 1;
+    let last = sc.commands().len() as i64 - 1;
     outsecs
         .iter()
         .map(|section| section.script_index().map_or(last, |index| index as i64))
@@ -139,7 +139,7 @@ pub fn orphans<'a>(
         .filter(|(i, _)| fed.get(*i).copied().unwrap_or(false))
         .map(|(_, o)| o)
         .filter(|o| {
-            !sc.commands.iter().enumerate().any(|(ci, cmd)| {
+            !sc.commands().iter().enumerate().any(|(ci, cmd)| {
                 matches!(cmd, Command::Output(os) if os.name.as_bytes() == o.name.as_ref())
                     && !sc.dropped(ci)
             })
@@ -217,7 +217,7 @@ pub fn order_keys(
     lld: bool,
     input_types: &[(OutputSectionId, u32)],
 ) -> Vec<OrderKey> {
-    let mut by_command = vec![None; sc.commands.len()];
+    let mut by_command = vec![None; sc.commands().len()];
     for (index, output) in outsecs.iter().enumerate() {
         if let Some(command) = output.script_index()
             && let Some(slot) = by_command.get_mut(command)
@@ -234,7 +234,7 @@ pub fn order_keys(
     // text, not only to the sections that survived it, so an empty
     // `.rodata :` still says where read-only orphans belong.
     let script_secs: Vec<ScriptSection<'_>> = sc
-        .commands
+        .commands()
         .iter()
         .enumerate()
         .filter_map(|(ci, cmd)| match cmd {
@@ -281,7 +281,7 @@ pub fn order_keys(
             let nonalloc = o.flags & SHF_ALLOC == 0
                 && !o
                     .script_index()
-                    .and_then(|index| sc.commands.get(index))
+                    .and_then(|index| sc.commands().get(index))
                     .is_some_and(|command| {
                         matches!(command, Command::Output(output)
                     if !output.nonalloc && output.body.iter().any(|item|
@@ -301,7 +301,7 @@ pub fn order_keys(
                 {
                     OrderKey::new(
                         nonalloc,
-                        sc.commands.len().saturating_sub(1) as i64,
+                        sc.commands().len().saturating_sub(1) as i64,
                         1,
                         o.rank,
                         oi,
@@ -490,7 +490,8 @@ pub fn insert_order(
             insert::validate(sc, arch, anchor, commands.clone())?;
         }
         let mut moved: Vec<OutputSectionId> = Vec::new();
-        for command in commands.filter(|&index| matches!(sc.commands[index], Command::Output(_))) {
+        for command in commands.filter(|&index| matches!(sc.commands()[index], Command::Output(_)))
+        {
             if let Some(p) = order
                 .iter()
                 .position(|section| outsecs[section.index()].script_index() == Some(command))
@@ -589,17 +590,17 @@ pub fn owns_addresses(script: &Sections, outputs: &[OutputSection]) -> bool {
         return false;
     }
     let cursor = script
-        .commands
+        .commands()
         .iter()
         .any(|command| matches!(command, Command::Assign(assignment) if assignment.is_dot()));
     let address = |command: usize| {
         script.command_owns_address(command)
-            || matches!(&script.commands[command], Command::Output(output) if output.addr.is_some())
+            || matches!(&script.commands()[command], Command::Output(output) if output.addr.is_some())
     };
     (cursor
-        || script.has_output_addresses
+        || script.has_output_addresses()
         || script
-            .commands
+            .commands()
             .iter()
             .enumerate()
             .any(|(command, _)| address(command)))
@@ -615,7 +616,7 @@ pub fn owns_addresses(script: &Sections, outputs: &[OutputSection]) -> bool {
 /// script's zero cursor, independently of the preceding built-in sections.
 pub fn resets_positional_dot(script: &Sections) -> bool {
     script.default_precedes
-        && script.commands.iter().any(|command| match command {
+        && script.commands().iter().any(|command| match command {
             Command::Assign(assignment) => assignment.is_dot(),
             Command::Output(output) => output.addr.is_some(),
             _ => false,

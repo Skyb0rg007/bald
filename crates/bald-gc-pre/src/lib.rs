@@ -69,7 +69,7 @@ pub fn script_keep_roots(
     if !sc.has_keep() {
         return Vec::new();
     }
-    let keeps: Vec<_> = (sc.commands.iter().enumerate())
+    let keeps: Vec<_> = (sc.commands().iter().enumerate())
         .filter(|(ci, c)| matches!(c, Command::Output(_)) && !sc.dropped(*ci))
         .flat_map(|(_, c)| c.input_specs().filter(|spec| spec.keep))
         .collect();

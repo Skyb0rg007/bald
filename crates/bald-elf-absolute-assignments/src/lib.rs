@@ -49,7 +49,7 @@ pub fn absolute_assignments(
     let mut assigned: FxHashMap<&[u8], &Expr> = FxHashMap::default();
     let mut nodes = Vec::new();
     let mut history: FxHashMap<&[u8], Vec<usize>> = FxHashMap::default();
-    for (command_index, command) in script.commands.iter().enumerate() {
+    for (command_index, command) in script.commands().iter().enumerate() {
         let (top, body, section) = match command {
             Command::Assign(a) => (Some(a), &[][..], None),
             Command::Output(o) if !script.dropped(command_index) => {

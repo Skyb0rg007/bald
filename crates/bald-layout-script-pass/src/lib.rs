@@ -675,7 +675,7 @@ pub fn keep_empty_common(
     if populated
         && script.is_some_and(|script| {
             let Some(bald_script_sections::Place::Into { rank, .. }) = script.common_place() else { return false; };
-            script.commands.iter().any(|command| matches!(command, bald_script_sections::Command::Output(output) if output.body.iter().any(|item| matches!(item, bald_script_sections::SecCommand::Input(spec) if spec.keep && spec.rank == rank))))
+            script.commands().iter().any(|command| matches!(command, bald_script_sections::Command::Output(output) if output.body.iter().any(|item| matches!(item, bald_script_sections::SecCommand::Input(spec) if spec.keep && spec.rank == rank))))
         })
         && let Some(plan) = plans.iter_mut().find(|plan| Some(plan.out_sec) == section)
     {

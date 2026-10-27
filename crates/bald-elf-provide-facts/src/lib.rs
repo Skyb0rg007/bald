@@ -88,7 +88,7 @@ pub fn record(
     for provider in positions.iter().filter(|provider| {
         effective.contains(&provider.assignment) && provider.phase == ProvidePhase::AfterDefault
     }) {
-        let command = script.commands.iter().position(|command| match command {
+        let command = script.commands().iter().position(|command| match command {
             bald_script_sections::Command::Assign(assign) => assign.id == provider.assignment,
             bald_script_sections::Command::Output(output) => output.body.iter().any(|command| matches!(command, bald_script_sections::SecCommand::Assign(assign) if assign.id == provider.assignment)),
             _ => false,

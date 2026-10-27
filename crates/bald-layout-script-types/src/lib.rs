@@ -163,10 +163,10 @@ pub enum ScriptInputKey {
 #[derive(Clone, Debug)]
 pub struct SortedInputs {
     pub range: std::ops::Range<usize>,
-    pub kind: bald_script_sections::SortKind,
+    pub kind: bald_script_sort_kind::SortKind,
     pub patterns: Option<Box<bald_script_sections::InputSpec>>,
     pub pattern_order: bool,
-    pub files: bald_script_sections::FileSort,
+    pub files: bald_script_sort_kind::FileSort,
     pub keys: Vec<ScriptInputKey>,
 }
 
@@ -611,7 +611,7 @@ impl ScriptBindings {
             return Self::default();
         };
         let mut bindings = Vec::new();
-        for (command, description) in script.commands.iter().enumerate() {
+        for (command, description) in script.commands().iter().enumerate() {
             if script.dropped(command) {
                 continue;
             }
@@ -642,7 +642,7 @@ pub fn output_description<'a>(
 ) -> Option<&'a bald_script_sections::OutputSection> {
     match output
         .script_index()
-        .and_then(|index| script.commands.get(index))
+        .and_then(|index| script.commands().get(index))
     {
         Some(bald_script_sections::Command::Output(description)) => Some(description),
         _ if output.script_name_primary && !script.default_precedes => script.output(&output.name),

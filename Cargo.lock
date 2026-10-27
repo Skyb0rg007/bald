@@ -2164,6 +2164,7 @@ dependencies = [
  "bald-input-cache-state",
  "bald-layout-bin-names",
  "bald-script-sections",
+ "bald-script-sort-kind",
 ]
 
 [[package]]
@@ -3862,6 +3863,7 @@ dependencies = [
  "bald-script-parse",
  "bald-script-pattern-order",
  "bald-script-sections",
+ "bald-script-sort-kind",
  "bald-script-sort-policy",
  "rustc-hash",
 ]
@@ -4536,6 +4538,7 @@ dependencies = [
  "bald-script-linker-made",
  "bald-script-pattern-order",
  "bald-script-sections",
+ "bald-script-sort-kind",
  "bald-script-sort-policy",
 ]
 
@@ -4793,6 +4796,7 @@ dependencies = [
  "bald-script-expr",
  "bald-script-name",
  "bald-script-sections",
+ "bald-script-sort-kind",
  "hashbrown 0.15.5",
  "rustc-hash",
 ]
@@ -11900,6 +11904,7 @@ dependencies = [
  "bald-script-parse-expr",
  "bald-script-parse-state",
  "bald-script-sections",
+ "bald-script-sort-kind",
  "bald-script-types",
  "bald-version-script",
 ]
@@ -12118,6 +12123,7 @@ dependencies = [
  "bald-script-parse-selectors",
  "bald-script-parse-state",
  "bald-script-sections",
+ "bald-script-sort-kind",
  "bald-script-sort-policy",
  "bald-symbol-pattern",
 ]
@@ -12155,6 +12161,7 @@ dependencies = [
  "bald-script-name",
  "bald-script-name-lex",
  "bald-script-sections",
+ "bald-script-sort-kind",
  "bald-script-text",
  "bald-script-types",
  "bald-symbol-pattern",
@@ -12188,6 +12195,7 @@ dependencies = [
  "bald-input-origin",
  "bald-script-parse",
  "bald-script-sections",
+ "bald-script-sort-kind",
  "bald-symbol-pattern",
 ]
 
@@ -12225,16 +12233,22 @@ dependencies = [
  "bald-script-file-match",
  "bald-script-linker-made",
  "bald-script-name",
+ "bald-script-sort-kind",
  "bald-script-spec-index",
  "bald-symbol-pattern",
  "rustc-hash",
 ]
 
 [[package]]
+name = "bald-script-sort-kind"
+version = "1.0.0"
+
+[[package]]
 name = "bald-script-sort-policy"
 version = "1.0.0"
 dependencies = [
  "bald-script-sections",
+ "bald-script-sort-kind",
 ]
 
 [[package]]
@@ -12243,6 +12257,7 @@ version = "1.0.0"
 dependencies = [
  "bald-script-parse",
  "bald-script-sections",
+ "bald-script-sort-kind",
  "bald-script-sort-policy",
  "bald-symbol-pattern",
 ]

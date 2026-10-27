@@ -315,16 +315,10 @@ pub fn resolve_types(
         max_page_size,
         common_page_size,
     };
-    for command in &mut sections.commands {
-        if let bald_script_sections::Command::Output(output) = command
-            && let Some(expression) = output.type_expression.as_deref()
-        {
-            let value =
-                bald_script_expr::eval(expression, &env).map_err(|error| error.to_string())?;
-            output.sh_type = Some(u32::try_from(value).map_err(|_| "section TYPE exceeds u32")?);
-        }
-    }
-    Ok(())
+    sections.resolve_types(|expression| -> bald_script_parse_state::Result<u32> {
+        let value = bald_script_expr::eval(expression, &env).map_err(|error| error.to_string())?;
+        Ok(u32::try_from(value).map_err(|_| "section TYPE exceeds u32")?)
+    })
 }
 
 /// TYPE has a later page-constant phase than FILL. Its parser preview must

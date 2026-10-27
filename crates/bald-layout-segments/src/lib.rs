@@ -224,7 +224,7 @@ pub fn removed_section_neighbour(
     name: &[u8],
     addr: u64,
 ) -> Option<OutputSectionId> {
-    let command = script.commands.iter().position(|command| {
+    let command = script.commands().iter().position(|command| {
         matches!(command, bald_script_sections::Command::Output(os) if os.name.as_bytes() == name)
     })?;
     let after = |s: &OutputSectionId| {

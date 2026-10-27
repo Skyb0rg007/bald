@@ -60,7 +60,8 @@ fn positional_layouts_compose_with_explicit_layouts_in_document_order() {
                 if program == "ld.lld" && !first.contains("INSERT") {
                     assert!(
                         layout.inserts.is_empty(),
-                        "a real layout replaces the synthetic default anchor: {program} {partial} {first} {:?}", layout.inserts
+                        "a real layout replaces the synthetic default anchor: {program} {partial} {first} {:?}",
+                        layout.inserts
                     );
                 }
                 let names: Vec<_> = layout.names().collect();
@@ -88,7 +89,7 @@ fn positional_layouts_compose_with_explicit_layouts_in_document_order() {
                     identities.len()
                 );
                 let inputs: Vec<_> = layout
-                    .commands
+                    .commands()
                     .iter()
                     .flat_map(|c| c.input_specs())
                     .map(|s| s.rank)

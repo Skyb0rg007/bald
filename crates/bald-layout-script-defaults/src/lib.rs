@@ -40,7 +40,7 @@ impl DefaultCursor {
         let mut leading = false;
         self.entry.has_output = false;
         self.entry.commands = script
-            .commands
+            .commands()
             .iter()
             .map(|command| match command {
                 Command::Output(output) => {

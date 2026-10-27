@@ -1,4 +1,3 @@
-use std::path::PathBuf;
 use bald_args_common::{IcfArg, Input, InputKind};
 use bald_args_elf::{
     Bsymbolic, BuildId, ContentOptions, DebugCompress, HashStyle, Magic, OrphanHandling,
@@ -8,6 +7,7 @@ use bald_args_elf_formats::MemtagMode;
 use bald_args_macho::MachoArgs;
 use bald_args_pe::PeArgs;
 use bald_call_graph_types::NamedCallGraphEdge;
+use std::path::PathBuf;
 pub enum ParseAction {
     Unrecognized,
     Handled,
@@ -672,14 +672,14 @@ impl ParseState<'_> {
         if self.optimization.oformat.is_none() {
             return Ok(());
         }
-        let sections = self.script.script_sections.iter_mut();
-        for command in sections.flat_map(|sections| sections.commands.iter_mut()) {
-            if let bald_script_sections::Command::Output(output) = command
-                && output.noload
-            {
-                output.noload = false;
-                output.nonalloc = true;
-            }
+        for sections in self.script.script_sections.iter_mut() {
+            sections.edit_commands(|commands| {
+                for command in commands {
+                    if let bald_script_sections::Command::Output(output) = command {
+                        output.nonalloc |= std::mem::take(&mut output.noload);
+                    }
+                }
+            });
         }
         Ok(())
     }

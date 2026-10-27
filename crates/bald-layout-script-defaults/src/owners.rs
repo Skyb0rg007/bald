@@ -21,10 +21,10 @@ impl BodyOwners {
             Command::Output(output) if output.body.iter().any(|c| matches!(c,
                 SecCommand::Assign(a) if !a.is_dot() && !inputs.unused_provide(a))))
         };
-        if !script.commands.iter().any(&observed) {
+        if !script.commands().iter().any(&observed) {
             return None;
         }
-        let mut empty: Vec<_> = script.commands.iter().map(observed).collect();
+        let mut empty: Vec<_> = script.commands().iter().map(observed).collect();
         for id in inputs.layout.order {
             if let Some(command) = outputs[id.index()].script_index() {
                 empty[command] = false;
@@ -43,7 +43,7 @@ impl BodyOwners {
             primary.entry(output.name.as_ref()).or_insert(kinds[index]);
         }
         let commands = script
-            .commands
+            .commands()
             .iter()
             .map(|command| match command {
                 Command::Output(output) => {

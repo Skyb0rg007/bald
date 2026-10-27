@@ -69,8 +69,8 @@ fn plan(
     by_command: &[Option<usize>],
     lld: bool,
 ) -> Vec<Entry> {
-    let marked = |ci: usize| matches!(&sc.commands[ci], Command::Output(o) if o.overwrite_orphan);
-    let mut list: Vec<Entry> = (0..sc.commands.len())
+    let marked = |ci: usize| matches!(&sc.commands()[ci], Command::Output(o) if o.overwrite_orphan);
+    let mut list: Vec<Entry> = (0..sc.commands().len())
         .filter(|&ci| !marked(ci))
         .map(Entry::Command)
         .collect();
@@ -96,7 +96,7 @@ fn plan(
     // An unmatched description with no inputs of its own does the same.
     let mut inherited = (1 << 27) | (1 << 9) | (1 << 11);
     let mut inherits = Vec::new();
-    for (ci, command) in sc.commands.iter().enumerate() {
+    for (ci, command) in sc.commands().iter().enumerate() {
         if let Command::Output(output) = command {
             if let Some(oi) = by_command[ci] {
                 if output.overwrite_orphan
@@ -183,9 +183,9 @@ fn plan(
     };
     // LLD leaves the initial image-start assignment ahead of every orphan.
     let begin = list.iter().position(|entry| match entry {
-        Entry::Command(ci) => !matches!(&sc.commands[*ci], Command::Assign(a) if !a.is_dot()),
+        Entry::Command(ci) => !matches!(&sc.commands()[*ci], Command::Assign(a) if !a.is_dot()),
         Entry::Orphan(_) | Entry::Empty(_, _) => true,
-    }).map_or(0, |at| at + usize::from(matches!(list[at], Entry::Command(ci) if matches!(&sc.commands[ci], Command::Assign(_)))));
+    }).map_or(0, |at| at + usize::from(matches!(list[at], Entry::Command(ci) if matches!(&sc.commands()[ci], Command::Assign(_)))));
     let must_after = !sc.phdrs().is_empty() || !sc.regions().is_empty();
     let mut next = 0;
     while next < orphans.len() {
@@ -232,11 +232,11 @@ fn plan(
                     let removed = |ci: usize| {
                         lld && by_command[ci].is_none_or(|oi| {
                             anchor_rank(Entry::Command(ci)).is_none() && outsecs[oi].size == 0
-                        }) && matches!(&sc.commands[ci], Command::Output(o) if !o.overwrite_orphan
+                        }) && matches!(&sc.commands()[ci], Command::Output(o) if !o.overwrite_orphan
                                 && o.body.iter().all(|c| matches!(c, SecCommand::Input(spec) if !spec.keep)))
                     };
                     while at < list.len()
-                        && matches!(list[at], Entry::Command(ci) if removed(ci) || matches!(&sc.commands[ci], Command::Assign(a) if !a.is_dot()))
+                        && matches!(list[at], Entry::Command(ci) if removed(ci) || matches!(&sc.commands()[ci], Command::Assign(a) if !a.is_dot()))
                     {
                         at += 1;
                     }
