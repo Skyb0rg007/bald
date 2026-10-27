@@ -141,14 +141,21 @@ fn format_replay<'script>(
     Ok(replay)
 }
 
+/// The ownership and directive work required by a validated replay.
+pub enum Replay {
+    None,
+    Bindings,
+    Directives,
+}
+
 /// Check borrowed effects before cloning complete common/ELF/layout arguments.
 /// Legacy target names have already served input validation; only typed replay
 /// changes the selected output constraint here, exactly as `apply` does.
-pub fn needs_override(
+pub fn replay(
     common: &CommonArgs<'_>,
     elf: &ElfArgs,
     scripts: &[ImplicitScript],
-) -> Result<bool> {
+) -> Result<Replay> {
     if scripts.iter().any(ImplicitScript::has_other_directives)
         || elf.linking.no_define_common && !common.shared
         || elf.script.cli_script_order.is_some()
@@ -159,15 +166,26 @@ pub fn needs_override(
                 || elf.script.defsyms_only && !layout.lld && !layout.default_precedes
         })
     {
-        return Ok(true);
+        return Ok(Replay::Directives);
     }
+    let formats_change = format_replay(elf, scripts)?.changes(&elf.script.script_targets);
     if let Some(sections) = elf.script.script_sections.as_deref()
         && scripts
             .iter()
             .filter_map(|script| script.bindings.as_ref())
             .any(|bindings| bald_input_script::registration::applies_to(sections, bindings))
     {
-        return Ok(true);
+        return Ok(
+            if scripts.iter().any(|script| script.output_format.is_some()) {
+                Replay::Directives
+            } else {
+                Replay::Bindings
+            },
+        );
     }
-    Ok(format_replay(elf, scripts)?.changes(&elf.script.script_targets))
+    Ok(if formats_change {
+        Replay::Directives
+    } else {
+        Replay::None
+    })
 }

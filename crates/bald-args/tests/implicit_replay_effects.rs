@@ -30,12 +30,12 @@ fn format(text: &str, explicit: bool) -> ImplicitScript {
     }
 }
 
-fn apply(
-    args: &Args<'static>,
+fn apply<'view>(
+    args: &'view Args<'static>,
     scripts: Vec<ImplicitScript>,
 ) -> anyhow::Result<
     Option<(
-        bald_args_common::CommonArgs<'static>,
+        std::borrow::Cow<'view, bald_args_common::CommonArgs<'static>>,
         bald_args_elf::ElfArgs,
     )>,
 > {
@@ -162,7 +162,8 @@ fn selected_invalid_bytes_are_checked_but_later_ignored_formats_stay_ignored() {
     );
     let mut real = format("OUTPUT_FORMAT(elf64-x86-64)", true);
     real.force_common = true;
-    let (_, elf) = apply(&args, vec![real]).unwrap().unwrap();
+    let (common, elf) = apply(&args, vec![real]).unwrap().unwrap();
+    assert!(matches!(common, std::borrow::Cow::Owned(_)));
     assert!(elf.linking.force_common);
 }
 
@@ -208,7 +209,8 @@ fn binding_effects_depend_on_literal_keys_and_empty_producer_sets_are_meaningful
         })
         .unwrap();
     assert!(spec.matches_file("input.o"));
-    let (_, elf) = apply(&args, vec![binding(b"input.o")]).unwrap().unwrap();
+    let (common, elf) = apply(&args, vec![binding(b"input.o")]).unwrap().unwrap();
+    assert!(std::ptr::eq(common.as_ref(), &args.common));
     let spec = elf
         .script
         .script_sections
@@ -227,4 +229,86 @@ fn binding_effects_depend_on_literal_keys_and_empty_producer_sets_are_meaningful
         })
         .unwrap();
     assert!(!spec.matches_file("input.o"));
+}
+
+#[test]
+fn binding_only_replay_keeps_last_producer_identity_and_original_layout() {
+    for lld in [false, true] {
+        let mut args = args(lld);
+        let mut layout = bald_script::parse("SECTIONS { .text : { input.o(.text) } }")
+            .unwrap()
+            .sections
+            .unwrap();
+        layout.lld = lld;
+        args.elf.script.script_sections = Some(Arc::new(layout));
+        let producer = "other-display.o".to_owned();
+        let impostor = producer.clone();
+        let binding = |ids: Vec<(usize, usize)>| ImplicitScript {
+            bindings: Some(
+                [(b"input.o".to_vec(), Arc::from(ids))]
+                    .into_iter()
+                    .collect(),
+            ),
+            ..Default::default()
+        };
+        let (common, elf) = apply(
+            &args,
+            vec![
+                binding(vec![]),
+                binding(vec![(producer.as_ptr() as usize, producer.len())]),
+            ],
+        )
+        .unwrap()
+        .unwrap();
+        assert!(std::ptr::eq(common.as_ref(), &args.common));
+        let sections = elf.script.script_sections.as_ref().unwrap();
+        assert!(sections.place(producer.as_str(), b".text", 6).is_some());
+        assert!(sections.place(impostor.as_str(), b".text", 6).is_none());
+        assert!(sections.place("input.o", b".text", 6).is_none());
+        assert!(
+            args.elf
+                .script
+                .script_sections
+                .as_ref()
+                .unwrap()
+                .place("input.o", b".text", 6)
+                .is_some()
+        );
+        let mut records = vec![binding(vec![])];
+        records.push(format("OUTPUT_FORMAT(elf64-x86-64)", true));
+        let (common, _) = apply(&args, records).unwrap().unwrap();
+        assert!(matches!(common, std::borrow::Cow::Owned(_)));
+    }
+}
+
+#[test]
+fn bindings_preserve_pending_policy_history_and_directive_validation() {
+    let binding = || ImplicitScript {
+        bindings: Some([(b"input.o".to_vec(), Arc::from([]))].into_iter().collect()),
+        ..Default::default()
+    };
+    for pending_history in [false, true] {
+        let mut args = args(false);
+        let mut layout = bald_script::parse("SECTIONS { .text : { input.o(.text) } }")
+            .unwrap()
+            .sections
+            .unwrap();
+        layout.lld = !pending_history;
+        args.elf.script.script_sections = Some(Arc::new(layout));
+        if pending_history {
+            args.elf.script.cli_script_order = Some(Default::default());
+        }
+        let (common, elf) = apply(&args, vec![binding()]).unwrap().unwrap();
+        assert!(matches!(common, std::borrow::Cow::Owned(_)));
+        assert!(!elf.script.script_sections.as_ref().unwrap().lld);
+    }
+    let mut args = args(false);
+    args.elf.linking.no_define_common = true;
+    assert!(
+        apply(&args, vec![binding()])
+            .err()
+            .unwrap()
+            .to_string()
+            .contains("requires -shared")
+    );
 }

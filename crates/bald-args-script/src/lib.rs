@@ -555,22 +555,45 @@ pub fn add_defsym_assignments(
 /// The options once what linker scripts read as inputs asked of the link
 /// is applied, if one asked anything: an ENTRY, an EXTERN, an assignment.
 /// A plain GROUP script, libc.so's, asks nothing and costs no copy.
-pub fn implicit_script_args<'arg>(
-    args: &bald_args_elf::LinkArgs<'_, 'arg>,
+pub fn implicit_script_args<'view, 'arg>(
+    args: &bald_args_elf::LinkArgs<'view, 'arg>,
     scripts: &mut Vec<bald_input_script::ImplicitScript>,
-) -> Result<Option<(bald_args_common::CommonArgs<'arg>, bald_args_elf::ElfArgs)>> {
+) -> Result<
+    Option<(
+        std::borrow::Cow<'view, bald_args_common::CommonArgs<'arg>>,
+        bald_args_elf::ElfArgs,
+    )>,
+> {
     scripts.retain(bald_input_script::ImplicitScript::has_directives);
     if scripts.is_empty() {
         return Ok(None);
     }
-    if !bald_args_implicit_directives::needs_override(args.common, args.elf, scripts)? {
-        scripts.clear();
-        return Ok(None);
+    match bald_args_implicit_directives::replay(args.common, args.elf, scripts)? {
+        bald_args_implicit_directives::Replay::None => {
+            scripts.clear();
+            return Ok(None);
+        }
+        bald_args_implicit_directives::Replay::Bindings => {
+            let mut elf = args.elf.clone();
+            if let Some(bindings) = std::mem::take(scripts)
+                .into_iter()
+                .filter_map(|script| script.bindings)
+                .last()
+                && let Some(sections) = &mut elf.script.script_sections
+            {
+                bald_input_script::registration::bind_sections(
+                    std::sync::Arc::make_mut(sections),
+                    &bindings,
+                );
+            }
+            return Ok(Some((std::borrow::Cow::Borrowed(args.common), elf)));
+        }
+        bald_args_implicit_directives::Replay::Directives => {}
     }
     let (mut common, mut elf) = (args.common.clone(), args.elf.clone());
     bald_args_implicit_directives::prepare_formats(&mut elf, scripts);
     apply_implicit_scripts(&mut common, &mut elf, std::mem::take(scripts))?;
-    Ok(Some((common, elf)))
+    Ok(Some((std::borrow::Cow::Owned(common), elf)))
 }
 
 /// Apply what linker scripts read as input files asked of the link, in
