@@ -114,10 +114,13 @@ fn lld_quoted_file_globs_are_literal_and_outer_exclusions_are_consumed() {
             ("EXCLUDE_FILE(a.o) a.o(.text)", lld),
         ] {
             let script = format!("SECTIONS {{ .chosen : {{ {body} }} .other : {{ *(.text) }} }}");
-            let sections = parse_linking_bytes_for(script.as_bytes(), None, false, lld)
-                .unwrap()
-                .sections
-                .unwrap();
+            let parsed = parse_linking_bytes_for(script.as_bytes(), None, false, lld);
+            // GNU's grammar takes one EXCLUDE_FILE before the file name.
+            if !lld && body.matches("EXCLUDE_FILE").count() > 1 {
+                assert!(parsed.is_err(), "{body}");
+                continue;
+            }
+            let sections = parsed.unwrap().sections.unwrap();
             let chosen = matches!(sections.place("a.o", b".text", 0), Some(Place::Into { name, .. }) if name == b".chosen");
             assert_eq!(chosen, expected, "lld={lld}, {body}");
         }

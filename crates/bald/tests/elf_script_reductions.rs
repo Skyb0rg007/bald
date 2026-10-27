@@ -1,0 +1,201 @@
+#![cfg(target_os = "linux")]
+
+//! Differential checks for script reductions (CORRECTNESS-BACKLOG D2):
+//! repeated options, sort composition and OVERLAY group effects must keep
+//! each frontend's meaning until they are lowered. Every case links with the
+//! reference (GNU ld 2.44 or the pinned LLD) and with Bald in the same
+//! personality, then compares acceptance, entry, output format and the
+//! allocated section table, including load addresses.
+
+use bald_test_support_base::bald_executable;
+use bald_test_support_base::elf_core::{TestDir, elf_x86_64_host};
+use bald_test_support_elf::elf_script::system_ld;
+use bald_test_support_lld::{Flavor, reference_lld};
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+const CODE: &str = ".text\n.globl _start, alt, alt2\n\
+    _start: mov $60,%eax; mov $7,%edi; syscall\n\
+    alt: mov $60,%eax; mov $8,%edi; syscall\n\
+    alt2: mov $60,%eax; mov $9,%edi; syscall\n\
+    .data\n.byte 1\n";
+
+fn command(t: &TestDir, lld: bool, reference: bool) -> Option<Command> {
+    Some(match (lld, reference) {
+        (false, true) => Command::new(system_ld()?),
+        (true, true) => reference_lld(Flavor::LdLld),
+        (false, false) => {
+            let mut command = Command::new(bald_executable());
+            command.env("BALD_CACHE", "off").arg("--no-fork");
+            command
+        }
+        (true, false) => {
+            let alias = t.path("ld.lld");
+            if !alias.exists() {
+                std::os::unix::fs::symlink(bald_executable(), &alias).unwrap();
+            }
+            let mut command = Command::new(alias);
+            command.env("BALD_CACHE", "off");
+            command
+        }
+    })
+}
+
+/// Entry, format and the section table (name, VMA, LMA, size) of an image.
+fn observe(image: &Path) -> String {
+    let bytes = std::fs::read(image).unwrap();
+    if !bytes.starts_with(b"\x7fELF") {
+        return format!("raw {} bytes", bytes.len());
+    }
+    let header = Command::new("readelf")
+        .arg("-hW")
+        .arg(image)
+        .output()
+        .unwrap();
+    let entry = String::from_utf8_lossy(&header.stdout)
+        .lines()
+        .find_map(|line| {
+            line.trim()
+                .strip_prefix("Entry point address:")
+                .map(str::trim)
+                .map(str::to_owned)
+        })
+        .unwrap_or_default();
+    let table = Command::new("objdump")
+        .arg("-h")
+        .arg(image)
+        .output()
+        .unwrap();
+    let mut out = format!("entry {entry}\n");
+    for line in String::from_utf8_lossy(&table.stdout).lines() {
+        let fields: Vec<&str> = line.split_whitespace().collect();
+        if fields.len() >= 6 && fields[0].parse::<u32>().is_ok() && fields[1] != ".comment" {
+            out += &format!(
+                "{} vma={} lma={} size={}\n",
+                fields[1], fields[3], fields[4], fields[2]
+            );
+        }
+    }
+    out
+}
+
+/// Link with `-T script` plus `args` in both tools; return what each saw,
+/// or `None` when the reference is unavailable.
+fn compare(t: &TestDir, lld: bool, script: &str, args: &[&str]) -> Option<(String, String)> {
+    let path = t.path("case.ld");
+    std::fs::write(&path, script).unwrap();
+    let mut seen = Vec::new();
+    for reference in [true, false] {
+        let image: PathBuf = t.path(if reference { "reference" } else { "candidate" });
+        let _ = std::fs::remove_file(&image);
+        let output = command(t, lld, reference)?
+            .current_dir(t.path(""))
+            .arg("-o")
+            .arg(&image)
+            .arg("-T")
+            .arg(&path)
+            .args(args)
+            .output()
+            .unwrap();
+        seen.push(if output.status.success() {
+            observe(&image)
+        } else {
+            assert!(
+                !image.exists(),
+                "a failed link published {}",
+                image.display()
+            );
+            "rejected".to_owned()
+        });
+    }
+    let candidate = seen.pop().unwrap();
+    Some((seen.pop().unwrap(), candidate))
+}
+
+fn assert_cases(t: &TestDir, cases: &[(&str, &str, &[&str])]) {
+    for &(label, script, args) in cases {
+        for lld in [false, true] {
+            let Some((reference, candidate)) = compare(t, lld, script, args) else {
+                return;
+            };
+            assert_eq!(candidate, reference, "lld={lld} {label}:\n{script}");
+        }
+    }
+}
+
+fn fixture() -> Option<TestDir> {
+    if !elf_x86_64_host() || system_ld().is_none() {
+        return None;
+    }
+    let mut t = TestDir::new();
+    t.obj("a.s", CODE, &[]);
+    std::fs::write(t.path("entry.ld"), "ENTRY(alt2)\n").unwrap();
+    std::fs::write(t.path("binary.ld"), "OUTPUT_FORMAT(binary)\n").unwrap();
+    Some(t)
+}
+
+#[test]
+fn repeated_entries_keep_the_last_gnu_and_first_lld_occurrence() {
+    let Some(t) = fixture() else { return };
+    let text = "SECTIONS { .text 0x401000 : { *(.text) } .data : { *(.data) } }";
+    let repeated = format!("ENTRY(alt) ENTRY(alt2) {text}");
+    let included = format!("ENTRY(alt) INCLUDE entry.ld {text}");
+    let in_sections = "ENTRY(alt) SECTIONS { ENTRY(alt2) .text 0x401000 : { *(.text) } }";
+    let single = format!("ENTRY(alt) {text}");
+    assert_cases(
+        &t,
+        &[
+            ("repeated", &repeated, &["a.o"]),
+            ("included", &included, &["a.o"]),
+            ("inside SECTIONS", in_sections, &["a.o"]),
+            ("earlier -T", &single, &["-T", "entry.ld", "a.o"]),
+            ("positional script", &single, &["a.o", "entry.ld"]),
+        ],
+    );
+}
+
+#[test]
+fn only_the_first_output_format_selects_raw_or_elf_output() {
+    let Some(t) = fixture() else { return };
+    let text = "SECTIONS { .text 0x401000 : { *(.text) } }";
+    let elf_then_binary = format!("OUTPUT_FORMAT(elf64-x86-64) OUTPUT_FORMAT(binary) {text}");
+    let binary_then_elf = format!("OUTPUT_FORMAT(binary) OUTPUT_FORMAT(elf64-x86-64) {text}");
+    let included = format!("OUTPUT_FORMAT(elf64-x86-64) INCLUDE binary.ld {text}");
+    let triple =
+        format!("OUTPUT_FORMAT(elf64-x86-64, binary, elf64-x86-64) OUTPUT_FORMAT(binary) {text}");
+    assert_cases(
+        &t,
+        &[
+            ("elf then binary", &elf_then_binary, &["a.o"]),
+            ("binary then elf", &binary_then_elf, &["a.o"]),
+            ("included", &included, &["a.o"]),
+            ("selected triple", &triple, &["-EL", "a.o"]),
+        ],
+    );
+}
+
+#[test]
+fn input_prefix_clauses_keep_their_frontend_cardinality() {
+    let Some(t) = fixture() else { return };
+    let case =
+        |body: &str| format!("SECTIONS {{ .text 0x401000 : {{ *(.text) }} .out : {{ {body} }} }}");
+    let flags = case("INPUT_SECTION_FLAGS(SHF_ALLOC) INPUT_SECTION_FLAGS(SHF_EXECINSTR) *(.data)");
+    let kept =
+        case("KEEP(INPUT_SECTION_FLAGS(SHF_ALLOC) INPUT_SECTION_FLAGS(SHF_EXECINSTR) *(.data))");
+    let excludes = case("EXCLUDE_FILE(x.o) EXCLUDE_FILE(y.o) *(.data)");
+    let misordered = case("EXCLUDE_FILE(x.o) INPUT_SECTION_FLAGS(SHF_ALLOC) *(.data)");
+    let ordered = case("INPUT_SECTION_FLAGS(SHF_ALLOC) EXCLUDE_FILE(x.o) *(.data)");
+    let text = "SECTIONS { .out 0x401000 : { INPUT_SECTION_FLAGS(SHF_ALLOC) \
+                INPUT_SECTION_FLAGS(SHF_WRITE) *(.text) } .text : { *(.text) } }";
+    assert_cases(
+        &t,
+        &[
+            ("repeated flags", &flags, &["a.o"]),
+            ("repeated flags in KEEP", &kept, &["a.o"]),
+            ("repeated exclusions", &excludes, &["a.o"]),
+            ("exclusion before flags", &misordered, &["a.o"]),
+            ("flags before exclusion", &ordered, &["a.o"]),
+            ("second filter before code", text, &["a.o"]),
+        ],
+    );
+}

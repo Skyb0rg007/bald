@@ -23,7 +23,8 @@ pub fn parse<'a>(
     parser.expect(":")?;
     let (mut at, mut subalign) = (None, None);
     let mut nocrossrefs = false;
-    let mut stage = 0;
+    // [NOCROSSREFS] [AT(lma)] [SUBALIGN(n), GNU only], each at most once.
+    let mut header = bald_script_clause_policy::Sequence::default();
     loop {
         parser.skip_ws();
         if parser.eat("{") {
@@ -36,10 +37,9 @@ pub fn parse<'a>(
             ("SUBALIGN", false) => 3,
             _ => return Err(format!("OVERLAY: unexpected `{w}`").into()),
         };
-        if next <= stage {
+        if !header.advance(next, false) {
             return Err(format!("OVERLAY: repeated or misordered `{w}`").into());
         }
-        stage = next;
         match w.as_str() {
             "AT" => at = Some(parser.paren_expr()?),
             "SUBALIGN" => subalign = Some(parser.paren_expr()?),
