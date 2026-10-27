@@ -117,6 +117,12 @@ pub fn rebase(
                     abbrev.map_or(&[], |s| object.section_bytes(s)),
                     LittleEndian,
                 );
+                let mut explicit: Vec<_> = section
+                    .relocs
+                    .iter()
+                    .map(|r| r.r_address as usize)
+                    .collect();
+                explicit.sort_unstable();
                 let mut apply =
                     |unit: gimli::UnitHeader<EndianSlice<'_, LittleEndian>>| -> Result<()> {
                         let bytes = contribution(out, place, oi, si, section)?;
@@ -141,7 +147,7 @@ pub fn rebase(
                                 let at = unit_start + entries.next_offset().0;
                                 let attribute = entries.read_attribute(*spec)?;
                                 if let Some(name) = target(attribute.value(), unit.version()) {
-                                    if section.relocs.iter().any(|r| r.r_address as usize == at) {
+                                    if explicit.binary_search(&at).is_ok() {
                                         continue;
                                     }
                                     let end = unit_start + entries.next_offset().0;
