@@ -478,10 +478,7 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
             self.dot = self.outsecs[section].addr;
             vma_region = None;
         } else {
-            let region = match self.orphan_region(section)? {
-                Some(region) => Some(region),
-                None => self.implicit_region(section)?,
-            };
+            let region = self.orphan_region(section, self.implicit_region(section)?)?;
             if region.is_none() && self.needs_region(section) {
                 bald_layout_script_regions::missing(&self.outsecs[section].name)?;
             }
@@ -529,12 +526,12 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
             && !is_tbss(output)
             && kept
     }
-    fn orphan_region(&self, section: usize) -> Result<Option<usize>> {
+    fn orphan_region(&self, section: usize, implicit: Option<usize>) -> Result<Option<usize>> {
         bald_layout_script_regions::orphan_region(
             self.inputs.layout.sections,
             &self.regions,
             self.inputs.anchors.get(section).copied(),
-            self.current_region,
+            (self.current_region, implicit),
         )
     }
     fn implicit_region(&self, section: usize) -> Result<Option<usize>> {
@@ -704,7 +701,7 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
         let at_value = at.map(|e| self.eval(e, address)).transpose()?;
         let declared = match output {
             Some(output) => declared_region(script, &self.regions, output)?,
-            None => self.orphan_region(section)?,
+            None => self.orphan_region(section, None)?,
         };
         let lma_region = match output.and_then(|output| output.lma_region.as_deref()) {
             Some(name) => Some(region_index(script, &self.regions, name)?),

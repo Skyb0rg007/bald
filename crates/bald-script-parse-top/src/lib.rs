@@ -834,7 +834,7 @@ fn parse_memory_region(
     name: bald_script_name::Name,
     attributes: Option<MemoryAttributes>,
 ) -> Result<MemoryRegion> {
-    if !matches!(parser.ident()?.as_str(), "ORIGIN" | "org" | "o") {
+    if !matches!(parser.ident().ok().as_deref(), Some("ORIGIN" | "org" | "o")) {
         return Err(format!("memory region `{name}` expects ORIGIN before LENGTH").into());
     }
     parser.expect("=")?;
@@ -844,7 +844,7 @@ fn parse_memory_region(
     } else {
         parser.eat(",");
     }
-    if !matches!(parser.ident()?.as_str(), "LENGTH" | "len" | "l") {
+    if !matches!(parser.ident().ok().as_deref(), Some("LENGTH" | "len" | "l")) {
         return Err(format!("memory region `{name}` expects LENGTH after ORIGIN").into());
     }
     parser.expect("=")?;
