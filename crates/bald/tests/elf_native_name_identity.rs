@@ -3,6 +3,7 @@
 //! distinct U+FFFD decoy whose lossy spelling is identical.
 #![cfg(target_os = "linux")]
 use bald_test_support_elf::elf_script::system_ld;
+use bald_test_support_lld::{Flavor, reference_lld};
 use std::ffi::OsStr;
 use std::os::unix::ffi::OsStrExt;
 use std::path::Path;
@@ -174,4 +175,89 @@ fn count(haystack: &[u8], needle: &[u8]) -> usize {
         .windows(needle.len())
         .filter(|w| *w == needle)
         .count()
+}
+
+fn report_inputs(dir: &Path) {
+    let start = ".globl _start\n_start: call f\n call g\n mov $60, %eax\n mov $7, %edi\n syscall\n";
+    assemble(dir, b"main.o", start);
+    // An object whose name ends in `)` is not an archive member.
+    assemble(dir, b"x(y)", ".globl f\n.section .text.f,\"ax\"\nf: ret\n");
+    std::fs::create_dir(dir.join("m")).unwrap();
+    assemble(
+        dir,
+        b"m/a(b).o",
+        ".globl g\n.section .text.g,\"ax\"\ng: ret\n",
+    );
+    assemble(
+        dir,
+        b"m/c\xff.o",
+        ".globl h\n.section .text.h,\"ax\"\nh: ret\n",
+    );
+    let decoy = [b"m/c".as_slice(), DECOY, b".o"].concat();
+    assemble(dir, &decoy, ".globl k\n.section .text.k,\"ax\"\nk: ret\n");
+    assemble(dir, b"m/unused.o", ".globl u\nu: ret\n");
+    archive(
+        dir,
+        b"lib.a",
+        &[b"m/a(b).o", b"m/c\xff.o", &decoy, b"m/unused.o"],
+    );
+}
+
+const REPORT_ARGS: [&str; 9] = ["-t", "-t", "main.o", "x(y)", "lib.a", "-u", "h", "-u", "k"];
+
+/// `-t`, `--why-extract`, `--print-archive-stats` and the map take members
+/// from input provenance, not from parentheses in a display name, and print
+/// native member bytes rather than the link-internal encoding.
+#[test]
+fn trace_and_archive_reports_split_members_by_provenance() {
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    report_inputs(dir);
+    let gnu_trace = b"main.o\nx(y)\nlib.a\n(lib.a)a(b).o\n(lib.a)c\xff.o\n(lib.a)c\xef\xbf\xbd.o\n";
+    let out = run(bald(dir)
+        .args(REPORT_ARGS)
+        .args(["-o", "gnu", "-Map", "gnu.map"]));
+    assert_eq!(out.stdout, gnu_trace, "{}", out.stdout.escape_ascii());
+    if let Some(ld) = system_ld() {
+        let reference = run(Command::new(ld)
+            .current_dir(dir)
+            .args(REPORT_ARGS)
+            .args(["-o", "ref"]));
+        assert_eq!(out.stdout, reference.stdout);
+    }
+    let map = std::fs::read(dir.join("gnu.map")).unwrap();
+    assert!(!map.contains(&0), "{}", map.escape_ascii());
+    assert!(count(&map, b"lib.a(c\xff.o)") > 1);
+    assert!(count(&map, b"lib.a(c\xef\xbf\xbd.o)") > 1);
+
+    let lld = dir.join("ld.lld");
+    std::os::unix::fs::symlink(env!("CARGO_BIN_EXE_bald"), &lld).unwrap();
+    let reports = |tool: &str| {
+        [
+            format!("--why-extract={tool}.why"),
+            format!("--print-archive-stats={tool}.stats"),
+        ]
+    };
+    let mut command = Command::new(&lld);
+    command.current_dir(dir).env("BALD_CACHE", "0");
+    let out = run(command
+        .args(REPORT_ARGS)
+        .args(reports("bald"))
+        .args(["-o", "lld"]));
+    let lld_trace = b"main.o\nx(y)\nlib.a(a(b).o)\nlib.a(c\xff.o)\nlib.a(c\xef\xbf\xbd.o)\n";
+    assert_eq!(out.stdout, lld_trace, "{}", out.stdout.escape_ascii());
+    let stats = std::fs::read(dir.join("bald.stats")).unwrap();
+    assert_eq!(stats, b"members\textracted\tarchive\n4\t3\tlib.a\n");
+    let why = std::fs::read(dir.join("bald.why")).unwrap();
+    let expected_why = b"reference\textracted\tsymbol\nmain.o\tlib.a(a(b).o)\tg\n\
+        <internal>\tlib.a(c\xff.o)\th\n<internal>\tlib.a(c\xef\xbf\xbd.o)\tk\n";
+    assert_eq!(why, expected_why, "{}", why.escape_ascii());
+    let reference = run(reference_lld(Flavor::LdLld)
+        .current_dir(dir)
+        .args(REPORT_ARGS)
+        .args(reports("ref"))
+        .args(["-o", "ref"]));
+    assert_eq!(out.stdout, reference.stdout);
+    assert_eq!(stats, std::fs::read(dir.join("ref.stats")).unwrap());
+    assert_eq!(why, std::fs::read(dir.join("ref.why")).unwrap());
 }

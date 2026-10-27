@@ -17,6 +17,8 @@ bald-args-diagnostics = { path = "../bald-args-diagnostics" }
 bald-dynamic = { path = "../bald-dynamic" }
 bald-elf-types = { path = "../bald-elf-types" }
 bald-input-types = { path = "../bald-input-types" }
+bald-input-origin = { path = "../bald-input-origin" }
+bald-input-file-name = { path = "../bald-input-file-name" }
 bald-layout-merge-types = { path = "../bald-layout-merge-types" }
 bald-output-io = { path = "../bald-output-io" }
 rustc-hash.workspace = true

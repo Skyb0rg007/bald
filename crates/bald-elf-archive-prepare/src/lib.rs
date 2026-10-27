@@ -63,7 +63,7 @@ trait ArchivePopulation<'link>: Sized + Sync {
     fn lazy_bytes(unit: &Self::Unit) -> usize;
     fn lazy_symbols(unit: &Self::Unit) -> Option<&'link [LazySym<'link>]>;
     fn eager_object(unit: &Self::Unit) -> Option<&'link ObjectFile<'link>>;
-    fn unit_name(unit: &Self::Unit) -> &str;
+    fn unit_name(unit: &Self::Unit) -> bald_input_origin::Source<'_>;
 
     fn select_live(
         &self,
@@ -113,7 +113,7 @@ impl<'link> ArchivePopulation<'link> for RawArchivePopulation<'link> {
         }
     }
 
-    fn unit_name(unit: &Self::Unit) -> &str {
+    fn unit_name(unit: &Self::Unit) -> bald_input_origin::Source<'_> {
         raw_unit_name(unit)
     }
 
@@ -168,7 +168,7 @@ impl<'link> ArchivePopulation<'link> for LoadedArchivePopulation<'link> {
         }
     }
 
-    fn unit_name(unit: &Self::Unit) -> &str {
+    fn unit_name(unit: &Self::Unit) -> bald_input_origin::Source<'_> {
         loaded_unit_name(unit)
     }
 
@@ -530,8 +530,8 @@ mod tests {
         let loaded_symbols = LoadedArchivePopulation::lazy_symbols(loaded_unit).unwrap();
         assert!(std::ptr::eq(raw_symbols, loaded_symbols));
         assert_eq!(
-            RawArchivePopulation::unit_name(raw_unit),
-            LoadedArchivePopulation::unit_name(loaded_unit)
+            RawArchivePopulation::unit_name(raw_unit).display_bytes(),
+            LoadedArchivePopulation::unit_name(loaded_unit).display_bytes()
         );
         assert!(RawArchivePopulation::eager_object(raw_unit).is_none());
         assert!(LoadedArchivePopulation::eager_object(loaded_unit).is_none());

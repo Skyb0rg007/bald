@@ -1,5 +1,6 @@
 //! Source identity survives parsing without interpreting display-name punctuation.
 pub mod native;
+use std::borrow::Cow;
 
 /// An archive display name's exact prefix length (zero for ordinary
 /// objects), and the input's place in GNU ld's archive scan.
@@ -91,6 +92,28 @@ impl Origin {
     }
 }
 
+impl<'a> Source<'a> {
+    /// The native archive and member bytes, split by provenance rather than
+    /// by display punctuation. UTF-8 names borrow; only native ones decode.
+    pub fn native_parts(self) -> (Cow<'a, [u8]>, Option<Cow<'a, [u8]>>) {
+        let (archive, member) = self.origin.file_names(self.name);
+        (
+            bald_input_file_name::decode(archive),
+            member.map(bald_input_file_name::decode),
+        )
+    }
+
+    /// The bytes GNU ld and LLD print for this input, `archive(member)` for
+    /// a member, never the link-internal encoding of a native name.
+    pub fn display_bytes(self) -> Cow<'a, [u8]> {
+        match self.native_parts() {
+            (Cow::Borrowed(_), None | Some(Cow::Borrowed(_))) => self.name.as_bytes().into(),
+            (archive, None) => archive,
+            (archive, Some(member)) => [&archive[..], b"(", &member, b")"].concat().into(),
+        }
+    }
+}
+
 impl<'a> From<&'a str> for Source<'a> {
     #[inline]
     fn from(name: &'a str) -> Self {
@@ -148,5 +171,39 @@ mod tests {
         assert!(excluded("dir/libfoo.a(foo.o)", "ALL"));
         assert!(!excluded("dir/libfoo.a(foo.o)", "libfoo"));
         assert!(excluded("dir/libfoo(foo.o)", "libfoo"));
+    }
+
+    #[test]
+    fn display_bytes_split_by_provenance_and_decode_native_parts() {
+        use super::Origin;
+        let object = Origin::default().source("x(y)");
+        assert_eq!(object.native_parts(), (b"x(y)".as_slice().into(), None));
+        let member = Origin::default()
+            .with_archive_name_len(5)
+            .source("lib.a(a(b).o)");
+        let (archive, name) = member.native_parts();
+        assert_eq!(
+            (&*archive, name.as_deref()),
+            (&b"lib.a"[..], Some(&b"a(b).o"[..]))
+        );
+        assert!(matches!(
+            member.display_bytes(),
+            std::borrow::Cow::Borrowed(_)
+        ));
+        let raw = bald_input_file_name::encode(b"c\xff.o");
+        let decoy = "lib.a(c\u{fffd}.o)";
+        let joined = format!("lib.a({raw})");
+        let source = |name| Origin::default().with_archive_name_len(5).source(name);
+        assert_eq!(&*source(&joined).display_bytes(), b"lib.a(c\xff.o)");
+        assert_ne!(
+            source(&joined).display_bytes(),
+            source(decoy).display_bytes()
+        );
+        let archive = bald_input_file_name::encode(b"l\xff.a");
+        let joined = format!("{archive}(m.o)");
+        let source = Origin::default()
+            .with_archive_name_len(archive.len() as u32)
+            .source(&joined);
+        assert_eq!(&*source.display_bytes(), b"l\xff.a(m.o)");
     }
 }
