@@ -570,10 +570,47 @@ const _: [(); 12] = [(); std::mem::size_of::<VersionRequirement>()];
 impl DynInfo {
     /// PLT entry address for a gidx (entry 0 is PLT0).
     pub fn plt_addr(&self, outsecs: &[OutputSection], gidx: GlobalId) -> Option<u64> {
+        let (section, offset) = self.plt_entry(gidx)?;
+        Some(outsecs[section.index()].addr + offset)
+    }
+
+    /// The section-relative PLT entry for a gidx.
+    pub fn plt_entry(&self, gidx: GlobalId) -> Option<(OutputSectionId, u64)> {
         let sections = self.layout.plt.entries()?;
         let entry = *self.metadata.plt_map.get(&gidx)?;
-        let sec = &outsecs[sections.code.index()];
-        Some(sec.addr + sections.entry_offset(entry.get() as u64))
+        Some((sections.code, sections.entry_offset(entry.get() as u64)))
+    }
+
+    /// Section-relative link-time storage of an imported definition, as a
+    /// script expression reads it before final addresses: the PLT entry its
+    /// value publishes, else its COPY slot (an offset into `.bss` or
+    /// `.data.rel.ro` until symbol assignment rebases it). LLD reads only
+    /// storage that replaced the import (COPY, canonical PLT); GNU ld any
+    /// PLT entry. `calls_only` mirrors value assignment's weak x86 calls.
+    pub fn script_storage(
+        &self,
+        gidx: GlobalId,
+        calls_only: bool,
+        section: impl Fn(&[u8]) -> Option<OutputSectionId>,
+    ) -> Option<(OutputSectionId, u64)> {
+        let canonical = self.metadata.canonical_plts.contains(&gidx);
+        if let Some(entry) = self.plt_entry(gidx) {
+            if calls_only && !canonical {
+                return None;
+            }
+            return (!self.metadata.lld || canonical).then_some(entry);
+        }
+        let copy = self
+            .metadata
+            .copies
+            .iter()
+            .find(|copy| copy.global == gidx)?;
+        let name: &[u8] = if copy.readonly {
+            b".data.rel.ro"
+        } else {
+            b".bss"
+        };
+        Some((section(name)?, copy.address))
     }
 }
 

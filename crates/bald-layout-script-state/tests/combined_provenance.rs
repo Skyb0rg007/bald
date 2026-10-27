@@ -22,7 +22,7 @@ fn combined_and_legacy_queries_preserve_body_current_previous_and_self_assignmen
     ]);
     let objects = FxHashMap::from_iter([(
         b"priority".to_vec(),
-        ObjSym::Output(OutputSectionId::from_u32(5)),
+        ObjSym::Output(OutputSectionId::from_u32(5), 0),
     )]);
     let mut env = LayoutEnv {
         relocatable: false,

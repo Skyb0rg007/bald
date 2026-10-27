@@ -1,0 +1,20 @@
+[package]
+name = "bald-layout-script-imports"
+include.workspace = true
+license.workspace = true
+license-file.workspace = true
+description.workspace = true
+version = "1.0.0"
+edition.workspace = true
+
+[dependencies]
+bald-elf-types = { path = "../bald-elf-types" }
+bald-layout-merge-types = { path = "../bald-layout-merge-types" }
+bald-layout-script-state = { path = "../bald-layout-script-state" }
+bald-layout-types = { path = "../bald-layout-types" }
+bald-resolve-types = { path = "../bald-resolve-types" }
+bald-script-sections = { path = "../bald-script-sections" }
+rustc-hash.workspace = true
+
+[lints]
+workspace = true
