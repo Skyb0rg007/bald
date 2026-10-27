@@ -510,9 +510,11 @@ dependencies = [
  "bald-args-common",
  "bald-args-values",
  "bald-chroot",
+ "bald-script",
  "bald-script-sections",
  "bald-script-text",
  "rustc-hash",
+ "tempfile",
 ]
 
 [[package]]
@@ -1527,6 +1529,7 @@ name = "bald-elf-i386"
 version = "1.0.0"
 dependencies = [
  "bald-elf-types",
+ "bald-indexed-names",
 ]
 
 [[package]]
@@ -1810,12 +1813,16 @@ dependencies = [
 [[package]]
 name = "bald-elf-ppc32"
 version = "1.0.0"
+dependencies = [
+ "bald-indexed-names",
+]
 
 [[package]]
 name = "bald-elf-ppc64"
 version = "1.0.0"
 dependencies = [
  "bald-elf-ppc64-abi",
+ "bald-indexed-names",
 ]
 
 [[package]]
@@ -2051,6 +2058,7 @@ name = "bald-elf-x86-64"
 version = "1.0.0"
 dependencies = [
  "bald-elf-types",
+ "bald-indexed-names",
 ]
 
 [[package]]

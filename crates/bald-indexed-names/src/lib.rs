@@ -1,4 +1,8 @@
 //! Constant indexed ASCII names without a pointer relocation per entry.
+#![no_std]
+
+#[cfg(test)]
+extern crate std;
 
 pub struct IndexedNames<const N: usize> {
     pool: &'static str,
@@ -40,6 +44,7 @@ impl<const N: usize> IndexedNames<N> {
 #[cfg(test)]
 mod tests {
     use super::IndexedNames;
+    use std::vec::Vec;
 
     #[test]
     fn preserves_empty_entries_and_checks_index_without_wrapping() {
