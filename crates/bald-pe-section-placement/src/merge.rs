@@ -124,8 +124,18 @@ pub(super) fn apply<'a>(
         .iter()
         .any(|(from, to)| directory(from) || directory(to))
     {
-        plan.deferred_merges = resolved;
-        return Ok(());
+        if defaults == DefaultMerges::None {
+            plan.deferred_merges = resolved;
+            return Ok(());
+        }
+        // Default directory rules exist even without directory contents.
+        // Ordinary aliases must be placed before recording native ownership;
+        // only generated storage needs the later reservation-aware batch.
+        let (deferred, ordinary) = resolved
+            .into_iter()
+            .partition(|(from, to)| directory(from) || directory(to));
+        plan.deferred_merges = deferred;
+        resolved = ordinary;
     }
     // Place uninitialized storage last so it cannot separate initialized data.
     resolved.sort_by_key(|(from, _)| *from == b".bss");

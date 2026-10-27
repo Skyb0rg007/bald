@@ -9,7 +9,6 @@ use bald_pe_write_plan::{Def, NO_RVA};
 use bald_pe_write_prepare::Prepared;
 use rayon::prelude::*;
 use rustc_hash::{FxHashMap, FxHashSet};
-
 pub fn record(inputs: &Inputs<'_, '_>) -> State<'static> {
     if inputs.objects.len() <= 16 {
         // Enter the pool once: the short parallel passes otherwise hand off
@@ -431,7 +430,6 @@ fn record_inner(inputs: &Inputs<'_, '_>) -> State<'static> {
         rest_capacity: 0,
     }
 }
-
 /// Which names something other than their definer uses: any object's
 /// undefined or weak reference, the entry point, exports, forced symbols
 /// and aliases. Bit `i` is `names[i]`.
@@ -439,7 +437,6 @@ fn fx(name: &[u8]) -> u64 {
     use std::hash::BuildHasher;
     rustc_hash::FxBuildHasher.hash_one(name)
 }
-
 /// Where a name's users are in `referenced`'s list, and how many (or
 /// `MANY`).
 type Users = (u32, u32);
@@ -447,7 +444,6 @@ type Users = (u32, u32);
 /// a patch that leaves those unreferenced must know it (`State::referencers`).
 const FEW: u32 = 16;
 const MANY: u32 = u32::MAX;
-
 /// (hash (`fx`) of a name something refers to, referring object), sorted;
 /// roots (entry point, exports, forced symbols, aliases) refer as object
 /// `u32::MAX`. A collision only makes a name look more used.
@@ -505,7 +501,6 @@ fn referenced(inputs: &Inputs<'_, '_>) -> Vec<(u64, u32)> {
     keys.dedup();
     keys
 }
-
 /// (object, name key), sorted, for each weak alias an object gives a name
 /// the link resolved to another object, an archive member, all the same.
 fn kept_aliases(inputs: &Inputs<'_, '_>) -> Vec<(u32, u128)> {
@@ -837,8 +832,8 @@ pub fn add_pdb_states(state: &mut State, pdb_states: &[Vec<u8>]) {
     }
 }
 
-/// Native ordered namespaces can be renamed into empty storage; mixed late
-/// directory merges still need a reservation ownership proof.
+/// Admit generated directories tracked by image coordinates, and ordered
+/// namespaces renamed into empty storage. Input-owned directories stay guarded.
 pub fn ordered_renames(prepared: &Prepared<'_>, objects: &[CoffObject<'_>]) -> bool {
     let mut targets = std::collections::BTreeSet::new();
     for (source, merged) in prepared.merged.iter().enumerate() {
@@ -846,6 +841,15 @@ pub fn ordered_renames(prepared: &Prepared<'_>, objects: &[CoffObject<'_>]) -> b
             continue;
         };
         let name = prepared.outsecs[source].name.as_slice();
+        // Image-coordinate proofs cover generated tables without input storage.
+        if matches!(name, b".idata" | b".didat" | b".edata")
+            && objects.iter().all(|object| {
+                (0..object.sections.len())
+                    .all(|si| bald_pe_write_plan::canonical(object.section_name_at(si)) != name)
+            })
+        {
+            continue;
+        }
         if !matches!(name, b".tls" | b".CRT")
             || prepared.original_size(merged.target) != 0
             || !targets.insert(merged.target.index())
