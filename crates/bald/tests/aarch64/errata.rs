@@ -143,8 +143,13 @@ fn erratum_843419_moves_relocated_loads_to_stubs() {
     let (site3, site4) = (sym_addr(&fixed, "site3"), sym_addr(&fixed, "site4"));
     let load3 = ldr64(3, 1, sym_addr(&fixed, "value"));
     let load4 = ldr64(5, 1, sym_addr(&fixed, "value2"));
-    // Without the option nothing moves.
-    assert_eq!(word(&plain, sym_addr(&plain, "site3")), load3);
+    // Without the option nothing moves. (The data's address is plain's own:
+    // without page separation, the default here as in GNU ld, the stubs
+    // push the data along.)
+    assert_eq!(
+        word(&plain, sym_addr(&plain, "site3")),
+        ldr64(3, 1, sym_addr(&plain, "value"))
+    );
     // The relocated loads moved into consecutive stubs after the code, as
     // lld places them.
     let stub3 = assert_patched(&fixed, site3, load3);

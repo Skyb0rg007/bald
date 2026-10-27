@@ -986,8 +986,11 @@ their own sections below.
   skipped page, loaded bytes after
   NOBITS, and off a shared page code meeting non-code under
   `-z separate-code` — ld's default on x86 — or writable after read-only),
-  including ld's separate header segment when code comes first. Every
-  segment's `p_paddr` follows its sections' load addresses.
+  including ld's separate header segment when code comes first. In ld.lld
+  mode a change of permissions breaks them as in lld (code joins read-only
+  data under `--no-rosegment`, and the headers join code only then) and a
+  skipped page does not. Every segment's `p_paddr` follows its sections'
+  load addresses.
 - A section whose address an expression gives (`.data 0x3001 :`,
   `.data ALIGN(4) :`) starts exactly there, as in ld: only a `: ALIGN(n)`
   moves it, its contents align against the address with padding inside the
@@ -1080,10 +1083,15 @@ their own sections below.
 ### Layout control
 
 - `-N`/`--omagic` and `-n`/`--nmagic` produce a single LOAD segment (`-n`
-  page-aligns data; `-N` packs it after text).
+  page-aligns data; `-N` packs it after text). In ld.lld mode a static
+  image's LOAD starts at the code, leaving the headers unloaded, as in lld
+  (whose own `-n` LOADs share pages and fault). GNU-style links load the
+  headers: GNU ld leaves them out too, but then refuses a link that
+  references `__ehdr_start`, as static glibc does.
 - `--no-rosegment` merges read-only data into the executable segment; a
   LOAD with no code in it (the headers and notes ahead of a moved text)
-  stays read-only, as in GNU ld and lld.
+  stays read-only, as in GNU ld and lld. In ld.lld mode the headers
+  otherwise ride in the R+X LOAD, as lld maps them with its first segment.
 - `-z nosectionheader` omits section headers.
 - `--spare-program-headers=N` reserves PT_NULL entries.
 - `--unique=PATTERN` gives each matching input section its own output
@@ -1107,8 +1115,11 @@ their own sections below.
 - `-z keep-text-section-prefix` keeps `.text.hot`, `.text.unknown`,
   `.text.unlikely`, `.text.startup`, `.text.exit` and (as lld does)
   `.text.split` separate (binning is then serial).
-- `-z separate-loadable-segments` is the default: every LOAD segment starts
-  on a new page in memory and file. `-z separate-code` pads only around the
+- `-z separate-loadable-segments` is the default on x86, in ld.lld mode and
+  for `--execute-only`: every LOAD segment starts on a new page in memory and
+  file. Elsewhere the GNU-style default is `-z noseparate-code`, as GNU ld's
+  (binutils enables `-z separate-code` by default for x86 Linux only), so an
+  AArch64 or RISC-V executable has GNU ld's two LOADs. `-z separate-code` pads only around the
   executable segment; `-z noseparate-code` pads nowhere (the RELRO boundary is
   still padded) and, as in GNU ld, maps read-only data with the code in one
   R+X segment (as ld.lld, Bald keeps it a segment of its own unless

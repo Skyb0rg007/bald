@@ -766,17 +766,18 @@ pub fn prepare<'link>(
             script_plan.is_some(),
         ),
     };
-    // GNU ld's `-z separate-code` (on for x86) keeps the headers off code.
+    // GNU ld's `-z separate-code` (on for x86) keeps the headers off code,
+    // as lld's read-only segment does.
     let headers_apart = script_plan.is_none()
         && ordered.is_none()
         && opts.magic == Magic::Normal
         && !opts.headerless
-        && (opts.control).script_separate_code(arch)
+        && (opts.control).headers_off_code(arch)
         && bald_layout_builtin_segments::headers_apart(
             &segments,
             &outsecs,
             &order,
-            (opts.section_start, opts.control),
+            (opts.section_start, opts.control, opts.rosegment),
             base,
             page,
         );
@@ -833,7 +834,7 @@ pub fn prepare<'link>(
                 separate: match (opts.headerless, opts.control.separate_code) {
                     (true, None) if matches!(arch, Arch::X86_64 | Arch::X86) => SeparateCode::Code,
                     (true, None) => SeparateCode::Off,
-                    _ => opts.control.separate_code(),
+                    _ => opts.control.builtin_separate_code(arch, opts.execute_only),
                 },
                 headers_apart,
                 // ld keeps RELRO when its RELRO statements match anything,

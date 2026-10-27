@@ -2,6 +2,7 @@
 
 use bald_test_support_base::cross::{Cross, gnu_and_qemu, link_glibc, run_glibc};
 use bald_test_support_elf::aarch64::A;
+use bald_test_support_lld::{Flavor, reference_lld};
 
 /// Link real programs against the aarch64 glibc and run them.
 ///
@@ -98,4 +99,97 @@ int main(void) {
     assert_eq!(relocations.len(), 3, "{relocations:?}");
     assert!(t.dynamic_tag("m", "RELR").is_some());
     t.expect("m", "0 0\n1 1\n2 2\n");
+}
+
+/// Each LOAD's permissions, in order, as `readelf -lW` prints them.
+fn load_flags(t: &Cross, name: &str) -> Vec<String> {
+    t.readelf(&["-l"], name)
+        .lines()
+        .filter(|line| line.trim_start().starts_with("LOAD"))
+        .map(|line| {
+            let fields: Vec<&str> = line.split_whitespace().collect();
+            fields[6..fields.len() - 1].concat()
+        })
+        .collect()
+}
+
+/// binutils turns `-z separate-code` on by default only for x86 Linux
+/// (ld/configure.tgt), so GNU ld for AArch64 maps the headers, code and
+/// read-only data with one R+X LOAD and the data with an RW one. bald's GNU
+/// personality follows that per-target default, and `-z separate-code`
+/// still separates them as GNU ld does; every image runs.
+#[test]
+fn default_separate_code_follows_gnu_ld_per_target() {
+    let Some(t) = Cross::glibc(
+        "aarch64-linux-gnu-",
+        &["qemu-aarch64-static", "qemu-aarch64"],
+        "/usr/aarch64-linux-gnu",
+        false,
+        "skipping: no aarch64 cross toolchain, sysroot or qemu",
+    ) else {
+        return;
+    };
+    t.write(
+        "m.c",
+        "#include <stdio.h>\nstatic const char msg[] = \"ro\";\nint rw = 41;\n\
+         int main(void) { printf(\"%s %d\\n\", msg, rw + 1); return 0; }\n",
+    );
+    t.cc(&["-O1", "-c", "m.c", "-o", "m.o"]);
+    for (extra, want) in [
+        (&["-static"][..], &["RE", "RW"][..]),
+        (
+            &["-static", "-Wl,-z,separate-code"],
+            &["R", "RE", "R", "RW"],
+        ),
+        (&["-static", "-Wl,-z,noseparate-code"], &["RE", "RW"]),
+        (&[], &["RE", "RW"]),
+    ] {
+        t.gnu(&[&["m.o", "-o", "gnu"], extra].concat());
+        t.cc(&[&["m.o", "-o", "bald"], extra].concat());
+        assert_eq!(load_flags(&t, "gnu"), want, "GNU ld {extra:?}");
+        assert_eq!(load_flags(&t, "bald"), want, "bald {extra:?}");
+        t.expect("bald", "ro 42\n");
+    }
+}
+
+/// LLD 23 maps the headers with its first segment: the read-only one, or
+/// with `--no-rosegment` the code's. ld.lld mode on AArch64 put them in the
+/// R+X text LOAD even with the read-only segment.
+#[test]
+fn lld_mode_keeps_the_headers_out_of_the_code() {
+    let Some(t) = Cross::glibc(
+        "aarch64-linux-gnu-",
+        &["qemu-aarch64-static", "qemu-aarch64"],
+        "/usr/aarch64-linux-gnu",
+        false,
+        "skipping: no aarch64 cross toolchain, sysroot or qemu",
+    ) else {
+        return;
+    };
+    t.write(
+        "x.s",
+        ".globl _start\n.text\n_start:\n adrp x1, ro\n ldr x0, [x1, :lo12:ro]\n\
+         adrp x1, rw\n ldr x2, [x1, :lo12:rw]\n add x0, x0, x2\n mov x8, #93\n svc #0\n\
+         .section .rodata,\"a\"\n.balign 8\nro: .quad 30\n.data\n.balign 8\nrw: .quad 4\n",
+    );
+    t.tool("as", &["x.s", "-o", "x.o"]);
+    for (args, want) in [
+        (&[][..], "R"),
+        (&["-z", "separate-code"], "R"),
+        (&["-z", "noseparate-code"], "R"),
+        (&["--no-rosegment"], "RE"),
+    ] {
+        let lld = reference_lld(Flavor::LdLld)
+            .current_dir(t.dir.path())
+            .args(args)
+            .args(["x.o", "-o", "lld"])
+            .status()
+            .unwrap();
+        assert!(lld.success(), "LLD {args:?}");
+        t.bald_ok(&[&["-flavor", "gnu"], args, &["x.o", "-o", "bald"]].concat());
+        assert_eq!(load_flags(&t, "lld")[0], want, "LLD {args:?}");
+        let bald = load_flags(&t, "bald");
+        assert_eq!(bald[0], want, "bald {args:?}: {bald:?}");
+        assert_eq!(t.run("bald", &[]).1, Some(34), "{args:?}");
+    }
 }

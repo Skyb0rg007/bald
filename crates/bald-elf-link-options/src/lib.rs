@@ -522,7 +522,12 @@ pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
         // whatever `--rosegment` says; lld keeps its R segment.
         rosegment: args.elf.layout.rosegment
             && (args.elf.linking.ld_lld
-                || args.elf.layout.control.separate_code != Some(SeparateCode::Off)),
+                || args
+                    .elf
+                    .layout
+                    .control
+                    .builtin_separate_code(arch, args.elf.optimization.execute_only)
+                    != SeparateCode::Off),
         // A re-placing patch turns spare headers into its segments.
         spare_program_headers: (args.elf.layout.spare_program_headers)
             .unwrap_or(if args.elf.linking.incremental { 4 } else { 0 }),
