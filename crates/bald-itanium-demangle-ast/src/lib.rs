@@ -9,6 +9,10 @@ pub type Id = u32;
 /// and `right`, as libiberty's do.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
+    SyntheticParam,
+    SyntheticParamPack,
+    ParameterPack,
+    BitInt,
     /// A source name or other literal text.
     Name,
     QualName,
@@ -471,3 +475,10 @@ pub const STANDARD_SUBSTITUTIONS: [(u8, &str, &str, &str); 7] = [
         "basic_iostream",
     ),
 ];
+
+/// Parentheses protect template argument expressions from `>`/`>>` tokens.
+#[derive(Clone, Copy, Default)]
+pub struct ExpressionContext {
+    pub template: bool,
+    pub parentheses: u32,
+}

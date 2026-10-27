@@ -1006,6 +1006,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-demangle"
+version = "1.0.0"
+dependencies = [
+ "bald-itanium-demangle",
+ "bald-msvc-demangle",
+ "rustc-demangle",
+]
+
+[[package]]
 name = "bald-driver-reports"
 version = "1.0.0"
 dependencies = [
@@ -3323,6 +3332,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-itanium-context"
+version = "1.0.0"
+dependencies = [
+ "bald-itanium-demangle-ast",
+]
+
+[[package]]
 name = "bald-itanium-demangle"
 version = "1.0.0"
 dependencies = [
@@ -3360,6 +3376,7 @@ dependencies = [
 name = "bald-itanium-demangle-parse"
 version = "1.0.0"
 dependencies = [
+ "bald-itanium-context",
  "bald-itanium-demangle-ast",
 ]
 
@@ -5135,8 +5152,8 @@ version = "1.0.0"
 dependencies = [
  "anyhow",
  "bald-args-diagnostics",
+ "bald-demangle",
  "bald-error",
- "bald-itanium-demangle",
  "bald-resolve-types",
  "bald-version-script",
  "bstr",
@@ -10600,6 +10617,7 @@ dependencies = [
  "bald-coff",
  "bald-coff-archive",
  "bald-coff-types",
+ "bald-demangle",
  "bald-input-file-name",
  "bald-msvc-demangle",
  "bald-pe-image-layout",
@@ -10608,7 +10626,6 @@ dependencies = [
  "bald-pe-write-types",
  "bald-rayon",
  "bstr",
- "cpp_demangle",
  "libc",
  "rustc-hash",
 ]
@@ -11180,8 +11197,8 @@ dependencies = [
 name = "bald-posix-glob"
 version = "1.0.0"
 dependencies = [
- "bald-locale-fnmatch",
  "anyhow",
+ "bald-locale-fnmatch",
  "bald-symbol-pattern",
  "libc",
 ]
@@ -12667,9 +12684,9 @@ dependencies = [
 name = "bald-symbol-pattern"
 version = "1.0.0"
 dependencies = [
- "bald-locale-fnmatch",
  "aho-corasick",
  "bald-llvm-glob",
+ "bald-locale-fnmatch",
  "memchr",
 ]
 
@@ -12972,8 +12989,8 @@ name = "bald-version-script"
 version = "1.0.0"
 dependencies = [
  "bald-byte-search",
+ "bald-demangle",
  "bald-error",
- "bald-itanium-demangle",
  "bald-symbol-pattern",
  "bald-version-collating",
  "bald-version-script-lex",
@@ -12996,7 +13013,7 @@ dependencies = [
 name = "bald-version-script-quoted"
 version = "1.0.0"
 dependencies = [
- "bald-itanium-demangle",
+ "bald-demangle",
  "bald-symbol-pattern",
  "bstr",
 ]
@@ -13789,18 +13806,16 @@ dependencies = [
 name = "bald-wasm-metadata"
 version = "1.0.0"
 dependencies = [
+ "bald-demangle",
  "bald-env",
  "bald-input-cache-state",
  "bald-input-storage",
- "bald-itanium-demangle",
- "bald-msvc-demangle",
  "bald-rayon",
  "bald-relink-reuse",
  "bald-wasm-binary",
  "bald-wasm-object",
  "bald-wasm-options",
  "hashbrown 0.15.5",
- "rustc-demangle",
  "tempfile",
 ]
 
