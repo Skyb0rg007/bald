@@ -252,6 +252,7 @@ dependencies = [
 name = "bald-args-diagnostics"
 version = "1.0.0"
 dependencies = [
+ "bald-input-file-name",
  "cpp_demangle",
  "rustc-demangle",
 ]
@@ -7180,6 +7181,7 @@ dependencies = [
  "bald-env",
  "bald-error",
  "bald-input-cache-state",
+ "bald-input-file-name",
  "bald-input-format",
  "bald-input-load",
  "bald-input-storage",

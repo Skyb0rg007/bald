@@ -43,11 +43,15 @@ impl Diagnostics {
         {
             messages.push(what.to_string());
         }
-        if self.color.load(Ordering::Relaxed) {
-            eprintln!("bald: \x1b[1;35mwarning:\x1b[0m {what}");
+        let prefix = if self.color.load(Ordering::Relaxed) {
+            "bald: \x1b[1;35mwarning:\x1b[0m "
         } else {
-            eprintln!("bald: warning: {what}");
-        }
+            "bald: warning: "
+        };
+        // Input labels carry native names in their link-internal encoding.
+        let text = format!("{prefix}{what}\n");
+        let text = bald_input_file_name::restore(text.as_bytes());
+        let _ = std::io::Write::write_all(&mut std::io::stderr().lock(), &text);
     }
 
     /// Retain warnings for replay by a successful incremental link.
