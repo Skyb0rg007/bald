@@ -901,7 +901,8 @@ their own sections below.
   declarations before positional inputs; LLD keeps their input positions.
   Section `TYPE` expressions can read these regions and aliases. GNU uses
   final region declarations and page constants; LLD evaluates at the parser
-  phase. Region expressions depending on script symbols remain unsupported
+  phase. Region-dependent TYPE/FILL queries reject cycles and nesting beyond
+  32 queries. Region expressions depending on script symbols remain unsupported
   in `TYPE`, as before. `objcopy -O binary` images are byte-identical
   to GNU ld's; a fuzzer compares against ld.
 - `PHDRS` (`FILEHDR`, `PHDRS`, `FLAGS`, `:name`, `:NONE`). As in GNU ld, a
