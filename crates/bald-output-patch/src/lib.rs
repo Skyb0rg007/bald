@@ -150,15 +150,12 @@ pub fn write_elf_headers(
         // The table is wherever the LOAD that maps it puts it. A script
         // may leave the headers out of every LOAD, and then there is no
         // address to give: an image with an interpreter needs one, which ld
-        // reports as this error; anything else goes without, as ld's
-        // shared libraries always do, its slot left PT_NULL.
+        // reports as this error; anything else goes without PT_PHDR, as
+        // GNU ld and lld leave it out (layout counted no slot for it).
         let table_end = ehdr_len
             .checked_add(table_size)
             .context("program-header table size overflows")?;
-        let covering = layout.segments.iter().find(|seg| {
-            seg.offset <= ehdr_len && table_end <= seg.offset.saturating_add(seg.filesz)
-        });
-        match covering {
+        match bald_layout_placement::header_segment(layout.segments, ehdr_len, table_end) {
             Some(seg) => phdrs.push(readonly_phdr(
                 PT_PHDR,
                 ehdr_len,
@@ -172,10 +169,7 @@ pub fn write_elf_headers(
                      for the program headers below its first section",
                 ));
             }
-            None => phdrs.push(Phdr {
-                p_type: PT_NULL,
-                ..bytemuck::Zeroable::zeroed()
-            }),
+            None => {}
         }
         if let Some(is) = dynamic.interp {
             phdrs.push(section_phdr(
