@@ -70,6 +70,33 @@ pub fn absent(name: &str) -> bool {
     (cfg!(unix) || !name.starts_with('\0')) && !path(name).exists()
 }
 
+/// Diagnostic text with each embedded native name restored to the bytes
+/// GNU ld and LLD print. Text without NUL, every ordinary message, borrows.
+pub fn restore(text: &[u8]) -> Cow<'_, [u8]> {
+    if !text.contains(&0) {
+        return text.into();
+    }
+    let mut out = Vec::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(at) = rest.iter().position(|&byte| byte == 0) {
+        out.extend_from_slice(&rest[..at]);
+        let hex = &rest[at + 1..];
+        let digits = hex
+            .iter()
+            .take_while(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
+            .count()
+            & !1;
+        if digits == 0 {
+            out.push(0);
+        }
+        let name = std::str::from_utf8(&rest[at..at + 1 + digits]).expect("ASCII hex");
+        out.extend_from_slice(&decode(name)[..digits / 2]);
+        rest = &hex[digits..];
+    }
+    out.extend_from_slice(rest);
+    out.into()
+}
+
 pub fn compare(a: &str, b: &str) -> std::cmp::Ordering {
     if a.starts_with('\0') || b.starts_with('\0') {
         decode(a).cmp(&decode(b))
@@ -93,6 +120,22 @@ mod tests {
             assert_eq!(decode(&encode(bytes)).as_ref(), bytes);
         }
         assert_ne!(encode(b"x\xff.o"), encode(b"x\xef\xbf\xbd.o"));
+    }
+
+    #[test]
+    fn diagnostics_restore_embedded_native_names_and_keep_decoys() {
+        let raw = encode(b"a\xff.o");
+        let text = format!("defined in {raw}\n>>> defined in a\u{fffd}.o\nlib.a({raw}):x");
+        assert_eq!(
+            &*super::restore(text.as_bytes()),
+            b"defined in a\xff.o\n>>> defined in a\xef\xbf\xbd.o\nlib.a(a\xff.o):x"
+        );
+        let plain = b"plain message";
+        assert!(matches!(
+            super::restore(plain),
+            std::borrow::Cow::Borrowed(_)
+        ));
+        assert_eq!(&*super::restore(b"nul\0z"), b"nul\0z");
     }
 
     #[cfg(unix)]

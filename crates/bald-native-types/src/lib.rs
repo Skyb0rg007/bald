@@ -149,24 +149,20 @@ pub struct Completion {
 pub type QuickExit = (bald_input_storage::LinkStorage, usize, Vec<(usize, usize)>);
 
 fn report_error(color: bool, error: &bald_error::Error) {
+    use std::io::Write;
     let kind = bald_error::kind(error);
-    if let Some(bytes) = error.display_bytes() {
-        use std::io::Write;
-        let mut stderr = std::io::stderr().lock();
-        if color {
-            let _ = write!(stderr, "bald: \x1b[1;31merror[{}]:\x1b[0m ", kind.code());
-        } else {
-            let _ = write!(stderr, "bald: error[{}]: ", kind.code());
-        }
-        let _ = stderr.write_all(&bytes);
-        let _ = writeln!(stderr);
-        return;
-    }
+    let bytes = error
+        .display_bytes()
+        .unwrap_or_else(|| format!("{error:#}").into_bytes());
+    let mut stderr = std::io::stderr().lock();
     if color {
-        eprintln!("bald: \x1b[1;31merror[{}]:\x1b[0m {error:#}", kind.code());
+        let _ = write!(stderr, "bald: \x1b[1;31merror[{}]:\x1b[0m ", kind.code());
     } else {
-        eprintln!("bald: error[{}]: {error:#}", kind.code());
+        let _ = write!(stderr, "bald: error[{}]: ", kind.code());
     }
+    // Input labels carry native names in their link-internal encoding.
+    let _ = stderr.write_all(&bald_input_file_name::restore(&bytes));
+    let _ = writeln!(stderr);
 }
 
 /// Invocation-level values used by worker-sizing decisions.
