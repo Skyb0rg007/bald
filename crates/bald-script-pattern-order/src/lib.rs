@@ -78,6 +78,7 @@ pub fn first_matches_all<'a>(spec: &InputSpec, names: impl Iterator<Item = &'a [
         | bald_symbol_pattern::Pattern::Prefix(_)
         | bald_symbol_pattern::Pattern::Suffix(_)
         | bald_symbol_pattern::Pattern::StarGlob(_)
-        | bald_symbol_pattern::Pattern::Glob(_) => names.all(|name| first.matches(name)),
+        | bald_symbol_pattern::Pattern::Glob(_)
+        | bald_symbol_pattern::Pattern::LlvmGlob(_) => names.all(|name| first.matches(name)),
     }
 }

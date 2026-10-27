@@ -44,7 +44,8 @@ pub fn literal_prefix(pattern: &Pattern) -> &[u8] {
         | Pattern::Suffix(_)
         | Pattern::Any
         | Pattern::StarGlob(_)
-        | Pattern::Glob(_) => pattern.text().as_bytes(),
+        | Pattern::Glob(_)
+        | Pattern::LlvmGlob(_) => pattern.text().as_bytes(),
     };
     let literal = text
         .iter()

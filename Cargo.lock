@@ -5398,6 +5398,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-locale-fnmatch"
+version = "1.0.0"
+dependencies = [
+ "anyhow",
+ "libc",
+]
+
+[[package]]
 name = "bald-lto"
 version = "1.0.0"
 dependencies = [
@@ -11133,6 +11141,7 @@ dependencies = [
 name = "bald-posix-glob"
 version = "1.0.0"
 dependencies = [
+ "bald-locale-fnmatch",
  "anyhow",
  "bald-symbol-pattern",
  "libc",
@@ -12619,6 +12628,7 @@ dependencies = [
 name = "bald-symbol-pattern"
 version = "1.0.0"
 dependencies = [
+ "bald-locale-fnmatch",
  "aho-corasick",
  "bald-llvm-glob",
  "memchr",
