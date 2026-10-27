@@ -333,7 +333,7 @@ fn assign_addresses(
         })
         .map(|section| section.offset + (relro_addr - section.addr))
         .unwrap_or(FileOffset::new(relro_addr.saturating_sub(base)));
-    layout_non_allocated_sections(outsecs, order, &mut off);
+    bald_layout_unloaded::lay_out(outsecs, order, &mut off);
     if script_plans
         .first()
         .is_some_and(|plan| plan.metadata_input_available())
@@ -389,7 +389,7 @@ fn ordered_addresses(
     order: &[OutputSectionId],
 ) -> AssignedAddresses {
     let mut off = ordered.off;
-    layout_non_allocated_sections(outsecs, order, &mut off);
+    bald_layout_unloaded::lay_out(outsecs, order, &mut off);
     let (relro_addr, relro_size) = ordered.relro.unwrap_or((0, 0));
     let relro_offset = outsecs
         .iter()
@@ -407,22 +407,6 @@ fn ordered_addresses(
         relro_addr,
         relro_offset,
         relro_size,
-    }
-}
-fn layout_non_allocated_sections(
-    outsecs: &mut [OutputSection],
-    order: &[OutputSectionId],
-    off: &mut u64,
-) {
-    for &i in order {
-        let section = &mut outsecs[i];
-        if section.flags & SHF_ALLOC == 0 && !section.is_nobits() {
-            *off = align_up(*off, section.align.max(1));
-            section.offset = FileOffset::new(*off);
-            *off += section.size;
-        } else if section.flags & SHF_ALLOC == 0 {
-            section.offset = FileOffset::new(*off);
-        }
     }
 }
 pub fn prepare<'link>(
@@ -864,10 +848,8 @@ pub fn prepare<'link>(
             script_fills,
         )?,
     };
-    let file_data_end = match opts.incremental && opts.script.is_none() {
-        true => bald_layout_debug_slack::add(&mut outsecs, &order, file_data_end),
-        false => file_data_end,
-    };
+    let slack = opts.incremental && opts.script.is_none();
+    let file_data_end = bald_layout_unloaded::add_room(slack, &mut outsecs, &order, file_data_end);
     let base = headers_addr.unwrap_or(base);
     if let Some(physical) = opts.control.physical_image_base {
         user_placement::apply_physical_image_base(physical, page, &mut segments, &mut outsecs);

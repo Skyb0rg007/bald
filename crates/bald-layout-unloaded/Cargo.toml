@@ -1,5 +1,5 @@
 [package]
-name = "bald-layout-debug-slack"
+name = "bald-layout-unloaded"
 include.workspace = true
 license.workspace = true
 license-file.workspace = true

@@ -3758,7 +3758,6 @@ dependencies = [
  "bald-layout-builtin-reuse",
  "bald-layout-builtin-segments",
  "bald-layout-control",
- "bald-layout-debug-slack",
  "bald-layout-dyn",
  "bald-layout-emit-relocs",
  "bald-layout-gnu-notes",
@@ -3772,6 +3771,7 @@ dependencies = [
  "bald-layout-script-state",
  "bald-layout-script-types",
  "bald-layout-segments",
+ "bald-layout-unloaded",
  "bald-layout-user-placement",
  "bald-relink-reuse",
  "bald-resolve-types",
@@ -4296,16 +4296,6 @@ version = "1.0.0"
 dependencies = [
  "anyhow",
  "bald-elf-types",
-]
-
-[[package]]
-name = "bald-layout-debug-slack"
-version = "1.0.0"
-dependencies = [
- "bald-address-domains",
- "bald-arithmetic",
- "bald-elf-types",
- "bald-layout-merge-types",
 ]
 
 [[package]]
@@ -5287,6 +5277,16 @@ dependencies = [
  "bald-sframe",
  "bald-veneer-routes",
  "rustc-hash",
+]
+
+[[package]]
+name = "bald-layout-unloaded"
+version = "1.0.0"
+dependencies = [
+ "bald-address-domains",
+ "bald-arithmetic",
+ "bald-elf-types",
+ "bald-layout-merge-types",
 ]
 
 [[package]]
