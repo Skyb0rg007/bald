@@ -172,7 +172,7 @@ pub struct PreFile<'link> {
     /// Distinct (output name, script spec rank) pairs of this file, in
     /// first-use order; `PreSec::Place` entries index it. Without a script
     /// every rank is `ORPHAN` and this is just the names.
-    names: &'link [(&'link [u8], ContribRank)],
+    pub names: &'link [(&'link [u8], ContribRank)],
     /// Init/fini-array contributors. GC pins these sections by name, so a
     /// list built before the mark remains valid afterwards.
     priority_secs: &'link [SectionId],

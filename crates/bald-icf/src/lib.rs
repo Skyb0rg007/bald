@@ -50,6 +50,8 @@ pub struct AddressPolicy<'a> {
     pub diagnostics: &'a Diagnostics,
     /// A script that may place identical sections in different outputs.
     pub script: Option<&'a bald_script_sections::Sections>,
+    /// Pre-ICF classification: each section's output name, already matched.
+    pub prescan: Option<&'a bald_layout_bin_classify::PreClass<'a>>,
 }
 
 pub fn compute(
@@ -153,10 +155,7 @@ pub fn compute(
             candidate
         })
         .collect();
-    if let Some(script) = policy.script {
-        separate_outputs(files, script, &locations.order, &mut candidates);
-    }
-    let classes = refine_classes_reusing(
+    let mut classes = refine_classes_reusing(
         files,
         &fde_indexes,
         &candidates,
@@ -164,6 +163,25 @@ pub fn compute(
         policy.reuse,
         &target_context,
     );
+    if let Some(script) = policy.script {
+        separate_outputs(
+            files,
+            script,
+            policy.prescan,
+            (&locations.order, &locations.counts),
+            (&mut candidates, &mut classes),
+            |candidates| {
+                refine_classes_reusing(
+                    files,
+                    &fde_indexes,
+                    candidates,
+                    arch,
+                    policy.reuse,
+                    &target_context,
+                )
+            },
+        );
+    }
     // Millions of candidate records own small vectors; free them in parallel.
     rayon::spawn(move || candidates.into_par_iter().for_each(drop));
     // The representative must satisfy every member's alignment. Selecting
@@ -198,44 +216,236 @@ pub fn compute(
 
 /// Folding substitutes one section's definitions for another's, so it
 /// must not move code between output sections: LLD folds only within one.
-/// The seed is an exact partition key (unequal seeds never share a class),
-/// so mixing the script's output name into it keeps each output's sections
-/// apart. Sections the script leaves to orphan placement share key zero.
-/// Applied after reuse records, so cached candidates stay script-neutral.
-/// Only candidates sharing a seed can fold, so only they are placed.
+/// Almost no class spans outputs, so check the partition and only then
+/// repartition with each candidate's output mixed into its exact seed
+/// (unequal seeds never share a class). Mixing after reuse records keeps
+/// cached candidates script-neutral.
+#[inline(never)]
 fn separate_outputs(
     files: &[FileRef],
     script: &bald_script_sections::Sections,
-    order: &[InputSectionId],
-    candidates: &mut [Option<Cand>],
+    prescan: Option<&bald_layout_bin_classify::PreClass<'_>>,
+    (order, counts): (&[InputSectionId], &[usize]),
+    (candidates, classes): (&mut [Option<Cand>], &mut Vec<u32>),
+    repartition: impl FnOnce(&[Option<Cand>]) -> Vec<u32>,
 ) {
-    use bald_script_sections::Place;
-    let mut seeds = rustc_hash::FxHashMap::<u64, bool>::default();
-    seeds.reserve(candidates.len());
-    for candidate in candidates.iter().flatten() {
-        seeds
-            .entry(candidate.seed)
-            .and_modify(|shared| *shared = true)
-            .or_insert(false);
+    if let Some(prescan) = prescan {
+        if single_output(prescan, order, counts) {
+            return;
+        }
+        if spans_outputs(prescan, (order, counts), classes) == Some(false) {
+            return;
+        }
     }
-    candidates
-        .par_iter_mut()
-        .zip(order)
-        .for_each(|(candidate, &section)| {
-            let Some(candidate) = candidate.as_mut().filter(|c| seeds[&c.seed]) else {
-                return;
+    let owners = output_owners(files, script, prescan, (order, counts));
+    if !(classes.iter().enumerate()).any(|(i, &class)| owners[i] != owners[class as usize]) {
+        return;
+    }
+    for (candidate, &owner) in candidates.iter_mut().zip(&owners) {
+        if let Some(candidate) = candidate {
+            candidate.seed = bald_icf_types::h(candidate.seed, owner);
+        }
+    }
+    *classes = repartition(candidates);
+}
+
+/// Whether some class holds candidates of different outputs, read from the
+/// prepass in one forward walk per file: each one-byte name slot maps to a
+/// small output ordinal, a class representative records its ordinal and
+/// every later member compares with it. None when the prepass cannot
+/// answer (a wide stream, an unreadable record, more than 254 outputs, or
+/// a representative after its member).
+fn spans_outputs(
+    prescan: &bald_layout_bin_classify::PreClass<'_>,
+    (order, counts): (&[InputSectionId], &[usize]),
+    classes: &[u32],
+) -> Option<bool> {
+    use bald_layout_bin_classify::ActiveSet;
+    const UNKNOWN: u8 = u8::MAX;
+    let mut outputs: Vec<&[u8]> = Vec::new();
+    let mut owners = vec![UNKNOWN; order.len()];
+    let mut base = 0;
+    for (pre, &count) in prescan.per_file.iter().zip(counts) {
+        let mine = order.get(base..base + count)?;
+        if mine.is_empty() {
+            continue;
+        }
+        let ActiveSet::Packed(words) = pre.active else {
+            return None;
+        };
+        let mut table = [UNKNOWN; 256];
+        for (slot, &(name, _)) in table.iter_mut().zip(pre.names) {
+            let ordinal = match outputs.iter().position(|known| *known == name) {
+                Some(ordinal) => ordinal,
+                None => {
+                    outputs.push(name);
+                    outputs.len() - 1
+                }
             };
-            let file = &files[section.file().index()];
-            let header = &file.sections[section.section().index()];
-            let name = file.section_name(header);
-            let source = file.origin.source(file.name);
-            if let Some(Place::Into { name, .. }) = script.place(source, name, header.sh_flags) {
-                let key = name.iter().fold(name.len() as u64, |key, &byte| {
-                    bald_icf_types::h(key, byte as u64)
-                });
-                candidate.seed = bald_icf_types::h(candidate.seed, key);
+            *slot = u8::try_from(ordinal).ok().filter(|&o| o != UNKNOWN)?;
+        }
+        let mut position = 0;
+        for (offset, section) in mine.iter().enumerate() {
+            let index = section.section().index() as u32;
+            while position < words.len() && words[position] >> 8 < index {
+                position += 1;
             }
-        });
+            let word = *words.get(position).filter(|&&word| word >> 8 == index)?;
+            position += 1;
+            let owner = table[word as u8 as usize];
+            if owner == UNKNOWN {
+                return None;
+            }
+            let (i, class) = (base + offset, classes[base + offset] as usize);
+            if class == i {
+                owners[i] = owner;
+            } else if class > i {
+                return None;
+            } else if owners[class] != owner {
+                return Some(true);
+            }
+        }
+        base += count;
+    }
+    Some(false)
+}
+
+/// Each candidate's output section, as a hash of its name (0 for discarded
+/// or, without the prepass, unmatched). The pre-ICF classification has already
+/// matched every section against the script for binning: a tight walk of
+/// each file's packed stream reads its one-byte name slot, hashed once per
+/// file and slot. Records it cannot read, and links too small for the
+/// prepass, ask the script directly.
+fn output_owners(
+    files: &[FileRef],
+    script: &bald_script_sections::Sections,
+    prescan: Option<&bald_layout_bin_classify::PreClass<'_>>,
+    (order, counts): (&[InputSectionId], &[usize]),
+) -> Vec<u64> {
+    use bald_layout_bin_classify::ActiveSet;
+    use bald_script_sections::Place;
+    let key = |name: &[u8]| {
+        name.iter().fold(name.len() as u64, |key, &byte| {
+            bald_icf_types::h(key, byte as u64)
+        })
+    };
+    let place = |section: InputSectionId| {
+        let file = &files[section.file().index()];
+        let header = &file.sections[section.section().index()];
+        let source = file.origin.source(file.name);
+        match script.place(source, file.section_name(header), header.sh_flags) {
+            Some(Place::Into { name, .. }) => key(name),
+            _ => 0,
+        }
+    };
+    let Some(prescan) = prescan else {
+        return order.iter().map(|&section| place(section)).collect();
+    };
+    let mut owners = vec![0; order.len()];
+    let (mut rest, mut out) = (order, owners.as_mut_slice());
+    for (pre, &count) in prescan.per_file.iter().zip(counts) {
+        let count = count.min(rest.len());
+        let (mine, tail) = rest.split_at(count);
+        let (slots_out, out_tail) = std::mem::take(&mut out).split_at_mut(count);
+        (rest, out) = (tail, out_tail);
+        if mine.is_empty() {
+            continue;
+        }
+        let slots: Vec<u64> = pre.names.iter().map(|&(name, _)| key(name)).collect();
+        let ActiveSet::Packed(words) = pre.active else {
+            for (owner, &section) in slots_out.iter_mut().zip(mine) {
+                *owner = place(section);
+            }
+            continue;
+        };
+        // Candidates follow section order, so one forward pass serves the
+        // file; a record it cannot find falls back to the script.
+        let mut words = words.iter().copied();
+        let mut word = words.next();
+        for (owner, &section) in slots_out.iter_mut().zip(mine) {
+            let index = section.section().index() as u32;
+            while let Some(found) = word
+                && found >> 8 < index
+            {
+                word = words.next();
+            }
+            *owner = match word {
+                Some(found) if found >> 8 == index => {
+                    word = words.next();
+                    match slots.get(found as u8 as usize) {
+                        Some(&slot) => slot,
+                        None => place(section),
+                    }
+                }
+                _ => place(section),
+            };
+        }
+    }
+    for (owner, &section) in out.iter_mut().zip(rest) {
+        *owner = place(section);
+    }
+    owners
+}
+
+/// Whether the prepass sends every candidate to one output, the common
+/// case, decided by a tight walk of each file's packed classification
+/// stream that compares one-byte name slots (names only when slots
+/// differ). Any doubt (a wide stream, an overflowed slot, a missing record,
+/// candidates out of section order) answers false.
+fn single_output(
+    prescan: &bald_layout_bin_classify::PreClass<'_>,
+    order: &[InputSectionId],
+    counts: &[usize],
+) -> bool {
+    use bald_layout_bin_classify::ActiveSet;
+    let mut output: Option<&[u8]> = None;
+    let mut rest = order;
+    for (pre, &count) in prescan.per_file.iter().zip(counts) {
+        if count == 0 {
+            continue;
+        }
+        let Some((mine, tail)) = rest.split_at_checked(count) else {
+            return false;
+        };
+        rest = tail;
+        let ActiveSet::Packed(words) = pre.active else {
+            return false;
+        };
+        let mut words = words.iter();
+        let mut slot = None;
+        for section in mine {
+            let index = section.section().index() as u32;
+            let word = loop {
+                match words.next() {
+                    Some(&word) if word >> 8 < index => {}
+                    Some(&word) => break word,
+                    None => return false,
+                }
+            };
+            let code = word as u8;
+            if word >> 8 != index {
+                return false;
+            }
+            match slot {
+                Some(first) if first == code => {}
+                None => slot = Some(code),
+                // Distinct specs of one output have distinct slots.
+                Some(first) => {
+                    let name = |slot: u8| pre.names.get(slot as usize).map(|entry| entry.0);
+                    if name(first).is_none() || name(first) != name(code) {
+                        return false;
+                    }
+                }
+            }
+        }
+        let Some(&(name, _)) = slot.and_then(|slot| pre.names.get(slot as usize)) else {
+            return false;
+        };
+        if *output.get_or_insert(name) != name {
+            return false;
+        }
+    }
+    rest.is_empty()
 }
 
 #[inline]
