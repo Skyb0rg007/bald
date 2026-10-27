@@ -1699,6 +1699,7 @@ dependencies = [
  "bald-elf-ppc64-abi",
  "bald-elf-sh4",
  "bald-elf-sparc64",
+ "bald-elf-stack-policy",
  "bald-elf-types",
  "bald-error",
  "bald-input-types",
@@ -2052,6 +2053,14 @@ dependencies = [
 [[package]]
 name = "bald-elf-sparc64-plt"
 version = "1.0.0"
+
+[[package]]
+name = "bald-elf-stack-policy"
+version = "1.0.0"
+dependencies = [
+ "bald-elf-types",
+ "bald-input-types",
+]
 
 [[package]]
 name = "bald-elf-types"

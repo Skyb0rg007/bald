@@ -462,6 +462,22 @@ pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
             stm32l4xx: args.elf.optimization.arm.stm32l4xx,
         },
     };
+    // GNU ld reduces the inputs' stack notes itself, with a missing note
+    // counting on most targets; ld.lld ignores them by default.
+    let gnu_stack = (!args.elf.linking.ld_lld && args.elf.layout.execstack.is_none()).then(|| {
+        let z = &args.elf.linking.z_flags;
+        bald_elf_stack_policy::gnu(
+            files,
+            arch.e_machine(),
+            // A partial link writes the inputs' note, not a stack size.
+            if relocatable {
+                0
+            } else {
+                z.stack_size.unwrap_or(0)
+            },
+            z.execstack_if_needed,
+        )
+    });
     let image = ImageOptions {
         entry: args.common.entry_name(),
         thumb_entry: args.common.thumb_entry,
@@ -478,7 +494,8 @@ pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
                         .as_ref()
                         .is_none_or(|sc| sc.insert().is_some()))),
         pie: args.elf.output_kind.is_pie(),
-        execstack: args.elf.layout.execstack,
+        execstack: (args.elf.layout.execstack).or(gnu_stack.map(|stack| stack.exec)),
+        missing_stack_note: gnu_stack.and_then(|stack| stack.missing),
         build_id: args.elf.layout.build_id.as_ref(),
         package_metadata: args.elf.layout.package_metadata.as_deref(),
         no_section_headers: args.elf.layout.no_section_headers,
@@ -493,8 +510,9 @@ pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
         execute_only: args.elf.optimization.execute_only,
         // `-z nognustack` writes no PT_GNU_STACK, whose p_memsz is the size.
         dead_reloc: &args.elf.linking.z_flags.dead_reloc,
-        gnu_stack: (!args.elf.linking.z_flags.nognustack)
-            .then(|| args.elf.linking.z_flags.stack_size.unwrap_or(0)),
+        gnu_stack: (!args.elf.linking.z_flags.nognustack
+            && gnu_stack.is_none_or(|stack| stack.header))
+        .then(|| args.elf.linking.z_flags.stack_size.unwrap_or(0)),
         shared: args.elf.output_kind.is_shared(),
         incremental: args.elf.linking.incremental && !args.elf.output_kind.is_relocatable(),
         relocatable: args.elf.output_kind.is_relocatable(),

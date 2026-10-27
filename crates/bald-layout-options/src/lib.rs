@@ -45,6 +45,9 @@ pub struct ImageOptions<'a> {
     pub entry_warning: bool,
     pub pie: bool,
     pub execstack: Option<bool>,
+    /// The input GNU ld blames for an executable stack it implied from a
+    /// missing `.note.GNU-stack`.
+    pub missing_stack_note: Option<&'a str>,
     pub build_id: Option<&'a bald_args_elf::BuildId>,
     pub package_metadata: Option<&'a str>,
     pub no_section_headers: bool,

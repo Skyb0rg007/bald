@@ -17,6 +17,7 @@ bald-aarch64-errata-types = { path = "../bald-aarch64-errata-types" }
 bald-elf-m68k = { path = "../bald-elf-m68k" }
 bald-elf-loongarch = { path = "../bald-elf-loongarch" }
 bald-elf-arm = { path = "../bald-elf-arm" }
+bald-elf-stack-policy = { path = "../bald-elf-stack-policy" }
 bald-args-elf = { path = "../bald-args-elf" }
 anyhow.workspace = true
 bald-error = { path = "../bald-error" }
