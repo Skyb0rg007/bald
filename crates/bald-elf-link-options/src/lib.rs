@@ -523,7 +523,9 @@ pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
         rosegment: args.elf.layout.rosegment
             && (args.elf.linking.ld_lld
                 || args.elf.layout.control.separate_code != Some(SeparateCode::Off)),
-        spare_program_headers: args.elf.layout.spare_program_headers,
+        // A re-placing patch turns spare headers into its segments.
+        spare_program_headers: (args.elf.layout.spare_program_headers)
+            .unwrap_or(if args.elf.linking.incremental { 4 } else { 0 }),
         headerless: args.elf.optimization.oformat.is_some(),
         memtag_mode: args.elf.optimization.memtag_mode,
         memtag_heap: args.elf.optimization.memtag_heap,

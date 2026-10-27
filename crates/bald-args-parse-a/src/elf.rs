@@ -278,9 +278,10 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
             .keep_unique
             .push(s["--keep-unique=".len()..].to_string()),
         s if s.starts_with("--spare-program-headers=") => {
-            state.elf_layout.spare_program_headers =
+            state.elf_layout.spare_program_headers = Some(
                 parse_u64(&s["--spare-program-headers=".len()..])
-                    .map_err(|_| anyhow::anyhow!("{s}: bad count"))?;
+                    .map_err(|_| anyhow::anyhow!("{s}: bad count"))?,
+            );
         }
         _ => return Ok(false),
     }

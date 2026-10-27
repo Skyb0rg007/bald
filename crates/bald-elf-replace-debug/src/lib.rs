@@ -1,0 +1,186 @@
+//! A re-placing patch's debug sections: each changed object's contributions
+//! appended to the debug sections it adds to, relocated, and its old compile
+//! units and address ranges emptied, so a debugger sees one description of
+//! each function (`docs/elf-incremental.md`).
+
+pub mod rewrite;
+
+use bald_elf_replace_elf::{u16_at, u32_at};
+use bald_elf_replace_object::Object;
+use bald_elf_types::{R_X86_64_32, R_X86_64_64, R_X86_64_NONE, STT_SECTION};
+
+/// One object's bytes in a debug section: where they start, how many.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Contribution {
+    pub section: Vec<u8>,
+    pub offset: u64,
+    pub size: u64,
+}
+
+/// The debug sections a patch may change: those whose contributions only
+/// their own object's units refer to.
+pub fn supported(name: &[u8]) -> bool {
+    matches!(
+        name,
+        b".debug_info"
+            | b".debug_abbrev"
+            | b".debug_line"
+            | b".debug_line_str"
+            | b".debug_str"
+            | b".debug_ranges"
+            | b".debug_rnglists"
+            | b".debug_loc"
+            | b".debug_loclists"
+            | b".debug_aranges"
+            | b".debug_str_offsets"
+            | b".debug_addr"
+    )
+}
+
+/// The value a full link writes for a reference to a discarded section, as
+/// `bald-output-apply-routing` chooses it.
+pub fn tombstone(section: &[u8]) -> u64 {
+    u64::from(matches!(section, b".debug_ranges" | b".debug_loc"))
+}
+
+/// What a debug relocation's symbol is.
+pub enum Resolved {
+    /// An address in the patched image.
+    Address(u64),
+    /// An offset in an output debug section, where its object's
+    /// contribution to it starts, plus the symbol's value.
+    Offset(u64),
+    /// A section the patch dropped.
+    Discarded,
+}
+
+/// Relocate an object's debug section `index` copied to `bytes`, its symbols
+/// resolved by `resolve`.
+pub fn relocate(
+    object: &Object<'_>,
+    index: usize,
+    bytes: &mut [u8],
+    resolve: &dyn Fn(usize) -> Result<Resolved, String>,
+) -> Result<(), String> {
+    let name = object.section_name(index);
+    for rela in object.relocations_of(index) {
+        let at = usize::try_from(rela.offset).map_err(|_| "bad debug relocation")?;
+        let value = match resolve(rela.sym as usize)? {
+            Resolved::Address(address) | Resolved::Offset(address) => {
+                address.wrapping_add(rela.addend as u64)
+            }
+            Resolved::Discarded => tombstone(name),
+        };
+        match rela.kind {
+            R_X86_64_NONE => {}
+            R_X86_64_32 => {
+                let value = u32::try_from(value).map_err(|_| "a debug offset is out of range")?;
+                bytes
+                    .get_mut(at..at + 4)
+                    .ok_or("a debug relocation is outside its section")?
+                    .copy_from_slice(&value.to_le_bytes());
+            }
+            R_X86_64_64 => bytes
+                .get_mut(at..at + 8)
+                .ok_or("a debug relocation is outside its section")?
+                .copy_from_slice(&value.to_le_bytes()),
+            other => return Err(format!("debug relocation type {other} is not re-placed")),
+        }
+    }
+    Ok(())
+}
+
+/// Whether `object`'s symbol `index` names a section, debug or not.
+pub fn names_section(object: &Object<'_>, index: usize) -> Option<usize> {
+    let symbol = object.symbols.get(index)?;
+    (symbol.kind() == STT_SECTION || symbol.in_section()).then_some(symbol.shndx as usize)
+}
+
+/// The one-entry abbreviation table an emptied unit uses: code 1, a compile
+/// unit with no attributes and no children.
+pub const EMPTY_ABBREVIATIONS: [u8; 6] = [1, 0x11, 0, 0, 0, 0];
+
+/// Empty every unit of `info`, a contribution to `.debug_info`: each keeps
+/// its length and version, names the table at `abbreviations`, and holds
+/// one childless compile-unit entry followed by padding.
+pub fn empty_units(info: &mut [u8], abbreviations: u32) -> Result<(), String> {
+    let mut at = 0;
+    while at + 4 <= info.len() {
+        let length = u32_at(info, at).ok_or("a unit is truncated")? as usize;
+        if length == 0xffff_ffff {
+            return Err("64-bit DWARF is not re-placed".into());
+        }
+        let end = at + 4 + length;
+        if end > info.len() || length < 8 {
+            return Err("a unit overruns its contribution".into());
+        }
+        let version = u16_at(info, at + 4).ok_or("a unit is truncated")?;
+        let (abbrev_at, entries) = match version {
+            2..=4 => (at + 6, at + 11),
+            5 => {
+                if !matches!(info[at + 6], 1 | 3) {
+                    return Err("split and type units are not re-placed".into());
+                }
+                (at + 8, at + 12)
+            }
+            _ => return Err("an unknown DWARF version".into()),
+        };
+        if entries >= end {
+            return Err("a unit is truncated".into());
+        }
+        info[abbrev_at..abbrev_at + 4].copy_from_slice(&abbreviations.to_le_bytes());
+        info[entries] = 1;
+        info[entries + 1..end].fill(0);
+        at = end;
+    }
+    Ok(())
+}
+
+/// Empty every address-range set of `aranges`, a contribution to
+/// `.debug_aranges`: each set's first tuple becomes its terminator.
+pub fn empty_ranges(aranges: &mut [u8]) -> Result<(), String> {
+    let mut at = 0;
+    while at + 4 <= aranges.len() {
+        let length = u32_at(aranges, at).ok_or("a range set is truncated")? as usize;
+        if length == 0xffff_ffff {
+            return Err("64-bit DWARF is not re-placed".into());
+        }
+        let end = at + 4 + length;
+        if end > aranges.len() || length < 8 {
+            return Err("a range set overruns its contribution".into());
+        }
+        let tuple = 2 * usize::from(aranges[at + 10]).max(1);
+        let first = (at + 12).div_ceil(tuple) * tuple;
+        aranges[first.min(end)..end].fill(0);
+        at = end;
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn emptied_units_keep_their_length() {
+        // A DWARF 4 unit: length 12, version 4, abbrev 0, address size 8,
+        // then entries.
+        let mut info = vec![12, 0, 0, 0, 4, 0, 0, 0, 0, 0, 8, 5, 6, 7, 8, 9];
+        empty_units(&mut info, 0x40).unwrap();
+        assert_eq!(info, [12, 0, 0, 0, 4, 0, 0x40, 0, 0, 0, 8, 1, 0, 0, 0, 0]);
+    }
+
+    #[test]
+    fn emptied_range_sets_end_at_once() {
+        let mut set = vec![0u8; 4 + 44];
+        set[0] = 44;
+        set[4] = 2;
+        set[10] = 8;
+        for (i, byte) in set.iter_mut().enumerate().skip(16) {
+            *byte = i as u8;
+        }
+        empty_ranges(&mut set).unwrap();
+        assert!(set[16..].iter().all(|&b| b == 0));
+        assert_eq!(set[10], 8);
+    }
+}

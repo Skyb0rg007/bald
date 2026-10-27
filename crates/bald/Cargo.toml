@@ -181,6 +181,10 @@ name = "elf_fast_relink"
 path = "tests/elf/fast_relink.rs"
 
 [[test]]
+name = "elf_replace"
+path = "tests/elf/replace.rs"
+
+[[test]]
 name = "elf_fast_relink_safety"
 path = "tests/elf/fast_relink_safety.rs"
 

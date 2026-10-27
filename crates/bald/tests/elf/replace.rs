@@ -1,0 +1,373 @@
+#![cfg(not(windows))]
+
+//! ELF end-to-end tests: the re-placing patch (`docs/elf-incremental.md`).
+
+use bald_test_support_base::elf_core::{TestDir, elf_x86_64_host, output_ok, run};
+use bald_test_support_elf::elf_harness::{assert_success, driver};
+use std::process::Command;
+
+const MAIN: &str = r#"
+#include <stdio.h>
+#include <string.h>
+#include <execinfo.h>
+int value(int x);
+const char *greet(void);
+int main(int argc, char **argv) {
+    void *frames[4];
+    if (argc > 5) { backtrace(frames, 4); puts(argv[0]); }
+    printf("%s %d\n", greet(), value(argc));
+    return 0;
+}
+"#;
+
+const FLAGS: &[&str] = &[
+    "-O1",
+    "-fPIE",
+    "-fasynchronous-unwind-tables",
+    "-ffunction-sections",
+    "-fdata-sections",
+];
+
+const LINK: &[&str] = &[
+    "-pie",
+    "-Wl,--incremental",
+    "-Wl,--gc-sections",
+    "-Wl,--stats",
+    "-Wl,--no-fork",
+];
+
+/// Link the objects (cached, or cold), returning the image and stderr.
+fn link(t: &TestDir, inputs: &[std::path::PathBuf], cold: bool) -> (std::path::PathBuf, String) {
+    let image = t.path(if cold { "fresh" } else { "out" });
+    let mut command = driver(t, "cc");
+    command.args(LINK).arg("-o").arg(&image).args(inputs);
+    command.env(
+        "BALD_CACHE",
+        if cold { "0".into() } else { t.path("cache") },
+    );
+    let out = command.output().unwrap();
+    assert_success(&out);
+    (image, String::from_utf8_lossy(&out.stderr).into_owned())
+}
+
+fn stdout(image: &std::path::Path, args: &[&str]) -> String {
+    let out = Command::new(image).args(args).output().unwrap();
+    assert!(out.status.success(), "{} failed", image.display());
+    String::from_utf8_lossy(&out.stdout).into_owned()
+}
+
+fn route(log: &str) -> &'static str {
+    if log.contains("replace-link") {
+        "replace"
+    } else if log.contains("patch-link") {
+        "patch"
+    } else if log.contains("null-link") {
+        "null"
+    } else {
+        "full"
+    }
+}
+
+/// Each edit's relink must run as a fresh link of the same objects does.
+#[track_caller]
+fn assert_runs_like_fresh(t: &TestDir, inputs: &[std::path::PathBuf], log: &str, verdict: &str) {
+    assert_eq!(route(log), verdict, "{log}");
+    let (fresh, _) = link(t, inputs, true);
+    for args in [&[][..], &["a", "b"]] {
+        assert_eq!(stdout(&t.path("out"), args), stdout(&fresh, args));
+    }
+}
+
+#[test]
+fn edits_that_change_shape_are_re_placed() {
+    if !elf_x86_64_host() {
+        return;
+    }
+    let mut t = TestDir::new();
+    let main = t.obj("main.c", MAIN, FLAGS);
+    let edits = [
+        // Grows past its slot, so it moves; a new static function calls
+        // existing imports, walks its own frames, and returns a new string.
+        r#"#include <stdio.h>
+#include <execinfo.h>
+__attribute__((noinline)) static int deep(int x) {
+    void *frames[32];
+    printf("frames %d\n", backtrace(frames, 32));
+    puts("deep");
+    return x * 7;
+}
+int value(int x) { return deep(x) + 1; }
+const char *greet(void) { return "hello there"; }
+"#,
+        // A pointer table needs new relative relocations, and a counter
+        // lives in new writable data.
+        r#"#include <stdio.h>
+static const char *const names[] = {"zero", "one", "two", "three", "four"};
+static int calls;
+__attribute__((noinline)) static int deep(int x) {
+    calls++;
+    printf("name %s calls %d\n", names[x % 5], calls);
+    return x * 9;
+}
+int value(int x) { return deep(x) + deep(x + 1); }
+const char *greet(void) { return names[2]; }
+"#,
+        "int value(int x) { return x * 3 + 1; }\nconst char *greet(void) { return \"hello\"; }\n",
+    ];
+    let lib = t.obj("lib.c", edits[2], FLAGS);
+    let inputs = [main, lib];
+    let (_, log) = link(&t, &inputs, false);
+    assert_eq!(route(&log), "full");
+    for edit in edits.iter().cycle().take(5) {
+        t.obj("lib.c", edit, FLAGS);
+        let (_, log) = link(&t, &inputs, false);
+        assert_runs_like_fresh(&t, &inputs, &log, "replace");
+    }
+    // Nothing changed: the patched output is the cached one.
+    let (_, log) = link(&t, &inputs, false);
+    assert_runs_like_fresh(&t, &inputs, &log, "null");
+}
+
+#[test]
+fn edits_a_re_placing_patch_cannot_place_link_in_full() {
+    if !elf_x86_64_host() {
+        return;
+    }
+    let mut t = TestDir::new();
+    let main = t.obj("main.c", MAIN, FLAGS);
+    let spare = "__attribute__((noinline)) int spare(int x) { return x; }\n";
+    let greet = "const char *greet(void) { return \"hi\"; }\n";
+    let base = format!("{spare}int value(int x) {{ return spare(x) + 1; }}\n{greet}");
+    let lib = t.obj("lib.c", &base, FLAGS);
+    let inputs = [main, lib];
+    assert_eq!(route(&link(&t, &inputs, false).1), "full");
+    let debug = [FLAGS, &["-g"]].concat();
+    // Each refused edit links in full; each return to the base adds back
+    // what it took away, which a patch can.
+    for (edit, flags, verdict) in [
+        // A global nothing else uses goes away.
+        (
+            format!("int value(int x) {{ return x + 2; }}\n{greet}"),
+            FLAGS,
+            "replace",
+        ),
+        (base.clone(), FLAGS, "replace"),
+        // A new import needs a full link's dynamic symbols.
+        (
+            format!(
+                "#include <stdlib.h>\n{spare}int value(int x) {{ return spare(x) + (getenv(\"BALD_UNSET\") != 0); }}\n{greet}"
+            ),
+            FLAGS,
+            "full",
+        ),
+        (base.clone(), FLAGS, "replace"),
+        // An image without debug sections has none to add to; one with
+        // them empties the units that go.
+        (base.clone(), &debug[..], "full"),
+        (base.clone(), FLAGS, "replace"),
+    ] {
+        t.obj("lib.c", &edit, flags);
+        let (_, log) = link(&t, &inputs, false);
+        assert_runs_like_fresh(&t, &inputs, &log, verdict);
+    }
+}
+
+/// What gdb says at a breakpoint on line `line` of `lib.c`.
+fn gdb(image: &std::path::Path, line: usize) -> String {
+    let out = Command::new("gdb")
+        .args([
+            "-batch",
+            "-nx",
+            "-ex",
+            &format!("break lib.c:{line}"),
+            "-ex",
+            "run",
+        ])
+        .args([
+            "-ex",
+            "bt",
+            "-ex",
+            "info functions deep",
+            "-ex",
+            "info functions value",
+        ])
+        .arg(image)
+        .env("DEBUGINFOD_URLS", "")
+        .output()
+        .unwrap();
+    String::from_utf8_lossy(&out.stdout).into_owned()
+}
+
+#[test]
+fn edits_with_debug_information_are_re_placed() {
+    if !elf_x86_64_host() || Command::new("gdb").arg("--version").output().is_err() {
+        return;
+    }
+    let mut t = TestDir::new();
+    let flags = [FLAGS, &["-g"]].concat();
+    let main = t.obj("main.c", MAIN, &flags);
+    let edits = [
+        "int value(int x) { return x * 3 + 1; }\nconst char *greet(void) { return \"hello\"; }\n",
+        r#"#include <stdio.h>
+__attribute__((noinline)) static int deep(int x) {
+    printf("deep %d\n", x);
+    return x * 7;
+}
+
+
+int value(int x) {
+    return deep(x) + 1;
+}
+const char *greet(void) { return "hello there"; }
+"#,
+    ];
+    let lib = t.obj("lib.c", edits[0], &flags);
+    let inputs = [main, lib];
+    assert_eq!(route(&link(&t, &inputs, false).1), "full");
+    for (n, edit) in edits.iter().cycle().take(4).enumerate().skip(1) {
+        t.obj("lib.c", edit, &flags);
+        let (image, log) = link(&t, &inputs, false);
+        assert_runs_like_fresh(&t, &inputs, &log, "replace");
+        // A debugger sees the edit's functions and lines, once each.
+        let lines: Vec<&str> = edit.lines().collect();
+        let start = lines
+            .iter()
+            .position(|l| l.starts_with("int value"))
+            .unwrap();
+        let line = start
+            + lines[start..]
+                .iter()
+                .position(|l| l.contains("return"))
+                .unwrap()
+            + 1;
+        let seen = gdb(&image, line);
+        assert!(seen.contains("#0  value (x="), "{n}: {seen}");
+        assert!(seen.contains(&format!("lib.c:{line}\n")), "{n}: {seen}");
+        assert!(seen.contains("in main"), "{n}: {seen}");
+        assert_eq!(seen.matches("int value(int);").count(), 1, "{n}: {seen}");
+        assert_eq!(seen.contains("static int deep"), n % 2 == 1, "{n}: {seen}");
+        // Its DWARF is as sound as a fresh link's.
+        let errors = |image: &std::path::Path| {
+            let dump = Command::new("llvm-dwarfdump")
+                .arg("--verify")
+                .arg(image)
+                .output();
+            dump.map(|d| String::from_utf8_lossy(&d.stdout).matches("error:").count())
+        };
+        if let (Ok(patched), Ok(fresh)) = (errors(&image), errors(&t.path("fresh"))) {
+            assert_eq!(patched, fresh, "{n}");
+        }
+    }
+}
+
+#[test]
+fn a_new_global_another_changed_object_calls_is_kept() {
+    if !elf_x86_64_host() {
+        return;
+    }
+    let mut t = TestDir::new();
+    let main = t.obj("main.c", MAIN, FLAGS);
+    let greet = "const char *greet(void) { return \"hi\"; }\n";
+    let lib = t.obj(
+        "lib.c",
+        &format!("int value(int x) {{ return x; }}\n{greet}"),
+        FLAGS,
+    );
+    let helper = t.obj("helper.c", "int unused(void) { return 0; }\n", FLAGS);
+    let inputs = [main, lib, helper];
+    assert_eq!(route(&link(&t, &inputs, false).1), "full");
+    // One edit: the helper gains a function nothing else in it uses, which
+    // the other object now calls.
+    t.obj(
+        "helper.c",
+        "int unused(void) { return 0; }\nint twice(int x) { return 2 * x; }\n",
+        FLAGS,
+    );
+    t.obj(
+        "lib.c",
+        &format!("int twice(int);\nint value(int x) {{ return twice(x) + 1; }}\n{greet}"),
+        FLAGS,
+    );
+    let (_, log) = link(&t, &inputs, false);
+    assert_runs_like_fresh(&t, &inputs, &log, "replace");
+}
+
+#[test]
+fn names_keep_their_addresses_across_changed_objects() {
+    if !elf_x86_64_host() {
+        return;
+    }
+    let mut t = TestDir::new();
+    // `main` calls `value` through a pointer it keeps, and directly.
+    let main = t.obj(
+        "main.c",
+        "#include <stdio.h>\nint value(int);\nint bump(void);\nconst char *greet(void);\nint (*kept)(int) = value;\n\
+         int main(int c, char **v) { bump(); printf(\"%s %d %d\\n\", greet(), value(c), kept(c) + (kept == value)); return 0; }\n",
+        FLAGS,
+    );
+    let greet = "const char *greet(void) { return \"hi\"; }\n";
+    let value = "int value(int x) { return x * 5; }\n";
+    let lib = t.obj("lib.c", &format!("{value}{greet}"), FLAGS);
+    let other = t.obj("other.c", "int other(void) { return 1; }\n", FLAGS);
+    // `helper` is unused until an edit calls it, so a full link drops it;
+    // it shares a counter with a function the image has.
+    let unused = t.obj(
+        "unused.c",
+        "static int counter;\nint bump(void) { return ++counter; }\nint helper(int x) { return x - 3 + counter; }\n",
+        FLAGS,
+    );
+    let inputs = [main, lib, other, unused];
+    assert_eq!(route(&link(&t, &inputs, false).1), "full");
+    // `value` moves from one changed object to another.
+    t.obj("lib.c", greet, FLAGS);
+    t.obj(
+        "other.c",
+        &format!("int other(void) {{ return 1; }}\n{value}"),
+        FLAGS,
+    );
+    let (_, log) = link(&t, &inputs, false);
+    assert_runs_like_fresh(&t, &inputs, &log, "replace");
+    // A changed object calls what an unchanged one defines and nothing used.
+    t.obj("lib.c", "int helper(int);\nconst char *greet(void) { return helper(2) ? \"counted\" : \"not counted\"; }\n", FLAGS);
+    let (_, log) = link(&t, &inputs, false);
+    assert_runs_like_fresh(&t, &inputs, &log, "replace");
+}
+
+#[test]
+fn edited_archive_members_are_re_placed() {
+    if !elf_x86_64_host() {
+        return;
+    }
+    let mut t = TestDir::new();
+    let main = t.obj("main.c", MAIN, FLAGS);
+    t.obj("other.c", "int other(int x) { return x - 1; }\n", FLAGS);
+    let archive = t.path("liblib.a");
+    let pack = |t: &TestDir| {
+        let _ = std::fs::remove_file(&archive);
+        output_ok(
+            Command::new("ar")
+                .arg("rcs")
+                .arg(&archive)
+                .arg(t.path("lib.o"))
+                .arg(t.path("other.o")),
+            "pack archive",
+        );
+    };
+    let inputs = [main, archive.clone()];
+    for (n, body) in ["x * 3 + 1", "x * 5 + 2 + (x > 1 ? 7 : 0)", "x * 3 + 1"]
+        .iter()
+        .enumerate()
+    {
+        t.obj(
+            "lib.c",
+            &format!(
+                "#include <stdio.h>\nint value(int x) {{ printf(\"v\\n\"); return {body}; }}\nconst char *greet(void) {{ return \"hey {n}\"; }}\n"
+            ),
+            FLAGS,
+        );
+        pack(&t);
+        let (_, log) = link(&t, &inputs, false);
+        assert_runs_like_fresh(&t, &inputs, &log, if n == 0 { "full" } else { "replace" });
+    }
+    let _ = run;
+}

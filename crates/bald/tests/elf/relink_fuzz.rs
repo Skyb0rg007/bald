@@ -15,7 +15,7 @@ use bald_test_support_base::elf_core::elf_x86_64_host;
 use bald_test_support_base::elf_libc::glibc_static_available;
 use bald_test_support_base::fs::make_file_link;
 use bald_test_support_relink::exec::{available, checked};
-use bald_test_support_relink::session::{Format, LinkRun, Spec, fuzz, scenario};
+use bald_test_support_relink::session::{Format, LinkRun, Same, Spec, bytes_equal, fuzz, scenario};
 use bald_test_support_relink_program::edits::{ELF_VISIBILITIES, Edit};
 use bald_test_support_relink_program::program::Dialect;
 
@@ -235,6 +235,22 @@ impl Format for Elf {
             }
         }
         run
+    }
+
+    /// A re-placing patch's output matches a full link in behaviour, not
+    /// in bytes, until a full link lays the image out afresh.
+    fn compare(
+        &self,
+        live: &Path,
+        scratch: &Path,
+        verdicts: &[&str],
+        _spec: &Spec,
+    ) -> Result<Same, String> {
+        let bytes = bytes_equal(live, scratch);
+        if bytes.is_ok() || !verdicts.iter().any(|v| *v == "replace" || *v == "diverged") {
+            return bytes.map(|()| Same::Bytes);
+        }
+        Ok(Same::Behaviour)
     }
 
     fn run(&self, out: &Path) -> Option<Result<String, String>> {

@@ -289,7 +289,7 @@ pub struct ElfLayoutState {
     pub print_icf_sections: bool,
     pub keep_unique: Vec<String>,
     pub ignore_data_address_equality: bool,
-    pub spare_program_headers: u64,
+    pub spare_program_headers: Option<u64>,
     pub rosegment: bool,
     pub eh_frame_hdr: bool,
     /// Whether `--[no-]eh-frame-hdr` was given.
@@ -803,7 +803,7 @@ impl Default for ElfLayoutState {
             print_icf_sections: false,
             keep_unique: Vec::new(),
             ignore_data_address_equality: false,
-            spare_program_headers: 0,
+            spare_program_headers: None,
             rosegment: true,
             eh_frame_hdr: false,
             eh_frame_hdr_explicit: false,

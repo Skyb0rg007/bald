@@ -1,0 +1,642 @@
+//! Where a re-placing patch puts each changed object's live sections, and
+//! what each of their symbols resolves to (`docs/elf-incremental.md`).
+
+mod resolve;
+
+use bald_elf_replace_eh::Selected;
+use bald_elf_replace_image::Image;
+use bald_elf_replace_object::Object;
+use bald_elf_replace_reloc::Target;
+use bald_elf_types::{
+    SHF_ALLOC, SHF_EXECINSTR, SHF_TLS, SHF_WRITE, SHT_GROUP, SHT_NOTE, STB_WEAK, STT_FUNC,
+};
+use rustc_hash::{FxHashMap, FxHashSet};
+
+/// `SHF_GNU_RETAIN`: kept by `--gc-sections` without a reference.
+const SHF_GNU_RETAIN: u64 = 0x20_0000;
+
+/// A name a changed object defines in the image now.
+#[derive(Clone, Copy, Debug)]
+pub struct Pinned {
+    /// Its address, which everything that refers to it uses.
+    pub address: u64,
+    /// The bytes from there to the end of the section that holds it.
+    pub room: u64,
+    pub function: bool,
+}
+
+/// Where a changed object is in the image now.
+#[derive(Default)]
+pub struct Old {
+    /// Its loaded sections: address, size, executable.
+    pub ranges: Vec<(u64, u64, bool)>,
+    pub globals: FxHashMap<Vec<u8>, Pinned>,
+    /// Its `.debug_info` and `.debug_aranges` contributions: section,
+    /// offset in it, size.
+    pub debug: Vec<(Vec<u8>, u64, u64)>,
+    /// For an object the relink did not change, where each of its sections
+    /// the image has is. A patch only adds sections to such an object.
+    pub present: Option<FxHashMap<usize, u64>>,
+}
+
+impl Old {
+    /// The loaded ranges a patch rewrites: an unchanged object's stay.
+    pub fn replaced(&self) -> &[(u64, u64, bool)] {
+        if self.present.is_some() {
+            &[]
+        } else {
+            &self.ranges
+        }
+    }
+}
+
+/// Address ranges, for quick lookups.
+pub struct Spans(Vec<(u64, u64)>);
+
+impl Spans {
+    /// The ranges (start, size), an empty one holding its start.
+    pub fn new(ranges: impl IntoIterator<Item = (u64, u64)>) -> Self {
+        let mut spans: Vec<(u64, u64)> = (ranges.into_iter())
+            .map(|(start, size)| (start, start.saturating_add(size.max(1))))
+            .collect();
+        spans.sort_unstable();
+        let mut merged: Vec<(u64, u64)> = Vec::with_capacity(spans.len());
+        for (start, end) in spans {
+            match merged.last_mut() {
+                Some(last) if start <= last.1 => last.1 = last.1.max(end),
+                _ => merged.push((start, end)),
+            }
+        }
+        Self(merged)
+    }
+
+    /// The ranges a patch rewrites of `objects`; with `code`, only code.
+    pub fn replaced(objects: &[(&Object<'_>, &Old)], code: bool) -> Self {
+        Self::new(
+            (objects.iter())
+                .flat_map(|(_, old)| old.replaced())
+                .filter(|&&(_, _, executable)| executable || !code)
+                .map(|&(start, size, _)| (start, size)),
+        )
+    }
+
+    pub fn contains(&self, address: u64) -> bool {
+        let after = self.0.partition_point(|&(start, _)| start <= address);
+        after > 0 && address < self.0[after - 1].1
+    }
+}
+
+/// The unused part of a patch segment.
+#[derive(Clone, Copy, Debug)]
+pub struct Cursor {
+    pub next: u64,
+    pub end: u64,
+}
+
+impl Cursor {
+    pub fn take(&mut self, size: u64, align: u64) -> Result<u64, String> {
+        let align = align.max(1);
+        let at = self.next.div_ceil(align) * align;
+        if at.saturating_add(size) > self.end {
+            return Err("a patch segment is full".into());
+        }
+        self.next = at + size;
+        Ok(at)
+    }
+}
+
+pub struct Areas {
+    pub code: Cursor,
+    pub rodata: Cursor,
+    pub data: Cursor,
+}
+
+pub struct Options {
+    pub gc: bool,
+    pub pie: bool,
+    pub relax: bool,
+    /// Globals the changed objects may stop defining: nothing else uses them.
+    pub unused: FxHashSet<Vec<u8>>,
+}
+
+/// One changed object's layout.
+pub struct Laid {
+    pub live: Vec<bool>,
+    /// Each live allocated section's address.
+    pub address: Vec<Option<u64>>,
+    /// Each symbol's resolution, for the symbols live relocations use.
+    pub targets: Vec<Option<Target>>,
+    /// The object's `.eh_frame` records for its live functions.
+    pub eh: Option<Selected>,
+    pub eh_section: Option<usize>,
+}
+
+/// A GOT slot a patch adds, and what it holds.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Slot {
+    Address(u64),
+    Import(u32),
+}
+
+pub struct Plan {
+    pub objects: Vec<Laid>,
+    /// `jmp rel32`s at pinned addresses whose functions moved: (at, to).
+    pub thunks: Vec<(u64, u64)>,
+    /// `jmp *slot(%rip)` stubs for direct calls to imports: (at, slot).
+    pub stubs: Vec<(u64, u64)>,
+    pub slots: Vec<(u64, Slot)>,
+    /// The old loaded ranges no section uses any more.
+    pub freed: Vec<(u64, u64, bool)>,
+    /// The names each object defines, for the next patch's pinning.
+    pub defined: Vec<FxHashMap<Vec<u8>, Pinned>>,
+}
+
+/// Lay out `objects` (each with where it is now) in `areas`.
+pub fn plan(
+    image: &Image<'_>,
+    objects: &[(&Object<'_>, &Old)],
+    areas: &mut Areas,
+    options: &Options,
+) -> Result<Plan, String> {
+    let names = names_of(objects);
+    // A name several objects define binds to one of them, which the image
+    // does not record: a changed object defining or using it links in full.
+    let mut image_globals = FxHashMap::default();
+    for (name, symbol) in image.globals(&names) {
+        let symbol = symbol
+            .ok_or_else(|| format!("{} has several definitions", String::from_utf8_lossy(&name)))?;
+        image_globals.insert(name, symbol);
+    }
+    let imports = image.imports(&names);
+    let exports = image.exports(&names);
+    // An image that exports a changed object's names would export its new
+    // ones too, which needs a full link's dynamic symbols.
+    for (object, old) in objects {
+        if !old.globals.keys().any(|name| exports.contains(name)) {
+            continue;
+        }
+        let new = (object.symbols.iter().enumerate()).find(|(i, symbol)| {
+            symbol.binding() != bald_elf_types::STB_LOCAL
+                && symbol.in_section()
+                && symbol.visibility() == bald_elf_replace_elf::STV_DEFAULT
+                && !old.globals.contains_key(object.symbol_name(*i))
+        });
+        if let Some((i, _)) = new {
+            return Err(format!(
+                "the image would export {}",
+                String::from_utf8_lossy(object.symbol_name(i))
+            ));
+        }
+    }
+    let owned = Spans::new(
+        (objects.iter())
+            .flat_map(|(_, old)| &old.ranges)
+            .map(|&(start, size, _)| (start, size)),
+    );
+    let in_old = |address: u64| owned.contains(address);
+    // Each kept group's signature, so that a later object's copy is discarded.
+    let mut kept_groups: FxHashSet<&[u8]> = FxHashSet::default();
+    let mut discarded_sections: Vec<Vec<bool>> = Vec::new();
+    for (object, _) in objects {
+        let mut discarded = vec![false; object.elf.sections.len()];
+        for group in &object.groups {
+            if !group.comdat {
+                continue;
+            }
+            let elsewhere = image_globals
+                .get(group.signature)
+                .is_some_and(|symbol| !in_old(symbol.value));
+            if elsewhere || !kept_groups.insert(group.signature) {
+                for &member in &group.members {
+                    discarded[member] = true;
+                }
+            }
+        }
+        discarded_sections.push(discarded);
+    }
+    // The names each object defines now.
+    let defines: Vec<FxHashSet<&[u8]>> = objects
+        .iter()
+        .zip(&discarded_sections)
+        .map(|((object, _), discarded)| {
+            (object.symbols.iter().enumerate())
+                .filter(move |(_, symbol)| {
+                    symbol.binding() != bald_elf_types::STB_LOCAL
+                        && symbol.in_section()
+                        && !discarded
+                            .get(symbol.shndx as usize)
+                            .copied()
+                            .unwrap_or(true)
+                })
+                .map(move |(i, _)| object.symbol_name(i))
+                .collect()
+        })
+        .collect();
+    // A name keeps its address whichever changed object defines it now.
+    let mut pinned: FxHashMap<Vec<u8>, Pinned> = FxHashMap::default();
+    let mut owner: FxHashMap<&[u8], usize> = FxHashMap::default();
+    for (k, (_, old)) in objects.iter().enumerate() {
+        for (name, &at) in &old.globals {
+            pinned.entry(name.clone()).or_insert(at);
+            owner.entry(name.as_slice()).or_insert(k);
+        }
+    }
+    for name in pinned.keys() {
+        if !defines.iter().any(|d| d.contains(name.as_slice())) && !options.unused.contains(name) {
+            return Err(format!(
+                "a changed object no longer defines {}",
+                String::from_utf8_lossy(name)
+            ));
+        }
+    }
+    let mut plan = Plan {
+        objects: Vec::new(),
+        thunks: Vec::new(),
+        stubs: Vec::new(),
+        slots: Vec::new(),
+        freed: Vec::new(),
+        defined: Vec::new(),
+    };
+    let mut definitions = Vec::with_capacity(objects.len());
+    let mut claimed = FxHashSet::default();
+    for (k, ((object, _), discarded)) in objects.iter().zip(&discarded_sections).enumerate() {
+        // A name the object that had it still defines stays that object's.
+        let elsewhere = |name: &[u8]| {
+            owner
+                .get(name)
+                .is_some_and(|&o| o != k && defines[o].contains(name))
+        };
+        definitions.push(definitions_of(
+            (object, objects[k].1.present.as_ref()),
+            discarded,
+            &pinned,
+            &elsewhere,
+            &mut claimed,
+            (&image_globals, &imports),
+            &in_old,
+        )?);
+    }
+    let lives = liveness(objects, &discarded_sections, &definitions, options)?;
+    let mut reused: Vec<(u64, u64)> = Vec::new();
+    for (((object, old), definitions), (live, eh)) in objects.iter().zip(definitions).zip(lives) {
+        let laid = lay_out(
+            (object, old),
+            &pinned,
+            definitions,
+            live,
+            eh,
+            areas,
+            &mut plan,
+            &mut reused,
+        )?;
+        plan.objects.push(laid);
+    }
+    resolve::resolve(
+        image,
+        objects,
+        &image_globals,
+        &imports,
+        areas,
+        options,
+        &mut plan,
+    )?;
+    // What the new layout no longer uses of the old one.
+    for (_, old) in objects {
+        for &(start, size, executable) in old.replaced() {
+            if !reused
+                .iter()
+                .any(|&(at, len)| at <= start && start + size <= at + len)
+            {
+                plan.freed.push((start, size, executable));
+            }
+        }
+    }
+    Ok(plan)
+}
+
+/// Every global name the objects define or use.
+fn names_of<'a>(objects: &[(&Object<'a>, &Old)]) -> FxHashSet<&'a [u8]> {
+    let mut names = FxHashSet::default();
+    for (object, _) in objects {
+        for (i, symbol) in object.symbols.iter().enumerate() {
+            if symbol.binding() != bald_elf_types::STB_LOCAL {
+                names.insert(object.symbol_name(i));
+            }
+        }
+        for group in &object.groups {
+            names.insert(group.signature);
+        }
+    }
+    names
+}
+
+/// Sections a patch never lays out: they describe the object, not its image.
+fn ignored(object: &Object<'_>, index: usize) -> bool {
+    let section = object.elf.sections[index];
+    section.flags & SHF_ALLOC == 0
+        || section.kind == SHT_GROUP
+        || object.section_name(index) == b".eh_frame"
+        || (section.kind == SHT_NOTE && object.section_name(index) == b".note.gnu.property")
+}
+
+/// What a changed object defines: the pinned names in each section, and
+/// each global it provides (section, value, function).
+struct Definitions {
+    pinned_in: Vec<Vec<(u64, Pinned)>>,
+    defined: FxHashMap<Vec<u8>, (usize, u64, bool)>,
+}
+
+type ImageNames<'m> = (
+    &'m FxHashMap<Vec<u8>, bald_elf_replace_elf::Symbol>,
+    &'m FxHashMap<Vec<u8>, bald_elf_replace_image::Import>,
+);
+
+fn definitions_of<'o>(
+    (object, present): (&Object<'o>, Option<&FxHashMap<usize, u64>>),
+    discarded: &[bool],
+    pinned: &FxHashMap<Vec<u8>, Pinned>,
+    elsewhere: &dyn Fn(&[u8]) -> bool,
+    claimed: &mut FxHashSet<&'o [u8]>,
+    (image_globals, imports): ImageNames<'_>,
+    in_old: &dyn Fn(u64) -> bool,
+) -> Result<Definitions, String> {
+    // The globals each section defines that something may already use.
+    let mut pinned_in: Vec<Vec<(u64, Pinned)>> = vec![Vec::new(); object.elf.sections.len()];
+    let mut defined = FxHashMap::default();
+    for (i, symbol) in object.symbols.iter().enumerate() {
+        if symbol.binding() == bald_elf_types::STB_LOCAL || !symbol.in_section() {
+            continue;
+        }
+        let section = symbol.shndx as usize;
+        if discarded.get(section).copied().unwrap_or(true) {
+            continue;
+        }
+        let name = object.symbol_name(i);
+        // What the image has of an unchanged object is as it was: its own
+        // where the image's name is there.
+        if let Some(&base) = present.and_then(|p| p.get(&section)) {
+            let at = base.wrapping_add(symbol.value);
+            if image_globals.get(name).is_none_or(|g| g.value == at) && claimed.insert(name) {
+                defined.insert(
+                    name.to_vec(),
+                    (section, symbol.value, symbol.kind() == STT_FUNC),
+                );
+            }
+            continue;
+        }
+        // Another changed object's copy, or an earlier one's, wins.
+        if elsewhere(name) || !claimed.insert(name) {
+            if symbol.binding() != STB_WEAK {
+                return Err(format!(
+                    "{} is defined by two changed objects",
+                    String::from_utf8_lossy(name)
+                ));
+            }
+            continue;
+        }
+        if let Some(&pinned) = pinned.get(name) {
+            pinned_in[section].push((symbol.value, pinned));
+        } else if let Some(other) = image_globals.get(name) {
+            if !in_old(other.value) {
+                if symbol.binding() != STB_WEAK {
+                    return Err(format!(
+                        "{} is defined by another object too",
+                        String::from_utf8_lossy(name)
+                    ));
+                }
+                // A weak copy that loses: the name stays its definer's.
+                continue;
+            }
+        } else if imports.contains_key(name) {
+            return Err(format!(
+                "a changed object now defines {}, which the image imports",
+                String::from_utf8_lossy(name)
+            ));
+        }
+        defined.insert(
+            name.to_vec(),
+            (section, symbol.value, symbol.kind() == STT_FUNC),
+        );
+    }
+    Ok(Definitions { pinned_in, defined })
+}
+
+/// An object's live sections, and its unwind records for them.
+type Live = (Vec<bool>, Option<Selected>);
+
+/// One object's live sections from `roots`, and its unwind records: the
+/// exception tables of live functions are live, and what they reach.
+fn live_from(
+    (object, old): (&Object<'_>, &Old),
+    discarded: &[bool],
+    roots: Vec<usize>,
+) -> Result<Live, String> {
+    let sections = object.elf.sections.len();
+    let eh_section = (0..sections).find(|&i| object.section_name(i) == b".eh_frame");
+    // An unchanged object's sections the image has are there already.
+    let present = |section: usize| {
+        old.present
+            .as_ref()
+            .is_some_and(|p| p.contains_key(&section))
+    };
+    let skip =
+        |section: usize| discarded[section] || Some(section) == eh_section || present(section);
+    let mut live = object.live(roots, &skip);
+    let Some(eh_index) = eh_section else {
+        return Ok((live, None));
+    };
+    loop {
+        let data = object.elf.bytes(eh_index).ok_or("a bad .eh_frame")?;
+        let section_of = |rela: &bald_elf_replace_elf::Rela| {
+            let symbol = object.symbols.get(rela.sym as usize)?;
+            symbol.in_section().then_some(symbol.shndx as usize)
+        };
+        let selected = bald_elf_replace_eh::select(
+            data,
+            &object.relocations_of(eh_index),
+            &section_of,
+            &|section| live.get(section).copied().unwrap_or(false),
+        )?;
+        let missing: Vec<usize> = (selected.lsdas.iter().copied())
+            .filter(|&lsda| !live[lsda])
+            .collect();
+        if missing.is_empty() {
+            return Ok((live, Some(selected)));
+        }
+        let roots: Vec<usize> = (0..sections).filter(|&i| live[i]).chain(missing).collect();
+        live = object.live(roots, &skip);
+    }
+}
+
+/// Every changed object's live sections. A section that defines a name
+/// another changed object's live sections use is live too.
+fn liveness(
+    objects: &[(&Object<'_>, &Old)],
+    discarded: &[Vec<bool>],
+    definitions: &[Definitions],
+    options: &Options,
+) -> Result<Vec<Live>, String> {
+    let mut roots: Vec<Vec<usize>> = Vec::with_capacity(objects.len());
+    for (k, (object, old)) in objects.iter().enumerate() {
+        roots.push(
+            (0..object.elf.sections.len())
+                .filter(|&i| !ignored(object, i) && !discarded[k][i] && old.present.is_none())
+                .filter(|&i| {
+                    !options.gc
+                        || !definitions[k].pinned_in[i].is_empty()
+                        || object.elf.sections[i].flags & SHF_GNU_RETAIN != 0
+                })
+                .collect(),
+        );
+    }
+    let mut definers: FxHashMap<&[u8], (usize, usize)> = FxHashMap::default();
+    for (k, definitions) in definitions.iter().enumerate() {
+        for (name, &(section, _, _)) in &definitions.defined {
+            definers.entry(name.as_slice()).or_insert((k, section));
+        }
+    }
+    loop {
+        let lives = (objects.iter().zip(discarded).zip(&roots))
+            .map(|((&(object, old), discarded), roots)| {
+                live_from((object, old), discarded, roots.clone())
+            })
+            .collect::<Result<Vec<_>, String>>()?;
+        let mut grew = false;
+        for (k, (object, _)) in objects.iter().enumerate() {
+            for section in (0..object.elf.sections.len()).filter(|&i| lives[k].0[i]) {
+                for rela in object.relocations_of(section) {
+                    let index = rela.sym as usize;
+                    let Some(symbol) = object.symbols.get(index) else {
+                        continue;
+                    };
+                    if symbol.binding() == bald_elf_types::STB_LOCAL {
+                        continue;
+                    }
+                    if let Some(&(j, at)) = definers.get(object.symbol_name(index))
+                        && j != k
+                        && !lives[j].0[at]
+                        && !roots[j].contains(&at)
+                        && !(objects[j].1.present.as_ref()).is_some_and(|p| p.contains_key(&at))
+                    {
+                        roots[j].push(at);
+                        grew = true;
+                    }
+                }
+            }
+        }
+        if !grew {
+            return Ok(lives);
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn lay_out(
+    (object, old): (&Object<'_>, &Old),
+    pinned: &FxHashMap<Vec<u8>, Pinned>,
+    definitions: Definitions,
+    mut live: Vec<bool>,
+    eh: Option<Selected>,
+    areas: &mut Areas,
+    plan: &mut Plan,
+    reused: &mut Vec<(u64, u64)>,
+) -> Result<Laid, String> {
+    let sections = object.elf.sections.len();
+    let eh_section = (0..sections).find(|&i| object.section_name(i) == b".eh_frame");
+    let Definitions { pinned_in, defined } = definitions;
+    let mut address = vec![None; sections];
+    for i in 0..sections {
+        // What an unchanged object has in the image stays as it is.
+        if let Some(&at) = old.present.as_ref().and_then(|p| p.get(&i)) {
+            address[i] = Some(at);
+            live[i] = false;
+            continue;
+        }
+        if !live[i] || ignored(object, i) {
+            live[i] &= !ignored(object, i);
+            continue;
+        }
+        let section = object.elf.sections[i];
+        if section.flags & SHF_TLS != 0 {
+            return Err("a changed object's thread-local data is not re-placed".into());
+        }
+        if object.ordered(i) {
+            return Err(format!(
+                "{} is ordered by its place in the image",
+                String::from_utf8_lossy(object.section_name(i))
+            ));
+        }
+        // The image may hold data of an unchanged object the cache has no
+        // place for: a second copy would be another variable.
+        if old.present.is_some() && section.flags & SHF_WRITE != 0 {
+            return Err("an unchanged object's writable data would be added".into());
+        }
+        let executable = section.flags & SHF_EXECINSTR != 0;
+        // Back where it was, if its pinned names keep their addresses.
+        if let Some(&(value, pinned)) = pinned_in[i].first() {
+            let base = pinned.address.wrapping_sub(value);
+            let consistent = pinned_in[i]
+                .iter()
+                .all(|&(v, p)| p.address == base.wrapping_add(v));
+            let fits = consistent
+                && pinned_in[i]
+                    .iter()
+                    .all(|&(v, p)| v <= section.size && section.size - v <= p.room);
+            // Where another section of the patch is not.
+            let free =
+                !(reused.iter()).any(|&(at, len)| base < at + len && at < base + section.size);
+            if fits && free {
+                address[i] = Some(base);
+                reused.push((base, section.size));
+                continue;
+            }
+        }
+        let area = if executable {
+            &mut areas.code
+        } else if section.flags & SHF_WRITE != 0 {
+            &mut areas.data
+        } else {
+            &mut areas.rodata
+        };
+        let at = area.take(section.size, section.align)?;
+        address[i] = Some(at);
+        for &(value, pinned) in &pinned_in[i] {
+            if !(pinned.function || executable) || pinned.room < 5 {
+                return Err("a changed object's data moved, and something may refer to it".into());
+            }
+            plan.thunks.push((pinned.address, at + value));
+            reused.push((pinned.address, 5));
+        }
+    }
+    let mut names = FxHashMap::default();
+    for (name, (section, value, function)) in defined {
+        let Some(base) = address.get(section).copied().flatten() else {
+            continue;
+        };
+        // A pinned name keeps its address and the room there; a new one is
+        // where its section went.
+        let (address, room) = pinned.get(&name).map_or(
+            (
+                base + value,
+                object.elf.sections[section].size.saturating_sub(value),
+            ),
+            |p| (p.address, p.room),
+        );
+        names.insert(
+            name,
+            Pinned {
+                address,
+                room,
+                function,
+            },
+        );
+    }
+    plan.defined.push(names);
+    Ok(Laid {
+        live,
+        address,
+        targets: Vec::new(),
+        eh,
+        eh_section,
+    })
+}
