@@ -8,6 +8,7 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-pe-incr-sections = { path = "../bald-pe-incr-sections" }
 bald-pe-guid = { path = "../bald-pe-guid" }
 bald-pe-incr-pseudo-state = { path = "../bald-pe-incr-pseudo-state" }
 bald-pe-write-reloc = { path = "../bald-pe-write-reloc" }

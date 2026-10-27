@@ -50,7 +50,13 @@ pub fn reserve(
     for (index, outsec) in prepared.outsecs.iter_mut().enumerate() {
         // Every reservable section gets room: a new section may need it.
         // Uninitialized data reserves address space only.
-        if !RESERVED.contains(&outsec.name.as_slice()) {
+        if !RESERVED.contains(&outsec.name.as_slice())
+            || (outsec.size == 0
+                && prepared
+                    .out_index
+                    .get(outsec.name.as_slice())
+                    .is_some_and(|id| id.index() != index))
+        {
             continue;
         }
         let start = outsec.size.next_multiple_of(outsec.align.max(1));

@@ -15,6 +15,7 @@ pub(super) fn apply<'a>(
     defaults: DefaultMerges,
 ) -> Result<()> {
     let mut rules = BTreeMap::<&'a [u8], &'a [u8]>::new();
+    let mut attributes = BTreeMap::new();
     // COFF processes CLI options, then defaults, then input .drectve records.
     for command_line in [true, false] {
         if !command_line && defaults != DefaultMerges::None {
@@ -34,11 +35,21 @@ pub(super) fn apply<'a>(
                 }
             }
         }
-        for object in objects
+        for (index, object) in objects
             .iter()
-            .filter(|object| (object.name == "<command line>") == command_line)
+            .enumerate()
+            .filter(|(_, object)| (object.name == "<command line>") == command_line)
         {
             for (option, value) in object.directives() {
+                if option.eq_ignore_ascii_case(b"section") {
+                    let (name, permissions) = bald_pe_section_plan::attributes::parse(
+                        value.context("/SECTION requires a value")?,
+                    )?;
+                    let entry = attributes.entry(name).or_insert((index, permissions));
+                    if index >= entry.0 {
+                        *entry = (index, permissions);
+                    }
+                }
                 if !option.eq_ignore_ascii_case(b"merge") {
                     continue;
                 }
@@ -118,6 +129,21 @@ pub(super) fn apply<'a>(
             ensure!(steps <= rules.len(), "cyclic /MERGE directives");
             target = next;
         }
+        // LLD keeps process-private zero storage out of shared data.
+        if defaults != DefaultMerges::None && from == b".bss" {
+            let permissions = attributes
+                .get(target)
+                .map(|(_, p)| *p)
+                .or_else(|| {
+                    plan.out_index
+                        .get(target)
+                        .map(|id| plan.outsecs[id.index()].chars)
+                })
+                .unwrap_or(0);
+            if permissions & 0x1000_0000 != 0 {
+                continue;
+            }
+        }
         resolved.push((from, target));
     }
     if resolved
@@ -141,6 +167,11 @@ pub(super) fn apply<'a>(
     resolved.sort_by_key(|(from, _)| *from == b".bss");
     for (from, to) in resolved {
         let Some(&source) = plan.out_index.get(from) else {
+            if defaults != DefaultMerges::None
+                && let Some(&destination) = plan.out_index.get(to)
+            {
+                plan.out_index.insert(from, destination);
+            }
             continue;
         };
         let destination = if let Some(&id) = plan.out_index.get(to) {

@@ -9995,6 +9995,7 @@ dependencies = [
  "bald-pe-incr-model",
  "bald-pe-incr-place",
  "bald-pe-incr-pseudo-state",
+ "bald-pe-incr-sections",
  "bald-pe-incr-state",
  "bald-pe-incr-tables",
  "bald-pe-write-reloc",
@@ -10175,6 +10176,7 @@ dependencies = [
  "bald-pe-incr-image",
  "bald-pe-incr-model",
  "bald-pe-incr-ordered-state",
+ "bald-pe-incr-sections",
  "bald-pe-incr-select",
  "bald-pe-incr-state",
  "bald-pe-incr-tables",
@@ -11026,7 +11028,9 @@ dependencies = [
 name = "bald-pe-section-plan"
 version = "1.0.0"
 dependencies = [
+ "anyhow",
  "bald-call-graph-types",
+ "bald-coff",
  "bald-pe-comdat",
  "bald-pe-write-plan",
  "bald-pe-write-types",

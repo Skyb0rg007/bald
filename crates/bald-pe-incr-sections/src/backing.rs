@@ -1,4 +1,4 @@
-//! Claim file storage without moving an ordered group's virtual addresses.
+//! Claim file storage without moving an output section's virtual addresses.
 use bald_pe_incr_image::image::Image;
 use bald_pe_incr_model::OutputState;
 use bald_pe_incr_tables::headers::Headers;
@@ -21,7 +21,7 @@ pub fn ensure(
     if headers.section_alignment < 0x1000 {
         return Err(Decline::new(
             Kind::Capacity,
-            "ordered TLS cannot move file storage in a directly mapped image",
+            "section cannot move file storage in a directly mapped image",
         ));
     }
     let mapped = u64::from(header.virtual_size.max(header.raw_size).max(1))
@@ -37,22 +37,22 @@ pub fn ensure(
     if needed > capacity {
         return Err(Decline::new(
             Kind::Capacity,
-            "ordered TLS exceeds its virtual output capacity",
+            "section exceeds its virtual output capacity",
         ));
     }
     let align = u64::from(headers.file_alignment.max(1));
     let size = capacity.next_multiple_of(align);
     if size > capacity {
-        return Err("TLS backing cannot meet PE file alignment".into());
+        return Err("section backing cannot meet PE file alignment".into());
     }
     let at = (image.len() as u64).next_multiple_of(align);
     let end = at
         .checked_add(size)
         .filter(|&n| n <= u64::from(u32::MAX))
-        .ok_or("TLS file backing exceeds PE limits")?;
+        .ok_or("section file backing exceeds PE limits")?;
     let old = image
         .read(header.raw_offset as usize, header.raw_size as usize)
-        .ok_or("TLS source backing is outside the image")?
+        .ok_or("section source backing is outside the image")?
         .into_owned();
     image.resize(end as usize);
     image.write(at as usize, &old)?;

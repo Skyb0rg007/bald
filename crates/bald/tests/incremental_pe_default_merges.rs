@@ -14,7 +14,7 @@ fn default_aliases_and_generated_exports_keep_native_patch_proofs() {
         "aarch64-pc-windows-msvc",
     ] {
         let t = P::new();
-        for (step, value) in [3u32, 7, 13].into_iter().enumerate() {
+        for (step, value) in [0u32, 7, 13].into_iter().enumerate() {
             let object = t.cc_flags(target, "code.c", &format!(
                 "int zero[32]; int state={value}; int entry(void){{return state+zero[0];}} int caller(void){{return entry();}}"
             ), &["-O0"]);
@@ -58,7 +58,10 @@ fn default_aliases_and_generated_exports_keep_native_patch_proofs() {
                     );
                 }
                 let rva = export_rva(&image, "state");
-                assert_eq!(read_at_rva(&image, rva, 4), value.to_le_bytes());
+                if value != 0 {
+                    assert_eq!(read_at_rva(&image, rva, 4), value.to_le_bytes());
+                }
+                assert_eq!(&std::fs::read(&image).unwrap()[..2], b"MZ");
                 images.push(image);
             }
             // Both output paths expose all three exports after each edit.

@@ -557,7 +557,10 @@ fn finish(
         .extend(auto_lifecycle.changed.iter().copied());
     aliases.extend(auto_lifecycle.changed);
     let mut auto_requests = auto_lifecycle.requests;
-    let imported = imports::bind(
+    let imports::Bound {
+        imports: imported,
+        headers: import_headers,
+    } = imports::bind(
         &mut state,
         tables.headers,
         &objects,
@@ -566,9 +569,8 @@ fn finish(
         &mut bases,
         &mut auto_requests,
     )?;
+    let headers = import_headers.as_ref().unwrap_or(tables.headers);
     aliases.extend(auto_definitions.apply(&mut state, true)?);
-    // A hashed CodeView GUID mixes the short imports in the order a full
-    // link meets them, which a patch cannot tell for new ones.
     if pdb.is_none()
         && state.guid_imports.is_some()
         && !tables.selection_proven
@@ -618,7 +620,7 @@ fn finish(
         &mut aliases,
         &mut root_values,
     )?;
-    let mut changed = guard::prepare(&mut state, &objects, &layouts, tables.headers, &mut image)?;
+    let mut changed = guard::prepare(&mut state, &objects, &layouts, headers, &mut image)?;
     if let Some(guard) = state.guard.as_ref().filter(|g| !g.pending.is_empty()) {
         let bindings = imported.iter().map(|(name, _, _)| name_key(name)).chain(
             layouts
@@ -644,7 +646,7 @@ fn finish(
     if !root_values.is_empty() || !imported.is_empty() || !changed.is_empty() {
         bald_pe_incr_root_patch::apply(
             &state,
-            tables.headers,
+            headers,
             &mut image,
             root_values
                 .into_iter()
@@ -654,14 +656,14 @@ fn finish(
     }
     let overlay = bald_pe_incr_symtab::prepare(
         &state,
-        tables.headers,
+        headers,
         &objects,
         &layouts,
         image.base(),
         state.guard.is_some(),
     )?;
     // Each output section's 1-based header number, for SECTION relocations.
-    let numbers = bald_pe_incr_pdb::section_numbers(&state, tables.headers);
+    let numbers = bald_pe_incr_pdb::section_numbers(&state, headers);
     phase("pe-replace-place");
     let mut code = bald_pe_incr_refs::CodeReferences::default();
     let mut pdata = Vec::new();
@@ -698,16 +700,10 @@ fn finish(
         bald_pe_incr_pseudo_live::write(&mut state, plan, &mut image)?;
     }
     phase("pe-replace-emit");
-    bald_pe_incr_metadata::rewrite(&mut state, tables.headers, &objects, &layouts, &mut image)?;
-    bald_pe_incr_metadata::guard::rewrite(&state, tables.headers, &mut image)?;
-    bald_pe_incr_directories::pdata::rewrite(
-        &mut state,
-        tables.headers,
-        &mut image,
-        &removed,
-        &pdata,
-    )?;
-    bald_pe_incr_directories::relocs::rewrite(tables.headers, &mut image, &removed, &bases)?;
+    bald_pe_incr_metadata::rewrite(&mut state, headers, &objects, &layouts, &mut image)?;
+    bald_pe_incr_metadata::guard::rewrite(&state, headers, &mut image)?;
+    bald_pe_incr_directories::pdata::rewrite(&mut state, headers, &mut image, &removed, &pdata)?;
+    bald_pe_incr_directories::relocs::rewrite(headers, &mut image, &removed, &bases)?;
     let debug_bindings = tables.absolute.debug_bindings(&imported);
     use bald_pe_incr_symtab::Plan;
     match &overlay {
@@ -718,7 +714,7 @@ fn finish(
     bald_pe_incr_symtab::apply(
         overlay,
         &state,
-        tables.headers,
+        headers,
         &objects,
         &layouts,
         &debug_bindings,
@@ -742,12 +738,12 @@ fn finish(
             state.symbol_shapes[*index] = bald_pe_incr_symbol_policy::symbol_shape(object);
         }
     }
-    let sections = bald_pe_incr_directories::relocs::changed_sections(tables.headers, &image);
+    let sections = bald_pe_incr_directories::relocs::changed_sections(headers, &image);
     let pdb = pdb
         .map(|pdb| {
             bald_pe_incr_pdb::update(
                 &state,
-                tables.headers,
+                headers,
                 &objects,
                 &layouts,
                 &mut image,
@@ -776,7 +772,7 @@ fn finish(
     // objects hashes.
     if pdb.is_none()
         && let Some(guid) = guid::hashed(&state)
-        && let Some(at) = guid::offset(image.base(), tables.headers)
+        && let Some(at) = guid::offset(image.base(), headers)
     {
         image.write(at, &guid)?;
     }

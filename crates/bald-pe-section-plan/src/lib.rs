@@ -1,3 +1,4 @@
+pub mod attributes;
 use bald_call_graph_types::NamedCallGraphEdge;
 use bald_pe_write_plan::{OutSec, Placement, TraditionalImportPlan};
 use bald_pe_write_types::{InputSectionRef, OutputSectionId};

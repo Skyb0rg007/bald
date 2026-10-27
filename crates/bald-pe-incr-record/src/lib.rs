@@ -52,9 +52,7 @@ fn record_inner(inputs: &Inputs<'_, '_>) -> State<'static> {
             }
         })
         .collect();
-    // Each name with what uses it other than its definer: the objects that
-    // refer to it, up to sixteen (all of them for an archive member's
-    // name or an import), or many (roots count as many), as a range of `refs`.
+    // Bound each name's external users in `refs`; roots count as many.
     let refs = referenced(inputs);
     let used_by = |name: &[u8], member: bool| -> Users {
         let hash = fx(name);
@@ -135,8 +133,7 @@ fn record_inner(inputs: &Inputs<'_, '_>) -> State<'static> {
         )
     }));
     let direct_names = names.len();
-    // Aliases resolve as the full link resolved them, ahead of time: each
-    // step tries definitions, absolutes, then import slots and thunks.
+    // Follow the full resolver's definition/absolute/import precedence.
     let direct = |name: &[u8]| -> Option<Resolved> {
         if let Some(def) = inputs.definitions.get(name) {
             let out = u32::try_from(def.out.index()).unwrap_or(u32::MAX);
@@ -519,7 +516,6 @@ fn kept_aliases(inputs: &Inputs<'_, '_>) -> Vec<(u32, u128)> {
     kept.sort_unstable();
     kept
 }
-
 /// `State::local_imports`: under lld-link, the objects referring to an
 /// `__imp_X` the link made a pointer to its own X for, and each such name
 /// (object `u32::MAX`).
@@ -561,7 +557,6 @@ fn local_imports(inputs: &Inputs<'_, '_>) -> Vec<(u128, u32)> {
     out.dedup();
     out
 }
-
 /// `State::chain_names`: under lld-link, the alias sources another
 /// `/ALTERNATENAME` names as its target and the names of the archive
 /// members defining a target, and the objects mentioning them.
@@ -603,7 +598,6 @@ fn chain_names(inputs: &Inputs<'_, '_>) -> Vec<(u128, u32, u8)> {
     chain.sort_unstable();
     chain
 }
-
 /// The external symbols of `object` among `names`, with bit 1 for a
 /// reference and bit 2 for a definition.
 fn chain_bits<'o>(
@@ -679,14 +673,19 @@ fn merges(inputs: &Inputs<'_, '_>) -> Vec<(Vec<u8>, u32)> {
             }
             a
         });
+    let mut merges = merges;
+    for (&name, &out) in &p.out_index {
+        if p.outsecs[out.index()].name != name {
+            merges.entry(name).or_insert(out.index() as u32);
+        }
+    }
     let mut merges: Vec<(Vec<u8>, u32)> =
         merges.into_iter().map(|(n, o)| (n.to_vec(), o)).collect();
     merges.sort_unstable();
     merges
 }
 
-/// The groups of data sections placed under two or more names
-/// (`State::groups`).
+/// Data groups placed under multiple names (`State::groups`).
 fn groups(inputs: &Inputs<'_, '_>) -> Vec<Vec<u8>> {
     // Each group's first name, and whether another name joined it.
     type Seen<'a> = FxHashMap<&'a [u8], (&'a [u8], bool)>;
