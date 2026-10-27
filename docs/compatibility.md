@@ -1086,7 +1086,9 @@ their own sections below.
 - `-z separate-loadable-segments` is the default: every LOAD segment starts
   on a new page in memory and file. `-z separate-code` pads only around the
   executable segment; `-z noseparate-code` pads nowhere (the RELRO boundary is
-  still padded).
+  still padded) and, as in GNU ld, maps read-only data with the code in one
+  R+X segment (as ld.lld, Bald keeps it a segment of its own unless
+  `--no-rosegment`).
 - `-Trodata-segment=ADDR` places the read-only segment after text.
   Under a script both are what `SEGMENT_START("rodata-segment", ...)` and
   `SEGMENT_START("ldata-segment", ...)` read, as in GNU ld.

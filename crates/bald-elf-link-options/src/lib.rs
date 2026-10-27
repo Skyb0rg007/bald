@@ -7,6 +7,7 @@ use bald_args_elf::{DebugCompress, LinkArgs};
 use bald_dynamic::SharedObject;
 use bald_elf_types::Arch;
 use bald_input_types::FileRef;
+use bald_layout_control::SeparateCode;
 use bald_layout_options::{
     DynamicOptions, ImageOptions, Options, ScriptOptions, SectionOptions, SymbolOptions,
     TargetOptions, Tuning,
@@ -512,7 +513,11 @@ pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
         package_metadata: args.elf.layout.package_metadata.as_deref(),
         no_section_headers: args.elf.layout.no_section_headers,
         magic: args.elf.layout.magic,
-        rosegment: args.elf.layout.rosegment,
+        // GNU ld's `-z noseparate-code` maps read-only data with the code,
+        // whatever `--rosegment` says; lld keeps its R segment.
+        rosegment: args.elf.layout.rosegment
+            && (args.elf.linking.ld_lld
+                || args.elf.layout.control.separate_code != Some(SeparateCode::Off)),
         spare_program_headers: args.elf.layout.spare_program_headers,
         headerless: args.elf.optimization.oformat.is_some(),
         memtag_mode: args.elf.optimization.memtag_mode,

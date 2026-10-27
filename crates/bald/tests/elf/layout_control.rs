@@ -1052,3 +1052,64 @@ fn large_rodata_follows_a_moved_text() {
         );
     }
 }
+
+/// GNU ld 2.44 under `-z noseparate-code` maps the headers, the text and the
+/// read-only data with one R+X LOAD (`.text` at 0x4000b0, `.rodata` right
+/// after it), whatever `--rosegment` says; the last `-z [no]separate-code`
+/// wins. LLD 23, whose default that is, keeps a separate R LOAD unless
+/// `--no-rosegment`.
+#[test]
+fn noseparate_code_folds_read_only_data_into_the_text_as_gnu_ld_does() {
+    if !x86_64_host() {
+        return;
+    }
+    let mut t = TestDir::new();
+    bare(&mut t);
+    for (flavor, args, merged) in [
+        (&[][..], &["-z", "noseparate-code"][..], true),
+        (&[], &["-z", "noseparate-code", "--rosegment"], true),
+        (&[], &["-z", "noseparate-code", "-Ttext=0x100000"], true),
+        (&[], &["-z", "separate-code", "-z", "noseparate-code"], true),
+        (
+            &[],
+            &["-z", "noseparate-code", "-z", "separate-code"],
+            false,
+        ),
+        (&["-flavor", "gnu"], &["-z", "noseparate-code"], false),
+        (
+            &["-flavor", "gnu"],
+            &["-z", "noseparate-code", "--no-rosegment"],
+            true,
+        ),
+    ] {
+        let exe = t.path("nosep-out");
+        let out = Command::new(bald_executable())
+            .args(flavor)
+            .args(args)
+            .arg("-o")
+            .arg(&exe)
+            .arg(t.path("bare.o"))
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{args:?}: {}", stderr(&out));
+        assert_eq!(run(&exe).status.code(), Some(34), "{args:?}");
+        let l = loads(&exe);
+        let holder = |name: &str| {
+            let addr = section(&exe, name).addr;
+            l.iter()
+                .position(|load| load.vaddr <= addr && addr < load.vaddr + load.memsz)
+                .unwrap()
+        };
+        let rodata = holder(".rodata");
+        assert_eq!(
+            rodata == holder(".text"),
+            merged,
+            "{flavor:?} {args:?}: {l:x?}"
+        );
+        assert_eq!(
+            l[rodata].flags == "RE",
+            merged,
+            "{flavor:?} {args:?}: {l:x?}"
+        );
+    }
+}
