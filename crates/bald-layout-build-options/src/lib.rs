@@ -24,7 +24,8 @@ where
                 bald_layout_bin_names::SyntheticNotes::new(
                     opts.image.build_id.is_some(),
                     opts.image.package_metadata.is_some(),
-                    opts.image.memtag_mode.is_some(),
+                    // Only the older spelling writes a relocatable's note.
+                    opts.image.memtag.note_bits(false).is_some(),
                     opts.image.cet.ibt
                         || opts.image.cet.shstk
                         || opts.image.cet.lam_u48
@@ -70,9 +71,7 @@ pub fn bin_finish_options<'opts>(
         force_common: opts.script.force_common,
         sort_common: opts.script.sort_common,
         package_metadata: opts.image.package_metadata,
-        memtag_mode: opts.image.memtag_mode,
-        memtag_heap: opts.image.memtag_heap,
-        memtag_stack: opts.image.memtag_stack,
+        memtag: opts.image.memtag,
         cet: opts.image.cet,
         x86: matches!(
             opts.target.arch,
@@ -225,6 +224,7 @@ where
             pac_plt: opts.image.cet.pac_plt && opts.target.arch.is_aarch64(),
             retpoline_plt: opts.image.cet.retpoline_plt,
             spare_dynamic_tags: opts.dynamic.spare_dynamic_tags,
+            memtag: (opts.image.memtag).dynamic_tags(opts.target.arch.is_aarch64()),
             placed_sections: !opts.script.section_start.is_empty(),
         },
         script: opts.script.sections,

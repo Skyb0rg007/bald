@@ -1,7 +1,7 @@
 use super::{
     CommonState, DiagnosticsState, ElfDynamicState, ElfLayoutState, ElfLinkState, Magic,
-    OptimizationState, Result, bail, parse_hash_style, parse_memtag_mode, parse_section_address,
-    parse_section_start, parse_unresolved, read_remap_file,
+    OptimizationState, Result, bail, parse_hash_style, parse_section_address, parse_section_start,
+    parse_unresolved, read_remap_file,
 };
 
 pub(super) struct State<'state> {
@@ -107,20 +107,7 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
         "--no-gnu-unique" => state.elf_link.gnu_unique = false,
         "--use-android-relr-tags" => state.optimization.android_relr_tags = true,
         "--no-use-android-relr-tags" => state.optimization.android_relr_tags = false,
-        // --android-memtag-mode already emits LLD's legacy note; without a
-        // mode LLD treats this switch as a no-op too.
-        "--android-memtag-note" => {}
-        "--android-memtag-heap" => state.optimization.memtag_heap = true,
-        "--no-android-memtag-heap" => state.optimization.memtag_heap = false,
-        "--android-memtag-stack" => state.optimization.memtag_stack = true,
-        "--no-android-memtag-stack" => state.optimization.memtag_stack = false,
-        "--android-memtag-mode" => {
-            state.optimization.memtag_mode = Some(parse_memtag_mode(next(arg)?)?)
-        }
-        s if s.starts_with("--android-memtag-mode=") => {
-            state.optimization.memtag_mode =
-                Some(parse_memtag_mode(&s["--android-memtag-mode=".len()..])?)
-        }
+        s if state.optimization.memtag.long_option(s, || next(s))? => {}
         "--execute-only" => state.optimization.execute_only = true,
         "--no-execute-only" => state.optimization.execute_only = false,
         "--save-temps" | "-plugin-save-temps" | "--plugin-save-temps" => {

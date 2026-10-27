@@ -19,10 +19,11 @@ fn abi_tie_rank(name: &[u8], flags: u64, lld: bool) -> u8 {
         b".got" => 1,
         b".got2" => 2,
         b".toc" => 3,
-        // lld makes its property note after every input section and its
-        // build ID: last of the notes, so a glibc program's ABI tag and
-        // build ID share one PT_NOTE.
-        b".note.gnu.property" if lld => 1,
+        // lld makes its build ID, memtag, package and property notes after
+        // every input section, in that order: the property note last, so a
+        // glibc program's ABI tag and build ID share one PT_NOTE.
+        b".note.package" if lld => 1,
+        b".note.gnu.property" if lld => 2,
         _ => 0,
     }
 }

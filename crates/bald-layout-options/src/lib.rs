@@ -59,9 +59,7 @@ pub struct ImageOptions<'a> {
     /// A raw image (`--oformat binary` and the like): no headers are loaded,
     /// so the first section starts at the image base, as in GNU ld.
     pub headerless: bool,
-    pub memtag_mode: Option<bald_args_elf_formats::MemtagMode>,
-    pub memtag_heap: bool,
-    pub memtag_stack: bool,
+    pub memtag: bald_args_elf_formats::Memtag,
     pub cet: bald_args_elf::CetOptions,
     pub execute_only: bool,
     /// PT_GNU_STACK's p_memsz (`-z stack-size`), or no header (`-z nognustack`).

@@ -743,8 +743,19 @@ their own sections below.
   left shorter is padded with bitmap words that relocate nothing.
 - `--use-android-relr-tags` uses Android's pre-standard RELR tags and section
   type. `--android-memtag-mode=<sync|async|none>`, `--android-memtag-heap` and
-  `--android-memtag-stack` write `.note.android.memtag`, byte-identical to
-  lld's.
+  `--android-memtag-stack` (spellings LLD 23 no longer accepts) write
+  `.note.android.memtag` on their own. In ld.lld mode LLD 23's spellings
+  work as in LLD 23: `-z memtag-mode=<none|sync|async>` (last wins),
+  `-z memtag-heap` and `-z memtag-stack` give a dynamic AArch64 output
+  DT_AARCH64_MEMTAG_MODE (1 for async), `_HEAP` and `_STACK`, and with
+  `--android-memtag-note` (which a later `--no-android-memtag-note` does not
+  cancel) an AArch64 image, not a `-r` output, gets the note, byte-identical
+  to LLD's and placed after the build ID and before `.note.package`, as LLD
+  orders them. Without a mode (or with `none`) each switch is a warned no-op,
+  with LLD's wording. GNU ld 2.44 has no memory-tagging options, so
+  `-z memtag-*` stays an ignored keyword there. (LLD 23 crashes writing a
+  dynamic executable's tags; Bald writes them, and its shared libraries'
+  tags match LLD's.)
 
 ### Debug information
 

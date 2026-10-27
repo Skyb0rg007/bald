@@ -391,6 +391,8 @@ pub struct DynamicLayout {
     pub gnu_version_d_sec: Option<OutputSectionId>,
     /// Number of Dyn entries in .dynamic (including DT_NULL).
     pub dyn_count: u64,
+    /// DT_AARCH64_MEMTAG_MODE, HEAP and STACK values.
+    pub memtag: Option<[bool; 3]>,
 }
 
 /// Complete dynamic-link layout. Only created once both construction phases have succeeded.

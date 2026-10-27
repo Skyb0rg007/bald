@@ -642,12 +642,9 @@ pub struct OptimizationArgs {
     /// `--use-android-relr-tags`: spell the RELR tags the way Android's
     /// loader learned them, before the generic ABI adopted the feature.
     pub android_relr_tags: bool,
-    /// `--android-memtag-mode=<none|sync|async>` and the heap/stack
-    /// switches: the `.note.android.memtag` note that tells Android's loader
-    /// to run this program with memory tagging.
-    pub memtag_mode: Option<bald_args_elf_formats::MemtagMode>,
-    pub memtag_heap: bool,
-    pub memtag_stack: bool,
+    /// Memory tagging: Android's `.note.android.memtag` and AArch64's
+    /// DT_AARCH64_MEMTAG_* tags.
+    pub memtag: bald_args_elf_formats::Memtag,
     /// `--execute-only`: the text segment is executable and not readable.
     pub execute_only: bool,
     pub balanced_order: bald_balanced_order_types::BalancedOrder,
