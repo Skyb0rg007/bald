@@ -118,7 +118,12 @@ impl<'a> ExprParser for Parser<'a> {
         }
         // `sym = expr;` / `. = expr;`
         self.pos = save;
-        let name = self.optional_statement_name()?.unwrap_or_else(|| w.into());
+        let named = self.optional_statement_name()?;
+        if named.is_some() && !bald_script_parse_selectors::assignment_boundaries(self) {
+            self.pos = save;
+            return Ok(SecCommand::Input(self.input_item()?));
+        }
+        let name = named.unwrap_or_else(|| w.into());
         if let Some(a) = self.assign_rest(name, false, false)? {
             self.assignment_end()?;
             return Ok(SecCommand::Assign(a));
