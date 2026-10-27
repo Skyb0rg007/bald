@@ -218,8 +218,12 @@ fn loongarch_pcadd_pairs_reach_the_right_address_and_tls_slots() {
             } else {
                 ""
             };
+            // A +4 addend checks that the high relocation adds A. The psABI
+            // gives TLS_IE_PCADD_HI20 no A (GOT+IE-PC); `%ie_pcadd_hi20(val)`
+            // emits A = 0 and Bald refuses any other (F336), so IE uses 0.
+            let bias = if kind == "TLS_IE_" { 0 } else { 4 };
             let text = format!(
-                ".text\n.globl get\n.type get,@function\n{ty}\n.Lanchor:\nnop\nget:\n.reloc ., {PCADD_HI_STANDIN}, val+4\npcaddu12i $a0, 0\nnop\n.reloc ., {PCADD_LO_STANDIN}, .Lanchor+4\naddi.w $a0, $a0, 0\n.size get,.-get\n"
+                ".text\n.globl get\n.type get,@function\n{ty}\n.Lanchor:\nnop\nget:\n.reloc ., {PCADD_HI_STANDIN}, val+{bias}\npcaddu12i $a0, 0\nnop\n.reloc ., {PCADD_LO_STANDIN}, .Lanchor+4\naddi.w $a0, $a0, 0\n.size get,.-get\n"
             );
             let object = t.assembly("pcadd", &text);
             retype_relocations(&object, &[(71, high), (72, high + 1)]);
@@ -236,7 +240,7 @@ fn loongarch_pcadd_pairs_reach_the_right_address_and_tls_slots() {
                 .unwrap();
             assert!(out.status.success(), "{out:?}");
             for image in ["pcadd-bald", "pcadd-lld"] {
-                let slot = pcadd_target(&t, image).wrapping_sub(4);
+                let slot = pcadd_target(&t, image).wrapping_sub(bias);
                 let data = read_at_va(&t.path(image), slot, if kind.is_empty() { 4 } else { word });
                 let value = if data.len() == 4 {
                     u32::from_le_bytes(data.try_into().unwrap()) as u64
