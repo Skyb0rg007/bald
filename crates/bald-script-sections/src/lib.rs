@@ -37,8 +37,6 @@ pub enum SortKind {
     ByNameReverse,
     /// `SORT_BY_INIT_PRIORITY(REVERSE(...))`: highest priority number first.
     ByInitPriorityReverse,
-    /// Frontend-specific composed sort; interpreted by bald-script-sort-policy.
-    Composed(u8),
     ByNameReverseThenAlignment,
     ByAlignmentThenNameReverse,
     Lld {
@@ -74,9 +72,6 @@ pub struct InputSpec {
     pub sort: SortKind,
     /// Sort and SORT_NONE scope for each section pattern.
     pub pattern_sorts: Vec<(SortKind, bool)>,
-    /// `SORT_NONE(...)` around the section patterns: input order, which
-    /// `--sort-section` must leave alone.
-    pub sort_none: bool,
     /// `SORT(file)(...)`: how the files they come from are ordered.
     pub file_sort: FileSort,
     /// `INPUT_SECTION_FLAGS(...)`: flags an input section must have, and

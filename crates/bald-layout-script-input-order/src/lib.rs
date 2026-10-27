@@ -462,7 +462,6 @@ pub fn compare_sections(kind: SortKind, a: (&[u8], u64), b: (&[u8], u64)) -> std
     };
     match kind {
         SortKind::None => std::cmp::Ordering::Equal,
-        SortKind::Composed(code) => bald_script_sort_policy::compare(code, a, b),
         SortKind::ByName => by_name(false),
         SortKind::ByNameReverse => by_name(true),
         SortKind::ByAlignment | SortKind::ByAlignmentWithReverse => by_alignment(),

@@ -76,6 +76,18 @@ fn observe(image: &Path) -> String {
             );
         }
     }
+    // The order of contributions inside `.out`, when a case has one.
+    let dump = Command::new("objdump")
+        .args(["-s", "-j", ".out"])
+        .arg(image)
+        .output()
+        .unwrap();
+    for line in String::from_utf8_lossy(&dump.stdout).lines() {
+        if line.starts_with(' ') {
+            out += line;
+            out.push('\n');
+        }
+    }
     out
 }
 
@@ -198,4 +210,44 @@ fn input_prefix_clauses_keep_their_frontend_cardinality() {
             ("second filter before code", text, &["a.o"]),
         ],
     );
+}
+
+const SORTED: &str = ".text\n.globl _start\n_start: ret\n\
+    .section .data.b,\"aw\"\n.byte 0x12\n\
+    .section .data.a,\"aw\"\n.balign 4\n.byte 0x11\n\
+    .section .data.c,\"aw\"\n.balign 16\n.byte 0x13\n\
+    .section .data.a1,\"aw\"\n.balign 2\n.byte 0x14\n";
+const SORTED2: &str = ".section .data.a,\"aw\"\n.balign 8\n.byte 0x31\n\
+    .section .data.b,\"aw\"\n.balign 2\n.byte 0x32\n\
+    .section .data.0,\"aw\"\n.byte 0x33\n";
+
+#[test]
+fn sort_none_patterns_stay_unsorted_under_sort_section() {
+    if !elf_x86_64_host() || system_ld().is_none() {
+        return;
+    }
+    let mut t = TestDir::new();
+    t.obj("s1.s", SORTED, &[]);
+    t.obj("s2.s", SORTED2, &[]);
+    let case = |body: &str| {
+        format!(
+            "SECTIONS {{ .text 0x401000 : {{ *(.text) }} .out 0x500000 : {{ {body} }} \
+             /DISCARD/ : {{ *(.data.*) }} }}"
+        )
+    };
+    let leading = case("*(SORT_NONE(.data.a*) .data.c .data.0)");
+    let middle = case("*(.data.c SORT_NONE(.data.a*) .data.b)");
+    let sorted_first = case("*(SORT_BY_ALIGNMENT(.data.c) SORT_NONE(.data.a*) .data.b)");
+    let all_none = case("*(SORT_NONE(.data.*))");
+    for option in ["--sort-section=name", "--sort-section=alignment"] {
+        assert_cases(
+            &t,
+            &[
+                ("leading SORT_NONE", &leading, &[option, "s1.o", "s2.o"]),
+                ("middle SORT_NONE", &middle, &[option, "s1.o", "s2.o"]),
+                ("after a sort", &sorted_first, &[option, "s1.o", "s2.o"]),
+                ("only SORT_NONE", &all_none, &[option, "s1.o", "s2.o"]),
+            ],
+        );
+    }
 }

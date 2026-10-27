@@ -19,7 +19,7 @@ fn explicit_sort_none_survives_sort_section() {
 }
 
 #[test]
-fn mixed_sort_none_uses_gnu_default_but_lld_preserves_pattern_scope() {
+fn mixed_sort_none_patterns_stay_unsorted_in_both_frontends() {
     for lld in [false, true] {
         let mut sections = bald_script_parse::parse(
             "SECTIONS { .out : { *(SORT_NONE(.item.z) SORT_BY_NAME(.item.*)) } }",
@@ -35,14 +35,10 @@ fn mixed_sort_none_uses_gnu_default_but_lld_preserves_pattern_scope() {
         let SecCommand::Input(spec) = &output.body[0] else {
             panic!("input");
         };
-        assert_eq!(
-            spec.pattern_sorts[0].0,
-            if lld {
-                SortKind::None
-            } else {
-                SortKind::ByAlignment
-            }
-        );
+        // GNU's update_wild_statements leaves by_none alone; wild_sort then
+        // appends such sections at the tree's right end (checked against
+        // GNU ld 2.44 with --sort-section=alignment).
+        assert_eq!(spec.pattern_sorts[0].0, SortKind::None);
         assert_eq!(spec.pattern_sorts[1].0, SortKind::ByNameThenAlignment);
     }
 }

@@ -217,7 +217,6 @@ impl<'a> ExprParser for Parser<'a> {
             keep: false,
             sort: SortKind::None,
             pattern_sorts: Vec::new(),
-            sort_none: false,
             file_sort: FileSort::None,
             want_flags: 0,
             reject_flags: 0,
@@ -291,6 +290,8 @@ impl<'a> ExprParser for Parser<'a> {
         // `EXCLUDE_FILE(...)` inside the list applies to the pattern after it.
         let mut exclusions = Vec::new();
         let mut pending_exclusion = false;
+        // A sort around COMMON alone has no section pattern to carry it.
+        let mut common_sort = SortKind::None;
         let mut plain_start = 0;
         loop {
             self.skip_ws();
@@ -344,11 +345,6 @@ impl<'a> ExprParser for Parser<'a> {
                         return Err("GNU section sorting requires exactly one pattern".into());
                     }
                     let kind = bald_script_sort_policy::section(&chain, self.st.lld)?;
-                    spec.sort_none |= chain[0] == "SORT_NONE";
-                    if kind != SortKind::None {
-                        spec.sort = kind;
-                        self.st.spec_flags[InputSpecId::from_u32(rank).index()].1 = kind;
-                    }
                     let outer = std::mem::take(&mut exclusions);
                     for bald_script_parse_selectors::SortPattern {
                         name,
@@ -366,6 +362,7 @@ impl<'a> ExprParser for Parser<'a> {
                         let mut exclusions = outer.clone();
                         exclusions.extend(inner);
                         if name == "COMMON" {
+                            common_sort = kind;
                             spec.add_common(exclusions);
                         } else {
                             spec.add_pattern(
@@ -401,6 +398,12 @@ impl<'a> ExprParser for Parser<'a> {
                 }
             }
         }
+        // Per-pattern sorts are authoritative; derive the summary once.
+        spec.sort = match bald_script_sort_policy::summary(&spec.pattern_sorts) {
+            SortKind::None => common_sort,
+            kind => kind,
+        };
+        self.st.spec_flags[InputSpecId::from_u32(rank).index()].1 = spec.sort;
         spec.common |= spec
             .sections
             .iter()

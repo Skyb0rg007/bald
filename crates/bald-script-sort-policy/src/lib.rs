@@ -72,10 +72,6 @@ pub fn file(chain: &[String]) -> Result<FileSort, String> {
 /// Preserve original encounter order (or reverse it) when stable keys tie.
 pub fn tie(kind: SortKind, order: Ordering) -> Ordering {
     let reverse = match kind {
-        SortKind::Composed(code) => {
-            let (outer, inner) = (code & 7, (code >> 3) & 7);
-            code < 64 && outer != 1 && ((outer == 5) != (inner == 5))
-        }
         SortKind::Lld { outer, inner } => {
             outer != SectionOrder::None
                 && ((outer == SectionOrder::Reverse) != (inner == Some(SectionOrder::Reverse)))
@@ -95,70 +91,40 @@ fn operation(code: u8) -> SectionOrder {
     }
 }
 
-pub fn compare(code: u8, a: (&[u8], u64), b: (&[u8], u64)) -> Ordering {
-    let name = || a.0.cmp(b.0);
-    let align = || b.1.cmp(&a.1);
-    match code {
-        64 => return name().reverse().then_with(align),
-        65 => return align().then_with(|| name().reverse()),
-        66 => return align(),
-        _ => {}
-    }
-    let (outer, inner) = (code & 7, (code >> 3) & 7);
-    if outer == 1 {
-        return Ordering::Equal;
-    }
-    let key = |policy| match policy {
-        2 => name(),
-        3 => align(),
-        4 => priority(a.0).cmp(&priority(b.0)),
-        _ => Ordering::Equal,
-    };
-    if outer == inner {
-        return key(outer);
-    }
-    if outer == 5 {
-        key(inner).reverse()
-    } else {
-        key(outer).then_with(|| key(inner))
-    }
+/// The description-wide summary of its per-pattern sorts: the first sorted
+/// pattern's kind. Per-pattern entries stay authoritative; parsing and
+/// `--sort-section` both derive the summary here, after the last change.
+pub fn summary(pattern_sorts: &[(SortKind, bool)]) -> SortKind {
+    pattern_sorts
+        .iter()
+        .map(|&(kind, _)| kind)
+        .find(|kind| *kind != SortKind::None)
+        .unwrap_or(SortKind::None)
 }
 
-fn priority(name: &[u8]) -> i64 {
-    let Some(at) = name.iter().rposition(|&byte| byte == b'.') else {
-        return 65536;
-    };
-    let value = std::str::from_utf8(&name[at + 1..])
-        .ok()
-        .and_then(|digits| digits.parse::<i32>().ok());
-    match value {
-        Some(value) if at == 6 && (name.starts_with(b".ctors") || name.starts_with(b".dtors")) => {
-            65535 - i64::from(value)
-        }
-        value => i64::from(value.unwrap_or(65536)),
+/// `--sort-section` applied to one pattern's sort, as GNU's
+/// `update_wild_statements` (sorted kind plus reversed flag) and LLD's
+/// "command line is the inner sort" rule do. `SORT_NONE` patterns (`none`)
+/// are never changed by either frontend, whatever their neighbours are.
+pub fn with_command_line(kind: SortKind, none: bool, by_alignment: bool) -> SortKind {
+    if none {
+        return kind;
     }
-}
-
-pub fn command_line(kind: SortKind, alignment: bool) -> SortKind {
     match kind {
+        SortKind::None if by_alignment => SortKind::ByAlignment,
+        SortKind::None => SortKind::ByName,
         SortKind::Lld { outer, inner: None } if outer != SectionOrder::None => SortKind::Lld {
             outer,
-            inner: Some(if alignment {
+            inner: Some(if by_alignment {
                 SectionOrder::Alignment
             } else {
                 SectionOrder::Name
             }),
         },
-        SortKind::Composed(code) if code < 64 && code & 7 != 1 && code >> 3 == 0 => {
-            SortKind::Composed(code | ((if alignment { 3 } else { 2 }) << 3))
-        }
-        SortKind::Composed(64) => SortKind::ByNameReverseThenAlignment,
-        SortKind::Composed(65) => SortKind::ByAlignmentThenNameReverse,
-        SortKind::Composed(66) | SortKind::ByAlignmentWithReverse if !alignment => {
-            SortKind::ByAlignmentThenNameReverse
-        }
-        SortKind::Composed(66) => SortKind::ByAlignmentWithReverse,
-        SortKind::ByNameReverse if alignment => SortKind::ByNameReverseThenAlignment,
+        SortKind::ByName if by_alignment => SortKind::ByNameThenAlignment,
+        SortKind::ByAlignment if !by_alignment => SortKind::ByAlignmentThenName,
+        SortKind::ByAlignmentWithReverse if !by_alignment => SortKind::ByAlignmentThenNameReverse,
+        SortKind::ByNameReverse if by_alignment => SortKind::ByNameReverseThenAlignment,
         _ => kind,
     }
 }
