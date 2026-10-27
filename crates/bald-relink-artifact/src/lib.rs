@@ -140,7 +140,7 @@ pub fn after_publish(
     output: &Path,
     map: &Path,
     transaction: &bald_output_io::OutputTransaction,
-) -> anyhow::Result<()> {
+) {
     let cache_read = cache;
     if let Some(cache) = cache.cache_path() {
         let (cache, output, map) = (cache.to_owned(), output.to_owned(), map.to_owned());
@@ -157,9 +157,8 @@ pub fn after_publish(
             move || {
                 let _ = std::fs::remove_file(retract);
             },
-        )?;
+        );
     }
-    Ok(())
 }
 
 /// Recreate the map even if a build system deleted or edited its old copy.
@@ -171,5 +170,6 @@ pub fn replay(
     transaction: &bald_output_io::OutputTransaction,
 ) -> anyhow::Result<()> {
     bald_output_io::write_artifact(map, bytes, transaction)?;
-    after_publish(cache, output, map, transaction)
+    after_publish(cache, output, map, transaction);
+    Ok(())
 }

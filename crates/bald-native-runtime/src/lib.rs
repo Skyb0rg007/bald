@@ -669,21 +669,25 @@ fn run(
                 );
                 let outputs = output_transaction.paths();
                 // Only a committed generation may reach the cache below.
-                let completion = completion.and_then(|()| {
-                    bald_error::ResultExt::with_kind(
-                        output_transaction.commit(),
-                        ErrorKind::Environment,
-                    )
-                });
-                if let Err(error) = completion {
-                    bald_link_outcome::rollback_output_reporting(
-                        color,
-                        &output_transaction,
-                        redirect.as_ref(),
-                    );
-                    bald_link_outcome::disown_failed_commit(cache_handles.commit());
-                    return Err(error.into());
-                }
+                let committed = match completion {
+                    Ok(()) => output_transaction.commit().map_err(|failure| {
+                        let error = bald_error::categorize(ErrorKind::Environment, failure.error);
+                        (error, failure.transaction)
+                    }),
+                    Err(error) => Err((error, output_transaction)),
+                };
+                let committed = match committed {
+                    Ok(committed) => committed,
+                    Err((error, transaction)) => {
+                        bald_link_outcome::rollback_output_reporting(
+                            color,
+                            transaction,
+                            redirect.as_ref(),
+                        );
+                        bald_link_outcome::disown_failed_commit(cache_handles.commit());
+                        return Err(error.into());
+                    }
+                };
                 // Working files of earlier links of these outputs killed outright.
                 // Off the caller's path in the forked child; Windows asks the file
                 // system for matching names only.
@@ -693,7 +697,7 @@ fn run(
                 // Delete the renamed-aside previous output only after the parent
                 // is released: freeing its pages is expensive on kernels with
                 // init_on_free, and here it runs in the lingering child.
-                for p in output_transaction.take_superseded() {
+                for p in committed.take_superseded() {
                     bald_link_outcome::remove_file_after_success(&p);
                 }
                 // rustc deletes its output before every link; the next relink
@@ -745,7 +749,7 @@ fn run(
             Err(error) => {
                 bald_link_outcome::rollback_output_reporting(
                     color,
-                    &output_transaction,
+                    output_transaction,
                     redirect.as_ref(),
                 );
                 bald_link_outcome::disown_failed_commit(cache_handles.commit());
@@ -763,12 +767,20 @@ fn run(
                     elf_input,
                 ) {
                     bald_link_outcome::report_boundary_error(color, ErrorKind::Environment, side);
-                    bald_link_outcome::rollback_output_reporting(color, &report_transaction, None);
-                } else if let Err(error) = report_transaction.commit() {
-                    bald_link_outcome::report_boundary_error(color, ErrorKind::Environment, error);
+                    bald_link_outcome::rollback_output_reporting(color, report_transaction, None);
                 } else {
-                    for path in report_transaction.take_superseded() {
-                        bald_link_outcome::remove_file_after_success(&path);
+                    match report_transaction.commit() {
+                        // The dropped transaction rolls back.
+                        Err(failure) => bald_link_outcome::report_boundary_error(
+                            color,
+                            ErrorKind::Environment,
+                            failure.error,
+                        ),
+                        Ok(committed) => {
+                            for path in committed.take_superseded() {
+                                bald_link_outcome::remove_file_after_success(&path);
+                            }
+                        }
                     }
                 }
                 return Err(error.into());

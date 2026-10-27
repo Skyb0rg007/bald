@@ -99,8 +99,7 @@ pub fn link<'arg: 'link, 'link>(
             &args.common.output,
             map,
             output_transaction,
-        )
-        .with_kind(ErrorKind::InternalInvariant)?;
+        );
     }
     result
 }

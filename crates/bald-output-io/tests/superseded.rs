@@ -9,7 +9,7 @@ fn cleanup_leaves_replaced_predecessors_alone() {
         std::fs::write(&output, b"old").unwrap();
         let transaction = OutputTransaction::default();
         write_artifact(&output, b"new", &transaction).unwrap();
-        transaction.commit().unwrap();
+        let committed = transaction.commit().unwrap();
         let backup = std::fs::read_dir(directory.path())
             .unwrap()
             .map(|e| e.unwrap().path())
@@ -19,14 +19,13 @@ fn cleanup_leaves_replaced_predecessors_alone() {
             std::fs::rename(&backup, directory.path().join("saved")).unwrap();
             std::fs::write(&backup, b"unrelated").unwrap();
         }
-        let pending = transaction.take_superseded();
+        let pending = committed.take_superseded();
         assert_eq!(pending.is_empty(), replace);
         if replace {
             assert_eq!(std::fs::read(&backup).unwrap(), b"unrelated");
         } else {
             assert_eq!(pending, [backup]);
         }
-        assert!(transaction.take_superseded().is_empty());
         assert_eq!(std::fs::read(&output).unwrap(), b"new");
     }
 }
