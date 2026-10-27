@@ -663,10 +663,10 @@ pub struct LldSegments {
     /// segment. `--no-rosegment` lets a read-only section join an
     /// executable one, and the reverse.
     pub rosegment: bool,
-    /// lld's `-z relro` for a script without `DATA_SEGMENT_RELRO_END` or
-    /// `PHDRS`, as `Some(-z now)`: the RELRO sections (lld's
-    /// `isRelroSection`) make the PT_GNU_RELRO, and the first section after
-    /// them starts a LOAD.
+    /// lld's `-z relro` for a script without `PHDRS`, as `Some(-z now)`: the
+    /// RELRO sections (lld's `isRelroSection`, `.relro_padding` after a
+    /// `DATA_SEGMENT_RELRO_END`) make the PT_GNU_RELRO, and the first section
+    /// after them starts a LOAD.
     pub relro: Option<bool>,
 }
 

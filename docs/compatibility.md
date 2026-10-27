@@ -1059,7 +1059,9 @@ their own sections below.
 
 - `-N`/`--omagic` and `-n`/`--nmagic` produce a single LOAD segment (`-n`
   page-aligns data; `-N` packs it after text).
-- `--no-rosegment` merges read-only data into the executable segment.
+- `--no-rosegment` merges read-only data into the executable segment; a
+  LOAD with no code in it (the headers and notes ahead of a moved text)
+  stays read-only, as in GNU ld and lld.
 - `-z nosectionheader` omits section headers.
 - `--spare-program-headers=N` reserves PT_NULL entries.
 - `--unique=PATTERN` gives each matching input section its own output

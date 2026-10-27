@@ -38,6 +38,9 @@ pub struct SegmentPolicy<'a> {
     pub script: &'a Sections,
     /// The `MEMORY` regions: ld starts a new segment where the region changes.
     pub regions: &'a [bald_script_symbol_types::snapshots::Region],
+    /// Where `DATA_SEGMENT_RELRO_END` took `.` (from, to): run as ld.lld,
+    /// its `.relro_padding` fills that, a RELRO section of its own.
+    pub relro_padding: Option<(u64, u64)>,
 }
 
 fn is_tbss(o: &OutputSection) -> bool {
@@ -104,12 +107,17 @@ pub fn layout(
     let mut last: Option<(u64, u64, u64, bool)> = None; // (lma, vma, size, loaded)
     let lld_relro = policy.rules.lld.and_then(|lld| lld.relro);
     let mut relro = relro::Run::default();
+    let mut padding = policy.relro_padding.filter(|&(from, to)| from < to);
     let region_of = |address: u64| {
         (policy.regions.iter()).position(|r| address >= r.origin && address - r.origin < r.length)
     };
     for &(position, s) in &sections {
         let o = &outsecs[s];
         let loaded = !o.is_nobits() || o.flags & SHF_TLS != 0;
+        if let Some((from, to)) = padding.filter(|&(from, _)| o.addr >= from) {
+            relro.pad(from, to);
+            padding = None;
+        }
         let relro_end = match lld_relro {
             Some(now) => relro.step(o, now),
             None => false,
@@ -172,6 +180,9 @@ pub fn layout(
         if let Some(group) = groups.last_mut() {
             group.push((position, s));
         }
+    }
+    if let Some((from, to)) = padding {
+        relro.pad(from, to);
     }
     let declared = !policy.script.phdrs().is_empty();
     if declared {

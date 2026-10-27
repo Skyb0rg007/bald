@@ -72,6 +72,14 @@ fn eval_segment(e: &Expr, env: &dyn Env) -> Result<u64, bald_error::Diagnostic> 
                 eval::eval_absolute(off, env)?,
                 eval::eval_absolute(exp, env)?,
             );
+            if env.lld() {
+                // lld ignores both operands: `.` to the next maximum page,
+                // which its `.relro_padding` reaches first under -z relro.
+                let (dot, page) = (env.dot(), env.max_page_size().max(1));
+                let end = dot.wrapping_add(page - 1) & !(page - 1);
+                env.note_relro_end(dot, end, dot);
+                return Ok(end);
+            }
             if !env.relro_enabled() {
                 return Ok(exp);
             }

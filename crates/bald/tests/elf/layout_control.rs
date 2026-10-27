@@ -1113,3 +1113,57 @@ fn noseparate_code_folds_read_only_data_into_the_text_as_gnu_ld_does() {
         );
     }
 }
+
+/// Exits 34 after reading `.text`, `.rodata` and a note, which ranks ahead of
+/// the text with the headers.
+const NOTED: &str = ".globl _start\n.text\n_start:\n\
+    mov ro(%rip), %rdi\n add nt(%rip), %rdi\n mov $60, %eax\n syscall\n\
+    .section .rodata,\"a\"\nro: .quad 30\n\
+    .section .note.test,\"a\",@note\nnt: .quad 4\n";
+
+/// Without a read-only segment only what shares a LOAD with code becomes
+/// executable. GNU ld 2.44 under `-z noseparate-code -Ttext=ADDR` leaves the
+/// headers and a note ahead of the text in an R LOAD of their own (at the
+/// image base, or stray there when the text moves below it) while `.rodata`
+/// joins the R+X text; lld's `--no-rosegment` likewise ORs only its members'
+/// permissions into a LOAD.
+#[test]
+fn read_only_loads_without_code_stay_non_executable() {
+    if !x86_64_host() {
+        return;
+    }
+    let mut t = TestDir::new();
+    t.compile("noted.s", NOTED, &[]);
+    for (flavor, args) in [
+        (&[][..], &["-z", "noseparate-code", "-Ttext=0x100000"][..]),
+        (&[], &["-z", "noseparate-code", "-Ttext=0x800000"]),
+        (&[], &["--no-rosegment", "-Ttext=0x800000"]),
+        (&["-flavor", "gnu"], &["--no-rosegment", "-Ttext=0x800000"]),
+    ] {
+        let exe = t.path("noted-out");
+        let out = Command::new(bald_executable())
+            .args(flavor)
+            .args(args)
+            .arg("-o")
+            .arg(&exe)
+            .arg(t.path("noted.o"))
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{args:?}: {}", stderr(&out));
+        assert_eq!(run(&exe).status.code(), Some(34), "{args:?}");
+        let l = loads(&exe);
+        let holder = |name: &str| {
+            let addr = section(&exe, name).addr;
+            l.iter()
+                .find(|load| load.vaddr <= addr && addr < load.vaddr + load.memsz)
+                .unwrap()
+        };
+        assert_eq!(
+            holder(".note.test").flags,
+            "R",
+            "{flavor:?} {args:?}: {l:x?}"
+        );
+        assert_eq!(holder(".text").flags, "RE", "{flavor:?} {args:?}: {l:x?}");
+        assert_eq!(holder(".rodata").flags, "RE", "{flavor:?} {args:?}: {l:x?}");
+    }
+}
