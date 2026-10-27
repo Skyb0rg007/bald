@@ -168,6 +168,23 @@ fn both_size_widths_and_signed_addends_survive_provider_extent_edits() {
             "provider.o",
             "ref.o",
         ];
+        // SIZE32 uses signed bounds only in LLD. Preserve the negative-addend
+        // extent regression through that frontend, and assert GNU's refusal.
+        let lld = dir.join(format!("ld.lld{}", std::env::consts::EXE_SUFFIX));
+        bald_test_support_base::fs::make_file_link(bald_test_support_base::bald_executable(), &lld)
+            .unwrap();
+        let lld_link = |fresh: bool| {
+            checked(
+                Command::new(&lld)
+                    .current_dir(dir)
+                    .args(args)
+                    .args(["-o", if fresh { "scratch/out" } else { "out" }])
+                    .env(
+                        "BALD_CACHE",
+                        bald_test_support_incremental::cache(dir, fresh),
+                    ),
+            )
+        };
         for size in [8u64, 0, 32, 1, 8] {
             compile(
                 dir,
@@ -178,8 +195,31 @@ fn both_size_widths_and_signed_addends_survive_provider_extent_edits() {
                 ),
                 false,
             );
-            link(dir, &args, false);
-            fresh_equal(dir, &args);
+            let gnu = Command::new(bald_test_support_base::bald_executable())
+                .current_dir(dir)
+                .args(args)
+                .args(["-o", "gnu-out"])
+                .env("BALD_CACHE", "0")
+                .output()
+                .unwrap();
+            assert_eq!(
+                gnu.status.success(),
+                size >= 3,
+                "size={size}: {}",
+                String::from_utf8_lossy(&gnu.stderr)
+            );
+            if size < 3 {
+                assert!(
+                    String::from_utf8_lossy(&gnu.stderr)
+                        .contains("out of range for R_X86_64_SIZE32")
+                );
+            }
+            lld_link(false);
+            lld_link(true);
+            assert_eq!(
+                std::fs::read(dir.join("out")).unwrap(),
+                std::fs::read(dir.join("scratch/out")).unwrap()
+            );
             let bytes = std::fs::read(dir.join("out")).unwrap();
             let view = bald_elf64_view::Elf64View::parse(&bytes).unwrap();
             let section = (0..view.section_count())
@@ -198,7 +238,7 @@ fn both_size_widths_and_signed_addends_survive_provider_extent_edits() {
                 u32::from_le_bytes(bytes[at + 8..at + 12].try_into().unwrap()),
                 (size as u32).wrapping_sub(3)
             );
-            assert!(link(dir, &args, false).contains("null-link:"));
+            assert!(lld_link(false).contains("null-link:"));
         }
     }
 }
