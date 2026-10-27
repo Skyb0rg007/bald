@@ -278,6 +278,25 @@ impl T {
             .output()
             .expect("run bald")
     }
+    /// bald run as ld.lld, for comparing with lld: run as ld it writes
+    /// GNU ld's program headers (no PT_PHDR in a library, PT_GNU_STACK
+    /// aligned to 16).
+    fn bald_lld_ok(&self, args: &[&str], objs: &[PathBuf], out: &str) -> PathBuf {
+        let program = self.path("ld.lld");
+        if !program.exists() {
+            std::os::unix::fs::symlink(env!("CARGO_BIN_EXE_bald"), &program).unwrap();
+        }
+        let o = Command::new(program)
+            .args(["--no-fork", "-m", "elf32lriscv"])
+            .args(args)
+            .args(objs)
+            .arg("-o")
+            .arg(self.path(out))
+            .output()
+            .expect("run bald as ld.lld");
+        assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+        self.path(out)
+    }
     fn bald_ok(&self, args: &[&str], objs: &[PathBuf], out: &str) -> PathBuf {
         let o = self.bald(args, objs, out);
         assert!(
@@ -586,10 +605,10 @@ fn shared_library_matches_lld() {
         let lib = vec![t.cc("lib", LIB_C, target, dialect)];
         let libc = t.tls_libc(target);
         let inputs = [lib, vec![libc]].concat();
-        let ours = t.bald_ok(&["-shared", "-soname", "libt.so"], &inputs, "bald.so");
+        let ours = t.bald_lld_ok(&["-shared", "-soname", "libt.so"], &inputs, "bald.so");
         let theirs = t.lld_ok(&["-shared", "-soname", "libt.so"], &inputs, "lld.so");
         assert_eq!(
-            dynamic_shape(&ours, "0x10"),
+            dynamic_shape(&ours, "0"),
             dynamic_shape(&theirs, "0"),
             "desc={desc}"
         );
@@ -690,15 +709,12 @@ fn dynamic_executable_plt_and_tls() {
     // Its lazy slot starts at PLT0.
     assert_eq!(u64::from(word_at(&exe, got_plt + 8)), plt);
     // Same shape as lld's for the shared library link.
-    let lld_so = {
-        let lib = t.path("lib.o");
-        t.lld_ok(
-            &["-shared", "-soname", "libt.so"],
-            &[lib, t.path("libc.so")],
-            "lld-libt.so",
-        )
-    };
+    let (lib, libc) = (t.path("lib.o"), t.path("libc.so"));
+    let args = ["-shared", "-soname", "libt.so"];
+    let lld_so = t.lld_ok(&args, &[lib.clone(), libc.clone()], "lld-libt.so");
+    let ours = t.bald_lld_ok(&args, &[lib, libc], "bald-lld-libt.so");
     assert_eq!(dynamic_shape(&so, "0x10"), dynamic_shape(&lld_so, "0"));
+    assert_eq!(dynamic_shape(&ours, "0"), dynamic_shape(&lld_so, "0"));
 }
 
 #[test]

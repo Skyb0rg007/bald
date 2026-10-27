@@ -69,6 +69,8 @@ pub struct PreparedImage {
     pub page: u64,
     pub note_groups: Vec<(usize, usize, u64)>,
     pub one_segment: bool,
+    /// The image has a PT_PHDR when a LOAD maps its headers.
+    pub phdr: bool,
     pub phnum: u64,
     pub spare_program_headers: u64,
     pub segments: Vec<Segment>,
