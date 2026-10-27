@@ -1955,7 +1955,7 @@ fn load_config_common_implib_and_sysroot_options() {
         args.insert(0, "/entry:main");
         let (image, _) = link("aligned.exe", &args, &[&commons]);
         let sections = readobj(&["--sections"], &image);
-        let bss = sections.split("Name: .bss").nth(1).unwrap();
+        let bss = sections.split("Name: .data").nth(1).unwrap();
         let size = bss.split("VirtualSize:").nth(1).unwrap();
         hex(size.split_whitespace().next().unwrap())
     };

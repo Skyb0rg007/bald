@@ -3,7 +3,8 @@
 //! `.drectve` bare tokens, `LINK`/`_LINK_` and `/lib`.
 
 use bald_test_support_pe::pe::{
-    P, bald, bald_as_lld_link, pe_data_directory, pe_section, readobj, run, run_err, stderr, tools,
+    P, bald, bald_as_lld_link, lld_link, pe_data_directory, pe_has_section, pe_section, readobj,
+    run, run_err, stderr, tools,
 };
 use std::path::Path;
 
@@ -63,10 +64,18 @@ fn input_edata_is_the_export_table_in_both_personalities() {
     // lld-link warns when an input `.edata` overrides exports.
     assert!(stderr(&output).contains("literal .edata sections override exports"));
     assert_eq!(exports(&dll), ["only"]);
-    let (rva, bytes) = pe_section(&dll, b".edata");
-    let (directory, size) = pe_data_directory(&dll, 0);
-    assert_eq!(u64::from(directory), rva);
-    assert!(size >= 0x28 && size as usize <= bytes.len(), "{size:#x}");
+    let reference = t.path("reference.dll");
+    run(lld_link("_DllMainCRTStartup", &reference)
+        .args(["/dll", "/noentry", "/export:g"])
+        .arg(&object));
+    for image in [&dll, &reference] {
+        assert_eq!(exports(image), ["only"]);
+        assert!(!pe_has_section(image, b".edata"));
+        let (rva, bytes) = pe_section(image, b".rdata");
+        let (directory, size) = pe_data_directory(image, 0);
+        assert!(u64::from(directory) >= rva && size >= 0x28);
+        assert!(u64::from(directory) - rva + u64::from(size) <= bytes.len() as u64);
+    }
     // GNU ld takes the input table too, instead of auto-exporting.
     let gnu = t.path("gnu.dll");
     run(bald("_DllMainCRTStartup", &gnu)
@@ -115,19 +124,27 @@ counter: .long 0
         .args(["/dll", "/noentry", "/section:.data,RWS"])
         .arg(format!("/out:{}", dll.display()))
         .arg(&object));
-    let sections = readobj(&["--sections"], &dll);
-    for name in [".data", ".bss"] {
-        let header = sections
-            .split("Section {")
-            .find(|block| block.contains(&format!("Name: {name} ")))
-            .unwrap_or_else(|| panic!("{name} missing:\n{sections}"));
-        assert_eq!(
-            header.contains("IMAGE_SCN_MEM_SHARED"),
-            name == ".data",
-            "{name}:\n{header}"
-        );
-        assert!(header.contains("IMAGE_SCN_MEM_READ"), "{name}:\n{header}");
-        assert!(header.contains("IMAGE_SCN_MEM_WRITE"), "{name}:\n{header}");
+    let reference = t.path("reference.dll");
+    run(lld_link("_DllMainCRTStartup", &reference)
+        .args(["/dll", "/noentry", "/section:.data,RWS"])
+        .arg(&object));
+    for image in [&dll, &reference] {
+        let sections = readobj(&["--sections"], image);
+        for name in [".data", ".bss"] {
+            let header = sections
+                .split("Section {")
+                .find(|block| block.contains(&format!("Name: {name} ")))
+                .unwrap();
+            assert_eq!(
+                header.contains("IMAGE_SCN_MEM_SHARED"),
+                name == ".data",
+                "{}: {header}",
+                image.display()
+            );
+            assert!(header.contains("IMAGE_SCN_MEM_READ"), "{header}");
+            assert!(header.contains("IMAGE_SCN_MEM_WRITE"), "{header}");
+        }
+        assert_eq!(&pe_section(image, b".data").1[..4], &[5, 0, 0, 0]);
     }
 }
 
