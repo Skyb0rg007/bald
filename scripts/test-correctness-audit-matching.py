@@ -99,6 +99,7 @@ def cpp_matching(directory, mode, cases):
 
 
 LLVM = [
+    ('_Z1fIcTk1DIlEiEvT_T0_', 'void f<char, int>(char, int)'),
     ('_Z1fIiEvDTqufp_fp_fp_E', 'void f<int>(decltype(fp ? fp : fp))'),
     ('_Z1fIiEvDTszfp_E', 'void f<int>(decltype(sizeof (fp)))'),
     ('_Z1fIiEvDTcvlfp_E', 'void f<int>(decltype((long)(fp)))'),

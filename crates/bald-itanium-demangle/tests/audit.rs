@@ -24,6 +24,7 @@ fn llvm_parser_and_printer_follow_their_own_policies() {
         ("_Z1fILebfff0000000000000000EEvv", "void f<-nanL>()"),
         ("_Z3foov.HOT.foo", "foo() (.HOT.foo)"),
         ("_Z3foov.", "foo() (.)"),
+        ("_Z1fIcTk1DIlEiEvT_T0_", "void f<char, int>(char, int)"),
         ("_Z6myfuncRDB8_S0_", "myfunc(_BitInt(8)&, _BitInt(8)&)"),
         ("_ZN1DCI21CIiEET_", "D::D(int)"),
         (

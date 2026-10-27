@@ -147,7 +147,9 @@ fn template_parm_inner(p: &mut Parser<'_>, register: bool) -> R<Option<Id>> {
         }
         let hold = p.context.incomplete;
         p.context.incomplete = true;
+        let tagging = std::mem::replace(&mut p.tagging, false);
         let constraint = p.name();
+        p.tagging = tagging;
         p.context.incomplete = hold;
         constraint?;
     }
