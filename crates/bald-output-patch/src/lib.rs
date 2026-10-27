@@ -340,11 +340,7 @@ pub fn write_elf_headers(
         p_paddr: 0,
         p_filesz: 0,
         p_memsz: size,
-        p_align: if !layout.lld && arch == Arch::X86_64 {
-            16
-        } else {
-            0
-        },
+        p_align: gnu_stack_align(arch, layout.lld),
     }));
     // A segment that describes sections inside a LOAD is loaded where they
     // are: its p_paddr follows the LOAD's, which a script's AT can move.
@@ -386,6 +382,36 @@ pub fn write_elf_headers(
         layout.phnum,
         &phdrs,
     )
+}
+
+/// PT_GNU_STACK's p_align: BFD's `elf_backend_stack_align`, 16 unless a
+/// backend says otherwise (SH: 8); lld writes 0.
+pub fn gnu_stack_align(arch: Arch, lld: bool) -> u64 {
+    if lld {
+        return 0;
+    }
+    match arch {
+        Arch::Sh4 | Arch::Sh4Be => 8,
+        Arch::X86_64
+        | Arch::X86
+        | Arch::Aarch64
+        | Arch::Aarch64Be
+        | Arch::Arm
+        | Arch::ArmBe
+        | Arch::Riscv64
+        | Arch::Riscv64Be
+        | Arch::Riscv32
+        | Arch::Riscv32Be
+        | Arch::LoongArch64
+        | Arch::LoongArch32
+        | Arch::Ppc64
+        | Arch::Ppc64Be
+        | Arch::Ppc64V1
+        | Arch::Ppc32
+        | Arch::S390x
+        | Arch::Sparc64
+        | Arch::M68k => 16,
+    }
 }
 
 /// A read-only segment whose file and memory images are the same size.
