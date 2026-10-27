@@ -283,10 +283,9 @@ fn unknown_sizes_become_dynamic_size_relocations() {
     }
 }
 
-/// lld's range for SIZE32 is a signed 32-bit value (GNU ld's is unsigned):
-/// a size past 2 GiB is refused, a negative sum is kept.
+/// SIZE32 uses unsigned GNU bounds and signed LLD bounds.
 #[test]
-fn size32_out_of_signed_range_is_refused() {
+fn size32_bounds_follow_the_driver_personality() {
     if !elf_x86_64_host() {
         eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
         return;
@@ -298,30 +297,36 @@ fn size32_out_of_signed_range_is_refused() {
          .long zero@SIZE-1\n.long zero@SIZE-0x80000000\n.globl _start\n_start:\n",
         &[],
     );
-    output_ok(
-        Command::new(bald_executable())
-            .arg("-o")
-            .arg(t.path("fits"))
-            .arg(&fits),
-        "negative SIZE32",
-    );
     let big = t.obj(
         "big.s",
         ".data\n.globl big\n.type big,@object\n.size big, 0x80000000\nbig: .byte 0\n\
          .long big@SIZE\n.globl _start\n_start:\n",
         &[],
     );
-    let refused = Command::new(bald_executable())
-        .arg("-o")
-        .arg(t.path("big"))
-        .arg(&big)
-        .output()
-        .unwrap();
-    let stderr = String::from_utf8_lossy(&refused.stderr);
-    assert!(
-        !refused.status.success() && stderr.contains("out of range for R_X86_64_SIZE32"),
-        "{stderr}"
-    );
+    let lld = t.path("ld.lld");
+    bald_test_support_base::fs::make_file_link(bald_executable(), &lld).unwrap();
+    for (linker, signed) in [(bald_executable(), false), (lld, true)] {
+        for (object, accepted) in [(&fits, signed), (&big, !signed)] {
+            let out = Command::new(&linker)
+                .arg("-o")
+                .arg(t.path("out"))
+                .arg(object)
+                .output()
+                .unwrap();
+            let stderr = String::from_utf8_lossy(&out.stderr);
+            assert_eq!(
+                out.status.success(),
+                accepted,
+                "{linker:?} {object:?}: {stderr}"
+            );
+            if !accepted {
+                assert!(
+                    stderr.contains("out of range for R_X86_64_SIZE32"),
+                    "{stderr}"
+                );
+            }
+        }
+    }
 }
 
 fn sym_value(image: &Path, name: &str) -> u64 {
