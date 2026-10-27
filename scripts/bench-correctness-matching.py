@@ -4,9 +4,9 @@
 4096 simple Itanium symbols exercise GNU/LLVM extern-C++ matching and PE
 /lldmap demangling. Each cell alternates baseline/candidate order, validates
 output bytes and symbol identities, and gates median instructions:u at 1.01.
-Cold disables Bald reuse; filesystem pages are warmed. Binaries are snapshotted
-by hard link (copy across filesystems) before measurement so later builds cannot
-silently replace the measured artifact.
+Cold disables Bald reuse; filesystem pages are warmed. Binaries are copied
+before measurement so snapshots cannot alter source executable ctime or be
+silently replaced by later builds.
 """
 import argparse
 from datetime import datetime, timezone
@@ -157,10 +157,9 @@ def main():
             snapshot.parent.mkdir(parents=True, exist_ok=True)
             if snapshot.exists():
                 snapshot.unlink()
-            try:
-                os.link(source, snapshot)
-            except OSError:
-                shutil.copy2(source, snapshot)
+            # Creating a hard link changes the source inode ctime, which
+            # correctly invalidates caches in concurrent shipping replays.
+            shutil.copy2(source, snapshot)
             report['binaries'][arm][binary] = {'source': str(source), 'path': str(snapshot),
                                              'sha256': digest(snapshot), 'size': snapshot.stat().st_size}
     save()
