@@ -6,3 +6,4 @@ pub mod relocate;
 pub mod unwind;
 
 mod source;
+pub mod weak;

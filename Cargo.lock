@@ -6715,6 +6715,7 @@ dependencies = [
  "bald-macho-unwind-write",
  "memmap2",
  "rustc-hash",
+ "tempfile",
 ]
 
 [[package]]

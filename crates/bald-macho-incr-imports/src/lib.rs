@@ -316,6 +316,22 @@ fn exports(
     })
 }
 
+fn loader_weak_exports(
+    context: &InputContext<'_>,
+    image: &OutputImage,
+    search: &DylibSearch<'_>,
+) -> Result<Vec<Vec<u8>>, String> {
+    let Some(loader) = search.loader else {
+        return Ok(Vec::new());
+    };
+    let bytes = bald_input_load::mmap_input(context, loader).map_err(|error| error.to_string())?;
+    let (arch, subtype) = target(image);
+    let library =
+        bald_macho_dylib::parse_loader_bytes("bundle loader", bytes, arch.cputype(), Some(subtype))
+            .map_err(|error| error.to_string())?;
+    Ok(library.weak_exports)
+}
+
 /// Weak identities in loaded dylibs and their re-exports, as a full link sees them.
 pub fn weak_exports(
     context: &InputContext<'_>,
@@ -324,20 +340,9 @@ pub fn weak_exports(
 ) -> Result<FxHashSet<Vec<u8>>, String> {
     let mut queue = image.dylibs.clone();
     let mut seen = FxHashSet::default();
-    let mut weak = FxHashSet::default();
-    if let Some(loader) = search.loader {
-        let bytes =
-            bald_input_load::mmap_input(context, loader).map_err(|error| error.to_string())?;
-        let (arch, subtype) = target(image);
-        let library = bald_macho_dylib::parse_loader_bytes(
-            "bundle loader",
-            bytes,
-            arch.cputype(),
-            Some(subtype),
-        )
-        .map_err(|error| error.to_string())?;
-        weak.extend(library.weak_exports);
-    }
+    let mut weak: FxHashSet<_> = loader_weak_exports(context, image, search)?
+        .into_iter()
+        .collect();
     while let Some(install) = queue.pop() {
         if !seen.insert(install.clone()) {
             continue;
@@ -346,6 +351,54 @@ pub fn weak_exports(
             .ok_or_else(|| format!("{install} cannot be read"))?;
         weak.extend(dylib.weak_exports);
         queue.extend(dylib.reexported);
+    }
+    Ok(weak)
+}
+
+/// Imported weak definitions selected by the same per-provider view as a full link.
+pub fn imported_weak(
+    context: &InputContext<'_>,
+    image: &OutputImage,
+    search: &DylibSearch<'_>,
+    fixups: &[(u64, Fixup)],
+) -> Result<FxHashSet<Vec<u8>>, String> {
+    let imports: Vec<_> = fixups
+        .iter()
+        .filter_map(|(_, fixup)| match fixup {
+            Fixup::Bind { name, ordinal, .. } => Some((name.as_slice(), *ordinal)),
+            Fixup::Rebase { .. } => None,
+        })
+        .collect();
+    let needed: FxHashSet<_> = imports.iter().map(|&(name, _)| name).collect();
+    let mut weak = FxHashSet::default();
+    for (index, install) in image.dylibs.iter().enumerate() {
+        if !imports
+            .iter()
+            .any(|&(_, ordinal)| ordinal < 0 || ordinal == index as i64 + 1)
+        {
+            continue;
+        }
+        let library = exports(target(image), context, search, install, &needed)
+            .ok_or_else(|| format!("{install} cannot be read"))?;
+        weak.extend(
+            imports
+                .iter()
+                .filter(|&&(name, ordinal)| {
+                    (ordinal < 0 || ordinal == index as i64 + 1) && library.weak.contains(name)
+                })
+                .map(|&(name, _)| name.to_vec()),
+        );
+    }
+    if search.loader.is_some() && imports.iter().any(|&(_, ordinal)| ordinal == -1) {
+        let all: FxHashSet<_> = loader_weak_exports(context, image, search)?
+            .into_iter()
+            .collect();
+        weak.extend(
+            imports
+                .iter()
+                .filter(|&&(name, ordinal)| ordinal == -1 && all.contains(name))
+                .map(|&(name, _)| name.to_vec()),
+        );
     }
     Ok(weak)
 }

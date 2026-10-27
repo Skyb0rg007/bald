@@ -64,7 +64,13 @@ pub fn decode_rebases(stream: &[u8]) -> Option<Vec<(u8, u64)>> {
 
 /// Every bound location, with its import.
 pub fn decode_binds(stream: &[u8]) -> Option<Vec<Bind>> {
+    decode_weak_binds(stream).map(|(binds, _)| binds)
+}
+
+/// Decode locations and non-weak-definition notifications without losing either.
+pub fn decode_weak_binds(stream: &[u8]) -> Option<(Vec<Bind>, Vec<Vec<u8>>)> {
     let mut out = Vec::new();
+    let mut definitions = Vec::new();
     let (mut at, mut segment, mut offset) = (0, 0u8, 0u64);
     let (mut ordinal, mut name, mut addend, mut weak) = (0i64, Vec::new(), 0i64, false);
     let mut bind =
@@ -98,6 +104,9 @@ pub fn decode_binds(stream: &[u8]) -> Option<Vec<Bind>> {
                 weak = immediate & 1 != 0;
                 let end = at + stream[at..].iter().position(|&byte| byte == 0)?;
                 name = stream[at..end].to_vec();
+                if immediate & 8 != 0 {
+                    definitions.push(name.clone());
+                }
                 at = end + 1;
             }
             0x50 => {}
@@ -129,29 +138,7 @@ pub fn decode_binds(stream: &[u8]) -> Option<Vec<Bind>> {
             _ => return None,
         }
     }
-    Some(out)
-}
-
-/// The weak-bind stream is kept as it is, so none of its locations may lie
-/// in `freed`: dyld would write the coalesced address over whatever the
-/// patch put there.
-pub fn check_weak_binds(
-    image: &OutputImage,
-    weak_bind: &[u8],
-    freed: &[(u64, u64)],
-) -> Result<(), String> {
-    if weak_bind.is_empty() {
-        return Ok(());
-    }
-    let freed = bald_macho_incr_image::ranges::Ranges::new(freed);
-    let binds = decode_binds(weak_bind).ok_or("the weak-bind stream is unreadable")?;
-    if binds.iter().any(|bind| {
-        (image.segments.get(bind.seg.index()))
-            .is_some_and(|segment| freed.contains(segment.vmaddr + bind.seg_off))
-    }) {
-        return Err("a changed object's old pointer is weak-bound".into());
-    }
-    Ok(())
+    Some((out, definitions))
 }
 
 /// The new rebase and bind streams: the old ones without pointers in

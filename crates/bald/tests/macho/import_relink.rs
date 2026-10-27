@@ -1,6 +1,6 @@
 //! New imports in cached Mach-O links must use full-link lookup rules.
 use bald_test_support_macho::image::{c_str, le32, load_commands};
-use bald_test_support_macho::macho::{Md, assert_success, have_tools};
+use bald_test_support_macho::macho::{Md, assert_success, have_tools, objdump};
 use std::path::{Path, PathBuf};
 
 fn description(path: &Path, name: &str) -> Option<u16> {
@@ -39,6 +39,37 @@ fn chained_import(path: &Path, name: &str) -> Option<(u8, bool)> {
         (c_str(&bytes, symbols + (record >> 9) as usize) == name)
             .then_some((record as u8, record & 0x100 != 0))
     })
+}
+
+fn weak_metadata(path: &Path) -> (u32, Vec<String>) {
+    let bytes = std::fs::read(path).unwrap();
+    let flags = le32(&bytes, 24) & 0x18000; // MH_WEAK_DEFINES | MH_BINDS_TO_WEAK
+    let text = objdump(&["--macho", "--weak-bind"], path);
+    let mut locations = std::collections::BTreeSet::new();
+    let mut records = Vec::new();
+    for line in text.lines() {
+        let fields: Vec<_> = line.split_whitespace().collect();
+        if fields.len() >= 3 && fields[2].starts_with("0x") {
+            assert!(
+                locations.insert(fields[..3].join(" ")),
+                "duplicate weak binding: {text}"
+            );
+            // Incremental placement may move a pointer. Its segment, section,
+            // kind, addend and symbol must still agree, including multiplicity.
+            records.push(
+                fields[..2]
+                    .iter()
+                    .chain(fields[3..].iter())
+                    .copied()
+                    .collect::<Vec<_>>()
+                    .join(" "),
+            );
+        } else if line.trim_start().starts_with("strong ") {
+            records.push(line.trim().to_owned());
+        }
+    }
+    records.sort();
+    (flags, records)
 }
 
 #[test]
@@ -149,6 +180,11 @@ fn new_imports_preserve_namespace_and_definition_strength() {
                         let source = t.cc_with(&format!("client-{key}.c"), body, &["-O1", "-g"]);
                         let (cached, stats) = link(&source, true);
                         let (fresh, _) = link(&source, false);
+                        assert_eq!(
+                            weak_metadata(&cached),
+                            weak_metadata(&fresh),
+                            "weak metadata {key}:\n{stats}"
+                        );
                         let expected = if flat {
                             254
                         } else if weak_first || (reexport_first && !reexport_second) {
@@ -344,6 +380,77 @@ fn new_import_strength_merges_all_declarations() {
                 "new declarations {key}: {stats}"
             );
             assert!(stats.contains("patch-link"), "{stats}");
+        }
+    }
+}
+
+/// Optional references and actual weak definitions are independent dyld policies.
+#[test]
+fn imported_weak_definitions_keep_coalescing_metadata_across_patches() {
+    if !have_tools() {
+        return;
+    }
+    let t = Md::new();
+    let library = t.path("weak-definition.tbd");
+    std::fs::write(&library, format!("--- !tapi-tbd\ntbd-version: 4\ntargets: [ arm64-macos ]\ninstall-name: '{}'\nexports:\n  - targets: [ arm64-macos ]\n    symbols: [ _anchor ]\n    weak-symbols: [ _value ]\n...\n", library.display())).unwrap();
+    for chained in [false, true] {
+        for flat in [false, true] {
+            let key = format!("actual-weak-{chained}-{flat}");
+            let link = |object: &Path, cached: bool| {
+                let directory = t.path(&format!("{key}-{cached}"));
+                std::fs::create_dir_all(&directory).unwrap();
+                let output = directory.join("client.dylib");
+                let mut command = bald_test_support_macho::macho::incremental_import_command(
+                    chained,
+                    "/x/weak-definition.dylib",
+                );
+                if flat {
+                    command.arg("-flat_namespace");
+                }
+                let result = command
+                    .args([object, &library])
+                    .arg("-o")
+                    .arg(&output)
+                    .env(
+                        "BALD_CACHE",
+                        if cached {
+                            t.path(&format!("cache-{key}"))
+                        } else {
+                            PathBuf::from("0")
+                        },
+                    )
+                    .output()
+                    .unwrap();
+                assert_success(&result, "weak definition relink");
+                (output, String::from_utf8_lossy(&result.stderr).into_owned())
+            };
+            let name = format!("{key}.c");
+            let object = t.cc_with(
+                &name,
+                "extern int anchor; int use(void){return anchor;}",
+                &["-O1", "-g"],
+            );
+            link(&object, true);
+            for addend in [1, 2] {
+                let object = t.cc_with(
+                    &name,
+                    &format!(
+                        "extern int anchor,value; int use(void){{return anchor+value+{addend};}}"
+                    ),
+                    &["-O1", "-g"],
+                );
+                let (cached, stats) = link(&object, true);
+                let (fresh, _) = link(&object, false);
+                assert!(stats.contains("patch-link"), "{key}: {stats}");
+                assert_eq!(ordinal(&cached, "_value"), if flat { 254 } else { 1 });
+                let actual = weak_metadata(&cached);
+                assert_eq!(actual, weak_metadata(&fresh), "{key}: {stats}");
+                assert_ne!(actual.0 & 0x10000, 0, "{key} must bind to weak definition");
+                assert_eq!(actual.1.len(), usize::from(!chained), "{key}: {actual:?}");
+                if !chained {
+                    assert!(actual.1[0].contains("_value"), "{actual:?}");
+                }
+            }
         }
     }
 }
