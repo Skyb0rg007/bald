@@ -47,15 +47,15 @@ impl NativeBackend for Backend {
                 ),
             ));
         }
-        let elf_args = bald_args_elf::LinkArgs {
+        let mut elf_args = bald_args_script::LinkConfiguration {
             common: &args.common,
-            elf: &args.elf,
+            elf: &mut args.elf,
         };
         let result = bald_elf_driver::link(
             input_context,
             diagnostics,
             output_transaction,
-            &elf_args,
+            &mut elf_args,
             timer,
             execution,
             cache_commit,

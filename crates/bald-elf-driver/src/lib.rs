@@ -3,6 +3,7 @@
 use anyhow::Result;
 use bald_args_diagnostics::Diagnostics;
 use bald_args_elf::{BuildId, LinkArgs};
+use bald_args_script::LinkConfiguration;
 use bald_elf_driver_inputs::expand_inputs;
 use bald_elf_driver_state::TwoStagePlan;
 use bald_elf_estimate::{InputEstimate, input_bytes_estimate};
@@ -56,11 +57,12 @@ pub fn link<'arg: 'link, 'link>(
     input_context: &InputContext<'link>,
     diagnostics: &Diagnostics,
     output_transaction: &OutputTransaction,
-    args: &LinkArgs<'_, 'arg>,
+    configuration: &mut LinkConfiguration<'_, 'arg>,
     timer: &mut Timer,
     execution: LinkExecution<'_>,
     cache_commit: input_cache::CacheCommit<'link>,
 ) -> bald_error::Result<()> {
+    let args = &configuration.view();
     input_context
         .set_racy_hash_limit(bald_performance_policy::fast_relink::PRODUCTION.max_rehash_bytes());
     if !args.elf.output_kind.is_relocatable() && args.common.icf == bald_args_common::IcfArg::None {
@@ -77,7 +79,7 @@ pub fn link<'arg: 'link, 'link>(
         input_context,
         diagnostics,
         output_transaction,
-        args,
+        configuration,
         timer,
         execution,
         cache_commit,
@@ -88,6 +90,7 @@ pub fn link<'arg: 'link, 'link>(
             input_cache::note_warning(input_context.cache_recorder(), &text);
         }
     }
+    let args = &configuration.view();
     if result.is_ok()
         && let Some(map) = &args.common.map_file
     {
@@ -106,11 +109,12 @@ fn link_inner<'arg: 'link, 'link>(
     input_context: &InputContext<'link>,
     diagnostics: &Diagnostics,
     output_transaction: &OutputTransaction,
-    args: &LinkArgs<'_, 'arg>,
+    configuration: &mut LinkConfiguration<'_, 'arg>,
     timer: &mut Timer,
     execution: LinkExecution<'_>,
     cache_commit: input_cache::CacheCommit<'link>,
 ) -> Result<()> {
+    let args = &configuration.view();
     let LinkExecution {
         runtime,
         layout_tuning,
@@ -153,7 +157,7 @@ fn link_inner<'arg: 'link, 'link>(
             input_context,
             diagnostics,
             output_transaction,
-            args,
+            configuration,
             timer,
             cache_commit,
             TwoStageExecution {
@@ -189,8 +193,7 @@ fn link_inner<'arg: 'link, 'link>(
     ) {
         return result;
     }
-    // The fast path declined, so the link is real: the pool is worth its
-    // cost from here on.
+    // Once fast relinking declines, the full link needs its worker pool.
     let input_estimate = input_estimate.unwrap_or_else(|| {
         input_bytes_estimate(
             &args.common.inputs,
@@ -219,7 +222,7 @@ fn link_inner<'arg: 'link, 'link>(
             input_context,
             diagnostics,
             output_transaction,
-            args,
+            configuration,
             timer,
             cache_commit,
             TwoStageExecution {
@@ -286,7 +289,7 @@ fn link_inner<'arg: 'link, 'link>(
                 input_context,
                 diagnostics,
                 output_transaction,
-                args,
+                configuration,
                 FullLinkExecution {
                     runtime,
                     input_estimate,
@@ -307,7 +310,7 @@ fn link_inner<'arg: 'link, 'link>(
         input_context,
         diagnostics,
         output_transaction,
-        args,
+        configuration,
         FullLinkExecution {
             runtime,
             input_estimate,
@@ -330,7 +333,7 @@ fn link_full_scoped<'arg: 'link, 'link>(
     input_context: &InputContext<'link>,
     diagnostics: &Diagnostics,
     output_transaction: &OutputTransaction,
-    args: &LinkArgs<'_, 'arg>,
+    configuration: &mut LinkConfiguration<'_, 'arg>,
     execution: FullLinkExecution<'_>,
     timer: &mut Timer,
 ) -> Result<()> {
@@ -342,7 +345,7 @@ fn link_full_scoped<'arg: 'link, 'link>(
             input_context,
             diagnostics,
             output_transaction,
-            args,
+            configuration,
             execution,
             timer,
         )
@@ -358,10 +361,11 @@ fn link_full<'arg: 'link, 'link>(
     input_context: &InputContext<'link>,
     diagnostics: &Diagnostics,
     output_transaction: &OutputTransaction,
-    args: &LinkArgs<'_, 'arg>,
+    configuration: &mut LinkConfiguration<'_, 'arg>,
     execution: FullLinkExecution<'_>,
     timer: &mut Timer,
 ) -> Result<()> {
+    let args = &configuration.view();
     let FullLinkExecution {
         runtime,
         input_estimate,
@@ -402,7 +406,12 @@ fn link_full<'arg: 'link, 'link>(
         layout_prepopulate = start_preparation()?;
     }
     timer.phase("expand");
-    let scripted = bald_args_script::implicit_script_args(args, &mut expanded.scripts)?;
+    let scripted = bald_args_script::implicit_script_args_mut(
+        configuration.common,
+        configuration.elf,
+        &mut expanded.scripts,
+    )?;
+    let args = &configuration.view();
     let scripted = scripted
         .as_ref()
         .map(|(common, elf)| LinkArgs { common, elf });
@@ -412,11 +421,9 @@ fn link_full<'arg: 'link, 'link>(
         layout_prepopulate = None;
         output_transaction.discard(&args.common.output)?;
     }
-    let script = scripted
-        .as_ref()
-        .and_then(|s| s.elf.script.script_sections.as_deref());
-    bald_fast_relink_probe::veto_rename_for_script(input_context.cache_recorder(), script);
     let args = scripted.as_ref().unwrap_or(args);
+    let script = args.elf.script.script_sections.as_deref();
+    bald_fast_relink_probe::veto_rename_for_script(input_context.cache_recorder(), script);
     let mut raw = expanded.units;
     append_implied_inputs(input_context, args, &mut raw)?;
     if let Some(post_workers) = pool::expanded_refinement_workers(
@@ -509,11 +516,12 @@ fn link_full_two_stage<'arg: 'link, 'link>(
     input_context: &InputContext<'link>,
     diagnostics: &Diagnostics,
     output_transaction: &OutputTransaction,
-    args: &LinkArgs<'_, 'arg>,
+    configuration: &mut LinkConfiguration<'_, 'arg>,
     timer: &mut Timer,
     cache_commit: input_cache::CacheCommit<'link>,
     execution: TwoStageExecution<'_>,
 ) -> Result<()> {
+    let args = &configuration.view();
     let TwoStageExecution {
         runtime,
         layout_tuning,
@@ -522,10 +530,8 @@ fn link_full_two_stage<'arg: 'link, 'link>(
         plan,
         fast_relink_check,
     } = execution;
-    // Prime the post pool before expansion. When widths match, this pool
-    // can expand inputs too and remains replaceable by a late route. An automatic
-    // repeated-warm link can first use this pool for its stat proof and delay
-    // only bootstrap construction until full work is known to be needed.
+    // Prime the post pool; matching widths may expand on it. Repeated-warm
+    // links use it for stat proof and defer bootstrap until full work is needed.
     let mut precreated_post_pool = if plan.precreate_post {
         Some(build_primed_route_pool(plan.post_workers, runtime.riscv64)?)
     } else {
@@ -616,7 +622,12 @@ fn link_full_two_stage<'arg: 'link, 'link>(
     if deferred {
         layout_prepopulate = start_preparation()?;
     }
-    let scripted = bald_args_script::implicit_script_args(args, &mut expanded.scripts)?;
+    let scripted = bald_args_script::implicit_script_args_mut(
+        configuration.common,
+        configuration.elf,
+        &mut expanded.scripts,
+    )?;
+    let args = &configuration.view();
     let scripted = scripted
         .as_ref()
         .map(|(common, elf)| LinkArgs { common, elf });
@@ -626,11 +637,9 @@ fn link_full_two_stage<'arg: 'link, 'link>(
         layout_prepopulate = None;
         output_transaction.discard(&args.common.output)?;
     }
-    let script = scripted
-        .as_ref()
-        .and_then(|s| s.elf.script.script_sections.as_deref());
-    bald_fast_relink_probe::veto_rename_for_script(input_context.cache_recorder(), script);
     let args = scripted.as_ref().unwrap_or(args);
+    let script = args.elf.script.script_sections.as_deref();
+    bald_fast_relink_probe::veto_rename_for_script(input_context.cache_recorder(), script);
     // Measure the fixed-width expansion itself before dropping its executor.
     // The following `expand` boundary preserves the routing objective: it is
     // still after bootstrap teardown, while this sample can diagnose whether

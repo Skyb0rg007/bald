@@ -312,3 +312,61 @@ fn bindings_preserve_pending_policy_history_and_directive_validation() {
             .contains("requires -shared")
     );
 }
+
+#[test]
+fn invocation_owned_bindings_reuse_unique_layouts_and_replace_only_live_identities() {
+    for lld in [false, true] {
+        let mut args = args(lld);
+        let mut layout = bald_script::parse("SECTIONS { .text : { input.o(.text) } }")
+            .unwrap()
+            .sections
+            .unwrap();
+        layout.lld = lld;
+        args.elf.script.script_sections = Some(Arc::new(layout));
+        let layout_address = Arc::as_ptr(args.elf.script.script_sections.as_ref().unwrap());
+        let first = "same-display.o".to_owned();
+        let second = first.clone();
+        for (live, dead) in [(&first, &second), (&second, &first)] {
+            let mut scripts = vec![ImplicitScript {
+                bindings: Some(
+                    [(
+                        b"input.o".to_vec(),
+                        Arc::from([(live.as_ptr() as usize, live.len())]),
+                    )]
+                    .into_iter()
+                    .collect(),
+                ),
+                ..Default::default()
+            }];
+            assert!(
+                bald_args_script::implicit_script_args_mut(
+                    &args.common,
+                    &mut args.elf,
+                    &mut scripts
+                )
+                .unwrap()
+                .is_none()
+            );
+            assert!(scripts.is_empty());
+            let layout = args.elf.script.script_sections.as_ref().unwrap();
+            assert_eq!(Arc::as_ptr(layout), layout_address);
+            assert!(layout.place(live.as_str(), b".text", 6).is_some());
+            assert!(layout.place(dead.as_str(), b".text", 6).is_none());
+        }
+        // An externally shared layout remains an immutable snapshot.
+        let snapshot = args.elf.script.script_sections.as_ref().unwrap().clone();
+        let mut scripts = vec![ImplicitScript {
+            bindings: Some([(b"input.o".to_vec(), Arc::from([]))].into_iter().collect()),
+            ..Default::default()
+        }];
+        assert!(
+            bald_args_script::implicit_script_args_mut(&args.common, &mut args.elf, &mut scripts)
+                .unwrap()
+                .is_none()
+        );
+        assert!(snapshot.place(second.as_str(), b".text", 6).is_some());
+        let current = args.elf.script.script_sections.as_ref().unwrap();
+        assert!(!Arc::ptr_eq(current, &snapshot));
+        assert!(current.place(second.as_str(), b".text", 6).is_none());
+    }
+}

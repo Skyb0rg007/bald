@@ -1,3 +1,17 @@
+/// Invocation-owned configuration; downstream phases receive borrowed views.
+pub struct LinkConfiguration<'view, 'arg> {
+    pub common: &'view bald_args_common::CommonArgs<'arg>,
+    pub elf: &'view mut bald_args_elf::ElfArgs,
+}
+impl<'arg> LinkConfiguration<'_, 'arg> {
+    pub fn view(&self) -> bald_args_elf::LinkArgs<'_, 'arg> {
+        bald_args_elf::LinkArgs {
+            common: self.common,
+            elf: self.elf,
+        }
+    }
+}
+
 use anyhow::{Context, Result, bail};
 use bald_args_common::{Input, InputKind};
 use bald_args_defsym_order::append_assignments;
@@ -564,33 +578,78 @@ pub fn implicit_script_args<'view, 'arg>(
         bald_args_elf::ElfArgs,
     )>,
 > {
+    implicit_script_args_for(args.common, args.elf, scripts)
+}
+
+/// Bind invocation-owned layouts without copying immutable argument groups.
+/// Other directives retain the complete owned replay and its validation.
+pub fn implicit_script_args_mut<'view, 'arg>(
+    common: &'view bald_args_common::CommonArgs<'arg>,
+    elf: &mut bald_args_elf::ElfArgs,
+    scripts: &mut Vec<bald_input_script::ImplicitScript>,
+) -> Result<
+    Option<(
+        std::borrow::Cow<'view, bald_args_common::CommonArgs<'arg>>,
+        bald_args_elf::ElfArgs,
+    )>,
+> {
+    scripts.retain(bald_input_script::ImplicitScript::has_directives);
+    if !scripts.is_empty()
+        && matches!(
+            bald_args_implicit_directives::replay(common, elf, scripts)?,
+            bald_args_implicit_directives::Replay::Bindings
+        )
+    {
+        bind_implicit_inputs(elf, scripts);
+        return Ok(None);
+    }
+    implicit_script_args_for(common, elf, scripts)
+}
+
+fn bind_implicit_inputs(
+    elf: &mut bald_args_elf::ElfArgs,
+    scripts: &mut Vec<bald_input_script::ImplicitScript>,
+) {
+    if let Some(bindings) = std::mem::take(scripts)
+        .into_iter()
+        .filter_map(|script| script.bindings)
+        .last()
+        && let Some(sections) = &mut elf.script.script_sections
+    {
+        bald_input_script::registration::bind_sections(
+            std::sync::Arc::make_mut(sections),
+            &bindings,
+        );
+    }
+}
+
+fn implicit_script_args_for<'view, 'arg>(
+    common: &'view bald_args_common::CommonArgs<'arg>,
+    elf: &bald_args_elf::ElfArgs,
+    scripts: &mut Vec<bald_input_script::ImplicitScript>,
+) -> Result<
+    Option<(
+        std::borrow::Cow<'view, bald_args_common::CommonArgs<'arg>>,
+        bald_args_elf::ElfArgs,
+    )>,
+> {
     scripts.retain(bald_input_script::ImplicitScript::has_directives);
     if scripts.is_empty() {
         return Ok(None);
     }
-    match bald_args_implicit_directives::replay(args.common, args.elf, scripts)? {
+    match bald_args_implicit_directives::replay(common, elf, scripts)? {
         bald_args_implicit_directives::Replay::None => {
             scripts.clear();
             return Ok(None);
         }
         bald_args_implicit_directives::Replay::Bindings => {
-            let mut elf = args.elf.clone();
-            if let Some(bindings) = std::mem::take(scripts)
-                .into_iter()
-                .filter_map(|script| script.bindings)
-                .last()
-                && let Some(sections) = &mut elf.script.script_sections
-            {
-                bald_input_script::registration::bind_sections(
-                    std::sync::Arc::make_mut(sections),
-                    &bindings,
-                );
-            }
-            return Ok(Some((std::borrow::Cow::Borrowed(args.common), elf)));
+            let mut elf = elf.clone();
+            bind_implicit_inputs(&mut elf, scripts);
+            return Ok(Some((std::borrow::Cow::Borrowed(common), elf)));
         }
         bald_args_implicit_directives::Replay::Directives => {}
     }
-    let (mut common, mut elf) = (args.common.clone(), args.elf.clone());
+    let (mut common, mut elf) = (common.clone(), elf.clone());
     bald_args_implicit_directives::prepare_formats(&mut elf, scripts);
     apply_implicit_scripts(&mut common, &mut elf, std::mem::take(scripts))?;
     Ok(Some((std::borrow::Cow::Owned(common), elf)))

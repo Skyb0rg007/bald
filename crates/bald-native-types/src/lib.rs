@@ -193,7 +193,7 @@ pub struct LinkRequest<'arg, 'link, 'call> {
     pub input_context: &'call bald_input_load::InputContext<'link>,
     pub diagnostics: &'call bald_args_diagnostics::Diagnostics,
     pub output_transaction: &'call bald_output_io::OutputTransaction,
-    pub args: &'call bald_args_types::Args<'arg>,
+    pub args: &'call mut bald_args_types::Args<'arg>,
     pub timer: &'call mut bald_timing::Timer,
     pub input_format: bald_input_format::InputFormat,
     pub pe_route: Option<bald_pool_policy::PeRoute>,

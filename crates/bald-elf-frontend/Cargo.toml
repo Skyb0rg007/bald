@@ -9,6 +9,7 @@ edition.workspace = true
 rust-version.workspace = true
 
 [dependencies]
+bald-args-script = { path = "../bald-args-script" }
 bald-input-cache-state = { path = "../bald-input-cache-state" }
 bald-script-file-match = { path = "../bald-script-file-match" }
 bald-native-runtime = { path = "../bald-native-runtime" }

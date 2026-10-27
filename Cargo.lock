@@ -1506,6 +1506,7 @@ name = "bald-elf-frontend"
 version = "1.0.0"
 dependencies = [
  "bald-args-elf",
+ "bald-args-script",
  "bald-driver-reports",
  "bald-elf-driver",
  "bald-error",
