@@ -6,7 +6,7 @@ use bald_coff::CoffObject;
 use bald_coff_archive::ShortImport;
 use bald_coff_types::IMAGE_SCN_CNT_UNINITIALIZED_DATA;
 use bald_pdb_model::{CoffGroup, Contribution, ImportModule, ImportThunk};
-use bald_pe_pdb_chunks::{Chunk, Image};
+use bald_pe_pdb_chunks::{Chunk, Group, Image};
 use bald_pe_write_prepare::Prepared;
 use bstr::BString;
 use rayon::prelude::*;
@@ -139,7 +139,7 @@ pub fn synthetic(inputs: &Inputs<'_>) -> Synthetic {
     }
     if let Some(out) = prepared.common_out {
         chunks.extend(prepared.common_spans.iter().map(|&(offset, size)| Chunk {
-            group: Some(b".bss"),
+            group: Some(Group::Common),
             ..Chunk::new(rva(out) + offset, size)
         }));
     }
@@ -235,14 +235,8 @@ fn groups(inputs: &Inputs<'_>, image: &Image<'_>, chunks: &[Chunk]) -> Vec<CoffG
         })
         .reduce(Spans::default, merge);
     let tables = chunks.iter().filter_map(|chunk| {
-        let (section, offset, characteristics) = image.place(chunk.rva)?;
-        Some((
-            section,
-            chunk.group?,
-            characteristics,
-            offset,
-            chunk.size as u32,
-        ))
+        let (section, offset, _) = image.place(chunk.rva)?;
+        Some(chunk.group?.member(section, offset, chunk.size as u32))
     });
     bald_pe_pdb_chunks::groups(
         spans

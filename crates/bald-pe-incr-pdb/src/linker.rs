@@ -12,7 +12,7 @@ use bald_pdb_model::ImportThunk;
 use bald_pe_incr_image::image::Image as Overlay;
 use bald_pe_incr_place::place::Layout;
 use bald_pe_incr_state::state::{State, name_key};
-use bald_pe_pdb_chunks::{Bytes, Chunk, Image};
+use bald_pe_pdb_chunks::{Bytes, Chunk, Group, Image};
 use rustc_hash::FxHashSet;
 
 /// The patched image, as its pages read now.
@@ -114,14 +114,8 @@ pub fn edits(
             })
         });
     let tables = fresh.iter().filter_map(|chunk| {
-        let (section, offset, characteristics) = new.place(chunk.rva)?;
-        Some((
-            section,
-            chunk.group?,
-            characteristics,
-            offset,
-            chunk.size as u32,
-        ))
+        let (section, offset, _) = new.place(chunk.rva)?;
+        Some(chunk.group?.member(section, offset, chunk.size as u32))
     });
     // The re-sorted exception table: its group spans all its records.
     let pdata = state.pdata.and_then(|(out, used)| {
@@ -188,12 +182,14 @@ pub fn common(
         if let Some(after) = change.after {
             let value = contribution(after)?;
             if groups {
+                let (_, name, characteristics, _, _) =
+                    Group::Common.member(value.section, value.offset, value.size);
                 edits.groups.push(bald_pdb_model::CoffGroup {
-                    name: b".bss".to_vec(),
+                    name: name.to_vec(),
                     section: value.section,
                     offset: value.offset,
                     size: value.size,
-                    characteristics: value.characteristics,
+                    characteristics,
                 });
             }
             edits.added.push(value);

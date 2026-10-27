@@ -22,13 +22,44 @@ impl Bytes for &[u8] {
     }
 }
 
+/// A synthetic partial section's intrinsic identity, independent of the output
+/// section it is merged into. Contributions still use the output's flags.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Group {
+    Common,
+    ImportDirectory,
+    ImportLookup,
+    ImportAddress,
+    ImportHintName,
+    ImportDllName,
+}
+
+impl Group {
+    pub fn member(self, section: u16, offset: u32, size: u32) -> Member<'static> {
+        let name: &[u8] = match self {
+            Self::Common => b".bss",
+            Self::ImportDirectory => b".idata$2",
+            Self::ImportLookup => b".idata$4",
+            Self::ImportAddress => b".idata$5",
+            Self::ImportHintName => b".idata$6",
+            Self::ImportDllName => b".idata$7",
+        };
+        let characteristics = if self == Self::Common {
+            0xc000_0080
+        } else {
+            0x4000_0040
+        };
+        (section, name, characteristics, offset, size)
+    }
+}
+
 /// One linker-made piece: its RVA, size, and the `S_COFFGROUP` lld-link
 /// gives it, if any (the import table's `.idata$N`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct Chunk {
     pub rva: u64,
     pub size: u64,
-    pub group: Option<&'static [u8]>,
+    pub group: Option<Group>,
 }
 
 impl Chunk {
@@ -286,8 +317,8 @@ impl<'a> Image<'a> {
     fn lookups(
         &self,
         table: u64,
-        group: Option<&'static [u8]>,
-        names: Option<Option<&'static [u8]>>,
+        group: Option<Group>,
+        names: Option<Option<Group>>,
         out: &mut Vec<Chunk>,
     ) -> Option<u64> {
         let word = self.word_size();
@@ -319,14 +350,13 @@ impl<'a> Image<'a> {
 
     fn imports(&self, out: &mut Vec<Chunk>) -> Option<()> {
         let (rva, _) = self.directory(1)?;
-        let group = |name: &'static [u8]| Some(name);
         for i in 0..LIMIT as u64 {
             let at = rva + i * 20;
             let descriptor = self.read(at, 20)?;
             out.push(Chunk {
                 rva: at,
                 size: 20,
-                group: group(b".idata$2"),
+                group: Some(Group::ImportDirectory),
             });
             if descriptor.iter().all(|&b| b == 0) {
                 break;
@@ -337,17 +367,22 @@ impl<'a> Image<'a> {
                 u64::from(u32_of(&descriptor, 16)),
             );
             if lookup != 0 {
-                self.lookups(lookup, group(b".idata$4"), Some(group(b".idata$6")), out)?;
+                self.lookups(
+                    lookup,
+                    Some(Group::ImportLookup),
+                    Some(Some(Group::ImportHintName)),
+                    out,
+                )?;
             }
             if address != 0 {
-                let names = (lookup == 0).then_some(group(b".idata$6"));
-                self.lookups(address, group(b".idata$5"), names, out)?;
+                let names = (lookup == 0).then_some(Some(Group::ImportHintName));
+                self.lookups(address, Some(Group::ImportAddress), names, out)?;
             }
             if name != 0 {
                 out.push(Chunk {
                     rva: name,
                     size: self.string(name)?,
-                    group: group(b".idata$7"),
+                    group: Some(Group::ImportDllName),
                 });
             }
         }
