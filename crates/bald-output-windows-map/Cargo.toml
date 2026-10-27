@@ -1,0 +1,18 @@
+[package]
+name = "bald-output-windows-map"
+include.workspace = true
+license.workspace = true
+license-file.workspace = true
+description.workspace = true
+version = "1.0.0"
+edition.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61.2", features = [
+    "Win32_Storage_FileSystem",
+    "Wdk_System_SystemServices",
+    "Win32_System_SystemInformation",
+] }
+
+[lints]
+workspace = true

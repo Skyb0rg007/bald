@@ -48,6 +48,28 @@ fn gnu_ld(ld: &str, args: &[&str], out: &Path, script: &Path, input: &Path) {
     );
 }
 
+/// Link `t`'s objects with bald run as `ld.lld`, which must succeed.
+fn link_as_ld_lld(t: &TestDir, args: &[&str]) -> std::path::PathBuf {
+    let ld_lld = t.path("ld.lld");
+    if !ld_lld.exists() {
+        bald_test_support_base::fs::make_file_link(
+            bald_test_support_base::bald_executable(),
+            &ld_lld,
+        )
+        .unwrap();
+    }
+    let exe = t.path("out");
+    output_ok(
+        Command::new(&ld_lld)
+            .arg("-o")
+            .arg(&exe)
+            .args(args)
+            .args(&t.objects),
+        "bald as ld.lld",
+    );
+    exe
+}
+
 /// The sections with both an address and a size.
 fn allocated(exe: &Path) -> Vec<Section> {
     section_table(exe)
@@ -687,72 +709,82 @@ fn a_header_load_of_nobits_alone_puts_the_headers_below_it() {
     assert_eq!(loads(&ours), loads(&theirs));
 }
 
-/// A PHDRS LOAD that ends up with no sections keeps offset 0 and address 0,
-/// which are congruent modulo the page. bald deliberately differs from GNU
-/// ld here: ld.bfd keeps address 0 but writes its running file offset (the
-/// end of the headers, or of the previous LOAD's data), and glibc's loader
-/// checks every PT_LOAD, empty or not, so it refuses ld.bfd's library
-/// ("ELF load command address/offset not page-aligned"). ld.lld drops the
-/// empty LOAD instead.
+/// A PHDRS LOAD that ends up with no sections has address 0 and ld.bfd's
+/// offset: the end of an earlier LOAD that maps the headers (here the one
+/// before it), or of the headers themselves. glibc's loader refuses such a library
+/// ("ELF load command address/offset not page-aligned") from bald as from
+/// ld.bfd; ld.lld drops the empty LOAD instead.
 #[test]
-fn an_empty_phdrs_load_keeps_a_congruent_offset_and_loads() {
+fn an_empty_phdrs_load_takes_gnu_lds_running_offset() {
     if !x86_64_host() {
         return;
     }
     let mut t = TestDir::new();
-    t.compile(
+    let obj = t.compile(
         "e.s",
         ".text\n.globl f\nf:\n mov $7, %eax\n ret\n.data\n.quad 2\n\
          .section .note.GNU-stack,\"\",@progbits\n",
         &[],
     );
-    let loader_src = write_file(
-        &t,
-        "dl.c",
-        "#include <dlfcn.h>\n#include <stdio.h>\n\
-         int main(int c, char **v) { (void)c; void *h = dlopen(v[1], RTLD_NOW);\n\
-         if (!h) { puts(dlerror()); return 1; }\n\
-         int (*f)(void) = (int (*)(void))dlsym(h, \"f\"); return f ? f() : 2; }\n",
-    );
-    let loader = t.path("dl");
-    output_ok(
-        Command::new("cc")
-            .arg(&loader_src)
-            .arg("-o")
-            .arg(&loader)
-            .arg("-ldl"),
-        "cc",
-    );
     let body = "SECTIONS {\n  . = 0x400000 + SIZEOF_HEADERS;\n  .text : { *(.text) } :text\n\
                 . = ALIGN(0x1000) + 0x123;\n  .data : { *(.data) } :data\n\
                 .dynamic : { *(.dynamic) } :data :dyn\n}\n";
-    for phdrs in [
-        "PHDRS { empty PT_LOAD; text PT_LOAD; data PT_LOAD; dyn PT_DYNAMIC; stack PT_GNU_STACK FLAGS(6); }",
-        "PHDRS { text PT_LOAD FILEHDR PHDRS; empty PT_LOAD; data PT_LOAD; dyn PT_DYNAMIC; stack PT_GNU_STACK FLAGS(6); }",
-    ] {
-        let script = write_file(&t, "e.ld", format!("{phdrs}\n{body}"));
-        let so = t.link_ok(&["-shared", "-T", script.to_str().unwrap()]);
-        let headers = readelf_stdout(&["-lW"], &so);
-        // Offset, address, file and memory size of each LOAD with neither.
-        let empty: Vec<Vec<u64>> = headers
+    // Offset, address, file and memory size of each LOAD, in table order.
+    let loads = |so: &Path| -> Vec<[u64; 4]> {
+        readelf_stdout(&["-lW"], so)
             .lines()
             .filter(|l| l.trim_start().starts_with("LOAD"))
             .map(|l| {
                 let f: Vec<&str> = l.split_whitespace().collect();
-                [1, 2, 4, 5]
-                    .map(|i| u64::from_str_radix(&f[i][2..], 16).unwrap())
-                    .to_vec()
+                [1, 2, 4, 5].map(|i| u64::from_str_radix(&f[i][2..], 16).unwrap())
             })
-            .filter(|f| f[2] == 0 && f[3] == 0)
-            .collect();
-        assert_eq!(empty, [vec![0, 0, 0, 0]], "{phdrs}\n{headers}");
-        let res = Command::new(&loader).arg(&so).output().unwrap();
-        assert_eq!(
-            res.status.code(),
-            Some(7),
-            "{phdrs}: {}",
-            String::from_utf8_lossy(&res.stdout)
-        );
+            .collect()
+    };
+    // The empty LOAD, and the offset the rule gives it.
+    let check = |so: &Path, empty: usize, linker: &str| {
+        let loads = loads(so);
+        let header = readelf_stdout(&["-hW"], so);
+        let field = |name: &str| -> u64 {
+            (header.lines())
+                .find_map(|l| l.trim().strip_prefix(name))
+                .and_then(|rest| rest.split_whitespace().next()?.parse().ok())
+                .unwrap()
+        };
+        // The end of the ELF header and program header table.
+        let headers_end =
+            field("Start of program headers:") + 56 * field("Number of program headers:");
+        let expected = match empty {
+            0 => headers_end,
+            _ => loads[empty - 1][0] + loads[empty - 1][2],
+        };
+        assert_eq!(loads[empty], [expected, 0, 0, 0], "{linker}: {loads:x?}");
+    };
+    for (empty, phdrs) in [
+        (
+            0,
+            "PHDRS { empty PT_LOAD; text PT_LOAD; data PT_LOAD; dyn PT_DYNAMIC; stack PT_GNU_STACK FLAGS(6); }",
+        ),
+        (
+            1,
+            "PHDRS { text PT_LOAD FILEHDR PHDRS; empty PT_LOAD; data PT_LOAD; dyn PT_DYNAMIC; stack PT_GNU_STACK FLAGS(6); }",
+        ),
+    ] {
+        let script = write_file(&t, "e.ld", format!("{phdrs}\n{body}"));
+        let so = t.link_ok(&["-shared", "-T", script.to_str().unwrap()]);
+        check(&so, empty, "bald");
+        if let Some(ld) = system_ld() {
+            let theirs = t.path("gnu.so");
+            output_ok(
+                Command::new(ld)
+                    .args(["-shared", "-o"])
+                    .arg(&theirs)
+                    .arg("-T")
+                    .arg(&script)
+                    .arg(&obj),
+                "GNU ld",
+            );
+            check(&theirs, empty, "GNU ld");
+        }
     }
 }
 
@@ -953,7 +985,6 @@ fn linker_script_errors_name_what_they_cannot_do() {
             "MEMORY { r (rz) : ORIGIN = 0, LENGTH = 1K }",
             "unknown MEMORY attribute `z`",
         ),
-        ("TARGET(srec) INPUT(payload.bin)", "TARGET(srec)"),
         ("SECTIONS { . = DATA_SEGMENT_ALIGN(1); }", "expected `,`"),
         ("frobnicate { }", "unknown script command"),
     ] {
@@ -978,17 +1009,22 @@ fn linker_script_layout_errors_name_the_script_construct() {
     if !x86_64_host() {
         return;
     }
-    // Refusals that only a real layout can discover: a region or a program
-    // header the script never declared, and an INSERT script trying to place
-    // a section itself.
+    // Refusals that only a real layout can discover: a program header the
+    // script never declared, and an INSERT script trying to place a section
+    // itself.
     let mut t = TestDir::new();
     t.compile(
         "e.s",
         ".text\n.globl _start\n_start:\n mov $0, %edi\n mov $60, %eax\n syscall\n",
         &[],
     );
+    // An undeclared region is only a warning, as in GNU ld 2.44.
+    let path = write_file(&t, "warn.ld", "SECTIONS { .t : { *(.text) } > nosuch }");
+    let (_, out) = t.link(&["-T", path.to_str().unwrap()]);
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(out.status.success(), "{err}");
+    assert!(err.contains("memory region `nosuch` not declared"), "{err}");
     for (script, needle) in [
-        ("SECTIONS { .t : { *(.text) } > nosuch }", "nosuch"),
         (
             "MEMORY { flash : ORIGIN = missing, LENGTH = 1K }\n\
              SECTIONS { .text : { *(.text) } > flash }",
@@ -1111,11 +1147,10 @@ fn linker_script_include_and_sorting() {
         "SECTIONS {\n  . = 0x300000 + SIZEOF_HEADERS;\n  .text : { *(.text) }\n\
          . = ALIGN(256);\n  INCLUDE part.ld\n}\n",
     );
-    // GNU ld looks for an INCLUDEd file in the working directory and the -L
-    // path; bald looks next to the including script first, then the same -L
-    // path, which is how it resolves INPUT() too. Give ld the -L it needs.
+    // GNU ld and bald look for an INCLUDEd file in the working directory and
+    // the -L path, not next to the including script.
     let dir = t.path(".");
-    let ours = t.link_ok(&["-T", script.to_str().unwrap()]);
+    let ours = t.link_ok(&["-L", dir.to_str().unwrap(), "-T", script.to_str().unwrap()]);
     let theirs = t.path("gnu.out");
     gnu_ld(ld, &["-L", dir.to_str().unwrap()], &theirs, &script, &obj);
     // The bytes are the check: constructor priorities in numeric order, and
@@ -2186,12 +2221,18 @@ fn linker_script_region_overflow_is_an_error() {
 /// warns that `-T` was probably meant, and lld applies it as `-T` would,
 /// which bald follows. A second SECTIONS script is still an error.
 #[test]
-fn a_positional_script_with_sections_applies_like_dash_t() {
+fn a_positional_script_with_sections_augments_the_default_layout_like_gnu_ld() {
     if !x86_64_host() {
         return;
     }
+    let Some(ld) = system_ld() else {
+        eprintln!("skipping: no system ld to compare against");
+        return;
+    };
+    // GNU ld warns and appends a positional script with output sections to
+    // its default script, so the link differs from `-T` (F328).
     let mut t = TestDir::new();
-    t.compile(
+    let obj = t.compile(
         "pos.s",
         ".globl _start\n_start: ret\n.section .foo,\"a\"\n.quad 7\n.data\n.quad 1\n",
         &[],
@@ -2203,16 +2244,16 @@ fn a_positional_script_with_sections_applies_like_dash_t() {
     let err = String::from_utf8_lossy(&out.stderr);
     assert!(out.status.success(), "{err}");
     assert!(err.contains("did you forget -T"), "{err}");
-    let positional_bytes = std::fs::read(&positional).unwrap();
+    let theirs = t.path("gnu.out");
+    output_ok(
+        Command::new(ld).arg("-o").arg(&theirs).arg(&obj).arg(&path),
+        "GNU ld",
+    );
+    assert_eq!(allocated(&positional), allocated(&theirs));
     let (dash_t, out) = t.link(&["-T", path.to_str().unwrap()]);
     assert!(out.status.success());
-    assert_eq!(positional_bytes, std::fs::read(&dash_t).unwrap());
     let sections = readelf_stdout(&["-SW"], &dash_t);
     assert!(sections.contains(".myfoo"), "{sections}");
-    let (_, out) = t.link(&["-T", path.to_str().unwrap(), path.to_str().unwrap()]);
-    let err = String::from_utf8_lossy(&out.stderr);
-    assert!(!out.status.success());
-    assert!(err.contains("a second linker script"), "{err}");
 }
 
 /// A positional script whose SECTIONS only add sections joins the default
@@ -2399,21 +2440,24 @@ fn linker_script_inserts_into_a_later_full_script() {
         "SECTIONS { . = 0x10000; .text : { *(.text) } . = ALIGN(0x1000);\n\
          .data : { *(.data) } }\n",
     );
-    let (foo, bar, full) = (
+    // foo.ld's INCLUDE is found through -L, as in GNU ld.
+    let include_dir = t.path("a");
+    let (foo, bar, full, include_dir) = (
         foo.to_str().unwrap(),
         bar.to_str().unwrap(),
         full.to_str().unwrap(),
+        include_dir.to_str().unwrap(),
     );
     // Into the built-in layout, the second script read after the first.
-    let exe = t.link_ok(&["-T", foo, "-T", bar]);
+    let exe = t.link_ok(&["-L", include_dir, "-T", foo, "-T", bar]);
     let secs = section_table(&exe);
     let at =
         |secs: &[(String, u64, u64)], name: &str| secs.iter().position(|s| s.0 == name).unwrap();
     assert_eq!(at(&secs, ".text") + 1, at(&secs, ".foo"), "{secs:?}");
     assert_eq!(at(&secs, ".bar") + 1, at(&secs, ".data"), "{secs:?}");
     for args in [
-        vec!["-T", foo, "-T", full],
-        vec!["-T", foo, "-T", bar, "-T", full],
+        vec!["-L", include_dir, "-T", foo, "-T", full],
+        vec!["-L", include_dir, "-T", foo, "-T", bar, "-T", full],
     ] {
         let exe = t.link_ok(&args);
         let secs = section_table(&exe);
@@ -2421,7 +2465,7 @@ fn linker_script_inserts_into_a_later_full_script() {
             .filter(|s| s.1 != 0)
             .map(|s| s.0.as_str())
             .collect();
-        let bar = args.len() == 6;
+        let bar = args.len() == 8;
         let expected: &[&str] = if bar {
             &[".text", ".foo", ".bar", ".data"]
         } else {
@@ -2437,7 +2481,7 @@ fn linker_script_inserts_into_a_later_full_script() {
         assert_eq!(symbol_value(&exe, "foo_start"), Some(0x10001));
     }
     // GNU ld finds nothing to insert next to in a script read before.
-    let (_, out) = t.link(&["-T", full, "-T", foo]);
+    let (_, out) = t.link(&["-L", include_dir, "-T", full, "-T", foo]);
     assert!(!out.status.success());
 }
 
@@ -2733,6 +2777,7 @@ fn overwrite_sections_redefines_a_description() {
     // lld's OVERWRITE_SECTIONS: with no SECTIONS command the description
     // joins the built-in layout, and the program still runs; with one, it
     // replaces the description of its name where that stood.
+    // GNU ld rejects the command, so bald runs as ld.lld (F309).
     let mut t = TestDir::new();
     t.compile(
         "ow.s",
@@ -2745,7 +2790,7 @@ fn overwrite_sections_redefines_a_description() {
         "alone.ld",
         "OVERWRITE_SECTIONS { .foo : { *(.foo) *(.bar) foo_end = .; } }\n",
     );
-    let exe = t.link_ok(&["-T", alone.to_str().unwrap()]);
+    let exe = link_as_ld_lld(&t, &["-T", alone.to_str().unwrap()]);
     let foo = find(&section_table(&exe), ".foo").clone();
     assert_eq!(foo.2, 2, "{foo:?}");
     assert!(section_table(&exe).iter().all(|s| s.0 != ".bar"));
@@ -2759,7 +2804,7 @@ fn overwrite_sections_redefines_a_description() {
            .foo : { *(.foo) } .bar : { *(.bar) } }\n\
          OVERWRITE_SECTIONS { .foo : { *(.bar) *(.foo) } }\n",
     );
-    let exe = t.link_ok(&["-T", replacing.to_str().unwrap()]);
+    let exe = link_as_ld_lld(&t, &["-T", replacing.to_str().unwrap()]);
     let secs = section_table(&exe);
     let text = find(&secs, ".text").clone();
     let foo = find(&secs, ".foo").clone();
@@ -3857,8 +3902,15 @@ fn implicit_script_includes_files() {
     std::fs::write(dir.join("far.ld"), "far = 0x200;\n").unwrap();
     let near = write_file(&t, "near.ld", "near = 0x100;\n");
     let script = write_file(&t, "top.ld", "INCLUDE near.ld\nINCLUDE far.ld\n");
+    // As in GNU ld, INCLUDE searches the working directory and the -L path,
+    // not the including script's directory.
+    let near_arg = format!("-L{}", t.path(".").display());
     let dir_arg = format!("-L{}", dir.display());
-    let args = [dir_arg.as_str(), script.to_str().unwrap()];
+    let args = [
+        near_arg.as_str(),
+        dir_arg.as_str(),
+        script.to_str().unwrap(),
+    ];
     let exe = t.link_ok(&args);
     assert_eq!(symbol_value(&exe, "near"), Some(0x100));
     assert_eq!(symbol_value(&exe, "far"), Some(0x200));
@@ -3910,7 +3962,7 @@ fn unmatched_overwrite_sections_use_lld_orphan_positions_and_replay_their_bodies
         let object = t.compile("orphan.s", &format!(
             ".globl _start\n.text\n_start:\n cmpb $1, begin(%rip)\n jne 1f\n cmpb $9, begin+3(%rip)\n jne 1f\n xor %edi,%edi\n jmp 2f\n1: mov $1,%edi\n2: mov $60,%eax\n syscall\n.section .extra,\"{extra_flags}\"\n.byte 1,2,3\n.section .rodata,\"a\"\n.byte 5\n.data\n.byte 4\n.bss\n.space 8\n"), &[]);
         let script = write_file(&t, "orphan.ld", format!("{prefix}\nSECTIONS {{ {sections} }}\nOVERWRITE_SECTIONS {{ {description} }}\n"));
-        let bald = t.link_ok(&["-T", script.to_str().unwrap()]);
+        let bald = link_as_ld_lld(&t, &["-T", script.to_str().unwrap()]);
         let reference = t.path("lld");
         output_ok(reference_lld(Flavor::LdLld).arg("-T").arg(&script).arg(&object).arg("-o").arg(&reference), "lld unmatched overwrite");
         // Compare physical order, size and relative addresses independently

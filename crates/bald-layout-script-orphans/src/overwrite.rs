@@ -93,11 +93,20 @@ fn plan(
         .collect();
     // Empty descriptions retain their assignments and inherit the previous
     // description's flags even though they contribute no section header.
+    // An unmatched description with no inputs of its own does the same.
     let mut inherited = (1 << 27) | (1 << 9) | (1 << 11);
+    let mut inherits = Vec::new();
     for (ci, command) in sc.commands.iter().enumerate() {
         if let Command::Output(output) = command {
             if let Some(oi) = by_command[ci] {
-                if fed.get(oi).copied().unwrap_or(false)
+                if output.overwrite_orphan
+                    && !output.nonalloc
+                    && !fed.get(oi).copied().unwrap_or(false)
+                    && outsecs[oi].backend_metadata == 0
+                    && outsecs[oi].inputs & 2 == 0
+                {
+                    inherits.push((oi, inherited));
+                } else if fed.get(oi).copied().unwrap_or(false)
                     || outsecs[oi].backend_metadata != 0
                     || outsecs[oi].inputs & 2 != 0
                 {
@@ -122,7 +131,10 @@ fn plan(
         }
     }
     let rank_of = |entry: Entry| match entry {
-        Entry::Orphan(oi) => rank(&outsecs[oi]),
+        Entry::Orphan(oi) => inherits
+            .iter()
+            .find_map(|&(at, value)| (at == oi).then_some(value))
+            .unwrap_or_else(|| rank(&outsecs[oi])),
         Entry::Empty(_, value) => value,
         Entry::Command(_) => unreachable!(),
     };

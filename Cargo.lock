@@ -8098,12 +8098,12 @@ dependencies = [
  "bald-error",
  "bald-output-clone",
  "bald-output-stage",
+ "bald-output-windows-map",
  "bald-rayon",
  "bald-special-output",
  "libc",
  "memmap2",
  "tempfile",
- "windows-sys",
 ]
 
 [[package]]
@@ -8498,6 +8498,13 @@ dependencies = [
  "libc",
  "memmap2",
  "tempfile",
+]
+
+[[package]]
+name = "bald-output-windows-map"
+version = "1.0.0"
+dependencies = [
+ "windows-sys",
 ]
 
 [[package]]

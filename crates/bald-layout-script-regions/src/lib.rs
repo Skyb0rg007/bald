@@ -105,18 +105,21 @@ pub fn implicit_region(
     bald_layout_script_state::region_index(script, regions, name).map(Some)
 }
 
-/// Find an orphan's preceding declared output region in script order.
+/// Find an orphan's preceding declared output region in script order, else
+/// the region its attributes select (`implicit`). A section with no script
+/// anchor (a positional script's default-owned one) takes that region before
+/// the current one, as GNU's lang_memory_default does.
 pub fn orphan_region(
     script: &bald_script_sections::Sections,
     regions: &[Region],
     anchor: Option<i64>,
-    current: Option<usize>,
+    (current, implicit): (Option<usize>, Option<usize>),
 ) -> Result<Option<usize>> {
     let Some(anchor) = anchor else {
-        return Ok(current);
+        return Ok(implicit.or(current));
     };
     let Ok(anchor) = usize::try_from(anchor) else {
-        return Ok(None);
+        return Ok(implicit);
     };
     let declared = script.commands[..=anchor.min(script.commands.len() - 1)]
         .iter()
@@ -129,7 +132,8 @@ pub fn orphan_region(
     Ok(declared
         .map(|output| bald_layout_script_state::declared_region(script, regions, output))
         .transpose()?
-        .flatten())
+        .flatten()
+        .or(implicit))
 }
 
 /// Copy final MEMORY cursor usage without changing placement or diagnostics.

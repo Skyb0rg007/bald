@@ -198,7 +198,7 @@ pub fn declared_phdrs(inputs: &DeclaredPhdrInputs<'_>) -> Result<(Vec<Phdr>, Vec
     let placed = vec![true; outsecs.len()];
     let prev = FxHashMap::default();
     let regions = evaluate_memory_regions(sc, page, objsyms)?;
-    let mut out = Vec::with_capacity(decls.len());
+    let mut out: Vec<Phdr> = Vec::with_capacity(decls.len());
     let mut headers_only = Vec::new();
     for (di, d) in decls.iter().enumerate() {
         let secs = &members[di];
@@ -238,7 +238,10 @@ pub fn declared_phdrs(inputs: &DeclaredPhdrInputs<'_>) -> Result<(Vec<Phdr>, Vec
                 .filter(|section| !section.is_nobits())
                 .map(|section| segment.offset + (section.lma - segment.paddr))
                 .min();
-            file_end = segment.offset + segment.filesz;
+            // NOBITS alone holds nothing in the file, whatever its group's
+            // placed extent: a nonzero p_filesz would map file bytes over
+            // its zeros.
+            file_end = offset.map_or(0, |_| segment.offset + segment.filesz);
             let (_, group) = groups
                 .iter()
                 .find(|(index, _)| *index == di)
@@ -294,7 +297,20 @@ pub fn declared_phdrs(inputs: &DeclaredPhdrInputs<'_>) -> Result<(Vec<Phdr>, Vec
                         .max()
                         .unwrap_or(headers_size)
                 } else {
-                    headers_size
+                    // ld.bfd's offset: the end of an earlier FILEHDR LOAD,
+                    // the ELF header's after a PHDRS-only one, else the end
+                    // of the headers.
+                    (decls.iter().zip(&out))
+                        .rfind(|(decl, header)| {
+                            header.p_type == PT_LOAD && (decl.filehdr || decl.phdrs)
+                        })
+                        .map_or(headers_size, |(decl, header)| {
+                            if decl.filehdr {
+                                header.p_offset + header.p_filesz
+                            } else {
+                                ehdr_size(arch)
+                            }
+                        })
                 }
             }
             None => 0,
