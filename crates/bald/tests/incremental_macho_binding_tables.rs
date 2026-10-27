@@ -78,7 +78,8 @@ fn run(arm: bool) {
                 .filter_map(|l| l.split(" bytes; ").nth(1))
                 .filter_map(|v| v.split_whitespace().next()?.parse::<usize>().ok())
                 .sum();
-            assert!(hits >= 1, "arm={arm}: {log}");
+            // Mach-O applies relocations directly rather than replaying them.
+            assert_eq!(hits, 0, "arm={arm}: {log}");
         }
         link(dir, arm, true);
         assert_eq!(

@@ -294,7 +294,9 @@ fn apply_section(
                 target_absolute,
             )?;
         }
-        bald_pe_replan_field::apply(
+        // Applied directly: a retained memo per field made Rust's MinGW
+        // std link 30x slower through the cache than without it.
+        bald_pe_write_reloc::apply_reloc(
             file,
             RelocInput {
                 target_absolute,
@@ -308,7 +310,6 @@ fn apply_section(
                 image_base: opts.image_base,
             },
             base_relocations,
-            opts.reuse,
         )?;
     }
     Ok(())

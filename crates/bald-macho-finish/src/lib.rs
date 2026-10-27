@@ -179,7 +179,6 @@ pub fn finish(input: FinishInput<'_>) -> Result<EmitOutput> {
             let (written, plan) = rayon::join(
                 || -> Result<()> {
                     relocate(RelocateInput {
-                        reuse: context.replan,
                         output: &mut image.out,
                         sections: &image.out_secs,
                         placements: context.link.placements,

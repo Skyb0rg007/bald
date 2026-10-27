@@ -259,7 +259,9 @@ fn wasm_direct_calls_ignore_data_merge_options_but_follow_function_indices() {
     }
 }
 #[test]
-fn pe_arm64_reuses_only_the_address_bits_consumed_by_each_field() {
+/// PE applies each field directly; page and low-bit forms must still
+/// follow the current address.
+fn pe_arm64_fields_follow_the_address_bits_each_consumes() {
     let temp = fixture();
     let dir = temp.path();
     let args = [
@@ -273,7 +275,7 @@ fn pe_arm64_reuses_only_the_address_bits_consumed_by_each_field() {
         "/nodefaultlib",
         "edit.o",
     ];
-    for (step, pad) in [0, 4096, 4100].into_iter().enumerate() {
+    for pad in [0, 4096, 4100] {
         compile(
             dir,
             "aarch64-pc-windows-msvc",
@@ -284,12 +286,7 @@ fn pe_arm64_reuses_only_the_address_bits_consumed_by_each_field() {
             false,
         );
         let log = link(dir, &args, false);
-        if step == 1 {
-            assert_eq!(relocated(&log), 2, "{log}");
-        }
-        if step == 2 {
-            assert_eq!(relocated(&log), 1, "{log}");
-        }
+        assert_eq!(relocated(&log), 0, "{log}");
         fresh_equal(dir, &args);
     }
 }

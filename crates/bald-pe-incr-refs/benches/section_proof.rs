@@ -21,7 +21,6 @@ fn main() {
     let run = || {
         let targets = InteriorTargets::new(1);
         let options = RelocationOptions {
-            reuse: None,
             machine: IMAGE_FILE_MACHINE_AMD64,
             mingw: false,
             gnu: false,

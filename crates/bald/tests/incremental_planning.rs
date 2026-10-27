@@ -460,7 +460,7 @@ fn binding_metadata_changes_invalidate_resolution_and_match_scratch() {
 }
 
 #[test]
-fn macho_range_thunk_side_writes_survive_atom_reuse() {
+fn macho_range_thunk_side_writes_survive_structural_relinks() {
     let dir = tempfile::tempdir().unwrap();
     let dir = dir.path();
     let assemble = |name: &str, source: &str| {
@@ -523,17 +523,9 @@ fn macho_range_thunk_side_writes_survive_atom_reuse() {
     for n in [2, 3, 1] {
         assemble("edit", &source(n));
         let log = link(false);
-        assert!(log.contains("incremental replan:"), "{log}");
-        let relocated = log
-            .split(" bytes; ")
-            .nth(1)
-            .unwrap()
-            .split(' ')
-            .next()
-            .unwrap()
-            .parse::<usize>()
-            .unwrap();
-        assert!(relocated >= 2, "{log}");
+        // Atoms are relocated directly; range-thunk side writes must still
+        // land where a fresh link puts them.
+        assert_eq!(relocated_hits(&log), 0, "{log}");
         assert!(
             log.contains("incremental definitions: reused 1 groups, rebuilt 0 groups"),
             "{log}"
@@ -882,7 +874,8 @@ fn pe_and_macho_gc_and_folding_plans_match_fresh_links_after_body_edits() {
                         "{triple}: {log}"
                     );
                 } else {
-                    assert!(log.contains("pe-archive-reuse"), "{triple}: {log}");
+                    // PE extraction runs afresh on every full link.
+                    assert!(!log.contains("pe-archive-reuse"), "{triple}: {log}");
                 }
             }
             link(true);

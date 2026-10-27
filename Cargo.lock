@@ -5900,7 +5900,6 @@ dependencies = [
  "bald-macho-names",
  "bald-macho-reloc",
  "bald-macho-reloc-target",
- "bald-macho-replan-key",
  "bald-macho-thunks",
  "bald-macho-types",
  "bald-macho-unwind",
@@ -5908,7 +5907,6 @@ dependencies = [
  "bald-output-field",
  "bald-parallel-write",
  "bald-rayon",
- "bald-relink-reuse",
  "rustc-hash",
 ]
 
@@ -6846,18 +6844,6 @@ dependencies = [
  "bald-macho-names",
  "bald-macho-types",
  "rustc-hash",
-]
-
-[[package]]
-name = "bald-macho-replan-key"
-version = "1.0.0"
-dependencies = [
- "bald-macho-core",
- "bald-macho-ids",
- "bald-macho-reloc",
- "bald-macho-reloc-target",
- "bald-macho-types",
- "bald-relink-reuse",
 ]
 
 [[package]]
@@ -8909,12 +8895,10 @@ dependencies = [
  "bald-coff",
  "bald-coff-archive",
  "bald-coff-types",
- "bald-input-cache-state",
  "bald-pe-driver-lto",
  "bald-pe-extract-load",
  "bald-pe-extract-traverse",
  "bald-pe-extract-types",
- "bald-pe-extraction-reuse",
  "rustc-hash",
 ]
 
@@ -9202,21 +9186,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "bald-pe-extraction-reuse"
-version = "1.0.0"
-dependencies = [
- "bald-coff",
- "bald-coff-archive",
- "bald-coff-types",
- "bald-input-cache-state",
- "bald-pe-driver-lto",
- "bald-pe-extract-types",
- "bald-relink-reuse",
- "serde",
- "serde_json",
-]
-
-[[package]]
 name = "bald-pe-frontend"
 version = "1.0.0"
 dependencies = [
@@ -9391,7 +9360,6 @@ dependencies = [
  "bald-pe-incr-pseudo-state",
  "bald-pe-incr-refs",
  "bald-pe-range-thunks",
- "bald-pe-replan-field",
  "bald-pe-write-plan",
  "bald-pe-write-prepare",
  "bald-pe-write-reloc",
@@ -10004,7 +9972,6 @@ dependencies = [
  "bald-pe-comdat",
  "bald-pe-write-plan",
  "bald-pe-write-prepare",
- "bald-relink-reuse",
  "bald-test-support-pe",
  "tempfile",
  "twox-hash",
@@ -10516,16 +10483,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "bald-pe-replan-field"
-version = "1.0.0"
-dependencies = [
- "anyhow",
- "bald-aarch64-encoding",
- "bald-pe-write-reloc",
- "bald-relink-reuse",
-]
-
-[[package]]
 name = "bald-pe-resources"
 version = "1.0.0"
 dependencies = [
@@ -10684,9 +10641,6 @@ dependencies = [
  "bald-coff-types",
  "bald-pe-write-plan",
  "bald-pe-write-prepare",
- "bald-pe-write-types",
- "bald-relink-reuse",
- "serde_json",
 ]
 
 [[package]]
