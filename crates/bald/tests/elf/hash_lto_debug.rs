@@ -123,7 +123,7 @@ fn build_id_fast_tree_sha256_and_unknown_styles() {
         return;
     }
     let mut t = TestDir::new();
-    t.compile("a.s", ".globl _start\n_start: ret\n", &[]);
+    let obj = t.compile("a.s", ".globl _start\n_start: ret\n", &[]);
     for (style, hex_len) in [("fast", 16), ("tree", 40), ("sha1", 40), ("sha256", 64)] {
         let exe = t.link_ok(&[&format!("--build-id={style}")]);
         let id = build_id_of(&exe).unwrap_or_else(|| panic!("{style}: no build ID"));
@@ -139,10 +139,28 @@ fn build_id_fast_tree_sha256_and_unknown_styles() {
             assert_eq!(sum.split_whitespace().next(), Some(id.as_str()));
         }
     }
+    // Unknown styles follow the selected personality. GNU ld 2.44 prints
+    // "warning: unrecognized --build-id style ignored" for each and links
+    // without a note; LLD 23 fails with "unknown --build-id style: <style>".
     for style in ["sha512", "SHA1", "bogus"] {
-        let (_, out) = t.link(&[&format!("--build-id={style}")]);
-        assert!(!out.status.success(), "--build-id={style} was accepted");
+        let flag = format!("--build-id={style}");
+        let (exe, out) = t.link(&[&flag]);
         let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(out.status.success(), "{flag}: {stderr}");
+        assert!(
+            stderr.contains("unrecognized --build-id style ignored"),
+            "{stderr}"
+        );
+        assert_eq!(build_id_of(&exe), None, "{flag}");
+        let out = Command::new(bald_executable())
+            .args(["-flavor", "gnu", "-o"])
+            .arg(t.path("lld-out"))
+            .arg(&flag)
+            .arg(&obj)
+            .output()
+            .unwrap();
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(!out.status.success(), "ld.lld {flag} was accepted");
         assert!(stderr.contains("unknown --build-id style"), "{stderr}");
     }
 }
