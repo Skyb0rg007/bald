@@ -105,7 +105,7 @@ pub fn undefined_weak(
     let global = resolution.file_globals[job.section.file().index()]
         [sym_idx.checked_sub(obj.first_global)?];
     let global_ref = &resolution.globals[global.index()];
-    global_ref.is_undefined_weak().then_some(global)
+    global_ref.is_unbound_weak().then_some(global)
 }
 
 /// A noncanonical PLT entry, including imports whose address value stays zero.

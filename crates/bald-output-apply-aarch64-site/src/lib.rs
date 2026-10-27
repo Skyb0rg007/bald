@@ -187,8 +187,7 @@ pub fn apply_site<const BE: bool>(
     // ADR, a literal load or a relative word reach the place plus addend.
     if (branch || page || relative)
         && symbol == 0
-        && bald_output_apply_routing::undefined_weak(obj, resolution, job, sym_idx)
-            .is_some_and(|g| resolution.globals[g.index()].strong_ref.is_none())
+        && bald_output_apply_routing::undefined_weak(obj, resolution, job, sym_idx).is_some()
     {
         if branch {
             return aarch64::unresolved_weak_branch(dst, off, err).map(|()| false);

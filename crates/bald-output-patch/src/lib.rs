@@ -46,6 +46,7 @@ pub struct ElfHeaderLayout<'a> {
     pub arch: Arch,
     pub output_machine: u16,
     pub gnu_osabi: bool,
+    pub lld: bool,
     pub pie: bool,
     /// A GNU-mode PIE executable: ld writes ET_EXEC for one whose lowest
     /// PT_LOAD is not at 0 (`-pie -Ttext-segment=0x400000`).
@@ -344,7 +345,11 @@ pub fn write_elf_headers(
         p_paddr: 0,
         p_filesz: 0,
         p_memsz: size,
-        p_align: 0,
+        p_align: if !layout.lld && arch == Arch::X86_64 {
+            16
+        } else {
+            0
+        },
     }));
     // A segment that describes sections inside a LOAD is loaded where they
     // are: its p_paddr follows the LOAD's, which a script's AT can move.

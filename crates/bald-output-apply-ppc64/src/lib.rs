@@ -85,8 +85,7 @@ impl Section<'_, '_> {
         range: std::ops::RangeInclusive<i64>,
     ) -> anyhow::Error {
         let (lo, hi) = (range.start() - bias, range.end() - bias);
-        // A small-model TOC-relative access reaches 32 KiB either side of
-        // the TOC pointer, and a large TOC or GOT is what leaves it.
+        // Small-model TOC accesses reach 32 KiB either side; large TOCs need -mcmodel=medium.
         let hint = if toc_relative16(rtype) {
             "; the TOC is too large for -mcmodel=small code: recompile it with \
              -mcmodel=medium"
@@ -237,16 +236,26 @@ impl Section<'_, '_> {
         )?;
         Ok((self.layout.got_addr + self.layout.got.address_offset(target, addend)?) as i64)
     }
-    fn dtpoff_slot(&self, sym: usize, addend: i64) -> Result<i64> {
+    fn tls_offset_slot(&self, sym: usize, addend: i64, tp: bool) -> Result<i64> {
         if self.layout.lld || addend == 0 {
-            return Ok(self.slot(sym, GotEntry::DtpOff)?.wrapping_add(addend));
+            let entry = if tp {
+                GotEntry::TpOff
+            } else {
+                GotEntry::DtpOff
+            };
+            return Ok(self.slot(sym, entry)?.wrapping_add(addend));
         }
         let target = got_target(
             self.obj,
             self.resolution,
             InputSymbolId::new(self.job.section.file(), SymbolId::from_usize_unchecked(sym)),
         )?;
-        Ok((self.layout.got_addr + self.layout.got.dtpoff_offset(target, addend)?) as i64)
+        Ok((self.layout.got_addr
+            + if tp {
+                self.layout.got.tpoff_offset(target, addend)?
+            } else {
+                self.layout.got.dtpoff_offset(target, addend)?
+            }) as i64)
     }
     fn tld_slot(&self) -> Result<i64> {
         Ok((self.layout.got_addr + self.layout.got.offset_of(GotEntry::TlsLdIndex)?) as i64)
@@ -330,8 +339,7 @@ fn apply_in<'link, A: Abi>(
         let mut markers =
             || *has_markers.get_or_insert_with(|| section_has_tls_markers(obj, relas));
         match rtype {
-            // `R_PPC64_TOC` is an ELFv1 descriptor's TOC word, which names
-            // `.TOC.` since the object was read.
+            // `R_PPC64_TOC` names `.TOC.` in an ELFv1 descriptor.
             R_PPC64_ADDR64 | R_PPC64_TOC => {
                 let v = s.value_of(rela, sym)?;
                 write64::<A>(dst, off, v);
@@ -502,6 +510,7 @@ fn apply_in<'link, A: Abi>(
                         s.interposable(sym),
                         layout.shared
                             || s.interposable(sym)
+                            || layout.lld
                             || *has_ie_markers.get_or_insert_with(|| section_has_ie_markers(relas)),
                     )
                 };
@@ -541,9 +550,9 @@ fn apply_in<'link, A: Abi>(
                     R_PPC64_GOT_DTPREL16_DS
                     | R_PPC64_GOT_DTPREL16_LO_DS
                     | R_PPC64_GOT_DTPREL16_HI
-                    | R_PPC64_GOT_DTPREL16_HA => {
-                        s.dtpoff_slot(sym, rela.r_addend)?.wrapping_sub(s.toc)
-                    }
+                    | R_PPC64_GOT_DTPREL16_HA => s
+                        .tls_offset_slot(sym, rela.r_addend, false)?
+                        .wrapping_sub(s.toc),
                     R_PPC64_TPREL16
                     | R_PPC64_TPREL16_LO
                     | R_PPC64_TPREL16_HI

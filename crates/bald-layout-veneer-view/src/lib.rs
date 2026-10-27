@@ -13,6 +13,7 @@ pub fn of<'view, 'link>(
 ) -> bald_veneer_calls::VeneerLayout<'view, 'link> {
     let (dynamic, arch) = (layout.dynamic.info.as_ref(), layout.target.arch);
     bald_veneer_calls::VeneerLayout {
+        lld: layout.target.lld,
         outsecs: &layout.sections.outsecs,
         placements: &layout.sections.placements,
         values: &layout.symbols.values,

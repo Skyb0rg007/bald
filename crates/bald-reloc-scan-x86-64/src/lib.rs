@@ -732,13 +732,8 @@ impl X86<'_> {
             R_X86_64_GOTTPOFF | R_X86_64_CODE_4_GOTTPOFF
                 if !shared
                     && !interposable
-                    && gottpoff_relaxable(
-                        s.rtype,
-                        section.bytes,
-                        relocation.r_offset,
-                        relocation.r_addend,
-                    )
-                    .is_some() => {}
+                    && gottpoff_relaxable(s.rtype, section.bytes, relocation.r_offset)
+                        .is_some() => {}
             R_X86_64_GOTTPOFF
             | R_X86_64_CODE_4_GOTTPOFF
             | R_X86_64_CODE_5_GOTTPOFF

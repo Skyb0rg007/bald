@@ -3,7 +3,7 @@ use bald_elf_types::{
     SHT_GNU_HASH, SHT_GNU_VERDEF, SHT_GNU_VERNEED, SHT_GNU_VERSYM, SHT_HASH, SHT_PROGBITS, SHT_REL,
     SHT_RELA, SHT_RELR, SHT_STRTAB,
 };
-use bald_got_types::{GotEntry, GotTable, GotTarget};
+use bald_got_types::{GotTable, GotTarget};
 use bald_layout_dyn_got::IfuncRouting;
 use bald_layout_dyn_init::{configure_dynamic_flags, configure_init_fini};
 use bald_layout_dyn_plt::{PltLayout, PltProtection, configure_plt_relocations};
@@ -80,7 +80,11 @@ pub(super) fn configure_dynamic_sections(
     let versions = configure_version_sections(&metadata, outsecs, nsym, word);
 
     let loader = interp.is_some() || opts.shared;
-    let tls_reloc_count = count_tls_relocations(plan.global_flags, got, opts.shared, loader);
+    let tls_reloc_count =
+        bald_layout_dyn_got::count_tls_relocations(got, opts.shared, loader, |target| {
+            matches!(target, GotTarget::Global(gidx)
+            if plan.global_flags[gidx.index()] & bald_reloc_scan::GF_INTERPOSABLE != 0)
+        });
     let packable = plan.counts.relative - plan.counts.relative_unpackable;
     let use_relr = plan.relr_ok && packable > 0;
     let relr_relative = if use_relr { packable } else { 0 };
@@ -343,31 +347,6 @@ fn configure_version_sections(
         requirements,
         definitions,
     }
-}
-
-fn count_tls_relocations(global_flags: &[u8], got: &GotTable, shared: bool, loader: bool) -> u64 {
-    let uses_dynsym = |target: GotTarget| {
-        matches!(target, GotTarget::Global(gidx)
-            if global_flags[gidx.index()] & bald_reloc_scan::GF_INTERPOSABLE != 0)
-    };
-    got.entries
-        .iter()
-        .map(|&(entry, _)| match entry {
-            GotEntry::TpOff(target) | GotEntry::NegTpOff(target) => {
-                u64::from(uses_dynsym(target) || shared)
-            }
-            GotEntry::DtpOff(_) | GotEntry::DtpOffAt(..) => u64::from(
-                got.dtpoff_entry(entry)
-                    .is_some_and(|(target, _)| uses_dynsym(target)),
-            ),
-            // A symbolic tls_index always needs both module and offset, even without PT_INTERP (the loader can be invoked directly).
-            GotEntry::TlsIndex(target) if uses_dynsym(target) => 2,
-            GotEntry::TlsIndex(_) => u64::from(loader),
-            GotEntry::TlsLdIndex => u64::from(loader),
-            GotEntry::TlsDesc(_) => 1,
-            GotEntry::Addr(_) | GotEntry::AddrAt(..) => 0,
-        })
-        .sum()
 }
 
 fn configure_dynamic_relocations(

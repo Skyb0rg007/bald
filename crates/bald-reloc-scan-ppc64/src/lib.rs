@@ -647,19 +647,31 @@ impl<A: Abi> RelocScan for Ppc64<A> {
             R_PPC64_GOT_TPREL16_HA
             | R_PPC64_GOT_TPREL16_LO_DS
             | R_PPC64_GOT_TPREL16_DS
+            | R_PPC64_GOT_TPREL16_HI
             | R_PPC64_GOT_TPREL_PCREL34 => {
-                if ie_form(
-                    shared,
-                    interposable,
-                    shared || interposable || section.ie_markers(),
-                ) == TlsForm::Keep
+                if rtype == R_PPC64_GOT_TPREL16_HI
+                    || ie_form(
+                        shared,
+                        interposable,
+                        shared || interposable || s.cx.common.lld || section.ie_markers(),
+                    ) == TlsForm::Keep
                 {
-                    out.got.push(GotEntry::TpOff(s.got_target()));
+                    out.got.push(if !s.cx.common.lld && s.rela.r_addend != 0 {
+                        GotEntry::TpOffAt(
+                            s.cx.file,
+                            bald_input_types::SectionRelocationId::from_usize_unchecked(
+                                s.shndx, s.index,
+                            ),
+                        )
+                    } else {
+                        if s.rela.r_addend != 0 {
+                            anyhow::bail!("initial-exec TLS GOT relocation requires a zero addend");
+                        }
+                        GotEntry::TpOff(s.got_target())
+                    });
                 }
                 out.import_if(s.interposable(), ImportKind::Tls);
             }
-            // No rewrite exists for the `_HI` half: it keeps its slot.
-            R_PPC64_GOT_TPREL16_HI => out.tp_offset(s),
             R_PPC64_TLS => {}
             R_PPC64_GOT_TLSGD16
             | R_PPC64_GOT_TLSGD16_LO
