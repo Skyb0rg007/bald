@@ -165,11 +165,7 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
             state.elf_layout.set_section_start(
                 (
                     format!(".{}", &which[2..]),
-                    if addr.is_empty() && !state.common.lld {
-                        0
-                    } else {
-                        parse_section_address(addr, state.common.lld)?
-                    },
+                    parse_section_address(addr, state.common.lld)?,
                 ),
                 true,
                 state.common.lld,

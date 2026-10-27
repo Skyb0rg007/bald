@@ -611,14 +611,14 @@ pub fn parse_unresolved(mode: &str) -> Result<Unresolved> {
 }
 
 pub fn parse_section_start(spec: &str, lld: bool) -> Result<(String, u64)> {
-    let Some((name, addr)) = spec.split_once('=') else {
+    let Some((name, addr)) = spec.split_once('=').filter(|(_, addr)| !addr.is_empty()) else {
         bail!("--section-start expects NAME=ADDRESS, got `{spec}`");
     };
     Ok((name.to_string(), parse_section_address(addr, lld)?))
 }
 
-/// Section/segment addresses are hexadecimal; GNU also accepts ASCII leading
-/// space, signed values modulo 2^64 and an uppercase prefix. No trailing padding.
+/// Hexadecimal section/segment addresses. GNU also takes leading ASCII space, a
+/// sign (mod 2^64), `0X`, and "" as 0 (strtoul). No trailing padding.
 pub fn parse_section_address(text: &str, lld: bool) -> Result<u64> {
     let body = if lld {
         text
@@ -634,11 +634,11 @@ pub fn parse_section_address(text: &str, lld: bool) -> Result<u64> {
         .strip_prefix("0x")
         .or_else(|| if lld { None } else { body.strip_prefix("0X") })
         .unwrap_or(body);
-    if !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
-        bail!("cannot parse address `{text}`");
-    }
-    let value = u64::from_str_radix(hex, 16)
-        .map_err(|_| anyhow::anyhow!("cannot parse address `{text}`"))?;
+    let value = match u64::from_str_radix(hex, 16) {
+        _ if !lld && text.is_empty() => 0,
+        Ok(value) if hex.bytes().all(|b| b.is_ascii_hexdigit()) => value,
+        _ => bail!("cannot parse address `{text}`"),
+    };
     Ok(if negative {
         value.wrapping_neg()
     } else {
