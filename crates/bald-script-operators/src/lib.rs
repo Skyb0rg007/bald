@@ -84,7 +84,8 @@ pub fn eval(op: BinOp, x: u64, y: u64, lld: bool) -> Result<u64, bald_error::Dia
     })
 }
 
-/// DATA_SEGMENT_ALIGN arithmetic, retaining GNU replay and LLD span policy.
+/// DATA_SEGMENT_ALIGN arithmetic: GNU's, replaying the start a RELRO
+/// adjustment chose, or lld's plain `(. + max - 1) & -max`.
 #[inline]
 pub fn data_segment_base(
     dot: u64,
@@ -95,8 +96,12 @@ pub fn data_segment_base(
 ) -> u64 {
     use bald_arithmetic::wrapping_align_up_pow2 as align_up;
     use bald_script_relro_types::RelroAdjustment;
-    // GNU rounds arbitrary page sizes arithmetically. LLD uses its
-    // bit-mask alignTo formula even for non-power-of-two operands.
+    // lld's bit-mask alignTo, even for non-power-of-two operands; its RELRO
+    // region ends on a page by `.relro_padding`, not by moving the start.
+    if lld {
+        return dot.wrapping_add(max - 1) & !(max - 1);
+    }
+    // GNU rounds arbitrary page sizes arithmetically.
     let round = |value| {
         if max.is_power_of_two() {
             align_up(value, max)
@@ -104,28 +109,13 @@ pub fn data_segment_base(
             align_n(value, max)
         }
     };
-    if lld && !max.is_power_of_two() {
-        dot.wrapping_add(max - 1) & !(max - 1)
-    } else {
-        match adjustment {
-            // GNU replays a fixed start; LLD retains its measured span.
-            Some(RelroAdjustment::Start(original, start)) if round(dot) == original => start,
-            Some(RelroAdjustment::Start(..)) => round(dot),
-            Some(RelroAdjustment::Span(len, align)) => {
-                let start = round(dot);
-                let start = if max.is_power_of_two() {
-                    start
-                } else {
-                    align_up(start, align.max(1))
-                };
-                let end = start.wrapping_add(len);
-                let bump = (end.wrapping_add(max - 1) & !(max - 1)).wrapping_sub(end);
-                start.wrapping_add(bump & !(align.max(1) - 1))
-            }
-            // Keep the page offset until the RELRO length is known.
-            None if !lld && relro_enabled => round(dot),
-            None => round(dot).wrapping_add(dot & (max - 1)),
-        }
+    match adjustment {
+        // GNU replays a fixed start.
+        Some(RelroAdjustment::Start(original, start)) if round(dot) == original => start,
+        Some(RelroAdjustment::Start(..)) => round(dot),
+        // Keep the page offset until the RELRO length is known.
+        None if relro_enabled => round(dot),
+        None => round(dot).wrapping_add(dot & (max - 1)),
     }
 }
 

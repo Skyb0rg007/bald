@@ -141,7 +141,7 @@ impl Env for Distinct {
         11
     }
     fn relro_adjustment(&self) -> Option<RelroAdjustment> {
-        Some(RelroAdjustment::Span(12, 12))
+        Some(RelroAdjustment::Start(12, 12))
     }
     fn relro_enabled(&self) -> bool {
         false

@@ -1,8 +1,9 @@
-//! lld's RELRO run for a script layout without `DATA_SEGMENT_RELRO_END`:
-//! the PT_GNU_RELRO spans the RELRO sections and nothing more (lld pads
-//! no page there, so the loader, rounding the end down, never protects a
-//! page that holds other data), and the first section past them starts a
-//! LOAD (lld's `relroEnd` in `createPhdrs`).
+//! lld's RELRO run for a script layout: the PT_GNU_RELRO spans the RELRO
+//! sections and nothing more — without `DATA_SEGMENT_RELRO_END` lld pads no
+//! page there, so the loader, rounding the end down, never protects a page
+//! that holds other data; with it, its `.relro_padding` (a RELRO section)
+//! carries the region to the page `.` was moved to — and the first section
+//! past them starts a LOAD (lld's `relroEnd` in `createPhdrs`).
 
 use bald_elf_types::{SHF_TLS, SHF_WRITE, SHT_FINI_ARRAY, SHT_INIT_ARRAY, SHT_PREINIT_ARRAY};
 use bald_layout_builtin_segments::in_relro;
@@ -54,6 +55,16 @@ impl Run {
         (span.content_end, span.prefix_end, span.region_end) = (end, end, end);
         span.align = span.align.max(o.align);
         false
+    }
+
+    /// lld's `.relro_padding` from `from` to the page end `to`, placed after
+    /// the RELRO sections: it carries a run in progress to the page.
+    pub fn pad(&mut self, from: u64, to: u64) {
+        if !self.ended
+            && let Some(span) = self.span.as_mut().filter(|span| span.content_end <= from)
+        {
+            (span.content_end, span.prefix_end, span.region_end) = (to, to, to);
+        }
     }
 
     /// The PT_GNU_RELRO region: from the first RELRO section to the end of

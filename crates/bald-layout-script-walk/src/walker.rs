@@ -936,7 +936,6 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
             &absorbed,
             self.inputs.linker_made,
         )?;
-        let spent = bald_layout_script_regions::spent(&self.regions);
         let assign = self.inputs.assign_addresses && !self.inputs.relocatable;
         let (segments, file_offset, image_end, relro) = if assign {
             let laid = bald_layout_script_segments::layout(
@@ -951,10 +950,11 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
                     load_headers: self.inputs.layout.load_headers,
                     script: self.inputs.layout.sections,
                     regions: &self.regions,
+                    relro_padding: self.relro_end.get().map(|(from, to, _)| (from, to)),
                 },
             )?;
-            let relro = match laid.relro {
-                Some(relro) => Some(relro),
+            let relro = match self.inputs.layout.segments.lld.and_then(|lld| lld.relro) {
+                Some(_) => laid.relro,
                 None => pass::relro_bounds(
                     self.outsecs,
                     (self.data_segment.get(), self.relro_end.get()),
@@ -976,7 +976,7 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
             symbol_sections: self.symbol_sections,
             relro,
             replayed,
-            regions: spent,
+            regions: bald_layout_script_regions::spent(&self.regions),
             assertion_failures: self.assertion_failures.into_inner(),
         })
     }
