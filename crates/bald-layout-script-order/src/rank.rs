@@ -1,12 +1,15 @@
 use bald_elf_types::{SHF_ALLOC, SHF_EXECINSTR, SHF_TLS, SHF_WRITE, SHT_NOBITS};
+use bald_layout_merge_types::OutputSection;
 
-/// Preserve ABI grouping when ranks tie; ordinary orphans retain input order.
-pub fn builtin_tie_rank(name: &[u8], flags: u64, sh_type: u32) -> (bool, u8) {
+/// A section's place without a script: its rank, then ties broken to keep
+/// ABI groups together; ordinary orphans retain input order.
+pub fn builtin_order_key(s: &OutputSection, lld: bool) -> (u32, bool, u8) {
     // NOBITS RELRO tails follow file-backed tables so they cannot split LOADs.
-    (sh_type == SHT_NOBITS, abi_tie_rank(name, flags))
+    let nobits = s.sh_type == SHT_NOBITS;
+    (s.rank, nobits, abi_tie_rank(&s.name, s.flags, lld))
 }
 
-fn abi_tie_rank(name: &[u8], flags: u64) -> u8 {
+fn abi_tie_rank(name: &[u8], flags: u64, lld: bool) -> u8 {
     if flags & SHF_TLS != 0 {
         // Initialized TLS follows rank-29 .eh_frame and precedes .tbss.
         return 4;
@@ -16,6 +19,10 @@ fn abi_tie_rank(name: &[u8], flags: u64) -> u8 {
         b".got" => 1,
         b".got2" => 2,
         b".toc" => 3,
+        // lld makes its property note after every input section and its
+        // build ID: last of the notes, so a glibc program's ABI tag and
+        // build ID share one PT_NOTE.
+        b".note.gnu.property" if lld => 1,
         _ => 0,
     }
 }

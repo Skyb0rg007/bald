@@ -873,6 +873,9 @@ pub struct ImageLayout {
     pub dead_reloc: Vec<(String, u64)>,
     /// p_align for LOAD segments; 1 under `-N`/`-n`.
     pub load_align: u64,
+    /// A PT_PHDR when a LOAD maps the headers: with PT_INTERP under GNU
+    /// ld, whenever the headers are loaded under lld.
+    pub phdr: bool,
     /// `--filler`: the byte for file gaps between sections.
     pub filler: Option<u8>,
     /// `--incremental`: executable `.text` sections sit in growth slots.

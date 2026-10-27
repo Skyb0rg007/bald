@@ -481,7 +481,7 @@ fn shared_library_dynamic_relocations_match_gnu_ld() {
             "{dialect}: dynamic relocations differ from GNU ld's"
         );
         assert_eq!(dynamic_symbols(&ours), dynamic_symbols(&gnu), "{dialect}");
-        // bald, like mold, also gives a library a PT_PHDR.
+        // Which images have a PT_PHDR is elf_phdr_order.rs's subject.
         let mut kinds = [segment_types(&ours), segment_types(&gnu)];
         for k in &mut kinds {
             k.retain(|t| t != "PHDR");

@@ -23,6 +23,7 @@ fn generic_machine_header_preserves_relocation_architecture_shape() {
                 outsecs: &[],
                 segments: &[],
                 load_align: 0x1000,
+                phdr: false,
                 relro: None,
                 gnu_property_sec: None,
                 note_segments: &[],
