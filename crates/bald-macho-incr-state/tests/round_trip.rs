@@ -24,7 +24,7 @@ fn states_round_trip_and_reject_truncation() {
         globals: vec![GlobalState {
             name: "_main".into(),
             addr: 0x1_0000_4000,
-            definer: 0,
+            definer: bald_id::NonMaxU32::new(0),
             flags: GlobalState::SEEN_OUTSIDE,
         }],
         imports: vec![ImportState {

@@ -1,9 +1,18 @@
 use bald_elf_types::{SHF_ALLOC, SHF_WRITE, SHT_NOBITS, SHT_NOTE, SHT_PROGBITS};
 use bald_layout_merge_types::OutputSection;
 use bald_layout_script_flags::{apply, validate_type};
+use bald_output_section_bits::HostedInputs;
 use bald_script_sections::OutputSection as Description;
 
+/// `inputs`: bit 0 ordinary inputs, bit 1 merged fragments.
 fn output(inputs: u8, sh_type: u32) -> OutputSection {
+    let mut hosted = HostedInputs::NONE;
+    if inputs & 1 != 0 {
+        hosted.add_ordinary();
+    }
+    if inputs & 2 != 0 {
+        hosted.add_merged();
+    }
     OutputSection {
         name: b".probe".as_slice().into(),
         flags: SHF_ALLOC,
@@ -16,10 +25,10 @@ fn output(inputs: u8, sh_type: u32) -> OutputSection {
         lma: 0,
         offset: 0,
         rank: 0,
-        inputs,
+        inputs: hosted,
         script_name_primary: true,
-        backend_metadata: 0,
-        script_input_policy: 0,
+        backend_metadata: bald_output_section_bits::BackendMetadata::NONE,
+        script_input_policy: bald_output_section_bits::ScriptInputPolicy::NONE,
     }
 }
 

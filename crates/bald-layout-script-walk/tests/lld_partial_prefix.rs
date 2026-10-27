@@ -32,10 +32,10 @@ fn preplacement_dot_values_are_offsets_and_later_reads_follow_the_owner() {
             lma: 0,
             offset: 0,
             rank: 0,
-            inputs: 2,
+            inputs: bald_output_section_bits::HostedInputs::MERGED,
             script_name_primary: true,
-            backend_metadata: 0,
-            script_input_policy: 0,
+            backend_metadata: bald_output_section_bits::BackendMetadata::NONE,
+            script_input_policy: bald_output_section_bits::ScriptInputPolicy::NONE,
         }];
         let provided = script
             .effective_assignments()

@@ -8,6 +8,7 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-id = { path = "../bald-id" }
 bald-macho-driver-ld64 = { path = "../bald-macho-driver-ld64" }
 rayon.workspace = true
 bald-ar = { path = "../bald-ar" }

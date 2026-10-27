@@ -753,12 +753,18 @@ fn far_parts(
             for file_idx in chunk {
                 let obj = &files[file_idx];
                 for planned_call in &far[file_idx] {
-                    let Origin {
+                    // Planning keeps far calls only when every origin is known.
+                    let Origin::Known {
                         shndx,
                         at,
                         sym,
                         addend,
-                    } = planned_call.origin;
+                    } = planned_call.origin
+                    else {
+                        return Err(bald_error::internal(
+                            "aarch64 thunk plan kept a branch of unknown origin",
+                        ));
+                    };
                     let placement = layout.placements[file_idx]
                         .get(shndx as usize)
                         .filter(|p| p.out_sec.output_section() == Some(planned_call.out_sec));
@@ -767,7 +773,7 @@ fn far_parts(
                         obj,
                         file_idx,
                         shndx as usize,
-                        sym as usize,
+                        sym.index(),
                         addend.into(),
                     );
                     let (Some(placement), Some(target)) = (placement, target) else {

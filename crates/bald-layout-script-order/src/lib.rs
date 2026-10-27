@@ -152,7 +152,7 @@ pub fn orphans<'a>(
 /// linker's own, which no script could have named.
 pub fn fed_sections(outsecs: &[OutputSection], placements: &[&mut [Placement]]) -> Vec<bool> {
     // A merged block's inputs name fragment maps, not the section.
-    let mut fed: Vec<bool> = outsecs.iter().map(|o| o.inputs & 2 != 0).collect();
+    let mut fed: Vec<bool> = outsecs.iter().map(|o| o.inputs.merged()).collect();
     for file in placements {
         for p in file.iter() {
             if let Some(slot) = p
@@ -180,7 +180,7 @@ pub fn absorbed_into(
     if fed.get(section).copied().unwrap_or(false) {
         return None;
     }
-    if o.backend_metadata != 0
+    if o.backend_metadata.produced()
         && o.script_index().is_none()
         && let Some(host) = outsecs
             .iter()

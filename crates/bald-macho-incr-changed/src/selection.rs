@@ -1,6 +1,7 @@
 //! Edits that may stop selecting an already linked archive member.
 
 use crate::Changed;
+use bald_id::NonMaxU32;
 use bald_macho_incr_state::StateView;
 use bald_macho_input::MachoObject;
 use rustc_hash::FxHashSet;
@@ -43,11 +44,14 @@ fn unchanged(
     // check below covers what it demanded, so losing a demand on it is no
     // selection change.
     let archive_demand = |object: usize, global: usize| {
-        let definer = state.global_at(global).definer as usize;
-        definer < state.object_count()
-            && definer != object
-            && member(definer)
-            && !removed.contains(&definer)
+        // A linker-made definition has no definer to demand.
+        state.global_at(global).definer.is_some_and(|definer| {
+            let definer = definer.index();
+            definer < state.object_count()
+                && definer != object
+                && member(definer)
+                && !removed.contains(&definer)
+        })
     };
     for (changed, object) in changed.iter().zip(parsed) {
         if changed.index >= state.object_count() {
@@ -129,15 +133,17 @@ fn possibly_retained(
         .collect();
     queue.extend((0..state.global_count()).filter_map(|index| {
         let global = state.global_at(index);
-        required(global.name).then_some(global.definer as usize)
+        (global.definer.filter(|_| required(global.name))).map(NonMaxU32::index)
     }));
     while let Some(index) = queue.pop() {
         if index >= reached.len() || std::mem::replace(&mut reached[index], true) {
             continue;
         }
         let mut demand = |global| {
-            let definer = state.global_at(global).definer as usize;
-            if definer < reached.len() && !reached[definer] {
+            if let Some(definer) = state.global_at(global).definer.map(NonMaxU32::index)
+                && definer < reached.len()
+                && !reached[definer]
+            {
                 queue.push(definer);
             }
         };

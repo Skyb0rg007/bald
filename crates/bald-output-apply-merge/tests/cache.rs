@@ -75,10 +75,10 @@ fn exercise<const PREPARED: bool>(base: u64, shift: u32) {
         lma: base,
         offset: 0,
         rank: 0,
-        inputs: 2,
+        inputs: bald_output_section_bits::HostedInputs::MERGED,
         script_name_primary: true,
-        backend_metadata: 0,
-        script_input_policy: 0,
+        backend_metadata: bald_output_section_bits::BackendMetadata::NONE,
+        script_input_policy: bald_output_section_bits::ScriptInputPolicy::NONE,
     }];
     let layout = MergeLayout {
         placements: &placements,

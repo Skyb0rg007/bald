@@ -15,11 +15,11 @@ fn section(nobits: bool) -> OutputSection {
         lma: 0,
         offset: 5,
         rank: 0,
-        inputs: 0,
+        inputs: bald_output_section_bits::HostedInputs::NONE,
         script_command: None,
         script_name_primary: true,
-        backend_metadata: 0,
-        script_input_policy: 0,
+        backend_metadata: bald_output_section_bits::BackendMetadata::NONE,
+        script_input_policy: bald_output_section_bits::ScriptInputPolicy::NONE,
     }
 }
 fn oracle(out: &mut [u8], sections: &[OutputSection], writes: &[ScriptWrite]) {
