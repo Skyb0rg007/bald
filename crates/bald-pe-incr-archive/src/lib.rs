@@ -201,16 +201,6 @@ fn import_at<'a>(archive: &bald_coff_archive::Archive<'a>, offset: u64) -> Optio
     }
 }
 
-/// Every name whose first definer, searching the archives in link order,
-/// is an import member: what a full link binds it to if a patch's objects
-/// newly refer to it. Imports of delay-loaded DLLs and constants are left
-/// out.
-pub fn importable_of(
-    archives: &[(String, bald_coff_archive::Archive<'_>)],
-    delay_load: &[String],
-) -> bald_pe_write_plan::Importable {
-    import_candidates(archives, delay_load, false).0
-}
 fn import_candidates(
     archives: &[(String, bald_coff_archive::Archive<'_>)],
     delay_load: &[String],

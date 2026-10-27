@@ -32,7 +32,6 @@ bald-output-gdb-inputs = { path = "../bald-output-gdb-inputs" }
 bald-layout-bin-names = { path = "../bald-layout-bin-names" }
 bald-output-binary = { path = "../bald-output-binary" }
 bald-output-records = { path = "../bald-output-records" }
-bald-layout-placement = { path = "../bald-layout-placement" }
 bald-output-policy = { path = "../bald-output-policy" }
 bald-resolve-shards = { path = "../bald-resolve-shards" }
 bald-elf-common-policy = { path = "../bald-elf-common-policy" }
@@ -42,7 +41,6 @@ bald-args-elf = { path = "../bald-args-elf" }
 bald-output-rel-compress = { path = "../bald-output-rel-compress" }
 bald-args-common = { path = "../bald-args-common" }
 bald-error = { path = "../bald-error" }
-bald-script-sections = { path = "../bald-script-sections" }
 anyhow.workspace = true
 bald-args-diagnostics = { path = "../bald-args-diagnostics" }
 bald-arm-cmse = { path = "../bald-arm-cmse" }

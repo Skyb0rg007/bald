@@ -1,9 +1,7 @@
 use anyhow::{Context, Result, bail};
 
 use bald_elf_abi::{Shdr, Sym};
-use bald_elf_types::{
-    Arch, SHN_COMMON, SHN_LORESERVE, SHN_UNDEF, SHN_XINDEX, SHT_NOBITS, SHT_NULL, STB_WEAK,
-};
+use bald_elf_types::{Arch, SHN_LORESERVE, SHN_UNDEF, SHN_XINDEX, SHT_NOBITS, SHT_NULL};
 use bald_input_name::{NameHashKeys, c_str, c_str_hash2};
 use bald_input_relocations::lazy::{LazyRelocations, ScratchRelocations};
 use bald_input_storage::LinkStorage;
@@ -711,29 +709,6 @@ impl<'link> ObjectFile<'link> {
             Some(section) if name.is_empty() => self.section_name(section),
             _ => name,
         })
-    }
-
-    /// Visit the extraction-resolution summary already present in this parsed
-    /// object. LTO needs the same definition/reference facts when resolving IR
-    /// against regular objects; re-scanning the ELF section table and symbol
-    /// bytes there would discard the parse-time symbol index and name cache.
-    pub fn for_each_lazy_symbol(&self, mut visit: impl FnMut(LazySym<'link>)) {
-        for (i, sym) in self.symbols.iter().enumerate().skip(self.first_global) {
-            let name = self.sym_name(sym);
-            let binding = sym.st_info >> 4;
-            match self.sym_shndx(i) {
-                shndx if shndx == SHN_UNDEF as u32 => {
-                    if binding == STB_WEAK {
-                        visit(LazySym::WeakUndef(name));
-                    } else {
-                        visit(LazySym::StrongUndef(name));
-                    }
-                }
-                shndx if shndx == SHN_COMMON as u32 => visit(LazySym::Common(name)),
-                _ if binding == STB_WEAK => visit(LazySym::Def(name)),
-                _ => visit(LazySym::StrongDef(name)),
-            }
-        }
     }
 
     /// Unbounded string-table tail for cheap empty/prefix rejection. Callers

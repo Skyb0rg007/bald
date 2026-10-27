@@ -21,4 +21,3 @@ bald-sha256 = { path = "../bald-sha256" }
 workspace = true
 
 [dev-dependencies]
-tempfile.workspace = true

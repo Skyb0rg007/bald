@@ -233,23 +233,6 @@ fn data_writes_for(
     Ok(out)
 }
 
-/// A region that has been spent past its LENGTH is an error where the
-/// script wrote it, not an overlap discovered when the image is flashed.
-pub fn region_fits(r: &Region, section: &[u8]) -> Result<()> {
-    // In 128 bits: a region may end at the very top of the address space.
-    let end = u128::from(r.origin) + u128::from(r.length);
-    if u128::from(r.cursor) > end {
-        return Err(bald_error::invalid_invocation(format!(
-            "linker script: section `{}' will not fit in region `{}': \
-             overflowed by {} bytes",
-            String::from_utf8_lossy(section),
-            r.name,
-            u128::from(r.cursor) - end
-        )));
-    }
-    Ok(())
-}
-
 /// The smallest file offset that is at least `min` and congruent to `addr`
 /// modulo the page size — the condition the loader places on every mapping.
 pub fn congruent(min: u64, addr: u64, page: u64) -> u64 {

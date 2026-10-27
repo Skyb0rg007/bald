@@ -12,11 +12,11 @@ bstr.workspace = true
 bald-byte-search = { path = "../bald-byte-search" }
 bald-pe-definition = { path = "../bald-pe-definition" }
 anyhow.workspace = true
-bald-error = { path = "../bald-error" }
 bald-pe-implib = { path = "../bald-pe-implib" }
 bald-pe-write-types = { path = "../bald-pe-write-types" }
 
 [dev-dependencies]
+bald-error = { path = "../bald-error" }
 bald-coff-archive = { path = "../bald-coff-archive" }
 
 [lints]

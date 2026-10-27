@@ -9,19 +9,16 @@ edition.workspace = true
 
 [dependencies]
 bald-script-clause-policy = { path = "../bald-script-clause-policy" }
-bald-args-script-named = { path = "../bald-args-script-named" }
 bald-script-append = { path = "../bald-script-append" }
 bald-args-startup = { path = "../bald-args-startup" }
 bald-args-script-files = { path = "../bald-args-script-files" }
 bald-script-name = { path = "../bald-script-name" }
-bald-script-text = { path = "../bald-script-text" }
 bald-script-fold = { path = "../bald-script-fold" }
 bald-args-implicit-directives = { path = "../bald-args-implicit-directives" }
 bald-args-script-aliases = { path = "../bald-args-script-aliases" }
 bald-args-defsym-order = { path = "../bald-args-defsym-order" }
 bald-chroot = { path = "../bald-chroot" }
 anyhow.workspace = true
-rustc-hash.workspace = true
 bald-error = { path = "../bald-error" }
 bald-args-common = { path = "../bald-args-common" }
 bald-args-elf = { path = "../bald-args-elf" }

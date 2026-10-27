@@ -15,13 +15,10 @@ bald-layout-placement = { path = "../bald-layout-placement" }
 anyhow.workspace = true
 rustc-hash.workspace = true
 bald-elf-types = { path = "../bald-elf-types" }
-bald-error = { path = "../bald-error" }
 bald-elf-abi = { path = "../bald-elf-abi" }
 bald-layout-merge-types = { path = "../bald-layout-merge-types" }
 bald-layout-script-state = { path = "../bald-layout-script-state" }
-bald-layout-script-types = { path = "../bald-layout-script-types" }
 bald-script-sections = { path = "../bald-script-sections" }
-bald-script-expr = { path = "../bald-script-expr" }
 
 [lints]
 workspace = true

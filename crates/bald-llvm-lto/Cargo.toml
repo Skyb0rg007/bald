@@ -17,13 +17,13 @@ bald-llvm-lto-capi = { path = "../bald-llvm-lto-capi" }
 bald-llvm-lto-bridge = { path = "../bald-llvm-lto-bridge" }
 bald-llvm-lto-core = { path = "../bald-llvm-lto-core" }
 bald-llvm-lto-adapter = { path = "../bald-llvm-lto-adapter" }
-bald-llvm-wasm-metadata = { path = "../bald-llvm-wasm-metadata" }
-bald-dynamic-library = { path = "../bald-dynamic-library" }
 bald-llvm-lto-types = { path = "../bald-llvm-lto-types" }
 anyhow = { workspace = true }
-tempfile = { workspace = true }
 
 [dev-dependencies]
+tempfile = { workspace = true }
+bald-dynamic-library = { path = "../bald-dynamic-library" }
+bald-llvm-wasm-metadata = { path = "../bald-llvm-wasm-metadata" }
 bald-lto-built = { path = "../bald-lto-built", features = ["lto"] }
 bald-lto-request = { path = "../bald-lto-request" }
 bald-test-support-lto = { path = "../bald-test-support-lto" }

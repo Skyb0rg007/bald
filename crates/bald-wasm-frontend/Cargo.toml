@@ -59,8 +59,10 @@ bald-llvm-lto = { path = "../bald-llvm-lto" }
 bald-reproduce = { path = "../bald-reproduce" }
 bald-output-io = { path = "../bald-output-io" }
 bald-output-stage = { path = "../bald-output-stage" }
-tempfile.workspace = true
 bald-timing = { path = "../bald-timing" }
 
 [lints]
 workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

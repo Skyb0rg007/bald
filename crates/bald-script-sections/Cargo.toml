@@ -20,7 +20,6 @@ bald-id = { path = "../bald-id" }
 bald-script-expr = { path = "../bald-script-expr" }
 bald-script-decls = { path = "../bald-script-decls" }
 bald-symbol-pattern = { path = "../bald-symbol-pattern" }
-rustc-hash.workspace = true
 
 [lints]
 workspace = true

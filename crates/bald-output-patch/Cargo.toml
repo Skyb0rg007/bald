@@ -10,7 +10,6 @@ edition.workspace = true
 [dependencies]
 bald-output-bytes = { path = "../bald-output-bytes" }
 bald-input-patch-bytes = { path = "../bald-input-patch-bytes" }
-bald-input-patch-relocs = { path = "../bald-input-patch-relocs" }
 bald-range-index = { path = "../bald-range-index" }
 bald-layout-records = { path = "../bald-layout-records" }
 bald-elf-byteorder = { path = "../bald-elf-byteorder" }
@@ -34,6 +33,7 @@ bald-output-digest = { path = "../bald-output-digest" }
 bald-sha256 = { path = "../bald-sha256" }
 
 [dev-dependencies]
+bald-input-patch-relocs = { path = "../bald-input-patch-relocs" }
 bald-test-support-base = { path = "../bald-test-support-base" }
 bald-input-patch-spans = { path = "../bald-input-patch-spans" }
 bald-code-rewrite = { path = "../bald-code-rewrite" }

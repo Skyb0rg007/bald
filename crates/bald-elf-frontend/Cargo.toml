@@ -17,7 +17,6 @@ bald-native-types = { path = "../bald-native-types" }
 bald-input-format = { path = "../bald-input-format" }
 bald-error = { path = "../bald-error" }
 bald-elf-driver = { path = "../bald-elf-driver" }
-bald-args-elf = { path = "../bald-args-elf" }
 bald-driver-reports = { path = "../bald-driver-reports" }
 bald-script-decls = { path = "../bald-script-decls" }
 

@@ -15,7 +15,6 @@ bald-input-parse = { path = "../bald-input-parse" }
 bald-llvm-deplibs = { path = "../bald-llvm-deplibs" }
 bald-resolve-extract = { path = "../bald-resolve-extract" }
 bald-input-libsearch = { path = "../bald-input-libsearch" }
-bald-input-rank = { path = "../bald-input-rank" }
 bald-args-elf = { path = "../bald-args-elf" }
 bald-error = { path = "../bald-error" }
 bald-parallel-write = { path = "../bald-parallel-write" }

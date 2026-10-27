@@ -2,11 +2,6 @@
 use bald_symbol_pattern::Pattern;
 
 #[cold]
-pub fn node_name(word: &str) -> String {
-    format!("\"{word}\"")
-}
-
-#[cold]
 pub fn pattern(word: &str, lld: bool) -> Result<Pattern, &'static str> {
     if lld {
         Pattern::parse_lld(word)
