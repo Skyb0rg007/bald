@@ -84,3 +84,35 @@ fn a_map_is_bound_to_both_output_bytes_and_input_generation() {
         "same output bytes, different source generation"
     );
 }
+
+/// A deferred map record runs at publication, before the invocation has
+/// succeeded. A later rollback restores the previous image and map, so the
+/// record it wrote must not survive to certify the abandoned generation:
+/// here the restored image has the same bytes, which alone would let the
+/// abandoned map replay over the restored one.
+#[test]
+fn rollback_after_publication_retracts_the_deferred_map_record() {
+    let root = tempfile::tempdir().unwrap();
+    let root = root.path();
+    let (out, map) = (root.join("out"), root.join("map"));
+    std::fs::write(&out, b"same stripped image").unwrap();
+    std::fs::write(&map, b"input.o:(restored)\n").unwrap();
+    record(root, b"symbols");
+    with_cache(root, |handles| {
+        let transaction = bald_output_io::OutputTransaction::default();
+        bald_output_io::write_artifact(&out, b"same stripped image", &transaction).unwrap();
+        bald_output_io::write_artifact(&map, b"input.o:(abandoned)\n", &transaction).unwrap();
+        bald_relink_artifact::after_publish(handles.recorder().read(), &out, &map, &transaction)
+            .unwrap();
+        transaction.publish().unwrap();
+        assert_eq!(
+            bald_relink_artifact::load(handles.recorder().read()).as_deref(),
+            Some(b"input.o:(abandoned)\n".as_slice()),
+            "the published generation is recorded at publication"
+        );
+        transaction.rollback().unwrap();
+    });
+    assert_eq!(std::fs::read(&map).unwrap(), b"input.o:(restored)\n");
+    assert_eq!(load(root), None, "a rolled-back record must not replay");
+    assert!(!root.join("cache.relink-map").exists());
+}

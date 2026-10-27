@@ -227,7 +227,9 @@ pub fn record<'a>(
     let manifest = bald_relink_artifact::input_manifest(cache.read());
     let args_hash = bald_input_cache_state::args_identity(cache.read()).map(|a| a.args_hash());
     let cache_path = cache.cache_path().map(Path::to_path_buf);
-    transaction.after_publish(move || {
+    // A rollback after publication withdraws the proof and its replay bytes.
+    let retract = (path.clone(), cache_path.clone());
+    let record = move || {
         let record = || -> Option<()> {
             let proof = output_proof(&paths)?;
             let payload = args_hash.and_then(|args| {
@@ -247,6 +249,12 @@ pub fn record<'a>(
         };
         if record().is_none() {
             let _ = std::fs::remove_file(&path);
+        }
+    };
+    transaction.after_publish(record, move || {
+        let _ = std::fs::remove_file(&retract.0);
+        if let Some(cache) = &retract.1 {
+            bald_relink_artifact::retract(cache);
         }
     })
 }

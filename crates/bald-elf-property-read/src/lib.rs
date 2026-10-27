@@ -1,52 +1,88 @@
 //! Checked borrowing of GNU property note payloads, including 0- and 8-byte values.
 #![forbid(clippy::pub_use)]
 
+/// The note framing a section's alignment selects, as GNU ld's
+/// `elf_parse_notes` and LLD's `Elf_Nhdr::getSize` apply it: name and
+/// descriptor are each padded to `sh_addralign` (4 below that), so an
+/// 8-aligned section's foreign note with a 5-byte name has its descriptor at
+/// offset 24, not 20. GNU ld reads no note of a section aligned otherwise.
+pub fn note_alignment(sh_addralign: u64) -> Option<usize> {
+    match sh_addralign {
+        0..=4 => Some(4),
+        8 => Some(8),
+        _ => None,
+    }
+}
+
+/// Each `(pr_type, payload)` of the section's `NT_GNU_PROPERTY_TYPE_0`
+/// notes. `sh_addralign` frames the notes (see [`note_alignment`]); `elf32`
+/// selects the 4- or 8-byte property padding, which every descriptor's size
+/// must be a multiple of. A property header or payload is read only from
+/// its own note's descriptor: a malformed descriptor is reported in GNU ld's
+/// words and never borrows the following note's bytes.
 pub fn read(
     data: &[u8],
     big: bool,
     elf32: bool,
+    sh_addralign: u64,
     valid_size: impl Fn(u32, u32) -> bool,
 ) -> Result<Vec<(u32, &[u8])>, String> {
-    let u32le = |off: usize| {
-        let word = u32::from_le_bytes(data.get(off..off.checked_add(4)?)?.try_into().ok()?);
+    let u32at = |bytes: &[u8], off: usize| {
+        let word = u32::from_le_bytes(bytes.get(off..off.checked_add(4)?)?.try_into().ok()?);
         Some(if big { word.swap_bytes() } else { word })
     };
     let mut props = Vec::new();
+    let Some(align) = note_alignment(sh_addralign) else {
+        return Ok(props);
+    };
+    // Properties are padded to the class's word.
+    let property_align = if elf32 { 4 } else { 8 };
     // A section may hold several notes (glibc's abi-note.o has one for the
     // ISA level and one for the CET features); GNU ld reads them all.
     let mut note = 0usize;
-    while let (Some(namesz), Some(descsz), Some(ntype)) =
-        (u32le(note), u32le(note + 4), u32le(note + 8))
-    {
-        // The name is padded to 4 bytes: another owner's note may name
-        // itself at any length, and its descriptor follows the padding.
-        let desc = (note + 12).saturating_add((namesz as usize).next_multiple_of(4));
-        let next = desc.saturating_add((descsz as usize).next_multiple_of(4));
-        if namesz != 4 || ntype != 5 || data.get(note + 12..desc) != Some(b"GNU\0") {
+    while let (Some(namesz), Some(descsz), Some(ntype)) = (
+        u32at(data, note),
+        u32at(data, note.saturating_add(4)),
+        u32at(data, note.saturating_add(8)),
+    ) {
+        // Another owner's note may name itself at any length; its
+        // descriptor follows the name's padding to the section alignment.
+        let framed = |start: usize, size: u32| {
+            start
+                .checked_add(size as usize)?
+                .checked_next_multiple_of(align)
+        };
+        let Some((desc, next)) =
+            framed(note + 12, namesz).and_then(|desc| Some((desc, framed(desc, descsz)?)))
+        else {
+            break;
+        };
+        if namesz != 4 || ntype != 5 || data.get(note + 12..note + 16) != Some(b"GNU\0") {
             note = next;
             continue;
         }
         let corrupt_size = || format!("corrupt GNU_PROPERTY_TYPE ({ntype}) size: {descsz:#x}");
-        let desc_end = desc
+        let descriptor = desc
             .checked_add(descsz as usize)
-            .filter(|&end| end <= data.len())
+            .and_then(|end| data.get(desc..end))
+            .filter(|bytes| bytes.len() >= 8 && bytes.len() % property_align == 0)
             .ok_or_else(corrupt_size)?;
-        let mut pos = desc;
-        while pos < desc_end {
-            let (Some(pr_type), Some(pr_datasz)) = (u32le(pos), u32le(pos + 4)) else {
+        let mut rest = descriptor;
+        while !rest.is_empty() {
+            let (Some(pr_type), Some(pr_datasz)) = (u32at(rest, 0), u32at(rest, 4)) else {
                 return Err(corrupt_size());
             };
-            let payload = desc_end - (pos + 8).min(desc_end);
-            if pos + 8 > desc_end || pr_datasz as usize > payload || !valid_size(pr_type, pr_datasz)
-            {
+            let payload = &rest[8..];
+            if pr_datasz as usize > payload.len() || !valid_size(pr_type, pr_datasz) {
                 return Err(format!(
                     "corrupt GNU_PROPERTY_TYPE ({ntype}) type ({pr_type:#x}) datasz: {pr_datasz:#x}"
                 ));
             }
-            props.push((pr_type, &data[pos + 8..pos + 8 + pr_datasz as usize]));
-            // Payload padded to the class's word.
-            let align = if elf32 { 4 } else { 8 };
-            pos += 8 + (pr_datasz as usize).next_multiple_of(align);
+            props.push((pr_type, &payload[..pr_datasz as usize]));
+            // The descriptor's size is a multiple of the padding, so a
+            // padded payload never runs past it.
+            let padded = (pr_datasz as usize).next_multiple_of(property_align);
+            rest = payload.get(padded..).unwrap_or_default();
         }
         note = next;
     }
