@@ -4,6 +4,7 @@
 use crate::OrphanAnchor;
 use bald_elf_types::{SHF_ALLOC, SHF_EXECINSTR, SHF_TLS, SHF_WRITE, SHT_NOTE, SHT_PROGBITS};
 use bald_layout_merge_types::OutputSection;
+use bald_script_relro_types::ZRelro;
 use bald_script_sections::{Command, SecCommand, Sections};
 
 #[derive(Clone, Copy)]
@@ -134,7 +135,7 @@ fn plan(
         Entry::Orphan(oi) => inherits
             .iter()
             .find_map(|&(at, value)| (at == oi).then_some(value))
-            .unwrap_or_else(|| rank(&outsecs[oi])),
+            .unwrap_or_else(|| rank(&outsecs[oi], sc.z)),
         Entry::Empty(_, value) => value,
         Entry::Command(_) => unreachable!(),
     };
@@ -161,7 +162,9 @@ fn plan(
                     b".relr.dyn" => 10,
                     b".eh_frame_hdr" => 11,
                     b".eh_frame" => 12,
-                    _ => 13,
+                    b".got" => 13,
+                    b".got.plt" => 14,
+                    _ => 15,
                 }
             }
             Entry::Command(_) | Entry::Orphan(_) | Entry::Empty(..) => 0,
@@ -179,7 +182,7 @@ fn plan(
         (fed.get(oi).copied().unwrap_or(false)
             || output.backend_metadata.produced()
             || output.inputs.merged())
-        .then(|| rank(output))
+        .then(|| rank(output, sc.z))
     };
     // LLD leaves the initial image-start assignment ahead of every orphan.
     let begin = list.iter().position(|entry| match entry {
@@ -253,7 +256,9 @@ fn plan(
 
 /// LLD's permission, TLS, RELRO and NOBITS rank bits. The large-section bit
 /// has meaning on x86-64; other supported ELF targets do not use it here.
-fn rank(section: &OutputSection) -> u32 {
+/// Under `-z norelro` no section ranks as RELRO; under `-z now` `.got.plt`
+/// does.
+fn rank(section: &OutputSection, z: ZRelro) -> u32 {
     let mut rank = 1 << 27;
     if section.flags & SHF_ALLOC == 0 {
         return rank | (1 << 26);
@@ -287,23 +292,25 @@ fn rank(section: &OutputSection) -> u32 {
             rank |= 1 << 7;
         }
         let name = section.name.as_ref();
-        let relro = section.flags & SHF_TLS != 0
-            || matches!(
-                name,
-                b".dynamic"
-                    | b".got"
-                    | b".got2"
-                    | b".toc"
-                    | b".ctors"
-                    | b".dtors"
-                    | b".jcr"
-                    | b".eh_frame"
-                    | b".fini_array"
-                    | b".init_array"
-                    | b".preinit_array"
-            )
-            || name.starts_with(b".data.rel.ro")
-            || name.starts_with(b".bss.rel.ro");
+        let relro = !z.norelro
+            && (section.flags & SHF_TLS != 0
+                || z.now && name == b".got.plt"
+                || matches!(
+                    name,
+                    b".dynamic"
+                        | b".got"
+                        | b".got2"
+                        | b".toc"
+                        | b".ctors"
+                        | b".dtors"
+                        | b".jcr"
+                        | b".eh_frame"
+                        | b".fini_array"
+                        | b".init_array"
+                        | b".preinit_array"
+                )
+                || name.starts_with(b".data.rel.ro")
+                || name.starts_with(b".bss.rel.ro"));
         if !relro {
             rank |= 1 << 8;
         }

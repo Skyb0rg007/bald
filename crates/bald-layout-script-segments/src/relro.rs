@@ -1,0 +1,64 @@
+//! lld's RELRO run for a script layout without `DATA_SEGMENT_RELRO_END`:
+//! the PT_GNU_RELRO spans the RELRO sections and nothing more (lld pads
+//! no page there, so the loader, rounding the end down, never protects a
+//! page that holds other data), and the first section past them starts a
+//! LOAD (lld's `relroEnd` in `createPhdrs`).
+
+use bald_elf_types::{SHF_TLS, SHF_WRITE, SHT_FINI_ARRAY, SHT_INIT_ARRAY, SHT_PREINIT_ARRAY};
+use bald_layout_builtin_segments::in_relro;
+use bald_layout_merge_types::OutputSection;
+use bald_layout_script_state::RelroBounds;
+
+/// lld's `isRelroSection` for an output section of the image.
+pub fn lld_relro(o: &OutputSection, now: bool) -> bool {
+    o.flags & SHF_WRITE != 0
+        && (in_relro(o, now)
+            || matches!(
+                o.sh_type,
+                SHT_INIT_ARRAY | SHT_FINI_ARRAY | SHT_PREINIT_ARRAY
+            )
+            || matches!(
+                o.name.as_ref(),
+                b".ctors" | b".dtors" | b".jcr" | b".eh_frame"
+            ))
+}
+
+/// The RELRO sections seen so far, in the order the segments take them.
+#[derive(Default)]
+pub struct Run {
+    span: Option<RelroBounds>,
+    ended: bool,
+}
+
+impl Run {
+    /// Note the next allocated section; true when it is the first past the
+    /// RELRO sections. lld skips `.tbss` (no LOAD holds it). RELRO sections
+    /// after that get a PT_GNU_RELRO each from lld 23, of which the loader
+    /// honours one; bald protects the first run alone.
+    pub fn step(&mut self, o: &OutputSection, now: bool) -> bool {
+        if o.flags & SHF_TLS != 0 && o.is_nobits() || self.ended {
+            return false;
+        }
+        if !lld_relro(o, now) {
+            self.ended = self.span.is_some();
+            return self.ended;
+        }
+        let end = o.addr.saturating_add(o.size);
+        let span = self.span.get_or_insert(RelroBounds {
+            start: o.addr,
+            content_end: end,
+            prefix_end: end,
+            region_end: end,
+            align: 1,
+        });
+        (span.content_end, span.prefix_end, span.region_end) = (end, end, end);
+        span.align = span.align.max(o.align);
+        false
+    }
+
+    /// The PT_GNU_RELRO region: from the first RELRO section to the end of
+    /// the last.
+    pub fn bounds(self) -> Option<RelroBounds> {
+        self.span
+    }
+}

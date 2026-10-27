@@ -6,10 +6,13 @@
 //! where the `MEMORY` region changes, and — off a shared page — where code
 //! meets non-code under `-z separate-code` or a writable section follows
 //! read-only ones. Run as ld.lld, a segment also ends — off a shared page —
-//! where the permissions change, as lld's `createPhdrs` ends one. Under
+//! where the permissions change, as lld's `createPhdrs` ends one, and where
+//! the RELRO sections end ([`relro`]). Under
 //! `-N`/`-n` (not demand paged) neither code nor writability ends one, nor
 //! (run as ld.lld) a skipped page, nor permissions under `-N`, where lld
 //! makes every section RWX.
+
+mod relro;
 
 use anyhow::Result;
 use bald_address_domains::{FileOffset, Lma};
@@ -41,16 +44,26 @@ fn is_tbss(o: &OutputSection) -> bool {
     o.flags & SHF_TLS != 0 && o.is_nobits()
 }
 
+/// The segments of a script's image: the LOADs, the file offset past the
+/// loaded image, the address past it, and — run as ld.lld with its RELRO
+/// rule ([`bald_layout_placement::LldSegments::relro`]) — the PT_GNU_RELRO
+/// region.
+pub struct Laid {
+    pub segments: Vec<Segment>,
+    pub file_end: u64,
+    pub image_end: u64,
+    pub relro: Option<bald_layout_script_state::RelroBounds>,
+}
+
 /// Lay out the LOAD segments, giving every allocated section its file
-/// offset. Returns the segments, the file offset past the loaded image and
-/// the address past it.
+/// offset.
 pub fn layout(
     outsecs: &mut [OutputSection],
     order: &[OutputSectionId],
     headers_size: u64,
     base: u64,
     policy: SegmentPolicy<'_>,
-) -> Result<(Vec<Segment>, u64, u64)> {
+) -> Result<Laid> {
     let page = policy.page;
     if !page.is_power_of_two() {
         return Err(bald_error::internal(format!(
@@ -89,12 +102,18 @@ pub fn layout(
     let mut groups: Vec<Vec<(usize, usize)>> = Vec::new();
     let (mut writable, mut executable, mut lead_perm) = (false, false, 0);
     let mut last: Option<(u64, u64, u64, bool)> = None; // (lma, vma, size, loaded)
+    let lld_relro = policy.rules.lld.and_then(|lld| lld.relro);
+    let mut relro = relro::Run::default();
     let region_of = |address: u64| {
         (policy.regions.iter()).position(|r| address >= r.origin && address - r.origin < r.length)
     };
     for &(position, s) in &sections {
         let o = &outsecs[s];
         let loaded = !o.is_nobits() || o.flags & SHF_TLS != 0;
+        let relro_end = match lld_relro {
+            Some(now) => relro.step(o, now),
+            None => false,
+        };
         let new_segment = match last {
             None => true,
             Some((last_lma, last_vma, last_size, last_loaded)) => {
@@ -115,14 +134,16 @@ pub fn layout(
                         // gives other permissions a LOAD of their own even
                         // here, which glibc's loader refuses and the kernel
                         // maps with the later LOAD's permissions: code then
-                        // data faults.)
-                        false
+                        // data faults.) lld's LOAD past the RELRO sections
+                        // stays when it keeps their permissions: it maps the
+                        // shared page alike.
+                        relro_end && !(rules.lld).is_some_and(|l| l.breaks(lead_perm, o.perm()))
                     } else {
                         // A whole page skipped (not by lld under -N/-n), or
                         // loaded bytes after NOBITS ones; demand paged, code
                         // meeting non-code or writable after read-only; and
                         // (lld, off a shared page, not under -N) a change of
-                        // permissions.
+                        // permissions; and (lld) the RELRO run's end.
                         let skips = ((next_page > last_lma && next_page <= o.lma.get())
                             && (paged || rules.lld.is_none()))
                             || (!last_loaded && loaded);
@@ -133,7 +154,7 @@ pub fn layout(
                         let lld = !shared
                             && rules.paging != Paging::OMagic
                             && (rules.lld).is_some_and(|lld| lld.breaks(lead_perm, o.perm()));
-                        skips || page_rules || lld
+                        relro_end || skips || page_rules || lld
                     }
                 }
             }
@@ -345,5 +366,10 @@ pub fn layout(
             }
         }
     }
-    Ok((segments, offset, image_end))
+    Ok(Laid {
+        segments,
+        file_end: offset,
+        image_end,
+        relro: relro.bounds(),
+    })
 }

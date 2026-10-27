@@ -416,16 +416,13 @@ fn layout_non_allocated_sections(
 ) {
     for &i in order {
         let section = &mut outsecs[i];
-        if section.flags & SHF_ALLOC != 0 {
-            continue;
-        }
-        if section.is_nobits() {
+        if section.flags & SHF_ALLOC == 0 && !section.is_nobits() {
+            *off = align_up(*off, section.align.max(1));
             section.offset = FileOffset::new(*off);
-            continue;
+            *off += section.size;
+        } else if section.flags & SHF_ALLOC == 0 {
+            section.offset = FileOffset::new(*off);
         }
-        *off = align_up(*off, section.align.max(1));
-        section.offset = FileOffset::new(*off);
-        *off += section.size;
     }
 }
 pub fn prepare<'link>(
@@ -583,9 +580,13 @@ pub fn prepare<'link>(
     let replacing_script = opts
         .script
         .filter(|sc| bald_layout_script_order::owns_addresses(sc, &outsecs));
+    // lld protects a script's RELRO sections without DATA_SEGMENT_RELRO_END.
+    let lld_relro = (replacing_script.filter(|sc| opts.lld && !sc.marks_relro_end()))
+        .filter(|sc| relro && !sc.default_precedes && sc.phdrs().is_empty())
+        .map(|_| opts.now);
     let relro_enabled = relro
         && match replacing_script {
-            Some(sc) if !sc.default_precedes => sc.marks_relro_end(),
+            Some(sc) if !sc.default_precedes => sc.marks_relro_end() || lld_relro.is_some(),
             _ => dyn_info.is_some() || !opts.headerless,
         };
     let note_groups = note_groups(&outsecs, &order);
@@ -709,7 +710,7 @@ pub fn prepare<'link>(
                     page,
                     segments: SegmentRules {
                         separate_code: (opts.control).script_separate_code(arch),
-                        lld: LldSegments::when(opts.lld, opts.rosegment),
+                        lld: LldSegments::when(opts.lld, opts.rosegment, lld_relro),
                         paging: Paging::of(opts.magic == NMagic, opts.magic == OMagic),
                     },
                     headerless: opts.headerless,
