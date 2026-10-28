@@ -92,3 +92,28 @@ fn lld_plugin_aliases_select_linker_owned_artifacts_in_every_accepted_spelling()
     );
     assert!(args.elf.linking.plugin_opts.is_empty());
 }
+
+#[test]
+fn gnu_remap_scope_distinguishes_repeated_occurrences_of_the_same_path() {
+    for program in ["ld", "ld.lld"] {
+        let parsed = parse_with_diagnostics_and_program(
+            &Diagnostics::default(),
+            ["a.o", "--remap-inputs=a.o=b.o", "a.o"],
+            Some(OsStr::new(program)),
+        )
+        .unwrap();
+        let ControlFlow::Continue(args) = parsed else {
+            panic!("unexpected printing")
+        };
+        let remap = args.elf.optimization.input_remap().unwrap();
+        assert_eq!(
+            remap(std::path::Path::new("a.o"), 0),
+            (program == "ld.lld").then(|| std::path::PathBuf::from("b.o"))
+        );
+        assert_eq!(
+            remap(std::path::Path::new("a.o"), 1),
+            Some(std::path::PathBuf::from("b.o"))
+        );
+        assert_eq!(remap(std::path::Path::new("other.o"), 1), None);
+    }
+}

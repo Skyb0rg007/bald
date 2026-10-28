@@ -715,7 +715,7 @@ pub struct OptimizationState {
     pub emulation: Option<bald_elf_types::Arch>,
     pub osabi: Option<u8>,
     pub emulation_error: Option<String>,
-    pub remap_inputs: Vec<(Vec<u8>, PathBuf)>,
+    pub remap_inputs: Vec<(Vec<u8>, PathBuf, usize)>,
     pub android_relr_tags: bool,
     pub memtag: Memtag,
     pub execute_only: bool,

@@ -6,7 +6,7 @@ use bald_input_cache_format::Key;
 use bald_input_cache_state as cache;
 use bald_input_expansion_group::RawGroup;
 use bald_input_expansion_group::path::FilePath;
-use bald_input_load::{InputContext, InputTime, mmap_input};
+use bald_input_load::{InputContext, InputTime, mmap_input_at};
 use bald_input_parse::{parse_object, parse_object_or_lto};
 use bald_input_scan::{MemberScan, scan_member_retained};
 use bald_input_storage::LinkStorage;
@@ -104,8 +104,9 @@ pub fn binary_input<'link>(
     input_context: &InputContext<'link>,
     path: FilePath<'link>,
     rank: u32,
+    position: usize,
 ) -> Result<RawGroup<'link>> {
-    let data = mmap_input(input_context, path.as_path())?;
+    let data = mmap_input_at(input_context, path.as_path(), position)?;
     let storage = input_context.storage();
     let obj = binary_object(storage, path.as_path(), data, input_context.lld());
     let path = path.name(storage);

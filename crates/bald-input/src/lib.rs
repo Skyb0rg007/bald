@@ -24,8 +24,7 @@ use std::borrow::Cow;
 use std::path::{Path, PathBuf};
 
 use bald_args_common::{Input, InputKind};
-/// Expand libraries and archives after `preceding`, keeping its DSO identities.
-/// A non-as-needed repeat can make an earlier DSO required by the loader.
+/// Expand after `preceding`, retaining DSO identities and repeated-needed state.
 pub fn expand_inputs<'arg: 'link, 'link>(
     input_context: &InputContext<'link>,
     inputs: &[Input<'arg>],
@@ -66,7 +65,6 @@ pub fn expand_inputs_with_stats<'arg: 'link, 'link>(
     )
     .with_kind(ErrorKind::MalformedInput)
 }
-/// Known-length expansion variant that also retains routing statistics.
 pub fn expand_inputs_known_lengths_with_stats<'arg: 'link, 'link>(
     input_context: &InputContext<'link>,
     inputs: &[Input<'arg>],
@@ -111,16 +109,13 @@ struct ExpansionPath<'link> {
     path: FilePath<'link>,
     dso_name: Option<&'link str>,
     as_needed: bool,
-    /// Under `--copy-dt-needed-entries`.
     copy_needed: bool,
     whole_archive: bool,
     binary: bool,
     lazy: bool,
-    /// Under a positional `-Bstatic`.
     link_static: bool,
     /// The input's place in the archive scan (`Origin::rank`).
     rank: u32,
-    /// Read in a group: a script's entries share `rank`.
     grouped: bool,
     checks_entries: bool,
     script_applied: bool,
@@ -212,7 +207,7 @@ fn expand_inputs_mode<'arg: 'link, 'link>(
             };
             if input.binary {
                 input_context.note_dependency_order(input.path.as_path(), context.dependency_group);
-                return binary_input(input_context, input.path, input.rank);
+                return binary_input(input_context, input.path, input.rank, index);
             }
             expand_path(input, &context, 0, &mut { input.rank })
         })
@@ -408,8 +403,7 @@ fn expand_inputs_mode<'arg: 'link, 'link>(
         scripts,
     })
 }
-/// An input's path and flags: a `-l` searched in `libraries`. Inlined into
-/// both the parallel pass and the script-directory retry.
+/// Resolve paths and flags, shared by parallel loading and script retries.
 #[inline(always)]
 fn resolve_input<'arg: 'link, 'link>(
     input_context: &InputContext<'link>,
@@ -466,13 +460,20 @@ fn expand_archive<'link>(
     thin: bool,
     whole_archive: bool,
     rank: u32,
-    source_path: &Path,
+    (source_path, position): (&Path, usize),
 ) -> Result<RawGroup<'link>> {
     let storage = input_context.storage();
     let archive::ExpandedArchive {
         members,
         member_bytes,
-    } = archive::parse_archive_at_path_with_stats(input_context, path, source_path, data, thin)?;
+    } = archive::parse_archive_at_path_with_stats(
+        input_context,
+        path,
+        source_path,
+        data,
+        thin,
+        position,
+    )?;
     let min_len = bald_performance_policy::extraction::PRODUCTION.archive_expansion_min_len(
         thin,
         members.len(),
@@ -556,8 +557,7 @@ fn expand_shared_object<'link>(
     Ok(RawGroup::One(RawInput::Dso(Box::new(dso)), 0))
 }
 
-/// `cursor` is the last rank taken so far, which each entry outside a group
-/// moves on.
+/// `cursor` advances each input outside a group.
 fn expand_input_script<'link>(
     input: ExpansionPath<'link>,
     data: &'link [u8],
@@ -674,7 +674,11 @@ fn expand_input_script<'link>(
         && !script.inputs.is_empty()
         && scripts.iter().any(|script| script.sections.is_some())
         && let Some(floor) = *context.deferred_floor.get_or_init(|| {
-            bald_input_expansion_group::path::trailing_object_floor(context.input, context.trailing)
+            bald_input_expansion_group::path::trailing_object_floor(
+                context.input,
+                context.trailing,
+                context.source_inputs.len().saturating_sub(1),
+            )
         })
         && rank.checked_add(2).is_some_and(|rank| rank < floor)
     {
@@ -686,8 +690,6 @@ fn expand_input_script<'link>(
     let mut units = Vec::new();
     let mut object_bytes = 0u64;
     let mut nested_scripts = false;
-    // SEARCH_DIR adds to the end of the path, for this script's libraries
-    // and the ones the scripts it names name.
     let (dirs, libraries, searched);
     context
         .input
@@ -755,8 +757,7 @@ fn expand_input_script<'link>(
         }
         let at = if grouped { rank } else { *cursor };
         let storage = context.input.storage();
-        // A script's -l is searched like the command line's, under the
-        // -Bstatic in force where the script was read.
+        // Script -l searches inherit the script's -Bstatic policy.
         let (resolved, dso_name) =
             if let Some(lib) = entry.path.to_str().and_then(|path| path.strip_prefix("-l")) {
                 let found = (context.libraries).find(
@@ -768,8 +769,7 @@ fn expand_input_script<'link>(
                 (path, identity)
             } else {
                 let direct = context.input.script_input_path(path.as_path(), &entry.path);
-                // A relative entry: next to the script, then in the working
-                // directory, then on the -L path, as GNU ld and lld search.
+                // Search script-relative, cwd, then -L according to personality.
                 let resolved = if direct.is_absolute() {
                     probe(context.input, direct).unwrap_or_else(|path| path)
                 } else {
@@ -918,19 +918,17 @@ fn expand_path<'link>(
             path.as_path().display()
         );
     }
-    // A script's entry under `TARGET(binary)`.
     if input.binary {
-        return binary_input(context.input, path, rank);
+        return binary_input(context.input, path, rank, context.dependency_group.1);
     }
-    // A command-line input (not a -l search, which GNU ld exempts) must not
-    // be the output; a script's entries are checked by the name it gives
-    // them, when GNU ld would (`checks_entries`).
+    // Named inputs cannot be the output; -l is exempt and scripts use checks_entries.
     let named = depth == 0 && dso_name.is_none();
     let (data, time) = mmap_input_meta_mode(
         context.input,
         path.as_path(),
         context.prefer_known_len,
         named,
+        context.dependency_group.1,
     )?;
     let file_path = path;
     let path = path.name(context.input.storage());
@@ -953,7 +951,7 @@ fn expand_path<'link>(
             false,
             whole_archive,
             rank,
-            file_path.as_path(),
+            (file_path.as_path(), context.dependency_group.1),
         ),
         Kind::ThinArchive => expand_archive(
             context.input,
@@ -962,7 +960,7 @@ fn expand_path<'link>(
             true,
             whole_archive,
             rank,
-            file_path.as_path(),
+            (file_path.as_path(), context.dependency_group.1),
         ),
         Kind::SharedObject => expand_shared_object(
             context.input,
@@ -988,7 +986,9 @@ fn expand_path<'link>(
         Kind::Unknown => {
             let active = bald_input_script_depth::Active::default();
             let active = context.active.unwrap_or(&active);
-            let mapped = context.input.remap_path(file_path.as_path());
+            let mapped = context
+                .input
+                .remap_path_at(file_path.as_path(), context.dependency_group.1);
             let _guard = active.enter(&context.input.resolve(&mapped))?;
             let context = ExpansionContext {
                 active: Some(active),

@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 use bald_elf_types::Arch as ElfArch;
 
 /// Borrow the loader's ordered path rewrite rules during dispatch.
-pub type InputRemap<'a> = &'a (dyn Fn(&Path) -> Option<PathBuf> + Send + Sync);
+pub type InputRemap<'a> = &'a (dyn Fn(&Path, usize) -> Option<PathBuf> + Send + Sync);
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum InputFormat {
@@ -126,9 +126,9 @@ fn archive_input_format<'input>(
     elf_arch: &mut Option<ElfArch>,
     elf_dense: &mut bool,
     remap: Option<InputRemap<'_>>,
-    lld: bool,
+    (lld, position): (bool, usize),
 ) -> Detection<'input> {
-    let mapped = remap.and_then(|remap| remap(path));
+    let mapped = remap.and_then(|remap| remap(path, position));
     let archive_name = mapped.as_deref().unwrap_or(path);
     let data = match std::fs::read(bald_chroot::resolve(root, archive_name)) {
         Ok(data) => data,
@@ -145,7 +145,9 @@ fn archive_input_format<'input>(
         Default::default(),
         false,
         false,
-        remap.map(|f| Box::new(f) as bald_input_load::Remap<'_>),
+        remap.map(|f| {
+            Box::new(move |path: &Path, _| f(path, position)) as bald_input_load::Remap<'_>
+        }),
     )
     .with_chroot(root)
     .with_lld(lld);
@@ -253,7 +255,7 @@ fn detect_inner<'input>(
     remap: Option<InputRemap<'_>>,
     lld: bool,
 ) -> Detection<'input> {
-    let mut first_archive: Option<&Path> = None;
+    let mut first_archive: Option<(usize, &Path)> = None;
     let mut first_unknown: Option<&Path> = None;
     let mut first_bitcode: Option<&Path> = None;
     let mut saw_module_definition = false;
@@ -284,10 +286,10 @@ fn detect_inner<'input>(
             continue;
         }
         let read = if index < SERIAL {
-            read_remapped_header(root, path, remap)
+            read_remapped_header(root, path, remap, index)
         } else {
             if later.is_empty() {
-                later = read_headers(root, &inputs[SERIAL..], pe_definitions, remap);
+                later = read_headers(root, &inputs[SERIAL..], pe_definitions, remap, SERIAL);
             }
             later[index - SERIAL]
                 .take()
@@ -301,7 +303,7 @@ fn detect_inner<'input>(
         };
         let header = &header[..n];
         if header.starts_with(bald_ar::ARCHIVE_MAGIC) || header.starts_with(bald_ar::THIN_MAGIC) {
-            first_archive.get_or_insert(path);
+            first_archive.get_or_insert((index, path));
             continue;
         }
         match header_evidence(header) {
@@ -318,8 +320,8 @@ fn detect_inner<'input>(
             }
         }
     }
-    if let Some(path) = first_archive {
-        match archive_input_format(root, path, elf_arch, elf_dense, remap, lld) {
+    if let Some((position, path)) = first_archive {
+        match archive_input_format(root, path, elf_arch, elf_dense, remap, (lld, position)) {
             Detection::Unknown { .. } => {
                 first_unknown.get_or_insert(path);
             }
@@ -338,14 +340,14 @@ fn detect_inner<'input>(
             .iter()
             .all(|input| matches!(&input.kind, InputKind::ScriptFile(file) if file.producer))
     {
-        for input in inputs {
+        for (position, input) in inputs.iter().enumerate() {
             let InputKind::ScriptFile(file) = &input.kind else {
                 continue;
             };
             if !file.producer || input.binary {
                 continue;
             }
-            let Ok((header, n)) = read_remapped_header(root, &file.path, remap) else {
+            let Ok((header, n)) = read_remapped_header(root, &file.path, remap, position) else {
                 continue;
             };
             if let HeaderEvidence::Recognized(format) = header_evidence(&header[..n]) {
@@ -355,7 +357,14 @@ fn detect_inner<'input>(
             }
             if header.starts_with(bald_ar::ARCHIVE_MAGIC) || header.starts_with(bald_ar::THIN_MAGIC)
             {
-                let found = archive_input_format(root, &file.path, elf_arch, elf_dense, remap, lld);
+                let found = archive_input_format(
+                    root,
+                    &file.path,
+                    elf_arch,
+                    elf_dense,
+                    remap,
+                    (lld, position),
+                );
                 if matches!(found, Detection::Recognized(_)) {
                     return found;
                 }
@@ -383,8 +392,9 @@ fn read_remapped_header(
     root: Option<&Path>,
     path: &Path,
     remap: Option<InputRemap<'_>>,
+    position: usize,
 ) -> std::io::Result<Header> {
-    let mapped = remap.and_then(|remap| remap(path));
+    let mapped = remap.and_then(|remap| remap(path, position));
     read_header(root, mapped.as_deref().unwrap_or(path))
 }
 
@@ -408,18 +418,19 @@ fn read_headers(
     inputs: &[Input<'_>],
     pe_definitions: &[PathBuf],
     remap: Option<InputRemap<'_>>,
+    base: usize,
 ) -> Vec<Option<std::io::Result<Header>>> {
-    let read = |input: &Input<'_>| match &input.kind {
+    let read = |(index, input): (usize, &Input<'_>)| match &input.kind {
         InputKind::NativeFile(path) if !input.binary => {
-            Some(read_remapped_header(root, path, remap))
+            Some(read_remapped_header(root, path, remap, base + index))
         }
         InputKind::ScriptFile(file) if !input.binary && !file.producer => {
-            Some(read_remapped_header(root, &file.path, remap))
+            Some(read_remapped_header(root, &file.path, remap, base + index))
         }
         InputKind::File(path) if !input.binary => {
             let path = Path::new(path.as_ref());
             (!is_module_definition_input(pe_definitions, path))
-                .then(|| read_remapped_header(root, path, remap))
+                .then(|| read_remapped_header(root, path, remap, base + index))
         }
         InputKind::File(_)
         | InputKind::NativeFile(_)
@@ -429,16 +440,20 @@ fn read_headers(
     };
     let workers = (inputs.len() / 64).clamp(1, 16);
     if workers == 1 {
-        return inputs.iter().map(read).collect();
+        return inputs.iter().enumerate().map(read).collect();
     }
     let chunk = inputs.len().div_ceil(workers);
     let mut headers: Vec<Option<std::io::Result<Header>>> =
         std::iter::repeat_with(|| None).take(inputs.len()).collect();
     bald_execution::threads::scope(|scope| {
-        for (out, inputs) in headers.chunks_mut(chunk).zip(inputs.chunks(chunk)) {
+        for (part, (out, inputs)) in headers
+            .chunks_mut(chunk)
+            .zip(inputs.chunks(chunk))
+            .enumerate()
+        {
             scope.spawn(move || {
-                for (out, input) in out.iter_mut().zip(inputs) {
-                    *out = read(input);
+                for (index, (out, input)) in out.iter_mut().zip(inputs).enumerate() {
+                    *out = read((part * chunk + index, input));
                 }
             });
         }
@@ -560,7 +575,7 @@ mod input_format_tests {
             Detection::Unknown { path: None }
         ));
         assert!(
-            read_headers(None, &inputs, &[], None)
+            read_headers(None, &inputs, &[], None, 0)
                 .iter()
                 .all(Option::is_none)
         );
@@ -597,7 +612,7 @@ mod input_format_tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("only.a");
         std::fs::write(&path, ar_with_member(body)).unwrap();
-        match archive_input_format(None, &path, &mut None, &mut false, None, false) {
+        match archive_input_format(None, &path, &mut None, &mut false, None, (false, 0)) {
             Detection::Recognized(format) => format,
             other => panic!("expected recognized archive, got {other:?}"),
         }

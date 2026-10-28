@@ -124,6 +124,53 @@ class Arguments(unittest.TestCase):
             result.setdefault(name,[]).append(Path(line[50:].strip()).name)
         return result
 
+    def test_f1067_gnu_remap_rules_follow_input_positions(self):
+        def start(value):return '.globl _start\n_start:mov $60,%eax;mov $'+str(value)+',%edi;syscall\n.section .note.GNU-stack,"",@progbits\n'
+        original=self.obj('original',start(1));replacement=self.obj('replacement',start(2))
+        rules=self.root/'rules.txt';rules.write_text(str(original)+'='+str(replacement)+'\n')
+        variants=[['--remap-inputs='+str(original)+'='+str(replacement)],
+                  ['--remap-inputs',str(original)+'='+str(replacement)],
+                  ['--remap-inputs-file='+str(rules)],['--remap-inputs-file',rules]]
+        implicit=self.root/'input.t';implicit.write_text('INPUT('+str(original)+')')
+        archive=self.root/'original.a'
+        self.assertEqual(self.tool(['llvm-ar','rcsT',archive,original]).returncode,0)
+        for flavor in ['ld','ld.lld']:
+            for reference in [True,False]:
+                for remap in variants:
+                    for before in [False,True]:
+                        flags=[*remap,original] if before else [original,*remap]
+                        out=self.good(flavor,[],flags,reference=reference)
+                        self.assertEqual(self.tool([out]).returncode,2 if before or flavor=='ld.lld' else 1)
+                    flags=['--allow-multiple-definition',original,*remap,original]
+                    out=self.good(flavor,[],flags,reference=reference)
+                    self.assertEqual(self.tool([out]).returncode,2 if flavor=='ld.lld' else 1)
+                    for before in [False,True]:
+                        flags=[*remap,implicit] if before else [implicit,*remap]
+                        out=self.good(flavor,[],flags,reference=reference)
+                        self.assertEqual(self.tool([out]).returncode,2 if before or flavor=='ld.lld' else 1)
+                    for before in [False,True]:
+                        flags=[*remap,archive] if before else [archive,*remap]
+                        out=self.good(flavor,[],flags,reference=reference)
+                        # LLVM remaps the archive, but never its external thin members.
+                        self.assertEqual(self.tool([out]).returncode,2 if before and flavor=='ld' else 1)
+        caller=self.obj('caller','.globl _start\n_start:call val;mov %eax,%edi;mov $60,%eax;syscall\n.section .note.GNU-stack,"",@progbits\n')
+        values=[self.obj('val'+str(value),'.globl val\nval:mov $'+str(value)+',%eax;ret\n.section .note.GNU-stack,"",@progbits\n') for value in [7,9,11]]
+        for flavor in ['ld','ld.lld']:
+            rules.write_text(str(values[0])+'='+str(values[1])+'\n')
+            flags=[caller,'--remap-inputs-file='+str(rules),values[0]]
+            out=self.good(flavor,[],flags,label='retained',cache=True)
+            self.assertEqual(self.tool([out]).returncode,9)
+            result,_=self.link(flavor,[],flags,label='retained',cache=True)
+            self.assertEqual(result.returncode,0,result.stderr);self.assertIn(b'null-link:',result.stderr)
+            rules.write_text(str(values[0])+'='+str(values[2])+'\n')
+            out=self.good(flavor,[],flags,label='retained',cache=True)
+            self.assertEqual(self.tool([out]).returncode,11)
+            fresh=self.good(flavor,[],[*flags,'--incremental','--spare-program-headers=4'],label='fresh')
+            self.assertEqual(out.read_bytes(),fresh.read_bytes())
+            moved=[caller,values[0],'--remap-inputs-file='+str(rules)]
+            out=self.good(flavor,[],moved,label='retained',cache=True)
+            self.assertEqual(self.tool([out]).returncode,11 if flavor=='ld.lld' else 7)
+
     def archive_member_offsets(self,archive):
         data=archive.read_bytes();self.assertEqual(data[:8],b'!<arch>\n')
         at=8;long_names=b'';rows=[]

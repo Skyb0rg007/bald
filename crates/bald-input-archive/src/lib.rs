@@ -37,7 +37,7 @@ pub fn parse_archive<'link>(
     data: &'link [u8],
     thin: bool,
 ) -> Result<Vec<Member<'link>>> {
-    parse_archive_impl::<false>(context, archive_path, data, thin, true, false, None)
+    parse_archive_impl::<false>(context, archive_path, data, thin, true, false, (None, 0))
         .map(|archive| archive.members)
 }
 
@@ -50,7 +50,7 @@ pub fn parse_archive_at_path<'link>(
     data: &'link [u8],
     thin: bool,
 ) -> Result<Vec<Member<'link>>> {
-    parse_archive_impl::<false>(context, name, data, thin, true, false, Some(path))
+    parse_archive_impl::<false>(context, name, data, thin, true, false, (Some(path), 0))
         .map(|archive| archive.members)
 }
 
@@ -62,8 +62,17 @@ pub fn parse_archive_at_path_with_stats<'link>(
     path: &Path,
     data: &'link [u8],
     thin: bool,
+    position: usize,
 ) -> Result<ExpandedArchive<'link>> {
-    parse_archive_impl::<false>(context, name, data, thin, true, true, Some(path))
+    parse_archive_impl::<false>(
+        context,
+        name,
+        data,
+        thin,
+        true,
+        true,
+        (Some(path), position),
+    )
 }
 
 /// Include the member-header offset in each name. LLVM module identifiers and
@@ -75,7 +84,7 @@ pub fn parse_archive_with_unique_names<'link>(
     data: &'link [u8],
     thin: bool,
 ) -> Result<Vec<Member<'link>>> {
-    parse_archive_impl::<true>(context, archive_path, data, thin, true, false, None)
+    parse_archive_impl::<true>(context, archive_path, data, thin, true, false, (None, 0))
         .map(|archive| archive.members)
 }
 
@@ -88,7 +97,7 @@ pub fn parse_archive_with_unique_names_serial<'link>(
     data: &'link [u8],
     thin: bool,
 ) -> Result<Vec<Member<'link>>> {
-    parse_archive_impl::<true>(context, archive_path, data, thin, false, false, None)
+    parse_archive_impl::<true>(context, archive_path, data, thin, false, false, (None, 0))
         .map(|archive| archive.members)
 }
 
@@ -109,7 +118,7 @@ pub fn parse_archive_with_unique_names_at_path<'link>(
         thin,
         allow_parallel,
         false,
-        Some(path),
+        (Some(path), 0),
     )
     .map(|archive| archive.members)
 }
@@ -121,7 +130,7 @@ fn parse_archive_impl<'link, const UNIQUE_NAMES: bool>(
     thin: bool,
     allow_parallel: bool,
     joined_thin_names: bool,
-    source_path: Option<&Path>,
+    (source_path, position): (Option<&Path>, usize),
 ) -> Result<ExpandedArchive<'link>> {
     // A library-search input was charged a nominal size during pool selection.
     if data.len() >= 16 << 20 {
@@ -202,8 +211,12 @@ fn parse_archive_impl<'link, const UNIQUE_NAMES: bool>(
         };
     }
 
-    let archive_path =
-        thin.then(|| context.remap_path(source_path.unwrap_or_else(|| Path::new(archive_name))));
+    let archive_path = thin.then(|| {
+        context.remap_path_at(
+            source_path.unwrap_or_else(|| Path::new(archive_name)),
+            position,
+        )
+    });
     let archive_parent = archive_path
         .as_deref()
         .and_then(Path::parent)
@@ -248,11 +261,18 @@ fn parse_archive_impl<'link, const UNIQUE_NAMES: bool>(
             let member_path = archive_parent
                 .join(bald_script_text::native_path(raw_name).map_err(|e| anyhow!(e))?);
             let data = match nested_origin(&hdr[..16]) {
-                Some(origin) => nested_member(context, &member_path, origin, archive_name)?,
+                Some(origin) => {
+                    nested_member(context, &member_path, origin, archive_name, position)?
+                }
                 None => {
-                    bald_input_load::mmap_archive_member(context, &member_path, Some(size))
-                        .with_context(|| format!("{archive_name}: thin archive member"))?
-                        .0
+                    bald_input_load::mmap_archive_member(
+                        context,
+                        &member_path,
+                        Some(size),
+                        position,
+                    )
+                    .with_context(|| format!("{archive_name}: thin archive member"))?
+                    .0
                 }
             };
             let name = if joined_thin_names {
@@ -347,8 +367,9 @@ fn nested_member<'link>(
     path: &Path,
     origin: usize,
     archive_name: &str,
+    position: usize,
 ) -> Result<&'link [u8]> {
-    let nested = bald_input_load::mmap_archive_member(context, path, None)
+    let nested = bald_input_load::mmap_archive_member(context, path, None, position)
         .with_context(|| format!("{archive_name}: thin archive member"))?
         .0;
     if !nested.starts_with(ARCHIVE_MAGIC) {

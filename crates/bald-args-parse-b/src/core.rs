@@ -339,9 +339,7 @@ fn opt_level(level: &str, lld: bool) -> Result<u8> {
         .map(|level| level.min(3) as u8)
         .ok_or_else(|| anyhow::anyhow!("-O: expected a number, got {level:?}"))
 }
-/// `-m`: check the emulation, and take a PE one's machine (i386, AMD64 or
-/// ARM64), which decides i386 name decoration and which libraries a search
-/// accepts.
+/// Validate -m and retain the PE machine for decoration and library selection.
 fn emulation(state: &mut State<'_, '_>, emulation: &str) -> Result<()> {
     match check_emulation(emulation) {
         Ok(target) => {

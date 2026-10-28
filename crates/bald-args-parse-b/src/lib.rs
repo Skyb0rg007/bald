@@ -7,7 +7,7 @@ use bald_args_elf::Magic;
 use bald_args_macho::MachoArgs;
 use bald_args_package_metadata::parse_package_metadata;
 use bald_args_pe::PeArgs;
-use bald_args_script::{read_remap_file, read_symbol_list};
+use bald_args_script::read_symbol_list;
 use bald_args_state::{
     CommonState, DiagnosticsState, ElfDynamicState, ElfLayoutState, ElfLinkState, InputScope,
     InputState, OptimizationState, ParseAction, SavedInputState,
@@ -66,6 +66,7 @@ pub fn handle<'arg, I: Iterator<Item = &'arg str>>(
         arg,
         argv,
         layout::State {
+            input_position: state.input.inputs.len(),
             common: &mut *state.common,
             diagnostics: &mut *state.diagnostics,
             elf_dynamic: &mut *state.elf_dynamic,

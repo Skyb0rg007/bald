@@ -11,14 +11,14 @@ use bald_args_elf::DebugCompress;
 use bald_args_macho::MachoArgs;
 use bald_args_pe::PeArgs;
 use bald_args_pe_values::mingw::set_subsystem;
-use bald_args_script::{load_dynamic_list, load_version_script, read_remap_file};
+use bald_args_script::{load_dynamic_list, load_version_script};
 use bald_args_state::{
     CommonState, DiagnosticsState, ElfDynamicState, ElfLayoutState, ElfLinkState, InputState,
     OptimizationState, ScriptState,
 };
 use bald_args_values::{
-    check_oformat, fnv1a, parse_hash_style, parse_remap_rule, parse_section_address, parse_u64,
-    push_defsym, set_build_id,
+    check_oformat, fnv1a, parse_hash_style, parse_section_address, parse_u64, push_defsym,
+    set_build_id,
 };
 
 /// GNU PowerPC tuning options; unsupported stub contracts are refused.
@@ -143,6 +143,7 @@ pub fn handle<'arg, I: Iterator<Item = &'arg str>>(
         arg,
         argv,
         optimization::State {
+            input_position: state.input.inputs.len(),
             common: &mut *state.common,
             diagnostics: &mut *state.diagnostics,
             elf_layout: &mut *state.elf_layout,
