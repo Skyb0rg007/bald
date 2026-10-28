@@ -51,7 +51,10 @@ def observe(path, partial, cwd, qemu):
             result['early'] = [(h[6], h[3]) for h in headers if h[0] == 0]
         engine = [qemu] if info['class'] == 32 else []
         result['execution'] = 'qemu-i386' if engine else 'native-x86_64'
-        result['execution_exit'] = run([*engine, path], cwd)['status']
+        execution = run([*engine, path], cwd)
+        result['execution_exit'] = execution['status']
+        result['execution_stdout_hex'] = execution['stdout_hex']
+        result['execution_stderr_hex'] = execution['stderr_hex']
     return result
 
 
@@ -92,6 +95,10 @@ def main():
                     tail = '. = 0x509123; ' if variant == 'tbss-forward-tail' else ''
                     script = script.replace('} late_origin', tail + '.tbss 0x880123 : { *(.tbss) } >RAM } late_origin')
                     script = script.replace('end_cursor = .;', 'end_cursor = ABSOLUTE(.);')
+                    # .tbss inherits :text. LLD extends that load's memory size,
+                    # and qemu-i386 rejects zero-filled tails on an RX-only load.
+                    # Keep these cursor fixtures executable in both ELF classes.
+                    script = script.replace('text PT_LOAD FLAGS(5)', 'text PT_LOAD FLAGS(7)')
                 label = f"{bits}-{item['shape']}-{variant}-{'partial' if item['partial'] else 'full'}-{'early' if early else 'late-only'}"
                 work = args.work / label
                 work.mkdir()
@@ -132,10 +139,11 @@ def main():
                         if record['observed']['class'] != bits or record['observed']['type'] != (1 if item['partial'] else 2):
                             row['errors'].append(actor + ': wrong ELF identity')
                         if not item['partial'] and record['observed']['execution_exit'] != 7:
-                            row['errors'].append(actor + ': native exit differs from7')
+                            stderr = bytes.fromhex(record['observed']['execution_stderr_hex']).decode(errors='replace').strip()
+                            row['errors'].append(actor + ': runtime exit differs from 7' + (': ' + stderr if stderr else ''))
                     row['actors'][actor] = record
                     if actor != 'reference' and record.get('observed') != row['actors']['reference'].get('observed'):
-                        row['errors'].append(actor + ': cursor payload/early PHDR/native differs')
+                        row['errors'].append(actor + ': cursor payload/early PHDR/runtime differs')
                 if candidate and any(images.get(actor) != images.get('fresh') for actor in ['cache-first', 'cache-repeat']):
                     row['errors'].append('fresh/cached bytes differ')
                 row['matches'] = not row['errors']
