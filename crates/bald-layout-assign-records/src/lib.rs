@@ -98,7 +98,7 @@ pub fn script_symbol_records(
             ScriptSection::RelativeTo(global) => {
                 // The evaluated record already names the TLS output. Its base's
                 // numeric value is a TLS offset, outside the VMA interval index.
-                if resolution.globals[global.index()].tls {
+                if resolution.globals[global.index()].tls != 0 {
                     continue;
                 }
                 let value = resolution.globals[global.index()].value.resolved_value();
