@@ -216,8 +216,19 @@ pub fn native(args: &bald_args_types::Args<'_>, mode: &CacheMode) -> Result<Opti
         args.pe.manifest_file.as_deref(),
         args.pe.print_symbol_order.as_deref(),
     );
-    // Opened inputs are checked with their fd metadata, including searched
-    // files and aliases. Cache reuse proves the unchanged input manifest.
+    // A moved cache can reserve an unchanged input's name in its new namespace.
+    // Check direct names before reuse, as well as opened files' identities.
+    for input in &args.common.inputs {
+        let path = match &input.kind {
+            bald_args_common::InputKind::File(path) => Path::new(path.as_ref()),
+            bald_args_common::InputKind::NativeFile(path) => path.as_path(),
+            bald_args_common::InputKind::ScriptFile(script) => script.path.as_path(),
+            bald_args_common::InputKind::Lib(_) | bald_args_common::InputKind::Framework(_) => {
+                continue;
+            }
+        };
+        paths.check(&bald_chroot::resolve(args.common.chroot.as_deref(), path))?;
+    }
     Ok(Some(paths))
 }
 /// GNU ld removes stale ordinary output files after a failed link.

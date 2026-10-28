@@ -3,6 +3,12 @@
 pub(super) fn contains(name: &[u8], base: &[u8]) -> bool {
     #[cfg(not(windows))]
     {
+        if let (Some(name_head), Some(base_head)) =
+            (name.first_chunk::<4>(), base.first_chunk::<4>())
+            && name_head != base_head
+        {
+            return false;
+        }
         name == base
             || name
                 .strip_prefix(base)
@@ -20,6 +26,56 @@ pub(super) fn contains(name: &[u8], base: &[u8]) -> bool {
         ordinal(&name, &base)
             || (name.get(base.len()) == Some(&u16::from(b'.'))
                 && ordinal(&name[..base.len()], &base))
+    }
+}
+
+#[cfg(all(test, not(windows)))]
+mod tests {
+    use super::contains;
+
+    fn previous(name: &[u8], base: &[u8]) -> bool {
+        name == base
+            || name
+                .strip_prefix(base)
+                .is_some_and(|tail| tail.starts_with(b"."))
+    }
+
+    #[test]
+    fn namespace_prefix_filter_preserves_empty_short_unicode_and_dot_boundaries() {
+        for base in ["", "c", "abc", "abcd", "cache", "cache.db", "é", "ééx"] {
+            for suffix in ["", ".", ".inputs", ".victim.o", "-neighbor", "next"] {
+                let name = format!("{base}{suffix}");
+                assert_eq!(
+                    contains(name.as_bytes(), base.as_bytes()),
+                    previous(name.as_bytes(), base.as_bytes())
+                );
+                assert_eq!(
+                    contains(b"s0000.o", base.as_bytes()),
+                    previous(b"s0000.o", base.as_bytes())
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn namespace_prefix_filter_matches_the_original_for_arbitrary_native_bytes() {
+        let mut state = 17u64;
+        for case in 0..8192 {
+            let mut byte = || {
+                state = state.wrapping_mul(6364136223846793005).wrapping_add(1);
+                (state >> 32) as u8
+            };
+            let base: Vec<_> = (0..case % 17).map(|_| byte()).collect();
+            let mut name: Vec<_> = (0..case % 31).map(|_| byte()).collect();
+            if case % 3 == 0 {
+                name.splice(.., base.iter().copied().chain([b'.', byte()]));
+            }
+            assert_eq!(
+                contains(&name, &base),
+                previous(&name, &base),
+                "case {case}"
+            );
+        }
     }
 }
 #[cfg(windows)]
