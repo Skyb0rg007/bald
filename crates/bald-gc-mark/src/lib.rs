@@ -738,7 +738,7 @@ pub fn gc_finish<'link>(
     if let Some(markers) = &start_stop
         && !start_stop_gc
         && !if keep_exported {
-            markers.root_exports(resolution, version_script, &mut late_roots)
+            !lld && markers.root_exports(resolution, version_script, &mut late_roots)
         } else {
             markers.root_dynamic(dynamic_globals, &mut late_roots)
         }

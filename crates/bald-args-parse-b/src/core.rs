@@ -389,7 +389,9 @@ fn z_option(
         diagnostics.warn(format_args!("-z {value} ignored"));
         return Ok(());
     }
-    if let Some((name, _)) = bald_args_spelling::targets::option(value) {
+    if let Some((name, _)) = bald_args_spelling::targets::option(value)
+        && (lld || name != "pauth-report")
+    {
         link.target_options.retain(|&item| item != name);
         if !lld
             || !matches!(value, "gcs=implicit" | "zicfilp=implicit") && !value.ends_with("=none")

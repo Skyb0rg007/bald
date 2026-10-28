@@ -82,18 +82,6 @@ impl<'view, 'link> GotLayout<'view, 'link> {
 }
 
 pub fn write(output: &mut [u8], resolution: &Resolution, layout: GotLayout<'_, '_>) -> Result<()> {
-    if layout.got.auth.is_some() {
-        write_selected::<true>(output, resolution, layout)
-    } else {
-        write_selected::<false>(output, resolution, layout)
-    }
-}
-
-fn write_selected<const AUTH: bool>(
-    output: &mut [u8],
-    resolution: &Resolution,
-    layout: GotLayout<'_, '_>,
-) -> Result<()> {
     let Some(got_section) = layout.got_sec else {
         return Ok(());
     };
@@ -153,7 +141,8 @@ fn write_selected<const AUTH: bool>(
     for &(entry, got_offset) in &layout.got.entries {
         let write_size = match entry {
             GotEntry::TlsDesc(_) => continue,
-            GotEntry::TlsIndex(_) | GotEntry::TlsLdIndex | GotEntry::AuthTlsDesc(_) => word
+            GotEntry::AuthTlsDesc(_) => word * 2,
+            GotEntry::TlsIndex(_) | GotEntry::TlsLdIndex => word
                 .checked_mul(2)
                 .context("GOT TLS-index width overflows usize")?,
             GotEntry::Addr(_)
@@ -218,60 +207,6 @@ fn write_selected<const AUTH: bool>(
         // The preflight above proved every write fits the section.
         let output_offset = || section_start + got_offset as usize;
         match entry {
-            GotEntry::AuthAddr(target) => {
-                debug_assert!(AUTH);
-                if let Some(value) = layout.got.auth.as_ref().and_then(|auth| {
-                    auth.unsigned
-                        .get(&bald_got_types::auth::AuthSite::Address(target))
-                }) {
-                    put(output, output_offset(), *value);
-                    continue;
-                }
-                let typ = match target {
-                    GotTarget::Local(file, symbol) => {
-                        layout.files[file.index()].symbols[symbol.index()].sym_type()
-                    }
-                    GotTarget::Global(global) => match resolution.globals[global.index()].def {
-                        Definition::Section(site) => {
-                            layout.files[site.file.index()].symbols[site.sym.index()].sym_type()
-                        }
-                        Definition::Dynamic { sym_type, .. }
-                        | Definition::Absolute { sym_type, .. } => sym_type,
-                        Definition::LinkerDefined => resolution
-                            .script_symbol(global)
-                            .map_or(resolution.globals[global.index()].undef_type, |symbol| {
-                                symbol.sym_type
-                            }),
-                        Definition::Common { .. }
-                        | Definition::WeakUndef
-                        | Definition::DeferredUndef
-                        | Definition::DiscardedCommon { .. } => {
-                            resolution.globals[global.index()].undef_type
-                        }
-                    },
-                };
-                let function = matches!(
-                    typ,
-                    bald_elf_types::STT_FUNC | bald_elf_types::STT_GNU_IFUNC
-                );
-                let packed = layout
-                    .got
-                    .auth
-                    .as_ref()
-                    .and_then(|auth| auth.packing.as_ref())
-                    .and_then(|plan| {
-                        plan.addends
-                            .get(&bald_got_types::auth::AuthSite::Address(target))
-                    })
-                    .copied()
-                    .unwrap_or(0) as u32;
-                put(
-                    output,
-                    output_offset(),
-                    (1u64 << 63) | if function { 0 } else { 2u64 << 60 } | u64::from(packed),
-                );
-                continue;
-            }
             GotEntry::Addr(_) | GotEntry::AddrAt(..) => {
                 let (target, addend) = layout
                     .got
@@ -343,17 +278,17 @@ fn write_selected<const AUTH: bool>(
                     put(output, output_offset(), 1);
                 }
             }
-            GotEntry::TlsDesc(_) => {}
-            GotEntry::AuthTlsDesc(_) => {
-                debug_assert!(AUTH);
-                let at = output_offset();
-                if at.checked_add(16).is_none_or(|end| end > section_end) {
-                    bail!("authenticated TLSDESC exceeds GOT section");
-                }
-                put(output, at, 1u64 << 63);
-                put(output, at + 8, (1u64 << 63) | (2u64 << 60));
-            }
+            GotEntry::TlsDesc(_) | GotEntry::AuthAddr(_) | GotEntry::AuthTlsDesc(_) => {}
         }
     }
+    bald_aarch64_pauth_got::write_schemas(
+        output,
+        layout.got,
+        section_start,
+        big,
+        resolution,
+        layout.files,
+        layout.global_flags,
+    )?;
     Ok(())
 }

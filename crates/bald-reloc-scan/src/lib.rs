@@ -30,6 +30,8 @@ pub struct ScanResult {
     /// Collecting these here lets layout and both emission passes walk this
     /// short list instead of re-streaming every relocation in the link.
     pub absolute_sites: Vec<SectionRelocationId>,
+    /// This file has authenticated AArch64 data words in `absolute_sites`.
+    pub has_auth_data: bool,
     /// ppc64: a Power10 call (`R_PPC64_REL24_NOTOC`) goes through the PLT.
     /// Such a call enters with no TOC pointer in r2, so the loader must not
     /// bind it to a local entry point (`DT_PPC64_OPT`'s multi-TOC bit).

@@ -231,7 +231,7 @@ class PAuthMetadata(unittest.TestCase):
         for reference in [True, False]:
             result, output = self.link([obj], ['-z', 'pauth-report=error'], reference)
             self.assertEqual(result.returncode, 1, result.stderr)
-            self.assertIn(b'only supported on AArch64', result.stderr)
+            self.assertIn(b'only supported on aarch64', result.stderr.lower())
 
 
 if __name__ == '__main__':

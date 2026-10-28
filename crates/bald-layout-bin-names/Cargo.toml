@@ -9,6 +9,7 @@ edition.workspace = true
 
 [dependencies]
 bald-input-policy = { path = "../bald-input-policy" }
+bald-aarch64-pauth = { path = "../bald-aarch64-pauth" }
 bald-layout-default-names = { path = "../bald-layout-default-names" }
 bald-script-linker-made = { path = "../bald-script-linker-made" }
 anyhow.workspace = true

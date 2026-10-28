@@ -8,6 +8,7 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-aarch64-pauth = { path = "../bald-aarch64-pauth" }
 bald-input-patch-relocs = { path = "../bald-input-patch-relocs" }
 bald-elf-image-headers = { path = "../bald-elf-image-headers" }
 bald-code-rewrite = { path = "../bald-code-rewrite" }

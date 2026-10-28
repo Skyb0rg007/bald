@@ -111,11 +111,13 @@ value: .word 7
                     r,_=self.link(flavor,[obj],['-z',option+'=0'],reference=reference)
                     self.assertEqual(r.returncode==0,flavor=='bald',r.stderr)
 
-    def test_f649_pauth_property_is_preserved_instead_of_lost(self):
+    def test_f649_pauth_property_is_preserved_with_supported_abi(self):
         obj=self.obj('pauth','.section .note.gnu.property,"a",@note\n.p2align 3\n.word 4,24,5\n.asciz "GNU"\n.word 0xc0000001,16\n.quad 0x10000002,1\n.text\n.globl _start\n_start: ret\n','aarch64-linux-gnu')
-        result=self.good('ld.lld',[obj])
-        note=result['sections']['.note.gnu.property'][1]
-        self.assertEqual(struct.unpack_from('<IIQQ',note,16),(0xc0000001,16,0x10000002,1))
+        for reference in [True,False]:
+            r,path=self.link('ld.lld',[obj],reference=reference)
+            self.assertEqual(r.returncode,0,r.stderr)
+            self.assertIn(struct.pack('<IIQQ',0xc0000001,16,0x10000002,1),
+                          elf(path)['sections']['.note.gnu.property'][1])
 
     def test_f650_ignored_undefined_relative_sites(self):
         for instruction in ['bl und','b und','adr x0,und','ldr x0,und']:

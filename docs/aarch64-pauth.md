@@ -1,56 +1,91 @@
-# AArch64 pointer authentication
+# AArch64 ELF pointer authentication
 
-Bald preserves and checks the PAuth ABI core information carried by GNU
-properties and required `aeabi_pauthabi` build attributes. It emits authenticated
-pointer, GOT, and TLS descriptor relocations for AArch64 in both data byte orders.
+Bald supports the AArch64 ELF PAuth ABI in both ELF byte orders. This includes
+authenticated data pointers, signed GOT entries, authenticated TLS descriptors,
+and runtime-selected IFUNC pointers. Signed and unsigned references to one
+symbol retain separate GOT entries.
 
-`R_AARCH64_AUTH_ABS64` preserves the input signing schema: instruction/data keys
-A/B, the 16-bit discriminator, address diversity, and reserved schema bits. Local
-addresses use `AUTH_RELATIVE`; imported or interposable addresses use symbolic
-`AUTH_ABS64` or `AUTH_GLOB_DAT`. Nonpreemptible IFUNCs use `AUTH_IRELATIVE`, with
-resolver records ordered after the records their resolvers can read. Fixed
-absolute addresses use `AUTH_ABS64` with symbol index zero, so loading a PIE at a
-different address does not move the absolute target.
+## Relocations and runtime contract
 
-All published authenticated GOT instruction forms, including MOVW/GOTOFF forms,
-are supported. Signed TLS descriptors keep their authenticated resolver sequence;
-the linker also accepts the newer `AUTH_TLSDESC_CALL` relocation. A symbol can be
-accessed through both signed and unsigned GOT or TLS descriptor references:
-Bald allocates separate slots with the required schemas. When ordinary IFUNC
-references already establish a canonical IPLT pointer, its signed counterpart
-uses the same pointer, preserving identity after authentication.
+Authenticated data and GOT references emit the appropriate `AUTH_RELATIVE`,
+`AUTH_ABS64`, `AUTH_GLOB_DAT`, or `AUTH_IRELATIVE` dynamic relocation. TLS
+descriptors use `AUTH_TLSDESC`. All authenticated GOT-generating forms 581–594,
+including MOVW/GOTOFF forms, and descriptor forms 595–598 are supported.
+Authenticated descriptors remain descriptors in executables as required by the
+PAuth ABI; ordinary TLS access keeps its existing relaxation rules. Signed and
+unsigned references retain separate GOT and descriptor slots with their
+required schemas.
 
-`--pack-dyn-relocs=relr` and `-z pack-relative-relocs` compress representable signed
-relative records in `.relr.auth.dyn`, with the `SHT_AARCH64_AUTH_RELR` section type
-and matching `DT_AARCH64_AUTH_RELR`, `AUTH_RELRSZ`, and `AUTH_RELRENT` entries.
-Unaligned places and addends outside the signed 32-bit implicit-addend range keep
-their RELA records. Address assignment checks the range again after compression
-changes section sizes; overflow falls back to RELA without oscillating.
+The output retains the signing schema for the runtime: IA/IB/DA/DB key,
+16-bit discriminator, address diversity, and reserved producer bits. The linker
+emits the relocation contract; the platform runtime supplies the authentication
+keys and signs the pointers at startup. Static executables retain authentication
+relocations for their startup code to process. The regression fixture
+[aarch64-pauth-runtime.S](../scripts/fixtures/aarch64-pauth-runtime.S) demonstrates
+this contract under QEMU, including an actual relocated PIE load bias.
 
-A statically unresolved weak authenticated pointer contains its unsigned addend
-(and its GOT slot contains zero), without a signing record. A weak reference
-that the loader may resolve keeps a symbolic record. This follows the merged
-[LLVM weak-pointer correction](https://github.com/llvm/llvm-project/pull/194636)
-and the corresponding [Arm ABI clarification](https://github.com/ARM-software/abi-aa/pull/391),
-which is still under review. Bald follows the merged LLVM behavior for nonzero
-addends; the older published wording did not distinguish that case.
+Nonpreemptible undefined weak data references resolve to the unsigned relocation
+addend, without an authentication record: addend zero remains NULL, and nonzero
+or negative addends retain their full 64-bit wrapping value. This follows
+[LLVM PR194636, merged September 22, 2026](https://github.com/llvm/llvm-project/pull/194636)
+and the [Arm PR391 clarification](https://github.com/ARM-software/abi-aa/pull/391).
+Preemptible weak references keep their symbolic authentication records. Weak
+GOT slots have no data addend and remain zero. A literal symbol-zero relocation
+is a separate case: it retains `AUTH_ABS64` and its signing schema.
 
-Programs need an ABI-compatible startup routine or dynamic loader to consume
-signing records before using their pointers. The regression startup carrier
-consumes both RELA and AUTH_RELR records and executes actual PAC authentication,
-indirect calls, IFUNC resolution, and signed TLS descriptor accesses under
-`qemu-aarch64-static -cpu max`.
+Fixed absolute addresses use a symbol-zero `AUTH_ABS64` record, so relocation
+does not add an image bias. If unsigned references establish a canonical IFUNC
+IPLT address, signed references authenticate that same pointer and preserve
+pointer identity. Otherwise, local IFUNC authentication uses the original
+resolver through `AUTH_IRELATIVE`. Authentication resolvers follow the other
+runtime relocations.
 
-The independent tests are in `scripts/test-correctness-f649-relocs.py` and
-`scripts/test-correctness-f649-metadata.py`. LLVM 23.1.1 provides an oracle for its
-implemented forms. Its packed big-endian addend encoding, absolute-target base
-relocations, and unresolved weak signing predate the corrections covered by
-Bald's ABI and execution regressions; those cases use independent checks. LLD23
-also refuses mixed signed/unsigned slots, which Bald exercises with separate
-slots and runtime pointer comparisons.
+## Compressed relocations
 
-The format and relocation definitions are in the
-[Arm PAuth ELF ABI](https://github.com/ARM-software/abi-aa/blob/main/pauthabielf64/pauthabielf64.rst)
-and [AAELF64](https://github.com/ARM-software/abi-aa/blob/main/aaelf64/aaelf64.rst).
-Symbol index zero has value zero according to
-[the generic ELF relocation rules](https://gabi.xinuos.com/elf/06-reloc.html).
+`--pack-dyn-relocs=relr` and `-z pack-relative-relocs` pack eligible signed
+relative relocations into `.relr.auth.dyn`, with type `SHT_AARCH64_AUTH_RELR`
+and the three `DT_AARCH64_AUTH_RELR*` tags. Ordinary RELR remains separate.
+Even-addressed places can be encoded; bitmap steps are eight bytes.
+
+The upper 32 bits of each packed place retain its schema. The final relative
+addend must fit a signed 32-bit value; larger values and NOBITS places stay in
+RELA. Address settlement recomputes this partition before emission. If script
+feedback invalidates an established partition, that link falls back permanently
+to RELA and removes the compressed table. Script patterns, aliases,
+and start/end assignments see the generated table's settled size. With all
+records packed, the output omits empty RELA dynamic tags.
+
+Packed data edits occur after the parallel content and synthetic writers join
+and before build-ID hashing. Their work visits the authenticated site indices.
+Ordinary relocation records and GOT keys keep their existing compact sizes.
+
+## ABI identity and diagnostics
+
+[PAuth metadata](aarch64-pauth-metadata.md) describes the platform/schema
+identity, modern build attributes, compatibility checks, and
+`-z pauth-report=none|warning|error`. Incompatible identities and malformed
+PAuth records are diagnosed. An authentication-bearing static image exposes
+`_DYNAMIC` when it produces a dynamic table; ordinary static undefined-symbol
+policies still apply.
+
+The implementation follows the [Arm PAuth ELF ABI](https://github.com/ARM-software/abi-aa/blob/main/pauthabielf64/pauthabielf64.rst)
+and [AArch64 build-attribute specification](https://github.com/ARM-software/abi-aa/blob/main/buildattr64/buildattr64.rst).
+Pinned LLD 23.1.1 supplies differential controls for its supported forms. Tests
+also cover ABI cases beyond that reference: relocation 598, authenticated
+IFUNCs, simultaneous signed/unsigned TLS descriptors, fixed absolute addresses,
+unsigned weak addends, and full-width attribute identities. The reference's differing
+behavior in those cases is recorded explicitly. In particular, the pinned
+reference predates the current unsigned weak-addend correction, signs fixed
+absolute targets using a base-relative record, and rejects mixed signed and
+unsigned slots. Its packed big-endian encoding also needs independent checks.
+The differential controls in `scripts/test-correctness-f649-relocs.py` and
+`scripts/test-correctness-f649-metadata.py` retain those known differences.
+
+## Validation
+
+The qualification record under `scripts/results/aarch64-pauth-2026-10-28`
+contains executable hashes, source revisions, reference comparisons, QEMU
+PAC/AUT execution, negative schema controls, retained/null/edit/fresh replays,
+and paired instruction measurements. The runtime fixture uses an explicit ABI
+startup rather than depending on the host system loader to support the new
+relocations.

@@ -37,12 +37,26 @@ const PPC64: &[Slot] = &[
 /// module-wide `TlsLdIndex` is bound separately, and PPC64 addend sites
 /// (`AddrAt`, `DtpOffAt`) are bound by the scope's completed proof.
 pub fn per_target(arch: Arch) -> &'static [Slot] {
-    if matches!(arch, Arch::Aarch64 | Arch::Aarch64Be) {
+    if arch.is_aarch64() {
         AARCH64
     } else if arch == Arch::X86 {
         X86
     } else if arch.is_ppc64() {
         PPC64
+    } else {
+        COMMON
+    }
+}
+
+/// Ordinary tables use the original proof contributor set even on AArch64.
+#[inline]
+pub fn per_table(arch: Arch, got: &bald_got_types::GotTable) -> &'static [Slot] {
+    if arch == Arch::X86 {
+        X86
+    } else if arch.is_ppc64() {
+        PPC64
+    } else if arch.is_aarch64() && !got.authenticated().is_empty() {
+        AARCH64
     } else {
         COMMON
     }

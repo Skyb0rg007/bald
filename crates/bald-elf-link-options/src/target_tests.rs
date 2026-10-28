@@ -111,6 +111,7 @@ fn architecture_options_are_validated_after_target_selection() {
     for option in [
         "force-bti",
         "pac-plt",
+        "pauth-report=warning",
         "bti-report=warning",
         "gcs=always",
         "gcs-report=warning",

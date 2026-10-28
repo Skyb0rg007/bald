@@ -185,6 +185,21 @@ pub fn check_shlib_undefined<'link>(
     // (unless --gc-sections, where it reports every one). LLD merges the
     // library's reference into the link's weak ones, and checks only a
     // strong undefined symbol.
+    // A collected synthetic marker loses its definition, rather than becoming
+    // an optional ordinary weak declaration. A kept DSO's strong demand still
+    // needs a definition after GC, as LLD's late shared-symbol check requires.
+    let collected_markers: rustc_hash::FxHashSet<_> = if lld && gc_sections {
+        resolution
+            .start_stop_defined
+            .iter()
+            .filter_map(|id| {
+                let global = &resolution.globals[id.index()];
+                matches!(global.def, resolve::Definition::WeakUndef).then_some(global.name)
+            })
+            .collect()
+    } else {
+        rustc_hash::FxHashSet::default()
+    };
     let is_satisfied = |name: &[u8]| {
         resolution.lookup(name).is_some_and(|g| {
             !matches!(
@@ -195,7 +210,7 @@ pub fn check_shlib_undefined<'link>(
                         source: resolve::DynamicSource::UNRESOLVED,
                         ..
                     }
-            ) || (lld && g.strong_reference().is_none())
+            ) || (lld && g.strong_reference().is_none() && !collected_markers.contains(name))
                 || (!gc_sections
                     && (matches!(g.strong_reference(), Some(resolve::StrongReference::Forced))
                         || (!lld && g.strong_reference().is_some())))
@@ -666,6 +681,76 @@ mod just_symbols_tests {
         ];
         data[symbol_offset..].copy_from_slice(bytemuck::cast_slice(&symbols));
         data
+    }
+
+    #[test]
+    fn staged_big_endian_donors_preserve_their_source_target() {
+        use bald_input_cache_state::CacheHandles;
+        use bald_input_load::{InputContext, mmap_input};
+        use bald_input_storage::LinkStorage;
+        let mut data = symbols_elf();
+        data[5] = 2;
+        data[16..18].copy_from_slice(&1u16.to_le_bytes());
+        data[18..20].copy_from_slice(&183u16.to_le_bytes());
+        data[20..24].copy_from_slice(&1u32.to_le_bytes());
+        data[52..54].copy_from_slice(&64u16.to_le_bytes());
+        for (at, width) in [
+            (16, 2),
+            (18, 2),
+            (20, 4),
+            (40, 8),
+            (52, 2),
+            (58, 2),
+            (60, 2),
+        ] {
+            data[at..at + width].reverse();
+        }
+        for index in 0..3 {
+            for (field, width) in [
+                (0, 4),
+                (4, 4),
+                (8, 8),
+                (16, 8),
+                (24, 8),
+                (32, 8),
+                (40, 4),
+                (44, 4),
+                (48, 8),
+                (56, 8),
+            ] {
+                let at = 64 + index * 64 + field;
+                data[at..at + width].reverse();
+            }
+        }
+        for index in 0..2 {
+            for (field, width) in [(0, 4), (6, 2), (8, 8), (16, 8)] {
+                let at = 264 + index * 24 + field;
+                data[at..at + width].reverse();
+            }
+        }
+        let path = std::env::temp_dir().join(format!("bald-be-donor-{}.o", std::process::id()));
+        std::fs::write(&path, data).unwrap();
+        let storage = LinkStorage::new();
+        let context = InputContext::new(
+            &storage,
+            CacheHandles::new(None).recorder(),
+            false,
+            false,
+            None,
+        );
+        // The small-input reader transcodes before donor construction sees it.
+        let staged = mmap_input(&context, &path).unwrap();
+        assert_eq!(staged[5], 1);
+        assert_eq!(staged[bald_elf_types::EI_TRANSCODED_MSB], 2);
+        let file = super::donors::object(&context, path.to_str().unwrap(), true, None)
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            (file.e_machine, file.elf32, file.big_endian),
+            (183, false, true)
+        );
+        assert_eq!(file.gsym_meta_all().len(), 1);
+        std::fs::remove_file(path).unwrap();
     }
 
     #[test]

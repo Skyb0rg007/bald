@@ -11,23 +11,28 @@ use bald_layout_script_types::FragKind;
 use bald_layout_types::Layout;
 use bald_reloc_records::Relocations;
 use bald_resolve_types::Resolution;
+pub mod scans;
 
 /// What a layout pass sizes from the pass before.
-#[derive(Clone, Copy)]
-pub struct SizeHints<'a> {
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct SizeHints {
     /// `.relr.dyn`'s size, or zero to estimate it.
     pub relr: u64,
-    pub auth: Option<&'a bald_got_types::auth::AuthPacking>,
     /// `.eh_frame_hdr` holds 8-byte (sdata8) pointers.
     pub wide_eh_frame_hdr: bool,
+    pub auth_relr: bald_aarch64_auth_relr::Hints,
 }
 
-impl SizeHints<'_> {
+impl SizeHints {
     /// A first pass: estimate `.relr.dyn`, narrow `.eh_frame_hdr`.
     pub const NONE: Self = Self {
         relr: 0,
-        auth: None,
         wide_eh_frame_hdr: false,
+        auth_relr: bald_aarch64_auth_relr::Hints {
+            bytes: 0,
+            packed: 0,
+            fallback: false,
+        },
     };
 }
 
@@ -41,11 +46,31 @@ pub fn settle<'link>(
     resolution: &mut Resolution<'link>,
     mut layout: Layout<'link>,
     (relr, word): (Option<OutputSectionId>, u64),
-    mut relayout: impl FnMut(&mut Resolution<'link>, SizeHints<'_>) -> Result<Layout<'link>>,
+    mut relayout: impl FnMut(&mut Resolution<'link>, SizeHints) -> Result<Layout<'link>>,
 ) -> Result<Layout<'link>> {
     let mut hints = SizeHints::NONE;
-    let mut fallback = rustc_hash::FxHashSet::default();
     for _ in 0..PASSES {
+        let auth = bald_pauth_relr::plan(files, resolution, &layout)?;
+        let auth_fits = if let Some(plan) = &auth {
+            let state = layout
+                .dynamic
+                .info
+                .as_ref()
+                .unwrap()
+                .layout
+                .auth_relr
+                .as_ref()
+                .unwrap();
+            let available = state
+                .section
+                .map_or(0, |id| layout.sections.outsecs[id].size);
+            let (next, fits) =
+                state.next_hints(available, plan.words.len() as u64 * 8, plan.packed);
+            hints.auth_relr = next;
+            fits
+        } else {
+            true
+        };
         let mut relr_fits = true;
         let words = match relr {
             Some(relr) => {
@@ -57,21 +82,6 @@ pub fn settle<'link>(
                 Some(words)
             }
             None => None,
-        };
-        let (auth_plan, auth_fits) = if let Some(previous) = layout
-            .synthetic
-            .got
-            .auth
-            .as_ref()
-            .and_then(|auth| auth.packing.as_deref())
-        {
-            let context =
-                bald_aarch64_pauth_records::Context::from_layout(files, resolution, &layout);
-            let (plan, fits) =
-                bald_aarch64_pauth_records::packing(context, previous, &mut fallback)?;
-            (Some(Box::new(plan)), fits)
-        } else {
-            (None, true)
         };
         // Once wide, a table stays wide: the loop cannot oscillate.
         let wide = hints.wide_eh_frame_hdr || wide_eh_frame_hdr(files, &layout)?;
@@ -86,20 +96,22 @@ pub fn settle<'link>(
                 .into_anyhow());
             }
             layout.relocations.relr = words;
-            if let Some(auth) = &mut layout.synthetic.got.auth {
-                auth.packing = auth_plan;
+            if let Some(plan) = auth {
+                layout
+                    .dynamic
+                    .info
+                    .as_mut()
+                    .unwrap()
+                    .layout
+                    .auth_relr
+                    .as_mut()
+                    .unwrap()
+                    .words = Some(plan.words);
             }
             return Ok(layout);
         }
         hints.wide_eh_frame_hdr = wide;
-        layout = relayout(
-            resolution,
-            SizeHints {
-                relr: hints.relr,
-                wide_eh_frame_hdr: hints.wide_eh_frame_hdr,
-                auth: auth_plan.as_deref(),
-            },
-        )?;
+        layout = relayout(resolution, hints)?;
     }
     bail!(
         "internal error: .relr.dyn and .eh_frame_hdr sizes did not converge after {PASSES} layouts"

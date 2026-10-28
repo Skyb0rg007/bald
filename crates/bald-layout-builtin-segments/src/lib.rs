@@ -46,6 +46,7 @@ pub fn in_relro(section: &OutputSection, now: bool) -> bool {
 /// LLD also protects writable array sections regardless of their names.
 pub fn in_relro_for(section: &OutputSection, now: bool, lld: bool) -> bool {
     section.flags & SHF_WRITE != 0
+        && (now || !section.inputs.lazy_binding_slots())
         && !(section.flags & SHF_TLS != 0 && section.is_nobits())
         && (is_relro(&section.name, section.flags, now)
             || lld
@@ -682,6 +683,11 @@ pub fn is_ld_relro(name: &[u8], flags: u64, now: bool) -> bool {
         || matches!(name, b".tdata" | b".tbss" | b".ctors" | b".dtors" | b".jcr")
 }
 
+/// A combined GOT with lazy PLT slots stays writable until eager binding.
+pub fn in_ld_relro(section: &OutputSection, now: bool) -> bool {
+    (now || !section.inputs.lazy_binding_slots()) && is_ld_relro(&section.name, section.flags, now)
+}
+
 /// Where GNU ld starts a data segment under RELRO
 /// (`lang_size_relro_segment_1`): from the page `base`, moved up so the
 /// RELRO sections leading `sections` end on a page boundary.
@@ -698,7 +704,7 @@ fn relro_base(
         .map(|section| &outsecs[*section])
         .take_while(|section| {
             insert.map_or_else(
-                || is_ld_relro(&section.name, section.flags, now),
+                || in_ld_relro(section, now),
                 |script| insert_relro(script, section, now, outsecs),
             )
         })
@@ -790,7 +796,8 @@ fn insert_relro(
     outsecs: &[OutputSection],
 ) -> bool {
     let rank = insert_rank(script, section, outsecs);
-    rank >= data_rank()
+    (now || !section.inputs.lazy_binding_slots())
+        && rank >= data_rank()
         && rank
             <= bald_layout_insert_contract::default_order(
                 if now { b".got.plt" } else { b".got" },
@@ -833,7 +840,7 @@ pub fn has_ld_relro(outsecs: &[OutputSection], now: bool) -> bool {
     outsecs.iter().any(|section| {
         section.flags & bald_elf_types::SHF_ALLOC != 0
             && section.size > 0
-            && (is_ld_relro(&section.name, section.flags, now)
+            && (in_ld_relro(section, now)
                 || matches!(
                     &section.name[..],
                     b".eh_frame" | b".gcc_except_table" | b".exception_ranges"

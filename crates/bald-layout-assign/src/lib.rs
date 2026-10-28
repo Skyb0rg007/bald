@@ -541,7 +541,7 @@ pub fn assign_addresses<'link>(
     if prep.emit_symtab
         && let Some(script) = options.version_script
     {
-        localize_script_records(&mut global_records, &resolution.globals, script);
+        localize_script_records(&mut global_records, resolution, script);
     }
     let file_symbol_context = FileSymbolContext {
         storage,

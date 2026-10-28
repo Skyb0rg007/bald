@@ -1,3 +1,4 @@
+pub mod export_versions;
 pub mod groups;
 use bald_args_elf::HashStyle;
 use bald_elf_hash::{elf_hash, gnu_hash};

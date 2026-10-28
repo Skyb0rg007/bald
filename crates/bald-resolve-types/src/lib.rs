@@ -497,6 +497,8 @@ pub struct Resolution<'link> {
     /// Actual PROVIDE activation where another assignment obscures the final definition.
     /// Ordinary conditional declarations need no side table or hot Global growth.
     pub active_script_provides: ProvideActivation<'link>,
+    /// Late GNU nodes are restored before a full layout rescan, not retained-shape reuse.
+    pub inherited_version_nodes: Option<Box<InheritedVersionNodes>>,
     /// Definitions shadowed by script assignments, for their preceding reads and DEFINED tests.
     pub original_script_defs: FxHashMap<GlobalId, Definition>,
     pub undefined_assigned: Vec<GlobalId>,
@@ -504,6 +506,19 @@ pub struct Resolution<'link> {
     pub script_sections: Option<Box<FxHashMap<GlobalId, u32>>>,
     /// Exact non-object owners for requested NOCROSSREFS checks; absent otherwise.
     pub cross_ref_sections: Option<Box<CrossRefOwners>>,
+}
+
+pub struct InheritedVersionNodes {
+    pub base_globals: usize,
+    pub originals: Vec<NodeOriginal>,
+    pub nodes: Vec<GlobalId>,
+}
+pub struct NodeOriginal {
+    pub global: GlobalId,
+    pub definition: Definition,
+    pub rank: u8,
+    pub value: SymbolValue,
+    pub script_symbol: Option<ScriptSymbol>,
 }
 
 impl<'link> Resolution<'link> {

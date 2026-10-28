@@ -45,3 +45,18 @@ fn script_input_policy_fields_are_independent() {
     assert!(!policy.allocated());
     assert_eq!(policy.subalign(), Some(4));
 }
+
+#[test]
+fn lazy_binding_slots_do_not_become_input_hosts_or_get_cleared() {
+    let mut inputs = HostedInputs::NONE;
+    inputs.set_lazy_binding_slots(true);
+    assert!(inputs.lazy_binding_slots());
+    assert!(!inputs.any());
+    inputs.add_ordinary();
+    inputs.set_boundary(true);
+    inputs.set_cleared(true);
+    assert!(inputs.lazy_binding_slots() && inputs.boundary() && inputs.cleared());
+    inputs.set_lazy_binding_slots(false);
+    assert!(!inputs.lazy_binding_slots());
+    assert!(inputs.any() && inputs.boundary() && inputs.cleared());
+}

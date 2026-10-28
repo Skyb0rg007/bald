@@ -107,24 +107,6 @@ impl Reuse {
                 key.bytes(bytemuck::cast_slice(&rows));
             }
         }
-        if let Some(auth) = &layout.got.auth {
-            for (index, relocation) in relas.iter().enumerate() {
-                if relocation.rtype() == 580 {
-                    let source = bald_got_types::auth::AuthSite::Absolute(
-                        job.section.file(),
-                        bald_input_types::SectionRelocationId::from_usize_unchecked(section, index),
-                    );
-                    key.bytes(b"pauth-source-plan-v1");
-                    key.word(index as u64);
-                    key.optional(auth.unsigned.get(&source).copied());
-                    key.optional(
-                        auth.packing
-                            .as_ref()
-                            .and_then(|plan| plan.addends.get(&source).map(|&value| value as u64)),
-                    );
-                }
-            }
-        }
         if relas.is_empty() {
             return Some(key.finish());
         }
@@ -209,7 +191,7 @@ impl Reuse {
             );
             let got = bald_reloc::got_target(object, resolution, target).ok();
             if scope.needs.got {
-                for kind in slots::per_target(layout.arch) {
+                for kind in slots::per_table(layout.arch, layout.got) {
                     key.optional(
                         got.and_then(|target| layout.got.offsets.get(&kind(target)).copied()),
                     );

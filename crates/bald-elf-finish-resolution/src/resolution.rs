@@ -398,7 +398,12 @@ pub fn run<'link>(
             );
             let undefined = with_roots.as_deref().unwrap_or(undefined);
             timer.phase("resolve");
-            let dynamic_globals = gc_dynamic_globals(gc, dsos, &resolution);
+            let dynamic_globals = bald_gc_start_stop::dynamic_globals(
+                &resolution,
+                dsos,
+                gc.needed,
+                (gc.lld, gc.enabled, gc.keep_exported),
+            );
             let merge_roots = bald_gc_mark::gc_finish(
                 early,
                 gc_inputs(
@@ -407,11 +412,11 @@ pub fn run<'link>(
                     &resolution,
                     &mut discarded,
                     undefined,
-                    &dynamic_globals,
+                    dynamic_globals.roots(),
                 ),
             );
             let mut resolution = *resolution;
-            resolution.dso_name_globals = dynamic_globals;
+            resolution.dso_name_globals = dynamic_globals.cache;
             (resolution, merge_roots)
         }
         ResolveArm::GcAfterResolve(mid, gc_pre) => {
@@ -425,7 +430,12 @@ pub fn run<'link>(
             );
             let undefined = with_roots.as_deref().unwrap_or(undefined);
             timer.phase("resolve");
-            let dynamic_globals = gc_dynamic_globals(gc, dsos, &resolution);
+            let dynamic_globals = bald_gc_start_stop::dynamic_globals(
+                &resolution,
+                dsos,
+                gc.needed,
+                (gc.lld, gc.enabled, gc.keep_exported),
+            );
             let merge_roots = bald_gc_mark::collect_after_resolve(
                 input_context.storage(),
                 gc_pre,
@@ -435,11 +445,11 @@ pub fn run<'link>(
                     &resolution,
                     &mut discarded,
                     undefined,
-                    &dynamic_globals,
+                    dynamic_globals.roots(),
                 ),
                 resolve.symbols.ld_lld,
             );
-            resolution.dso_name_globals = dynamic_globals;
+            resolution.dso_name_globals = dynamic_globals.cache;
             (resolution, merge_roots)
         }
         ResolveArm::WithoutGc(mid) => {
@@ -538,6 +548,14 @@ pub fn run<'link>(
         &discarded,
         &mut resolution,
     )?;
+    bald_elf_reserved_symbols::dynamic::bind(
+        &mut resolution,
+        files,
+        &discarded,
+        resolve.script,
+        resolve.symbols.ld_lld,
+        resolve.relocatable,
+    )?;
     resolve_run::diagnose_live_undefined(
         diagnostics,
         &mut resolution,
@@ -592,24 +610,6 @@ pub fn run<'link>(
         merge_roots,
         pre_core,
     })
-}
-
-/// The global each name input shared libraries reference or define
-/// resolves to: their regular definitions an executable exports, and so
-/// keeps. Empty when the link keeps every export anyway or has no shared
-/// library. The dynamic export scan later reuses the lookups.
-fn gc_dynamic_globals(
-    gc: GcOptions<'_>,
-    dsos: &[bald_dynamic::SharedObject<'_>],
-    resolution: &resolve_types::Resolution<'_>,
-) -> Vec<Option<bald_input_types::GlobalId>> {
-    if !gc.enabled || gc.keep_exported || dsos.is_empty() {
-        return Vec::new();
-    }
-    bald_dynamic::export_candidate_names(dsos, gc.needed)
-        .par_iter()
-        .map(|name| resolution.lookup_idx(name))
-        .collect()
 }
 
 fn gc_inputs<'a, 'link>(

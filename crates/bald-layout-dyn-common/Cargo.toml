@@ -12,6 +12,7 @@ bald-byte-search = { path = "../bald-byte-search" }
 bald-version-script = { path = "../bald-version-script" }
 bald-resolve-types = { path = "../bald-resolve-types" }
 bald-input-origin = { path = "../bald-input-origin" }
+bald-script-sections = { path = "../bald-script-sections" }
 bald-args-elf = { path = "../bald-args-elf" }
 bald-dynamic = { path = "../bald-dynamic" }
 bald-elf-types = { path = "../bald-elf-types" }

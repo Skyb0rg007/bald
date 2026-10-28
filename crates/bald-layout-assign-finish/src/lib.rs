@@ -111,6 +111,7 @@ pub fn finish<'link>(inputs: FinishInputs<'_, 'link>) -> Result<Layout<'link>> {
                 got,
                 iplt,
                 abs64_sites,
+                auth_data_sites,
                 global_flags,
                 dyn_info,
                 ifunc_sections,
@@ -342,6 +343,7 @@ pub fn finish<'link>(inputs: FinishInputs<'_, 'link>) -> Result<Layout<'link>> {
         relocations: RelocationLayout {
             emit_relocs,
             abs64_sites,
+            auth_data_sites,
             global_flags,
             deletions,
             veneers: Vec::new(),

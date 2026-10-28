@@ -542,6 +542,7 @@ pub fn resolve_finish<'link>(
     Ok(Resolution {
         original_script_defs: injected.originals,
         active_script_provides: injected.provides,
+        inherited_version_nodes: None,
         rejected_symbols: bald_resolve_types::RejectedSymbols::default(),
         undefined_assigned: Vec::new(),
         script_sections: None,

@@ -282,7 +282,6 @@ pub fn count_got_relative_relocations(
             let Some((target, _)) = got.address_entry(entry) else {
                 return false;
             };
-
             match target {
                 GotTarget::Global(gidx) => {
                     let loader_fills_slot = loader_slots.contains(&gidx);

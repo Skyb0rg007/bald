@@ -1,22 +1,20 @@
+use crate::{DynamicOutputOptions, relocations::DynamicRelocCounts};
 use bald_elf_types::{
     Arch, DF_TEXTREL, SHF_ALLOC, SHT_ANDROID_RELR, SHT_DYNSYM, SHT_GNU_HASH, SHT_GNU_VERDEF,
-    SHT_GNU_VERNEED, SHT_GNU_VERSYM, SHT_HASH, SHT_PROGBITS, SHT_REL, SHT_RELA, SHT_RELR,
-    SHT_STRTAB,
+    SHT_GNU_VERNEED, SHT_GNU_VERSYM, SHT_HASH, SHT_REL, SHT_RELA, SHT_RELR, SHT_STRTAB,
 };
 use bald_got_types::{GotTable, GotTarget};
 use bald_layout_dyn_got::IfuncRouting;
-use bald_layout_dyn_init::{configure_dynamic_flags, configure_init_fini};
+use bald_layout_dyn_init::{configure_dynamic_flags, configure_init_fini, configure_interpreter};
 use bald_layout_dyn_plt::{PltProtection, configure_plt_relocations};
 use bald_layout_merge_types::OutputSectionId;
 use bald_layout_placement::sym_size;
 use bald_layout_script_types::OutSecs;
 use bald_layout_types::{DynInfo, DynamicLayout, DynamicMetadata, IpltTable};
 use bald_resolve_types::Resolution;
-
-use crate::{DynamicOutputOptions, relocations::DynamicRelocCounts};
-
 pub(super) struct DynamicSectionPlan<'a> {
     pub script: Option<&'a bald_script_sections::Sections>,
+    pub files: &'a [bald_input_types::FileRef<'a>],
     pub global_flags: &'a [u8],
     pub counts: DynamicRelocCounts,
     pub ifunc: IfuncRouting,
@@ -108,10 +106,10 @@ pub(super) fn configure_dynamic_sections(
             .count();
     let dynamic_reloc_count = (got.import_slot_count(&metadata.glob_dat) + copy_records) as u64
         + tls_reloc_count
+        + bald_aarch64_pauth_got::count(got, resolution, plan.files, plan.global_flags)
         + relacount
         + irelative_count
-        + plan.counts.symbolic
-        + got.auth.as_ref().map_or(0, |auth| auth.count());
+        + plan.counts.symbolic;
 
     let relocations = configure_dynamic_relocations(
         outsecs,
@@ -158,7 +156,7 @@ pub(super) fn configure_dynamic_sections(
         opts.dt_flags | (u64::from(plan.counts.first_textrel.is_some()) * DF_TEXTREL),
         opts.dt_flags_1,
     );
-    let (dynamic, mut dyn_count) = bald_layout_dyn_init::table::configure_dynamic_table(
+    let (dynamic, dyn_count) = bald_layout_dyn_init::table::configure_dynamic_table(
         &metadata,
         outsecs,
         (symbols.hash, symbols.gnu_hash),
@@ -199,10 +197,6 @@ pub(super) fn configure_dynamic_sections(
                     }
             }),
     );
-    if got.auth.as_ref().is_some_and(|auth| auth.packing.is_some()) {
-        dyn_count += 3;
-        outsecs.secs[dynamic].size += 3 * word * 2;
-    }
 
     let mut info = DynInfo {
         metadata,
@@ -245,26 +239,11 @@ pub(super) fn configure_dynamic_sections(
             gnu_version_d_sec: versions.definitions,
             dyn_count,
             memtag: opts.memtag,
+            auth_relr: None,
         },
     };
     bald_layout_dynamic_discard::apply(plan.script, &mut outsecs.secs, &mut info.layout);
     info
-}
-
-fn configure_interpreter(
-    outsecs: &mut OutSecs,
-    has_dsos: bool,
-    shared: bool,
-    interp: &str,
-) -> Option<OutputSectionId> {
-    if !shared && has_dsos && !interp.is_empty() {
-        let section = outsecs.get_sec(b".interp", SHF_ALLOC, SHT_PROGBITS);
-        outsecs.secs[section].size = interp.len() as u64 + 1;
-        outsecs.secs[section].set_generated_alignment(1);
-        Some(section)
-    } else {
-        None
-    }
 }
 
 fn configure_symbol_tables(

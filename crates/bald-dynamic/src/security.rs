@@ -21,8 +21,7 @@ pub(super) fn validate(data: &[u8], headers: &[Phdr], header: &Ehdr, lld: bool) 
         let data = data
             .get(start..end)
             .context("GNU property segment outside DSO")?;
-        let core =
-            bald_aarch64_build_attributes::notes::core(data, big, false, segment.p_align, lld)?;
+        let core = bald_gnu_property_metadata::notes::core(data, big, false, segment.p_align, lld)?;
         ensure!(
             !found || core.is_none(),
             "multiple GNU_PROPERTY_AARCH64_FEATURE_PAUTH entries in DSO"

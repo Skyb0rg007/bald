@@ -2,13 +2,15 @@
 use anyhow::Result;
 use bald_args_elf::LinkArgs;
 use bald_elf_abi::{Ehdr, Shdr, Sym};
-use bald_elf_types::{ET_REL, SHN_ABS, SHN_COMMON, SHT_STRTAB, SHT_SYMTAB};
+use bald_elf_types::{
+    EI_TRANSCODED_MSB, EI_WIDENED_ELF32, ET_REL, SHN_ABS, SHN_COMMON, SHT_STRTAB, SHT_SYMTAB,
+};
 use bald_input_load::{InputContext, mmap_input};
 use bald_input_types::{FileRef, GsymMeta, RawInput};
 use bytemuck::Zeroable;
 use std::{borrow::Cow, path::Path};
 
-fn object<'a>(
+pub(super) fn object<'a>(
     context: &InputContext<'a>,
     path: &str,
     lld: bool,
@@ -16,8 +18,8 @@ fn object<'a>(
 ) -> Result<Option<FileRef<'a>>> {
     let storage = context.storage();
     let original = mmap_input(context, Path::new(path))?;
-    let elf32 = original.get(4) == Some(&1);
-    let big_endian = original.get(5) == Some(&2);
+    let elf32 = original.get(4) == Some(&1) || original.get(EI_WIDENED_ELF32) == Some(&1);
+    let big_endian = original.get(5) == Some(&2) || original.get(EI_TRANSCODED_MSB) == Some(&2);
     let data = if bald_input_elf32::needs_transcoding(original) {
         bald_input_elf32::transcode(storage, path, original)?
     } else {

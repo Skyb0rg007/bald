@@ -1,0 +1,20 @@
+[package]
+name = "bald-gnu-property-metadata"
+include.workspace = true
+license.workspace = true
+license-file.workspace = true
+description.workspace = true
+version = "1.0.0"
+edition.workspace = true
+
+[dependencies]
+bald-error = { path = "../bald-error" }
+bald-elf-property-read = { path = "../bald-elf-property-read" }
+bald-layout-records = { path = "../bald-layout-records" }
+bald-binary-read = { path = "../bald-binary-read" }
+bald-args-diagnostics = { path = "../bald-args-diagnostics" }
+bald-args-elf = { path = "../bald-args-elf" }
+anyhow.workspace = true
+
+[lints]
+workspace = true

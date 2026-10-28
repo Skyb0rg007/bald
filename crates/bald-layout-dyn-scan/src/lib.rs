@@ -9,7 +9,7 @@ use bald_elf_types::{Arch, SHT_NOBITS, STT_OBJECT};
 use bald_input_origin::archive_member_is_excluded;
 use bald_input_storage::par_collect_ok;
 use bald_input_types::{DsoId, FileId, FileRef, GlobalId, InputSectionId, SectionFold};
-use bald_layout_dyn_common::split_symver;
+use bald_layout_dyn_common::{export_versions::exported_spelling, split_symver};
 use bald_layout_placement::Placement;
 use bald_layout_types::GlobalSet;
 use bald_reloc_scan::{
@@ -164,22 +164,6 @@ impl ScanPrepare {
         Ok(())
     }
 }
-/// The global an executable exports for `gidx`: a plain name `foo@@V`
-/// answers is only that definition's lookup alias, and the versioned global
-/// is the one to export.
-fn exported_spelling(files: &[FileRef], resolution: &Resolution, gidx: GlobalId) -> GlobalId {
-    if let Definition::Section(r) = resolution.globals[gidx.index()].def
-        && (resolution.globals[gidx.index()].version_alias
-            || files[r.file.index()].versioned_globals)
-        && let Some(&canonical) = (r.sym.index())
-            .checked_sub(files[r.file.index()].first_global)
-            .and_then(|index| resolution.file_globals[r.file.index()].get(index))
-    {
-        return canonical;
-    }
-    gidx
-}
-
 /// GNU ld takes in an --as-needed library's symbols only once it knows the
 /// output depends on it, so an executable exports what the libraries it
 /// keeps (`kept_by_selection`, with those loaded for DT_NEEDED) define or
@@ -194,28 +178,43 @@ pub fn drop_unneeded_exports(
     (exports, library_exports): (&mut Vec<GlobalId>, usize),
     explicit_ver: &mut FxHashMap<GlobalId, (Vec<u8>, bool)>,
 ) {
-    if opts.lld_exports || library_exports == exports.len() {
+    if opts.lld_exports
+        || opts.shared
+        || library_exports == exports.len() && resolution.start_stop_defined.is_empty()
+    {
         return;
     }
     let needed = opts.needed;
-    let Some(kept) = bald_layout_dyn_common::needed::kept_by_selection(dsos, used_dsos, needed)
-    else {
-        return;
-    };
-    let wanted: FxHashSet<GlobalId> = (kept.libraries(dsos, needed).into_iter())
-        .flat_map(|dso| bald_dynamic::export_candidate_names(std::slice::from_ref(dso), &[]))
-        .filter_map(|name| resolution.lookup_idx(name))
-        .map(|gidx| exported_spelling(files, resolution, gidx))
-        .collect();
-    let mut index = 0;
-    exports.retain(|gidx| {
-        index += 1;
-        let keep = index <= library_exports || wanted.contains(gidx);
-        if !keep {
-            explicit_ver.remove(gidx);
-        }
-        keep
-    });
+    let kept = bald_layout_dyn_common::needed::kept_by_selection(dsos, used_dsos, needed);
+    if let Some(kept) = &kept {
+        let wanted: FxHashSet<GlobalId> = (kept.libraries(dsos, needed).into_iter())
+            .flat_map(|dso| bald_dynamic::export_candidate_names(std::slice::from_ref(dso), &[]))
+            .filter_map(|name| resolution.lookup_idx(name))
+            .map(|gidx| exported_spelling(files, resolution, gidx))
+            .collect();
+        let mut index = 0;
+        exports.retain(|gidx| {
+            index += 1;
+            let keep = index <= library_exports || wanted.contains(gidx);
+            if !keep {
+                explicit_ver.remove(gidx);
+            }
+            keep
+        });
+    }
+    if opts.script.is_some() || !resolution.start_stop_defined.is_empty() {
+        let libraries = kept.map_or_else(
+            || dsos.iter().chain(&needed.libraries).collect(),
+            |kept| kept.libraries(dsos, needed),
+        );
+        bald_layout_dyn_common::export_versions::finish(
+            &libraries,
+            resolution,
+            opts.script,
+            (exports, library_exports),
+            explicit_ver,
+        );
+    }
 }
 
 pub fn scan_prepare(
@@ -427,8 +426,7 @@ pub fn scan_prepare(
                     bald_version_script::ExportVersion::Node(
                         vs.nodes
                             .iter()
-                            .position(|node| node.name().is_some_and(|name| name == g.name))
-                            .expect("version-name definition has a version node"),
+                            .position(|node| node.name().is_some_and(|name| name == g.name))?,
                     )
                 } else {
                     vs.classify_global(&resolution.globals, gidx, g.name, false)?
@@ -528,16 +526,9 @@ pub fn scan_prepare(
         }
     }
     let library_exports = exports.len();
-    // Auto-exports for executables. An output definition (including a
-    // script or command-line one) a participating shared library DEFINES or
-    // REFERENCES must appear in the executable's dynsym even without
-    // --export-dynamic: the runtime linker resolves the library's
-    // references through the global scope, and the executable's copy —
-    // which every internal reference already binds to — has to be findable
-    // there or the library binds its own interposable copy and the two
-    // halves of the program silently disagree. GNU ld and mold both export
-    // exactly this set. Internal
-    // binding is unaffected — these names never enter `preemptible`.
+    // Executables export definitions a DSO names so runtime lookup agrees
+    // with internal binding. These exports never become preemptible. GNU
+    // filters dropped libraries and inherited versions after DSO selection.
     if !shared && !export_dynamic && !dsos.is_empty() {
         let mut seen: FxHashSet<GlobalId> = exports.iter().copied().collect();
         let mut consider = |gidx: GlobalId| {

@@ -39,6 +39,25 @@ pub fn read_in(
     lld: bool,
     valid_size: impl Fn(u32, u32) -> bool,
 ) -> Result<Vec<(u32, &[u8])>, String> {
+    read_checked(data, big, elf32, sh_addralign, lld, valid_size).map_err(|error| error.message)
+}
+
+/// Structured failures let target-specific consumers reject a malformed known
+/// property without changing GNU ld's handling of unrelated corrupt notes.
+#[derive(Debug)]
+pub struct ReadError {
+    pub kind: Option<u32>,
+    pub message: String,
+}
+
+pub fn read_checked(
+    data: &[u8],
+    big: bool,
+    elf32: bool,
+    sh_addralign: u64,
+    lld: bool,
+    valid_size: impl Fn(u32, u32) -> bool,
+) -> Result<Vec<(u32, &[u8])>, ReadError> {
     let u32at = |bytes: &[u8], off: usize| {
         let word = u32::from_le_bytes(bytes.get(off..off.checked_add(4)?)?.try_into().ok()?);
         Some(if big { word.swap_bytes() } else { word })
@@ -83,17 +102,26 @@ pub fn read_in(
             .checked_add(descsz as usize)
             .and_then(|end| data.get(desc..end))
             .filter(|bytes| bytes.len() >= 8 && bytes.len() % property_align == 0)
-            .ok_or_else(corrupt_size)?;
+            .ok_or_else(|| ReadError {
+                kind: None,
+                message: corrupt_size(),
+            })?;
         let mut rest = descriptor;
         while !rest.is_empty() {
             let (Some(pr_type), Some(pr_datasz)) = (u32at(rest, 0), u32at(rest, 4)) else {
-                return Err(corrupt_size());
+                return Err(ReadError {
+                    kind: None,
+                    message: corrupt_size(),
+                });
             };
             let payload = &rest[8..];
             if pr_datasz as usize > payload.len() || !valid_size(pr_type, pr_datasz) {
-                return Err(format!(
-                    "corrupt GNU_PROPERTY_TYPE ({ntype}) type ({pr_type:#x}) datasz: {pr_datasz:#x}"
-                ));
+                return Err(ReadError {
+                    kind: Some(pr_type),
+                    message: format!(
+                        "corrupt GNU_PROPERTY_TYPE ({ntype}) type ({pr_type:#x}) datasz: {pr_datasz:#x}"
+                    ),
+                });
             }
             props.push((pr_type, &payload[..pr_datasz as usize]));
             // The descriptor's size is a multiple of the padding, so a

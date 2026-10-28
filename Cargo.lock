@@ -94,15 +94,10 @@ dependencies = [
 ]
 
 [[package]]
-name = "bald-aarch64-build-attributes"
+name = "bald-aarch64-auth-relr"
 version = "1.0.0"
 dependencies = [
- "anyhow",
- "bald-args-diagnostics",
- "bald-args-elf",
- "bald-binary-read",
- "bald-elf-property-read",
- "bald-layout-records",
+ "bald-layout-merge-types",
 ]
 
 [[package]]
@@ -135,38 +130,29 @@ dependencies = [
 ]
 
 [[package]]
-name = "bald-aarch64-pauth-apply"
+name = "bald-aarch64-pauth"
 version = "1.0.0"
-dependencies = [
- "anyhow",
- "bald-aarch64-encoding",
- "bald-aarch64-pauth-relocs",
-]
 
 [[package]]
-name = "bald-aarch64-pauth-records"
+name = "bald-aarch64-pauth-got"
 version = "1.0.0"
 dependencies = [
  "anyhow",
- "bald-aarch64-pauth-relocs",
+ "bald-aarch64-pauth",
  "bald-elf-abi",
  "bald-elf-byteorder",
- "bald-elf-relr",
  "bald-elf-types",
+ "bald-error",
  "bald-got-types",
  "bald-input-types",
  "bald-layout-merge-types",
  "bald-layout-placement",
  "bald-layout-types",
+ "bald-pauth-data",
  "bald-reloc",
  "bald-reloc-scan",
  "bald-resolve-types",
- "rustc-hash",
 ]
-
-[[package]]
-name = "bald-aarch64-pauth-relocs"
-version = "1.0.0"
 
 [[package]]
 name = "bald-address-domains"
@@ -1185,11 +1171,11 @@ name = "bald-dynamic"
 version = "1.0.0"
 dependencies = [
  "anyhow",
- "bald-aarch64-build-attributes",
  "bald-aarch64-encoding",
  "bald-elf-abi",
  "bald-elf-types",
  "bald-error",
+ "bald-gnu-property-metadata",
  "bald-input-name",
  "bald-input-policy",
  "bald-input-storage",
@@ -2230,6 +2216,7 @@ dependencies = [
 name = "bald-elf-reloc-names"
 version = "1.0.0"
 dependencies = [
+ "bald-aarch64-pauth",
  "bald-elf-arm",
  "bald-elf-i386",
  "bald-elf-loongarch",
@@ -2502,6 +2489,7 @@ dependencies = [
  "anyhow",
  "bald-elf-types",
  "bald-input-types",
+ "bald-layout-script-flags",
  "bald-resolve-shards",
  "bald-resolve-types",
  "bald-script-sections",
@@ -2808,6 +2796,7 @@ name = "bald-gc-start-stop"
 version = "1.0.0"
 dependencies = [
  "bald-args-elf",
+ "bald-dynamic",
  "bald-elf-types",
  "bald-gc-edges",
  "bald-gc-pre",
@@ -2889,18 +2878,30 @@ name = "bald-gnu-properties"
 version = "1.0.0"
 dependencies = [
  "anyhow",
- "bald-aarch64-build-attributes",
  "bald-aarch64-encoding",
  "bald-args-diagnostics",
  "bald-args-elf",
  "bald-binary-read",
- "bald-elf-property-read",
  "bald-elf-types",
+ "bald-gnu-property-metadata",
  "bald-input-types",
  "bald-layout-bin-attrs",
  "bald-layout-records",
  "bald-rayon",
  "rustc-hash",
+]
+
+[[package]]
+name = "bald-gnu-property-metadata"
+version = "1.0.0"
+dependencies = [
+ "anyhow",
+ "bald-args-diagnostics",
+ "bald-args-elf",
+ "bald-binary-read",
+ "bald-elf-property-read",
+ "bald-error",
+ "bald-layout-records",
 ]
 
 [[package]]
@@ -2935,7 +2936,6 @@ dependencies = [
  "bald-elf-types",
  "bald-error",
  "bald-input-types",
- "bald-layout-merge-types",
  "rustc-hash",
 ]
 
@@ -3979,6 +3979,7 @@ dependencies = [
  "bald-layout-dyn",
  "bald-layout-dyn-inputs",
  "bald-layout-dyn-scan",
+ "bald-layout-dyn-version-nodes",
  "bald-layout-errata",
  "bald-layout-merge-types",
  "bald-layout-options",
@@ -4522,6 +4523,7 @@ name = "bald-layout-bin-names"
 version = "1.0.0"
 dependencies = [
  "anyhow",
+ "bald-aarch64-pauth",
  "bald-elf-abi",
  "bald-elf-types",
  "bald-input-origin",
@@ -4773,7 +4775,8 @@ name = "bald-layout-dyn"
 version = "1.0.0"
 dependencies = [
  "anyhow",
- "bald-aarch64-pauth-records",
+ "bald-aarch64-auth-relr",
+ "bald-aarch64-pauth-got",
  "bald-android-relocs",
  "bald-args-elf",
  "bald-dynamic",
@@ -4790,11 +4793,14 @@ dependencies = [
  "bald-layout-dyn-refs",
  "bald-layout-dyn-scan",
  "bald-layout-dyn-select",
+ "bald-layout-dyn-version-nodes",
  "bald-layout-dynamic-discard",
  "bald-layout-merge-types",
  "bald-layout-placement",
  "bald-layout-script-types",
  "bald-layout-types",
+ "bald-pauth-data",
+ "bald-pauth-relr",
  "bald-rayon",
  "bald-reloc",
  "bald-reloc-scan",
@@ -4814,6 +4820,7 @@ dependencies = [
  "bald-input-origin",
  "bald-input-types",
  "bald-resolve-types",
+ "bald-script-sections",
  "bald-version-script",
  "rustc-hash",
 ]
@@ -4932,7 +4939,7 @@ name = "bald-layout-dyn-inputs"
 version = "1.0.0"
 dependencies = [
  "anyhow",
- "bald-aarch64-pauth-relocs",
+ "bald-aarch64-pauth",
  "bald-args-elf",
  "bald-dynamic",
  "bald-elf-reloc-names",
@@ -5073,6 +5080,23 @@ dependencies = [
  "bald-rayon",
  "bald-resolve-types",
  "bald-version-script",
+ "rustc-hash",
+]
+
+[[package]]
+name = "bald-layout-dyn-version-nodes"
+version = "1.0.0"
+dependencies = [
+ "anyhow",
+ "bald-dynamic",
+ "bald-elf-types",
+ "bald-input-storage",
+ "bald-input-types",
+ "bald-layout-dyn-select",
+ "bald-layout-types",
+ "bald-reloc-scan",
+ "bald-resolve-defsym",
+ "bald-resolve-types",
  "rustc-hash",
 ]
 
@@ -5777,19 +5801,23 @@ name = "bald-layout-settle"
 version = "1.0.0"
 dependencies = [
  "anyhow",
- "bald-aarch64-pauth-records",
+ "bald-aarch64-auth-relr",
+ "bald-args-diagnostics",
  "bald-eh-frame",
+ "bald-eh-frame-policy",
  "bald-elf-types",
  "bald-error",
- "bald-got-types",
  "bald-input-types",
+ "bald-join",
  "bald-layout-merge-types",
+ "bald-layout-placement",
  "bald-layout-script-types",
  "bald-layout-types",
+ "bald-pauth-relr",
+ "bald-rayon",
  "bald-reloc",
  "bald-reloc-records",
  "bald-resolve-types",
- "rustc-hash",
 ]
 
 [[package]]
@@ -5804,6 +5832,7 @@ dependencies = [
 name = "bald-layout-types"
 version = "1.0.0"
 dependencies = [
+ "bald-aarch64-auth-relr",
  "bald-aarch64-errata-types",
  "bald-args-elf",
  "bald-arm-attributes",
@@ -8360,29 +8389,10 @@ dependencies = [
  "bald-output-tail",
  "bald-output-unmap",
  "bald-parallel-write",
+ "bald-pauth-relr",
  "bald-rayon",
  "bald-resolve-types",
  "libc",
-]
-
-[[package]]
-name = "bald-output-aarch64-pauth"
-version = "1.0.0"
-dependencies = [
- "anyhow",
- "bald-aarch64-pauth-records",
- "bald-aarch64-pauth-relocs",
- "bald-elf-abi",
- "bald-elf-byteorder",
- "bald-elf-relr",
- "bald-elf-types",
- "bald-got-types",
- "bald-input-types",
- "bald-layout-merge-types",
- "bald-layout-placement",
- "bald-layout-types",
- "bald-reloc",
- "bald-resolve-types",
 ]
 
 [[package]]
@@ -8435,6 +8445,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-output-apply-aarch64-auth"
+version = "1.0.0"
+dependencies = [
+ "anyhow",
+ "bald-aarch64-encoding",
+ "bald-aarch64-pauth",
+ "bald-elf-types",
+ "bald-got-types",
+ "bald-input-types",
+ "bald-output-apply-aarch64",
+ "bald-output-apply-aarch64-rare",
+ "bald-output-apply-routing",
+ "bald-output-apply-types",
+]
+
+[[package]]
 name = "bald-output-apply-aarch64-rare"
 version = "1.0.0"
 dependencies = [
@@ -8450,17 +8476,21 @@ version = "1.0.0"
 dependencies = [
  "anyhow",
  "bald-aarch64-got-relax",
- "bald-aarch64-pauth-apply",
- "bald-aarch64-pauth-relocs",
+ "bald-aarch64-pauth",
+ "bald-elf-abi",
  "bald-elf-types",
  "bald-got-types",
  "bald-input-types",
+ "bald-layout-types",
  "bald-output-apply-aarch64",
+ "bald-output-apply-aarch64-auth",
  "bald-output-apply-aarch64-rare",
  "bald-output-apply-routing",
  "bald-output-apply-types",
+ "bald-pauth-data",
  "bald-reloc",
  "bald-reloc-records",
+ "bald-resolve-types",
  "bald-veneer-routes",
 ]
 
@@ -8941,6 +8971,7 @@ name = "bald-output-content-tables"
 version = "1.0.0"
 dependencies = [
  "anyhow",
+ "bald-aarch64-pauth-got",
  "bald-address-domains",
  "bald-elf-arch-dynamic",
  "bald-elf-byteorder",
@@ -9021,7 +9052,6 @@ name = "bald-output-dyn"
 version = "1.0.0"
 dependencies = [
  "anyhow",
- "bald-aarch64-pauth-records",
  "bald-android-relocs",
  "bald-elf-byteorder",
  "bald-elf-types",
@@ -9031,7 +9061,6 @@ dependencies = [
  "bald-layout-merge-types",
  "bald-layout-placement",
  "bald-layout-types",
- "bald-output-aarch64-pauth",
  "bald-output-dyn-meta",
  "bald-output-dyn-relocs",
  "bald-output-dyn-symbols",
@@ -9066,6 +9095,9 @@ name = "bald-output-dyn-relocs"
 version = "1.0.0"
 dependencies = [
  "anyhow",
+ "bald-aarch64-auth-relr",
+ "bald-aarch64-pauth",
+ "bald-aarch64-pauth-got",
  "bald-ar",
  "bald-elf-abi",
  "bald-elf-arch-dynamic",
@@ -9085,6 +9117,7 @@ dependencies = [
  "bald-output-plt",
  "bald-output-record-copy",
  "bald-parallel-write",
+ "bald-pauth-data",
  "bald-rayon",
  "bald-relink-reuse",
  "bald-reloc",
@@ -9122,6 +9155,7 @@ version = "1.0.0"
 dependencies = [
  "anyhow",
  "bald-aarch64-encoding",
+ "bald-aarch64-pauth",
  "bald-address-domains",
  "bald-android-relocs",
  "bald-args-elf-formats",
@@ -9356,6 +9390,7 @@ name = "bald-output-patch-validate"
 version = "1.0.0"
 dependencies = [
  "anyhow",
+ "bald-aarch64-pauth",
  "bald-code-rewrite",
  "bald-elf-abi",
  "bald-elf-image-headers",
@@ -9566,6 +9601,7 @@ dependencies = [
  "anyhow",
  "bald-elf-code-fill",
  "bald-elf-types",
+ "bald-error",
  "bald-icf-relocations",
  "bald-input-cache-state",
  "bald-input-cache-types",
@@ -9635,6 +9671,7 @@ dependencies = [
  "anyhow",
  "bald-elf-abi",
  "bald-elf-types",
+ "bald-error",
  "bald-layout-merge-types",
  "bald-output-rel-copy",
  "bytemuck",
@@ -9718,6 +9755,7 @@ name = "bald-output-tail"
 version = "1.0.0"
 dependencies = [
  "anyhow",
+ "bald-aarch64-pauth",
  "bald-android-relocs",
  "bald-elf-abi",
  "bald-elf-byteorder",
@@ -9767,6 +9805,44 @@ name = "bald-parallel-write"
 version = "1.0.0"
 dependencies = [
  "bald-rayon",
+]
+
+[[package]]
+name = "bald-pauth-data"
+version = "1.0.0"
+dependencies = [
+ "anyhow",
+ "bald-aarch64-pauth",
+ "bald-elf-abi",
+ "bald-elf-types",
+ "bald-error",
+ "bald-input-types",
+ "bald-layout-merge-types",
+ "bald-layout-placement",
+ "bald-layout-types",
+ "bald-reloc",
+ "bald-reloc-scan",
+ "bald-resolve-types",
+ "rustc-hash",
+]
+
+[[package]]
+name = "bald-pauth-relr"
+version = "1.0.0"
+dependencies = [
+ "anyhow",
+ "bald-aarch64-auth-relr",
+ "bald-aarch64-pauth",
+ "bald-aarch64-pauth-got",
+ "bald-elf-relr",
+ "bald-elf-types",
+ "bald-error",
+ "bald-input-types",
+ "bald-layout-script-types",
+ "bald-layout-types",
+ "bald-pauth-data",
+ "bald-resolve-types",
+ "bald-script-sections",
 ]
 
 [[package]]
@@ -12610,7 +12686,7 @@ version = "1.0.0"
 dependencies = [
  "anyhow",
  "bald-aarch64-got-relax",
- "bald-aarch64-pauth-relocs",
+ "bald-aarch64-pauth",
  "bald-elf-abi",
  "bald-elf-reloc-names",
  "bald-elf-types",
