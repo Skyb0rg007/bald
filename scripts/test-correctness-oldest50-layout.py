@@ -504,16 +504,18 @@ class Layout(Audit):
                ('armv7-linux-gnueabi',['-m','armelf_linux_eabi'],'.syntax unified\n.thumb\n.text\n.globl _start,fn,obj,same\n.thumb_func\n_start: bx lr\n.type same,%object\nsame:\n.type fn,%function\n.thumb_func\nfn: bx lr\n.data\n.type obj,%object\nobj: .long 1\n')]
         for target,emulation,source in cases:
             obj=self.obj('selected'+target,source,target)
-            script=self.script('SECTIONS { .text 0x1000 : { *(.text) b1 = . > fn ? fn : same; b2 = . > fn ? same : fn; } .data : { *(.data) } t1 = obj > fn ? obj : fn; t2 = obj < fn ? obj : fn; t3 = fn > 0 ? obj : fn; t4 = SEGMENT_START("text-segment", fn); t5 = SEGMENT_START("data-segment", obj); future = t1; h = 0; h1 = h ? fn : obj; h = 1; h2 = h ? fn : obj; h = 0; }')
+            script=self.script('SECTIONS { .text 0x1000 : { *(.text) b1 = . > fn ? fn : same; b2 = . > fn ? same : fn; } .data : { *(.data) } t1 = obj > fn ? obj : fn; t2 = obj < fn ? obj : fn; t3 = fn > 0 ? obj : fn; t4 = SEGMENT_START("text-segment", fn); t5 = SEGMENT_START("data-segment", obj); repeated = SEGMENT_START("text-segment", fn); direct = fn; future = t1; h = 0; before = SEGMENT_START("text-segment", h); h1 = h ? fn : obj; h = 1; after = SEGMENT_START("text-segment", h); h2 = h ? fn : obj; h = 0; }')
             for kind in [[],['-r'],['-shared']]:
                 flags=[*emulation,*kind,'-T',script]
                 path=self.good('ld.lld',[obj],flags,True,output='ref');ref=Elf(path)
-                names=['b1','b2','t1','t2','t3','t4','t5','future','h1','h2']
+                names=['b1','b2','t1','t2','t3','t4','t5','repeated','direct','future','before','after','h1','h2']
                 expected={n:ref.symbols()[n][2]for n in names}
                 self.assertNotEqual(expected['b1'],expected['b2'])
                 self.assertEqual(expected['t4'],2);self.assertEqual(expected['t5'],1)
+                self.assertEqual(ref.symbols()['before'][0],0);self.assertEqual(ref.symbols()['after'][0],1)
                 if not REFERENCE_ONLY:
                     own=Elf(self.good('ld.lld',[obj],flags));self.assertEqual({n:own.symbols()[n][2]for n in names},expected,(target,kind))
+                    self.assertEqual({n:own.symbols()[n][:3]for n in names},{n:ref.symbols()[n][:3]for n in names})
                     if kind==['-shared']:self.assertEqual({n:own.symbols(True)[n][2]for n in names},{n:ref.symbols(True)[n][2]for n in names})
                     self.replay('ld.lld',[obj],flags)
         ifunc=self.obj('typed-ifunc','.globl _start,pick,impl\n.hidden impl\n.type pick,@gnu_indirect_function\n.type impl,@function\n.text\n_start: call selected\nmov %eax,%edi\nmov $60,%eax\nsyscall\npick: lea impl(%rip),%rax\nret\nimpl: mov $37,%eax\nret\n.data\n.quad selected\n')
