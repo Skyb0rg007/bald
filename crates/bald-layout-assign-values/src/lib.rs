@@ -392,11 +392,13 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
         match self.symbols.script_sym_sections.get(name) {
             Some(
                 SymbolSection::Section(SectionRef::Undefined)
+                | SymbolSection::Input(SectionRef::Undefined)
                 | SymbolSection::BodyDot(SectionRef::Undefined),
             ) => (SHN_UNDEF, 0),
             Some(SymbolSection::Absolute) => (SHN_ABS, 0),
             Some(
                 SymbolSection::Section(section)
+                | SymbolSection::Input(section)
                 | SymbolSection::BodyDot(section)
                 | SymbolSection::DotIn(section),
             ) => self

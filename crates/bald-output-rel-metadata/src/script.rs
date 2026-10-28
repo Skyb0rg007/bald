@@ -31,7 +31,10 @@ pub fn symbol(input: Inputs<'_, '_>, global: GlobalId, value: u64) -> Result<(Re
     let g = &resolution.globals[global.index()];
     let kind = symbols.sections.get(g.name);
     let section = kind.and_then(|kind| match kind {
-        Kind::Section(section) | Kind::BodyDot(section) | Kind::DotIn(section) => match section {
+        Kind::Section(section)
+        | Kind::Input(section)
+        | Kind::BodyDot(section)
+        | Kind::DotIn(section) => match section {
             SectionRef::Undefined => None,
             SectionRef::Name(name) => outputs
                 .iter()
@@ -42,7 +45,11 @@ pub fn symbol(input: Inputs<'_, '_>, global: GlobalId, value: u64) -> Result<(Re
     });
     let undefined = matches!(
         kind,
-        Some(Kind::Section(SectionRef::Undefined) | Kind::BodyDot(SectionRef::Undefined))
+        Some(
+            Kind::Section(SectionRef::Undefined)
+                | Kind::Input(SectionRef::Undefined)
+                | Kind::BodyDot(SectionRef::Undefined)
+        )
     );
     let binding = resolution
         .rejected_symbols
@@ -73,15 +80,16 @@ pub fn symbol(input: Inputs<'_, '_>, global: GlobalId, value: u64) -> Result<(Re
                 outputs[index].addr
             };
             let offset = value.wrapping_sub(base);
-            let offset = if options.lld && offset == u64::MAX {
-                if matches!(kind, Some(Kind::DotIn(_))) {
-                    0
+            let offset =
+                if options.lld && !matches!(kind, Some(Kind::Input(_))) && offset == u64::MAX {
+                    if matches!(kind, Some(Kind::DotIn(_))) {
+                        0
+                    } else {
+                        outputs[index].size
+                    }
                 } else {
-                    outputs[index].size
-                }
-            } else {
-                offset
-            };
+                    offset
+                };
             (
                 (binding << 4) | sym_type,
                 visibility,

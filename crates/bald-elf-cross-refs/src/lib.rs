@@ -239,7 +239,9 @@ pub fn record<'link>(
                 .and_then(|sections| sections.get(name))
                 .or_else(|| symbols.sections.get(name))
             {
-                Some(SymbolSection::Section(section)) => Some(section),
+                Some(SymbolSection::Section(section) | SymbolSection::Input(section)) => {
+                    Some(section)
+                }
                 Some(SymbolSection::DotIn(section) | SymbolSection::BodyDot(section))
                     if !input.lld =>
                 {

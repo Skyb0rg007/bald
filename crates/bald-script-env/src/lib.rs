@@ -39,6 +39,8 @@ pub enum SymbolOrigin {
     Ordinary,
     Dot,
     Offset,
+    /// A definition whose relocation base is an input section.
+    Input,
 }
 
 /// Every query and effect of expression evaluation. Implement it directly only

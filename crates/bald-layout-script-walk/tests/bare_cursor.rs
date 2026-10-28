@@ -103,6 +103,7 @@ fn duplicate_bodies_observe_the_sizing_cursor_and_keep_the_actual_owner() {
         let actual_owner = match &pass.symbol_sections[b"target".as_slice()] {
             SymbolSection::BodyDot(owner)
             | SymbolSection::Section(owner)
+            | SymbolSection::Input(owner)
             | SymbolSection::DotIn(owner) => Some(owner),
             SymbolSection::Absolute | SymbolSection::Dot => None,
         };

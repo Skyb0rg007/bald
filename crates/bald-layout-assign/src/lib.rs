@@ -200,6 +200,8 @@ pub fn assign_addresses<'link>(
                     section,
                     bald_script_expr::eval::SymbolSection::Section(
                         bald_script_env::SectionRef::Undefined
+                    ) | bald_script_expr::eval::SymbolSection::Input(
+                        bald_script_env::SectionRef::Undefined
                     ) | bald_script_expr::eval::SymbolSection::BodyDot(
                         bald_script_env::SectionRef::Undefined
                     )
@@ -348,6 +350,7 @@ pub fn assign_addresses<'link>(
             .filter_map(|(name, section)| {
                 let section = match section {
                     SymbolSection::Section(section)
+                    | SymbolSection::Input(section)
                     | SymbolSection::DotIn(section)
                     | SymbolSection::BodyDot(section) => section,
                     // Absolute in .dynsym as in .symtab, as GNU ld writes it.
@@ -776,6 +779,7 @@ fn moved_from_removed_sections(
     use bald_script_expr::eval::SymbolSection;
     for (name, section) in &mut symbols.script_sym_sections {
         let (SymbolSection::Section(SectionRef::Name(removed))
+        | SymbolSection::Input(SectionRef::Name(removed))
         | SymbolSection::BodyDot(SectionRef::Name(removed))
         | SymbolSection::DotIn(SectionRef::Name(removed))) = section
         else {
@@ -794,6 +798,7 @@ fn moved_from_removed_sections(
         ) {
             *section = match section {
                 SymbolSection::BodyDot(_) => SymbolSection::BodyDot(SectionRef::Output(kept.get())),
+                SymbolSection::Input(_) => SymbolSection::Input(SectionRef::Output(kept.get())),
                 SymbolSection::Absolute
                 | SymbolSection::Dot
                 | SymbolSection::DotIn(_)

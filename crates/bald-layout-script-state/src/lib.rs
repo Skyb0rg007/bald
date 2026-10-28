@@ -13,15 +13,11 @@ use bald_script_expr::eval::SymbolSection;
 use bald_script_sections::Sections;
 use bald_script_symbol_types::snapshots::{Region, SectionSnapshot};
 use rustc_hash::FxHashMap;
-/// GNU empty sections leave dot unchanged; ADDR/ALIGNOF retain their measured positions.
 #[derive(Default)]
 pub struct EmptySections {
     pub next_section: Option<usize>,
-    /// Final raw traversal cursor, distinct from a data command's own address.
     pub memory_cursor: Option<u64>,
-    /// Always-made backend sections and their alignments, listed or absent.
     pub made: &'static [(&'static [u8], u64)],
-    /// Unemitted listed sections by name: measured (address, alignment).
     pub listed: FxHashMap<Vec<u8>, (u64, u64)>,
     pub load_addresses: FxHashMap<Vec<u8>, u64>,
 }
@@ -32,7 +28,6 @@ impl EmptySections {
             ..Self::default()
         }
     }
-    /// The always-made backend sections for the target.
     pub fn made(arch: bald_elf_types::Arch) -> &'static [(&'static [u8], u64)] {
         bald_script_symbol_types::snapshots::made_sections(arch)
     }
@@ -42,29 +37,21 @@ impl EmptySections {
     }
 }
 pub struct LayoutEnv<'a> {
-    /// LLD partial LOADADDR observes the walk VMA, ignoring AT/AT> clauses.
     pub relocatable: bool,
     pub assignment: Option<&'a [u8]>,
     pub sc: &'a Sections,
     pub dot: u64,
     pub dot_section: Option<usize>,
     pub syms: &'a FxHashMap<Vec<u8>, u64>,
-    /// The section each of `syms` is relative to, as ld assigned it.
     pub sym_sections: &'a FxHashMap<Vec<u8>, SymbolSection>,
-    /// Previous-pass values for names read above their assignments.
     pub previous: Option<ScriptSymbols<'a>>,
-    /// Deferred ASSERT failures during convergence; None once addresses are final.
     pub asserts: Option<&'a std::cell::RefCell<Vec<Vec<u8>>>>,
-    /// Earlier assignments in this section body, consulted before `syms`.
     pub body: &'a FxHashMap<Vec<u8>, (u64, SymbolSection)>,
     pub outsecs: &'a [OutputSection],
     pub placed: &'a [bool],
     pub regions: &'a [Region],
-    /// Previous-pass addresses for forward references such as LOADADDR(.data).
     pub prev: &'a FxHashMap<Vec<u8>, SectionSnapshot>,
-    /// Script-read input/linker values retain (output section, offset) across passes.
     pub objsyms: &'a FxHashMap<Vec<u8>, ObjSym>,
-    /// RELRO end, data segment start, and preceding-pass RELRO length.
     pub relro_end: &'a std::cell::Cell<Option<(u64, u64, u64)>>,
     pub dataseg: &'a std::cell::Cell<Option<(u64, u64)>>,
     pub prev_relro_len: Option<bald_script_relro_types::RelroAdjustment>,
@@ -72,13 +59,11 @@ pub struct LayoutEnv<'a> {
     pub page: u64,
     pub empty: &'a EmptySections,
 }
-/// The symbols a script assigned: their values, and each one's section.
 #[derive(Clone, Copy)]
 pub struct ScriptSymbols<'a> {
     pub values: &'a FxHashMap<Vec<u8>, u64>,
     pub sections: &'a FxHashMap<Vec<u8>, SymbolSection>,
 }
-/// A symbol defined by the link, as the script sees it.
 #[derive(Clone, Copy)]
 pub enum ObjSym {
     /// Absolute value.
@@ -335,7 +320,10 @@ impl BaseEnv for LayoutEnv<'_> {
         self.symbol_provenance(name).0
     }
     fn symbol_from_dot(&self, name: &[u8]) -> bool {
-        self.symbol_provenance(name).1 != bald_script_env::SymbolOrigin::Ordinary
+        matches!(
+            self.symbol_provenance(name).1,
+            bald_script_env::SymbolOrigin::Dot | bald_script_env::SymbolOrigin::Offset
+        )
     }
     #[expect(clippy::wildcard_enum_match_arm)]
     fn symbol_provenance(
@@ -345,6 +333,7 @@ impl BaseEnv for LayoutEnv<'_> {
         use bald_script_env::SymbolOrigin;
         let relative = |section: &SymbolSection| match section {
             SymbolSection::Section(name) => (Some(name.clone()), SymbolOrigin::Ordinary),
+            SymbolSection::Input(name) => (Some(name.clone()), SymbolOrigin::Input),
             SymbolSection::BodyDot(name) => (Some(name.clone()), SymbolOrigin::Dot),
             SymbolSection::DotIn(name) if self.relocatable && self.sc.lld => {
                 (Some(name.clone()), SymbolOrigin::Offset)
@@ -376,7 +365,15 @@ impl BaseEnv for LayoutEnv<'_> {
                     Some(SectionRef::Output(sec.index() as u32))
                 }
             };
-            return (section, SymbolOrigin::Ordinary);
+            let origin = if matches!(
+                object,
+                ObjSym::Sec { .. } | ObjSym::Common { .. } | ObjSym::Undefined(_)
+            ) {
+                SymbolOrigin::Input
+            } else {
+                SymbolOrigin::Ordinary
+            };
+            return (section, origin);
         }
         self.previous
             .and_then(|p| p.sections.get(name))
@@ -802,6 +799,7 @@ impl PassInputs<'_> {
     ) -> Option<usize> {
         let reference = match section {
             SymbolSection::Section(reference)
+            | SymbolSection::Input(reference)
             | SymbolSection::BodyDot(reference)
             | SymbolSection::DotIn(reference) => reference,
             SymbolSection::Absolute | SymbolSection::Dot => return None,
