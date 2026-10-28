@@ -199,6 +199,13 @@ pub fn run(
         timer.phase("null-link");
         return Ok(());
     }
+    if inputs.len() > complete::MOST_OBJECTS {
+        return Err(format!(
+            "the edit changes {} objects, more than {}, which a full link places sooner",
+            inputs.len(),
+            complete::MOST_OBJECTS
+        ));
+    }
     let mut changed = Vec::with_capacity(inputs.len());
     for input in inputs {
         changed.push(Changed {
