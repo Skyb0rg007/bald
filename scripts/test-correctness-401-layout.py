@@ -60,6 +60,26 @@ class Layout(Audit):
             sections = elf(image)['sections']
             self.assertLess(sections['.mydata'][0][3], sections['.myinit'][0][3])
 
+    def test_f1029_thunks_fit_before_a_gap_inside_one_output_section(self):
+        obj = self.obj('gap', '.section .text.01,"ax"\n.globl _start\n_start: bl far\nmov x8, #93\nsvc #0\n.section .text.02,"ax"\n.globl far\nfar: mov w0, #42\nret\n', target='aarch64-linux-gnu')
+        flags = self.script('SECTIONS { .text 0x10000 : { *(.text.01) . += 0x8000000; *(.text.02) } }')
+        for flavor in ['bald', 'ld.lld']:
+            result, image = self.link(flavor, [obj], flags)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertGreater(elf(image)['sections']['.text'][0][5], 0x8000000)
+
+    def test_f1020_unclaimed_lazy_bitcode_is_ignored_in_gnu_mode(self):
+        obj = self.obj('plain', '.globl _start\n_start: ret\n')
+        fake = self.root / 'unclaimed.o'
+        fake.write_bytes(b'BC\xc0\xde\n')
+        archive = self.root / 'libunclaimed.a'
+        self.checked(['ar', 'rc', archive, fake])
+        plugin = self.checked(['cc', '-print-file-name=liblto_plugin.so']).decode().strip()
+        result, _ = self.link('bald', [obj, archive], ['-plugin', plugin])
+        self.assertEqual(result.returncode, 0, result.stderr)
+        result, _ = self.link('ld.lld', [obj, archive])
+        self.assertNotEqual(result.returncode, 0)
+
     def test_f1028_explicit_init_fini_are_partial_gc_roots(self):
         obj = self.obj('roots', '.globl foo,bar\n.section .text.foo,"ax"\nfoo: ret\n.section .text.bar,"ax"\nbar: ret\n')
         for option in ['--init=bar', '--fini=bar']:

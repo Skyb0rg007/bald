@@ -576,6 +576,10 @@ fn parse_inner<'a>(name: String, bytes: &'a [u8], strip_debug: bool) -> Result<O
                             && (flags & 0x200 == 0 || kind == 1),
                         "invalid common/absolute symbol flags"
                     );
+                    ensure!(
+                        kind != 1 || flags & 0x300 != 0x300,
+                        "TLS data symbol cannot be absolute"
+                    );
                     let undefined = flags & 0x10 != 0;
                     let mut offset = 0;
                     let mut size = 0;

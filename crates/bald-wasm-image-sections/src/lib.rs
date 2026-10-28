@@ -261,6 +261,10 @@ pub fn emit(input: Input<'_, '_>) -> Result<usize> {
                 } else {
                     value
                 };
+                ensure!(
+                    memory64 || u32::try_from(value).is_ok(),
+                    "export {name} address does not fit wasm32"
+                );
                 pointer(&mut init, value, memory64);
                 globals.push((u32::from(pointer_type), init));
                 export_rows.push((name, 3, id));

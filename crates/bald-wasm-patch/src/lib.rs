@@ -139,6 +139,12 @@ impl Patcher<'_, '_> {
             } else {
                 Some(resolve((oi, r.index())))
             };
+            ensure!(
+                !matches!(r.kind, 21 | 25)
+                    || !target.is_some_and(|t| objects[t.0].symbols[t.1].undefined()),
+                "relocation R_WASM_MEMORY_ADDR_TLS_SLEB{} cannot be used against an undefined symbol",
+                if r.kind == 25 { "64" } else { "" }
+            );
             // As in wasm-ld, non-PIC data takes an imported data or function
             // address at load time, from __wasm_apply_data_relocs.
             if opts.import_dynamic

@@ -11,6 +11,21 @@ pub fn link<'a>(
     defs: &bald_wasm_definitions::definitions::Definitions<'a>,
     roots: &[String],
 ) -> Result<bald_wasm_output::output::Linked> {
+    if opts.cooperative_threading {
+        for (object, _) in objects.iter().zip(active).filter(|(_, live)| **live) {
+            ensure!(
+                !object.symbols.iter().any(|s| s.kind == 2
+                    && s.undefined()
+                    && s.name == "__stack_pointer"
+                    && object
+                        .globals
+                        .get(s.index as usize)
+                        .is_some_and(|g| g.module == "env")),
+                "{}: object file uses globals for thread context, but --cooperative-threading was specified",
+                member(&object.name)
+            );
+        }
+    }
     check_position_independence(opts, objects, active, defs)?;
     let plan = bald_wasm_partial_plan::plan(opts, objects, active, defs)?;
     let placed = if opts.record_patch {

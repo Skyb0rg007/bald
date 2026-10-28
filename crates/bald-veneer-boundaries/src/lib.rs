@@ -113,6 +113,7 @@ pub struct BoundarySearch<'view, 'link> {
     end: u64,
     enabled: bool,
     chunks: OnceCell<Index<'view>>,
+    ends: Vec<u64>,
 }
 impl<'view, 'link> BoundarySearch<'view, 'link> {
     pub fn new(
@@ -131,7 +132,19 @@ impl<'view, 'link> BoundarySearch<'view, 'link> {
             end,
             enabled,
             chunks: OnceCell::new(),
+            ends: Vec::new(),
         }
+    }
+    /// Ends before script-created gaps are boundaries too. Ordinary layouts
+    /// need only starts, keeping their construction and query costs unchanged.
+    pub fn with_ends(mut self, ends: impl IntoIterator<Item = u64>) -> Self {
+        self.ends = ends
+            .into_iter()
+            .filter_map(|end| end.checked_next_multiple_of(4))
+            .collect();
+        self.ends.sort_unstable();
+        self.ends.dedup();
+        self
     }
     fn build(&self) -> Index<'view> {
         let output = self.output;
@@ -157,8 +170,13 @@ impl<'view, 'link> BoundarySearch<'view, 'link> {
         Index { parts, maxima }
     }
     pub fn below(&self, limit: u64) -> Option<u64> {
+        let count = self.ends.partition_point(|&end| end < limit);
+        let input_end = count.checked_sub(1).map(|i| self.ends[i]);
         if !self.enabled {
-            return self.layout.boundary_below(self.output, limit, self.end);
+            return self
+                .layout
+                .boundary_below(self.output, limit, self.end)
+                .max(input_end);
         }
         let output = self.output;
         let index = self.chunks.get_or_init(|| self.build());
@@ -171,6 +189,7 @@ impl<'view, 'link> BoundarySearch<'view, 'link> {
             .max();
         earlier
             .max(near)
+            .max(input_end)
             .max(Some(self.end.next_multiple_of(4)).filter(|&end| end < limit))
     }
 }
@@ -375,5 +394,46 @@ mod tests {
             layout.boundary_below(output, u64::MAX, 2 << 30)
         );
         assert!(huge.chunks.get().is_none());
+    }
+}
+
+#[cfg(test)]
+mod gap_tests {
+    use super::BoundarySearch;
+    use bald_layout_merge_types::OutputSectionId;
+    use bald_layout_placement::Placement;
+    use bald_veneer_calls::VeneerLayout;
+
+    #[test]
+    fn input_ends_before_script_holes_are_reachable_boundaries() {
+        let output = OutputSectionId::from_u32(0);
+        let mut pieces = [
+            Placement {
+                out_sec: output.into(),
+                offset: 0,
+            },
+            Placement {
+                out_sec: output.into(),
+                offset: 0x8000008,
+            },
+        ];
+        let placements = [pieces.as_mut_slice()];
+        let layout = VeneerLayout {
+            outsecs: &[],
+            placements: &placements,
+            values: &[],
+            arm: None,
+            resolution: None,
+            ppc64: None,
+            ppc32: None,
+            shared_plt: None,
+            weak_plt: None,
+            bti: false,
+            lld: true,
+        };
+        let search =
+            BoundarySearch::new(layout, output, 0x8000010, 1 << 27).with_ends([8, 0x8000010]);
+        assert_eq!(search.below(0x7f00000), Some(8));
+        assert_eq!(search.below(8), Some(0));
     }
 }
