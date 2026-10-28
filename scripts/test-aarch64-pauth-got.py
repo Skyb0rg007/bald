@@ -7,6 +7,7 @@ ABI controls beyond that pinned implementation.
 """
 from pathlib import Path
 import os
+import shutil
 import struct
 import sys
 import unittest
@@ -237,6 +238,166 @@ class AuthGot(Audit):
         self.assertEqual(((words[7]>>10)&0xfff)<<3,offset)
         self.assertEqual(((words[8]>>10)&0xfff)<<3,slot-(got&~4095))
         self.compare('ld.lld',[obj],['-shared','--no-relax'])
+
+    @unittest.skipUnless(shutil.which('qemu-aarch64-static'), 'requires AArch64 PAC-capable qemu')
+    def test_dynamic_symbol_tracks_real_auth_metadata_and_static_controls(self):
+        self.only_candidate()
+        flags=['-no-pie','--no-dynamic-linker','-e','_start']
+        strong=self.obj('dynamic-strong','.text\n.globl _start\n_start: ret\n.quad _DYNAMIC\n')
+        weak=self.obj('dynamic-weak','.weak _DYNAMIC\n.text\n.globl _start\n_start: ret\n.quad _DYNAMIC\n')
+        result,_=self.link('ld.lld',[strong],flags)
+        self.assertNotEqual(result.returncode,0)
+        self.assertIn(b'undefined symbol: _DYNAMIC',result.stderr)
+        path=self.good(weak,flags)
+        self.assertNotIn('.dynamic',Elf(path).sections)
+        self.assertEqual(Elf(path).symbols()['_DYNAMIC'][0],0)
+        auth=self.obj('dynamic-auth','.section .text.auth,"ax"\nadrp x8,:got:v\nldr x9,[x8,:got_lo12:v]\nret\n.data\n.hidden v\nv: .quad 3\n')
+        authenticate(auth,ADDRESS)
+        for reference in [strong,weak]:
+            path=self.good([reference,auth],flags)
+            image=Elf(path)
+            self.assertEqual(image.symbols()['_DYNAMIC'][0],image.sections['.dynamic'][3])
+            self.compare('ld.lld',[reference,auth],flags)
+        # Removing every authenticated section restores the ordinary strong diagnostic.
+        result,_=self.link('ld.lld',[strong,auth],[*flags,'--gc-sections'])
+        self.assertNotEqual(result.returncode,0)
+        self.assertIn(b'undefined symbol: _DYNAMIC',result.stderr)
+        null=self.obj('dynamic-null','.weak absent\n.section .text.auth,"ax"\nadrp x8,:got:absent\nldr x9,[x8,:got_lo12:absent]\nret\n')
+        authenticate(null,ADDRESS)
+        result,_=self.link('ld.lld',[strong,null],flags)
+        self.assertNotEqual(result.returncode,0)
+        self.assertIn(b'undefined symbol: _DYNAMIC',result.stderr)
+        selfref=self.obj('dynamic-self','.section .text.auth,"ax"\n.globl _start\n_start: adrp x8,:got:_DYNAMIC\nldr x9,[x8,:got_lo12:_DYNAMIC]\nret\n')
+        authenticate(selfref,ADDRESS)
+        path=self.good(selfref,flags)
+        self.assertEqual(Elf(path).symbols()['_DYNAMIC'][0],Elf(path).sections['.dynamic'][3])
+
+    def test_runtime_authenticates_function_data_ifunc_and_descriptor(self):
+        self.only_candidate()
+        loader = self.root/'loader.c'
+        loader.write_text(r"""typedef unsigned long U;
+struct R { U place,info; long addend; };
+extern U _DYNAMIC[];
+extern U auth_tls_resolver(void);
+static U sign(U value,U place,U key) {
+ if(key==0) __asm__(".arch_extension pauth\npacia %0,%1":"+r"(value):"r"(place));
+ else __asm__(".arch_extension pauth\npacda %0,%1":"+r"(value):"r"(place));
+ return value;
+}
+void initialize_auth(void) {
+ struct R *relocs=0; U size=0;
+ for(U *d=_DYNAMIC;d[0];d+=2) { if(d[0]==7)relocs=(struct R *)d[1]; if(d[0]==8)size=d[1]; }
+ for(U pass=0;pass<2;pass++) for(U i=0;i<size/sizeof(*relocs);i++) {
+  struct R *r=&relocs[i];U type=(unsigned)r->info;
+  if((type==1044)!=pass)continue;
+  U *place=(U *)r->place,value=r->addend;
+  if(type==1043) {
+   place[0]=sign((U)auth_tls_resolver,r->place,0);
+   place[1]=sign(value,r->place+8,2); continue;
+  }
+  if(type!=1041 && type!=1044 && type!=580)continue;
+  if(type==1044)value=((U(*)(void))value)();
+  *place=sign(value,r->place,(*place>>60)&3);
+ }
+}
+""")
+        compiled=self.root/'loader.o'
+        self.checked(['clang','--target=aarch64-linux-gnu','-O2','-fno-pic','-fno-pie',
+                      '-ffreestanding','-fno-builtin','-fno-stack-protector','-c',loader,'-o',compiled])
+        source=r""".arch armv8.3-a
+.section .text.auth,"ax",@progbits
+.globl _start
+_start:
+bl initialize_auth
+bl get_function
+cmp x0,42
+b.ne fail
+bl get_data
+cmp x0,43
+b.ne fail
+bl get_ifunc
+cmp x0,44
+b.ne fail
+bl get_descriptor
+cmp x0,8
+b.ne fail
+mov x0,42
+b done
+fail: mov x0,1
+done: mov x8,93
+svc 0
+get_function:
+stp x29,x30,[sp,#-16]!
+adrp x16,:got:target_function
+add x16,x16,:lo12:target_function
+ldr x17,[x16]
+autia x17,x16
+blr x17
+ldp x29,x30,[sp],#16
+ret
+get_data:
+adrp x16,:got:target_data
+add x16,x16,:lo12:target_data
+ldr x0,[x16]
+autda x0,x16
+ldr x0,[x0]
+ret
+get_ifunc:
+stp x29,x30,[sp,#-16]!
+adrp x16,:got:target_ifunc
+add x16,x16,:lo12:target_ifunc
+ldr x17,[x16]
+autia x17,x16
+blr x17
+ldp x29,x30,[sp],#16
+ret
+get_descriptor:
+stp x29,x30,[sp,#-16]!
+adrp x0,:tlsdesc:target_tls
+ldr x16,[x0,:tlsdesc_lo12:target_tls]
+add x0,x0,:tlsdesc_lo12:target_tls
+.tlsdesccall target_tls
+blraa x16,x0
+ldp x29,x30,[sp],#16
+ret
+.text
+.globl target_function,target_ifunc,auth_tls_resolver
+.hidden target_function,target_ifunc
+.type target_function,@function
+target_function: mov x0,42
+ret
+.type target_ifunc,@gnu_indirect_function
+target_ifunc: adr x0,ifunc_body
+ret
+ifunc_body: mov x0,44
+ret
+auth_tls_resolver:
+add x1,x0,8
+ldr x0,[x1]
+autda x0,x1
+ret
+.data
+.globl target_data
+.hidden target_data
+.type target_data,@object
+target_data: .quad 43
+.section .tdata,"awT",@progbits
+.quad 0
+.globl target_tls
+.hidden target_tls
+target_tls: .quad 45
+"""
+        obj=self.obj('runtime',source)
+        authenticate(obj,{**ADDRESS,**TLS})
+        flags=['-no-pie','--no-dynamic-linker','-e','_start']
+        path=self.good([obj,compiled],flags)
+        self.assertCountEqual([r[1]&0xffffffff for r in relocs(path)],[1041,1041,1043,1044])
+        run=self.tool(['qemu-aarch64-static','-cpu','max',path])
+        self.assertEqual(run.returncode,42,run.stderr.decode())
+        # A fresh and retained replay must keep the schema-bearing table too.
+        image,_=self.compare('ld.lld',[obj,compiled],flags)
+        run=self.tool(['qemu-aarch64-static','-cpu','max',image])
+        self.assertEqual(run.returncode,42,run.stderr.decode())
 
     def test_partial_relocations_survive_and_dead_auth_inputs_allocate_no_slot(self):
         self.only_candidate()

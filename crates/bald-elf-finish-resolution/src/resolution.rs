@@ -473,6 +473,14 @@ pub fn run<'link>(
         &discarded,
         &mut resolution,
     )?;
+    bald_elf_reserved_symbols::dynamic::bind(
+        &mut resolution,
+        files,
+        &discarded,
+        resolve.script,
+        resolve.symbols.ld_lld,
+        resolve.relocatable,
+    )?;
     resolve_run::diagnose_live_undefined(
         diagnostics,
         &mut resolution,
