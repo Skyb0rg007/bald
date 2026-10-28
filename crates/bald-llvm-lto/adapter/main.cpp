@@ -85,6 +85,10 @@ static Error run(const wire::Request &request, Inputs &inputs, void *context, Em
   config.DisableVerify = request.has(wire::DisableVerify);
   config.DebugPassManager = request.has(wire::DebugPassManager);
   config.DwoDir = request.dwo_dir.str();
+  config.SampleProfile = request.sample_profile.str();
+  config.CSIRProfile = request.cs_profile.str();
+  config.RunCSIRInstr = request.has(wire::CSProfileGenerate);
+  config.AlwaysEmitRegularLTOObj = !request.native_object.empty();
   config.Options.FunctionSections = true;
   config.Options.DataSections = true;
   std::mutex diagnostics;

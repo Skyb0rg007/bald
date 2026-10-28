@@ -5931,6 +5931,7 @@ dependencies = [
  "bald-llvm-lto-types",
  "bald-lto-build-lib",
  "bald-lto-built",
+ "bald-lto-profile",
  "bald-lto-request",
  "bald-sha256",
  "bald-test-support-lto",
@@ -6131,6 +6132,16 @@ dependencies = [
  "anyhow",
  "bald-input-file-name",
  "libc",
+]
+
+[[package]]
+name = "bald-lto-profile"
+version = "1.0.0"
+dependencies = [
+ "anyhow",
+ "bald-llvm-lto-types",
+ "bald-sha256",
+ "tempfile",
 ]
 
 [[package]]
@@ -11444,8 +11455,11 @@ name = "bald-pe-lto-support"
 version = "1.0.0"
 dependencies = [
  "anyhow",
+ "bald-input-load",
  "bald-llvm-lto-adapter",
  "bald-llvm-lto-types",
+ "bald-lto-profile",
+ "bald-sha256",
 ]
 
 [[package]]

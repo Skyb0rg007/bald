@@ -1678,10 +1678,6 @@ fn unknown_and_unsupported_options_fail_by_name() {
             "/thinlto-distributor:worker",
             "option /thinlto-distributor is not supported by bald",
         ),
-        (
-            "/lto-sample-profile:p",
-            "option /lto-sample-profile is not supported by bald",
-        ),
     ] {
         let output = link(option);
         assert!(!output.status.success(), "{option}");

@@ -8,6 +8,7 @@ version = "1.0.0"
 edition = "2021"
 
 [dependencies]
+bald-lto-profile = { path = "../bald-lto-profile" }
 bald-execution = { path = "../bald-execution" }
 bald-lto-built = { path = "../bald-lto-built" }
 bald-llvm-irsymtab = { path = "../bald-llvm-irsymtab" }

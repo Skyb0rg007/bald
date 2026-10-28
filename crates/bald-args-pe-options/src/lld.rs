@@ -291,9 +291,6 @@ pub fn handle<'arg>(
         "lldsavetemps" => bald_args_pe_compat::save_temps(value, pe)?,
         "dwodir" => pe.lto_tuning.dwo_dir = Some(PathBuf::from(required()?)),
         "stub" => pe.stub = Some(PathBuf::from(required()?)),
-        "lto-obj-path" => {
-            required()?;
-        }
         "pdbstream" => {
             let (name, file) = required()?.split_once('=').unwrap_or((required()?, ""));
             pe.pdb_streams.retain(|(existing, _)| existing != name);

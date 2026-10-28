@@ -23,7 +23,7 @@ fn ordered_resolutions_are_raw_bytes() {
         b"BLDLTO\0\0\0\0\0\0\x02\0\0\0\x03\0\0\0\x78\x56\x34\x12\x01\0\0\0"
     );
     assert_eq!(
-        &wire[88..],
+        &wire[28 + 4 * bald_lto_request::STRING_COUNT + 20..],
         [
             b"\x01\0\0\0b\x01\x20\0\0\0".as_slice(),
             &(0..32).collect::<Vec<u8>>()
@@ -44,6 +44,8 @@ fn emit_flags_round_trip() {
         bald_lto_request::EMIT_LLVM,
         bald_lto_request::EMIT_ASM,
         bald_lto_request::FORCE_MULTIPLE,
+        bald_lto_request::CS_PROFILE_GENERATE,
+        bald_lto_request::SAVE_MACHO_OBJECTS,
     ] {
         let config = Config {
             flags,

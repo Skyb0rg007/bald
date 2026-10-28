@@ -35,3 +35,23 @@ fn thin_lto_flags_preserve_paths_and_validate_remapping_grammar() {
             .is_none()
     );
 }
+
+#[test]
+fn profiles_keep_their_spelling_and_generation_does_not_open_the_output() {
+    let mut args = PeArgs::default();
+    lto_option("lto-cs-profile-file", Some("NewOutput.profraw"), &mut args).unwrap();
+    lto_option("lto-cs-profile-generate", None, &mut args).unwrap();
+    lto_option("lto-sample-profile", Some("Inputs/Samples.prof"), &mut args).unwrap();
+    let profiles = args.lto_tuning.profiles.as_ref().unwrap();
+    assert!(profiles.generate_cs);
+    assert_eq!(
+        profiles.cs_profile.as_deref().unwrap().to_str(),
+        Some("NewOutput.profraw")
+    );
+    assert_eq!(
+        profiles.sample.as_deref().unwrap().to_str(),
+        Some("Inputs/Samples.prof")
+    );
+    assert!(lto_option("lto-sample-profile", None, &mut args).is_err());
+    assert!(lto_option("lto-cs-profile-generate", Some("bad"), &mut args).is_err());
+}

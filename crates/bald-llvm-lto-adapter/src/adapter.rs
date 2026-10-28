@@ -129,6 +129,8 @@ pub struct Options {
     pub emit_indexes: bool,
     pub emit_imports: bool,
     pub index_only: bool,
+    pub profiles: Option<Box<bald_llvm_lto_types::Profiles>>,
+    pub native_object: Option<PathBuf>,
     pub linked_objects: Option<PathBuf>,
     pub prefix_replace: Option<String>,
     pub suffix_replace: Option<String>,
@@ -416,6 +418,12 @@ fn compile_request<'a>(
         (opts.emit_asm, request_data::EMIT_ASM),
         (opts.force_multiple, request_data::FORCE_MULTIPLE),
         (opts.save_macho_objects, request_data::SAVE_MACHO_OBJECTS),
+        (
+            opts.profiles
+                .as_ref()
+                .is_some_and(|profile| profile.generate_cs),
+            request_data::CS_PROFILE_GENERATE,
+        ),
     ] {
         if enabled {
             flags |= bit;
@@ -444,6 +452,9 @@ fn compile_request<'a>(
             opts.suffix_replace.as_deref().unwrap_or(""),
             optional_path(opts.dwo_dir.as_deref())?,
             opts.save_temps_stages.as_deref().unwrap_or(""),
+            optional_path(opts.profiles.as_ref().and_then(|p| p.sample.as_deref()))?,
+            optional_path(opts.profiles.as_ref().and_then(|p| p.cs_profile.as_deref()))?,
+            optional_path(opts.native_object.as_deref())?,
         ],
         skipped: request.skipped,
         native: native.map(|s| s.definitions),

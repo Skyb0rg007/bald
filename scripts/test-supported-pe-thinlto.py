@@ -144,6 +144,18 @@ class PeThinLto(unittest.TestCase):
             _, image = self.link([self.a, self.b], ['/thinlto-emit-imports-files'], reference)
             self.assertTrue(image.is_file())
 
+    def test_full_only_prefix_and_native_object_retention(self):
+        full = self.obj('only-full', 'int mainCRTStartup(void){return 41;}', 'full')
+        mapped = self.root / 'FullMapped'
+        for reference in [True, False]:
+            native = self.root / ('ref-native.obj' if reference else 'own-native.obj')
+            _, image = self.link([full], ['/thinlto-index-only', '/thinlto-emit-imports-files',
+                                         '/thinlto-prefix-replace:' + str(self.root) + ';' + str(mapped),
+                                         '/lto-obj-path:' + str(native)], reference)
+            self.assertFalse(image.exists())
+            self.assertEqual(Path(str(mapped / full.name) + '.thinlto.bc').read_bytes(), b'')
+            self.assertEqual(native.read_bytes()[:2], b'\x64\x86')
+
     def test_bad_mapping_and_unwritable_module_list_are_rejected(self):
         for flags in [['/thinlto-prefix-replace:bad'],
                       ['/thinlto-object-suffix-replace:a;b;c'],
