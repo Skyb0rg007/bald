@@ -162,6 +162,22 @@ exports:
         self.assertEqual(fresh.returncode, 0, fresh.stderr.decode())
         self.assertEqual(self.runtime(self.root / 'program'), b'17\n')
         self.assertEqual(self.runtime(self.root / 'program'), self.runtime(self.root / 'fresh-program'))
+        # An INSERT script supplies newly referenced weak symbols only at full layout.
+        (self.root / 'cache').unlink()
+        script = self.root / 'provide.t'
+        script.write_text('SECTIONS { PROVIDE(custom = 77); } INSERT AFTER .data;\n')
+        extra = ['-Wl,-T,' + str(script)]
+        obj = self.gcc_object('part', 'long f(int x){return x+1;}')
+        initial = self.incremental([main, obj], extra=extra)
+        self.assertEqual(initial.returncode, 0, initial.stderr.decode())
+        obj = self.gcc_object('part', 'extern char custom[] __attribute__((weak));long f(int x){return x+1+(custom!=0);}')
+        result = self.incremental([main, obj], extra=extra)
+        fresh = self.incremental([main, obj], 'fresh-program', cache=False, extra=extra)
+        self.assertEqual(result.returncode, 0, result.stderr.decode())
+        self.assertEqual(fresh.returncode, 0, fresh.stderr.decode())
+        self.assertIn('not re-placed', result.stderr.decode())
+        self.assertEqual(self.runtime(self.root / 'program'), b'7\n')
+        self.assertEqual(self.runtime(self.root / 'program'), self.runtime(self.root / 'fresh-program'))
 
     def test_f1154_gnu_failed_link_removes_stale_output_and_record(self):
         main = self.obj('main', '.globl _start\n_start:call f\nmov $60,%eax\nxor %edi,%edi\nsyscall\n')
@@ -210,6 +226,16 @@ exports:
             self.assertIn('BALD_CACHE', result.stderr.decode())
             self.assertEqual(input_path.read_bytes(), original)
             self.assertEqual(obj.read_bytes(), original)
+        # A namespace rejection must preserve even an input whose prefix looks
+        # like a cache record: GNU failure cleanup must not unlink that input.
+        cache_input = self.root / 'cache-input'
+        raw = b'BALDHCE\0' + bytes(64)
+        cache_input.write_bytes(raw)
+        result = self.run_env([self.root / 'bald', '--no-fork', '--threads=1', cache_input,
+                               '-o', self.root / 'out'], BALD_CACHE=str(cache_input))
+        self.assertNotEqual(result.returncode, 0, result.stderr.decode())
+        self.assertIn('BALD_CACHE', result.stderr.decode())
+        self.assertEqual(cache_input.read_bytes(), raw)
 
     def test_f1171_searched_archive_and_wasm_are_protected(self):
         obj = self.obj('entry', '.globl _start\n_start:mov $60,%eax\nxor %edi,%edi\nsyscall\n')
@@ -248,6 +274,15 @@ exports:
             self.assertIn('BALD_CACHE', result.stderr.decode())
             self.assertEqual(alias.read_bytes(), original)
             self.assertEqual(target.read_bytes(), original)
+        atomic_cache = self.root / 'atomic.record'
+        def install_old_temporary_alias():
+            os.link(obj, atomic_cache.with_suffix('.bald-cache.tmp.' + str(os.getpid())))
+        environment = dict(os.environ, BALD_CACHE=str(atomic_cache))
+        child = subprocess.Popen(list(map(str, [self.root / 'bald', '--no-fork', '--threads=1', obj, '-o', self.root / 'atomic-output'])), cwd=self.root, env=environment, stdout=subprocess.PIPE, stderr=subprocess.PIPE, preexec_fn=install_old_temporary_alias)
+        _, diagnostic = child.communicate(timeout=90)
+        self.assertEqual(child.returncode, 0, diagnostic.decode())
+        self.assertEqual(obj.read_bytes(), original)
+        self.assertEqual(atomic_cache.with_suffix('.bald-cache.tmp.' + str(child.pid)).read_bytes(), original)
         pe = self.source('pe', 'void mainCRTStartup(void){}', 'x86_64-pc-windows-msvc')
         natvis = self.root / 'debug-record'
         original_xml = b'<AutoVisualizer xmlns="http://schemas.microsoft.com/vstudio/debugger/natvis/2010"/>'

@@ -593,6 +593,7 @@ fn parse_records<'link>(
     // stream once instead of binary-searching the whole table for every CIE
     // and FDE; a large Rust object can have thousands of each.
     let mut next_rela = 0;
+    let mut dropped_fde = false;
     let file_placements: &[Placement] = &placements[section.file().index()][..];
     for entry in bald_eh_frame_read::records_in(data, obj.big_endian) {
         let record = match entry? {
@@ -703,6 +704,7 @@ fn parse_records<'link>(
                 .iter()
                 .find(|rela| rela.r_offset as usize == pc_start);
             if !policy.keep(section, obj, pc_rela, (&mut header_probe, bytes, pc_enc))? {
+                dropped_fde = true;
                 continue;
             }
             if policy.header
@@ -736,6 +738,10 @@ fn parse_records<'link>(
         || !rest.is_sorted_by_key(|r| r.r_offset)
     {
         return Ok(None);
+    }
+    if dropped_fde && out.iter().all(|record| record.is_cie) {
+        out.clear();
+        keys.clear();
     }
     Ok(Some((out, keys)))
 }

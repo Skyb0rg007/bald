@@ -1,0 +1,88 @@
+//! GNU x86-64 unwind demands, including GOT references to local symbols.
+use anyhow::{Result, bail};
+use bald_elf_types::{
+    R_X86_64_16, R_X86_64_32, R_X86_64_32S, R_X86_64_64, R_X86_64_GOTPCREL, R_X86_64_PC16,
+    R_X86_64_PC32, R_X86_64_PC64, R_X86_64_PLT32,
+};
+use bald_elf_x86_64::rtype_name;
+use bald_reloc_scan_loop::demands::Demands;
+use bald_reloc_scan_loop::{EhField, FileCx, Site, eh_frame_relocation};
+
+// Preserve the batched local-symbol fast path. A GOT relocation, unlike a
+// direct FDE pointer, requires a slot even when its target is a local symbol.
+#[inline(never)]
+pub fn scan(
+    cx: &FileCx<'_>,
+    shndx: usize,
+    out: &mut Demands,
+    placements: &[bald_layout_placement::Placement],
+) -> Result<()> {
+    let relas = cx.obj.relas_for(shndx)?;
+    let mut dead = None;
+    let first_global = (cx.obj.first_global as u64) << 32;
+    for first in (0..relas.len()).step_by(16) {
+        let end = (first + 16).min(relas.len());
+        let largest = relas.slice(first..end).iter().fold(0, |largest, rela| {
+            largest.max(if rela.rtype() == R_X86_64_GOTPCREL {
+                u64::MAX
+            } else {
+                rela.r_info
+            })
+        });
+        if largest < first_global {
+            continue;
+        }
+        for index in first..end {
+            let rela = relas.at(index);
+            if rela.rtype() == R_X86_64_GOTPCREL {
+                let dead = dead.get_or_insert_with(|| {
+                    if !placements
+                        .iter()
+                        .any(|placement| placement.out_sec == bald_layout_placement::DROPPED)
+                    {
+                        return false;
+                    }
+                    let ranges = bald_eh_frame_live::dead_ranges(cx.obj, shndx, relas, |symbol| {
+                        cx.obj
+                            .sym_real_section(symbol)
+                            .and_then(|section| placements.get(section.index()))
+                            .is_some_and(|placement| {
+                                placement.out_sec == bald_layout_placement::DROPPED
+                            })
+                    });
+                    cx.obj
+                        .section_bytes(shndx)
+                        .is_ok_and(|bytes| bald_eh_frame_live::all_records_dead(bytes, &ranges))
+                });
+                if *dead {
+                    continue;
+                }
+                if rela.sym() as usize >= cx.obj.symbols.len() {
+                    bail!(
+                        "{}: .eh_frame relocation references bad symbol index {}",
+                        cx.obj.name,
+                        rela.sym()
+                    );
+                }
+                out.got_address(&Site {
+                    cx,
+                    shndx,
+                    relas,
+                    index,
+                    rela: &rela,
+                    alloc: true,
+                });
+            } else if rela.r_info >= first_global {
+                let field = match rela.rtype() {
+                    R_X86_64_64 | R_X86_64_32 | R_X86_64_32S | R_X86_64_16 => EhField::Absolute,
+                    R_X86_64_PC16 | R_X86_64_PC32 | R_X86_64_PLT32 | R_X86_64_PC64 => {
+                        EhField::PcRelative
+                    }
+                    _ => EhField::Other,
+                };
+                eh_frame_relocation(cx, shndx, relas, index, field, rtype_name, out)?;
+            }
+        }
+    }
+    Ok(())
+}

@@ -1,6 +1,7 @@
 //! Which provider each name with several takes, as the archive-extraction
 //! drain chooses them, and where GNU ld's scan may have chosen another.
 
+pub mod reasons;
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -32,6 +33,9 @@ pub struct OrderedClaim(Claim);
 /// table entry, and how; kept across the drain's rounds.
 #[derive(Default)]
 pub struct Chosen<'link> {
+    /// Allocated only for requested/retained extraction reports.
+    pub reasons: Option<Box<reasons::Index>>,
+    pub read_at: usize,
     /// Backward member loads: the input being read when they are extracted.
     pub load_at: Vec<(usize, usize)>,
     pub arrivals: Option<Box<bald_resolve_load_order::Arrival>>,
@@ -546,6 +550,9 @@ impl<'tracking> Chosen<'tracking> {
 
     /// Note that a drain starts with `queued` references left to settle.
     pub fn start_drain(&mut self, queued: usize) {
+        if let Some(index) = &mut self.reasons {
+            index.clear();
+        }
         if self.drains == 0 {
             self.seeds = queued;
         }

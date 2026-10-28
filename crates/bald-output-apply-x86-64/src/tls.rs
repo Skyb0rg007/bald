@@ -5,7 +5,7 @@ use bald_got_types::tls::Addend;
 use bald_got_types::{GotEntry, GotTarget};
 use bald_input_types::{InputSymbolId, SymbolId};
 use bald_output_apply_util::{check_i32, write32_at_off, write64_at_off};
-use bald_output_apply_x86_64_errors::{internal_reloc_err, range_error, reloc_err};
+use bald_output_apply_x86_64_errors::{internal_reloc_err, reloc_err};
 use bald_reloc::got_target;
 use bald_reloc_scan::{GdForm, LdForm, tlsdesc_relaxable, tlsgd_form, tlsld_form};
 #[derive(Clone, Copy)]
@@ -21,20 +21,24 @@ pub(crate) enum Kind {
     DescriptorCall,
 }
 #[inline(always)]
-pub(crate) fn apply(dst: &mut [u8], input: ApplyInput<'_, '_>, kind: Kind) -> Result<bool> {
+pub(crate) fn apply<const INSPECT: bool>(
+    dst: &mut [u8],
+    input: ApplyInput<'_, '_>,
+    kind: Kind,
+) -> Result<bool> {
     match kind {
         Kind::TpOffset32 | Kind::TpOffset64 | Kind::DtpOffset32 | Kind::DtpOffset64 => {
-            apply_offset(dst, input, kind)?;
+            apply_offset::<INSPECT>(dst, input, kind)?;
             Ok(false)
         }
         Kind::GotTpOffset => {
-            apply_got_tp_offset(dst, input)?;
+            apply_got_tp_offset::<INSPECT>(dst, input)?;
             Ok(false)
         }
-        Kind::GeneralDynamic => apply_general_dynamic(dst, input),
-        Kind::LocalDynamic => apply_local_dynamic(dst, input),
+        Kind::GeneralDynamic => apply_general_dynamic::<INSPECT>(dst, input),
+        Kind::LocalDynamic => apply_local_dynamic::<INSPECT>(dst, input),
         Kind::Descriptor => {
-            apply_descriptor(dst, input)?;
+            apply_descriptor::<INSPECT>(dst, input)?;
             Ok(false)
         }
         Kind::DescriptorCall => {
@@ -88,9 +92,14 @@ fn tls_symbol(input: ApplyInput<'_, '_>) -> i64 {
     )
 }
 #[inline(always)]
-fn put_i32(dst: &mut [u8], input: ApplyInput<'_, '_>, value: i64, what: &str) -> Result<()> {
+fn put_i32<const INSPECT: bool>(
+    dst: &mut [u8],
+    input: ApplyInput<'_, '_>,
+    value: i64,
+    what: &str,
+) -> Result<()> {
     if check_i32(value).is_err() {
-        range_error(input.layout, input.obj, input.rtype, input.sym_idx, what)?;
+        input.range_error::<INSPECT>(what)?;
     }
     unsafe { write32_at_off(dst, input.off, value as u32) };
     Ok(())
@@ -113,7 +122,11 @@ fn imported(input: ApplyInput<'_, '_>) -> bool {
             != 0
 }
 #[inline(always)]
-fn apply_offset(dst: &mut [u8], input: ApplyInput<'_, '_>, kind: Kind) -> Result<()> {
+fn apply_offset<const INSPECT: bool>(
+    dst: &mut [u8],
+    input: ApplyInput<'_, '_>,
+    kind: Kind,
+) -> Result<()> {
     let ApplyInput {
         off,
         symbol,
@@ -131,7 +144,7 @@ fn apply_offset(dst: &mut [u8], input: ApplyInput<'_, '_>, kind: Kind) -> Result
     );
     let dtp_value = symbol.wrapping_add(addend).wrapping_sub(dtp);
     match kind {
-        Kind::TpOffset32 => put_i32(
+        Kind::TpOffset32 => put_i32::<INSPECT>(
             dst,
             input,
             tls_symbol(input)
@@ -148,7 +161,7 @@ fn apply_offset(dst: &mut [u8], input: ApplyInput<'_, '_>, kind: Kind) -> Result
                     .wrapping_sub(thread_pointer)) as u64,
             )
         },
-        Kind::DtpOffset32 => put_i32(dst, input, dtp_value, "DTP offset out of range")?,
+        Kind::DtpOffset32 => put_i32::<INSPECT>(dst, input, dtp_value, "DTP offset out of range")?,
         Kind::DtpOffset64 => unsafe { write64_at_off(dst, off, dtp_value as u64) },
         Kind::GotTpOffset
         | Kind::GeneralDynamic
@@ -159,7 +172,10 @@ fn apply_offset(dst: &mut [u8], input: ApplyInput<'_, '_>, kind: Kind) -> Result
     Ok(())
 }
 #[inline(always)]
-fn apply_got_tp_offset(dst: &mut [u8], input: ApplyInput<'_, '_>) -> Result<()> {
+fn apply_got_tp_offset<const INSPECT: bool>(
+    dst: &mut [u8],
+    input: ApplyInput<'_, '_>,
+) -> Result<()> {
     let ApplyInput {
         layout,
         src,
@@ -177,7 +193,7 @@ fn apply_got_tp_offset(dst: &mut [u8], input: ApplyInput<'_, '_>) -> Result<()> 
         let apx = rtype == bald_elf_types::R_X86_64_CODE_4_GOTTPOFF;
         bald_reloc_scan::rewrite_gottpoff(dst, off, src, rela.r_offset as usize, rewrite, apx);
         let offset = local_offset(input);
-        return put_i32(dst, input, offset, "TP offset out of range");
+        return put_i32::<INSPECT>(dst, input, offset, "TP offset out of range");
     }
     if addend != -4 {
         return Err(reloc_err(
@@ -188,7 +204,7 @@ fn apply_got_tp_offset(dst: &mut [u8], input: ApplyInput<'_, '_>) -> Result<()> 
         ));
     }
     let slot = got_entry(input, GotEntry::TpOff)?;
-    put_i32(
+    put_i32::<INSPECT>(
         dst,
         input,
         slot.wrapping_add(addend).wrapping_sub(place),
@@ -196,7 +212,10 @@ fn apply_got_tp_offset(dst: &mut [u8], input: ApplyInput<'_, '_>) -> Result<()> 
     )
 }
 #[inline(always)]
-fn apply_general_dynamic(dst: &mut [u8], input: ApplyInput<'_, '_>) -> Result<bool> {
+fn apply_general_dynamic<const INSPECT: bool>(
+    dst: &mut [u8],
+    input: ApplyInput<'_, '_>,
+) -> Result<bool> {
     let ApplyInput {
         obj,
         layout,
@@ -211,7 +230,7 @@ fn apply_general_dynamic(dst: &mut [u8], input: ApplyInput<'_, '_>) -> Result<bo
     } = input;
     if layout.shared {
         let slot = got_entry(input, GotEntry::TlsIndex)?;
-        put_i32(
+        put_i32::<INSPECT>(
             dst,
             input,
             slot.wrapping_add(addend).wrapping_sub(place),
@@ -242,7 +261,7 @@ fn apply_general_dynamic(dst: &mut [u8], input: ApplyInput<'_, '_>) -> Result<bo
                 Addend::Address,
             )? - (place + 12);
             if check_i32(value).is_err() {
-                range_error(layout, obj, rtype, sym_idx, "GOT TP offset out of range")?;
+                input.range_error::<INSPECT>("GOT TP offset out of range")?;
             }
             write32(dst, off + 8, value as u32);
         }
@@ -251,7 +270,7 @@ fn apply_general_dynamic(dst: &mut [u8], input: ApplyInput<'_, '_>) -> Result<bo
             dst[off - 4..off + 8].copy_from_slice(&LE);
             let value = local_offset(input);
             if check_i32(value).is_err() {
-                range_error(layout, obj, rtype, sym_idx, "TP offset out of range")?;
+                input.range_error::<INSPECT>("TP offset out of range")?;
             }
             write32(dst, off + 8, value as u32);
         }
@@ -278,7 +297,7 @@ fn apply_general_dynamic(dst: &mut [u8], input: ApplyInput<'_, '_>) -> Result<bo
                 local_offset(input)
             };
             if check_i32(value).is_err() {
-                range_error(layout, obj, rtype, sym_idx, "TP offset out of range")?;
+                input.range_error::<INSPECT>("TP offset out of range")?;
             }
             write32(dst, off + 9, value as u32);
         }
@@ -286,7 +305,10 @@ fn apply_general_dynamic(dst: &mut [u8], input: ApplyInput<'_, '_>) -> Result<bo
     Ok(true)
 }
 #[inline(always)]
-fn apply_local_dynamic(dst: &mut [u8], input: ApplyInput<'_, '_>) -> Result<bool> {
+fn apply_local_dynamic<const INSPECT: bool>(
+    dst: &mut [u8],
+    input: ApplyInput<'_, '_>,
+) -> Result<bool> {
     let ApplyInput {
         obj,
         layout,
@@ -303,7 +325,7 @@ fn apply_local_dynamic(dst: &mut [u8], input: ApplyInput<'_, '_>) -> Result<bool
     } = input;
     if layout.shared {
         let entry = layout.got_addr + layout.got.offset_of(GotEntry::TlsLdIndex)?;
-        put_i32(
+        put_i32::<INSPECT>(
             dst,
             input,
             (entry as i64).wrapping_add(addend).wrapping_sub(place),
@@ -342,7 +364,7 @@ fn apply_local_dynamic(dst: &mut [u8], input: ApplyInput<'_, '_>) -> Result<bool
     Ok(true)
 }
 #[inline(always)]
-fn apply_descriptor(dst: &mut [u8], input: ApplyInput<'_, '_>) -> Result<()> {
+fn apply_descriptor<const INSPECT: bool>(dst: &mut [u8], input: ApplyInput<'_, '_>) -> Result<()> {
     let ApplyInput {
         obj,
         layout,
@@ -357,7 +379,7 @@ fn apply_descriptor(dst: &mut [u8], input: ApplyInput<'_, '_>) -> Result<()> {
     } = input;
     if layout.shared {
         let slot = got_entry(input, GotEntry::TlsDesc)?;
-        return put_i32(
+        return put_i32::<INSPECT>(
             dst,
             input,
             slot.wrapping_add(addend).wrapping_sub(place),
@@ -385,7 +407,7 @@ fn apply_descriptor(dst: &mut [u8], input: ApplyInput<'_, '_>) -> Result<()> {
             },
             Addend::Address,
         )?;
-        put_i32(
+        put_i32::<INSPECT>(
             dst,
             input,
             slot.wrapping_sub(4).wrapping_sub(place),
@@ -402,7 +424,7 @@ fn apply_descriptor(dst: &mut [u8], input: ApplyInput<'_, '_>) -> Result<()> {
             dst[off - 1] = 0xc0 | (register & 7);
         }
         dst[off - 2] = 0xc7;
-        put_i32(dst, input, local_offset(input), "TP offset out of range")?;
+        put_i32::<INSPECT>(dst, input, local_offset(input), "TP offset out of range")?;
     }
     Ok(())
 }

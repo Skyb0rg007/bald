@@ -997,6 +997,7 @@ dependencies = [
  "libc",
  "memchr",
  "tempfile",
+ "windows-sys",
 ]
 
 [[package]]
@@ -1243,6 +1244,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-eh-frame-live"
+version = "1.0.0"
+dependencies = [
+ "bald-eh-frame-read",
+ "bald-elf-abi",
+ "bald-input-types",
+ "bald-reloc-records",
+ "rustc-hash",
+]
+
+[[package]]
 name = "bald-eh-frame-policy"
 version = "1.0.0"
 dependencies = [
@@ -1250,17 +1262,7 @@ dependencies = [
  "bald-eh-frame-rewrite",
  "bald-eh-frame-types",
  "bald-elf-abi",
- "bald-elf-arm",
- "bald-elf-byteorder",
- "bald-elf-loongarch",
- "bald-elf-m68k",
- "bald-elf-ppc32",
- "bald-elf-ppc64",
- "bald-elf-ppc64-abi",
  "bald-elf-reloc-names",
- "bald-elf-s390x",
- "bald-elf-sh4",
- "bald-elf-sparc64",
  "bald-elf-types",
  "bald-error",
  "bald-got-types",
@@ -3414,6 +3416,7 @@ dependencies = [
 name = "bald-input-cache-store"
 version = "1.0.0"
 dependencies = [
+ "bald-atomic-write",
  "bald-cache-gc-codec",
  "bald-chroot",
  "bald-elf-archive-patch",
@@ -3435,6 +3438,7 @@ dependencies = [
  "bald-input-snapshots",
  "bald-input-storage",
  "bald-input-types",
+ "bald-output-stage",
  "bytemuck",
  "memmap2",
 ]
@@ -8567,6 +8571,7 @@ dependencies = [
  "bald-output-apply-aarch64",
  "bald-output-apply-aarch64-site",
  "bald-output-apply-arm",
+ "bald-output-apply-errors",
  "bald-output-apply-i386",
  "bald-output-apply-loongarch64",
  "bald-output-apply-m68k",
@@ -8581,6 +8586,7 @@ dependencies = [
  "bald-output-apply-types",
  "bald-output-apply-util",
  "bald-output-apply-x86-64",
+ "bald-output-apply-x86-64-errors",
  "bald-output-debug-relocs",
  "bald-reloc-recovery",
  "bald-resolve-types",
@@ -8674,17 +8680,8 @@ dependencies = [
  "bald-eh-frame-types",
  "bald-eh-personality",
  "bald-elf-abi",
- "bald-elf-arm",
  "bald-elf-byteorder",
- "bald-elf-loongarch",
- "bald-elf-m68k",
- "bald-elf-ppc32",
- "bald-elf-ppc64",
- "bald-elf-ppc64-abi",
  "bald-elf-reloc-names",
- "bald-elf-s390x",
- "bald-elf-sh4",
- "bald-elf-sparc64",
  "bald-elf-types",
  "bald-error",
  "bald-got-types",
@@ -8696,13 +8693,25 @@ dependencies = [
  "bald-layout-script-types",
  "bald-layout-types",
  "bald-output-compare",
+ "bald-output-eh-reloc",
  "bald-plt-unwind",
  "bald-rayon",
+ "bald-reloc",
  "bald-reloc-records",
  "bald-reloc-scan",
  "bald-resolve-types",
  "memmap2",
  "tempfile",
+]
+
+[[package]]
+name = "bald-output-apply-errors"
+version = "1.0.0"
+dependencies = [
+ "anyhow",
+ "bald-elf-reloc-names",
+ "bald-elf-types",
+ "bald-input-types",
 ]
 
 [[package]]
@@ -8969,7 +8978,6 @@ dependencies = [
  "bald-binary-read",
  "bald-binary-write",
  "bald-elf-ppc64",
- "bald-elf-reloc-names",
  "bald-elf-types",
  "bald-input-types",
 ]
@@ -9365,6 +9373,22 @@ dependencies = [
  "bald-resolve-types",
  "bald-x86-retpoline",
  "bytemuck",
+]
+
+[[package]]
+name = "bald-output-eh-reloc"
+version = "1.0.0"
+dependencies = [
+ "bald-elf-arm",
+ "bald-elf-loongarch",
+ "bald-elf-m68k",
+ "bald-elf-ppc32",
+ "bald-elf-ppc64",
+ "bald-elf-ppc64-abi",
+ "bald-elf-s390x",
+ "bald-elf-sh4",
+ "bald-elf-sparc64",
+ "bald-elf-types",
 ]
 
 [[package]]
@@ -11966,7 +11990,9 @@ dependencies = [
  "bald-coff",
  "bald-input-name",
  "bald-script-sections",
+ "libc",
  "rustc-hash",
+ "tempfile",
 ]
 
 [[package]]
@@ -12913,6 +12939,7 @@ dependencies = [
  "bald-args-elf",
  "bald-eh-frame-rewrite",
  "bald-elf-abi",
+ "bald-elf-error-policy",
  "bald-elf-loongarch",
  "bald-elf-m68k",
  "bald-elf-ppc32",
@@ -12920,6 +12947,7 @@ dependencies = [
  "bald-elf-sh4",
  "bald-elf-sparc64",
  "bald-elf-types",
+ "bald-elf-x86-64",
  "bald-error",
  "bald-got-types",
  "bald-input-types",
@@ -12966,6 +12994,18 @@ dependencies = [
  "bald-layout-placement",
  "bald-reloc-records",
  "bald-reloc-scan",
+ "bald-reloc-scan-loop",
+]
+
+[[package]]
+name = "bald-reloc-scan-eh-x86-64"
+version = "1.0.0"
+dependencies = [
+ "anyhow",
+ "bald-eh-frame-live",
+ "bald-elf-types",
+ "bald-elf-x86-64",
+ "bald-layout-placement",
  "bald-reloc-scan-loop",
 ]
 
@@ -13166,6 +13206,7 @@ dependencies = [
  "bald-rayon",
  "bald-reloc-records",
  "bald-reloc-scan",
+ "bald-reloc-scan-eh-x86-64",
  "bald-reloc-scan-loop",
  "bald-resolve-types",
  "bald-x86-got-relax",
@@ -14580,6 +14621,7 @@ dependencies = [
 name = "bald-undefined-references"
 version = "1.0.0"
 dependencies = [
+ "bald-eh-frame-live",
  "bald-elf-types",
  "bald-input-types",
  "bald-layout-bin-names",

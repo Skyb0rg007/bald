@@ -9,8 +9,8 @@ pub fn hash_byte(h: &mut u64, b: u8) {
 /// The same FNV byte stream, with amortized loop control and no changed ordering.
 #[inline]
 pub fn hash_bytes(hash: &mut u64, bytes: &[u8]) {
-    let mut chunks = bytes.chunks_exact(8);
-    for chunk in &mut chunks {
+    let (chunks, remainder) = bytes.as_chunks::<8>();
+    for chunk in chunks {
         hash_byte(hash, chunk[0]);
         hash_byte(hash, chunk[1]);
         hash_byte(hash, chunk[2]);
@@ -20,15 +20,15 @@ pub fn hash_bytes(hash: &mut u64, bytes: &[u8]) {
         hash_byte(hash, chunk[6]);
         hash_byte(hash, chunk[7]);
     }
-    for &byte in chunks.remainder() {
+    for &byte in remainder {
         hash_byte(hash, byte);
     }
 }
 
 #[inline]
 fn hash_pair(first: &mut u64, second: &mut u64, bytes: &[u8]) {
-    let mut chunks = bytes.chunks_exact(8);
-    for chunk in &mut chunks {
+    let (chunks, remainder) = bytes.as_chunks::<8>();
+    for chunk in chunks {
         hash_byte(first, chunk[0]);
         hash_byte(second, chunk[0]);
         hash_byte(first, chunk[1]);
@@ -46,7 +46,7 @@ fn hash_pair(first: &mut u64, second: &mut u64, bytes: &[u8]) {
         hash_byte(first, chunk[7]);
         hash_byte(second, chunk[7]);
     }
-    for &byte in chunks.remainder() {
+    for &byte in remainder {
         hash_byte(first, byte);
         hash_byte(second, byte);
     }

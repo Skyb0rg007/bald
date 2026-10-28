@@ -509,12 +509,9 @@ where
     if !LLD {
         chosen.note_lld_pick(lazy, &entry, member);
     }
-    let cause = causes.get(position).copied();
-    let cause = if matches!(cause, Some((_, WhyReferrer::CommandLine))) {
-        map_cause(lazy, members, member, queue, causes).or(cause)
-    } else {
-        cause
-    };
+    let cause = (!causes.is_empty())
+        .then(|| chosen.extraction_cause(lazy, member, members, (queue, causes), position))
+        .flatten();
     on_extract(member, cause);
     if let Some(symbols) = members(member) {
         if claims {
@@ -548,44 +545,6 @@ where
         )?;
     }
     Ok(Some(member))
-}
-
-/// When the archive reads several undefined names for the same member,
-/// its first lazy definition supplies the extraction reason. A command-line
-/// root must not hide an earlier definition referenced by a loaded member.
-#[cold]
-fn map_cause<'a, 'link: 'a, 'table: 'a, M>(
-    lazy: &LazyTable,
-    members: &M,
-    member: usize,
-    queue: &[QueueEntry<'table>],
-    causes: &[Cause<'link>],
-) -> Option<Cause<'link>>
-where
-    M: Fn(usize) -> Option<MemberSymbols<'a, 'link, 'table>>,
-{
-    let (symbols, _, entries) = members(member)?;
-    queue
-        .iter()
-        .zip(causes)
-        .enumerate()
-        .filter_map(|(position, (entry, &cause))| {
-            if entry.target() != member
-                || entry.settled(lazy)
-                || matches!(cause.1, WhyReferrer::File(file) if file.index() > member)
-            {
-                return None;
-            }
-            let symbol = symbols.iter().zip(entries).position(|(symbol, target)| {
-                matches!(
-                    symbol,
-                    LazySym::Def(_) | LazySym::StrongDef(_) | LazySym::Common(_)
-                ) && target.is_some_and(|target| target.key() == entry.entry.key())
-            })?;
-            Some(((symbol, position), cause))
-        })
-        .min_by_key(|&(key, _)| key)
-        .map(|(_, cause)| cause)
 }
 
 /// Separate workers keep the critical-path drain from waiting behind older
@@ -642,7 +601,10 @@ where
     };
     for &(offset, member) in &claimed {
         live[member] = true;
-        on_extract(member, causes.get(head + offset).copied());
+        let cause = (!causes.is_empty())
+            .then(|| chosen.extraction_cause(lazy, member, members, (queue, causes), head + offset))
+            .flatten();
+        on_extract(member, cause);
     }
     let live: &[bool] = live;
     let chosen: &Chosen = chosen;

@@ -108,6 +108,7 @@ where
         // below are processed relative to `now`; retain their causes only
         // when the owner requests an extraction report.
         let member_causes = !chosen.lld_omit_member_causes;
+        chosen.read_at = now;
         let extracted = serial_step::<true, _, _, _>(
             lazy,
             chosen,

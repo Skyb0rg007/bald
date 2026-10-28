@@ -1,11 +1,13 @@
-//! Fixed EH relocation effects shared by ordinary rendering and cold rewrites.
+//! Relocation effects supported by the ELF unwind-section writer.
 use bald_elf_types::{
     Arch, R_386_32, R_386_PC32, R_386_PLT32, R_AARCH64_ABS32, R_AARCH64_ABS64, R_AARCH64_PREL32,
     R_AARCH64_PREL64, R_RISCV_32, R_RISCV_32_PCREL, R_RISCV_64, R_RISCV_ADD8, R_RISCV_ADD16,
     R_RISCV_ADD32, R_RISCV_ADD64, R_RISCV_SET6, R_RISCV_SET8, R_RISCV_SET16, R_RISCV_SET32,
     R_RISCV_SUB6, R_RISCV_SUB8, R_RISCV_SUB16, R_RISCV_SUB32, R_RISCV_SUB64, R_X86_64_16,
-    R_X86_64_32, R_X86_64_32S, R_X86_64_64, R_X86_64_PC32, R_X86_64_PC64, R_X86_64_PLT32,
+    R_X86_64_32, R_X86_64_32S, R_X86_64_64, R_X86_64_GOTPCREL, R_X86_64_PC16, R_X86_64_PC32,
+    R_X86_64_PC64, R_X86_64_PLT32,
 };
+
 /// riscv in-place label-difference arithmetic used in `.eh_frame` CFI.
 #[derive(Clone, Copy)]
 pub enum RvKind {
@@ -24,8 +26,11 @@ pub enum RvKind {
 pub enum EhReloc {
     Abs64,
     Pc64,
-    Pc16,
     Pc32,
+    /// x86-64 PC-relative two-byte field.
+    Pc16,
+    /// GNU x86-64 PC-relative address of a plain GOT slot.
+    GotPc32,
     Unsigned32,
     Abs32S,
     /// An absolute 32-bit field read either way, signed or unsigned.
@@ -60,6 +65,7 @@ impl EhReloc {
         match self {
             EhReloc::Abs64 | EhReloc::Pc64 => 8,
             EhReloc::Pc32
+            | EhReloc::GotPc32
             | EhReloc::PcWrap32
             | EhReloc::Unsigned32
             | EhReloc::Abs32S
@@ -74,10 +80,12 @@ impl EhReloc {
 /// Map a target's `.eh_frame` relocation type to its effect. Returns `None` for
 /// anything that should not appear there.
 #[inline]
-pub fn kind(arch: Arch, rt: u32) -> Option<EhReloc> {
+pub fn kind(arch: Arch, rt: u32, lld: bool) -> Option<EhReloc> {
     Some(match arch {
         Arch::X86_64 => match rt {
             R_X86_64_64 => EhReloc::Abs64,
+            R_X86_64_GOTPCREL if !lld => EhReloc::GotPc32,
+            R_X86_64_PC16 => EhReloc::Pc16,
             R_X86_64_PC64 => EhReloc::Pc64,
             R_X86_64_PC32 | R_X86_64_PLT32 => EhReloc::Pc32,
             R_X86_64_32 => EhReloc::Unsigned32,
@@ -191,4 +199,29 @@ pub fn kind(arch: Arch, rt: u32) -> Option<EhReloc> {
             _ => return None,
         },
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn only_modulo_width_architectures_use_wrapping_abs32() {
+        assert!(matches!(
+            kind(Arch::X86, R_386_32, false),
+            Some(EhReloc::Wrap32)
+        ));
+        assert!(matches!(
+            kind(Arch::Riscv64, R_RISCV_32, false),
+            Some(EhReloc::Wrap32)
+        ));
+        assert!(matches!(
+            kind(Arch::X86_64, R_X86_64_32, false),
+            Some(EhReloc::Unsigned32)
+        ));
+        // AAELF64 checks ABS32 as -2^31 <= X < 2^32.
+        assert!(matches!(
+            kind(Arch::Aarch64, R_AARCH64_ABS32, false),
+            Some(EhReloc::Abs32)
+        ));
+    }
 }

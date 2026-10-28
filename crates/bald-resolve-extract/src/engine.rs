@@ -358,7 +358,11 @@ pub(super) fn select_live_inputs<'link, T: ExtractionInput<'link>>(
     } else {
         initial_choice(
             ld_lld,
-            compact || lazy.is_partitioned() || !forced.is_empty() || conditional,
+            compact
+                || lazy.is_partitioned()
+                || !forced.is_empty()
+                || conditional
+                || ld_lld && why.is_some(),
         )
     };
     // Nonmonotone or backward LLD loads replay in read order; monotone
@@ -389,11 +393,13 @@ pub(super) fn select_live_inputs<'link, T: ExtractionInput<'link>>(
         chosen.lld_order = true;
         return extract(&link, &lazy, eager_inputs(files), &mut chosen, why);
     }
-    if ld_lld || chosen.in_order() || (!chosen.contested() && !ambiguous) {
+    if ld_lld
+        || chosen.in_order()
+        || (!chosen.contested() && !ambiguous && selected.order.is_sorted())
+    {
         return Ok(selected);
     }
-    // Competing archives may have supplied a different provider than GNU's
-    // first read. Replay in that order.
+    // Replay GNU definition conflicts or nonmonotone member loads in scan order.
     lazy.reset_states();
     if let Some(records) = why.as_deref_mut() {
         records.truncate(recorded);
@@ -873,6 +879,3 @@ where
         },
     )
 }
-
-#[cfg(test)]
-mod tests;

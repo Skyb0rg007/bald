@@ -20,7 +20,7 @@ use bald_input_cache_state::{
 use bald_input_fingerprint::{UNKNOWN_CONTENT_HASH, eh_records, fingerprint_for_cache, probe_hash};
 use bald_input_name::NoteTime;
 use bald_input_types::{CacheRecordId, GsymMeta, SectionNameLength};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 mod parallel;
 use bald_input_cache_types::layout::{CacheLayout, cache_range_mut};
@@ -778,28 +778,18 @@ fn try_persist(
     Ok(())
 }
 
-fn cache_temporary_path(path: &Path) -> PathBuf {
-    path.with_extension(format!("bald-cache.tmp.{}", std::process::id()))
-}
-
 fn replace_cache_atomically(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
-    let temporary = cache_temporary_path(path);
-    let result = std::fs::write(&temporary, bytes).and_then(|()| std::fs::rename(&temporary, path));
-    let Err(error) = result else {
-        return Ok(());
-    };
-
-    match std::fs::remove_file(&temporary) {
-        Ok(()) => Err(error),
-        Err(cleanup) if cleanup.kind() == std::io::ErrorKind::NotFound => Err(error),
-        Err(cleanup) => Err(std::io::Error::new(
-            error.kind(),
-            format!(
-                "{error}; also failed to remove cache temporary {}: {cleanup}",
-                temporary.display()
-            ),
-        )),
-    }
+    use std::io::Write as _;
+    bald_atomic_write::replace_with(path, |file| {
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+            file.set_permissions(std::fs::Permissions::from_mode(
+                bald_output_stage::output_mode(false),
+            ))?;
+        }
+        file.write_all(bytes)
+    })
 }
 
 /// Set in a merge-scan blob's width tag when its fragment records carry their

@@ -674,7 +674,7 @@ pub fn mmap_input_at<'link>(
     path: &Path,
     position: usize,
 ) -> Result<&'link [u8]> {
-    if context.cache_recorder().is_enabled() {
+    if context.cache_recorder().is_enabled() || context.cache_paths.is_some() {
         return mmap_input_meta_mode(context, path, false, false, position).map(|(data, _)| data);
     }
     let path = &*remapped(context, path, position);

@@ -179,9 +179,15 @@ their own sections below.
   a preemptible symbol ("recompile with -fPIC"); GNU ld instead writes
   dynamic relocations into the read-only section (DT_TEXTREL in a library).
   On x86-64, the supported `.eh_frame` pointer relocations are 64,
-  PC64, PC32, PLT32, 32, 32S and 16. GOTPCREL personalities and PC16
-  two-byte PC-relative FDE pointers receive an explicit unsupported-relocation
-  error in both personalities; GNU ld accepts these uncommon encodings.
+  PC64, PC32, PLT32, 32, 32S and 16. GNU mode also supports GOTPCREL
+  personalities through an ordinary GOT slot, including local symbols and
+  loader-bound shared-library personalities; the addend adjusts the slot
+  displacement, not its stored symbol address. Both personalities support
+  PC16 two-byte PC-relative FDE pointers. GNU mode checks the displacement
+  in the bitfield range [-65536, 65535]; ld.lld mode checks signed 16-bit
+  range, matching each reference. The unwind header follows GNU's decoded
+  pointer or LLD's relocated symbol when an unsigned two-byte field wraps.
+  ld.lld mode continues to refuse GOTPCREL unwind fields, as LLD does.
   A reference to an input `.eh_frame`'s section symbol (crtbeginT's
   `mov $.eh_frame`) names the first record laid out at or after it.
 - Section checks are ld's: overlapping load addresses of loaded sections
@@ -395,6 +401,12 @@ their own sections below.
   `%rsp`/`%r12`), with no GOT slot. Local-exec TLS against a thread-local a
   shared library defines is refused on every target, as by lld ("relocation
   ... cannot be used against symbol"): its offset is the loader's to choose.
+  Run as ld.lld, `--noinhibit-exec` can retain x86-64 shared-library
+  `TPOFF32/64` fields for inspection: it warns, preserves their original
+  bytes, and adds no dynamic relocation for them. GNU mode keeps these
+  local-exec forms fatal. GNU ld 2.42 can write the `TPOFF64` form under
+  `--noinhibit-exec` after an internal BFD assertion; bald does not reproduce
+  that assertion path.
 - Shared libraries use real dynamic TLS (DTPMOD64/DTPOFF64 `tls_index`,
   `__tls_get_addr` preserved) and are dlopen-safe; IE in a library uses
   TPOFF64 with DF_STATIC_TLS.

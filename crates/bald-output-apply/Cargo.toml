@@ -8,6 +8,8 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-output-apply-x86-64-errors = { path = "../bald-output-apply-x86-64-errors" }
+bald-output-apply-errors = { path = "../bald-output-apply-errors" }
 bald-elf-error-policy = { path = "../bald-elf-error-policy" }
 bald-reloc-recovery = { path = "../bald-reloc-recovery" }
 bald-output-debug-relocs = { path = "../bald-output-debug-relocs" }

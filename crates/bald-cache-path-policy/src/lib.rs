@@ -1,16 +1,15 @@
 //! Cache files occupy a private namespace and must never replace link artifacts.
-use anyhow::{Context as _, Result, bail};
+use anyhow::{Context as _, Result};
 use bald_env::CacheMode;
 use std::path::{Component, Path, PathBuf};
+pub mod conflict;
+mod namespace;
 
 #[derive(Clone)]
 pub struct CachePaths {
     base: PathBuf,
-    temporary: PathBuf,
-    base_name_at: usize,
-    temporary_name_at: usize,
-    name_heads: [Option<u32>; 2],
-    identities: [Option<(u64, u64)>; 2],
+    base_name_start: usize,
+    identity: Option<(u64, u64)>,
 }
 impl CachePaths {
     /// Explicit cache paths reserve their basename and every derived side-file.
@@ -19,53 +18,20 @@ impl CachePaths {
             return None;
         };
         let base = absolute(path);
-        let temporary = base.with_extension(format!("bald-cache.tmp.{}", std::process::id()));
-        let base_name = tail_name(&base);
-        let temporary_name = tail_name(&temporary);
-        let head = |name: &[u8]| {
-            name.get(..4)
-                .map(|head| u32::from_ne_bytes(head.try_into().unwrap()))
-        };
-        let name_heads = [head(base_name), head(temporary_name)];
-        let base_name_at = base.as_os_str().as_encoded_bytes().len() - base_name.len();
-        let temporary_name_at =
-            temporary.as_os_str().as_encoded_bytes().len() - temporary_name.len();
-        let identities = [&base, &temporary].map(|path| {
-            bald_input_cache_io::stat_path(path)
-                .map(|(_, identity)| (identity.device, identity.inode))
-        });
+        let base_name_start = base.as_os_str().as_encoded_bytes().len() - tail_name(&base).len();
+        let identity = bald_input_cache_io::stat_path(&base)
+            .map(|(_, identity)| (identity.device, identity.inode));
         Some(Self {
-            identities,
-            base_name_at,
-            temporary_name_at,
-            name_heads,
+            identity,
+            base_name_start,
             base,
-            temporary,
         })
     }
     #[inline(always)]
     pub fn check(&self, path: &Path) -> Result<()> {
         let name = tail_name(path);
-        // Ordinary inputs need no full prefix comparison, allocation, or stat.
-        // Short cache names retain the complete comparison below.
-        if let [Some(base), Some(temporary)] = self.name_heads {
-            let Some(head) = name.get(..4) else {
-                return Ok(());
-            };
-            let head = u32::from_ne_bytes(head.try_into().unwrap());
-            if head != base && head != temporary {
-                return Ok(());
-            }
-        }
-        let base_name = &self.base.as_os_str().as_encoded_bytes()[self.base_name_at..];
-        let temporary_name =
-            &self.temporary.as_os_str().as_encoded_bytes()[self.temporary_name_at..];
-        if name == base_name
-            || name
-                .strip_prefix(base_name)
-                .is_some_and(|tail| tail.starts_with(b"."))
-            || name == temporary_name
-        {
+        let base_name = &self.base.as_os_str().as_encoded_bytes()[self.base_name_start..];
+        if namespace::contains(name, base_name) {
             return self.check_namespace(path);
         }
         Ok(())
@@ -77,24 +43,22 @@ impl CachePaths {
         file: Option<&std::fs::File>,
         metadata: Option<&std::fs::Metadata>,
     ) -> Result<()> {
-        #[cfg(unix)]
-        let identity = {
-            let _ = file;
-            metadata.map(bald_input_cache_io::stat_id)
+        let Some(expected) = self.identity else {
+            return Ok(());
         };
+        #[cfg(unix)]
+        let identity = metadata.map(bald_input_cache_io::stat_id).or_else(|| {
+            file.and_then(|file| file.metadata().ok())
+                .as_ref()
+                .map(bald_input_cache_io::stat_id)
+        });
         #[cfg(windows)]
         let identity = match (file, metadata) {
             (Some(file), Some(metadata)) => bald_input_name::file_identity(file, metadata),
             _ => bald_input_cache_io::stat_path(path).map(|(_, identity)| identity),
         };
-        if identity.is_some_and(|identity| {
-            self.identities
-                .contains(&Some((identity.device, identity.inode)))
-        }) {
-            bail!(
-                "BALD_CACHE namespace conflicts with input file {}",
-                path.display()
-            );
+        if identity.is_some_and(|identity| expected == (identity.device, identity.inode)) {
+            return Err(conflict::error(path, "input file"));
         }
         Ok(())
     }
@@ -155,16 +119,8 @@ impl CachePaths {
         let normalized_base = normalized(&self.base);
         let base = normalized_base.as_os_str().as_encoded_bytes();
         let name = path.as_os_str().as_encoded_bytes();
-        if path == normalized(&self.temporary)
-            || name == base
-            || name
-                .strip_prefix(base)
-                .is_some_and(|tail| tail.starts_with(b"."))
-        {
-            bail!(
-                "BALD_CACHE namespace conflicts with link file {}",
-                path.display()
-            );
+        if namespace::contains(name, base) {
+            return Err(conflict::error(&path, "link file"));
         }
         Ok(())
     }
@@ -235,7 +191,14 @@ pub fn native(args: &bald_args_types::Args<'_>, mode: &CacheMode) -> Result<Opti
     for path in &args.common.aux_files {
         paths.check_declared(path)?;
     }
-    for path in [
+    // Expand these few optional paths directly: an ordinary link constructs
+    // no temporary option array and performs no iterator bounds checks.
+    macro_rules! declared {
+        ($($path:expr),+ $(,)?) => { $(
+            if let Some(path) = $path { paths.check_declared(path)?; }
+        )+ };
+    }
+    declared!(
         args.common.map_file.as_deref(),
         args.common.dependency_file.as_deref(),
         args.common.time_trace.as_deref(),
@@ -252,23 +215,9 @@ pub fn native(args: &bald_args_types::Args<'_>, mode: &CacheMode) -> Result<Opti
         args.pe.base_file.as_deref(),
         args.pe.manifest_file.as_deref(),
         args.pe.print_symbol_order.as_deref(),
-    ]
-    .into_iter()
-    .flatten()
-    {
-        paths.check_declared(path)?;
-    }
-    for input in &args.common.inputs {
-        let path = match &input.kind {
-            bald_args_common::InputKind::File(path) => Path::new(path.as_ref()),
-            bald_args_common::InputKind::ScriptFile(script) => script.path.as_path(),
-            bald_args_common::InputKind::NativeFile(path) => path.as_path(),
-            bald_args_common::InputKind::Lib(_) | bald_args_common::InputKind::Framework(_) => {
-                continue;
-            }
-        };
-        paths.check(&bald_chroot::resolve(args.common.chroot.as_deref(), path))?;
-    }
+    );
+    // Opened inputs are checked with their fd metadata, including searched
+    // files and aliases. Cache reuse proves the unchanged input manifest.
     Ok(Some(paths))
 }
 /// GNU ld removes stale ordinary output files after a failed link.
@@ -289,6 +238,9 @@ impl FailedOutput {
     }
     pub fn commit(&mut self) {
         self.output = None;
+    }
+    pub fn preserve_cache(&mut self) {
+        self.cache = None;
     }
 }
 impl Drop for FailedOutput {

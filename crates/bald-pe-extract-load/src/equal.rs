@@ -16,24 +16,30 @@ pub(super) fn reuse<'a>(
         .iter()
         .map(|&slot| (datas[slot].as_ptr() as usize, slot))
         .collect();
+    let fresh = cache.is_empty();
+    let mut last: Option<(usize, ParsedCoff<'a>)> = None;
     for (&data, &prototype) in equal {
         let (Some(&slot), Some(&first)) = (by_data.get(&data), by_data.get(&prototype)) else {
             continue;
         };
-        if cache.contains_key(&(slot, u64::MAX)) {
+        if !fresh && cache.contains_key(&(slot, u64::MAX)) {
             continue;
         }
         let name = |i: usize| {
             bald_input_name::stable_input_name(&bald_input_file_name::of_path(&paths[i]))
                 .into_owned()
         };
-        if let std::collections::hash_map::Entry::Vacant(entry) = cache.entry((first, u64::MAX)) {
-            entry.insert(Arc::new(
-                CoffObject::parse(name(first), datas[first])
-                    .map_err(bald_error::Error::into_anyhow)?,
-            ));
+        if last.as_ref().is_none_or(|(slot, _)| *slot != first) {
+            if let std::collections::hash_map::Entry::Vacant(entry) = cache.entry((first, u64::MAX))
+            {
+                entry.insert(Arc::new(
+                    CoffObject::parse(name(first), datas[first])
+                        .map_err(bald_error::Error::into_anyhow)?,
+                ));
+            }
+            last = Some((first, cache.get(&(first, u64::MAX)).unwrap().clone()));
         }
-        let mut object = (**cache.get(&(first, u64::MAX)).unwrap()).clone();
+        let mut object = last.as_ref().unwrap().1.as_ref().clone();
         object.name = name(slot);
         object.data = datas[slot];
         cache.insert((slot, u64::MAX), Arc::new(object));
