@@ -464,13 +464,13 @@ pub fn section_disposition<'link>(
     lld: bool,
 ) -> SectionDisposition<'link> {
     debug_assert!(!name_irrelevant_type(shdr.sh_type) || name == b".stabstr");
+    if !lld
+        && name.get(1) == Some(&b'g')
+        && let Some(symbol) = name.strip_prefix(b".gnu.warning.".as_slice())
+    {
+        return SectionDisposition::LinkWarning(symbol);
+    }
     if shdr.sh_flags & (SHF_ALLOC | SHF_EXCLUDE) == SHF_ALLOC {
-        if !lld
-            && name.get(1) == Some(&b'g')
-            && let Some(symbol) = name.strip_prefix(b".gnu.warning.".as_slice())
-        {
-            return SectionDisposition::LinkWarning(symbol);
-        }
         return SectionDisposition::Placed;
     }
     if name == b".note.GNU-stack" || is_linker_ir_section(name) {
