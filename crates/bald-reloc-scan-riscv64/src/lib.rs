@@ -37,7 +37,7 @@ const R_RISCV_RVC_LUI: u32 = 46;
 /// `pie` matters only to refuse references no dynamic relocation can fix up.
 pub fn scan_file_riscv64<const RV32: bool>(
     context: &ScanInputs<'_>,
-    pie: bool,
+    (pie, diagnostics): (bool, Option<&bald_args_diagnostics::Diagnostics>),
     file_idx: FileId,
     obj: &ObjectFile,
     placements: &[Placement],
@@ -45,21 +45,24 @@ pub fn scan_file_riscv64<const RV32: bool>(
     let pic = pie || context.common.shared;
     let imports = !context.common.shared && context.common.has_interposable;
     match (pic, imports) {
-        (true, true) => scan::<RV32, true, true>(context, file_idx, obj, placements),
-        (true, false) => scan::<RV32, true, false>(context, file_idx, obj, placements),
-        (false, true) => scan::<RV32, false, true>(context, file_idx, obj, placements),
-        (false, false) => scan::<RV32, false, false>(context, file_idx, obj, placements),
+        (true, true) => scan::<RV32, true, true>(context, diagnostics, file_idx, obj, placements),
+        (true, false) => scan::<RV32, true, false>(context, diagnostics, file_idx, obj, placements),
+        (false, true) => scan::<RV32, false, true>(context, diagnostics, file_idx, obj, placements),
+        (false, false) => {
+            scan::<RV32, false, false>(context, diagnostics, file_idx, obj, placements)
+        }
     }
 }
 
 fn scan<const RV32: bool, const PIC: bool, const IMPORTS: bool>(
     context: &ScanInputs<'_>,
+    diagnostics: Option<&bald_args_diagnostics::Diagnostics>,
     file_idx: FileId,
     obj: &ObjectFile,
     placements: &[Placement],
 ) -> Result<ScanResult> {
     scan_file(
-        &mut Riscv::<RV32, PIC, IMPORTS>::new(obj.first_global, context.files),
+        &mut Riscv::<RV32, PIC, IMPORTS>::new(obj.first_global, context.files, diagnostics),
         &context.common,
         file_idx,
         obj,
@@ -72,6 +75,7 @@ fn scan<const RV32: bool, const PIC: bool, const IMPORTS: bool>(
 struct Riscv<'a, const RV32: bool, const PIC: bool, const IMPORTS: bool> {
     /// For a rare refusal's look at a definition's symbol type.
     files: &'a [FileRef<'a>],
+    diagnostics: Option<&'a bald_args_diagnostics::Diagnostics>,
     // Match r_info's high-half symbol index without chasing ObjectFile or
     // extracting the index again for each ordinary local relocation.
     first_global_info: u64,
@@ -96,6 +100,11 @@ fn rtype_name(rtype: u32) -> String {
         R_RISCV_LO12_I => "R_RISCV_LO12_I",
         R_RISCV_LO12_S => "R_RISCV_LO12_S",
         R_RISCV_PCREL_HI20 => "R_RISCV_PCREL_HI20",
+        R_RISCV_PCREL_LO12_I => "R_RISCV_PCREL_LO12_I",
+        R_RISCV_PCREL_LO12_S => "R_RISCV_PCREL_LO12_S",
+        R_RISCV_GOT_HI20 => "R_RISCV_GOT_HI20",
+        R_RISCV_TLS_GOT_HI20 => "R_RISCV_TLS_GOT_HI20",
+        R_RISCV_TLS_GD_HI20 => "R_RISCV_TLS_GD_HI20",
         R_RISCV_TPREL_HI20 => "R_RISCV_TPREL_HI20",
         R_RISCV_TPREL_LO12_I => "R_RISCV_TPREL_LO12_I",
         R_RISCV_TPREL_LO12_S => "R_RISCV_TPREL_LO12_S",
@@ -121,12 +130,50 @@ fn rtype_name(rtype: u32) -> String {
     name.to_owned()
 }
 
+/// Only malformed or explicitly offset pairs enter this policy path.
+#[cold]
+#[inline(never)]
+fn addend_policy(
+    cx: &FileCx<'_>,
+    rela: &Rela,
+    diagnostics: Option<&bald_args_diagnostics::Diagnostics>,
+) -> Result<()> {
+    let rtype = rela.rtype();
+    match rtype {
+        R_RISCV_PCREL_LO12_I | R_RISCV_PCREL_LO12_S if cx.common.lld => {
+            if let Some(diagnostics) = diagnostics {
+                diagnostics.warn(format_args!(
+                    "{}: {} relocation at {:#x} has a non-zero addend; the addend is ignored",
+                    cx.obj.name,
+                    rtype_name(rtype),
+                    { rela.r_offset }
+                ));
+            }
+        }
+        R_RISCV_GOT_HI20 if !cx.common.lld => {
+            bail!(
+                "{}: dangerous relocation: {} with non-zero addend at {:#x}",
+                cx.obj.name,
+                rtype_name(rtype),
+                { rela.r_offset }
+            );
+        }
+        _ => {}
+    }
+    Ok(())
+}
+
 impl<'a, const RV32: bool, const PIC: bool, const IMPORTS: bool> Riscv<'a, RV32, PIC, IMPORTS> {
     const WORD: u32 = if RV32 { R_RISCV_32 } else { R_RISCV_64 };
 
-    fn new(first_global: usize, files: &'a [FileRef<'a>]) -> Self {
+    fn new(
+        first_global: usize,
+        files: &'a [FileRef<'a>],
+        diagnostics: Option<&'a bald_args_diagnostics::Diagnostics>,
+    ) -> Self {
         Self {
             files,
+            diagnostics,
             first_global_info: (first_global as u64) << 32,
             direct_symbol: Cell::new(u64::MAX),
             direct_import: Cell::new(false),
@@ -160,6 +207,9 @@ impl<const RV32: bool, const PIC: bool, const IMPORTS: bool> RelocScan
     #[inline(always)]
     fn classify(&self, cx: &FileCx<'_>, rela: &Rela, alloc: bool) -> Result<Option<u32>> {
         let rtype = rela.rtype();
+        if rela.r_addend != 0 {
+            addend_policy(cx, rela, self.diagnostics)?;
+        }
         let inert = match rtype {
             // Direct executable imports need a PLT or copy address too.
             // A library must still bind these fields within its own image.

@@ -33,12 +33,20 @@ pub fn scan_file(
             obj,
             placements,
         ),
-        Arch::Riscv64 | Arch::Riscv64Be => {
-            scan_file_riscv64::<false>(&context.inputs, context.x86.pie, file_idx, obj, placements)
-        }
-        Arch::Riscv32 | Arch::Riscv32Be => {
-            scan_file_riscv64::<true>(&context.inputs, context.x86.pie, file_idx, obj, placements)
-        }
+        Arch::Riscv64 | Arch::Riscv64Be => scan_file_riscv64::<false>(
+            &context.inputs,
+            (context.x86.pie, context.diagnostics),
+            file_idx,
+            obj,
+            placements,
+        ),
+        Arch::Riscv32 | Arch::Riscv32Be => scan_file_riscv64::<true>(
+            &context.inputs,
+            (context.x86.pie, context.diagnostics),
+            file_idx,
+            obj,
+            placements,
+        ),
         Arch::X86 => scan_file_i386(&context.inputs, file_idx, obj, placements),
         Arch::Sh4 | Arch::Sh4Be => {
             scan_file_sh4(&context.inputs, context.x86.pie, file_idx, obj, placements)

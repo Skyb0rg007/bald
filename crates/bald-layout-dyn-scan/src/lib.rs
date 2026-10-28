@@ -735,6 +735,7 @@ pub fn scan_pre(
     // deterministic slot assignment. Indexed collect + serial unwrap preserves
     // diagnostic order; see `par_collect_ok`.
     let scan_context = ScanContext {
+        diagnostics: opts.prepare.diagnostics,
         arch: opts.arch,
         lld: opts.prepare.lld_exports,
         inputs: ScanInputs {
