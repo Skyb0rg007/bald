@@ -112,11 +112,37 @@ impl Arena {
         let len = self.text.len() - start;
         (len <= 65536 && self.text.len() <= 2_000_000).then_some(Name::Text(Span::new(start, len)))
     }
+    #[inline]
     pub fn concat(&mut self, input: &str, parts: &[Name]) -> Option<Name> {
         let start = self.text.len();
         for p in parts {
             self.push(input, *p)?;
         }
+        self.finish(start)
+    }
+    pub fn replace(
+        &mut self,
+        input: &str,
+        name: Name,
+        needle: &str,
+        replacement: Name,
+    ) -> Option<Name> {
+        fn part(name: Name, start: usize, len: usize) -> Name {
+            match name {
+                Name::Input(s) => Name::Input(Span::new(s.start as usize + start, len)),
+                Name::Text(s) => Name::Text(Span::new(s.start as usize + start, len)),
+                Name::Static(s) => Name::Static(&s[start..start + len]),
+            }
+        }
+        let start = self.text.len();
+        let mut cursor = 0;
+        while let Some(i) = self.name(input, name)[cursor..].find(needle) {
+            let i = cursor + i;
+            self.push(input, part(name, cursor, i - cursor))?;
+            self.push(input, replacement)?;
+            cursor = i + needle.len();
+        }
+        self.push(input, part(name, cursor, name.len() - cursor))?;
         self.finish(start)
     }
     pub fn number(&mut self, n: i64) -> Name {
@@ -326,12 +352,16 @@ impl Decl<'_> {
                 out.push_str(op);
                 out.push_str(cv_text(*cv).trim_start());
                 if restrict {
+                    if *cv != 0 {
+                        out.push(' ');
+                    }
                     out.push_str("__restrict");
                 }
                 if n.lead(a, input)[0] != 0 {
-                    if *cv != 0
-                        || restrict
-                        || matches!(n, Self::Function(_, _, _) | Self::Wrapped(_, _))
+                    if n.lead(a, input)[0] != b'['
+                        && (*cv != 0
+                            || restrict
+                            || matches!(n, Self::Function(_, _, _) | Self::Wrapped(_, _)))
                     {
                         out.push(' ');
                     }
@@ -403,17 +433,17 @@ impl Decl<'_> {
                 }
                 out.push(')');
                 out.push_str(cv_text(suffix.cv));
-                out.push_str(match suffix.reference {
-                    1 => " &",
-                    2 => " &&",
-                    _ => "",
-                });
                 if suffix.restrict {
                     out.push_str(" __restrict");
                 }
                 if suffix.unaligned {
                     out.push_str(" __unaligned");
                 }
+                out.push_str(match suffix.reference {
+                    1 => " &",
+                    2 => " &&",
+                    _ => "",
+                });
                 if suffix.noexcept {
                     out.push_str(" noexcept");
                 }
@@ -524,3 +554,104 @@ pub fn operator(code: &str) -> Option<&'static str> {
 
 #[cfg(test)]
 mod tests;
+
+/// Read Microsoft hexadecimal magnitude notation, accepting the full signed range.
+#[inline]
+pub fn encoded_number(input: &str, pos: &mut usize) -> Option<i64> {
+    let bytes = input.as_bytes();
+    let negative = bytes.get(*pos) == Some(&b'?');
+    *pos += usize::from(negative);
+    let b = *bytes.get(*pos)?;
+    *pos += 1;
+    let mut n = 0u64;
+    if b.is_ascii_digit() {
+        n = u64::from(b - b'0') + 1;
+    } else if b != b'@' {
+        if !(b'A'..=b'P').contains(&b) {
+            return None;
+        }
+        n = u64::from(b - b'A');
+        loop {
+            let b = *bytes.get(*pos)?;
+            *pos += 1;
+            if b == b'@' {
+                break;
+            }
+            if !(b'A'..=b'P').contains(&b) {
+                return None;
+            }
+            n = n.checked_mul(16)?.checked_add(u64::from(b - b'A'))?;
+        }
+    }
+    if negative {
+        (n <= (1 << 63)).then_some((n as i64).wrapping_neg())
+    } else {
+        i64::try_from(n).ok()
+    }
+}
+/// Decode an encoded literal while keeping the parser's scratch allocation reusable.
+pub fn encoded_literal(
+    input: &str,
+    pos: &mut usize,
+    bytes: &mut Vec<u8>,
+    arena: &mut Arena,
+) -> Option<Name> {
+    fn take(input: &[u8], pos: &mut usize) -> Option<u8> {
+        let b = *input.get(*pos)?;
+        *pos += 1;
+        Some(b)
+    }
+    let wide = match take(input.as_bytes(), pos)? {
+        b'0' => false,
+        b'1' => true,
+        _ => return None,
+    };
+    let size = encoded_number(input, pos)?;
+    if size <= 0 || (wide && size % 2 != 0) {
+        return None;
+    }
+    while take(input.as_bytes(), pos)? != b'@' {}
+    bytes.clear();
+    loop {
+        let mut b = take(input.as_bytes(), pos)?;
+        if b == b'@' {
+            break;
+        }
+        if b == b'?' {
+            b = take(input.as_bytes(), pos)?;
+            b = match b {
+                b'$' => {
+                    let a = take(input.as_bytes(), pos)?;
+                    let b = take(input.as_bytes(), pos)?;
+                    if !(b'A'..=b'P').contains(&a) || !(b'A'..=b'P').contains(&b) {
+                        return None;
+                    }
+                    (a - b'A') * 16 + (b - b'A')
+                }
+                b'0'..=b'9' => b",/\\:. \n\t'-"[usize::from(b - b'0')],
+                b'a'..=b'z' | b'A'..=b'Z' => b.wrapping_add(128),
+                _ => return None,
+            };
+        }
+        bytes.push(b);
+    }
+    literal(bytes, size, wide, arena)
+}
+
+#[inline]
+pub fn calling_convention(code: u8) -> &'static str {
+    match code {
+        b'A' | b'B' => "__cdecl",
+        b'C' | b'D' => "__pascal",
+        b'E' | b'F' => "__thiscall",
+        b'G' | b'H' => "__stdcall",
+        b'I' | b'J' => "__fastcall",
+        b'K' | b'L' => "",
+        b'M' | b'N' => "__clrcall",
+        b'O' | b'P' => "__eabi",
+        b'S' => "__attribute__((__swiftcall__))",
+        b'W' => "__attribute__((__swiftasynccall__))",
+        b'Q' => "__vectorcall",
+        _ => "",
+    }
+}

@@ -16,5 +16,8 @@ bald-llvm-lto-core = { path = "../bald-llvm-lto-core" }
 bald-llvm-lto-types = { path = "../bald-llvm-lto-types" }
 bald-sha256 = { path = "../bald-sha256" }
 
+[dev-dependencies]
+tempfile.workspace = true
+
 [lints]
 workspace = true

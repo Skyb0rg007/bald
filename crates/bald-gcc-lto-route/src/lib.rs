@@ -668,10 +668,13 @@ pub fn route_gcc_ltrans_makefile(contents: &str, critical: &str, others: &str) -
 /// mixed case; do the same, while retaining IR for an all-LTO partial link.
 #[doc(hidden)]
 pub fn route_gcc_relocatable_options(options: &str, has_regular: bool) -> Option<String> {
-    if !has_regular || options.contains("-flinker-output=") {
+    if options.contains("-flinker-output=") {
         return None;
     }
-    Some(format!("{options} '-flinker-output=nolto-rel'"))
+    Some(format!(
+        "{options} '-flinker-output={}'",
+        if has_regular { "nolto-rel" } else { "rel" }
+    ))
 }
 
 #[cfg(test)]
@@ -846,7 +849,10 @@ mod tests {
             route_gcc_relocatable_options("'-O2' '-flto'", true).as_deref(),
             Some("'-O2' '-flto' '-flinker-output=nolto-rel'")
         );
-        assert_eq!(route_gcc_relocatable_options("'-flto'", false), None);
+        assert_eq!(
+            route_gcc_relocatable_options("'-flto'", false).as_deref(),
+            Some("'-flto' '-flinker-output=rel'")
+        );
         assert_eq!(
             route_gcc_relocatable_options("'-flto' '-flinker-output=rel'", true),
             None

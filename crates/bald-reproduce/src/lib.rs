@@ -8,7 +8,7 @@ use std::path::{Component, Path, PathBuf};
 /// link's `--chroot` root, if any.
 struct Base<'a> {
     cwd: PathBuf,
-    chroot: Option<&'a Path>,
+    _chroot: Option<&'a Path>,
 }
 
 /// Convert a command-line file path into a traversal-free tar member path
@@ -26,27 +26,14 @@ fn stored_dir(path: &Path, base: &Base<'_>) -> String {
     stored(path, base, true)
 }
 
-fn stored(path: &Path, base: &Base<'_>, directory: bool) -> String {
+fn stored(path: &Path, base: &Base<'_>, _directory: bool) -> String {
     let candidate = if path.is_absolute() {
         path.to_owned()
     } else {
         base.cwd.join(path)
     };
-    // Preserve the filesystem-resolved identity (including symlinked parent
-    // directories) while the input still exists. A dependency may legitimately
-    // disappear after the link read it, so the safe lexical candidate is the
-    // deliberate fallback in that case. Under --chroot an absolute path is
-    // logical: the host's symlinks say nothing about it, so it stays lexical.
-    let canonical = match (directory, candidate.parent(), candidate.file_name()) {
-        (false, Some(parent), Some(name)) => {
-            std::fs::canonicalize(parent).map(|parent| parent.join(name))
-        }
-        _ => std::fs::canonicalize(&candidate),
-    };
-    let absolute = match canonical {
-        Ok(absolute) if !(path.is_absolute() && base.chroot.is_some()) => absolute,
-        _ => candidate,
-    };
+    // Linker scripts retain lexical absolute paths, including symlinked parents.
+    let absolute = candidate;
     let mut normalized = PathBuf::new();
     for component in absolute.components() {
         match component {
@@ -72,6 +59,13 @@ fn stored(path: &Path, base: &Base<'_>, directory: bool) -> String {
     bald_input_file_name::encode(&bytes[start..]).into_owned()
 }
 
+fn stored_library_dir(value: &str, base: &Base<'_>) -> String {
+    if value.starts_with('=') || value.starts_with("$SYSROOT") {
+        value.to_owned()
+    } else {
+        stored_dir(bald_input_file_name::path(value).as_ref(), base)
+    }
+}
 fn stored_search_path(value: &str, base: &Base<'_>) -> String {
     value
         .split(':')
@@ -126,6 +120,48 @@ pub fn write(
     let mut files = aux_files.to_vec();
     files.extend(dependencies);
     files.extend(binary_inputs.iter().map(|(_, source)| source.clone()));
+    let mut filelists = rustc_hash::FxHashMap::default();
+    for (i, arg) in argv.iter().enumerate() {
+        if *arg == "-filelist"
+            && let Some(spec) = argv.get(i + 1)
+        {
+            let entries = bald_args_macho::read_filelist(spec)
+                .with_context(|| format!("-filelist {spec}"))?;
+            let list = if Path::new(spec).is_file() {
+                *spec
+            } else {
+                spec.rsplit_once(',').map_or(*spec, |(path, _)| path)
+            };
+            files.push(list.into());
+            filelists.insert(*spec, entries);
+        }
+        let value = arg
+            .strip_prefix("--lto-sample-profile=")
+            .or_else(|| arg.strip_prefix("--lto-cs-profile-file="))
+            .or_else(|| arg.strip_prefix("--plugin-opt=sample-profile="))
+            .or_else(|| arg.strip_prefix("--plugin-opt=cs-profile-path="))
+            .or_else(|| {
+                (matches!(*arg, "--lto-sample-profile" | "--lto-cs-profile-file"))
+                    .then(|| argv.get(i + 1).copied())
+                    .flatten()
+            });
+        if let Some(value) = value {
+            files.push(bald_input_file_name::path(value).into_owned());
+        }
+        if pe
+            && let Some((flag, value)) = arg.split_once(':')
+            && ["natvis", "manifestinput", "stub", "order", "sectionlayout"]
+                .iter()
+                .any(|name| {
+                    flag.trim_start_matches(['/', '-'])
+                        .eq_ignore_ascii_case(name)
+                })
+        {
+            files.push(
+                bald_input_file_name::path(value.strip_prefix('@').unwrap_or(value)).into_owned(),
+            );
+        }
+    }
     let mut seen = rustc_hash::FxHashSet::default();
     files.retain(|f| f != output && seen.insert(f.clone()));
 
@@ -135,7 +171,7 @@ pub fn write(
     // changes while the archive is assembled.
     let base = Base {
         cwd: std::env::current_dir().context("cannot resolve paths for --reproduce")?,
-        chroot,
+        _chroot: chroot,
     };
     let rewritten: rustc_hash::FxHashMap<String, String> = files
         .iter()
@@ -218,6 +254,15 @@ pub fn write(
                     response.push(format!("/defaultlib:{path}"));
                 }
             }
+            continue;
+        }
+        if *arg == "-filelist" {
+            skip_reproduce_value = true;
+            continue;
+        }
+        if skip_reproduce_value && let Some(entries) = filelists.get(arg) {
+            skip_reproduce_value = false;
+            response.extend(entries.iter().map(|path| stored_path(path, &base)));
             continue;
         }
         if skip_reproduce_value {
@@ -327,16 +372,25 @@ pub fn write(
             && matches!(flag, "-rpath-link" | "--rpath-link")
         {
             format!("{flag}={}", stored_search_path(value, &base))
+        } else if let Some((flag, dir)) = arg.split_once('=')
+            && matches!(flag, "--sysroot" | "-sysroot")
+        {
+            format!(
+                "{flag}={}",
+                stored_dir(bald_input_file_name::path(dir).as_ref(), &base)
+            )
+        } else if let Some((flag, value)) = arg.rsplit_once('=')
+            && matches!(
+                flag,
+                "--plugin-opt=sample-profile" | "--plugin-opt=cs-profile-path"
+            )
+            && let Some(path) = rewritten.get(value)
+        {
+            format!("{flag}={path}")
         } else if let Some(dir) = arg.strip_prefix("-L").filter(|d| !d.is_empty()) {
-            format!(
-                "-L{}",
-                stored_dir(bald_input_file_name::path(dir).as_ref(), &base)
-            )
+            format!("-L{}", stored_library_dir(dir, &base))
         } else if let Some(dir) = arg.strip_prefix("--library-path=") {
-            format!(
-                "--library-path={}",
-                stored_dir(bald_input_file_name::path(dir).as_ref(), &base)
-            )
+            format!("--library-path={}", stored_library_dir(dir, &base))
         } else if let Some(replacement) = rewritten.get(*arg) {
             replacement.clone()
         } else if let Some((flag, value)) = arg.split_once('=')
@@ -362,6 +416,14 @@ pub fn write(
                     "{flag}:{}",
                     stored_dir(bald_input_file_name::path(value).as_ref(), &base)
                 )
+            } else if value.starts_with('@')
+                && ["order", "sectionlayout"].iter().any(|name| {
+                    flag.trim_start_matches(['/', '-'])
+                        .eq_ignore_ascii_case(name)
+                })
+                && let Some(replacement) = rewritten.get(&value[1..])
+            {
+                format!("{flag}:@{replacement}")
             } else if flag.starts_with(['/', '-'])
                 && let Some(replacement) = rewritten.get(value)
             {
@@ -391,9 +453,10 @@ pub fn write(
                     v
                 }
             }),
-            "-L" | "--library-path" => tokens
+            "--sysroot" | "-sysroot" => tokens
                 .next()
                 .map(|v| stored_dir(bald_input_file_name::path(&v).as_ref(), &base)),
+            "-L" | "--library-path" => tokens.next().map(|v| stored_library_dir(&v, &base)),
             _ => None,
         };
         fixed.push(token);
@@ -619,7 +682,7 @@ mod tests {
     fn stored_paths_are_absolute_relative_and_traversal_free() {
         let cwd = Base {
             cwd: std::env::current_dir().unwrap().join("build/work"),
-            chroot: None,
+            _chroot: None,
         };
         let stored = stored_path(Path::new("../lib/./object.o"), &cwd);
         assert!(stored.ends_with("build/lib/object.o"), "{stored}");
@@ -630,17 +693,17 @@ mod tests {
     fn stored_paths_do_not_require_the_input_to_exist() {
         let cwd = Base {
             cwd: std::env::current_dir().unwrap(),
-            chroot: None,
+            _chroot: None,
         };
         let stored = stored_path(Path::new("missing/../gone.o"), &cwd);
         assert!(stored.ends_with("gone.o"), "{stored}");
     }
 
     /// `-lfoo` finds `libfoo.a` even when it is a symbolic link, so the tar
-    /// stores it by that name, under the directory `-L` names.
+    /// stores it by that name, under the lexical directory `-L` names.
     #[cfg(unix)]
     #[test]
-    fn stored_files_keep_their_symlink_names_under_resolved_directories() {
+    fn stored_files_keep_their_symlink_names_under_lexical_directories() {
         let root = std::env::temp_dir().join(format!("bald-repro-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(root.join("real")).unwrap();
@@ -649,10 +712,10 @@ mod tests {
         std::os::unix::fs::symlink("real", root.join("lib")).unwrap();
         let base = Base {
             cwd: root.clone(),
-            chroot: None,
+            _chroot: None,
         };
         let dir = stored_dir(Path::new("lib"), &base);
-        assert!(dir.ends_with("/real"), "{dir}");
+        assert!(dir.ends_with("/lib"), "{dir}");
         assert_eq!(
             stored_path(Path::new("lib/libfoo.a"), &base),
             format!("{dir}/libfoo.a")

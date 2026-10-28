@@ -35,24 +35,31 @@ pub(crate) fn parse<const EXPORTS: bool>(
     text: &str,
     arch: Option<&str>,
     keep: &dyn Fn(&[u8]) -> bool,
+    implicit: bool,
 ) -> Result<MachoDylib> {
     let value = serde_json::from_str(text).context("invalid JSON")?;
-    parse_value::<EXPORTS, true>(value, arch, keep)
+    parse_value::<EXPORTS, true>(value, arch, keep, implicit)
 }
 
 pub(crate) fn parse_value<const EXPORTS: bool, const JSON: bool>(
     root: Value,
     arch: Option<&str>,
     keep: &dyn Fn(&[u8]) -> bool,
+    implicit: bool,
 ) -> Result<MachoDylib> {
     if root.get("tapi_tbd_version").and_then(Value::as_u64) != Some(5) {
         bail!("unsupported tapi_tbd_version");
     }
     let main = root.get("main_library").context("no main_library")?;
     // An entry without `targets` applies to every target of its library.
-    let entry_live = |entry: &Value| {
+    let entry_live = |entry: &Value, install: &str, implicit: bool| {
         if !JSON {
-            return entry.get("targets").is_none() || arch_matches(arch, strings(entry, "targets"));
+            return entry.get("targets").is_none()
+                || arch.is_none_or(|arch| {
+                    strings(entry, "targets").any(|target| {
+                        bald_macho_tbd_policy::target(arch, target, install, implicit)
+                    })
+                });
         }
         let Some(targets) = entry.get("targets").and_then(Value::as_array) else {
             return true;
@@ -63,7 +70,8 @@ pub(crate) fn parse_value<const EXPORTS: bool, const JSON: bool>(
         targets.iter().any(|target| {
             target.as_str().is_none_or(|target| {
                 arch.is_none_or(|arch| {
-                    target.contains('-') && bald_macho_tbd_syntax::matches_target(arch, target)
+                    target.contains('-')
+                        && bald_macho_tbd_policy::target(arch, target, install, implicit)
                 })
             })
         })
@@ -93,6 +101,8 @@ pub(crate) fn parse_value<const EXPORTS: bool, const JSON: bool>(
     let mut root_live = true;
     let inlined = entries(&root, "libraries");
     for (index, library) in std::iter::once(main).chain(inlined).enumerate() {
+        let install = bald_macho_tbd_json_schema::install_name(library).unwrap_or_default();
+        let implicit_here = implicit || index > 0;
         let (compatibility_version, current_version) = if index == 0 {
             (dylib.compatibility_version, dylib.current_version)
         } else {
@@ -116,6 +126,17 @@ pub(crate) fn parse_value<const EXPORTS: bool, const JSON: bool>(
                     )
                 })
         };
+        let live = live
+            || arch.is_some_and(|arch| {
+                entries(library, "target_info").any(|target| {
+                    target
+                        .get("target")
+                        .and_then(Value::as_str)
+                        .is_some_and(|target| {
+                            bald_macho_tbd_policy::target(arch, target, install, implicit_here)
+                        })
+                })
+            });
         if index == 0 {
             root_live = live;
         }
@@ -144,7 +165,9 @@ pub(crate) fn parse_value<const EXPORTS: bool, const JSON: bool>(
         }
         let edge_start = child_edges.len();
         if live {
-            for entry in entries(library, "reexported_libraries").filter(|e| entry_live(e)) {
+            for entry in entries(library, "reexported_libraries")
+                .filter(|e| entry_live(e, install, implicit_here))
+            {
                 let edges = if index == 0 {
                     &mut dylib.reexported
                 } else {
@@ -162,7 +185,7 @@ pub(crate) fn parse_value<const EXPORTS: bool, const JSON: bool>(
         }
         let lists =
             entries(library, "exported_symbols").chain(entries(library, "reexported_symbols"));
-        for entry in lists.filter(|e| entry_live(e)) {
+        for entry in lists.filter(|e| entry_live(e, install, implicit_here)) {
             for section in ["data", "text"]
                 .into_iter()
                 .filter_map(|key| entry.get(key))

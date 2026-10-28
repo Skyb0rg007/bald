@@ -8,6 +8,7 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-macho-tbd-policy = { path = "../bald-macho-tbd-policy" }
 bald-macho-tbd-json-schema = { path = "../bald-macho-tbd-json-schema" }
 bald-macho-export-trie = { path = "../bald-macho-export-trie" }
 bald-macho-tbd-syntax = { path = "../bald-macho-tbd-syntax" }

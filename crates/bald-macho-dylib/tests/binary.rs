@@ -160,7 +160,7 @@ fn empty_export_commands_are_authoritative_over_the_symbol_table() {
 
 #[test]
 fn declared_load_command_regions_are_checked_for_dylibs() {
-    for size in [0u32, 8, 24, u32::MAX] {
+    for size in [0u32, 8, u32::MAX] {
         let mut bytes = image(&trie(&[0, 42]));
         bytes[20..24].copy_from_slice(&size.to_le_bytes());
         assert!(
@@ -210,4 +210,11 @@ fn fixed_command_payloads_cannot_read_the_next_command() {
         bytes.extend_from_slice(&[0; 64]);
         assert!(parse_dylib_bytes("short-command", &bytes, CPU_TYPE_ARM64, None).is_err());
     }
+}
+
+#[test]
+fn trailing_load_command_padding_is_permitted() {
+    let mut bytes = image(&trie(&[0, 42]));
+    bytes[20..24].copy_from_slice(&24u32.to_le_bytes());
+    assert!(parse_dylib_bytes("padded", &bytes, CPU_TYPE_ARM64, None).is_ok());
 }

@@ -17,6 +17,7 @@ pub fn run_lto<'link>(
     request: &LoadRequest<'_, '_>,
     roots: &[&[u8]],
     phase: &mut dyn FnMut(&str),
+    autolink: &mut dyn FnMut(&mut LoadedState<'link>) -> Result<bool>,
 ) -> Result<()> {
     if state.bitcode.is_empty() && state.bitcode_members.is_empty() {
         return Ok(());
@@ -67,7 +68,7 @@ pub fn run_lto<'link>(
     mmap_input(input_context, lto.runtime().image())?;
 
     loop {
-        select_bitcode_archive_members(state, roots, &lto)?;
+        select_bitcode_archive_members(state, roots, &lto, request.options.objc_load)?;
         if let Some(error) = &unsupported_apple
             && state
                 .bitcode
@@ -75,6 +76,24 @@ pub fn run_lto<'link>(
                 .any(|input| bald_llvm_irsymtab::apple_producer(input.bytes()))
         {
             anyhow::bail!("{error}");
+        }
+        for module in &state.bitcode {
+            let text = std::str::from_utf8(module.linker_options(&lto)?)?;
+            let mut tokens = text.split_ascii_whitespace();
+            while let Some(option) = tokens.next() {
+                if option == "-framework" {
+                    if let Some(name) = tokens.next() {
+                        state
+                            .extra_linker_options
+                            .push(vec![option.to_owned(), name.to_owned()]);
+                    }
+                } else if option.starts_with("-l") {
+                    state.extra_linker_options.push(vec![option.to_owned()]);
+                }
+            }
+        }
+        if autolink(state)? {
+            continue;
         }
         let native_count = state.objects.len();
         if state.bitcode.is_empty() {
@@ -92,6 +111,7 @@ pub fn run_lto<'link>(
             }
             continue;
         }
+        let hidden = hidden_definitions(state, &lto)?;
         let bitcode_count = state.bitcode.len();
         let options = bald_llvm_lto_types::CompileOptions {
             threads: settings.threads.unwrap_or_else(rayon::current_num_threads),
@@ -201,10 +221,18 @@ pub fn run_lto<'link>(
             if let Some(path) = path {
                 state.lto_objects.push((path, generated));
             }
-            state.objects.push(
-                macho_input::parse_bytes(name, generated)
-                    .map_err(bald_error::Error::into_anyhow)?,
-            );
+            let mut object = macho_input::parse_bytes(name, generated)
+                .map_err(bald_error::Error::into_anyhow)?;
+            for index in 0..object.symbols.len() {
+                let symbol = &object.symbols[index];
+                if symbol.is_ext()
+                    && (symbol.is_defined_sect() || symbol.is_common() || symbol.is_absolute())
+                    && hidden.contains(object.sym_name(symbol))
+                {
+                    object.symbols[index].n_type |= bald_macho_types::N_PEXT;
+                }
+            }
+            state.objects.push(object);
         }
         let generated_end = state.objects.len();
         state.archive_members = extract_archive_members_cached(
@@ -216,7 +244,7 @@ pub fn run_lto<'link>(
             roots,
             None,
         )?;
-        select_bitcode_archive_members(state, roots, &lto)?;
+        select_bitcode_archive_members(state, roots, &lto, request.options.objc_load)?;
         if state.objects.len() == generated_end && state.bitcode.len() == bitcode_count {
             break;
         }
@@ -233,6 +261,7 @@ fn select_bitcode_archive_members(
     state: &mut LoadedState<'_>,
     roots: &[&[u8]],
     lto: &Session,
+    objc: bool,
 ) -> Result<()> {
     if state.bitcode_members.is_empty() {
         return Ok(());
@@ -279,6 +308,15 @@ fn select_bitcode_archive_members(
         .iter()
         .map(|(_, module)| intern_lto_module_symbols(&mut names, lto, module))
         .collect::<Result<_>>()?;
+    if objc {
+        for module in &symbols {
+            for &name in &module.defined {
+                if names[name].starts_with(b"_OBJC_CLASS_$_") {
+                    live.reference(name);
+                }
+            }
+        }
+    }
     let mut selected = vec![false; state.bitcode_members.len()];
     loop {
         let mut progress = false;
@@ -381,6 +419,12 @@ fn lto_preserve_set(
         preserve.push(intern_lto_name(&mut names, root)?);
     }
     for module in &state.bitcode {
+        let hidden = module.name().is_some_and(|name| {
+            state
+                .hidden_archives
+                .iter()
+                .any(|path| name.starts_with(&format!("{}(", path.display())))
+        });
         for (name, flags) in &module.metadata(lto)?.symbols {
             if matches!(flags & 0x700, 0x400 | 0x500) {
                 continue;
@@ -393,7 +437,10 @@ fn lto_preserve_set(
                 .unexported_symbols
                 .as_ref()
                 .is_some_and(|patterns| bald_macho_core::matches_compiled_pattern(name, patterns));
-            if request.relocatable || (exported && !matches!(flags & 0x3800, 0x800 | 0x1000)) {
+
+            if request.relocatable
+                || (exported && !hidden && !matches!(flags & 0x3800, 0x800 | 0x1000))
+            {
                 preserve.push(intern_lto_name(&mut names, name)?);
             }
         }
@@ -404,4 +451,36 @@ fn lto_preserve_set(
         names,
         ids: preserve,
     })
+}
+
+fn hidden_definitions(state: &LoadedState<'_>, lto: &Session) -> Result<FxHashSet<Vec<u8>>> {
+    let prefixes: Vec<_> = state
+        .hidden_archives
+        .iter()
+        .map(|p| format!("{}(", p.display()))
+        .collect();
+    if prefixes.is_empty() {
+        return Ok(FxHashSet::default());
+    }
+    let mut winners: rustc_hash::FxHashMap<&[u8], (u32, bool)> = Default::default();
+    for module in &state.bitcode {
+        let hidden = module
+            .name()
+            .is_some_and(|name| prefixes.iter().any(|p| name.starts_with(p)));
+        for (name, flags) in &module.metadata(lto)?.symbols {
+            let kind = flags & 0x700;
+            if matches!(kind, 0x400 | 0x500) {
+                continue;
+            }
+            let entry = winners.entry(name).or_insert((kind, hidden));
+            if (entry.0 == 0x300 && kind != 0x300) || (entry.0 == 0x200 && kind == 0x100) {
+                *entry = (kind, hidden);
+            }
+        }
+    }
+    Ok(winners
+        .into_iter()
+        .filter(|(_, (_, hidden))| *hidden)
+        .map(|(name, _)| name.to_vec())
+        .collect())
 }

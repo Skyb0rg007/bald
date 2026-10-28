@@ -6,13 +6,14 @@ use anyhow::{Context, Result};
 use bald_args_common::{Input, InputKind};
 use bald_dynamic::DsoRefKind;
 use bald_input::expand_inputs;
-use bald_input_load::{InputContext, mmap_input};
+use bald_input_load::InputContext;
 use bald_input_origin::archive_member_is_excluded;
 use bald_input_parse::{parse_object, parse_relocatable_lto_object};
 use bald_input_storage::LinkStorage;
 use bald_input_types::RawInput;
 use bald_link_lto_plugin::{
     BackendShape, OutputKind, PluginOptions, PluginSetup, Plugins, finish_plugin, load_plugins,
+    module_name,
 };
 use bald_lto::GeneratedInputs;
 use bald_lto_abi::{LDPK_COMMON, LDPK_DEF, LDPK_WEAKDEF};
@@ -171,7 +172,7 @@ fn integrate_generated<'link>(
     } = generated;
     let storage = input_context.storage();
     let parse_generated = |path: &PathBuf| -> Result<RawInput<'link>> {
-        let mut data = mmap_input(input_context, path)
+        let mut data = bald_input_load::mmap_host_input(input_context, path)
             .with_context(|| format!("reading LTO-generated object {}", path.display()))?;
         if !gcc_objects.contains(path)
             && let Some(rewritten) = redirect_wrapped_references(data, redirect_wrap)
@@ -304,9 +305,11 @@ fn claim_inputs<'link: 'names, 'names>(
     for wrapped in symbol_options.wrap {
         native.references.insert(wrapped.as_bytes());
         for name in [format!("__wrap_{wrapped}"), format!("__real_{wrapped}")] {
-            native
-                .references
-                .insert(storage.retain(name.into_bytes()).as_slice());
+            let name = storage.retain(name.into_bytes()).as_slice();
+            native.references.insert(name);
+            if name.starts_with(b"__real_") {
+                native.redefined.insert(name);
+            }
         }
     }
     for (_, target) in symbol_options.defsym_aliases {
@@ -335,7 +338,7 @@ fn claim_inputs<'link: 'names, 'names>(
         native.dynamic.extend(dso.defs.keys().copied());
         native.references.extend(dso_references(dso));
     }
-    let mut claim_names: FxHashMap<&str, usize> = FxHashMap::default();
+    let mut claim_names: FxHashMap<std::borrow::Cow<'_, str>, usize> = FxHashMap::default();
     for (index, unit) in raw.into_iter().enumerate() {
         let place = Place {
             index,
@@ -343,12 +346,13 @@ fn claim_inputs<'link: 'names, 'names>(
         };
         match unit {
             RawInput::Lto(unit) => {
-                let seen = claim_names.entry(unit.name).or_default();
+                let base_name = module_name(unit.name, unit.archive_name_len);
+                let seen = claim_names.entry(base_name.clone()).or_default();
                 *seen += 1;
                 let claim_name = if *seen == 1 {
-                    unit.name.to_owned()
+                    base_name.into_owned()
                 } else {
-                    format!("{}#{seen}", unit.name)
+                    format!("{base_name}#{seen}")
                 };
                 let mut claim = reconstructed
                     .as_mut()
@@ -678,6 +682,13 @@ pub fn run<'link: 'options, 'options>(
         libraries: Vec::new(),
         library_paths: Vec::new(),
     };
+    let has_regular = kept.iter().zip(&kept_positions).any(|(unit, &position)| {
+        matches!(unit, RawInput::Object(_))
+            || matches!(unit, RawInput::Member(_))
+                && selection
+                    .as_ref()
+                    .is_some_and(|selection| selection.live[position])
+    });
     let mut gcc_objects = FxHashSet::default();
     let count = plugins.len();
     let mut by_plugin: Vec<Vec<(usize, Vec<c_int>)>> = (0..count).map(|_| Vec::new()).collect();
@@ -697,11 +708,12 @@ pub fn run<'link: 'options, 'options>(
         let shape = BackendShape {
             claimed_units: values.len(),
             claimed_bytes,
+            has_regular,
         };
         let output = finish_plugin(
             &mut setup.plugin,
             values,
-            options.plugin.kind.is_final_executable(),
+            options.plugin.kind,
             shape,
             setup.gcc_wrapper.as_mut(),
         )?;

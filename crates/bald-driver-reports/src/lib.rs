@@ -133,12 +133,28 @@ fn write_reproduction(
             | bald_args_common::InputKind::Framework(_) => None,
         })
         .collect();
+    let mut replay_args: Vec<String> = argv.iter().map(|arg| (*arg).to_owned()).collect();
+    if args.pe.lld_link {
+        let mut directories = args.common.lib_dirs.clone();
+        if !args.pe.lld_mingw
+            && !args.pe.ignore_env
+            && let Some(lib) = std::env::var_os("LIB")
+        {
+            directories.extend(bald_input_file_name::split_paths(&lib, b';'));
+        }
+        replay_args.extend(
+            directories
+                .iter()
+                .map(|path| format!("/libpath:{}", bald_input_file_name::of_path(path))),
+        );
+    }
+    let argv: Vec<&str> = replay_args.iter().map(String::as_str).collect();
     bald_reproduce::write(
         path,
         &args.common.output,
         &args.common.aux_files,
         dependencies.iter().cloned(),
-        argv,
+        &argv,
         env!("CARGO_PKG_VERSION"),
         output_transaction,
         args.common.chroot.as_deref(),

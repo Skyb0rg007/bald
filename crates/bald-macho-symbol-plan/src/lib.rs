@@ -56,7 +56,16 @@ pub fn resolve(input: ResolveInputs<'_, '_>) -> Result<Plan> {
         || defined_symbols(objects, object_names, demangle),
         || weak_imports(objects, dylib_uses, import_ordinal, object_names),
     );
-    let (mut globals, weak) = globals?;
+    let (mut globals, mut weak) = globals?;
+    // Canonical aliases were chosen before liveness. A selected strong alias
+    // replaces an original weak definition just as an ordinary strong one does.
+    for (_, alias) in aliases {
+        if let Some(name) = names.find(alias.as_bytes())
+            && weak.remove(&name).is_some()
+        {
+            globals.remove(&name);
+        }
+    }
     let hidden_weak: FxHashSet<NameId> = (weak.into_iter())
         .filter_map(|(name, hidden)| hidden.then_some(name))
         .collect();
