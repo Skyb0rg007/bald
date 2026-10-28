@@ -11,7 +11,6 @@ use bald_resolve_types::{Definition, Resolution};
 #[derive(Clone, Copy)]
 pub struct GotLayout<'view, 'link> {
     arch: Arch,
-    lld: bool,
     ppc64_toc: u64,
     outsecs: &'view [OutputSection],
     got_sec: Option<OutputSectionId>,
@@ -39,7 +38,6 @@ impl<'view, 'link> GotLayout<'view, 'link> {
         let dynamic = relocation.dynamic.as_ref();
         Self {
             arch: relocation.arch,
-            lld: relocation.lld,
             ppc64_toc: relocation.ppc64_toc,
             outsecs: relocation.outsecs,
             got_sec,
