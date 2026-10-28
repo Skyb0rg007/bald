@@ -153,7 +153,7 @@ impl Session {
             adapter::Request {
                 options: &settings,
                 modules: &modules,
-                skipped: &settings.skipped,
+                skipped: &[],
                 output: tuning
                     .save_temps
                     .as_ref()

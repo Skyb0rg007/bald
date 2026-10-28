@@ -965,7 +965,7 @@ fn mingw_links_take_lto_cgo() {
 }
 
 /// lld-link 23 writes `/lto-obj-path:`'s object only for
-/// `/thinlto-index-only` (which Bald refuses): otherwise the option
+/// `/thinlto-index-only`: otherwise the option
 /// changes nothing, and writes no file, as in lld-link.
 #[test]
 fn lto_obj_path_changes_nothing_without_index_only() {

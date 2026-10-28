@@ -129,8 +129,6 @@ pub struct Options {
     pub emit_indexes: bool,
     pub emit_imports: bool,
     pub index_only: bool,
-    /// Lazy IR inputs excluded by the native archive resolver.
-    pub skipped: Vec<String>,
     pub linked_objects: Option<PathBuf>,
     pub prefix_replace: Option<String>,
     pub suffix_replace: Option<String>,

@@ -125,12 +125,11 @@ impl<'ctx, 'link> Lto<'ctx, 'link> {
     }
     /// What `/lldemit:llvm` or `/lldemit:asm` emitted, to write instead of
     /// linking an image.
-    pub fn take_emitted(&mut self) -> Result<Option<bald_pe_lto_support::emit::Files>> {
+    pub fn take_emitted(&mut self) -> Option<bald_pe_lto_support::emit::Files> {
         if bald_pe_lto_support::index_only(&self.tuning) && self.emitted.is_none() {
-            bald_pe_lto_support::empty_index(&self.tuning)?;
-            return Ok(Some(Vec::new()));
+            return Some(Vec::new());
         }
-        Ok(self.emitted.take())
+        self.emitted.take()
     }
     pub fn into_thin_paths(self) -> Vec<PathBuf> {
         self.thin_datas.into_keys().collect()
@@ -492,14 +491,7 @@ impl<'ctx, 'link> Lto<'ctx, 'link> {
             tuning: Some(&self.tuning),
         };
         let mut compilation = session.native_link(&modules, options).with_adapter_options(
-            bald_pe_lto_support::adapter(
-                &self.tuning,
-                self.comdats.force_multiple,
-                self.inputs
-                    .values()
-                    .filter(|input| !input.compiled)
-                    .map(|input| input.name.as_str()),
-            ),
+            bald_pe_lto_support::adapter(&self.tuning, self.comdats.force_multiple),
         );
         let worker = compilation.adapter(
             self.worker.as_deref(),
