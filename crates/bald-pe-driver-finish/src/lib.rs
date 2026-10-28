@@ -456,7 +456,8 @@ pub fn finish<'link>(
             pe_args.lld_link || ld_lld,
         ),
         stdcall: bald_pe_write_types::StdcallExports {
-            msvc: pe_args.lld_link,
+            msvc: pe_args.lld_link || ld_lld,
+            mingw: pe_args.stdcall.mingw || ld_lld,
             ..pe_args.stdcall
         },
         excluded_symbols,

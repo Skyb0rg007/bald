@@ -449,7 +449,10 @@ fn lto_preserve_set(
                 .is_some_and(|patterns| patterns.matches(name));
 
             if request.relocatable
-                || (exported && !hidden && !matches!(flags & 0x3800, 0x800 | 0x1000))
+                || (exported
+                    && !hidden
+                    && !matches!(flags & 0x3800, 0x800 | 0x1000)
+                    && (flags & 0x3800 != 0x2800 || exported_patterns.is_some()))
             {
                 preserve.push(intern_lto_name(&mut names, name)?);
             }

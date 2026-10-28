@@ -189,6 +189,16 @@ pub(crate) fn handle<'arg, I: Iterator<Item = &'arg str>>(
     if matches!(arg, "-ld_classic" | "-ld_new") && !state.macho.ld64_syntax {
         return Ok(false);
     }
+    if state.macho.ld64_syntax && arg.starts_with("-y") {
+        if arg == "-y" {
+            bald_args_values::required_value(argv, arg)?;
+        }
+        state
+            .macho
+            .warnings
+            .push("option -y is obsolete; ignored".into());
+        return Ok(true);
+    }
     if already(arg) {
         return Ok(true);
     }
@@ -261,8 +271,8 @@ pub(crate) fn handle<'arg, I: Iterator<Item = &'arg str>>(
         "-client_name" => macho.client_name = Some(value(name)?),
         // The install name of a dyld build (-dylinker), which Bald does not
         // make; ld64 ignores it for every other output.
-        "-dylinker_install_name" => drop(value(name)?),
         "-non_global_symbols_strip_list" | "-non_global_symbols_no_strip_list" => {
+            state.common.discard_locals = false;
             let keep = name == "-non_global_symbols_no_strip_list";
             let patterns = crate::read_pattern_list(state.common, name, &value(name)?, 19)?;
             if macho
@@ -371,8 +381,9 @@ pub(crate) fn reject_misread_prefix(arg: &str, ld64_syntax: bool) -> Result<()> 
         && bytes[0] == b'-'
         && matches!(
             bytes[1],
-            b'b' | b'm' | b'o' | b'e' | b'h' | b'z' | b'I' | b'u'
+            b'b' | b'm' | b'o' | b'e' | b'h' | b'z' | b'I' | b'u' | b'f' | b'R' | b'P' | b'y'
         )
+        && !matches!(arg, "-framework" | "-filelist" | "-force_load" | "-fork")
         && !KNOWN.iter().any(|known| arg.starts_with(known))
         && !arg.starts_with("-hash-style=")
     {

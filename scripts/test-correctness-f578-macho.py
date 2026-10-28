@@ -1,0 +1,115 @@
+#!/usr/bin/env python3
+"""Pinned native Mach-O output and option regressions for F578–F605."""
+import os
+from pathlib import Path
+import struct
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+from correctness_completion_support import macho
+from reference_lld import reference_lld
+
+BINARY = Path(sys.argv.pop(1)).resolve()
+
+class MachoCases(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory(prefix='bald-f578-macho-')
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name)
+        (self.root/'ld64.lld').symlink_to(BINARY)
+        (self.root/'libSystem.tbd').write_text('--- !tapi-tbd\ntbd-version: 4\ntargets: [ arm64-macos, x86_64-macos ]\ninstall-name: /usr/lib/libSystem.B.dylib\nexports:\n  - targets: [ arm64-macos, x86_64-macos ]\n    symbols: [ dyld_stub_binder, __tlv_bootstrap ]\n...\n')
+        self.env = dict(os.environ, BALD_CACHE='0', RAYON_NUM_THREADS='1')
+    def run_cmd(self, args, success=True):
+        result = subprocess.run(list(map(str,args)), cwd=self.root, env=self.env, capture_output=True, text=True, timeout=90)
+        self.assertEqual(result.returncode == 0, success, (args,result.stderr))
+        self.assertNotIn('panicked at',result.stderr)
+        return result
+    def obj(self, text, arch='arm64', name='a', debug=False):
+        path=self.root/(name+'.c');path.write_text(text)
+        self.run_cmd(['clang-18','-target',arch+'-apple-macos13','-O1',*(['-g'] if debug else []),'-c',path,'-o',path.with_suffix('.o')])
+        return path.with_suffix('.o')
+    def link(self, objects, flags=(), reference=False, success=True, arch='arm64'):
+        output=self.root/('ref' if reference else 'out')
+        self.run_cmd([reference_lld('ld64.lld') if reference else self.root/'ld64.lld','-arch',arch,'-platform_version','macos','13','13','-no_uuid','-L.', '-lSystem',*objects,*flags,'-o',output],success)
+        return output
+    def test_ordinary_strong_exports_are_preserved(self):
+        obj=self.obj('int public_data=7; int public_fn(void){return public_data;}')
+        for reference in [False,True]:
+            output=self.link([obj],['-dylib'],reference)
+            exports=self.run_cmd(['llvm-objdump','--macho','--exports-trie',output]).stdout
+            self.assertIn('_public_fn',exports); self.assertIn('_public_data',exports)
+    def test_f581_no_header_symbol_can_name_an_absent_text_section(self):
+        data=self.obj('int dd=5; int *pd=&dd;')
+        for flags in [('-dylib','-dead_strip'),('-bundle','-dead_strip','-no_exported_symbols')]:
+            for reference in [False,True]:
+                image=self.link([data],flags,reference)
+                self.run_cmd(['llvm-readobj','--symbols',image])
+                parsed=macho(image)
+                self.assertNotIn(('__TEXT','__text'),parsed['sections'])
+                for name in ['__mh_dylib_header','__mh_bundle_header']:
+                    if name in parsed['symbols']:
+                        kind,section,_,_=parsed['symbols'][name]
+                        self.assertEqual((kind&0xe,section),(2,0))
+    def test_f599_bundle_loader_requires_bundle_output(self):
+        obj=self.obj('int main(void){return 0;}')
+        loader=self.root/'loader'
+        shutil.copyfile(self.link([obj],['-export_dynamic'],reference=True),loader)
+        for flags in [('-dylib',),('-execute',)]:
+            for reference in [False,True]:
+                self.link([obj],[*flags,'-bundle_loader',loader],reference,False)
+        for reference in [False,True]:
+            self.link([obj],['-bundle','-bundle_loader',loader],reference)
+    def test_f600_foreign_joined_prefixes_are_errors(self):
+        obj=self.obj('int x;')
+        for option in ['-fooo','-fatal_warningsx','-R/opt/x','-Pfoo','-force_symbols_weak_list']:
+            for reference in [False,True]:
+                self.link([obj],['-dylib',option],reference,False)
+        for reference in [False,True]:
+            self.link([obj],['-dylib','-yfoo'],reference)
+        (self.root/'weak.txt').write_text('_x\n')
+        for option in ['-force_symbols_weak_list','-force_symbols_not_weak_list']:
+            for reference in [False,True]:
+                self.link([obj],['-dylib',option,'weak.txt'],reference)
+    def test_f605_final_output_and_dylinker_install_alias(self):
+        obj=self.obj('int x;')
+        for flags,expected in [(['-final_output','/f/g'],'/f/g'),(['-dylinker_install_name','/d'],'/d'),(['-final_output','/f/g','-install_name','/explicit'],'/explicit'),(['-install_name','/explicit','-final_output','/f/g'],'/explicit')]:
+            for reference in [False,True]:
+                image=macho(self.link([obj],['-dylib',*flags],reference))
+                command=next(data for kind,data in image['commands'] if kind==0xd)
+                offset=struct.unpack_from('<I',command,8)[0]
+                self.assertEqual(command[offset:].split(b'\0',1)[0].decode(),expected)
+    @staticmethod
+    def stabs(path):
+        data=path.read_bytes();at=32;result=[]
+        for _ in range(struct.unpack_from('<I',data,16)[0]):
+            kind,size=struct.unpack_from('<II',data,at)
+            if kind==2:
+                syms,count,strings=struct.unpack_from('<III',data,at+8)
+                for i in range(count):
+                    name,kind,_,_,_=struct.unpack_from('<IBBHQ',data,syms+16*i)
+                    if kind in [0x24,0x26]:result.append(data[strings+name:].split(b'\0',1)[0].decode())
+            at+=size
+        return result
+    def test_f597_local_list_overrides_x_and_drops_matching_stabs(self):
+        obj=self.obj('static int s=3; static __attribute__((noinline)) int sfn(int x){return x+s;} int main(int x){return sfn(x);}',debug=True)
+        (self.root/'locals.txt').write_text('_s\n_sfn\n')
+        for reference in [False,True]:
+            kept=self.link([obj],['-x','-non_global_symbols_no_strip_list','locals.txt'],reference)
+            self.assertIn('_sfn',macho(kept)['symbols'])
+            self.assertIn('_sfn',self.stabs(kept))
+            dropped=self.link([obj],['-non_global_symbols_strip_list','locals.txt'],reference)
+            self.assertNotIn('_sfn',macho(dropped)['symbols'])
+            self.assertNotIn('_sfn',self.stabs(dropped))
+            dropped=self.link([obj],['-non_global_symbols_no_strip_list','locals.txt','-x'],reference)
+            self.assertNotIn('_sfn',macho(dropped)['symbols'])
+    def test_f598_executable_own_weak_slots_coalesce(self):
+        for arch in ['arm64','x86_64']:
+            obj=self.obj('__attribute__((weak)) int wv=1; __attribute__((weak)) int wf(void){return 2;} int *pw=&wv; int(*pf)(void)=wf; int main(void){return *pw+pf();}',arch)
+            for reference in [False,True]:
+                output=self.link([obj],['-no_fixup_chains'],reference,arch=arch)
+                self.assertTrue(struct.unpack_from('<I',output.read_bytes(),24)[0]&0x10000)
+                weak=self.run_cmd(['llvm-objdump','--macho','--weak-bind',output]).stdout
+                self.assertIn('_wv',weak);self.assertIn('_wf',weak)
+if __name__=='__main__':unittest.main()

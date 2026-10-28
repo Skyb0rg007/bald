@@ -24,6 +24,8 @@ pub struct MachoArgs {
     pub compatibility_version: Option<u32>,
     pub current_version: Option<u32>,
     pub dependency_info: Option<PathBuf>,
+    /// The final universal output name, before the per-slice temporary path.
+    pub final_output: Option<String>,
     pub commons: Commons,
     pub sectcreate: Vec<(String, String, Vec<u8>)>,
     pub sectcreate_paths: Vec<PathBuf>,
@@ -206,6 +208,7 @@ impl Default for MachoArgs {
             compatibility_version: None,
             current_version: None,
             dependency_info: None,
+            final_output: None,
             commons: Commons::IgnoreDylibs,
             sectcreate: Vec::new(),
             sectcreate_paths: Vec::new(),

@@ -637,7 +637,7 @@ fn link_inner(
         entry,
         demangle: macho_args.demangle,
         platform_version: macho_args.platform_version,
-        install_name: soname,
+        install_name: soname.or(macho_args.final_output.as_deref()),
         // A non-PIE image is not slid, and so has no chained rebases.
         chained_fixups: !ld64.no_pie
             && !macho_args.preload

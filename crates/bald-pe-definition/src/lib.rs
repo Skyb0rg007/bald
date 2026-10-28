@@ -745,6 +745,9 @@ pub fn parse_module_definition(source: &str, data: &[u8], gnu: bool) -> Result<M
         let previous = std::mem::take(&mut exports);
         result.exports.extend(export_specs(source, &previous, gnu)?);
         if is_keyword(&tokens[0], "SECTIONS") || is_keyword(&tokens[0], "SEGMENTS") {
+            if !gnu {
+                bail!("{source}:{line_number}: unknown directive: {:?}", tokens[0]);
+            }
             (in_exports, in_sections) = (false, true);
             if tokens.len() > 1 {
                 result
