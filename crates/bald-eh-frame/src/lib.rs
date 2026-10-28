@@ -19,6 +19,8 @@ use rustc_hash::FxHashMap;
 use std::collections::hash_map::Entry;
 
 use bald_args_diagnostics::Diagnostics;
+use bald_eh_frame_read::augmentation::parse_cie;
+#[cfg(test)]
 use bald_eh_frame_read::augmentation::parse_cie_fde_enc;
 use bald_input_types::{FileId, FileRef, InputSectionId, ObjectFile, SymbolId};
 use bald_layout_placement::{DROPPED, EH_FRAME_SEC, Placement};
@@ -49,6 +51,17 @@ struct CieKey<'link> {
     relocs: Vec<(u64, GotTarget, i64)>,
 }
 
+fn cie_fragment(key: &CieKey<'_>, rec: &Rec) -> Result<FragKind> {
+    let relative_at = if rec.is_cie & 2 != 0 {
+        parse_cie(key.bytes, if rec.pc_enc == 0x1b { 4 } else { 8 })?
+            .absolute_at
+            .context("converted CIE lacks its absolute encoding")?
+    } else {
+        0
+    };
+    Ok(FragKind::Cie { relative_at })
+}
+
 /// One parsed record, in input order. Everything here is derivable from the
 /// section alone; anything needing cross-section state (CIE dedup, fragment
 /// index, output offset) is left to the fold in `collect`.
@@ -64,7 +77,7 @@ struct Rec {
     payload: u32,
     /// FDE pointer encoding, parsed once at its CIE.
     pc_enc: u8,
-    is_cie: bool,
+    is_cie: u8,
 }
 
 const _: [(); 16] = [(); std::mem::size_of::<Rec>()];
@@ -227,7 +240,7 @@ fn collect_parallel<'link>(
                 before_cies: Vec::new(),
             };
             for rec in recs {
-                if rec.is_cie {
+                if rec.is_cie != 0 {
                     counts.before_cies.push(counts.fdes);
                 } else {
                     counts.fdes += 1;
@@ -265,7 +278,7 @@ fn collect_parallel<'link>(
                 let mut firsts = FxHashMap::default();
                 for (offset, (recs, keys)) in part.iter().enumerate() {
                     let section = index * chunk + offset;
-                    for (ordinal, rec) in recs.iter().filter(|rec| rec.is_cie).enumerate() {
+                    for (ordinal, rec) in recs.iter().filter(|rec| rec.is_cie != 0).enumerate() {
                         firsts
                             .entry(cie_key(keys, rec)?)
                             .or_insert((section, ordinal));
@@ -287,7 +300,7 @@ fn collect_parallel<'link>(
         .enumerate()
         .map(|(section, (recs, keys))| -> Result<(Vec<usize>, u64)> {
             let (mut ordinals, mut bytes) = (Vec::new(), 0u64);
-            for (ordinal, rec) in recs.iter().filter(|rec| rec.is_cie).enumerate() {
+            for (ordinal, rec) in recs.iter().filter(|rec| rec.is_cie != 0).enumerate() {
                 if firsts[cie_key(keys, rec)?] == (section, ordinal) {
                     ordinals.push(ordinal);
                     bytes += u64::from(rec.len);
@@ -324,7 +337,7 @@ fn collect_parallel<'link>(
             let (ordinals, _) = &emitted[section];
             let cies = recs
                 .iter()
-                .filter(|rec| rec.is_cie)
+                .filter(|rec| rec.is_cie != 0)
                 .enumerate()
                 .map(|(ordinal, rec)| {
                     let emits = ordinals.binary_search(&ordinal).is_ok();
@@ -359,16 +372,16 @@ fn collect_parallel<'link>(
         .zip(sections)
         .zip(&parsed)
         .zip(&plans)
-        .map(|(((slot, &section), (recs, _)), plan)| -> Result<()> {
+        .map(|(((slot, &section), (recs, keys)), plan)| -> Result<()> {
             let (mut at, mut out_off, mut seen_cies) = (0usize, plan.out_off, 0usize);
             for rec in recs {
-                let kind = if rec.is_cie {
+                let kind = if rec.is_cie != 0 {
                     let (_, emits) = plan.cies[seen_cies];
                     seen_cies += 1;
                     if !emits {
                         continue;
                     }
-                    FragKind::Cie
+                    cie_fragment(&keys[rec.payload as usize], rec)?
                 } else {
                     // Only CIEs that precede an FDE can own it.
                     let cie = plan.cies[..seen_cies]
@@ -430,7 +443,7 @@ fn collect_serial<'link>(
         let mut keys: Vec<Option<CieKey<'link>>> = keys.into_iter().map(Some).collect();
         local_cies.clear();
         for rec in recs {
-            let kind = if rec.is_cie {
+            let kind = if rec.is_cie != 0 {
                 let key = keys
                     .get_mut(rec.payload as usize)
                     .and_then(Option::take)
@@ -443,9 +456,10 @@ fn collect_serial<'link>(
                     Entry::Vacant(e) => {
                         let idx = EhFrameFragmentId::try_from_usize(eh.frags.len())
                             .context("too many rebuilt .eh_frame records")?;
+                        let kind = cie_fragment(e.key(), &rec)?;
                         e.insert(idx);
                         local_cies.push(idx);
-                        FragKind::Cie
+                        kind
                     }
                 }
             } else {
@@ -578,7 +592,13 @@ fn parse_records<'link>(
 
         if cie_ptr == 0 {
             let absptr = if obj.elf32 { 4 } else { 8 };
-            let pc_enc = parse_cie_fde_enc(bytes, absptr)?;
+            let encoding = parse_cie(bytes, absptr)?;
+            let relative = policy.pic && !policy.lld && encoding.absolute_at.is_some();
+            let pc_enc = if relative {
+                if obj.elf32 { 0x1b } else { 0x1c }
+            } else {
+                encoding.fde
+            };
             // CIE: dedup by content + resolved relocation targets.
             let mut relocs = Vec::new();
             for r in record_relas {
@@ -600,7 +620,7 @@ fn parse_records<'link>(
                 len: record_len,
                 payload: key_index,
                 pc_enc,
-                is_cie: true,
+                is_cie: 1 | (u8::from(relative) << 1),
             });
             local_cies.insert(in_off, record_index);
             let info = (in_off, key_index, pc_enc);
@@ -666,7 +686,7 @@ fn parse_records<'link>(
                 len: record_len,
                 payload: cie_index,
                 pc_enc,
-                is_cie: false,
+                is_cie: 0,
             });
         }
     }
@@ -817,7 +837,7 @@ mod fragment_tests {
             len,
             payload: key,
             pc_enc: 0,
-            is_cie: true,
+            is_cie: 1,
         }
     }
 
@@ -827,7 +847,7 @@ mod fragment_tests {
             len,
             payload: cie_index,
             pc_enc,
-            is_cie: false,
+            is_cie: 0,
         }
     }
 
@@ -888,7 +908,7 @@ mod fragment_tests {
                 .iter()
                 .map(|frag| {
                     let cie = match frag.kind {
-                        FragKind::Cie => None,
+                        FragKind::Cie { .. } => None,
                         FragKind::Fde { cie, .. } => Some(cie.index()),
                     };
                     (frag.section.file().index(), frag.in_off, frag.out_off, cie)
@@ -917,7 +937,7 @@ mod fragment_tests {
                 .iter()
                 .map(|frag| {
                     let fde = match frag.kind {
-                        FragKind::Cie => None,
+                        FragKind::Cie { .. } => None,
                         FragKind::Fde { cie, pc_enc } => Some((cie.index(), pc_enc)),
                     };
                     (

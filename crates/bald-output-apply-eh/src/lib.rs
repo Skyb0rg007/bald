@@ -15,7 +15,7 @@ use bald_input_cache_types::FdeOutputSlot;
 use bald_input_types::{FileRef, InputSectionId, ObjectFile, SymbolValue};
 use bald_layout_merge_types::{FragMap, OutputSection, OutputSectionId};
 use bald_layout_placement::{MERGE_SEC, Placement};
-use bald_layout_script_types::{EhFrames, Frag};
+use bald_layout_script_types::{EhFrames, Frag, FragKind};
 use bald_layout_types::Layout;
 use bald_reloc_records::Relocations;
 use bald_reloc_scan::GF_DYNAMIC;
@@ -450,6 +450,12 @@ fn write_run<const BE: bool, const CLEAR_GAPS: bool>(
             .context(".eh_frame record exceeds its output run")?
             .copy_from_slice(bytes);
         let out = &mut *run;
+        if let FragKind::Cie {
+            relative_at: at @ 1..,
+        } = frag.kind
+        {
+            out[dst_off + at as usize] = if obj.elf32 { 0x1b } else { 0x1c };
+        }
 
         let values = &layout.values[frag.section.file().index()];
         let start = u64::from(frag.in_off);
@@ -481,7 +487,7 @@ fn write_run<const BE: bool, const CLEAR_GAPS: bool>(
             // .eh_frame carries the same handful of pointer relocations on every
             // target, but with per-arch type numbers (and the same number means
             // different things across arches), so classify by (arch, type).
-            let Some(kind) = eh_reloc_kind(layout.arch, rela.rtype()) else {
+            let Some(mut kind) = eh_reloc_kind(layout.arch, rela.rtype()) else {
                 return Err(bald_error::unsupported(format!(
                     "{}: unsupported relocation {} in .eh_frame",
                     obj.name,
@@ -536,8 +542,19 @@ fn write_run<const BE: bool, const CLEAR_GAPS: bool>(
             // The scan refused globals an absolute field cannot hold in a
             // PIC image, where nothing relocates .eh_frame; locals are left
             // to here, where every field is classified anyway.
-            if kind.absolute() && layout.pic && si < obj.first_global {
-                absolute_in_pic(layout.arch, obj, rela.rtype(), si)?;
+            if kind.absolute() && layout.pic {
+                let converted = rel == 8
+                    && matches!(frag.kind, FragKind::Fde { cie, .. }
+                    if matches!(layout.eh.frags[cie.index()].kind, FragKind::Cie { relative_at: 1.. }));
+                if converted {
+                    kind = if kind.width() == 8 {
+                        EhReloc::Pc64
+                    } else {
+                        EhReloc::PcWrap32
+                    };
+                } else if si < obj.first_global {
+                    absolute_in_pic(layout.arch, obj, rela.rtype(), si)?;
+                }
             }
             match kind {
                 EhReloc::Abs64 => write64(

@@ -586,7 +586,9 @@ pub struct Frag {
 
 #[derive(Clone, Copy)]
 pub enum FragKind {
-    Cie,
+    Cie {
+        relative_at: u32,
+    },
     Fde {
         /// Index into `EhFrames::frags` of the (deduplicated) owning CIE.
         cie: EhFrameFragmentId,
@@ -597,9 +599,7 @@ pub enum FragKind {
 
 #[derive(Clone, Default)]
 pub struct EhFrames {
-    /// Ordered by input section, then input offset.
     pub frags: Vec<Frag>,
-    /// Total output .eh_frame size (including the 4-byte terminator).
     pub size: u64,
     pub fde_count: usize,
     /// Where the records start in the output `.eh_frame`, which

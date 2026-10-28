@@ -143,7 +143,7 @@ impl Fixture {
                 (at, 24, index as u64 * 24)
             );
             let actual_owner = match frag.kind {
-                FragKind::Cie => None,
+                FragKind::Cie { .. } => None,
                 FragKind::Fde { cie, pc_enc } => {
                     assert_eq!(pc_enc, 0x1b);
                     Some(cie.index())

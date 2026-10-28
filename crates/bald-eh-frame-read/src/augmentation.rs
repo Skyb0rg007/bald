@@ -73,6 +73,15 @@ fn leb_error(error: Leb128Error, kind: &str, max: &str) -> anyhow::Error {
 /// Parse a CIE's augmentation data and return the FDE pointer encoding.
 /// `absptr` is the target's word size, which an absolute pointer occupies.
 pub fn parse_cie_fde_enc(cie_bytes: &[u8], absptr: usize) -> Result<u8> {
+    Ok(parse_cie(cie_bytes, absptr)?.fde)
+}
+
+pub struct CieEncoding {
+    pub fde: u8,
+    /// The explicit absolute R encoding byte, relative to the CIE record.
+    pub absolute_at: Option<u32>,
+}
+pub fn parse_cie(cie_bytes: &[u8], absptr: usize) -> Result<CieEncoding> {
     // Skip length (4) + CIE id (4).
     let body = cie_bytes
         .get(8..)
@@ -93,14 +102,16 @@ pub fn parse_cie_fde_enc(cie_bytes: &[u8], absptr: usize) -> Result<u8> {
         r.uleb()?;
     }
     let mut fde_enc = DW_EH_PE_ABSPTR;
+    let mut absolute_at = None;
     // Without the 'z' length prefix the data follows inline, as LLD reads it.
     let sized = aug.first() == Some(&b'z');
-    let mut augmentation = if sized {
+    let (mut augmentation, base) = if sized {
         let augmentation_len = usize::try_from(r.uleb()?)
             .context("eh_frame: augmentation data length exceeds usize")?;
-        Reader::new(r.bytes(augmentation_len)?)
+        let base = 8 + r.0.position();
+        (Reader::new(r.bytes(augmentation_len)?), base)
     } else {
-        r
+        (r, 8)
     };
     for &c in &aug[usize::from(sized)..] {
         match c {
@@ -111,7 +122,15 @@ pub fn parse_cie_fde_enc(cie_bytes: &[u8], absptr: usize) -> Result<u8> {
                 let enc = augmentation.u8()?;
                 augmentation.skip_encoded_ptr(enc, absptr)?; // personality pointer
             }
-            b'R' => fde_enc = augmentation.u8()?,
+            b'R' => {
+                let position = base + augmentation.0.position();
+                fde_enc = augmentation.u8()?;
+                absolute_at = if fde_enc == DW_EH_PE_ABSPTR {
+                    Some(u32::try_from(position).context("CIE augmentation offset exceeds u32")?)
+                } else {
+                    None
+                };
+            }
             b'S' | b'B' | b'G' => {}
             c => {
                 return Err(bald_error::unsupported(format!(
@@ -121,12 +140,33 @@ pub fn parse_cie_fde_enc(cie_bytes: &[u8], absptr: usize) -> Result<u8> {
             }
         }
     }
-    Ok(fde_enc)
+    Ok(CieEncoding {
+        fde: fde_enc,
+        absolute_at,
+    })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn absolute_encoding_site_tracks_sized_and_inline_augmentations() {
+        for sized in [false, true] {
+            let mut cie = vec![0; 8];
+            cie.extend_from_slice(if sized {
+                &[3, b'z', b'L', b'R', 0, 1, 0x78, 16, 2]
+            } else {
+                &[3, b'L', b'R', 0, 1, 0x78, 16]
+            });
+            cie.extend_from_slice(&[0xff, 0]);
+            let position = cie.len() - 1;
+            let encoding = parse_cie(&cie, 8).unwrap();
+            assert_eq!(encoding.fde, 0);
+            assert_eq!(encoding.absolute_at, Some(position as u32));
+            cie[position] = 0x1c;
+            assert!(parse_cie(&cie, 8).unwrap().absolute_at.is_none());
+        }
+    }
     #[test]
     fn rejects_leb128_values_wider_than_the_destination() {
         let mut unsigned = [0x80; 10];

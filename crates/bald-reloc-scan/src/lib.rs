@@ -174,11 +174,25 @@ pub fn scan_eh_frame_absolute(
     absolute: u32,
     imports: &mut Vec<(GlobalId, ImportKind)>,
 ) -> Result<()> {
+    let mut relative_fields = None;
     for rela in obj.relas_for(shndx)? {
         if rela.rtype() != absolute {
             continue;
         }
         let si = SymbolId::from_u32(rela.sym()).index();
+        if pic
+            && !common.lld
+            && bald_eh_frame_policy::converted_field(
+                obj,
+                shndx,
+                rela,
+                common.resolution,
+                common.resolution.file_globals[file_idx.index()],
+                &mut relative_fields,
+            )?
+        {
+            continue;
+        }
         if pic {
             return Err(bald_error::unsupported(format!(
                 "{}: an absolute pointer to `{}` in .eh_frame needs a dynamic relocation, which \
@@ -775,3 +789,4 @@ pub fn refuse_ifunc(object: &ObjectFile<'_>, symbol: usize, arch: &str) -> anyho
         object.sym_display_name(symbol)
     ))
 }
+pub mod import_filter;

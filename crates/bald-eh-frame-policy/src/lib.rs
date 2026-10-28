@@ -86,3 +86,42 @@ where
         seen.len(),
     ))
 }
+
+/// Called only for GNU PIC absolute fields. Decode this section once, lazily.
+pub fn converted_field(
+    object: &bald_input_types::ObjectFile<'_>,
+    section: usize,
+    relocation: bald_elf_abi::Rela,
+    resolution: &Resolution<'_>,
+    globals: &[bald_input_types::GlobalId],
+    fields: &mut Option<Vec<u64>>,
+) -> Result<bool> {
+    let symbol = relocation.sym() as usize;
+    let defined = if symbol < object.first_global {
+        object.sym_real_section(symbol).is_some()
+    } else {
+        globals
+            .get(symbol - object.first_global)
+            .is_some_and(|global| {
+                matches!(
+                    resolution.globals[global.index()].def,
+                    Definition::Section(_)
+                )
+            })
+    };
+    if !defined {
+        return Ok(false);
+    }
+    if fields.is_none() {
+        *fields = Some(bald_eh_frame_read::relative::pc_fields(
+            object.section_bytes(section)?,
+            if object.elf32 { 4 } else { 8 },
+            object.big_endian,
+        )?);
+    }
+    Ok(fields
+        .as_ref()
+        .unwrap()
+        .binary_search(&{ relocation.r_offset })
+        .is_ok())
+}

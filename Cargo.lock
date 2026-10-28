@@ -1239,6 +1239,8 @@ name = "bald-eh-frame-policy"
 version = "1.0.0"
 dependencies = [
  "anyhow",
+ "bald-eh-frame-read",
+ "bald-elf-abi",
  "bald-input-types",
  "bald-resolve-types",
  "rustc-hash",
@@ -12555,6 +12557,7 @@ version = "1.0.0"
 dependencies = [
  "anyhow",
  "bald-args-elf",
+ "bald-eh-frame-policy",
  "bald-elf-abi",
  "bald-elf-loongarch",
  "bald-elf-m68k",
@@ -12655,6 +12658,7 @@ name = "bald-reloc-scan-loop"
 version = "1.0.0"
 dependencies = [
  "anyhow",
+ "bald-eh-frame-policy",
  "bald-elf-abi",
  "bald-elf-types",
  "bald-error",

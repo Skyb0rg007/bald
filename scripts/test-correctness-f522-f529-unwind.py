@@ -28,6 +28,83 @@ class Unwind(Audit):
         self.assertEqual(data[0], 1)
         return row, data
 
+    def test_f522_gnu_pic_rewrites_same_width_absolute_fde_encoding(self):
+        for word in [4, 8]:
+            target = 'i386-linux-gnu' if word == 4 else 'x86_64-linux-gnu'
+            for binding in ['local', 'global', 'hidden']:
+                prefix = '.globl code\n' if binding != 'local' else ''
+                if binding == 'hidden': prefix += '.hidden code\n'
+                obj = self.obj('absolute', prefix + '.text\n.globl _start\n_start:\ncode: ret\n' + cie(word, 0) +
+                               fde('code', 'code', word), target)
+                for mode in ['executable', 'pie', 'shared']:
+                    flags = [*(['-m', 'elf_i386'] if word == 4 else []), '-e', '_start', '--eh-frame-hdr', *(['-pie'] if mode == 'pie' else ['-shared'] if mode == 'shared' else [])]
+                    for flavor in ['bald', 'ld.lld']:
+                        for reference in [True, False]:
+                            result, path = self.link(flavor, [obj], flags, reference=reference)
+                            expected = mode == 'executable' or flavor == 'bald'
+                            self.assertEqual(result.returncode == 0, expected,
+                                             (word, binding, mode, flavor, reference, result.stderr))
+                            if not expected: continue
+                            parsed, cies, records = frames(path)
+                            self.assertEqual(len(records), 1)
+                            encoding = cies[records[0]['cie']]['function_encoding']
+                            self.assertEqual(encoding, 0 if mode == 'executable' else 0x1b if word == 4 else 0x1c)
+                            self.assertEqual(records[0]['pc'], parsed.symbols()['code'][0], (word,binding,mode,flavor,reference,parsed.symbols()))
+                            self.assertEqual(records[0]['extent'], 1)
+                            check_header(parsed, records)
+                            dynamic = elf(path)['sections']
+                            for name in ['.rel.dyn', '.rela.dyn']:
+                                if name in dynamic:
+                                    row, data = dynamic[name]
+                                    fmt = '<II' if word == 4 else '<QQq'
+                                    for relocation in struct.iter_unpack(fmt, data):
+                                        self.assertEqual(relocation[1] & (0xff if word == 4 else 0xffffffff), 0,
+                                                         (word,binding,mode,flavor,reference,relocation))
+
+    def test_f522_native_exception_unwinds_through_converted_frame(self):
+        source = self.root / 'throw.cpp'
+        source.write_text('extern "C" void bridge(); extern "C" void bomb() { throw 7; }\n'
+                          'int main() { try { bridge(); } catch(int n) { return n == 7 ? 0 : 2; } return 1; }\n')
+        self.checked(['g++', '-fPIE', '-c', source, '-o', self.root / 'throw.o'])
+        bridge = self.obj('bridge', '.text\n.globl bridge\n.type bridge,@function\nbridge:\n'
+                          'push %rbp\nmov %rsp,%rbp\ncall bomb\npop %rbp\nret\n.Lbridge_end:\n' + cie(8, 0) +
+                          '.long .Lfde_end-.Lfde_body\n.Lfde_body: .long .-.Lcie\n'
+                          '.quad bridge\n.quad .Lbridge_end-bridge\n.uleb128 0\n'
+                          '.byte 0x41,0x0e,16,0x86,2,0x43,0x0d,6\n.balign 8\n.Lfde_end:\n'
+                          '.section .note.GNU-stack,"",@progbits\n')
+        (self.root / 'ld.bfd').symlink_to(self.binary)
+        for reference in [True, False]:
+            image = self.root / 'throw'
+            flags = [] if reference else ['-B' + str(self.root) + '/', '-Wl,--no-fork,--threads=1']
+            self.checked(['g++', '-fuse-ld=bfd', '-pie', *flags, self.root / 'throw.o', bridge,
+                          '-Wl,--eh-frame-hdr', '-o', image])
+            self.assertEqual(self.tool([image]).returncode, 0)
+            parsed, cies, records = frames(image)
+            address = parsed.symbols()['bridge'][0]
+            frame = next(record for record in records if record['pc'] == address)
+            self.assertEqual(cies[frame['cie']]['function_encoding'], 0x1c)
+            check_header(parsed, records)
+
+    def test_f522_parallel_rebuild_preserves_rewritten_cie_ownership(self):
+        count = 66000
+        obj = self.obj('large', '.text\n.globl _start\n_start:\n' +
+                       ''.join(f'f{i}: ret\n' for i in range(count)) + cie(8, 0) +
+                       ''.join(fde(str(i), f'f{i}', 8) for i in range(count)))
+        expected = None
+        for reference, threads in [(True, 1), (False, 1), (False, 4)]:
+            result, path = self.link('bald', [obj], ['-pie', '--eh-frame-hdr',
+                                     *([] if reference else [f'--threads={threads}'])], reference=reference)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            parsed, cies, records = frames(path)
+            self.assertEqual(len(records), count)
+            self.assertEqual(len(cies), 1)
+            self.assertEqual(next(iter(cies.values()))['function_encoding'], 0x1c)
+            check_header(parsed, records)
+            if not reference:
+                contents = parsed.section_bytes(parsed.sections['.eh_frame'])
+                if expected is None: expected = contents
+                else: self.assertEqual(contents, expected)
+
     def test_f528_resolves_global_targets_and_distinguishes_absolute_and_raw(self):
         code = self.obj('code', '.section .text.foo,"ax"\n.globl foo\nfoo: ret\n')
         for form in ['global', 'absolute', 'raw']:
