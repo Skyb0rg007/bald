@@ -52,10 +52,10 @@ const _: [(); std::mem::size_of::<(String, String, u64)>()] =
 pub enum CallGraphProfileSort {
     /// Leave the profile unused.
     None,
-    /// lld's default, Call-Chain Clustering (C³), which it names `hfsort`.
+    /// Call-Chain Clustering (C³), named `hfsort`; GNU-mode optional default.
     #[default]
     Hfsort,
-    /// lld's Cache-Directed Sort.
+    /// Cache-Directed Sort, the ld.lld personality's default.
     Cdsort,
 }
 
