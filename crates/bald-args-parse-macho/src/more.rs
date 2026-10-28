@@ -383,6 +383,7 @@ pub(crate) fn reject_misread_prefix(arg: &str, ld64_syntax: bool) -> Result<()> 
             bytes[1],
             b'b' | b'm' | b'o' | b'e' | b'h' | b'z' | b'I' | b'u' | b'f' | b'R' | b'P' | b'y'
         )
+        && !matches!(arg, "-framework" | "-filelist" | "-force_load" | "-fork")
         && !KNOWN.iter().any(|known| arg.starts_with(known))
         && !arg.starts_with("-hash-style=")
     {
