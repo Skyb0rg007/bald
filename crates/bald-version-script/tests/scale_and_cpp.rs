@@ -62,3 +62,18 @@ fn first_exact_node_wins_across_raw_cpp_and_both_scopes() {
         }
     }
 }
+
+#[test]
+fn default_symver_preserves_cpp_local_ties_with_exact_globals() {
+    for lld in [false, true] {
+        for global in ["_Z1fv", r#"extern "C++" { "f()"; }"#] {
+            let text = format!(r#"A {{ global: {global}; local: extern "C++" {{ "f()"; }}; }};"#);
+            let script = VersionScript::parse_with(&text, lld).unwrap();
+            assert_eq!(script.classify(b"_Z1fv"), Some(ExportVersion::Node(0)));
+            let mut script = script.with_default_version("D");
+            assert_eq!(script.classify(b"_Z1fv"), Some(ExportVersion::Node(1)));
+            script.append_text("B { global: another; };").unwrap();
+            assert_eq!(script.classify(b"_Z1fv"), Some(ExportVersion::Node(1)));
+        }
+    }
+}

@@ -352,6 +352,41 @@ class Scripts(Audit):
                     names=self.checked(['llvm-nm','--dynamic','--defined-only',file]).decode()
                     self.assertEqual('foo' in names,mode=='bald' or bool(node))
 
+    def test_F508_default_symver_preserves_cpp_local_ties(self):
+        self.input=self.obj('default_version','.globl _Z1fv\n.text\n_Z1fv: ret\n')
+        for global_pattern in ['_Z1fv','extern "C++" { "f()"; }']:
+            path=self.root/'version.map';path.write_text('A { global: '+global_pattern+'; local: extern "C++" { "f()"; }; };')
+            flags=['-shared','--default-symver','-soname','libversions.so','--version-script',path]
+            reference,expected=self.link('bald',[self.input],flags,output='reference',reference=True)
+            self.assertEqual(reference.returncode,0,reference.stderr.decode())
+            if REFERENCE_ONLY:continue
+            ordinary,image=self.link('bald',[self.input],flags,output='semantic')
+            self.assertEqual(ordinary.returncode,0,ordinary.stderr.decode())
+            for linked in [image,expected]:
+                names=self.checked(['llvm-nm','--dynamic','--defined-only',linked]).decode()
+                self.assertIn('_Z1fv@@A',names)
+            self.compare('bald',[self.input],flags)
+
+    def test_F674_anonymous_duplicate_diagnostics(self):
+        self.input=self.obj('diagnostics','.globl foo,_Z1fv\n.text\nfoo: ret\n_Z1fv: ret\n')
+        cases=['{ global: foo; local: foo; };','{ local: foo; global: foo; };','V1 { global: foo; local: foo; };','{ global: extern "C++" { "f()"; }; local: extern "C++" { "f()"; }; };','{ global: _Z1fv; local: extern "C++" { "f()"; }; };','{ global: extern "C++" { "f()"; }; local: _Z1fv; };']
+        warnings=lambda text:[line.split('warning: ',1)[1] for line in text.splitlines() if 'warning: ' in line]
+        for text in cases:
+            for strict in [True,False]:
+                with self.subTest(script=text,strict=strict):
+                    path=self.root/'version.map';path.write_text(text)
+                    flags=['-shared','--version-script',path,*([] if strict else ['--undefined-version'])]
+                    reference,_=self.link('ld.lld',[self.input],flags,output='reference',reference=True)
+                    self.assertEqual(reference.returncode,0,reference.stderr.decode())
+                    expected=warnings(reference.stderr.decode())
+                    self.assertEqual(len(expected),1)
+                    if REFERENCE_ONLY:continue
+                    ordinary,_=self.link('ld.lld',[self.input],flags,output='semantic')
+                    self.assertEqual(ordinary.returncode,0,ordinary.stderr.decode())
+                    self.assertEqual(warnings(ordinary.stderr.decode()),expected)
+                    _,retained=self.compare('ld.lld',[self.input],flags)
+                    self.assertEqual(warnings(retained),expected)
+
     def test_F675_dynamic_and_parent_grammar(self):
         for mode in ['bald','ld.lld']:
             for text, accepted in [('{ global: foo; };',mode=='ld.lld'), ('{ local: foo; };',False), ('{ foo; }; { _start; };',mode=='bald'), ('{};',mode=='ld.lld'), ('{};{foo;};',False)]:

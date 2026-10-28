@@ -20,6 +20,15 @@ fn missing(name: &[u8]) -> anyhow::Error {
     ))
 }
 
+fn anonymous_warning(diagnostics: Option<&bald_args_diagnostics::Diagnostics>, name: &[u8]) {
+    if let Some(diagnostics) = diagnostics {
+        diagnostics.warn(format_args!(
+            "attempt to reassign symbol '{}' of VER_NDX_LOCAL to VER_NDX_GLOBAL",
+            String::from_utf8_lossy(name)
+        ));
+    }
+}
+
 /// Does an ld.lld `local:` name with no plain definition find a versioned
 /// one? LLD looks for `name@NODE`, and for `name@@VER` under `name`.
 fn versioned_local(
@@ -52,6 +61,10 @@ pub fn check(
     // Duplicate exact assignments retain the first node in LLD, even with
     // --no-undefined-version. GNU requires a definition of each version.
     for (name, version, assigned) in script.exact_globals() {
+        if script.lld && version.is_none() && has(name) && script.classify(name).is_none() {
+            anonymous_warning(diagnostics, name);
+            continue;
+        }
         if script.lld && !assigned && has(name) {
             if let Some(diagnostics) = diagnostics {
                 diagnostics.warn(format_args!(
@@ -148,6 +161,14 @@ pub fn check(
                 continue;
             };
             let first = *first_cpp.entry(name).or_insert(index);
+            if script.lld
+                && node.name().is_none()
+                && all_cpp.contains(name)
+                && !assigned_cpp[index].contains(name)
+            {
+                anonymous_warning(diagnostics, name);
+                continue;
+            }
             if script.lld && first != index && all_cpp.contains(name) {
                 if let Some(diagnostics) = diagnostics {
                     diagnostics.warn(format_args!(
@@ -181,6 +202,7 @@ pub fn check(
                 // LLD assigns exact names in node order, warning about the
                 // later of a `global:` and a `local:` naming one symbol.
                 if let Some(global) = script.exact_global_node(name)
+                    && node.name().is_some()
                     && script.exact_local_node(name) == Some(index)
                     && has(name)
                     && let Some(diagnostics) = diagnostics

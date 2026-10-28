@@ -450,8 +450,9 @@ impl VersionScript {
     /// distinguishing the base version from a named script node; `None` if it
     /// is local/hidden.
     ///
-    /// Precedence follows ld: an exact `global:` match wins over any wildcard;
-    /// then exact `local:`; then non-catch-all global wildcards, non-catch-all
+    /// Exact matches choose the first node across raw/C++ names and scopes.
+    /// Globals win ties within named nodes; LLD anonymous nodes prefer locals.
+    /// Exact matches precede non-catch-all global wildcards, non-catch-all
     /// local wildcards, `global: *`, and finally `local: *`. For matching
     /// non-catch-all global wildcards, the last node wins; wildcard textual
     /// specificity is not considered.
@@ -577,6 +578,9 @@ impl VersionScript {
             .values_mut()
             .for_each(|node| *node += 1);
         self.exact_local.values_mut().for_each(|node| *node += 1);
+        self.exact_cpp_local
+            .values_mut()
+            .for_each(|node| *node += 1);
         self.default_node = Some(0);
         self
     }
@@ -891,7 +895,7 @@ mod tests {
         let classify = |count| script.classify_global(&vec![(); count], 0, b"anchor_7", false);
         for count in [8, 4095] {
             assert_eq!(classify(count), expected);
-            assert!(script.nodes[0].filters[0].has_shared_searcher() == false);
+            assert!(!script.nodes[0].filters[0].has_shared_searcher());
         }
         assert_eq!(classify(4096), expected);
         assert!(script.nodes[0].filters[0].has_shared_searcher());
