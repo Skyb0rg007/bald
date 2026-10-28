@@ -390,11 +390,11 @@ fn write_run<const BE: bool, const CLEAR_GAPS: bool, const REPLAY: bool>(
         osec,
         recording,
     } = *context;
+    let collect_fdes = REPLAY || layout.eh_hdr_sec.is_some();
     let mut written = if CLEAR_GAPS || REPLAY {
-        // Every fragment emits at most one FDE and one recorded slot. Bounded
-        // canonical runs need no geometric reallocations while rendering.
+        // Reserve rows only for a header or replay; recorded slots are independent.
         WrittenRun {
-            fdes: Vec::with_capacity(frags.len()),
+            fdes: Vec::with_capacity(if collect_fdes { frags.len() } else { 0 }),
             slots: if recording {
                 Vec::with_capacity(frags.len())
             } else {
@@ -663,7 +663,8 @@ fn write_run<const BE: bool, const CLEAR_GAPS: bool, const REPLAY: bool>(
                 }
             }
             // Omit deletion-empty programs; GNU also omits original empty ranges.
-            if !empty_fde
+            if collect_fdes
+                && !empty_fde
                 && (!covers_nothing || layout.eh.input == bald_eh_frame_policy::Input::Lld)
             {
                 written.fdes.push((pc, frag_addr));
@@ -769,9 +770,7 @@ pub fn write_eh_frame<'link>(
     let recording = cache::incremental_enabled(cache_session.read());
     let frags = &layout.eh.frags;
     let eh_out = &mut out[eh_start..eh_end];
-    // Records normally occupy ascending, disjoint output ranges. That lets
-    // fixed runs of records own disjoint slices of `.eh_frame`; anything
-    // else keeps the single serial run over the whole section.
+    // Ascending disjoint records permit parallel runs; irregular plans stay serial.
     let disjoint = frags.windows(2).all(|pair| {
         pair[0]
             .out_off
@@ -836,7 +835,8 @@ pub fn write_eh_frame<'link>(
             render(run)
         })
         .collect::<Vec<_>>();
-    let mut fde_table: Vec<(u64, u64)> = Vec::with_capacity(layout.eh.fde_count);
+    let header = layout.eh_hdr_sec.is_some();
+    let mut fde_table = Vec::with_capacity(if header { layout.eh.fde_count } else { 0 });
     let mut fde_slots: Vec<Vec<FdeOutputSlot>> = if recording {
         vec![Vec::new(); files.len()]
     } else {
@@ -844,7 +844,9 @@ pub fn write_eh_frame<'link>(
     };
     for result in results {
         let written = result?;
-        fde_table.extend(written.fdes);
+        if header {
+            fde_table.extend(written.fdes);
+        }
         for (file, slot) in written.slots {
             fde_slots[file].push(slot);
         }
@@ -860,8 +862,7 @@ pub fn write_eh_frame<'link>(
 
     bald_plt_unwind::write(out, layout.eh, osec, layout.outsecs, &mut fde_table)?;
 
-    // Header v1: pcrel frame pointer, udata4 count, datarel PC/FDE pairs.
-    // Wide tables promote pointers to sdata8; --no-eh-frame-hdr omits all of it.
+    // Header v1: frame pointer, count, PC/FDE pairs; wide pointers use sdata8.
     let Some(hdr_sec) = layout.eh_hdr_sec else {
         return Ok(());
     };
