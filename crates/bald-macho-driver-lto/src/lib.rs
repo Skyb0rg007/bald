@@ -61,7 +61,7 @@ pub fn run_lto<'link>(
         }
     }
     .ok_or_else(|| {
-        anyhow::anyhow!("this link has LLVM bitcode inputs but no LTO library; pass -lto_library")
+        anyhow::anyhow!("this link has LLVM bitcode inputs but no LTO library; pass --lto-library")
     })?;
     mmap_input(input_context, &library)?;
     let backend = [request.llvm_options, &settings.backend].concat();

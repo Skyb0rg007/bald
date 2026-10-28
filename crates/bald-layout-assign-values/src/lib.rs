@@ -16,38 +16,6 @@ use bald_resolve_types::{Definition, Global, Resolution, StrongReference};
 use bald_script_env::SectionRef;
 use bald_script_expr::eval::SymbolSection;
 use rustc_hash::{FxHashMap, FxHashSet};
-/// Locate an input .eh_frame label in its surviving record, the next record
-/// in input-section order, or the terminator (including crtbeginT's label).
-pub fn eh_frame_label(
-    layout: &PreparedLayout<'_>,
-    section: InputSectionId,
-    offset: u64,
-) -> Option<u64> {
-    let eh_sec = layout.synthetic.eh_sec?;
-    let eh = &layout.synthetic.eh;
-    // Every AArch64 and ARM object labels its .eh_frame with a `$d`
-    // mapping symbol, so a scan per label is quadratic in a large link.
-    let at = eh
-        .frags
-        .partition_point(|f| (f.section, u64::from(f.in_off)) < (section, offset));
-    // Exact record starts retain the existing lookup. An interior label
-    // belongs to the preceding record, not to the next record's header.
-    if offset != 0
-        && let Some(previous) = at.checked_sub(1).map(|index| &eh.frags[index])
-        && previous.section == section
-        && offset - u64::from(previous.in_off) < u64::from(previous.len)
-    {
-        return Some(
-            layout.sections.outsecs[eh_sec].addr + eh.base + previous.out_off + offset
-                - u64::from(previous.in_off),
-        );
-    }
-    let out_off = eh
-        .frags
-        .get(at)
-        .map_or(eh.size.saturating_sub(4), |f| f.out_off);
-    Some(layout.sections.outsecs[eh_sec].addr + eh.base + out_off)
-}
 #[derive(Clone, Copy)]
 pub struct GlobalOut<'link> {
     pub symbol: Sym,
@@ -239,6 +207,10 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
     fn linker_value(&self, mut name: &'a [u8]) -> Result<u64> {
         for _ in 0..=self.linker_aliases.len() {
             if let Some(&value) = self.symbols.script_syms.get(name) {
+                anyhow::ensure!(
+                    !(self.lld && name == b"_GLOBAL_OFFSET_TABLE_"),
+                    "cannot redefine linker defined symbol '_GLOBAL_OFFSET_TABLE_'"
+                );
                 return Ok(value);
             }
             match self.linker_aliases.iter().find(|(alias, _)| *alias == name) {
@@ -262,6 +234,7 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
             b"__ehdr_start" | b"__executable_start" | b"__dso_handle" => self.layout.image.base,
             b"_edata" | b"edata" => self.prep.file_backed_end,
             b"etext" | b"_etext" | b"__etext" => self.prep.exec_end,
+            b"__bss_start" if self.lld => self.array_bounds(b".bss").0,
             b"__bss_start" => self.prep.bss_start,
             b"_end" | b"end" => self.prep.image_end,
             b"_GLOBAL_OFFSET_TABLE_" => self.layout.synthetic.got_base,
@@ -483,12 +456,12 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
                 let value = if let Some((section, placement)) = placed
                     && placement.out_sec == EH_FRAME_SEC
                 {
-                    eh_frame_label(
-                        self.layout,
-                        InputSectionId::new(reference.file, section),
-                        symbol.st_value,
-                    )
-                    .context("unwind symbol has no output section")?
+                    self.layout
+                        .eh_frame_label(
+                            InputSectionId::new(reference.file, section),
+                            symbol.st_value,
+                        )
+                        .context("unwind symbol has no output section")?
                 } else {
                     section_sym_value(object, reference, placed, outsecs, merge, self.deletions)
                         .with_context(|| {
@@ -712,6 +685,17 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
                         canonical = !dynamic.metadata.shared
                             && dynamic.metadata.canonical_plts.contains(&global_id);
                         if canonical || (!self.lld && dynamic.metadata.arch == Arch::X86_64) {
+                            let address = if canonical
+                                && matches!(dynamic.metadata.arch, Arch::Ppc64 | Arch::Ppc64Be)
+                            {
+                                // A function pointer may arrive with another module's TOC.
+                                address
+                                    + bald_elf_ppc64::plt_notoc_shift(
+                                        dynamic.metadata.plt_syms.len() as u64,
+                                    )
+                            } else {
+                                address
+                            };
                             global.value = SymbolValue::resolved(address);
                         }
                     } else if let Some(copy) = dynamic
@@ -803,6 +787,15 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
                             symbol_section(self.prep.sec_shndx.get(s.index()).copied().unwrap_or(0))
                         })
                         .unwrap_or((SHN_ABS, 0))
+                } else if self.lld
+                    && global.name == b"__bss_start"
+                    && !self.symbols.script_syms.contains_key(global.name)
+                {
+                    self.symbols
+                        .by_name
+                        .get(b".bss".as_slice())
+                        .and_then(|section| self.prep.sec_shndx.get(section.index()).copied())
+                        .map_or((SHN_ABS, 0), symbol_section)
                 } else if toc && !self.symbols.script_syms.contains_key(global.name) {
                     self.layout
                         .sections

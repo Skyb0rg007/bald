@@ -59,6 +59,7 @@ pub fn write_plt(
     sections: PltSections<'_>,
 ) {
     let PltSections {
+        canonical_plts: _,
         plt,
         got_plt,
         rela_plt,

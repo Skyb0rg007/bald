@@ -136,14 +136,14 @@ pub(super) fn configure_dynamic_sections(
             retpoline: opts.retpoline_plt,
             bind_now: opts.bind_now,
             pic: opts.shared || opts.pie,
+            arm_got: opts.arch.is_arm() && !opts.lld,
         },
     );
     let reserved_got_plt = if plt.sections.is_none()
-        && (!got.entries.is_empty() || resolution.lookup(b"_GLOBAL_OFFSET_TABLE_").is_some())
+        && (resolution.lookup(b"_GLOBAL_OFFSET_TABLE_").is_some()
+            || plan.script.is_some() && !got.entries.is_empty())
     {
-        plan.script.and_then(|script| {
-            bald_layout_dyn_plt::configure_reserved_got_plt(outsecs, opts.arch, script)
-        })
+        bald_layout_dyn_plt::configure_reserved_got_plt(outsecs, opts.arch, plan.script)
     } else {
         None
     };

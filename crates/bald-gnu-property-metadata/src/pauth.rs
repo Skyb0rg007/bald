@@ -1,5 +1,5 @@
 //! AArch64 PAuth ABI core information: an exact platform/schema pair.
-use anyhow::{Result, bail};
+use anyhow::Result;
 use bald_args_diagnostics::Diagnostics;
 use bald_args_elf::CetReport;
 use bald_layout_records::GnuProperty;
@@ -72,7 +72,9 @@ pub fn merge<'a>(
         }
     }
     if !errors.is_empty() {
-        bail!("{}", diagnostics.apply_error_limit(errors).join("\n"));
+        return Err(bald_error::implementation::message(
+            diagnostics.apply_error_limit(errors).join("\n"),
+        ));
     }
     Ok(Some(core))
 }
@@ -93,7 +95,9 @@ pub fn reconcile(note: Option<CoreInfo>, attributes: Option<CoreInfo>) -> Result
     if let (Some(note), Some(attributes)) = (note, attributes)
         && note != attributes
     {
-        bail!("GNU properties and build attributes have conflicting AArch64 PAuth data");
+        return Err(bald_error::implementation::literal(
+            "GNU properties and build attributes have conflicting AArch64 PAuth data",
+        ));
     }
     Ok(note.or(attributes))
 }

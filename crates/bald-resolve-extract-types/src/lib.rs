@@ -233,6 +233,15 @@ impl DefinitionRoutes {
     }
 }
 
+/// Initial live mask: regular inputs are eager, archive members remain lazy.
+pub fn eager_inputs<'link, T: ExtractionInput<'link>>(files: &[T]) -> Vec<bool> {
+    let member = |view| matches!(view, ExtractionView::Summary { lazy: true, .. });
+    files
+        .iter()
+        .map(|file| !member(file.extraction_view()))
+        .collect()
+}
+
 #[cfg(test)]
 mod route_tests {
     use super::*;

@@ -417,12 +417,10 @@ fn classify_executable(candidate: ImportCandidate<'_>, policy: ImportPolicy<'_>)
             );
         }
         Ok(Slot::Copy)
-    } else if arch.is_ppc64() || (pointers && !candidate.flags.direct()) {
-        // A ppc64 PLT stub is no function's address: it saves r2 for a caller
-        // that reloads it, and reads the target through this module's TOC. An
-        // address-taking reference gets a symbolic relocation instead, and
-        // so does a ppc32 `.got2` word; only an address built from halves
-        // (non-PIC code) needs a canonical entry there.
+    } else if arch == Arch::Ppc64V1 || (pointers && !candidate.flags.direct()) {
+        // ELFv1 function pointers are descriptors, not call stubs. Other
+        // PowerPC writable pointer words remain loader-bound; read-only
+        // direct ELFv2 references use the TOC-independent canonical twin.
         Ok(if candidate.flags.plt_call() {
             Slot::Plt { canonical: false }
         } else {

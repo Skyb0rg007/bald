@@ -150,6 +150,9 @@ const fn build_rclass(
         let class = classes[R_X86_64_32 as usize];
         classes[R_X86_64_32 as usize] =
             (class & !(RC_PIE_ABS | RK_MASK << RK_SHIFT)) | RC_ABS64 | (RK_ABSREF << RK_SHIFT);
+        // BFD accepts signed narrow fields but leaves their link-time value:
+        // its reserved dynamic slot is R_NONE, not a loader-bound R_32S.
+        classes[R_X86_64_32S as usize] = RC_KNOWN | if symbols { RC_SYMBOL } else { 0 };
     }
     classes
 }
@@ -272,16 +275,6 @@ impl RelocScan for X86<'_> {
                     out.import(global, ImportKind::Direct);
                 }
                 return Ok(0);
-            }
-            // Bound by the loader, it would take a symbolic 32-bit record.
-            if s.rtype() == R_X86_64_32 && class & RC_ABS64 != 0 {
-                bail!(
-                    "{}: R_X86_64_32 against interposable `{}` under -z noreloc-overflow \
-                     would need a symbolic 32-bit dynamic relocation, which bald does not \
-                     write",
-                    s.cx.obj.name,
-                    symbol_name(s.cx.obj, s.rela)
-                );
             }
             match kind {
                 // Nothing could carry it out: the loader may bind the name

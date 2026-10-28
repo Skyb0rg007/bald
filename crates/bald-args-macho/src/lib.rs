@@ -173,6 +173,8 @@ pub struct MachoArgs {
     pub export_dynamic: bool,
     /// `--deduplicate-strings` / `--no-deduplicate-strings`, when given.
     pub deduplicate_strings: Option<bool>,
+    /// Keep Objective-C literal namespaces separate rather than merge into __cstring.
+    pub separate_cstring_literals: bool,
     /// `-image_base` / `-seg1addr`: the preferred load address.
     pub image_base: Option<u64>,
     /// `-no_weak_imports`: a weak import is an error.
@@ -295,6 +297,7 @@ impl Default for MachoArgs {
             print_dylib_search: false,
             export_dynamic: false,
             deduplicate_strings: None,
+            separate_cstring_literals: false,
             image_base: None,
             no_weak_imports: false,
             no_inits: false,

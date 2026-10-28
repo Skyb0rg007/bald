@@ -39,7 +39,11 @@ pub(crate) fn apply(dst: &mut [u8], input: ApplyInput<'_, '_>, kind: Kind) -> Re
             write64_at_off(dst, off, s.wrapping_add(a).wrapping_sub(p) as u64)
         },
         Kind::Absolute32 => {
-            let v = s.wrapping_add(a);
+            let v = if layout.symbolic_rela_word(obj, resolution, job, sym_idx) {
+                0
+            } else {
+                s.wrapping_add(a)
+            };
             if v as u64 > u32::MAX as u64 {
                 return Err(reloc_err(
                     obj,

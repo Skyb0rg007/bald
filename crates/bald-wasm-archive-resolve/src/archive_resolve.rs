@@ -510,6 +510,7 @@ pub fn run<'ctx, 'a>(input: ResolvedInputs<'ctx, 'a>) -> Result<Option<Resolved<
                     || !opts.trace_symbols.is_empty())
                     && let Some(order) = wasm_ld_order(Reorder {
                         report_order: &mut report_order,
+                        extraction_rows: &mut extraction_rows,
                         lazy: &lazy,
                         opts,
                         objects: &mut objects,
@@ -614,6 +615,7 @@ pub fn run<'ctx, 'a>(input: ResolvedInputs<'ctx, 'a>) -> Result<Option<Resolved<
     }))
 }
 struct Reorder<'x, 'a> {
+    extraction_rows: &'x mut Vec<bald_wasm_why_replay::Row>,
     report_order: &'x mut Vec<(usize, Option<usize>)>,
     lazy: &'x [Lazy<'a>],
     opts: &'x Options,
@@ -753,7 +755,7 @@ fn replay(
     }
     bald_wasm_load_order::reuse::order(
         &load_order::Input {
-            trace: opts.input_trace.is_some(),
+            trace: opts.input_trace.is_some() || opts.why_extract.is_some(),
             eager,
             positions,
             definitions,
@@ -808,6 +810,7 @@ fn first_met(sources: Sources<'_, '_>) -> (HashMap<String, Option<usize>>, load_
 /// changed.
 fn wasm_ld_order(input: Reorder<'_, '_>) -> Option<Vec<usize>> {
     let Reorder {
+        extraction_rows,
         report_order,
         lazy,
         opts,
@@ -864,6 +867,22 @@ fn wasm_ld_order(input: Reorder<'_, '_>) -> Option<Vec<usize>> {
         }
     }
     bald_wasm_reports::trace::replay(opts, &order.trace, objects, &lto.named_inputs(), lazy);
+    if opts.why_extract.is_some() {
+        bald_wasm_why_replay::rewrite(
+            bald_wasm_why_replay::Input {
+                opts,
+                events: &order.trace,
+                selected: &order.extractions,
+                symbol: &|id| names.get(id),
+                objects,
+                bitcode: &lto.named_inputs(),
+                lazy,
+                members,
+                bitcode_members,
+            },
+            extraction_rows,
+        );
+    }
     *report_order = order.extractions;
     // Bitcode is compiled by now, its generated objects defining its names.
     *unreached = (order.unreached.into_iter())

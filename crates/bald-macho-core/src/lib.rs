@@ -266,6 +266,7 @@ pub struct HeaderOptions {
     pub export_dynamic: bool,
     /// `--deduplicate-strings` / `--no-deduplicate-strings`, when given.
     pub deduplicate_strings: Option<bool>,
+    pub separate_cstring_literals: bool,
     /// `-non_global_symbols_(no_)strip_list`: (keep the matches, patterns).
     pub local_symbols: Option<(bool, Vec<BytePattern>)>,
 }

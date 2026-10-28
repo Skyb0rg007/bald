@@ -544,7 +544,7 @@ pub fn prepare<'link>(
         .script
         .filter(|script| !opts.lld && script.insert().is_some());
     let (segments, one_segment) = match ordered {
-        Some(_) => (Vec::new(), false),
+        Some(_) => (Vec::new(), opts.magic != Magic::Normal),
         None => build_load_segments(
             diagnostics,
             &outsecs,
@@ -677,7 +677,7 @@ pub fn prepare<'link>(
         bald_elf_section_contracts::validate_image_base(&outsecs, &order, requested_image_base)?;
     }
     let got_addr = got_sec.map(|section| outsecs[section].addr).unwrap_or(0);
-    let got_base = if matches!(arch, Arch::X86 | Arch::X86_64) {
+    let got_base = if matches!(arch, Arch::X86 | Arch::X86_64) || arch.is_sh4() {
         dyn_info
             .as_ref()
             .and_then(|d| {

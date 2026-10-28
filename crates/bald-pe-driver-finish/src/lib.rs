@@ -149,7 +149,6 @@ pub fn finish<'link>(
             object.keep_dwarf();
         }
     }
-    lld_options::discard_sections(&mut objects, &pe_args.discard_sections);
     if !pe_args.lld_link && !ld_lld {
         for object in &mut objects {
             let machine = object.header.machine;
@@ -168,6 +167,26 @@ pub fn finish<'link>(
         .or(pe_args.machine)
         .unwrap_or(bald_coff_types::IMAGE_FILE_MACHINE_AMD64);
     let i386 = machine == bald_coff_types::IMAGE_FILE_MACHINE_I386;
+    if (pe_args.lld_link || ld_lld) && !request.wrap.is_empty() {
+        for bytes in bald_pe_command_symbols::import_wrap::objects(
+            &objects,
+            imports.iter().map(|import| import.name.as_slice()),
+            request.wrap,
+            machine,
+        )? {
+            let bytes = input_context.storage().retain(bytes);
+            objects.push(coff::CoffObject::parse("<wrap import>", bytes)?);
+        }
+    }
+    if (pe_args.lld_link || ld_lld) && !auto_import_names.is_empty() {
+        let aliases =
+            bald_pe_driver_extract::auto_import::refptr_aliases(&mut objects, &auto_import_names);
+        if !aliases.is_empty() {
+            let bytes = bald_pe_driver_extract::auto_import::object(machine, &aliases)?;
+            let bytes = input_context.storage().retain(bytes);
+            objects.push(coff::CoffObject::parse("<auto-import refptr>", bytes)?);
+        }
+    }
     // GNU ld's own naming, where these change nothing, is all Bald has:
     // i386 C names with a leading underscore, other machines' without.
     if let Some(underscore) = pe_args.leading_underscore

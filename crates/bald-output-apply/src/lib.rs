@@ -449,6 +449,9 @@ fn apply_relocations_loop<
                 }
             } else {
                 bald_output_apply_routing::discarded_target(obj, shndx, sym_idx, rela.r_offset)?;
+                if bald_output_apply_routing::opd_tombstone(obj, shndx) {
+                    a = 0;
+                }
             }
         }
         if tls_offsets && tls::absolute(layout.arch, rtype) {

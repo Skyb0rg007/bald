@@ -1,5 +1,5 @@
 //! Address-dependent AUTH RELR planning and joined output edits.
-use anyhow::{Context, Result, ensure};
+use anyhow::Result;
 use bald_aarch64_auth_relr::{Hints, State, packable};
 use bald_aarch64_pauth::{R_AARCH64_AUTH_RELATIVE, SHT_AARCH64_AUTH_RELR};
 use bald_aarch64_pauth_got::{DynamicGot, write_dynamic};
@@ -33,18 +33,18 @@ pub fn configure(
         ..State::default()
     };
     if hints.packed != 0 {
-        let rela = dynamic
-            .layout
-            .rela_dyn_sec
-            .context("AUTH RELR has no RELA source table")?;
+        let rela = dynamic.layout.rela_dyn_sec.ok_or_else(|| {
+            bald_error::implementation::missing("AUTH RELR has no RELA source table")
+        })?;
         let removed = hints
             .packed
             .checked_mul(24)
-            .context("AUTH RELR count overflows")?;
-        ensure!(
-            removed <= outputs.secs[rela].size,
-            "AUTH RELR exceeds the RELA source table"
-        );
+            .ok_or_else(|| bald_error::implementation::missing("AUTH RELR count overflows"))?;
+        if removed > outputs.secs[rela].size {
+            return Err(bald_error::implementation::literal(
+                "AUTH RELR exceeds the RELA source table",
+            ));
+        }
         outputs.secs[rela].size -= removed;
         if outputs.secs[rela].size == 0 {
             dynamic.layout.rela_dyn_sec = None;
@@ -54,7 +54,9 @@ pub fn configure(
                 .layout
                 .android_reloc_count
                 .checked_sub(hints.packed)
-                .context("AUTH RELR exceeds packed relocation count")?;
+                .ok_or_else(|| {
+                    bald_error::implementation::missing("AUTH RELR exceeds packed relocation count")
+                })?;
         }
     }
     if hints.bytes != 0 {
@@ -177,10 +179,12 @@ pub fn plan<'link>(
 
 fn write_word(output: &mut [u8], at: u64, value: u64, big: bool) -> Result<()> {
     let at = usize::try_from(at)?;
-    let end = at.checked_add(8).context("AUTH output word overflows")?;
+    let end = at
+        .checked_add(8)
+        .ok_or_else(|| bald_error::implementation::missing("AUTH output word overflows"))?;
     let bytes = output
         .get_mut(at..end)
-        .context("AUTH output word exceeds the image")?;
+        .ok_or_else(|| bald_error::implementation::missing("AUTH output word exceeds the image"))?;
     bytes.copy_from_slice(&if big {
         value.to_be_bytes()
     } else {
@@ -208,11 +212,15 @@ pub fn patch_and_write<'link>(
     };
     let big = layout.target.arch.big_endian();
     let section = &layout.sections.outsecs[section];
-    let words = state.words.as_ref().context("AUTH RELR was not settled")?;
-    ensure!(
-        words.len() as u64 * 8 <= section.size,
-        "AUTH RELR exceeds its section"
-    );
+    let words = state
+        .words
+        .as_ref()
+        .ok_or_else(|| bald_error::implementation::missing("AUTH RELR was not settled"))?;
+    if words.len() as u64 * 8 > section.size {
+        return Err(bald_error::implementation::literal(
+            "AUTH RELR exceeds its section",
+        ));
+    }
     for index in 0..section.size / 8 {
         write_word(
             output,
@@ -253,12 +261,16 @@ pub fn patch_and_write<'link>(
                 && record.rtype() == R_AARCH64_AUTH_RELATIVE
                 && packable(record.r_offset, record.r_addend as u64)
             {
-                let got_section = &layout.sections.outsecs
-                    [layout.synthetic.got_sec.context("AUTH GOT absent")?];
+                let got_section = &layout.sections.outsecs[layout
+                    .synthetic
+                    .got_sec
+                    .ok_or_else(|| bald_error::implementation::missing("AUTH GOT absent"))?];
                 let at = got_section.offset.get() + (record.r_offset - got.got_addr);
                 let bytes: [u8; 8] = output
                     .get(at as usize..at as usize + 8)
-                    .context("AUTH GOT exceeds the image")?
+                    .ok_or_else(|| {
+                        bald_error::implementation::missing("AUTH GOT exceeds the image")
+                    })?
                     .try_into()?;
                 let encoded = if big {
                     u64::from_be_bytes(bytes)
@@ -276,9 +288,10 @@ pub fn patch_and_write<'link>(
             Ok(())
         },
     )?;
-    ensure!(
-        patched == state.packed,
-        "AUTH RELR partition changed after layout"
-    );
+    if patched != state.packed {
+        return Err(bald_error::implementation::literal(
+            "AUTH RELR partition changed after layout",
+        ));
+    }
     Ok(())
 }

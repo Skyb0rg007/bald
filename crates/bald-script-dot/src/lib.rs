@@ -1,7 +1,7 @@
 //! Classify location-counter operations whose operands are known before layout.
 use bald_script_env::Env;
 use bald_script_expr::{Assign, Expr, eval};
-use bald_script_operators::BinOp;
+use bald_script_operators::{BinOp, alignment};
 
 pub enum DotStep {
     Align(u64),
@@ -36,7 +36,7 @@ pub fn dot_step(assignment: &Assign, env: &dyn Env) -> Option<DotStep> {
     }
     let value = |expr: &Expr| constant(expr).then(|| eval(expr, env).ok()).flatten();
     match &assignment.expr {
-        Expr::Align(None, a) => Some(DotStep::Align(value(a)?)),
+        Expr::Align(None, a) => Some(DotStep::Align(alignment(value(a)?, env.lld()).ok()?)),
         // `ALIGN(., n)` aligns the section-relative value of `.`, not the
         // address: only layout knows where the section starts.
         Expr::Bin(BinOp::Add, a, b) if **a == Expr::Dot => {

@@ -151,7 +151,11 @@ impl Record {
                 u64::from(
                     dynsym
                         .get(global)
-                        .context("authenticated import missing from .dynsym")?
+                        .ok_or_else(|| {
+                            bald_error::implementation::missing(
+                                "authenticated import missing from .dynsym",
+                            )
+                        })?
                         .get(),
                 ),
                 R_AARCH64_AUTH_ABS64,
@@ -195,13 +199,17 @@ impl View<'_, '_> {
         let offset = legacy::offset(obj, section, &output.name, offset)?;
         let input_offset = usize::try_from(rela.r_offset)
             .context("authenticated data offset exceeds host address space")?;
-        let input_end = input_offset
-            .checked_add(8)
-            .context("authenticated data offset overflows")?;
+        let input_end = input_offset.checked_add(8).ok_or_else(|| {
+            bald_error::implementation::missing("authenticated data offset overflows")
+        })?;
         let encoded = obj
             .section_bytes(section)?
             .get(input_offset..input_end)
-            .context("authenticated data relocation exceeds its input section")?;
+            .ok_or_else(|| {
+                bald_error::implementation::missing(
+                    "authenticated data relocation exceeds its input section",
+                )
+            })?;
         let encoded = if obj.big_endian {
             u64::from_be_bytes(encoded.try_into()?)
         } else {
@@ -315,10 +323,11 @@ pub fn ifunc_resolver(
     let symbol = &source.symbols[origin.sym.index()];
     if let Some(section) = source.sym_real_section(origin.sym.index()) {
         let placement = &placements[origin.file.index()][section.index()];
-        let output = placement
-            .out_sec
-            .output_section()
-            .context("authenticated IFUNC resolver has no live output placement")?;
+        let output = placement.out_sec.output_section().ok_or_else(|| {
+            bald_error::implementation::missing(
+                "authenticated IFUNC resolver has no live output placement",
+            )
+        })?;
         let offset = deletions.remap(InputSectionId::new(origin.file, section), symbol.st_value);
         Ok(outsecs[output].addr + placement.offset + offset)
     } else {

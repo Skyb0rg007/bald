@@ -5,6 +5,7 @@
 //! contents is copied into the output.
 
 mod security;
+mod warnings;
 use anyhow::{Context, Result, bail};
 use rustc_hash::FxHashMap;
 
@@ -142,7 +143,7 @@ pub struct SharedObject<'link> {
     /// Transcoded from big-endian: which byte order of its machine it is.
     pub big_endian: bool,
     /// The section headers, which say how aligned a copied definition is.
-    sections: &'link [Shdr],
+    sections: &'link warnings::Sections<'link>,
     /// Processor-specific ELF flags used when a DSO selects the target and to
     /// enforce RISC-V ABI compatibility across every input kind.
     pub e_flags: u32,
@@ -171,9 +172,13 @@ pub fn export_candidate_names<'link>(
 }
 
 impl<'link> SharedObject<'link> {
+    pub fn link_warnings(&self) -> &[(&'link [u8], &'link [u8])] {
+        self.sections.warnings
+    }
+
     /// Source provenance survives moves and clones without growing this hot struct.
     pub fn source_identity(&self) -> usize {
-        self.sections.as_ptr() as usize
+        self.sections.headers.as_ptr() as usize
     }
 
     /// lld's `getAlignment`: the alignment an executable's copy of `symbol`
@@ -187,7 +192,7 @@ impl<'link> SharedObject<'link> {
             symbol.value.trailing_zeros()
         };
         if symbol.shndx != 0
-            && let Some(section) = self.sections.get(usize::from(symbol.shndx))
+            && let Some(section) = self.sections.headers.get(usize::from(symbol.shndx))
         {
             log2 = log2.min(section.sh_addralign.max(1).trailing_zeros());
         }
@@ -201,7 +206,7 @@ impl<'link> SharedObject<'link> {
     pub fn displaces_common(&self, symbol: &DsoSym<'_>) -> bool {
         self.enlarges_common(symbol)
             && (symbol.sym_type != STT_NOTYPE || symbol.size != 0)
-            && (self.sections.get(usize::from(symbol.shndx)))
+            && (self.sections.headers.get(usize::from(symbol.shndx)))
                 .is_none_or(|section| section.sh_type != SHT_NOBITS)
     }
 
@@ -629,7 +634,7 @@ impl<'link> SharedObject<'link> {
                 == bald_elf_types::ELFDATA2MSB,
             e_flags: ehdr.e_flags,
             aarch64_features: aarch64_features(data, sections, ehdr),
-            sections,
+            sections: warnings::sections(storage, data, sections, ehdr, lld)?,
             defs,
             strong_undefs,
             needed,

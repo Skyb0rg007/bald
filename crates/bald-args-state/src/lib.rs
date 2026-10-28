@@ -594,6 +594,8 @@ pub struct DiagnosticsState {
 
 #[derive(Default)]
 pub struct ScriptState {
+    pub default_script: Option<String>,
+    pub explicit_script: bool,
     pub script_sections: Option<bald_script_sections::Sections>,
     pub script_targets: Vec<String>,
     pub format_events: Vec<bald_script_types::OutputFormatEvent>,
@@ -609,7 +611,7 @@ pub struct ScriptState {
     /// `script_sections` holds only `--defsym` expressions, no `-T` script.
     pub defsyms_only: bool,
     /// INSERT source texts that a subsequent script reparses as its continuation.
-    pub insert_text: InsertScripts,
+    pub insert_text: bald_script_text::replay::InsertScripts,
     pub warnings: Vec<String>,
     /// Script SEARCH_DIRs and whether a script replaced the default directory set.
     pub search_dirs: (Vec<PathBuf>, bool),
@@ -687,12 +689,6 @@ impl ParseState<'_> {
         }
         Ok(())
     }
-}
-
-#[derive(Default)]
-pub struct InsertScripts {
-    pub text: Vec<u8>,
-    pub includes: Vec<Vec<u8>>,
 }
 
 pub struct OptimizationState {

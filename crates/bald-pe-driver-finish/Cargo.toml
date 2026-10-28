@@ -8,6 +8,8 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-pe-command-symbols = { path = "../bald-pe-command-symbols" }
+bald-pe-driver-extract = { path = "../bald-pe-driver-extract" }
 bald-pe-write-symbols = { path = "../bald-pe-write-symbols" }
 bald-pe-definition-types = { path = "../bald-pe-definition-types" }
 bald-input-file-name = { path = "../bald-input-file-name" }

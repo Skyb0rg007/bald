@@ -175,7 +175,7 @@ pub fn walk<'ctx, 'a>(prepared: Prepared<'ctx, 'a>) -> Result<Live<'a>> {
             // Local NO_STRIP roots with its file (see `root_file`), so it
             // cannot promote a deferred archive member.
             let keep = (s.flags & 0x80 != 0 && !s.local() && resolve((i, si)) == (i, si))
-                || (!opts.gc && s.kind == 5);
+                || (!opts.gc && (!s.undefined() || s.kind == 5));
             if !export && !keep {
                 continue;
             }
@@ -279,6 +279,11 @@ pub fn walk<'ctx, 'a>(prepared: Prepared<'ctx, 'a>) -> Result<Live<'a>> {
             }
         }
         if !opts.gc {
+            for custom in &o.custom {
+                if !custom.chunk.discarded && opts.keep_custom(&custom.name) {
+                    push_relocs(&mut queue, o, i, &custom.chunk);
+                }
+            }
             for (di, d) in o.data.iter().enumerate() {
                 if !d.discarded {
                     live_data.insert((i, di));

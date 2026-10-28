@@ -33,6 +33,8 @@ pub struct AtomOptions<'a> {
     /// `--deduplicate-strings` / `--no-deduplicate-strings`, when given:
     /// identical C strings fold even without atoms otherwise, or never.
     pub deduplicate_strings: Option<bool>,
+    pub separate_cstring_literals: bool,
+    pub routing: &'a bald_macho_section_renames::Routing<'a>,
 }
 
 /// What atom splitting yields before names are known: the literal folds,
@@ -73,7 +75,11 @@ pub fn split(opts: AtomOptions<'_>, objects: &mut [MachoObject]) -> Split {
             literal_folds: if opts.deduplicate_strings == Some(false) {
                 Folds::default()
             } else {
-                bald_macho_literal_fold::fold_literals(objects)
+                bald_macho_literal_fold::fold_literals_routed(
+                    objects,
+                    opts.separate_cstring_literals,
+                    opts.routing,
+                )
             },
             unwind_edges: None,
         };
@@ -93,7 +99,11 @@ pub fn split(opts: AtomOptions<'_>, objects: &mut [MachoObject]) -> Split {
         literal_folds: if opts.deduplicate_strings == Some(false) {
             Folds::default()
         } else {
-            bald_macho_literal_fold::fold_literals(objects)
+            bald_macho_literal_fold::fold_literals_routed(
+                objects,
+                opts.separate_cstring_literals,
+                opts.routing,
+            )
         },
         unwind_edges: opts
             .dead_strip

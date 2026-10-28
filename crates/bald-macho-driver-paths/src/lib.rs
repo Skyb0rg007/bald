@@ -7,8 +7,8 @@ use std::path::{Path, PathBuf};
 
 /// Where the toolchain's `libLTO.dylib` lives, when the driver did not say.
 ///
-/// clang passes `-lto_library` on every link it drives, so this is only for a
-/// linker invoked directly. Apple-produced bitcode requires Apple libLTO.
+/// The compatibility `-lto_library` argument is ignored. An explicit
+/// `--lto-library` overrides this search. Apple bitcode requires Apple libLTO.
 /// For upstream bitcode prefer Cargo's installed build SDK; otherwise
 /// `xcrun -f clang` locates the active toolchain. LLVM reads bitcode only
 /// from its own release or an older one, so when the bitcode's `producer`
@@ -24,7 +24,7 @@ pub fn default_lto_library(producer: Option<u32>, apple: bool) -> anyhow::Result
             return Ok(Some(path));
         }
         anyhow::bail!(
-            "Apple bitcode requires a compatible Apple libLTO; select an Xcode toolchain or pass -lto_library"
+            "Apple bitcode requires a compatible Apple libLTO; select an Xcode toolchain or pass --lto-library"
         );
     }
     if let Some(path) = bald_lto_built::builtin::library() {
@@ -49,7 +49,7 @@ pub fn default_lto_library(producer: Option<u32>, apple: bool) -> anyhow::Result
     anyhow::bail!(
         "LLVM {producer} wrote this bitcode, which needs libLTO from LLVM {producer} or newer, \
          but {found}; install LLVM {producer} (with Homebrew, llvm@{producer}), put its \
-         clang-{producer} on PATH, or pass -lto_library"
+         clang-{producer} on PATH, or pass --lto-library"
     )
 }
 

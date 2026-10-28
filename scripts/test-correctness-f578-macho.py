@@ -175,6 +175,44 @@ class MachoCases(unittest.TestCase):
                             self.assertEqual(cryptsize%16384,0)
                             self.assertEqual((cryptid,pad),(0,0))
                             self.assertGreaterEqual(text[0]-base,cryptoff)
+    def test_f584_created_pieces_append_to_one_output_section(self):
+        source=self.root/'created.s'
+        source.write_text('.text\n.globl _entry\n_entry:ret\n.data\n.globl _d\n_d:.byte 1,2,3,4\n.zerofill __DATA,__bss,_z,4,2\n.section __TEXT,__info_plist\n.asciz "obj"\n')
+        obj=source.with_suffix('.o');self.run_cmd(['clang-18','-target','arm64-apple-macos13','-c',source,'-o',obj])
+        (self.root/'eight').write_bytes(b'ABCDEFGH');(self.root/'two').write_bytes(b'xy')
+        cases=[(['-sectcreate','__TEXT','__info_plist','eight'],('__TEXT','__info_plist'),b'obj\0ABCDEFGH'),(['-sectcreate','__TEXT','__info_plist','eight','-sectcreate','__TEXT','__info_plist','two'],('__TEXT','__info_plist'),b'obj\0ABCDEFGHxy'),(['-sectcreate','__DATA','__data','eight'],('__DATA','__data'),bytes([1,2,3,4])+b'ABCDEFGH'),(['-add_empty_section','__TEXT','__info_plist'],('__TEXT','__info_plist'),b'obj\0')]
+        for flags,key,expected in cases:
+            for reference in [False,True]:
+                output=self.link([obj],['-dylib',*flags],reference)
+                image=macho(output)
+                names=[]
+                for kind,command in image['commands']:
+                    if kind==0x19:
+                        for i in range(struct.unpack_from('<I',command,64)[0]):
+                            at=72+80*i
+                            names.append(tuple(command[at+n:at+n+16].split(b'\0',1)[0].decode() for n in [16,0]))
+                self.assertEqual(names.count(key),1)
+                self.assertEqual(image['sections'][key][3],expected)
+            # Fixed byte pieces remain exact even when ordinary atoms reserve space.
+            output=self.link([obj],['-dylib','--incremental',*flags])
+            self.assertEqual(macho(output)['sections'][key][3],expected)
+        for reference in [False,True]:
+            output=self.link([obj],['-dylib','-sectcreate','__DATA','__bss','eight'],reference)
+            image=macho(output)
+            self.assertEqual(image['sections'][('__DATA','__bss')][1:3],(12,1))
+            self.run_cmd(['llvm-readobj','--file-headers',output])
+        common=self.root/'common.s';common.write_text('.comm _common,4,2\n')
+        common_obj=common.with_suffix('.o')
+        self.run_cmd(['clang-18','-target','arm64-apple-macos13','-c',common,'-o',common_obj])
+        for reference in [False,True]:
+            output=self.link([common_obj],['-dylib','-sectcreate','__DATA','__common','eight'],reference)
+            image=macho(output);self.assertEqual(image['sections'][('__DATA','__common')][1:3],(12,1))
+        flags=sum([['-sectcreate','__DATA',f'__piece{i}','two'] for i in range(16)],[])+['-sectcreate','__DATA','__piece0','eight']
+        for reference in [False,True]:
+            output=self.link([obj],['-dylib',*flags],reference)
+            image=macho(output)
+            self.assertEqual(image['sections'][('__DATA','__piece0')][3],b'xyABCDEFGH')
+            for i in range(1,16):self.assertEqual(image['sections'][('__DATA',f'__piece{i}')][3],b'xy')
     def test_f578_x86_dynamic_executable_sets_lib64(self):
         obj=self.obj('int main(void){return 0;}','x86_64')
         for flags,expected in [([],0x80000003),(['-no_pie'],0x80000003),(['-dylib'],3),(['-platform_version','macos','10.4','10.4'],3)]:
@@ -249,6 +287,73 @@ class MachoCases(unittest.TestCase):
             self.assertNotIn('_sfn',self.stabs(dropped))
             dropped=self.link([obj],['-non_global_symbols_no_strip_list','locals.txt','-x'],reference)
             self.assertNotIn('_sfn',macho(dropped)['symbols'])
+    def test_f596_input_and_synthetic_rename_order(self):
+        obj=self.obj('extern int ext; int *const cp=&ext; int d=7; int main(void){return *cp+d;}')
+        cases=[(['-rename_segment','__DATA','__MYD'],('__MYD','__data'),('__DATA_CONST','__const'),('__DATA_CONST','__got')),
+               (['-rename_segment','__DATA_CONST','__RO'],('__DATA','__data'),('__RO','__const'),('__RO','__got')),
+               (['-rename_section','__DATA','__const','__DATA','__cx'],('__DATA','__data'),('__DATA','__cx'),('__DATA_CONST','__got')),
+               (['-rename_segment','__DATA','__MYD','-rename_segment','__DATA_CONST','__RO'],('__MYD','__data'),('__RO','__const'),('__RO','__got'))]
+        for flags,*expected in cases:
+            for reference in [False,True]:
+                image=macho(self.link([obj],['-undefined','dynamic_lookup',*flags],reference))
+                for names in expected:self.assertIn(names,image['sections'])
+                bindings=self.run_cmd(['llvm-objdump','--macho','--chained-fixups',self.root/('ref' if reference else 'out')]).stdout
+                self.assertIn('_ext',bindings)
+        for flags in [['-rename_section','__DATA','__data','__DATA_CONST','__got']]:
+            for reference in [False,True]:self.link([obj],['-undefined','dynamic_lookup',*flags],reference,False)
+    def test_f596_renamed_pieces_merge_and_relocations_follow(self):
+        source=self.root/'rename.s';source.write_text('.text\n.globl _main\n_main: ret\n.data\n.globl _dd\n_dd: .long 8\n.section __DATA,__mydata\n.globl _md\n_md: .long 7\n.section CUSTOM,__custom\n.globl _custom\n_custom: .long 9\n.section __DATA,__ptr\n.globl _pointer\n_pointer: .quad _md\n.section __TEXT,__cstring,cstring_literals\n.globl _string\n_string: .asciz "rename"\n')
+        obj=source.with_suffix('.o');self.run_cmd(['clang-18','-target','arm64-apple-macos13','-c',source,'-o',obj])
+        for reference in [False,True]:
+            image=macho(self.link([obj],['-no_fixup_chains','-rename_section','__DATA','__mydata','__DATA','__data','-rename_segment','CUSTOM','__DATA','-rename_section','__TEXT','__cstring','__DATA','__cs'],reference))
+            section=image['sections'][('__DATA','__data')]
+            self.assertEqual(section[1],8)
+            for name,value in [('_dd',8),('_md',7)]:
+                offset=image['symbols'][name][3]-section[0]
+                self.assertEqual(struct.unpack_from('<I',section[3],offset)[0],value)
+            self.assertEqual(image['sections'][('__DATA','__custom')][3],struct.pack('<I',9))
+            pointer=image['sections'][('__DATA','__ptr')]
+            self.assertEqual(struct.unpack_from('<Q',pointer[3])[0]&((1<<36)-1),image['symbols']['_md'][3]&((1<<36)-1))
+            self.assertEqual(image['sections'][('__DATA','__cs')][3],b'rename\0')
+            self.assertNotIn(('__DATA','__mydata'),image['sections'])
+            self.assertNotIn(('CUSTOM','__data'),image['sections'])
+        # F596 explicitly permits retaining the header-segment rename refusal.
+        self.link([obj],['-rename_segment','__TEXT','MOVED'],False,False)
+        (self.root/'extra').write_bytes(b'END!')
+        output=self.link([obj],['--incremental','-rename_section','__DATA','__mydata','__DATA','__data','-sectcreate','__DATA','__mydata','extra','-no_fixup_chains'])
+        image=macho(output);self.assertEqual(image['sections'][('__DATA','__data')][3],struct.pack('<II',8,7)+b'END!')
+    def test_f602_default_and_explicit_cstring_namespaces(self):
+        source=self.root/'literals.s'
+        source.write_text('.section __TEXT,__cstring,cstring_literals\n.globl _plain\n_plain: .asciz "same"\n.section __TEXT,__objc_classname,cstring_literals\n.globl _class\n_class: .asciz "same"\n.section __TEXT,__objc_methtype,cstring_literals\n.globl _type\n_type: .asciz "same"\n.subsections_via_symbols\n')
+        obj=source.with_suffix('.o');self.run_cmd(['clang-18','-target','arm64-apple-macos13','-c',source,'-o',obj])
+        for flags,separate in [([],False),(['--no-separate-cstring-literal-sections'],False),(['--separate-cstring-literal-sections'],True),(['--separate-cstring-literal-sections','--no-separate-cstring-literal-sections'],False)]:
+            for reference in [False,True]:
+                image=macho(self.link([obj],['-dylib',*flags],reference))
+                addresses={image['symbols'][name][3] for name in ['_plain','_class','_type']}
+                self.assertEqual(len(addresses),3 if separate else 1)
+                self.assertEqual(image['sections'][('__TEXT','__cstring')][3],b'same\0')
+                for name in ['__objc_classname','__objc_methtype']:
+                    self.assertEqual(('__TEXT',name) in image['sections'],separate)
+    def test_f602_compatible_options_and_effective_lto_override(self):
+        obj=self.obj('int root(void){return 42;}')
+        for flags in [['--icf=safe_thunks'],['--disable_verify','--cs-profile-generate','--pgo-warn-mismatch','--no-pgo-warn-mismatch','--warn-thin-archive-missing-members'],['-lto_library','/missing/compatibility/libLTO']]:
+            for reference in [False,True]:
+                output=self.link([obj],['-dylib',*flags],reference)
+                self.assertIn('_root',macho(output)['symbols'])
+        source=self.root/'lto.c';source.write_text('int root(void){return 42;}')
+        bitcode=source.with_suffix('.bc')
+        self.run_cmd(['clang-18','-target','arm64-apple-macos13','-O1','-flto','-c',source,'-o',bitcode])
+        for reference in [False,True]:
+            self.assertIn('_root',macho(self.link([bitcode],['-dylib','-lto_library','/missing/compatibility/libLTO'],reference))['symbols'])
+        library=Path('/usr/lib/llvm-18/lib/libLTO.so.18.1')
+        self.assertTrue(library.is_file())
+        for flags in [['--lto-library',library],['--lto-library='+str(library)]]:
+            output=self.link([bitcode],['-dylib',*flags])
+            self.assertEqual(output.read_bytes()[:4],b'\xcf\xfa\xed\xfe')
+            self.assertIn('_root',macho(output)['symbols'])
+        result=self.run_cmd([self.root/'ld64.lld','-arch','arm64','-platform_version','macos','13','13','-dylib',bitcode,'--lto-library=/missing/effective/libLTO','-o',self.root/'bad'],False)
+        self.assertIn('/missing/effective/libLTO',result.stderr)
+        self.assertNotIn('Coff',result.stderr)
     def test_f598_executable_own_weak_slots_coalesce(self):
         for arch in ['arm64','x86_64']:
             obj=self.obj('__attribute__((weak)) int wv=1; __attribute__((weak)) int wf(void){return 2;} int *pw=&wv; int(*pf)(void)=wf; int main(void){return *pw+pf();}',arch)

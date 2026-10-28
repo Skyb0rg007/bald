@@ -47,6 +47,20 @@ fn find_command_file(
     *aux_hash = aux_hash.rotate_left(9) ^ fnv1a(found.as_bytes());
     found
 }
+
+/// LLD resolves a default-script path even when an explicit script wins;
+/// ignored default text contributes no commands or declarations.
+pub fn check_default_path(
+    root: Option<&Path>,
+    path: &str,
+    dirs: &[PathBuf],
+    hash: &mut u64,
+) -> Result<()> {
+    let found = find_command_file(root, path, dirs, hash);
+    std::fs::read(chroot(root, &found))
+        .with_context(|| format!("cannot find linker script {path}"))?;
+    Ok(())
+}
 /// Whether `-R PATH` names a `--just-symbols` file: ld's rule is one stat,
 /// an existing file is, anything else is an rpath. The answer folds into
 /// `aux_hash`, so creating or removing the file must not reuse a relink
@@ -86,7 +100,7 @@ pub struct LinkerScriptState<'a, 'arg> {
     pub cli_script_order: &'a mut Option<Box<bald_input_script::CliScriptOrder>>,
     pub sections: &'a mut Option<bald_script_sections::Sections>,
     /// The INSERT scripts `sections` came from, which another joins.
-    pub insert_text: &'a mut bald_args_state::InsertScripts,
+    pub insert_text: &'a mut bald_script_text::replay::InsertScripts,
     pub entry: &'a mut Option<bald_script_name::Name>,
     pub lib_dirs: &'a mut Vec<PathBuf>,
     /// The scripts' `SEARCH_DIR`s, which GNU ld searches for DT_NEEDED
@@ -315,7 +329,7 @@ fn load_linker_script(path: &str, state: &mut LinkerScriptState<'_, '_>) -> Resu
         if state.sections.is_some() {
             bail!("{path}: a second linker script with a SECTIONS command");
         }
-        *state.insert_text = bald_args_state::InsertScripts { text, includes };
+        *state.insert_text = bald_script_text::replay::InsertScripts { text, includes };
         *state.sections = Some(new);
     }
     if state.lld {

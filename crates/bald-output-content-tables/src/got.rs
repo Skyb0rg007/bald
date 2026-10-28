@@ -28,6 +28,7 @@ pub struct GotLayout<'view, 'link> {
     global_flags: &'view [u8],
     files: &'view [FileRef<'link>],
     pie: bool,
+    arm_plt: bool,
 }
 
 impl<'view, 'link> GotLayout<'view, 'link> {
@@ -52,6 +53,8 @@ impl<'view, 'link> GotLayout<'view, 'link> {
             global_flags: relocation.global_flags,
             files: relocation.files,
             pie: relocation.pie,
+            arm_plt: relocation.arch.is_arm()
+                && dynamic.is_some_and(|dynamic| dynamic.plt_sec.is_some()),
         }
     }
 
@@ -171,8 +174,25 @@ pub fn write(output: &mut [u8], resolution: &Resolution, layout: GotLayout<'_, '
     // GOT[0] for it for the same reason.
     if matches!(
         layout.arch,
-        Arch::Aarch64 | Arch::Aarch64Be | Arch::S390x | Arch::Sparc64 | Arch::Ppc32
+        Arch::Aarch64
+            | Arch::Aarch64Be
+            | Arch::S390x
+            | Arch::Sparc64
+            | Arch::Ppc32
+            | Arch::Riscv64
+            | Arch::Riscv64Be
+            | Arch::Riscv32
+            | Arch::Riscv32Be
     ) && section_size >= word
+        || (layout.arch.is_arm() || layout.arch.is_loongarch())
+            && !layout.arm_plt
+            && layout
+                .got
+                .entries
+                .first()
+                .map_or(layout.got.size, |entry| entry.1)
+                >= layout.got.word
+            && section_size >= word
     {
         put(output, section_start, layout.dynamic_addr);
     }

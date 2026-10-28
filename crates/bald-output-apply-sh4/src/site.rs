@@ -29,7 +29,7 @@ pub fn apply_site<const BE: bool>(
             place: (site.job.addr + offset as u64) as i64,
             thread_pointer: layout.tp_addr as i64,
             tls_base: layout.tls_vaddr as i64,
-            got: layout.got_addr as i64,
+            got: layout.got_base as i64,
             got_slot,
         },
         err,

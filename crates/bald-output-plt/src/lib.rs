@@ -298,17 +298,11 @@ pub fn write_plt_riscv64(
     )
 }
 
-/// Write the SH-4 PLT, mold's (and GNU ld's) two forms. A 16-bit instruction
-/// cannot hold an address, so each stub loads its operands from literal words
-/// after its code. PLT0 loads `.got.plt`, then [2] (the resolver) and [1]
-/// (the link map) from it; an entry loads its slot and jumps, with `r1`
-/// holding its `.rela.plt` byte offset for the resolver. A PIC image names
-/// `.got.plt` and each slot relative to its own literal pool, so a canonical
-/// entry works with another module's `r12`, and its PLT0 takes 20 bytes
-/// (`header_size`) to an executable's 16; an executable names them
-/// absolutely. A lazy slot points at PLT0, and `.got.plt[0]` is `&_DYNAMIC`.
-/// The code and its literals are in the target's order (`big`: sh4eb); the
-/// slots and records are the table writers'.
+/// Write GNU's SH-4 PLT. r2 carries the hidden aggregate-return pointer
+/// and must survive lazy binding. Absolute entries reach PLT0 with the
+/// relocation offset in r1; PLT0 passes the link map in r0. PIC entries
+/// reach the resolver directly through r12's GOT and their lazy tail.
+/// Words and halfword instructions use the target's byte order.
 pub fn write_plt_sh4(
     out: &mut [u8],
     symbols: PltSymbols<'_>,
@@ -327,49 +321,47 @@ pub fn write_plt_sh4(
         bald_elf_byteorder::write(out, at, 4, big, value.into());
     };
     let p0 = plt.offset.get() as usize;
-    if pic {
-        // mova 1f,r0; mov.l 1f,r2; add r0,r2; mov.l @(8,r2),r0;
-        // mov.l @(4,r2),r2; jmp @r0; mov #0,r0; nop
-        insns(
-            out,
-            p0,
-            &[
-                0xc703, 0xd203, 0x320c, 0x5022, 0x5221, 0x402b, 0xe000, 0x0009,
-            ],
-        );
-        write32(out, p0 + 16, gp.addr.wrapping_sub(plt.addr + 16) as u32);
-    } else {
-        // mov.l 1f,r2; mov.l @(8,r2),r0; mov.l @(4,r2),r2; jmp @r0;
-        // mov #0,r0; (illegal)
-        insns(out, p0, &[0xd202, 0x5022, 0x5221, 0x402b, 0xe000, 0xfffd]);
-        write32(out, p0 + 12, gp.addr as u32);
-    }
+    insns(
+        out,
+        p0,
+        &[
+            0xd005, 0x6002, 0x2f06, 0xd003, 0x6002, 0x402b, 0x60f6, 0x0009, 0x0009, 0x0009,
+        ],
+    );
+    write32(out, p0 + 20, if pic { 0 } else { (gp.addr + 8) as u32 });
+    write32(out, p0 + 24, if pic { 0 } else { (gp.addr + 4) as u32 });
     let entry = plt_entry_size(Arch::Sh4);
     let mut at = rp.offset.get() as usize;
     for (i, &gidx) in symbols.symbols.iter().enumerate() {
         let slot_off = (3 + i as u64) * 4;
         let e = (plt.offset + header_size + i as u64 * entry).get() as usize;
-        let base = if pic {
-            // mova 1f,r0; mov.l 1f,r1; mov.l @(r0,r1),r0;
-            // jmp @r0; mov.l 2f,r1 (delay slot); nop
-            insns(out, e, &[0xc702, 0xd102, 0x001e, 0x402b, 0xd101, 0x0009]);
-            plt.addr + header_size + i as u64 * entry + 12
+        if pic {
+            insns(
+                out,
+                e,
+                &[
+                    0xd004, 0x00ce, 0x402b, 0x0009, 0x50c2, 0xd103, 0x402b, 0x50c1, 0x0009, 0x0009,
+                ],
+            );
+            write32(out, e + 20, slot_off as u32);
         } else {
-            insns(out, e, &[0xd002, 0x6002, 0xd102, 0x402b, 0x0009, 0x0009]);
-            0
-        };
-        write32(out, e + 12, (gp.addr + slot_off).wrapping_sub(base) as u32);
+            insns(
+                out,
+                e,
+                &[
+                    0xd004, 0x6002, 0xd102, 0x402b, 0x6013, 0xd103, 0x402b, 0x0009,
+                ],
+            );
+            write32(out, e + 16, plt.addr as u32);
+            write32(out, e + 20, (gp.addr + slot_off) as u32);
+        }
         write32(
             out,
-            e + 16,
+            e + 24,
             (i as u64 * Arch::Sh4.reloc_entry_size()) as u32,
         );
-        write_word(
-            out,
-            Arch::Sh4,
-            (gp.offset + slot_off).get() as usize,
-            plt.addr,
-        );
+        let lazy = plt.addr + header_size + i as u64 * entry + if pic { 8 } else { 10 };
+        write_word(out, Arch::Sh4, (gp.offset + slot_off).get() as usize, lazy);
         let r = symbols.jump_slot(Arch::Sh4, gidx, gp.addr + slot_off, 0);
         at += bald_elf_abi::put_reloc32(&mut out[at..], &r, true)?;
     }

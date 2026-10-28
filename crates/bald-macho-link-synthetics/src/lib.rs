@@ -1,3 +1,4 @@
+mod created;
 use crate::common::Definition as CommonDefinition;
 use anyhow::{Context, Result};
 use rustc_hash::FxHashMap;
@@ -40,6 +41,7 @@ pub struct SyntheticRequest<'a> {
     /// An `--incremental` image: `__stubs` and `__got` keep free entries
     /// for imports a later patch adds.
     pub incremental: bool,
+    pub header: &'a bald_macho_core::HeaderOptions,
 }
 
 /// The free entries an incremental image's stub or GOT table keeps beyond
@@ -52,7 +54,7 @@ fn slot_reserve(incremental: bool, count: usize) -> usize {
 
 pub struct SyntheticSections {
     pub tlvp: Option<OutputSectionId>,
-    pub sectcreate: Vec<OutputSectionId>,
+    pub sectcreate: Vec<(OutputSectionId, u64)>,
     pub unwind: Option<OutputSectionId>,
     pub objc_methname: Option<OutputSectionId>,
     pub objc_methname_base: u64,
@@ -131,7 +133,13 @@ pub fn add(request: SyntheticRequest<'_>) -> Result<SyntheticSections> {
         personality_count,
         no_unwind_info,
         incremental,
+        header,
     } = request;
+    let routing = bald_macho_section_renames::Routing::new(header)?;
+    let section = |segment: &str, name: &str, flags, align, size| {
+        let (segment, name) = routing.synthetic(segment, name);
+        section(segment, name, flags, align, size)
+    };
     // Each conditional below adds at most one output section, except
     // -sectcreate which adds exactly one per request. Establish the aggregate
     // ID bound once before any mutation; the internal constructors can then
@@ -161,7 +169,7 @@ pub fn add(request: SyntheticRequest<'_>) -> Result<SyntheticSections> {
             _ => false,
         };
         anyhow::ensure!(
-            !collision,
+            routing.active() || !collision,
             "input section {},{} conflicts with a synthetic section",
             segment,
             name
@@ -178,16 +186,6 @@ pub fn add(request: SyntheticRequest<'_>) -> Result<SyntheticSections> {
             table_size(tlvp_names.len(), 8, "thread-pointer section")?,
         ),
     );
-    let sectcreate = requested_sections
-        .iter()
-        .map(|(segment, sectname, data)| -> Result<OutputSectionId> {
-            let size = u64::try_from(data.len()).context("Mach-O -sectcreate data exceeds u64")?;
-            Ok(push_section(
-                out_secs,
-                section(segment, sectname, S_REGULAR, 0, size),
-            ))
-        })
-        .collect::<Result<_>>()?;
     let unwind_size =
         bald_macho_unwind::section_size(cu_entry_count, cu_lsda_count, personality_count)?;
     let unwind = add_section_if(
@@ -201,10 +199,11 @@ pub fn add(request: SyntheticRequest<'_>) -> Result<SyntheticSections> {
             u64::try_from(unwind_size).context("Mach-O unwind section exceeds u64")?,
         ),
     );
+    let objc_info = routing.synthetic("__DATA", "__objc_imageinfo");
     if !objc_stub_names.is_empty()
         && !out_secs
             .iter()
-            .any(|section| section.sectname == "__objc_imageinfo")
+            .any(|section| (section.segname.as_str(), section.sectname.as_str()) == objc_info)
     {
         push_section(
             out_secs,
@@ -234,6 +233,7 @@ pub fn add(request: SyntheticRequest<'_>) -> Result<SyntheticSections> {
         (
             append_objc(
                 out_secs,
+                &routing,
                 "__TEXT",
                 "__objc_methname",
                 S_CSTRING_LITERALS,
@@ -243,6 +243,7 @@ pub fn add(request: SyntheticRequest<'_>) -> Result<SyntheticSections> {
             )?,
             append_objc(
                 out_secs,
+                &routing,
                 "__TEXT",
                 "__objc_stubs",
                 S_REGULAR | S_ATTR_PURE_INSTRUCTIONS | S_ATTR_SOME_INSTRUCTIONS,
@@ -255,6 +256,7 @@ pub fn add(request: SyntheticRequest<'_>) -> Result<SyntheticSections> {
             )?,
             append_objc(
                 out_secs,
+                &routing,
                 "__DATA",
                 "__objc_selrefs",
                 S_LITERAL_POINTERS | S_ATTR_NO_DEAD_STRIP,
@@ -304,7 +306,32 @@ pub fn add(request: SyntheticRequest<'_>) -> Result<SyntheticSections> {
             )?,
         ),
     );
-    let (common, common_layout) = add_common(out_secs, commons, names)?;
+    let (common, common_layout) = add_common(out_secs, commons, names, &routing)?;
+    if routing.active() {
+        for id in [got, stubs, unwind, tlvp].into_iter().flatten() {
+            let own = &out_secs[id.index()];
+            anyhow::ensure!(
+                !out_secs
+                    .iter()
+                    .enumerate()
+                    .any(|(index, other)| index != id.index()
+                        && other.segname == own.segname
+                        && other.sectname == own.sectname),
+                "input section conflicts with synthetic section {},{}",
+                own.segname,
+                own.sectname
+            );
+            anyhow::ensure!(
+                !requested_sections.iter().any(|(segment, section, _)| {
+                    routing.input(segment, section) == (own.segname.as_str(), own.sectname.as_str())
+                }),
+                "created section conflicts with synthetic section {},{}",
+                own.segname,
+                own.sectname
+            );
+        }
+    }
+    let sectcreate = created::append(out_secs, requested_sections, &routing)?;
     Ok(SyntheticSections {
         tlvp,
         sectcreate,
@@ -333,12 +360,14 @@ fn add_section_if(
 
 fn append_objc(
     out_secs: &mut Vec<OutSec>,
+    routing: &bald_macho_section_renames::Routing,
     segment: &str,
     sectname: &str,
     flags: u32,
     align_pow2: u32,
     size: u64,
 ) -> Result<(Option<OutputSectionId>, u64)> {
+    let (segment, sectname) = routing.synthetic(segment, sectname);
     if let Some(index) = out_secs
         .iter()
         .position(|item| item.segname == segment && item.sectname == sectname)
@@ -363,6 +392,7 @@ fn add_common(
     out_secs: &mut Vec<OutSec>,
     commons: &FxHashMap<NameId, CommonDefinition>,
     names: &NameTable,
+    routing: &bald_macho_section_renames::Routing,
 ) -> Result<CommonSection> {
     if commons.is_empty() {
         return Ok((None, Vec::new()));
@@ -394,12 +424,13 @@ fn add_common(
             .checked_add(symbol_size)
             .context("Mach-O common section exceeds u64")?;
     }
+    let (segment, name) = routing.synthetic("__DATA", "__common");
     // Inputs may bring a `__DATA,__common` of their own (Rust objects do):
     // the commons follow its contents in one section, as in ld64, so a lookup
     // by name sees them all.
     if let Some(index) = out_secs
         .iter()
-        .position(|out| out.segname == "__DATA" && out.sectname == "__common")
+        .position(|out| out.segname == segment && out.sectname == name)
     {
         let existing = &mut out_secs[index];
         let base = checked_align_up(existing.size, 1 << max_align, "common section size")?;
@@ -414,7 +445,7 @@ fn add_common(
     }
     let common = OutSec {
         zerofill: true,
-        ..section("__DATA", "__common", S_ZEROFILL, max_align, size)
+        ..section(segment, name, S_ZEROFILL, max_align, size)
     };
     Ok((Some(push_section(out_secs, common)), layout))
 }

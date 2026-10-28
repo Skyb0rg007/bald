@@ -1,8 +1,7 @@
 use super::{
     CommonState, DebugCompress, ElfDynamicState, ElfLayoutState, ElfLinkState, InputKind,
-    InputState, LinkerScriptState, MachoArgs, PathBuf, Result, ScriptInputMode, ScriptState,
-    apply_linker_script, bail, load_dynamic_list, load_version_script, parse_hash_style,
-    parse_section_address, push_defsym, set_build_id,
+    InputState, MachoArgs, PathBuf, Result, ScriptState, bail, load_dynamic_list,
+    load_version_script, parse_hash_style, parse_section_address, push_defsym, set_build_id,
 };
 pub(super) struct State<'state, 'arg> {
     pub input: &'state mut InputState<'arg>,
@@ -206,11 +205,12 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
         // -T <script> / --script <script>: a linker script. Everything
         // it says that bald can honor is applied; anything it cannot is
         // an error naming the construct, never a silent partial apply.
-        // -dT/--default-script differs only in precedence against the
-        // built-in script, and bald has no built-in script to lose to.
-        "-T" | "--script" | "-dT" | "--default-script" => {
-            apply_script(&mut state, next(arg)?, arg.starts_with("-d"))?
-        }
+        // -dT/--default-script is read only after every option.
+        "-T" | "--script" | "-dT" | "--default-script" => apply_script(
+            &mut state,
+            next(arg)?,
+            matches!(arg, "-dT" | "--default-script"),
+        )?,
         s if s.starts_with("--script=")
             || s.starts_with("--default-script=")
             || (s.starts_with("-T") && s.len() > 2) =>
@@ -275,74 +275,17 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
 /// can set its optional-header version in one form.
 /// `default`: `-dT`, which ld reads only after the whole command line.
 fn apply_script(state: &mut State<'_, '_>, path: &str, default: bool) -> Result<()> {
-    let position = if default {
-        usize::MAX
-    } else {
-        state.input.inputs.len()
-    };
-    if state.common.lld {
-        bald_args_defsym_order::implicit::before_script(state.elf_dynamic);
-    }
-    let group = state.input.group();
-    apply_linker_script(
+    bald_args_script_command::apply(
+        bald_args_script_command::State {
+            input: state.input,
+            common: state.common,
+            elf_dynamic: state.elf_dynamic,
+            elf_link: state.elf_link,
+            script: state.script,
+        },
         path,
-        LinkerScriptState {
-            pages: (
-                state.elf_link.z.max_page_size,
-                state.elf_link.z.flags.common_page_size,
-            ),
-            default_max_page_size: 0x1000,
-            lld: state.common.lld,
-            cli_script_order: &mut state.elf_dynamic.cli_script_order,
-            sections: &mut state.script.script_sections,
-            insert_text: &mut state.script.insert_text,
-            entry: &mut state.script.script_entry,
-            lib_dirs: &mut state.input.lib_dirs,
-            search_dirs: &mut state.script.search_dirs,
-            aux_hash: &mut state.common.aux_hash,
-            aux_files: &mut state.common.aux_files,
-            targets: &mut state.script.script_targets,
-            format_events: &mut state.script.format_events,
-            output_arch: &mut state.script.script_output_arch,
-            output: &mut state.script.output_from_script,
-            startup: &mut state.script.startup_file,
-            externs: &mut state.elf_dynamic.undefined,
-            force_common: &mut state.elf_link.force_common,
-            force_group_allocation: &mut state.script.force_group_allocation,
-            linker_version: state.script.linker_version,
-            inhibit_common: &mut state.elf_link.inhibit_common,
-            version_text: &mut state.elf_dynamic.version_text,
-            no_cross_refs: &mut state.elf_link.no_cross_refs,
-            inputs: &mut state.input.inputs,
-            root: state.common.chroot.as_deref(),
-            warnings: &mut state.script.warnings,
-        },
-        ScriptInputMode {
-            as_needed: state.input.as_needed,
-            copy_needed: state.input.copy_needed,
-            whole_archive: state.input.whole_archive,
-            link_static: state.input.link_static,
-            group,
-            lazy: state.input.lazy_objects,
-        },
-    )?;
-    if !state.common.lld
-        && let Some(script) = &state.script.script_sections
-    {
-        state.elf_dynamic.extraction_definitions.extend(
-            script
-                .symbols()
-                .into_iter()
-                .map(|(name, provide, _)| (name.to_vec(), position, provide, group)),
-        );
-    }
-    if !default && state.script.script_position.is_none() && state.script.script_sections.is_some()
-    {
-        state.script.script_position = Some(state.input.inputs.len());
-        state.script.script_group = group;
-    }
-    bald_args_defsym_order::implicit::record_script_counts(state.elf_dynamic, default);
-    Ok(())
+        default,
+    )
 }
 fn segment_address(layout: &mut ElfLayoutState, option: &str, addr: u64) {
     if option == "-Trodata-segment" {

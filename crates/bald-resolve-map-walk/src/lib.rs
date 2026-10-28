@@ -1,20 +1,28 @@
 //! Entries GNU ld's archive map has already found defined stay skipped.
-use crate::MemberSymbols;
+mod references;
 use bald_input_name::NameHashKeys;
-use bald_input_types::LazySym;
-use bald_resolve_extract_queue::{REAL_DEF, WEAK_DEF};
+use bald_input_types::{GsymMeta, LazySym};
+use bald_resolve_extract_queue::{NO_DEF, QueueEntry, REAL_DEF, WEAK_DEF};
 use bald_resolve_extract_types::{ExtractionInput, ExtractionView};
-use bald_resolve_lazy_table::{LazyTable, raise_definition_state};
+use bald_resolve_lazy_table::{EntryRef, LazyTable, raise_definition_state};
 use bald_resolve_scan_order::Visit;
 use rayon::prelude::*;
+use references::References;
 use rustc_hash::FxHashSet;
 use std::sync::atomic::AtomicU8;
+
+type MemberSymbols<'a, 'link, 'table> = (
+    &'link [LazySym<'link>],
+    &'link [GsymMeta],
+    &'a [Option<EntryRef<'table>>],
+);
 
 #[derive(Default)]
 pub struct MapWalk {
     at: Option<(Visit, u32, usize)>,
     skipped: FxHashSet<(usize, usize)>,
     read: usize,
+    references: References,
     /// Only COMMON upgrades consult the history. None keeps the full
     /// history for callers that have not supplied all their inputs.
     commons: Option<FxHashSet<usize>>,
@@ -25,11 +33,12 @@ impl MapWalk {
     /// Find every name that can ask whether the archive map skipped its
     /// provider. Include unselected members: extraction can reveal a COMMON
     /// after the map has already passed that name's strong definition.
-    pub fn track_commons<'link, T: ExtractionInput<'link>>(
+    pub fn track_commons<'link, T: ExtractionInput<'link>, R: Fn(&[u8]) -> Option<&'link [u8]>>(
         &mut self,
         keys: &NameHashKeys,
         files: &[T],
         lazy: &LazyTable,
+        rename: &R,
     ) {
         let (commons, archives) = files
             .par_iter()
@@ -38,6 +47,7 @@ impl MapWalk {
                 |(mut names, mut archives), file| {
                     let mut add = |name| {
                         if let Some(entry) = lazy.entry_by_name(keys, name)
+                            && entry.state_and_members(lazy).2.is_some()
                             && names.insert(entry.key())
                         {
                             // Providers retain the first member of each archive,
@@ -75,8 +85,34 @@ impl MapWalk {
                     (names, archives)
                 },
             );
+        self.references
+            .collect_members(keys, files, lazy, &commons, rename);
         self.commons = Some(commons);
         self.common_archives = Some(archives);
+    }
+
+    pub fn track_weak<'a, 'table: 'a>(
+        &mut self,
+        lazy: &LazyTable,
+        sources: impl Iterator<Item = (usize, &'a [EntryRef<'table>], &'a [QueueEntry<'table>])> + Clone,
+    ) {
+        if let Some(commons) = &self.commons {
+            self.references.seed(lazy, commons, sources);
+        }
+    }
+    pub fn strong_roots(&mut self, roots: &[QueueEntry<'_>]) {
+        if let Some(commons) = &self.commons {
+            self.references.strong_roots(commons, roots);
+        }
+    }
+    pub fn extracted(
+        &mut self,
+        member: usize,
+        visit: Visit,
+        symbols: &[LazySym<'_>],
+        entries: &[Option<EntryRef<'_>>],
+    ) {
+        self.references.extracted(member, visit, symbols, entries);
     }
 
     pub fn skipped(&self, key: usize, member: usize) -> bool {
@@ -104,7 +140,7 @@ impl MapWalk {
             let archive = order.archive_start(next - 1);
             for member in (next..order.inputs()).take_while(|&i| order.archive_start(i) == archive)
             {
-                self.inspect(lazy, members, member);
+                self.inspect(lazy, members, member, visit);
             }
         }
         if self.at.is_some_and(|(old, _, _)| old != visit) {
@@ -125,7 +161,7 @@ impl MapWalk {
             order.archive_start(target)
         };
         for member in start..=target {
-            self.inspect(lazy, members, member);
+            self.inspect(lazy, members, member, visit);
         }
         self.at = Some((visit, sweep, target + 1));
     }
@@ -135,6 +171,7 @@ impl MapWalk {
         lazy: &LazyTable,
         members: &M,
         member: usize,
+        visit: Visit,
     ) where
         M: Fn(usize) -> Option<MemberSymbols<'a, 'link, 'table>>,
     {
@@ -155,7 +192,9 @@ impl MapWalk {
                         .commons
                         .as_ref()
                         .is_none_or(|names| names.contains(&entry.key()))
-                    && matches!(entry.definition_state(lazy), WEAK_DEF | REAL_DEF)
+                    && (matches!(entry.definition_state(lazy), WEAK_DEF | REAL_DEF)
+                        || entry.definition_state(lazy) == NO_DEF
+                            && self.references.weak_at(entry.key(), visit))
                 {
                     self.skipped.insert((entry.key(), member));
                 }

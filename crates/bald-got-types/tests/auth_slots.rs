@@ -28,4 +28,11 @@ fn signed_and_unsigned_slots_are_distinct_and_only_unsigned_slots_count_as_plain
     assert!(got.tpoff_entry(GotEntry::AuthTlsDesc(target)).is_none());
     assert!(got.dtpoff_entry(GotEntry::AuthAddr(target)).is_none());
     assert_eq!(std::mem::size_of::<GotEntry>(), 16);
+    got.prepend(24);
+    assert_eq!(got.size, 72);
+    for &(entry, offset) in got.authenticated() {
+        assert!(offset >= 24);
+        assert_eq!(got.offset_of(entry).unwrap(), offset);
+        assert!(got.entries.contains(&(entry, offset)));
+    }
 }

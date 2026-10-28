@@ -65,43 +65,6 @@ pub struct LayoutRequest<'a> {
     pub mode: OutputMode,
 }
 
-/// __DATA_CONST holds what only dyld writes, at load time; it then makes
-/// the segment read-only (SG_READ_ONLY below). By default that is what the
-/// compiler put there and the GOTs; `-data_const` adds the sections lld
-/// moves, and `-no_data_const` leaves the GOTs in __DATA.
-fn const_data(data_const: Option<bool>, data_const_default: bool, sec: &OutSec) -> bool {
-    let name = if sec.sectname == "__const_objcinfo" {
-        "__const"
-    } else {
-        sec.sectname.as_str()
-    };
-    sec.segname == "__DATA_CONST"
-        || match data_const {
-            None if !data_const_default => matches!(name, "__got" | "__auth_got"),
-            None | Some(true) => {
-                sec.segname == "__DATA"
-                    && matches!(
-                        name,
-                        "__got"
-                            | "__auth_got"
-                            | "__auth_ptr"
-                            | "__nl_symbol_ptr"
-                            | "__const"
-                            | "__cfstring"
-                            | "__mod_init_func"
-                            | "__mod_term_func"
-                            | "__objc_classlist"
-                            | "__objc_nlclslist"
-                            | "__objc_catlist"
-                            | "__objc_nlcatlist"
-                            | "__objc_protolist"
-                            | "__objc_imageinfo"
-                    )
-            }
-            Some(false) => false,
-        }
-}
-
 fn segment_command_size(section_count: usize) -> Result<u32> {
     u32::try_from(section_count)
         .context("Mach-O segment section count exceeds u32")?
@@ -154,9 +117,9 @@ fn layout_regions(
     let dylib = mode.is_dylib_like();
     let bundle = mode.is_bundle();
     let dynamic_exe = mode.is_dynamic_executable();
-    let renamed = bald_macho_section_renames::apply(opts.header, out_secs)?;
+    let routed = !opts.header.section_renames.is_empty() || !opts.header.segment_renames.is_empty();
     let mut tlv_align = 0;
-    for (index, sec) in out_secs.iter_mut().enumerate() {
+    for sec in out_secs.iter_mut() {
         if matches!(
             sec.flags & SECTION_TYPE,
             S_THREAD_LOCAL_REGULAR | S_THREAD_LOCAL_ZEROFILL
@@ -164,9 +127,14 @@ fn layout_regions(
             tlv_align = tlv_align.max(sec.align_pow2);
         }
         // Explicit placement overrides automatic DATA_CONST classification.
-        if !renamed.contains(&index)
+        if !routed
             && sec.segname != "__TEXT"
-            && const_data(opts.header.data_const, opts.header.data_const_default, sec)
+            && bald_macho_section_renames::const_data(
+                opts.header.data_const,
+                opts.header.data_const_default,
+                &sec.segname,
+                &sec.sectname,
+            )
         {
             sec.segname = "__DATA_CONST".to_string();
         }

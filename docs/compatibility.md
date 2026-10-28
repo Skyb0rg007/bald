@@ -1256,9 +1256,9 @@ their own sections below.
   texts and fails on any unknown flag, covering one- and two-dash spellings
   (`-gc-sections`, `--Bstatic`).
 - ELF `--version` reports the Bald implementation version and a compatibility
-  level in the active driver's syntax: `GNU ld (bald <version>; GNU Binutils
-  compatible) 2.44` or `bald LLD 23.1.1 compatible (bald <version>)`. These
-  first lines are recognised by Linux's `ld-version.sh`, GCC configure,
+  level in the active driver's syntax: `GNU ld (bald-<version>; GNU Binutils
+  compatible) 2.44` or `bald LLD 23.1.1 compatible (bald-<version>) (compatible
+  with GNU linkers)`. These first lines are recognised by Linux's `ld-version.sh`, GCC configure,
   Meson and libtool. Run as lld-link, ld64.lld or wasm-ld, `--version`
   prints the same LLD line, which CMake and Meson detect LLD by. The
   compatibility versions describe the selected driver,

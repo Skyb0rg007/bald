@@ -34,3 +34,6 @@ bald-resolve-extract-queue = { path = "../bald-resolve-extract-queue" }
 
 [lints]
 workspace = true
+
+[dev-dependencies]
+bald-resolve-map-walk = { path = "../bald-resolve-map-walk" }

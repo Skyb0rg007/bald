@@ -17,7 +17,6 @@ use bald_input_types::{
 use bald_layout_assign_state::PreparedLayout;
 use bald_layout_assign_symbols::prep::GlobalPrep;
 use bald_layout_assign_symbols::section_sym_value;
-use bald_layout_assign_values::eh_frame_label;
 use bald_layout_placement::{
     DROPPED, Deletions, EH_FRAME_SEC, MERGE_SEC, Placement, symbol_section,
 };
@@ -182,8 +181,7 @@ fn visit_local<'a, 'link, const CURSOR: bool>(
     if !undefined
         && let Some((section, placement)) = placed
         && placement.out_sec == EH_FRAME_SEC
-        && let Some(address) = eh_frame_label(
-            context.layout,
+        && let Some(address) = context.layout.eh_frame_label(
             InputSectionId::new(FileId::from_usize_unchecked(file_index), section),
             symbol.st_value,
         )

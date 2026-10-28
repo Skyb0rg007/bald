@@ -7,6 +7,22 @@ from correctness_completion_support import Audit, elf
 
 
 class Layout(Audit):
+    def test_f538_lld_alignment_operands_require_powers_of_two(self):
+        obj = self.obj('operands', '.globl _start\n_start: ret\n.section .tt,"a"\n.byte 1\n')
+        for value in [0, 1, 3, 4, 6, 16]:
+            for statement in [f'.tt : SUBALIGN({value}) {{ *(.tt) }}',
+                              f'.tt : {{ . = ALIGN({value}); *(.tt) }}',
+                              f'.tt : {{ symbol = ALIGN(., {value}); *(.tt) }}',
+                              f'symbol = ALIGN(0x10001, {value}); .tt : {{ *(.tt) }}']:
+                script = self.root / 'operands.ld'
+                script.write_text('SECTIONS { . = 0x10000; .text : { *(.text) } ' + statement + ' }')
+                for flavor in ['bald', 'ld.lld']:
+                    expected = flavor == 'bald' or value in [0, 1, 4, 16]
+                    for reference in [True, False]:
+                        result, _ = self.link(flavor, [obj], ['-T', script], reference=reference)
+                        self.assertEqual(result.returncode == 0, expected,
+                                         (flavor, value, statement, result.stderr))
+
     def test_f536_empty_declared_segments_have_lld_read_permission(self):
         obj = self.obj('headers', '.globl _start\n_start: ret\n')
         script = self.root / 'headers.ld'

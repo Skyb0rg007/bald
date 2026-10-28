@@ -157,6 +157,8 @@ pub fn build_elf_args(
         print_dependencies,
     } = diagnostics;
     let ScriptState {
+        default_script: _,
+        explicit_script: _,
         script_sections,
         script_targets,
         format_events,

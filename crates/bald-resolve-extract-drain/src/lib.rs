@@ -371,7 +371,10 @@ where
         }
         let entry = queue[position];
         let (key, archive) = (entry.entry.key(), order.archive_start(entry.target()));
-        if entry.upgrade_common && chosen.map_walk.skipped(key, entry.target()) {
+        if entry.upgrade_common
+            && (chosen.map_walk.skipped(key, entry.target())
+                || chosen.strong_before(order, entry.entry, visit))
+        {
             continue;
         }
         if !entry.upgrade_common
@@ -401,6 +404,9 @@ where
             visits[extracted] = visit;
         }
         if let Some((symbols, metadata, entries)) = members(extracted) {
+            chosen
+                .map_walk
+                .extracted(extracted, visit, symbols, entries);
             chosen.group_passes.extracted(
                 lazy,
                 (extracted, visit),
@@ -460,6 +466,9 @@ where
     // the reference was read after that provider's archive.
     let member = if entry.upgrade_common {
         if !lazy.order().upgrades_commons() {
+            return none;
+        }
+        if chosen.strong_before(lazy.order(), entry.entry, lazy.order().read(entry.target())) {
             return none;
         }
         if entry.entry.definition_state(lazy) != COMMON_DEF {

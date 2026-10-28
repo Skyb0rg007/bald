@@ -1,8 +1,8 @@
 use bald_input_name::{NameHashContext, name_bytes_hash, name_confirm};
 use bald_input_types::{GsymMeta, LazySym, LoadedFile, MemberUnit};
-use bald_resolve_extract_chosen::map_walk::MapWalk;
 use bald_resolve_extract_queue::REAL_DEF;
 use bald_resolve_lazy_table::build_lazy_table;
+use bald_resolve_map_walk::MapWalk;
 use std::cell::Cell;
 use std::sync::atomic::Ordering;
 
@@ -110,7 +110,7 @@ fn common_history_keeps_all_provider_members_and_skips_unrelated_archives() {
                 ))
             };
             let mut tracked = MapWalk::default();
-            tracked.track_commons(keys, &files, &lazy);
+            tracked.track_commons(keys, &files, &lazy, &|_| None);
             let mut original = MapWalk::default();
             for sweep in 0..2 {
                 for target in 0..files.len() {

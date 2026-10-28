@@ -47,7 +47,7 @@ use bald_elf_ppc64::{
 use bald_elf_ppc64_abi::{R_PPC64_ADDR64, R_PPC64_TOC};
 use bald_elf_types::{SHF_WRITE, STT_FUNC, STT_GNU_IFUNC};
 use bald_input_types::{FileId, FileRef, ObjectFile};
-use bald_layout_placement::Placement;
+use bald_layout_placement::{DROPPED, Placement};
 use bald_layout_types::ImportKind;
 use bald_reloc_records::Relocations;
 use bald_reloc_scan::{
@@ -428,7 +428,7 @@ pub fn scan_file_ppc64<A: Abi>(
     placements: &[Placement],
 ) -> Result<ScanResult> {
     scan_file(
-        &mut Ppc64::<A>(PhantomData),
+        &mut Ppc64::<A>(placements, PhantomData),
         &context.common,
         file_idx,
         obj,
@@ -437,7 +437,7 @@ pub fn scan_file_ppc64<A: Abi>(
 }
 
 /// Debug sections resolve to link-time values and create no demand.
-struct Ppc64<A>(PhantomData<A>);
+struct Ppc64<'a, A>(&'a [Placement], PhantomData<A>);
 
 /// What a section's TLS sequences allow, asked once.
 struct Markers<'a> {
@@ -465,7 +465,7 @@ impl Markers<'_> {
     }
 }
 
-impl<A: Abi> RelocScan for Ppc64<A> {
+impl<A: Abi> RelocScan for Ppc64<'_, A> {
     type Class = u32;
     type Section<'a> = Markers<'a>;
 
@@ -487,6 +487,20 @@ impl<A: Abi> RelocScan for Ppc64<A> {
     #[inline(always)]
     fn classify(&self, cx: &FileCx<'_>, rela: &Rela, _: bool) -> Result<Option<u32>> {
         let rtype = rela.rtype();
+        // An unsplit ELFv1 descriptor's lost code word stays zero, including
+        // in PIE: do not turn that tombstone into the image base at load time.
+        // Other allocated uses still receive the applier's discarded-target error.
+        if A::V1
+            && rtype == R_PPC64_ADDR64
+            && (rela.sym() as usize) < cx.obj.first_global
+            && cx
+                .obj
+                .sym_real_section(rela.sym() as usize)
+                .and_then(|section| self.0.get(section.index()))
+                .is_some_and(|placement| placement.out_sec == DROPPED)
+        {
+            return Ok(None);
+        }
         if A::V1 && power10(rtype) {
             return Err(bald_error::unsupported(format!(
                 "{}: {} is Power10 code, which the big-endian ELFv1 ABI does not have",
@@ -543,7 +557,8 @@ impl<A: Abi> RelocScan for Ppc64<A> {
             // A word the loader may bind: an import, a preemptible export,
             // or a weak reference left to it (crtstuff's `_ITM_*` hooks),
             // as on every other target.
-            R_PPC64_ADDR64 | R_PPC64_TOC => out.absolute_word(s),
+            R_PPC64_ADDR64 => out.absolute_word_or_canonical(s),
+            R_PPC64_TOC => out.absolute_word(s),
             // ld.lld refuses one naming another module's thread-local,
             // which GNU ld leaves to a record (LLD 23 writes a stand-in).
             R_PPC64_DTPREL64 if s.cx.common.lld => tls_not_in_dso(s, rtype)?,

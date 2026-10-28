@@ -1,0 +1,17 @@
+[package]
+name = "bald-wasm-why-replay"
+include.workspace = true
+license.workspace = true
+license-file.workspace = true
+description.workspace = true
+version = "1.0.0"
+edition.workspace = true
+
+[dependencies]
+bald-wasm-options = { path = "../bald-wasm-options" }
+bald-wasm-object = { path = "../bald-wasm-object" }
+bald-wasm-load-order = { path = "../bald-wasm-load-order" }
+bald-wasm-archive = { path = "../bald-wasm-archive" }
+
+[lints]
+workspace = true

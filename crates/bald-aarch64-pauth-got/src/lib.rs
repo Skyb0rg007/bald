@@ -1,5 +1,5 @@
 //! Cold authenticated GOT consumers. Ordinary GOT tables have no entries here.
-use anyhow::{Context, Result};
+use anyhow::Result;
 use bald_aarch64_pauth::{
     R_AARCH64_AUTH_ABS64, R_AARCH64_AUTH_GLOB_DAT, R_AARCH64_AUTH_IRELATIVE,
     R_AARCH64_AUTH_RELATIVE, Schema,
@@ -153,14 +153,17 @@ pub fn write_schemas(
         };
         let at = section_offset
             .checked_add(usize::try_from(offset)?)
-            .context("authenticated GOT offset overflows")?;
-        let end = at
-            .checked_add(if tls { 16 } else { 8 })
-            .context("authenticated GOT extent overflows")?;
-        anyhow::ensure!(
-            end <= output.len(),
-            "authenticated GOT exceeds the output image"
-        );
+            .ok_or_else(|| {
+                bald_error::implementation::missing("authenticated GOT offset overflows")
+            })?;
+        let end = at.checked_add(if tls { 16 } else { 8 }).ok_or_else(|| {
+            bald_error::implementation::missing("authenticated GOT extent overflows")
+        })?;
+        if end > output.len() {
+            return Err(bald_error::implementation::literal(
+                "authenticated GOT exceeds the output image",
+            ));
+        }
         bald_elf_byteorder::write(output, at, 8, big, schema);
         if tls {
             bald_elf_byteorder::write(output, at + 8, 8, big, (1 << 63) | (2 << 60));

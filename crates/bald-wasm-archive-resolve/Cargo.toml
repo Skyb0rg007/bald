@@ -8,6 +8,7 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-wasm-why-replay = { path = "../bald-wasm-why-replay" }
 bald-archive-providers = { path = "../bald-archive-providers" }
 bald-archive-extract = { path = "../bald-archive-extract" }
 bald-args-diagnostics = { path = "../bald-args-diagnostics" }

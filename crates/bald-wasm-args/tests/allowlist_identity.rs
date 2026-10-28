@@ -12,7 +12,10 @@ fn allowlist_trims_only_ascii_padding_including_vertical_tab() {
         "i\u{a0}mp",
     ] {
         std::fs::write(&path, format!(" \t\u{b}\u{c}\r{symbol}\u{b}\u{c}\t \n")).unwrap();
-        let opts = parse(&[&argument, "input.o"], false).unwrap().unwrap().0;
+        let opts = parse(&["-o", "test.wasm", &argument, "input.o"], false)
+            .unwrap()
+            .unwrap()
+            .0;
         assert_eq!(opts.allowed_undefined.len(), 1);
         assert!(opts.allowed_undefined.contains(symbol), "{symbol:?}");
         if symbol != "imp" {

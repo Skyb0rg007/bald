@@ -24,7 +24,6 @@ pub struct LinkOptionsInputs<'a> {
     pub has_lto: bool,
     pub rpath: Option<&'a str>,
 }
-
 /// Ignore byte-order switches where the frontend has no alternate target.
 pub fn ignores_byte_order(elf: &bald_args_elf::ElfArgs, arch: Arch) -> bool {
     elf.optimization
@@ -42,7 +41,6 @@ pub fn ignores_byte_order(elf: &bald_args_elf::ElfArgs, arch: Arch) -> bool {
                     | Arch::S390x
             ))
 }
-
 /// In-place RELA `--gdb-index` reads GNU pubnames/pubtypes from the inputs.
 pub fn omit_gnu_pubnames(args: &LinkArgs<'_, '_>, arch: Arch) -> bool {
     args.elf.diagnostics.gdb_index
@@ -55,7 +53,6 @@ pub fn omit_gnu_pubnames(args: &LinkArgs<'_, '_>, arch: Arch) -> bool {
             Arch::X86_64 | Arch::Aarch64 | Arch::Riscv64 | Arch::LoongArch64 | Arch::LoongArch32
         )
 }
-
 /// Whether the mapped image needs no later format or debug rewrite.
 pub fn output_final_at_write(args: &LinkArgs<'_, '_>) -> bool {
     args.elf.optimization.oformat.is_none()
@@ -63,7 +60,6 @@ pub fn output_final_at_write(args: &LinkArgs<'_, '_>) -> bool {
         && !args.elf.diagnostics.debug_names
         && args.elf.diagnostics.separate_debug_file.is_none()
 }
-
 /// Whether RELA places hold their link-time values. RISC-V static PIEs
 /// require zero places; SPARC's loader adds the place to its RELA addend.
 /// `--[no-]apply-dynamic-relocs` explicitly overrides those defaults.
@@ -457,11 +453,14 @@ pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
         }
     });
     let common = args.elf.linking.z_flags.common_page_size;
-    let page_size = args
-        .elf
-        .layout
-        .max_page_size
-        .unwrap_or_else(|| arch.default_max_page_size().max(common.unwrap_or(0)));
+    let page_size = args.elf.layout.max_page_size.unwrap_or_else(|| {
+        let maximum = arch.default_max_page_size();
+        if args.elf.linking.ld_lld {
+            maximum
+        } else {
+            maximum.max(common.unwrap_or(0))
+        }
+    });
     let common_page_size = common.unwrap_or(4096.min(page_size));
     let target = TargetOptions {
         aarch64_branch_range: tuning.aarch64_branch_range,
@@ -567,6 +566,7 @@ pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
         headerless: args.elf.optimization.oformat.is_some(),
         memtag: args.elf.optimization.memtag,
         cet: args.elf.linking.z_flags.cet,
+        property_stack_size: args.elf.linking.z_flags.stack_size.unwrap_or(0),
         execute_only: args.elf.optimization.execute_only,
         // `-z nognustack` writes no PT_GNU_STACK, whose p_memsz is the size.
         dead_reloc: &args.elf.linking.z_flags.dead_reloc,

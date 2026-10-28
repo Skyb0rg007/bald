@@ -14,7 +14,10 @@ fn switches_without_values_reject_equals_arguments() {
         "--save-temps",
     ] {
         let flag = format!("{flag}=ignored");
-        let error = parse(&["input.o", &flag], false).err().unwrap().to_string();
+        let error = parse(&["-o", "test.wasm", "input.o", &flag], false)
+            .err()
+            .unwrap()
+            .to_string();
         assert!(error.contains("unknown argument"), "{flag}: {error}");
     }
     for flag in [
@@ -24,7 +27,7 @@ fn switches_without_values_reject_equals_arguments() {
         "--time-trace=trace.json",
     ] {
         assert!(
-            parse(&["input.o", "--no-entry", flag], false).is_ok(),
+            parse(&["-o", "test.wasm", "input.o", "--no-entry", flag], false).is_ok(),
             "{flag}"
         );
     }

@@ -73,6 +73,7 @@ fn clear<const SPARC: bool, const M68K: bool>(
         ) {
             layout.pie
                 && !(unapplied.relr
+                    && bald_reloc::relr_word_site(layout.arch, rela.rtype())
                     && bald_reloc::relr_packable(align, offset, layout.arch.word_size()))
         } else {
             bald_reloc::symbolic_word_gidx(

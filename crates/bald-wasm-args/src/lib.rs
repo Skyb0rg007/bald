@@ -165,6 +165,8 @@ pub fn parse(
     process_lifetime: bool,
 ) -> Result<Option<(Options, bald_args_diagnostics::Diagnostics)>> {
     let mut opts = Options::default();
+    let mut explicit_output = false;
+    let mut explicit_table_base = false;
     opts.lto_adapter.process_lifetime = process_lifetime;
     let original_args = args;
     let mut native_args = Vec::new();
@@ -288,12 +290,10 @@ pub fn parse(
                     | "--warn-unresolved-symbols"
                     | "--error-unresolved-symbols"
                     | "--no-warnings"
-                    | "-w"
                     | "--no-export-memory"
                     | "--import-table"
                     | "--export-table"
                     | "--growable-table"
-                    | "--no-threads"
                     | "--no-entry"
                     | "--export-all"
                     | "--allow-undefined"
@@ -327,7 +327,7 @@ pub fn parse(
             "--Map" | "-Map" => {
                 let path = value()?;
                 if !opts.print_map {
-                    opts.map = Some(path.into());
+                    opts.map = (!path.is_empty()).then(|| path.into());
                 }
             }
             "--print-map" | "-M" => {
@@ -351,14 +351,17 @@ pub fn parse(
             "--trace-symbol" | "-y" => {
                 opts.trace_symbols.insert(value()?.to_owned());
             }
-            "--why-extract" => opts.why_extract = Some(value()?.into()),
+            "--why-extract" => {
+                let path = value()?;
+                opts.why_extract = (!path.is_empty()).then(|| path.into());
+            }
             "--print-gc-sections" => opts.print_gc = true,
             "--no-print-gc-sections" => opts.print_gc = false,
             "--build-id" => opts.build_id = build_id::BuildId::parse(inline.unwrap_or("fast"))?,
             "--wasm" => {}
             "-O" => {
-                opts.optimize = integer::<u32>(value()?)
-                    .context("invalid optimization level")?
+                opts.optimize = (bald_args_spelling::numbers::llvm_signed(value()?, 10)
+                    .context("invalid optimization level")? as u32)
                     .min(255) as u8
             }
             "-mllvm" | "--mllvm" => opts.llvm_args.push(value()?.to_owned()),
@@ -401,7 +404,10 @@ pub fn parse(
             "--cooperative-threading" => opts.cooperative_threading = true,
             "--compress-relocations" => opts.compress_relocations = true,
             "--no-growable-memory" => opts.no_growable_memory = true,
-            "--table-base" => opts.table_base = integer(value()?).context("invalid table base")?,
+            "--table-base" => {
+                explicit_table_base = true;
+                opts.table_base = integer(value()?).context("invalid table base")?;
+            }
             "--keep-section" => {
                 opts.keep_sections.insert(value()?.to_owned());
             }
@@ -466,7 +472,7 @@ pub fn parse(
             }
             "--help" | "-h" => {
                 println!(
-                    "bald-wasm [options] objects... (or bald --wasm, or either run as wasm-ld)\nwasm32/wasm64 linker taking wasm-ld's options\n  --shared  --pie  -Bsymbolic\n  --rpath=PATH  -Bstatic  -Bdynamic\n  -r, --relocatable\n  -m wasm32|wasm64\n  -o FILE  --no-entry  --entry=NAME  --export=NAME  --export-all\n  --export-if-defined=NAME  --export-dynamic  -u NAME\n  --warn-unresolved-symbols  --error-unresolved-symbols\n  --fatal-warnings  --no-fatal-warnings  --no-warnings\n  --allow-undefined  --import-undefined  --allow-undefined-file=FILE\n  --unresolved-symbols=report-all|ignore-all|import-dynamic\n  --[no-]gc-sections  -L DIR  -l NAME\n  --whole-archive  --no-whole-archive  -z stack-size=BYTES\n  --[no-]stack-first  --global-base=BYTES  --initial-heap=BYTES\n  --shared-memory  --cooperative-threading\n  --initial-memory=BYTES  --max-memory=BYTES  --no-growable-memory\n  --import-memory[=MODULE,NAME]  --export-memory[=NAME]\n  --import-table  --export-table  --growable-table  --table-base=N\n  --threads=N  --no-threads\n  --thinlto-cache-dir=DIR  -mllvm OPTION\n  --strip-debug  --strip-all  --compress-relocations\n  --start-lib  --end-lib  --[no-]allow-multiple-definition\n  --soname=NAME  --[no-]demangle  --keep-section=NAME\n  --[no-]merge-data-segments  --page-size=1|65536\n  --build-id[=fast|sha1|uuid|0xHEX|none]\n  --features=LIST  --extra-features=LIST  --[no-]check-features\n  --lto-O0..3  --thinlto-jobs=N  --lto-obj-path=PATH  --disable-verify\n  --wrap=NAME  --emit-relocs  --Map=FILE  --print-map\n  --time  --time-trace[=FILE]  --stats  --[no-]incremental\n  --trace  --trace-symbol=NAME  --why-extract=FILE  --print-gc-sections\n  --error-limit=N  --color-diagnostics=auto|always|never\n  --noinhibit-exec  --no-shlib-sigcheck  --reproduce=FILE\n  --rsp-quoting=posix|windows  --verbose\n  --lto-CGO0..3  --lto-partitions=N  --save-temps\n  --thinlto-cache-policy=POLICY  --thinlto-emit-index-files\n  --thinlto-emit-imports-files  --thinlto-index-only[=FILE]\n  --thinlto-prefix-replace=OLD;NEW[;NATIVE]\n  --thinlto-object-suffix-replace=OLD;NEW  --lto-debug-pass-manager\nShared-library inputs require --shared or --pie; dynamic TLS requires --shared-memory.\nLTO runtime and helper discovery is automatic. Advanced overrides: crates/bald-wasm/LTO.md."
+                    "bald-wasm [options] objects... (or bald --wasm, or either run as wasm-ld)\nwasm32/wasm64 linker taking wasm-ld's options\n  --shared  --pie  -Bsymbolic\n  --rpath=PATH  -Bstatic  -Bdynamic\n  -r, --relocatable\n  -m wasm32|wasm64\n  -o FILE  --no-entry  --entry=NAME  --export=NAME  --export-all\n  --export-if-defined=NAME  --export-dynamic  -u NAME\n  --warn-unresolved-symbols  --error-unresolved-symbols\n  --fatal-warnings  --no-fatal-warnings  --no-warnings\n  --allow-undefined  --import-undefined  --allow-undefined-file=FILE\n  --unresolved-symbols=report-all|ignore-all|import-dynamic\n  --[no-]gc-sections  -L DIR  -l NAME\n  --whole-archive  --no-whole-archive  -z stack-size=BYTES\n  --[no-]stack-first  --global-base=BYTES  --initial-heap=BYTES\n  --shared-memory  --cooperative-threading\n  --initial-memory=BYTES  --max-memory=BYTES  --no-growable-memory\n  --import-memory[=MODULE,NAME]  --export-memory[=NAME]\n  --import-table  --export-table  --growable-table  --table-base=N\n  --threads=N\n  --thinlto-cache-dir=DIR  -mllvm OPTION\n  --strip-debug  --strip-all  --compress-relocations\n  --start-lib  --end-lib  --[no-]allow-multiple-definition\n  --soname=NAME  --[no-]demangle  --keep-section=NAME\n  --[no-]merge-data-segments  --page-size=1|65536\n  --build-id[=fast|sha1|uuid|0xHEX|none]\n  --features=LIST  --extra-features=LIST  --[no-]check-features\n  --lto-O0..3  --thinlto-jobs=N  --lto-obj-path=PATH  --disable-verify\n  --wrap=NAME  --emit-relocs  --Map=FILE  --print-map\n  --time  --time-trace[=FILE]  --stats  --[no-]incremental\n  --trace  --trace-symbol=NAME  --why-extract=FILE  --print-gc-sections\n  --error-limit=N  --color-diagnostics=auto|always|never\n  --noinhibit-exec  --no-shlib-sigcheck  --reproduce=FILE\n  --rsp-quoting=posix|windows  --verbose\n  --lto-CGO0..3  --lto-partitions=N  --save-temps\n  --thinlto-cache-policy=POLICY  --thinlto-emit-index-files\n  --thinlto-emit-imports-files  --thinlto-index-only[=FILE]\n  --thinlto-prefix-replace=OLD;NEW[;NATIVE]\n  --thinlto-object-suffix-replace=OLD;NEW  --lto-debug-pass-manager\nShared-library inputs require --shared or --pie; dynamic TLS requires --shared-memory.\nLTO runtime and helper discovery is automatic. Advanced overrides: crates/bald-wasm/LTO.md."
                 );
                 return Ok(None);
             }
@@ -489,7 +495,10 @@ pub fn parse(
             }
             "-mwasm32" => opts.memory64 = Some(false),
             "-mwasm64" => opts.memory64 = Some(true),
-            "-o" | "--output" => opts.output = value()?.into(),
+            "-o" | "--output" => {
+                explicit_output = true;
+                opts.output = value()?.into();
+            }
             "--undefined" | "-u" => opts.undefined.push(value()?.to_owned()),
             "--export-dynamic" => explicit_export_dynamic = Some(true),
             "--no-export-dynamic" => explicit_export_dynamic = Some(false),
@@ -513,7 +522,7 @@ pub fn parse(
             "--no-color-diagnostics" => opts.color_diagnostics = false,
             "--warn-unresolved-symbols" => opts.warn_unresolved = true,
             "--error-unresolved-symbols" => opts.warn_unresolved = false,
-            "--no-warnings" | "-w" => opts.no_warnings = true,
+            "--no-warnings" => opts.no_warnings = true,
             "--export" => opts.exports.push(value()?.to_owned()),
             "--export-if-defined" => opts.export_if_defined.push(value()?.to_owned()),
             "--import-memory" => {
@@ -548,10 +557,6 @@ pub fn parse(
                     .then_some(text);
                 ensure!(n != 0, "thread count must be positive");
                 opts.threads = Some(n);
-            }
-            "--no-threads" => {
-                opts.threads = Some(1);
-                invalid_thread_jobs = None;
             }
             "--no-entry" => {
                 explicit_entry = true;
@@ -626,6 +631,9 @@ pub fn parse(
                 if v == "muldefs" {
                     allow_muldefs = true;
                     continue;
+                }
+                if v == "stack-size" {
+                    bail!("invalid stack-size:");
                 }
                 if let Some(size) = v.strip_prefix("stack-size=") {
                     opts.stack_size = auto_radix(size).context("invalid stack size")?;
@@ -731,7 +739,8 @@ pub fn parse(
             "-r and -pie may not be used together"
         );
         ensure!(
-            opts.global_base.is_none_or(|base| base == 0) && matches!(opts.table_base, 0 | 1),
+            opts.global_base.is_none_or(|base| base == 0)
+                && (!explicit_table_base || opts.table_base == 0),
             "PIC output uses loader-provided memory and table bases"
         );
         // As in wasm-ld, the loader owns the table, while memory limits and
@@ -836,6 +845,7 @@ pub fn parse(
             opts.export_table = true;
         }
     }
+    ensure!(explicit_output, "no output file specified");
     ensure!(!opts.inputs.is_empty(), "no WebAssembly input files");
     let diagnostics = bald_args_diagnostics::Diagnostics::default();
     diagnostics.set_color(opts.color_diagnostics);
@@ -855,7 +865,21 @@ pub fn parse(
 
 #[cfg(test)]
 mod tests {
-    use super::parse;
+    fn parse(
+        args: &[&str],
+        lifetime: bool,
+    ) -> anyhow::Result<
+        Option<(
+            bald_wasm_options::Options,
+            bald_args_diagnostics::Diagnostics,
+        )>,
+    > {
+        let args: Vec<_> = ["-o", "test.wasm"]
+            .into_iter()
+            .chain(args.iter().copied())
+            .collect();
+        super::parse(&args, lifetime)
+    }
 
     fn static_inputs(args: &[&str]) -> Vec<usize> {
         let (opts, _) = parse(args, false).unwrap().unwrap();

@@ -30,8 +30,8 @@ use anyhow::{Context, Result};
 use bald_elf_abi::{Ehdr, Rela, Shdr, Sym};
 use bald_elf_ppc64_abi::{EF_PPC64_ABI, R_PPC64_ADDR64, R_PPC64_TOC};
 use bald_elf_types::{
-    ET_REL, SHF_GROUP, SHN_LORESERVE, SHN_UNDEF, SHN_XINDEX, SHT_PROGBITS, SHT_RELA, SHT_STRTAB,
-    SHT_SYMTAB, SHT_SYMTAB_SHNDX, STB_GLOBAL, STT_NOTYPE, STT_SECTION,
+    ET_REL, SHF_GROUP, SHF_LINK_ORDER, SHN_LORESERVE, SHN_UNDEF, SHN_XINDEX, SHT_PROGBITS,
+    SHT_RELA, SHT_STRTAB, SHT_SYMTAB, SHT_SYMTAB_SHNDX, STB_GLOBAL, STT_NOTYPE, STT_SECTION,
 };
 use bytemuck::Pod;
 
@@ -282,6 +282,14 @@ pub fn prepare(out: &mut [u8], mut len: usize, name: &str) -> Result<usize> {
 }
 
 impl Object {
+    fn descriptor_group(&self, list: &[Rela], start: u64) -> Option<u32> {
+        let rela = list
+            .iter()
+            .find(|rela| rela.r_offset == start && rela.rtype() == R_PPC64_ADDR64)?;
+        let section = u32::from(self.syms.get(rela.sym() as usize)?.st_shndx);
+        (self.headers.get(section as usize)?.sh_flags & SHF_GROUP != 0).then_some(section)
+    }
+
     fn is_section_symbol_of(&self, sym: usize, section: usize) -> bool {
         self.syms
             .get(sym)
@@ -311,6 +319,14 @@ impl Object {
             .map(|r| r.r_offset)
             .collect();
         starts.dedup();
+        if starts.len() == 1
+            && starts[0] == 0
+            && let Some(code) = self.descriptor_group(list, 0)
+        {
+            self.headers[opd].sh_flags |= SHF_LINK_ORDER;
+            self.headers[opd].sh_link = code;
+            return Ok(true);
+        }
         if starts.len() < 2 || starts[0] != 0 || starts.iter().any(|&s| s % 8 != 0 || s >= size) {
             return Ok(false);
         }
@@ -377,6 +393,10 @@ impl Object {
             .collect();
         for e in 1..starts.len() {
             let mut section = self.headers[opd];
+            if let Some(code) = self.descriptor_group(&list[slices[e].0..slices[e].1], starts[e]) {
+                section.sh_flags |= SHF_LINK_ORDER;
+                section.sh_link = code;
+            }
             section.sh_offset += starts[e];
             section.sh_size = end_of(e) - starts[e];
             let mut relocations = self.headers[rela_section];
@@ -386,6 +406,7 @@ impl Object {
             self.added.push(section);
             self.added.push(relocations);
         }
+        let first_group = self.descriptor_group(&list[..slices[0].1], 0);
         let list = &mut self.relas[own].1;
         for (e, &(lo, hi)) in slices.iter().enumerate().skip(1) {
             for rela in &mut list[lo..hi] {
@@ -393,6 +414,10 @@ impl Object {
             }
         }
         self.headers[opd].sh_size = starts[1];
+        if let Some(code) = first_group {
+            self.headers[opd].sh_flags |= SHF_LINK_ORDER;
+            self.headers[opd].sh_link = code;
+        }
         self.headers[rela_section].sh_size = 24 * slices[0].1 as u64;
         for sym in &mut self.syms {
             if usize::from(sym.st_shndx) != opd || sym.st_info & 0xf == STT_SECTION {

@@ -10,7 +10,42 @@ use std::collections::hash_map::Entry;
 /// denotes a byte of that whole fragment, rather than a separate suffix.
 /// Folding is independent of code ICF: S_CSTRING_LITERALS permits sharing.
 pub fn fold_literals(objects: &[MachoObject<'_>]) -> Folds {
-    // Objective-C names, for example, must stay in their metadata section.
+    fold_literals_with_names(objects, true)
+}
+
+/// Output literal namespace used by ld64's default and explicit separate mode.
+pub fn literal_names<'a>(segment: &'a str, section: &'a str, separate: bool) -> (&'a str, &'a str) {
+    if !separate && segment == "__TEXT" && matches!(section, "__objc_classname" | "__objc_methtype")
+    {
+        (segment, "__cstring")
+    } else {
+        (segment, section)
+    }
+}
+
+/// Fold within the namespace which the final output section will use.
+pub fn fold_literals_with_names(objects: &[MachoObject<'_>], separate: bool) -> Folds {
+    fold_impl::<false>(objects, separate, None)
+}
+
+/// Explicit input renames also change the namespace used for sharing literals.
+pub fn fold_literals_routed<'a>(
+    objects: &'a [MachoObject<'_>],
+    separate: bool,
+    routing: &'a bald_macho_section_renames::Routing<'_>,
+) -> Folds {
+    if routing.active() {
+        fold_impl::<true>(objects, separate, Some(routing))
+    } else {
+        fold_impl::<false>(objects, separate, None)
+    }
+}
+
+fn fold_impl<'a, const ROUTED: bool>(
+    objects: &'a [MachoObject<'_>],
+    separate: bool,
+    routing: Option<&'a bald_macho_section_renames::Routing<'_>>,
+) -> Folds {
     let mut namespaces: FxHashMap<(&str, &str), FxHashMap<&[u8], AtomId>> = FxHashMap::default();
     let mut folds = Folds::default();
     let mut cfstrings = false;
@@ -22,9 +57,13 @@ pub fn fold_literals(objects: &[MachoObject<'_>]) -> Folds {
                 start += 1;
                 continue;
             }
-            let seen = namespaces
-                .entry((&section.segname, &section.sectname))
-                .or_default();
+            let names = literal_names(&section.segname, &section.sectname, separate);
+            let names = if ROUTED {
+                routing.unwrap().input(names.0, names.1)
+            } else {
+                names
+            };
+            let seen = namespaces.entry(names).or_default();
             // All atoms of an original section are adjacent and keep its
             // names and type. Select the namespace once, then consume the run
             // directly rather than scanning it once to find its boundary.

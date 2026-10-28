@@ -4,6 +4,8 @@
 use anyhow::{Result, ensure};
 use rustc_hash::FxHashMap;
 
+pub mod discard;
+pub mod import_wrap;
 pub mod redirect;
 pub mod summary;
 

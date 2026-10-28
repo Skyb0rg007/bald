@@ -713,6 +713,7 @@ fn link_inner(
             segment_renames: macho_args.segment_renames.clone(),
             export_dynamic: macho_args.export_dynamic,
             deduplicate_strings: macho_args.deduplicate_strings,
+            separate_cstring_literals: macho_args.separate_cstring_literals,
             local_symbols: macho_args.local_symbols.clone(),
         },
         oso_prefix: oso_prefix.as_deref(),

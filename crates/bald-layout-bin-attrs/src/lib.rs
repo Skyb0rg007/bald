@@ -651,6 +651,35 @@ pub fn is_or_and_property(pr_type: u32) -> bool {
     (GNU_PROPERTY_X86_OR_AND_LO..=GNU_PROPERTY_X86_OR_AND_HI).contains(&pr_type)
 }
 
+/// GNU ld raises the stack property when it already has a property note.
+pub fn stack_size(
+    properties: &mut Vec<bald_layout_records::GnuProperty>,
+    size: u64,
+    elf32: bool,
+    input_note: bool,
+) {
+    if size == 0 || properties.is_empty() && !input_note {
+        return;
+    }
+    if let Some(property) = properties.iter_mut().find(|property| property.kind == 1) {
+        let value = (u64::from(property.value) | u64::from(property.upper) << 32).max(size);
+        property.value = value as u32;
+        property.upper = (value >> 32) as u32;
+    } else {
+        let index = properties.partition_point(|property| property.kind < 1);
+        properties.insert(
+            index,
+            bald_layout_records::GnuProperty {
+                kind: 1,
+                value: size as u32,
+                upper: (size >> 32) as u32,
+                size: if elf32 { 4 } else { 8 },
+                tail: 0,
+            },
+        );
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::{

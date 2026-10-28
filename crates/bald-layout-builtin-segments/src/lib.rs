@@ -182,9 +182,10 @@ pub fn layout_reusing(
     // LOAD starts at the code. (GNU ld does too, but refuses the link when
     // `__ehdr_start` is referenced, as static glibc does; bald maps the
     // headers instead.) A dynamic image's loader must find them.
-    let compact = magic != Magic::Normal
-        && control.ld_lld
-        && !(outsecs.iter()).any(|s| matches!(&s.name[..], b".interp" | b".dynamic"));
+    let compact = control.ld_lld
+        && (magic == Magic::NMagic
+            || magic == Magic::OMagic
+                && !(outsecs.iter()).any(|s| matches!(&s.name[..], b".interp" | b".dynamic")));
     let headers_taken = 'attempt: loop {
         let visits: Vec<usize> = match rotation {
             Some((first, _)) => (first..segments.len()).chain(0..first).collect(),
@@ -229,7 +230,11 @@ pub fn layout_reusing(
                     *vaddr = align_up(*vaddr, page);
                 }
                 *off += vaddr.wrapping_sub(*off) & (page - 1);
-            } else if visit > 0 && !(script_segment || previous_inserted && prev_flags == flags) {
+            } else if visit > 0
+                && !(control.ld_lld && magic != Magic::Normal
+                    || script_segment
+                    || previous_inserted && prev_flags == flags)
+            {
                 (*vaddr, *off) = user_placement::next_segment_start(
                     separate, prev_flags, flags, *vaddr, *off, page,
                 );
@@ -366,9 +371,10 @@ pub fn layout_reusing(
             seg.vaddr = seg_vaddr;
             seg.paddr = seg_vaddr;
             seg.offset = seg_off;
-            seg.align = if magic == Magic::Normal
-                && widest > page
-                && seg_vaddr.wrapping_sub(seg_off) & (widest - 1) == 0
+            seg.align = if control.ld_lld && magic == Magic::NMagic
+                || magic == Magic::Normal
+                    && widest > page
+                    && seg_vaddr.wrapping_sub(seg_off) & (widest - 1) == 0
             {
                 widest
             } else {
@@ -400,7 +406,13 @@ pub fn layout_reusing(
                 bald_layout_builtin_step::place(
                     bald_layout_builtin_step::Step {
                         section: &mut *section,
-                        magic,
+                        // LLD -n has permission boundaries but no GNU
+                        // writable-page boundary within a segment.
+                        magic: if control.ld_lld && magic == Magic::NMagic {
+                            Magic::OMagic
+                        } else {
+                            magic
+                        },
                         page,
                         relro,
                         segment_address: seg_vaddr,

@@ -23,7 +23,8 @@ pub fn build_load_segments(
     (execute_only, lld): (bool, bool),
     (scripted, gnu_insert): (bool, Option<&bald_script_sections::Sections>),
 ) -> (Vec<Segment>, bool) {
-    let one_segment = magic != bald_args_elf::Magic::Normal;
+    let one_segment =
+        magic == bald_args_elf::Magic::OMagic || !lld && magic == bald_args_elf::Magic::NMagic;
     let mut segments: Vec<Segment> = Vec::new();
     // After an orphan placed by hand, the layout resumes where it was.
     let mut after_orphan = false;
@@ -39,11 +40,7 @@ pub fn build_load_segments(
             }
             // Without a read-only segment, read-only sections share code's
             // LOAD; one that merges with no code stays R (GNU ld, lld).
-            let perm = if lld && outsecs[i].flags & 0x2000_0000 != 0 {
-                outsecs[i].perm() & !PF_R
-            } else {
-                outsecs[i].perm()
-            };
+            let perm = outsecs[i].perm_for(lld);
             let grouping_perm = gnu_insert
                 .filter(|_| outsecs[i].script_index().is_some())
                 .map_or(perm, |script| {
@@ -125,7 +122,8 @@ pub fn build_load_segments(
             ));
         }
     }
-    (segments, one_segment)
+    // The second result controls p_align, independently of LOAD count.
+    (segments, magic != bald_args_elf::Magic::Normal)
 }
 
 pub fn validate_elf_program_header_count(program_headers: u64) -> Result<()> {

@@ -9,6 +9,7 @@ edition.workspace = true
 
 [dependencies]
 bald-macho-init-offsets = { path = "../bald-macho-init-offsets" }
+bald-macho-section-renames = { path = "../bald-macho-section-renames" }
 bald-symbol-pattern = { path = "../bald-symbol-pattern" }
 bald-macho-live-state = { path = "../bald-macho-live-state" }
 bald-macho-symbol-plan = { path = "../bald-macho-symbol-plan" }

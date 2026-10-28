@@ -162,7 +162,8 @@ pub fn layout(
                         // data faults.) lld's LOAD past the RELRO sections
                         // stays when it keeps their permissions: it maps the
                         // shared page alike.
-                        relro_end && !(rules.lld).is_some_and(|l| l.breaks(lead_perm, o.perm()))
+                        relro_end
+                            && !(rules.lld).is_some_and(|l| l.breaks(lead_perm, o.perm_for(true)))
                     } else {
                         // A whole page skipped (not by lld, whose LOAD
                         // spans the gap), or loaded bytes after NOBITS ones;
@@ -178,9 +179,10 @@ pub fn layout(
                                 && rules.lld.is_none()
                                 && executable != (o.flags & SHF_EXECINSTR != 0))
                                 || (!writable && o.flags & SHF_WRITE != 0));
-                        let lld = !shared
+                        let lld = (!paged || !shared)
                             && rules.paging != Paging::OMagic
-                            && (rules.lld).is_some_and(|lld| lld.breaks(lead_perm, o.perm()));
+                            && (rules.lld)
+                                .is_some_and(|lld| lld.breaks(lead_perm, o.perm_for(true)));
                         relro_end || skips || page_rules || lld
                     }
                 }
@@ -190,7 +192,7 @@ pub fn layout(
             groups.push(Vec::new());
             writable = false;
             executable = false;
-            lead_perm = o.perm();
+            lead_perm = o.perm_for(policy.rules.lld.is_some());
         }
         writable |= o.flags & SHF_WRITE != 0;
         executable |= o.flags & SHF_EXECINSTR != 0;
@@ -334,7 +336,9 @@ pub fn layout(
             let o = &mut outsecs[s];
             segment.first = segment.first.min(position);
             segment.last = segment.last.max(position);
-            segment.flags |= o.perm();
+            // Explicit PHDRS infer readable permissions even for PURECODE,
+            // as LLD does; their FLAGS expressions remain authoritative.
+            segment.flags |= o.perm_for(policy.rules.lld.is_some() && !declared);
             // GNU ld's -N makes code writable (as lld's makes all RWX).
             if gnu_omagic && o.flags & SHF_EXECINSTR != 0 {
                 segment.flags |= PF_W;

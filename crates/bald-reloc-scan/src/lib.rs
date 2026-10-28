@@ -249,7 +249,7 @@ pub struct ScanCommonInputs<'a> {
 /// on targets other than x86-64, and in any LoongArch executable.
 #[inline]
 pub fn notext_words(arch: Arch, notext: bool, lld: bool, pic: bool) -> bool {
-    notext && (lld || (pic || arch.is_loongarch() || arch == Arch::Ppc32) && arch != Arch::X86_64)
+    notext && (lld || (pic || arch.is_loongarch()) && arch != Arch::X86_64)
 }
 
 /// GNU ld's position-dependent RISC-V or ARM executable under `-z notext`:
@@ -259,7 +259,13 @@ pub fn notext_words(arch: Arch, notext: bool, lld: bool, pic: bool) -> bool {
 /// text relocation, as in lld (`ImportKind::NotextDirect`).
 #[inline]
 pub fn notext_protected_words(arch: Arch, notext: bool, lld: bool, pic: bool) -> bool {
-    notext && !lld && !pic && (arch.is_riscv() || arch.is_arm() || arch == Arch::S390x)
+    notext
+        && !lld
+        && !pic
+        && (arch.is_riscv()
+            || arch.is_arm()
+            || arch.is_ppc64()
+            || matches!(arch, Arch::S390x | Arch::Ppc32))
 }
 
 /// What an executable's read-only absolute word asks of the shared library

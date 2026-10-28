@@ -27,14 +27,13 @@ pub fn prepare<'ctx, 'a>(input: LiveInputs<'ctx, 'a>) -> Result<Prepared<'ctx, '
         suppressed_exports,
         timer,
     } = input;
-    let memory64 = opts.memory64.unwrap_or_else(|| {
-        objects
-            .iter()
-            .enumerate()
-            .any(|(i, o)| active[i] && o.memory64)
-            || (!active.iter().any(|a| *a) && libraries.iter().any(|lib| lib.memory64))
-    });
+    let memory64 = opts.memory64.unwrap_or(false);
     for (_, object) in objects.iter().enumerate().filter(|(i, _)| active[*i]) {
+        ensure!(
+            !object.memory64 || opts.memory64.is_some(),
+            "{}: must specify -mwasm64 to process wasm64 object files",
+            member(&object.name)
+        );
         ensure!(
             object.memory64 == memory64,
             "memory width mismatch in {}",
@@ -282,7 +281,7 @@ pub fn prepare<'ctx, 'a>(input: LiveInputs<'ctx, 'a>) -> Result<Prepared<'ctx, '
             // non-PIC __memory_base and __table_base are globals too.
             || (!opts.pic()
                 && (name == opts.stack_pointer_name()
-                    || matches!(name, INDIRECT | "__memory_base" | "__table_base")))
+                    || matches!(name, "__memory_base" | "__table_base") || (name == INDIRECT && !opts.import_table)))
         {
             runtime_exports.insert(name.to_owned());
             true
@@ -318,8 +317,11 @@ pub fn prepare<'ctx, 'a>(input: LiveInputs<'ctx, 'a>) -> Result<Prepared<'ctx, '
         .filter(|entry| roots.iter().any(|n| n == entry))
     {
         ensure!(
-            synthesized(entry)
-                || defs.get(&entry_name(entry)).is_some_and(|&r| defined(r))
+            ((entry == "__wasm_call_ctors" || entry == opts.stack_pointer_name())
+                && synthesized(entry))
+                || defs
+                    .get(&entry_name(entry))
+                    .is_some_and(|&r| r.0 != synthetic_object && defined(r))
                 || shared(entry),
             "entry symbol not defined (pass --no-entry to suppress): {entry}"
         );
@@ -341,6 +343,12 @@ pub fn prepare<'ctx, 'a>(input: LiveInputs<'ctx, 'a>) -> Result<Prepared<'ctx, '
         wrapped_entry = defs.get(entry).copied().filter(|&r| defined(r));
     }
     for name in roots {
+        if name == "__wasm_call_dtors"
+            && !opts.exports.contains(&name)
+            && opts.entry.as_deref() != Some(name.as_str())
+        {
+            continue;
+        }
         if synthesized(&name)
             || entry_exported
                 && opts.entry.as_deref() == Some(name.as_str())

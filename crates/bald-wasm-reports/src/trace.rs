@@ -17,6 +17,7 @@ pub fn replay(
         return;
     };
     let mut lines = Vec::new();
+    let mut defined = std::collections::HashSet::new();
     let mut offered = std::collections::HashSet::new();
     let mut extracted = std::collections::HashSet::new();
     let mut cursors = vec![0; objects.len() + bitcode.len()];
@@ -42,7 +43,7 @@ pub fn replay(
                 }
                 for name in lazy[index]
                     .definitions()
-                    .filter(|name| opts.trace_symbols.contains(*name))
+                    .filter(|name| opts.trace_symbols.contains(*name) && !defined.contains(*name))
                 {
                     lines.push(format!(
                         "{}: lazy definition of {name}",
@@ -68,6 +69,7 @@ pub fn replay(
                     let kind = if matches!(flags & 0x700, 0x400 | 0x500) {
                         "reference to"
                     } else {
+                        defined.insert(symbol.to_string());
                         "definition of"
                     };
                     lines.push(format!("{}: {kind} {symbol}", member(name)));
@@ -82,6 +84,7 @@ pub fn replay(
                     let kind = if symbol.undefined() {
                         "reference to"
                     } else {
+                        defined.insert(symbol.name.to_owned());
                         "definition of"
                     };
                     lines.push(format!("{}: {kind} {}", member(name), symbol.name));
