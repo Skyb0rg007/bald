@@ -49,6 +49,7 @@ fn snapshots_hash_derived_and_folded_bytes_and_retain_incremental_member_digests
                     folds: Default::default(),
                     section_offsets: vec![16384],
                     incremental: incremental.then(|| IncrementalSource {
+                        dead_strip: false,
                         optional_dylibs: Vec::new(),
                         has_weak_dylib_exports: false,
                         names: Default::default(),

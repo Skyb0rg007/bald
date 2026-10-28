@@ -201,7 +201,11 @@ pub fn resolve_with_synthetics<'a>(
         }
         local_rvas.push(local);
     }
-    add_synthetic_definitions(&mut definitions, prepared);
+    add_synthetic_definitions(
+        &mut definitions,
+        prepared,
+        !options.stdcall.msvc || options.stdcall.mingw,
+    );
     let mut symbols = Symbols {
         local_import_publics: Vec::new(),
         absolutes,
@@ -244,7 +248,7 @@ pub fn resolve_with_synthetics<'a>(
 // Only otherwise unresolved /INCLUDE roots need this bounded alias walk.
 fn is_image_base_alias<'a>(mut name: &'a [u8], prepared: &Prepared<'a>) -> bool {
     for _ in 0..=prepared.coff_weak_by_source.len() + prepared.alternate_by_source.len() {
-        if matches!(name, b"__ImageBase" | b"___ImageBase" | b"__image_base__") {
+        if name == b"__ImageBase" {
             return true;
         }
         let Some(&next) = prepared
@@ -259,13 +263,21 @@ fn is_image_base_alias<'a>(mut name: &'a [u8], prepared: &Prepared<'a>) -> bool 
     false
 }
 
-fn add_synthetic_definitions<'a>(definitions: &mut NameMap<'a, Def>, prepared: &Prepared<'a>) {
+fn add_synthetic_definitions<'a>(
+    definitions: &mut NameMap<'a, Def>,
+    prepared: &Prepared<'a>,
+    mingw: bool,
+) {
     // CRTs reference the bounds even when auto-import is disabled. An empty
     // list needs no storage: both addresses can name the start of the image's
     // first section. Preserve any input-provided bounds in that case.
-    let bounds = prepared
-        .runtime_pseudo_reloc
-        .or_else(|| prepared.order.first().map(|&out| (out, 0, 0)));
+    let bounds = mingw
+        .then(|| {
+            prepared
+                .runtime_pseudo_reloc
+                .or_else(|| prepared.order.first().map(|&out| (out, 0, 0)))
+        })
+        .flatten();
     if let Some((out, offset, size)) = bounds {
         let start = prepared.outsecs[out.index()].rva + offset;
         // Both the 64-bit C spelling and i386's, with its leading underscore.
@@ -316,9 +328,7 @@ fn resolve_local_weak_aliases<'a>(
 ) {
     for alias in &prepared.local_weak {
         let name = alias.name;
-        if matches!(name, b"__ImageBase" | b"___ImageBase" | b"__image_base__")
-            || definitions.contains_key(name)
-            || absolutes.contains_key(name)
+        if name == b"__ImageBase" || definitions.contains_key(name) || absolutes.contains_key(name)
         {
             continue;
         }
@@ -360,7 +370,7 @@ fn resolve_aliases<'a>(
     loop {
         let before = definitions.len();
         for &(name, fallback) in &prepared.weak_aliases {
-            if !matches!(name, b"__ImageBase" | b"___ImageBase" | b"__image_base__")
+            if name != b"__ImageBase"
                 && !definitions.contains_key(name)
                 && let Some(definition) = definitions.get(fallback).copied()
             {
@@ -394,7 +404,7 @@ fn resolve_absolute_aliases<'a>(
             .iter()
             .filter(|(name, _)| !coff_weak.contains_key(name));
         for &(name, fallback) in weak.iter().chain(eligible) {
-            if matches!(name, b"__ImageBase" | b"___ImageBase" | b"__image_base__")
+            if name == b"__ImageBase"
                 || definitions.contains_key(name)
                 || absolutes.contains_key(name)
             {

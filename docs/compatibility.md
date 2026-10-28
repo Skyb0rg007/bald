@@ -1608,6 +1608,11 @@ drivers pass their own plugin anyway.
   links use the direct backend path; ordinary links run only the normal backend.
 - Same-named archive members get distinct module names (`lib.a(x.o)#2`), so
   ThinLTO can link them.
+- ELF `--lto-emit-asm` preserves the main output and writes LLD's `.lto.s`,
+  `.lto.<partition>.s`, and per-module assembly names. On Linux/glibc, completion
+  publishes staged multi-task files after LLVMgold's successful exit without running a
+  second compiler. Other hosts use an isolated compatibility worker; that
+  fallback adds plugin startup and has not been performance-qualified.
 - A link of nothing but bitcode is an ELF link under an ELF `-m` emulation
   (as clang passes) or when bald runs as `ld.lld`, as in ld.lld.
 - Bitcode for another target than the link's (its first object's or shared

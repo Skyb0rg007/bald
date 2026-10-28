@@ -166,7 +166,7 @@ pub fn write_elf_headers(
                 table_size,
                 arch.word_size(),
             )),
-            None if interp.is_some() => {
+            None if interp.is_some() && !layout.lld => {
                 return Err(bald_error::invalid_invocation(
                     "PHDR segment not covered by LOAD segment: the script leaves no room \
                      for the program headers below its first section",

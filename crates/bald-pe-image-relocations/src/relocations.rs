@@ -201,7 +201,7 @@ fn apply_section(
                 object.symbols.len()
             )
         })?;
-        let target = match resolve_target(object, symbol, reloc.symbol, &context) {
+        let mut target = match resolve_target(object, symbol, reloc.symbol, &context) {
             // GCC retains ordinary jump tables and unwind sections belonging
             // to losing COMDAT copies. Their dead edges keep their input
             // fields, as with lld-link's MinGW mode and GNU ld.
@@ -223,6 +223,13 @@ fn apply_section(
             }
             target => target?,
         };
+        let gnu_unresolved = opts.gnu && target.absolute && {
+            let out = placements[job.section].out;
+            bald_pe_gnu_reach::bind_unresolved(
+                &mut target,
+                (prepared.outsecs[out.index()].rva, out),
+            )
+        };
         deferred |= stage_debug
             && target
                 .out
@@ -233,13 +240,28 @@ fn apply_section(
             });
             proof.record(reloc, local_rvas[reloc.symbol.index()], target.rva, code);
         }
-        // GNU ld: x86 SECREL to an absolute symbol is its value; SECTION, 0.
+        // BFD's undefined relocations use the output section's VA, including
+        // SECREL modulo 2^32; SECTION uses the undefined section number zero.
         let gnu_section_relative = opts.gnu
-            && target.absolute
+            && (target.absolute || gnu_unresolved)
             && opts.machine != bald_coff_types::IMAGE_FILE_MACHINE_ARM64
             && matches!(reloc.rtype, 10 | 11);
         let (target_section_offset, target_section_number) = if gnu_section_relative {
-            (Some(target.rva), Some(0))
+            if gnu_unresolved && !dwarf {
+                base_relocations.push((site_rva, if reloc.rtype == 10 { 2 } else { 3 }));
+            }
+            (
+                Some(bald_pe_gnu_reach::section_value(
+                    target.rva,
+                    if dwarf { 0 } else { opts.image_base },
+                    gnu_unresolved,
+                    opts.machine,
+                    placements
+                        .first()
+                        .and_then(|p| prepared.outsecs.get(p.out.index())),
+                )),
+                Some(0),
+            )
         } else {
             target_section(target, prepared, section_numbers, opts.machine, reloc.rtype)?
         };
@@ -292,16 +314,17 @@ fn apply_section(
             (target_rva, target_absolute)
         };
         if opts.gnu
+            && !gnu_unresolved
             && !debug_target
             && bald_pe_gnu_reach::checked(opts.machine, reloc.rtype, target_absolute)
         {
-            gnu_reach(
+            bald_pe_gnu_reach::check(
                 file,
                 object,
-                job,
+                job.section,
                 reloc,
                 symbol,
-                opts,
+                (opts.machine, opts.image_base),
                 site_rva,
                 target_rva,
                 target_absolute,
@@ -329,69 +352,6 @@ fn apply_section(
         applied.deferred.push((job.object, job.section));
     }
     Ok(())
-}
-
-/// GNU ld refuses a field out of reach (see `bald_pe_gnu_reach`), where
-/// lld-link and LLD's MinGW driver truncate it.
-#[expect(
-    clippy::too_many_arguments,
-    reason = "the diagnostic names the site, the symbol and the value"
-)]
-fn gnu_reach(
-    file: &[u8],
-    object: &CoffObject<'_>,
-    job: &SectionJob,
-    reloc: bald_coff_types::Reloc,
-    symbol: &bald_coff_types::Symbol,
-    opts: RelocationOptions<'_>,
-    site_rva: u64,
-    target: u64,
-    absolute: bool,
-) -> Result<()> {
-    let at = reloc.virtual_address as usize;
-    let Some(&addend) = file.get(at..).and_then(<[u8]>::first_chunk::<4>) else {
-        return Ok(());
-    };
-    // An unresolved weak reference reaches its absolute fallback (BFD's undefweak).
-    let undefined_weak = absolute
-        && (object.weak_fallback_index(reloc.symbol))
-            .and_then(|fallback| object.symbols.get(fallback.index()))
-            .is_some_and(|fallback| {
-                fallback.section_number == bald_coff_types::IMAGE_SYM_ABSOLUTE
-                    && u64::from(fallback.value) == target
-            });
-    let Some(name) = bald_pe_gnu_reach::truncated(bald_pe_gnu_reach::Field {
-        machine: opts.machine,
-        rtype: reloc.rtype,
-        addend: i32::from_le_bytes(addend),
-        target,
-        absolute,
-        undefined_weak,
-        site_rva,
-        image_base: opts.image_base,
-    }) else {
-        return Ok(());
-    };
-    let mut symbol_name = object.symbol_name(symbol);
-    if opts.machine == bald_coff_types::IMAGE_FILE_MACHINE_I386 {
-        symbol_name = symbol_name.strip_prefix(b"_").unwrap_or(symbol_name);
-    }
-    let symbol_name = String::from_utf8_lossy(symbol_name);
-    let against = if undefined_weak {
-        format!("undefined symbol `{symbol_name}'")
-    } else if absolute {
-        format!("symbol `{symbol_name}' defined in *ABS* section")
-    } else if symbol.storage_class == bald_coff_types::IMAGE_SYM_CLASS_EXTERNAL {
-        format!("symbol `{symbol_name}'")
-    } else {
-        format!("`{symbol_name}'")
-    };
-    bail!(
-        "{}:({}+{:#x}): relocation truncated to fit: {name} against {against}",
-        object.name,
-        String::from_utf8_lossy(object.section_name_at(job.section)),
-        reloc.virtual_address,
-    )
 }
 
 fn apply_by_section(

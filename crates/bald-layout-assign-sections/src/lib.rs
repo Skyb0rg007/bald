@@ -23,7 +23,7 @@ use bald_layout_script_pass as script;
 use bald_layout_script_types::{EhFrames, OutSecs};
 use bald_layout_segments::{
     build_load_segments, has_phdr_header, has_property_header, has_tls_sections,
-    validate_elf_program_header_count, validate_section_addresses, validate_tls_adjacent,
+    validate_elf_program_header_count, validate_section_addresses,
 };
 use bald_layout_user_placement as user_placement;
 use bald_resolve_types::Resolution;
@@ -518,7 +518,7 @@ pub fn prepare<'link>(
             extra_phdrs = extra_phdrs - attribute_phdrs + script::attribute_phdrs(&outsecs, arch)
                 - u64::from(relro_phdr && assigned.plan.relro.is_none());
             let mut plan = assigned.plan;
-            let slot = phdr && interp_phdr.is_none() && plan.phdrs.is_none();
+            let slot = phdr && (opts.lld || interp_phdr.is_none()) && plan.phdrs.is_none();
             let headers = (ehdr_size(arch), plan.headers_size);
             let unmapped = slot && header_segment(&plan.segments, headers.0, headers.1).is_none();
             plan.phnum -= u64::from(unmapped);
@@ -662,14 +662,16 @@ pub fn prepare<'link>(
     let base = headers_addr.unwrap_or(base);
     let unmapped_phdr = phdr_counted
         && phdr
-        && interp_phdr.is_none()
+        && (interp_phdr.is_none() || opts.lld && opts.script.is_some())
         && header_segment(&segments, ehdr_size(arch), headers_size).is_none();
     let (phdr, phnum) = (phdr && !unmapped_phdr, phnum - u64::from(unmapped_phdr));
     if let Some(physical) = opts.control.physical_image_base {
         user_placement::apply_physical_image_base(physical, page, &mut segments, &mut outsecs);
     }
     validate_section_addresses(&mut outsecs, &order, opts.check_sections, arch, opts.script)?;
-    validate_tls_adjacent(&outsecs, &order)?;
+    if !opts.lld && script.script_phdrs.is_none() {
+        bald_layout_segments::validate_tls_adjacent_in(&outsecs, &order, opts.script.is_some())?;
+    }
     if opts.lld && opts.script.is_none_or(|script| script.insert().is_some()) {
         bald_elf_section_contracts::validate_image_base(&outsecs, &order, requested_image_base)?;
     }
@@ -704,7 +706,22 @@ pub fn prepare<'link>(
         })
         .unwrap_or((0, 0));
     let (tls, tp_addr) = bald_layout_segments::tls_layout_in(&outsecs, arch, page, opts.lld);
-    let tls = tls.filter(|_| has_tls);
+    let mut tls = tls.filter(|_| has_tls);
+    if opts.lld
+        && opts.script.is_some()
+        && let Some(tls) = &mut tls
+        && let Some(&last) = order
+            .iter()
+            .rfind(|&&section| outsecs[section].flags & SHF_TLS != 0)
+    {
+        tls.filesz = bald_layout_segments::tls_file_size(
+            &outsecs,
+            &order,
+            last,
+            tls.vaddr,
+            tls.vaddr + tls.memsz,
+        );
+    }
     let note_runs: Vec<_> = (note_groups.iter())
         .map(|&(first, last, align)| (order[first], order[last], align))
         .collect();

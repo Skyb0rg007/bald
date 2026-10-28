@@ -155,7 +155,14 @@ fn layout_regions(
     let bundle = mode.is_bundle();
     let dynamic_exe = mode.is_dynamic_executable();
     let renamed = bald_macho_section_renames::apply(opts.header, out_secs)?;
+    let mut tlv_align = 0;
     for (index, sec) in out_secs.iter_mut().enumerate() {
+        if matches!(
+            sec.flags & SECTION_TYPE,
+            S_THREAD_LOCAL_REGULAR | S_THREAD_LOCAL_ZEROFILL
+        ) {
+            tlv_align = tlv_align.max(sec.align_pow2);
+        }
         // Explicit placement overrides automatic DATA_CONST classification.
         if !renamed.contains(&index)
             && sec.segname != "__TEXT"
@@ -170,7 +177,24 @@ fn layout_regions(
         for os in out_secs.iter_mut() {
             if &os.segname == seg && &os.sectname == sect {
                 os.align_pow2 = os.align_pow2.max(*align);
+                if matches!(
+                    os.flags & SECTION_TYPE,
+                    S_THREAD_LOCAL_REGULAR | S_THREAD_LOCAL_ZEROFILL
+                ) {
+                    tlv_align = tlv_align.max(os.align_pow2);
+                }
             }
+        }
+    }
+    // dyld copies one TLV template; offsets are relative to its first byte.
+    if tlv_align != 0 {
+        for sec in out_secs.iter_mut().filter(|sec| {
+            matches!(
+                sec.flags & SECTION_TYPE,
+                S_THREAD_LOCAL_REGULAR | S_THREAD_LOCAL_ZEROFILL
+            )
+        }) {
+            sec.align_pow2 = tlv_align;
         }
     }
     // An incremental image keeps room at the end of the sections a later
@@ -317,13 +341,22 @@ fn layout_regions(
         } else {
             0
         },
+        if opts.header.encryptable {
+            bald_macho_types::ENCRYPTION_INFO_64_CMD_SIZE
+        } else {
+            0
+        },
         SYMTAB_CMD_SIZE,
         DYSYMTAB_CMD_SIZE,
-        match opts.platform_version {
-            (platform, minos, _) if version_min_command(platform, minos).is_some() => {
-                VERSION_MIN_CMD_SIZE
+        if opts.header.platform_variant.is_some() {
+            2 * BUILD_VERSION_CMD_SIZE
+        } else {
+            match opts.platform_version {
+                (platform, minos, _) if version_min_command(platform, minos).is_some() => {
+                    VERSION_MIN_CMD_SIZE
+                }
+                _ => BUILD_VERSION_CMD_SIZE,
             }
-            _ => BUILD_VERSION_CMD_SIZE,
         },
         bald_macho_core::SOURCE_VERSION_CMD_SIZE,
         if opts.header.no_data_in_code {
@@ -364,9 +397,14 @@ fn layout_regions(
     // carries the pointer-auth ABI version and is masked off. Any object
     // settles it: a link mixing arm64 and arm64e is already rejected.
     let arm64e = matches!(arch, Arch::Arm64)
-        && objects
-            .iter()
-            .any(|o| o.cpusubtype & 0x00FF_FFFF == CPU_SUBTYPE_ARM64E);
+        && opts.header.cpu_subtype.map_or_else(
+            || {
+                objects
+                    .iter()
+                    .any(|o| o.cpusubtype & 0x00FF_FFFF == CPU_SUBTYPE_ARM64E)
+            },
+            |subtype| subtype & 0x00FF_FFFF == CPU_SUBTYPE_ARM64E,
+        );
     // arm64e's authenticated pointers exist only as chained fixups, which
     // replace LC_DYLD_INFO_ONLY with two linkedit_data_commands.
     let chained = mode.has_dyld() && (opts.chained_fixups || arm64e);
@@ -434,6 +472,11 @@ fn layout_regions(
         .and_then(|size| size.checked_add(headerpad))
         .context("Mach-O header and command padding exceed u64")?;
 
+    let header_and_cmds = if opts.header.encryptable {
+        checked_align_up(header_and_cmds, page, "encrypted text start")?
+    } else {
+        header_and_cmds
+    };
     // __TEXT layout: sections begin after the header+commands.
     let mut addr = base
         .checked_add(header_and_cmds)

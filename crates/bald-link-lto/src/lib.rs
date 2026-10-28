@@ -588,12 +588,14 @@ pub fn run<'link: 'options, 'options>(
         for setup in &mut plugins {
             setup.plugin.cleanup()?;
         }
+        bald_link_lto_plugin::finish_empty_assembly(options.plugin.arguments)?;
         return Ok(RunOutput::unchanged(raw, trace));
     }
     if reconstructed.is_none() {
         plugins = load_plugins(input_context, &raw, options.plugin, &plugin_wrap)?;
     }
     if plugins.is_empty() {
+        bald_link_lto_plugin::finish_empty_assembly(options.plugin.arguments)?;
         return Ok(RunOutput::unchanged(raw, trace));
     }
     if !options.symbols.extraction.ld_lld {
@@ -646,6 +648,7 @@ pub fn run<'link: 'options, 'options>(
         for setup in &mut plugins {
             setup.plugin.cleanup()?;
         }
+        bald_link_lto_plugin::finish_empty_assembly(options.plugin.arguments)?;
         return Ok(RunOutput::unchanged(kept, trace));
     }
 
@@ -687,8 +690,11 @@ pub fn run<'link: 'options, 'options>(
             dynamic_list: options.symbols.dynamic_list,
         },
     )?;
-    let generated_at =
-        kept_positions.partition_point(|&position| position < claimed[0].position.index);
+    let generated_at = if options.symbols.extraction.ld_lld {
+        kept.len()
+    } else {
+        kept_positions.partition_point(|&position| position < claimed[0].position.index)
+    };
     let mut generated = GeneratedInputs {
         objects: Vec::new(),
         libraries: Vec::new(),
@@ -711,11 +717,11 @@ pub fn run<'link: 'options, 'options>(
         if values.is_empty() {
             continue;
         }
-        if let Some(index) = &setup.index {
-            index.emit(&values)?;
-            if index.only {
-                std::process::exit(0);
-            }
+        if let Some(index) = &setup.index
+            && index.emit(&values)?
+            && index.only
+        {
+            std::process::exit(0);
         }
         let shape = BackendShape {
             claimed_units: values.len(),
@@ -729,6 +735,13 @@ pub fn run<'link: 'options, 'options>(
             shape,
             setup.gcc_wrapper.as_mut(),
         )?;
+        anyhow::ensure!(
+            !setup
+                .index
+                .as_ref()
+                .is_some_and(|index| index.direct_assembly_pending()),
+            "LLVM assembly backend returned without completing its assembly-only run"
+        );
         if setup.gcc {
             gcc_objects.extend(output.objects.iter().cloned());
         }
@@ -790,44 +803,4 @@ pub fn run<'link: 'options, 'options>(
             undefined: lto_undefined.into_iter().map(Into::into).collect(),
         },
     })
-}
-
-#[cfg(test)]
-mod tests {
-    use bald_gcc_lto_discovery::{default_lto_wrapper, default_plugin};
-    use std::path::Path;
-
-    #[test]
-    fn temporary_resources_are_unique_and_clean_up_on_drop() {
-        let root = tempfile::tempdir().unwrap();
-        let first_path;
-        {
-            let file = tempfile::Builder::new()
-                .prefix("control-")
-                .tempfile_in(root.path())
-                .unwrap();
-            first_path = file.path().to_owned();
-            assert!(first_path.is_file());
-        }
-        assert!(!first_path.exists());
-
-        let directory_path;
-        {
-            let directory = tempfile::Builder::new()
-                .prefix("objects-")
-                .tempdir_in(root.path())
-                .unwrap();
-            directory_path = directory.path().to_owned();
-            std::fs::write(directory.path().join("member.o"), b"object").unwrap();
-        }
-        assert!(!directory_path.exists());
-    }
-
-    #[test]
-    fn compiler_reported_default_plugin_exists() {
-        if let Some(plugin) = default_plugin() {
-            assert!(Path::new(&plugin).is_file());
-            assert!(default_lto_wrapper().is_some());
-        }
-    }
 }

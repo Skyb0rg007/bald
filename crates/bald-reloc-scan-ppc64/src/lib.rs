@@ -494,6 +494,18 @@ impl<A: Abi> RelocScan for Ppc64<A> {
                 name(rtype)
             )));
         }
+        if A::V1
+            && matches!(
+                rtype,
+                R_PPC64_PLT16_HA | R_PPC64_PLT16_HI | R_PPC64_PLT16_LO | R_PPC64_PLT16_LO_DS
+            )
+        {
+            return Err(bald_error::unsupported(format!(
+                "{}: ELFv1 inline PLT descriptor relocations are not supported: {}",
+                cx.obj.name,
+                name(rtype)
+            )));
+        }
         // Only GNU links bind an allocated DTPREL64 word dynamically: a
         // shared library's, or an executable's naming a library's variable.
         // ld.lld checks one naming a global.

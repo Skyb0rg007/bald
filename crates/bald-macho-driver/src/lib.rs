@@ -498,6 +498,10 @@ fn link_inner(
     let parsed_dylibs = parse_dylibs(DylibRequest {
         input_context,
         record_paths: macho_args.dependency_info.is_some(),
+        missing: macho_args
+            .dependency_info
+            .as_ref()
+            .map(|_| &macho_args.dependency_misses),
         overrides: &macho_args.dylib_files,
         inputs: &dylib_paths,
         objects: &objects,
@@ -672,6 +676,17 @@ fn link_inner(
         init,
         emit_map: map_file.is_some(),
         header: HeaderOptions {
+            encryptable: macho_args
+                .encryptable
+                .unwrap_or(matches!(macho_args.platform_version.0, 2 | 3 | 4 | 11)),
+            platform_variant: macho_args.platform_variant,
+            keep_icf_stabs: macho_args.keep_icf_stabs,
+            cpu_subtype: macho_args.arch.as_deref().map(|arch| match arch {
+                "arm64e" => bald_macho_types::CPU_SUBTYPE_ARM64E_ABI_V1,
+                "x86_64h" => bald_macho_types::CPU_SUBTYPE_X86_64_H,
+                "arm64" => bald_macho_types::CPU_SUBTYPE_ARM64_ALL,
+                _ => bald_macho_types::CPU_SUBTYPE_X86_64_ALL,
+            }),
             app_extension_safe: macho_args.app_extension_safe,
             dead_strippable_dylib: macho_args.dead_strippable_dylib,
             stack_size: macho_args.stack_size.unwrap_or(0),

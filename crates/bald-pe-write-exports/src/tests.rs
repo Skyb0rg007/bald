@@ -158,3 +158,19 @@ fn benchmark_assign_ordinals() {
         }
     }
 }
+
+#[test]
+fn vectorcall_stdcall_alias_keeps_the_original_target() {
+    let original = request("vfa@@4".into(), None);
+    let mut requests: FxHashMap<_, _> = [(original.name.clone(), original)].into_iter().collect();
+    super::stdcall_names(
+        &mut requests,
+        bald_pe_write_types::StdcallExports {
+            add_alias: true,
+            ..Default::default()
+        },
+    );
+    assert!(requests.contains_key(b"vfa".as_slice()));
+    assert!(!requests.contains_key(b"vfa@".as_slice()));
+    assert_eq!(requests[b"vfa".as_slice()].target, "vfa@@4");
+}

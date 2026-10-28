@@ -22,6 +22,7 @@ pub fn parse_package_metadata(
     diagnostics: &bald_args_diagnostics::Diagnostics,
 ) -> Result<Option<String>> {
     if lld {
+        percent_bytes(text, |_| {})?;
         return Ok(Some(text.to_string()));
     }
     if check_package_metadata(text).is_err() {
@@ -197,4 +198,39 @@ fn unicode_escape(b: &[u8], at: &mut usize) -> Option<u16> {
         *at += 1;
     }
     Some(value)
+}
+
+/// Decode LLD's percent escapes into byte-preserving FDO note contents.
+pub fn descriptor(text: &str, lld: bool) -> Result<Vec<u8>> {
+    if !lld {
+        return Ok(text.as_bytes().to_vec());
+    }
+    let mut bytes = Vec::with_capacity(text.len());
+    percent_bytes(text, |byte| bytes.push(byte))?;
+    Ok(bytes)
+}
+fn percent_bytes(text: &str, mut emit: impl FnMut(u8)) -> Result<()> {
+    let bytes = text.as_bytes();
+    let mut at = 0;
+    while let Some(&byte) = bytes.get(at) {
+        if byte == b'%' {
+            let digit = |offset| {
+                bytes
+                    .get(offset)
+                    .and_then(|byte| (*byte as char).to_digit(16))
+            };
+            let Some(value) = digit(at + 1)
+                .zip(digit(at + 2))
+                .map(|(hi, lo)| (hi * 16 + lo) as u8)
+            else {
+                bail!("--package-metadata: invalid percent escape at byte {at}");
+            };
+            emit(value);
+            at += 3;
+        } else {
+            emit(byte);
+            at += 1;
+        }
+    }
+    Ok(())
 }

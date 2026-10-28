@@ -50,7 +50,7 @@ pub fn report<'a>(
     prepared: &Prepared<'a>,
     symbols: &mut Symbols<'a>,
     (imports, library_imports): (&ImportAddresses, &[ShortImport]),
-    (force, lld_link): (bool, bool),
+    (force, lld_link, gnu): (bool, bool, bool),
     roots: &'a [BString],
     warnings: &mut Vec<String>,
 ) -> Result<()> {
@@ -68,7 +68,11 @@ pub fn report<'a>(
             bail!("{message}");
         }
         warnings.push(message);
-        symbols.absolutes.insert(name, 0);
+        // COFF absolute values are u32, leaving this marker unambiguous.
+        // GNU BFD binds a missing relocation to the source output section.
+        symbols
+            .absolutes
+            .insert(name, if gnu { u64::MAX } else { 0 });
     }
     if force {
         // These undefined references originate in options, so an object's

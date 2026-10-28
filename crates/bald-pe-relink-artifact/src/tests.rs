@@ -34,6 +34,7 @@ fn request<'a>(
         shared: false,
         image_base: None,
         allow_multiple_definition: false,
+        noinhibit_exec: false,
         gc_sections: false,
         icf: Default::default(),
         incremental: true,

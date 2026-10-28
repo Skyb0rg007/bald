@@ -68,6 +68,7 @@ pub fn build_elf_args(
     let ElfLinkState {
         retain_symbols,
         undef_action,
+        noinhibit_exec,
         allow_shlib_undefined,
         report_shlib_undefined,
         just_symbols,
@@ -253,6 +254,7 @@ pub fn build_elf_args(
             static_mode,
             late_static,
             undef_action,
+            noinhibit_exec,
             verbose,
             gc_keep_exported,
             ignore_unresolved,

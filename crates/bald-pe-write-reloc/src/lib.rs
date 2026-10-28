@@ -138,7 +138,7 @@ pub fn resolve_name(
                 out: None,
             });
         }
-        if matches!(name, b"__ImageBase" | b"___ImageBase" | b"__image_base__") {
+        if name == b"__ImageBase" {
             return Ok(RelocTarget {
                 absolute: false,
                 rva: 0,

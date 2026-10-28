@@ -651,3 +651,7 @@ mod tests {
         assert_eq!(size_of::<RelocationInfo>(), 8);
     }
 }
+
+/// FairPlay range metadata for a 64-bit Mach-O image.
+pub const LC_ENCRYPTION_INFO_64: u32 = 0x2c;
+pub const ENCRYPTION_INFO_64_CMD_SIZE: u32 = 24;

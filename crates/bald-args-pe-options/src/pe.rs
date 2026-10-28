@@ -19,7 +19,6 @@ pub fn handle(
     let (key, value) = arg[1..]
         .split_once(':')
         .map_or((&arg[1..], None), |(k, v)| (k, Some(v)));
-    // Outside lld-link, only a dash with :value selects these shared names.
     if arg.starts_with('-')
         && value.is_none()
         && !program_is_lld_link
@@ -44,6 +43,9 @@ pub fn handle(
         )
     {
         return Ok(false);
+    }
+    if value == Some("") && bald_args_pe_compat::empty_joined(key, state) {
+        return Ok(true);
     }
     let required = || -> Result<&str> {
         value
@@ -79,8 +81,6 @@ pub fn handle(
                     .into(),
             );
         }
-        // GNU `-Map FILE` and ld64 `-map FILE` are not `/MAP` (see
-        // the shared names above).
         "mapinfo" if required()?.eq_ignore_ascii_case("exports") => state.pe.map_exports = true,
         "lldmap" | "map" => {
             let path = value.map_or_else(std::path::PathBuf::new, Into::into);
@@ -240,6 +240,7 @@ pub fn handle(
         "nxcompat" => state.pe.nx_compat = boolean(value)?,
         "dynamicbase" => state.pe.dynamic_base = Some(boolean(value)?),
         "align" => {
+            state.pe.note_section_alignment();
             state.pe.section_alignment =
                 u32::try_from(bald_args_pe_values::numbers(required()?, false)?.0)?
         }
@@ -263,11 +264,8 @@ pub fn handle(
         "nologo" => no_value()?,
         "prefetch-inputs" if value.is_none_or(|value| value.eq_ignore_ascii_case("no")) => {}
         "ignore" => {
-            // 4217 silences Bald's LNK4217; it has no other of these warnings,
-            // and errors (unusable debug inputs, unresolved imports) stay.
-            // lld-link 23 takes any other value and ignores it.
             for warning in required()?.split(',') {
-                state.pe.ignore_local_imports |= warning == "4217";
+                state.pe.ignore_warning(warning);
             }
         }
         _ => return Ok(false),

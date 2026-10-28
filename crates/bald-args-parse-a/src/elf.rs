@@ -206,10 +206,10 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
         }
         "--warn-unresolved-symbols" => state.elf_link.undef_action = UndefAction::Warn,
         "--error-unresolved-symbols" => state.elf_link.undef_action = UndefAction::Fail,
-        // Keeping the output takes precedence over downgrading the
-        // report: both keep linking, and this one says the error text
-        // stands.
-        "--noinhibit-exec" => state.elf_link.undef_action = UndefAction::ReportOnly,
+        "--noinhibit-exec" => {
+            state.elf_link.undef_action = UndefAction::ReportOnly;
+            state.elf_link.noinhibit_exec = true;
+        }
         "--allow-shlib-undefined" => state.elf_link.set_allow_shlib_undefined(true),
         "--no-allow-shlib-undefined" => state.elf_link.set_allow_shlib_undefined(false),
         s if s.starts_with("--orphan-handling=") => {

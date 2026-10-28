@@ -23,6 +23,7 @@ use bald_macho_dylib_directives as directives;
 pub struct DylibRequest<'a, 'link> {
     pub input_context: &'a InputContext<'link>,
     pub record_paths: bool,
+    pub missing: Option<&'a std::sync::Mutex<Vec<PathBuf>>>,
     pub overrides: &'a [(String, PathBuf)],
     pub inputs: &'a [(PathBuf, DylibKind, bool, &'link [u8])],
     pub objects: &'a [MachoObject<'link>],
@@ -69,6 +70,7 @@ fn parse_uncached(request: DylibRequest<'_, '_>, closed: &AtomicBool) -> Result<
     let DylibRequest {
         input_context,
         record_paths,
+        missing,
         overrides,
         inputs,
         objects,
@@ -234,8 +236,13 @@ fn parse_uncached(request: DylibRequest<'_, '_>, closed: &AtomicBool) -> Result<
                     .rev()
                     .find(|(name, _)| name == &install_name)
                     .map(|(_, path)| path.clone());
-                let exists =
-                    |path: &Path| bald_input_probe::exists(input_context.cache_recorder(), path);
+                let exists = |path: &Path| {
+                    let found = bald_input_probe::exists(input_context.cache_recorder(), path);
+                    if !found && let Some(missing) = missing {
+                        missing.lock().unwrap().push(path.to_owned());
+                    }
+                    found
+                };
                 let replacement = replacement.filter(|path| {
                     if path.is_file() && std::fs::File::open(path).is_ok() { return true; }
                     eprintln!("bald: warning: ignoring -dylib_file option {install_name}:{}: cannot open replacement", path.display());
@@ -245,6 +252,7 @@ fn parse_uncached(request: DylibRequest<'_, '_>, closed: &AtomicBool) -> Result<
                 let Some(stub) = replacement
                     .or_else(|| {
                         let search = bald_macho_driver_paths::Search {
+                            missing,
                             syslibroot,
                             dylibs_first: true,
                             no_defaults: no_default_search,
@@ -414,6 +422,7 @@ fn parse_uncached(request: DylibRequest<'_, '_>, closed: &AtomicBool) -> Result<
 fn split_inlined(stub: &mut MachoDylib, inlined: bald_macho_dylib::Inlined) -> MachoDylib {
     let exports: Vec<Vec<u8>> = stub.exports.drain(inlined.exports).collect();
     MachoDylib {
+        dead_strippable: false,
         thread_local_exports: stub
             .thread_local_exports
             .iter()
@@ -577,6 +586,7 @@ mod tests {
 
     fn stub(exports: &[&[u8]]) -> MachoDylib {
         MachoDylib {
+            dead_strippable: false,
             thread_local_exports: Vec::new(),
             install_name: "/usr/lib/libstub.dylib".into(),
             exports: exports.iter().map(|name| name.to_vec()).collect(),

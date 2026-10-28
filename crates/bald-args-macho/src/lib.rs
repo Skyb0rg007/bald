@@ -26,6 +26,7 @@ pub struct MachoArgs {
     pub compatibility_version: Option<u32>,
     pub current_version: Option<u32>,
     pub dependency_info: Option<PathBuf>,
+    pub dependency_misses: std::sync::Mutex<Vec<PathBuf>>,
     /// The final universal output name, before the per-slice temporary path.
     pub final_output: Option<String>,
     pub commons: Commons,
@@ -51,6 +52,7 @@ pub struct MachoArgs {
     pub syslibroot: Vec<PathBuf>,
     /// `(platform id, minimum OS, SDK)` in `LC_BUILD_VERSION` encoding.
     pub platform_version: (u32, u32, u32),
+    pub platform_variant: Option<(u32, u32, u32)>,
     /// `-sdk_version`: the SDK a `-<platform>_version_min` records, which
     /// otherwise records its minimum as the SDK too.
     pub sdk_version: Option<u32>,
@@ -93,6 +95,8 @@ pub struct MachoArgs {
     pub no_uuid: bool,
     /// `-no_function_starts`: leave out LC_FUNCTION_STARTS.
     pub no_function_starts: bool,
+    pub keep_icf_stabs: bool,
+    pub encryptable: Option<bool>,
     /// `-U`: names left for dyld to find by flat lookup if nothing defines
     /// them.
     pub dynamic_lookup: Vec<String>,
@@ -212,6 +216,7 @@ impl Default for MachoArgs {
             compatibility_version: None,
             current_version: None,
             dependency_info: None,
+            dependency_misses: std::sync::Mutex::new(Vec::new()),
             final_output: None,
             commons: Commons::IgnoreDylibs,
             sectcreate: Vec::new(),
@@ -232,6 +237,7 @@ impl Default for MachoArgs {
             headerpad_max: false,
             syslibroot: Vec::new(),
             platform_version: (1, 11 << 16, 11 << 16),
+            platform_variant: None,
             sdk_version: None,
             explicit_platform_version: false,
             fixup_chains: None,
@@ -252,6 +258,8 @@ impl Default for MachoArgs {
             umbrella: None,
             no_uuid: false,
             no_function_starts: false,
+            keep_icf_stabs: false,
+            encryptable: None,
             dynamic_lookup: Vec::new(),
             dead_strip_dylibs: false,
             needed_inputs: Vec::new(),
@@ -584,6 +592,30 @@ impl MachoArgs {
                 "Mach-O -r does not support aliases, created sections, ordering or renames".into(),
             );
         }
+        Ok(())
+    }
+}
+
+impl MachoArgs {
+    /// The last value per platform wins; zippered output has one macOS primary.
+    pub fn set_platform_version(&mut self, version: (u32, u32, u32)) -> anyhow::Result<()> {
+        if !self.explicit_platform_version || self.platform_version.0 == version.0 {
+            self.platform_version = version;
+        } else if self.platform_variant.is_some_and(|old| old.0 == version.0) {
+            self.platform_variant = Some(version);
+        } else if self.platform_variant.is_none()
+            && matches!((self.platform_version.0, version.0), (1, 6) | (6, 1))
+        {
+            if version.0 == 1 {
+                self.platform_variant = Some(self.platform_version);
+                self.platform_version = version;
+            } else {
+                self.platform_variant = Some(version);
+            }
+        } else {
+            anyhow::bail!("zippered outputs are supported only for macos and mac-catalyst");
+        }
+        self.explicit_platform_version = true;
         Ok(())
     }
 }

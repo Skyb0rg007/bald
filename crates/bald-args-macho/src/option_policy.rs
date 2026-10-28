@@ -19,7 +19,6 @@ pub fn unsupported(name: &str) -> Option<(&'static str, &'static str)> {
             "-objc_stubs_small",
             "Objective-C stubs are the fast form only",
         ),
-        "encryptable" => ("-encryptable", "no LC_ENCRYPTION_INFO_64 is emitted"),
         "check-category-conflicts" => (
             "--check-category-conflicts",
             "Objective-C categories are not checked against classes",
@@ -141,11 +140,9 @@ pub fn already(arg: &str) -> bool {
             | "-no_objc_category_merging"
             | "-no_objc_relative_method_lists"
             | "-objc_stubs_fast"
-            | "-no_encryption"
             | "-no_dtrace_dof"
             | "--no-tail-merge-strings"
             | "--separate-cstring-literal-sections"
-            | "--keep-icf-stabs"
             | "--no-warn-thin-archive-missing-members"
             | "-ld_classic"
             | "-ld_new"

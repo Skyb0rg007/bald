@@ -59,6 +59,7 @@ fn forward_debug_map<'data>(
     object: &'data MachoObject<'data>,
 ) -> Result<Vec<Event<'data>>> {
     let common_names = std::cell::OnceCell::new();
+    let mut omitted_function = false;
     let mut events = Vec::new();
     for (symbol_index, symbol) in object
         .symbols
@@ -67,6 +68,23 @@ fn forward_debug_map<'data>(
         .filter(|(_, symbol)| symbol.is_stab())
     {
         let name = object.sym_name(symbol);
+        if symbol.n_type == N_FUN {
+            if !name.is_empty() {
+                omitted_function = input.folded.is_some_and(|folded| {
+                    object.sections.iter().enumerate().any(|(index, section)| {
+                        symbol.n_value >= section.addr
+                            && symbol.n_value - section.addr < section.size
+                            && folded.contains_key(&AtomId::from_indices_unchecked(
+                                object_id.index(),
+                                index,
+                            ))
+                    })
+                });
+            }
+            if omitted_function {
+                continue;
+            }
+        }
         let id = input
             .object_names
             .get(InputSymbolId::from_indices_unchecked(
@@ -212,6 +230,13 @@ fn debug_section<'data>(
         return Ok(());
     };
     let is_code = input_section.flags & S_ATTR_PURE_INSTRUCTIONS != 0;
+    if is_code
+        && input
+            .folded
+            .is_some_and(|folded| folded.contains_key(&AtomId::new(object_id, section_id)))
+    {
+        return Ok(());
+    }
     for (position, &(_, value, symbol_id)) in symbols.iter().enumerate() {
         let sym = &object.symbols[symbol_id.index()];
         let kept = sym.is_ext() && !is_hidden(input, object_id, symbol_id.index());

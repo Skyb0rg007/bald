@@ -5,6 +5,7 @@ use bald_macho_input::MachoObject;
 use bald_macho_link_synthetics::common::Definition as CommonDefinition;
 use bald_macho_names::{NameId, NameTable, ObjectNames, diagnostic_symbol};
 use bald_macho_types::N_WEAK_REF;
+use bald_symbol_pattern::bytes::{BytePattern, PatternSet};
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::collections::hash_map::Entry;
 
@@ -21,6 +22,7 @@ pub struct Plan {
 
 pub struct ResolveInputs<'a, 'n> {
     pub aliases: &'a [(String, String)],
+    pub exported: Option<&'a [BytePattern]>,
     pub objects: &'a [MachoObject<'a>],
     pub base: u64,
     /// `__mh_execute_header`, `__mh_dylib_header` or `__mh_bundle_header`.
@@ -39,6 +41,7 @@ pub struct ResolveInputs<'a, 'n> {
 pub fn resolve(input: ResolveInputs<'_, '_>) -> Result<Plan> {
     let ResolveInputs {
         aliases,
+        exported,
         objects,
         base,
         header_symbol,
@@ -76,8 +79,16 @@ pub fn resolve(input: ResolveInputs<'_, '_>) -> Result<Plan> {
         }
         globals.insert(name, Def::Common { addr: base });
     }
+    let explicit = exported.filter(|_| !weak.is_empty()).map(PatternSet::new);
     let hidden_weak: FxHashSet<NameId> = (weak.into_iter())
-        .filter_map(|(name, hidden)| hidden.then_some(name))
+        .filter_map(|(name, hidden)| {
+            (hidden & 1 != 0
+                && (hidden & 2 != 0
+                    || explicit
+                        .as_ref()
+                        .is_none_or(|patterns| !patterns.matches(&names[name]))))
+            .then_some(name)
+        })
         .collect();
     let mut commons = common_symbols(objects, &globals, object_names, max_default_common_align);
     if let Some(live) = live {
@@ -108,12 +119,12 @@ fn defined_symbols(
     objects: &[MachoObject],
     object_names: &ObjectNames,
     demangle: bool,
-) -> Result<(FxHashMap<NameId, Def>, FxHashMap<NameId, bool>)> {
+) -> Result<(FxHashMap<NameId, Def>, FxHashMap<NameId, u8>)> {
     use rayon::prelude::*;
     // Each object's external definitions, found in parallel; the merge
     // below stays in object order, so which definition wins is unchanged.
     // (name, definition, if weak whether hidden, symbol index)
-    type Definition = (NameId, Def, Option<bool>, usize);
+    type Definition = (NameId, Def, Option<u8>, usize);
     let per_object: Vec<Vec<Definition>> = objects
         .par_iter()
         .enumerate()
@@ -148,10 +159,11 @@ fn defined_symbols(
                     };
                     // A weak copy is hidden if private extern or auto-hidden.
                     let weak = symbol.is_weak_def().then(|| {
-                        symbol.is_private_ext()
-                            || symbol.n_desc & N_WEAK_REF != 0
+                        let auto = symbol.n_desc & N_WEAK_REF != 0
                             || (object.sym_name(symbol).starts_with(b"l")
-                                && symbol.n_desc & bald_macho_types::REFERENCED_DYNAMICALLY == 0)
+                                && symbol.n_desc & bald_macho_types::REFERENCED_DYNAMICALLY == 0);
+                        u8::from(symbol.is_private_ext() || auto)
+                            | (u8::from(symbol.is_private_ext()) << 1)
                     });
                     (name, definition, weak, symbol_index)
                 })
@@ -161,7 +173,7 @@ fn defined_symbols(
     let definitions = per_object.iter().map(Vec::len).sum();
     let mut globals = FxHashMap::with_capacity_and_hasher(definitions, Default::default());
     // Each still-weak name, and whether every copy so far is hidden.
-    let mut weak_defs: FxHashMap<NameId, bool> = FxHashMap::default();
+    let mut weak_defs: FxHashMap<NameId, u8> = FxHashMap::default();
     for (object, list) in objects.iter().zip(&per_object) {
         for &(name, definition, weak, symbol_index) in list {
             match globals.entry(name) {

@@ -293,7 +293,14 @@ fn symbols<'a>(inputs: &'a Inputs<'_>, table: &mut Table<'_>) {
     }
     for (&name, &value) in inputs.absolutes {
         if !listed.contains(name) && !inputs.definitions.contains_key(name) {
-            linker.push((Cow::Borrowed(name), value, IMAGE_SYM_ABSOLUTE, 0));
+            // GNU partial links keep missing names undefined in the table;
+            // their site-dependent relocation fallback is not an ABS value.
+            let (value, section) = if value == u64::MAX {
+                (0, 0)
+            } else {
+                (value, IMAGE_SYM_ABSOLUTE)
+            };
+            linker.push((Cow::Borrowed(name), value, section, 0));
         }
     }
     if let Some(referenced) = &referenced {

@@ -7,6 +7,7 @@
 use anyhow::{Result, bail};
 use bald_args_common::{Input, InputKind};
 use bald_args_diagnostics::Diagnostics;
+use bald_args_pe_compat::joined_path;
 use bald_args_state::ParseState;
 use std::path::PathBuf;
 
@@ -39,6 +40,9 @@ pub fn handle<'arg>(
         .map_or((&arg[1..], None), |(k, v)| (k, Some(v)));
     let lower = key.to_ascii_lowercase();
     let value_lower = value.map(str::to_ascii_lowercase);
+    if value == Some("") && bald_args_pe_compat::empty_joined(key, state) {
+        return Ok(true);
+    }
     let required = || -> Result<&'arg str> {
         value
             .filter(|s| !s.is_empty())
@@ -263,12 +267,12 @@ pub fn handle<'arg>(
         "includeoptional" => pe.include_optional.push(required()?.to_owned()),
         "includeglob" => pe.include_glob.push(required()?.to_owned()),
         "discard-section" => pe.discard_sections.push(required()?.to_owned()),
-        "winsysroot" => pending.win_sysroot = Some(required()?.to_owned()),
-        "vctoolsdir" => pending.vc_tools_dir = Some(required()?.to_owned()),
-        "vctoolsversion" => pending.vc_tools_version = Some(required()?.to_owned()),
-        "winsdkdir" => pending.win_sdk_dir = Some(required()?.to_owned()),
-        "winsdkversion" => pending.win_sdk_version = Some(required()?.to_owned()),
-        "diasdkdir" => pending.dia_sdk_dir = Some(required()?.to_owned()),
+        "winsysroot" => pending.win_sysroot = joined_path(value, arg)?,
+        "vctoolsdir" => pending.vc_tools_dir = joined_path(value, arg)?,
+        "vctoolsversion" => pending.vc_tools_version = joined_path(value, arg)?,
+        "winsdkdir" => pending.win_sdk_dir = joined_path(value, arg)?,
+        "winsdkversion" => pending.win_sdk_version = joined_path(value, arg)?,
+        "diasdkdir" => pending.dia_sdk_dir = joined_path(value, arg)?,
         "reproduce" => state.common.reproduce = Some(PathBuf::from(required()?)),
         "linkrepro" => {
             state.common.reproduce = Some(PathBuf::from(required()?).join("repro.tar"));
@@ -319,7 +323,7 @@ pub fn handle<'arg>(
             required()?;
         }
         "arm64xsameaddress" => {
-            required()?;
+            value.ok_or_else(|| anyhow::anyhow!("{arg} requires a value"))?;
             diagnostics.warn(format_args!("{arg}: is allowed only on EC targets"));
         }
         "inferasanlibs" => {

@@ -1,15 +1,12 @@
 //! Build an [`IncrState`] from a finished `--incremental` link.
-
 use bald_macho_ids::{AtomId, InputSymbolId};
+use bald_macho_incr_live::placement::{defines_external, slot};
 use bald_macho_incr_live::{atom_key, atom_symbols};
+use bald_macho_incr_refs::commons::allocated;
 use bald_macho_incr_state::{AtomState, IncrState, ObjectState, SectionState};
 use bald_macho_names::NameId;
 use bald_macho_patch_snapshot::record::{IncrementalSource, PatchSource};
 use rustc_hash::{FxHashMap, FxHashSet};
-
-use bald_macho_incr_live::placement::{defines_external, slot};
-use bald_macho_incr_refs::commons::allocated;
-
 /// The state of the image with `uuid`, or `None` if the link was not
 /// incremental.
 pub fn record(uuid: [u8; 16], source: &PatchSource<'_>) -> Option<IncrState> {
@@ -74,6 +71,14 @@ pub fn record(uuid: [u8; 16], source: &PatchSource<'_>) -> Option<IncrState> {
             });
         }
         let mut seen = FxHashSet::default();
+        let live_symbols = link.dead_strip.then(|| {
+            bald_macho_incr_live::imports::live_symbols(object, |section| {
+                source
+                    .placements
+                    .get(AtomId::from_indices_unchecked(object_index, section))
+                    .is_some()
+            })
+        });
         let (mut refs, mut weak_refs) = bald_macho_incr_live::imports::references(
             object,
             |symbol_index| {
@@ -92,6 +97,7 @@ pub fn record(uuid: [u8; 16], source: &PatchSource<'_>) -> Option<IncrState> {
                 .then(|| name_string(link, name))
             },
             false,
+            live_symbols.as_ref(),
         );
         let selector_refs = bald_macho_incr_refs::slots::selectors(
             objects,
@@ -198,7 +204,6 @@ pub fn record(uuid: [u8; 16], source: &PatchSource<'_>) -> Option<IncrState> {
         objects: states,
     })
 }
-
 fn name_string(link: &IncrementalSource<'_>, name: NameId) -> String {
     String::from_utf8_lossy(link.names.get(name)).into_owned()
 }

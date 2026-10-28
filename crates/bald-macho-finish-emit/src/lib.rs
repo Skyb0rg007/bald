@@ -20,7 +20,6 @@ use bald_macho_write_inputs::SymtabInputs;
 use bald_symbol_pattern::bytes::BytePattern;
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::path::Path;
-
 pub struct EmitContext<'a> {
     pub output: &'a Path,
     pub options: EmitOptions<'a>,
@@ -32,16 +31,15 @@ pub struct EmitContext<'a> {
     pub globals: &'a FxHashMap<NameId, Def>,
     pub hidden_weak: &'a FxHashSet<NameId>,
 }
-
 #[derive(Clone, Copy)]
 pub struct EmitOptions<'a> {
     pub symbols: EmitSymbolOptions<'a>,
     pub commands: EmitCommandOptions<'a>,
     pub map: bool,
 }
-
 #[derive(Clone, Copy)]
 pub struct EmitSymbolOptions<'a> {
+    pub folded: Option<&'a bald_macho_atoms::Folds>,
     pub discard_locals: bool,
     pub debug_map: bool,
     pub ast_paths: &'a [String],
@@ -51,7 +49,6 @@ pub struct EmitSymbolOptions<'a> {
     /// `-oso_prefix`: removed from the front of each debug-map object path.
     pub oso_prefix: Option<&'a str>,
 }
-
 #[derive(Clone, Copy)]
 pub struct EmitCommandOptions<'a> {
     pub header: &'a bald_macho_core::HeaderOptions,
@@ -61,7 +58,6 @@ pub struct EmitCommandOptions<'a> {
     pub platform_version: (u32, u32, u32),
     pub rpaths: &'a [String],
 }
-
 pub struct EmitSymbols<'a> {
     pub dyld: DyldBlobs,
     /// The encoded export trie.
@@ -80,7 +76,6 @@ pub struct EmitSymbols<'a> {
     pub stubs_section: Option<OutputSectionId>,
     pub got_section: Option<OutputSectionId>,
 }
-
 pub struct EmitImage {
     pub output: Vec<u8>,
     pub sections: Vec<OutSec>,
@@ -95,7 +90,6 @@ pub struct EmitImage {
     pub data_vmsize: u64,
     pub linkedit_fileoff: u64,
 }
-
 pub struct EmitConfig {
     pub arch: Arch,
     pub mode: OutputMode,
@@ -105,14 +99,12 @@ pub struct EmitConfig {
     pub sizeofcmds: u32,
     pub dylib_uses: Vec<bald_macho_core::DylibUse>,
 }
-
 pub struct EmitInput<'a> {
     pub context: EmitContext<'a>,
     pub symbols: EmitSymbols<'a>,
     pub image: EmitImage,
     pub config: EmitConfig,
 }
-
 /// An image whose UUID and ad-hoc code signature are still zero. Both
 /// digest the signature's page hashes, so a caller can hash (and write the
 /// other pages) before completing them; see `complete_signature`.
@@ -130,7 +122,6 @@ pub struct EmitOutput {
     /// What `emit` already wrote to the output, if it was given one.
     pub early: Option<EarlyWrite>,
 }
-
 /// `image[start..]`, and the link-edit data up to `linkedit_start`, are
 /// already in the output file, at the same offsets, and these are their
 /// code-signature page hashes.
@@ -138,7 +129,6 @@ pub struct EarlyWrite {
     pub start: usize,
     hashes: Vec<[u8; 32]>,
 }
-
 /// What signing an emitted image needs besides its page hashes.
 pub struct PendingSignature {
     identifier: String,
@@ -147,7 +137,6 @@ pub struct PendingSignature {
     exec_limit: u64,
     main_binary: bool,
 }
-
 impl PendingSignature {
     /// The bytes `complete_signature` writes: whole hashing pages holding the
     /// UUID field, and the signature. Every other byte is final already.
@@ -164,7 +153,6 @@ impl PendingSignature {
         [uuid, self.code_signature..self.code_signature + self.size]
     }
 }
-
 /// Write the UUID derived from `hashes`, the `page_hashes` of the file's
 /// signed prefix with the UUID still zero, then sign it. `image` and
 /// `linkedit` are the file's two parts (see `EmitOutput`); the UUID is in
@@ -212,7 +200,6 @@ pub fn complete_signature(
         .copy_from_slice(&blob);
     Ok(uuid)
 }
-
 /// The page hashes `complete_signature` takes, of the file's signed prefix,
 /// reusing `early`'s where the output was written early.
 pub fn signed_page_hashes(
@@ -235,7 +222,6 @@ pub fn signed_page_hashes(
     hashes.extend(tail);
     hashes
 }
-
 /// `emit`. Given the output file, it writes the image past the page holding
 /// its load commands, and hashes those pages, while the symbol table and
 /// commands are built: the segments are final by now, and on a debug link
@@ -344,7 +330,6 @@ pub fn emit(
         early,
     })
 }
-
 /// Everything `emit` does besides the early write, on the image's first
 /// `head.len()` bytes; the image is `image_len` long. Returns the link-edit
 /// data, the map and the pending signature.
@@ -433,7 +418,6 @@ fn emit_parts(
     } else {
         rebase
     };
-
     // Given the output, the link-edit data before the symbol table is
     // written, and its pages hashed, while the table is built: it is final,
     // and on a debug Rust link the export trie alone is 30 MB.
@@ -476,6 +460,7 @@ fn emit_parts(
             })
         });
         let symtab = build_symtab(&SymtabInputs {
+            folded: options.symbols.folded,
             out_secs: &sections,
             sec_order: &section_order,
             placements,
@@ -507,7 +492,6 @@ fn emit_parts(
             nlocal,
             ndef,
         } = symtab?;
-
         let map = options.map.then(|| {
             render_map(&MapInputs {
                 output,
@@ -522,7 +506,6 @@ fn emit_parts(
             })
         });
         phase("macho-symtab");
-
         // An incremental image's stub and GOT tables keep free slots past
         // their used ones, which the indirect table covers as local.
         let slots = |section: Option<OutputSectionId>, width: u64, used: usize| {
@@ -575,7 +558,6 @@ fn emit_parts(
             stub_slots,
             got_slots,
         )?;
-
         let symbol_bytes: &[u8] = bytemuck::cast_slice(&nlists);
         let indirect_bytes: &[u8] = bytemuck::cast_slice(&indirect);
         let payload = LinkeditPayload {
@@ -604,7 +586,6 @@ fn emit_parts(
         // to the writer, with a copy of what precedes them on their first page.
         let boundary =
             early_file.map(|_| bald_macho_linkedit::gather(&before_pieces, symtab_page..symtab_at));
-
         let rebase_size =
             u32::try_from(rebase.len()).context("Mach-O rebase info exceeds 4 GiB")?;
         let bind_size = u32::try_from(bind.len()).context("Mach-O bind info exceeds 4 GiB")?;
@@ -641,7 +622,6 @@ fn emit_parts(
                 .context("cannot write the output's link-edit data")
             })
         });
-
         let linkedit_vmaddr = data_vmaddr + data_vmsize;
         let commands = CommandInputs {
             header: CommandHeader {
@@ -666,22 +646,24 @@ fn emit_parts(
                 rpaths: options.commands.rpaths.to_vec(),
                 chained,
                 cputype: arch.cputype(),
-                cpusubtype: if arch == Arch::Arm64 {
-                    objects
-                        .iter()
-                        .find(|o| {
-                            o.cpusubtype & 0x00ff_ffff == bald_macho_types::CPU_SUBTYPE_ARM64E
-                        })
-                        .map_or(arch.cpusubtype(), |_| {
-                            bald_macho_types::CPU_SUBTYPE_ARM64E_ABI_V1
-                        })
-                } else if objects.iter().any(|object| {
-                    object.cpusubtype & 0x00ff_ffff == bald_macho_types::CPU_SUBTYPE_X86_64_H
-                }) {
-                    bald_macho_types::CPU_SUBTYPE_X86_64_H
-                } else {
-                    arch.cpusubtype()
-                },
+                cpusubtype: options.commands.header.cpu_subtype.unwrap_or_else(|| {
+                    if arch == Arch::Arm64 {
+                        objects
+                            .iter()
+                            .find(|o| {
+                                o.cpusubtype & 0x00ff_ffff == bald_macho_types::CPU_SUBTYPE_ARM64E
+                            })
+                            .map_or(arch.cpusubtype(), |_| {
+                                bald_macho_types::CPU_SUBTYPE_ARM64E_ABI_V1
+                            })
+                    } else if objects.iter().any(|object| {
+                        object.cpusubtype & 0x00ff_ffff == bald_macho_types::CPU_SUBTYPE_X86_64_H
+                    }) {
+                        bald_macho_types::CPU_SUBTYPE_X86_64_H
+                    } else {
+                        arch.cpusubtype()
+                    }
+                }),
                 arch,
             },
             segments: CommandSegments {
@@ -759,7 +741,6 @@ fn emit_parts(
         })
     })
 }
-
 /// What `emit_parts` returns: the file from `linkedit_start`, which is where
 /// the link-edit data starts unless `linkedit_hashes`, the page hashes of
 /// the link-edit data it already wrote, leaves only the signature.
@@ -770,7 +751,6 @@ struct Parts {
     map: Option<String>,
     signature: PendingSignature,
 }
-
 struct IndirectInputs<'a> {
     /// The stub and GOT tables' slots, used and free.
     stub_slots: usize,
@@ -787,7 +767,6 @@ struct IndirectInputs<'a> {
     got_section: Option<OutputSectionId>,
     tlvp_section: Option<OutputSectionId>,
 }
-
 fn build_indirect_symbols(input: IndirectInputs<'_>) -> Result<Vec<u32>> {
     let IndirectInputs {
         stub_slots,
@@ -853,7 +832,6 @@ fn build_indirect_symbols(input: IndirectInputs<'_>) -> Result<Vec<u32>> {
     }
     Ok(indirect)
 }
-
 fn assign_indirect_starts(
     sections: &mut [OutSec],
     stubs: Option<OutputSectionId>,
@@ -889,7 +867,6 @@ fn assign_indirect_starts(
     }
     Ok(())
 }
-
 /// The inputs' data-in-code entries, at their output file offsets and in
 /// their order there; those in atoms dead stripping dropped go with them.
 pub fn data_in_code(
@@ -931,7 +908,6 @@ pub fn data_in_code(
         })
         .collect()
 }
-
 /// The UUID of an image whose code-signing page hashes, taken with the
 /// UUID field zero, are `page_hashes`: a version-4 UUID from their digest.
 pub fn uuid_from_page_hashes(page_hashes: &[[u8; 32]]) -> [u8; 16] {
@@ -942,7 +918,6 @@ pub fn uuid_from_page_hashes(page_hashes: &[[u8; 32]]) -> [u8; 16] {
     uuid[8] = (uuid[8] & 0x3f) | 0x80;
     uuid
 }
-
 /// Write the UUID derived from `page_hashes` and return its byte range, or
 /// `None` when the image has no LC_UUID.
 fn write_uuid(
@@ -962,11 +937,9 @@ fn write_uuid(
         .copy_from_slice(&uuid);
     Ok(Some(offset..end))
 }
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
     #[test]
     #[cfg(target_pointer_width = "64")]
     fn indirect_symbol_starts_reject_u32_overflow() {

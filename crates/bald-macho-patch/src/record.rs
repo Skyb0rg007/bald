@@ -62,7 +62,7 @@ pub fn record_after_link<'link>(
             uuid.and_then(|uuid| snapshot(context, &inputs, &direct, &source, uuid, &original));
         // An incremental image's state, without which a later link cannot
         // re-place changed objects; a stale one names another UUID.
-        let state = uuid.and_then(|uuid| bald_macho_incr_place::record::record(uuid, &source));
+        let state = uuid.and_then(|uuid| bald_macho_incr_record::record(uuid, &source));
         if !unchanged()
             || uuid.is_none()
             || read_head(&output).and_then(|head| image_uuid(&head)) != uuid

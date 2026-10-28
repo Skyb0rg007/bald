@@ -259,6 +259,7 @@ pub fn prepare_link_expanded<'link>(
             break result;
         }
     } else {
+        bald_link_lto_plugin::finish_empty_assembly(&args.elf.linking.plugin_opts)?;
         lto::RunOutput {
             raw_inputs: raw,
             plugin: None,

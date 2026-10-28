@@ -32,8 +32,7 @@ pub fn link_with_pdb_output_timed<'a>(
 ) -> Result<LinkOutput> {
     link_output(objects, imports, opts, Some(timer), Some(writer), None)
 }
-/// Write images up to `max_image_bytes` alongside PDB generation in this pool.
-/// The caller writes larger images later and must use distinct image/PDB destinations.
+/// Write bounded images and PDBs to distinct destinations; the caller writes larger images later.
 /// Both writers finish before return, including on failure, so rollback is safe.
 pub fn link_with_outputs_timed<'a>(
     objects: &'a [CoffObject<'a>],
@@ -90,6 +89,7 @@ fn link_output<'a>(
         reuse: opts.replan.as_deref(),
         one_hop_alternates: !opts.gnu_ld,
         gnu_ld: opts.gnu_ld,
+        mingw_driver: opts.mingw_driver,
         safe_seh: opts.safe_seh,
         duplicate_weak: opts.duplicate_weak,
         entry: &opts.entry,
@@ -259,7 +259,7 @@ fn link_output<'a>(
         &mut symbols,
         (&import_addresses, imports),
         // `gnu_symbols`: a GNU-style link, which checks only what it keeps.
-        (opts.force_unresolved, !opts.gnu_symbols),
+        (opts.force_unresolved, !opts.gnu_symbols, opts.gnu_ld),
         &forced_roots,
         &mut warnings,
     )?;

@@ -218,10 +218,16 @@ pub fn layout_reusing(
                 // Back from the low sections, the image goes on right after the
                 // headers in memory.
                 *vaddr = initial_vaddr;
+                if !control.ld_lld && separate != SeparateCode::Off && flags & PF_X != 0 {
+                    *vaddr = align_up(*vaddr, page);
+                }
                 *off += vaddr.wrapping_sub(*off) & (page - 1);
             } else if std::mem::take(&mut resume) {
                 // Back from the headers' orphan, the image goes on right after
                 // the headers in memory.
+                if !control.ld_lld && separate != SeparateCode::Off && flags & PF_X != 0 {
+                    *vaddr = align_up(*vaddr, page);
+                }
                 *off += vaddr.wrapping_sub(*off) & (page - 1);
             } else if visit > 0 && !(script_segment || previous_inserted && prev_flags == flags) {
                 (*vaddr, *off) = user_placement::next_segment_start(
@@ -515,7 +521,10 @@ pub fn headers_apart(
     base: u64,
     page: u64,
 ) -> bool {
-    if !user_placement::segment_addresses(control, segments, outsecs, order).is_empty() {
+    let requested = user_placement::segment_addresses(control, segments, outsecs, order);
+    if !requested.is_empty()
+        && (control.ld_lld || requested.iter().any(|&(_, addr, _)| addr < base))
+    {
         return false;
     }
     if section_start.is_empty() {
@@ -536,6 +545,15 @@ pub fn headers_apart(
     let detached: Vec<bool> = (segments.iter().enumerate())
         .map(|(i, seg)| i > 0 && placed[i].is_some() && orphan_placement(name(seg), section_start))
         .collect();
+    if !control.ld_lld
+        && segments
+            .first()
+            .is_some_and(|segment| segment.flags & PF_X != 0)
+        && placed.first().is_some_and(Option::is_none)
+        && placed.iter().flatten().all(|&addr| addr >= base)
+    {
+        return true;
+    }
     if (detached.iter().zip(&placed)).any(|(&d, at)| d && at.is_some_and(|at| at < base)) {
         return false;
     }

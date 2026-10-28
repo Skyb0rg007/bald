@@ -343,14 +343,20 @@ pub fn identification(bytes: &[u8]) -> Result<Option<Vec<u8>>> {
         return Ok(None);
     }
     let (width, block) = cursor.block()?;
-    block_text(width, block, &[], 1)
+    block_text(width, block, &[], Probe::Record(1))
+}
+
+#[derive(Clone, Copy)]
+enum Probe {
+    Record(u64),
+    Block(u64),
 }
 
 fn block_text(
     width: usize,
     block: &[u8],
     inherited: &[Vec<Op>],
-    wanted: u64,
+    wanted: Probe,
 ) -> Result<Option<Vec<u8>>> {
     let mut cursor = Cursor {
         bytes: block,
@@ -363,8 +369,11 @@ fn block_text(
         let code = match cursor.bits(width)? {
             0 => return Ok(None),
             1 => {
-                cursor.vbr(8)?;
+                let id = cursor.vbr(8)?;
                 cursor.block()?;
+                if matches!(wanted, Probe::Block(wanted) if id == wanted) {
+                    return Ok(Some(Vec::new()));
+                }
                 continue;
             }
             2 => {
@@ -381,7 +390,7 @@ fn block_text(
                 parsed.0
             }
         };
-        if code == wanted {
+        if matches!(wanted, Probe::Record(wanted) if code == wanted) {
             return Ok(Some(if values.is_empty() {
                 blob.to_vec()
             } else {
@@ -496,6 +505,15 @@ pub fn without_symbol_tables(data: &[u8]) -> Result<Option<Vec<u8>>> {
 /// A module header's target triple when no serialized symbol table is present.
 /// Nested type/function bodies are skipped as opaque length-bounded blocks.
 pub fn module_triple(bytes: &[u8]) -> Result<Option<Vec<u8>>> {
+    module_probe(bytes, Probe::Record(2))
+}
+
+/// A ThinLTO summary block, without reading function bodies or IR values.
+pub fn is_thin(bytes: &[u8]) -> Result<bool> {
+    Ok(module_probe(bytes, Probe::Block(20))?.is_some())
+}
+
+fn module_probe(bytes: &[u8], wanted: Probe) -> Result<Option<Vec<u8>>> {
     let bytes = unwrap(bytes)?;
     let mut cursor = Cursor { bytes, bit: 32 };
     let mut info = BlockInfo::new();
@@ -508,7 +526,15 @@ pub fn module_triple(bytes: &[u8]) -> Result<Option<Vec<u8>>> {
                     info = block_info(width, block, &[])?;
                 }
                 if id == 8 {
-                    return block_text(width, block, info.get(&8).map_or(&[], Vec::as_slice), 2);
+                    let found = block_text(
+                        width,
+                        block,
+                        info.get(&8).map_or(&[], Vec::as_slice),
+                        wanted,
+                    )?;
+                    if matches!(wanted, Probe::Record(_)) || found.is_some() {
+                        return Ok(found);
+                    }
                 }
             }
             2 => {

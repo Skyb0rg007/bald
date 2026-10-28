@@ -27,6 +27,9 @@ pub fn load<'link>(
     if !request.options.explicit_platform_version {
         anyhow::bail!("must specify -platform_version");
     }
+    if request.options.dependency_info.is_some() {
+        request.options.dependency_misses.lock().unwrap().clear();
+    }
     let paths = resolve_input_paths(input_context, &request)?;
     let target = macho_target_cputype(request.options.arch.as_deref(), &paths);
     let target_cputype = target.0;
@@ -160,7 +163,13 @@ pub fn load<'link>(
             .push(macho_input::MachoObject::empty(target_cputype));
     }
     for object in &state.objects {
-        object.validate_platform(request.options.platform_version.0)?;
+        if request
+            .options
+            .platform_variant
+            .is_none_or(|variant| u32::from(object.platform) != variant.0)
+        {
+            object.validate_platform(request.options.platform_version.0)?;
+        }
         bald_macho_eh_prune::validate_personalities(object)?;
     }
     // -arch_errors_fatal: what ld64 would skip is an error instead.
@@ -242,6 +251,11 @@ fn dylib_first_exporters<'link>(
     let parsed = bald_macho_driver_dylibs::parse(bald_macho_driver_dylibs::DylibRequest {
         input_context,
         record_paths: false,
+        missing: request
+            .options
+            .dependency_info
+            .as_ref()
+            .map(|_| &request.options.dependency_misses),
         overrides: &options.dylib_files,
         inputs,
         objects: &state.objects,
@@ -310,6 +324,11 @@ fn drop_foreign_objects(
 
 fn search<'a>(request: &'a LoadRequest<'_, '_>) -> Search<'a> {
     Search {
+        missing: request
+            .options
+            .dependency_info
+            .as_ref()
+            .map(|_| &request.options.dependency_misses),
         syslibroot: &request.options.syslibroot,
         dylibs_first: request.options.search_dylibs_first,
         no_defaults: request.options.no_default_search,

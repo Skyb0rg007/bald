@@ -2,7 +2,7 @@
 use bald_cache_codec::{Cursor, write_blob, write_u64, write_usize};
 use bald_macho_dylib::{Inlined, MachoDylib};
 
-const MAGIC: &[u8; 8] = b"BTBDS001";
+const MAGIC: &[u8; 8] = b"BTBDS002";
 
 pub(crate) fn encode(row: &MachoDylib, identity: u64, key: &[u8; 32]) -> Vec<u8> {
     let mut payload = Vec::new();
@@ -10,6 +10,7 @@ pub(crate) fn encode(row: &MachoDylib, identity: u64, key: &[u8; 32]) -> Vec<u8>
     write_u64(&mut payload, u64::from(row.compatibility_version));
     write_u64(&mut payload, u64::from(row.current_version));
     write_usize(&mut payload, row.own_exports);
+    write_u64(&mut payload, u64::from(row.dead_strippable));
     for names in [&row.exports, &row.weak_exports, &row.thread_local_exports] {
         write_usize(&mut payload, names.len());
         for name in names {
@@ -66,6 +67,7 @@ pub(crate) fn decode(bytes: &[u8], identity: u64, key: &[u8; 32]) -> Option<Mach
     let compatibility_version = u32::try_from(input.word()?).ok()?;
     let current_version = u32::try_from(input.word()?).ok()?;
     let own_exports = input.num()?;
+    let dead_strippable = input.flag()?;
     let exports = input.list(8, |input| Some(input.blob()?.to_vec()))?;
     if own_exports > exports.len() {
         return None;
@@ -105,6 +107,7 @@ pub(crate) fn decode(bytes: &[u8], identity: u64, key: &[u8; 32]) -> Option<Mach
         return None;
     }
     Some(MachoDylib {
+        dead_strippable,
         install_name,
         exports,
         weak_exports,

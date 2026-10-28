@@ -1,6 +1,5 @@
 use anyhow::{Result, bail};
 use bald_pe_names::names::NameMap;
-use rayon::prelude::*;
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use bald_arithmetic::align_up_pow2 as align_up;
@@ -12,7 +11,7 @@ use bald_coff_types::{
     SymbolId,
 };
 use bald_pe_section_plan::SectionPlan;
-use bald_pe_write_plan::{OutSec, Placement};
+use bald_pe_write_plan::OutSec;
 use bald_pe_write_types::OutputSectionId;
 
 pub struct SymbolPlan<'a> {
@@ -52,13 +51,20 @@ pub fn plan<'a>(
     one_hop: Option<OneHop<'_>>,
     stdcall: bald_pe_write_types::StdcallExports,
     prefer_nonzero_weak: bool,
+    mingw_driver: bool,
 ) -> Result<SymbolPlan<'a>> {
-    let (mut defined, references_ctor_list, references_dtor_list, absolute_names) =
-        collect_definitions(
-            objects,
-            &sections.placements,
-            !stdcall.msvc || stdcall.mingw,
-        );
+    let bald_pe_symbol_declarations::Definitions {
+        mut defined,
+        ctor: references_ctor_list,
+        dtor: references_dtor_list,
+        absolutes: absolute_names,
+        header_refs,
+    } = bald_pe_symbol_declarations::collect(
+        objects,
+        &sections.placements,
+        !stdcall.msvc || stdcall.mingw,
+        mingw_driver,
+    );
     let mut directive_aliases = bald_coff::alternate_names(objects)?;
     let mut choices = bald_pe_weak::Selection::default();
     for (oi, object) in objects.iter().enumerate() {
@@ -87,8 +93,10 @@ pub fn plan<'a>(
     // MinGW's lists are linker-defined, ahead of libgcc's .bss fallbacks.
     // MSVC links retain explicit definitions; GNU scripts supply the lists.
     let linker_lists = stdcall.msvc && stdcall.mingw;
-    let ctor_needed = references_ctor_list || linker_lists && defined.contains_key(ctor);
-    let dtor_needed = references_dtor_list || linker_lists && defined.contains_key(dtor);
+    let ctor_needed = (!stdcall.msvc || stdcall.mingw)
+        && (references_ctor_list || linker_lists && defined.contains_key(ctor));
+    let dtor_needed = (!stdcall.msvc || stdcall.mingw)
+        && (references_dtor_list || linker_lists && defined.contains_key(dtor));
     let ctor_list_out = (ctor_needed
         && (linker_lists
             || !stdcall.msvc
@@ -114,6 +122,12 @@ pub fn plan<'a>(
             (&defined, &coff_weak_by_source),
             one_hop,
         );
+    }
+    if header_refs & 1 != 0 {
+        directive_aliases.push((b"__image_base__", b"__ImageBase"));
+    }
+    if header_refs & 2 != 0 {
+        directive_aliases.push((b"___ImageBase", b"__ImageBase"));
     }
     let alternate_by_source = directive_aliases.iter().copied().collect();
 
@@ -153,61 +167,6 @@ pub fn constant_import_aliases<'a>(
         let slot: &'a [u8] = Box::leak([b"__imp_", name].concat().into_boxed_slice());
         alternate_by_source.insert(name, slot);
     }
-}
-
-fn collect_definitions<'a>(
-    objects: &'a [CoffObject<'a>],
-    placements: &[Vec<Placement>],
-    weak_lists: bool,
-) -> (NameMap<'a, ()>, bool, bool, FxHashSet<&'a [u8]>) {
-    let scanned: Vec<_> = objects
-        .par_iter()
-        .enumerate()
-        .map(|(oi, object)| {
-            let mut defined = Vec::with_capacity(object.defined_external_count());
-            let mut ctor = false;
-            let mut dtor = false;
-            let mut absolutes = Vec::new();
-            for symbol in &object.symbols {
-                if symbol.storage_class != IMAGE_SYM_CLASS_EXTERNAL
-                    && !(weak_lists
-                        && symbol.storage_class == bald_coff_types::IMAGE_SYM_CLASS_WEAK_EXTERNAL)
-                {
-                    continue;
-                }
-                if symbol.section_number > 0 {
-                    let section = symbol.section_number as usize - 1;
-                    if section < placements[oi].len() && !placements[oi][section].dropped {
-                        defined.push((object.symbol_name(symbol), ()));
-                    }
-                } else if symbol.section_number == bald_coff_types::IMAGE_SYM_ABSOLUTE {
-                    absolutes.push(object.symbol_name(symbol));
-                } else if symbol.section_number == IMAGE_SYM_UNDEFINED {
-                    // i386 spells the C names with one more underscore.
-                    let name = object.symbol_name(symbol);
-                    match name.strip_prefix(b"__imp_").unwrap_or(name) {
-                        b"__CTOR_LIST__" | b"___CTOR_LIST__" => ctor = true,
-                        b"__DTOR_LIST__" | b"___DTOR_LIST__" => dtor = true,
-                        _ => {}
-                    }
-                }
-            }
-            (defined, ctor, dtor, absolutes)
-        })
-        .collect();
-    let ctor = scanned.iter().any(|(_, flag, _, _)| *flag);
-    let dtor = scanned.iter().any(|(_, _, flag, _)| *flag);
-    let absolutes = scanned
-        .iter()
-        .flat_map(|(_, _, _, names)| names.iter().copied())
-        .collect();
-    let groups: Vec<_> = scanned.into_iter().map(|(group, _, _, _)| group).collect();
-    (
-        NameMap::from_groups(&groups, |_, _| {}),
-        ctor,
-        dtor,
-        absolutes,
-    )
 }
 
 /// lld-link 23 applies the `/ALTERNATENAME:from=to` pairs in byte order of

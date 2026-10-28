@@ -325,8 +325,23 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
                 self.empty
                     .listed
                     .insert(output.name.to_vec(), (body_dot, align));
-                if let Some(load) = at {
+                let load = at.or_else(|| {
+                    output.lma_region.as_deref().and_then(|name| {
+                        self.regions
+                            .iter()
+                            .find(|region| region.name == name)
+                            .map(|region| {
+                                bald_arithmetic::align_up_pow2(region.cursor, align.max(1))
+                            })
+                    })
+                });
+                if let Some(load) = load {
                     self.empty.load_addresses.insert(output.name.to_vec(), load);
+                    if assigns.clone().next().is_some()
+                        && let Some(groups) = self.load_lmas.as_mut()
+                    {
+                        groups.absent(inputs.layout.sections, index, body_dot, load);
+                    }
                 }
                 if !inputs.lld
                     && let Some(name) = output.lma_region.as_deref()
@@ -517,9 +532,7 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
                     output_alignment(self.eval(expression, self.dot)?, self.inputs.lld)?;
             }
             align = align.max(declared_align);
-            if self.inputs.lld || output.subalign.is_none() {
-                self.outsecs[section].align = self.outsecs[section].align.max(declared_align);
-            }
+            self.outsecs[section].align = self.outsecs[section].align.max(declared_align);
         }
         if let Some(Command::Output(output)) = cmd.and_then(|index| script.commands().get(index))
             && (output.addr.is_some()
@@ -798,6 +811,7 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
             self.loads.previous = Some((tracking_region, lma_region));
         }
         if let Some(index) = lma_region
+            && size != 0
             && (!nobits || self.inputs.lld)
         {
             self.regions[index].cursor = lma.saturating_add(size);
@@ -812,7 +826,7 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
                 &self.outsecs[section].name,
                 (address, size),
                 (
-                    !is_tbss(&self.outsecs[section]),
+                    script.lld || !is_tbss(&self.outsecs[section]),
                     overlay_group.is_some(),
                     script.lld,
                 ),

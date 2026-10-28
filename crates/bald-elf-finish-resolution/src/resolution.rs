@@ -223,7 +223,10 @@ pub fn run<'link>(
                 resolve_types::redirect_wrapped_definitions(files, &mut result, resolve.wrap);
             }
             bald_script_rejected::install(rejected, &mut result);
-            if let Some(policy) = resolve.archive_visibility {
+            if let Some(policy) = resolve
+                .archive_visibility
+                .filter(|_| !resolve.symbols.ld_lld || !resolve.relocatable)
+            {
                 bald_elf_common_policy::hide_excluded(
                     files,
                     &mut result,

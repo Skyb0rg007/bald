@@ -17,6 +17,14 @@ pub fn import_symbol(
     names: &HashSet<&[u8]>,
 ) -> (BString, u16) {
     let name = &export.name;
+    if machine == IMAGE_FILE_MACHINE_I386
+        && export.renames.as_ref().is_some_and(|names| names.killed)
+    {
+        return (
+            BString::from(bstr::concat([b"_".as_slice(), name.as_slice()])),
+            IMPORT_NAME_NOPREFIX,
+        );
+    }
     if machine != IMAGE_FILE_MACHINE_I386
         || name.first().is_some_and(|b| matches!(b, b'?' | b'@'))
         || name.find(b"@@").is_some()
@@ -73,6 +81,12 @@ pub fn lld_link_import_symbol(machine: u16, export: &ExportSymbol, mingw: bool) 
 fn lld_link_naming(machine: u16, export: &ExportSymbol, mingw: bool) -> (BString, u16) {
     let name = &export.name;
     let i386 = machine == IMAGE_FILE_MACHINE_I386;
+    if i386 && export.renames.as_ref().is_some_and(|names| names.killed) {
+        return (
+            BString::from(bstr::concat([b"_".as_slice(), name.as_slice()])),
+            IMPORT_NAME_NOPREFIX,
+        );
+    }
     let external = if i386 && !export.unprefixed() && !lld_decorated(name.as_bytes(), mingw) {
         BString::from(bstr::concat([b"_".as_slice(), name.as_slice()]))
     } else {

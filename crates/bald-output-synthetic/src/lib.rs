@@ -155,7 +155,7 @@ pub struct NoteLayout<'a> {
     pub outsecs: &'a [OutputSection],
     pub gnu_property: Option<SectionValue<&'a [GnuProperty]>>,
     pub riscv_attributes: Option<SectionValue<&'a [u8]>>,
-    pub package: Option<SectionValue<&'a str>>,
+    pub package: Option<SectionValue<&'a [u8]>>,
     pub memtag: Option<SectionValue<u32>>,
     pub build_id: Option<SectionValue<usize>>,
     /// ELFCLASS32 pads program properties to 4 bytes, not 8, and a
@@ -627,7 +627,7 @@ fn write_notes(out: &mut [u8], layout: NoteLayout<'_>, own: &[(OutputSectionId, 
         write32(out, o + 4, align_up(json.len() as u64 + 1, 4) as u32);
         write32(out, o + 8, NT_FDO_PACKAGING_METADATA);
         out[o + 12..o + 16].copy_from_slice(b"FDO\0");
-        out[o + 16..o + 16 + json.len()].copy_from_slice(json.as_bytes());
+        out[o + 16..o + 16 + json.len()].copy_from_slice(json);
     }
 
     // --- Android memory-tagging note: "Android\0" and four bytes

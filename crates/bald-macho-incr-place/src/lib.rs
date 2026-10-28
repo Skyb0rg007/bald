@@ -2,4 +2,3 @@
 //! objects' atoms go (docs/macho-incremental.md).
 
 pub mod place;
-pub mod record;

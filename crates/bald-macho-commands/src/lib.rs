@@ -206,6 +206,29 @@ pub fn write_header_and_commands(
             }),
         );
     }
+    if header.options.encryptable {
+        let cryptoff = text_out
+            .iter()
+            .map(|section| u64::from(out_secs[section.index()].offset))
+            .min()
+            .unwrap_or(segments.text_filesize);
+        let cryptsize = segments
+            .text_filesize
+            .checked_sub(cryptoff)
+            .context("encrypted text precedes its payload")?;
+        let cryptoff = u32::try_from(cryptoff).context("encrypted text offset exceeds u32")?;
+        let cryptsize = u32::try_from(cryptsize).context("encrypted text size exceeds u32")?;
+        for field in [
+            bald_macho_types::LC_ENCRYPTION_INFO_64,
+            bald_macho_types::ENCRYPTION_INFO_64_CMD_SIZE,
+            cryptoff,
+            cryptsize,
+            0,
+            0,
+        ] {
+            put(out, &mut offset, &field.to_le_bytes());
+        }
+    }
     write_uuid_and_build_version(out, &mut offset, header);
 
     if header.mode.is_dynamic_executable() {
@@ -339,7 +362,17 @@ fn build_mach_header(
     Ok(MachHeader64 {
         magic: MH_MAGIC_64,
         cputype: header.cputype,
-        cpusubtype: header.cpusubtype,
+        cpusubtype: header.cpusubtype
+            | if header.mode.is_dynamic_executable()
+                && header.arch == Arch::X86_64
+                && header.cpusubtype & 0x00ff_ffff == bald_macho_types::CPU_SUBTYPE_X86_64_ALL
+                && header.platform_version.0 == 1
+                && header.platform_version.1 >= 0x000a_0500
+            {
+                i32::MIN
+            } else {
+                0
+            },
         filetype,
         ncmds,
         sizeofcmds: segments.sizeofcmds,
@@ -614,21 +647,30 @@ fn write_uuid_and_build_version(out: &mut [u8], offset: &mut usize, header: &Com
         put(out, offset, &[0; 16]);
     }
 
-    let (platform, minos, sdk) = header.platform_version;
-    if let Some(command) = bald_macho_types::version_min_command(platform, minos) {
-        for field in [command, bald_macho_types::VERSION_MIN_CMD_SIZE, minos, sdk] {
-            put(out, offset, &field.to_le_bytes());
+    for (platform, minos, sdk) in [
+        Some(header.platform_version),
+        header.options.platform_variant,
+    ]
+    .into_iter()
+    .flatten()
+    {
+        if let Some(command) = bald_macho_types::version_min_command(platform, minos)
+            .filter(|_| header.options.platform_variant.is_none())
+        {
+            for field in [command, bald_macho_types::VERSION_MIN_CMD_SIZE, minos, sdk] {
+                put(out, offset, &field.to_le_bytes());
+            }
+        } else {
+            let command = BuildVersionCommand {
+                cmd: LC_BUILD_VERSION,
+                cmdsize: BUILD_VERSION_CMD_SIZE,
+                platform,
+                minos,
+                sdk,
+                ntools: 0,
+            };
+            put(out, offset, bytemuck::bytes_of(&command));
         }
-    } else {
-        let command = BuildVersionCommand {
-            cmd: LC_BUILD_VERSION,
-            cmdsize: BUILD_VERSION_CMD_SIZE,
-            platform,
-            minos,
-            sdk,
-            ntools: 0,
-        };
-        put(out, offset, bytemuck::bytes_of(&command));
     }
     put(out, offset, &LC_SOURCE_VERSION.to_le_bytes());
     put(out, offset, &SOURCE_VERSION_CMD_SIZE.to_le_bytes());

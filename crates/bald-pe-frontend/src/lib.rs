@@ -47,6 +47,7 @@ impl NativeBackend for Backend {
             shared: args.common.shared,
             image_base: args.common.image_base,
             allow_multiple_definition: args.common.allow_multiple_def,
+            noinhibit_exec: !lld && args.elf.linking.noinhibit_exec,
             llvm_options: &args.common.llvm_options,
             options: &args.pe,
             map_file: args.common.map_file.as_deref(),
