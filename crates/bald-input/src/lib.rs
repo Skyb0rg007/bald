@@ -1,7 +1,6 @@
 //! Input loading and borrowed parsing with mappings retained in [`bald_input_storage::LinkStorage`].
 use anyhow::{Context, Result, bail};
 use bald_error::{ErrorKind, ResultExt as _};
-use bald_input_archive as archive;
 use bald_input_cache_state as cache;
 use bald_input_elf32 as elf32;
 use bald_input_expansion_group::RawGroup;
@@ -11,14 +10,12 @@ use bald_input_expansion_group::path::{
 };
 use bald_input_expansion_group::registry::Registry;
 use bald_input_expansion_units::kind::{Kind, detect_kind};
-use bald_input_expansion_units::{
-    binary_input, eager_unit, expand_object, lazy_object, lazy_unit, lto_unit,
-};
+use bald_input_expansion_units::{binary_input, expand_object, lazy_object, lto_unit};
 use bald_input_libsearch::{LibrarySearch, probe};
 use bald_input_load::{InputContext, mmap_input, mmap_input_meta_mode};
-use bald_input_scan::{is_bitcode, scan_member_retained};
+use bald_input_scan::scan_member_retained;
 use bald_input_script::ImplicitScript;
-use bald_input_types::{ExpandedInputs, MemberUnit, RawInput};
+use bald_input_types::{ExpandedInputs, RawInput};
 use rayon::prelude::*;
 use std::borrow::Cow;
 use std::path::{Path, PathBuf};
@@ -133,6 +130,7 @@ struct ExpansionContext<'work, 'link> {
     static_mode: bool,
     prefer_known_len: bool,
     dependency_group: (usize, usize),
+    remap_position: usize,
     after_default: bool,
     memory: Option<&'work bald_script_types::memory::Memory>,
 }
@@ -167,6 +165,7 @@ fn expand_inputs_mode<'arg: 'link, 'link>(
         static_mode,
         prefer_known_len,
         dependency_group: (input_context.begin_dependency_batch(), 0),
+        remap_position: 0,
         after_default: false,
         memory: input_context
             .script_memory()
@@ -203,6 +202,7 @@ fn expand_inputs_mode<'arg: 'link, 'link>(
             let input = resolve(input, &libraries)?;
             let context = ExpansionContext {
                 dependency_group: (context.dependency_group.0, index),
+                remap_position: index,
                 ..context
             };
             if input.binary {
@@ -245,6 +245,7 @@ fn expand_inputs_mode<'arg: 'link, 'link>(
             libraries: &search,
             memory: memory.as_ref(),
             dependency_group: (context.dependency_group.0, index),
+            remap_position: index,
             ..context
         };
         input_context.forget_search_dirs(index);
@@ -286,6 +287,7 @@ fn expand_inputs_mode<'arg: 'link, 'link>(
                 let searched = ExpansionContext {
                     libraries: &libraries,
                     dependency_group: (context.dependency_group.0, index),
+                    remap_position: index,
                     ..context
                 };
                 let resolved = std::iter::once(pending.path.clone())
@@ -453,70 +455,6 @@ fn resolve_input<'arg: 'link, 'link>(
     })
 }
 
-fn expand_archive<'link>(
-    input_context: &InputContext<'link>,
-    path: &'link str,
-    data: &'link [u8],
-    thin: bool,
-    whole_archive: bool,
-    rank: u32,
-    (source_path, position): (&Path, usize),
-) -> Result<RawGroup<'link>> {
-    let storage = input_context.storage();
-    let archive::ExpandedArchive {
-        members,
-        member_bytes,
-    } = archive::parse_archive_at_path_with_stats(
-        input_context,
-        path,
-        source_path,
-        data,
-        thin,
-        position,
-    )?;
-    let min_len = bald_performance_policy::extraction::PRODUCTION.archive_expansion_min_len(
-        thin,
-        members.len(),
-        data.len(),
-        rayon::current_num_threads,
-    );
-    let archive_name_len = u32::try_from(path.len()).context("archive path length overflow")?;
-    let rlib = path.ends_with(".rlib");
-    members
-        .into_par_iter()
-        .with_min_len(min_len)
-        .map(|member| {
-            if whole_archive {
-                let recorder = cache::CacheRecorder::disabled();
-                return eager_unit(
-                    storage,
-                    recorder,
-                    member.name,
-                    member.data,
-                    None,
-                    (archive_name_len, rank),
-                );
-            }
-            let foreign = !member.data.starts_with(b"\x7fELF") && !is_bitcode(member.data);
-            if foreign || (rlib && member.name.ends_with("(lib.rmeta)")) {
-                return Ok(RawInput::Member(storage.with_arena(|arena| unsafe {
-                    arena.boxed_borrowed(MemberUnit {
-                        has_deplibs: false,
-                        name: member.name,
-                        archive_name_len,
-                        rank,
-                        read_until: rank.into(),
-                        data: member.data,
-                        syms: &[],
-                        meta: &[],
-                    })
-                })));
-            }
-            lazy_unit(storage, member.name, member.data, (archive_name_len, rank))
-        })
-        .collect::<Result<_>>()
-        .map(|units| RawGroup::Many(units, member_bytes))
-}
 fn expand_shared_object<'link>(
     context: &InputContext<'link>,
     path: (&'link str, Option<&'link Path>),
@@ -663,6 +601,12 @@ fn expand_input_script<'link>(
     );
     let context = &ExpansionContext {
         after_default,
+        // GNU opens implicit scripts after all CLI remap directives, unlike -T.
+        remap_position: if !input.script_applied && !context.input.lld() {
+            usize::MAX
+        } else {
+            context.remap_position
+        },
         ..*context
     };
     let mut rank_bias = 0;
@@ -919,7 +863,7 @@ fn expand_path<'link>(
         );
     }
     if input.binary {
-        return binary_input(context.input, path, rank, context.dependency_group.1);
+        return binary_input(context.input, path, rank, context.remap_position);
     }
     // Named inputs cannot be the output; -l is exempt and scripts use checks_entries.
     let named = depth == 0 && dso_name.is_none();
@@ -928,7 +872,7 @@ fn expand_path<'link>(
         path.as_path(),
         context.prefer_known_len,
         named,
-        context.dependency_group.1,
+        context.remap_position,
     )?;
     let file_path = path;
     let path = path.name(context.input.storage());
@@ -944,23 +888,23 @@ fn expand_path<'link>(
             lazy_object(context.input.storage(), path, data, rank)
         }
         Kind::Object => expand_object(context.input, path, data, time, rank, !file_path.native()),
-        Kind::Archive => expand_archive(
+        Kind::Archive => bald_input_expansion_units::archive::expand(
             context.input,
             path,
             data,
             false,
             whole_archive,
             rank,
-            (file_path.as_path(), context.dependency_group.1),
+            (file_path.as_path(), context.remap_position),
         ),
-        Kind::ThinArchive => expand_archive(
+        Kind::ThinArchive => bald_input_expansion_units::archive::expand(
             context.input,
             path,
             data,
             true,
             whole_archive,
             rank,
-            (file_path.as_path(), context.dependency_group.1),
+            (file_path.as_path(), context.remap_position),
         ),
         Kind::SharedObject => expand_shared_object(
             context.input,
@@ -988,7 +932,7 @@ fn expand_path<'link>(
             let active = context.active.unwrap_or(&active);
             let mapped = context
                 .input
-                .remap_path_at(file_path.as_path(), context.dependency_group.1);
+                .remap_path_at(file_path.as_path(), context.remap_position);
             let _guard = active.enter(&context.input.resolve(&mapped))?;
             let context = ExpansionContext {
                 active: Some(active),

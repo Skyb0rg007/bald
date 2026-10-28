@@ -496,19 +496,14 @@ pub fn mmap_input_meta_mode<'link>(
     mmap_input_meta_impl::<true>(context, path, prefer_known_len, None, named, position)
 }
 
-/// LLVM rewrites archive inputs, but not the external members they own.
-/// Keep native paths, mmap sizing and the ordinary cache ledger in both modes.
+/// Archive members retain their archive-owned paths under both GNU and LLVM remap rules.
 pub fn mmap_archive_member<'link>(
     context: &InputContext<'link>,
     path: &Path,
     size: Option<usize>,
     position: usize,
 ) -> Result<(&'link [u8], InputTime)> {
-    if context.lld() {
-        mmap_input_meta_impl::<false>(context, path, false, size, false, position)
-    } else {
-        mmap_input_meta_impl::<true>(context, path, false, size, false, position)
-    }
+    mmap_input_meta_impl::<false>(context, path, false, size, false, position)
 }
 
 fn mmap_input_meta_impl<'link, const REMAP: bool>(

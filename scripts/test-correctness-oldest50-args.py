@@ -285,6 +285,10 @@ class Arguments(unittest.TestCase):
                         out=self.good(flavor,[],flags,reference=reference)
                         self.assertEqual(self.tool([out]).returncode,2)
                     for before in [False,True]:
+                        flags=[*remap,'-T',implicit] if before else ['-T',implicit,*remap]
+                        out=self.good(flavor,[],[*flags,'-Ttext=0x300000'],reference=reference)
+                        self.assertEqual(self.tool([out]).returncode,2 if before or flavor=='ld.lld' else 1)
+                    for before in [False,True]:
                         flags=[*remap,archive] if before else [archive,*remap]
                         out=self.good(flavor,[],flags,reference=reference)
                         # These options remap explicit paths, not the archive's external members.

@@ -47,7 +47,7 @@ fn remapped_native_archive_parent_owns_thin_members_without_chaining() {
         let data = storage.retain(bytes.clone());
         let members = parse_archive(&context, "logical.a", data, true).unwrap();
         assert_eq!(members.len(), 1);
-        assert_eq!(members[0].data, if lld { &[1, 2, 3] } else { &[9, 9, 9] });
+        assert_eq!(members[0].data, &[1, 2, 3]);
     }
     std::fs::remove_dir_all(root).unwrap();
 }
