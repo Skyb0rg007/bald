@@ -7,6 +7,7 @@ must be discoverable (LD_LIBRARY_PATH for an extracted Linux package).
 """
 import argparse
 import os
+import shlex
 from pathlib import Path
 import subprocess
 import sys
@@ -124,10 +125,22 @@ class BasicBlockLabels(unittest.TestCase):
 
     def test_ld_lld_discovers_old_and_new_plugins_from_the_compiler(self):
         for llvm, supported in [(ARGS.old_llvm, True), (ARGS.new_llvm, False)]:
-            self.env['PATH'] = str(llvm / 'bin') + os.pathsep + os.environ.get('PATH', '')
+            # An extracted distro clang can report /lib/LLVMgold.so from the
+            # host. Model the compiler's normal matching-artifact response,
+            # then require verbose discovery to name that exact plugin.
+            directory = self.root / f'discovery-{llvm.name}'
+            directory.mkdir()
+            compiler = directory / 'clang'
+            plugin = llvm / 'lib/LLVMgold.so'
+            compiler.write_text('#!/bin/sh\nif [ "$1" = "-print-file-name=LLVMgold.so" ]; then\n'
+                                f' printf "%s\\n" {shlex.quote(str(plugin))}\nelse\n'
+                                f' exec {shlex.quote(str(llvm / "bin/clang"))} "$@"\nfi\n')
+            compiler.chmod(0o755)
+            self.env['PATH'] = str(directory) + os.pathsep + os.environ.get('PATH', '')
             for mode in ['full', 'thin']:
                 result, output = self.link(self.object(llvm, mode),
-                                           ['--lto-basic-block-sections=labels'])
+                                           ['--verbose', '--lto-basic-block-sections=labels'])
+                self.assertIn(str(plugin).encode(), result.stderr)
                 if supported:
                     self.assertEqual(result.returncode, 0, result.stderr)
                     self.assert_map(output)
