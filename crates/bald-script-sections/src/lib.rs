@@ -365,6 +365,7 @@ pub type Classes = rustc_hash::FxHashMap<Name, bald_script_class_state::Class<In
 #[derive(Clone, Debug, Default)]
 pub struct Sections {
     pub type_observations: std::sync::OnceLock<Option<Box<rustc_hash::FxHashSet<AssignId>>>>,
+    pub assignment_dependencies: std::sync::OnceLock<bool>,
     pub classes: Option<Box<Classes>>,
     pub check_assignment_arithmetic: bool,
     pub lld: bool,
@@ -415,6 +416,7 @@ impl Sections {
         let mut sections = Self {
             classes: None,
             type_observations: std::sync::OnceLock::new(),
+            assignment_dependencies: std::sync::OnceLock::new(),
             has_output_addresses: false,
             has_deferred_types: false,
             default_precedes: false,
@@ -447,6 +449,7 @@ impl Sections {
         sections
     }
     fn rebuild(&mut self) {
+        self.assignment_dependencies.take();
         let commands = &self.commands;
         self.bloom = commands.iter().map(command_bloom).fold(0, |a, b| a | b);
         (self.index, self.file_sensitive, self.has_common) = spec_index(commands);
@@ -461,12 +464,9 @@ impl Sections {
     pub fn commands(&self) -> &bald_script_assignments::commands::Commands<Command> {
         &self.commands
     }
-    /// Change the commands during argument preparation (renumber, reorder,
-    /// rewrite expressions or selectors), then rebuild every derived index,
-    /// filter and flag. `inserts` positions remain the caller's to keep.
-    ///
-    /// Panics after `decide_constraints`, whose decisions are indexed by
-    /// command and drawn from input facts this cannot recollect.
+    /// Edit during argument preparation and rebuild all derived caches.
+    /// Callers maintain INSERT positions. Panics after `decide_constraints`,
+    /// whose input facts cannot be recollected here.
     pub fn edit_commands<R>(&mut self, edit: impl FnOnce(&mut Vec<Command>) -> R) -> R {
         assert!(
             self.dropped.get().is_none(),
