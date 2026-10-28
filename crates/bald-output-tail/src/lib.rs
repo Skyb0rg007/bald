@@ -640,6 +640,15 @@ pub fn write_tail(
             }
             let word = layout.arch.word_size();
             let (sh_link, sh_info, sh_entsize) = match osec.sh_type {
+                bald_elf_types::SHT_PROGBITS if osec.name.as_ref() == b".stab" => {
+                    let strings = layout.order.iter().position(|section| {
+                        let section = &layout.outsecs[*section];
+                        section.sh_type == SHT_STRTAB && section.name.as_ref() == b".stabstr"
+                    });
+                    strings.map_or((0, 0, osec.entsize), |index| {
+                        (numbering.output(index), 0, 12)
+                    })
+                }
                 SHT_DYNSYM => (dynstr_shndx, 1, sym_size(layout.arch)),
                 // A 32-bit image's dynamic relocations are REL: eight
                 // bytes, addend in the content.

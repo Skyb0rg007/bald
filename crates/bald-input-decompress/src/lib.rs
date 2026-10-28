@@ -1,3 +1,5 @@
+pub mod sections;
+
 use anyhow::{Context, Result, anyhow, bail};
 use bald_elf_abi::Shdr;
 use bald_elf_types::{ELFCOMPRESS_ZLIB, ELFCOMPRESS_ZSTD, SHF_COMPRESSED, SHT_NOBITS};

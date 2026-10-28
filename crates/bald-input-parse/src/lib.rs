@@ -16,7 +16,7 @@ use bald_elf64_view::Elf64View;
 use bald_input_cache_format::Key;
 use bald_input_cache_state::{CacheRead, CacheRecorder};
 use bald_input_cache_store::{CachedParseTables, ParsedFileRecord, lookup, record};
-use bald_input_decompress::{decompress_section, section_data};
+use bald_input_decompress::section_data;
 use bald_input_elf32 as elf32;
 use bald_input_fingerprint::probe_hash;
 use bald_input_name::{NameHashKeys, c_str, c_str_hash2};
@@ -27,7 +27,6 @@ use bald_input_types::{
     SectionNameLength, aligned_slice,
 };
 use bald_section_class::SectionClass;
-use rustc_hash::FxHashMap;
 
 /// String-table tail for bounded prefix probes, avoiding a full NUL scan.
 #[inline]
@@ -71,7 +70,7 @@ struct SectionScan<'link> {
     shndx_ext: Option<&'link Shdr>,
     groups: Vec<SectionId>,
     relocation_tables: usize,
-    has_compressed: bool,
+    has_rewrites: bool,
     has_lto: bool,
     section_features: bald_section_class::features::SectionFeatures,
     name_facts: bald_section_class::features::NameFacts,
@@ -201,7 +200,7 @@ fn scan_sections<'link>(
         shndx_ext: None,
         groups: Vec::new(),
         relocation_tables: 0,
-        has_compressed: false,
+        has_rewrites: false,
         has_lto: false,
         section_features: Default::default(),
         name_facts: Default::default(),
@@ -239,7 +238,7 @@ fn scan_sections<'link>(
             scan.has_lto = true;
         }
         if shdr.sh_flags & SHF_COMPRESSED != 0 || nm.starts_with(b".zdebug_") {
-            scan.has_compressed = true;
+            scan.has_rewrites = true;
         }
         match shdr.sh_type {
             SHT_NULL | SHT_NOBITS => continue,
@@ -258,6 +257,7 @@ fn scan_sections<'link>(
             }
             SHT_REL | SHT_RELA | SHT_CREL => scan.relocation_tables += 1,
             SHT_LLVM_CALL_GRAPH_PROFILE => scan.section_features.note_cg_profile(),
+            SHT_STRTAB if !options.lld && nm.starts_with(b".stabstr\0") => scan.has_rewrites = true,
             SHT_LLVM_DEPENDENT_LIBRARIES => scan.has_deplibs = true,
             SHT_AARCH64_ATTRIBUTES if scan.attributes_section.is_none() => {
                 scan.attributes_section = u32::try_from(i).ok().and_then(NonZeroU32::new);
@@ -456,42 +456,6 @@ fn reject_slim_lto(
         );
     }
     Ok(())
-}
-
-type DecompressedSections<'link> = FxHashMap<u32, (&'link [u8], u64)>;
-
-fn parse_compressed_sections<'link>(
-    storage: &'link LinkStorage,
-    name: &str,
-    headers: Headers<'link>,
-    has_compressed: bool,
-) -> Result<Option<&'link DecompressedSections<'link>>> {
-    // Decompress SHF_COMPRESSED sections (compiled with -gz) up front so
-    // every downstream consumer — sizing, copying, relocation offsets —
-    // sees the uncompressed content the relocations were computed against.
-    let mut decompressed = FxHashMap::default();
-    if has_compressed {
-        // Widening keeps an ELFCLASS32 file's 12-byte Elf32_Chdr.
-        let elf32 = headers.ehdr.e_ident[EI_WIDENED_ELF32] == ELFCLASS32;
-        for (i, shdr) in headers.sections.iter().enumerate() {
-            let is_zdebug = name_at(headers.shstrtab, shdr.sh_name).starts_with(b".zdebug_");
-            if shdr.sh_flags & SHF_COMPRESSED == 0 && !is_zdebug {
-                continue;
-            }
-            let raw = section_data(headers.data, headers.sections, i, name)?;
-            let (bytes, align) = decompress_section(storage, raw, shdr, is_zdebug, elf32)
-                .with_context(|| {
-                    format!(
-                        "{name}: cannot decompress section {}",
-                        String::from_utf8_lossy(c_str(headers.shstrtab, shdr.sh_name))
-                    )
-                })?;
-            decompressed.insert(i as u32, (bytes, align));
-        }
-    }
-    // SAFETY: metadata teardown drops owned containers without reading borrowed input.
-    Ok((!decompressed.is_empty())
-        .then(|| storage.with_arena(|arena| &*unsafe { arena.boxed_borrowed(decompressed) })))
 }
 
 fn lookup_cache<'link>(
@@ -770,7 +734,18 @@ fn object_parse_impl<'link>(
     )?;
     scan.section_features
         .note_ordered_relocations(allocated_ordered);
-    let decompressed = parse_compressed_sections(storage, name, headers, scan.has_compressed)?;
+    let decompressed = bald_input_decompress::sections::parse(
+        storage,
+        name,
+        bald_input_decompress::sections::Inputs {
+            data: headers.data,
+            headers: headers.sections,
+            names: headers.shstrtab,
+            elf32: headers.ehdr.e_ident[EI_WIDENED_ELF32] == ELFCLASS32,
+            lld: options.lld,
+            has_rewrites: scan.has_rewrites,
+        },
+    )?;
     let lookup = lookup_cache(options.cache.read(), headers, symbols, options.cache_key);
     let gsym_meta = global_symbol_metadata(
         storage,
@@ -805,7 +780,7 @@ fn object_parse_impl<'link>(
         .zip(headers.sections)
         .zip(sec_name_lens)
     {
-        *class = SectionClass::of(shdr);
+        *class = SectionClass::of(shdr).with_stabstr(shdr, headers.shstrtab, options.lld);
         may_have_link_order |= shdr.sh_flags & bald_elf_types::SHF_LINK_ORDER != 0;
         if options.lld
             && shdr.sh_flags & bald_elf_types::SHF_LINK_ORDER != 0

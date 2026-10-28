@@ -11,8 +11,8 @@ use bald_layout_bin_classify::dropped_final_metadata;
 use bald_layout_bin_names::{
     SectionDisposition, decompressed_debug_suffix, incremental_pad_eligible, incremental_slot,
     is_eh_frame_section, is_gnu_property_section, is_linker_ir_section,
-    is_riscv_attributes_section, merge_class_name, name_irrelevant_type, named_by_default_script,
-    scripted_orphan_name, section_disposition,
+    is_riscv_attributes_section, merge_class_name, named_by_default_script, scripted_orphan_name,
+    section_disposition,
 };
 use bald_layout_bin_script::{Contrib, ContribRank, apply_script_order};
 use bald_layout_bin_types::BinCore;
@@ -105,7 +105,7 @@ pub(super) fn bin<'link, const COMMON: bool>(
         {
             let shdr = &obj.sections[shndx];
             let comdat_dropped = comdat_mask.is_some_and(|m| m[shndx]);
-            if name_irrelevant_type(shdr.sh_type)
+            if !obj.sec_class[shndx].named()
                 || comdat_dropped
                 || relocatable && opts.mode.lld() && shdr.sh_type == 0x6fff_4c0c
                 || !relocatable && dropped_final_metadata(obj, shndx, opts.mode.lld())?

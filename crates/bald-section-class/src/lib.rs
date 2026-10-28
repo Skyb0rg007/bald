@@ -48,6 +48,21 @@ impl SectionClass {
         Self(class)
     }
 
+    /// GNU stabs string tables are input payload, unlike ELF symbol strings.
+    #[inline]
+    pub fn with_stabstr(self, shdr: &Shdr, names: &[u8], lld: bool) -> Self {
+        if shdr.sh_type == bald_elf_types::SHT_STRTAB
+            && !lld
+            && names
+                .get(shdr.sh_name as usize..)
+                .is_some_and(|name| name.starts_with(b".stabstr\0"))
+        {
+            Self(self.0 | Self::COPIED | Self::NAMED)
+        } else {
+            self
+        }
+    }
+
     #[inline]
     pub fn alloc(self) -> bool {
         self.0 & Self::ALLOC != 0

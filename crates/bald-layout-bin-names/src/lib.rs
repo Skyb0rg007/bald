@@ -462,7 +462,7 @@ pub fn section_disposition<'link>(
     name: &'link [u8],
     debug: DebugOutput,
 ) -> SectionDisposition<'link> {
-    debug_assert!(!name_irrelevant_type(shdr.sh_type));
+    debug_assert!(!name_irrelevant_type(shdr.sh_type) || name == b".stabstr");
     if shdr.sh_flags & (SHF_ALLOC | SHF_EXCLUDE) == SHF_ALLOC {
         return SectionDisposition::Placed;
     }

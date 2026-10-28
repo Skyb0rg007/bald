@@ -87,6 +87,64 @@ class Elf(Audit):
             self.assertNotIn('.eh_frame_hdr',elf(out)['sections'])
             self.assertEqual(self.tool([out]).returncode,0)
 
+    def stabs(self,out):
+        image=elf(out); sections=image['sections']; header,records=sections['.stab']; strings=sections['.stabstr'][1]
+        self.assertEqual(sections['.stabstr'][0][1],3)
+        self.assertEqual(header[6],list(sections).index('.stabstr'))
+        self.assertEqual(header[9],12)
+        self.assertEqual(len(records)%12,0)
+        base=extent=remaining=0; rows=[]
+        for offset in range(0,len(records),12):
+            index,kind,other,desc,value=struct.unpack_from(image['endian']+'IBBHI',records,offset)
+            if kind==0:
+                self.assertEqual(remaining,0)
+                base+=extent; extent=value; remaining=desc
+                self.assertLessEqual(base+extent,len(strings))
+            else:
+                self.assertGreater(remaining,0); remaining-=1
+                self.assertLess(index,extent)
+                end=strings.index(0,base+index,base+extent)
+                rows.append((kind,desc,strings[base+index:end].decode(),value))
+        self.assertEqual(remaining,0)
+        self.assertEqual(base+extent,len(strings))
+        # An independent native debugger reader must accept each object's bases.
+        dump=self.checked(['objdump','-G',out]).decode()
+        for _,_,name,_ in rows:self.assertIn(name,dump)
+        return rows
+
+    def test_f524_multiobject_stabs_headers_strings_and_partial_links(self):
+        for bits in [32,64]:
+            objects=[]
+            for index,name in enumerate(['alpha','longer_beta']):
+                path=self.root/(name+'.s')
+                code=('mov $1,%eax\nxor %ebx,%ebx\nint $0x80' if bits==32 else 'mov $60,%eax\nxor %edi,%edi\nsyscall') if index==0 else 'ret'
+                path.write_text('.stabs "'+name+'.c",100,0,0,'+name+'\n.text\n.globl '+name+'\n'+name+': '+code+'\n.stabs "'+name+':F1",36,0,0,'+name+'\n.stabs "shared:t1",128,0,0,0\n')
+                obj=path.with_suffix('.o'); self.checked(['as','--'+str(bits),path,'-o',obj]);objects.append(obj)
+                # Legal oversized input alignment must not insert gaps between HdrSym groups.
+                self.checked(['objcopy','--set-section-alignment','.stab=16','--set-section-alignment','.stabstr=16',obj])
+            flags=['-m','elf_i386'] if bits==32 else []
+            script=self.root/'stabs.ld';script.write_text('SECTIONS { . = 0x400000; .text : { *(.text) } .stab : { *(.stab) } .stabstr : { *(.stabstr) } }')
+            for placement in [[],['-T',script]]:
+                for out,_ in self.both('bald',objects,[*flags,'-e','alpha',*placement]):
+                    rows=self.stabs(out)
+                    self.assertEqual([(kind,name) for kind,_,name,_ in rows],[(kind,name) for source in ['alpha','longer_beta'] for kind,name in [(100,source+'.c'),(36,source+':F1'),(128,'shared:t1')]])
+                    for kind,_,_,value in rows:
+                        if kind in [100,36]:self.assertGreater(value,0)
+                    self.assertEqual(self.tool([out]).returncode,0)
+            for reference in [False,True]:
+                result,partial=self.link('bald',objects,[*flags,'-r'],reference=reference,output='partial.o')
+                self.assertEqual(result.returncode,0,result.stderr.decode())
+                self.assertEqual(len(self.stabs(partial)),6)
+                for out,_ in self.both('bald',[partial],[*flags,'-e','alpha']):
+                    self.assertEqual(len(self.stabs(out)),6)
+                    self.assertEqual(self.tool([out]).returncode,0)
+            for out,_ in self.both('bald',objects,[*flags,'-e','alpha','--strip-debug']):
+                self.assertNotIn('.stabstr',elf(out)['sections'])
+                self.assertNotIn('.stab',elf(out)['sections'])
+            for out,_ in self.both('ld.lld',objects,[*flags,'-e','alpha']):
+                self.assertNotIn('.stabstr',elf(out)['sections'])
+                self.assertEqual(elf(out)['sections']['.stab'][0][6],0)
+
 if __name__=='__main__':
     Elf.binary=Path(sys.argv.pop(1)).resolve()
     unittest.main()

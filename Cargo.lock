@@ -3372,6 +3372,7 @@ dependencies = [
  "bald-elf-types",
  "bald-input-storage",
  "miniz_oxide",
+ "rustc-hash",
  "ruzstd",
 ]
 

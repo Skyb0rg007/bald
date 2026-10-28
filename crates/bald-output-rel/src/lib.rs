@@ -492,6 +492,17 @@ fn primary_section_headers(
             .get(index)
             .context("payload layout is missing an output section")?;
         let address = if lld { 0 } else { section.addr };
+        let strings = if !lld && section.name.as_ref() == b".stab" {
+            outsecs
+                .iter()
+                .enumerate()
+                .find(|(_, section)| {
+                    section.sh_type == SHT_STRTAB && section.name.as_ref() == b".stabstr"
+                })
+                .map_or(0, |(index, _)| plan.shndx_of[index])
+        } else {
+            0
+        };
         headers.push(Shdr {
             sh_name: name,
             sh_type: section.sh_type,
@@ -499,10 +510,10 @@ fn primary_section_headers(
             sh_addr: address,
             sh_offset: offset,
             sh_size: section.size,
-            sh_link: 0,
+            sh_link: strings,
             sh_info: u32::from(section.mbind_node),
             sh_addralign: (section.align.max(1) | address).isolate_lowest_one(),
-            sh_entsize: section.entsize,
+            sh_entsize: if strings != 0 { 12 } else { section.entsize },
         });
     }
     headers.extend(layout.stack_note.then_some(Shdr {
