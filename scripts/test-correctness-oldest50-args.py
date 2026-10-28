@@ -73,7 +73,7 @@ class Arguments(unittest.TestCase):
     def link(self,flavor,objects,flags=(),*,reference=False,label='out',cache=False):
         binary=(getattr(self,'gnu','/usr/bin/ld') if flavor=='ld' else ARGS.reference_dir/flavor) if reference else self.drivers/flavor
         control=(getattr(self,'gnu_flags',[]) if flavor=='ld' else []) if reference else [*([] if flavor=='wasm-ld' else ['--no-fork']),'--threads=1','--stats']
-        if cache and not reference:control+=['--incremental','--spare-program-headers=4']
+        if cache and not reference:control+=['--incremental',*(['--spare-program-headers=4'] if flavor in ['ld','ld.lld'] else [])]
         output=self.root/label
         result=self.tool([binary,*control,*flags,*objects,'-o',output],cache=cache)
         return result,output
@@ -229,6 +229,12 @@ class Arguments(unittest.TestCase):
         other=second(7)
         start=self.obj('comdat_start','.globl _start\n_start:mov slot(%rip),%rdi;mov $60,%eax;syscall\n.section .note.GNU-stack,"",@progbits\n')
         flags=['--gc-sections']
+        no_effect=self.obj('comdat_none',(self.root/'comdat_second.s').read_text().replace(
+            'slot:.quad discarded+7','slot:.quad 0\n.reloc slot,R_X86_64_NONE,discarded'))
+        for reference in [True,False]:
+            result,out=self.link('ld.lld',[start,first,no_effect],[*flags,'--noinhibit-exec','--fatal-warnings'],reference=reference)
+            self.assertNotEqual(result.returncode,0,result.stderr)
+            self.assertIn(b'discarded section',result.stderr)
         for reference in [True,False]:
             for policy,success,warning in [([],False,True),(['--warn-unresolved-symbols'],False,True),
                     (['--noinhibit-exec'],True,True),(['--noinhibit-exec','--fatal-warnings'],False,True),
@@ -277,12 +283,12 @@ class Arguments(unittest.TestCase):
                     for before in [False,True]:
                         flags=[*remap,implicit] if before else [implicit,*remap]
                         out=self.good(flavor,[],flags,reference=reference)
-                        self.assertEqual(self.tool([out]).returncode,2 if before or flavor=='ld.lld' else 1)
+                        self.assertEqual(self.tool([out]).returncode,2)
                     for before in [False,True]:
                         flags=[*remap,archive] if before else [archive,*remap]
                         out=self.good(flavor,[],flags,reference=reference)
-                        # LLVM remaps the archive, but never its external thin members.
-                        self.assertEqual(self.tool([out]).returncode,2 if before and flavor=='ld' else 1)
+                        # These options remap explicit paths, not the archive's external members.
+                        self.assertEqual(self.tool([out]).returncode,1)
         caller=self.obj('caller','.globl _start\n_start:call val;mov %eax,%edi;mov $60,%eax;syscall\n.section .note.GNU-stack,"",@progbits\n')
         values=[self.obj('val'+str(value),'.globl val\nval:mov $'+str(value)+',%eax;ret\n.section .note.GNU-stack,"",@progbits\n') for value in [7,9,11]]
         for flavor in ['ld','ld.lld']:
@@ -430,7 +436,7 @@ class Arguments(unittest.TestCase):
             self.assertEqual(retained.read_bytes(),fresh.read_bytes())
 
     def test_f1045_partial_defsym_symbol_arithmetic_and_final_execution(self):
-        obj=self.obj('partial','.text\n.space 15\n.globl foo\n.type foo,@function\nfoo:mov $7,%eax;ret\n.size foo,.-foo\n.section .note.GNU-stack,"",@progbits\n')
+        obj=self.obj('partial_input','.text\n.space 15\n.globl foo\n.type foo,@function\nfoo:mov $7,%eax;ret\n.size foo,.-foo\n.section .note.GNU-stack,"",@progbits\n')
         start=self.obj('partial_start','.globl _start\n_start:call alias;mov %eax,%edi;mov $60,%eax;syscall\n.section .note.GNU-stack,"",@progbits\n')
         for flavor in ['ld','ld.lld']:
             for expression,expected in [('foo+1',16),('foo-1',14),('1+foo',16),('(foo+4)-3',16)]:
@@ -574,7 +580,7 @@ class Arguments(unittest.TestCase):
                 self.assertEqual(self.tool(['llvm-ar','rcs',archive,*members]).returncode,0)
                 retained=self.good('ld64.lld',[native,archive],flags,label=str(folder/'retained'),cache=True)
                 self.assertNotEqual(old,retained.read_bytes())
-                fresh=self.good('ld64.lld',[native,archive],[*flags,'--incremental','--spare-program-headers=4'],label=str(folder/'fresh'))
+                fresh=self.good('ld64.lld',[native,archive],[*flags,'--incremental'],label=str(folder/'fresh'))
                 self.assertEqual(retained.read_bytes(),fresh.read_bytes())
 
     def test_f1059_lld_plugin_alias_artifacts_and_native_execution(self):
@@ -609,7 +615,7 @@ class Arguments(unittest.TestCase):
                 for name,code in [('a','extern int b(void);int a(void){return b()+1;}'),('b','int b(void){return 6;}')]:
                     source=folder/(name+'.c');source.write_text(code);obj=source.with_suffix('.o')
                     result=self.tool(['clang','-O2','-flto=thin' if thin else '-flto','-c',source,'-o',obj]);self.assertEqual(result.returncode,0,result.stderr);objects.append(obj)
-                bitcode=self.good('ld.lld',objects,['-r','--plugin-opt=emit-llvm'],reference=reference,label=str(folder/'bitcode'))
+                bitcode=self.good('ld.lld',objects,['-r','-u','a','--plugin-opt=emit-llvm'],reference=reference,label=str(folder/'bitcode'))
                 self.assertTrue(bitcode.read_bytes().startswith(b'BC\xc0\xde'))
                 executable=self.good('ld.lld',[start,bitcode],reference=True,label=str(folder/'executable'))
                 self.assertEqual(self.tool([executable]).returncode,7)
