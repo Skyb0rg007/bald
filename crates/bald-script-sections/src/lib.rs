@@ -15,7 +15,6 @@ use bald_script_sort_kind::{FileSort, SortKind};
 pub struct InputSpec {
     /// Script-wide encounter order across files, preserving hot/cold pattern order.
     pub rank: InputSpecId,
-    /// The file the sections must come from (`*` for any).
     pub file: FilePattern,
     /// `EXCLUDE_FILE(...)`: files this spec skips.
     pub exclude: Vec<FilePattern>,
@@ -116,6 +115,10 @@ const _: () = assert!(
         == std::mem::size_of::<FilePattern>() + 3 * std::mem::size_of::<Vec<Pattern>>() + 32
 );
 fn spec_index(commands: &[Command]) -> (SpecIndex, bool) {
+    let classes = commands
+        .iter()
+        .filter_map(Command::output)
+        .any(|output| output.class_reference);
     let mut idx = SpecIndex::default();
     let mut sensitive = false;
     for (ci, cmd) in commands.iter().enumerate() {
@@ -126,7 +129,8 @@ fn spec_index(commands: &[Command]) -> (SpecIndex, bool) {
                     idx.add(
                         SpecAt {
                             ordinary: true,
-                            cmd_index: ci,
+                            priority: if classes { spec.rank.index() } else { ci },
+                            cmd_index: ci as u32,
                             item_index: ii,
                         },
                         &spec.sections,
@@ -140,7 +144,8 @@ fn spec_index(commands: &[Command]) -> (SpecIndex, bool) {
                         idx.add(
                             SpecAt {
                                 ordinary: !os.overwrite,
-                                cmd_index: ci,
+                                priority: if classes { spec.rank.index() } else { ci },
+                                cmd_index: ci as u32,
                                 item_index: ii,
                             },
                             &spec.sections,
@@ -217,6 +222,8 @@ pub struct OutputSection {
     /// (false) or only writable (true) input sections. ld's own script
     /// declares `.eh_frame` twice this way, once in each segment.
     pub only_if_write: Option<bool>,
+    /// A CLASS reference preserves its output header even after its inputs were consumed.
+    pub class_reference: bool,
     /// Membership in an `OVERLAY` group: every section in one group runs at
     /// the same address and is stored at a different one, so a program can
     /// swap them in and out of the same memory.
@@ -348,13 +355,11 @@ impl Command {
             .chain(body.iter().filter_map(SecCommand::input))
     }
 }
-/// The filter for one command: what its input specs can match.
 fn command_bloom(cmd: &Command) -> u64 {
     (cmd.input_specs())
         .flat_map(|spec| spec.sections.iter())
         .fold(0, |bits, pattern| bits | pattern_bits(pattern))
 }
-/// The `SECTIONS` command.
 #[derive(Clone, Debug, Default)]
 pub struct Sections {
     pub check_assignment_arithmetic: bool,
@@ -385,7 +390,6 @@ pub struct Sections {
     index: SpecIndex,
     constrained: bool,
     file_sensitive: bool,
-    /// `-Ttext=`, `-Ttext-segment=` and the like.
     overrides: AddressOverrides,
     #[expect(clippy::box_collection)]
     dropped: std::sync::OnceLock<Box<Vec<bool>>>,
@@ -567,7 +571,7 @@ impl Sections {
             // section answers for itself.
             if let Some(os) = os
                 && match dropped {
-                    Some(dropped) => dropped[at.cmd_index],
+                    Some(dropped) => dropped[at.cmd_index as usize],
                     None => os.only_if_write.is_some_and(|w| w != writable),
                 }
             {
@@ -599,7 +603,7 @@ impl Sections {
     /// (None for `/DISCARD/`).
     #[inline(always)]
     fn spec_at(&self, at: SpecAt) -> Option<(&InputSpec, Option<&OutputSection>)> {
-        match &self.commands[at.cmd_index] {
+        match &self.commands[at.cmd_index as usize] {
             Command::Discard(specs) => Some((&specs[at.item_index], None)),
             Command::Output(os) => match &os.body[at.item_index] {
                 SecCommand::Input(spec) => Some((spec, Some(os))),
@@ -635,7 +639,7 @@ impl Sections {
             }
             match os {
                 Some(os) if os.only_if_write.is_some() => {
-                    let index = at.cmd_index as u32;
+                    let index = at.cmd_index;
                     if met.last() != Some(&index) {
                         met.push(index);
                     }

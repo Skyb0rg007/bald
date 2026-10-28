@@ -143,6 +143,11 @@ impl Acc {
     }
 
     pub fn finish(mut self, mut st: State) -> Result<Script> {
+        for (name, (_, used)) in &st.classes {
+            if !used {
+                return Err(format!("section class '{name}' is unreferenced").into());
+            }
+        }
         self.include_implicit_regions(&st);
         self.script.invalid_input_target = st.unsupported_target_used;
         self.script.invalid_filename_token = st.invalid_filename_token;
@@ -386,6 +391,8 @@ pub struct State {
     /// overlay is parsed and merged into the script at the end.
     pub no_cross_refs: Vec<NoCrossRefs>,
     pub rank: u32,
+    pub classes: FxHashMap<bald_script_name::Name, (Vec<InputSpec>, bool)>,
+    pub class_references: usize,
     pub next_assign_id: u32,
     pub overlay_selection: bald_script_assignments::parsed::Parsed,
     pub next_data_id: u32,

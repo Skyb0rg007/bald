@@ -41,7 +41,8 @@ fn main() {
         index.add(
             SpecAt {
                 ordinary: i % 2 == 0,
-                cmd_index: i,
+                priority: i,
+                cmd_index: i as u32,
                 item_index: i % 3,
             },
             &[pattern],
@@ -79,7 +80,7 @@ fn main() {
     for i in 0..iterations {
         let candidates = black_box(&index).candidates(black_box(&queries[i & 63]));
         if walk {
-            black_box(candidates.fold(0usize, |sum, at| sum.wrapping_add(at.cmd_index)));
+            black_box(candidates.fold(0usize, |sum, at| sum.wrapping_add(at.cmd_index as usize)));
         } else {
             black_box(candidates);
         }

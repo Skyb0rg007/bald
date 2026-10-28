@@ -253,4 +253,43 @@ class Layout(Audit):
         ref=self.good('ld.lld',[obj],['-T',combined],True,output='ref');expected=self.facts(ref,['.a','.b','.text','.data'])
         if not REFERENCE_ONLY:self.assertEqual(self.facts(self.good('ld.lld',[obj],['-T',combined]),list(expected)),expected);self.replay('ld.lld',[obj],['-T',combined])
 
+    def test_f1049_classes_collect_in_definition_order_and_reference_once(self):
+        for bits in [32,64]:
+            obj=self.basic(bits);emulation=['-m','elf_i386']if bits==32 else[]
+            definition='CLASS(c) { *(.text.a) *(.rodata) } '
+            cases=[definition+'.text 0x1000 : { *(.text) } .class : { CLASS(c) } .data : { *(.data) }',
+                   definition+'.text 0x1000 : { *(.text*) *(.rodata) } .class : { CLASS(c) } .data : { *(.data) }',
+                   '.text 0x1000 : { *(.text*) *(.rodata) } '+definition+'.class : { CLASS(c) } .data : { *(.data) }',
+                   definition+'.text 0x1000 : { *(.text) } .class : { CLASS(c) } .data : { *(.data) } .class2 : { CLASS(c) }',
+                   definition+'CLASS(d) { *(.text.a) } .text 0x1000 : { *(.text) } .class2 : { CLASS(d) } .class : { CLASS(c) } .data : { *(.data) }',
+                   'CLASS(c) { BYTE(1) } .text 0x1000 : { *(.text) } .class : { CLASS(c) }']
+            for body in cases:
+                script=self.script('ENTRY(_start) SECTIONS { '+body+' }');flags=[*emulation,'-T',script]
+                ref=self.good('ld.lld',[obj],flags,True,output='ref');expected=self.facts(ref,['.text','.class','.class2','.data','.rodata','.text.a'])
+                if not REFERENCE_ONLY:self.assertEqual(self.facts(self.good('ld.lld',[obj],flags),list(expected)),expected,body);self.replay('ld.lld',[obj],flags)
+                for reference in self.both():
+                    result,_=self.link('bald',[obj],flags,reference=reference);self.assertNotEqual(result.returncode,0)
+            script=self.script('ENTRY(_start) SECTIONS { CLASS(c) { KEEP(*(.text.a)) *(.rodata) } .text 0x1000 : { *(.text) } .class : { CLASS(c) } }')
+            for gc in [False,True]:
+                flags=[*emulation,'-T',script]+(['--gc-sections']if gc else[])
+                ref=self.good('ld.lld',[obj],flags,True,output='ref');expected=self.facts(ref,['.text','.class','.data','.bss'])
+                if not REFERENCE_ONLY:self.assertEqual(self.facts(self.good('ld.lld',[obj],flags),list(expected)),expected);self.replay('ld.lld',[obj],flags)
+            invalid=['.class : { CLASS(undefined) }', '.class : { CLASS(c) } '+definition,
+                     definition+'.text : { *(.text*) }',definition+definition+'.class : { CLASS(c) }',
+                     definition+'CLASS(d) { CLASS(c) } .class : { CLASS(d) }']
+            for body in invalid:
+                script=self.script('SECTIONS { '+body+' }');flags=[*emulation,'-T',script]
+                for reference in self.both():
+                    result,_=self.link('ld.lld',[obj],flags,reference=reference);self.assertNotEqual(result.returncode,0,body)
+        # INCLUDES share class declarations and preserve cache dependency proofs.
+        obj=self.basic();defs=self.script('CLASS(c) { *(.text.a) *(.rodata) }','classes.inc')
+        body=self.script('CLASS(c)','class-body.inc')
+        script=self.script(f'SECTIONS {{ INCLUDE {defs} .text 0x1000 : {{ *(.text) }} .class : {{ INCLUDE {body} }} .data : {{ *(.data) }} }}')
+        flags=['-T',script];ref=self.good('ld.lld',[obj],flags,True,output='ref');expected=self.facts(ref,['.text','.class','.data'])
+        if not REFERENCE_ONLY:
+            self.assertEqual(self.facts(self.good('ld.lld',[obj],flags),list(expected)),expected);self.replay('ld.lld',[obj],flags)
+            defs.write_text('CLASS(c) { *(.rodata) *(.text.a) }')
+            self.compare('ld.lld',[obj],flags)
+            ref=self.good('ld.lld',[obj],flags,True,output='ref');self.assertEqual(self.facts(self.root/'out',list(expected)),self.facts(ref,list(expected)))
+
 if __name__=='__main__':unittest.main()

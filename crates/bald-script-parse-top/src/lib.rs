@@ -27,7 +27,6 @@ pub trait TopParser {
 }
 
 impl<'a> TopParser for Parser<'a> {
-    // --- Top level -------------------------------------------------------
     fn script_into(&mut self, acc: &mut Acc) -> Result<()> {
         loop {
             let quoted = self.script_name_is_quoted();
@@ -351,6 +350,36 @@ impl<'a> TopParser for Parser<'a> {
                 std::str::from_utf8(raw_word).unwrap_or("")
             };
             match w {
+                "CLASS" if self.st.lld => {
+                    self.expect("(")?;
+                    let name = self.symbol_name()?;
+                    self.expect(")")?;
+                    if self.st.classes.contains_key(&name) {
+                        return Err(format!("section class '{name}' already defined").into());
+                    }
+                    self.expect("{")?;
+                    let mut inputs = Vec::new();
+                    while !self.eat("}") {
+                        if self.unquoted_word_is("CLASS") {
+                            return Err(
+                                format!("section class '{name}' references another class").into()
+                            );
+                        }
+                        let position = self.pos;
+                        let keep = self.unquoted_word_is("KEEP");
+                        self.pos = position;
+                        let spec = if keep {
+                            let SecCommand::Input(spec) = self.section_body_command()? else {
+                                unreachable!();
+                            };
+                            spec
+                        } else {
+                            self.input_item_for(true)?
+                        };
+                        inputs.push(spec);
+                    }
+                    self.st.classes.insert(name, (inputs, false));
+                }
                 "PROVIDE" | "PROVIDE_HIDDEN" | "HIDDEN" => {
                     out.push(Command::Assign(self.provide_call(w)?));
                     self.assignment_end()?;
@@ -390,7 +419,6 @@ impl<'a> TopParser for Parser<'a> {
                     self.overlay_command(out)?;
                 }
                 _ => {
-                    // SCRIPT NAME token boundaries apply before assignment probing.
                     self.pos = save;
                     let name = self.output_name()?;
                     match self.assignment_or_name(name, false, false)? {
@@ -418,7 +446,10 @@ impl<'a> TopParser for Parser<'a> {
 
     /// The `{ ... }` of an output section description.
     fn section_contents(&mut self, sec: &mut OutputSection) -> Result<()> {
-        section_items(self, &sec.name, &mut sec.body, false)
+        let before = self.st.class_references;
+        section_items(self, &sec.name, &mut sec.body, false)?;
+        sec.class_reference = self.st.class_references != before;
+        Ok(())
     }
 
     /// One `OVERLAY` member: `name { contents } [:phdr] [=fill]`.
@@ -692,8 +723,6 @@ fn trailer_stage(
     Ok(())
 }
 
-/// The commands of an output section body, up to its `}` or, in a file it
-/// INCLUDEs (which GNU ld allows there), the end of that file.
 fn section_items(
     p: &mut Parser<'_>,
     name: &bald_script_name::Name,
@@ -730,8 +759,6 @@ fn section_items(
     }
 }
 
-// `INSERT AFTER .data;` / `INSERT BEFORE .text;` adds script sections to the
-// built-in layout at that point rather than replacing it wholesale.
 fn parse_insert(parser: &mut Parser<'_>, acc: &mut Acc, start: usize) -> Result<()> {
     let where_ = parser.word()?;
     let after = match where_.as_str() {
@@ -905,15 +932,12 @@ fn parse_memory_region(
     })
 }
 
-// INCLUDE "file": parse it here into the same script and document order.
 fn parse_top_include(parser: &mut Parser<'_>, acc: &mut Acc) -> Result<()> {
     let path = parser.file_word()?;
     parser.eat(";");
     parser.include(&path, |included, acc| included.script_into(acc), acc)
 }
 
-// REGION_ALIAS("alias", "region") lets one script serve differently laid
-// out boards by naming the same region through an alias.
 fn parse_region_alias(parser: &mut Parser<'_>, acc: &mut Acc) -> Result<()> {
     acc.include_implicit_regions(parser.st);
     parser.expect("(")?;

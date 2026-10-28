@@ -472,7 +472,7 @@ pub fn apply_script_order(
             Some(i) => i,
             None if empty_sets.contains(os.name.as_bytes()) => outsecs.get_script_sec(os.name.as_bytes(), SHF_ALLOC, bald_elf_types::SHT_PROGBITS, ci),
             // Data commands create output even without inputs.
-            None if lld && os.overlay_lead => outsecs.get_script_sec(
+            None if lld && (os.overlay_lead || os.class_reference) => outsecs.get_script_sec(
                 os.name.as_bytes(), flags, empty_output_type(os.name.as_bytes()), ci,
             ),
             None if writes_bytes => outsecs.get_script_sec(
@@ -517,9 +517,9 @@ pub fn apply_script_order(
                 outsecs.get_script_sec(os.name.as_bytes(), flags, if relocatable && first == b".note.gnu.property" { bald_elf_types::SHT_NOTE } else { linker_made_type(first) }, ci)
             }
         };
-        outsecs.secs[idx]
-            .inputs
-            .set_boundary(empty_sets.contains(os.name.as_bytes()) || retained);
+        outsecs.secs[idx].inputs.set_boundary(
+            empty_sets.contains(os.name.as_bytes()) || retained || os.class_reference,
+        );
         outsecs.secs[idx].script_command = NonZeroU32::new(ci as u32 + 1);
         outsecs.by_command.insert(ci, idx);
         let memory_eligible = outsecs.secs[idx].flags & SHF_ALLOC != 0;

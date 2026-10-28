@@ -936,41 +936,12 @@ pub fn lld_empty_header(
     made: &[LinkerMade],
     script: &bald_script_sections::Sections,
 ) {
-    let output = &outsecs[plan.out_sec];
-    if !plan
+    if plan
         .items
         .iter()
         .all(|item| item.assignment_only_or_absent(made) || matches!(item, ScriptItem::Data { .. }))
     {
-        return;
-    }
-    let Some(command) = output.script_index() else {
-        return;
-    };
-    let flags = outsecs
-        .iter()
-        .filter(|section| {
-            section.script_index().is_some_and(|index| index < command)
-                && (section.inputs.any() || section.size != 0)
-        })
-        .max_by_key(|section| section.script_index())
-        .map_or(SHF_ALLOC, |section| section.flags & (SHF_ALLOC | SHF_WRITE));
-    let output = &mut outsecs[plan.out_sec];
-    let Some(description) = output_description(script, output) else {
-        return;
-    };
-    output.flags = flags
-        & if description.readonly {
-            !SHF_WRITE
-        } else {
-            u64::MAX
-        };
-    if description.nonalloc {
-        output.flags &= !SHF_ALLOC;
-    }
-    output.sh_type = description.sh_type.unwrap_or(bald_elf_types::SHT_PROGBITS);
-    if description.noload {
-        output.sh_type = bald_elf_types::SHT_NOBITS;
+        bald_layout_section_init::lld_inputless_header(outsecs, plan.out_sec, script);
     }
 }
 

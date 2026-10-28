@@ -8,26 +8,68 @@ pub fn append(mut before: Sections, mut after: Sections) -> Sections {
     let (regions, aliases) = (memory.regions, memory.aliases);
     let mut phdrs = before.phdrs().to_vec();
     phdrs.extend_from_slice(after.phdrs());
+    let classes = before
+        .commands()
+        .iter()
+        .chain(after.commands().iter())
+        .filter_map(Command::output)
+        .any(|output| output.class_reference);
+    let mut ranks = Vec::new();
     let mut flags = Vec::new();
     for source in [&before, &after] {
-        for spec in source.commands().iter().flat_map(Command::input_specs) {
+        if !classes {
+            flags.extend(
+                source
+                    .commands()
+                    .iter()
+                    .flat_map(Command::input_specs)
+                    .map(|spec| {
+                        (
+                            spec.keep,
+                            source.sort_kind(spec.rank),
+                            source.file_sort(spec.rank),
+                        )
+                    }),
+            );
+            continue;
+        }
+        let mut inputs: Vec<_> = source
+            .commands()
+            .iter()
+            .flat_map(Command::input_specs)
+            .collect();
+        if classes {
+            inputs.sort_by_key(|input| input.rank);
+        }
+        let mut map = Vec::new();
+        for spec in inputs {
+            map.push((spec.rank, InputSpecId::from_usize_unchecked(flags.len())));
             flags.push((
                 spec.keep,
                 source.sort_kind(spec.rank),
                 source.file_sort(spec.rank),
             ));
         }
+        ranks.push(map);
     }
     let offset = before.commands().len();
     let mut commands = before.edit_commands(std::mem::take);
     commands.append(&mut after.edit_commands(std::mem::take));
     let mut selection = bald_script_assignments::parsed::Parsed::default();
     let (mut assignment, mut data, mut spec) = (0, 0, 0);
-    let mut renumber_spec = |input: &mut InputSpec| {
-        input.rank = InputSpecId::from_u32(spec);
+    let mut renumber_spec = |input: &mut InputSpec, source: usize| {
+        input.rank = if classes {
+            let at = ranks[source]
+                .binary_search_by_key(&input.rank, |&(old, _)| old)
+                .unwrap();
+            ranks[source][at].1
+        } else {
+            InputSpecId::from_u32(spec)
+        };
         spec += 1;
     };
-    for command in &mut commands {
+    for (index, command) in commands.iter_mut().enumerate() {
+        let source = usize::from(index >= offset);
         match command {
             Command::Assign(assign) => {
                 assign.id = AssignId::from_u32(assignment);
@@ -46,12 +88,14 @@ pub fn append(mut before: Sections, mut after: Sections) -> Sections {
                             value.id = DataCommandId::from_u32(data);
                             data += 1;
                         }
-                        SecCommand::Input(input) => renumber_spec(input),
+                        SecCommand::Input(input) => renumber_spec(input, source),
                         SecCommand::Fill(_) => {}
                     }
                 }
             }
-            Command::Discard(inputs) => inputs.iter_mut().for_each(&mut renumber_spec),
+            Command::Discard(inputs) => inputs
+                .iter_mut()
+                .for_each(|input| renumber_spec(input, source)),
             Command::Assert(..) => {}
         }
     }

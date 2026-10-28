@@ -145,6 +145,21 @@ impl<'a> ExprParser for Parser<'a> {
         let save = self.pos;
         let raw = self.wild_slice()?;
         match std::str::from_utf8(raw).unwrap_or("") {
+            "CLASS" if self.st.lld && self.src[self.pos - 1] != b'"' => {
+                self.expect("(")?;
+                let name = self.symbol_name()?;
+                self.expect(")")?;
+                let (inputs, used) = self
+                    .st
+                    .classes
+                    .get_mut(&name)
+                    .ok_or_else(|| format!("undefined section class '{name}'"))?;
+                if !*used {
+                    out.extend(inputs.iter().cloned().map(SecCommand::Input));
+                    *used = true;
+                }
+                self.st.class_references += 1;
+            }
             // ELF ignores these commands; they must not replace an active FILL.
             "CONSTRUCTORS" | "CREATE_OBJECT_SYMBOLS" if self.src[self.pos - 1] != b'"' => {
                 self.eat(";");
