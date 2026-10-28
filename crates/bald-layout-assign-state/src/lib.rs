@@ -117,6 +117,7 @@ pub struct PreparedImage {
 
 #[derive(Default)]
 pub struct PreparedScript {
+    pub type_choices: Option<Box<bald_script_type_choices::Choices>>,
     pub script_writes: Vec<ScriptWrite>,
     pub script_phdrs: Option<Vec<Phdr>>,
     pub script_regions: Vec<MemoryRegionUsage>,

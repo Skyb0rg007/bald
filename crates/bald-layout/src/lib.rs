@@ -1,5 +1,4 @@
 use anyhow::Result;
-use bald_aarch64_errata_types::Errata;
 use bald_args_diagnostics::Diagnostics;
 use bald_elf_types::{Arch, SHF_ALLOC};
 use bald_error::{ErrorKind, ResultExt as _};
@@ -9,6 +8,7 @@ use bald_input_types::{FileRef, SectionFold};
 use bald_layout_assign::assign_addresses;
 use bald_layout_bin::rebin::{CodeRebin, RelaxationCycle};
 use bald_layout_bin_types::{PreLayout, PreLayoutPrescan};
+use bald_layout_build_options::retry::RetryOptions;
 use bald_layout_build_options::{BuildOptions, build_options};
 use bald_layout_errata as errata;
 use bald_layout_errata::ErrataLayout;
@@ -42,31 +42,15 @@ struct BuildInputs<'a, 'link> {
     merge_roots: Option<&'a [MergeRoot]>,
     folds: &'a [SectionFold],
 }
-#[derive(Clone, Copy)]
-struct RetryOptions {
-    arch: Arch,
-    relax: bool,
-    loongarch: Option<bool>,
-    pinned: bool,
-    optimize_bb_jumps: bool,
-    aarch64_branch_range: i64,
-    /// Errata to fix, and ARM's `--[no-]fix-cortex-a8` (None: by arch).
-    errata: Errata,
-    cortex_a8: Option<bool>,
-}
 struct LayoutPlan<'a, 'link> {
     build_inputs: BuildInputs<'a, 'link>,
     build_options: BuildOptions<'a>,
     retry: RetryOptions,
 }
-#[expect(clippy::wildcard_enum_match_arm)]
 fn layout_plan<'a, 'opts, 'link>(inputs: LayoutInputs<'a, 'opts, 'link>) -> LayoutPlan<'a, 'link>
 where
     'opts: 'a,
 {
-    let (relocatable, target) = (inputs.options.image.relocatable, &inputs.options.target);
-    let (errata, cortex_a8) =
-        errata::requested(relocatable, target.errata, target.arm.fix_cortex_a8);
     LayoutPlan {
         build_inputs: BuildInputs {
             storage: inputs.storage,
@@ -78,40 +62,10 @@ where
             folds: inputs.folds,
         },
         build_options: build_options(inputs.options),
-        retry: RetryOptions {
-            arch: inputs.options.target.arch,
-            relax: inputs.options.target.relax,
-            loongarch: (inputs.options.target.arch.is_loongarch()
-                && !inputs.options.image.relocatable)
-                .then_some(inputs.options.target.relax && !inputs.options.sections.emit_relocs),
-            pinned: inputs.options.script.sections.is_some()
-                || !inputs.options.script.section_start.is_empty()
-                || inputs.options.image.control.rodata_segment.is_some()
-                || inputs.options.image.control.ldata_segment.is_some(),
-            optimize_bb_jumps: inputs.options.target.optimize_bb_jumps
-                && !inputs.options.image.relocatable,
-            aarch64_branch_range: match inputs.options.target.arch {
-                Arch::Arm | Arch::ArmBe => inputs
-                    .options
-                    .target
-                    .aarch64_branch_range
-                    .min(bald_elf_arm::branch::THUNK_RANGE),
-                // A PowerPC `bl` reaches ±32 MiB.
-                arch if arch.is_ppc64() || arch == Arch::Ppc32 => {
-                    inputs.options.target.aarch64_branch_range.min(1 << 25)
-                }
-                _ => inputs.options.target.aarch64_branch_range,
-            },
-            errata,
-            cortex_a8,
-        },
+        retry: bald_layout_build_options::retry::options(inputs.options),
     }
 }
-/// Layout entry. With `-z pack-relative-relocs`, relative dynamic relocations
-/// pack into `.relr.dyn`, whose encoded size depends on the addresses its own
-/// size shifts. Pass 1 sizes it 0; later passes lay out again until the
-/// encoding fits. The section only grows and the writer pads with no-op bitmap words.
-/// Without RELR this is one `compute_inner` call.
+/// Layout and settle address-dependent RELR sizes and script symbol types.
 pub fn compute<'link>(
     diagnostics: &Diagnostics,
     cache: CacheRecorder<'link>,
@@ -155,6 +109,27 @@ pub fn compute<'link>(
     Ok(layout)
 }
 fn compute_impl<'link>(
+    diagnostics: &Diagnostics,
+    cache: CacheRecorder<'link>,
+    inputs: LayoutInputs<'_, '_, 'link>,
+    resolution: &mut Resolution<'link>,
+    mut pre: Option<PreLayout<'link>>,
+    far_got: Option<&rustc_hash::FxHashSet<bald_got_types::GotTarget>>,
+) -> Result<Layout<'link>> {
+    bald_script_type_choices::settle(
+        inputs.options.script.sections,
+        resolution,
+        |resolution, before| {
+            bald_layout_build_options::binding_policy(inputs.options).script_types_change_scan(
+                inputs.files,
+                resolution,
+                before,
+            )
+        },
+        |resolution| compute_untyped(diagnostics, cache, inputs, resolution, pre.take(), far_got),
+    )
+}
+fn compute_untyped<'link>(
     diagnostics: &Diagnostics,
     cache: CacheRecorder<'link>,
     inputs: LayoutInputs<'_, '_, 'link>,

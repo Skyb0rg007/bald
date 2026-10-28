@@ -112,6 +112,12 @@ pub fn assign_addresses<'link>(
             moved_from_removed_sections(&mut symbols, &layout.sections, script);
         }
     }
+    if let (Some(script), Some(choices)) = (
+        options.sections.script,
+        layout.script.type_choices.as_deref(),
+    ) {
+        bald_script_symbol_types::apply_choices(script, files, resolution, choices);
+    }
     if options.no_cross_refs {
         bald_elf_cross_refs::record(
             resolution,

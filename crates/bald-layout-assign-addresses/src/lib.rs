@@ -132,6 +132,7 @@ pub fn assign_addresses(
     let mut replay_objects = None;
     let mut empty = bald_layout_script_state::EmptySections::default();
     let (script_syms, script_sym_sections) = if let Some(plan) = script_plan {
+        prepared_script.type_choices = plan.replayed.type_choices;
         empty = plan.replayed.empty;
         segments = plan.segments;
         let headers = |s: &&Segment| s.offset == 0 && s.filesz >= headers_size;
@@ -201,6 +202,7 @@ pub fn assign_addresses(
                     },
                 )?;
                 let replayed = settled.replayed;
+                prepared_script.type_choices = replayed.type_choices;
                 empty = replayed.empty;
                 replay_objects = settled.objects;
                 script_data.retain(|site| !settled.replayed_sections.contains(&site.section));

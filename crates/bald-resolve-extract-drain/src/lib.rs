@@ -588,9 +588,8 @@ where
         .map(|(_, cause)| cause)
 }
 
-/// Workers for the drain's parallel steps. The link pool is busy parsing
-/// the members the drain extracts, and its workers steal those older tasks
-/// before the drain's own splits; the drain is the critical path.
+/// Separate workers keep the critical-path drain from waiting behind older
+/// member-parse tasks that the link pool would steal before drain splits.
 fn drain_pool() -> Option<&'static rayon::ThreadPool> {
     static POOL: std::sync::OnceLock<Option<rayon::ThreadPool>> = std::sync::OnceLock::new();
     POOL.get_or_init(|| {
@@ -699,11 +698,10 @@ where
     Ok(end)
 }
 
-/// Claimed (offset, member) pairs of a segment: the first reference to
-/// each member that is not live extracts it, as in the serial drain, unless
-/// a reference before it took another provider of the name. A reference
-/// read after the provider's archive is queued alone, once everything
-/// before it has settled, and claims nothing once its symbol is defined.
+/// Claim (offset, member) at each first reference to a not-yet-live member,
+/// unless an earlier reference took another provider, matching serial order.
+/// References read after their provider's archive wait alone for all earlier
+/// work to settle; they claim nothing once the name is defined.
 fn claim_segment<'a, 'link, 'table, M>(
     segment: &[QueueEntry<'table>],
     live: &[bool],

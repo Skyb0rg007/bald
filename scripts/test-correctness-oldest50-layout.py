@@ -292,4 +292,60 @@ class Layout(Audit):
             self.compare('ld.lld',[obj],flags)
             ref=self.good('ld.lld',[obj],flags,True,output='ref');self.assertEqual(self.facts(self.root/'out',list(expected)),self.facts(ref,list(expected)))
 
+    def test_f1072_selected_types_use_real_conditions_and_assignment_history(self):
+        cases=[('x86_64-linux-gnu',[],'.text\n.globl _start,fn,obj,same\n_start: ret\n.type fn,@function\n.type same,@object\nsame:\nfn: ret\n.data\n.type obj,@object\nobj: .quad 1\n'),
+               ('i386-linux-gnu',['-m','elf_i386'],'.text\n.globl _start,fn,obj,same\n_start: ret\n.type fn,@function\n.type same,@object\nsame:\nfn: ret\n.data\n.type obj,@object\nobj: .long 1\n'),
+               ('armv7-linux-gnueabi',['-m','armelf_linux_eabi'],'.syntax unified\n.thumb\n.text\n.globl _start,fn,obj,same\n.thumb_func\n_start: bx lr\n.type same,%object\nsame:\n.type fn,%function\n.thumb_func\nfn: bx lr\n.data\n.type obj,%object\nobj: .long 1\n')]
+        for target,emulation,source in cases:
+            obj=self.obj('selected'+target,source,target)
+            script=self.script('SECTIONS { .text 0x1000 : { *(.text) b1 = . > fn ? fn : same; b2 = . > fn ? same : fn; } .data : { *(.data) } t1 = obj > fn ? obj : fn; t2 = obj < fn ? obj : fn; t3 = fn > 0 ? obj : fn; t4 = SEGMENT_START("text-segment", fn); t5 = SEGMENT_START("data-segment", obj); future = t1; h = 0; h1 = h ? fn : obj; h = 1; h2 = h ? fn : obj; h = 0; }')
+            for kind in [[],['-r'],['-shared']]:
+                flags=[*emulation,*kind,'-T',script]
+                path=self.good('ld.lld',[obj],flags,True,output='ref');ref=Elf(path)
+                names=['b1','b2','t1','t2','t3','t4','t5','future','h1','h2']
+                expected={n:ref.symbols()[n][2]for n in names}
+                self.assertNotEqual(expected['b1'],expected['b2'])
+                self.assertEqual(expected['t4'],2);self.assertEqual(expected['t5'],1)
+                if not REFERENCE_ONLY:
+                    own=Elf(self.good('ld.lld',[obj],flags));self.assertEqual({n:own.symbols()[n][2]for n in names},expected,(target,kind))
+                    if kind==['-shared']:self.assertEqual({n:own.symbols(True)[n][2]for n in names},{n:ref.symbols(True)[n][2]for n in names})
+                    self.replay('ld.lld',[obj],flags)
+        ifunc=self.obj('typed-ifunc','.globl _start,pick,impl\n.hidden impl\n.type pick,@gnu_indirect_function\n.type impl,@function\n.text\n_start: call selected\nmov %eax,%edi\nmov $60,%eax\nsyscall\npick: lea impl(%rip),%rax\nret\nimpl: mov $37,%eax\nret\n.data\n.quad selected\n')
+        script=self.script('SECTIONS { . = 0x400000 + SIZEOF_HEADERS; .text : { *(.text) } .iplt : { *(.iplt) } .rela.dyn : { *(.rela*) } . = ALIGN(4096); .data : { *(.data) *(.got*) } selected = _start > 0 ? pick : impl; }')
+        flags=['-shared','-T',script]
+        reference=self.good('ld.lld',[ifunc],flags,True,output='ref')
+        # The shared object publishes the chosen IFUNC type and leaves its
+        # preemptible pointer/call records for the runtime linker.
+        def ifunc_facts(path):
+            image=Elf(path);types=[]
+            for name,row in image.sections.items():
+                if row[1]==4:
+                    types.extend(struct.unpack_from('<QQq',image.data,at)[1]&0xffffffff for at in range(row[4],row[4]+row[5],24))
+            return image.symbols()['selected'][2],image.symbols(True)['selected'][2],types.count(1),types.count(7)
+        expected=ifunc_facts(reference)
+        self.assertEqual(expected[:2],(10,10));self.assertGreater(expected[2]+expected[3],0)
+        if not REFERENCE_ONLY:self.assertEqual(ifunc_facts(self.good('ld.lld',[ifunc],flags)),expected);self.replay('ld.lld',[ifunc],flags)
+        # GNU retains its own type propagation for ordinary aliases and constant choices.
+        obj=self.obj('gnu-types',cases[0][2]);script=self.script('SECTIONS { .text 0x1000 : { *(.text) } .data : { *(.data) } a = fn; b = 1 ? obj : fn; c = SEGMENT_START("text-segment",fn); }')
+        ref=Elf(self.good('bald',[obj],['-T',script],True,output='ref'));expected={n:ref.symbols()[n][2]for n in ['a','b','c']}
+        if not REFERENCE_ONLY:self.assertEqual({n:Elf(self.good('bald',[obj],['-T',script])).symbols()[n][2]for n in expected},expected)
+
+    def test_f1072_runtime_thumb_tls_and_ifunc_choices(self):
+        thumb=self.obj('choice-thumb','.syntax unified\n.thumb\n.text\n.globl _start,fn,obj\n.thumb_func\n_start: bl selected\nmovs r7,#1\nsvc #0\n.type fn,%function\n.thumb_func\nfn: movs r0,#37\nbx lr\n.data\n.type obj,%object\nobj: .long 0\n','armv7-linux-gnueabi')
+        script=self.script('SECTIONS { .text 0x10000 : { *(.text) } . = ALIGN(4096); .data : { *(.data) } selected = _start > 0 ? fn : obj; }')
+        for reference in self.both():
+            path=self.good('ld.lld',[thumb],['-T',script],reference,output='ref'if reference else'out')
+            self.assertEqual(self.tool(['qemu-arm-static',path]).returncode,37)
+        if not REFERENCE_ONLY:self.replay('ld.lld',[thumb],['-T',script]);self.assertEqual(self.tool(['qemu-arm-static',self.root/'out']).returncode,37)
+        tls=self.obj('choice-tls','.globl _start,tv,tv2\n.type selected,@tls_object\n.text\n_start: lea tcb+16(%rip),%rsi\nmovl $45,-8(%rsi)\nmovl $99,-4(%rsi)\nmov $0x1002,%edi\nmov $158,%eax\nsyscall\nmov %fs:selected@TPOFF,%edi\nmov $60,%eax\nsyscall\n.section .tdata,"awT",@progbits\n.type tv,@tls_object\ntv: .long 45\n.type tv2,@tls_object\ntv2: .long 99\n.bss\n.p2align 4\ntcb: .zero 32\n')
+        script=self.script('SECTIONS { .text 0x400000 + SIZEOF_HEADERS : { *(.text) } . = ALIGN(4096); .tdata : { *(.tdata) } .bss : { *(.bss) } selected = _start > 0 ? tv : tv2; }')
+        for reference in self.both():
+            path=self.good('ld.lld',[tls],['-T',script],reference,output='ref'if reference else'out');self.assertEqual(self.tool([path]).returncode,45)
+        if not REFERENCE_ONLY:self.replay('ld.lld',[tls],['-T',script]);self.assertEqual(self.tool([self.root/'out']).returncode,45)
+        ifunc=self.obj('choice-ifunc','.globl _start,pick,impl\n.type pick,@gnu_indirect_function\n.type impl,@function\n.text\n_start: lea __rela_start(%rip),%r12\nlea __rela_end(%rip),%r13\n1: cmp %r13,%r12\njae 2f\ncmpl $37,8(%r12)\njne 3f\nmov (%r12),%rbx\ncall *16(%r12)\nmov %rax,(%rbx)\n3: add $24,%r12\njmp 1b\n2: call selected\nmov %eax,%edi\nmov $60,%eax\nsyscall\npick: lea impl(%rip),%rax\nret\nimpl: mov $37,%eax\nret\n.data\n.quad pick,selected\n')
+        script=self.script('SECTIONS { .text 0x400000 + SIZEOF_HEADERS : { *(.text) *(.iplt) *(.plt) } .rela.iplt ALIGN(4096) : { __rela_start = .; *(.rela*) __rela_end = .; } . = ALIGN(4096); .data : { *(.data) *(.igot*) *(.got*) } selected = _start > 0 ? pick : impl; }')
+        for reference in self.both():
+            path=self.good('ld.lld',[ifunc],['-T',script],reference,output='ref'if reference else'out');self.assertEqual(self.tool([path]).returncode,37)
+        if not REFERENCE_ONLY:self.replay('ld.lld',[ifunc],['-T',script]);self.assertEqual(self.tool([self.root/'out']).returncode,37)
+
 if __name__=='__main__':unittest.main()

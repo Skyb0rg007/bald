@@ -461,6 +461,7 @@ pub fn finish_link_expanded<'link>(
             None => None,
         };
         if let Some(symbols) = &script_symbols {
+            symbols.apply_types(script, &files, &mut resolution);
             for message in &symbols.warnings {
                 diagnostics.warn(format_args!("{message}"));
             }

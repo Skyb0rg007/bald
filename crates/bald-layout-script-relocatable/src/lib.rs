@@ -18,6 +18,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 /// What the script assigned: each symbol's address, and the section ld
 /// gives it.
 pub struct Symbols {
+    pub type_choices: Option<Box<bald_script_type_choices::Choices>>,
     pub memory_cursor: u64,
     pub warnings: Vec<String>,
     pub values: FxHashMap<Vec<u8>, u64>,
@@ -26,6 +27,17 @@ pub struct Symbols {
 }
 
 impl Symbols {
+    pub fn apply_types(
+        &self,
+        script: Option<&Sections>,
+        files: &[bald_input_types::FileRef<'_>],
+        resolution: &mut Resolution<'_>,
+    ) {
+        if let (Some(script), Some(choices)) = (script, self.type_choices.as_deref()) {
+            bald_script_symbol_types::apply_choices(script, files, resolution, choices);
+        }
+    }
+
     pub fn view(&self) -> ScriptSymbols<'_> {
         ScriptSymbols {
             values: &self.values,
@@ -256,6 +268,7 @@ pub fn assign_reusing(
                 bin.script_aux.set_order(Vec::new());
             }
             return Ok(Symbols {
+                type_choices: pass.replayed.type_choices,
                 memory_cursor: pass.replayed.empty.memory_cursor.unwrap_or(0),
                 warnings,
                 values,
@@ -264,6 +277,7 @@ pub fn assign_reusing(
             });
         }
         previous = Some(Symbols {
+            type_choices: None,
             memory_cursor: pass.replayed.empty.memory_cursor.unwrap_or(0),
             warnings: Vec::new(),
             values: pass.symbols,

@@ -146,6 +146,7 @@ pub fn finish<'link>(inputs: FinishInputs<'_, 'link>) -> Result<Layout<'link>> {
             },
         script:
             PreparedScript {
+                type_choices: _,
                 script_writes,
                 script_phdrs,
                 script_regions,

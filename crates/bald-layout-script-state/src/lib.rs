@@ -206,6 +206,31 @@ pub fn evaluate_memory_regions(
         .collect())
 }
 impl LayoutEnv<'_> {
+    pub fn capture_type_choice(
+        &self,
+        choices: &std::cell::RefCell<Option<Box<bald_script_type_choices::Choices>>>,
+        id: Option<AssignId>,
+        expr: &bald_script_expr::Expr,
+    ) {
+        let Some(id) = id.filter(|_| self.sc.lld && bald_script_type_choices::needed(expr)) else {
+            return;
+        };
+        let rollback = self.effect_checkpoint();
+        let assertions = self.asserts.map(|seen| seen.borrow().len());
+        let selected = bald_script_type_choices::source(expr, self).map(|name| name.cloned());
+        if let Some(rollback) = rollback {
+            rollback();
+        }
+        if let Some((seen, len)) = self.asserts.zip(assertions) {
+            seen.borrow_mut().truncate(len);
+        }
+        if let Ok(selected) = selected {
+            choices
+                .borrow_mut()
+                .get_or_insert_with(Default::default)
+                .insert(id, selected);
+        }
+    }
     fn region_field(&self, name: &[u8], origin: bool) -> Option<u64> {
         if !self.sc.lld || self.empty.memory_cursor.is_some() {
             return self
@@ -570,6 +595,7 @@ pub struct PassResult {
 /// The bytes and marks a pass's replay of the script's sections produced.
 #[derive(Default)]
 pub struct Replayed {
+    pub type_choices: Option<Box<bald_script_type_choices::Choices>>,
     pub empty: EmptySections,
     pub dots: Vec<ScriptDot>,
     pub data: Vec<ScriptDataSite>,
