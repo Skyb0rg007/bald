@@ -1,6 +1,4 @@
-//! RISC-V relocation application, for both widths: RV32 differs only in the
-//! load an initial-exec rewrite uses (`lw` for `ld`), since its scan never
-//! lets a 64-bit field through.
+//! RISC-V relocation application, for both widths: RV32 differs only in the load an initial-exec rewrite uses (`lw` for `ld`), since its scan never lets a 64-bit field through.
 //!
 //! The distinctive riscv wrinkle is the split PC-relative addressing pair:
 //! `auipc` carries an `R_RISCV_PCREL_HI20` against the real target, and the

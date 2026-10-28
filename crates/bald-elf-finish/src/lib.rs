@@ -483,8 +483,7 @@ pub fn finish_link_expanded<'link>(
         );
         let compress = args.elf.layout.compress_debug != bald_args_elf::DebugCompress::None
             || !args.elf.layout.compress_rules.is_empty();
-        // Data expressions can emit lazy warnings. Resolve them before opening
-        // an existing output so --fatal-warnings preserves its bytes.
+        // Data expressions can emit lazy warnings. Resolve them before opening an existing output so --fatal-warnings preserves its bytes.
         let script_data = if let Some(sc) = script.filter(|_| !bin.script_data.is_empty()) {
             let mut objects = bald_layout_script_state::object_symbols(
                 Some(sc),

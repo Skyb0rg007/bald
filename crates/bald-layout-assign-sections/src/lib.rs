@@ -760,8 +760,7 @@ pub fn prepare<'link>(
             !opts.lld && opts.script.is_some_and(|script| script.insert().is_some()),
         ),
     };
-    // GNU ld's `-z separate-code` (on for x86) keeps the headers off code,
-    // as lld's read-only segment does.
+    // GNU ld's `-z separate-code` (on for x86) keeps the headers off code, as lld's read-only segment does.
     let headers_apart = script_plan.is_none()
         && ordered.is_none()
         && opts.magic == Magic::Normal
@@ -823,8 +822,7 @@ pub fn prepare<'link>(
                 headers_size,
                 headerless: opts.headerless,
                 arch,
-                // A raw image follows GNU ld's default script: code apart
-                // on x86, nothing apart elsewhere.
+                // A raw image follows GNU ld's default script: code apart on x86, nothing apart elsewhere.
                 separate: match (opts.headerless, opts.control.separate_code) {
                     (true, None) if matches!(arch, Arch::X86_64 | Arch::X86) => SeparateCode::Code,
                     (true, None) => SeparateCode::Off,

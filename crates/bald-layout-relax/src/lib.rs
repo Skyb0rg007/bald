@@ -1,6 +1,4 @@
-//! riscv64 linker relaxation.
-//!
-//! Relaxation removes now-unnecessary instruction bytes once addresses are
+//! riscv64 linker relaxation. Relaxation removes now-unnecessary instruction bytes once addresses are
 //! known: an `auipc+jalr` call collapses to a single `jal` when the target is
 //! within ±1 MB, and `R_RISCV_ALIGN` padding shrinks to the minimum the
 //! (now closer) alignment boundary needs. Only relocations the assembler
