@@ -228,6 +228,9 @@ fn finalize_state(diagnostics: &Diagnostics, state: &mut ParseState<'_>) -> Resu
     {
         state.elf_layout.eh_frame_hdr = false;
     }
+    if state.macho.bundle_loader.is_some() && !state.macho.bundle {
+        bail!("-bundle_loader can only be used with MachO bundle output");
+    }
     state.take_script_entry();
     if !state.elf_dynamic.version_text.is_empty() {
         state.elf_dynamic.version_script = Some(

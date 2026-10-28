@@ -105,6 +105,7 @@ fn collect_exports<'a>(input: &ExportInputs<'a, '_>) -> Vec<Export<'a>> {
     let mut exports: Vec<Export<'a>> = objects
         .par_iter()
         .enumerate()
+        .filter(|(_, object)| object.has_weak_definitions)
         .flat_map_iter(|(object_index, object)| {
             (object.symbols.iter().enumerate()).filter_map(move |(symbol_index, symbol)| {
                 if symbol.is_stab()
@@ -277,7 +278,10 @@ pub struct WeakDefinitionInputs<'a> {
 /// the dylibs it links.
 pub fn weak_definitions(input: &WeakDefinitionInputs<'_>) -> FxHashSet<NameId> {
     if !input.mode.has_dyld()
-        || (!input.mode.is_dylib_like() && input.dylib_weak_exports.is_empty())
+        || !input
+            .objects
+            .iter()
+            .any(|object| object.has_weak_definitions)
     {
         return FxHashSet::default();
     }
@@ -339,7 +343,6 @@ pub fn weak_definitions(input: &WeakDefinitionInputs<'_>) -> FxHashSet<NameId> {
             && unexported
                 .as_ref()
                 .is_none_or(|patterns| !patterns.matches(bytes))
-            && (input.mode.is_dylib_like() || input.dylib_weak_exports.contains(bytes))
     };
     weak.retain(export_kept);
     weak

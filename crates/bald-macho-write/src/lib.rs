@@ -8,7 +8,7 @@ use bald_macho_commands::out_sec_number;
 use bald_macho_ids::{DylibOrdinal, ObjectId, OutputSectionId, OutputSymbolId};
 use bald_macho_names::{NameId, NameTable};
 use bald_macho_types::{
-    BIND_SPECIAL_DYLIB_MAIN_EXECUTABLE, N_EXT, N_PEXT, N_SECT, N_UNDF, N_WEAK_REF, Nlist64,
+    BIND_SPECIAL_DYLIB_MAIN_EXECUTABLE, N_ABS, N_EXT, N_PEXT, N_SECT, N_UNDF, N_WEAK_REF, Nlist64,
     REFERENCED_DYNAMICALLY,
 };
 
@@ -37,7 +37,7 @@ pub fn build_symtab(input: &SymtabInputs<'_>) -> Result<BuiltSymtab> {
         .position(|section| section.segname == "__TEXT" && section.sectname == "__text")
         .map(|index| output_section_number(input, OutputSectionId::from_usize_unchecked(index)))
         .transpose()?
-        .unwrap_or(1);
+        .unwrap_or(0);
     let header_is_local = !is_exported(input, header_name);
 
     // Local and defined symbols' events are gathered while the debug map's
@@ -307,7 +307,7 @@ impl<'data> SymtabBuilder<'data> {
     ) -> Result<()> {
         self.nlists.push(Nlist64 {
             n_strx: intern(&mut self.strtab, &mut self.interned, name)?,
-            n_type: N_SECT | if external { N_EXT } else { 0 },
+            n_type: (if section == 0 { N_ABS } else { N_SECT }) | if external { N_EXT } else { 0 },
             n_sect: section,
             n_desc: REFERENCED_DYNAMICALLY,
             n_value: address,

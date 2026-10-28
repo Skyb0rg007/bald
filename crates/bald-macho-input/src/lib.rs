@@ -212,6 +212,8 @@ pub struct MachoObject<'link> {
     /// Apple platform, or zero for objects without a version command. This
     /// uses existing byte padding rather than widening per-object state.
     pub platform: u8,
+    /// Computed during symbol validation; occupies existing per-object padding.
+    pub has_weak_definitions: bool,
     pub sections: Vec<MachoSection>,
     pub symbols: Vec<Nlist64>,
     /// Allows ordinary links to skip the object-alias scan entirely.
@@ -684,7 +686,9 @@ fn parse_bytes_impl(name: String, data: &[u8]) -> Result<MachoObject<'_>> {
     // A symbol defined in a section names it via n_sect (1-based); the layout
     // indexes `sections`/`placements` by n_sect-1, so it must be in range.
     let mut has_indirect_symbols = false;
+    let mut has_weak_definitions = false;
     for (index, sym) in symbols.iter().enumerate() {
+        has_weak_definitions |= !sym.is_stab() && sym.is_ext() && sym.is_weak_def();
         if sym.n_strx as usize >= strtab_len {
             let offset = sym.n_strx;
             bail!("{name}: symbol {index} name offset {offset} is outside its string table");
@@ -805,6 +809,7 @@ fn parse_bytes_impl(name: String, data: &[u8]) -> Result<MachoObject<'_>> {
         sections,
         symbols,
         has_indirect_symbols,
+        has_weak_definitions,
         sym_name_lens,
         sym_name_hashes,
         strtab_off,
