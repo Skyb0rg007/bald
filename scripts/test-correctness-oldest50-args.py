@@ -103,7 +103,11 @@ class Arguments(unittest.TestCase):
             for flags in [['--require-defined=missing'],['--require-defined','missing']]:
                 result,_=self.link('ld',[obj],flags,reference=reference)
                 self.assertNotEqual(result.returncode,0)
-                self.assertIn('required',result.stderr.decode().lower())
+                text=result.stderr.decode().lower()
+                self.assertIn('missing',text)
+                self.assertTrue('required' in text or 'require-defined' in text,text)
+                self.assertNotIn('unknown argument',text)
+                self.assertNotIn('unrecognized option',text)
             result,_=self.link('ld.lld',[obj],['--require-defined=_start'],reference=reference)
             self.assertNotEqual(result.returncode,0)
 
