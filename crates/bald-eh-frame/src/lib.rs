@@ -192,7 +192,15 @@ pub fn collect<'link>(
     files: &[FileRef<'link>],
     resolution: &Resolution<'link>,
     placements: &[&'link mut [Placement]],
+    (lld, header): (bool, bool),
 ) -> Result<EhFrames> {
+    let policy = bald_eh_frame_policy::Policy {
+        files,
+        resolution,
+        placements,
+        lld,
+        omit_header: Default::default(),
+    };
     let sections: Vec<InputSectionId> = bald_parallel_write::par_flatten(
         placements
             .par_iter()
@@ -211,7 +219,7 @@ pub fn collect<'link>(
         .par_iter()
         .map(|&section| {
             let obj = &files[section.file().index()];
-            parse_section(diagnostics, resolution, placements, section, obj)
+            parse_section(&policy, section, obj)
                 .with_context(|| format!("{}: bad .eh_frame", obj.name))
         })
         .collect();
@@ -238,6 +246,12 @@ pub fn collect<'link>(
         })
     {
         eh.size = 4;
+    }
+    eh.omit_hdr = policy
+        .omit_header
+        .load(std::sync::atomic::Ordering::Relaxed);
+    if header && eh.omit_hdr {
+        diagnostics.warn(format_args!(".eh_frame has an FDE without a section-relative initial location; no .eh_frame_hdr table will be created"));
     }
     eh.unsorted = unsorted;
     Ok(eh)
@@ -521,14 +535,12 @@ fn collect_serial<'link>(
 /// The third field says the section's relocations were out of offset order
 /// (`EhFrames::unsorted`).
 fn parse_section<'link>(
-    diagnostics: &Diagnostics,
-    resolution: &Resolution<'link>,
-    placements: &[&'link mut [Placement]],
+    policy: &bald_eh_frame_policy::Policy<'_, 'link>,
     section: InputSectionId,
     obj: &ObjectFile<'link>,
 ) -> Result<Parsed<'link>> {
     let relas = obj.relas_for(section.section().index())?;
-    let parse = |relas| parse_records(diagnostics, resolution, placements, section, obj, relas);
+    let parse = |relas| parse_records(policy, section, obj, relas);
     if let Some((recs, keys)) = parse(relas)? {
         return Ok((recs, keys, false));
     }
@@ -543,13 +555,12 @@ type Parsed<'link> = (Vec<Rec>, Vec<CieKey<'link>>, bool);
 /// `parse_section` over relocations in offset order, which the record walk
 /// relies on: `None` if they turn out not to be.
 fn parse_records<'link>(
-    _diagnostics: &Diagnostics,
-    resolution: &Resolution<'link>,
-    placements: &[&'link mut [Placement]],
+    policy: &bald_eh_frame_policy::Policy<'_, 'link>,
     section: InputSectionId,
     obj: &ObjectFile<'link>,
     relas: &Relocations<'_>,
 ) -> Result<Option<(Vec<Rec>, Vec<CieKey<'link>>)>> {
+    let (resolution, placements) = (policy.resolution, policy.placements);
     let data = obj.section_bytes(section.section().index())?;
     // The end of the records walked so far. In offset order, every
     // relocation below it has been consumed.
@@ -674,25 +685,8 @@ fn parse_records<'link>(
             let pc_rela = record_relas
                 .iter()
                 .find(|rela| rela.r_offset as usize == pc_start);
-            if let Some(r) = pc_rela
-                && let Some(sym) = obj.symbols.get(r.sym() as usize)
-            {
-                if sym.is_undef() {
-                    // A relocatable link turns the reference of an FDE
-                    // whose function it discarded (a duplicate COMDAT copy)
-                    // into R_*_NONE against no symbol, type zero
-                    // everywhere: GNU ld and lld drop the FDE.
-                    if r.rtype() == 0 {
-                        continue;
-                    }
-                } else {
-                    let pl = obj
-                        .sym_real_section(r.sym() as usize)
-                        .and_then(|x| placements[section.file().index()].get(x.index()));
-                    if pl.is_some_and(|p| p.out_sec == DROPPED) {
-                        continue;
-                    }
-                }
+            if !policy.keep(section, obj, pc_rela)? {
+                continue;
             }
 
             out.push(Rec {

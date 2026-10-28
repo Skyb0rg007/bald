@@ -602,15 +602,14 @@ pub struct EhFrames {
     /// Total output .eh_frame size (including the 4-byte terminator).
     pub size: u64,
     pub fde_count: usize,
-    /// Where the records start in the output `.eh_frame`, which
-    /// `out_off`s count from: past what a linker script put ahead of them
-    /// (`.eh_frame : { KEEP(*(.foo)) KEEP(*(.eh_frame)) }`), else zero.
+    /// Output base after a script prefix (e.g. `KEEP(*(.foo))`), else zero.
     pub base: u64,
     /// The input sections whose relocations are out of offset order, in
     /// order: the writer sorts them as the parse did.
     pub unsorted: Vec<InputSectionId>,
     /// `.eh_frame_hdr` uses sdata8 pointers: one is out of sdata4's reach.
     pub wide_hdr: bool,
+    pub omit_hdr: bool,
 }
 
 impl EhFrames {

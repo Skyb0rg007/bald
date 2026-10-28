@@ -4,7 +4,7 @@ from pathlib import Path
 import struct
 import sys
 import unittest
-from correctness_completion_support import Audit, elf
+from correctness_completion_support import Audit, elf, elf_object
 
 Audit.binary = Path(sys.argv.pop(1)).resolve()
 
@@ -21,6 +21,67 @@ def got_addresses(image):
 
 
 class Architecture(Audit):
+    def frame_records(self,path):
+        section=elf(path)['sections'].get('.eh_frame')
+        if section is None: return 0
+        data=section[1];at=0;count=0
+        while at+8<=len(data):
+            size,identity=struct.unpack_from('<II',data,at)
+            if not size:break
+            self.assertGreaterEqual(size,4)
+            self.assertLessEqual(at+4+size,len(data))
+            count+=identity!=0;at+=4+size
+        return count
+
+    def fde_object(self,name,kind,machine=62,bits=64,rtype=2):
+        cie=struct.pack('<II',16,0)+b'\1zR\0\1\x78\x10\1\x1b'+bytes(3)
+        fde=struct.pack('<IIii',16,24,0,1)+bytes(4)
+        symbols=[{'name':'_start','section':'.text','type':2}]
+        symbol={'name':'target','type':2,'section':'.text' if kind=='valid' else 0}
+        if kind=='weak':symbol['binding']=2
+        if kind=='absolute':symbol.update(section=0xfff1,value=0x1234)
+        symbols.append(symbol)
+        index=0 if kind=='null' else 2
+        info=(index<<32)|rtype if bits==64 else (index<<8)|rtype
+        relocation=struct.pack('<QQq' if bits==64 else '<IIi',28,info,0)
+        sections=[{'name':'.text','type':1,'flags':6,'data':b'\xc3'*8},
+                  {'name':'.eh_frame','type':1,'flags':2,'align':4,'data':cie+fde+bytes(4)},
+                  {'name':'.rela.eh_frame','type':4,'align':bits//8,'entsize':24 if bits==64 else 12,
+                   'link':'.symtab','info':'.eh_frame','data':b'' if kind=='none' else relocation}]
+        return elf_object(self.root/(name+'.o'),sections,symbols,bits=bits,machine=machine,flags=0x43 if machine==258 else 0)
+
+    def test_f528_fdes_need_a_live_resolved_section_and_null_symbols_are_dead(self):
+        for kind in ['valid','weak','absolute','none','cross-file']:
+            obj=self.fde_object('frames-'+kind,kind)
+            other=[self.obj('target-definition','.text\n.globl target\ntarget:ret\n')] if kind=='cross-file' else []
+            for flavor in ['bald','ld.lld']:
+                for reference in [False,True]:
+                    result,path=self.link(flavor,[obj,*other],['--eh-frame-hdr'],reference=reference)
+                    self.assertEqual(result.returncode,0,result.stderr)
+                    self.assertEqual(self.frame_records(path),int(flavor=='bald' or kind in ['valid','cross-file']),(kind,flavor,reference))
+                    if flavor=='bald' and kind=='none':
+                        section=elf(path)['sections'].get('.eh_frame_hdr')
+                        if section is not None:self.assertEqual(section[1][3],0xff,(kind,flavor,reference,result.stderr))
+        obj=self.fde_object('global-gc','cross-file')
+        target=self.obj('global-gc-target','.text\n.globl target\ntarget:ret\n')
+        for flavor in ['bald','ld.lld']:
+            for roots in [[],['-u','target']]:
+                for reference in [False,True]:
+                    result,path=self.link(flavor,[obj,target],['--eh-frame-hdr','--gc-sections',*roots],reference=reference)
+                    self.assertEqual(result.returncode,0,result.stderr)
+                    self.assertEqual(self.frame_records(path),int(bool(roots)),(flavor,roots,reference))
+        for machine,bits,rtype in [(62,64,2),(243,32,57),(258,64,99)]:
+            obj=self.fde_object('null-fde','null',machine,bits,rtype)
+            for flavor in ['bald','ld.lld']:
+                for reference in [False,True]:
+                    if reference and flavor=='bald' and machine!=62:
+                        path=self.root/'null-reference'
+                        command=['riscv64-linux-gnu-ld','-m','elf32lriscv'] if machine==243 else ['loongarch64-linux-gnu-ld']
+                        result=self.tool([*command,'--eh-frame-hdr',obj,'-o',path])
+                    else: result,path=self.link(flavor,[obj],['--eh-frame-hdr'],reference=reference)
+                    self.assertEqual(result.returncode,0,result.stderr)
+                    self.assertEqual(self.frame_records(path),0,(machine,flavor,reference))
+
     def test_f629_gnu_eh_frame_header_symbol_is_local_and_conditional(self):
         for weak in [False,True]:
             for frames in [False,True]:

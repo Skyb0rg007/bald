@@ -1221,6 +1221,7 @@ dependencies = [
  "anyhow",
  "bald-args-diagnostics",
  "bald-binary-read",
+ "bald-eh-frame-policy",
  "bald-eh-frame-read",
  "bald-elf-abi",
  "bald-error",
@@ -1235,6 +1236,18 @@ dependencies = [
  "bald-resolve-types",
  "bald-test-support-eh-frame",
  "rustc-hash",
+]
+
+[[package]]
+name = "bald-eh-frame-policy"
+version = "1.0.0"
+dependencies = [
+ "anyhow",
+ "bald-elf-abi",
+ "bald-error",
+ "bald-input-types",
+ "bald-layout-placement",
+ "bald-resolve-types",
 ]
 
 [[package]]

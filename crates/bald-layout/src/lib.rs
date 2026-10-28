@@ -864,7 +864,7 @@ fn prepare<'link>(
             state,
             &bin.placements,
             (
-                options.scan.arch,
+                (options.scan.arch, dynamic_options.output.lld, eh_frame_hdr),
                 options.branch_sites,
                 bin.has_eh_frame,
                 serial,

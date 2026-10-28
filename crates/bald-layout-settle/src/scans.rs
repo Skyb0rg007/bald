@@ -14,13 +14,13 @@ pub fn collect(
     files: &[FileRef],
     resolution: &Resolution,
     placements: &[&mut [Placement]],
-    (arch, branches, unwind, serial): (Arch, bool, bool, bool),
+    ((arch, lld, header), branches, unwind, serial): ((Arch, bool, bool), bool, bool, bool),
 ) -> (Result<EhFrames>, Result<Vec<Vec<SectionRelocationId>>>) {
     bald_join::join(
         serial,
         || {
             if unwind {
-                bald_eh_frame::collect(diagnostics, files, resolution, placements)
+                bald_eh_frame::collect(diagnostics, files, resolution, placements, (lld, header))
             } else {
                 Ok(Default::default())
             }

@@ -1,0 +1,19 @@
+[package]
+name = "bald-eh-frame-policy"
+include.workspace = true
+license.workspace = true
+license-file.workspace = true
+description.workspace = true
+version = "1.0.0"
+edition.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+bald-error = { path = "../bald-error" }
+bald-elf-abi = { path = "../bald-elf-abi" }
+bald-input-types = { path = "../bald-input-types" }
+bald-layout-placement = { path = "../bald-layout-placement" }
+bald-resolve-types = { path = "../bald-resolve-types" }
+
+[lints]
+workspace = true

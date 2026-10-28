@@ -115,6 +115,7 @@ impl DynShape {
                 base: self.eh.base,
                 unsorted: self.eh.unsorted.clone(),
                 wide_hdr: self.eh.wide_hdr,
+                omit_hdr: self.eh.omit_hdr,
             },
             eh_sec: self.eh_sec,
             eh_hdr_sec: self.eh_hdr_sec,
@@ -567,7 +568,7 @@ pub fn attach_eh_frame(
     let payload_alignment = 8;
     osec.size = eh.size;
     osec.set_generated_alignment(payload_alignment);
-    if !hdr || eh.frags.is_empty() {
+    if !hdr || eh.omit_hdr || eh.frags.is_empty() {
         return (Some(sec), None);
     }
     let table = outsecs.get_sec(b".eh_frame_hdr", SHF_ALLOC, SHT_PROGBITS);
