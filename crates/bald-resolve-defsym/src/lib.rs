@@ -1,5 +1,7 @@
 //! `--defsym alias=target`: binding an alias to what its target resolved to.
 
+pub mod explicit;
+
 use rustc_hash::FxHashMap;
 
 use bald_input_name::NameHashKeys;

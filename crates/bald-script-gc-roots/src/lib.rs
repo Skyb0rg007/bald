@@ -78,11 +78,7 @@ fn assignment_refs<'a>(
     resolution: &Resolution<'_>,
     out: &mut Vec<&'a [u8]>,
 ) {
-    if !a.provide
-        || resolution
-            .lookup(&a.name)
-            .is_some_and(|g| matches!(g.def, Definition::LinkerDefined))
-    {
+    if !a.provide || resolution.active_provide(a.name.as_bytes()) {
         a.expr.value_refs(out);
     }
 }
@@ -279,6 +275,13 @@ pub fn script_reads(sections: &Sections) -> ScriptReads<'_> {
         }
     }
     let mut reads = ScriptReads::default();
+    // LLD evaluates PHDR AT after script symbols exist; FLAGS is an earlier
+    // parser-time expression and must not activate otherwise-unused PROVIDEs.
+    for declaration in sections.phdrs() {
+        if let Some(expression) = &declaration.at {
+            expression.value_refs(&mut reads.always);
+        }
+    }
     for command in sections.commands().iter() {
         match command {
             Command::Assign(a) => assignment(a, &mut reads),

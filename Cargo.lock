@@ -12757,11 +12757,13 @@ dependencies = [
 name = "bald-resolve-defsym"
 version = "1.0.0"
 dependencies = [
+ "bald-dynamic",
  "bald-elf-types",
  "bald-input-name",
  "bald-input-storage",
  "bald-input-types",
  "bald-resolve-types",
+ "bald-script-gc-roots",
  "bald-script-name",
  "bald-version-script",
  "rustc-hash",

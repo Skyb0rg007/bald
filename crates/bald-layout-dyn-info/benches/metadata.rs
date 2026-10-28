@@ -147,6 +147,7 @@ fn run() {
         script_symbols: Vec::new(),
         dso_name_globals: Vec::new(),
         rejected_symbols: RejectedSymbols::default(),
+        active_script_provides: None,
         original_script_defs: FxHashMap::default(),
         undefined_assigned: Vec::new(),
         script_sections: None,

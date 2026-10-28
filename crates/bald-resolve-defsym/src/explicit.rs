@@ -1,0 +1,292 @@
+//! Definitions supplied by scripts, --defsym and --just-symbols.
+use bald_elf_types::STT_TLS;
+use bald_input_name::NameHashKeys;
+use bald_input_storage::LinkStorage;
+use bald_input_types::{FileRef, GlobalId, SymbolValue};
+use bald_resolve_types::{
+    Definition, Global, RANK_STRONG, RANK_UNDEF, Shard, intern_extra, lookup_gidx,
+    start_stop_target, tls_mismatch,
+};
+use bald_script_gc_roots::ScriptReads;
+use rustc_hash::{FxHashMap, FxHashSet};
+
+/// Conditional-definition activation is separate from a name's final value.
+pub struct Injected<'link> {
+    pub originals: FxHashMap<GlobalId, Definition>,
+    pub provides: Option<Box<FxHashMap<&'link [u8], bool>>>,
+}
+
+/// A later unconditional assignment creates a name, but does not itself demand
+/// any PROVIDE of that name. Preserve the demand before changing definitions.
+fn capture_provides<'a, 'link: 'a>(
+    inputs: &Inputs<'a, 'link>,
+    globals: &[Global<'link>],
+    shards: &[Shard],
+    keys: &NameHashKeys,
+) -> Option<FxHashSet<&'a [u8]>> {
+    if !inputs.lld || inputs.script_reads.provides.is_empty() {
+        return None;
+    }
+    let mut blocked = FxHashSet::default();
+    let mut work = inputs.script_reads.always.clone();
+    work.extend(inputs.undefined.iter().map(|name| name.as_bytes()));
+    for &(name, _) in &inputs.script_reads.provides {
+        let global = lookup_gidx(shards, keys, name).map(|index| &globals[index.index()]);
+        if global.is_some_and(|global| global.rank != RANK_UNDEF)
+            || inputs
+                .just_symbols
+                .0
+                .iter()
+                .any(|symbol| symbol.name == name)
+        {
+            blocked.insert(name);
+        } else if global.is_some()
+            || inputs.dsos.iter().any(|dso| {
+                dso.defs.contains_key(name)
+                    || dso.refs.iter().any(|reference| {
+                        reference.kind != bald_dynamic::DsoRefKind::Needed
+                            && !reference.versioned
+                            && reference.name == name
+                    })
+            })
+        {
+            work.push(name);
+        }
+    }
+    // The common unused-PROVIDE case needs no expression graph or name copies.
+    if work.is_empty() {
+        return None;
+    }
+    let mut expressions: FxHashMap<&[u8], &[&[u8]]> = FxHashMap::default();
+    let mut duplicates: FxHashMap<&[u8], Vec<&[&[u8]]>> = FxHashMap::default();
+    for (name, reads) in &inputs.script_reads.provides {
+        match expressions.entry(name) {
+            std::collections::hash_map::Entry::Vacant(entry) => {
+                entry.insert(reads);
+            }
+            std::collections::hash_map::Entry::Occupied(_) => {
+                duplicates.entry(name).or_default().push(reads);
+            }
+        }
+    }
+    let mut active = FxHashSet::default();
+    while let Some(name) = work.pop() {
+        if !blocked.contains(name)
+            && let Some(reads) = expressions.get(name)
+            && active.insert(name)
+        {
+            work.extend(*reads);
+            if let Some(duplicates) = duplicates.get(name) {
+                for reads in duplicates {
+                    work.extend(*reads);
+                }
+            }
+        }
+    }
+    (!active.is_empty()).then_some(active)
+}
+
+#[derive(Clone, Copy)]
+pub struct Inputs<'a, 'link> {
+    pub dsos: &'a [bald_dynamic::SharedObject<'link>],
+    pub storage: &'link LinkStorage,
+    pub defsyms: &'a [(String, u64)],
+    pub aliases: &'a [(String, String)],
+    pub just_symbols: (&'a [crate::JustSymbol], bool),
+    pub files: &'a [FileRef<'link>],
+    pub script_symbols: &'a [(&'a [u8], bool, bool)],
+    pub script_reads: &'a ScriptReads<'a>,
+    pub undefined: &'a [bald_script_name::Name],
+    pub version_nodes: &'a [bald_version_script::VersionNode],
+    pub marker_visibility: Option<u8>,
+    pub lld: bool,
+}
+/// Install definitions supplied outside object symbol tables before ordinary
+/// undefined-name classification.
+pub fn inject<'link>(
+    shards: &mut [Shard],
+    globals: &mut Vec<Global<'link>>,
+    name_hash_keys: &NameHashKeys,
+    inputs: Inputs<'_, 'link>,
+    errors: &mut Vec<String>,
+    tls_candidates: &mut Vec<GlobalId>,
+) -> Injected<'link> {
+    let provides = capture_provides(&inputs, globals, shards, name_hash_keys);
+    let mut originals = FxHashMap::default();
+    inputs.storage.with_arena(|arena| {
+        for (name, value) in inputs.defsyms {
+            let name = arena.aligned_copy(name.as_bytes());
+            let index = intern_extra(shards, globals, name_hash_keys, name);
+            let global = &mut globals[index.index()];
+            global.def = Definition::Absolute {
+                value: *value,
+                size: 0,
+                sym_type: 0,
+                version_name: false,
+            };
+            global.value = SymbolValue::resolved(*value);
+            global.rank = RANK_STRONG;
+        }
+        let (just_symbols, gnu) = inputs.just_symbols;
+        for symbol in just_symbols {
+            let name = arena.aligned_copy(&symbol.name);
+            let index = intern_extra(shards, globals, name_hash_keys, name);
+            let global = &mut globals[index.index()];
+            let files = inputs.files;
+            errors.extend(crate::bind_just_symbol(global, symbol, files, gnu));
+            if let Definition::Absolute { sym_type, .. } = global.def
+                && tls_mismatch(global.tls, sym_type == STT_TLS)
+            {
+                tls_candidates.push(index);
+            }
+        }
+        crate::version_nodes(
+            arena,
+            name_hash_keys,
+            shards,
+            globals,
+            inputs.version_nodes,
+            inputs.files,
+            errors,
+        );
+        crate::force_names(arena, shards, globals, name_hash_keys, inputs.undefined);
+
+        let mut taken = FxHashSet::default();
+        for &(name, provide, _hidden) in inputs.script_symbols {
+            if provide {
+                if lookup_gidx(shards, name_hash_keys, name).is_none()
+                    && inputs.dsos.iter().any(|d| {
+                        d.defs.contains_key(name)
+                            || d.refs.iter().any(|r| {
+                                r.kind != bald_dynamic::DsoRefKind::Needed
+                                    && !r.versioned
+                                    && r.name == name
+                            })
+                    })
+                {
+                    intern_extra(shards, globals, name_hash_keys, arena.aligned_copy(name));
+                }
+                let Some(index) = lookup_gidx(shards, name_hash_keys, name) else {
+                    continue;
+                };
+                let global = &mut globals[index.index()];
+                if global.rank == RANK_UNDEF {
+                    global.def = Definition::LinkerDefined;
+                    global.rank = RANK_STRONG;
+                    if start_stop_target(name).is_some()
+                        && let Some(visibility) = inputs.marker_visibility
+                        && global.visibility == 0
+                    {
+                        global.visibility = visibility;
+                    }
+                    taken.insert(name);
+                }
+            } else {
+                let name = arena.aligned_copy(name);
+                let index = intern_extra(shards, globals, name_hash_keys, name);
+                let global = &mut globals[index.index()];
+                if !matches!(
+                    global.def,
+                    Definition::LinkerDefined | Definition::WeakUndef | Definition::DeferredUndef
+                ) {
+                    originals.entry(index).or_insert(global.def);
+                }
+                global.def = Definition::LinkerDefined;
+                global.rank = RANK_STRONG;
+            }
+        }
+        if inputs.lld {
+            // The captured demand closure also reaches PROVIDEs behind a name
+            // subsequently overwritten by an unconditional script assignment.
+            for name in provides.as_ref().into_iter().flat_map(|names| names.iter()) {
+                if lookup_gidx(shards, name_hash_keys, name)
+                    .is_some_and(|index| globals[index.index()].rank != RANK_UNDEF)
+                {
+                    continue;
+                }
+                let index = intern_extra(shards, globals, name_hash_keys, arena.aligned_copy(name));
+                let global = &mut globals[index.index()];
+                global.def = Definition::LinkerDefined;
+                global.rank = RANK_STRONG;
+                taken.insert(name);
+            }
+        } else {
+            // Take up PROVIDEs transitively read by the script.
+            let reads = inputs.script_reads;
+            let mut work: Vec<&[u8]> = reads.always.clone();
+            for (name, read) in &reads.provides {
+                if taken.contains(name) {
+                    work.extend(read);
+                }
+            }
+            let assigned: FxHashSet<&[u8]> = (inputs.script_symbols.iter())
+                .filter(|(_, provide, _)| !provide)
+                .map(|(name, ..)| *name)
+                .collect();
+            while let Some(name) = work.pop() {
+                if taken.contains(name)
+                    || assigned.contains(name)
+                    || !reads.provides.iter().any(|(n, _)| *n == name)
+                    || lookup_gidx(shards, name_hash_keys, name)
+                        .is_some_and(|index| globals[index.index()].rank != RANK_UNDEF)
+                {
+                    continue;
+                }
+                let interned = arena.aligned_copy(name);
+                let index = intern_extra(shards, globals, name_hash_keys, interned);
+                let global = &mut globals[index.index()];
+                global.def = Definition::LinkerDefined;
+                global.rank = RANK_STRONG;
+                taken.insert(name);
+                for (n, read) in &reads.provides {
+                    if *n == name {
+                        work.extend(read);
+                    }
+                }
+            }
+        }
+        // Apply HIDDEN and PROVIDE_HIDDEN visibility.
+        for &(name, provide, hidden) in inputs.script_symbols {
+            if hidden
+                && (!provide || taken.contains(name))
+                && let Some(index) = lookup_gidx(shards, name_hash_keys, name)
+            {
+                let visibility = &mut globals[index.index()].visibility;
+                *visibility = if *visibility == 0 {
+                    2
+                } else {
+                    (*visibility).min(2)
+                };
+            }
+        }
+    });
+    let mut decisions = FxHashMap::default();
+    if inputs.lld && !inputs.script_reads.provides.is_empty() {
+        let overwritten = inputs
+            .script_symbols
+            .iter()
+            .filter(|(_, provide, _)| !provide)
+            .map(|(name, ..)| *name)
+            .chain(inputs.defsyms.iter().map(|(name, _)| name.as_bytes()))
+            .chain(inputs.aliases.iter().map(|(name, _)| name.as_bytes()));
+        for name in overwritten {
+            if inputs
+                .script_reads
+                .provides
+                .iter()
+                .any(|(provided, _)| *provided == name)
+                && let Some(index) = lookup_gidx(shards, name_hash_keys, name)
+            {
+                decisions.insert(
+                    globals[index.index()].name,
+                    provides.as_ref().is_some_and(|names| names.contains(name)),
+                );
+            }
+        }
+    }
+    let provides = (!decisions.is_empty()).then(|| Box::new(decisions));
+    Injected {
+        originals,
+        provides,
+    }
+}

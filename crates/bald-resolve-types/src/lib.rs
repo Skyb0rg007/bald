@@ -479,6 +479,9 @@ pub struct Resolution<'link> {
     /// otherwise. The dynamic export scan reuses it.
     pub dso_name_globals: Vec<Option<GlobalId>>,
     pub rejected_symbols: RejectedSymbols,
+    /// Actual PROVIDE activation where another assignment obscures the final definition.
+    /// Ordinary conditional declarations need no side table or hot Global growth.
+    pub active_script_provides: Option<Box<FxHashMap<&'link [u8], bool>>>,
     /// Definitions shadowed by script assignments, for their preceding reads and DEFINED tests.
     pub original_script_defs: FxHashMap<GlobalId, Definition>,
     pub undefined_assigned: Vec<GlobalId>,
@@ -489,6 +492,17 @@ pub struct Resolution<'link> {
 }
 
 impl<'link> Resolution<'link> {
+    pub fn active_provide(&self, name: &[u8]) -> bool {
+        self.active_script_provides
+            .as_ref()
+            .and_then(|names| names.get(name))
+            .copied()
+            .unwrap_or_else(|| {
+                self.lookup(name)
+                    .is_some_and(|g| matches!(g.def, Definition::LinkerDefined))
+            })
+    }
+
     pub fn lookup(&self, name: &[u8]) -> Option<&Global<'link>> {
         lookup_gidx(&self.shards, self.name_hash_keys, name).map(|i| &self.globals[i.index()])
     }

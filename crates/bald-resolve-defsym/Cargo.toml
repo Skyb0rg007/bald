@@ -8,6 +8,8 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-script-gc-roots = { path = "../bald-script-gc-roots" }
+bald-dynamic = { path = "../bald-dynamic" }
 bald-version-script = { path = "../bald-version-script" }
 bald-elf-types = { path = "../bald-elf-types" }
 bald-script-name = { path = "../bald-script-name" }
