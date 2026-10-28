@@ -412,7 +412,7 @@ class Layout(Audit):
             self.assertEqual(self.facts(self.good('ld.lld',[obj],flags),list(expected)),expected);self.replay('ld.lld',[obj],flags)
             defs.write_text('CLASS(c) { *(.rodata) *(.text.a) }')
             self.compare('ld.lld',[obj],flags)
-            ref=self.good('ld.lld',[obj],flags,True,output='ref');self.assertEqual(self.facts(self.root/'out',list(expected)),self.facts(ref,list(expected)))
+            ref=self.good('ld.lld',[obj],flags,True,output='ref');cold=self.good('ld.lld',[obj],flags);self.assertEqual(self.facts(cold,list(expected)),self.facts(ref,list(expected)))
 
     def test_f1049_classes_across_explicit_scripts_and_global_validation(self):
         for bits in [32,64]:
@@ -445,7 +445,7 @@ class Layout(Audit):
             first.write_text('SECTIONS { CLASS(c) { *(.text.a) } }')
             flags=machine+['-T',first,'-T',second,'-T',last]
             expected=self.facts(self.good('ld.lld',[obj],flags,True,output='ref'),['.c','.d','.again'])
-            if not REFERENCE_ONLY:self.compare('ld.lld',[obj],flags);self.assertEqual(self.facts(self.root/'out',list(expected)),expected);self.replay('ld.lld',[obj],flags)
+            if not REFERENCE_ONLY:self.compare('ld.lld',[obj],flags);self.assertEqual(self.facts(self.good('ld.lld',[obj],flags),list(expected)),expected);self.replay('ld.lld',[obj],flags)
             for scripts in [[first],[last,first],[first,first,last]]:
                 flags=machine+[item for script in scripts for item in ['-T',script]]
                 for reference in self.both():

@@ -203,6 +203,7 @@ fn plan(
         (fed.get(oi).copied().unwrap_or(false)
             || output.backend_metadata.produced()
             || output.inputs.merged()
+            || lld && output.inputs.boundary() && output.script_index().is_some_and(|index| matches!(&sc.commands()[index], Command::Output(description) if description.class_reference))
             || common == Some(output.name.as_ref()))
         .then(|| section_rank(output))
     };
