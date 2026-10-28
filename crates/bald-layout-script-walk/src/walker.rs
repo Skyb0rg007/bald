@@ -116,7 +116,7 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
     fn plan(&self, section: usize) -> Option<&'script ScriptSecPlan> {
         self.inputs.plans.get(self.plan_indices[section])
     }
-    pub fn run(mut self) -> Result<PassResult> {
+    pub fn run(mut self, defer_regions: bool) -> Result<PassResult> {
         let events = events(
             self.inputs.layout.sections,
             self.inputs.layout.order,
@@ -139,7 +139,7 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
             self.empty.next_section = upcoming.peek().map(|&(_, index)| index);
             self.handle_event(event)?;
         }
-        self.finish()
+        self.finish(defer_regions)
     }
     fn handle_event(&mut self, event: Event) -> Result<()> {
         provide::enter(
@@ -922,8 +922,8 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
         self.dot_sections.previous = Some(section);
         self.dot_sections.prefer_next = false;
     }
-    fn finish(mut self) -> Result<PassResult> {
-        std::mem::take(&mut self.region_checks).finish(&self.regions)?;
+    fn finish(mut self, defer_regions: bool) -> Result<PassResult> {
+        std::mem::take(&mut self.region_checks).finish(&self.regions, defer_regions)?;
         if let Some(previous) = self.dot_sections.previous {
             let owner = dot_in(previous);
             for name in std::mem::take(&mut self.dot_sections.pending) {

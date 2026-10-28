@@ -1,9 +1,7 @@
 //! x86-64 relocation encodings and TLS/GOT relaxations.
-
 mod basic;
 mod got;
 mod tls;
-
 use anyhow::Result;
 use bald_elf_abi::Rela;
 use bald_elf_types::{
@@ -25,7 +23,6 @@ use bald_output_apply_routing::got_addr_offset;
 use bald_output_apply_types::{DynamicLayout, Job, RelocationLayout};
 use bald_output_apply_util::field_fits;
 use bald_resolve_types::Resolution;
-
 #[cold]
 #[inline(never)]
 fn reloc_err(obj: &ObjectFile, rtype: u32, sym_idx: usize, what: &str) -> anyhow::Error {
@@ -37,7 +34,6 @@ fn reloc_err(obj: &ObjectFile, rtype: u32, sym_idx: usize, what: &str) -> anyhow
         what
     )
 }
-
 #[cold]
 #[inline(never)]
 fn internal_reloc_err(obj: &ObjectFile, rtype: u32, sym_idx: usize, what: &str) -> anyhow::Error {
@@ -47,7 +43,6 @@ fn internal_reloc_err(obj: &ObjectFile, rtype: u32, sym_idx: usize, what: &str) 
     )
     .into_anyhow()
 }
-
 #[cold]
 #[inline(never)]
 fn unsupported_relocation(name: &str, rtype: u32) -> anyhow::Error {
@@ -56,7 +51,6 @@ fn unsupported_relocation(name: &str, rtype: u32) -> anyhow::Error {
         rtype_name(rtype)
     ))
 }
-
 #[inline(always)]
 fn preemptible_plt_target(
     symbol: i64,
@@ -83,7 +77,6 @@ fn preemptible_plt_target(
         .flatten()
         .map_or(symbol, |address| address as i64)
 }
-
 #[derive(Clone, Copy)]
 pub struct ApplyInput<'a, 'link> {
     pub job: &'a Job,
@@ -103,7 +96,6 @@ pub struct ApplyInput<'a, 'link> {
     pub thread_pointer: i64,
     pub dynamic_thread_pointer: i64,
 }
-
 /// Apply one x86-64 relocation. The boolean reports whether a paired
 /// `__tls_get_addr` relocation was consumed by an executable TLS rewrite.
 /// Family helpers are forced inline so this remains one relocation dispatch
@@ -120,11 +112,9 @@ pub fn apply(dst: &mut [u8], input: ApplyInput<'_, '_>) -> Result<bool> {
             "has out-of-bounds offset",
         ));
     }
-
     use basic::Kind as Basic;
     use got::Kind as Got;
     use tls::Kind as Tls;
-
     let consumed_tls_call = match input.rtype {
         R_X86_64_64 => apply_basic(dst, input, Basic::Absolute64)?,
         R_X86_64_PC64 => apply_basic(dst, input, Basic::PcRelative64)?,
@@ -171,13 +161,11 @@ pub fn apply(dst: &mut [u8], input: ApplyInput<'_, '_>) -> Result<bool> {
     };
     Ok(consumed_tls_call)
 }
-
 #[inline(always)]
 fn apply_basic(dst: &mut [u8], input: ApplyInput<'_, '_>, kind: basic::Kind) -> Result<bool> {
     basic::apply(dst, input, kind)?;
     Ok(false)
 }
-
 #[inline(always)]
 fn apply_got(dst: &mut [u8], input: ApplyInput<'_, '_>, kind: got::Kind) -> Result<bool> {
     got::apply(dst, input, kind)?;

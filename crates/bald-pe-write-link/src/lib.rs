@@ -1,5 +1,4 @@
 //! PE link orchestration and image construction.
-
 mod image;
 use anyhow::{Result, bail};
 use bald_coff::CoffObject;
@@ -14,7 +13,6 @@ use bald_pe_write_exports::ExportOptions;
 use bald_pe_write_headers::{HeaderInputs, write_headers};
 use bald_pe_write_plan::{ImageWriter, LinkOutput, PeOptions};
 use bald_pe_write_prepare::{PrepareOptions, SyntheticOptions, prepare_timed};
-
 /// Link without a PDB writer, writing images up to the given size, if a
 /// writer is given, while the next patch's state is recorded.
 pub fn link_with_pdb_timed<'a>(

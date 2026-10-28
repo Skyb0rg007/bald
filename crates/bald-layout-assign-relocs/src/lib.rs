@@ -1,6 +1,7 @@
 //! Retained-relocation table construction for final ELF layouts.
 
 use anyhow::Result;
+use bald_x86_got_relax::{GotReach, GotUse, classify_gotpcrel, gotpcrel_reach};
 use rayon::prelude::*;
 use rustc_hash::FxHashMap;
 
@@ -305,10 +306,7 @@ pub fn build<'link>(inputs: EmitRelocInputs<'_, 'link>) -> Result<EmitRelocOutpu
                     }
                     let mut addend = rela.r_addend;
                     if obj.e_machine == EM_X86_64 && x86_relax {
-                        use bald_reloc_scan::{
-                            GotReach, GotUse, absolute_global, classify_gotpcrel, gotpcrel_reach,
-                            gotpcrel_relaxable,
-                        };
+                        use bald_reloc_scan::{absolute_global, gotpcrel_relaxable};
                         let global = si
                             .checked_sub(obj.first_global)
                             .map(|index| global_flags[resolution.file_globals[fi][index].index()]);
@@ -340,7 +338,11 @@ pub fn build<'link>(inputs: EmitRelocInputs<'_, 'link>) -> Result<EmitRelocOutpu
                                         }
                                     }
                                     GotReach::Immediate => {
-                                        rtype = bald_elf_types::R_X86_64_32S;
+                                        rtype = if kind == GotUse::RelaxMov32ToLea {
+                                            bald_elf_types::R_X86_64_32
+                                        } else {
+                                            bald_elf_types::R_X86_64_32S
+                                        };
                                         addend = 0;
                                     }
                                     GotReach::Slot => {}

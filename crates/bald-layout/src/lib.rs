@@ -151,6 +151,10 @@ pub fn compute<'link>(
         bald_branch_chain::optimize(files, resolution, &mut layout, branch_to_branch)
             .with_kind(ErrorKind::MalformedInput)?;
     }
+    if inputs.options.target.arch.is_riscv() {
+        bald_layout_script_regions::check_spent(&layout.script.script_regions)
+            .with_kind(ErrorKind::InvalidInvocation)?;
+    }
     Ok(layout)
 }
 fn compute_impl<'link>(
@@ -608,7 +612,6 @@ fn assign_options<'a>(
         ..plan.build_options.assign
     }
 }
-
 fn relax_basic_blocks<'link>(
     diagnostics: &Diagnostics,
     cache: CacheRecorder<'link>,
@@ -645,7 +648,6 @@ fn relax_basic_blocks<'link>(
         )?;
     }
 }
-
 /// RISC-V and LoongArch plan deletions once, accounting for drift
 /// (bald-layout-relax-drift), then apply them in one further layout.
 #[expect(
@@ -699,7 +701,6 @@ fn relax_layout<'link>(
         hints,
     )
 }
-
 /// Lay out once: bin, shape, then assign addresses, with no stubs.
 #[expect(
     clippy::too_many_arguments,
@@ -739,7 +740,6 @@ fn build<'link>(
         deletions,
     )
 }
-
 #[expect(
     clippy::too_many_arguments,
     reason = "the layout phase boundary keeps independent retry state explicit"

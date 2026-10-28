@@ -11,6 +11,7 @@ use bald_resolve_types::{Definition, Resolution};
 #[derive(Clone, Copy)]
 pub struct GotLayout<'view, 'link> {
     arch: Arch,
+    lld: bool,
     ppc64_toc: u64,
     outsecs: &'view [OutputSection],
     got_sec: Option<OutputSectionId>,
@@ -38,6 +39,7 @@ impl<'view, 'link> GotLayout<'view, 'link> {
         let dynamic = relocation.dynamic.as_ref();
         Self {
             arch: relocation.arch,
+            lld: relocation.lld,
             ppc64_toc: relocation.ppc64_toc,
             outsecs: relocation.outsecs,
             got_sec,
@@ -208,7 +210,8 @@ pub fn write(output: &mut [u8], resolution: &Resolution, layout: GotLayout<'_, '
                     // An undefined weak AArch64 thread-local nothing bound
                     // sits at TP offset 0, as GNU ld and lld load it (and as
                     // its local-exec accesses have it).
-                    let weak_undefined = matches!(layout.arch, Arch::Aarch64 | Arch::Aarch64Be)
+                    let weak_undefined = (layout.lld
+                        || matches!(layout.arch, Arch::Aarch64 | Arch::Aarch64Be))
                         && matches!(target, GotTarget::Global(index)
                             if matches!(resolution.globals[index.index()].def, Definition::WeakUndef));
                     let value = if weak_undefined {
@@ -224,7 +227,13 @@ pub fn write(output: &mut [u8], resolution: &Resolution, layout: GotLayout<'_, '
                     put(
                         output,
                         output_offset(),
-                        layout.tp_addr.wrapping_sub(target_value(target)?),
+                        if layout.lld
+                            && matches!(target, GotTarget::Global(index) if resolution.globals[index.index()].is_unbound_weak())
+                        {
+                            0
+                        } else {
+                            layout.tp_addr.wrapping_sub(target_value(target)?)
+                        },
                     );
                 }
             }

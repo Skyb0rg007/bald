@@ -47,6 +47,11 @@ pub(super) fn allocate(mini: &mut Mini, state: &StateView<'_>) -> Result<Vec<New
                 if symbol.is_ext() || !(symbol.is_defined_sect() || symbol.is_absolute()) {
                     continue;
                 }
+                if mini.arch == Arch::X86_64
+                    && r.r_type() == bald_macho_types::X86_64_RELOC_GOT_LOAD
+                {
+                    continue;
+                }
                 if seen.insert((oi, si, tlv)) {
                     needed.push((oi, si, tlv));
                 }

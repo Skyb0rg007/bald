@@ -162,7 +162,11 @@ pub(super) fn apply_arm<const BE: bool>(dst: &mut [u8], input: ApplyInput<'_, '_
             symbol: s,
             addend,
             place,
-            thread_pointer,
+            thread_pointer: if layout.lld && undef_weak && layout.weak_tls(obj, resolution, InputSymbolId::new(job.section.file(), SymbolId::from_usize_unchecked(sym_idx))) {
+                0
+            } else {
+                thread_pointer
+            },
             tls_block: layout.tls_vaddr as i64,
             got: layout.got_base as i64,
             got_slot,

@@ -1,5 +1,4 @@
 //! Emit Mach-O symbol/linkedit tables, load commands, UUID, signature, and file.
-
 use anyhow::{Context, Result};
 use bald_arithmetic::align_up_pow2 as align_up;
 use bald_macho_commands::{

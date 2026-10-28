@@ -2241,6 +2241,7 @@ version = "1.0.0"
 dependencies = [
  "bald-elf-types",
  "bald-reloc-scan",
+ "bald-x86-got-relax",
 ]
 
 [[package]]
@@ -2639,6 +2640,7 @@ dependencies = [
  "bald-rayon",
  "bald-reloc-scan",
  "bald-resolve-types",
+ "bald-x86-got-relax",
  "rustc-hash",
 ]
 
@@ -2705,6 +2707,7 @@ dependencies = [
  "bald-reloc-records",
  "bald-reloc-scan",
  "bald-resolve-types",
+ "bald-x86-got-relax",
  "rustc-hash",
 ]
 
@@ -3673,6 +3676,7 @@ dependencies = [
  "bald-layout-relax",
  "bald-layout-relax-loongarch64",
  "bald-layout-retain",
+ "bald-layout-script-regions",
  "bald-layout-settle",
  "bald-layout-types",
  "bald-layout-veneer",
@@ -3807,6 +3811,7 @@ dependencies = [
  "bald-reloc",
  "bald-reloc-scan",
  "bald-resolve-types",
+ "bald-x86-got-relax",
  "rustc-hash",
 ]
 
@@ -3836,6 +3841,7 @@ dependencies = [
  "bald-layout-emit-relocs",
  "bald-layout-gnu-notes",
  "bald-layout-merge-types",
+ "bald-layout-orphan-diagnostics",
  "bald-layout-placement",
  "bald-layout-script-imports",
  "bald-layout-script-input-order",
@@ -4283,6 +4289,7 @@ dependencies = [
  "bald-layout-dyn-scan",
  "bald-layout-dyn-select",
  "bald-layout-options",
+ "bald-layout-orphan-diagnostics",
  "bald-reloc-scan",
  "bald-sframe",
 ]
@@ -4792,6 +4799,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-layout-orphan-diagnostics"
+version = "1.0.0"
+dependencies = [
+ "anyhow",
+ "bald-args-diagnostics",
+ "bald-args-elf",
+ "bald-elf-types",
+ "bald-error",
+ "bald-layout-merge-types",
+ "bald-script-sections",
+]
+
+[[package]]
 name = "bald-layout-placement"
 version = "1.0.0"
 dependencies = [
@@ -4835,10 +4855,12 @@ version = "1.0.0"
 dependencies = [
  "bald-address-domains",
  "bald-elf-types",
+ "bald-input-types",
  "bald-layout-merge-types",
  "bald-layout-placement",
  "bald-layout-types",
  "bald-output-section-bits",
+ "bald-resolve-types",
 ]
 
 [[package]]
@@ -8193,6 +8215,7 @@ dependencies = [
  "bald-reloc-scan",
  "bald-resolve-types",
  "bald-veneer-routes",
+ "bald-x86-got-relax",
 ]
 
 [[package]]
@@ -11841,6 +11864,7 @@ dependencies = [
  "bald-input-types",
  "bald-layout-types",
  "bald-resolve-types",
+ "bald-x86-got-relax",
  "rustc-hash",
 ]
 
@@ -12077,6 +12101,7 @@ dependencies = [
  "bald-reloc-records",
  "bald-reloc-scan",
  "bald-reloc-scan-loop",
+ "bald-x86-got-relax",
 ]
 
 [[package]]
@@ -14658,6 +14683,13 @@ name = "bald-x86-features"
 version = "1.0.0"
 dependencies = [
  "cc",
+]
+
+[[package]]
+name = "bald-x86-got-relax"
+version = "1.0.0"
+dependencies = [
+ "bald-elf-types",
 ]
 
 [[package]]

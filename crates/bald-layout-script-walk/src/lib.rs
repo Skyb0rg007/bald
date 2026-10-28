@@ -7,9 +7,8 @@ pub fn one_pass(
     arch: bald_elf_types::Arch,
 ) -> anyhow::Result<(PassResult, bald_script_early::defaults::Queries)> {
     let cursor = bald_layout_script_defaults::for_pass(inputs, outsecs, arch);
-    let queries = cursor
-        .as_ref()
-        .map_or_else(Default::default, |cursor| cursor.queries);
-    let pass = walker::Walker::new(outsecs, placements, inputs, cursor)?.run()?;
+    let queries = cursor.as_ref().map_or_else(Default::default, |c| c.queries);
+    let walker = walker::Walker::new(outsecs, placements, inputs, cursor)?;
+    let pass = walker.run(arch.is_riscv() && !inputs.relocatable)?;
     Ok((pass, queries))
 }

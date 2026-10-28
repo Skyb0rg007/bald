@@ -42,7 +42,10 @@ impl RegionChecks {
         self.check(region, index, section);
         Ok(())
     }
-    pub fn finish(mut self, regions: &[Region]) -> Result<()> {
+    pub fn finish(mut self, regions: &[Region], defer: bool) -> Result<()> {
+        if defer {
+            return Ok(());
+        }
         if self.failures.is_empty() {
             return Ok(());
         }
@@ -168,4 +171,27 @@ pub fn needs_region(
         && output.flags & SHF_ALLOC != 0
         && !(output.flags & SHF_TLS != 0 && output.sh_type == SHT_NOBITS)
         && kept
+}
+
+/// RISC-V alignment/call relaxation can shrink a provisional MEMORY overflow.
+/// Reject exhaustion only after the final layout has applied its deletions.
+pub fn check_spent(regions: &[bald_layout_script_types::MemoryRegionUsage]) -> Result<()> {
+    let failures: Vec<_> = regions
+        .iter()
+        .filter(|r| r.used > r.length)
+        .map(|r| {
+            format!(
+                "region `{}` overflowed by {} bytes",
+                r.name,
+                r.used - r.length
+            )
+        })
+        .collect();
+    if !failures.is_empty() {
+        return Err(bald_error::invalid_invocation(format!(
+            "linker script: {}",
+            failures.join("\n")
+        )));
+    }
+    Ok(())
 }

@@ -17,9 +17,6 @@
 //! an address.
 //!
 use anyhow::{Result, anyhow};
-use bald_reloc_records::Relocations;
-use rayon::prelude::*;
-
 use bald_elf_abi::{Rela, Sym};
 use bald_elf_types::{
     R_RISCV_ALIGN, R_RISCV_CALL, R_RISCV_CALL_PLT, R_RISCV_HI20, R_RISCV_LO12_I, R_RISCV_LO12_S,
@@ -33,11 +30,12 @@ use bald_layout_placement::{DROPPED, Deletions, EH_FRAME_SEC, MERGE_SEC, Placeme
 use bald_layout_relax_drift::{Drift, reaches};
 use bald_layout_types::Layout;
 use bald_ragged_table::dense::DenseRange;
+use bald_reloc_records::Relocations;
 use bald_resolve_types::{Definition, Resolution};
 use bald_riscv_encoding::{is_pcrel_hi20, padding_alignment};
+use rayon::prelude::*;
 use rustc_hash::FxHashMap;
 use std::collections::hash_map::Entry;
-
 /// Is `relas[i]` immediately followed by an `R_RISCV_RELAX` at the same
 /// offset — i.e. did the assembler bless this relocation as relaxable?
 fn relaxable(relas: &Relocations<'_>, i: usize) -> bool {
@@ -45,12 +43,10 @@ fn relaxable(relas: &Relocations<'_>, i: usize) -> bool {
         .get(i + 1)
         .is_some_and(|n| n.rtype() == R_RISCV_RELAX && n.r_offset == relas.at(i).r_offset)
 }
-
 #[cold]
 fn padding_error(name: &str, offset: u64, reason: &str) -> anyhow::Error {
     anyhow!("{name}: R_RISCV_ALIGN at {offset:#x} has {reason} padding")
 }
-
 fn pcrel_low_label(
     rela: &Rela,
     (symbols, extended): (&[Sym], &[u32]),
@@ -74,7 +70,6 @@ fn pcrel_low_label(
         })
         .map(|label| label.st_value)
 }
-
 #[inline]
 fn absolute_or_tls(kind: u32) -> bool {
     matches!(
@@ -88,7 +83,6 @@ fn absolute_or_tls(kind: u32) -> bool {
             | R_RISCV_TPREL_LO12_S
     )
 }
-
 /// Section-local lookup for PC-relative gp relaxation. A low part names a
 /// label at its high instruction, rather than the high part's target symbol.
 /// Build this lazily: most sections have no gp-reachable PC-relative pairs.
@@ -99,20 +93,17 @@ struct PcRelPairs {
     lows: LabelIndex<u32>,
     extras: FxHashMap<u64, Vec<u32>>,
 }
-
 enum LabelIndex<T> {
     // Instructions can start on either halfword. Odd labels must not alias
     // a different valid key when offsets are normalized to halfwords.
     Dense(DenseRange<T>),
     Sparse(FxHashMap<u64, T>),
 }
-
 impl<T> Default for LabelIndex<T> {
     fn default() -> Self {
         Self::Sparse(FxHashMap::default())
     }
 }
-
 impl<T: Copy> LabelIndex<T> {
     fn with_bounds(first: u64, last: u64, aligned: bool, count: usize) -> Self {
         // Bound direct storage by membership, even for arbitrary input offsets.
@@ -129,7 +120,6 @@ impl<T: Copy> LabelIndex<T> {
                 Self::Dense,
             )
     }
-
     fn insert_first(&mut self, offset: u64, low: T) -> bool {
         match self {
             Self::Dense(entries) => {
@@ -150,7 +140,6 @@ impl<T: Copy> LabelIndex<T> {
             },
         }
     }
-
     #[inline]
     fn get(&self, offset: u64) -> Option<T> {
         match self {
@@ -695,20 +684,41 @@ impl Section<'_, '_, '_> {
             match rela.rtype() {
                 R_RISCV_CALL | R_RISCV_CALL_PLT if layout.relax && relaxable(relas, i) => {
                     let sym = SymbolId::from_u32(rela.sym()).index();
+                    let moving = self.movable(sym);
+                    let fixed = !moving
+                        && bald_layout_relax_drift::fixed_target(
+                            layout.files,
+                            layout.resolution,
+                            self.file_idx,
+                            sym,
+                        );
                     let plt = layout.plt.filter(|_| sym >= obj.first_global);
                     let Some(value) = plt
                         .and_then(|plt| plt(self.file_idx, sym - obj.first_global))
                         .or_else(|| {
-                            self.movable(sym)
-                                .then(|| values.get(sym).and_then(|value| value.get()))
+                            (moving || fixed)
+                                .then(|| {
+                                    if sym == 0 {
+                                        Some(0)
+                                    } else {
+                                        values.get(sym).and_then(|value| value.get())
+                                    }
+                                })
                                 .flatten()
                         })
                     else {
                         continue;
                     };
                     let target = (value as i64).wrapping_add(rela.r_addend) as u64;
-                    let Some(margin) = layout.drift.margin(layout.outsecs, self.osec, target)
-                    else {
+                    let Some(margin) = (if fixed {
+                        Some(
+                            layout
+                                .drift
+                                .fixed_margin(layout.outsecs, self.osec, base + off),
+                        )
+                    } else {
+                        layout.drift.margin(layout.outsecs, self.osec, target)
+                    }) else {
                         continue;
                     };
                     // Both ends where the unrelaxed layout has them: the

@@ -386,6 +386,39 @@ impl<'a, 'link> RelocationLayout<'a, 'link> {
             && resolution.globals[global.index()].is_unbound_weak()
     }
 
+    #[inline(always)]
+    pub fn weak_tls(
+        &self,
+        obj: &ObjectFile<'_>,
+        resolution: &Resolution<'_>,
+        symbol: InputSymbolId,
+    ) -> bool {
+        let Some(index) = symbol.sym.index().checked_sub(obj.first_global) else {
+            return false;
+        };
+        let global = resolution.file_globals[symbol.file.index()][index];
+        self.global_flags[global.index()]
+            & (bald_reloc_scan::GF_UNDEFINED_WEAK | bald_reloc_scan::GF_INTERPOSABLE)
+            == bald_reloc_scan::GF_UNDEFINED_WEAK
+            && resolution.globals[global.index()].is_unbound_weak()
+    }
+
+    /// TP itself is the LLD value of an unbound weak TLS symbol.
+    #[inline(always)]
+    pub fn tls_symbol(
+        &self,
+        obj: &ObjectFile<'_>,
+        resolution: &Resolution<'_>,
+        symbol: InputSymbolId,
+        value: i64,
+    ) -> i64 {
+        if value == 0 && self.lld && self.weak_tls(obj, resolution, symbol) {
+            self.tp_addr as i64
+        } else {
+            value
+        }
+    }
+
     /// The address of `symbol`'s GOT entry of one kind (allocated in scan).
     #[inline]
     pub fn got_slot(
