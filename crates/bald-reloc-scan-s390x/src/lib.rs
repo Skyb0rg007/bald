@@ -138,7 +138,7 @@ impl RelocScan for S390x {
             }
             R_390_GOTPC | R_390_GOTPCDBL => {}
             // The slot's absolute address: nothing relocates it.
-            R_390_TLS_IE32 | R_390_TLS_IE64 if pic => {
+            R_390_TLS_IE32 | R_390_TLS_IE64 if pic && !s.cx.common.lld => {
                 return Err(pic_error(
                     rtype_name,
                     s.cx.obj,
@@ -150,7 +150,16 @@ impl RelocScan for S390x {
             // Initial-exec: the TP offset from a GOT slot the loader
             // fills for a thread-local it places.
             R_390_TLS_GOTIE12 | R_390_TLS_GOTIE20 | R_390_TLS_GOTIE32 | R_390_TLS_GOTIE64
-            | R_390_TLS_IEENT | R_390_TLS_IE32 | R_390_TLS_IE64 => out.tp_offset(s),
+            | R_390_TLS_IEENT => out.tp_offset(s),
+            R_390_TLS_IE32 | R_390_TLS_IE64 => {
+                out.tp_offset(s);
+                if pic {
+                    out.absolute
+                        .push(bald_input_types::SectionRelocationId::from_usize_unchecked(
+                            s.shndx, s.index,
+                        ));
+                }
+            }
             R_390_TLS_GD32 | R_390_TLS_GD64 => {
                 out.general_dynamic(s);
             }

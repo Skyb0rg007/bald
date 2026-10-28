@@ -64,6 +64,7 @@ pub fn write_plt(
         rela_plt,
         header_size,
         got_addr,
+        ..
     } = sections;
     let base = plt.offset.get() as usize;
     let tail = plt.addr + PLT_TAIL;
@@ -156,7 +157,7 @@ pub fn thunk_code(addr: u64, target: u64, toc: u64) -> ([u8; 32], usize) {
         BCTR,
     ];
     let far = [w0, w1, w2, w3, w4, w5, MTCTR_R12, BCTR];
-    let words: &[u32] = if thunk_is_far(addr, target) {
+    let words: &[u32] = if thunk_is_far(addr, target) || !bald_elf_ppc64::fits_ha(v as i64) {
         &far
     } else {
         &near

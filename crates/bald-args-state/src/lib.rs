@@ -194,7 +194,11 @@ impl<'arg> InputState<'arg> {
             link_static: self.link_static,
             binary: self.binary_format,
             lazy: self.lazy_objects,
-            group: if self.in_group { self.groups } else { 0 },
+            group: if self.in_group || self.lazy_objects {
+                self.groups
+            } else {
+                0
+            },
         }
     }
 
@@ -289,6 +293,7 @@ pub struct ElfLayoutState {
     pub print_icf_sections: bool,
     pub keep_unique: Vec<String>,
     pub ignore_data_address_equality: bool,
+    pub ignore_function_address_equality: bool,
     pub spare_program_headers: Option<u64>,
     pub rosegment: bool,
     pub eh_frame_hdr: bool,
@@ -711,6 +716,7 @@ pub struct OptimizationState {
     pub big_endian: Option<bool>,
     /// `--be8` (true) / `--be32` (false): big-endian ARM's image form.
     pub arm_be8: Option<bool>,
+    pub power10_stubs: Option<bool>,
     pub emulation: Option<bald_elf_types::Arch>,
     pub osabi: Option<u8>,
     pub emulation_error: Option<String>,
@@ -728,7 +734,6 @@ pub struct OptimizationState {
     pub check_sections: bool,
     pub emit_relocs: bool,
 }
-
 impl Default for CommonState {
     fn default() -> Self {
         Self {
@@ -778,7 +783,6 @@ impl Default for CommonState {
         }
     }
 }
-
 impl Default for ElfLayoutState {
     fn default() -> Self {
         Self {
@@ -801,6 +805,7 @@ impl Default for ElfLayoutState {
             print_icf_sections: false,
             keep_unique: Vec::new(),
             ignore_data_address_equality: false,
+            ignore_function_address_equality: false,
             spare_program_headers: None,
             rosegment: true,
             eh_frame_hdr: false,
@@ -814,7 +819,6 @@ impl Default for ElfLayoutState {
         }
     }
 }
-
 impl Default for ElfLinkState {
     fn default() -> Self {
         Self {
@@ -854,7 +858,6 @@ impl Default for ElfLinkState {
         }
     }
 }
-
 impl Default for ElfDynamicState {
     fn default() -> Self {
         Self {
@@ -937,6 +940,7 @@ impl Default for OptimizationState {
             fix_cortex_a53_835769: false,
             big_endian: None,
             arm_be8: None,
+            power10_stubs: None,
             emulation: None,
             osabi: None,
             emulation_error: None,

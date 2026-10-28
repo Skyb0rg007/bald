@@ -598,7 +598,7 @@ pub fn prepare<'link>(
         + metadata.sframe.is_some() as u64
         + relro_phdr as u64
         + (arch.is_arm() && bald_arm_exidx::segment(&outsecs).is_some()) as u64
-        + dyn_info.is_some() as u64 + interp_phdr.is_some() as u64 + phdr as u64;
+        + dyn_info.as_ref().is_some_and(|d| outsecs[d.layout.dynamic_sec].size > 0) as u64 + interp_phdr.is_some() as u64 + phdr as u64;
     let mut extra_phdrs = opts
         .spare_program_headers
         .checked_add(fixed_extra_phdrs)
@@ -690,7 +690,11 @@ pub fn prepare<'link>(
                     script_dots: script_aux.dots(),
                     object_symbols: script_objsyms,
                     provided_symbols: &bald_layout_script_imports::provided(sc, resolution),
-                    base,
+                    base: if opts.lld && !sc.default_precedes {
+                        opts.image_base.unwrap_or(0)
+                    } else {
+                        base
+                    },
                     page,
                     segments: SegmentRules {
                         separate_code: (opts.control).script_separate_code(arch),

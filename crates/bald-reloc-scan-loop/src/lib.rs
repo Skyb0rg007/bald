@@ -371,35 +371,34 @@ impl Site<'_> {
         Ok((flags & GF_DYNAMIC != 0).then_some(g))
     }
 
-    /// A local-exec TLS reference in an executable: the thread-pointer
-    /// offset is a link-time constant only for the executable's own
-    /// thread-locals. One a shared library defines lives in a block the
-    /// loader places, which lld refuses to reach this way ("cannot be used
-    /// against symbol"), as GNU ld does.
+    /// Executable local-exec can bind its own TLS or a locally resolved weak.
+    /// LLD rejects loader-bound weak references in PIE; imported definitions
+    /// require a dynamic TLS access in either personality.
     #[inline(always)]
     pub fn local_exec(&self, name: fn(u32) -> String) -> Result<()> {
+        if self.cx.common.lld
+            && self.cx.common.pic
+            && !self.cx.shared
+            && self.interposable().is_some()
+        {
+            return Err(pic_error(
+                name,
+                self.cx.obj,
+                self.rtype(),
+                self.si(),
+                "cannot bind to a preemptible thread-local in a PIE",
+            ));
+        }
         match self.dso() {
-            Some(_) => Err(local_exec_error(name, self.cx.obj, self.rtype(), self.si())),
+            Some(_) => Err(bald_reloc_scan::local_exec_error(
+                name,
+                self.cx.obj,
+                self.rtype(),
+                self.si(),
+            )),
             None => Ok(()),
         }
     }
-}
-
-#[cold]
-#[inline(never)]
-fn local_exec_error(
-    name: fn(u32) -> String,
-    obj: &ObjectFile,
-    rtype: u32,
-    si: usize,
-) -> anyhow::Error {
-    bald_error::unsupported(format!(
-        "{}: relocation {} cannot be used against symbol '{}', which a shared library \
-         defines; recompile with -fPIC",
-        obj.name,
-        name(rtype),
-        bald_reloc_scan::symbol_name(obj, si),
-    ))
 }
 
 #[cold]

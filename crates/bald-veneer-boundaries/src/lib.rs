@@ -182,6 +182,10 @@ mod tests {
 
     fn view<'a, 'link>(placements: &'a [&'link mut [Placement]]) -> VeneerLayout<'a, 'link> {
         VeneerLayout {
+            ppc64_thunks: bald_elf_ppc64::ThunkPolicy {
+                toc: 0,
+                power10: true,
+            },
             outsecs: &[],
             placements,
             values: &[],

@@ -199,7 +199,7 @@ class Linking(unittest.TestCase):
         obj = self.obj('.text\n.abiversion 2\n.globl _start,callee\n'
                        '_start: .long 0x48000001\n.reloc _start,R_PPC64_REL24_NOTOC,callee\n'
                        'blr\n.type callee,@function\ncallee: nop\nnop\n.localentry callee,8\nblr\n', 'powerpc64le-linux-gnu')
-        image = self.link(obj)
+        image = self.link(obj, "--power10-stubs=yes")
         words = image.words()
         offset = words[0] & 0x03fffffc
         self.assertNotEqual(image.symbols['_start'] + offset, image.symbols['callee'])

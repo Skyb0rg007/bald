@@ -186,7 +186,7 @@ pub fn handle_z(diagnostics: &Diagnostics, kw: &str, z: &mut ZOptions, lld: bool
         "nocopyreloc" => z.flags.no_copy_reloc = true,
         // Dynamic relocations are already combined, with RELATIVE entries
         // first; leaving them unsorted would only make the loader slower.
-        "combreloc" | "nocombreloc" => {}
+        "combreloc" | "nocombreloc" => z.flags.no_combreloc = kw == "nocombreloc",
         "nosectionheader" => z.no_section_headers = true,
         "sectionheader" => z.no_section_headers = false,
         s if s.starts_with("max-page-size=") => {
@@ -471,21 +471,23 @@ pub fn parse_macho_platform(platform: &str) -> Result<u32> {
     if let Ok(number @ 1..=12) = platform.parse::<u32>() {
         return Ok(number);
     }
-    Ok(match platform.to_ascii_lowercase().replace(' ', "-").as_str() {
-        "macos" => 1,
-        "ios" => 2,
-        "tvos" => 3,
-        "watchos" => 4,
-        "bridgeos" => 5,
-        "maccatalyst" | "mac-catalyst" | "ios-macabi" => 6,
-        "iossimulator" | "ios-simulator" => 7,
-        "tvossimulator" | "tvos-simulator" => 8,
-        "watchossimulator" | "watchos-simulator" => 9,
-        "driverkit" => 10,
-        "xros" | "visionos" => 11,
-        "xrsimulator" | "xros-simulator" | "visionos-simulator" => 12,
-        other => bail!("unknown Mach-O platform {other:?}"),
-    })
+    Ok(
+        match platform.to_ascii_lowercase().replace(' ', "-").as_str() {
+            "macos" => 1,
+            "ios" => 2,
+            "tvos" => 3,
+            "watchos" => 4,
+            "bridgeos" => 5,
+            "maccatalyst" | "mac-catalyst" | "ios-macabi" => 6,
+            "iossimulator" | "ios-simulator" => 7,
+            "tvossimulator" | "tvos-simulator" => 8,
+            "watchossimulator" | "watchos-simulator" => 9,
+            "driverkit" => 10,
+            "xros" | "visionos" => 11,
+            "xrsimulator" | "xros-simulator" | "visionos-simulator" => 12,
+            other => bail!("unknown Mach-O platform {other:?}"),
+        },
+    )
 }
 
 pub fn expand_sysroot_path(path: &Path, sysroot: Option<&Path>) -> PathBuf {
@@ -886,4 +888,20 @@ pub fn print_text(request: PrintRequest) -> String {
         PrintRequest::Sysroot(path) => path.display().to_string(),
     };
     format!("{text}\n")
+}
+
+/// GNU and LLD Power10 stub ISA choice; None outside this option family.
+pub fn power10_stubs(arg: &str) -> anyhow::Result<Option<Option<bool>>> {
+    let mode = match arg {
+        "--power10-stubs" => Some(true),
+        "--no-power10-stubs" => Some(false),
+        _ => match arg.strip_prefix("--power10-stubs=") {
+            Some("yes") => Some(true),
+            Some("no") => Some(false),
+            Some("auto") => None,
+            Some(value) => anyhow::bail!("unknown --power10-stubs value: {value}"),
+            None => return Ok(None),
+        },
+    };
+    Ok(Some(mode))
 }

@@ -34,6 +34,7 @@ pub struct FinishOptions<'a> {
     pub osabi: u8,
     pub x86_call_nop: bald_args_elf::CallNop,
     pub x86_relax: bool,
+    pub ppc64_power10_stubs: bool,
     pub lld: bool,
     pub arm: bald_args_elf::ArmOptions,
     pub no_section_headers: bool,
@@ -246,7 +247,7 @@ pub fn finish<'link>(inputs: FinishInputs<'_, 'link>) -> Result<Layout<'link>> {
             output_machine: opts.output_machine,
             // GNU ld states the float ABI the merged attributes describe.
             e_flags: match (arch, &metadata.riscv_attributes) {
-                (Arch::Arm | Arch::ArmBe, Some(attributes)) => {
+                (Arch::Arm | Arch::ArmBe, Some(attributes)) if !opts.lld => {
                     let big = arch.big_endian();
                     bald_arm_attributes::output_eflags(opts.e_flags, &attributes.value, big)?
                 }
@@ -255,6 +256,7 @@ pub fn finish<'link>(inputs: FinishInputs<'_, 'link>) -> Result<Layout<'link>> {
             osabi: opts.osabi,
             x86_call_nop: opts.x86_call_nop,
             x86_relax: opts.x86_relax,
+            ppc64_power10_stubs: opts.ppc64_power10_stubs,
             lld: opts.lld,
             arm: opts.arm,
             arm_cpu_arch: match (arch, &metadata.riscv_attributes) {

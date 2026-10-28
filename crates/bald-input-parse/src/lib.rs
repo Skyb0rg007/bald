@@ -58,6 +58,7 @@ fn section_name_is_lazy(sh_type: u32) -> bool {
 /// linker plugin instead of linking them.
 #[derive(Clone, Copy)]
 struct ParseOptions<'link> {
+    lld: bool,
     cache: CacheRecorder<'link>,
     probe_lto: bool,
     allow_slim_lto: bool,
@@ -305,7 +306,7 @@ fn bad_section_header(name: &str, i: usize, shdr: &Shdr, names: usize) -> anyhow
     }
 }
 
-fn parse_symbol_tables<'link>(
+fn parse_symbol_tables<'link, const LLD: bool>(
     storage: &'link LinkStorage,
     name: &str,
     headers: Headers<'link>,
@@ -374,6 +375,9 @@ fn parse_symbol_tables<'link>(
         // Prove both compact indices in one pass. Name access and placement
         // lookup downstream can then remain branch-free.
         for (i, symbol) in symbols.iter().enumerate() {
+            if LLD {
+                bald_input_policy::symbol(name, symbol)?;
+            }
             has_ifunc |= symbol.sym_type() == bald_elf_types::STT_GNU_IFUNC;
             if symbol.st_name as usize >= strtab.len() {
                 let offset = symbol.st_name;
@@ -412,7 +416,12 @@ fn parse_symbol_tables<'link>(
                 {
                     bald_parallel_write::prefetch_read(shdr);
                 }
-                has_merge_symbol = names_merge_bytes(headers, symbol, shndx_ext.get(i), strtab);
+                has_merge_symbol = bald_input_policy::names_merge_bytes(
+                    headers.sections,
+                    symbol,
+                    shndx_ext.get(i),
+                    strtab,
+                );
             }
         }
     }
@@ -424,29 +433,6 @@ fn parse_symbol_tables<'link>(
         has_ifunc,
         has_merge_symbol,
     })
-}
-
-/// Whether `symbol` is defined in an allocated SHF_MERGE section under a
-/// name the output keeps: neither an empty nor a `.L` local.
-fn names_merge_bytes(headers: Headers<'_>, symbol: &Sym, ext: Option<&u32>, strtab: &[u8]) -> bool {
-    let st_shndx = symbol.st_shndx;
-    let shndx = match st_shndx {
-        SHN_XINDEX => ext.map_or(usize::MAX, |&index| index as usize),
-        SHN_UNDEF => return false,
-        index if index >= SHN_LORESERVE => return false,
-        index => index as usize,
-    };
-    let merge = bald_elf_types::SHF_MERGE | bald_elf_types::SHF_ALLOC;
-    if headers
-        .sections
-        .get(shndx)
-        .is_none_or(|section| section.sh_flags & merge != merge)
-    {
-        return false;
-    }
-    let name = &strtab[symbol.st_name as usize..];
-    let local = symbol.binding() == bald_elf_types::STB_LOCAL;
-    !(local && (name.first().is_none_or(|&byte| byte == 0) || name.starts_with(b".L")))
 }
 
 fn reject_slim_lto(
@@ -763,7 +749,14 @@ fn object_parse_impl<'link>(
     let Some(scan) = scan_sections(name, headers, options)? else {
         return Ok(ObjectParse::Lto);
     };
-    let symbols = parse_symbol_tables(storage, name, headers, &scan)?;
+    if options.lld && scan.symtab.is_none() {
+        bald_input_policy::missing_symtab(name, headers.sections)?;
+    }
+    let symbols = if options.lld {
+        parse_symbol_tables::<true>(storage, name, headers, &scan)
+    } else {
+        parse_symbol_tables::<false>(storage, name, headers, &scan)
+    }?;
     reject_slim_lto(name, symbols, scan.has_lto, options.allow_slim_lto)?;
     let bald_input_relocations::Parsed {
         relas,
@@ -814,6 +807,14 @@ fn object_parse_impl<'link>(
     {
         *class = SectionClass::of(shdr);
         may_have_link_order |= shdr.sh_flags & bald_elf_types::SHF_LINK_ORDER != 0;
+        if options.lld
+            && shdr.sh_flags & bald_elf_types::SHF_LINK_ORDER != 0
+            && shdr.sh_link as usize >= headers.sections.len()
+        {
+            bail!("{name}: SHF_LINK_ORDER section has invalid sh_link {}", {
+                shdr.sh_link
+            });
+        }
         if gc_names && class.alloc() {
             let start = shdr.sh_name as usize;
             let name = length
@@ -909,6 +910,7 @@ pub fn parse_object_or_lto<'link>(
         return Ok(None);
     }
     let options = ParseOptions {
+        lld: storage.lld_input_validation(),
         cache: cache_session,
         probe_lto: true,
         allow_slim_lto: false,
@@ -923,9 +925,8 @@ pub fn parse_object_or_lto<'link>(
     })
 }
 
-/// Fully parse an object. A 2-aligned archive member is not copied whole:
-/// parse borrows the bulk section content in place and aligns only the small
-/// structural tables (headers/symbols/relocations) via `aligned_slice`.
+/// Borrow object content in place, including 2-aligned archive members;
+/// align only structural tables via `aligned_slice`.
 pub fn parse_object<'link>(
     storage: &'link LinkStorage,
     name: &'link str,
@@ -951,6 +952,7 @@ fn parse_non_lto<'link>(
         )));
     }
     let options = ParseOptions {
+        lld: storage.lld_input_validation(),
         cache: CacheRecorder::disabled(),
         probe_lto: false,
         allow_slim_lto: false,
@@ -972,6 +974,7 @@ pub fn parse_relocatable_lto_object<'link>(
     data: &'link [u8],
 ) -> Result<&'link mut ObjectFile<'link>> {
     let options = ParseOptions {
+        lld: storage.lld_input_validation(),
         cache: CacheRecorder::disabled(),
         probe_lto: false,
         allow_slim_lto: true,

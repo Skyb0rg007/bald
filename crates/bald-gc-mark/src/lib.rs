@@ -727,6 +727,7 @@ fn link_order_edges(files: &[FileRef]) -> Vec<ArmedFdeGroup> {
 
 /// Inputs used to apply final-resolution roots and sweep the compact mark.
 pub struct GcInputs<'a, 'link> {
+    pub lld: bool,
     pub files: &'a [FileRef<'link>],
     pub resolution: &'a Resolution<'link>,
     pub discarded: &'a mut [Option<Vec<bool>>],
@@ -780,6 +781,7 @@ pub fn gc_finish<'link>(
     inputs: GcInputs<'_, 'link>,
 ) -> Option<Vec<MergeRoot>> {
     let GcInputs {
+        lld,
         files,
         resolution,
         discarded,
@@ -798,7 +800,8 @@ pub fn gc_finish<'link>(
     // where they are exported, outright, as GNU ld keeps an export's section.
     // Disabling implicit marker edges does not disable explicit -u roots.
     let start_stop =
-        (!start_stop_gc || !undefined.is_empty()).then(|| StartStop::new(files, resolution));
+        (!start_stop_gc || !undefined.is_empty() || !resolution.start_stop_defined.is_empty())
+            .then(|| StartStop::new(files, resolution, script));
     let start_stop = start_stop.filter(|markers| !markers.is_empty());
     let mut late_roots: Vec<InputSectionId> = if keep_exported {
         exported_section_roots(files, resolution, version_script)
@@ -812,7 +815,28 @@ pub fn gc_finish<'link>(
     if let Some(sc) = script {
         late_roots.extend(script_keep_roots(files, sc));
     }
+    if lld {
+        for (fi, obj) in files
+            .iter()
+            .enumerate()
+            .filter(|(_, obj)| obj.section_features.has_libc_atexit())
+        {
+            for (si, section) in obj.sections.iter().enumerate() {
+                if section.sh_flags & bald_elf_types::SHF_ALLOC != 0
+                    && obj.section_name(section) == b"__libc_atexit"
+                {
+                    late_roots.push(InputSectionId::new(
+                        FileId::from_usize_unchecked(fi),
+                        SectionId::from_usize_unchecked(si),
+                    ));
+                }
+            }
+        }
+    }
     let mut start_stop_edges = None;
+    let mut whole_marker_targets = Vec::new();
+    let marker_root_start = late_roots.len();
+    let mut marker_references = Vec::new();
     if let Some(markers) = &start_stop
         && !start_stop_gc
         && !if keep_exported {
@@ -830,7 +854,8 @@ pub fn gc_finish<'link>(
             starts.push(group.lsdas.len() as u32);
             group.lsdas.extend(targets);
         }
-        for (func, name) in markers.referrers(files, resolution, &early.pre) {
+        marker_references = markers.referrers(files, resolution, &early.pre);
+        for &(func, name) in &marker_references {
             let name = name as usize;
             group.fdes.push(Fde {
                 func,
@@ -840,6 +865,7 @@ pub fn gc_finish<'link>(
         }
         start_stop_edges = Some(group);
     }
+    whole_marker_targets.extend_from_slice(&late_roots[marker_root_start..]);
     // The entry may have been defined by the finish tail (e.g. a --defsym
     // alias copying a section definition) — cheap to re-check.
     // -u/--undefined/--require-defined is both an archive-extraction request
@@ -860,6 +886,7 @@ pub fn gc_finish<'link>(
             && let Some(at) = resolution.lookup_idx(name).and_then(|g| markers.marker(g))
         {
             late_roots.extend(&markers.targets[at as usize]);
+            whole_marker_targets.extend(&markers.targets[at as usize]);
         }
     }
     let GcEarly {
@@ -887,5 +914,44 @@ pub fn gc_finish<'link>(
         fde_fixpoint(graph, &live, &fdes, &mut worklist);
     }
     sweep_pre(&pre, &live, files, discarded);
-    Some(merge_roots_from_pre(&pre, discarded))
+    bald_gc_state::sweep_link_order(files, discarded);
+    let mut roots = merge_roots_from_pre(&pre, discarded);
+    if let Some(markers) = &start_stop {
+        for section in markers.targets.iter().flatten().copied() {
+            if files[section.file().index()].sec_class[section.section().index()].merge()
+                && !live.get(section)
+                && !roots.iter().any(|root| {
+                    root.file == section.file() && root.target_section == section.section()
+                })
+            {
+                let fi = section.file().index();
+                discarded[fi].get_or_insert_with(|| vec![false; files[fi].sections.len()])
+                    [section.section().index()] = true;
+            }
+        }
+    }
+    if let Some(markers) = &start_stop {
+        for (source, name) in marker_references {
+            if !discarded[source.file().index()]
+                .as_ref()
+                .is_some_and(|mask| mask[source.section().index()])
+            {
+                whole_marker_targets.extend(&markers.targets[name as usize]);
+            }
+        }
+    }
+    whole_marker_targets.sort_unstable();
+    whole_marker_targets.dedup();
+    roots.extend(
+        whole_marker_targets
+            .into_iter()
+            .filter(|_| !lld)
+            .filter(|section| {
+                files[section.file().index()].sections[section.section().index()].sh_flags
+                    & bald_elf_types::SHF_MERGE
+                    != 0
+            })
+            .map(MergeRoot::whole),
+    );
+    Some(roots)
 }

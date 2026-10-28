@@ -223,6 +223,7 @@ pub fn layout(
         sections.first().map(|&(_, s)| &outsecs[s])
     };
     let mut headers_in_first = !policy.headerless
+        && (declared || policy.rules.paging == Paging::Demand)
         && first.is_some_and(|o| {
             o.lma.get() & (page - 1) >= headers_size
                 || (policy.load_headers && o.lma.get() >= headers_size && o.addr >= headers_size)

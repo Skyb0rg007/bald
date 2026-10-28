@@ -4,13 +4,13 @@ use rustc_hash::FxHashMap;
 
 type Data<'a> = FxHashMap<(usize, usize), Option<&'a str>>;
 
-pub(super) struct Origins<'a> {
+pub struct Origins<'a> {
     paths: FxHashMap<&'a str, &'a Note<'a>>,
     notes: &'a [Note<'a>],
     data: std::cell::OnceCell<Data<'a>>,
 }
 impl<'a> Origins<'a> {
-    pub(super) fn new(notes: &'a [Note<'a>]) -> Self {
+    pub fn new(notes: &'a [Note<'a>]) -> Self {
         Self {
             paths: notes
                 .iter()
@@ -37,7 +37,7 @@ impl<'a> Origins<'a> {
             data
         })
     }
-    pub(super) fn get<'b>(
+    pub fn get<'b>(
         &'b self,
         path: &'b str,
         member: &'b str,

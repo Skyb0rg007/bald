@@ -133,6 +133,9 @@ pub(super) fn apply_arm<const BE: bool>(dst: &mut [u8], input: ApplyInput<'_, '_
     }
     let undef_weak =
         s == 0 && global.is_some_and(|global| resolution.globals[global.index()].is_unbound_weak());
+    if layout.lld && undef_weak {
+        s = bald_output_apply_arm::relative_weak_value(rtype, s, place);
+    }
     // A place has no Thumb bit: a local, or a global defined in an object,
     // that is no function or IFUNC (lld: "interworking not performed").
     let place_symbol = match global.map(|global| &resolution.globals[global.index()].def) {

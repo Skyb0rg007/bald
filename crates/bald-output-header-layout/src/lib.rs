@@ -20,7 +20,8 @@ pub fn of<'a>(layout: &'a Layout<'_>) -> ElfHeaderLayout<'a> {
             .as_ref()
             .map(|dynamic| DynamicHeaderSections {
                 interp: layout.synthetic.interp_phdr,
-                dynamic: Some(dynamic.layout.dynamic_sec),
+                dynamic: (layout.sections.outsecs[dynamic.layout.dynamic_sec].size > 0)
+                    .then_some(dynamic.layout.dynamic_sec),
             })
             .or_else(|| {
                 layout

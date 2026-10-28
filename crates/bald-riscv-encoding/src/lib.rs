@@ -79,6 +79,41 @@ pub fn set_rvc_jump(insn: u32, v: i64) -> u32 {
     (insn & 0xe003) | (field << 2)
 }
 
+/// A signed displacement in [-2^bits, 2^bits), with its low bit implicit.
+/// Biasing the signed interval lets one mask check both overflow and alignment.
+#[inline(always)]
+pub fn fits_branch(value: i64, bits: u32) -> bool {
+    (value.wrapping_add(1 << bits) as u64) & !((1u64 << (bits + 1)) - 2) == 0
+}
+
+/// B-type conditional branch: 13-bit signed, even, split across the word.
+pub fn set_branch(insn: u32, v: i64) -> u32 {
+    let i = v as u32;
+    let b12 = (i >> 12) & 1;
+    let b11 = (i >> 11) & 1;
+    let b10_5 = (i >> 5) & 0x3f;
+    let b4_1 = (i >> 1) & 0xf;
+    (insn & 0x01ff_f07f) | (b12 << 31) | (b10_5 << 25) | (b4_1 << 8) | (b11 << 7)
+}
+/// J-type jump (jal): 21-bit signed, even.
+pub fn set_jal(insn: u32, v: i64) -> u32 {
+    let i = v as u32;
+    let b20 = (i >> 20) & 1;
+    let b19_12 = (i >> 12) & 0xff;
+    let b11 = (i >> 11) & 1;
+    let b10_1 = (i >> 1) & 0x3ff;
+    (insn & 0x0000_0fff) | (b20 << 31) | (b10_1 << 21) | (b11 << 20) | (b19_12 << 12)
+}
+
+/// Put the 12-bit low part of `v` into an S-type instruction (store).
+#[inline(always)]
+pub const fn patch_lo12_s(insn: u32, v: i64) -> u32 {
+    let lo = (v as u32) & 0xfff;
+    let imm11_5 = (lo >> 5) & 0x7f;
+    let imm4_0 = lo & 0x1f;
+    (insn & 0x01ff_f07f) | (imm11_5 << 25) | (imm4_0 << 7)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

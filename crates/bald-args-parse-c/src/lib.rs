@@ -24,10 +24,7 @@ use bald_args_values::{
     push_defsym, set_build_id,
 };
 
-/// GNU ld's PowerPC options: those that tune stub layout, name symbols, or
-/// turn optimizations bald does not do (or need not do) on or off are
-/// accepted and change nothing; those that ask for code bald's stubs do not
-/// have are refused. `Ok(false)` for any other option.
+/// GNU PowerPC tuning options; unsupported stub contracts are refused.
 fn powerpc_option(arg: &str) -> Result<bool> {
     match arg {
         "--plt-align"
@@ -56,10 +53,8 @@ fn powerpc_option(arg: &str) -> Result<bool> {
         | "--no-text-reorder"
         | "--save-restore-funcs"
         | "--emit-stub-syms"
-        | "--no-emit-stub-syms"
-        | "--power10-stubs"
-        | "--no-power10-stubs" => Ok(true),
-        s if s.starts_with("--plt-align=") || s.starts_with("--power10-stubs=") => Ok(true),
+        | "--no-emit-stub-syms" => Ok(true),
+        s if s.starts_with("--plt-align=") => Ok(true),
         "--plt-static-chain" => bail!(
             "--plt-static-chain is not implemented: bald's PowerPC PLT stubs do not \
              load r11, the static chain"
@@ -138,6 +133,10 @@ pub fn handle<'arg, I: Iterator<Item = &'arg str>>(
             elf_link: &mut *state.elf_link,
         },
     )? {
+        return Ok(true);
+    }
+    if let Some(mode) = bald_args_values::power10_stubs(arg)? {
+        state.optimization.power10_stubs = mode;
         return Ok(true);
     }
     if compat::handle(arg)? {

@@ -196,15 +196,7 @@ impl RelocScan for Ppc32 {
                 ));
             }
             R_PPC_TPREL16 | R_PPC_TPREL16_LO | R_PPC_TPREL16_HI | R_PPC_TPREL16_HA => {
-                if s.interposable().is_some() {
-                    return Err(pic_error(
-                        name,
-                        obj,
-                        rtype,
-                        s.si(),
-                        "cannot reach a thread-local another module defines",
-                    ));
-                }
+                s.local_exec(name)?
             }
             R_PPC_DTPREL16 | R_PPC_DTPREL16_LO | R_PPC_DTPREL16_HI | R_PPC_DTPREL16_HA => {}
             R_PPC_DTPREL32 if s.cx.common.lld => {
@@ -228,7 +220,8 @@ impl RelocScan for Ppc32 {
             // Words an executable fills itself, as GNU ld does: lld has no
             // such relocations.
             R_PPC_DTPMOD32 if !shared && !s.cx.common.lld => {
-                if s.interposable().is_some() {
+                if s.interposable().is_some() && s.flags() & bald_reloc_scan::GF_UNDEFINED_WEAK == 0
+                {
                     return Err(pic_error(
                         name,
                         obj,

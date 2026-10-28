@@ -499,7 +499,9 @@ fn check_pages(
     for pair in loads.windows(2) {
         let (low, high) = (pair[0], pair[1]);
         let low_end = align_up(low.vaddr.saturating_add(low.memsz), page);
-        if high.vaddr & !(page - 1) < low_end {
+        if high.vaddr & !(page - 1) < low_end
+            && low.offset.wrapping_sub(low.vaddr) != high.offset.wrapping_sub(high.vaddr)
+        {
             let name = |seg: &Segment| {
                 String::from_utf8_lossy(&outsecs[order[seg.first].index()].name).into_owned()
             };

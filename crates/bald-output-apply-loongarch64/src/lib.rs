@@ -260,6 +260,7 @@ pub fn apply_section<'link>(
 ) -> Result<()> {
     let file = job.section.file();
     let shndx = job.section.section().index();
+    let debug_tombstones = bald_output_debug_relocs::Tombstones::new(obj, layout, job);
     let relas = obj.relas_scratch(shndx)?;
     let relas = &relas.view();
     let values = &layout.values[file.index()];
@@ -380,6 +381,12 @@ pub fn apply_section<'link>(
                 dst.len()
             );
         }
+        if let Some(debug) = &debug_tombstones
+            && let Some(value) = debug.value(obj, layout, resolution, job, sym)
+            && debug.write(rtype, dst, off, value)?
+        {
+            continue;
+        }
         let p = job.addr.wrapping_add(mapped);
         let esym = &obj.symbols[sym];
         let weak_undef = || {
@@ -400,6 +407,16 @@ pub fn apply_section<'link>(
         // Only locally bound weak TLS has no block. Loader-bound accesses
         // still need both halves patched to their allocated GOT slot.
         if esym.sym_type() == STT_TLS
+            && matches!(
+                rtype,
+                R_LARCH_TLS_LE_HI20
+                    | R_LARCH_TLS_LE_LO12
+                    | R_LARCH_TLS_LE64_LO20
+                    | R_LARCH_TLS_LE64_HI12
+                    | R_LARCH_TLS_LE_HI20_R
+                    | R_LARCH_TLS_LE_LO12_R
+                    | R_LARCH_TLS_LE_ADD_R
+            )
             && values[sym].get() == Some(0)
             && weak_undef()
             && !layout.tls_loader_bound(
@@ -473,6 +490,7 @@ pub fn apply_section<'link>(
         ) {
             let target = calls.address(sym, sa, a);
             let d = target.wrapping_sub(p) as i64;
+            let d = if obj.elf32 { i64::from(d as i32) } else { d };
             let in_range = match rtype {
                 R_LARCH_B16 => fits(d, 18),
                 R_LARCH_B21 => fits(d, 23),
@@ -647,7 +665,11 @@ pub fn apply_section<'link>(
                         i - 1,
                         obj.section_bytes(shndx)?,
                     )
-                    && let Ok(offset) = i32::try_from(sa.wrapping_sub(tp) as i64)
+                    && let Ok(offset) = i32::try_from(if weak_undef() {
+                        a
+                    } else {
+                        sa.wrapping_sub(tp) as i64
+                    })
                     && off + 8 <= dst.len() =>
             {
                 let offset = offset as u32;

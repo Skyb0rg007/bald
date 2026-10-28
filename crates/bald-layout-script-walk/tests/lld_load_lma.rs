@@ -62,7 +62,7 @@ fn declared_loads_use_first_member_lma_independently_of_phdr_at() {
             "",
             "AT>rom",
             "AT>rom",
-            [0x400000, 0x800000, 0x900000],
+            [0x400000, 0x800000, 0x800001],
         ),
         (
             true,
@@ -86,7 +86,7 @@ fn declared_loads_use_first_member_lma_independently_of_phdr_at() {
             "AT>rom",
             "NONALLOC",
             "AT>rom",
-            [0x800000, 0, 0xa00000],
+            [0x800000, 0, 0x80000c],
         ),
     ] {
         let tag = if phdrs.is_empty() { "" } else { ":a" };

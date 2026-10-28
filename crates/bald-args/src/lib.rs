@@ -434,8 +434,8 @@ fn finalize_state(diagnostics: &Diagnostics, state: &mut ParseState<'_>) -> Resu
     state.take_script_entry();
     if !state.elf_dynamic.version_text.is_empty() {
         state.elf_dynamic.version_script = Some(
-            bald_version_script::VersionScript::parse_bytes_with(
-                &state.elf_dynamic.version_text.join(b"\n".as_slice()),
+            bald_args_implicit_directives::version_files(
+                &state.elf_dynamic.version_text,
                 state.common.lld,
             )
             .context("version script")?,

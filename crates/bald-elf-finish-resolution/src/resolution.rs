@@ -35,6 +35,7 @@ pub struct ResolveOptions<'a> {
 
 #[derive(Clone, Copy)]
 pub struct GcOptions<'a> {
+    pub lld: bool,
     pub enabled: bool,
     pub entry: &'a [u8],
     pub keep_exported: bool,
@@ -153,7 +154,10 @@ pub fn run<'link>(
             .order_symbols()
             .map(|name| (name.as_bytes(), false, false)),
     );
-    let script_reads = resolve.script.map(script_reads).unwrap_or_default();
+    let mut script_reads = resolve.script.map(script_reads).unwrap_or_default();
+    if !resolve.symbols.ld_lld {
+        script_reads.always.push(gc.entry);
+    }
     let finish =
         |mid: bald_resolve_shards::ResolveMid<'link>| -> Result<resolve_types::Resolution<'link>> {
             let rejected = resolve
@@ -174,6 +178,7 @@ pub fn run<'link>(
                     allocate_common: resolve.allocate_common,
                     defsyms: resolve.defsyms,
                     defsym_aliases: resolve.defsym_aliases,
+                    wrap: resolve.wrap,
                     undefined,
                     no_undefined: resolve.no_undefined,
                     unresolved: resolve.unresolved,
@@ -214,13 +219,18 @@ pub fn run<'link>(
             }
             Ok(result)
         };
+    let symbol_discarded = (!resolve.relocatable)
+        .then(|| {
+            bald_elf_section_edits::symbol_discard_masks(files, &discarded, resolve.symbols.ld_lld)
+        })
+        .flatten();
     let (resolve_arm, pre_core) = bald_join::join(
         rayon::current_num_threads() == 1,
         || -> anyhow::Result<ResolveArm<'link>> {
             let mid = bald_resolve_shards::resolve_mid(
                 input_context.storage(),
                 files,
-                &discarded,
+                symbol_discarded.as_deref().unwrap_or(&discarded),
                 phase1,
                 bald_resolve_shards::ResolvePolicy {
                     allow_multiple_def: resolve.allow_multiple_definitions,
@@ -580,6 +590,7 @@ fn gc_inputs<'a, 'link>(
     dynamic_globals: &'a [Option<bald_input_types::GlobalId>],
 ) -> bald_gc_mark::GcInputs<'a, 'link> {
     bald_gc_mark::GcInputs {
+        lld: options.lld,
         files,
         resolution,
         discarded,

@@ -158,12 +158,12 @@ fn candidates<'a, 'link: 'a>(
 
 /// Define (and export) DSO-referenced section markers even if no object
 /// refers to them, as GNU ld and lld do.
-pub fn dso_markers<'a, 'link: 'a, T: 'a>(
+pub fn dso_markers<'a, 'link: 'a>(
     files: &[FileRef<'link>],
-    references: impl Iterator<Item = &'a (&'link [u8], T)>,
+    references: impl Iterator<Item = &'link [u8]>,
 ) -> Vec<&'link [u8]> {
     let mut markers: Vec<(&[u8], &[u8])> = references
-        .filter_map(|&(name, _)| Some((name, start_stop_target(name)?)))
+        .filter_map(|name| Some((name, start_stop_target(name)?)))
         .collect();
     if !markers.is_empty() {
         let requested: Vec<_> = markers.iter().map(|(_, section)| *section).collect();

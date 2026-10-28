@@ -33,6 +33,7 @@ pub struct ResolveInputs<'a, 'link> {
     pub defsyms: &'a [(String, u64)],
     pub defsym_aliases: &'a [(String, String)],
     pub undefined: &'a [bald_script_name::Name],
+    pub wrap: &'a [String],
     pub no_undefined: bool,
     pub unresolved: Unresolved,
     pub undef_action: UndefAction,
@@ -60,6 +61,7 @@ struct ExplicitDefinitionInputs<'a, 'link> {
     script_reads: &'a ScriptReads<'a>,
     undefined: &'a [bald_script_name::Name],
     version_nodes: &'a [bald_version_script::VersionNode],
+    marker_visibility: Option<u8>,
 }
 /// Script expression reads are references that take up `PROVIDE` definitions.
 #[derive(Default)]
@@ -261,14 +263,31 @@ fn inject_explicit_definitions<'link>(
                 *version_name = true;
             }
         }
+        // -u/--require-defined is a strong reference in its own right.
+        for name in inputs.undefined {
+            let name = arena.aligned_copy(name.as_bytes());
+            let index = intern_extra(shards, globals, name_hash_keys, name);
+            let global = &mut globals[index.index()];
+            if global.strong_ref.is_none() {
+                global.strong_ref = Some(StrongReference::Forced);
+            }
+            if global.rank == RANK_UNDEF {
+                // A command-line requirement survives collection of every object section that happened to reference the same name.
+                global.strong_ref = Some(StrongReference::Forced);
+            }
+        }
         let mut taken = FxHashSet::default();
         for &(name, provide, _hidden) in inputs.script_symbols {
             if provide {
                 if lookup_gidx(shards, name_hash_keys, name).is_none()
-                    && inputs
-                        .dsos
-                        .iter()
-                        .any(|d| d.strong_undefs.iter().any(|(n, _)| *n == name))
+                    && inputs.dsos.iter().any(|d| {
+                        d.defs.contains_key(name)
+                            || d.refs.iter().any(|r| {
+                                r.kind != bald_dynamic::DsoRefKind::Needed
+                                    && !r.versioned
+                                    && r.name == name
+                            })
+                    })
                 {
                     intern_extra(shards, globals, name_hash_keys, arena.aligned_copy(name));
                 }
@@ -279,6 +298,12 @@ fn inject_explicit_definitions<'link>(
                 if global.rank == RANK_UNDEF {
                     global.def = Definition::LinkerDefined;
                     global.rank = RANK_STRONG;
+                    if start_stop_target(name).is_some()
+                        && let Some(visibility) = inputs.marker_visibility
+                        && global.visibility == 0
+                    {
+                        global.visibility = visibility;
+                    }
                     taken.insert(name);
                 }
             } else {
@@ -340,19 +365,6 @@ fn inject_explicit_definitions<'link>(
                 } else {
                     (*visibility).min(2)
                 };
-            }
-        }
-        // -u/--require-defined is a strong reference in its own right.
-        for name in inputs.undefined {
-            let name = arena.aligned_copy(name.as_bytes());
-            let index = intern_extra(shards, globals, name_hash_keys, name);
-            let global = &mut globals[index.index()];
-            if global.strong_ref.is_none() {
-                global.strong_ref = Some(StrongReference::Forced);
-            }
-            if global.rank == RANK_UNDEF {
-                // A command-line requirement survives collection of every object section that happened to reference the same name.
-                global.strong_ref = Some(StrongReference::Forced);
             }
         }
     });
@@ -618,7 +630,7 @@ fn diagnose_undefined<'link>(
         };
         if matches!(reference, StrongReference::File(_))
             && !referenced.contains_key(&index)
-            && (visibility == 0 || discarded_references.contains(&index))
+            && (visibility == 0 || inputs.ld_lld || discarded_references.contains(&index))
         {
             strong_dynamic_references
                 .extend(matches!(global.def, Definition::WeakUndef).then_some(index));
@@ -696,6 +708,7 @@ pub fn resolve_finish<'link>(
         defsyms,
         defsym_aliases,
         undefined: undefined_names,
+        wrap,
         no_undefined,
         unresolved,
         undef_action,
@@ -750,6 +763,9 @@ pub fn resolve_finish<'link>(
         mut tls_candidates,
     } = merge_mid(mid, spare)?;
     let merged_len = globals.len();
+    if symbols.ld_lld {
+        bald_resolve_wrappers::intern(storage, name_hash_keys, &mut shards, &mut globals, wrap);
+    }
     // Explicit definitions and versioned input names need version folding.
     let may_version = !defsyms.is_empty()
         || !just_symbols.0.is_empty()
@@ -768,6 +784,8 @@ pub fn resolve_finish<'link>(
             script_symbols,
             script_reads,
             undefined: undefined_names,
+            marker_visibility: (!symbols.ld_lld)
+                .then_some(symbols.start_stop_visibility.unwrap_or(3)),
             version_nodes,
         },
         &mut errors,
@@ -787,7 +805,8 @@ pub fn resolve_finish<'link>(
                 && lookup_gidx(&shards, name_hash_keys, name).is_none()
                 && dsos.iter().any(|dso| dso.defs.contains_key(name))
         });
-        let markers = section_names::dso_markers(files, dsos.iter().flat_map(|d| &d.strong_undefs));
+        let dso_names = bald_dynamic::export_candidate_names(dsos, &[]);
+        let markers = section_names::dso_markers(files, dso_names.into_iter());
         for name in standard.copied().chain(markers).collect::<Vec<_>>() {
             intern_extra(&mut shards, &mut globals, name_hash_keys, name);
         }
@@ -945,7 +964,11 @@ pub fn diagnose_live_undefined<'link>(
                 None if bald_byte_search::find(b'@', global.name).is_some() => None,
                 // Only the lost copy's own references: the relocation scan
                 // counts just those made through a defined symbol.
-                None if global.lost_copy == bald_resolve_types::LostCopy::Weak => None,
+                None if !inputs.ld_lld
+                    && global.lost_copy == bald_resolve_types::LostCopy::Weak =>
+                {
+                    None
+                }
                 None => return None,
             };
             Some((

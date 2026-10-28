@@ -141,6 +141,8 @@ pub struct UnresolvedPolicy {
 
 #[derive(Clone, Copy)]
 pub struct SelectionOptions<'a> {
+    pub undefined_glob: &'a [String],
+    pub require_defined: &'a [String],
     pub order: InputOrder<'a>,
     pub unresolved: UnresolvedPolicy,
     /// Run as ld.lld: only the link's own references make an --as-needed

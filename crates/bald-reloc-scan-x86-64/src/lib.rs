@@ -341,9 +341,10 @@ impl RelocScan for X86<'_> {
                     out.import(global, ImportKind::Direct);
                 }
                 RK_SIZE => loader_sized(out, s.shndx, s.index, global),
-                RK_DTPOFF_SH if s.flags() & GF_DYNAMIC == 0 => {}
+                RK_DTPOFF_SH if s.flags() & GF_DYNAMIC == 0 || unresolved_weak(s.cx, global) => {}
                 RK_TLSERR
                     if !s.shared()
+                        && (!s.cx.common.lld || !s.cx.common.pic)
                         && s.flags() & GF_UNDEFINED_WEAK != 0
                         && matches!(s.rtype(), R_X86_64_TPOFF32 | R_X86_64_TPOFF64) => {}
                 RK_DTPOFF_SH | RK_TLSERR => return Err(unsupported_imported_tls(s.cx.obj, s.rela)),
@@ -446,11 +447,19 @@ fn direct_binding_error(cx: &FileCx<'_>, relocation: &Rela) -> anyhow::Error {
     )
 }
 
+/// Shared objects retain weak imports without claiming a provider. Their
+/// DTPOFF fields still have link-time zero, unlike actual DSO definitions.
+#[inline]
+fn unresolved_weak(cx: &FileCx<'_>, global: GlobalId) -> bool {
+    matches!(cx.common.resolution.globals[global.index()].def,
+        bald_resolve_types::Definition::Dynamic { source, weak: true, .. } if source.dso().is_none())
+}
+
 #[cold]
 fn unsupported_imported_tls(obj: &ObjectFile<'_>, relocation: &Rela) -> anyhow::Error {
     bald_error::unsupported(format!(
         "{}: TLS access form {} against imported `{}` is not supported \
-         (only GD/IE for imported thread-locals)",
+         (only GD/IE for imported thread-locals); recompile with -fPIC",
         obj.name,
         rtype_name(relocation.rtype()),
         symbol_name(obj, relocation)
@@ -494,8 +503,11 @@ fn record_interposable_import(
         | R_X86_64_CODE_5_GOTPC32_TLSDESC
         | R_X86_64_CODE_6_GOTPC32_TLSDESC => out.import(global, ImportKind::Tls),
         R_X86_64_TLSLD | R_X86_64_DTPOFF32 | R_X86_64_DTPOFF64
-            if s.shared() && s.flags & GF_DYNAMIC == 0 => {}
-        R_X86_64_TPOFF32 | R_X86_64_TPOFF64 if !s.shared() && s.flags & GF_UNDEFINED_WEAK != 0 => {}
+            if s.shared() && (s.flags & GF_DYNAMIC == 0 || unresolved_weak(s.cx, global)) => {}
+        R_X86_64_TPOFF32 | R_X86_64_TPOFF64
+            if !s.shared()
+                && (!s.cx.common.lld || !s.cx.common.pic)
+                && s.flags & GF_UNDEFINED_WEAK != 0 => {}
         R_X86_64_TLSLD | R_X86_64_TPOFF32 | R_X86_64_TPOFF64 | R_X86_64_DTPOFF32
         | R_X86_64_DTPOFF64 => return Err(unsupported_imported_tls(s.cx.obj, s.rela)),
         R_X86_64_NONE | R_X86_64_TLSDESC_CALL => {}

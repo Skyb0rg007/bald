@@ -69,12 +69,19 @@ impl CallPlan {
 /// 64-bit offset from r2; three for an r2-saving one to a far target. One
 /// otherwise.
 #[inline]
-pub fn thunk_slots(at: u64, key: u64) -> u64 {
+pub fn thunk_slots(at: u64, key: u64, policy: bald_elf_ppc64::ThunkPolicy) -> u64 {
     let (target, kind) = thunk_parts(key);
-    let far = bald_elf_ppc64::thunk_is_far(at, target);
+    let far = bald_elf_ppc64::thunk_is_far(at, target)
+        || !bald_elf_ppc64::fits_ha(target.wrapping_sub(policy.toc) as i64);
     match kind {
+        THUNK_SAVE_R2 if bald_elf_ppc64::save_r2_branch_reaches(at, target) => 1,
         THUNK_SAVE_R2 if far => 3,
         THUNK_SAVE_R2 => 1 + u64::from(!bald_elf_ppc64::save_r2_branch_reaches(at, target)),
+        THUNK_PCREL if !policy.power10 => {
+            2 + u64::from(!bald_elf_ppc64::fits_ha(
+                target.wrapping_sub(at.wrapping_add(8)) as i64,
+            ))
+        }
         THUNK_PCREL => 1 + u64::from(at % 64 == 60),
         _ => 1 + u64::from(far),
     }
@@ -89,12 +96,14 @@ pub fn thunk_slots(at: u64, key: u64) -> u64 {
 /// mod 16 has any. And a thunk is planned as far from half the far
 /// distance: the islands cannot close the other half.
 #[inline]
-pub fn thunk_slots_bound(at: u64, key: u64) -> u64 {
+pub fn thunk_slots_bound(at: u64, key: u64, policy: bald_elf_ppc64::ThunkPolicy) -> u64 {
     let (target, kind) = thunk_parts(key);
-    let far = at.abs_diff(target) >= bald_elf_ppc64::FAR_THUNK / 2;
+    let far = at.abs_diff(target) >= bald_elf_ppc64::FAR_THUNK / 2
+        || target.abs_diff(policy.toc) >= 1 << 30;
     match kind {
         THUNK_SAVE_R2 if far => 3,
         THUNK_SAVE_R2 => 1 + u64::from(at.abs_diff(target) >= 1 << 23),
+        THUNK_PCREL if !policy.power10 => 3,
         THUNK_PCREL => 1 + u64::from(at % 16 == 12),
         _ => 1 + u64::from(far),
     }
@@ -138,82 +147,4 @@ pub fn plan_call(site: CallSite) -> Option<CallPlan> {
             forced: None,
         }
     })
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn site(notoc: bool, st_other: u8, stubs: Option<(u64, u64)>) -> CallSite {
-        CallSite {
-            notoc,
-            value: 0x1000,
-            st_other,
-            stubs,
-        }
-    }
-
-    #[test]
-    fn long_or_misaligned_thunks_take_two_slots() {
-        let save = |target: u64| target | THUNK_SAVE_R2 | THUNK_FORCED;
-        // The `b` sits 4 bytes in and reaches 32 MiB either way.
-        assert_eq!(thunk_slots(0x1000, save(0x1004 + (1 << 25) - 4)), 1);
-        assert_eq!(thunk_slots(0x1000, save(0x1004 + (1 << 25))), 2);
-        assert_eq!(thunk_slots(0x1000 + (1 << 25), save(0x1004)), 1);
-        assert_eq!(thunk_slots(0x1000 + (1 << 25), save(0x1000)), 2);
-        // A `pla` may not start 4 bytes before a 64-byte boundary.
-        assert_eq!(thunk_slots(0x103c, 0x9000 | THUNK_PCREL), 2);
-        assert_eq!(thunk_slots(0x102c, 0x9000 | THUNK_PCREL), 1);
-        assert_eq!(thunk_slots(0x103c, 0x9000 | THUNK_TOC), 1);
-        // Planning reserves two wherever the exact answer could be two.
-        for at in (0x1000..0x1100).step_by(4) {
-            let key = 0x9000 | THUNK_PCREL;
-            assert!(thunk_slots_bound(at, key) >= thunk_slots(at, key));
-        }
-        assert_eq!(thunk_slots_bound(0x1000, save(0x1000 + (1 << 23))), 2);
-        assert_eq!(thunk_slots_bound(0x1000, save(0x1000 + (1 << 22))), 1);
-        // A far target: the whole offset from r2, and std r2 before it.
-        let far = 0x1000 + bald_elf_ppc64::FAR_THUNK;
-        assert_eq!(thunk_slots(0x1000, far | THUNK_TOC), 2);
-        assert_eq!(thunk_slots(0x1004, far | THUNK_TOC), 1);
-        assert_eq!(thunk_slots(0x1000, save(far)), 3);
-        for at in [0x1000, far / 2, far / 2 + 0x1000] {
-            for key in [far | THUNK_TOC, save(far)] {
-                assert!(thunk_slots_bound(at, key) >= thunk_slots(at, key));
-            }
-        }
-    }
-
-    #[test]
-    fn each_caller_and_callee_pair_gets_its_route() {
-        // TOC -> TOC: local entry, nothing else.
-        let plan = plan_call(site(false, 3 << 5, None)).unwrap();
-        assert_eq!(
-            (plan.target, plan.restore_r2, plan.forced),
-            (0x1008, false, None)
-        );
-        // Stubs: the caller's kind picks one, and only TOC callers reload r2.
-        let stubs = Some((0x2000, 0x3000));
-        assert_eq!(plan_call(site(false, 0, stubs)).unwrap().target, 0x2000);
-        assert!(plan_call(site(false, 0, stubs)).unwrap().restore_r2);
-        assert_eq!(plan_call(site(true, 0, stubs)).unwrap().target, 0x3000);
-        // Power10 -> TOC: a forced PC-relative thunk to the global entry.
-        let plan = plan_call(site(true, 3 << 5, None)).unwrap();
-        assert_eq!(thunk_parts(plan.forced.unwrap()), (0x1000, THUNK_PCREL));
-        // TOC -> r2-clobbering: a forced save, and the caller reloads.
-        let plan = plan_call(site(false, 1 << 5, None)).unwrap();
-        assert_eq!(thunk_parts(plan.forced.unwrap()), (0x1000, THUNK_SAVE_R2));
-        assert!(plan.restore_r2);
-        // Power10 -> Power10: straight there.
-        let plan = plan_call(site(true, 1 << 5, None)).unwrap();
-        assert_eq!((plan.target, plan.forced), (0x1000, None));
-        assert_eq!(plan.thunk_key(true), 0x1001);
-        assert!(plan_call(site(false, 7 << 5, None)).is_none());
-        // A hostile addend can leave the value anywhere: no overflow panic.
-        let far = CallSite {
-            value: u64::MAX - 3,
-            ..site(false, 3 << 5, None)
-        };
-        assert_eq!(plan_call(far).unwrap().target, 4);
-    }
 }

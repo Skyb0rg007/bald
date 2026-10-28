@@ -109,6 +109,10 @@ pub fn resolve_defsym_aliases<'link>(
     }
     let mut alias_ids = Vec::with_capacity(aliases.len());
     storage.with_arena(|arena| {
+        for (alias, _) in aliases {
+            let name = arena.aligned_copy(alias.as_bytes());
+            intern_extra(shards, globals, name_hash_keys, name);
+        }
         let mut pending = alias_order(aliases);
         while !pending.is_empty() {
             let previous_len = pending.len();
@@ -119,10 +123,33 @@ pub fn resolve_defsym_aliases<'link>(
                     let global = &globals[target.index()];
                     (global.def, global.value, global.rank, global.visibility())
                 });
-                let Some((definition, value, rank, visibility)) = found else {
+                let Some((mut definition, mut value, mut rank, visibility)) = found else {
                     unresolved.push(index);
                     continue;
                 };
+                if rank == RANK_UNDEF
+                    && (matches!(
+                        definition,
+                        Definition::WeakUndef | Definition::DeferredUndef
+                    ) || matches!(definition, Definition::Dynamic { source, .. }
+                    if source == bald_resolve_types::DynamicSource::UNRESOLVED))
+                {
+                    if aliases.iter().any(|(assigned, _)| assigned == target)
+                        && (!inherit_visibility || alias != target)
+                    {
+                        definition = Definition::Absolute {
+                            value: 0,
+                            size: 0,
+                            sym_type: 0,
+                            version_name: false,
+                        };
+                        value = bald_input_types::SymbolValue::resolved(0);
+                        rank = RANK_STRONG;
+                    } else {
+                        unresolved.push(index);
+                        continue;
+                    }
+                }
                 let made = matches!(definition, Definition::LinkerDefined);
                 let imported = matches!(definition, Definition::Dynamic { .. });
                 // `-r` makes no symbols, so an alias of one names nothing

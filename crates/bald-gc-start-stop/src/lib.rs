@@ -143,8 +143,40 @@ pub fn unbracket_collected(
 
 impl<'a> StartStop<'a> {
     /// The markers the link defined itself, and the sections they select.
-    pub fn new(files: &[FileRef], resolution: &Resolution<'a>) -> Self {
-        let (mut markers, names) = defined_markers(resolution, false);
+    pub fn new(
+        files: &[FileRef],
+        resolution: &Resolution<'a>,
+        script: Option<&bald_script_sections::Sections>,
+    ) -> Self {
+        let (mut markers, mut names) = defined_markers(resolution, false);
+        if let Some(script) = script.filter(|script| !script.lld) {
+            for (name, _, _) in script.symbols() {
+                let Some(id) = resolution.lookup_idx(name) else {
+                    continue;
+                };
+                let global = &resolution.globals[id.index()];
+                if !matches!(
+                    global.def,
+                    Definition::LinkerDefined
+                        | Definition::Absolute { .. }
+                        | Definition::Section(_)
+                ) || markers.iter().any(|&(existing, _)| existing == id)
+                {
+                    continue;
+                }
+                let Some(section) = bald_resolve_types::start_stop_target(global.name) else {
+                    continue;
+                };
+                let index = names
+                    .iter()
+                    .position(|&name| name == section)
+                    .unwrap_or_else(|| {
+                        names.push(section);
+                        names.len() - 1
+                    });
+                markers.push((id, index as u32));
+            }
+        }
         markers.sort_unstable_by_key(|&(gi, _)| gi.index());
         let filter = (markers.iter()).fold(0, |bits, (gi, _)| bits | 1u64 << (gi.index() % 64));
         let mut targets = vec![Vec::new(); names.len()];

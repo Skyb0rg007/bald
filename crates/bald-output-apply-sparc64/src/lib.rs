@@ -191,6 +191,7 @@ pub fn apply_section<'link>(
 ) -> Result<()> {
     let file = job.section.file();
     let shndx = job.section.section().index();
+    let debug_tombstones = bald_output_debug_relocs::Tombstones::new(obj, layout, job);
     let relas = obj.relas_scratch(shndx)?;
     let relas = &relas.view();
     let values = &layout.values[file.index()];
@@ -221,6 +222,12 @@ pub fn apply_section<'link>(
         if sym >= values.len() {
             bail!("{}: relocation references bad symbol index {sym}", obj.name);
         }
+        if let Some(debug) = &debug_tombstones
+            && let Some(value) = debug.value(obj, layout, resolution, job, sym)
+            && debug.write(rtype, dst, rela.r_offset as usize, value)?
+        {
+            continue;
+        }
         let esym = &obj.symbols[sym];
         let err = |what: &str| {
             anyhow::anyhow!(
@@ -247,6 +254,7 @@ pub fn apply_section<'link>(
         // Only locally bound weak TLS has no block. Loader-bound accesses
         // must follow the scan's GOT allocation and GD relaxation form.
         if esym.sym_type() == STT_TLS
+            && matches!(rtype, R_SPARC_TLS_LE_HIX22 | R_SPARC_TLS_LE_LOX10)
             && values[sym].get() == Some(0)
             && s.flags(sym) & (GF_UNDEFINED_WEAK | GF_INTERPOSABLE) == GF_UNDEFINED_WEAK
         {

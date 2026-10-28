@@ -69,14 +69,14 @@ pub fn starting_dot(
     base: u64,
     headers: u64,
     default_precedes: bool,
-    no_regions: bool,
+    (no_regions, lld): (bool, bool),
 ) -> Option<u64> {
     if !assign {
         Some(base)
     } else if default_precedes {
         base.checked_add(if no_regions { headers } else { 0 })
     } else {
-        Some(0)
+        Some(if lld { base } else { 0 })
     }
 }
 

@@ -397,3 +397,18 @@ impl<'a, 'link> Calls<'a, 'link> {
         Ok(())
     }
 }
+
+/// GNU auto enables new stubs only when an input uses prefixed PC-relative code.
+pub fn power10_stubs(mode: Option<bool>, lld: bool, files: &[FileRef<'_>]) -> bool {
+    mode.unwrap_or_else(|| {
+        lld || files.iter().any(|file| {
+            (0..file.sections.len()).any(|i| {
+                file.relas_for(i).is_ok_and(|relas| {
+                    relas
+                        .iter()
+                        .any(|rela| matches!(rela.rtype(), 132..=135 | 146..=150))
+                })
+            })
+        })
+    })
+}

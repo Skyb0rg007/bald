@@ -228,6 +228,19 @@ pub fn addressed_outputs(script: &Sections) -> Vec<&[u8]> {
     names
 }
 
+/// INSERT data-only descriptions take the anchor's allocation/write policy.
+pub fn insert_flags(script: &Sections, sections: &[OutputSection]) -> u64 {
+    script
+        .insert()
+        .filter(|_| script.lld)
+        .and_then(|insert| {
+            sections
+                .iter()
+                .find(|section| section.name.as_ref() == insert.section.as_bytes())
+        })
+        .map_or(SHF_ALLOC, |section| section.flags & (SHF_ALLOC | SHF_WRITE))
+}
+
 #[cfg(test)]
 mod tests {
     use super::name_flags;

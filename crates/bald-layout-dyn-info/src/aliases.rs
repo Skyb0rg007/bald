@@ -26,6 +26,8 @@ pub(super) struct AliasTables<'a> {
 #[derive(Clone, Copy)]
 pub(super) struct AliasPolicy<'a> {
     pub hash_style: HashStyle,
+    pub lld: bool,
+    pub allow_protected: bool,
     pub cache_hashes: bool,
     pub retained_dsos: &'a [DsoId],
     pub dso_name_globals: &'a [Option<GlobalId>],
@@ -81,7 +83,7 @@ pub(super) fn build_copy_aliases<'link>(
         let Some(original) = source.defs.get(global.name) else {
             continue;
         };
-        if original.protected {
+        if original.protected && !policy.allow_protected {
             anyhow::bail!(
                 "copy relocation against non-copyable protected symbol `{}' in {}",
                 String::from_utf8_lossy(global.name),
@@ -94,7 +96,7 @@ pub(super) fn build_copy_aliases<'link>(
             .entry(original.value)
             .or_default();
         // A displaced COMMON's name is still copied, so no group exports it.
-        address.copied_names.push(split_symver(global.name).0);
+        address.copied_names.push(if policy.lld { global.name } else { split_symver(global.name).0 });
         if !address.led && !policy.displaced.contains(&copy.global) {
             address.led = true;
             sources.push((copy_index, dso, global.name, original.value));

@@ -109,6 +109,14 @@ fn apply_offset(dst: &mut [u8], input: ApplyInput<'_, '_>, kind: Kind) -> Result
         dynamic_thread_pointer,
         ..
     } = input;
+    let dtp = bald_output_apply_routing::tls::weak_dtp_base(
+        input.obj,
+        input.resolution,
+        input.job.section.file(),
+        input.sym_idx,
+        dynamic_thread_pointer,
+    );
+    let dtp_value = symbol.wrapping_add(addend).wrapping_sub(dtp);
     match kind {
         Kind::TpOffset32 => put_i32(
             dst,
@@ -123,23 +131,8 @@ fn apply_offset(dst: &mut [u8], input: ApplyInput<'_, '_>, kind: Kind) -> Result
                 (symbol.wrapping_add(addend).wrapping_sub(thread_pointer)) as u64,
             )
         },
-        Kind::DtpOffset32 => put_i32(
-            dst,
-            input,
-            symbol
-                .wrapping_add(addend)
-                .wrapping_sub(dynamic_thread_pointer),
-            "DTP offset out of range",
-        )?,
-        Kind::DtpOffset64 => unsafe {
-            write64_at_off(
-                dst,
-                off,
-                (symbol
-                    .wrapping_add(addend)
-                    .wrapping_sub(dynamic_thread_pointer)) as u64,
-            )
-        },
+        Kind::DtpOffset32 => put_i32(dst, input, dtp_value, "DTP offset out of range")?,
+        Kind::DtpOffset64 => unsafe { write64_at_off(dst, off, dtp_value as u64) },
         Kind::GotTpOffset
         | Kind::GeneralDynamic
         | Kind::LocalDynamic
