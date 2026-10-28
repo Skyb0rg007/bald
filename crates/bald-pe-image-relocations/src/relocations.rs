@@ -207,11 +207,9 @@ fn apply_section(
             }
             // Debug information about code COMDAT selection or GC dropped
             // names address zero, as in GNU ld.
-            Err(_) if dwarf && symbol.section_number > 0 => bald_pe_write_plan::RelocTarget {
-                absolute: true,
-                rva: 0,
-                out: None,
-            },
+            Err(_) if dwarf && symbol.section_number > 0 => {
+                continue;
+            }
             target => target?,
         };
         if let Some(proof) = &mut proof {

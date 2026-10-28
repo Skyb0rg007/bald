@@ -57,7 +57,7 @@ fn first_appearance_order_survives_large_cross_source_duplicate_sets() {
             &mut objects,
             &opts,
             0x8664,
-            false,
+            (false, false),
             CacheRecorder::default(),
             &mut warnings,
         )

@@ -47,6 +47,20 @@ impl<'a> Dependency<'a> {
             .with_context(|| format!("type-server PDB `{}` was not found at its recorded path, beside `{module}`, or in the output directory", self.name))
     }
 
+    /// Explicit command-line PDBs are registered by GUID, independent of
+    /// their replay location or filename. The merger still validates age.
+    pub fn resolve_with_inputs(
+        &self,
+        module: &str,
+        output_dir: Option<&Path>,
+        inputs: &[([u8; 16], PathBuf)],
+    ) -> Result<PathBuf> {
+        if let Some((_, path)) = inputs.iter().find(|(guid, _)| *guid == self.guid) {
+            return Ok(path.clone());
+        }
+        self.resolve(module, output_dir)
+    }
+
     pub fn search_paths(&self, module: &str, output_dir: Option<&Path>) -> Vec<PathBuf> {
         let file = self.name.rsplit(['/', '\\']).next().unwrap();
         // An archive member is named `archive(member)`.

@@ -412,6 +412,24 @@ pub fn select_comdats(
     mingw: bool,
     force_multiple: Option<&mut Vec<String>>,
 ) -> Result<Vec<Vec<bool>>> {
+    select_comdats_policy(objects, info, mingw, force_multiple, None)
+}
+/// GNU ld keeps the first copy and warns on size/content mismatches.
+pub fn select_comdats_gnu(
+    objects: &[CoffObject],
+    info: &[Vec<Option<Comdat>>],
+    force_multiple: Option<&mut Vec<String>>,
+    warnings: &mut Vec<String>,
+) -> Result<Vec<Vec<bool>>> {
+    select_comdats_policy(objects, info, true, force_multiple, Some(warnings))
+}
+fn select_comdats_policy(
+    objects: &[CoffObject],
+    info: &[Vec<Option<Comdat>>],
+    mingw: bool,
+    force_multiple: Option<&mut Vec<String>>,
+    gnu: Option<&mut Vec<String>>,
+) -> Result<Vec<Vec<bool>>> {
     let mut kept: Vec<Vec<bool>> = info
         .par_iter()
         .map(|roles| {
@@ -449,6 +467,42 @@ pub fn select_comdats(
     let forced = std::sync::Mutex::new(Vec::new());
     let force = force_multiple.is_some();
     let winners = names::NameMap::from_groups(&groups, |previous, candidate| {
+        if gnu.is_some()
+            && previous.selection != IMAGE_COMDAT_SELECT_NODUPLICATES
+            && candidate.selection != IMAGE_COMDAT_SELECT_NODUPLICATES
+        {
+            if matches!(
+                candidate.selection,
+                IMAGE_COMDAT_SELECT_SAME_SIZE | IMAGE_COMDAT_SELECT_EXACT_MATCH
+            ) {
+                let (old_object, old_section) = (
+                    previous.input.object().index(),
+                    previous.input.section().index(),
+                );
+                let (new_object, new_section) = (
+                    candidate.input.object().index(),
+                    candidate.input.section().index(),
+                );
+                let old = &objects[old_object].sections[old_section];
+                let new = &objects[new_object].sections[new_section];
+                if old.size_of_raw_data != new.size_of_raw_data
+                    || candidate.selection == IMAGE_COMDAT_SELECT_EXACT_MATCH
+                        && objects[old_object].section_data(old)
+                            != objects[new_object].section_data(new)
+                {
+                    forced.lock().unwrap().push((
+                        (new_object, new_section),
+                        format!(
+                            "warning: duplicate section `{}` has different size/contents",
+                            String::from_utf8_lossy(
+                                objects[new_object].section_name_at(new_section)
+                            )
+                        ),
+                    ));
+                }
+            }
+            return;
+        }
         if let Err(failure) = merge_comdat(previous, candidate, objects, info, mingw) {
             let position = (
                 candidate.input.object().index(),
@@ -467,7 +521,7 @@ pub fn select_comdats(
     if let Some((_, error)) = error.into_inner().unwrap() {
         return Err(error);
     }
-    if let Some(warnings) = force_multiple {
+    if let Some(warnings) = gnu.or(force_multiple) {
         let mut forced = forced.into_inner().unwrap();
         forced.sort_unstable();
         warnings.extend(forced.into_iter().map(|(_, warning)| warning));

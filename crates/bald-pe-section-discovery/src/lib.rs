@@ -37,6 +37,7 @@ fn local_output<'a>(
 /// How contributions are grouped into output sections.
 #[derive(Clone, Copy, Default)]
 pub struct DiscoveryOptions {
+    pub gnu_ld: bool,
     /// `/GUARD:CF`: code sections align to 16 bytes.
     pub guard_cf: bool,
     /// lld-link: only GCC's `name.suffix` spellings join `name`, as lld's
@@ -112,9 +113,17 @@ pub fn discover<'a>(
                 } else {
                     sh.characteristics & 0xFF00_00E0
                 };
-                let class = if split { chars } else { 0 };
+                let class = if split { chars } else { chars & 0x80 };
                 let idx = match out_index.get(cn) {
-                    Some(&idx) if !split || outsecs[idx.index()].chars == chars => idx,
+                    Some(&idx)
+                        if if split {
+                            outsecs[idx.index()].chars == chars
+                        } else {
+                            outsecs[idx.index()].chars & 0x80 == class
+                        } =>
+                    {
+                        idx
+                    }
                     Some(_) => *variants
                         .entry((cn, class))
                         .or_insert_with(|| local_output(cn, class, name, &mut outsecs, &mut names)),

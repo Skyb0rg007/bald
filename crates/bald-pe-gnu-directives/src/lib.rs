@@ -1,7 +1,8 @@
 //! GNU .drectve commands lower through the module-definition model.
 use anyhow::Result;
 use bald_coff::CoffObject;
-use bald_pe_definition::{ModuleDefinition, parse_module_definition};
+use bald_pe_definition::parse_module_definition;
+use bald_pe_definition_types::ModuleDefinition;
 use bald_pe_export_request::{ExportRequest, parse_export};
 
 fn commands(data: &[u8]) -> impl Iterator<Item = (&[u8], &[u8])> {

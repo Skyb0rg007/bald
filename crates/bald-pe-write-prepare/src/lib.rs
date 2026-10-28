@@ -1,9 +1,7 @@
 //! Input-section planning for the PE image writer.
-
-use bstr::{BString, ByteSlice};
+use bstr::BString;
 pub mod data_crcs;
 pub mod synthetics;
-
 use anyhow::{Context, Result};
 use bald_coff::CoffObject;
 use bald_coff_archive::ShortImport;
@@ -140,6 +138,7 @@ pub struct PrepareOptions<'a> {
     pub one_hop_alternates: bool,
     /// GNU ld's PE personality, rather than either LLD frontend.
     pub gnu_ld: bool,
+    pub safe_seh: bool,
     /// lld-link without `/lld-allow-duplicate-weak`: duplicate weak
     /// definitions are an error, or with `Some(true)` (`/FORCE:MULTIPLE`)
     /// a warning.
@@ -239,6 +238,7 @@ pub fn prepare_timed<'a>(
         opts.gc_entry.map(|entry| GcOptions {
             i386,
             prefer_nonzero_weak: !opts.gnu_ld && opts.duplicate_weak.is_none(),
+            retain_mingw_personalities: !opts.gnu_ld && opts.discovery.mingw,
             entry,
             exports: &export_requests,
             export_all: opts.exports.all_symbols,
@@ -258,11 +258,7 @@ pub fn prepare_timed<'a>(
         phase,
     )?;
     phase("pe-section-layout");
-    let roots: Vec<&[u8]> = (export_requests.iter())
-        .filter(|request| !request.forwarder)
-        .map(|request| request.target.as_bytes())
-        .chain([opts.entry.as_bytes()])
-        .collect();
+    let roots = symbols::export_roots(&export_requests, opts.entry);
     let one_hop = opts.one_hop_alternates.then_some(symbols::OneHop {
         roots: &roots,
         imports: source_imports,
@@ -275,12 +271,9 @@ pub fn prepare_timed<'a>(
         !opts.gnu_ld && opts.duplicate_weak.is_none(),
     )?;
     if let Some(warn) = opts.duplicate_weak {
-        let duplicates =
-            symbols::duplicate_weak_definitions(objects, &symbols.defined, &symbols.absolute_names);
-        if let Some(first) = duplicates.first().filter(|_| !warn) {
-            anyhow::bail!("{first}");
-        }
-        sections.warnings.extend(duplicates);
+        sections
+            .warnings
+            .extend(symbols::check_duplicate_weak(objects, &symbols, warn)?);
     }
     symbols::constant_import_aliases(
         source_imports,
@@ -290,7 +283,14 @@ pub fn prepare_timed<'a>(
     phase("pe-symbol-plan");
     let imports = imports::plan(
         objects,
-        (source_imports, opts.delay_load, opts.validation.machine),
+        (
+            source_imports,
+            opts.delay_load,
+            opts.validation.machine,
+            opts.safe_seh,
+            opts.synthetics.guard_cf,
+            (!opts.discovery.force_multiple).then_some(opts.gnu_ld || opts.gc_entry.is_none()),
+        ),
         &mut sections,
         &symbols.defined,
         &symbols.alternate_by_source,

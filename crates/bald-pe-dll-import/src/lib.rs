@@ -219,7 +219,7 @@ pub fn import_library(data: &[u8]) -> Result<Option<DllImports>> {
 /// fastcall `@name`).
 pub fn definition_imports(
     machine: u16,
-    imports: &[bald_pe_definition::DefImport],
+    imports: &[bald_pe_definition_types::DefImport],
 ) -> Result<Vec<(BString, Vec<u8>)>> {
     let mut modules: Vec<(BString, Vec<ExportSymbol>)> = Vec::new();
     for import in imports {

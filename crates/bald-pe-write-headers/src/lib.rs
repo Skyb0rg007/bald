@@ -551,7 +551,9 @@ pub fn write_dependent_load_flags(
     let offset = if pe32 { 0x36 } else { 0x4e };
     match file.get_mut(at + offset..at + offset + 2) {
         Some(field) if size as usize >= offset + 2 => {
-            field.copy_from_slice(&flags.to_le_bytes());
+            if flags != 0 {
+                field.copy_from_slice(&flags.to_le_bytes());
+            }
             None
         }
         _ => dependent_load_warning(Some(0), pe32),

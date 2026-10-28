@@ -37,6 +37,7 @@ pub fn write_named(
                 .context("PE import-library index size overflows usize")
         })?;
     let first_size = 4 + 4 * index_symbols.len() + names_size;
+    let second = members.len() < usize::from(u16::MAX);
     let second_size = 4 + 4 * members.len() + 4 + 2 * index_symbols.len() + names_size;
     // Every member is named for the DLL, as lld-link's are: GNU ld sorts
     // `.idata$*` contributions by archive member name, and the lookup
@@ -64,7 +65,7 @@ pub fn write_named(
         own_names.sort_by_key(|(index, _)| *index);
     }
     let padded = |size: usize| 60 + size + (size & 1);
-    let mut cursor = 8 + padded(first_size) + padded(second_size);
+    let mut cursor = 8 + padded(first_size) + if second { padded(second_size) } else { 0 };
     if !long_names.is_empty() {
         cursor += padded(long_names.len());
     }
@@ -85,8 +86,6 @@ pub fn write_named(
                 let _ = member_offsets[member];
             }
         }
-        u16::try_from(member + 1)
-            .context("PE import-library has too many members for its second linker member")?;
     }
     let mut sorted: Vec<&(Vec<u8>, usize)> = index_symbols.iter().collect();
     sorted.sort_by(|a, b| a.0.cmp(&b.0));
@@ -104,21 +103,23 @@ pub fn write_named(
         out.push(0);
     }
     push_padding(&mut out, first_size);
-    push_header(&mut out, "/", second_size, false)?;
-    out.extend_from_slice(&member_count.to_le_bytes());
-    for offset in &member_offsets {
-        out.extend_from_slice(&offset.to_le_bytes());
+    if second {
+        push_header(&mut out, "/", second_size, false)?;
+        out.extend_from_slice(&member_count.to_le_bytes());
+        for offset in &member_offsets {
+            out.extend_from_slice(&offset.to_le_bytes());
+        }
+        out.extend_from_slice(&symbol_count.to_le_bytes());
+        for &(_, member) in &sorted {
+            // One-based member numbers were validated before allocating output.
+            out.extend_from_slice(&((member + 1) as u16).to_le_bytes());
+        }
+        for (name, _) in &sorted {
+            out.extend_from_slice(name);
+            out.push(0);
+        }
+        push_padding(&mut out, second_size);
     }
-    out.extend_from_slice(&symbol_count.to_le_bytes());
-    for &(_, member) in &sorted {
-        // One-based member numbers were validated before allocating output.
-        out.extend_from_slice(&((member + 1) as u16).to_le_bytes());
-    }
-    for (name, _) in &sorted {
-        out.extend_from_slice(name);
-        out.push(0);
-    }
-    push_padding(&mut out, second_size);
     if !long_names.is_empty() {
         push_member(&mut out, "//", &long_names, false)?;
     }

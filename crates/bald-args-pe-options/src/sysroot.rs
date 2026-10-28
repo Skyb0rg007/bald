@@ -64,6 +64,9 @@ pub fn add_search_paths(pending: &Pending, state: &mut ParseState<'_>) {
                     (hash ^ u64::from(byte)).wrapping_mul(0x100_0000_01b3)
                 });
     }
+    if state.pe.machine.is_none() {
+        state.pe.provisional_sysroot_dirs = paths.clone();
+    }
     state.input.lib_dirs.extend(paths);
 }
 

@@ -57,23 +57,13 @@ fn named_archives_match_frozen_writer() {
 }
 
 #[test]
-fn indexed_member_number_limit_keeps_its_error() {
+fn indexed_members_above_the_u16_limit_use_the_big_endian_index() {
     let members = vec![Vec::new(); 65536];
     let symbols = vec![(b"last".to_vec(), 65535)];
     let names = vec![(65535, "last_object.o".into())];
-    let error = write_named(b"t.dll", &members, &names, &symbols).unwrap_err();
-    let expected = reference::write_named("t.dll", &members, &names, &symbols).unwrap_err();
-    assert_eq!(error.to_string(), expected.to_string());
-    assert!(error.downcast_ref::<std::num::TryFromIntError>().is_some());
-    assert!(
-        expected
-            .downcast_ref::<std::num::TryFromIntError>()
-            .is_some()
-    );
-    assert_eq!(
-        error.to_string(),
-        "PE import-library has too many members for its second linker member"
-    );
+    let archive = write_named(b"t.dll", &members, &names, &symbols).unwrap();
+    let offset = u32::from_be_bytes(archive[72..76].try_into().unwrap()) as usize;
+    assert_eq!(&archive[offset..offset + 14], b"last_object.o/");
 }
 
 #[test]
@@ -122,10 +112,9 @@ fn unreferenced_members_above_the_u16_limit_remain_valid() {
             (b"first".to_vec(), 0),
         ],
     ] {
-        assert_eq!(
-            write(b"x.dll", &members, &symbols).unwrap(),
-            reference::write("x.dll", &members, &symbols).unwrap()
-        );
+        let archive = write(b"x.dll", &members, &symbols).unwrap();
+        let count = u32::from_be_bytes(archive[68..72].try_into().unwrap());
+        assert_eq!(count as usize, symbols.len());
     }
 }
 
