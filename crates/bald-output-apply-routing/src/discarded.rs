@@ -21,12 +21,8 @@ pub fn value(
 ) -> Result<u64> {
     let section = job.section.section().index();
     if obj.sections[section].sh_flags & SHF_ALLOC != 0 {
-        crate::discarded_target(obj, section, symbol, offset)?;
-        return Ok(if crate::opd_tombstone(obj, section) {
-            0
-        } else {
-            addend as u64
-        });
+        crate::discarded_target(obj, section, symbol, offset, layout.lld && layout.noinhibit_exec)?;
+        return Ok(if crate::opd_tombstone(obj, section) { 0 } else { addend as u64 });
     }
     if let Some(twin) = crate::kept_twin(obj, layout, job, symbol) {
         return Ok(twin.wrapping_add_signed(addend));

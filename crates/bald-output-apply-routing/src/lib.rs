@@ -188,6 +188,7 @@ pub fn discarded_target(
     shndx: usize,
     sym_idx: usize,
     offset: u64,
+    report_only: bool,
 ) -> anyhow::Result<()> {
     let section = obj.section_name(&obj.sections[shndx]);
     let sym = &obj.symbols[sym_idx];
@@ -203,14 +204,20 @@ pub fn discarded_target(
         }
         _ => obj.sym_name(sym),
     };
-    anyhow::bail!(
+    let report = format!(
         "relocation refers to a symbol in a discarded section: {}\n>>> defined in {}\n\
          >>> referenced by {}:({}+{offset:#x})",
         String::from_utf8_lossy(what),
         obj.name,
         obj.name,
         String::from_utf8_lossy(section),
-    )
+    );
+    if report_only {
+        eprintln!("bald: warning: {report}");
+        Ok(())
+    } else {
+        Err(anyhow::anyhow!(report))
+    }
 }
 
 /// ELFv1 descriptor tables that could not be split retain zero code words
@@ -339,4 +346,31 @@ pub fn got_addr_offset(
     }
     let got_target = bald_reloc::got_target(obj, resolution, target)?;
     layout.got.offset_of(GotEntry::Addr(got_target))
+}
+
+/// LLD leaves an invalid direct import's field untouched under force output.
+/// Called only on the existing zero-valued target path, after classification
+/// already diagnosed the invalid direct reference and withheld its PLT/copy.
+#[cold]
+pub fn forced_import_field(
+    obj: &ObjectFile<'_>,
+    resolution: &Resolution<'_>,
+    layout: &RelocationLayout<'_, '_>,
+    job: &Job,
+    symbol: usize,
+    rtype: u32,
+) -> bool {
+    layout.noinhibit_exec
+        && layout.lld
+        && layout.arch == bald_elf_types::Arch::X86_64
+        && rtype == bald_elf_types::R_X86_64_PC32
+        && symbol
+            .checked_sub(obj.first_global)
+            .and_then(|index| resolution.file_globals[job.section.file().index()].get(index))
+            .is_some_and(|g| {
+                matches!(
+                    resolution.globals[g.index()].def,
+                    bald_resolve_types::Definition::Dynamic { .. }
+                )
+            })
 }

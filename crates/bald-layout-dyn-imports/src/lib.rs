@@ -30,6 +30,7 @@ pub struct ImportPolicy<'a> {
     pub shared: bool,
     pub pie: bool,
     pub lld: bool,
+    pub noinhibit_exec: bool,
     pub diagnostics: Option<&'a bald_args_diagnostics::Diagnostics>,
 }
 
@@ -192,6 +193,22 @@ pub fn classify(
                             "symbol '{}' cannot be preempted; recompile with -fPIE",
                             String::from_utf8_lossy(global.name)
                         )
+                    }
+                    Slot::Copy
+                        if policy.lld
+                            && policy.noinhibit_exec
+                            && !policy.ignore_data_address_equality
+                            && protected_dso(dsos, resolution, effective, global_index)
+                                .is_some() =>
+                    {
+                        force_diagnostic(
+                            policy,
+                            format!(
+                                "cannot preempt protected data symbol `{}`",
+                                String::from_utf8_lossy(global.name)
+                            ),
+                        )?;
+                        Slot::None
                     }
                     Slot::Plt { canonical: true } => canonical_unless_protected(
                         dsos,
@@ -370,12 +387,18 @@ fn canonical_unless_protected(
         }
         return Ok(Slot::Plt { canonical: true });
     }
-    bail!(
+    let report = format!(
         "cannot preempt symbol `{}': non-PIC code takes the address of a protected function \
          in {} (recompile with -fPIC)",
         String::from_utf8_lossy(name),
         dso.name
-    )
+    );
+    force_diagnostic(policy, report)?;
+    Ok(if flags.plt_call() {
+        Slot::Plt { canonical: false }
+    } else {
+        Slot::None
+    })
 }
 
 fn classify_shared(name: &[u8], symbol_type: u8, is_import: bool, flags: RefFlags) -> Result<Slot> {
@@ -454,11 +477,17 @@ fn classify_executable(candidate: ImportCandidate<'_>, policy: ImportPolicy<'_>)
             // its stub's bytes for the data. lld refuses it too (GNU ld
             // copies zero bytes). m68k and SH-4 non-PIC code calls through
             // absolute addresses, which GNU ld (and so bald) accepts.
-            bail!(
+            let report = format!(
                 "cannot refer directly to `{}', which its shared library defines without a \
                  type, from an executable (recompile with -fPIC)",
                 String::from_utf8_lossy(candidate.name)
             );
+            force_diagnostic(policy, report)?;
+            return Ok(if candidate.flags.plt_call() {
+                Slot::Plt { canonical: false }
+            } else {
+                Slot::None
+            });
         }
         // Address-taking references need a process-wide canonical stub. GNU's
         // RISC-V backend publishes one for every reference from a non-PIE
@@ -489,4 +518,17 @@ fn symbolic_writable_words(arch: Arch) -> bool {
         || arch.is_riscv()
         || arch.is_arm()
         || arch.is_sh4()
+}
+
+/// The force-output policy is consulted only once an error is established.
+#[cold]
+fn force_diagnostic(policy: ImportPolicy<'_>, message: String) -> Result<()> {
+    if policy.lld && policy.noinhibit_exec {
+        if let Some(diagnostics) = policy.diagnostics {
+            diagnostics.warn(format_args!("{message}"));
+        }
+        Ok(())
+    } else {
+        Err(anyhow::anyhow!(message))
+    }
 }

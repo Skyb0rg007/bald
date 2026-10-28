@@ -7,6 +7,7 @@ use bald_args_elf::{ArmOptions, CallNop};
 #[derive(Clone, Copy)]
 pub struct RelocationOptions<'a> {
     pub lld: bool,
+    pub noinhibit_exec: bool,
     pub arm: ArmOptions,
     pub arm_cpu_arch: u64,
     pub x86_relax: bool,
@@ -49,6 +50,7 @@ impl<'a> RelocationOptions<'a> {
             x86_call_nop,
             x86_relax,
             lld,
+            noinhibit_exec,
             arm,
             arm_cpu_arch,
             unapplied: _,
@@ -59,6 +61,7 @@ impl<'a> RelocationOptions<'a> {
         } = layout;
         Self {
             lld,
+            noinhibit_exec,
             arm,
             arm_cpu_arch,
             x86_relax,
@@ -73,6 +76,7 @@ impl<'a> RelocationOptions<'a> {
     pub fn words(self) -> [u64; 2] {
         let Self {
             lld,
+            noinhibit_exec,
             arm,
             arm_cpu_arch,
             x86_relax,
@@ -100,7 +104,8 @@ impl<'a> RelocationOptions<'a> {
                 | u64::from(pie) << 2
                 | u64::from(x86_relax) << 3
                 | u64::from(suffix) << 4
-                | u64::from(byte) << 8,
+                | u64::from(byte) << 8
+                | u64::from(noinhibit_exec) << 5,
             u64::from(target1_rel)
                 | target2.map_or(0, |v| v as u64 + 1) << 1
                 | u64::from(bare_metal) << 3

@@ -534,6 +534,7 @@ pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
         )
     });
     let image = ImageOptions {
+        noinhibit_exec: args.elf.linking.undef_action == bald_args_elf::UndefAction::ReportOnly,
         entry: args.common.entry_name(),
         thumb_entry: args.common.thumb_entry,
         // ld warns about the entry it was told to use; a shared library is

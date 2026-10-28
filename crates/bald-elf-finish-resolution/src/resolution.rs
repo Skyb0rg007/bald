@@ -253,6 +253,8 @@ pub fn run<'link>(
                 bald_resolve_shards::ResolvePolicy {
                     relocatable: resolve.relocatable,
                     allow_multiple_def: resolve.allow_multiple_definitions,
+                    duplicate_warnings: (resolve.undef_action == UndefAction::ReportOnly)
+                        .then_some(diagnostics),
                     lld_duplicates: resolve.lld_duplicates,
                     demangle: diagnostics.demangles(),
                 },

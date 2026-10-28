@@ -48,6 +48,7 @@ fn empty_file_shards_preserve_dense_symbol_targets() {
         ResolvePolicy {
             relocatable: false,
             allow_multiple_def: false,
+            duplicate_warnings: None,
             lld_duplicates: false,
             demangle: false,
         },
@@ -91,6 +92,7 @@ fn excluded_definitions_keep_frontend_and_partial_policy() {
                     ResolvePolicy {
                         relocatable: partial,
                         allow_multiple_def: false,
+                        duplicate_warnings: None,
                         lld_duplicates: lld,
                         demangle: false,
                     },

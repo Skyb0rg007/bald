@@ -45,7 +45,6 @@ pub fn apply_relocations<'link>(
         None => Ok(()),
     }
 }
-
 fn merge_layout<'a, 'link>(layout: &RelocationLayout<'a, 'link>) -> merge::MergeLayout<'a, 'link> {
     merge::MergeLayout {
         placements: layout.placements,
@@ -53,7 +52,6 @@ fn merge_layout<'a, 'link>(layout: &RelocationLayout<'a, 'link>) -> merge::Merge
         outsecs: layout.outsecs,
     }
 }
-
 fn apply_section<'link>(
     job: &Job,
     dst: &mut [u8],
@@ -198,7 +196,6 @@ fn apply_section<'link>(
         apply_arch!(X86_64)
     }
 }
-
 struct Aarch64Section<'a, 'data, 'link, const BE: bool> {
     job: &'a Job,
     dst: &'a mut [u8],
@@ -437,21 +434,29 @@ fn apply_relocations_loop<
                 if branch { 4 } else { 0 },
             );
         }
-        if value == 0
-            && !is_merge
-            && symbol_flags[sym_idx] & bald_input_types::symbol_flags::DISCARDED != 0
-        {
-            if unallocated {
-                match twins.find(sym_idx) {
-                    Some(twin) => value = twin,
-                    None if dtp_relocs.write_tombstone(rtype, dst, off, tombstone) => continue,
-                    None => a = narrow_tombstone(layout.arch, rtype, tombstone),
+        if value == 0 && !is_merge {
+            if symbol_flags[sym_idx] & bald_input_types::symbol_flags::DISCARDED != 0 {
+                if unallocated {
+                    match twins.find(sym_idx) {
+                        Some(twin) => value = twin,
+                        None if dtp_relocs.write_tombstone(rtype, dst, off, tombstone) => continue,
+                        None => a = narrow_tombstone(layout.arch, rtype, tombstone),
+                    }
+                } else {
+                    bald_output_apply_routing::discarded_target(
+                        obj,
+                        shndx,
+                        sym_idx,
+                        rela.r_offset,
+                        layout.lld && layout.noinhibit_exec,
+                    )?;
+                    if bald_output_apply_routing::opd_tombstone(obj, shndx) { a = 0; }
                 }
-            } else {
-                bald_output_apply_routing::discarded_target(obj, shndx, sym_idx, rela.r_offset)?;
-                if bald_output_apply_routing::opd_tombstone(obj, shndx) {
-                    a = 0;
-                }
+            } else if bald_output_apply_routing::forced_import_field(
+                obj, resolution, layout, job, sym_idx, rtype,
+            ) {
+                continue;
+
             }
         }
         if tls_offsets && tls::absolute(layout.arch, rtype) {

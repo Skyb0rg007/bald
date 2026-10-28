@@ -876,6 +876,7 @@ pub struct ImageLayout {
     pub note_segs: Vec<bald_layout_records::NoteSegment>,
     /// -z nosectionheader: the output carries no section header table.
     pub no_section_headers: bool,
+    pub noinhibit_exec: bool,
     /// PT_GNU_STACK's p_memsz (`-z stack-size=N`); None: `-z nognustack`.
     pub gnu_stack: Option<u64>,
     /// `-z dead-reloc-in-nonalloc=GLOB=VALUE` rules, in order.
