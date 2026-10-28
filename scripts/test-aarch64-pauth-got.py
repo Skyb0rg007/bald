@@ -99,7 +99,7 @@ class AuthGot(Audit):
         return super().obj(name, source, target, flags)
 
     def good(self, obj, flags=(), reference=False, output='image'):
-        result, path = self.link('ld.lld', [obj], flags, reference=reference, output=output)
+        result, path = self.link('ld.lld', obj if isinstance(obj,list) else [obj], flags, reference=reference, output=output)
         self.assertEqual(result.returncode, 0, result.stderr.decode())
         return path
 
@@ -183,14 +183,16 @@ class AuthGot(Audit):
     def test_nonpreemptible_weak_and_absolute_entries_follow_abi(self):
         self.only_candidate()
         for declaration, expected, kind in [('.weak v\n',0,None),('.globl v\n.set v,0x12345678\n',0xa000000000000000,580)]:
-            obj = self.obj('special', CODE+declaration)
+            obj = self.obj('special', CODE+('.weak v\n' if kind is None else '.globl v\n'))
             authenticate(obj, ADDRESS)
-            path = self.good(obj, ['-pie','--no-dynamic-linker'])
+            objects = [obj] if kind is None else [obj,self.obj('absolute-definition',declaration)]
+            path = self.good(objects, ['-pie','--no-dynamic-linker'])
             address = slot_address(path)
             self.assertEqual(word_at(path,address),expected)
             rows = [r for r in relocs(path) if r[0] == address]
             if kind is None:self.assertEqual(rows,[])
             else:self.assertEqual(rows,[(address,kind,0x12345678)])
+            self.compare('ld.lld',objects,['-pie','--no-dynamic-linker'])
 
     def test_local_ifunc_uses_raw_resolver_with_and_without_plain_references(self):
         self.only_candidate()
