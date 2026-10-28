@@ -267,11 +267,15 @@ fn write_run<const BE: bool, const CLEAR_GAPS: bool, const EXTENDED: bool>(
             .as_ref()
             .map_or_else(Relocations::default, |(_, relas)| relas.view());
         let original = bald_eh_frame::frag_bytes(files, frag)?;
-        let rewrite = layout
-            .eh
-            .rewrites
-            .as_deref()
-            .and_then(|p| p.record(frag.out_off));
+        let rewrite = if EXTENDED {
+            layout
+                .eh
+                .rewrites
+                .as_deref()
+                .and_then(|p| p.record(frag.out_off))
+        } else {
+            None
+        };
         let bytes = rewrite.map_or(original, |r| r.bytes.as_slice());
         let dst_off = (frag.out_off as usize)
             .checked_sub(base)
