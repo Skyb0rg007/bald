@@ -1,6 +1,6 @@
 //! LLVMgold options whose meaning changed between LLVM releases.
 use anyhow::{Result, bail};
-use std::ffi::{c_uint, c_void};
+use std::ffi::{c_char, c_uint, c_void};
 
 /// LLVM 20 removed `labels` from `-basic-block-sections`: it interprets
 /// it as a function-list filename and crashes if opening that file fails.
@@ -17,7 +17,7 @@ pub unsafe fn check(handle: *mut c_void, options: &[String]) -> Result<()> {
     // SAFETY: the caller retains the dlopen handle through this function.
     let symbol = unsafe { libc::dlsym(handle, c"LLVMGetVersion".as_ptr()) };
     let major = if symbol.is_null() {
-        None
+        unsafe { legacy_major(handle) }
     } else {
         type Version = unsafe extern "C" fn(*mut c_uint, *mut c_uint, *mut c_uint);
         // SAFETY: this name has the stable llvm-c/Core.h C API signature.
@@ -27,6 +27,32 @@ pub unsafe fn check(handle: *mut c_void, options: &[String]) -> Result<()> {
         (major != 0).then_some(major)
     };
     check_major(major)
+}
+
+/// LLVMGetVersion first appeared in LLVM 16. Older shared LLVM runtimes
+/// identify their ABI through GNU symbol versioning instead. Looking up the
+/// loader extension lazily adds no new imported symbol to ordinary links.
+unsafe fn legacy_major(handle: *mut c_void) -> Option<c_uint> {
+    let symbol = unsafe { libc::dlsym(handle, c"dlvsym".as_ptr()) };
+    if symbol.is_null() {
+        return None;
+    }
+    type Versioned = unsafe extern "C" fn(*mut c_void, *const c_char, *const c_char) -> *mut c_void;
+    // SAFETY: dlvsym has this POSIX/GNU extension signature where exported.
+    let versioned: Versioned = unsafe { std::mem::transmute(symbol) };
+    let name = c"LLVMGetGlobalContext".as_ptr();
+    // glibc also returns unversioned symbols for arbitrary version strings.
+    // Reject that case: a custom static runtime says nothing about its age.
+    if !unsafe { versioned(handle, name, c"BALD_UNKNOWN_LLVM_VERSION".as_ptr()) }.is_null() {
+        return None;
+    }
+    if !unsafe { versioned(handle, name, c"LLVM_15".as_ptr()) }.is_null() {
+        Some(15)
+    } else if !unsafe { versioned(handle, name, c"LLVM_14".as_ptr()) }.is_null() {
+        Some(14)
+    } else {
+        None
+    }
 }
 
 fn labels_requested(options: &[String]) -> bool {
@@ -59,7 +85,7 @@ fn check_major(major: Option<c_uint>) -> Result<()> {
         ),
         None => bail!(
             "--lto-basic-block-sections=labels requires a gold plugin reporting LLVM 19 or older \
-             through LLVMGetVersion; cannot safely use labels with this plugin"
+             through LLVMGetVersion or the LLVM 14/15 shared ABI; cannot safely use labels with this plugin"
         ),
     }
 }
