@@ -749,13 +749,6 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
             (self.inputs.relocatable, self.inputs.lld),
             (padding, declared_align),
         );
-        let lma = self.load_lmas.as_mut().map_or(lma, |policy| {
-            if allocated {
-                policy.region(lma_region, address, lma)
-            } else {
-                lma
-            }
-        });
         self.outsecs[section].lma = Lma::new(
             (self.load_lmas.as_mut()).map_or(lma, |groups| groups.place(section, address, lma)),
         );
