@@ -188,10 +188,12 @@ pub fn discarded_target(
     shndx: usize,
     sym_idx: usize,
     offset: u64,
+    recovered: bool,
 ) -> anyhow::Result<()> {
     let section = obj.section_name(&obj.sections[shndx]);
     let sym = &obj.symbols[sym_idx];
-    if sym_idx >= obj.first_global
+    if recovered
+        || sym_idx >= obj.first_global
         || matches!(section, b".got2" | b".toc")
         || opd_tombstone(obj, shndx)
     {

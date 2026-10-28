@@ -159,6 +159,7 @@ pub struct DynamicOptions<'a> {
 
 /// Static and dynamic symbol-table policy.
 pub struct SymbolOptions<'a> {
+    pub noinhibit_exec: bool,
     pub ignore_data_address_equality: bool,
     pub ignore_function_address_equality: bool,
     pub retain_symbols: Option<&'a [Vec<u8>]>,

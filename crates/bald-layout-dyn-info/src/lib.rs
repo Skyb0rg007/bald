@@ -20,6 +20,7 @@ use bald_resolve_types::Resolution;
 /// becoming an implicit dependency of symbol selection.
 #[derive(Clone, Copy)]
 pub struct DynInfoOptions<'a> {
+    pub noinhibit_exec: bool,
     pub no_combreloc: bool,
     pub ignore_data_address_equality: bool,
     pub ignore_function_address_equality: bool,
@@ -47,6 +48,7 @@ pub struct DynInfoOptions<'a> {
 }
 
 pub struct DynInfoRequest<'a> {
+    pub direct_sites: Option<Box<bald_reloc_recovery_records::DirectSites>>,
     pub files: &'a [FileRef<'a>],
     pub dsos: &'a [bald_dynamic::SharedObject<'a>],
     pub resolution: &'a Resolution<'a>,
@@ -66,6 +68,7 @@ pub struct DynInfoRequest<'a> {
 
 pub fn build_dyn_info(request: DynInfoRequest<'_>) -> Result<DynamicMetadata> {
     let DynInfoRequest {
+        mut direct_sites,
         files,
         dsos,
         resolution,
@@ -120,6 +123,7 @@ pub fn build_dyn_info(request: DynInfoRequest<'_>) -> Result<DynamicMetadata> {
         dsos,
         resolution,
         bald_layout_dyn_imports::ImportPolicy {
+            noinhibit_exec: options.noinhibit_exec,
             ignore_data_address_equality: options.ignore_data_address_equality,
             ignore_function_address_equality: options.ignore_function_address_equality,
             arch: options.arch,
@@ -132,6 +136,14 @@ pub fn build_dyn_info(request: DynInfoRequest<'_>) -> Result<DynamicMetadata> {
         import_order,
         &effective_dynamic,
     )?;
+    if let Some(sites) = &mut direct_sites {
+        let recovered: rustc_hash::FxHashSet<_> =
+            imports.recovered_direct.iter().copied().collect();
+        sites.retain(|site| recovered.contains(&site.global));
+        if sites.rows().is_empty() {
+            direct_sites = None;
+        }
+    }
     u32::try_from(imports.copies.len()).context("COPY relocation count exceeds u32")?;
     let mut dynstr = vec![0];
     let definitions = versions::build_definitions(
@@ -283,6 +295,7 @@ pub fn build_dyn_info(request: DynInfoRequest<'_>) -> Result<DynamicMetadata> {
             .resize(requirements.symbols.len().max(index.index() + 1), 1);
     }
     Ok(DynamicMetadata {
+        recovered_direct: direct_sites,
         no_combreloc: options.no_combreloc,
         script_dso_definitions,
         lld: options.lld,

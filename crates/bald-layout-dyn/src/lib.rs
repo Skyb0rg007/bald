@@ -208,6 +208,7 @@ pub fn build_dynamic_shape(
     let pic = opts.output.pie || opts.output.shared;
     let relr = RelrPolicy::determine(dsos, opts.pack_relative_relocs, pic, relr_size_hint);
     let DynamicInputs {
+        direct_sites,
         mut exports,
         dso_name_globals,
         library_exports,
@@ -324,6 +325,7 @@ pub fn build_dynamic_shape(
         )?;
         let mut metadata =
             bald_layout_dyn_info::build_dyn_info(bald_layout_dyn_info::DynInfoRequest {
+                direct_sites,
                 files,
                 dsos,
                 resolution: access.get(),

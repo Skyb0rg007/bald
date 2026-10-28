@@ -20,7 +20,7 @@ fn target(k: &mut Key, target: GotTarget) {
 }
 pub fn key(l: RelocationLayout<'_, '_>, r: &Resolution<'_>, scope: &Scope) -> [u8; 16] {
     let mut k = Key::default();
-    k.bytes(b"elf-relocation-state-v9");
+    k.bytes(b"elf-relocation-state-v10");
     k.bytes(&scope.metadata);
     let unallocated = l.files[scope.file].sections[scope.section.section().index()].sh_flags
         & bald_elf_types::SHF_ALLOC
@@ -84,10 +84,21 @@ pub fn key(l: RelocationLayout<'_, '_>, r: &Resolution<'_>, scope: &Scope) -> [u
     for &i in &scope.symbols {
         k.word(i as u64);
         k.optional(l.values[scope.file][i].get(l.symbol_flags[scope.file][i]));
-        k.word((l.symbol_flags[scope.file][i] & bald_input_types::symbol_flags::MERGE) as u64);
+        k.word(
+            (l.symbol_flags[scope.file][i]
+                & (bald_input_types::symbol_flags::MERGE
+                    | bald_input_types::symbol_flags::RECOVER_DISCARDED)) as u64,
+        );
         if i >= l.files[scope.file].first_global {
             k.word(r.file_globals[scope.file][i - l.files[scope.file].first_global].index() as u64);
         }
+    }
+    if let Some(sites) = l
+        .dynamic
+        .as_ref()
+        .and_then(|dynamic| dynamic.recovered_direct)
+    {
+        k.hashed(sites.section(scope.section));
     }
     let targets: Vec<_> = scope
         .globals

@@ -937,6 +937,8 @@ pub struct MemberUnit<'link> {
 pub mod symbol_flags {
     pub const MERGE: u8 = 1;
     pub const DISCARDED: u8 = 2;
+    /// A diagnosed local discarded reference explicitly permitted by --noinhibit-exec.
+    pub const RECOVER_DISCARDED: u8 = 16;
     pub const DEFERRED: u8 = 8;
     /// The object's symbol is STT_TLS (a defined local, or a global): lld
     /// takes such a symbol's value in the TLS segment, not its address.

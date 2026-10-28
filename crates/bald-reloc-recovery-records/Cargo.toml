@@ -1,0 +1,14 @@
+[package]
+name = "bald-reloc-recovery-records"
+include.workspace = true
+license.workspace = true
+license-file.workspace = true
+description.workspace = true
+version = "1.0.0"
+edition.workspace = true
+
+[dependencies]
+bald-input-types = { path = "../bald-input-types" }
+
+[lints]
+workspace = true

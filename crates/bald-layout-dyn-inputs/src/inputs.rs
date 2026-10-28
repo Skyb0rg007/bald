@@ -11,6 +11,7 @@ use bald_layout_types::{GlobalSet, ImportKind, IpltTable};
 use bald_resolve_types::{Definition, Resolution};
 
 pub struct DynamicInputs {
+    pub direct_sites: Option<Box<bald_reloc_recovery_records::DirectSites>>,
     pub exports: Vec<GlobalId>,
     pub dso_name_globals: Vec<Option<GlobalId>>,
     /// Where `exports` turns to what only a shared library asked for.
@@ -53,6 +54,7 @@ pub fn collect(
         }
     };
     let ScanPre {
+        direct_sites,
         exports,
         dso_name_globals,
         library_exports,
@@ -243,6 +245,7 @@ pub fn collect(
         );
     }
     Ok(DynamicInputs {
+        direct_sites,
         exports,
         dso_name_globals,
         library_exports,

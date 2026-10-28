@@ -265,6 +265,7 @@ const _: [(); 8] = [(); std::mem::size_of::<DynamicSymbolHash>()];
 /// this phase separate means required section ids do not need placeholder values.
 #[derive(Clone)]
 pub struct DynamicMetadata {
+    pub recovered_direct: Option<Box<bald_reloc_recovery_records::DirectSites>>,
     pub no_combreloc: bool,
     /// Queried GNU names and earliest retained provider positions, sorted by name.
     pub script_dso_definitions: Vec<(Vec<u8>, usize)>,

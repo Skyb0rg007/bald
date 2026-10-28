@@ -1,0 +1,28 @@
+[package]
+name = "bald-reloc-recovery"
+include.workspace = true
+license.workspace = true
+license-file.workspace = true
+description.workspace = true
+version = "1.0.0"
+edition.workspace = true
+
+[dependencies]
+bald-output-apply-routing = { path = "../bald-output-apply-routing" }
+bald-args-diagnostics = { path = "../bald-args-diagnostics" }
+bald-input-storage = { path = "../bald-input-storage" }
+bald-reloc-recovery-records = { path = "../bald-reloc-recovery-records" }
+bald-reloc-scan = { path = "../bald-reloc-scan" }
+bald-input-types = { path = "../bald-input-types" }
+bald-input-relocations = { path = "../bald-input-relocations" }
+bald-layout-types = { path = "../bald-layout-types" }
+bald-layout-placement = { path = "../bald-layout-placement" }
+bald-reloc-records = { path = "../bald-reloc-records" }
+bald-resolve-types = { path = "../bald-resolve-types" }
+bald-dynamic = { path = "../bald-dynamic" }
+bald-elf-types = { path = "../bald-elf-types" }
+anyhow.workspace = true
+rustc-hash.workspace = true
+
+[lints]
+workspace = true

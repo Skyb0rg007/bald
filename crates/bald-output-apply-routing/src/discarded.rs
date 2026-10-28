@@ -21,7 +21,15 @@ pub fn value(
 ) -> Result<u64> {
     let section = job.section.section().index();
     if obj.sections[section].sh_flags & SHF_ALLOC != 0 {
-        crate::discarded_target(obj, section, symbol, offset)?;
+        crate::discarded_target(
+            obj,
+            section,
+            symbol,
+            offset,
+            layout.symbol_flags[job.section.file().index()][symbol]
+                & bald_input_types::symbol_flags::RECOVER_DISCARDED
+                != 0,
+        )?;
         return Ok(if crate::opd_tombstone(obj, section) {
             0
         } else {

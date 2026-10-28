@@ -110,9 +110,7 @@ where
 /// Layout entry. With `-z pack-relative-relocs`, relative dynamic relocations
 /// pack into `.relr.dyn`, whose encoded size depends on the addresses its own
 /// size shifts. Pass 1 sizes it 0; later passes lay out again until the
-/// encoding fits. Aligned sections absorb the shift unevenly, so the count can
-/// change and even oscillate: as in lld, the section only grows and the writer
-/// pads it with no-op bitmap words. Explicit hints isolate independent layouts.
+/// encoding fits. The section only grows and the writer pads with no-op bitmap words.
 /// Without RELR this is one `compute_inner` call.
 pub fn compute<'link>(
     diagnostics: &Diagnostics,
@@ -134,6 +132,10 @@ pub fn compute<'link>(
     {
         drop(layout);
         layout = compute_impl(diagnostics, cache, inputs, resolution, None, Some(&far))
+            .with_kind(malformed)?;
+    }
+    if inputs.options.symbols.noinhibit_exec && inputs.options.dynamic.lld_exports {
+        bald_reloc_recovery::preflight::discarded(diagnostics, inputs.storage, files, &mut layout)
             .with_kind(malformed)?;
     }
     if branch_to_branch || !layout.relocations.x86_jump_flips.is_empty() {

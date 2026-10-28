@@ -40,6 +40,32 @@ impl<'link> RelaTables<'link> {
         }
     }
 
+    /// A cold scanner probe with the original module and exactly one relocation.
+    pub fn singleton(
+        storage: &'link LinkStorage,
+        count: usize,
+        section: usize,
+        rela: Rela,
+    ) -> Self {
+        Self::section(storage, count, section, &[rela])
+    }
+
+    /// An arena-owned replacement for one section in a cold, temporary module view.
+    pub fn section(
+        storage: &'link LinkStorage,
+        count: usize,
+        section: usize,
+        rows: &[Rela],
+    ) -> Self {
+        storage.with_arena(|arena| {
+            let slots = arena.slice(count, 0u32);
+            slots[section] = 1;
+            let rows = arena.copy_slice(rows);
+            let tables = arena.copy_slice(&[Relocations::Full(rows)]);
+            Self { slots, tables }
+        })
+    }
+
     #[inline]
     pub fn get(self, section: usize) -> &'link Relocations<'link> {
         match self.slots.get(section) {

@@ -37,6 +37,15 @@ pub fn apply_relocations<'link>(
     layout: &RelocationLayout<'_, 'link>,
     src: &'link [u8],
 ) -> Result<()> {
+    let filtered = match layout
+        .dynamic
+        .as_ref()
+        .and_then(|dynamic| dynamic.recovered_direct)
+    {
+        Some(sites) => bald_reloc_recovery::filter::object(obj, job.section, sites)?,
+        None => None,
+    };
+    let obj = filtered.as_ref().unwrap_or(obj);
     apply_section(job, dst, obj, resolution, layout, src)?;
     match layout.unapplied {
         Some(unapplied) => bald_output_apply_routing::unapplied::clear_dynamic_places(
@@ -66,7 +75,6 @@ fn apply_section<'link>(
     if obj.lazy_relas.is_empty() && obj.relas.get(job.section.section().index()).is_empty() {
         return Ok(());
     }
-    // RISC-V pairs PC-relative relocations across the whole section.
     if layout.arch.is_riscv() {
         let merge_layout = merge_layout(layout);
         let state = std::cell::OnceCell::new();
@@ -84,11 +92,9 @@ fn apply_section<'link>(
         }
         return riscv64::apply_section::<false>(job, dst, obj, resolution, layout, src, merged);
     }
-    // PPC64 processes TLS markers and calls together.
     if layout.arch.is_ppc64() {
         return bald_output_apply_ppc64::apply_section(job, dst, obj, resolution, layout, src);
     }
-    // PPC32 and LoongArch have separate relocation streams.
     if layout.arch == Arch::Ppc32 {
         let merge_layout = merge_layout(layout);
         let mut merge_state = MergeState::<false>::new(job, obj, &merge_layout);
@@ -148,7 +154,6 @@ fn apply_section<'link>(
             >(job, dst, obj, resolution, layout, src, ())
         };
     }
-    // Select architecture and byte order once per section.
     if layout.arch == Arch::Aarch64 {
         layout.veneer_route.visit(Aarch64Section::<false> {
             job,
@@ -182,7 +187,6 @@ fn apply_section<'link>(
     } else if layout.arch == Arch::ArmBe {
         apply_arch!(ArmBe)
     } else if layout.arch == Arch::X86 {
-        // i386 shares the prologue and specializes the final arithmetic.
         if layout.many_merge_frags
             && obj.sections[job.section.section().index()].sh_flags & bald_elf_types::SHF_ALLOC == 0
         {
@@ -318,7 +322,6 @@ fn apply_relocations_loop<
                 bald_elf_types::SHF_EXECINSTR
             }
             != 0;
-    // Only executable inputs can carry a branch instruction field.
     let branch_routes = layout
         .branch_routes
         .filter(|_| obj.sections[shndx].sh_flags & bald_elf_types::SHF_EXECINSTR != 0)
@@ -400,7 +403,6 @@ fn apply_relocations_loop<
         {
             continue;
         }
-        // Merge-heavy jobs use the fragment lookup before ordinary values.
         let (mut value, is_merge) = if merge_state.cached_symbol(sym_idx) {
             (0, true)
         } else {
@@ -445,7 +447,13 @@ fn apply_relocations_loop<
                     None => a = narrow_tombstone(layout.arch, rtype, tombstone),
                 }
             } else {
-                bald_output_apply_routing::discarded_target(obj, shndx, sym_idx, rela.r_offset)?;
+                bald_output_apply_routing::discarded_target(
+                    obj,
+                    shndx,
+                    sym_idx,
+                    rela.r_offset,
+                    symbol_flags[sym_idx] & bald_input_types::symbol_flags::RECOVER_DISCARDED != 0,
+                )?;
                 if bald_output_apply_routing::opd_tombstone(obj, shndx) {
                     a = 0;
                 }
@@ -466,11 +474,9 @@ fn apply_relocations_loop<
             s = address;
         }
         // A section symbol's merge fragment depends on S+A, not S alone.
-        // Named merge symbols already have their fragment's value.
         if is_merge {
             // SAFETY: this context is fixed; sym_idx is bounded and is_merge proves its placement.
             let merged = unsafe { merge_state.resolve(job, obj, &merge_layout, sym_idx, a)? };
-            // Finish common debug words here. i386 uses different type numbers.
             if MERGE_FIRST && !X86 && rtype == R_X86_64_32 {
                 if off + 4 > dst.len() {
                     return Err(reloc_err(obj, rtype, sym_idx, "has out-of-bounds offset"));
@@ -610,7 +616,6 @@ fn apply_relocations_loop<
             )?;
             continue;
         }
-        // The generic per-architecture appliers' view of this relocation.
         let input = arch::ApplyInput {
             job,
             obj,

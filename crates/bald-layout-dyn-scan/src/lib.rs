@@ -21,6 +21,7 @@ use bald_resolve_types::{Definition, Global, Resolution};
 use dispatch::scan_file;
 
 pub struct ScanPre {
+    pub direct_sites: Option<Box<bald_reloc_recovery_records::DirectSites>>,
     pub exports: Vec<GlobalId>,
     /// Lookups in `export_candidate_names` order, when the export scan made them.
     pub dso_name_globals: Vec<Option<GlobalId>>,
@@ -33,8 +34,7 @@ pub struct ScanPre {
     pub per_file_got: Vec<ScanResult>,
 }
 
-/// Classify every global in index order, across threads once the table is
-/// large enough to pay for it.
+/// Classify in index order, parallel only above the measured threshold.
 #[inline]
 fn scan_globals<'g, T: Send>(
     globals: &'g [Global],
@@ -681,8 +681,7 @@ pub fn scan_prepare(
     let has_interposable = gflags
         .iter()
         .any(|&f| f & bald_reloc_scan::GF_INTERPOSABLE != 0);
-    // Few links define an absolute symbol; only those check PC-relative
-    // references for one. (Folded a chunk at a time, which vectorizes.)
+    // Only absolute definitions need PC-relative checks; fold in vectorizable chunks.
     let has_absolute = gflags.chunks(256).any(|chunk| {
         chunk.iter().fold(false, |found, &f| {
             found | bald_reloc_scan::absolute_global(f)
@@ -806,7 +805,13 @@ pub fn scan_pre(
             Ok(result)
         }))?;
 
+    let direct_sites = if opts.noinhibit_exec && opts.prepare.lld_exports {
+        bald_reloc_recovery::capture(&scan_context, dsos, &per_file_got, placements, scan_file)?
+    } else {
+        None
+    };
     Ok(ScanPre {
+        direct_sites,
         exports,
         dso_name_globals,
         library_exports,

@@ -22,12 +22,14 @@ fn build(
     style: HashStyle,
 ) -> DynamicMetadata {
     build_dyn_info(DynInfoRequest {
+        direct_sites: None,
         files: &[],
         dsos: &[],
         resolution,
         dso_name_globals: &[],
         outsecs: &mut OutSecs::default(),
         options: DynInfoOptions {
+            noinhibit_exec: false,
             no_combreloc: false,
             ignore_data_address_equality: false,
             ignore_function_address_equality: false,
