@@ -28,6 +28,9 @@ fn build(
         dso_name_globals: &[],
         outsecs: &mut OutSecs::default(),
         options: DynInfoOptions {
+            no_combreloc: false,
+            ignore_data_address_equality: false,
+            ignore_function_address_equality: false,
             script: None,
             dso_positions: &[],
             arch: Arch::X86_64,
