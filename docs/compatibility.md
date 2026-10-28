@@ -3866,6 +3866,8 @@ and archive/LTO roots. GNU's exact lowercase `-export` spelling uses the GNU
 DEF grammar and is processed after archive extraction. Producer syntax is
 retained while parsing, including when one object mixes both spellings.
 
-AArch64 PAuth ABI relocations and the `GNU_PROPERTY_AARCH64_FEATURE_PAUTH`
-core-info property (0xc0000001) are unsupported. Bald rejects those inputs
-instead of publishing an image without their authentication contract.
+AArch64 ELF PAuth supports authenticated data, GOT and TLS descriptor relocations,
+IFUNCs, and signed relative-relocation compression. GNU core-info properties and
+modern PAuth build attributes preserve the complete platform/schema identity.
+See [AArch64 pointer authentication](aarch64-pauth.md) for the runtime signing
+contract, compatibility checks, supported forms, and executable qualification.

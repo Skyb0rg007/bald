@@ -10,6 +10,6 @@ The implementation follows the [Arm PAuth ABI core-information definition](https
 
 `GnuProperty` is a 24-byte output-layout record with inline storage for the second payload word. This applies to the small merged property list, not symbols or relocations. PAuth per-object vectors remain unallocated unless a PAuth note or attribute is present; ordinary links do not initialize tables or allocate PAuth state.
 
-This metadata work is staged behind the linker integration guard until the authenticated relocation implementation is integrated. It does not by itself claim runtime relocation support.
+The metadata is integrated with the [authenticated relocation implementation](aarch64-pauth.md). There is no blanket rejection of PAuth-marked objects.
 
 Run focused tests with `cargo test --profile ci-test -p bald-gnu-property-metadata -p bald-gnu-properties -p bald-layout-records -p bald-args`. Run the actual ELF64LE/BE LLD oracle with `cargo test --profile ci-test -p bald-gnu-property-metadata --test lld_pauth -- --ignored --nocapture`; `BALD_REFERENCE_LLD` can select the pinned binary explicitly.

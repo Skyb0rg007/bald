@@ -98,7 +98,7 @@ fn records<const N: usize, const WIDTH: usize, const BIG: bool>(
 
 #[cfg(test)]
 mod tests {
-    use super::{records, Order};
+    use super::{Order, records};
 
     #[test]
     fn elf64_rel_decoder_retains_both_byte_orders() {
