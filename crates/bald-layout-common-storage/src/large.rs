@@ -30,7 +30,7 @@ fn original_indices(file: FileRef<'_>) -> Vec<usize> {
         return vec![];
     };
     bytes
-        .chunks_exact(std::mem::size_of::<Sym>())
+        .as_chunks::<{ std::mem::size_of::<Sym>() }>().0.iter()
         .enumerate()
         .filter_map(|(index, bytes)| {
             let symbol: Sym = bytemuck::pod_read_unaligned(bytes);
