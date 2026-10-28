@@ -293,6 +293,9 @@ pub fn handle_z(diagnostics: &Diagnostics, kw: &str, z: &mut ZOptions, lld: bool
         "gcs=always" => z.flags.cet.gcs = Some(true),
         "gcs=never" => z.flags.cet.gcs = Some(false),
         "gcs=implicit" => z.flags.cet.gcs = None,
+        s if s.starts_with("pauth-report") => {
+            z.flags.cet.pauth_report = feature_report(s, &s["pauth-report".len()..])?;
+        }
         s if s.starts_with("bti-report") => {
             z.flags.cet.bti_report = Some(feature_report(s, &s["bti-report".len()..])?);
         }

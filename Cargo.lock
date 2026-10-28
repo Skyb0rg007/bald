@@ -94,6 +94,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-aarch64-build-attributes"
+version = "1.0.0"
+dependencies = [
+ "anyhow",
+ "bald-args-diagnostics",
+ "bald-args-elf",
+ "bald-binary-read",
+ "bald-layout-records",
+]
+
+[[package]]
 name = "bald-aarch64-encoding"
 version = "1.0.0"
 dependencies = [
@@ -2750,6 +2761,7 @@ name = "bald-gnu-properties"
 version = "1.0.0"
 dependencies = [
  "anyhow",
+ "bald-aarch64-build-attributes",
  "bald-aarch64-encoding",
  "bald-args-diagnostics",
  "bald-args-elf",
