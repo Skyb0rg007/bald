@@ -1,7 +1,7 @@
 //! Claim IR, settle plugin symbols and integrate generated native objects.
 #![cfg_attr(windows, allow(dead_code))]
 pub mod fat;
-mod summaries;
+pub mod summaries;
 use anyhow::{Context, Result};
 use bald_dynamic::DsoRefKind;
 use bald_input_load::InputContext;
@@ -19,9 +19,9 @@ use bald_lto_comdat::{Place, Selection};
 use bald_lto_resolution::{
     ClaimedFile, NativeSymbols, ResolutionOptions, build_resolutions, strong_references,
 };
+use bald_lto_symbols::order::GeneratedObjects;
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::ffi::c_int;
-use std::path::PathBuf;
 
 pub type ExcludedLtoSymbols = FxHashSet<Vec<u8>>;
 #[derive(Clone, Copy)]
@@ -386,22 +386,9 @@ impl<'link> RunOutput<'link> {
         }
     }
 }
-#[derive(Default)]
-pub struct GeneratedObjects<'link> {
-    /// Prevailing IR names remain valid version-script definitions after LTO.
-    pub version_definitions: Vec<&'link [u8]>,
-    pub start: usize,
-    pub count: usize,
-    pub references: Vec<String>,
-    pub undefined: Vec<bald_script_name::Name>,
-}
 
 fn text(name: &[u8]) -> String {
     String::from_utf8_lossy(name).into_owned()
-}
-
-pub fn needs_summary_reconstruction(raw: &[RawInput<'_>]) -> bool {
-    summaries::needed(raw)
 }
 
 pub fn run<'link: 'options, 'options>(
@@ -445,7 +432,7 @@ pub fn run<'link: 'options, 'options>(
         plugin_wrap.sort_unstable();
         plugin_wrap.dedup();
     }
-    let opaque = needs_summary_reconstruction(&raw);
+    let opaque = summaries::needed(&raw);
     let reconstructed = if opaque {
         plugins = load_plugins(input_context, &raw, options.plugin, &plugin_wrap)?;
         Some(summaries::claim(
@@ -642,17 +629,11 @@ pub fn run<'link: 'options, 'options>(
         .extraction
         .ld_lld
         .then(|| bald_lto_symbols::order::prevailing(&claimed, &resolutions));
-    let version_definitions = if options.symbols.version_script.is_some() {
-        prevailing
-            .as_ref()
-            .into_iter()
-            .flatten()
-            .map(|name| storage.retain(name.clone()).as_slice())
-            .collect()
-    } else {
-        Vec::new()
-    };
-
+    let version_definitions = bald_lto_symbols::order::version_definitions(
+        storage,
+        prevailing.as_ref(),
+        options.symbols.version_script.is_some(),
+    );
     let generated_at = if options.symbols.extraction.ld_lld {
         kept.len()
     } else {
