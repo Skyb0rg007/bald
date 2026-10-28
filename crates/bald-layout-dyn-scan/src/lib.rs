@@ -376,6 +376,19 @@ pub fn scan_prepare(
             };
             exports = scan_globals(&resolution.globals, classify);
             if has_symver.load(Ordering::Relaxed) {
+                if lld_exports && !shared {
+                    let defaults: FxHashSet<_> = exports
+                        .iter()
+                        .filter_map(|&id| {
+                            let (base, version) = split_symver(resolution.globals[id.index()].name);
+                            version.is_some_and(|(_, default)| default).then_some(base)
+                        })
+                        .collect();
+                    exports.retain(|&id| {
+                        let (base, version) = split_symver(resolution.globals[id.index()].name);
+                        !version.is_some_and(|(_, default)| !default && defaults.contains(base))
+                    });
+                }
                 let versions: Vec<_> = exports
                     .par_iter()
                     .filter_map(|&gidx| {

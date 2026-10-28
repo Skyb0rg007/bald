@@ -84,6 +84,34 @@ class Cases(unittest.TestCase):
                 'debug': struct.unpack_from('<II', data, directory + 6 * 8),
                 'export_name': export_name, 'exports': exports, 'sections': sections}
 
+    def test_f511_default_versions_match_exact_dynamic_exports(self):
+        obj = self.assemble('symver', '.text\n.globl sv_a,sv_b,_start\nsv_a: mov $1,%eax; ret\nsv_b: mov $2,%eax; ret\n.symver sv_a,sv@V0\n.symver sv_b,sv@@V1\n_start: ret\n')
+        for pattern in ['sv', 's*']:
+            listing = self.root / 'dynamic.list'
+            listing.write_text('{ ' + pattern + '; };')
+            rows = []
+            for reference in [False, True]:
+                path = self.link('elf', [obj], ['-pie', '--dynamic-list=' + str(listing)], reference=reference)
+                text = self.run_tool(['readelf', '--dyn-syms', '--wide', path]).stdout.decode()
+                rows.append([line.split()[-1] for line in text.splitlines() if len(line.split()) >= 8 and line.split()[-1] == 'sv'])
+            self.assertEqual(rows, [['sv'], ['sv']])
+
+    def test_f511_versioned_shared_exact_list_remains_preemptible(self):
+        obj = self.assemble('sharedver', '.text\n.type f2,@function\n.globl f2,get\n.symver f2,foo@@V2\nf2: mov $2,%eax; ret\nget: call foo@PLT; ret\n.section .note.GNU-stack,"",@progbits\n')
+        version = self.root / 'version.map'
+        version.write_text('V2 { global: foo; get; local: *; };')
+        listing = self.root / 'dynamic.list'
+        listing.write_text('{ foo; };')
+        source = self.root / 'consumer.c'
+        source.write_text('int foo(void){return 8;} extern int get(void); int main(void){return get()!=8;}')
+        for flag in ['--dynamic-list=' + str(listing), '--export-dynamic-symbol=foo']:
+            for reference in [False, True]:
+                path = self.link('elf', [obj], ['-shared', '-Bsymbolic-functions', '--version-script=' + str(version), flag], reference=reference)
+                consumer = self.root / 'consumer'
+                self.run_tool(['cc', source, path, '-Wl,-E', '-o', consumer])
+                result = self.run_tool([consumer], success=None)
+                self.assertEqual(result.returncode, 0, (flag, reference))
+
     def test_f485_missing_pe_entry_is_an_error_in_exe_and_dll(self):
         obj = self.assemble('entry', '.text\n.globl other\nother: ret\n', 'x86_64-w64-mingw32')
         for flags in [[], ['--shared'], ['-e', 'missing'], ['--shared', '-e', 'missing']]:
