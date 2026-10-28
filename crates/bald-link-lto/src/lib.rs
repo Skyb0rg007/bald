@@ -78,7 +78,7 @@ fn select_archive_ir<'link>(
     report: (
         bool,
         Option<&bald_args_diagnostics::Diagnostics>,
-        &mut Option<bald_lto_extraction_history::History<'link>>,
+        &mut Option<Box<bald_lto_extraction_history::History<'link>>>,
     ),
 ) -> Result<(Vec<RawInput<'link>>, Option<ArchiveSelection>)> {
     let (trace, trace_output) = tracing;
@@ -99,12 +99,12 @@ fn select_archive_ir<'link>(
             );
         }
         if report.0 {
-            *report.2 = Some(bald_lto_extraction_history::History::capture(
+            *report.2 = Some(Box::new(bald_lto_extraction_history::History::capture(
                 input_context.storage(),
                 &raw,
                 vec![true; raw.len()],
                 Vec::new(),
-            ));
+            )));
         }
         return Ok((raw, None));
     }
@@ -124,7 +124,7 @@ fn select_archive_ir<'link>(
         if let Some(diagnostics) = report.1 {
             history.warn(&raw, diagnostics);
         }
-        *report.2 = Some(history);
+        *report.2 = Some(Box::new(history));
     }
     if !trace.is_empty() {
         let ir: Vec<_> = raw.iter().map(|u| matches!(u, RawInput::Lto(_))).collect();
@@ -465,7 +465,7 @@ fn dso_references<'a>(dso: &bald_dynamic::SharedObject<'a>) -> impl Iterator<Ite
         .map(|reference| reference.name)
 }
 pub struct RunOutput<'link> {
-    pub history: Option<bald_lto_extraction_history::History<'link>>,
+    pub history: Option<Box<bald_lto_extraction_history::History<'link>>>,
     pub raw_inputs: Vec<RawInput<'link>>,
     pub plugin: Option<Plugins<'link>>,
     pub excluded_symbols: ExcludedLtoSymbols,
@@ -476,7 +476,7 @@ impl<'link> RunOutput<'link> {
     fn unchanged(
         raw_inputs: Vec<RawInput<'link>>,
         trace: bald_elf_reports::symbol_trace::Deferred,
-        history: Option<bald_lto_extraction_history::History<'link>>,
+        history: Option<Box<bald_lto_extraction_history::History<'link>>>,
     ) -> Self {
         Self {
             history,

@@ -336,7 +336,7 @@ pub fn prepare_link_expanded<'link>(
     }
     timer.phase("lto");
     let archive_options = bald_elf_archive_prepare::PreparationOptions {
-        history: history.as_ref(),
+        history: history.as_deref(),
         trace_symbols: &args.elf.diagnostics.trace_symbols,
         trace_inputs: lto.as_ref().map(|_| (lto_objects.start, lto_objects.count)),
         pipelines: bald_elf_archive_prepare::PipelineOptions {
