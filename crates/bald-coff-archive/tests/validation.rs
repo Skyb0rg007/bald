@@ -184,3 +184,15 @@ fn large_gnu_long_name_table_resolves_each_member() {
     assert_eq!(&archive.names[1..], expected);
     assert_eq!(archive.members.len(), expected.len() + 1);
 }
+
+#[test]
+fn final_odd_member_may_end_without_an_alignment_byte() {
+    let mut bytes = b"!<arch>\n".to_vec();
+    member(&mut bytes, "last.obj/", b"object!");
+    bytes.pop();
+    let archive = Archive::parse(&bytes).unwrap();
+    assert_eq!(archive.members.len(), 1);
+    assert!(matches!(archive.members[0].1, Member::Coff(b"object!")));
+    bytes.pop();
+    assert!(Archive::parse(&bytes).is_err());
+}

@@ -81,6 +81,16 @@ pub fn inflate(ch_type: u32, size: u64, stream: &[u8]) -> Result<Vec<u8>> {
             // one per chunk); lld and binutils decode them all.
             let mut rest = stream;
             while !rest.is_empty() && out.len() as u64 <= size {
+                if let Some(header) = rest.get(..8)
+                    && u32::from_le_bytes(header[..4].try_into().unwrap()) & !0xf == 0x184d2a50
+                {
+                    let length = u32::from_le_bytes(header[4..8].try_into().unwrap()) as usize;
+                    rest = rest
+                        .get(8..)
+                        .and_then(|bytes| bytes.get(length..))
+                        .context("truncated zstd skippable frame")?;
+                    continue;
+                }
                 let dec = ruzstd::decoding::StreamingDecoder::new(&mut rest)
                     .map_err(|e| anyhow!("zstd: {e}"))?;
                 // Stop one byte beyond the declared size. `read_to_end`
@@ -139,5 +149,29 @@ mod tests {
         );
         assert!(inflate(ELFCOMPRESS_ZSTD, 6, &frames).is_err());
         assert!(inflate(ELFCOMPRESS_ZSTD, 13, &frames).is_err());
+    }
+}
+
+#[cfg(test)]
+mod skippable_tests {
+    use super::inflate;
+    use bald_elf_types::ELFCOMPRESS_ZSTD;
+    #[test]
+    fn zstd_skips_every_magic_and_checks_the_payload_length() {
+        let frame = [
+            0x28, 0xb5, 0x2f, 0xfd, 0x04, 0x58, 0x31, 0, 0, b'h', b'e', b'l', b'l', b'o', b' ',
+            0xd2, 0x3b, 0xe1, 0xa9,
+        ];
+        for magic in 0x184d2a50u32..=0x184d2a5f {
+            let mut stream = magic.to_le_bytes().to_vec();
+            stream.extend_from_slice(&4u32.to_le_bytes());
+            stream.extend_from_slice(b"skip");
+            stream.extend_from_slice(&frame);
+            stream.extend_from_slice(&magic.to_le_bytes());
+            stream.extend_from_slice(&0u32.to_le_bytes());
+            assert_eq!(inflate(ELFCOMPRESS_ZSTD, 6, &stream).unwrap(), b"hello ");
+            stream.pop();
+            assert!(inflate(ELFCOMPRESS_ZSTD, 6, &stream).is_err());
+        }
     }
 }

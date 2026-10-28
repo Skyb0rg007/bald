@@ -204,6 +204,8 @@ fn plan_section(
     (osec, base): (usize, u64),
 ) -> Result<Option<SectionDels>> {
     let inputs = cx.inputs;
+    let mut sorted = Vec::new();
+    let relas = &relas.in_offset_order(&mut sorted);
     let mut dels: Vec<(u32, u32)> = Vec::new();
     let mut rebase: Vec<(u32, u8)> = Vec::new();
     let mut deleted = 0u64;
@@ -371,6 +373,15 @@ fn plan_section(
     }
     if dels.is_empty() && rebase.is_empty() {
         return Ok(None);
+    }
+    if dels
+        .iter()
+        .any(|&(off, size)| u64::from(off) + u64::from(size) > bytes.len() as u64)
+    {
+        bail!(
+            "{}: section {shndx}: relaxation deletion exceeds section size",
+            cx.obj.name
+        );
     }
     match sorted_plan(dels, rebase) {
         Some(dels) => Ok(Some(dels)),

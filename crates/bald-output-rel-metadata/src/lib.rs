@@ -221,19 +221,22 @@ pub fn write(
         && !suppressed(bin, metadata.section)
     {
         let at = offset(bin, offsets, own, metadata.section)?;
-        let stride = if arch.is_32bit() { 12 } else { 16 };
         let size = metadata
             .value
-            .len()
-            .checked_mul(stride)
-            .and_then(|size| u32::try_from(size).ok())
+            .iter()
+            .try_fold(0u32, |size, property| {
+                size.checked_add(property.encoded_size(arch.is_32bit()) as u32)
+            })
             .context("GNU properties exceed u32")?;
         note(out, at, b"GNU\0", size, NT_GNU_PROPERTY_TYPE_0, big)?;
-        for (index, property) in metadata.value.iter().enumerate() {
-            let entry = at + 16 + index * stride;
-            word(out, entry, property.kind, big)?;
-            word(out, entry + 4, 4, big)?;
-            word(out, entry + 8, property.value, big)?;
+        let mut entry = at + 16;
+        for property in &metadata.value {
+            let size = property.encoded_size(arch.is_32bit()) as usize;
+            let bytes = out
+                .get_mut(entry..entry + size)
+                .context("GNU property exceeds output")?;
+            property.encode_into(bytes, big);
+            entry += size;
         }
     }
     if let Some(metadata) = &bin.metadata.riscv_attributes
