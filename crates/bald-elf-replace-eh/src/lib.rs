@@ -66,8 +66,8 @@ fn skip_encoded(data: &[u8], at: &mut usize, encoding: u8) -> Option<()> {
     match encoding & 0x0f {
         0x01 | 0x09 => uleb(data, at).map(drop),
         _ => {
-            *at += width(encoding)?;
-            Some(())
+            *at = at.checked_add(width(encoding)?)?;
+            (data.get(..*at).is_some()).then_some(())
         }
     }
 }
@@ -93,6 +93,7 @@ fn write(data: &mut [u8], at: usize, encoding: u8, value: i64) -> Option<()> {
 }
 
 fn parse_cie(data: &[u8], body: usize, end: usize) -> Option<Cie> {
+    let data = data.get(..end)?;
     let mut at = body;
     let version = *data.get(at)?;
     at += 1;
@@ -114,10 +115,12 @@ fn parse_cie(data: &[u8], body: usize, end: usize) -> Option<Cie> {
         ..Cie::default()
     };
     if augmentation.first() != Some(&b'z') {
-        return augmentation.is_empty().then_some(cie);
+        return (augmentation.is_empty() && at <= end).then_some(cie);
     }
     cie.augmented = true;
-    uleb(data, &mut at)?;
+    let length = usize::try_from(uleb(data, &mut at)?).ok()?;
+    let augmentation_end = at.checked_add(length)?;
+    let data = data.get(..augmentation_end)?;
     for &letter in &augmentation[1..] {
         match letter {
             b'L' => {
@@ -158,7 +161,13 @@ pub fn parse(data: &[u8]) -> Result<Frames, String> {
         if length == 0xffff_ffff {
             return Err("64-bit eh_frame records are not re-placed".into());
         }
-        let end = at + 4 + length;
+        if length < 4 {
+            return Err("an eh_frame record is shorter than its id".into());
+        }
+        let end = at
+            .checked_add(4)
+            .and_then(|start| start.checked_add(length))
+            .ok_or("an eh_frame record length overflows")?;
         if end > data.len() {
             return Err("an eh_frame record overruns its section".into());
         }
@@ -173,11 +182,23 @@ pub fn parse(data: &[u8]) -> Result<Frames, String> {
             let begin = id_at + 4;
             let w = width(cie.fde).ok_or("an FDE address encoding is not fixed-width")?;
             let range = begin + w;
-            let mut after = range + w;
+            let mut after = range
+                .checked_add(w)
+                .filter(|&after| after <= end)
+                .ok_or("an FDE is shorter than its address and range fields")?;
             let mut lsda = None;
             if cie.augmented {
-                let length = uleb(data, &mut after).ok_or("eh_frame truncated")? as usize;
+                let length =
+                    usize::try_from(uleb(&data[..end], &mut after).ok_or("eh_frame truncated")?)
+                        .map_err(|_| "an FDE augmentation length exceeds usize")?;
+                let aug_end = after
+                    .checked_add(length)
+                    .filter(|&stop| stop <= end)
+                    .ok_or("an FDE augmentation exceeds its record")?;
                 if let Some(encoding) = cie.lsda.filter(|&e| e != OMIT && length > 0) {
+                    let mut stop = after;
+                    skip_encoded(&data[..aug_end], &mut stop, encoding)
+                        .ok_or("an FDE LSDA exceeds its augmentation")?;
                     lsda = Some((after, encoding));
                 }
             }
