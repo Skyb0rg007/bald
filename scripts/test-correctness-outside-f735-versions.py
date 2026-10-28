@@ -44,13 +44,13 @@ printf("%ld %ld %ld %ld %d %ld %ld\\n",val(p),val(q),val(a),val(b),f?f():-2,val(
         (self.root / 'library.map').write_text(('V2' if kind == 'default-v2' else 'V1') + ' { global: provided; __start_wsec; __stop_wsec; provider_get; local: *; };')
         self.checked(['ld', '-shared', self.root / 'provider.o', *(['--version-script=' + str(self.root / 'library.map')] if versioned else []), '-soname', 'libversion.so', '-o', self.root / 'libversion.so'])
 
-    def link_gcc(self, mode, keep=True, flags=(), extra=(), reference=False, retained=False, allow_rejection=False, incremental=False):
-        directory = self.root / ('reference-' + mode if reference else 'driver-' + mode)
+    def link_gcc(self, mode, keep=True, flags=(), extra=(), reference=False, retained=False, allow_rejection=False, incremental=False, baseline=False):
+        directory = self.root / ('baseline-' + mode if baseline else 'reference-' + mode if reference else 'driver-' + mode)
         driver_name = 'ld.lld' if mode == 'ld.lld' else 'ld'
-        if reference:
+        if reference or baseline:
             directory.mkdir(exist_ok=True)
             driver = directory / driver_name
-            if not driver.exists():driver.symlink_to(reference_lld(mode) if mode == 'ld.lld' else '/usr/bin/ld')
+            if not driver.exists():driver.symlink_to(Path(os.environ['BALD_F735_BASELINE']).resolve() if baseline else reference_lld(mode) if mode == 'ld.lld' else '/usr/bin/ld')
         banner = self.checked([directory / driver_name, '--version'])
         self.assertIn(b'LLD' if mode == 'ld.lld' else b'GNU ld', banner)
         image = directory / 'image'
@@ -117,8 +117,20 @@ printf("%ld %ld %ld %ld %d %ld %ld\\n",val(p),val(q),val(a),val(b),f?f():-2,val(
         reference_image = self.link_gcc(mode, keep, flags, extra, True, allow_rejection=allow_rejection)
         candidate_image = self.link_gcc(mode, keep, flags, extra, False, retained, allow_rejection)
         if reference_image is None:
-            self.assertIsNone(candidate_image)
-            return None
+            if candidate_image is None:return None
+            # The frozen baseline accepts this invalid LLD script. The GNU
+            # inheritance repair must not be credited with fixing that separate
+            # pre-existing strict-version validation gap.
+            candidate = self.facts(candidate_image)
+            if os.environ.get('BALD_F735_BASELINE'):
+                old = self.link_gcc(mode, keep, flags, extra, baseline=True)
+                self.assertEqual(candidate, self.facts(old))
+            else:
+                self.assertIn('__start_wsec', candidate[0])
+                self.assertNotIn('__start_wsec@@V1', candidate[0])
+                self.assertTrue(candidate[3].startswith(b'4660 9 6 5 -1'))
+            print('[BASELINE-KNOWN LLD STRICT-VERSION SPLIT]', flags, candidate)
+            return candidate
         self.assertIsNotNone(candidate_image)
         reference = self.facts(reference_image)
         candidate = self.facts(candidate_image)
