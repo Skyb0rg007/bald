@@ -203,6 +203,7 @@ pub fn build_dynamic_shape(
     placements: &[&mut [Placement]],
     opts: DynamicOptions<'_>,
     relr_size_hint: u64,
+    auth_packing: Option<&bald_got_types::auth::AuthPacking>,
     pre: Option<ScanPre>,
     deletions: &Deletions,
 ) -> Result<DynShape> {
@@ -403,6 +404,12 @@ pub fn build_dynamic_shape(
             .is_some_and(|metadata| !metadata.plt_syms.is_empty()),
         opts.output.arch,
     );
+    if opts.pack_relative_relocs
+        && pic
+        && let Some(auth) = &mut got.auth
+    {
+        auth.packing = Some(Box::new(auth_packing.cloned().unwrap_or_default()));
+    }
     let dyn_info = dynamic.into_metadata().map(|metadata| {
         configure_dynamic_sections(
             metadata,

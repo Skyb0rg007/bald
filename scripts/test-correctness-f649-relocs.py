@@ -246,6 +246,118 @@ class PAuthRelocations(unittest.TestCase):
                 else:
                     self.assertEqual(word, 0xd73f0820)
 
+    def test_packed_bitmap_and_large_or_unaligned_rela_fallback(self):
+        source = '.text\n.globl _start\n_start: adrp x0, pointers\nret\n'
+        source += '.data\n.p2align 3\nlocal:.quad 1234\n.globl pointers\npointers:\n'
+        for index in range(130):
+            source += f'p{index}:.quad local{index - 65:+d}@AUTH(db,65535,addr)\n'
+        source += 'negative:.quad local-0x80000000@AUTH(ib,42)\n'
+        source += 'overflow:.quad high@AUTH(da,7,addr)\n'
+        source += '.byte 0\nunaligned:.quad local@AUTH(ia,1)\n'
+        source += '.section .high,"aw",@nobits\nhigh:.zero 8\n'
+        source += '.section .dead,"aw",@progbits\n.quad missing@AUTH(ia,0)\n'
+        for big in [False, True]:
+            obj = self.obj(source, big)
+            for reference in ([True, False] if not big else [False]):
+                for threads in [1, 4]:
+                    flags = ['-pie', '--pack-dyn-relocs=relr', '--gc-sections',
+                             '--section-start=.high=0x90000000', '--section-start=.data=0x410000']
+                    if not reference: flags += [f'--threads={threads}']
+                    image = elf(self.good(obj, flags, reference))
+                    names = symbols(image)
+                    header, data = image['sections']['.relr.auth.dyn']
+                    self.assertEqual(header[1], 0x70000004)
+                    self.assertEqual(header[9], 8)
+                    self.assertLess(len(data), 130 * 8)
+                    self.assertTrue(any(word & 1 for (word,) in struct.iter_unpack(image['endian'] + 'Q', data)))
+                    dynamic = dict(struct.iter_unpack(image['endian'] + 'qQ', image['sections']['.dynamic'][1]))
+                    self.assertEqual(dynamic[0x70000012], header[3])
+                    self.assertEqual(dynamic[0x70000011], len(data))
+                    self.assertEqual(dynamic[0x70000013], 8)
+                    relas = list(struct.iter_unpack(image['endian'] + 'QQq', image['sections']['.rela.dyn'][1]))
+                    self.assertEqual({address for address, _, _ in relas},
+                                     {names['overflow'][0], names['unaligned'][0]})
+                    normalized = {address: (info & 0xffffffff, addend) for address, info, addend in records(image)}
+                    for index in range(130):
+                        self.assertEqual(normalized[names[f'p{index}'][0]],
+                                         (1041, names['local'][0] + index - 65))
+                    self.assertEqual(normalized[names['negative'][0]], (1041, names['local'][0] - 0x80000000))
+                    self.assertEqual(normalized[names['overflow'][0]], (1041, 0x90000000))
+                    self.assertNotIn('.dead', image['sections'])
+
+    def test_packed_addend_overflow_after_resizing_falls_back_monotonically(self):
+        source = '.text\n.globl _start\n_start:ret\n.data\n.p2align 3\n'
+        source += 'pointer:.quad target@AUTH(db,42,addr)\n'
+        source += '.section .target,"aw",@progbits\ntarget:.quad 1\n'
+        obj = self.obj(source)
+        script = self.root / 'boundary.t'
+        script.write_text('''SECTIONS { . = 0x400000; .text : { *(.text) }
+.data : { *(.data) }
+.relr.auth.dyn : { *(.relr.auth.dyn) }
+.rela.dyn : { *(.rela.dyn) }
+.target 0x7ffffff8 + SIZEOF(.relr.auth.dyn) : { *(.target) } }''')
+        image = elf(self.good(obj, ['-pie', '--pack-dyn-relocs=relr', '-T', script]))
+        names = symbols(image)
+        self.assertEqual(names['target'][0], 0x80000000)
+        rows = records(image)
+        self.assertEqual(rows, [(names['pointer'][0], 1041, 0x80000000)])
+        schema = struct.unpack('<Q', at_address(image, names['pointer'][0]))[0]
+        self.assertEqual(schema, 0xb000002a00000000)
+
+    def test_preemptible_and_undefined_weak_contracts_match_reference(self):
+        source = GOT_SOURCE + '''
+.weak weakdata, weakfunc, weaktls
+.type weakfunc,@function
+.type weaktls,@tls_object
+.text
+adrp x12,:got_auth:weakfunc
+ldr x12,[x12,:got_auth_lo12:weakfunc]
+adrp x0,:tlsdesc_auth:weaktls
+ldr x1,[x0,:tlsdesc_auth_lo12:weaktls]
+add x0,x0,:tlsdesc_auth_lo12:weaktls
+.data
+.p2align 3
+.globl strong_pointer, weak_pointer
+strong_pointer:.quad data+9@AUTH(da,42,addr)
+weak_pointer:.quad weakdata+7@AUTH(db,65535,addr)
+'''
+        for big in [False, True]:
+            obj = self.obj(source, big)
+            for flags in [[], ['-static'], ['-pie'], ['-shared'], ['-pie', '--pack-dyn-relocs=relr']]:
+                signatures = []
+                for reference in [True, False]:
+                    with self.subTest(big=big, flags=flags, reference=reference):
+                        image = elf(self.good(obj, [flag for flag in flags if not (big and reference and flag == "--pack-dyn-relocs=relr")], reference))
+                        dynnames = {}
+                        _, strings = image['sections'].get('.dynstr', (None, b''))
+                        _, rows = image['sections'].get('.dynsym', (None, b''))
+                        for index, (name, *_) in enumerate(struct.iter_unpack(image['endian'] + 'IBBHQQ', rows)):
+                            dynnames[index] = strings[name:].split(b'\0', 1)[0].decode()
+                        names = symbols(image)
+                        if '-shared' in flags:
+                            signing_rows = records(image)
+                            self.assertEqual({dynnames[info >> 32] for _, info, _ in signing_rows
+                                              if info & 0xffffffff == 1042}, {'data', 'func', 'weakfunc'})
+                            self.assertEqual({dynnames[info >> 32] for _, info, _ in signing_rows
+                                              if info & 0xffffffff == 1043}, {'tls', 'weaktls'})
+                            for address, info, addend in signing_rows:
+                                name = dynnames.get(info >> 32)
+                                if info & 0xffffffff in [1042, 1043]:
+                                    self.assertEqual(addend, 0)
+                                    expected_schema = 0xa0000000 if name == 'data' else 0x80000000
+                                    self.assertEqual(struct.unpack(image['endian'] + 'Q',
+                                        at_address(image, address))[0] >> 32, expected_schema)
+                        normalized = []
+                        for address, info, addend in records(image):
+                            schema = struct.unpack(image['endian'] + 'Q', at_address(image, address))[0] >> 32
+                            if address in [names['strong_pointer'][0], names['weak_pointer'][0]]:
+                                field = 'strong' if address == names['strong_pointer'][0] else 'weak'
+                                if field == 'strong' and info & 0xffffffff == 1041:
+                                    addend -= names['data'][0]
+                                normalized.append((field, info & 0xffffffff, dynnames.get(info >> 32, ''), addend, schema))
+                        signatures.append(sorted(normalized))
+                self.assertEqual(signatures[0], signatures[1], (big, flags, signatures))
+
     def test_signing_readonly_words_respects_z_text_and_dynamic_flags(self):
         source = '.text\n.globl _start\n_start:ret\n.section .rodata,"a",@progbits\n'
         source += '.p2align 3\npointer:.quad _start@AUTH(ia,1,addr)\n'
@@ -330,13 +442,20 @@ class PAuthRelocations(unittest.TestCase):
         obj = self.obj(source)
         script = self.root / 'runtime.t'
         script.write_text('''SECTIONS { . = 0x400000; .text : { *(.text*) }
+.relr.auth.dyn : { __auth_relr_begin = .; *(.relr.auth.dyn) __auth_relr_end = .; }
 .rela.dyn : { __sign_begin = .; *(.rela.dyn) __sign_end = .; }
 . = ALIGN(4096); .data : { *(.data*) } .got : { *(.got) }
 .tdata : { __tls_image = .; *(.tdata*) } }''')
         for threads in [1, 4]:
-            output = self.good(obj, ['-static', '-T', script, f'--threads={threads}'])
-            result = self.tool([ARGS.qemu, '-cpu', 'max', output])
-            self.assertEqual(result.returncode, 0, result.stderr)
+            for packed in [False, True]:
+                flags = ['-static', '-T', script, f'--threads={threads}']
+                if packed:
+                    flags += ['-pie', '--no-dynamic-linker', '--pack-dyn-relocs=relr']
+                output = self.good(obj, flags)
+                if packed:
+                    self.assertGreater(len(elf(output)['sections']['.relr.auth.dyn'][1]), 0)
+                result = self.tool([ARGS.qemu, '-cpu', 'max', output])
+                self.assertEqual(result.returncode, 0, (threads, packed, result.stderr))
 
 
 if __name__ == '__main__':

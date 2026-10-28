@@ -24,7 +24,6 @@ use bald_layout_types::Layout;
 use bald_layout_veneer as veneer;
 use bald_resolve_types::Resolution;
 use rayon::prelude::*;
-/// Immutable inputs shared by every pass of one layout computation.
 #[derive(Clone, Copy)]
 pub struct LayoutInputs<'a, 'opts, 'link> {
     pub storage: &'link LinkStorage,
@@ -228,7 +227,7 @@ fn compute_inner<'link>(
     plan: &LayoutPlan<'_, 'link>,
     resolution: &mut Resolution<'link>,
     pre: Option<PreLayout<'link>>,
-    hints: Hints,
+    hints: Hints<'_>,
 ) -> Result<Layout<'link>> {
     let files = plan.build_inputs.files;
     let retry = plan.retry;
@@ -449,7 +448,7 @@ fn thunk_layout<'link>(
     (mut planning, stripped): (Layout<'link>, bool),
     retained: &mut Retained<'link>,
     patches: &errata::Patches,
-    hints: Hints,
+    hints: Hints<'_>,
 ) -> Result<Layout<'link>> {
     let files = plan.build_inputs.files;
     let storage = plan.build_inputs.storage;
@@ -575,7 +574,7 @@ fn island_build<'link>(
     prepared: Option<Prepared<'link>>,
     stubs: Stubs<'_>,
     strip: bool,
-    hints: Hints,
+    hints: Hints<'_>,
 ) -> Result<Layout<'link>> {
     let prepared = match prepared {
         Some(prepared) => prepared,
@@ -617,7 +616,7 @@ fn relax_basic_blocks<'link>(
     plan: &LayoutPlan<'_, 'link>,
     resolution: &mut Resolution<'link>,
     mut layout: Layout<'link>,
-    hints: Hints,
+    hints: Hints<'_>,
 ) -> Result<Layout<'link>> {
     let mut cycle = RelaxationCycle::new(layout.relocations.deletions.clone());
     loop {
@@ -660,7 +659,7 @@ fn relax_layout<'link>(
     options: &BuildOptions<'_>,
     resolution: &mut Resolution<'link>,
     mut unrelaxed: Layout<'link>,
-    hints: Hints,
+    hints: Hints<'_>,
     rebin: Option<(Prepared<'link>, CodeRebin<'_, 'link>)>,
     plan: impl FnOnce(&Layout<'link>, &Resolution<'link>) -> Result<Deletions>,
 ) -> Result<Layout<'link>> {
@@ -713,7 +712,7 @@ fn build<'link>(
     resolution: &mut Resolution<'link>,
     deletions: Deletions,
     prepared: Option<Prepared<'link>>,
-    hints: Hints,
+    hints: Hints<'_>,
 ) -> Result<Layout<'link>> {
     let prepared = match prepared {
         Some(prepared) => prepared,
@@ -751,7 +750,7 @@ fn prepare<'link>(
     resolution: &mut Resolution<'link>,
     deletions: &Deletions,
     pre: Option<PreLayout<'link>>,
-    hints: Hints,
+    hints: Hints<'_>,
 ) -> Result<Prepared<'link>> {
     let BuildInputs {
         storage,
@@ -870,6 +869,7 @@ fn prepare<'link>(
                 &bin.placements,
                 dynamic_options,
                 hints.relr,
+                hints.auth,
                 shape_pre,
                 deletions,
             )

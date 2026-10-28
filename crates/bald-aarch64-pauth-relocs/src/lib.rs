@@ -38,3 +38,8 @@ pub fn kind(rtype: u32) -> Option<Kind> {
         _ => None,
     }
 }
+
+pub const SHT_AARCH64_AUTH_RELR: u32 = 0x7000_0004;
+pub const DT_AARCH64_AUTH_RELRSZ: i64 = 0x7000_0011;
+pub const DT_AARCH64_AUTH_RELR: i64 = 0x7000_0012;
+pub const DT_AARCH64_AUTH_RELRENT: i64 = 0x7000_0013;

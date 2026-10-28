@@ -159,7 +159,7 @@ fn plan(
                     b".dynamic" => 7,
                     b".dynstr" => 8,
                     b".rela.dyn" | b".rel.dyn" => 9,
-                    b".relr.dyn" => 10,
+                    b".relr.dyn" | b".relr.auth.dyn" => 10,
                     b".eh_frame_hdr" => 11,
                     b".eh_frame" => 12,
                     b".got" => 13,

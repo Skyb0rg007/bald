@@ -664,7 +664,7 @@ pub fn write_tail(
                 // only). sh_entsize MUST be set — bfd (gdb/objdump/strip)
                 // rejects the whole file as "not recognized" if a SHT_RELR
                 // section has entsize 0, even though the kernel loads it fine.
-                SHT_RELR | SHT_ANDROID_RELR => (0, 0, word),
+                SHT_RELR | SHT_ANDROID_RELR | 0x7000_0004 => (0, 0, word),
                 bald_android_relocs::SHT_REL | bald_android_relocs::SHT_RELA => {
                     (dynsym_shndx, 0, 1)
                 }

@@ -8,6 +8,8 @@ description.workspace = true
 edition.workspace = true
 
 [dependencies]
+bald-aarch64-pauth-records = { path = "../bald-aarch64-pauth-records" }
+bald-elf-relr = { path = "../bald-elf-relr" }
 anyhow.workspace = true
 bald-aarch64-pauth-relocs = { path = "../bald-aarch64-pauth-relocs" }
 bald-elf-types = { path = "../bald-elf-types" }

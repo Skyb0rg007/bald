@@ -79,6 +79,18 @@ impl<'view, 'link> GotLayout<'view, 'link> {
 }
 
 pub fn write(output: &mut [u8], resolution: &Resolution, layout: GotLayout<'_, '_>) -> Result<()> {
+    if layout.got.auth.is_some() {
+        write_selected::<true>(output, resolution, layout)
+    } else {
+        write_selected::<false>(output, resolution, layout)
+    }
+}
+
+fn write_selected<const AUTH: bool>(
+    output: &mut [u8],
+    resolution: &Resolution,
+    layout: GotLayout<'_, '_>,
+) -> Result<()> {
     let Some(got_section) = layout.got_sec else {
         return Ok(());
     };
@@ -190,11 +202,12 @@ pub fn write(output: &mut [u8], resolution: &Resolution, layout: GotLayout<'_, '
                     .got
                     .address_entry(entry)
                     .context("missing addended GOT target")?;
-                if layout
-                    .got
-                    .auth
-                    .as_ref()
-                    .is_some_and(|auth| auth.addresses.contains(&target))
+                if AUTH
+                    && layout
+                        .got
+                        .auth
+                        .as_ref()
+                        .is_some_and(|auth| auth.addresses.contains(&target))
                 {
                     let typ = match target {
                         GotTarget::Local(file, symbol) => {
@@ -219,10 +232,21 @@ pub fn write(output: &mut [u8], resolution: &Resolution, layout: GotLayout<'_, '
                         typ,
                         bald_elf_types::STT_FUNC | bald_elf_types::STT_GNU_IFUNC
                     );
+                    let packed = layout
+                        .got
+                        .auth
+                        .as_ref()
+                        .and_then(|auth| auth.packing.as_ref())
+                        .and_then(|plan| {
+                            plan.addends
+                                .get(&bald_got_types::auth::AuthSite::Address(target))
+                        })
+                        .copied()
+                        .unwrap_or(0) as u32;
                     put(
                         output,
                         output_offset(),
-                        (1u64 << 63) | if function { 0 } else { 2u64 << 60 },
+                        (1u64 << 63) | if function { 0 } else { 2u64 << 60 } | u64::from(packed),
                     );
                     continue;
                 }
@@ -293,11 +317,12 @@ pub fn write(output: &mut [u8], resolution: &Resolution, layout: GotLayout<'_, '
                 }
             }
             GotEntry::TlsDesc(target) => {
-                if layout
-                    .got
-                    .auth
-                    .as_ref()
-                    .is_some_and(|auth| auth.descriptors.contains(&target))
+                if AUTH
+                    && layout
+                        .got
+                        .auth
+                        .as_ref()
+                        .is_some_and(|auth| auth.descriptors.contains(&target))
                 {
                     let at = output_offset();
                     if at.checked_add(16).is_none_or(|end| end > section_end) {

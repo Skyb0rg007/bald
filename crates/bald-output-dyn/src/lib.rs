@@ -49,7 +49,7 @@ pub fn write_dynamic<'link>(
     interp_path: &str,
 ) -> Result<bald_output_plt::RelAddends> {
     let addends = bald_output_plt::RelAddends::default();
-    let auth = || bald_output_aarch64_pauth::Context {
+    let auth = || bald_aarch64_pauth_records::Context {
         arch: layout.arch,
         files,
         resolution,
@@ -262,6 +262,11 @@ pub fn write_dynamic<'link>(
                 preinit_array: sections.preinit_array_sec,
                 rela_dyn: sections.rela_dyn_sec,
                 relr_dyn: sections.relr_dyn_sec,
+                auth_relr: layout
+                    .got
+                    .auth
+                    .as_ref()
+                    .and_then(|auth| auth.packed_section),
                 rela_plt: sections.rela_plt_sec,
                 got_plt: sections.plt.entries().map(|plt| plt.got),
                 plt: sections.plt.entries().map(|plt| plt.code),

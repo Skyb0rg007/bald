@@ -91,6 +91,18 @@ pub fn configure(got: &mut GotTable, dynamic: Option<&DynInfo>, outsecs: &mut Ou
     let Some(auth) = &mut got.auth else {
         return;
     };
+    if let Some(plan) = &auth.packing {
+        let index = outsecs.get_sec(
+            b".relr.auth.dyn",
+            SHF_ALLOC,
+            bald_aarch64_pauth_relocs::SHT_AARCH64_AUTH_RELR,
+        );
+        let section = &mut outsecs.secs[index];
+        section.size = plan.bytes;
+        section.entsize = 8;
+        section.set_generated_alignment(8);
+        auth.packed_section = Some(index);
+    }
     auth.section = if let Some(dynamic) = dynamic {
         dynamic.layout.rela_dyn_sec
     } else {

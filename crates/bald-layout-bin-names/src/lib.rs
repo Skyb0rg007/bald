@@ -158,6 +158,7 @@ pub fn named_by_default_script(name: &[u8]) -> bool {
         b".plt",
         b".preinit_array",
         b".rela",
+        b".relr.auth.dyn",
         b".relr.dyn",
         b".rodata",
         b".rodata1",
@@ -776,6 +777,7 @@ pub fn linker_made_type(name: &[u8]) -> u32 {
         b".rela.dyn" | b".rela.plt" | b".rela.iplt" => SHT_RELA,
         b".rel.dyn" | b".rel.plt" | b".rel.iplt" => SHT_REL,
         b".relr.dyn" => SHT_RELR,
+        b".relr.auth.dyn" => 0x7000_0004,
         n if n.starts_with(b".note") => SHT_NOTE,
         _ => SHT_PROGBITS,
     }

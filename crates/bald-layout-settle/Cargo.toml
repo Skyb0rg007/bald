@@ -6,6 +6,9 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+rustc-hash.workspace = true
+bald-got-types = { path = "../bald-got-types" }
+bald-aarch64-pauth-records = { path = "../bald-aarch64-pauth-records" }
 anyhow.workspace = true
 bald-eh-frame = { path = "../bald-eh-frame" }
 bald-elf-types = { path = "../bald-elf-types" }

@@ -144,6 +144,26 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-aarch64-pauth-records"
+version = "1.0.0"
+dependencies = [
+ "anyhow",
+ "bald-aarch64-pauth-relocs",
+ "bald-elf-abi",
+ "bald-elf-byteorder",
+ "bald-elf-relr",
+ "bald-elf-types",
+ "bald-got-types",
+ "bald-input-types",
+ "bald-layout-merge-types",
+ "bald-layout-placement",
+ "bald-layout-types",
+ "bald-reloc",
+ "bald-resolve-types",
+ "rustc-hash",
+]
+
+[[package]]
 name = "bald-aarch64-pauth-relocs"
 version = "1.0.0"
 
@@ -4802,6 +4822,7 @@ dependencies = [
  "bald-input-types",
  "bald-layout-merge-types",
  "bald-layout-script-types",
+ "bald-layout-types",
  "bald-resolve-types",
 ]
 
@@ -5651,9 +5672,11 @@ name = "bald-layout-settle"
 version = "1.0.0"
 dependencies = [
  "anyhow",
+ "bald-aarch64-pauth-records",
  "bald-eh-frame",
  "bald-elf-types",
  "bald-error",
+ "bald-got-types",
  "bald-input-types",
  "bald-layout-merge-types",
  "bald-layout-script-types",
@@ -5661,6 +5684,7 @@ dependencies = [
  "bald-reloc",
  "bald-reloc-records",
  "bald-resolve-types",
+ "rustc-hash",
 ]
 
 [[package]]
@@ -8223,9 +8247,11 @@ name = "bald-output-aarch64-pauth"
 version = "1.0.0"
 dependencies = [
  "anyhow",
+ "bald-aarch64-pauth-records",
  "bald-aarch64-pauth-relocs",
  "bald-elf-abi",
  "bald-elf-byteorder",
+ "bald-elf-relr",
  "bald-elf-types",
  "bald-got-types",
  "bald-input-types",
@@ -8869,6 +8895,7 @@ name = "bald-output-dyn"
 version = "1.0.0"
 dependencies = [
  "anyhow",
+ "bald-aarch64-pauth-records",
  "bald-android-relocs",
  "bald-elf-byteorder",
  "bald-elf-types",
