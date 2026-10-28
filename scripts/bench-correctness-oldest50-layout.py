@@ -99,6 +99,10 @@ def main():
         checks[label]={'kind':comparison,'input_sha256':digest(root/'input.o'),'scripts':scripts,'script_sha256':{arm:hashlib.sha256(text.encode()).hexdigest()for arm,text in scripts.items()},'reference':reference_checks,
                        'cold_sha256':{arm:item['cold_sha256']for arm,item in state.items()},'null_sha256':{arm:item['null_sha256']for arm,item in state.items()},'runtime_exit':42}
         for phase in ['cold','null']:
+            if phase=='null':
+                # Cold samples replace the retained image; restore its proof before
+                # counting the three actual null-route warmups.
+                for item in state.values():run(item['warm'],item['directory'],item['cache_env'])
             for _ in range(args.warmups):
                 for arm,item in state.items():
                     command=item['command']if phase=='cold'else item['warm']
