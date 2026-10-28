@@ -99,6 +99,48 @@ class Scripts(Audit):
             actual, expected = elf(image)['sections'], elf(reference)['sections']
             self.assertEqual(actual.get('.o', (None,b''))[1], expected.get('.o', (None,b''))[1])
 
+    def section_addresses(self, image):
+        text = self.checked(['objdump', '-h', image]).decode()
+        return {m[1]: tuple(int(m[n], 16) for n in [2,3,4]) for m in re.finditer(r'^\s*\d+\s+(\S+)\s+([0-9a-f]+)\s+([0-9a-f]+)\s+([0-9a-f]+)', text, re.M)}
+
+    def same_sections(self, text, names, mode='bald'):
+        image, reference = self.script(text,mode)
+        actual, expected = self.section_addresses(image), self.section_addresses(reference)
+        self.assertEqual({n: actual[n] for n in names}, {n: expected[n] for n in names})
+
+    def test_F670_implicit_region_breaks_load_inheritance(self):
+        self.same_sections('MEMORY { rom (rx) : ORIGIN = 0x8000, LENGTH = 0x10000 ram (rwx) : ORIGIN = 0x20000, LENGTH = 0x10000 } SECTIONS { .text : { *(.text) } .x 0x30000 : { *(.rodata) } AT>rom .data : { *(.data) } }', ['.text','.x','.data'])
+
+    def test_F672_lld_explicit_address_below_region(self):
+        text='MEMORY { rom (rx) : ORIGIN = 0x8000, LENGTH = 0x10000 ram (rwx) : ORIGIN = 0x20000, LENGTH = 0x10000 } SECTIONS { .text 0x1000 : { *(.text) } .data : { *(.data) } }'
+        self.same_sections(text,['.text','.rodata','.data'],'ld.lld')
+        self.script(text.replace('.text 0x1000 : { *(.text) }', '.text 0x1000 : { *(.text) } >rom'),success=False)
+
+    def test_F678_absent_header_expressions(self):
+        for mode in ['bald','ld.lld']:
+            for clause in ['.e nosym : { *(.nothing) }', '.e : ALIGN(nosym) { *(.nothing) }', '.e : SUBALIGN(nosym) { *(.nothing) }']:
+                self.script('SECTIONS { .text : { *(.text) } .rodata : { *(.rodata) } .data : { *(.data) } '+clause+' }',mode,success=mode=='bald' and clause.startswith('.e :'))
+            for expression in ['nosym','1/0']:
+                self.script('SECTIONS { .text : { *(.text) } .rodata : { *(.rodata) } .data : { *(.data) } .e : AT('+expression+') { *(.nothing) } }',mode,success=(expression=='nosym')==(mode=='bald'))
+
+    def test_F682_tbss_alignment_advances_region(self):
+        self.input=self.obj('tls','.globl _start\n.text\n_start: ret\n.section .tdata,"awT"\n.byte 1,2,3\n.section .tbss,"awT",@nobits\n.balign 32\n.zero 20\n.data\n.balign 4\n.long 7\n')
+        text='MEMORY { RAM : ORIGIN = 0x20000000, LENGTH = 1M } SECTIONS { .text : { *(.text) } >RAM .tdata : { *(.tdata) } >RAM .tbss : { *(.tbss) } >RAM .data : { *(.data) } >RAM }'
+        self.same_sections(text,['.tdata','.tbss','.data'])
+
+    def test_F685_empty_input_preserves_lma(self):
+        self.input=self.obj('empty','.globl _start\n.text\n_start: ret\n.section .d2,"aw"\n.quad 1\n.data\n')
+        for at in ['AT (_etext)', '']:
+            load = '' if at else 'AT> FLASH'
+            text='MEMORY { FLASH (rx) : ORIGIN = 0x400000, LENGTH = 1M RAM (rwx) : ORIGIN = 0x600000, LENGTH = 1M } SECTIONS { .text : { *(.text) _etext = .; } >FLASH .data : '+at+' { *(.data) } > RAM '+load+' .data2 : { *(.d2) } > RAM }'
+            self.same_sections(text,['.text','.data2'])
+
+    def test_F691_nonallocated_sections_do_not_consume_region(self):
+        self.input=self.obj('heap','.globl _start\n.text\n_start: ret\n.data\n.quad 1\n.bss\n.zero 0x100\n')
+        for kind in ['COPY','INFO','DSECT','OVERLAY']:
+            text='MEMORY { FLASH (rx) : ORIGIN = 0, LENGTH = 64K RAM (rwx) : ORIGIN = 0x20000000, LENGTH = 0x4000 } SECTIONS { .text : { *(.text) } > FLASH .data : { *(.data) } > RAM AT> FLASH .heap ('+kind+') : { __HeapBase = .; . = . + 0x400; __HeapLimit = .; } > RAM .bss : { *(.bss) } > RAM .stack_dummy ('+kind+') : { . = . + 0x800; } > RAM .after : { LONG(1) } > RAM }'
+            self.same_sections(text,['.heap','.bss','.stack_dummy','.after'])
+
     def version(self, text, mode='bald', dynamic=False, success=True):
         path = self.root/'version.map'; path.write_text(text)
         flags = ['-shared', '--dynamic-list' if dynamic else '--version-script', path]

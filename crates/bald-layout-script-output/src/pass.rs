@@ -69,3 +69,136 @@ pub fn absent_overlay_member(
     }
     overlay.end
 }
+
+/// An absent output still diagnoses its VMA header. Its AT clause has no
+/// effect unless it starts an OVERLAY, whose following members use that LMA.
+pub fn absent_header(
+    output: &bald_script_sections::OutputSection,
+    start: u64,
+    dot: u64,
+    lld: bool,
+    mut eval: impl FnMut(&bald_script_expr::Expr, u64, bool) -> anyhow::Result<u64>,
+) -> anyhow::Result<(u64, u64, Option<u64>)> {
+    let address = output
+        .addr
+        .as_ref()
+        .map_or(Ok(start), |e| eval(e, start, true))?;
+    let alignment = output.align.as_ref().map_or(Ok(1), |e| eval(e, dot, false));
+    let alignment = if lld {
+        alignment?
+    } else {
+        alignment.unwrap_or(1)
+    }
+    .max(1);
+    if lld && let Some(expression) = &output.subalign {
+        eval(expression, dot, false)?;
+    }
+    let address = address.next_multiple_of(alignment.next_power_of_two());
+    if lld && let Some(expression) = &output.at {
+        let mut symbols = Vec::new();
+        expression.value_refs(&mut symbols);
+        for name in symbols {
+            eval(&bald_script_expr::Expr::Sym(name.into()), address, false)?;
+        }
+    }
+    let at = if output.overlay.is_some() {
+        output
+            .at
+            .as_ref()
+            .map(|e| eval(e, address, false))
+            .transpose()?
+    } else {
+        None
+    };
+    Ok((address, alignment, at))
+}
+
+/// GNU retains zero-sized input descriptions in the per-region LMA history.
+pub fn note_load(
+    loads: &mut bald_layout_script_types::LoadTracking,
+    (vma, effective, load): (Option<usize>, Option<usize>, Option<usize>),
+    (address, lma): (u64, u64),
+    advances: bool,
+) {
+    if load.is_none() && advances {
+        loads.last[bald_layout_script_types::region_slot(vma)] = Some((address, lma));
+    }
+    loads.previous = Some((effective, load));
+}
+
+/// The LMA rule is independent of address-walk mutation and byte replay.
+pub fn load_address(
+    (section, output): (&OutputSection, Option<&bald_script_sections::OutputSection>),
+    overlay: &Overlay,
+    regions: &[bald_script_symbol_types::snapshots::Region],
+    (vma_region, lma_region): (Option<usize>, Option<usize>),
+    (at_value, last): (Option<u64>, Option<(u64, u64)>),
+    (partial, lld): (bool, bool),
+    (padding, declared_align): (u64, u64),
+) -> u64 {
+    use bald_arithmetic::align_up_pow2 as align_up;
+    let (address, size) = (section.addr, section.size);
+    let allocated = section.flags & SHF_ALLOC != 0;
+    let in_overlay = output
+        .and_then(|o| o.overlay)
+        .is_some_and(|group| Some(group) == overlay.group);
+    let at = output.and_then(|o| o.at.as_ref());
+    let named_address = output.is_some_and(|output| output.addr.is_some());
+    let (padding, align) = if named_address {
+        (0, 1)
+    } else {
+        (padding, section.align.max(1))
+    };
+    if partial && (lld || at.is_none() && lma_region.is_none()) {
+        address
+    } else if in_overlay {
+        overlay.continuation_lma(address, partial && !lld)
+    } else if let Some(value) = at_value {
+        value
+    } else if let Some(index) = lma_region {
+        let cursor = regions[index].cursor;
+        if output.is_some_and(|output| output.align_with_input)
+            || Some(index) == vma_region && !named_address
+        {
+            cursor + padding
+        } else {
+            align_up(cursor, declared_align)
+        }
+    } else if let Some((last_vma, last_lma)) = last.filter(|_| allocated) {
+        if address < last_vma && size != 0 && address + size <= last_vma {
+            address
+        } else {
+            align_up(address.wrapping_add(last_lma.wrapping_sub(last_vma)), align)
+        }
+    } else {
+        address
+    }
+}
+
+/// GNU inherits AT> from the effective VMA region; LLD uses the declaration.
+pub fn load_region(
+    output: Option<&bald_script_sections::OutputSection>,
+    script: &bald_script_sections::Sections,
+    regions: &[bald_script_symbol_types::snapshots::Region],
+    previous: Option<(Option<usize>, Option<usize>)>,
+    (declared, vma): (Option<usize>, Option<usize>),
+    (allocated, in_overlay): (bool, bool),
+) -> anyhow::Result<(Option<usize>, Option<usize>)> {
+    let effective = if script.lld { declared } else { vma };
+    let load = if !allocated && !script.lld {
+        None
+    } else {
+        match output.and_then(|o| o.lma_region.as_deref()) {
+            Some(name) => Some(bald_layout_script_state::region_index(
+                script, regions, name,
+            )?),
+            None if !in_overlay && output.is_none_or(|o| o.addr.is_none() && o.at.is_none()) => {
+                previous
+                    .filter(|&(region, _)| region == effective)
+                    .and_then(|(_, load)| load)
+            }
+            None => None,
+        }
+    };
+    Ok((effective, load))
+}

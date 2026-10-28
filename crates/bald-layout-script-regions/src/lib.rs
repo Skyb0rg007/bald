@@ -32,12 +32,21 @@ impl RegionChecks {
         index: usize,
         section: &[u8],
         (address, size): (u64, u64),
-        (advances, overlay): (bool, bool),
+        (advances, overlay, lld): (bool, bool, bool),
     ) -> Result<()> {
-        check_start(region, address, section)?;
+        if !lld {
+            check_start(region, address, section)?;
+        }
         if advances {
             let floor = if overlay { region.cursor } else { 0 };
-            region.cursor = address.saturating_add(size).max(floor);
+            let base = if lld {
+                region.cursor.max(address)
+            } else {
+                address
+            };
+            region.cursor = base.saturating_add(size).max(floor);
+        } else if !lld {
+            region.cursor = region.cursor.max(address);
         }
         self.check(region, index, section);
         Ok(())
@@ -150,4 +159,24 @@ pub fn spent(regions: &[Region]) -> Vec<bald_layout_script_types::MemoryRegionUs
             used: region.cursor - region.origin,
         })
         .collect()
+}
+
+/// An allocated description with storage or body commands requires a region.
+pub fn required(
+    inputs: &bald_layout_script_state::PassInputs<'_>,
+    regions: &[Region],
+    output: &bald_layout_merge_types::OutputSection,
+) -> bool {
+    let kept = output.size != 0
+        || bald_layout_script_types::output_description(inputs.layout.sections, output)
+            .is_some_and(|d| {
+                d.body
+                    .iter()
+                    .any(|c| !matches!(c, bald_script_sections::SecCommand::Input(_)))
+            });
+    !inputs.relocatable
+        && !regions.is_empty()
+        && output.flags & bald_elf_types::SHF_ALLOC != 0
+        && !(output.flags & bald_elf_types::SHF_TLS != 0 && output.is_nobits())
+        && kept
 }
