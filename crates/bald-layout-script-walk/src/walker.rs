@@ -428,6 +428,7 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
             self.dot = before;
         }
         if vma_region.is_none()
+            && !(self.inputs.lld && self.outsecs[section].inputs.any())
             && self.outsecs[section].size == 0
             && plan.is_some_and(|p| {
                 p.items
@@ -762,6 +763,15 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
             (self.inputs.relocatable, self.inputs.lld),
             (padding, declared_align),
         );
+        let lma = if self.inputs.lld
+            && self.loads.previous == Some((declared, lma_region))
+            && let Some(index) = lma_region
+            && at_value.is_none()
+        {
+            self.regions[index].cursor + padding
+        } else {
+            lma
+        };
         self.outsecs[section].lma = Lma::new(
             (self.load_lmas.as_mut()).map_or(lma, |groups| groups.place(section, address, lma)),
         );
@@ -932,7 +942,8 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
     }
     fn finish(mut self, defer_regions: bool) -> Result<PassResult> {
         pass::validate_phdr_names(self.inputs, self.outsecs)?;
-        std::mem::take(&mut self.region_checks).finish(&self.regions, defer_regions)?;
+        let checks = std::mem::take(&mut self.region_checks);
+        checks.finish_in(&self.regions, defer_regions, self.inputs.layout.sections)?;
         if let Some(previous) = self.dot_sections.previous {
             let owner = dot_in(previous);
             for name in std::mem::take(&mut self.dot_sections.pending) {

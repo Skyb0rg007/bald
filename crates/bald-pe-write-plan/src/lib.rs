@@ -868,8 +868,10 @@ pub fn incremental_slot(object: &CoffObject<'_>, index: usize) -> u64 {
         });
     if eligible && section.characteristics & IMAGE_SCN_CNT_UNINITIALIZED_DATA == 0 {
         bald_input_types::incremental_slot_of(section.size_of_raw_data as u64)
-    } else {
+    } else if section.characteristics & IMAGE_SCN_CNT_UNINITIALIZED_DATA != 0 {
         section.size_of_raw_data.max(section.virtual_size) as u64
+    } else {
+        section.size_of_raw_data as u64
     }
 }
 

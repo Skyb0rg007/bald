@@ -68,8 +68,6 @@ pub fn load<'link>(
             );
         }
     }
-    // lld-link reads %LIB%, split at `;` on every host, outside its MinGW
-    // mode; GNU ld never reads it.
     if pe_args.lld_link
         && !pe_args.lld_mingw
         && !pe_args.ignore_env
@@ -81,7 +79,6 @@ pub fn load<'link>(
     let overlay =
         bald_pe_driver_paths::overlay::read(input_context, pe_args.vfs_overlay.as_deref())?;
     if pe_args.print_search_paths {
-        // lld-link's listing; an empty entry is the working directory.
         let mut listing = String::from("Library search paths:\n  (cwd)\n");
         for dir in lib_dirs {
             let dir = dir.to_string_lossy();
@@ -90,10 +87,6 @@ pub fn load<'link>(
         }
         println!("{listing}");
     }
-    // A DLL (`-shared`) exports its `__declspec(dllexport)` symbols and may
-    // have no entry point; an executable defaults to the CRT entry. Compute
-    // this before archive extraction because an entry living in a library is
-    // itself a reachability root even when no relocation names it.
     let mut warnings = Vec::new();
     let side_outputs = request.side_outputs();
     for (i, side) in side_outputs.iter().enumerate() {
@@ -107,13 +100,8 @@ pub fn load<'link>(
     if pe_args.no_entry && !dll {
         bail!("/noentry must be specified with /dll");
     }
-    // lld-link's /DRIVER:WDM implies its entry; GNU ld's --wdmdriver only
-    // marks the image.
     let wdm = pe_args.driver_wdm && pe_args.lld_link;
-    // lld-link's MSVC CRT entries; under -lldmingw lld-link takes MinGW's,
-    // as GNU ld does.
     let msvc_entries = pe_args.lld_link && !pe_args.lld_mingw;
-    // GNU ld's DLL entry is `DllMainCRTStartup` (x86's `_..@12`, below).
     let default_entry = if dll && !msvc_entries {
         "DllMainCRTStartup"
     } else if dll {
@@ -635,6 +623,7 @@ pub fn load<'link>(
     let mut auto_imports = auto_import::Aliases::default();
     let mut stdcall_fixups = stdcall::Fixups {
         dll_cdecl,
+        x64: !i386,
         undecorated_only: pe_args.lld_link || request.ld_lld,
         ..stdcall::Fixups::default()
     };
@@ -784,11 +773,21 @@ pub fn load<'link>(
             input_context.cache_recorder(),
         )?
         else {
-            if i386
+            if (i386
+                || !pe_args.lld_link
+                    && !request.ld_lld
+                    && objects[0].header.machine == IMAGE_FILE_MACHINE_AMD64)
                 && (!pe_args.lld_link || pe_args.lld_mingw)
                 && pe_args.stdcall.fixup
-                && let Some(directives) =
-                    stdcall_fixups.discover(&objects, &imports, &entry, &extraction_cache)?
+                && let Some(directives) = stdcall_fixups.discover(
+                    &objects,
+                    &imports,
+                    &entry,
+                    explicit_exports
+                        .iter()
+                        .filter_map(bald_pe_extract_types::explicit_local_export_target),
+                    &extraction_cache,
+                )?
             {
                 let bytes = directives::object(objects[0].header.machine, &directives)?;
                 paths.push("<stdcall-fixup>".into());
@@ -863,9 +862,9 @@ pub fn load<'link>(
                     } else {
                         generated_slots.push(datas.len());
                         paths.push(if i == 0 {
-                            format!("{}.lto.obj", output.display()).into()
+                            format!("<{}.lto.obj>", output.display()).into()
                         } else {
-                            format!("{}.lto.{i}.obj", output.display()).into()
+                            format!("<{}.lto.{i}.obj>", output.display()).into()
                         });
                         datas.push(object);
                     }

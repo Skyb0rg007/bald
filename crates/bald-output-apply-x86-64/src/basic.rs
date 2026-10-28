@@ -61,7 +61,14 @@ pub(crate) fn apply(dst: &mut [u8], input: ApplyInput<'_, '_>, kind: Kind) -> Re
             unsafe { write32_at_off(dst, off, v as u32) };
         }
         Kind::PcRelative32 => {
-            // PLT32 data records need L even when weak imports keep S=0.
+            if layout.shared
+                && !layout.lld
+                && rtype == bald_elf_types::R_X86_64_PC32
+                && layout.symbolic_rela_word(obj, resolution, job, sym_idx)
+            {
+                unsafe { write32_at_off(dst, off, 0) };
+                return Ok(());
+            }
             let s = if s == 0 && rtype == bald_elf_types::R_X86_64_PLT32 && !layout.shared {
                 bald_output_apply_routing::plt_address(obj, resolution, layout, job, sym_idx)
                     .unwrap_or(s)

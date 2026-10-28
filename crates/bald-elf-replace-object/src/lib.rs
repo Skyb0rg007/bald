@@ -82,6 +82,15 @@ impl<'a> Object<'a> {
         let symbols = elf
             .symbols(symtab)
             .ok_or("a changed object's symbols are malformed")?;
+        for (index, symbol) in symbols.iter().enumerate() {
+            if symbol.shndx < 0xff00 && symbol.shndx as usize >= elf.sections.len() {
+                return Err(format!(
+                    "symbol {index} section index {} exceeds {} sections",
+                    symbol.shndx,
+                    elf.sections.len()
+                ));
+            }
+        }
         let mut relocations = vec![None; elf.sections.len()];
         let mut group_of = vec![None; elf.sections.len()];
         let mut groups = Vec::new();
@@ -248,6 +257,16 @@ impl<'a> Object<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rejects_invalid_local_section_before_live_roots() {
+        let mut bytes = empty().to_vec();
+        bytes[70..72].copy_from_slice(&0x800du16.to_le_bytes());
+        let error = Object::parse(&bytes)
+            .err()
+            .expect("invalid local symbol accepted");
+        assert!(error.contains("section index 32781 exceeds 4 sections"));
+    }
 
     #[test]
     fn the_empty_object_defines_nothing() {

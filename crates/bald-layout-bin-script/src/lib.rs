@@ -723,6 +723,13 @@ pub fn apply_script_order(
             .push(ScriptOrderGroup::Unsorted(begin..plan.items.len()));
     }
     bald_layout_script_input_order::order_link_order_items(files, link_order_inputs, &mut plans)?;
+    bald_layout_script_input_order::merge_types(
+        &plans,
+        files,
+        &crate::linker_made(&outsecs.secs),
+        &mut outsecs.secs,
+        sc,
+    );
     Ok(plans)
 }
 /// An alignment a script asked for, as ld takes it: rounded up to a power
@@ -885,7 +892,7 @@ pub fn apply_backend_inputs(
                 host.flags &= !(bald_elf_types::SHF_MERGE | bald_elf_types::SHF_STRINGS);
                 host.entsize = 0;
             }
-            if input.name == b".note.gnu.property" {
+            if input.name == b".note.gnu.property" && !host.inputs.any() {
                 host.sh_type = input.sh_type;
             }
         }

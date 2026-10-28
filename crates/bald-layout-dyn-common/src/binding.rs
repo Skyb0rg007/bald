@@ -56,7 +56,7 @@ impl<'a> BindingPolicy<'a> {
     /// symbolic binding binds locally: the loader keeps one copy per
     /// process. lld binds them like any other.
     pub fn may_preempt_any(&self, files: &[FileRef]) -> bool {
-        self.may_preempt() || (self.shared && !self.lld && files.iter().any(|f| f.gnu_osabi))
+        self.may_preempt() || (self.shared && !self.lld && files.iter().any(|f| f.name_flags.gnu()))
     }
 
     /// Classify a symbol already selected for the output's export table.

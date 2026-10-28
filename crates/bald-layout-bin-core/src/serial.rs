@@ -144,19 +144,15 @@ pub(super) fn bin<'link, const COMMON: bool>(
                 && !(relocatable
                     && (is_linker_ir_section(in_name)
                         || shdr.sh_flags & SHF_EXCLUDE != 0
-                        // A `-r` output is an input to a later link, and
-                        // that link is the one meant to deliver the message.
                         || in_name.starts_with(b".gnu.warning.")))
             {
                 continue;
             }
-            // Query once; /DISCARD/ also outranks merged notes.
             let script_place =
                 bald_layout_bin_classify::script_placement::<COMMON>(script, obj, shndx, in_name)?;
             if script_place == Some(bald_script_sections::Place::Discard) {
                 continue;
             }
-            // Explicit script inputs stay whole in their requested position.
             if !relocatable
                 && (script_place, naming.replacing_script) == (None, false)
                 && shdr.sh_flags & SHF_MERGE != 0
@@ -173,9 +169,6 @@ pub(super) fn bin<'link, const COMMON: bool>(
                 };
                 continue;
             }
-            // Program property notes are not concatenated: their properties
-            // merge (AND for feature bits, OR for ISA sets) into one
-            // synthetic note built below.
             if is_gnu_property_section(in_name) {
                 property_inputs.push(InputSectionId::from_usize_unchecked(file_idx, shndx));
                 continue;
@@ -192,9 +185,6 @@ pub(super) fn bin<'link, const COMMON: bool>(
                 has_eh_frame = true;
                 continue;
             }
-            // -r preserves names for a later link's section GC. With
-            // --relocatable-merge-sections, use final-link names, retaining
-            // merge-section names or the .rodata record-class name.
             let mut name = if !relocatable {
                 scripted_orphan_name(obj, in_name, shdr, naming)
             } else if !opts.relocatable_merge_sections {
@@ -210,7 +200,6 @@ pub(super) fn bin<'link, const COMMON: bool>(
             } else {
                 bald_layout_bin_names::orphan_output_name(obj.name, in_name, false, opts.mode.lld())
             };
-            // Claimed inputs follow the script; orphans and ld -r group members keep theirs.
             let mut rank = ContribRank::ORPHAN;
             if let Some(bald_script_sections::Place::Into {
                 name: into,
@@ -222,7 +211,6 @@ pub(super) fn bin<'link, const COMMON: bool>(
                 rank = ContribRank::named(r)?;
             }
             if (!relocatable || opts.relocatable_merge_sections) && script.is_none() {
-                // Ordinary final-link naming already resolved constructor
                 // aliases; partial merging can choose a record-class name.
                 let init_name = if !relocatable {
                     name
@@ -251,7 +239,7 @@ pub(super) fn bin<'link, const COMMON: bool>(
                 }
             };
             let unique = (group_member[shndx] && rank.spec().is_none())
-                || (opts.unique_orphans && orphan())
+                || (opts.orphan_policy.unique() && orphan())
                 || opts.unique.as_ref().is_some_and(|p| p.matches(in_name));
             let linked = (deferred(&shndx) && rank.spec().is_none())
                 .then(|| {

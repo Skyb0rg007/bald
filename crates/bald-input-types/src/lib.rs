@@ -490,7 +490,7 @@ pub struct ObjectFile<'link> {
     /// Archive source identity independent of display-name punctuation.
     pub origin: bald_input_origin::Origin,
     /// The GNU ABI flag required by UNIQUE and IFUNC inputs.
-    pub gnu_osabi: bool,
+    pub name_flags: bald_section_class::features::NameFlags,
     /// Parse-time summary of legacy COMDAT, split-stack, exclusion,
     /// call-graph-profile and GNU stack markers; final-link checks skip
     /// objects without the relevant sections without a second header walk.

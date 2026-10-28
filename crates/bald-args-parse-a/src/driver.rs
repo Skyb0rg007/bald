@@ -21,8 +21,13 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
     let macho = state.common.cross_driver_options || state.macho.ld64_syntax;
     match arg {
         "-o" | "--output" => {
-            state.common.output = PathBuf::from(next("-o")?);
-            state.common.output_explicit = true;
+            let output = next("-o")?;
+            state.common.output = PathBuf::from(if output.is_empty() && state.common.lld {
+                "a.out"
+            } else {
+                output
+            });
+            state.common.output_explicit = !state.common.lld || !output.is_empty();
         }
         "-e" | "--entry" => {
             state.common.entry = next("-e")?.to_string();
@@ -43,16 +48,11 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
             state.common.thumb_entry = true;
         }
         "-L" | "--library-path" => state.input.lib_dirs.push(PathBuf::from(next("-L")?)),
-        // ld64's framework directory, and GNU ld's `--filter`: each format
-        // reads only its own.
         "-F" => {
             let value = next("-F")?;
             state.macho.framework_dirs.push(PathBuf::from(value));
             state.elf_dynamic.push_filter(value, state.common.lld);
         }
-        // -weak_framework differs only in how dyld treats a missing
-        // symbol at runtime; the search is the same, and bald does not
-        // yet distinguish weak imports here.
         "-framework" | "-weak_framework" if macho => {
             let kind = InputKind::Framework(next(arg)?.to_string());
             state.input.inputs.push(Input {
@@ -60,9 +60,6 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
                 ..state.input.input(kind, false)
             });
         }
-        // -b/--format: how the inputs that follow are read. `binary`
-        // embeds the file; every other name is the ELF this linker
-        // reads anyway, and a name for another target is refused rather
         // than silently ignored.
         "-b" | "--format" => {
             state.input.binary_format = input_format_checked(next(arg)?, state.common.lld)?

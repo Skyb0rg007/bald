@@ -51,8 +51,6 @@ struct Calls<'a, 'layout, 'link> {
     globals: &'a [GlobalId],
     resolution: &'a Resolution<'link>,
     layout: &'a RelocationLayout<'layout, 'link>,
-    /// The low word is the symbol index; the sign bit marks a weak call
-    /// with no definition or PLT destination.
     cached: (u64, Option<u64>),
 }
 
@@ -68,7 +66,11 @@ impl Calls<'_, '_, '_> {
                 let g = self.globals[sym - self.first_global];
                 self.cached.1 = if dynamic.shared {
                     dynamic.preemptible_plt(self.layout.outsecs, g)
-                } else if self.resolution.globals[g.index()].is_unbound_weak() {
+                } else if matches!(
+                    self.resolution.globals[g.index()].def,
+                    Definition::Dynamic { .. }
+                ) || self.resolution.globals[g.index()].is_unbound_weak()
+                {
                     dynamic.plt_addr(self.layout.outsecs, g)
                 } else {
                     None
@@ -87,8 +89,6 @@ impl Calls<'_, '_, '_> {
             .map_or(value, |plt| plt.wrapping_add_signed(addend))
     }
 
-    /// GNU ld measures a shared library's label difference naming its
-    /// preemptible IFUNC to the IFUNC's PLT entry, which the scan made.
     #[cold]
     #[inline(never)]
     fn ifunc_plt(&mut self, sym: usize, sa: u64, a: i64) -> u64 {

@@ -6,6 +6,7 @@ pub struct CodegenOptions<'a> {
     pub optimize: u8,
     pub codegen_level: u8,
     pub pic: bool,
+    pub preserve_relocation_model: bool,
     pub partitions: usize,
     pub llvm_args: &'a [String],
 }
@@ -23,6 +24,7 @@ pub fn namespace(
         options.optimize,
         options.codegen_level,
         u8::from(options.pic),
+        u8::from(options.preserve_relocation_model),
     ]);
     // Worker count schedules independent ThinLTO modules; it does not change
     // their generated code. Partition count remains a code-generation input.

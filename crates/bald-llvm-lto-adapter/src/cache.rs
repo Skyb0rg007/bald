@@ -21,6 +21,7 @@ pub(crate) fn namespace(
             optimize: request.optimize,
             codegen_level: request.options.codegen_level.unwrap_or(2),
             pic: request.pic,
+            preserve_relocation_model: request.options.preserve_relocation_model,
             partitions: request.options.partitions.unwrap_or(1),
             llvm_args: request.llvm_args,
         },

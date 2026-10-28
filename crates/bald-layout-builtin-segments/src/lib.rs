@@ -232,7 +232,7 @@ pub fn layout_reusing(
                 }
                 *off += vaddr.wrapping_sub(*off) & (page - 1);
             } else if visit > 0
-                && !(control.ld_lld && magic != Magic::Normal
+                && !(control.ld_lld && (magic != Magic::Normal || headerless)
                     || script_segment
                     || previous_inserted && prev_flags == flags)
             {

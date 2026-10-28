@@ -312,6 +312,15 @@ impl<const RV32: bool, const PIC: bool, const IMPORTS: bool> RelocScan
             R_RISCV_BRANCH | R_RISCV_JAL | R_RISCV_RVC_BRANCH | R_RISCV_RVC_JUMP
                 if alloc && IMPORTS =>
             {
+                if !s.cx.common.lld && s.cx.common.pic && !shared && dso.is_some() {
+                    return Err(pic_error(
+                        rtype_name,
+                        s.cx.obj,
+                        rtype,
+                        s.si(),
+                        "is unresolvable in a PIE",
+                    ));
+                }
                 out.call(s)
             }
             // Local-exec TLS: the thread pointer offset is fixed only in

@@ -45,6 +45,7 @@ struct Evaluator<'a> {
     from_dot: bool,
     data: bool,
     dot_assignment: bool,
+    command_line: bool,
 }
 impl<'a> Evaluator<'a> {
     fn new(env: &'a dyn Env, section: Option<&'a SectionRef>) -> Self {
@@ -56,6 +57,14 @@ impl<'a> Evaluator<'a> {
             from_dot: false,
             data: false,
             dot_assignment: false,
+            command_line: false,
+        }
+    }
+    fn command_line_zero(&self) -> Val {
+        let section = SectionRef::Output(0);
+        Val {
+            value: 0u64.wrapping_sub(vma(self.env, &section)),
+            base: Base::Section(section),
         }
     }
     fn absolute(&self, v: &Val) -> u64 {
@@ -331,6 +340,15 @@ impl<'a> Evaluator<'a> {
         }
         Ok(match e {
             Expr::Num(n) => self.number(*n),
+            Expr::CommandLine(expression) => {
+                let prior = (self.sane, self.command_line);
+                self.sane = true;
+                self.command_line = true;
+                let value = self.eval(expression)?;
+                (self.sane, self.command_line) = prior;
+                value
+            }
+            Expr::Dot if self.command_line => self.command_line_zero(),
             Expr::Dot => {
                 if self.lld && self.data {
                     return Err("unable to get location counter value".into());
@@ -470,6 +488,10 @@ impl<'a> Evaluator<'a> {
                 let condition = self.scalar_expr(c)? != 0;
                 self.eval(if condition { a } else { b })?
             }
+            Expr::Align(None, a) if self.command_line => {
+                self.eval(a)?;
+                self.command_line_zero()
+            }
             Expr::Align(None, a) => {
                 let a = self.eval(a)?;
                 let value = align_n(env.dot(), alignment(a.value, self.lld)?);
@@ -538,10 +560,7 @@ impl<'a> Evaluator<'a> {
                     v => u64::from(64 - (v - 1).leading_zeros()),
                 })
             }
-            Expr::SegmentStart(name, d) if self.lld => match env.segment_start(name) {
-                Some(start) => self.number(start),
-                None => self.eval(d)?,
-            },
+            Expr::SegmentStart(_, d) if self.lld => self.eval(d)?,
             Expr::SegmentStart(name, d) => {
                 let d = match env.segment_start(name) {
                     Some(start) => start,

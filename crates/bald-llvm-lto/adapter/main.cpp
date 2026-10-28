@@ -79,9 +79,10 @@ static Error run(const wire::Request &request, Inputs &inputs, void *context, Em
   config.CGOptLevel = static_cast<CodeGenOptLevel>(request.cgo);
   config.PTO.LoopVectorization = config.OptLevel > 1;
   config.PTO.SLPVectorization = config.OptLevel > 1;
-  if (request.has(wire::Pic)) config.RelocModel = Reloc::PIC_;
+  if (request.has(wire::PreserveRelocationModel)) config.RelocModel = std::nullopt;
+  else if (request.has(wire::Pic)) config.RelocModel = Reloc::PIC_;
   // Native targets need their default model (notably x64 COFF's image base).
-  else if (!request.has(wire::Native)) config.RelocModel = Reloc::Static;
+  else if (!request.has(wire::Native) && !request.has(wire::PreserveRelocationModel)) config.RelocModel = Reloc::Static;
   config.DisableVerify = request.has(wire::DisableVerify);
   config.DebugPassManager = request.has(wire::DebugPassManager);
   config.DwoDir = request.dwo_dir.str();

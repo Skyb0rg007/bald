@@ -47,7 +47,6 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
         "--warn-section-align" => diagnostics.warn(format_args!(
             "--warn-section-align is ignored: bald does not report sections moved for alignment"
         )),
-        // bald keeps its usual output.
         "--traditional-format" => diagnostics.warn(format_args!(
             "--traditional-format is ignored: bald writes its usual .eh_frame_hdr and merged tables"
         )),
@@ -61,7 +60,6 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
         }
         "--verbose" => state.elf_link.verbose = true,
         s if s.starts_with("--verbose=") => state.elf_link.verbose = true,
-        // Keep executable exports alive as --gc-sections does for shared libraries.
         "--gc-keep-exported" => state.elf_link.gc_keep_exported = true,
         "--ignore-unresolved-symbol" => state
             .elf_link
@@ -72,8 +70,6 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
             .ignore_unresolved
             .push(s["--ignore-unresolved-symbol=".len()..].to_string()),
         "--default-symver" => state.elf_link.default_symver = true,
-        // -d/-dc/-dp: allocate commons even in a link that would leave
-        // them tentative.
         "-d" if state.common.lld => {}
         "-d" | "-dc" | "-dp" | "--dc" | "--dp" | "--define-common" => {
             if state.common.lld {
@@ -87,8 +83,6 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
             }
             state.elf_link.inhibit_common = true;
         }
-        // The default: locals are kept unless -X/-x says otherwise.
-        // ld's other spelling for --dynamic-linker.
         "-I" => {
             state.elf_layout.dynamic_linker = next("-I")?.to_string();
             state.elf_layout.dynamic_linker_given = true;
@@ -142,7 +136,6 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
             state.elf_layout.package_metadata =
                 parse_package_metadata(json, state.common.lld, diagnostics)?;
         }
-        // GNU's optional JSON argument requires `=`.
         "--package-metadata" if !state.common.lld => state.elf_layout.package_metadata = None,
         "--eh-frame-hdr" | "--no-eh-frame-hdr" => {
             state.elf_layout.eh_frame_hdr = arg == "--eh-frame-hdr";
@@ -152,8 +145,6 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
             state.pe.no_default_libraries = true;
             state.common.information.no_standard_libraries = true;
         }
-        // Groups need no rescans here (extraction is a fixpoint), but GNU
-        // ld refuses a stray or nested bracket.
         "--start-group" | "-(" => {
             state.input.lld_bracket(true, false);
             if state.input.set_in_group(true) && state.common.lld {
@@ -166,7 +157,6 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
                 bail!("{arg}: group ended before it began");
             }
         }
-        // -X discards compiler-temporary (`.L`) locals; --discard-none keeps
         // even those in SHF_MERGE sections, which GNU ld's default drops.
         // GNU ld and lld keep one discard mode, so either undoes an earlier
         // -x; ld64's -X does nothing.

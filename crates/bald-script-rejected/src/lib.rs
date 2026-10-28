@@ -1,4 +1,5 @@
 //! Assignment policy for output descriptions rejected by ONLY_IF constraints.
+pub mod metadata;
 use bald_elf_types::{STB_GLOBAL, STB_LOCAL, STB_WEAK};
 use bald_input_types::FileRef;
 use bald_resolve_shards::ResolveMid;

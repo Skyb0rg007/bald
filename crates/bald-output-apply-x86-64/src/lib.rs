@@ -96,10 +96,6 @@ pub struct ApplyInput<'a, 'link> {
     pub thread_pointer: i64,
     pub dynamic_thread_pointer: i64,
 }
-/// Apply one x86-64 relocation. The boolean reports whether a paired
-/// `__tls_get_addr` relocation was consumed by an executable TLS rewrite.
-/// Family helpers are forced inline so this remains one relocation dispatch
-/// inside the const-generic section loop.
 #[inline(always)]
 pub fn apply(dst: &mut [u8], input: ApplyInput<'_, '_>) -> Result<bool> {
     // Every x86-64 arm writes at most 8 bytes. Only tail relocations need the

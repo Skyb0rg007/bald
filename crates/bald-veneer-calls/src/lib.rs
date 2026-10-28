@@ -43,7 +43,7 @@ pub struct VeneerLayout<'view, 'link> {
 
 impl VeneerLayout<'_, '_> {
     pub fn conditional_range(self) -> i64 {
-        if self.ppc64.is_some() {
+        if self.ppc64.is_some() || self.ppc32.is_some() {
             bald_veneer_bins::PPC64_CONDITIONAL_RANGE
         } else {
             bald_veneer_bins::ARM_CONDITIONAL_RANGE
@@ -260,7 +260,16 @@ pub fn file_calls(
                                 out_sec,
                                 site: sec_addr + rela.r_offset,
                                 target: callee.wrapping_add_signed(addend),
-                                origin: Origin::UNKNOWN,
+                                origin: if matches!(
+                                    rela.rtype(),
+                                    bald_elf_ppc32::R_PPC_REL14
+                                        | bald_elf_ppc32::R_PPC_REL14_BRTAKEN
+                                        | bald_elf_ppc32::R_PPC_REL14_BRNTAKEN
+                                ) {
+                                    Origin::UNKNOWN_PPC64_SHORT
+                                } else {
+                                    Origin::UNKNOWN
+                                },
                             });
                         }
                     }

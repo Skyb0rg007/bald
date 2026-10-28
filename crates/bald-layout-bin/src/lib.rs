@@ -39,6 +39,7 @@ pub struct BinFinishOptions<'a> {
     pub section_order: &'a bald_args_elf::SectionOrder,
     pub gc_sections: bool,
     pub force_common: bool,
+    pub orphan_handling: bald_args_elf::OrphanHandling,
     pub sort_common: bald_args_elf::SortCommon,
     pub package_metadata: Option<&'a str>,
     pub memtag: bald_args_elf_formats::Memtag,
@@ -109,6 +110,20 @@ pub fn bin_finish<'link>(inputs: BinInputs<'_, 'link>, core: BinCore<'link>) -> 
         prescanned,
         merge_gc,
     } = core;
+    if !opts.lld
+        && opts.script.is_none()
+        && matches!(
+            opts.orphan_handling,
+            bald_args_elf::OrphanHandling::Warn | bald_args_elf::OrphanHandling::Error
+        )
+    {
+        bald_layout_orphan_diagnostics::report_default(
+            diagnostics,
+            files,
+            &placements,
+            opts.orphan_handling,
+        )?;
+    }
     let relocatable = opts.relocatable;
     let scripted = opts.script.is_some();
     let build_id = opts.build_id;
@@ -125,6 +140,20 @@ pub fn bin_finish<'link>(inputs: BinInputs<'_, 'link>, core: BinCore<'link>) -> 
         &mut outsecs,
         &mut placements,
     );
+    if !opts.lld
+        && !relocatable
+        && !scripted
+        && (files.iter().any(|file| file.name_flags.sorted_text())
+            || !bald_performance_policy::merge::PRODUCTION
+                .parallel_bin(files.iter().map(|file| file.sections.len()).sum())
+            || core_options.unique.is_some()
+            || core_options.orphan_policy.unique()
+            || files
+                .iter()
+                .any(|file| file.section_features.has_gnu_mbind()))
+    {
+        ordering::gnu_text::sort(files, deletions, &mut outsecs, &mut placements, incremental);
+    }
     ordering::apply_section_ordering(
         files,
         (relocatable, scripted),
@@ -208,14 +237,20 @@ pub fn bin_finish<'link>(inputs: BinInputs<'_, 'link>, core: BinCore<'link>) -> 
         diagnostics,
         files,
         relocatable,
-        scripted
-            && (!matches!(
+        (opts.lld
+            && matches!(
                 opts.section_order,
                 bald_args_elf::SectionOrder::SortByName
                     | bald_args_elf::SectionOrder::SortByAlignment
-            ) || opts
-                .script
-                .is_some_and(|sc| sc.only_assignments().is_none())),
+            ))
+            || scripted
+                && (!matches!(
+                    opts.section_order,
+                    bald_args_elf::SectionOrder::SortByName
+                        | bald_args_elf::SectionOrder::SortByAlignment
+                ) || opts
+                    .script
+                    .is_some_and(|sc| sc.only_assignments().is_none())),
         opts.section_order,
         deletions,
         &mut outsecs,
@@ -355,7 +390,11 @@ pub fn bin_finish<'link>(inputs: BinInputs<'_, 'link>, core: BinCore<'link>) -> 
                 None
             })
             .collect();
-        match opts.sort_common {
+        match if opts.lld {
+            bald_args_elf::SortCommon::None
+        } else {
+            opts.sort_common
+        } {
             bald_args_elf::SortCommon::None => {}
             bald_args_elf::SortCommon::Ascending => commons.sort_by_key(|&(_, _, align)| align),
             bald_args_elf::SortCommon::Descending => {

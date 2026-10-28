@@ -55,9 +55,11 @@ pub struct GlobalResolveContext<'a, 'link> {
     /// Each linker alias's ordinary target with its value and
     /// type; see [`Self::settle_alias_targets`].
     alias_targets: FxHashMap<&'a [u8], (u64, u8)>,
+    script_metadata: Option<Box<FxHashMap<GlobalId, (u8, u64)>>>,
 }
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 pub struct GlobalResolvePolicy<'a> {
+    pub script_metadata: Option<Box<FxHashMap<GlobalId, (u8, u64)>>>,
     pub rejected: &'a rustc_hash::FxHashMap<GlobalId, bald_resolve_types::RejectedSymbol>,
     pub shared: bool,
     pub lld: bool,
@@ -105,6 +107,7 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
             })
             .unwrap_or_default();
         Self {
+            script_metadata: policy.script_metadata,
             rejected: policy.rejected,
             shared: policy.shared,
             lld: policy.lld,
@@ -855,7 +858,13 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
                                 )
                             },
                         ) << 4)
-                            | if global.name == b"_TLS_MODULE_BASE_" {
+                            | if let Some(&(kind, _)) =
+                                self.script_metadata.as_deref().and_then(|metadata| {
+                                    metadata.get(&GlobalId::from_usize_unchecked(global_index))
+                                })
+                            {
+                                kind
+                            } else if global.name == b"_TLS_MODULE_BASE_" {
                                 STT_TLS
                             } else if self.alias_targets.is_empty() {
                                 STT_NOTYPE
@@ -873,7 +882,13 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
                         } else {
                             0
                         }),
-                        st_size: 0,
+                        st_size: self
+                            .script_metadata
+                            .as_deref()
+                            .and_then(|metadata| {
+                                metadata.get(&GlobalId::from_usize_unchecked(global_index))
+                            })
+                            .map_or(0, |&(_, size)| size),
                     },
                     name: global.name,
                     origin: None,

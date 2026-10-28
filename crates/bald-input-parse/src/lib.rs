@@ -29,13 +29,11 @@ use bald_input_types::{
 use bald_section_class::SectionClass;
 use rustc_hash::FxHashMap;
 
-/// String-table tail for bounded prefix probes, avoiding a full NUL scan.
 #[inline]
 fn name_at(strtab: &[u8], offset: u32) -> &[u8] {
     strtab.get(offset as usize..).unwrap_or(&[])
 }
 
-/// Names unused by normal linking stay lazy: relocation tables use sh_info.
 /// Cold and diagnostic section_name callers still perform a bounded NUL scan.
 #[inline]
 fn section_name_is_lazy(sh_type: u32) -> bool {
@@ -800,12 +798,16 @@ fn object_parse_impl<'link>(
     // COMDAT also drops link-order dependents without GC. Record all section
     // types here, including non-allocated metadata such as .stack_sizes.
     let mut may_have_link_order = false;
+    let mut name_flags = bald_section_class::features::NameFlags::new(
+        headers.ehdr.e_ident[EI_OSABI] == ELFOSABI_GNU,
+    );
     for ((class, shdr), length) in sec_class
         .iter_mut()
         .zip(headers.sections)
         .zip(sec_name_lens)
     {
         *class = SectionClass::of(shdr);
+        name_flags.observe(shdr, headers.shstrtab, length.get());
         may_have_link_order |= shdr.sh_flags & bald_elf_types::SHF_LINK_ORDER != 0;
         if options.lld
             && shdr.sh_flags & bald_elf_types::SHF_LINK_ORDER != 0
@@ -864,7 +866,7 @@ fn object_parse_impl<'link>(
             big_endian: headers.ehdr.e_ident[EI_TRANSCODED_MSB] == ELFDATA2MSB,
             e_flags: headers.ehdr.e_flags,
             origin: bald_input_origin::Origin::default().with_native(storage.has_native_name(name)),
-            gnu_osabi: headers.ehdr.e_ident[EI_OSABI] == ELFOSABI_GNU,
+            name_flags,
             section_features: scan
                 .section_features
                 .with_large_common(symbols.has_large_common),

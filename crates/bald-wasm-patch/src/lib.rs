@@ -138,7 +138,10 @@ impl Patcher<'_, '_> {
                     || symbol.undefined()
                     || symbol.flags & 0x100 != 0
                     || (matches!(r.kind, 2 | 19)
-                        && (table_ids.get(values[&target]).is_none() || is_stub(values[&target])))
+                        && (table_ids
+                            .for_symbol(Some(target), values[&target])
+                            .is_none()
+                            || is_stub(values[&target])))
                 {
                     bytes[r.offset..r.offset + r.width()].fill(0);
                     continue;
@@ -271,7 +274,7 @@ impl Patcher<'_, '_> {
             if matches!(r.kind, 1 | 2 | 12 | 18 | 19 | 24) {
                 // wasm-ld 18 assigns table slots only from code and data
                 // relocations and writes 0 for a function without one.
-                value = match table_ids.get(value) {
+                value = match table_ids.for_symbol(target, value) {
                     Some(&index) if !is_stub(value) => {
                         index
                             - if matches!(r.kind, 12 | 24) {
@@ -356,6 +359,7 @@ impl Patcher<'_, '_> {
             }
             if (matches!(r.kind, 21 | 25)
                 || (opts.shared_memory
+                    && !matches!(r.kind, 7 | 13)
                     && target.is_some_and(|t| {
                         let s = &objects[t.0].symbols[t.1];
                         s.kind == 1

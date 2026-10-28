@@ -8,7 +8,7 @@
 pub mod implicit;
 pub mod ordered;
 
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result};
 use bald_args_state::{DefsymKind, ElfDynamicState};
 use bald_script_expr::{Assign, AssignId, Expr};
 use bald_script_sections::{Command, SecCommand, Sections};
@@ -62,11 +62,7 @@ pub fn order_against_script(
                 }
                 let expr = bald_script::parse_expression_for(text, lld)
                     .with_context(|| format!("--defsym {name}={text}"))?;
-                if expr.reads_dot() {
-                    bail!(
-                        "--defsym {name}={text}: the location counter has no value outside SECTIONS"
-                    );
-                }
+                let expr = bald_args_defsym_lex::command_line(expr, lld);
                 (name, expr)
             }
         };

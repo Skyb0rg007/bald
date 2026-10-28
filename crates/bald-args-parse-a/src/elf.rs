@@ -261,7 +261,6 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
         }
         "--no-warn-execstack" => state.diagnostics.warn_execstack = false,
         "--error-execstack" => {
-            state.diagnostics.warn_execstack = true;
             state.diagnostics.error_execstack = true;
         }
         "--no-error-execstack" => state.diagnostics.error_execstack = false,
@@ -289,7 +288,6 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
         }
         "--no-warn-rwx-segments" => state.diagnostics.warn_rwx_segments = false,
         "--error-rwx-segments" => {
-            state.diagnostics.warn_rwx_segments = true;
             state.diagnostics.error_rwx_segments = true;
         }
         "--no-error-rwx-segments" => state.diagnostics.error_rwx_segments = false,
