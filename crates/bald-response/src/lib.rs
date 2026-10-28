@@ -361,7 +361,12 @@ impl Arguments {
             self.expand_response(remaining[index], response_depth)?;
             remaining = &remaining[index + 1..];
         }
-        self.expanded.extend_from_slice(remaining);
+        // No response token was consumed, so reuse the owned argument array.
+        if remaining.len() == spans.len() && self.expanded.is_empty() {
+            self.expanded = spans;
+        } else {
+            self.expanded.extend_from_slice(remaining);
+        }
         Ok(())
     }
 
