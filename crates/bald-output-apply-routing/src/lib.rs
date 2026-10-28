@@ -145,7 +145,7 @@ pub fn i386_relaxed_tls(
     relas: &Relocations<'_>,
     index: usize,
     src: &[u8],
-) -> anyhow::Result<Option<(bald_i386_tls::Call, Option<i32>)>> {
+) -> anyhow::Result<Option<(bald_i386_tls::Call, Option<i32>, bool)>> {
     let rela = &relas.at(index);
     let Some(call) = bald_i386_tls::relaxable(src, relas, index, |symbol| {
         obj.symbols.get(symbol as usize).is_some_and(|symbol| {
@@ -163,16 +163,18 @@ pub fn i386_relaxed_tls(
         && layout.dynamic.is_some()
         && layout.tls_loader_bound(obj, resolution, target)
     {
-        if layout.undefined_weak(obj, resolution, target) {
-            return Ok(None);
-        }
         let slot = layout.got_slot(obj, resolution, target, GotEntry::NegTpOff)?;
         return Ok(Some((
             call,
             Some(slot.wrapping_sub(layout.got_base) as i32),
+            false,
         )));
     }
-    Ok(Some((call, None)))
+    Ok(Some((
+        call,
+        None,
+        layout.undefined_weak(obj, resolution, target),
+    )))
 }
 
 /// A relocation in an allocated section names a local symbol of a section

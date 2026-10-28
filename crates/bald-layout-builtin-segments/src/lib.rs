@@ -293,6 +293,9 @@ pub fn layout_reusing(
                     *base -= delta;
                 }
             }
+            let shared_offset = placed_addr
+                .filter(|_| magic == Magic::Normal && !headerless)
+                .and_then(|addr| shared_page_offset(segments, &visits[..visit], addr, page));
             let seg = &mut segments[seg_idx];
             // A placed first segment (`-Ttext` with nothing ahead of the
             // code), the lowest, carries the headers as GNU ld maps them:
@@ -310,7 +313,9 @@ pub fn layout_reusing(
             let unpaged = placed_first && !headerless && magic != Magic::Normal;
             if let Some(addr) = placed_addr {
                 let in_page = addr & (page - 1);
-                *off = if unpaged {
+                *off = if let Some(offset) = shared_offset {
+                    offset
+                } else if unpaged {
                     *off
                 } else if placed_first && !headerless && in_page >= *off {
                     in_page
@@ -456,6 +461,15 @@ pub fn layout_reusing(
             align: 0,
         });
     }
+    // A later explicitly placed section may reuse an earlier file page.
+    // Preserve the extent of every segment when the cursor moves backward.
+    *off = (*off).max(
+        segments
+            .iter()
+            .map(|segment| segment.offset + segment.filesz)
+            .max()
+            .unwrap_or(0),
+    );
     // The loader wants the LOADs in ascending address order, which an
     // orphan placed below the image breaks in layout order.
     segments.sort_by_key(|seg| seg.vaddr);
@@ -463,6 +477,26 @@ pub fn layout_reusing(
         check_pages(outsecs, order, segments, page)?;
     }
     Ok(())
+}
+
+/// Reuse the same file page for a section placed in an already mapped page,
+/// provided its bytes do not overwrite the preceding segment's payload.
+fn shared_page_offset(
+    segments: &[Segment],
+    visited: &[usize],
+    addr: u64,
+    page: u64,
+) -> Option<u64> {
+    visited.iter().rev().find_map(|&index| {
+        let segment = &segments[index];
+        if addr < segment.vaddr
+            || addr & !(page - 1) >= align_up(segment.vaddr.saturating_add(segment.memsz), page)
+        {
+            return None;
+        }
+        let offset = segment.offset.checked_add(addr - segment.vaddr)?;
+        (offset >= segment.offset.checked_add(segment.filesz)?).then_some(offset)
+    })
 }
 
 /// Whether the headers below a `-Ttext` (or other `--section-start`) that
@@ -586,7 +620,9 @@ fn check_pages(
     for pair in loads.windows(2) {
         let (low, high) = (pair[0], pair[1]);
         let low_end = align_up(low.vaddr.saturating_add(low.memsz), page);
-        if high.vaddr & !(page - 1) < low_end {
+        if high.vaddr & !(page - 1) < low_end
+            && low.offset.wrapping_sub(low.vaddr) != high.offset.wrapping_sub(high.vaddr)
+        {
             let name = |seg: &Segment| {
                 String::from_utf8_lossy(&outsecs[order[seg.first].index()].name).into_owned()
             };

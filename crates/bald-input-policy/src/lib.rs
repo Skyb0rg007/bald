@@ -1,0 +1,68 @@
+//! Policy and structural checks shared by the ELF input readers.
+pub mod versions;
+use anyhow::{Result, bail};
+use bald_elf_abi::Sym;
+use bald_elf_types::{SHN_LORESERVE, SHN_UNDEF, SHN_XINDEX};
+use std::sync::atomic::AtomicBool;
+use std::sync::{Mutex, OnceLock};
+
+#[derive(Default)]
+pub struct ParsePolicy {
+    pub gc_names: AtomicBool,
+    pub dependent_libraries: AtomicBool,
+    pub lld: AtomicBool,
+    pub native_names: OnceLock<Mutex<Vec<bald_input_origin::native::Registration>>>,
+}
+
+/// OS- and processor-specific symbol bindings remain valid extensions.
+#[inline]
+pub fn symbol(name: &str, symbol: &Sym) -> Result<()> {
+    if (3..10).contains(&symbol.binding()) {
+        bail!("{name}: symbol has invalid binding {}", symbol.binding());
+    }
+    if symbol.st_shndx == bald_elf_types::SHN_COMMON
+        && (!symbol.st_value.is_power_of_two() || symbol.st_value > u64::from(u32::MAX))
+    {
+        let alignment = symbol.st_value;
+        bail!("{name}: common symbol has invalid alignment {alignment}");
+    }
+    Ok(())
+}
+
+pub fn missing_symtab(name: &str, sections: &[bald_elf_abi::Shdr]) -> Result<()> {
+    if sections
+        .iter()
+        .any(|s| s.sh_type == bald_elf_types::SHT_GNU_VERSYM)
+    {
+        bail!("{name}: version symbol section has no symbol table");
+    }
+    Ok(())
+}
+
+/// Whether `symbol` is defined in an allocated SHF_MERGE section under a
+/// name the output keeps: neither an empty nor a `.L` local.
+#[inline]
+pub fn names_merge_bytes(
+    sections: &[bald_elf_abi::Shdr],
+    symbol: &Sym,
+    ext: Option<&u32>,
+    strtab: &[u8],
+) -> bool {
+    let st_shndx = symbol.st_shndx;
+    let shndx = match st_shndx {
+        SHN_XINDEX => ext.map_or(usize::MAX, |&index| index as usize),
+        SHN_UNDEF => return false,
+        index if index >= SHN_LORESERVE => return false,
+        index => index as usize,
+    };
+    let merge = bald_elf_types::SHF_MERGE | bald_elf_types::SHF_ALLOC;
+    if sections
+        .get(shndx)
+        .is_none_or(|section| section.sh_flags & merge != merge)
+    {
+        return false;
+    }
+    let name = &strtab[symbol.st_name as usize..];
+    let local = symbol.binding() == bald_elf_types::STB_LOCAL;
+    !(local && (name.first().is_none_or(|&byte| byte == 0) || name.starts_with(b".L")))
+}

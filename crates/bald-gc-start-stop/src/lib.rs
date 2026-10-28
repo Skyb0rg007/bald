@@ -73,12 +73,14 @@ pub fn unbracket_collected(
     lld_shared: bool,
     no_undefined: bool,
     unresolved: Unresolved,
+    script: Option<&bald_script_sections::Sections>,
 ) {
     let (markers, names) = defined_markers(resolution, true);
     if markers.is_empty() {
         return;
     }
-    let live = surviving_names(files, discarded, &names);
+    let mut live = surviving_names(files, discarded, &names);
+    keep_explicit(script, &names, &mut live);
     restore_markers(
         files,
         resolution,
@@ -177,6 +179,7 @@ pub fn unbracket_script(
         return;
     }
     let mut live = vec![false; names.len()];
+    keep_explicit(Some(script), &names, &mut live);
     for (fi, file) in files.iter().enumerate() {
         for (si, header) in file.sections.iter().enumerate().skip(1) {
             if header.sh_flags & SHF_ALLOC == 0
@@ -211,6 +214,28 @@ pub fn unbracket_script(
     );
 }
 
+/// LLD defines encapsulation bounds for an explicit identifier description,
+/// including when it contributes no input payload.
+fn keep_explicit(
+    script: Option<&bald_script_sections::Sections>,
+    names: &[&[u8]],
+    live: &mut [bool],
+) {
+    let Some(script) = script.filter(|script| script.lld) else {
+        return;
+    };
+    for (index, command) in script.commands().iter().enumerate() {
+        if !script.dropped(index)
+            && let bald_script_sections::Command::Output(output) = command
+            && let Some(index) = names
+                .iter()
+                .position(|name| *name == output.name.as_bytes())
+        {
+            live[index] = true;
+        }
+    }
+}
+
 impl<'a> StartStop<'a> {
     /// The markers the link defined itself, and the sections they select.
     pub fn new(files: &[FileRef], resolution: &Resolution<'a>) -> Self {
@@ -228,7 +253,13 @@ impl<'a> StartStop<'a> {
                 let Some(global) = resolution.lookup_idx(name) else {
                     continue;
                 };
-                if markers.iter().any(|&(known, _)| known == global) {
+                if !matches!(
+                    resolution.globals[global.index()].def,
+                    Definition::LinkerDefined
+                        | Definition::Absolute { .. }
+                        | Definition::Section(_)
+                ) || markers.iter().any(|&(known, _)| known == global)
+                {
                     continue;
                 }
                 let Some(suffix) =

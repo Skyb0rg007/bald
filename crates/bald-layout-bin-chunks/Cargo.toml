@@ -9,6 +9,7 @@ edition.workspace = true
 
 [dependencies]
 bald-layout-section-init = { path = "../bald-layout-section-init" }
+bald-script-sections = { path = "../bald-script-sections" }
 rustc-hash.workspace = true
 bald-elf-types = { path = "../bald-elf-types" }
 bytemuck.workspace = true

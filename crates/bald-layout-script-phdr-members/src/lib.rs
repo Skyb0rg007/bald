@@ -104,7 +104,7 @@ pub fn phdr_members_with_anchors(
         if output.flags & SHF_ALLOC == 0 && own.is_none_or(|os| os.phdrs.is_empty()) {
             continue;
         }
-        let unassigned_noload = own.is_some_and(|os| os.noload && os.phdrs.is_empty());
+        let unassigned_noload = !sc.lld && own.is_some_and(|os| os.noload && os.phdrs.is_empty());
         match output.script_index() {
             Some(command) => {
                 for c in read.min(command)..=command {

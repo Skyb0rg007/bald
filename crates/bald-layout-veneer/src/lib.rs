@@ -15,13 +15,9 @@ use rayon::prelude::*;
 use rustc_hash::{FxHashMap, FxHashSet};
 const VENEER_SIZE: u64 = 16;
 const REAL_THUNK_MARGIN: u64 = 1024 * 1024;
-/// A branch shorter than the range by an eighth of it (16 MiB) stays in
-/// range however far the planned islands and section alignment move its
-/// ends (Chrome plans three to seven 1 MiB islands). Routing detects a
-/// violation and the caller then plans every branch.
+/// Routing retries branches skipped by the conservative near-range margin.
 const NEAR_SLACK_SHIFT: u32 = 3;
-/// The planned group of an out-of-range call routed through group
-/// `planned` (one-based), checked against the plan.
+/// Validate the one-based `planned` group for an out-of-range call.
 fn route_group(plan: &Plan, planned: u32, call: &Call) -> anyhow::Result<usize> {
     let group = (planned as usize)
         .checked_sub(1)
@@ -45,8 +41,7 @@ fn route_group(plan: &Plan, planned: u32, call: &Call) -> anyhow::Result<usize> 
     }
     Ok(group)
 }
-/// One executable output section containing thunk groups. Positions are
-/// offsets in the island-free section; counts are the reserved entries.
+/// An executable output section with island-free group positions and capacities.
 #[derive(Clone)]
 struct IslandSection {
     output: OutputSectionId,
@@ -66,17 +61,15 @@ impl IslandSection {
 pub struct Islands {
     range: i64,
     sections: Vec<IslandSection>,
-    /// Bytes per thunk slot: `VENEER_SIZE`, or ppc32's longer thunks.
+    /// Bytes per thunk slot.
     stride: u64,
-    /// ppc64, whose r2-saving thunks take two slots when their `b` cannot
-    /// reach (`bald_reloc_scan_ppc64::calls::thunk_slots`).
+    /// ppc64 variable-sized thunk slots.
     ppc64: bool,
     /// BTI landing pads; at an input boundary they follow any thunk group.
     pads: Pads,
 }
 impl Islands {
-    /// Each group that holds thunks: its output section and island-free
-    /// position.
+    /// Each thunk group's output section and island-free position.
     pub fn groups(&self) -> Vec<(OutputSectionId, u64)> {
         (self.sections.iter())
             .flat_map(|s| {
@@ -91,14 +84,19 @@ impl Islands {
 
     /// Each of a group's thunks' offsets from the group at `base`, in slot
     /// order, and the slots they take.
-    fn slot_offsets(&self, base: u64, targets: &[u64]) -> (Vec<u64>, usize) {
+    fn slot_offsets(
+        &self,
+        base: u64,
+        targets: &[u64],
+        policy: bald_elf_ppc64::ThunkPolicy,
+    ) -> (Vec<u64>, usize) {
         let mut slots = 0u64;
         let offsets = targets
             .iter()
             .map(|&target| {
                 let offset = slots * self.stride;
                 slots += if self.ppc64 {
-                    thunk_slots(base + offset, target)
+                    thunk_slots(base + offset, target, policy)
                 } else {
                     1
                 };
@@ -335,8 +333,6 @@ fn plan_spaced(
     } else {
         0
     };
-    // Only far calls can be thunked; Chrome keeps two million of nine. Each
-    // file's are tagged with their index within the file for now.
     let walked = (0..files.len())
         .into_par_iter()
         .map(|file_idx| -> anyhow::Result<FileWalk> {
@@ -369,7 +365,6 @@ fn plan_spaced(
     let mut bases = Vec::with_capacity(files.len() + 1);
     let mut total = 0usize;
     let exact = walked.iter().all(|walk| walk.exact);
-    // Output sections holding calls, in section order. Each has few groups
     // (Chrome: four across nine million calls), so every group selects its
     // batch with one parallel pass instead of sorting all calls by site.
     let mut outputs: Vec<OutputSectionId> = Vec::new();
@@ -535,7 +530,7 @@ fn plan_spaced(
                             + group_position
                             + preceding_shift(&section, group_position, stride);
                         keys.iter()
-                            .map(|&key| thunk_slots_bound(group, key))
+                            .map(|&key| thunk_slots_bound(group, key, layout.ppc64_thunks))
                             .sum::<u64>() as usize
                     }
                     None => keys.len(),
@@ -619,6 +614,7 @@ fn plan_spaced(
 
 /// Exact routing result for a concrete layout.
 pub struct Route {
+    ppc64: bald_elf_ppc64::ThunkPolicy,
     counts: Vec<Vec<usize>>,
     groups: Vec<RoutedGroup>,
     /// The pads some veneer goes through.
@@ -872,7 +868,9 @@ pub fn route(
     for group in &groups {
         counts[group.island.section][group.island.group] = if islands.ppc64 {
             let base = islands.group_addr(layout.outsecs, group.island)?;
-            islands.slot_offsets(base, &group.targets).1
+            islands
+                .slot_offsets(base, &group.targets, layout.ppc64_thunks)
+                .1
         } else {
             group.targets.len()
         };
@@ -885,6 +883,7 @@ pub fn route(
     let pads = (islands.pads)
         .retain(|output, target| used.contains(&islands.address(layout.outsecs, output, target)));
     Ok(Some(Route {
+        ppc64: layout.ppc64_thunks,
         counts,
         groups,
         pads,
@@ -916,7 +915,7 @@ pub fn finalize(
     let groups = route
         .groups
         .par_iter()
-        .map(|group| group_routes(outsecs, islands, group, range, &pads))
+        .map(|group| group_routes(outsecs, islands, group, range, &pads, route.ppc64))
         .collect::<Vec<_>>();
     let mut redirects = Vec::with_capacity(groups.len());
     let mut aliased = Vec::new();
@@ -963,13 +962,14 @@ fn group_routes(
     group: &RoutedGroup,
     range: i64,
     pads: &FxHashMap<u64, u64>,
+    policy: bald_elf_ppc64::ThunkPolicy,
 ) -> anyhow::Result<GroupRoutes> {
     if group.targets.is_empty() {
         return Ok((Vec::new(), Vec::new()));
     }
     let capacity = islands.sections[group.island.section].counts[group.island.group];
     let base = islands.group_addr(outsecs, group.island)?;
-    let (offsets, used) = islands.slot_offsets(base, &group.targets);
+    let (offsets, used) = islands.slot_offsets(base, &group.targets, policy);
     if used > capacity {
         return Err(bald_error::internal(format!(
             "aarch64 thunk group reserved {capacity} entries but needs more"

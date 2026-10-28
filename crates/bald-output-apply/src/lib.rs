@@ -339,14 +339,11 @@ fn apply_relocations_loop<
         0
     };
     let tls_offsets = LLD_DEBUG && unallocated && layout.lld;
-    let folded_debug = LLD_DEBUG
-        && unallocated
-        && layout.lld
-        && !layout.icf_folded.is_empty()
-        && !matches!(
-            obj.section_name(&obj.sections[shndx]),
-            b".debug_line" | b".zdebug_line"
-        );
+    let debug_tombstones = if LLD_DEBUG {
+        bald_output_debug_relocs::Tombstones::new(obj, layout, job)
+    } else {
+        None
+    };
     let dtp_relocs = tls::DtpRelocations::new(layout.arch);
     let mut twins = bald_output_apply_routing::KeptTwinCache::new(obj, layout, job);
     let mut i = 0;
@@ -400,6 +397,12 @@ fn apply_relocations_loop<
                 obj.name
             );
         }
+        if let Some(debug) = &debug_tombstones
+            && let Some(value) = debug.value(obj, layout, resolution, job, sym_idx)
+            && debug.write(rtype, dst, off, value)?
+        {
+            continue;
+        }
         // Merge-heavy jobs use the fragment lookup before ordinary values.
         let (mut value, is_merge) = if merge_state.cached_symbol(sym_idx) {
             (0, true)
@@ -433,15 +436,6 @@ fn apply_relocations_loop<
                 a,
                 if branch { 4 } else { 0 },
             );
-        }
-        if folded_debug
-            && !is_merge
-            && bald_output_apply_routing::discarded::folded_target(
-                obj, layout, resolution, job, sym_idx,
-            )
-        {
-            value = 0;
-            a = narrow_tombstone(layout.arch, rtype, tombstone);
         }
         if value == 0
             && !is_merge
@@ -721,7 +715,7 @@ fn apply_relocations_loop<
         if X86
             && (rtype == bald_elf_types::R_386_TLS_GD || rtype == bald_elf_types::R_386_TLS_LDM)
             && !layout.shared
-            && let Some((call, ie_slot)) = bald_output_apply_routing::i386_relaxed_tls(
+            && let Some((call, ie_slot, weak)) = bald_output_apply_routing::i386_relaxed_tls(
                 obj,
                 resolution,
                 layout,
@@ -735,7 +729,7 @@ fn apply_relocations_loop<
             if let Some(slot) = ie_slot {
                 bald_i386_tls::gd_to_ie(dst, off, call, slot);
             } else if rtype == bald_elf_types::R_386_TLS_GD {
-                bald_i386_tls::gd_to_le(dst, off, call, (s - tp) as i32);
+                bald_i386_tls::gd_to_le(dst, off, call, if weak { 0 } else { (s - tp) as i32 });
             } else {
                 bald_i386_tls::ld_to_le(dst, off, call, (tp - layout.tls_vaddr as i64) as u32);
             }

@@ -4,7 +4,7 @@ use std::path::Path;
 use std::process::Command;
 fn link(dir: &Path, arm: bool, fresh: bool) -> String {
     checked(
-        Command::new(env!("CARGO_BIN_EXE_bald"))
+        bald_test_support_macho::macho::link_command()
             .current_dir(dir)
             .args([
                 "--no-fork",

@@ -61,3 +61,22 @@ fn same_payload_class(a: u32, b: u32, lld: bool) -> bool {
     use bald_elf_types::{SHT_NOBITS, SHT_NOTE};
     (a == SHT_NOTE) == (b == SHT_NOTE) && (lld || (a == SHT_NOBITS) == (b == SHT_NOBITS))
 }
+
+/// Place ordinary contributions after a newly reserved merged prefix.
+pub fn append_tail(
+    outputs: &mut [OutputSection],
+    placements: &mut [&mut [bald_layout_placement::Placement]],
+    id: bald_layout_merge_types::OutputSectionId,
+    size: u64,
+    alignment: u64,
+) {
+    let start = bald_arithmetic::align_up_pow2(outputs[id].size, alignment);
+    for file in placements.iter_mut() {
+        for placement in file.iter_mut() {
+            if placement.out_sec.output_section() == Some(id) {
+                placement.offset += start;
+            }
+        }
+    }
+    outputs[id].size = start + size;
+}

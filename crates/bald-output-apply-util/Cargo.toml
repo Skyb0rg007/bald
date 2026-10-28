@@ -9,7 +9,8 @@ edition.workspace = true
 
 [dependencies]
 bald-binary-read = { path = "../bald-binary-read" }
-anyhow = { workspace = true }
+anyhow.workspace = true
+bald-elf-ppc64 = { path = "../bald-elf-ppc64" }
 bald-elf-types = { path = "../bald-elf-types" }
 
 

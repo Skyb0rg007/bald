@@ -566,6 +566,7 @@ pub fn merge_riscv_attributes(
     files: &[FileRef],
     inputs: &[InputSectionId],
     lld: bool,
+    warn: impl Fn(&str, &anyhow::Error),
 ) -> Result<Vec<u8>> {
     let mut attributes = BTreeMap::new();
     let mut arch_cache = None;
@@ -577,8 +578,13 @@ pub fn merge_riscv_attributes(
     for &section in inputs {
         let obj = files[section.file().index()];
         let bytes = obj.section_bytes(section.section().index())?;
-        let parsed = parse_riscv_attributes(bytes, obj.big_endian)
-            .with_context(|| format!("{}: invalid .riscv.attributes", obj.name))?;
+        let parsed = match parse_riscv_attributes(bytes, obj.big_endian) {
+            Ok(parsed) => parsed,
+            Err(error) => {
+                warn(obj.name, &error);
+                continue;
+            }
+        };
         merge_priv_spec(&mut attributes, &parsed.file, lld)
             .with_context(|| format!("{}: cannot merge .riscv.attributes", obj.name))?;
         for (tag, value) in parsed.file {

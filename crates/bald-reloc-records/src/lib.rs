@@ -78,13 +78,27 @@ impl<'a> Relocations<'a> {
 
     /// Preserve the borrowed representation for ordered input. Only shuffled
     /// tables need allocation; stable sorting keeps same-offset RELAX pairs.
+    #[inline]
     pub fn in_offset_order<'s>(self, scratch: &'s mut Vec<Rela>) -> Relocations<'s>
     where
         'a: 's,
     {
-        if self.iter().map(|record| record.r_offset).is_sorted() {
+        let ordered = match self {
+            Self::Full(rows) => rows.is_sorted_by_key(|row| row.r_offset),
+            Self::Compact(rows) => rows.is_sorted_by_key(|row| row.offset),
+        };
+        if ordered {
             return self;
         }
+        self.sorted(scratch)
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn sorted<'s>(self, scratch: &'s mut Vec<Rela>) -> Relocations<'s>
+    where
+        'a: 's,
+    {
         scratch.extend(self);
         scratch.sort_by_key(|record| record.r_offset);
         Relocations::Full(scratch)

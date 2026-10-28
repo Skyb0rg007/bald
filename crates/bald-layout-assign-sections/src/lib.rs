@@ -22,7 +22,7 @@ use bald_layout_script_order::{anchors, fed_sections, insert_order, order_keys};
 use bald_layout_script_pass as script;
 use bald_layout_script_types::{EhFrames, OutSecs};
 use bald_layout_segments::{
-    build_load_segments, has_phdr_header, has_property_header, has_tls_sections, note_groups,
+    build_load_segments, has_phdr_header, has_property_header, has_tls_sections,
     validate_elf_program_header_count, validate_section_addresses, validate_tls_adjacent,
 };
 use bald_layout_user_placement as user_placement;
@@ -56,7 +56,6 @@ pub struct SectionOptions<'a> {
     pub now: bool,
     pub check_sections: bool,
     pub control: &'a LayoutControl,
-    /// `--incremental`: executable `.text` sections sit in growth slots.
     pub incremental: bool,
 }
 fn order_sections(
@@ -103,7 +102,13 @@ fn order_sections(
             bald_layout_script_order::drop_absorbed(sc, outsecs, &fed, &mut order);
         }
         script => {
-            bald_layout_builtin_order::sort(outsecs, &mut order, opts.lld, script.is_some());
+            bald_layout_builtin_order::sort(
+                outsecs,
+                &mut order,
+                opts.lld,
+                script.is_some(),
+                opts.arch.e_machine(),
+            );
             if !opts.lld {
                 bald_layout_gnu_notes::place(outsecs, &mut order, opts.shared);
             }
@@ -355,7 +360,7 @@ pub fn prepare<'link>(
             Some(sc) if !sc.default_precedes => sc.marks_relro_end() || lld_relro.is_some(),
             _ => dyn_info.is_some() || !opts.headerless,
         };
-    let note_groups = note_groups(&outsecs, &order);
+    let note_groups = bald_layout_segments::note_groups_for(&outsecs, &order, opts.script);
     let relro_phdr = relro_enabled
         && (replacing_script.is_some()
             || bald_layout_builtin_segments::has_relro(&outsecs, &order, opts.now, opts.lld));
@@ -376,7 +381,9 @@ pub fn prepare<'link>(
         + metadata.sframe.is_some() as u64
         + relro_phdr as u64
         + (arch.is_arm() && bald_arm_exidx::segment(&outsecs).is_some()) as u64
-        + dyn_info.is_some() as u64
+        + dyn_info
+            .as_ref()
+            .is_some_and(|d| outsecs[d.layout.dynamic_sec].size > 0) as u64
         + interp_phdr.is_some() as u64
         + phdr as u64;
     let mut extra_phdrs = opts
@@ -472,7 +479,11 @@ pub fn prepare<'link>(
                     script_dots: script_aux.dots(),
                     object_symbols: script_objsyms,
                     provided_symbols: &bald_layout_script_imports::provided(sc, resolution),
-                    base,
+                    base: if opts.lld && !sc.default_precedes {
+                        opts.image_base.unwrap_or(0)
+                    } else {
+                        base
+                    },
                     page,
                     segments: SegmentRules {
                         separate_code: (opts.control).script_separate_code(arch),
@@ -496,7 +507,6 @@ pub fn prepare<'link>(
             }
             extra_phdrs = extra_phdrs - attribute_phdrs + script::attribute_phdrs(&outsecs, arch)
                 - u64::from(relro_phdr && assigned.plan.relro.is_none());
-            // GNU ld and lld give headers the script left out of every LOAD no PT_PHDR, nor a slot for one (an interpreter needs them).
             let mut plan = assigned.plan;
             let slot = phdr && interp_phdr.is_none() && plan.phdrs.is_none();
             let headers = (ehdr_size(arch), plan.headers_size);
@@ -557,6 +567,7 @@ pub fn prepare<'link>(
             base,
             page,
         );
+    let phdr_counted = script_plan.is_none();
     let phnum = match (&script_plan, &ordered) {
         (Some(p), _) => p.phnum,
         (None, Some(o)) => o.phnum,
@@ -609,7 +620,6 @@ pub fn prepare<'link>(
                 headers_size,
                 headerless: opts.headerless,
                 arch,
-                // A raw image follows GNU ld's default script: code apart on x86, nothing apart elsewhere.
                 separate: match (opts.headerless, opts.control.separate_code) {
                     (true, None) if matches!(arch, Arch::X86_64 | Arch::X86) => SeparateCode::Code,
                     (true, None) => SeparateCode::Off,
@@ -640,6 +650,11 @@ pub fn prepare<'link>(
         script.script_phdrs.as_mut(),
     )?;
     let base = headers_addr.unwrap_or(base);
+    let unmapped_phdr = phdr_counted
+        && phdr
+        && interp_phdr.is_none()
+        && header_segment(&segments, ehdr_size(arch), headers_size).is_none();
+    let (phdr, phnum) = (phdr && !unmapped_phdr, phnum - u64::from(unmapped_phdr));
     if let Some(physical) = opts.control.physical_image_base {
         user_placement::apply_physical_image_base(physical, page, &mut segments, &mut outsecs);
     }

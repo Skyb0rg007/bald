@@ -73,6 +73,8 @@ pub struct LoadTracking {
     /// of the last section placed there without a load region.
     pub last: Vec<Option<(u64, u64)>>,
     pub assigned: Vec<Option<usize>>,
+    /// TLS NOBITS extent independent of the image location counter.
+    pub tls_bss_end: u64,
     /// Last allocated INSERT output permissions and whether its LMA resets.
     pub recent: Vec<Option<(u32, bool)>>,
     lld_insert: bool,
@@ -105,6 +107,7 @@ impl LoadTracking {
             last: vec![None; regions + 1],
             previous: None,
             assigned: Vec::new(),
+            tls_bss_end: 0,
             recent: Vec::new(),
             lld_insert,
         }

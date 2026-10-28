@@ -11,6 +11,7 @@ edition.workspace = true
 bald-script-gc-roots = { path = "../bald-script-gc-roots" }
 bald-elf-reserved-symbols = { path = "../bald-elf-reserved-symbols" }
 bald-resolve-wrap-metadata = { path = "../bald-resolve-wrap-metadata" }
+bald-resolve-wrappers = { path = "../bald-resolve-wrappers" }
 bald-script-name = { path = "../bald-script-name" }
 bald-resolve-section-names = { path = "../bald-resolve-section-names" }
 bald-undefined-references = { path = "../bald-undefined-references" }

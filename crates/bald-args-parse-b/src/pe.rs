@@ -8,7 +8,6 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
     pe: &mut PeArgs,
 ) -> Result<bool> {
     let handled = handle_option(arg, argv, lld, pe)?;
-    // Only LTO and --out-implib also belong to GNU ELF emulations.
     if handled
         && pe.gnu_pe_option.is_none()
         && !arg.starts_with("--lto-")

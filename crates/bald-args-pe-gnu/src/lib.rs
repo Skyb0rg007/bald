@@ -38,7 +38,11 @@ pub fn long_options() -> impl Iterator<Item = &'static str> + Clone {
 }
 
 fn long_option_name(name: &str) -> bool {
-    long_options().any(|option| option == name)
+    LONG_OPTIONS
+        .binary_search_by(|&(at, len)| {
+            NAMES[usize::from(at)..usize::from(at) + usize::from(len)].cmp(name)
+        })
+        .is_ok()
 }
 
 /// Whether the command line selects a PE emulation, as GNU ld decides

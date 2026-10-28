@@ -10,11 +10,8 @@ use rustc_hash::{FxHashMap, FxHashSet};
 pub struct DynamicList {
     lld: bool,
     needs_locale: bool,
-    /// Literal names, for an O(1) answer on the common case.
     exact: FxHashSet<Vec<u8>>,
-    /// Wildcard patterns, scanned in order.
     globs: Vec<Pattern>,
-    /// `--dynamic-list-data`: every global data symbol is in the set.
     all_data: bool,
     cpp: Vec<Pattern>,
 }
@@ -32,7 +29,6 @@ impl DynamicList {
             .flat_map(|node| node.globals)
             .collect())
     }
-    /// Add a dynamic-list file's names, its `extern "C++"` ones included.
     pub fn add_file(&mut self, text: &str) -> bald_error::Result<()> {
         self.add_file_for(text, false)
     }
@@ -78,13 +74,11 @@ impl DynamicList {
     pub fn add_all_data(&mut self) {
         self.all_data = true;
     }
-    /// Select the global operator new/delete family, including sized/nothrow.
     pub fn add_cpp_new(&mut self) {
         for prefix in ["_Znw*", "_Zna*", "_Zdl*", "_Zda*"] {
             self.add_str(prefix);
         }
     }
-    /// Select typeinfo symbols (GNU excludes vtables).
     pub fn add_cpp_typeinfo(&mut self) {
         for prefix in ["_ZTI*", "_ZTS*"] {
             self.add_str(prefix);
@@ -105,13 +99,10 @@ impl DynamicList {
 /// One version node: `NAME { global: ...; local: ...; } PARENT;`
 #[derive(Debug, Clone, Default)]
 pub struct VersionNode {
-    /// Node name; `None` for an anonymous `{ ... };` node.
     pub name: Option<BString>,
-    /// Parent version names (`} PARENT...;`), in source order.
     pub parents: Vec<BString>,
     globals: Vec<Pattern>,
     locals: Vec<Pattern>,
-    /// Patterns inside `extern "C++"`, matched against demangled names.
     cpp_globals: Vec<Pattern>,
     cpp_locals: Vec<Pattern>,
     filters: [Wildcards; 4],
@@ -134,7 +125,6 @@ impl VersionNode {
 pub struct VersionScript {
     pub lld: bool,
     pub nodes: Vec<VersionNode>,
-    /// Exact global name to its first version node.
     exact_global: FxHashMap<Vec<u8>, usize>,
     /// Exact local name to its first version node.
     exact_local: FxHashMap<Vec<u8>, usize>,
@@ -211,7 +201,10 @@ impl VersionScript {
     ) -> bald_error::Result<VersionScript> {
         Self::parse_tokens(text, tokens, false, lld)
             .map(|script| VersionScript { lld, ..script })
-            .and_then(|script| script.validate().map(|()| script))
+            .and_then(|script| {
+                script.validate_anonymous()?;
+                script.validate().map(|()| script)
+            })
             .map_err(|error| message(error.kind(), error.message()))
     }
     /// Check grammar before merging; validate node policy after combining.
@@ -225,14 +218,18 @@ impl VersionScript {
             .map_err(|error| message(error.kind(), error.message()))
     }
     /// GNU checks anonymous nodes, names, preceding parents and pattern scope.
-    fn validate(&self) -> Result<(), ParseError> {
+    fn validate_anonymous(&self) -> Result<(), ParseError> {
         if self.nodes.len() > 1 && self.nodes.iter().any(|node| node.name.is_none()) {
             return Err("anonymous version tag cannot be combined with other version tags".into());
         }
+        Ok(())
+    }
+    fn validate(&self) -> Result<(), ParseError> {
         // LLD 23 accepts repeated tags and forward parent dependencies too.
         if self.lld {
             return Ok(());
         }
+        self.validate_anonymous()?;
         // Validate dependencies in linear time, including large scripts.
         let mut earlier: FxHashSet<&BStr> = FxHashSet::default();
         for node in &self.nodes {
@@ -392,6 +389,9 @@ impl VersionScript {
     /// Append already checked implicit VERSION tokens, preserving merge order.
     pub fn append_tokenized(&mut self, text: &[u8], tokens: Vec<Tok>) -> bald_error::Result<()> {
         let extra = Self::parse_tokens(text, tokens, false, self.lld)
+            .map_err(|error| message(error.kind(), error.message()))?;
+        extra
+            .validate_anonymous()
             .map_err(|error| message(error.kind(), error.message()))?;
         let default_node = self.default_node;
         let lld = self.lld;

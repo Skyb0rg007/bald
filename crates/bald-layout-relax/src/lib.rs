@@ -1,5 +1,4 @@
-//! riscv64 linker relaxation. Relaxation removes now-unnecessary instruction bytes once addresses are
-//! known: an `auipc+jalr` call collapses to a single `jal` when the target is
+//! RISC-V relaxation removes unnecessary bytes: auipc+jalr becomes jal when
 //! within ±1 MB, and `R_RISCV_ALIGN` padding shrinks to the minimum the
 //! (now closer) alignment boundary needs. Only relocations the assembler
 //! marked with a paired `R_RISCV_RELAX` may be touched.
@@ -526,14 +525,9 @@ fn plan(layout: RelaxLayout<'_, '_>) -> anyhow::Result<Deletions> {
     Ok(Deletions::from_files(per_file))
 }
 
-/// Whether a symbol's absolute (`lui`/`%lo`) and thread-local
-/// (`lui`/`add tp`/`%tprel_lo`) accesses may all be relaxed, decided over
-/// every executable section of one file. One high part can feed several low
-/// parts, and the compiler may put them in different sections (a hot/cold
-/// split jumps to the cold part with the register still live), so removing
-/// a high part is only sound when every low part for that symbol anywhere in
-/// the file is rewritten with it — otherwise that access would read a dead
-/// register.
+/// Agreement across every executable section of a file for absolute and TLS
+/// relaxation. A high part may feed lows in hot/cold sections: removing it
+/// requires rewriting every low, or an access would read a dead register.
 #[derive(Default)]
 struct Agreement {
     /// (all parts relaxable and in range, some HI20 seen).
@@ -638,7 +632,13 @@ impl Section<'_, '_, '_> {
         let gp = self.gp;
         let mut pairs = None;
         let mut sorted = Vec::new();
-        let relas = &relas.in_offset_order(&mut sorted);
+        let relas = &if obj.section_features.relocations_are_ordered()
+            && obj.sections[self.shndx].sh_flags & SHF_ALLOC != 0
+        {
+            *relas
+        } else {
+            relas.in_offset_order(&mut sorted)
+        };
         let mut dels: Vec<(u32, u32)> = Vec::new();
         // Low parts whose base register relaxation changed, with the
         // register: gp (x3) or tp (x4).

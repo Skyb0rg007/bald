@@ -167,6 +167,15 @@ pub fn build<'link>(inputs: EmitRelocInputs<'_, 'link>) -> Result<EmitRelocOutpu
         .par_chunks_mut(slots_per_file)
         .zip(files.par_iter().enumerate())
         .try_for_each(|(buckets, (fi, obj))| -> Result<()> {
+            let got2 = if obj.e_machine == bald_elf_types::EM_PPC {
+                obj.sections
+                    .iter()
+                    .position(|section| obj.section_name(section) == b".got2")
+                    .and_then(|index| placements[fi].get(index))
+                    .map_or(0, |p| p.offset as i64)
+            } else {
+                0
+            };
             for (shndx, p) in placements[fi].iter().enumerate() {
                 let rebuilt = p.out_sec == bald_layout_placement::EH_FRAME_SEC;
                 let Some(output_section) =
@@ -473,7 +482,16 @@ pub fn build<'link>(inputs: EmitRelocInputs<'_, 'link>) -> Result<EmitRelocOutpu
                         r_addend: if obj.e_machine == Arch::Sh4.e_machine() {
                             0
                         } else {
-                            addend.wrapping_add(extra)
+                            addend.wrapping_add(extra).wrapping_add(
+                                if obj.e_machine == bald_elf_types::EM_PPC
+                                    && rtype == bald_elf_ppc32::R_PPC_PLTREL24
+                                    && addend != 0
+                                {
+                                    got2
+                                } else {
+                                    0
+                                },
+                            )
                         },
                     });
                 }

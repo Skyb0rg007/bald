@@ -57,12 +57,12 @@ impl<'a> TopParser for Parser<'a> {
                     let mut commands = Vec::new();
                     self.sections_body(&mut commands)?;
                     for command in commands {
-                        let Command::Output(output) = command else {
+                        if !matches!(command, Command::Output(_) | Command::Discard(_)) {
                             return Err("OVERWRITE_SECTIONS takes output section \
                                         descriptions, nothing else"
                                 .into());
                         };
-                        acc.overwrite.push(output);
+                        acc.overwrite.push(command);
                     }
                 }
                 "ENTRY" => {

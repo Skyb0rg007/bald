@@ -40,14 +40,15 @@ fn unrelated_library(t: &TestDir, target: &str) -> std::path::PathBuf {
 }
 
 #[test]
-fn i386_runtime_weak_gd_keeps_its_resolver_call() {
+fn i386_runtime_weak_gd_relaxes_to_the_selected_binding() {
     if !available("clang") {
         eprintln!("skipping: clang required for i386 TLS objects");
         return;
     }
     let t = TestDir::new();
     // Only the resolver is defined at link time. A runtime library can still
-    // provide hook, so even a recognized GD sequence must keep its call.
+    // provide hook. Explicit dynamic binding permits GD -> IE; a local
+    // binding instead permits GD -> LE. Both forms remove the resolver call.
     let resolver = clang_object(
         &t.path("resolver.s"),
         ".text\n.globl ___tls_get_addr\n.type ___tls_get_addr,@function\n___tls_get_addr: ret\n",
@@ -93,17 +94,15 @@ fn i386_runtime_weak_gd_keeps_its_resolver_call() {
                         ],
                     );
                     let code = read_at_va(&image, sym_addr(&image, "get"), 32);
-                    let local_exec = code.windows(6).any(|w| w == [0x65, 0xa1, 0, 0, 0, 0]);
-                    assert_eq!(
-                        local_exec, !dynamic,
+                    assert!(
+                        code.windows(6).any(|w| w == [0x65, 0xa1, 0, 0, 0, 0]),
                         "{mode}/{threads}/{indirect}/{code:x?}"
                     );
                     let records = readelf_stdout(&["-rW"], &image);
-                    assert_eq!(records.contains("R_386_TLS_DTPMOD32"), dynamic, "{records}");
-                    assert_eq!(records.contains("R_386_TLS_DTPOFF32"), dynamic, "{records}");
-                    if dynamic {
-                        assert!(records.contains("___tls_get_addr"), "{records}");
-                    }
+                    assert!(!records.contains("R_386_TLS_DTPMOD32"), "{records}");
+                    assert!(!records.contains("R_386_TLS_DTPOFF32"), "{records}");
+                    assert_eq!(records.contains("R_386_TLS_TPOFF"), dynamic, "{records}");
+                    assert!(!records.contains("___tls_get_addr"), "{records}");
                 }
             }
         }

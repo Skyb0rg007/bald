@@ -300,7 +300,22 @@ fn gc_merge_fragments<'link, const SHARDS: usize, const OFFSETS: usize>(
                     source >= source_obj.sections.len()
                         || source_obj.sections[source].sh_flags & SHF_ALLOC != 0
                 );
-                if source >= source_obj.sections.len() || dropped(root.file.index(), source) {
+                if source >= source_obj.sections.len() {
+                    if root.is_whole()
+                        && !dropped(root.file.index(), root.target_section.index())
+                        && let Some(si) =
+                            merge_index.get(root.file.index(), root.target_section.index())
+                    {
+                        let si = si.index();
+                        if !wholly_live_names[pd.sec_ni[si].index()] {
+                            for fragment in 0..pd.fragments(si).len() {
+                                live.mark(si, fragment);
+                            }
+                        }
+                    }
+                    return Ok(());
+                }
+                if dropped(root.file.index(), source) {
                     return Ok(());
                 }
                 mark_root(
@@ -605,6 +620,7 @@ fn gc_merge_fragments<'link, const SHARDS: usize, const OFFSETS: usize>(
 
 #[derive(Clone, Copy)]
 pub struct MergeDedupContext<'a, 'opts, 'link> {
+    pub naming: bald_layout_bin_names::OrphanNaming,
     pub storage: &'link LinkStorage,
     pub files: &'a [FileRef<'link>],
     pub resolution: &'a Resolution<'link>,
@@ -669,6 +685,7 @@ pub fn finish_merge_dedup<'link, const SHARDS: usize, const OFFSETS: usize>(
 ) -> Result<(bool, MergeWritePlan<'link>)> {
     let MergeDedupContext {
         storage,
+        naming,
         files,
         resolution,
         gc_sections,
@@ -769,6 +786,25 @@ pub fn finish_merge_dedup<'link, const SHARDS: usize, const OFFSETS: usize>(
             }
         }
     }
+    let small_tail = (!naming.lld
+        && !naming.replacing_script
+        && files
+            .first()
+            .is_some_and(|file| file.e_machine == bald_elf_types::EM_RISCV))
+    .then(|| {
+        osec_of
+            .iter()
+            .copied()
+            .find(|&id| outsecs.secs[id].name.as_ref() == b".sdata")
+    })
+    .flatten()
+    .filter(|&id| outsecs.secs[id].size > 0)
+    .map(|id| {
+        let section = &mut outsecs.secs[id];
+        let tail = (id, section.size, section.align);
+        section.size = 0;
+        tail
+    });
     let noutsec = outsecs.secs.len();
 
     // Lay the shard regions end to end within each output section. The
@@ -798,6 +834,9 @@ pub fn finish_merge_dedup<'link, const SHARDS: usize, const OFFSETS: usize>(
         }
     }
 
+    if let Some((id, size, alignment)) = small_tail {
+        bald_layout_section_init::append_tail(&mut outsecs.secs, placements, id, size, alignment);
+    }
     // Preserve the workers' output-ordered streams for consecutive writes.
     let mut merge_writes = MergeWritePlanBuilder::new(noutsec);
     for (sh, shard) in shards.into_iter().enumerate() {
@@ -953,31 +992,4 @@ pub fn finish_merge_dedup<'link, const SHARDS: usize, const OFFSETS: usize>(
         });
     }
     Ok((many_merge_frags, merge_writes.finish()))
-}
-
-/// Per file: which sections packing will place (not `DROPPED`).
-pub fn placed_sections(
-    files: &[FileRef<'_>],
-    discarded: &[Option<Vec<bool>>],
-    pre: &bald_layout_bin_classify::PreClass<'_>,
-) -> Vec<Vec<bool>> {
-    use rayon::prelude::*;
-    files
-        .par_iter()
-        .enumerate()
-        .map(|(fi, obj)| {
-            let mut placed = vec![false; obj.sections.len()];
-            let mask = discarded[fi].as_deref();
-            for (shndx, class) in pre.per_file[fi].active.iter() {
-                placed[shndx] = !mask.is_some_and(|mask| mask[shndx])
-                    && matches!(
-                        class,
-                        bald_layout_bin_classify::PreSec::Merge
-                            | bald_layout_bin_classify::PreSec::EhFrame
-                            | bald_layout_bin_classify::PreSec::Place(_)
-                    );
-            }
-            placed
-        })
-        .collect()
 }

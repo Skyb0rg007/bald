@@ -414,8 +414,7 @@ pub struct OutSecs {
 }
 
 impl OutSecs {
-    /// Keep live descriptions distinct, retaining the first name binding for
-    /// ADDR/SIZEOF and ordinary output-section lookups.
+    /// Retain distinct descriptions and the primary name binding for expressions.
     pub fn get_script_sec(
         &mut self,
         name: &[u8],
@@ -437,15 +436,15 @@ impl OutSecs {
                 }
                 index
             }
-            _ => self.get_sec(name, flags, sh_type),
+            Some(previous) => previous,
+            None => self.get_sec(name, flags, sh_type),
         };
         self.secs[index].script_command = std::num::NonZeroU32::new(command as u32 + 1);
         self.by_command.insert(command, index);
         index
     }
 
-    /// A section that must stay its own output section (COMDAT group members
-    /// under -r): never merged by name, SHF_GROUP retained.
+    /// Keep COMDAT output members distinct under -r, retaining SHF_GROUP.
     pub fn add_unique(&mut self, name: &[u8], flags: u64, sh_type: u32) -> OutputSectionId {
         self.secs.push(empty_section(
             name,
@@ -490,16 +489,17 @@ impl OutSecs {
         // Ordinary tables favor read-only hits; wide tables amortize entries.
         if self.by_name.len() < 256
             && let Some(&index) = self.by_name.get(name)
-            && if lld {
-                (self.secs[index].sh_type == SHT_NOTE) == (sh_type == SHT_NOTE)
-            } else {
-                compatible(
-                    self.secs[index].flags,
-                    self.secs[index].sh_type,
-                    flags,
-                    sh_type,
-                )
-            }
+            && (self.secs[index].script_command.is_some()
+                || if lld {
+                    (self.secs[index].sh_type == SHT_NOTE) == (sh_type == SHT_NOTE)
+                } else {
+                    compatible(
+                        self.secs[index].flags,
+                        self.secs[index].sh_type,
+                        flags,
+                        sh_type,
+                    )
+                })
         {
             return index;
         }
@@ -523,6 +523,7 @@ impl OutSecs {
             }
         };
         if !lld
+            && self.secs[index].script_command.is_none()
             && !compatible(
                 self.secs[index].flags,
                 self.secs[index].sh_type,

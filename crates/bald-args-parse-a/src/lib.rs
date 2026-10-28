@@ -38,8 +38,7 @@ pub fn handle<'arg, I: Iterator<Item = &'arg str>>(
     if arg == "--help-hidden" {
         return Ok(ParseAction::Print(bald_args_state::PrintRequest::Help));
     }
-    // ld64's options come first: the generic prefix rules below would
-    // otherwise claim several of them.
+    // Parse ld64 options before the generic prefixes that could also claim them.
     if (state.common.cross_driver_options || state.macho.ld64_syntax)
         && bald_args_parse_macho::handle(
             arg,

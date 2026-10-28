@@ -24,6 +24,8 @@ struct ImportCandidate<'a> {
 
 #[derive(Clone, Copy)]
 pub struct ImportPolicy<'a> {
+    pub ignore_data_address_equality: bool,
+    pub ignore_function_address_equality: bool,
     pub arch: Arch,
     pub shared: bool,
     pub pie: bool,
@@ -148,7 +150,10 @@ pub fn classify(
             if flags.tls() {
                 return Ok(Outcome::Skip);
             }
-            if flags.0 & RefFlags::TEXT_WORD != 0 && is_import {
+            if flags.0 & RefFlags::TEXT_WORD != 0
+                && is_import
+                && !(policy.lld && policy.ignore_data_address_equality && symbol_type == STT_OBJECT)
+            {
                 refuse_protected_text_word(dsos, resolution, effective, global_index)?;
             }
             let slot = if policy.shared {
@@ -349,6 +354,9 @@ fn canonical_unless_protected(
     let Some(dso) = protected_dso(dsos, resolution, effective, global_index) else {
         return Ok(Slot::Plt { canonical: true });
     };
+    if policy.lld && policy.ignore_function_address_equality {
+        return Ok(Slot::Plt { canonical: true });
+    }
     if !takes_address(flags, policy.arch) {
         return Ok(Slot::Plt { canonical: false });
     }

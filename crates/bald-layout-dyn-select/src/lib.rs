@@ -136,6 +136,8 @@ pub struct UnresolvedPolicy {
 
 #[derive(Clone, Copy)]
 pub struct SelectionOptions<'a> {
+    pub undefined_glob: &'a [String],
+    pub require_defined: &'a [String],
     pub gc_sections: bool,
     pub order: InputOrder<'a>,
     pub unresolved: UnresolvedPolicy,

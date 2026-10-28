@@ -24,6 +24,7 @@ pub struct PltProtection {
     /// ARM `--long-plt`: four ARM instructions reach any `.got.plt` slot.
     pub arm_long: bool,
     pub arm_thumb: bool,
+    pub ppc64_power10_stubs: bool,
     /// `-z retpolineplt` (x86 only), which takes the place of landing pads
     /// as in lld; under `bind_now` x86-64's entries have no lazy path.
     pub retpoline: bool,
@@ -128,7 +129,12 @@ pub fn configure_plt_relocations(
     section.size = header_size - stub + plt_count * entry_size;
     section.set_generated_alignment(payload_alignment);
     section.size += u64::from(matches!(arch, Arch::Ppc64 | Arch::Ppc64Be))
-        * bald_elf_ppc64::plt_notoc_shift(plt_count);
+        * (bald_elf_ppc64::plt_notoc_shift(plt_count)
+            + if protection.ppc64_power10_stubs {
+                0
+            } else {
+                32
+            });
     // It doubles as the `.got.plt` the other targets keep: DT_PLTGOT names it.
     if sparc {
         section.set_generated_alignment(256);

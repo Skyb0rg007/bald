@@ -21,7 +21,7 @@ impl Call<'_, '_> {
         rela: &Rela,
         sym: usize,
         values: (i64, i64),
-        defined_here: impl Fn() -> bool,
+        recursive: impl Fn() -> bool,
         err: impl Fn(&str) -> anyhow::Error,
     ) -> Result<()> {
         let s = self;
@@ -65,12 +65,9 @@ impl Call<'_, '_> {
             // The `nop` compilers leave, and the `cror`s older ones did.
             Some(NOP | CROR_15 | CROR_31) => write32::<A>(dst, off + 4, A::RESTORE_R2),
             Some(next) if next == A::RESTORE_R2 => {}
-            // A tail call (`b`) has no slot and needs none: the stub saved the
-            // r2 its caller's caller will reload.
-            _ if read32::<A>(dst, off) & 1 == 0 => {}
             // Older GCCs call a function recursively without a `nop` even when
-            // it is preemptible; like lld, allow it in the file defining it.
-            _ if defined_here() => {}
+            // it is preemptible. Prove the site belongs to that function.
+            _ if recursive() => {}
             _ => {
                 return Err(err(
                     "is a call that lacks a `nop` after it, so can't restore the TOC \
@@ -80,4 +77,33 @@ impl Call<'_, '_> {
         }
         Ok(())
     }
+}
+
+/// The missing-restore exception applies only to a recursive call, not to
+/// every call whose callee happens to live in this input file.
+pub fn recursive_call(
+    obj: &ObjectFile<'_>,
+    resolution: &bald_resolve_types::Resolution<'_>,
+    job: &Job,
+    sym: usize,
+    offset: u64,
+) -> bool {
+    let index = if sym < obj.first_global {
+        sym
+    } else {
+        let global = resolution.file_globals[job.section.file().index()][sym - obj.first_global];
+        let bald_resolve_types::Definition::Section(target) =
+            resolution.globals[global.index()].def
+        else {
+            return false;
+        };
+        if target.file != job.section.file() {
+            return false;
+        }
+        target.sym.index()
+    };
+    let symbol = &obj.symbols[index];
+    symbol.sym_type() == bald_elf_types::STT_FUNC
+        && obj.sym_real_section(index) == Some(job.section.section())
+        && offset.wrapping_sub(symbol.st_value) < symbol.st_size
 }

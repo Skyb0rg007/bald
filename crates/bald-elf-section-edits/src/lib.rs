@@ -355,12 +355,34 @@ pub fn check_script_discarded_references(
 /// inside the RELRO run), and mergeable or compressed sections, whose bytes
 /// have other readers.
 pub fn zero_to_bss<'link>(storage: &'link LinkStorage, files: &mut [FileRef<'link>]) -> Result<()> {
+    // Keep mixed identifier arrays contiguous for their start/stop bounds.
+    // Fully zero arrays can still become NOBITS; naturally incompatible input
+    // types retain their distinct orphan identities.
+    let mut mixed_identifiers = std::collections::BTreeSet::new();
+    for object in files.iter() {
+        for (index, section) in object.sections.iter().enumerate() {
+            if section.sh_type != SHT_PROGBITS {
+                continue;
+            }
+            let name = object.section_name(section);
+            if name
+                .first()
+                .is_some_and(|b| b.is_ascii_alphabetic() || *b == b'_')
+                && name.iter().all(|b| b.is_ascii_alphanumeric() || *b == b'_')
+                && !converts(object, index, section)?
+            {
+                mixed_identifiers.insert(name);
+            }
+        }
+    }
     let edited = files
         .par_iter()
         .map(|obj| {
             let mut zero = Vec::new();
             for (index, shdr) in obj.sections.iter().enumerate() {
-                if converts(obj, index, shdr)? {
+                if converts(obj, index, shdr)?
+                    && !mixed_identifiers.contains(obj.section_name(shdr))
+                {
                     zero.push(index);
                 }
             }
@@ -491,4 +513,27 @@ fn check_local_references(
         }
     }
     Ok(())
+}
+
+/// Resolution excludes final-link definitions before checking for duplicates.
+/// Keep ordinary object links allocation-free using the parser's cached screen.
+pub fn symbol_discard_masks(
+    files: &[FileRef<'_>],
+    discarded: &[Option<Vec<bool>>],
+    lld: bool,
+) -> Option<Vec<Option<Vec<bool>>>> {
+    let mut result = None;
+    for (fi, file) in files.iter().enumerate() {
+        if !file.section_features.has_excluded(lld) {
+            continue;
+        }
+        for (si, section) in file.sections.iter().enumerate() {
+            if section.sh_flags & SHF_EXCLUDE == 0 {
+                continue;
+            }
+            let masks = result.get_or_insert_with(|| discarded.to_vec());
+            masks[fi].get_or_insert_with(|| vec![false; file.sections.len()])[si] = true;
+        }
+    }
+    result
 }

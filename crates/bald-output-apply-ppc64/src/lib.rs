@@ -1,5 +1,6 @@
 //! PowerPC64 relocation application for both byte orders and ELFv1/v2.
 use bald_got_types::{GotEntry, GotTarget};
+use bald_output_apply_util::ppc64::put34;
 mod tls;
 use anyhow::{Result, bail};
 use bald_elf_abi::Rela;
@@ -30,9 +31,8 @@ use bald_elf_ppc64::{
     R_PPC64_TOC16_LO_DS, R_PPC64_TPREL16, R_PPC64_TPREL16_DS, R_PPC64_TPREL16_HA,
     R_PPC64_TPREL16_HI, R_PPC64_TPREL16_HIGH, R_PPC64_TPREL16_HIGHA, R_PPC64_TPREL16_HIGHER,
     R_PPC64_TPREL16_HIGHERA, R_PPC64_TPREL16_HIGHEST, R_PPC64_TPREL16_HIGHESTA, R_PPC64_TPREL16_LO,
-    R_PPC64_TPREL16_LO_DS, R_PPC64_TPREL34, R_PPC64_TPREL64, V1, V2, V2Be, fits34, ha,
-    halfword_field, hi, higher, highera, highest, highesta, lo, patch34, pld_to_paddi, rtype_name,
-    toc_relative16,
+    R_PPC64_TPREL16_LO_DS, R_PPC64_TPREL34, R_PPC64_TPREL64, V1, V2, V2Be, ha, halfword_field, hi,
+    higher, highera, highest, highesta, lo, pld_to_paddi, rtype_name, toc_relative16,
 };
 use bald_elf_ppc64_abi::{R_PPC64_ADDR64, R_PPC64_TOC};
 use bald_elf_types::Arch;
@@ -46,7 +46,7 @@ use bald_reloc_scan_ppc64::{
     TlsForm, gd_form, ie_form, ld_form, marker_insn, section_has_ie_markers,
     section_has_tls_markers,
 };
-use bald_resolve_types::{Definition, Resolution};
+use bald_resolve_types::Resolution;
 pub(crate) struct Section<'a, 'link> {
     pub job: &'a Job,
     pub obj: &'a ObjectFile<'link>,
@@ -140,16 +140,6 @@ impl Section<'_, '_> {
             self.resolution.file_globals[self.job.section.file().index()]
                 [sym - self.obj.first_global]
         })
-    }
-    /// Is `sym` defined in the file this section belongs to?
-    fn defined_here(&self, sym: usize) -> bool {
-        match self.global(sym) {
-            None => true,
-            Some(g) => matches!(
-                self.resolution.globals[g.index()].def,
-                Definition::Section(r) if r.file == self.job.section.file()
-            ),
-        }
     }
 
     fn flags(&self, sym: usize) -> u8 {
@@ -298,6 +288,7 @@ fn apply_in<'link, A: Abi>(
     layout: &RelocationLayout<'_, 'link>,
 ) -> Result<()> {
     let shndx = job.section.section().index();
+    let debug_tombstones = bald_output_debug_relocs::Tombstones::new(obj, layout, job);
     let relas = obj.relas_for(shndx)?;
     let s = Section {
         job,
@@ -344,6 +335,12 @@ fn apply_in<'link, A: Abi>(
             && !(halfword_field(rtype) && off.checked_add(2).is_some_and(|end| end <= dst.len()))
         {
             return Err(s.err(rtype, sym, "has out-of-bounds offset"));
+        }
+        if let Some(debug) = &debug_tombstones
+            && let Some(value) = debug.value(obj, layout, resolution, job, sym)
+            && debug.write(rtype, dst, off, value)?
+        {
+            continue;
         }
         let p = (job.addr + rela.r_offset) as i64;
         let mut markers =
@@ -681,19 +678,10 @@ fn apply_in<'link, A: Abi>(
     Ok(())
 }
 
-pub(crate) fn put34<A: Abi>(
-    s: &Section<'_, '_>,
-    dst: &mut [u8],
-    off: usize,
-    v: i64,
-    rtype: u32,
-    sym: usize,
-) -> Result<()> {
-    if !fits34(v) {
-        return Err(s.err(rtype, sym, &format!("is out of range: {v:#x}")));
+impl bald_output_apply_util::ppc64::RelocationError for Section<'_, '_> {
+    fn relocation_error(&self, rtype: u32, symbol: usize, message: &str) -> anyhow::Error {
+        self.err(rtype, symbol, message)
     }
-    patch34::<A>(&mut dst[off..off + 8], v as u64);
-    Ok(())
 }
 
 /// A call through its local entry, descriptor, or TOC interworking stub.
@@ -715,7 +703,15 @@ fn apply_call<A: Abi>(
         rela,
         sym,
         (s.value_of(rela, sym)?, p),
-        || s.defined_here(sym),
+        || {
+            bald_output_apply_routing::ppc64::recursive_call(
+                s.obj,
+                s.resolution,
+                s.job,
+                sym,
+                rela.r_offset,
+            )
+        },
         |message| s.err(rela.rtype(), sym, message),
     )
 }

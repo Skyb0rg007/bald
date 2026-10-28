@@ -6,7 +6,13 @@ use bald_layout_merge_types::{OutputSection, OutputSectionId};
 /// INSERT augments the GNU default statement order, including writable
 /// unwind descriptions after DATA_SEGMENT_ALIGN. Ordinary links retain the
 /// built-in rank path without looking up virtual statements.
-pub fn sort(outsecs: &[OutputSection], order: &mut [OutputSectionId], lld: bool, insert: bool) {
+pub fn sort(
+    outsecs: &[OutputSection],
+    order: &mut [OutputSectionId],
+    lld: bool,
+    insert: bool,
+    machine: u16,
+) {
     if !lld && insert {
         order.sort_by_key(|&id| {
             let section = &outsecs[id];
@@ -17,11 +23,11 @@ pub fn sort(outsecs: &[OutputSection], order: &mut [OutputSectionId], lld: bool,
                     section.flags,
                     section.sh_type,
                 ),
-                key(section, lld),
+                key_for(section, lld, machine),
             )
         });
     } else {
-        order.sort_by_key(|&id| key(&outsecs[id], lld));
+        order.sort_by_key(|&id| key_for(&outsecs[id], lld, machine));
     }
 }
 
@@ -92,6 +98,15 @@ fn abi_tie_rank(name: &[u8], flags: u64, lld: bool) -> u8 {
         b".note.gnu.property" if lld => 2,
         _ => 0,
     }
+}
+
+pub fn key_for(section: &OutputSection, lld: bool, machine: u16) -> (u32, bool, u8) {
+    let (rank, nobits, tie) = key(section, lld);
+    (
+        bald_layout_default_names::small_rank(&section.name, machine, lld, rank),
+        nobits,
+        tie,
+    )
 }
 
 #[cfg(test)]

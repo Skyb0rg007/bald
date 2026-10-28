@@ -1,5 +1,4 @@
 //! Output writing with parallel copy, relocation, metadata, and hashing phases.
-
 use anyhow::Result;
 use bald_args_elf::BuildId;
 use bald_arithmetic::align_up_pow2 as align_up;
@@ -239,6 +238,7 @@ fn write_parallel(request: ParallelWriteRequest<'_, '_>) -> Result<ParallelWrite
                 gnu_unique: layout.dynamic.gnu_unique,
                 android_relr_tags: layout.dynamic.android_relr_tags,
                 mark_plt: layout.dynamic.mark_plt,
+                ppc64_power10_stubs: layout.target.ppc64_power10_stubs,
                 dynamic: layout.dynamic.info.as_ref(),
                 deletions: &layout.relocations.deletions,
                 relr: layout.relocations.relr.as_deref(),

@@ -378,6 +378,9 @@ fn link_full<'arg: 'link, 'link>(
     input_context
         .storage()
         .classify_gc_names(args.elf.layout.gc_sections);
+    input_context
+        .storage()
+        .validate_lld_inputs(args.elf.linking.ld_lld);
     let _compact_arena = compact_wide_arena
         .then(|| bald_input_storage::CompactArena::install_current_pool(input_context.storage()))
         .flatten();

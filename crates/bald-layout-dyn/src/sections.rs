@@ -72,7 +72,7 @@ pub(super) fn configure_dynamic_sections(
 
     let interp = configure_interpreter(
         outsecs,
-        (plan.has_dsos || opts.pie_loader)
+        (plan.has_dsos || opts.pie_loader || opts.force_dynamic)
             && !plan.script.is_some_and(|script| {
                 script.place(script.linker_file(), b".interp", SHF_ALLOC)
                     == Some(bald_script_sections::Place::Discard)
@@ -133,6 +133,7 @@ pub(super) fn configure_dynamic_sections(
             pac: opts.pac_plt,
             arm_long: opts.arm_long_plt,
             arm_thumb: opts.arm_thumb,
+            ppc64_power10_stubs: opts.ppc64_power10_stubs,
             retpoline: opts.retpoline_plt,
             bind_now: opts.bind_now,
             pic: opts.shared || opts.pie,
@@ -194,7 +195,7 @@ pub(super) fn configure_dynamic_sections(
             }),
     );
 
-    DynInfo {
+    let mut info = DynInfo {
         metadata,
         layout: DynamicLayout {
             dt_flags,
@@ -236,7 +237,9 @@ pub(super) fn configure_dynamic_sections(
             dyn_count,
             memtag: opts.memtag,
         },
-    }
+    };
+    bald_layout_dynamic_discard::apply(plan.script, &mut outsecs.secs, &mut info.layout);
+    info
 }
 
 fn configure_interpreter(

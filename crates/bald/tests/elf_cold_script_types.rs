@@ -164,6 +164,9 @@ fn symbolic_functions_keep_scripted_data_and_tls_interposable() {
             &[],
         );
         std::fs::write(t.path("symbols.ld"), "alias = value;\n").unwrap();
+        let list = t.path("dynamic.list");
+        std::fs::write(&list, "{ alias; };\n").unwrap();
+        let list_option = format!("--dynamic-list={}", list.display());
         let loader = loader(&t, tls);
         for (lld, linker) in [false, true].into_iter().zip(linkers(&t)) {
             for threads in ["--threads=1", "--threads=8"] {
@@ -174,7 +177,14 @@ fn symbolic_functions_keep_scripted_data_and_tls_interposable() {
                     // keeps DF_SYMBOLIC beside one, so the loader binds the
                     // library's own definition first.
                     (
-                        vec!["-Bsymbolic", "--dynamic-list-data"],
+                        vec![
+                            "-Bsymbolic",
+                            if lld {
+                                list_option.as_str()
+                            } else {
+                                "--dynamic-list-data"
+                            },
+                        ],
                         if lld { "7" } else { "99" },
                     ),
                     (vec!["-Bsymbolic"], "7"),

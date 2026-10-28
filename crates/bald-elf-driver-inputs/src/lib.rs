@@ -35,13 +35,13 @@ pub fn load_just_symbols(
         } else {
             data
         };
-        out.extend(parse_just_symbols(path, data)?);
+        out.extend(parse_just_symbols(path, data, input_context.lld())?);
     }
     Ok(out)
 }
 
 /// Each global's name, address, type, size, visibility and source section class.
-fn parse_just_symbols(path: &str, data: &[u8]) -> Result<Vec<JustSymbol>> {
+fn parse_just_symbols(path: &str, data: &[u8], lld: bool) -> Result<Vec<JustSymbol>> {
     use bald_elf_abi::{Ehdr, Shdr, Sym};
     use bald_elf_types::{
         ELF_MAGIC, ELFCLASS64, ELFDATA2LSB, EV_CURRENT, SHT_DYNSYM, SHT_SYMTAB, STB_LOCAL,
@@ -60,6 +60,9 @@ fn parse_just_symbols(path: &str, data: &[u8]) -> Result<Vec<JustSymbol>> {
         anyhow::bail!("--just-symbols {path}: not a supported 64-bit ELF file");
     }
 
+    if !lld && ehdr.e_type == bald_elf_types::ET_DYN {
+        anyhow::bail!("{path}: --just-symbols may not be used on DSO");
+    }
     let file_range = |offset: u64, size: u64| {
         let start = usize::try_from(offset).ok()?;
         let size = usize::try_from(size).ok()?;
@@ -177,18 +180,6 @@ pub fn check_shlib_undefined<'link>(
     // library on the line defines, or one this link defines itself. Almost
     // every link ends here with nothing left, and then no dependency is
     // opened at all.
-    let naked_undefs: rustc_hash::FxHashSet<&[u8]> = resolution
-        .strong_dynamic_references
-        .iter()
-        .filter_map(|&gidx| {
-            let global = &resolution.globals[gidx.index()];
-            matches!(
-                global.def,
-                resolve::Definition::WeakUndef | resolve::Definition::DeferredUndef
-            )
-            .then_some(global.name)
-        })
-        .collect();
     // A name `-u` keeps undefined is the executable's own reference, which
     // GNU ld leaves to the loader rather than report against the library
     // (unless --gc-sections, where it reports every one). LLD merges the
@@ -196,11 +187,28 @@ pub fn check_shlib_undefined<'link>(
     // strong undefined symbol.
     let is_satisfied = |name: &[u8]| {
         resolution.lookup(name).is_some_and(|g| {
-            !matches!(g.def, resolve::Definition::WeakUndef)
-                || (lld && g.strong_reference().is_none())
+            !matches!(
+                g.def,
+                resolve::Definition::WeakUndef
+                    | resolve::Definition::DeferredUndef
+                    | resolve::Definition::Dynamic {
+                        source: resolve::DynamicSource::UNRESOLVED,
+                        ..
+                    }
+            ) || (lld && g.strong_reference().is_none())
                 || (!gc_sections
-                    && matches!(g.strong_reference(), Some(resolve::StrongReference::Forced)))
+                    && (matches!(g.strong_reference(), Some(resolve::StrongReference::Forced))
+                        || (!lld && g.strong_reference().is_some())))
         }) || providers.iter().any(|d| d.defs.contains_key(name))
+            || (lld
+                && resolution
+                    .lookup(name)
+                    .is_none_or(|g| g.strong_reference().is_none())
+                && dsos
+                    .iter()
+                    .flat_map(|dso| &dso.refs)
+                    .find(|r| r.kind != bald_dynamic::DsoRefKind::Needed && r.name == name)
+                    .is_some_and(|r| r.kind == bald_dynamic::DsoRefKind::Weak))
     };
     // A reference that asks for a version wants a definition of that
     // version: a library's, or an object's `.symver` one. Nothing else
@@ -233,9 +241,6 @@ pub fn check_shlib_undefined<'link>(
     let mut open: Vec<(std::borrow::Cow<'link, [u8]>, &str)> = Vec::new();
     for dso in kept {
         for &(name, version) in &dso.strong_undefs {
-            if naked_undefs.contains(name) {
-                continue;
-            }
             match version {
                 // LLD 23 reads a version only from a library on the line
                 // named as `.gnu.version_r` names it, and checks nothing
@@ -666,7 +671,7 @@ mod just_symbols_tests {
     #[test]
     fn preserves_non_utf8_symbol_names() {
         assert_eq!(
-            parse_just_symbols("symbols", &symbols_elf()).unwrap(),
+            parse_just_symbols("symbols", &symbols_elf(), false).unwrap(),
             [JustSymbol {
                 binding: STB_GLOBAL,
                 common: false,
@@ -686,7 +691,7 @@ mod just_symbols_tests {
         let mut header: Ehdr = bytemuck::pod_read_unaligned(&data[..std::mem::size_of::<Ehdr>()]);
         header.e_shoff = u64::MAX;
         data[..std::mem::size_of::<Ehdr>()].copy_from_slice(bytemuck::bytes_of(&header));
-        assert!(parse_just_symbols("symbols", &data).is_err());
+        assert!(parse_just_symbols("symbols", &data, false).is_err());
     }
 }
 

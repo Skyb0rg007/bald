@@ -28,6 +28,7 @@ pub struct TargetOptions {
     pub arm: bald_args_elf::ArmOptions,
     pub page_size: u64,
     pub relax: bool,
+    pub ppc64_power10_stubs: bool,
     pub relax_gp: bool,
     pub branch_to_branch: bool,
     pub optimize_bb_jumps: bool,
@@ -105,6 +106,9 @@ pub struct SectionOptions<'a> {
 
 /// Runtime-loader metadata and dynamic-dependency policy.
 pub struct DynamicOptions<'a> {
+    pub no_combreloc: bool,
+    pub undefined_glob: &'a [String],
+    pub require_defined: &'a [String],
     pub interp: &'a str,
     /// `-dynamic-linker` named `interp` (see `DynamicOutputOptions`).
     pub interp_given: bool,
@@ -152,6 +156,8 @@ pub struct DynamicOptions<'a> {
 
 /// Static and dynamic symbol-table policy.
 pub struct SymbolOptions<'a> {
+    pub ignore_data_address_equality: bool,
+    pub ignore_function_address_equality: bool,
     pub retain_symbols: Option<&'a [Vec<u8>]>,
     pub symbol_order: &'a [Vec<u8>],
     pub section_ordering: &'a [Vec<u8>],

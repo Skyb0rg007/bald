@@ -1,0 +1,117 @@
+//! Loader-scope policy for exceptional command-line requests and weak bindings.
+use bald_dynamic::{DsoRefKind, SharedObject};
+use bald_elf_types::STT_NOTYPE;
+use bald_input_types::DsoId;
+use bald_resolve_types::{Definition, DynamicSource, Global, Resolution};
+use rustc_hash::FxHashSet;
+
+pub fn selected_metadata(
+    dsos: &[SharedObject<'_>],
+    global: &Global<'_>,
+    retained: &[DsoId],
+    lld: bool,
+) -> (DynamicSource, u8, u64) {
+    if let Definition::Dynamic {
+        source,
+        sym_type,
+        size,
+        ..
+    } = global.def
+    {
+        if !lld && source.dso().is_some_and(|id| retained.contains(&id)) {
+            return (source, sym_type, size);
+        }
+        // LLD binds a weak reference once. Dropping that provider demotes the
+        // reference; it must not search the remaining scope for a replacement.
+        if lld
+            && global.strong_reference().is_none()
+            && source.dso().is_some_and(|id| !retained.contains(&id))
+        {
+            return (DynamicSource::UNRESOLVED, global.unresolved_type(), 0);
+        }
+    }
+    if let Some((dso, symbol)) = retained.iter().find_map(|&index| {
+        dsos[index.index()]
+            .defs
+            .get(global.name)
+            .map(|symbol| (index, *symbol))
+    }) {
+        return (
+            DynamicSource::provider(dso),
+            symbol.import_type(),
+            symbol.size,
+        );
+    }
+    let sym_type = retained
+        .iter()
+        .filter(|_| !lld)
+        .find_map(|&index| {
+            dsos[index.index()].refs.iter().find_map(|reference| {
+                (reference.kind != DsoRefKind::Needed && reference.name == global.name)
+                    .then_some(reference.sym_type)
+                    .filter(|ty| *ty != STT_NOTYPE)
+            })
+        })
+        .unwrap_or_else(|| global.unresolved_type());
+    (DynamicSource::UNRESOLVED, sym_type, 0)
+}
+
+pub fn force_glob_providers(
+    dsos: &[SharedObject<'_>],
+    resolution: &Resolution<'_>,
+    globs: &[String],
+    identities: &[DsoId],
+    used: &mut FxHashSet<DsoId>,
+) -> anyhow::Result<()> {
+    if globs.is_empty() {
+        return Ok(());
+    }
+    let patterns = globs
+        .iter()
+        .map(|glob| bald_symbol_pattern::Pattern::parse_lld(glob).map_err(anyhow::Error::msg))
+        .collect::<anyhow::Result<Vec<_>>>()?;
+    let mut bound = FxHashSet::default();
+    for (index, dso) in dsos.iter().enumerate() {
+        for &name in dso.defs.keys() {
+            if patterns.iter().any(|pattern| pattern.matches(name))
+                && bound.insert(name)
+                && resolution.lookup(name).is_none_or(|id| {
+                    matches!(
+                        id.def,
+                        Definition::Dynamic { .. }
+                            | Definition::WeakUndef
+                            | Definition::DeferredUndef
+                    )
+                })
+            {
+                used.insert(identities[index]);
+            }
+        }
+    }
+    Ok(())
+}
+
+pub fn check_required(
+    dsos: &[SharedObject<'_>],
+    resolution: &Resolution<'_>,
+    required: &[String],
+    used: &FxHashSet<DsoId>,
+) -> anyhow::Result<()> {
+    for name in required {
+        let satisfied = resolution
+            .lookup(name.as_bytes())
+            .is_some_and(|id| match id.def {
+                Definition::Dynamic { .. } => used
+                    .iter()
+                    .any(|id| dsos[id.index()].defs.contains_key(name.as_bytes())),
+                Definition::WeakUndef | Definition::DeferredUndef => false,
+                Definition::Section(_)
+                | Definition::Common { .. }
+                | Definition::LinkerDefined
+                | Definition::Absolute { .. }
+                | Definition::DiscardedCommon { .. } => true,
+            });
+        anyhow::ensure!(satisfied, "required symbol `{name}' not defined");
+    }
+    Ok(())
+}

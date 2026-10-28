@@ -395,40 +395,47 @@ pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
         let arm_flags = files
             .iter()
             .filter(|file| file.e_machine == arch.e_machine())
-            .map(|file| -> Result<_> {
-                if !args.elf.linking.ld_lld {
-                    return Ok((file.name, file.e_flags));
-                }
-                let attrs = file
-                    .attributes_section
-                    .map(|index| file.section_bytes(index.get() as usize))
-                    .transpose()?;
-                let has_vfp = attrs
-                    .map(|data| bald_arm_attributes::has_vfp_args(data, arch.big_endian()))
-                    .transpose()?
-                    .unwrap_or(false);
-                let flags = if !has_vfp {
-                    file.e_flags
-                        & !(bald_elf_arm::EF_ARM_ABI_FLOAT_HARD
-                            | bald_elf_arm::EF_ARM_ABI_FLOAT_SOFT)
-                } else {
-                    file.e_flags
-                };
-                Ok((file.name, flags))
-            })
-            .collect::<Result<Vec<_>>>()?;
+            .map(|file| {
+                (
+                    file.name,
+                    if args.elf.linking.ld_lld {
+                        file.e_flags
+                            & !(bald_elf_arm::EF_ARM_ABI_FLOAT_HARD
+                                | bald_elf_arm::EF_ARM_ABI_FLOAT_SOFT)
+                    } else {
+                        file.e_flags
+                    },
+                )
+            });
         let flags = bald_elf_arm::merge_eflags(
-            arm_flags
-                .into_iter()
-                .chain(dsos.iter().map(|dso| (&*dso.name, dso.e_flags))),
+            arm_flags.chain(dsos.iter().map(|dso| (&*dso.name, dso.e_flags))),
             arch.big_endian(),
         )?;
+        let flags = if args.elf.linking.ld_lld {
+            (flags & !(bald_elf_arm::EF_ARM_ABI_FLOAT_HARD | bald_elf_arm::EF_ARM_ABI_FLOAT_SOFT))
+                | bald_arm_attributes::lld_float_flags(files, arch.big_endian())?
+        } else {
+            flags
+        };
         let be8 = arch.big_endian() && !relocatable;
         flags | if be8 { bald_elf_arm::EF_ARM_BE8 } else { 0 }
     } else if arch == Arch::Sparc64 {
         // Regular objects only, as GNU ld merges them.
         bald_elf_sparc64::merge_eflags(object_flags).map_err(anyhow::Error::msg)?
     } else if arch.is_loongarch() {
+        if args.elf.linking.ld_lld
+            && files
+                .iter()
+                .filter(|file| file.e_machine == arch.e_machine())
+                .map(|file| file.e_flags)
+                .chain(dsos.iter().map(|dso| dso.e_flags))
+                .any(|flags| {
+                    flags & bald_elf_loongarch::EF_LOONGARCH_OBJABI_MASK
+                        != bald_elf_loongarch::EF_LOONGARCH_OBJABI_V1
+                })
+        {
+            anyhow::bail!("unsupported object file ABI version");
+        }
         bald_elf_loongarch::merge_eflags(object_flags.chain(dso_flags))
             .map_err(anyhow::Error::msg)?
     } else if arch.is_ppc64() {
@@ -462,6 +469,12 @@ pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
     });
     let target = TargetOptions {
         aarch64_branch_range: tuning.aarch64_branch_range,
+        ppc64_power10_stubs: arch.is_ppc64()
+            && bald_ppc64_calls::power10_stubs(
+                args.elf.optimization.power10_stubs,
+                args.elf.linking.ld_lld,
+                files,
+            ),
         arch,
         output_machine: bald_script_targets::output_machine(
             args.elf.script.script_targets.first().map(String::as_str),
@@ -616,6 +629,9 @@ pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
         discard_sections: &args.elf.layout.content.discard_sections,
     };
     let dynamic = DynamicOptions {
+        no_combreloc: args.elf.linking.z_flags.no_combreloc,
+        undefined_glob: &args.elf.dynamic.undefined_glob,
+        require_defined: &args.elf.dynamic.require_defined,
         interp: dynamic_linker(args, arch, e_flags),
         interp_given: args.elf.layout.dynamic_linker_given,
         android_relr_tags: args.elf.optimization.android_relr_tags,
@@ -669,6 +685,8 @@ pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
         fini: args.elf.linking.fini.as_deref(),
     };
     let symbols = SymbolOptions {
+        ignore_data_address_equality: args.elf.layout.ignore_data_address_equality,
+        ignore_function_address_equality: args.elf.layout.ignore_function_address_equality,
         retain_symbols: if stripped_relocations {
             Some(&[])
         } else {
@@ -730,42 +748,9 @@ fn machine_mismatch(
 /// `LD_RUN_PATH`.
 pub fn output_rpath(args: &LinkArgs<'_, '_>) -> Option<String> {
     let lld = args.elf.linking.ld_lld;
-    join_rpath(&args.common.rpath, lld)
+    bald_elf_rpath::join(&args.common.rpath, lld)
         .or_else(|| args.elf.dynamic.run_path.clone())
         .filter(|path| !lld || !path.is_empty())
-}
-
-/// GNU ld deduplicates a colon-bounded sequence already in the joined
-/// path; LLD preserves each option value in encounter order.
-pub fn join_rpath(paths: &[String], lld: bool) -> Option<String> {
-    if paths.is_empty() {
-        return None;
-    }
-    if let [path] = paths {
-        return Some(path.clone());
-    }
-    if lld {
-        return Some(paths.join(":"));
-    }
-    let mut joined = String::new();
-    let mut first = true;
-    for path in paths {
-        let duplicate = !first
-            && joined.match_indices(path.as_str()).any(|(at, _)| {
-                (at == 0 || joined.as_bytes()[at - 1] == b':')
-                    && (at + path.len() == joined.len()
-                        || joined.as_bytes()[at + path.len()] == b':')
-            });
-        if duplicate {
-            continue;
-        }
-        if !first {
-            joined.push(':');
-        }
-        joined.push_str(path);
-        first = false;
-    }
-    Some(joined)
 }
 
 /// LLD validates merge-string terminators even if deduplication declines them.

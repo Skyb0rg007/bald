@@ -776,16 +776,7 @@ pub fn redirect_wrapped_definitions(
         .filter_map(|name| {
             let real = resolution.lookup_idx(name.as_bytes())?;
             let wrapper = resolution.lookup_idx(format!("__wrap_{name}").as_bytes())?;
-            let defined = match resolution.globals[wrapper.index()].def {
-                Definition::WeakUndef | Definition::DeferredUndef => false,
-                Definition::Dynamic { source, .. } => source != DynamicSource::UNRESOLVED,
-                Definition::Section(_)
-                | Definition::Common { .. }
-                | Definition::LinkerDefined
-                | Definition::Absolute { .. }
-                | Definition::DiscardedCommon { .. } => true,
-            };
-            (defined && real != wrapper).then_some((real, wrapper))
+            (real != wrapper).then_some((real, wrapper))
         })
         .collect();
     if renames.is_empty() {

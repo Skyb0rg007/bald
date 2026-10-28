@@ -1,14 +1,7 @@
 //! LoongArch relocation application.
-//!
-//! A section is processed as one relocation stream, in offset order, because
-//! relaxation rewrites instruction *pairs*: when the planner deleted the
-//! first instruction of a `pcalau12i` pair, the relocation at that offset
-//! now describes a `pcaddi` written over the instruction that moved into its
-//! place, and the pair's low-part relocation is consumed with it. The
-//! planner (bald-layout-relax-loongarch64) decides; this reads the decision
-//! back from the deletions — "was a deletion placed exactly here" — the same
-//! way mold reads its `r_deltas`.
-
+//! Relocations run in offset order because relaxation rewrites instruction pairs.
+//! Deleting a `pcalau12i` replaces the moved instruction with `pcaddi` and consumes
+//! the low relocation. Deletions record the planner's decisions, like mold r_deltas.
 use anyhow::{Result, bail};
 use bald_binary_write::write_u32_le as write32;
 use bald_elf_abi::Rela;
@@ -130,12 +123,9 @@ fn pcala_reaches(target: u64, p: u64) -> bool {
     )
 }
 
-/// Whether the high part `relas[next - 1]` begins a 64-bit sequence, whose
-/// `kind` relocation against the same symbol supplies the upper 32 bits:
-/// the 20-bit high part is then truncated on purpose. A PC-relative
-/// sequence's `lu32i.d` is 8 bytes after its `pcalau12i` (the psABI
-/// computes it from `PC - 8`), whatever other relocations lie between; an
-/// absolute one's may be scheduled anywhere before the next sequence.
+/// Does the previous high relocation begin a 64-bit sequence? Its upper relocation
+/// names the same symbol, allowing high-20 truncation. PC-relative lu32i.d follows
+/// pcalau12i by 8 bytes (psABI PC-8); an absolute upper part may precede the next sequence.
 #[inline(never)]
 fn extended(relas: &Relocations<'_>, next: usize, kind: u32, sym: u32) -> bool {
     let rest = relas.get_range(next..).unwrap_or_default();
@@ -260,6 +250,7 @@ pub fn apply_section<'link>(
 ) -> Result<()> {
     let file = job.section.file();
     let shndx = job.section.section().index();
+    let debug_tombstones = bald_output_debug_relocs::Tombstones::new(obj, layout, job);
     let relas = obj.relas_scratch(shndx)?;
     let relas = &relas.view();
     let values = &layout.values[file.index()];
@@ -380,6 +371,12 @@ pub fn apply_section<'link>(
                 dst.len()
             );
         }
+        if let Some(debug) = &debug_tombstones
+            && let Some(value) = debug.value(obj, layout, resolution, job, sym)
+            && debug.write(rtype, dst, off, value)?
+        {
+            continue;
+        }
         let p = job.addr.wrapping_add(mapped);
         let esym = &obj.symbols[sym];
         let weak_undef = || {
@@ -400,6 +397,16 @@ pub fn apply_section<'link>(
         // Only locally bound weak TLS has no block. Loader-bound accesses
         // still need both halves patched to their allocated GOT slot.
         if esym.sym_type() == STT_TLS
+            && matches!(
+                rtype,
+                R_LARCH_TLS_LE_HI20
+                    | R_LARCH_TLS_LE_LO12
+                    | R_LARCH_TLS_LE64_LO20
+                    | R_LARCH_TLS_LE64_HI12
+                    | R_LARCH_TLS_LE_HI20_R
+                    | R_LARCH_TLS_LE_LO12_R
+                    | R_LARCH_TLS_LE_ADD_R
+            )
             && values[sym].get(layout.symbol_flags[file.index()][sym]) == Some(0)
             && weak_undef()
             && !layout.tls_loader_bound(
@@ -488,6 +495,7 @@ pub fn apply_section<'link>(
         ) {
             let target = calls.address(sym, sa, a);
             let d = target.wrapping_sub(p) as i64;
+            let d = if obj.elf32 { i64::from(d as i32) } else { d };
             let in_range = match rtype {
                 R_LARCH_B16 => fits(d, 18),
                 R_LARCH_B21 => fits(d, 23),
@@ -662,7 +670,11 @@ pub fn apply_section<'link>(
                         i - 1,
                         obj.section_bytes(shndx)?,
                     )
-                    && let Ok(offset) = i32::try_from(sa.wrapping_sub(tp) as i64)
+                    && let Ok(offset) = i32::try_from(if weak_undef() {
+                        a
+                    } else {
+                        sa.wrapping_sub(tp) as i64
+                    })
                     && off + 8 <= dst.len() =>
             {
                 let offset = offset as u32;

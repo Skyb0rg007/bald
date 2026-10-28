@@ -9,6 +9,7 @@ edition.workspace = true
 rust-version.workspace = true
 
 [dependencies]
+rayon.workspace = true
 bald-script-name = { path = "../bald-script-name" }
 bald-native-runtime = { path = "../bald-native-runtime" }
 bald-native-types = { path = "../bald-native-types" }

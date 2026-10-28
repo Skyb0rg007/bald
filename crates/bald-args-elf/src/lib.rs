@@ -21,9 +21,7 @@ pub enum SectionOrder {
     /// `--sort-section=alignment`: strictest alignment first.
     SortByAlignment,
 }
-/// `-N`/`-n`: the old a.out "magic" layouts, still how a boot image or a
-/// standalone binary asks for one compact segment instead of page-separated
-/// text and data.
+/// `-N`/`-n`: a.out "magic" layouts with one compact segment for boot or standalone images.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub enum Magic {
     /// Page-aligned segments, one per permission class. The default.
@@ -231,7 +229,9 @@ impl ElfArgs {
     /// `--gc-sections` nor keeps LTO definitions.
     pub fn exports_dynamic(&self, has_dsos: bool) -> bool {
         self.linking.export_dynamic
-            && (has_dsos || !matches!(self.output_kind, OutputKind::Executable))
+            && (has_dsos
+                || !matches!(self.output_kind, OutputKind::Executable)
+                || (!self.linking.ld_lld && self.layout.dynamic_linker.is_empty()))
     }
 
     /// Whether the shared libraries' own undefined references are checked
@@ -302,6 +302,7 @@ pub struct LayoutArgs {
     /// `--ignore-data-address-equality`: `--icf=all` may fold read-only
     /// data whose address is significant.
     pub ignore_data_address_equality: bool,
+    pub ignore_function_address_equality: bool,
     /// `--spare-program-headers=N`: leave N unused entries in the program
     /// header table for a post-link tool. Unset: four if `--incremental`.
     pub spare_program_headers: Option<u64>,
@@ -678,12 +679,11 @@ pub struct OptimizationArgs {
     pub fix_cortex_a53_843419_adr: bool,
     pub arm: ArmOptions,
     pub fix_cortex_a53_835769: bool,
-    /// `-EB` / `-EL`: the byte order the command line asked for. The inputs
-    /// decide the target; this only has to agree with them.
     pub big_endian: Option<bool>,
     /// `--be8` / `--be32`: a big-endian ARM image with little-endian code
     /// (BE8, what ARMv6 and later run) or big-endian code (BE32).
     pub arm_be8: Option<bool>,
+    pub power10_stubs: Option<bool>,
     pub emulation: Option<bald_elf_types::Arch>,
     pub osabi: Option<u8>,
     /// Raw output format, including script `OUTPUT_FORMAT`.
@@ -937,6 +937,7 @@ pub struct SymbolPolicy {
 /// Additional `-z` requests.
 #[derive(Clone, Default)]
 pub struct ZFlags {
+    pub no_combreloc: bool,
     pub common_page_size: Option<u64>,
     /// Reject links that require a COPY relocation.
     pub no_copy_reloc: bool,
@@ -975,8 +976,7 @@ pub struct ZFlags {
     pub call_nop: CallNop,
     /// `-z report-relative-reloc`: list each R_*_RELATIVE record (x86).
     pub report_relative: bool,
-    /// `-z noreloc-overflow`: an x86-64 R_X86_64_32 a position-independent
-    /// output cannot resolve becomes R_X86_64_RELATIVE, as GNU ld makes it.
+    /// `-z noreloc-overflow`: unresolved PIC R_X86_64_32 becomes RELATIVE.
     pub no_reloc_overflow: bool,
     /// lld's `-z rela` (true) or `-z rel` (false): the dynamic relocation
     /// format asked for, accepted where it is the target's own.

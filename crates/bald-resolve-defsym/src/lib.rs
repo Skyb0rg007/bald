@@ -57,10 +57,10 @@ type LinkerAliases<'link> = Vec<(&'link [u8], &'link [u8])>;
 /// the target name. Merely retrying undefined targets captures the old input
 /// definition and its visibility. The iterative walk is linear for chains and
 /// does not consume the call stack. Seeded cycles retain assignment order;
-/// the resolver below still diagnoses cycles without a defining seed.
-fn alias_order(aliases: &[(String, String)]) -> Vec<usize> {
+/// GNU diagnoses an earlier forward use of an otherwise unseeded cycle.
+fn alias_order(aliases: &[(String, String)]) -> (Vec<usize>, Vec<bool>) {
     if aliases.len() < 2 {
-        return (0..aliases.len()).collect();
+        return ((0..aliases.len()).collect(), vec![false; aliases.len()]);
     }
     // Repeated assignments use the script evaluator before resolution, so
     // each alias has exactly one assignment on this direct route.
@@ -69,8 +69,13 @@ fn alias_order(aliases: &[(String, String)]) -> Vec<usize> {
         .enumerate()
         .map(|(index, (name, _))| (name.as_str(), index))
         .collect();
+    let mut first_use = FxHashMap::default();
+    for (index, (_, target)) in aliases.iter().enumerate() {
+        first_use.entry(target.as_str()).or_insert(index);
+    }
+    let mut gnu_zeroable = vec![false; aliases.len()];
     let mut state = vec![0u8; aliases.len()];
-    let mut path = Vec::new();
+    let mut path: Vec<usize> = Vec::new();
     let mut order = Vec::with_capacity(aliases.len());
     for start in 0..aliases.len() {
         let mut next = Some(start);
@@ -81,7 +86,14 @@ fn alias_order(aliases: &[(String, String)]) -> Vec<usize> {
                     let at = path.iter().position(|&item| item == index).unwrap();
                     let cycle = &mut path[at..];
                     cycle.sort_unstable();
+                    // GNU can seed a cycle with zero only before a forward user
+                    // outside that cycle has required its still-undefined value.
+                    let zeroable = cycle.len() > 1
+                        && cycle
+                            .iter()
+                            .all(|&item| first_use[aliases[item].0.as_str()] >= cycle[0]);
                     for &item in cycle.iter() {
+                        gnu_zeroable[item] = zeroable;
                         state[item] = 2;
                         order.push(item);
                     }
@@ -99,7 +111,7 @@ fn alias_order(aliases: &[(String, String)]) -> Vec<usize> {
             order.push(index);
         }
     }
-    order
+    (order, gnu_zeroable)
 }
 
 /// Resolve --defsym alias chains to a fixed point after all direct values are
@@ -126,7 +138,11 @@ pub fn resolve_defsym_aliases<'link>(
     }
     let mut alias_ids = Vec::with_capacity(aliases.len());
     storage.with_arena(|arena| {
-        let mut pending = alias_order(aliases);
+        for (alias, _) in aliases {
+            let name = arena.aligned_copy(alias.as_bytes());
+            intern_extra(shards, globals, name_hash_keys, name);
+        }
+        let (mut pending, gnu_zeroable) = alias_order(aliases);
         while !pending.is_empty() {
             let previous_len = pending.len();
             let mut unresolved = Vec::new();
@@ -136,10 +152,33 @@ pub fn resolve_defsym_aliases<'link>(
                     let global = &globals[target.index()];
                     (global.def, global.value, global.rank, global.visibility())
                 });
-                let Some((definition, value, rank, visibility)) = found else {
+                let Some((mut definition, mut value, mut rank, visibility)) = found else {
                     unresolved.push(index);
                     continue;
                 };
+                if rank == RANK_UNDEF
+                    && (matches!(
+                        definition,
+                        Definition::WeakUndef | Definition::DeferredUndef
+                    ) || matches!(definition, Definition::Dynamic { source, .. }
+                    if source == bald_resolve_types::DynamicSource::UNRESOLVED))
+                {
+                    if aliases.iter().any(|(assigned, _)| assigned == target)
+                        && (!inherit_visibility || gnu_zeroable[index])
+                    {
+                        definition = Definition::Absolute {
+                            value: 0,
+                            size: 0,
+                            sym_type: 0,
+                            version_name: false,
+                        };
+                        value = bald_input_types::SymbolValue::resolved(0);
+                        rank = RANK_STRONG;
+                    } else {
+                        unresolved.push(index);
+                        continue;
+                    }
+                }
                 let made = matches!(definition, Definition::LinkerDefined);
                 let imported = matches!(definition, Definition::Dynamic { .. });
                 // `-r` makes no symbols, so an alias of one names nothing
@@ -243,4 +282,46 @@ pub fn bind_just_symbol(
         global.visibility = merge_visibility(global.visibility(), borrowed.visibility);
     }
     None
+}
+
+/// A command-line undefined is a strong request even when its object references die.
+pub fn force_names<'link>(
+    arena: &mut bald_input_storage::LinkArena<'_, 'link>,
+    shards: &mut [Shard],
+    globals: &mut Vec<Global<'link>>,
+    keys: &NameHashKeys,
+    names: &[bald_script_name::Name],
+) {
+    for name in names {
+        let name = arena.aligned_copy(name.as_bytes());
+        let index = intern_extra(shards, globals, keys, name);
+        let global = &mut globals[index.index()];
+        if global.strong_ref.is_none() || global.rank == RANK_UNDEF {
+            global.strong_ref = Some(bald_resolve_types::StrongReference::Forced);
+        }
+    }
+}
+
+/// GNU version nodes are absolute OBJECT symbols and obey explicit-definition rules.
+pub fn version_nodes<'link>(
+    arena: &mut bald_input_storage::LinkArena<'_, 'link>,
+    keys: &NameHashKeys,
+    shards: &mut [Shard],
+    globals: &mut Vec<Global<'link>>,
+    nodes: &[bald_version_script::VersionNode],
+    files: &[bald_input_types::FileRef<'link>],
+    errors: &mut Vec<String>,
+) {
+    for node in nodes {
+        let Some(name) = &node.name else { continue };
+        let name = arena.aligned_copy(name.as_slice());
+        let index = intern_extra(shards, globals, keys, name);
+        let global = &mut globals[index.index()];
+        let borrowed = JustSymbol::version_node();
+        if let Some(error) = bind_just_symbol(global, &borrowed, files, true) {
+            errors.push(error.replace("a --just-symbols file", "the version script"));
+        } else if let Definition::Absolute { version_name, .. } = &mut global.def {
+            *version_name = true;
+        }
+    }
 }

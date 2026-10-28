@@ -244,12 +244,15 @@ fn shift_plans(scripts: &mut [ImplicitScript], offset: usize) {
 /// Lazy-member removal also remaps cold script-opening boundaries. Ordinary
 /// links retain the original dedup path and allocate no additional positions.
 pub fn deduplicate(
+    lld: bool,
     units: &mut Vec<RawInput<'_>>,
     bytes: u64,
     positions: &mut Vec<u32>,
     scripts: &mut [ImplicitScript],
 ) -> u64 {
-    if bytes < 256 << 20 || scripts.is_empty() {
+    let duplicate_dsos = bald_input_dedup::duplicate_dsos(units, lld);
+    if (bytes < 256 << 20 && duplicate_dsos.is_empty()) || scripts.is_empty() {
+        bald_input_dedup::remove_indices(units, positions, &duplicate_dsos);
         return bald_input_dedup::repeated_members_positioned(units, bytes, positions);
     }
     let original = positions.len();
@@ -263,6 +266,7 @@ pub fn deduplicate(
             u32::try_from(script.load_position + at).expect("provider position fits input count")
         }));
     }
+    bald_input_dedup::remove_indices(units, positions, &duplicate_dsos);
     let removed = bald_input_dedup::repeated_members_positioned(units, bytes, positions);
     let mut mapped = positions.drain(original..);
     for script in scripts {

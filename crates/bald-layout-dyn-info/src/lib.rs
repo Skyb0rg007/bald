@@ -20,6 +20,9 @@ use bald_resolve_types::Resolution;
 /// becoming an implicit dependency of symbol selection.
 #[derive(Clone, Copy)]
 pub struct DynInfoOptions<'a> {
+    pub no_combreloc: bool,
+    pub ignore_data_address_equality: bool,
+    pub ignore_function_address_equality: bool,
     pub script: Option<&'a bald_script_sections::Sections>,
     pub dso_positions: &'a [usize],
     pub arch: bald_elf_types::Arch,
@@ -117,6 +120,8 @@ pub fn build_dyn_info(request: DynInfoRequest<'_>) -> Result<DynamicMetadata> {
         dsos,
         resolution,
         bald_layout_dyn_imports::ImportPolicy {
+            ignore_data_address_equality: options.ignore_data_address_equality,
+            ignore_function_address_equality: options.ignore_function_address_equality,
             arch: options.arch,
             shared: options.shared,
             pie: options.pie,
@@ -180,6 +185,7 @@ pub fn build_dyn_info(request: DynInfoRequest<'_>) -> Result<DynamicMetadata> {
         resolution,
         &effective_dynamic,
         aliases::AliasPolicy {
+            allow_protected: options.lld && options.ignore_data_address_equality,
             lld: options.lld,
             hash_style: options.hash_style,
             cache_hashes: symbols.cached_hashes,
@@ -277,6 +283,7 @@ pub fn build_dyn_info(request: DynInfoRequest<'_>) -> Result<DynamicMetadata> {
             .resize(requirements.symbols.len().max(index.index() + 1), 1);
     }
     Ok(DynamicMetadata {
+        no_combreloc: options.no_combreloc,
         script_dso_definitions,
         lld: options.lld,
         arch: options.arch,

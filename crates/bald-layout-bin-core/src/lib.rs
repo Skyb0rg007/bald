@@ -12,7 +12,7 @@ use bald_layout_placement::Deletions;
 pub struct BinOptions<'a> {
     pub debug: bald_layout_bin_names::DebugOutput,
     pub notes: bald_layout_bin_names::NotePolicy,
-    pub mode: LinkMode,
+    pub mode: bald_layout_default_names::LinkMode,
     pub script: Option<&'a bald_script_sections::Sections>,
     pub unique: Option<&'a bald_symbol_pattern::Pattern>,
     pub unique_orphans: bool,
@@ -28,29 +28,16 @@ pub struct BinOptions<'a> {
 }
 #[cfg(target_pointer_width = "64")]
 const _: [(); 32] = [(); std::mem::size_of::<BinOptions<'static>>()];
-/// Output kind and driver personality occupy one byte in core options.
-#[repr(u8)]
-#[derive(Clone, Copy)]
-pub enum LinkMode {
-    Gnu,
-    GnuRelocatable,
-    Lld,
-    LldRelocatable,
-}
-impl LinkMode {
-    pub fn new(relocatable: bool, lld: bool) -> Self {
-        match (relocatable, lld) {
-            (false, false) => Self::Gnu,
-            (true, false) => Self::GnuRelocatable,
-            (false, true) => Self::Lld,
-            (true, true) => Self::LldRelocatable,
-        }
-    }
-    pub fn relocatable(self) -> bool {
-        matches!(self, Self::GnuRelocatable | Self::LldRelocatable)
-    }
-    pub fn lld(self) -> bool {
-        matches!(self, Self::Lld | Self::LldRelocatable)
+impl BinOptions<'_> {
+    #[inline]
+    pub fn naming(self) -> bald_layout_bin_names::OrphanNaming {
+        bald_layout_bin_names::OrphanNaming::of(
+            self.keep_text_section_prefix,
+            self.script,
+            self.mode.lld(),
+        )
+        .with_shared(self.mode.shared())
+        .with_relocatable(self.mode.relocatable())
     }
 }
 /// Prepared merge work; pipeline scans retain scan/fold overlap and archive reuse.
@@ -109,10 +96,11 @@ pub fn bin_core<'link>(
         match (prescanned, pre) {
             (Some(MergePreparation::Deduplicated(mut ps, Some(gc))), Some(pre)) => {
                 // GC only reads dropped identity (classification, discard mask, property/attributes), so it runs beside packing.
-                let placed = bald_layout_bin_merge_finish::placed_sections(files, discarded, &pre);
+                let placed = bald_layout_bin_classify::placed_sections(files, discarded, &pre);
                 let context = bald_layout_bin_merge_finish::MergeDedupContext {
                     storage,
                     files,
+                    naming: opts.naming(),
                     resolution: gc.resolution,
                     gc_sections: true,
                     script: opts.script,

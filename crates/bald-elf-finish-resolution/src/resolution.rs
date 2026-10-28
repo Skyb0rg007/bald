@@ -189,17 +189,18 @@ pub fn run<'link>(
                     allocate_common: resolve.allocate_common,
                     defsyms: resolve.defsyms,
                     defsym_aliases: resolve.defsym_aliases,
+                    wrap: resolve.wrap,
                     undefined,
                     no_undefined: resolve.no_undefined,
                     unresolved: resolve.unresolved,
                     undef_action: resolve.undef_action,
                     symbols: resolve.symbols,
                     just_symbols: (&just_symbols, !resolve.lld_duplicates),
+                    script_layout: resolve.script,
                     script_symbols: &script_symbols,
                     script_reads: &script_reads,
                     phys_start_stop: resolve.layout_control.physical_image_base.is_some(),
                     version_script: gc.version_script,
-                    wrap: resolve.wrap,
                     allow_multiple_definitions: resolve.allow_multiple_definitions,
                     lld_duplicates: resolve.lld_duplicates,
                     standard_symbols: resolve.script.is_none_or(|sc| sc.insert().is_some()),
@@ -230,13 +231,18 @@ pub fn run<'link>(
             }
             Ok(result)
         };
+    let symbol_discarded = (!resolve.relocatable)
+        .then(|| {
+            bald_elf_section_edits::symbol_discard_masks(files, &discarded, resolve.symbols.ld_lld)
+        })
+        .flatten();
     let (resolve_arm, pre_core) = bald_join::join(
         rayon::current_num_threads() == 1,
         || -> anyhow::Result<ResolveArm<'link>> {
             let mid = bald_resolve_shards::resolve_mid(
                 input_context.storage(),
                 files,
-                &discarded,
+                symbol_discarded.as_deref().unwrap_or(&discarded),
                 phase1,
                 bald_resolve_shards::ResolvePolicy {
                     relocatable: resolve.relocatable,
@@ -245,11 +251,7 @@ pub fn run<'link>(
                     demangle: diagnostics.demangles(),
                 },
             );
-            // Marking is a linear walk of the precomputed graph. Proving and
-            // loading a retained closure hashed every input's symbols and
-            // sections, cost several times the marking, and serialized it
-            // behind resolution: linking Bald itself spent 44 ms on GC
-            // against 6 ms without the cache.
+            // Mark directly; retained-closure validation formerly cost 44 ms versus 6 ms uncached.
             match gc_work {
                 GcWork::Ready(gc_pre) if overlap_gc => {
                     let mut early = bald_gc_mark::gc_early(
@@ -285,7 +287,9 @@ pub fn run<'link>(
                     pre_layout.keep_text_section_prefix,
                     pre_layout.script,
                     resolve.symbols.ld_lld,
-                ),
+                )
+                .with_shared(resolve.shared)
+                .with_relocatable(resolve.relocatable),
                 pre_layout.icf
                     && files.iter().any(|file| {
                         file.sections.iter().any(|s| {
@@ -411,6 +415,7 @@ pub fn run<'link>(
             resolve.symbols.ld_lld && resolve.shared && !resolve.relocatable,
             resolve.no_undefined,
             resolve.unresolved,
+            resolve.script,
         );
     }
     let undefined = with_roots.as_deref().unwrap_or(undefined);
@@ -521,9 +526,6 @@ pub fn run<'link>(
     })
 }
 
-/// `-z start-stop-gc`: a `__start_`/`__stop_` whose sections were all
-/// collected names nothing, as in GNU ld: undefined, so a strong reference
-/// is an error and a weak one is zero.
 fn decide_constraints(sections: &Sections, files: &[FileRef<'_>], options: ResolveOptions<'_>) {
     if !sections
         .commands()

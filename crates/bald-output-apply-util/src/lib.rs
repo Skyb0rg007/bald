@@ -203,3 +203,5 @@ mod tests {
 mod bounds;
 #[cfg(test)]
 mod pc32_tests;
+
+pub mod ppc64;

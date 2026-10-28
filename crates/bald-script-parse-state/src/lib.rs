@@ -2,7 +2,7 @@ use bald_script_name_lex::{self as gnu_name, EXPRESSION, SCRIPT, WILD};
 use rustc_hash::FxHashMap;
 
 use bald_script_decls::{Insert, MemoryRegion, PhdrDecl};
-use bald_script_sections::{Command, InputSpec, InputSpecId, OutputSection, SecCommand, Sections};
+use bald_script_sections::{Command, InputSpec, InputSpecId, SecCommand, Sections};
 use bald_script_sort_kind::{FileSort, SortKind};
 use bald_script_types::{IncludeLoader, NoCrossRefs, Script};
 
@@ -247,31 +247,11 @@ impl Acc {
         if !self.inserts.is_empty() {
             return Err("OVERWRITE_SECTIONS cannot be combined with INSERT".into());
         }
-        for mut output in std::mem::take(&mut self.overwrite) {
-            output.overwrite = true;
-            if !self.saw_sections {
-                self.commands.push(Command::Output(output));
-                continue;
-            }
-            let replaced = self.commands.iter_mut().find_map(|command| match command {
-                Command::Output(existing)
-                    if !existing.overwrite_orphan && existing.name == output.name =>
-                {
-                    Some(existing)
-                }
-                Command::Assign(_)
-                | Command::Output(_)
-                | Command::Discard(_)
-                | Command::Assert(..) => None,
-            });
-            if let Some(existing) = replaced {
-                output.overwrite_orphan = existing.overwrite_orphan;
-                *existing = output;
-            } else {
-                output.overwrite_orphan = true;
-                self.commands.push(Command::Output(output));
-            }
-        }
+        bald_script_overwrite::apply(
+            &mut self.commands,
+            std::mem::take(&mut self.overwrite),
+            self.saw_sections,
+        );
         // The replaced descriptions' specs are gone and the new ones were
         // numbered after everything: number them again in document order.
         self.renumber_specs(spec_flags);
@@ -429,7 +409,7 @@ pub struct Acc {
     /// `LD_FEATURE("SANE_EXPR")`.
     pub sane_expr: bool,
     /// `OVERWRITE_SECTIONS` descriptions, in order.
-    pub overwrite: Vec<Box<OutputSection>>,
+    pub overwrite: Vec<Command>,
 }
 
 impl<'a> Parser<'a> {

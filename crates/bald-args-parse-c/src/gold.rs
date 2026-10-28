@@ -125,10 +125,10 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
         // `--no-fat-lto-objects` (lld's default): a fat object links from
         // its machine code, ignoring its `.llvm.lto` bitcode.
         // `--no-mmap-output-file`: gold's way of writing the same bytes.
-        "--ignore-function-address-equality"
-        | "--mmap-output-file"
-        | "--no-mmap-output-file"
-        | "--no-warn-ifunc-textrel" => {}
+        "--ignore-function-address-equality" => {
+            state.elf_layout.ignore_function_address_equality = true
+        }
+        "--mmap-output-file" | "--no-mmap-output-file" | "--no-warn-ifunc-textrel" => {}
         // lld 18 and 23 accept it and warn of nothing: the glibc 2.28
         // warning it once enabled is gone.
         "--warn-ifunc-textrel" => {}

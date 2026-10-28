@@ -234,10 +234,12 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
         }
         STT_NOTYPE
     }
-    fn linker_value(&self, mut name: &'a [u8]) -> u64 {
+
+    /// Linker values follow script assignments and `--defsym` aliases.
+    fn linker_value(&self, mut name: &'a [u8]) -> Result<u64> {
         for _ in 0..=self.linker_aliases.len() {
             if let Some(&value) = self.symbols.script_syms.get(name) {
-                return value;
+                return Ok(value);
             }
             match self.linker_aliases.iter().find(|(alias, _)| *alias == name) {
                 Some(&(_, target)) => name = target,
@@ -245,18 +247,18 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
             }
         }
         if let Some(&(value, _)) = self.alias_targets.get(name) {
-            return value;
+            return Ok(value);
         }
         if let Some((section, end)) = bald_elf_reserved_symbols::gnu_bound(name) {
             let bounds = self.init_array_bounds(section);
             let value = if end { bounds.1 } else { bounds.0 };
-            return if end && section == b".bss" {
+            return Ok(if end && section == b".bss" {
                 value.next_multiple_of(self.prep.arch.word_size())
             } else {
                 value
-            };
+            });
         }
-        match name {
+        Ok(match name {
             b"__ehdr_start" | b"__executable_start" | b"__dso_handle" => self.layout.image.base,
             b"_edata" | b"edata" => self.prep.file_backed_end,
             b"etext" | b"_etext" | b"__etext" => self.prep.exec_end,
@@ -301,8 +303,11 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
             name if name.starts_with(b"__phys_stop_") => {
                 self.load_bounds(&name[b"__phys_stop_".len()..]).1
             }
-            _ => unreachable!(),
-        }
+            _ => anyhow::bail!(
+                "undefined or cyclic linker alias `{}`",
+                String::from_utf8_lossy(name)
+            ),
+        })
     }
     fn array_bounds(&self, name: &[u8]) -> (u64, u64) {
         self.symbols
@@ -764,7 +769,7 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
                 let script_hidden = !self.lld
                     && global.visibility() == 2
                     && self.symbols.script_syms.contains_key(global.name);
-                let value = self.linker_value(global.name);
+                let value = self.linker_value(global.name)?;
                 let stub = iplt
                     .slots
                     .get(&GotTarget::global(GlobalId::from_usize_unchecked(

@@ -9,6 +9,7 @@ fn link(dir: &Path, macho: bool, arm: bool, fresh: bool) -> String {
         .current_dir(dir)
         .args(["--no-fork", "--threads=1", "--incremental", "--stats", "-r"]);
     if macho {
+        command.args(["-platform_version", "macos", "11", "11"]);
         command.args([
             "-arch",
             if arm { "arm64" } else { "x86_64" },

@@ -11,7 +11,6 @@ use bald_resolve_types::{Definition, Resolution};
 #[derive(Clone, Copy)]
 pub struct GotLayout<'view, 'link> {
     arch: Arch,
-    lld: bool,
     ppc64_toc: u64,
     outsecs: &'view [OutputSection],
     got_sec: Option<OutputSectionId>,
@@ -39,7 +38,6 @@ impl<'view, 'link> GotLayout<'view, 'link> {
         let dynamic = relocation.dynamic.as_ref();
         Self {
             arch: relocation.arch,
-            lld: relocation.lld,
             ppc64_toc: relocation.ppc64_toc,
             outsecs: relocation.outsecs,
             got_sec,
@@ -88,6 +86,9 @@ pub fn write(output: &mut [u8], resolution: &Resolution, layout: GotLayout<'_, '
         .outsecs
         .get(got_section.index())
         .context("GOT output-section index is out of range")?;
+    if output_section.is_nobits() {
+        return Ok(());
+    }
     let tls_base = layout.tls_base;
     let target_value = |target: GotTarget| -> Result<u64> {
         Ok(match target {
@@ -110,6 +111,18 @@ pub fn write(output: &mut [u8], resolution: &Resolution, layout: GotLayout<'_, '
     let loader_bound = |target: GotTarget| -> bool {
         matches!(target, GotTarget::Global(index)
             if layout.global_flags[index.index()] & bald_reloc_scan::GF_INTERPOSABLE != 0)
+    };
+    let weak_undefined = |target: GotTarget| -> bool {
+        matches!(target, GotTarget::Global(index)
+            if matches!(resolution.globals[index.index()].def, Definition::WeakUndef))
+    };
+    let dtp_value = |target| -> Result<u64> {
+        Ok(if weak_undefined(target) {
+            0
+        } else {
+            target_value(target)?.wrapping_sub(tls_base)
+        }
+        .wrapping_sub(dtv_bias(layout.arch)))
     };
     let word = usize::try_from(layout.arch.word_size()).context("ELF word size exceeds usize")?;
     let section_start =
@@ -194,10 +207,7 @@ pub fn write(output: &mut [u8], resolution: &Resolution, layout: GotLayout<'_, '
                     .dtpoff_entry(entry)
                     .context("missing GOT DTP-relative target")?;
                 if !loader_bound(target) {
-                    let value = target_value(target)?
-                        .wrapping_sub(tls_base)
-                        .wrapping_sub(dtv_bias(layout.arch))
-                        .wrapping_add_signed(addend);
+                    let value = dtp_value(target)?.wrapping_add_signed(addend);
                     put(output, output_offset(), value);
                 }
             }
@@ -207,14 +217,9 @@ pub fn write(output: &mut [u8], resolution: &Resolution, layout: GotLayout<'_, '
                     .tpoff_entry(entry)
                     .context("missing GOT TP-relative target")?;
                 if !(layout.shared || loader_bound(target)) {
-                    // An undefined weak AArch64 thread-local nothing bound
-                    // sits at TP offset 0, as GNU ld and lld load it (and as
-                    // its local-exec accesses have it).
-                    let weak_undefined = (layout.lld
-                        || matches!(layout.arch, Arch::Aarch64 | Arch::Aarch64Be))
-                        && matches!(target, GotTarget::Global(index)
-                            if matches!(resolution.globals[index.index()].def, Definition::WeakUndef));
-                    let value = if weak_undefined {
+                    // A weak thread-local with no definition has TP offset
+                    // zero, including when an unrelaxed access uses a slot.
+                    let value = if weak_undefined(target) {
                         0
                     } else {
                         target_value(target)?.wrapping_sub(layout.tp_addr)
@@ -227,9 +232,7 @@ pub fn write(output: &mut [u8], resolution: &Resolution, layout: GotLayout<'_, '
                     put(
                         output,
                         output_offset(),
-                        if layout.lld
-                            && matches!(target, GotTarget::Global(index) if resolution.globals[index.index()].is_unbound_weak())
-                        {
+                        if weak_undefined(target) {
                             0
                         } else {
                             layout.tp_addr.wrapping_sub(target_value(target)?)
@@ -239,14 +242,11 @@ pub fn write(output: &mut [u8], resolution: &Resolution, layout: GotLayout<'_, '
             }
             GotEntry::TlsIndex(target) => {
                 if !loader_bound(target) {
-                    let value = target_value(target)?
-                        .wrapping_sub(tls_base)
-                        .wrapping_sub(dtv_bias(layout.arch));
+                    let value = dtp_value(target)?;
                     put(output, output_offset() + word, value);
                 }
                 // A static image has no loader to fill the module id: the
-                // executable is module 1. Only RISC-V keeps general-dynamic
-                // accesses in an executable (the others relax them away).
+                // executable is module 1, including targets that keep GD.
                 if layout.no_loader {
                     put(output, output_offset(), 1);
                 }

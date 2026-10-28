@@ -48,6 +48,7 @@ pub fn check(
     script: &VersionScript,
     resolution: &Resolution<'_>,
     strict: bool,
+    explicitly_versioned: &FxHashMap<bald_input_types::GlobalId, (Vec<u8>, bool)>,
     diagnostics: Option<&bald_args_diagnostics::Diagnostics>,
 ) -> anyhow::Result<()> {
     let lazy: FxHashSet<_> = resolution.lazy_definitions.iter().copied().collect();
@@ -55,17 +56,29 @@ pub fn check(
         resolution.lookup(name).is_some_and(|g| defined(g.def))
             || (script.lld && lazy.contains(name))
     };
+    let plain = |name: &[u8]| {
+        resolution.lookup_idx(name).is_some_and(|id| {
+            defined(resolution.globals[id.index()].def) && !explicitly_versioned.contains_key(&id)
+        })
+    };
     if !strict && !script.lld {
         return Ok(());
     }
     // Duplicate exact assignments retain the first node in LLD, even with
     // --no-undefined-version. GNU requires a definition of each version.
     for (name, version, assigned) in script.exact_globals() {
-        if script.lld && version.is_none() && has(name) && script.classify(name).is_none() {
+        if script.lld
+            && resolution
+                .lookup_idx(name)
+                .is_some_and(|id| explicitly_versioned.contains_key(&id))
+        {
+            continue;
+        }
+        if script.lld && version.is_none() && plain(name) && script.classify(name).is_none() {
             anonymous_warning(diagnostics, name);
             continue;
         }
-        if script.lld && !assigned && has(name) {
+        if script.lld && !assigned && plain(name) {
             if let Some(diagnostics) = diagnostics {
                 diagnostics.warn(format_args!(
                     "attempt to reassign symbol '{}' of version '{}' to version '{}'",
@@ -204,7 +217,7 @@ pub fn check(
                 if let Some(global) = script.exact_global_node(name)
                     && node.name().is_some()
                     && script.exact_local_node(name) == Some(index)
-                    && has(name)
+                    && plain(name)
                     && let Some(diagnostics) = diagnostics
                 {
                     let version = label(script.nodes[global].name());

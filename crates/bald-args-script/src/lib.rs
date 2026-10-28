@@ -827,7 +827,7 @@ fn replace_layout(
     mut layout: Sections,
 ) -> Result<()> {
     // A MEMORY command alone describes no output section: ld says nothing.
-    if (layout.commands().iter()).any(|command| matches!(command, Command::Output(_))) {
+    if bald_script_overwrite::warns_positional(layout.commands()) {
         eprintln!("bald: warning: {path} contains output sections; did you forget -T?");
     }
     let previous = elf.script.script_sections.take();

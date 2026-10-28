@@ -1,4 +1,5 @@
 pub mod lookup;
+pub mod names;
 use bald_layout_bin_script::ContribRank;
 use bald_parallel_write::{assume_init_prefix, assume_init_prefix_mut};
 

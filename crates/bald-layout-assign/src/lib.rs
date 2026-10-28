@@ -20,7 +20,7 @@ use bald_layout_assign_sections::{SectionOptions, prepare};
 use bald_layout_assign_state::{Prepared, PreparedLayout};
 use bald_layout_assign_symbols::prep::{GlobalPrepRequest, prepare_globals};
 use bald_layout_assign_symbols::{
-    collect_global_records, compact_global_records, relocation_globals,
+    collect_global_records, compact_global_records, gc_relocation_candidates, relocation_globals,
 };
 use bald_layout_assign_values::{
     GlobalRecords, GlobalResolveContext, GlobalResolvePolicy, defined_in_folded, is_local_record,
@@ -225,17 +225,31 @@ pub fn assign_addresses<'link>(
                 | Definition::Absolute { .. }
                 | Definition::DiscardedCommon { .. } => false,
             });
-    let relocation_needed = if gc_undefined
-        || (options.emit_relocs
-            && (!resolution.rejected_symbols.is_empty() || options.retain_symbols.is_some()))
+    let all_relocation_needed = (options.emit_relocs
+        && (!resolution.rejected_symbols.is_empty() || options.retain_symbols.is_some()))
         || resolution.undefined.iter().any(|id| {
             resolution.globals[id.index()].lost_copy != bald_resolve_types::LostCopy::None
-        }) {
+        });
+    let relocation_needed = if gc_undefined || all_relocation_needed {
+        // Script assignments with undefined sections also consult this map;
+        // preserve the full walk for them and for relocation-retention modes.
+        let candidates =
+            (!all_relocation_needed && resolution.undefined_assigned.is_empty()).then(|| {
+                gc_relocation_candidates(
+                    resolution,
+                    layout
+                        .synthetic
+                        .dyn_info
+                        .as_ref()
+                        .map(|info| &info.metadata.dynsym_map),
+                )
+            });
         relocation_globals(
             files,
             &layout.sections.placements,
             resolution,
             &layout.synthetic.eh,
+            candidates,
         )?
     } else {
         Vec::new()

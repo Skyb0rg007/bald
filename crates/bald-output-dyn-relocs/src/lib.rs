@@ -1,5 +1,3 @@
-use bald_got_types::{GotEntry, GotTable, GotTarget};
-mod origins;
 use anyhow::{Result, bail};
 use bald_elf_abi::Rela;
 use bald_elf_arch_dynamic::{
@@ -8,6 +6,8 @@ use bald_elf_arch_dynamic::{
 };
 use bald_elf_types::{Arch, STT_SECTION};
 use bald_error::InternalErrorExt as _;
+use bald_got_types::{GotEntry, GotTable, GotTarget};
+use bald_input_origins as origins;
 use bald_input_types::{
     FileId, FileRef, GlobalId, InputSectionId, InputSymbolId, SectionRelocationId, SymbolId,
     SymbolValue,
@@ -88,6 +88,9 @@ pub fn write_iplt(
         return Ok(());
     };
     let rela_plt = &layout.outsecs[rela_plt_sec];
+    if rela_plt.is_nobits() {
+        return Ok(());
+    }
     let word_size = layout.arch.word_size();
     let stride = layout.arch.reloc_entry_size();
     let igot = &layout.outsecs[ifunc_sections.igot];
@@ -120,6 +123,9 @@ pub fn write_dynamic(
         return Ok(());
     };
     let rela_dyn = &layout.outsecs[rela_dyn_sec];
+    if rela_dyn.is_nobits() {
+        return Ok(());
+    }
     // DT_RELACOUNT reserves the relative prefix despite interleaved discovery.
     let stride = layout.arch.reloc_entry_size() as usize;
     let mut relative_offset = rela_dyn.offset.get() as usize;
@@ -181,9 +187,7 @@ pub fn write_dynamic(
         };
         layout.put(out, &mut symbolic_offset, relocation)?;
     }
-    if layout.arch == Arch::Ppc64V1 {
-        write_ifunc_records(out, layout, dynamic, &mut symbolic_offset)?;
-    }
+    write_ifunc_records(out, layout, dynamic, &mut symbolic_offset)?;
     Ok(())
 }
 
@@ -245,10 +249,6 @@ fn write_imports_and_ifuncs(
     {
         let address = dynamic.copies[alias.copy.index()].address;
         layout.put(out, offset, copy(address, alias.index.get().into()))?;
-    }
-    // ELFv1 JMP_IRELs follow ordinary relocations for resolver reads.
-    if layout.arch != Arch::Ppc64V1 {
-        write_ifunc_records(out, layout, dynamic, offset)?;
     }
     Ok(())
 }
@@ -569,30 +569,36 @@ fn pie_file_relocations<C: Capture>(
             let symbol_id = target.sym;
             let symbol = &object.symbols[symbol_id.index()];
             let effective_section = object.sym_real_section(symbol_id.index());
-            let value = match effective_section {
-                Some(section_index)
-                    if symbol.sym_type() == STT_SECTION
-                        && layout.placements[file_index][section_index.index()].out_sec
-                            == MERGE_SEC =>
-                {
-                    let placement = &layout.placements[file_index][section_index.index()];
-                    layout.merge[placement.merge_map().index()]
-                        .map_addr(
-                            layout.outsecs,
-                            symbol.st_value.wrapping_add(relocation.r_addend as u64),
-                        )
-                        .map_err(|error| anyhow::anyhow!("{}: {error}", object.name))?
-                }
-                _ => {
-                    let addend = bald_reloc::relaxed_addend(
-                        object,
-                        layout.deletions,
-                        target,
-                        relocation.r_addend,
-                    );
-                    layout.values[file_index][symbol_id.index()]
-                        .resolved_value()
-                        .wrapping_add_signed(addend)
+            let value = if bald_reloc::got_address_site(layout.arch, relocation.rtype()) {
+                let key = bald_reloc::got_target(object, resolution, target)?;
+                (layout.got_addr + layout.got.offset_of(GotEntry::TpOff(key))?)
+                    .wrapping_add_signed(relocation.r_addend)
+            } else {
+                match effective_section {
+                    Some(section_index)
+                        if symbol.sym_type() == STT_SECTION
+                            && layout.placements[file_index][section_index.index()].out_sec
+                                == MERGE_SEC =>
+                    {
+                        let placement = &layout.placements[file_index][section_index.index()];
+                        layout.merge[placement.merge_map().index()]
+                            .map_addr(
+                                layout.outsecs,
+                                symbol.st_value.wrapping_add(relocation.r_addend as u64),
+                            )
+                            .map_err(|error| anyhow::anyhow!("{}: {error}", object.name))?
+                    }
+                    _ => {
+                        let addend = bald_reloc::relaxed_addend(
+                            object,
+                            layout.deletions,
+                            target,
+                            relocation.r_addend,
+                        );
+                        layout.values[file_index][symbol_id.index()]
+                            .resolved_value()
+                            .wrapping_add_signed(addend)
+                    }
                 }
             };
             let rela = !relr_active
@@ -864,6 +870,9 @@ pub fn write_relr(
     let Some(relr_sec) = dynamic.relr_dyn_sec else {
         return Ok(());
     };
+    if layout.outsecs[relr_sec].is_nobits() {
+        return Ok(());
+    }
     let Some(words) = words else {
         bail!("internal error: layout did not encode .relr.dyn");
     };

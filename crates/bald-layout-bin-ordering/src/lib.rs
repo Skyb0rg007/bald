@@ -102,6 +102,55 @@ pub fn sort_init_priority(
     }
 }
 
+/// Default scripts place read-only small-data prefixes before writable data.
+pub fn sort_small_data(
+    files: &[FileRef],
+    deletions: &Deletions,
+    outputs: &mut OutSecs,
+    placements: &mut [&mut [Placement]],
+) {
+    if !files.first().is_some_and(|file| {
+        matches!(
+            file.e_machine,
+            bald_elf_types::EM_RISCV
+                | bald_elf_types::EM_PPC
+                | bald_elf_types::EM_PPC64
+                | bald_elf_types::EM_LOONGARCH
+                | bald_elf_types::EM_SH
+        )
+    }) {
+        return;
+    }
+    let Some(&id) = outputs.by_name.get(b".sdata".as_slice()) else {
+        return;
+    };
+    let mut inputs = Vec::new();
+    for (fi, file) in files.iter().enumerate() {
+        for (si, placement) in placements[fi].iter().enumerate() {
+            if placement.out_sec.output_section() == Some(id) {
+                let name = file.section_name(&file.sections[si]);
+                inputs.push((
+                    !(name.starts_with(b".srodata")
+                        || name.starts_with(b".sdata2")
+                        || name.starts_with(b".gnu.linkonce.s2.")),
+                    InputSectionId::from_usize_unchecked(fi, si),
+                ));
+            }
+        }
+    }
+    if inputs.is_empty() {
+        return;
+    }
+    inputs.sort_by_key(|&(ordinary, section)| (ordinary, section));
+    outputs.secs[id].size = lay_out(
+        files,
+        deletions,
+        placements,
+        inputs.into_iter().map(|(_, section)| section),
+        None,
+    );
+}
+
 /// gold's `--section-ordering-file`: an input section a line names (exactly,
 /// or else by the first glob that matches it) goes after the sections no
 /// line names, in its output section, in the order of the lines.

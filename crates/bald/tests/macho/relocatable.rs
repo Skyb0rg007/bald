@@ -185,7 +185,7 @@ fn r_leaves_commons_and_undefined_symbols_alone() {
 }
 
 /// Hidden commons must not become public exports after one or more partial
-/// links; a public common copy makes the merged common public in either order.
+/// links; the largest common copy determines its visibility in either order.
 #[test]
 fn r_preserves_common_visibility_and_maxima() {
     if !have_tools() {
@@ -211,7 +211,7 @@ fn r_preserves_common_visibility_and_maxima() {
         "get.c",
         "extern int secret[]; int get(void) { return secret[0]; }",
     );
-    for (a, b, private) in [(1, 3, true), (1, 2, false), (0, 3, false)] {
+    for (a, b, private) in [(1, 3, true), (1, 2, false), (0, 3, true)] {
         for (a, b) in [(a, b), (b, a)] {
             let inputs: [&Path; 3] = [&caller, &definitions[a], &definitions[b]];
             let direct = t.link_to_ok("direct.dylib", &inputs, &["-dylib"]);
@@ -963,6 +963,7 @@ fn r_outputs_are_not_executable_even_after_a_null_link() {
             .arg("umask 002 && exec \"$@\"")
             .arg("sh")
             .arg(bald_test_support_base::bald_executable())
+            .args(["-platform_version", "macos", "11", "11"])
             .args(["--no-fork", "--stats", "-arch", "arm64", "-o"])
             .arg(&out)
             .args(extra)

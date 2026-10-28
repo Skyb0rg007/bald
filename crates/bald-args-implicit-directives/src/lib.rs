@@ -206,3 +206,25 @@ pub fn replay(
         Replay::None
     })
 }
+
+/// LLD validates each --version-script file before merging node indexes.
+pub fn version_files(
+    texts: &[Vec<u8>],
+    lld: bool,
+) -> anyhow::Result<bald_version_script::VersionScript> {
+    if !lld {
+        return Ok(bald_version_script::VersionScript::parse_bytes_with(
+            &texts.join(b"\n".as_slice()),
+            false,
+        )?);
+    }
+    let mut files = texts.iter();
+    let mut script = match files.next() {
+        Some(text) => bald_version_script::VersionScript::parse_bytes_with(text, true)?,
+        None => return Ok(Default::default()),
+    };
+    for text in files {
+        script.append_bytes(text)?;
+    }
+    Ok(script)
+}

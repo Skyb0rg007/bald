@@ -36,7 +36,7 @@ fn macho_links(source: &str, check: impl Fn(&Path, bool)) {
                     std::fs::remove_file(&image).unwrap();
                 }
                 let linked = output_ok(
-                    Command::new(bald_executable())
+                    bald_test_support_macho::macho::link_command()
                         .args(["--no-fork", "-dylib", "--incremental", "--stats", threads])
                         .arg(if folded { "--icf=all" } else { "--icf=none" })
                         .args([&object, &version])

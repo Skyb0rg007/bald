@@ -148,7 +148,12 @@ fn code(t: &Cross, exe: &str, func: &str) -> Vec<String> {
             let word = fields.next()?.trim();
             let insn = fields.next()?.trim();
             let operands = fields.next().unwrap_or("");
-            let layout = matches!(insn, "adrp" | "adr" | "bl" | "b")
+            // Objdump omits #0 for unsigned-offset LDR. Its GOT displacement
+            // still depends on layout; keep register-offset encodings checked.
+            let zero_offset_load = u32::from_str_radix(word, 16)
+                .is_ok_and(|encoding| encoding & 0xffff_fc00 == 0xf940_0000);
+            let layout = zero_offset_load
+                || matches!(insn, "adrp" | "adr" | "bl" | "b")
                 || operands.contains('<')
                 || operands.contains('#') && !matches!(insn, "movz" | "movk" | "mov");
             Some(if layout {

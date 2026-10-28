@@ -346,11 +346,6 @@ impl<'a> ExprParser for Parser<'a> {
                     if pending_exclusion {
                         return Err("EXCLUDE_FILE requires a following section pattern".into());
                     }
-                    bald_script_parse_selectors::record_group(
-                        &mut spec,
-                        &mut plain_start,
-                        self.st.lld,
-                    );
                     exclusions = self.input_exclusions()?;
                     pending_exclusion = true;
                 }

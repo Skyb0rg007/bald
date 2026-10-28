@@ -2,7 +2,7 @@
 
 pub mod prep;
 
-use anyhow::Result;
+use anyhow::{Result, bail};
 use rayon::prelude::*;
 
 use bald_elf_abi::Sym;
@@ -13,7 +13,33 @@ use bald_input_types::{
 use bald_layout_merge_types::{FragMap, OutputSection};
 use bald_layout_placement::{DROPPED, Deletions, EH_FRAME_SEC, MERGE_SEC, Placement};
 use bald_parallel_write::{UninitVec, prefetch_ahead};
-use bald_resolve_types::{Global, Resolution};
+use bald_resolve_types::{Definition, Global, Resolution};
+
+/// Only these records consult relocation liveness during GC-only filtering.
+/// Imports already in .dynsym are listed independently of this bitmap.
+pub fn gc_relocation_candidates(
+    resolution: &Resolution,
+    dynsym: Option<&bald_layout_types::DynsymMap>,
+) -> Vec<bool> {
+    resolution
+        .globals
+        .iter()
+        .enumerate()
+        .map(|(index, global)| match global.def {
+            Definition::WeakUndef | Definition::DeferredUndef => true,
+            Definition::Dynamic { source, .. } => {
+                source.dso().is_none()
+                    || dynsym
+                        .is_some_and(|map| map.get(GlobalId::from_usize_unchecked(index)).is_none())
+            }
+            Definition::Section(_)
+            | Definition::Common { .. }
+            | Definition::LinkerDefined
+            | Definition::Absolute { .. }
+            | Definition::DiscardedCommon { .. } => false,
+        })
+        .collect()
+}
 
 pub type NamedSymbol<'link> = (Sym, &'link [u8]);
 pub type CachedSymbolOrigin = Option<InputSymbolId>;
@@ -42,10 +68,19 @@ pub fn relocation_globals(
     placements: &[&mut [Placement]],
     resolution: &Resolution,
     eh: &bald_layout_script_types::EhFrames,
+    candidates: Option<Vec<bool>>,
 ) -> Result<Vec<bool>> {
+    let filter = candidates.as_deref();
     let per_file: Vec<Vec<GlobalId>> =
         par_collect_ok(files.par_iter().enumerate().map(|(fi, obj)| -> Result<_> {
             let mut named = Vec::new();
+            if filter.is_some_and(|wanted| {
+                !resolution.file_globals[fi]
+                    .iter()
+                    .any(|g| wanted[g.index()])
+            }) {
+                return Ok(named);
+            }
             for (shndx, p) in placements[fi].iter().enumerate() {
                 if p.out_sec == DROPPED {
                     continue;
@@ -53,6 +88,23 @@ pub fn relocation_globals(
                 for rela in obj.relas_for(shndx)? {
                     let si = SymbolId::from_u32(rela.sym()).index();
                     if si >= obj.first_global {
+                        let Some(&global) = resolution.file_globals[fi].get(si - obj.first_global)
+                        else {
+                            if p.out_sec == EH_FRAME_SEC
+                                && eh
+                                    .relocation_offset(
+                                        InputSectionId::from_usize_unchecked(fi, shndx),
+                                        rela.r_offset,
+                                    )
+                                    .is_none()
+                            {
+                                continue;
+                            }
+                            bail!("{}: relocation references bad symbol index {si}", obj.name);
+                        };
+                        if filter.is_some_and(|wanted| !wanted[global.index()]) {
+                            continue;
+                        }
                         if p.out_sec == EH_FRAME_SEC
                             && eh
                                 .relocation_offset(
@@ -63,13 +115,19 @@ pub fn relocation_globals(
                         {
                             continue;
                         }
-                        named.push(resolution.file_globals[fi][si - obj.first_global]);
+                        named.push(global);
                     }
                 }
             }
             Ok(named)
         }))?;
-    let mut needed = vec![false; resolution.globals.len()];
+    let mut needed = match candidates {
+        Some(mut wanted) => {
+            wanted.fill(false);
+            wanted
+        }
+        None => vec![false; resolution.globals.len()],
+    };
     for file in &per_file {
         for &gidx in file {
             needed[gidx.index()] = true;

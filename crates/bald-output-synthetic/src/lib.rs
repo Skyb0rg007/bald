@@ -21,6 +21,7 @@ use bald_x86_retpoline::{write_i386_iplt_stub, write_x86_64_iplt_stub};
 
 #[derive(Clone, Copy)]
 pub struct IpltLayout<'a> {
+    pub ppc64_power10_stubs: bool,
     pub arch: Arch,
     pub arm_thumb: bool,
     pub outsecs: &'a [OutputSection],
@@ -39,6 +40,7 @@ pub struct IpltLayout<'a> {
 #[derive(Clone, Copy)]
 pub struct VeneerLayout<'a> {
     pub ppc64_toc: u64,
+    pub ppc64_power10_stubs: bool,
     pub outsecs: &'a [OutputSection],
     pub veneers: &'a [Veneer],
     /// 32-bit ARM thunks (two-state entries) and ppc64 ones (by kind as
@@ -63,7 +65,16 @@ impl VeneerLayout<'_> {
             Arch::Ppc32 => bald_elf_ppc32::THUNK_SIZE,
             Arch::Ppc64 | Arch::Ppc64Be => {
                 let (to, kind) = bald_elf_ppc64::thunk_parts(target);
-                bald_output_plt_ppc64::thunk_code(addr, to, kind, 0).1 as u64
+                bald_output_plt_ppc64::thunk_code_with_policy_in::<bald_elf_ppc64::V2>(
+                    addr,
+                    to,
+                    kind,
+                    bald_elf_ppc64::ThunkPolicy {
+                        toc: self.ppc64_toc,
+                        power10: self.ppc64_power10_stubs,
+                    },
+                )
+                .1 as u64
             }
             Arch::Ppc64V1 => {
                 let to = bald_elf_ppc64::thunk_parts(target).0;
@@ -225,6 +236,7 @@ fn write_iplt(out: &mut [u8], layout: IpltLayout<'_>) -> Result<(), Elf32RangeEr
                 i,
                 slot_addr,
                 layout.got_base,
+                layout.ppc64_power10_stubs,
             );
         } else if layout.arch == Arch::Ppc64 {
             bald_output_plt_ppc64::write_iplt_stub::<bald_elf_ppc64::V2>(
@@ -234,6 +246,7 @@ fn write_iplt(out: &mut [u8], layout: IpltLayout<'_>) -> Result<(), Elf32RangeEr
                 i,
                 slot_addr,
                 layout.got_base,
+                layout.ppc64_power10_stubs,
             );
         } else if layout.arch.is_riscv() {
             // auipc t3, %pcrel_hi(slot); ld t3, %pcrel_lo(slot)(t3);
@@ -426,7 +439,11 @@ fn write_veneers(out: &mut [u8], layout: VeneerLayout<'_>) -> anyhow::Result<()>
         }
         if layout.arch.is_ppc64() {
             let (to, kind) = bald_elf_ppc64::thunk_parts(target);
-            if !bald_output_plt_ppc64::thunk_reaches(addr, to, kind, toc) {
+            let policy = bald_elf_ppc64::ThunkPolicy {
+                toc,
+                power10: layout.ppc64_power10_stubs,
+            };
+            if !bald_output_plt_ppc64::thunk_reaches_with_policy(addr, to, kind, policy) {
                 let how = if kind == 1 {
                     "with a 34-bit PC-relative offset"
                 } else {
@@ -447,9 +464,13 @@ fn write_veneers(out: &mut [u8], layout: VeneerLayout<'_>) -> anyhow::Result<()>
                 wide[..32].copy_from_slice(&code);
                 (wide, len)
             } else if layout.arch == Arch::Ppc64Be {
-                bald_output_plt_ppc64::thunk_code_in::<bald_elf_ppc64::V2Be>(addr, to, kind, toc)
+                bald_output_plt_ppc64::thunk_code_with_policy_in::<bald_elf_ppc64::V2Be>(
+                    addr, to, kind, policy,
+                )
             } else {
-                bald_output_plt_ppc64::thunk_code(addr, to, kind, toc)
+                bald_output_plt_ppc64::thunk_code_with_policy_in::<bald_elf_ppc64::V2>(
+                    addr, to, kind, policy,
+                )
             };
             out[o..o + len].copy_from_slice(&code[..len]);
             continue;
@@ -787,6 +808,7 @@ mod tests {
             &mut bytes,
             VeneerLayout {
                 ppc64_toc: 0x8000,
+                ppc64_power10_stubs: true,
                 outsecs: &sections,
                 veneers: &[Veneer::new(128, 4096)],
                 arch: Arch::Aarch64,
@@ -834,6 +856,7 @@ mod tests {
         let written = |arch, style, veneers: &[Veneer], patches: &[Patch], site: &[u8]| {
             let layout = VeneerLayout {
                 ppc64_toc: 0x8000,
+                ppc64_power10_stubs: true,
                 outsecs: &sections,
                 veneers,
                 arch,

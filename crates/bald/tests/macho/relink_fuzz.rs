@@ -13,7 +13,6 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use bald_test_support_base::bald_executable;
 use bald_test_support_macho::image::{
     LC_DYLD_CHAINED_FIXUPS, MachoSection, le32, load_commands, macho_sections, symbol_table,
 };
@@ -97,7 +96,7 @@ impl Format for Macho {
     }
 
     fn link(&self, spec: &Spec, out: &Path, cache: bool) -> LinkRun {
-        let mut command = Command::new(bald_executable());
+        let mut command = bald_test_support_macho::macho::link_command();
         if cache {
             command.env("BALD_CACHE", out.join("prog.cache"));
         } else {
@@ -671,7 +670,7 @@ fn symbolic_comparison_sees_a_misdirected_call() {
     )
     .unwrap();
     macho.compile(&path("a.c"), &path("a.o"), &["-O1"]).unwrap();
-    let link = Command::new(bald_executable())
+    let link = bald_test_support_macho::macho::link_command()
         .args(["-arch", "arm64", "-syslibroot"])
         .arg(path("aux/sdk"))
         .args(["-lSystem", "-o"])
