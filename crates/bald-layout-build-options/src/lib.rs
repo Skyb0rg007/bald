@@ -105,6 +105,8 @@ fn assign_options<'opts>(opts: &Options<'opts>) -> bald_layout_assign::AssignOpt
         no_cross_refs: opts.script.no_cross_refs,
         stats: opts.stats,
         sections: bald_layout_assign_sections::SectionOptions {
+            gc_sections: opts.sections.gc_sections,
+            arm_merge_exidx: opts.target.arm.merge_exidx,
             no_cross_refs: opts.script.no_cross_refs,
             early_defined: opts.script.early_defined,
             lld: opts.dynamic.lld_exports,
@@ -117,7 +119,13 @@ fn assign_options<'opts>(opts: &Options<'opts>) -> bald_layout_assign::AssignOpt
             emit_relocs: opts.sections.emit_relocs,
             incremental: opts.image.incremental,
             script: opts.script.sections,
-            orphan_handling: opts.script.orphan_handling,
+            orphan_diagnostics: bald_layout_orphan_diagnostics::Options {
+                arch: opts.target.arch,
+                lld: opts.dynamic.lld_exports,
+                handling: opts.script.orphan_handling,
+                symbol_tables: !opts.sections.strip_all || opts.sections.emit_relocs,
+                section_headers: !opts.image.no_section_headers,
+            },
             magic: opts.image.magic,
             rosegment: opts.image.rosegment,
             section_start: opts.script.section_start,
@@ -174,6 +182,7 @@ where
         selection: bald_layout_dyn_select::SelectionOptions {
             undefined_glob: opts.dynamic.undefined_glob,
             require_defined: opts.dynamic.require_defined,
+            gc_sections: opts.sections.gc_sections,
             order: bald_layout_dyn_select::InputOrder {
                 positional: opts.dynamic.positional_input_order,
                 file_positions: opts.dynamic.file_input_indices,

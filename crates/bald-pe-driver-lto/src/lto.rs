@@ -381,6 +381,7 @@ impl<'ctx, 'link> Lto<'ctx, 'link> {
             let filter = bald_pe_auto_export::filter::AutoExportFilter {
                 lld: roots.filter.lld,
                 symbols: roots.filter.symbols,
+                excluded_bytes: roots.filter.excluded_bytes,
                 version_script: roots.filter.version_script,
                 i386: roots.filter.i386,
                 no_default_excludes: roots.filter.no_default_excludes,
@@ -439,6 +440,37 @@ impl<'ctx, 'link> Lto<'ctx, 'link> {
             self.context.verbose(),
             |path| bald_input_load::record_file_probe(self.context, path),
         )?;
+        let mut native_positions = FxHashMap::default();
+        let mut module_positions = FxHashMap::default();
+        for (position, object) in objects.iter().enumerate() {
+            let address = object.data.as_ptr() as usize;
+            native_positions.entry(address).or_insert(position);
+            if let Some(&key) = self.summaries.get(&address) {
+                module_positions.entry(key).or_insert(position);
+            }
+        }
+        let native_positions: Vec<_> = native_objects
+            .iter()
+            .map(|object| native_positions[&(object.data.as_ptr() as usize)])
+            .collect();
+        let module_positions: Vec<_> = self
+            .selected
+            .iter()
+            .map(|key| module_positions.get(key).copied().unwrap_or(usize::MAX))
+            .collect();
+        let weak: Vec<rustc_hash::FxHashSet<Vec<u8>>> = modules
+            .iter()
+            .map(|input| {
+                Ok(input
+                    .metadata(session)?
+                    .symbols
+                    .iter()
+                    .filter_map(|(name, flags)| {
+                        (flags & 0x700 == 0x300 && flags & 0x4000 == 0).then_some(name.clone())
+                    })
+                    .collect())
+            })
+            .collect::<Result<_>>()?;
         let generated = {
             let mut native = std::collections::BTreeSet::new();
             for object in objects {
@@ -447,15 +479,21 @@ impl<'ctx, 'link> Lto<'ctx, 'link> {
                     continue;
                 }
                 for symbol in &object.symbols {
-                    if symbol.storage_class == IMAGE_SYM_CLASS_EXTERNAL
-                        && (symbol.section_number != 0 || symbol.value != 0)
+                    if (symbol.storage_class == IMAGE_SYM_CLASS_EXTERNAL
+                        && (symbol.section_number != 0 || symbol.value != 0))
+                        || symbol.storage_class == IMAGE_SYM_CLASS_WEAK_EXTERNAL
                     {
                         native.insert(std::str::from_utf8(object.symbol_name(symbol))?.to_owned());
                     }
                 }
             }
             let mut select = |probes: &[bald_llvm_lto_bridge::Probe<'_>]| {
-                self.comdats.select(&native_objects, probes)
+                self.comdats.select(
+                    &native_objects,
+                    probes,
+                    (&native_positions, &module_positions),
+                    &weak,
+                )
             };
             compilation.compile_selected(
                 &worker,

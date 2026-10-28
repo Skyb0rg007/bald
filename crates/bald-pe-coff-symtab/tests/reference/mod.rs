@@ -83,7 +83,7 @@ pub fn append(file: &mut Vec<u8>, inputs: &Inputs<'_>, warnings: &mut Vec<String
         .filter(|&k| {
             let out = &inputs.outsecs[inputs.order[k].index()];
             out.name.len() > 8
-                && !inputs.short_names
+                && !inputs.short_names.unwrap_or(false)
                 && (!inputs.discardable_long_names || out.chars & IMAGE_SCN_MEM_DISCARDABLE != 0)
         })
         .collect();

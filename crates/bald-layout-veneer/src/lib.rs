@@ -17,8 +17,7 @@ const VENEER_SIZE: u64 = 16;
 const REAL_THUNK_MARGIN: u64 = 1024 * 1024;
 /// Routing retries branches skipped by the conservative near-range margin.
 const NEAR_SLACK_SHIFT: u32 = 3;
-/// The planned group of an out-of-range call routed through group
-/// `planned` (one-based), checked against the plan.
+/// Validate the one-based `planned` group for an out-of-range call.
 fn route_group(plan: &Plan, planned: u32, call: &Call) -> anyhow::Result<usize> {
     let group = (planned as usize)
         .checked_sub(1)
@@ -48,16 +47,15 @@ struct IslandSection {
     output: OutputSectionId,
     positions: Vec<u64>,
     counts: Vec<usize>,
+    phase: u64,
 }
-
 impl IslandSection {
     /// Each group's position and the bytes it takes (see `group_bytes`).
     fn spans(&self, stride: u64) -> impl Iterator<Item = (u64, u64)> + '_ {
         let groups = self.positions.iter().zip(&self.counts);
-        groups.map(move |(&at, &count)| (at, group_bytes(at, count, stride)))
+        groups.map(move |(&at, &count)| (at, group_bytes(at + self.phase, count, stride)))
     }
 }
-
 /// The injectable thunk groups for one layout pass.
 #[derive(Clone, Default)]
 pub struct Islands {
@@ -67,15 +65,11 @@ pub struct Islands {
     stride: u64,
     /// ppc64 variable-sized thunk slots.
     ppc64: bool,
-    /// ARM thunks start at an aligned instruction or literal.
-    align: u64,
     /// BTI landing pads; at an input boundary they follow any thunk group.
     pads: Pads,
 }
-
 impl Islands {
-    /// Each group that holds thunks: its output section and island-free
-    /// position.
+    /// Each thunk group's output section and island-free position.
     pub fn groups(&self) -> Vec<(OutputSectionId, u64)> {
         (self.sections.iter())
             .flat_map(|s| {
@@ -138,10 +132,6 @@ impl Islands {
             let total = prefix.last().copied().unwrap() + pads.map_or(0, |pads| pads.total());
             if total == 0 {
                 continue;
-            }
-            if prefix.last() != Some(&0) {
-                let section = &mut bin.outsecs.secs[output];
-                section.align = section.align.max(self.align);
             }
             // Thunks first, then pads: the replayed script body makes room
             // for both where they sit, or it puts an input section back on
@@ -220,8 +210,8 @@ impl Islands {
             .map(|(_, b)| b)
             .sum();
         let pads = self.pads.shift(section.output, position, false);
-        let start = position.next_multiple_of(4);
-        Ok(outsecs[section.output].addr + start + shift + pads)
+        let start = (outsecs[section.output].addr + position).next_multiple_of(4);
+        Ok(start + shift + pads)
     }
 
     /// Whether the entries the exact route leaves unused are too few to
@@ -433,6 +423,7 @@ fn plan_spaced(
     for output in outputs {
         let osec = &layout.outsecs[output];
         let mut section = IslandSection {
+            phase: layout.outsecs[output].addr & 3,
             output,
             positions: Vec::new(),
             counts: Vec::new(),
@@ -549,7 +540,8 @@ fn plan_spaced(
                 let pads_between = pads
                     .shift(output, group_position, false)
                     .saturating_sub(pads.shift(output, first_offset, true));
-                let bytes = group_bytes(group_position, count, stride) + pads_between;
+                let bytes =
+                    group_bytes(group_position + section.phase, count, stride) + pads_between;
                 if bytes <= margin {
                     break (needed_calls, count);
                 }
@@ -559,6 +551,15 @@ fn plan_spaced(
                 let midpoint = first_offset + (group_position - first_offset) / 2;
                 let Some(position) = boundaries.below(midpoint + 1).filter(|&p| p > first_offset)
                 else {
+                    // With no split point, the reservation is only a heuristic:
+                    // bound the furthest slot from the earliest call instead.
+                    if group_position
+                        .saturating_sub(first_offset)
+                        .saturating_add(bytes)
+                        < range
+                    {
+                        break (needed_calls, count);
+                    }
                     return Err(anyhow::anyhow!(
                         "{arch} thunk group at {:#x} needs {bytes} bytes, exceeding its \
                          {margin}-byte reserved margin with no earlier input boundary",
@@ -596,7 +597,6 @@ fn plan_spaced(
             sections,
             stride,
             ppc64: layout.ppc64.is_some(),
-            align: if layout.arm.is_some() { 8 } else { 1 },
             pads,
         },
         bases,

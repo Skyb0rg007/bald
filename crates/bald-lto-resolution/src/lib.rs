@@ -58,6 +58,7 @@ pub struct NativeSymbols<'a> {
     /// Names the linker defines over any input's definition (GNU ld and ld.lld's
     /// `--defsym` and script assignments): they preempt IR.
     pub redefined: FxHashSet<&'a [u8]>,
+    absolute: FxHashSet<&'a [u8]>,
 }
 
 impl<'a> NativeSymbols<'a> {
@@ -125,6 +126,9 @@ impl<'a> NativeSymbols<'a> {
                     self.references.insert(name);
                 }
                 continue;
+            }
+            if symbol.is_abs() {
+                self.absolute.insert(name);
             }
             let summary = if symbol.is_undef() {
                 if symbol.binding() == STB_WEAK {
@@ -517,6 +521,12 @@ fn resolve_one(
     }
     let name = symbol.name.as_slice();
     let winner = winners.get(name).copied();
+    if options.lld
+        && matches!(symbol.kind, LDPK_UNDEF | LDPK_WEAKUNDEF)
+        && (native.redefined.contains(name) || native.absolute.contains(name))
+    {
+        return LDPR_UNDEF;
+    }
     match symbol.kind {
         LDPK_UNDEF | LDPK_WEAKUNDEF => match winner {
             Some(Winner::Native) => LDPR_RESOLVED_EXEC,

@@ -70,6 +70,8 @@ pub trait Env {
     /// Require existence only for evaluated operands, preserving forward references.
     fn section_exists(&self, name: &[u8]) -> bool;
     fn section_lma(&self, name: &[u8]) -> Option<u64>;
+    fn section_has_at(&self, name: &[u8]) -> bool;
+    fn section_vma_processed(&self, name: &[u8]) -> bool;
     fn region(&self, name: &[u8]) -> Option<(u64, u64)>;
     fn region_origin(&self, name: &[u8]) -> Option<u64>;
     fn region_length(&self, name: &[u8]) -> Option<u64>;
@@ -157,6 +159,12 @@ pub trait BaseEnv {
     }
     fn section_lma(&self, name: &[u8]) -> Option<u64> {
         BaseEnv::section(self, name).map(|(addr, _)| addr)
+    }
+    fn section_has_at(&self, _name: &[u8]) -> bool {
+        false
+    }
+    fn section_vma_processed(&self, _name: &[u8]) -> bool {
+        true
     }
     fn region(&self, _name: &[u8]) -> Option<(u64, u64)> {
         None
@@ -266,6 +274,12 @@ impl<T: BaseEnv> Env for T {
     #[inline]
     fn section_lma(&self, name: &[u8]) -> Option<u64> {
         BaseEnv::section_lma(self, name)
+    }
+    fn section_has_at(&self, name: &[u8]) -> bool {
+        BaseEnv::section_has_at(self, name)
+    }
+    fn section_vma_processed(&self, name: &[u8]) -> bool {
+        BaseEnv::section_vma_processed(self, name)
     }
     #[inline]
     fn region(&self, name: &[u8]) -> Option<(u64, u64)> {

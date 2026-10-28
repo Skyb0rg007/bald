@@ -1,0 +1,66 @@
+//! COFF's IR weak definitions replace native weak externals before codegen.
+use anyhow::Result;
+use bald_coff::CoffObject;
+use bald_coff_types::{
+    IMAGE_SYM_CLASS_EXTERNAL, IMAGE_SYM_CLASS_STATIC, IMAGE_SYM_CLASS_WEAK_EXTERNAL, SymbolId,
+};
+use rustc_hash::{FxHashMap, FxHashSet};
+
+#[derive(Default)]
+pub struct Selection {
+    losers: FxHashMap<usize, Vec<(usize, usize)>>,
+}
+impl Selection {
+    pub fn apply(&mut self, object: &mut CoffObject<'_>) {
+        if let Some(losers) = self.losers.get(&(object.data.as_ptr() as usize)) {
+            for &(alias, target) in losers {
+                object.symbols[alias].storage_class = IMAGE_SYM_CLASS_EXTERNAL;
+                object.symbols[alias].section_number = 0;
+                object.symbols[alias].value = 0;
+                object.symbols[target].storage_class = IMAGE_SYM_CLASS_STATIC;
+            }
+        }
+    }
+    pub fn select(
+        &mut self,
+        native: &[&CoffObject<'_>],
+        weak: &[FxHashSet<Vec<u8>>],
+    ) -> Result<Vec<(usize, Vec<u8>)>> {
+        self.losers.clear();
+        let names: FxHashSet<_> = weak
+            .iter()
+            .flat_map(|names| names.iter().map(Vec::as_slice))
+            .collect();
+        let mut strong = FxHashSet::default();
+        for object in native {
+            for (index, symbol) in object.symbols.iter().enumerate() {
+                let name = object.symbol_name(symbol);
+                if !names.contains(name) {
+                    continue;
+                }
+                if symbol.storage_class == IMAGE_SYM_CLASS_EXTERNAL && symbol.section_number > 0 {
+                    strong.insert(name);
+                } else if symbol.storage_class == IMAGE_SYM_CLASS_WEAK_EXTERNAL
+                    && let Some((target, _)) =
+                        object.weak_external(SymbolId::from_usize_unchecked(index))
+                    && object.symbols[target.index()].section_number > 0
+                {
+                    self.losers
+                        .entry(object.data.as_ptr() as usize)
+                        .or_default()
+                        .push((index, target.index()));
+                }
+            }
+        }
+        Ok(weak
+            .iter()
+            .enumerate()
+            .flat_map(|(module, names)| {
+                names
+                    .iter()
+                    .filter(|name| strong.contains(name.as_slice()))
+                    .map(move |name| (module, [b"\0".as_slice(), name].concat()))
+            })
+            .collect())
+    }
+}

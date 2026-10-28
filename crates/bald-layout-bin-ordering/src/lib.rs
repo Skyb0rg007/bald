@@ -500,10 +500,10 @@ pub fn apply_link_order(
     diagnostics: &bald_args_diagnostics::Diagnostics,
     files: &[FileRef],
     deletions: &Deletions,
-    (link_order_inputs, plans): (&[InputSectionId], &[ScriptSecPlan]),
+    (link_order_inputs, plans): (&[InputSectionId], &mut [ScriptSecPlan]),
     outsecs: &mut OutSecs,
     placements: &mut [&mut [Placement]],
-    incremental: bool,
+    (incremental, lld): (bool, bool),
 ) -> Vec<LinkOrderTarget> {
     // SHF_LINK_ORDER: the flag says this section's place in the output
     // must follow the place of the section its sh_link names. That is how
@@ -579,21 +579,32 @@ pub fn apply_link_order(
             })
             .collect();
         for out_idx in outs {
-            let contribs = by_out.remove(&out_idx).unwrap();
+            let mut contribs = by_out.remove(&out_idx).unwrap();
             let name = String::from_utf8_lossy(&outsecs.secs[out_idx].name).into_owned();
             if total[&out_idx] != contribs.len() {
-                diagnostics.warn(format_args!(
-                    "{name}: mixes SHF_LINK_ORDER sections with ordinary ones; \
-                     leaving the input order alone"
-                ));
-                continue;
+                // Mixed outputs are rare: keep the ordinary hot path's
+                // compact recorded list, and gather all pieces only here.
+                contribs = placements
+                    .iter()
+                    .enumerate()
+                    .flat_map(|(fi, rows)| {
+                        rows.iter().enumerate().filter_map(move |(si, row)| {
+                            (row.out_sec.output_section() == Some(out_idx))
+                                .then_some(InputSectionId::from_usize_unchecked(fi, si))
+                        })
+                    })
+                    .collect();
             }
             // Where the section this one describes ended up. A target that
             // was dropped sorts last, as ld leaves such an entry at the end
             // rather than dropping the description with it.
             let target_of = |section: InputSectionId| -> Option<(OutputSectionId, u64)> {
                 let obj = &files[section.file().index()];
-                let link = obj.sections[section.section().index()].sh_link as usize;
+                let header = &obj.sections[section.section().index()];
+                if header.sh_flags & bald_elf_types::SHF_LINK_ORDER == 0 || header.sh_link == 0 {
+                    return None;
+                }
+                let link = header.sh_link as usize;
                 let p = placements[section.file().index()].get(link)?;
                 let target = InputSectionId::from_usize_unchecked(section.file().index(), link);
                 let offset = planned.get(&target).copied().unwrap_or(p.offset);
@@ -633,7 +644,34 @@ pub fn apply_link_order(
                     target: t,
                 });
             }
-            keyed.par_sort_unstable();
+            keyed.par_sort_unstable_by_key(|&(unlinked, target, section)| {
+                (if lld { unlinked } else { !unlinked }, target, section)
+            });
+            // Replay must see the same order within every script wildcard.
+            if let Some(plan) = plans.iter_mut().find(|p| p.out_sec == out_idx) {
+                let ranks: FxHashMap<_, _> = keyed
+                    .iter()
+                    .enumerate()
+                    .map(|(rank, key)| (key.2, rank))
+                    .collect();
+                for group in &mut plan.order_groups {
+                    let range = group.range_mut().clone();
+                    let positions: Vec<_> = range
+                        .filter(|&i| matches!(plan.items[i], ScriptItem::Input { .. }))
+                        .collect();
+                    let mut items: Vec<_> =
+                        positions.iter().map(|&i| plan.items[i].clone()).collect();
+                    items.sort_by_key(|item| match item {
+                        ScriptItem::Input { section, .. } => {
+                            ranks.get(section).copied().unwrap_or(usize::MAX)
+                        }
+                        _ => usize::MAX,
+                    });
+                    for (at, item) in positions.into_iter().zip(items) {
+                        plan.items[at] = item;
+                    }
+                }
+            }
             // `lay_out`, with each section's (cold) header read in parallel.
             let output_name = &outsecs.secs[out_idx].name;
             let geometry: Vec<(u64, u64)> = keyed
@@ -674,7 +712,6 @@ fn shuffle<T>(list: &mut [T], seed: u64, output_section: OutputSectionId) {
         list.swap(i, j);
     }
 }
-
 
 fn place_ranked(
     wanted: &[InputSectionId],

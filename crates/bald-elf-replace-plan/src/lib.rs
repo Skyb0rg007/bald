@@ -33,11 +33,9 @@ pub struct Old {
     /// Its loaded sections: address, size, executable.
     pub ranges: Vec<(u64, u64, bool)>,
     pub globals: FxHashMap<Vec<u8>, Pinned>,
-    /// Its `.debug_info` and `.debug_aranges` contributions: section,
-    /// offset in it, size.
+    /// Its .debug_info/.debug_aranges contributions: (section, offset, size).
     pub debug: Vec<(Vec<u8>, u64, u64)>,
-    /// For an object the relink did not change, where each of its sections
-    /// the image has is. A patch only adds sections to such an object.
+    /// Unchanged objects' existing sections; patches only add sections to them.
     pub present: Option<FxHashMap<usize, u64>>,
 }
 
@@ -162,8 +160,7 @@ pub fn plan(
     areas: &mut Areas,
     options: &Options,
 ) -> Result<Plan, String> {
-    // A full link reads unwind records from sections named after
-    // `.eh_frame` too; a patch knows only `.eh_frame` itself.
+    // Patches recognize only exact .eh_frame, unlike full links.
     for (object, old) in objects {
         if old.present.is_none() {
             image.check_metadata(&object.elf)?;
@@ -206,8 +203,7 @@ pub fn plan(
         }
     }
     let names = names_of(objects);
-    // A name several objects define binds to one of them, which the image
-    // does not record: a changed object defining or using it links in full.
+    // Multiple providers require a full link: the image does not record the winner.
     let mut image_globals = FxHashMap::default();
     for (name, symbol) in image.globals(&names) {
         let symbol = symbol
@@ -216,8 +212,7 @@ pub fn plan(
     }
     let imports = image.imports(&names);
     let exports = image.exports(&names);
-    // An image that exports a changed object's names would export its new
-    // ones too, which needs a full link's dynamic symbols.
+    // Changed exported names require a full dynamic-symbol rebuild.
     for (object, old) in objects {
         if !old.globals.keys().any(|name| exports.contains(name)) {
             continue;
@@ -319,7 +314,7 @@ pub fn plan(
             &pinned,
             &elsewhere,
             &mut claimed,
-            (&image_globals, &imports),
+            (&image_globals, &imports, &image.elf),
             &in_old,
         )?);
     }
@@ -387,8 +382,7 @@ fn ignored(object: &Object<'_>, index: usize) -> bool {
         || (section.kind == SHT_NOTE && object.section_name(index) == b".note.gnu.property")
 }
 
-/// What a changed object defines: the pinned names in each section, and
-/// each global it provides (section, value, function).
+/// Pinned section names and provided globals (section, value, function).
 struct Definitions {
     pinned_in: Vec<Vec<(u64, Pinned)>>,
     defined: FxHashMap<Vec<u8>, (usize, u64, bool, u64)>,
@@ -397,6 +391,7 @@ struct Definitions {
 type ImageNames<'m> = (
     &'m FxHashMap<Vec<u8>, bald_elf_replace_elf::Symbol>,
     &'m FxHashMap<Vec<u8>, bald_elf_replace_image::Import>,
+    &'m bald_elf_replace_elf::Elf<'m>,
 );
 
 fn definitions_of<'o>(
@@ -405,7 +400,7 @@ fn definitions_of<'o>(
     pinned: &FxHashMap<Vec<u8>, Pinned>,
     elsewhere: &dyn Fn(&[u8]) -> bool,
     claimed: &mut FxHashSet<&'o [u8]>,
-    (image_globals, imports): ImageNames<'_>,
+    (image_globals, imports, output): ImageNames<'_>,
     in_old: &dyn Fn(u64) -> bool,
 ) -> Result<Definitions, String> {
     // The globals each section defines that something may already use.
@@ -423,8 +418,7 @@ fn definitions_of<'o>(
             continue;
         }
         let name = object.symbol_name(i);
-        // What the image has of an unchanged object is as it was: its own
-        // where the image's name is there.
+        // Unchanged objects keep the image's existing definitions.
         if let Some(&base) = present.and_then(|p| p.get(&section)) {
             let at = base.wrapping_add(symbol.value);
             if image_globals.get(name).is_none_or(|g| g.value == at) && claimed.insert(name) {
@@ -461,8 +455,27 @@ fn definitions_of<'o>(
                         other.value
                     ));
                 }
-                if other.binding() == STB_WEAK {
-                    return Err("a new weak definition may change input-order resolution".into());
+                // Input order selects weak copies; COMDAT copies share one definition.
+                let grouped = (object.groups.iter())
+                    .any(|group| group.comdat && group.members.contains(&section));
+                // So are identical copies, as rustc gives each codegen unit.
+                let identical = || {
+                    let mine = object.elf.bytes(section).and_then(|bytes| {
+                        let at = usize::try_from(symbol.value).ok()?;
+                        bytes.get(at..at.checked_add(usize::try_from(symbol.size).ok()?)?)
+                    });
+                    let theirs = (output.offset_of(other.value))
+                        .and_then(|at| bald_elf_replace_elf::span(output.data, at, other.size));
+                    symbol.size == other.size
+                        && mine.is_some()
+                        && mine == theirs
+                        && object.relocations_of(section).is_empty()
+                };
+                if other.binding() == STB_WEAK && !grouped && !identical() {
+                    return Err(format!(
+                        "a new weak definition of {} may change input-order resolution",
+                        String::from_utf8_lossy(name)
+                    ));
                 }
                 // A weak copy loses to the image's strong definition.
                 continue;
@@ -650,9 +663,7 @@ fn lay_out(
                 String::from_utf8_lossy(object.section_name(i))
             ));
         }
-        // The cache places every input section the full link copied, but
-        // not zero-filled data: there a second copy would be another
-        // variable. Copied data the image lacks, the full link dropped.
+        // Cache copied input sections, excluding zero-filled duplicates and dropped data.
         let zeroed = section.kind == SHT_NOBITS || object.section_name(i).starts_with(b".bss");
         if old.present.is_some() && section.flags & SHF_WRITE != 0 && zeroed {
             return Err(format!(

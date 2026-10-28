@@ -1,10 +1,7 @@
 use anyhow::Result;
 use bald_output_apply_util::{check_i32, pc32_value, write32_at_off, write64_at_off};
-
 use bald_input_types::{InputSymbolId, SymbolId};
-
 use crate::{ApplyInput, preemptible_plt_target, reloc_err};
-
 #[derive(Clone, Copy)]
 pub(crate) enum Kind {
     Absolute64,
@@ -19,7 +16,6 @@ pub(crate) enum Kind {
     Size32,
     Size64,
 }
-
 #[inline(always)]
 pub(crate) fn apply(dst: &mut [u8], input: ApplyInput<'_, '_>, kind: Kind) -> Result<()> {
     let ApplyInput {
@@ -176,7 +172,6 @@ pub(crate) fn apply(dst: &mut [u8], input: ApplyInput<'_, '_>, kind: Kind) -> Re
     }
     Ok(())
 }
-
 /// The symbol's size, unless a dynamic record supplies it at load time.
 /// The call takes the pieces, not `input`: passing that would make every
 /// relocation of the loop build it in memory.

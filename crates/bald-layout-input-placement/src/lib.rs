@@ -4,6 +4,7 @@ use bald_elf_types::{EM_ARM, SHF_LINK_ORDER};
 use bald_input_types::ObjectFile;
 use bald_script_sections::{Command, Place, Sections};
 
+#[inline(always)]
 pub fn place<'a, const COMMON: bool>(
     script: Option<&'a Sections>,
     obj: &ObjectFile<'_>,

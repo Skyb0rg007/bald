@@ -332,9 +332,18 @@ impl Shelf<'_, '_> {
         let mut facts = dso::Facts::default();
         let notes = DecodedCacheNotes::decode(self.loaded.notes, self.loaded.notes_off)
             .ok_or("the DSO input manifest is unreadable")?;
-        for note in notes.into_notes() {
-            let file = std::fs::File::open(note.path)
-                .map_err(|_| format!("{} is unreadable", note.path))?;
+        // An input rustc renamed is where it is now; a codegen unit that
+        // went is no input.
+        let renamed: FxHashMap<&str, &str> = (self.changes.cache.rename.iter())
+            .flat_map(|rename| &rename.renamed)
+            .map(|(cached, now)| (cached.as_str(), now.as_str()))
+            .collect();
+        let gone: FxHashSet<&str> = (self.changes.churn.iter())
+            .flat_map(|c| c.removed.iter().map(String::as_str))
+            .collect();
+        for note in notes.into_notes().filter(|note| !gone.contains(note.path)) {
+            let path = renamed.get(note.path).copied().unwrap_or(note.path);
+            let file = std::fs::File::open(path).map_err(|_| format!("{path} is unreadable"))?;
             // SAFETY: the unchanged-input proof checked this mapping's file.
             let map =
                 unsafe { memmap2::Mmap::map(&file) }.map_err(|_| "a DSO input cannot be mapped")?;
@@ -366,18 +375,28 @@ impl Shelf<'_, '_> {
         changed: &[bald_elf_replace::Changed<'_>],
     ) -> Result<(), String> {
         let mut risky = FxHashSet::default();
+        let entries: FxHashMap<String, _> = (self.loaded.index.iter())
+            .filter_map(|(key, entry)| {
+                Some((
+                    bald_elf_replace_old::stable(std::str::from_utf8(key).ok()?),
+                    entry,
+                ))
+            })
+            .collect();
         for c in changed.iter().filter(|c| c.old.present.is_none()) {
-            let entry = self
-                .loaded
-                .index
-                .iter()
-                .find(|(key, _)| {
-                    std::str::from_utf8(key)
-                        .ok()
-                        .is_some_and(|key| bald_elf_replace_old::stable(key) == c.key)
-                })
-                .map(|(_, entry)| entry)
-                .ok_or("an archive selection has no previous name record")?;
+            // A new object (a codegen unit or member that came) made no
+            // demands before.
+            let new = c.old.ranges.is_empty() && c.old.globals.is_empty();
+            let placed = self
+                .state
+                .and_then(|s| s.objects.iter().find(|o| o.key == c.key));
+            let entry = entries.get(&c.key);
+            if placed.is_none() && entry.is_none() {
+                if new {
+                    continue;
+                }
+                return Err("an archive selection has no previous name record".into());
+            }
             let unchanged: FxHashSet<_> = c
                 .old
                 .globals
@@ -396,22 +415,27 @@ impl Shelf<'_, '_> {
                         }),
                 )
                 .collect();
-            if let Some(old) = self
-                .state
-                .and_then(|s| s.objects.iter().find(|o| o.key == c.key))
-            {
+            if let Some(old) = placed {
                 risky.extend(
                     old.undefined
                         .iter()
                         .map(|n| bald_input_name::name_confirm(self.keys, n))
                         .filter(|hash| !unchanged.contains(hash)),
                 );
-            } else {
+            } else if let Some(entry) = entry {
+                // A name the object defines in a group it had before was a
+                // definition then too, not a demand.
+                let grouped: FxHashSet<u64> = entry.sig.iter().map(|m| m.c).collect();
+                let defines: FxHashSet<u64> = (c.object.symbols.iter().enumerate())
+                    .filter(|(_, s)| s.binding() != STB_LOCAL && s.in_section())
+                    .map(|(i, _)| bald_input_name::name_confirm(self.keys, c.object.symbol_name(i)))
+                    .filter(|hash| grouped.contains(hash))
+                    .collect();
                 risky.extend(
                     entry
                         .meta
                         .iter()
-                        .filter(|m| !unchanged.contains(&m.c))
+                        .filter(|m| !unchanged.contains(&m.c) && !defines.contains(&m.c))
                         .map(|m| m.c),
                 );
             }

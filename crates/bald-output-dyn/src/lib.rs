@@ -120,7 +120,7 @@ pub fn write_dynamic<'link>(
             got_addr: if layout.arch.is_ppc64() {
                 resolution
                     .lookup(b".TOC.")
-                    .and_then(|g| g.value.get())
+                    .and_then(|g| g.value())
                     .map_or(layout.got_addr, |toc| toc.wrapping_sub(0x8000))
             } else {
                 layout.got_addr

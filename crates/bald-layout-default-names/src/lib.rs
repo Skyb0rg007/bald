@@ -5,6 +5,7 @@ fn section_prefix(name: &[u8], prefix: &[u8]) -> bool {
 }
 #[inline(always)]
 pub fn output_name<'link>(name: &'link [u8]) -> &'link [u8] {
+    if name == b"LARGE_COMMON" { return b".lbss"; }
     // Dispatch on the first byte after '.'. Within a bucket order matters: `.data.rel.ro` must precede `.data` because both match `.data.rel.ro.*`.
     let canonical: Option<&'link [u8]> = match name.get(1) {
         Some(b't') => {

@@ -354,9 +354,10 @@ fn build_object_symbols<'a, 'link, const CURSOR: bool>(
         )
     {
         let global = context.resolution.file_globals[file_index][0];
-        let value = context.resolution.globals[global.index()].value;
+        let global = &context.resolution.globals[global.index()];
+        let value = global.value;
         // Nonzero ordinary globals take none of the merge/TLS/discard flags.
-        if value.get().is_some_and(|value| value != 0) {
+        if global.value().is_some_and(|value| value != 0) {
             let mut file_value = SymbolValue::ZERO;
             let mut flag = MaybeUninit::uninit();
             let record = file_local
@@ -576,7 +577,7 @@ fn build_object_symbols<'a, 'link, const CURSOR: bool>(
         let global = &context.resolution.globals[global_index.index()];
         values[index] = global.value;
         // A surviving definition at address zero is not a discarded target.
-        let discarded = global.value.get() == Some(0)
+        let discarded = global.value() == Some(0)
             && discarded_global(context, object, file_index, index, global.def);
         symbol_flags[index].write(
             (u8::from(
@@ -584,7 +585,11 @@ fn build_object_symbols<'a, 'link, const CURSOR: bool>(
                     && placed.is_some_and(|(_, placement)| placement.out_sec == MERGE_SEC),
             ) * MERGE)
                 | (u8::from(discarded) * DISCARDED)
-                | (u8::from(symbol_type == STT_TLS) * TLS),
+                | (u8::from(symbol_type == STT_TLS) * TLS)
+                | (u8::from(matches!(
+                    global.def,
+                    bald_resolve_types::Definition::DeferredUndef
+                )) * bald_input_types::symbol_flags::DEFERRED),
         );
     }
     // SAFETY: each slot below local_count was initialized exactly

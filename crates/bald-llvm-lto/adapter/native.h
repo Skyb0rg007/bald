@@ -49,7 +49,8 @@ BALD_EXPORT uint32_t bald_lto_inputs_inspect(const Inputs *inputs, void *context
     for (const auto &s : files[i]->symbols())
       symbols[i].push_back({bytes(s.getName()), s.isCommon() ? s.getCommonSize() : 0,
           s.getComdatIndex(), uint32_t(s.isUndefined()) | (uint32_t(s.isWeak()) << 1) |
-          (uint32_t(s.isCommon()) << 2) | (uint32_t(s.isUsed()) << 3)});
+          (uint32_t(s.isCommon()) << 2) | (uint32_t(s.isUsed()) << 3) |
+          (uint32_t(Triple(files[i]->getTargetTriple()).isOSBinFormatCOFF()) << 4)});
     descriptors.push_back({{groups[i].data(), groups[i].size()}, {symbols[i].data(), symbols[i].size()}});
   }
   return inspect(context, descriptors.data(), descriptors.size());

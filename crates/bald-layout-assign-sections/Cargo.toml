@@ -8,6 +8,8 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-layout-orphan-diagnostics = { path = "../bald-layout-orphan-diagnostics" }
+bald-layout-script-phdr = { path = "../bald-layout-script-phdr" }
 bald-address-domains = { path = "../bald-address-domains" }
 bald-layout-unloaded = { path = "../bald-layout-unloaded" }
 bald-script-early = { path = "../bald-script-early" }

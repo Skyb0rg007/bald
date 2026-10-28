@@ -6,7 +6,7 @@ use bald_script_operators::{BinOp, ConstantKind};
 use bald_script_parse_state::{Parser, Result, ident_char, section_flag};
 use bald_script_sections::{DataCommand, Fill, InputSpec, InputSpecId, SecCommand};
 use bald_script_sort_kind::{FileSort, SortKind};
-/// Bound recursive parsing, folding and evaluation.
+use bald_symbol_pattern::Pattern;
 pub const MAX_EXPR_DEPTH: u32 = 256;
 pub enum AssignmentOrName {
     Assign(Assign),
@@ -322,7 +322,7 @@ impl<'a> ExprParser for Parser<'a> {
             }
             if self.peek() == Some(b'"') {
                 let bytes = self.quoted_bytes()?;
-                let pattern = bald_symbol_pattern::Pattern::parse_bytes(bytes, self.st.lld)?;
+                let pattern = Pattern::parse_section_bytes(bytes, self.st.lld)?;
                 spec.add_pattern(
                     pattern,
                     bald_script_parse_selectors::take_exclusions(&mut exclusions, self.st.lld),
@@ -376,7 +376,7 @@ impl<'a> ExprParser for Parser<'a> {
                             spec.add_common(exclusions);
                         } else {
                             spec.add_pattern(
-                                bald_symbol_pattern::Pattern::parse_bytes(&name, self.st.lld)?,
+                                Pattern::parse_section_bytes(&name, self.st.lld)?,
                                 exclusions,
                             );
                             *spec.pattern_sorts.last_mut().unwrap() =
@@ -401,7 +401,7 @@ impl<'a> ExprParser for Parser<'a> {
                 }
                 _ => {
                     spec.add_pattern(
-                        bald_symbol_pattern::Pattern::parse_bytes(w.as_bytes(), self.st.lld)?,
+                        Pattern::parse_section_bytes(w.as_bytes(), self.st.lld)?,
                         bald_script_parse_selectors::take_exclusions(&mut exclusions, self.st.lld),
                     );
                     pending_exclusion = false;

@@ -9,6 +9,7 @@ edition.workspace = true
 
 [dependencies]
 bald-layout-default-names = { path = "../bald-layout-default-names" }
+bald-layout-orphan-diagnostics = { path = "../bald-layout-orphan-diagnostics" }
 bald-sframe = { path = "../bald-sframe" }
 bald-args-elf = { path = "../bald-args-elf" }
 bald-elf-types = { path = "../bald-elf-types" }

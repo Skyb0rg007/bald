@@ -19,6 +19,7 @@ pub struct VeneerLayout<'view, 'link> {
     pub outsecs: &'view [OutputSection],
     pub placements: &'view [&'link mut [Placement]],
     pub values: &'view [&'link [SymbolValue]],
+    pub symbol_flags: &'view [&'link [u8]],
     /// A 32-bit ARM link, whose thunks also change state.
     pub arm: Option<bald_elf_arm::branch::BranchContext>,
     /// Resolution distinguishes defined address zero from a weak undefined call.
@@ -247,7 +248,10 @@ pub fn file_calls(
                             continue;
                         };
                         let sym = SymbolId::from_u32(rela.sym()).index();
-                        let Some(value) = values.get(sym).and_then(|value| value.get()) else {
+                        let Some(value) = values
+                            .get(sym)
+                            .and_then(|value| value.get(layout.symbol_flags[file_idx][sym]))
+                        else {
                             continue;
                         };
                         if let Some(callee) = ppc32.callee(file_idx, obj, rela, sym, value) {
@@ -320,7 +324,10 @@ pub fn file_calls(
                         });
                         continue;
                     };
-                    let Some(mut value) = values.get(sym).and_then(|value| value.get()) else {
+                    let Some(mut value) = values
+                        .get(sym)
+                        .and_then(|value| value.get(layout.symbol_flags[file_idx][sym]))
+                    else {
                         continue;
                     };
                     // An ignored strong LLD branch targets the next instruction,
@@ -443,12 +450,17 @@ pub fn aarch64_target(
 ) -> Option<u64> {
     if let Some(shared_plt) = layout.shared_plt
         && sym >= obj.first_global
-        && layout.values[file_idx].get(sym)?.get().is_some()
+        && layout.values[file_idx]
+            .get(sym)?
+            .get(layout.symbol_flags[file_idx][sym])
+            .is_some()
         && let Some(entry) = shared_plt.entry(layout.outsecs, file_idx, sym - obj.first_global)
     {
         return Some(entry.wrapping_add_signed(addend));
     }
-    let value = layout.values[file_idx].get(sym)?.get()?;
+    let value = layout.values[file_idx]
+        .get(sym)?
+        .get(layout.symbol_flags[file_idx][sym])?;
     if value == 0
         && sym >= obj.first_global
         && obj.sections.get(section)?.sh_flags & SHF_EXECINSTR != 0

@@ -1,24 +1,16 @@
 //! Which symbols a script assigns outside SECTIONS keep their value when
 //! the image moves.
 //!
-//! In position-independent output a pointer to such a symbol needs a
-//! RELATIVE relocation exactly when the symbol's value depends on where the
-//! image is: `x = dv;` and `x = dv + 8;` do, `x = 0x5000;`, `x = dv - dv;`
-//! and `x = SIZEOF(.data);` do not. Relocation scanning has to know which
-//! before any address exists, so each expression is evaluated twice here,
-//! with every address standing in at two bases a fixed distance apart: a
-//! value that does not change between them is fixed. (GNU ld marks
-//! `x = dv + 8;` absolute in the symbol table too, as bald does, but then
-//! leaves a pointer to it unrelocated, which is wrong once the image is
-//! loaded anywhere but its link-time address; lld relocates it.) An
-//! expression both make absolute, `ABSOLUTE(_start)` or `_start * 2`, is
-//! fixed whatever the probes say.
+//! GNU PIC relocations follow the evaluator's section provenance. LLD also
+//! preserves movable aliases through arithmetic. Independently track expressions
+//! whose numeric values stay fixed when addresses move, for relaxation planning.
 //! `--defsym name=expr` is such an assignment.
 
 use bald_input_types::FileRef;
 use bald_resolve_types::{Definition, Resolution};
-use bald_script_env::BaseEnv;
+use bald_script_env::{BaseEnv, SectionRef};
 use bald_script_expr::Expr;
+use bald_script_expr::eval::SymbolSection;
 use bald_script_sections::{Command, SecCommand, Sections};
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::cell::{Cell, RefCell};
@@ -31,11 +23,16 @@ const SHIFT: u64 = 0x1_0000_0000;
 
 /// The globals a script's assignments give a value that does not
 /// move with the image, ascending.
+pub struct AssignmentKinds {
+    pub absolute: Vec<bald_input_types::GlobalId>,
+    pub fixed: Vec<bald_input_types::GlobalId>,
+}
 pub fn absolute_assignments(
     script: &Sections,
     files: &[FileRef<'_>],
     resolution: &Resolution<'_>,
-) -> Vec<bald_input_types::GlobalId> {
+    lld: bool,
+) -> AssignmentKinds {
     // The last assignment to a name is the one that counts.
     let effective: FxHashSet<_> = script
         .effective_assignments()
@@ -107,55 +104,64 @@ pub fn absolute_assignments(
         low.value(index);
         high.value(index);
     }
-    let mut absolute: Vec<_> = (assigned.keys())
-        .filter(|name| !script.default_overrides(name))
-        .filter(|name| {
-            !rejected.contains(**name)
-                || matches!(
-                    bald_script_expr::eval::eval_in_section(
-                        assigned[*name],
-                        &At {
-                            probe: &low,
-                            index: usize::MAX
-                        },
-                        Some(&bald_script_env::SectionRef::Undefined)
-                    ),
-                    Ok((_, bald_script_expr::eval::SymbolSection::Absolute))
-                )
-        })
-        .filter(|name| {
-            let index = *history[*name].last().unwrap();
-            // Inside an output section ld keeps a number section-relative,
-            // so only a top-level expression is judged by its form.
-            (nodes[index].1.is_none() && absolute_result(nodes[index].0))
-                || low
-                    .value(index)
-                    .is_some_and(|v| Some(v) == high.value(index))
-        })
-        .filter_map(|name| resolution.lookup_idx(name))
-        .filter(|g| matches!(resolution.globals[g.index()].def, Definition::LinkerDefined))
-        .collect();
-    if !absolute.is_empty() && !resolution.linker_aliases.is_empty() {
-        let mut fixed: FxHashSet<_> = absolute.iter().copied().collect();
-        // Resolution records targets before their dependent aliases. Keep
-        // that linear order so even a long chain inherits fixedness without
-        // another expression walk or recursion.
-        for &(alias, target) in &resolution.linker_aliases {
-            // An implicit script may assign the alias itself. Its evaluated
-            // assignment takes precedence, just as it does during layout.
-            if !assigned.contains_key(alias)
-                && resolution
-                    .lookup_idx(target)
-                    .is_some_and(|id| fixed.contains(&id))
-                && let Some(id) = resolution.lookup_idx(alias)
-                && fixed.insert(id)
-            {
-                absolute.push(id);
+    let classify = |fixed: bool| {
+        let mut absolute: Vec<_> = (assigned.keys())
+            .filter(|name| !script.default_overrides(name))
+            .filter(|name| {
+                !rejected.contains(**name)
+                    || matches!(
+                        bald_script_expr::eval::eval_in_section(
+                            assigned[*name],
+                            &At {
+                                probe: &low,
+                                index: usize::MAX
+                            },
+                            Some(&bald_script_env::SectionRef::Undefined)
+                        ),
+                        Ok((_, bald_script_expr::eval::SymbolSection::Absolute))
+                    )
+            })
+            .filter(|name| {
+                let index = *history[*name].last().unwrap();
+                // Inside an output section ld keeps a number section-relative,
+                // so only a top-level expression is judged by its form.
+                if !fixed && !lld {
+                    return matches!(low.section(index), Some(SymbolSection::Absolute));
+                }
+                (!fixed && nodes[index].1.is_none() && absolute_result(nodes[index].0))
+                    || low
+                        .value(index)
+                        .is_some_and(|v| Some(v) == high.value(index))
+            })
+            .filter_map(|name| resolution.lookup_idx(name))
+            .filter(|g| matches!(resolution.globals[g.index()].def, Definition::LinkerDefined))
+            .collect();
+        if !absolute.is_empty() && !resolution.linker_aliases.is_empty() {
+            let mut fixed: FxHashSet<_> = absolute.iter().copied().collect();
+            // Resolution records targets before their dependent aliases. Keep
+            // that linear order so even a long chain inherits fixedness without
+            // another expression walk or recursion.
+            for &(alias, target) in &resolution.linker_aliases {
+                // An implicit script may assign the alias itself. Its evaluated
+                // assignment takes precedence, just as it does during layout.
+                if !assigned.contains_key(alias)
+                    && resolution
+                        .lookup_idx(target)
+                        .is_some_and(|id| fixed.contains(&id))
+                    && let Some(id) = resolution.lookup_idx(alias)
+                    && fixed.insert(id)
+                {
+                    absolute.push(id);
+                }
             }
         }
+        absolute.sort_unstable();
+        absolute
+    };
+    AssignmentKinds {
+        absolute: classify(false),
+        fixed: classify(true),
     }
-    absolute.sort_unstable();
-    absolute
 }
 
 /// Is the expression's result absolute whatever its operands are, as both
@@ -199,6 +205,7 @@ fn absolute_result(expr: &Expr) -> bool {
     }
 }
 
+type ProbeValue = Option<Option<(u64, SymbolSection)>>;
 /// The link with every address at `base`.
 struct Probe<'a, 'link> {
     script: &'a Sections,
@@ -209,11 +216,29 @@ struct Probe<'a, 'link> {
     base: u64,
     /// Each assignment's value: None until visited, Some(None) while being
     /// evaluated or on error. Cycles remain conservatively movable.
-    values: RefCell<Vec<Option<Option<u64>>>>,
+    values: RefCell<Vec<ProbeValue>>,
     pending: Cell<Option<usize>>,
 }
 
 impl Probe<'_, '_> {
+    fn section(&self, index: usize) -> Option<SymbolSection> {
+        self.value(index)?;
+        self.values.borrow()[index]
+            .as_ref()?
+            .as_ref()
+            .map(|value| value.1.clone())
+    }
+    fn symbol_index(&self, name: &[u8], current: usize) -> Option<usize> {
+        let indices = self.history.get(name)?;
+        let before = indices.partition_point(|&index| index < current);
+        Some(
+            indices[if before == 0 {
+                indices.len() - 1
+            } else {
+                before - 1
+            }],
+        )
+    }
     fn definition_value(&self, definition: Definition) -> Option<u64> {
         match definition {
             Definition::Section(r) => {
@@ -235,7 +260,7 @@ impl Probe<'_, '_> {
     // only operands actually read (including conditional branches) are visited.
     fn read(&self, index: usize) -> Option<u64> {
         match self.values.borrow()[index] {
-            Some(value) => value,
+            Some(ref value) => value.as_ref().map(|value| value.0),
             None => {
                 if self.pending.get().is_none() {
                     self.pending.set(Some(index));
@@ -245,8 +270,8 @@ impl Probe<'_, '_> {
         }
     }
     fn value(&self, root: usize) -> Option<u64> {
-        if let Some(known) = self.values.borrow()[root] {
-            return known;
+        if let Some(ref known) = self.values.borrow()[root] {
+            return known.as_ref().map(|value| value.0);
         }
         self.values.borrow_mut()[root] = Some(None);
         let mut stack = Vec::new();
@@ -259,17 +284,17 @@ impl Probe<'_, '_> {
                 &At { probe: self, index },
                 section.map(bald_script_env::SectionRef::from).as_ref(),
             )
-            .ok()
-            .map(|(value, _)| value);
+            .ok();
             if let Some(dependency) = self.pending.take() {
                 self.values.borrow_mut()[dependency] = Some(None);
                 stack.push(index);
                 index = dependency;
             } else {
+                let number = value.as_ref().map(|value| value.0);
                 self.values.borrow_mut()[index] = Some(value);
                 match stack.pop() {
                     Some(parent) => index = parent,
-                    None => return value,
+                    None => return number,
                 }
             }
         }
@@ -315,6 +340,38 @@ impl BaseEnv for At<'_, '_, '_> {
         }
         self.probe
             .definition_value(self.probe.resolution.lookup(name)?.def)
+    }
+    fn symbol_section(&self, name: &[u8]) -> Option<SectionRef> {
+        if let Some(index) = self.probe.symbol_index(name, self.index) {
+            return match self.probe.values.borrow()[index]
+                .as_ref()?
+                .as_ref()?
+                .1
+                .clone()
+            {
+                SymbolSection::Absolute => None,
+                SymbolSection::Dot => Some(SectionRef::from(b".probe".as_slice())),
+                SymbolSection::DotIn(section)
+                | SymbolSection::Section(section)
+                | SymbolSection::BodyDot(section) => Some(section),
+            };
+        }
+        let global = self.probe.resolution.lookup(name)?;
+        match global.def {
+            Definition::Section(reference) => {
+                let object = self.probe.files[reference.file.index()];
+                let symbol = object.symbols[reference.sym.index()];
+                (!symbol.is_abs()).then(|| SectionRef::from(b".probe".as_slice()))
+            }
+            Definition::LinkerDefined | Definition::Common { .. } => {
+                Some(SectionRef::from(b".probe".as_slice()))
+            }
+            Definition::Absolute { .. }
+            | Definition::WeakUndef
+            | Definition::DeferredUndef
+            | Definition::Dynamic { .. }
+            | Definition::DiscardedCommon { .. } => None,
+        }
     }
     fn sane_expr(&self) -> bool {
         self.probe.script.sane_expr()

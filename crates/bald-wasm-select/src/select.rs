@@ -36,7 +36,7 @@ pub fn select_comdats<'a>(
         }
         o.discarded_tags.fill(false);
         for group in &o.comdats {
-            let discard = !selected.insert(group.name);
+            let discard = o.rejected_comdats.contains(group.name) || !selected.insert(group.name);
             for &(kind, index) in &group.entries {
                 match kind {
                     0 => o.data[index as usize].discarded = discard,

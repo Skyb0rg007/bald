@@ -51,6 +51,7 @@ pub fn bind(
             SelectionOptions {
                 undefined_glob: &[],
                 require_defined: &[],
+                gc_sections: false,
                 order: InputOrder {
                     positional: true,
                     file_positions,

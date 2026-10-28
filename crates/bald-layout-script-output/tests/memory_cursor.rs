@@ -15,7 +15,11 @@ fn fixture(lld: bool) -> (Sections, Vec<OutputSection>, Vec<ScriptDataSite>) {
         Expr::Length("R".into()),
         Expr::Origin("S".into()),
         Expr::Length("S".into()),
-        Expr::Dot,
+        if lld {
+            Expr::Align(None, Box::new(Expr::Num(1)))
+        } else {
+            Expr::Dot
+        },
     ];
     let declaration = bald_script_sections::OutputSection {
         name: ".data".into(),

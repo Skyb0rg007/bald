@@ -125,7 +125,6 @@ impl Section<'_, '_> {
     pub(crate) fn check_hi(&self, rtype: u32, sym: usize, v: i64) -> Result<()> {
         self.check(rtype, sym, v, i64::from(i32::MIN)..=i64::from(i32::MAX))
     }
-
     #[inline]
     pub(crate) fn check_ha(&self, rtype: u32, sym: usize, v: i64) -> Result<()> {
         self.check_biased(
@@ -136,7 +135,6 @@ impl Section<'_, '_> {
             i64::from(i32::MIN)..=i64::from(i32::MAX),
         )
     }
-
     fn global(&self, sym: usize) -> Option<bald_input_types::GlobalId> {
         (sym >= self.obj.first_global).then(|| {
             self.resolution.file_globals[self.job.section.file().index()]
@@ -151,6 +149,19 @@ impl Section<'_, '_> {
 
     fn interposable(&self, sym: usize) -> bool {
         self.flags(sym) & GF_INTERPOSABLE != 0
+    }
+
+    fn tpoff(&self, rela: &Rela, sym: usize, gnu_le: bool) -> Result<i64> {
+        let value = self.value_of(rela, sym)?;
+        let id = InputSymbolId::new(self.job.section.file(), SymbolId::from_usize_unchecked(sym));
+        let zero = (self.layout.lld || gnu_le)
+            && value == rela.r_addend
+            && self.layout.weak_tls(self.obj, self.resolution, id);
+        Ok(if zero {
+            rela.r_addend
+        } else {
+            value.wrapping_sub(self.tp)
+        })
     }
 
     fn value_of(&self, rela: &Rela, sym: usize) -> Result<i64> {
@@ -183,7 +194,8 @@ impl Section<'_, '_> {
                 .map_err(|e| anyhow::anyhow!("{}: {e}", self.obj.name))?;
             return Ok((base + mapped) as i64);
         }
-        let Some(value) = self.layout.values[file][sym].get() else {
+        let Some(value) = self.layout.values[file][sym].get(self.layout.symbol_flags[file][sym])
+        else {
             bail!(
                 "{}: undefined symbol {}",
                 self.obj.name,
@@ -288,7 +300,7 @@ fn apply_in<'link, A: Abi>(
         dtp: (layout.tls_vaddr + DTP_OFFSET) as i64,
         calls: Calls::new(
             resolution,
-            layout.values,
+            (layout.values, layout.symbol_flags),
             layout.global_flags,
             layout.shared,
             layout.outsecs,
@@ -368,7 +380,7 @@ fn apply_in<'link, A: Abi>(
                 write64::<A>(dst, off, v);
             }
             R_PPC64_TPREL64 => {
-                let v = s.value_of(rela, sym)?.wrapping_sub(s.tp);
+                let v = s.tpoff(rela, sym, true)?;
                 write64::<A>(dst, off, v);
             }
             R_PPC64_DTPMOD64 => write64::<A>(dst, off, 1),
@@ -454,7 +466,7 @@ fn apply_in<'link, A: Abi>(
                 put34::<A>(&s, dst, off, v.wrapping_sub(p), rtype, sym)?;
             }
             R_PPC64_TPREL34 => {
-                let v = s.value_of(rela, sym)?.wrapping_sub(s.tp);
+                let v = s.tpoff(rela, sym, true)?;
                 put34::<A>(&s, dst, off, v, rtype, sym)?;
             }
             R_PPC64_DTPREL34 => {
@@ -559,7 +571,7 @@ fn apply_in<'link, A: Abi>(
                     | R_PPC64_TPREL16_HIGHER
                     | R_PPC64_TPREL16_HIGHERA
                     | R_PPC64_TPREL16_HIGHEST
-                    | R_PPC64_TPREL16_HIGHESTA => s.value_of(rela, sym)?.wrapping_sub(s.tp),
+                    | R_PPC64_TPREL16_HIGHESTA => s.tpoff(rela, sym, true)?,
                     R_PPC64_DTPREL16
                     | R_PPC64_DTPREL16_LO
                     | R_PPC64_DTPREL16_HI

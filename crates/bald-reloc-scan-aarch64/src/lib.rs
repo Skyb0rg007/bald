@@ -401,6 +401,9 @@ impl RelocScan for Aarch64<'_> {
             // stay interposable (LD_PRELOAD, operator-new replacement).
             R_AARCH64_JUMP26 | R_AARCH64_CALL26 | R_AARCH64_CONDBR19 | R_AARCH64_TSTBR14
             | R_AARCH64_PLT32 => {
+                if s.cx.common.lld {
+                    s.not_absolute(rtype_name)?;
+                }
                 out.call(s);
             }
             // GOT-relative: the code loads the symbol's address from a

@@ -6,7 +6,7 @@ use bald_elf_types::{
     R_X86_64_PC32, R_X86_64_PC64, R_X86_64_PLT32, R_X86_64_REX_GOTPCRELX, R_X86_64_SIZE32,
     R_X86_64_SIZE64,
 };
-use bald_reloc_scan::{GotUse, classify_gotpcrel};
+use bald_x86_got_relax::{GotUse, classify_gotpcrel};
 
 /// What a relocation's symbol resolves to in the patched image.
 #[derive(Clone, Copy, Debug, Default)]
@@ -80,7 +80,20 @@ fn relaxed(
     {
         return GotUse::Slot;
     }
-    classify_gotpcrel(kind, section, offset, addend, executable)
+    let form = classify_gotpcrel(kind, section, offset, addend, executable);
+    if form == GotUse::RelaxAluToImmediate
+        && bald_x86_got_relax::gotpcrel_reach(
+            form,
+            context.pie,
+            target.absolute,
+            (target.address as i64, addend, 0),
+            0,
+        ) != bald_x86_got_relax::GotReach::Immediate
+    {
+        GotUse::Slot
+    } else {
+        form
+    }
 }
 
 fn write32(section: &mut [u8], at: usize, value: u32) -> Result<(), String> {
@@ -180,9 +193,18 @@ pub fn apply(
         }
         R_X86_64_GOTPCREL | R_X86_64_GOTPCRELX | R_X86_64_REX_GOTPCRELX => {
             match relaxed(kind, section, offset, addend, target, executable, context) {
-                GotUse::RelaxMovToLea => {
+                GotUse::RelaxMovToLea | GotUse::RelaxMov32ToLea => {
                     *section.get_mut(at - 2).ok_or("bad GOT load")? = 0x8d;
                     write32(section, at, pc32(sap)?)?;
+                }
+                GotUse::RelaxAluToImmediate => {
+                    bald_x86_got_relax::rewrite_immediate(
+                        section,
+                        at,
+                        GotUse::RelaxAluToImmediate,
+                        false,
+                    );
+                    write32(section, at, s as u32)?;
                 }
                 GotUse::RelaxCallToDirect => {
                     // `addr32 call`, as GNU ld writes it.

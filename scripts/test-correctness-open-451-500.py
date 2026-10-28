@@ -67,16 +67,92 @@ class Cases(unittest.TestCase):
             raise AssertionError(f'unmapped RVA {rva:x}')
         export_rva = struct.unpack_from('<I', data, directory)[0]
         export_name = b''
+        exports = []
         if export_rva:
             name_rva = struct.unpack_from('<I', at_rva(export_rva), 12)[0]
             export_name = at_rva(name_rva).split(b'\0', 1)[0]
+            count = struct.unpack_from('<I', at_rva(export_rva), 24)[0]
+            names_rva = struct.unpack_from('<I', at_rva(export_rva), 32)[0]
+            for i in range(count):
+                name_rva = struct.unpack_from('<I', at_rva(names_rva), i * 4)[0]
+                exports.append(at_rva(name_rva).split(b'\0', 1)[0])
         return {'entry': struct.unpack_from('<I', data, optional + 16)[0],
                 'base': struct.unpack_from('<Q' if is64 else '<I', data, optional + (24 if is64 else 28))[0],
                 'subsystem': struct.unpack_from('<H', data, optional + 68)[0],
                 'dll_chars': struct.unpack_from('<H', data, optional + 70)[0],
                 'chars': struct.unpack_from('<H', data, pe + 22)[0],
                 'debug': struct.unpack_from('<II', data, directory + 6 * 8),
-                'export_name': export_name, 'sections': sections}
+                'export_name': export_name, 'exports': exports, 'sections': sections}
+
+    def test_f511_default_versions_match_exact_dynamic_exports(self):
+        obj = self.assemble('symver', '.text\n.globl sv_a,sv_b,_start\nsv_a: mov $1,%eax; ret\nsv_b: mov $2,%eax; ret\n.symver sv_a,sv@V0\n.symver sv_b,sv@@V1\n_start: ret\n')
+        for pattern in ['sv', 's*']:
+            listing = self.root / 'dynamic.list'
+            listing.write_text('{ ' + pattern + '; };')
+            rows = []
+            for reference in [False, True]:
+                path = self.link('elf', [obj], ['-pie', '--dynamic-list=' + str(listing)], reference=reference)
+                text = self.run_tool(['readelf', '--dyn-syms', '--wide', path]).stdout.decode()
+                rows.append([line.split()[-1] for line in text.splitlines() if len(line.split()) >= 8 and line.split()[-1] == 'sv'])
+            self.assertEqual(rows, [['sv'], ['sv']])
+
+    def test_f511_versioned_shared_exact_list_remains_preemptible(self):
+        obj = self.assemble('sharedver', '.text\n.type f2,@function\n.globl f2,get\n.symver f2,foo@@V2\nf2: mov $2,%eax; ret\nget: call foo@PLT; ret\n.section .note.GNU-stack,"",@progbits\n')
+        version = self.root / 'version.map'
+        version.write_text('V2 { global: foo; get; local: *; };')
+        listing = self.root / 'dynamic.list'
+        listing.write_text('{ foo; };')
+        source = self.root / 'consumer.c'
+        source.write_text('int foo(void){return 8;} extern int get(void); int main(void){return get()!=8;}')
+        for flag in ['--dynamic-list=' + str(listing), '--export-dynamic-symbol=foo']:
+            for reference in [False, True]:
+                path = self.link('elf', [obj], ['-shared', '-Bsymbolic-functions', '--version-script=' + str(version), flag], reference=reference)
+                consumer = self.root / 'consumer'
+                self.run_tool(['cc', source, path, '-Wl,-E', '-o', consumer])
+                result = self.run_tool([consumer], success=None)
+                self.assertEqual(result.returncode, 0, (flag, reference))
+
+    def test_f478_large_commons_allocate_and_merge_through_archives(self):
+        source = self.root / 'large.c'
+        source.write_text('int big[100]; void _start(void){big[3]=4; long code=big[0]||big[3]!=4; __asm__ volatile("syscall"::"a"(60L),"D"(code):"rcx","r11","memory"); __builtin_unreachable();}')
+        obj = self.root / 'large.o'
+        self.run_tool(['gcc', '-O1', '-mcmodel=medium', '-fcommon', '-mlarge-data-threshold=8', '-c', source, '-o', obj])
+        reference = self.assemble('ref', '.text\n.globl _start\n_start: lea big(%rip),%rax; ret\n')
+        data = self.root / 'data.s'
+        data.write_text('.largecomm big,400,32\n')
+        self.run_tool(['gcc', '-c', data, '-o', self.root / 'data.o'])
+        archive = self.root / 'large.a'
+        self.run_tool(['ar', 'rcs', archive, self.root / 'data.o'])
+        for objects in [[obj], [reference, archive]]:
+            for ref in [False, True]:
+                tool = '/usr/bin/ld' if ref else self.root / 'elf/ld'
+                output = self.root / 'large.out'
+                self.run_tool([tool, *objects, '-o', output])
+                sections = elf(output)['sections']
+                self.assertIn('.lbss', sections, (ref, objects, list(sections)))
+                section = sections['.lbss'][0]
+                self.assertGreaterEqual(section[5], 400)
+                self.assertNotEqual(section[2] & 0x10000000, 0, (ref, objects))
+                if objects == [obj]:
+                    self.run_tool([output])
+        common = self.assemble('common', '.comm big,8,8\n')
+        for ref in [False, True]:
+            tool = '/usr/bin/ld' if ref else self.root / 'elf/ld'
+            output = self.root / 'common.out'
+            self.run_tool([tool, reference, common, archive, '-o', output])
+            self.assertEqual(elf(output)['sections']['.bss'][0][5], 8)
+            self.assertNotIn('.lbss', elf(output)['sections'])
+        partial = self.link('elf', [self.root / 'data.o'], ['-r'], flavor='ld')
+        self.assertEqual(self.symbols(partial)[b'big'][2], 0xff02)
+        preserved = self.root / 'partial.o'
+        partial.rename(preserved)
+        partial = preserved
+        final = self.link('elf', [reference, partial], flavor='ld')
+        self.assertGreaterEqual(elf(final)['sections']['.lbss'][0][5], 400)
+        for ref in [False, True]:
+            output = self.link('elf', [obj], reference=ref)
+            self.assertEqual(self.symbols(output)[b'big'][0], 32)
+            self.assertEqual(self.symbols(output)[b'big'][2], 0xfff1)
 
     def test_f485_missing_pe_entry_is_an_error_in_exe_and_dll(self):
         obj = self.assemble('entry', '.text\n.globl other\nother: ret\n', 'x86_64-w64-mingw32')
@@ -323,6 +399,51 @@ class Cases(unittest.TestCase):
             script.write_text(f'V {{ global: extern "C++" {{ {pattern}; }}; local: *; }};')
             for flavor in ['ld', 'ld.lld']:
                 self.link('elf', [obj], ['-shared', '--version-script=' + str(script)], flavor=flavor, success=False)
+
+    def test_f487_mingw_lld_has_a_separate_option_table(self):
+        obj = self.assemble('entry', '.text\n.globl mainCRTStartup\nmainCRTStartup: ret\n', 'x86_64-w64-mingw32')
+        refused = ['--defsym=x=0', '--disable-large-address-aware', '-M', '--print-map', '--allow-shlib-undefined', '--no-isolation', '--no-bind', '--forceinteg', '--wdmdriver', '--exclude-libs=ALL', '--trace', '--trace-symbol=x', '--Bshareable', '--color-diagnostics=never', '--no-color-diagnostics', '--time-trace', '--add-stdcall-alias', '--plugin-opt=foo']
+        for flag in refused:
+            for reference in [False, True]:
+                self.link('pe', [obj], ['-m', 'i386pep', flag], reference=reference, success=False)
+        for flag in ['--no-dynamicbase', '--end-group', '--start-group', '--full-shutdown']:
+            for reference in [False, True]:
+                self.link('pe', [obj], ['-m', 'i386pep', flag], reference=reference)
+
+    def test_f489_lazy_import_pointer_excludes_auto_export(self):
+        obj = self.assemble('library', '.text\n.globl DllMainCRTStartup,foo\nDllMainCRTStartup:\nfoo: ret\n', 'x86_64-w64-mingw32')
+        imported = self.assemble('imported', '.data\n.globl __imp_foo\n__imp_foo: .quad 0\n', 'x86_64-w64-mingw32')
+        archive = self.root / 'imports.a'
+        self.run_tool(['llvm-ar', 'rcs', archive, imported])
+        for reference in [False, True]:
+            output = self.link('pe', [obj, archive], ['-m', 'i386pep', '--shared', '--export-all-symbols'], reference=reference)
+            self.assertNotIn(b'foo', self.pe(output)['exports'])
+
+    def test_f509_canonical_ifunc_agrees_for_direct_got_and_other_modules(self):
+        source = self.root / 'ifunc.c'
+        source.write_text('static int impl(void){return 42;} static void *res(void){return (void*)impl;} __attribute__((visibility("protected"))) int pifn(void) __attribute__((ifunc("res"))); void *direct_addr(void){return (void*)pifn;}')
+        self.run_tool(['clang-18', '-O2', '-fPIC', '-c', source, '-o', self.root / 'ifunc.o'])
+        got = self.assemble('got', '.text\n.globl got_addr\n.type got_addr,@function\ngot_addr: mov pifn@GOTPCREL(%rip),%rax\nret\n.section .note.GNU-stack,"",@progbits\n')
+        main = self.root / 'consumer.c'
+        main.write_text('extern int pifn(void); extern void *direct_addr(void), *got_addr(void); int main(void){return pifn()!=42 || (void*)pifn!=direct_addr() || (void*)pifn!=got_addr();}')
+        for reference in [False, True]:
+            library = self.link('elf', [self.root / 'ifunc.o', got], ['-shared'], reference=reference)
+            library.rename(self.root / 'libifunc.so')
+            output = self.root / 'consumer'
+            self.run_tool(['clang-18', '-fPIE', '-pie', main, '-L.', '-lifunc', '-Wl,-rpath,' + str(self.root), '-o', output])
+            self.assertEqual(self.run_tool([output], success=None).returncode, 0)
+
+    def test_f509_pie_exports_address_taken_ifunc_as_a_function(self):
+        library = self.root / 'caller.c'
+        library.write_text('int xif(void); void *other_addr(void){return (void*)xif;} int other_call(void){return xif();}')
+        self.run_tool(['clang-18', '-shared', '-fPIC', library, '-o', self.root / 'libcaller.so'])
+        source = self.root / 'ifunc-main.c'
+        source.write_text('static int impl(void){return 42;} static void *res(void){return (void*)impl;} int xif(void) __attribute__((ifunc("res"))); extern void *other_addr(void); extern int other_call(void); int main(void){void *volatile p=(void*)xif;return other_call()!=42 || p!=other_addr() || xif()!=42;}')
+        for reference in [False, True]:
+            tool = reference_lld('ld.lld') if reference else self.root / 'elf' / 'ld.lld'
+            output = self.root / 'ifunc-main'
+            self.run_tool(['clang-18', '--ld-path=' + str(tool), '-fPIE', '-pie', source, '-L.', '-lcaller', '-Wl,-rpath,' + str(self.root), '-o', output])
+            self.assertEqual(self.run_tool([output], success=None).returncode, 0)
 
 
 if __name__ == '__main__':

@@ -241,9 +241,9 @@ pub fn apply_script_order(
         (u8::from(notes.contains(b".note.gnu.property")) << 3) | (u8::from(notes.any()) << 4);
     let insert_mode = sc.insert().is_some() && !sc.default_precedes;
     let x86_64 = files.first().map(|file| file.e_machine) == Some(bald_elf_types::EM_X86_64);
-    let allocated_common = files
-        .last()
-        .is_some_and(|file| file.common_storage.is_some());
+    let allocated_common = files.last().is_some_and(|file| {
+        file.common_storage.is_some() && !file.section_features.has_large_common()
+    });
     let common_rank = if allocated_common {
         None
     } else {
@@ -256,6 +256,7 @@ pub fn apply_script_order(
     if allocated_common
         && files.iter().any(|file| {
             file.common_storage.is_some()
+                && !file.section_features.has_large_common()
                 && sc
                     .common_place_for(Some(file.origin.source(file.name)))
                     .is_none()
@@ -264,6 +265,7 @@ pub fn apply_script_order(
         for contribution in contributions.to_mut() {
             let file = files[contribution.section.file().index()];
             if file.common_storage.is_some()
+                && !file.section_features.has_large_common()
                 && sc
                     .common_place_for(Some(file.origin.source(file.name)))
                     .is_none()
@@ -294,9 +296,9 @@ pub fn apply_script_order(
         sorted[at[b] as usize] = *c;
         at[b] += 1;
     }
-    let commons = files
-        .last()
-        .is_some_and(|file| file.common_storage.is_some());
+    let commons = files.last().is_some_and(|file| {
+        file.common_storage.is_some() && !file.section_features.has_large_common()
+    });
     let source_key = |c: &Contrib<'_>| {
         let file = c.section.file().index();
         match files[file].common_storage {
@@ -491,7 +493,7 @@ pub fn apply_script_order(
                     .iter()
                     .any(|item| !matches!(item, SecCommand::Input(_))) =>
             {
-                outsecs.get_script_sec(os.name.as_bytes(), SHF_WRITE, empty_output_type(os.name.as_bytes()), ci)
+                outsecs.get_script_sec(os.name.as_bytes(), if lld && !relocatable { flags } else { SHF_WRITE }, empty_output_type(os.name.as_bytes()), ci)
             }
             None if relocatable && addressed.contains(os.name.as_bytes()) && (!sc.default_precedes || !outsecs.by_name.contains_key(os.name.as_bytes())) => outsecs.get_script_sec(os.name.as_bytes(), SHF_WRITE, empty_output_type(os.name.as_bytes()), ci),
             None if relocatable && !os.body.iter().any(|command| matches!(command, SecCommand::Input(spec) if linker_made.iter().any(|(name, rank)| *rank == spec.rank && notes.contains(name)))) => continue,

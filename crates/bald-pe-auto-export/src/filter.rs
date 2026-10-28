@@ -4,6 +4,8 @@ pub struct AutoExportFilter<'a> {
     pub lld: bool,
     pub eager_members: Option<&'a rustc_hash::FxHashSet<String>>,
     pub symbols: &'a [String],
+    pub excluded_bytes: &'a [Vec<u8>],
+    pub raw_symbols: Option<&'a rustc_hash::FxHashSet<Vec<u8>>>,
     pub libraries: &'a [String],
     /// GNU ld's `--exclude-modules-for-implib`: objects, by the name the
     /// command line gave (an archive member by its own name).
@@ -18,6 +20,8 @@ pub struct AutoExportFilter<'a> {
 impl AutoExportFilter<'_> {
     pub fn is_empty(self) -> bool {
         self.symbols.is_empty()
+            && self.excluded_bytes.is_empty()
+            && self.raw_symbols.is_none_or(|symbols| symbols.is_empty())
             && self.libraries.is_empty()
             && self.modules.is_empty()
             && self.version_script.is_none()
@@ -29,8 +33,17 @@ impl AutoExportFilter<'_> {
             symbol
         };
         let excluded = !(self.lld && self.i386 && !symbol.starts_with(b"_"))
-            && self.symbols.iter().any(|name| name.as_bytes() == c_name);
-        if excluded || symbol.starts_with(b"__imp_") {
+            && (self.symbols.iter().any(|name| name.as_bytes() == c_name)
+                || self
+                    .excluded_bytes
+                    .iter()
+                    .any(|name| name.as_slice() == c_name));
+        if excluded
+            || symbol.starts_with(b"__imp_")
+            || self
+                .raw_symbols
+                .is_some_and(|symbols| symbols.contains(symbol))
+        {
             return false;
         }
         if !self.no_default_excludes && !crate::default_allows(object, symbol, self.i386) {

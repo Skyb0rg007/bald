@@ -33,7 +33,9 @@ impl NameFacts {
         self.0 |= group;
         if group != 0 && header.sh_flags & (SHF_ALLOC | SHF_LINK_ORDER) == SHF_ALLOC {
             self.0 |= HAS_ROOT_NAME;
-            if name.starts_with(b"__libc_atexit\0") { self.0 |= 16; }
+            if name.starts_with(b"__libc_atexit\0") {
+                self.0 |= 16;
+            }
         }
     }
 }
@@ -68,6 +70,14 @@ impl SectionFeatures {
         self.0 & ORDERED_RELOCATIONS != 0
     }
 
+    pub fn with_large_common(mut self, present: bool) -> Self {
+        self.0 |= u16::from(present) << 13;
+        self
+    }
+    pub fn has_large_common(self) -> bool {
+        self.0 & (1 << 13) != 0
+    }
+
     /// `tail` starts at sh_name and includes the remaining string table.
     #[inline]
     pub fn observe(&mut self, header: &Shdr, tail: &[u8]) {
@@ -86,7 +96,9 @@ impl SectionFeatures {
         // seven nonempty prefix masks with a root-presence bit. Empty with
         // roots is impossible, leaving its code available for known empty.
         let facts = names.0 & 15;
-        if names.0 & 16 != 0 { self.0 |= LIBC_ATEXIT; }
+        if names.0 & 16 != 0 {
+            self.0 |= LIBC_ATEXIT;
+        }
         let facts = if facts == 0 { HAS_ROOT_NAME } else { facts };
         self.0 = (self.0 & !0xf0) | (u16::from(facts) << 4);
     }
@@ -102,7 +114,9 @@ impl SectionFeatures {
     }
 
     #[inline]
-    pub fn has_libc_atexit(self) -> bool { self.0 & LIBC_ATEXIT != 0 }
+    pub fn has_libc_atexit(self) -> bool {
+        self.0 & LIBC_ATEXIT != 0
+    }
 
     pub fn has_cg_profile(self) -> bool {
         self.0 & CG_PROFILE != 0
@@ -393,5 +407,34 @@ mod tests {
         summary.note_cg_profile();
         summary.finish_names(NameFacts::default());
         assert!(summary.has_cg_profile() && summary.stack_note().is_none());
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{NameFacts, SectionFeatures};
+    use bald_elf_abi::Shdr;
+    use bald_elf_types::SHF_ALLOC;
+
+    #[test]
+    fn common_ordering_and_atexit_facts_are_independent() {
+        let mut header: Shdr = bytemuck::Zeroable::zeroed();
+        header.sh_flags = SHF_ALLOC;
+        for mask in 0..8 {
+            let mut names = NameFacts::default();
+            if mask & 1 != 0 {
+                names.observe(&header, b"__libc_atexit\0");
+            }
+            let mut features = SectionFeatures::default().with_large_common(mask & 2 != 0);
+            features.note_ordered_relocations(mask & 4 != 0);
+            features.finish_names(names);
+            assert_eq!(features.has_libc_atexit(), mask & 1 != 0, "mask={mask}");
+            assert_eq!(features.has_large_common(), mask & 2 != 0, "mask={mask}");
+            assert_eq!(
+                features.relocations_are_ordered(),
+                mask & 4 != 0,
+                "mask={mask}"
+            );
+        }
     }
 }

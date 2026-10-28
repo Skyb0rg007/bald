@@ -26,48 +26,29 @@ pub fn empty_section(name: &[u8], flags: u64, sh_type: u32) -> OutputSection {
     }
 }
 
-/// The compatibility classes GNU ld keeps separate for same-named orphans.
+/// GNU orphan outputs retain allocation, exclusion and payload-kind identity.
 #[inline(always)]
-pub fn orphan_class_key(flags: u64, kind: u32) -> u8 {
-    u8::from(flags & bald_elf_types::SHF_ALLOC != 0)
-        | (u8::from(flags & bald_elf_types::SHF_EXCLUDE != 0) << 1)
-        | (u8::from(kind == bald_elf_types::SHT_NOBITS) << 2)
-        | (u8::from(kind == bald_elf_types::SHT_NOTE) << 3)
-}
-#[cold]
-pub fn orphan_class(
-    sections: &mut Vec<OutputSection>,
-    name: &[u8],
-    flags: u64,
-    kind: u32,
-) -> bald_layout_merge_types::OutputSectionId {
-    let class = orphan_class_key(flags, kind);
-    if let Some(index) = sections.iter().position(|section| {
-        section.name.as_ref() == name
-            && section.script_command.is_none()
-            && orphan_class_key(section.flags, section.sh_type) == class
-    }) {
-        return bald_layout_merge_types::OutputSectionId::from_usize_unchecked(index);
-    }
-    let mut section = empty_section(
-        name,
-        flags
-            & (bald_elf_types::SHF_ALLOC
-                | bald_elf_types::SHF_WRITE
-                | bald_elf_types::SHF_EXECINSTR
-                | bald_elf_types::SHF_TLS
-                | bald_elf_types::SHF_EXCLUDE),
-        kind,
-    );
-    section.script_name_primary = false;
-    sections.push(section);
-    bald_layout_merge_types::OutputSectionId::from_usize_unchecked(sections.len() - 1)
+pub fn compatibility(flags: u64, sh_type: u32) -> u8 {
+    use bald_elf_types::{SHF_ALLOC, SHF_EXCLUDE, SHT_NOBITS, SHT_NOTE};
+    u8::from(sh_type == SHT_NOTE)
+        | (u8::from(sh_type == SHT_NOBITS) << 1)
+        | (u8::from(flags & SHF_ALLOC != 0) << 2)
+        | (u8::from(flags & SHF_EXCLUDE != 0) << 3)
 }
 
+/// The common identical-type case needs only a masked flag comparison.
 #[inline(always)]
-pub fn compatible(section: &OutputSection, flags: u64, kind: u32, lld: bool) -> bool {
-    lld || section.script_command.is_some()
-        || orphan_class_key(section.flags, section.sh_type) == orphan_class_key(flags, kind)
+pub fn same_class(a_flags: u64, a_type: u32, b_flags: u64, b_type: u32, lld: bool) -> bool {
+    if !lld && (a_flags ^ b_flags) & (bald_elf_types::SHF_ALLOC | bald_elf_types::SHF_EXCLUDE) != 0
+    {
+        return false;
+    }
+    a_type == b_type || same_payload_class(a_type, b_type, lld)
+}
+#[cold]
+fn same_payload_class(a: u32, b: u32, lld: bool) -> bool {
+    use bald_elf_types::{SHT_NOBITS, SHT_NOTE};
+    (a == SHT_NOTE) == (b == SHT_NOTE) && (lld || (a == SHT_NOBITS) == (b == SHT_NOBITS))
 }
 
 /// Place ordinary contributions after a newly reserved merged prefix.

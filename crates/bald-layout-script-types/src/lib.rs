@@ -1,20 +1,17 @@
 //! Linker-script replay and rebuilt EH-frame data structures.
-
 use bald_elf_types::{
-    SHF_ALLOC, SHF_EXECINSTR, SHF_GROUP, SHF_TLS, SHF_WRITE, SHT_FINI_ARRAY, SHT_INIT_ARRAY,
-    SHT_NOTE, SHT_PREINIT_ARRAY, SHT_PROGBITS,
+    SHF_ALLOC, SHF_EXCLUDE, SHF_EXECINSTR, SHF_GROUP, SHF_TLS, SHF_WRITE, SHT_FINI_ARRAY,
+    SHT_INIT_ARRAY, SHT_NOTE, SHT_PREINIT_ARRAY, SHT_PROGBITS,
 };
 use bald_input_types::InputSectionId;
 use bald_layout_merge_types::{OutputSection, OutputSectionId};
-use bald_layout_section_init::empty_section;
+use bald_layout_section_init::{empty_section, same_class};
 use bald_script_expr::{AssignId, DataCommandId};
 use rustc_hash::FxHashMap;
-
 bald_id::define_u32_id! {
     /// Index of one rebuilt CIE/FDE record in `EhFrames::frags`.
     pub struct EhFrameFragmentId;
 }
-
 /// A run of bytes a linker script contributes to an output section: the
 /// value of a `BYTE`/`LONG`/`QUAD` command, or the fill pattern padding is
 /// made of. Everything else in an output section comes from an input file.
@@ -453,7 +450,7 @@ impl OutSecs {
     pub fn add_unique(&mut self, name: &[u8], flags: u64, sh_type: u32) -> OutputSectionId {
         self.secs.push(empty_section(
             name,
-            flags & (SHF_ALLOC | SHF_WRITE | SHF_EXECINSTR | SHF_TLS | SHF_GROUP),
+            flags & (SHF_ALLOC | SHF_WRITE | SHF_EXECINSTR | SHF_TLS | SHF_EXCLUDE | 0x1000_0000 | SHF_GROUP),
             sh_type,
         ));
         OutputSectionId::from_usize_unchecked(self.secs.len() - 1)
@@ -482,16 +479,18 @@ impl OutSecs {
         sh_type: u32,
         lld: bool,
     ) -> OutputSectionId {
-        // The three arrays are typed by their name, not by what fell into
-        // them: a legacy `.ctors` folded into `.init_array` is PROGBITS, and
-        // leaving the output section that way would misdescribe a table the
-        // runtime walks. bfd does the same.
+        // Legacy .ctors folded into .init_array inherit its array type.
         let sh_type = array_type(name, sh_type);
         // Ordinary tables favor read-only hits; wide tables amortize entries.
         if self.by_name.len() < 256
             && let Some(&index) = self.by_name.get(name)
-            && (self.secs[index].sh_type == SHT_NOTE) == (sh_type == SHT_NOTE)
-            && bald_layout_section_init::compatible(&self.secs[index], flags, sh_type, lld)
+            && same_class(
+                self.secs[index].flags,
+                self.secs[index].sh_type,
+                flags,
+                sh_type,
+                lld,
+            )
         {
             return index;
         }
@@ -501,31 +500,41 @@ impl OutSecs {
                 let index = OutputSectionId::from_usize_unchecked(self.secs.len());
                 self.secs.push(empty_section(
                     name,
-                    flags & (SHF_ALLOC | SHF_WRITE | SHF_EXECINSTR | SHF_TLS),
+                    flags & (SHF_ALLOC | SHF_WRITE | SHF_EXECINSTR | SHF_TLS | SHF_EXCLUDE | 0x1000_0000),
                     sh_type,
                 ));
                 entry.insert(index);
                 return index;
             }
         };
-        if !bald_layout_section_init::compatible(&self.secs[index], flags, sh_type, lld) {
-            return self.note_class(name, flags, sh_type);
+        if !lld
+            && !same_class(
+                self.secs[index].flags,
+                self.secs[index].sh_type,
+                flags,
+                sh_type,
+                false,
+            )
+        {
+            return self.orphan_class(name, flags, sh_type);
         }
-
         if (self.secs[index].sh_type == SHT_NOTE) != (sh_type == SHT_NOTE) {
-            if !lld {
-                return self.note_class(name, flags, sh_type);
-            }
             self.secs[index].sh_type = SHT_PROGBITS;
         }
         index
     }
 
-    /// GNU keeps orphan note payloads apart from ordinary bytes of the same
-    /// name. Preserve the first name binding used by script expressions.
+    /// Keep the primary name binding for script expressions when classes differ.
     #[cold]
-    fn note_class(&mut self, name: &[u8], flags: u64, sh_type: u32) -> OutputSectionId {
-        bald_layout_section_init::orphan_class(&mut self.secs, name, flags, sh_type)
+    fn orphan_class(&mut self, name: &[u8], flags: u64, sh_type: u32) -> OutputSectionId {
+        if let Some(index) = self.secs.iter().position(|section| {
+            section.name.as_ref() == name
+                && same_class(section.flags, section.sh_type, flags, sh_type, false)
+                && section.script_command.is_none()
+        }) {
+            return OutputSectionId::from_usize_unchecked(index);
+        }
+        self.add_unique(name, flags, sh_type)
     }
 
     /// A separately aligned payload inside a scripted section of its name.
@@ -658,28 +667,6 @@ fn array_type(name: &[u8], sh_type: u32) -> u32 {
         b".fini_array" => SHT_FINI_ARRAY,
         b".preinit_array" => SHT_PREINIT_ARRAY,
         _ => sh_type,
-    }
-}
-
-/// What GNU ld consults to give a section without `AT` a load address.
-#[derive(Default)]
-pub struct LoadTracking {
-    /// Per run-time region (slot 0 for none): the address and load address
-    /// of the last section placed there without a load region.
-    pub last: Vec<Option<(u64, u64)>>,
-    /// The previous output section's run-time and load regions.
-    pub previous: Option<(Option<usize>, Option<usize>)>,
-    /// End of the TLS NOBITS block, separate from the image location counter.
-    pub tls_bss_end: u64,
-}
-
-impl LoadTracking {
-    pub fn new(regions: usize) -> Self {
-        Self {
-            last: vec![None; regions + 1],
-            previous: None,
-            tls_bss_end: 0,
-        }
     }
 }
 

@@ -176,7 +176,6 @@ pub fn named_by_default_script(name: &[u8]) -> bool {
         || name.starts_with(b".gnu.linkonce.")
         || name.starts_with(b".gnu.lto_")
 }
-
 /// Under `-z keep-text-section-prefix`, the output section a `.text.hot`,
 /// `.text.unknown`, `.text.unlikely`, `.text.startup`, `.text.exit` or
 /// `.text.split` (LLVM's machine function splitter's cold parts) input
@@ -523,7 +522,7 @@ pub fn script_place<'a, const COMMON: bool>(
     name: &[u8],
     flags: u64,
 ) -> Option<bald_script_sections::Place<'a>> {
-    if COMMON && object.common_storage.is_some() {
+    if COMMON && object.common_storage.is_some() && name != b"LARGE_COMMON" {
         common_place(script, object.origin.source(object.name))
     } else {
         script.place(object.origin.source(object.name), name, flags)

@@ -11,6 +11,7 @@ use bald_resolve_types::{Definition, Resolution};
 #[derive(Clone, Copy)]
 pub struct GotLayout<'view, 'link> {
     arch: Arch,
+    lld: bool,
     ppc64_toc: u64,
     outsecs: &'view [OutputSection],
     got_sec: Option<OutputSectionId>,
@@ -38,6 +39,7 @@ impl<'view, 'link> GotLayout<'view, 'link> {
         let dynamic = relocation.dynamic.as_ref();
         Self {
             arch: relocation.arch,
+            lld: relocation.lld,
             ppc64_toc: relocation.ppc64_toc,
             outsecs: relocation.outsecs,
             got_sec,
@@ -96,7 +98,7 @@ pub fn write(output: &mut [u8], resolution: &Resolution, layout: GotLayout<'_, '
                 let global = &resolution.globals[index.index()];
                 // A deferred-undefined slot target (`call *___tls_get_addr@GOT`
                 // kept with no definition) has no address to store.
-                global.value.get().with_context(|| {
+                global.value().with_context(|| {
                     format!(
                         "undefined symbol {} (reference survived TLS relaxation)",
                         String::from_utf8_lossy(global.name)

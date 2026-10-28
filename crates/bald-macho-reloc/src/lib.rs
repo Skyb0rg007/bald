@@ -650,6 +650,13 @@ pub fn apply_relocs_x86_64(
         {
             bail!("{}: TLV reloc requires MOVQ instruction", obj.name);
         }
+        if rtype == X86_64_RELOC_GOT_LOAD && import_target.is_none() && import_name.is_none() {
+            match field.checked_sub(2).and_then(|opcode| out.get_mut(opcode)) {
+                Some(opcode) if *opcode == 0x8b => *opcode = 0x8d,
+                Some(opcode) if *opcode == 0x8d => {}
+                _ => bail!("{}: GOT_LOAD reference is not a movq operand", obj.name),
+            }
+        }
         // TLV reference resolves to the descriptor's __thread_ptrs slot.
         if rtype == X86_64_RELOC_TLV
             && let Some(symbol_id) = external_symbol_id

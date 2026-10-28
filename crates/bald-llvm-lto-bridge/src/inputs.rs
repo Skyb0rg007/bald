@@ -1,4 +1,6 @@
 //! RAII ownership of an opaque set of LLVM inputs. A compilation consumes it.
+pub type Comdat = (Vec<u8>, Vec<Vec<u8>>);
+
 use super::{Compiler, Output, abi, emit, native};
 use anyhow::{Result, ensure};
 use bald_lto_request::decode::Request;
@@ -139,5 +141,36 @@ impl Drop for Inputs<'_> {
     fn drop(&mut self) {
         // SAFETY: this is the sole owner and its Compiler/library is still live.
         unsafe { (self.compiler.destroy)(self.raw.as_ptr()) };
+    }
+}
+
+impl Compiler {
+    /// Read complete COMDAT membership, including strong group members.
+    pub fn comdats(&self, modules: &[(&str, &[u8])]) -> Result<Vec<Vec<Comdat>>> {
+        let _operation = bald_llvm_lto_core::runtime::operation()?;
+        let inputs = self.inputs(
+            modules
+                .iter()
+                .map(|(name, bytes)| (name.as_bytes(), *bytes)),
+        )?;
+        Ok(inputs
+            .files
+            .iter()
+            .map(|file| {
+                let mut groups: Vec<_> = file
+                    .groups
+                    .iter()
+                    .map(|group| (group.name.to_vec(), vec![]))
+                    .collect();
+                for symbol in &file.symbols {
+                    if symbol.comdat >= 0
+                        && let Some((_, members)) = groups.get_mut(symbol.comdat as usize)
+                    {
+                        members.push(symbol.name.to_vec());
+                    }
+                }
+                groups
+            })
+            .collect())
     }
 }

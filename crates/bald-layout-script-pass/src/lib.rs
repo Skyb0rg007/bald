@@ -79,6 +79,40 @@ fn snapshots(outsecs: &[OutputSection]) -> FxHashMap<Vec<u8>, SectionSnapshot> {
         .collect()
 }
 
+/// Reassign only when ARM's PREL31 coverage filter removes synthetic slots.
+#[expect(clippy::too_many_arguments)]
+pub fn assign_refined(
+    mut inputs: AssignInputs<'_>,
+    outsecs: &mut [OutputSection],
+    plans: &mut [ScriptSecPlan],
+    anchors: &[i64],
+    placements: &mut [&mut [Placement]],
+    extras: u64,
+    arch: bald_elf_types::Arch,
+    (files, merge): (&[bald_input_types::FileRef], bool),
+) -> Result<Assigned> {
+    if !arch.is_arm() || !inputs.lld {
+        return assign(inputs, outsecs, plans, anchors, placements, extras, arch);
+    }
+    let assigned = assign(
+        AssignInputs {
+            object_symbols: std::mem::take(&mut inputs.object_symbols),
+            ..inputs
+        },
+        outsecs,
+        plans,
+        anchors,
+        placements,
+        extras,
+        arch,
+    )?;
+    if !bald_arm_exidx::refine(files, placements, outsecs, plans, merge) {
+        return Ok(assigned);
+    }
+    inputs.object_symbols = assigned.object_symbols;
+    assign(inputs, outsecs, plans, anchors, placements, extras, arch)
+}
+
 /// The names the linker defines at the image's bounds that the script's
 /// expressions read and that neither the script nor an object defines.
 fn linker_bounds(

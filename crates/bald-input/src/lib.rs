@@ -122,12 +122,13 @@ struct ExpansionPath<'link> {
     rank: u32,
     /// Read in a group: a script's entries share `rank`.
     grouped: bool,
-    /// GNU checks explicit script entries against the output before loading.
     checks_entries: bool,
     script_applied: bool,
 }
 
 struct ExpansionContext<'work, 'link> {
+    active: Option<&'work bald_input_script_depth::Active>,
+    deep_stack: bool,
     source_inputs: &'work [Input<'link>],
     format_fallback: &'work std::sync::OnceLock<String>,
     trailing: Option<(&'work Input<'link>, u32)>,
@@ -152,12 +153,13 @@ fn expand_inputs_mode<'arg: 'link, 'link>(
 ) -> Result<ExpandedInputs<'link>> {
     let collect_stats = after.is_none();
     let mut ranks = bald_input_rank::scan_ranks(inputs, after.unwrap_or(0));
-    // Resolve and expand in parallel; report errors in command-line order.
 
     let libraries = LibrarySearch::new(lib_dirs).with_target(library_target(input_context, inputs));
     let deferred_floor = std::sync::OnceLock::new();
     let format_fallback = std::sync::OnceLock::new();
     let context = ExpansionContext {
+        active: None,
+        deep_stack: false,
         source_inputs: inputs,
         format_fallback: &format_fallback,
         trailing: inputs
@@ -193,7 +195,6 @@ fn expand_inputs_mode<'arg: 'link, 'link>(
                 .collect(),
         )
     });
-    // Indexed results avoid Rayon merge buffers; report errors in input order.
     let mut groups: Vec<Result<RawGroup<'link>>> = inputs
         .par_iter()
         .zip(&ranks)
@@ -216,9 +217,6 @@ fn expand_inputs_mode<'arg: 'link, 'link>(
             expand_path(input, &context, 0, &mut { input.rank })
         })
         .collect();
-    // Repair script-dependent searches in encounter order after the parallel
-    // object/archive fast path. A successful script must also be reconsidered:
-    // an earlier SEARCH_DIR takes precedence over that script's own directories.
     let mut script_dirs = input_context.script_search_dirs();
     let mut memory = context.memory.cloned();
     let mut memory_cursor = 0;
@@ -260,8 +258,6 @@ fn expand_inputs_mode<'arg: 'link, 'link>(
         if let Ok(group) = group {
             group.observe_memory(&mut memory);
         }
-        // Retrying can reach nested scripts that the speculative expansion
-        // could not open; their directories apply to subsequent input scripts.
         script_dirs = input_context.script_search_dirs();
     }
     if let Some(order) = input_context.script_memory() {
@@ -342,7 +338,6 @@ fn expand_inputs_mode<'arg: 'link, 'link>(
     let mut group_ends = GroupEnds::new(inputs, &groups);
     let mut scripts = Vec::new();
     let storage = input_context.storage();
-    // Move later inputs past any ranks consumed by a script's entries.
     let mut renumber = bald_input_rank::Renumber::default();
     let mut deferred = Vec::new();
     let mut formats = format_events.iter().cloned().peekable();
@@ -369,7 +364,6 @@ fn expand_inputs_mode<'arg: 'link, 'link>(
         )?;
         group_ends.after(inputs[index].group, before, out.len());
     }
-    // GNU finishes the argv walk before opening implicit scripts' new inputs.
     for (index, g) in deferred {
         let before = out.len();
         g.place(
@@ -389,7 +383,6 @@ fn expand_inputs_mode<'arg: 'link, 'link>(
         );
     }
     group_ends.assign(inputs, &mut scripts);
-    // Literal registrations can distinguish equal-named lazy candidates.
     let dedup_bytes = if literal_bindings.is_some() {
         0
     } else {
@@ -424,7 +417,6 @@ fn resolve_input<'arg: 'link, 'link>(
     (input, &rank): (&Input<'arg>, &u32),
     libraries: &LibrarySearch<'_>,
 ) -> Result<ExpansionPath<'link>> {
-    // Direct files stay borrowed; resolved -l paths use link storage.
     let (p, dso_name): (FilePath<'link>, Option<&'link str>) = match &input.kind {
         InputKind::File(Cow::Borrowed(p)) => (FilePath::Text(p), None),
         InputKind::NativeFile(path) => (
@@ -458,7 +450,6 @@ fn resolve_input<'arg: 'link, 'link>(
         copy_needed: input.copy_needed,
         whole_archive: input.whole_archive,
         binary: input.binary,
-        // --whole-archive leaves --start-lib objects lazy, as in lld.
         lazy: input.lazy,
         link_static: input.link_static,
         rank,
@@ -505,10 +496,8 @@ fn expand_archive<'link>(
                     (archive_name_len, rank),
                 );
             }
-            // Foreign members cannot define an ELF symbol and never extract.
             let foreign = !member.data.starts_with(b"\x7fELF") && !is_bitcode(member.data);
             if foreign || (rlib && member.name.ends_with("(lib.rmeta)")) {
-                // SAFETY: metadata teardown does not read borrowed input.
                 return Ok(RawInput::Member(storage.with_arena(|arena| unsafe {
                     arena.boxed_borrowed(MemberUnit {
                         has_deplibs: false,
@@ -588,9 +577,6 @@ fn expand_input_script<'link>(
         ..
     } = input;
     let parent = bald_script_text::script_parent(path.as_path());
-    // GNU keeps the implicit script's directory spelling in INPUT names.
-    // A script in the working directory opens `./a.o`, which deliberately
-    // differs from `a.o` for exact file selectors and EXCLUDE_FILE.
     let input_parent =
         if !input.script_applied && !context.input.lld() && parent.as_os_str().is_empty() {
             Path::new(".")
@@ -600,8 +586,6 @@ fn expand_input_script<'link>(
             parent
         };
     let included = std::cell::RefCell::new(std::collections::BTreeMap::new());
-    // INCLUDE searches cwd then -L; its actual opening path supplies LLD's
-    // INPUT base and is an input of the relink cache.
     let load = |name: &Path| -> bald_error::Result<Vec<u8>> {
         let found = std::iter::once(name.to_path_buf())
             .chain(
@@ -646,14 +630,11 @@ fn expand_input_script<'link>(
         )
         .with_context(|| format!("{}: incompatible input script", path.as_path().display()))?;
     }
-    // GNU registers literals independently of INPUT's eventual opening names.
-    // Only new literal producers bypass the implicit script's directory.
     let literals = if !input.script_applied && !context.input.lld() {
         bald_input_script::registration::literals(&script)?
     } else {
         Vec::new()
     };
-    // LLD walks INPUT scripts before later OUTPUT directives. Keep this
     // directive separate from the script's already-applied layout options.
     let mut output = context.input.lld().then(|| script.output.take()).flatten();
     let output_after = script.output_after_inputs;
@@ -907,6 +888,16 @@ fn expand_path<'link>(
     depth: u32,
     cursor: &mut u32,
 ) -> Result<RawGroup<'link>> {
+    if depth == 8 && !context.deep_stack {
+        let context = ExpansionContext {
+            deep_stack: true,
+            ..*context
+        };
+        return bald_stack_work::run(64 * 1024 * 1024, || {
+            expand_path(input, &context, depth, cursor)
+        })
+        .context("cannot allocate implicit-script expansion stack")?;
+    }
     context
         .input
         .note_dependency_order(input.path.as_path(), context.dependency_group);
@@ -921,7 +912,7 @@ fn expand_path<'link>(
         rank,
         ..
     } = input;
-    if depth > 8 {
+    if depth > 8192 {
         bail!(
             "{}: linker scripts nested too deeply",
             path.as_path().display()
@@ -994,6 +985,16 @@ fn expand_path<'link>(
                 data.len() as u64,
             ))
         }
-        Kind::Unknown => expand_input_script(input, data, context, depth, cursor),
+        Kind::Unknown => {
+            let active = bald_input_script_depth::Active::default();
+            let active = context.active.unwrap_or(&active);
+            let mapped = context.input.remap_path(file_path.as_path());
+            let _guard = active.enter(&context.input.resolve(&mapped))?;
+            let context = ExpansionContext {
+                active: Some(active),
+                ..*context
+            };
+            expand_input_script(input, data, &context, depth, cursor)
+        }
     }
 }

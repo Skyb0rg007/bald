@@ -222,7 +222,7 @@ fn data_writes_for(
         let value = if relocatable && sc.lld {
             partial::eval(&d.expr, &env)
         } else {
-            bald_script_expr::eval(&d.expr, &env)
+            bald_script_expr::eval::eval_data(&d.expr, &env)
         }
         .map_err(|m| anyhow::anyhow!("linker script data command: {m}"))?;
         let mut pattern = [0u8; 8];

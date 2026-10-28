@@ -182,11 +182,11 @@ impl Section<'_, '_, '_> {
         if !placed || (self.inputs.shared && self.interposable(sym)) {
             return None;
         }
-        self.values.get(sym)?.get()
+        self.values.get(sym)?.get(self.symbol_flags[sym])
     }
 
     fn tp_offset(&self, sym: usize, addend: i64) -> Option<i64> {
-        let v = self.values.get(sym)?.get()?;
+        let v = self.values.get(sym)?.get(self.symbol_flags[sym])?;
         Some(
             v.wrapping_add_signed(addend)
                 .wrapping_sub(self.inputs.tp_addr) as i64,

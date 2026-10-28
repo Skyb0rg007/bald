@@ -1,13 +1,13 @@
 //! The symbols a Mach-O image exports through its dyld export trie.
 
-use bald_macho_core::{Def, MachoPlacements, OutSec, OutputMode, matches_compiled_pattern};
+use bald_macho_core::{Def, MachoPlacements, OutSec, OutputMode};
 use bald_macho_dyld::Export;
 use bald_macho_ids::{AtomId, InputSymbolId};
 use bald_macho_input::MachoObject;
 use bald_macho_link_synthetics::common::Symbol as CommonSymbol;
 use bald_macho_names::{NameId, NameTable, ObjectNames};
 use bald_macho_types::{S_THREAD_LOCAL_VARIABLES, SECTION_TYPE};
-use bald_symbol_pattern::bytes::BytePattern;
+use bald_symbol_pattern::bytes::{BytePattern, PatternSet};
 use rustc_hash::{FxHashMap, FxHashSet};
 
 pub struct ExportInputs<'a, 'image> {
@@ -247,10 +247,12 @@ fn filter_exports(
     unexported: Option<&[BytePattern]>,
 ) {
     if let Some(patterns) = exported {
-        exports.retain(|export| matches_compiled_pattern(export.name, patterns));
+        let patterns = PatternSet::new(patterns);
+        exports.retain(|export| patterns.matches(export.name));
     }
     if let Some(patterns) = unexported {
-        exports.retain(|export| !matches_compiled_pattern(export.name, patterns));
+        let patterns = PatternSet::new(patterns);
+        exports.retain(|export| !patterns.matches(export.name));
     }
 }
 
@@ -327,14 +329,16 @@ pub fn weak_definitions(input: &WeakDefinitionInputs<'_>) -> FxHashSet<NameId> {
             }
         }
     }
+    let exported = input.exported.map(PatternSet::new);
+    let unexported = input.unexported.map(PatternSet::new);
     let export_kept = |name: &NameId| {
         let bytes = &input.names[*name];
-        input
-            .exported
-            .is_none_or(|patterns| matches_compiled_pattern(bytes, patterns))
-            && input
-                .unexported
-                .is_none_or(|patterns| !matches_compiled_pattern(bytes, patterns))
+        exported
+            .as_ref()
+            .is_none_or(|patterns| patterns.matches(bytes))
+            && unexported
+                .as_ref()
+                .is_none_or(|patterns| !patterns.matches(bytes))
             && (input.mode.is_dylib_like() || input.dylib_weak_exports.contains(bytes))
     };
     weak.retain(export_kept);
@@ -384,13 +388,12 @@ pub fn interposable_definitions(input: &WeakDefinitionInputs<'_>) -> FxHashSet<N
         }
     }
     if input.exported.is_some() || input.unexported.is_some() {
-        names.retain(|&name| {
-            bald_macho_link_synthetics::common::is_exported(
-                &input.names[name],
-                input.exported,
-                input.unexported,
-            )
-        });
+        let policy = bald_macho_link_synthetics::common::IndexedVisibility::new(
+            input.exported,
+            input.unexported,
+            None,
+        );
+        names.retain(|&name| policy.is_exported(&input.names[name]));
     }
     names
 }

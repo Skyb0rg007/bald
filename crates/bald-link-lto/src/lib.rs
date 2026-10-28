@@ -26,7 +26,6 @@ use rayon::prelude::*;
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::ffi::c_int;
 use std::path::PathBuf;
-
 /// Symbol names an --exclude-libs archive defined in IR.
 ///
 /// The ordinary check matches the defining file's `archive.a(member.o)` name,
@@ -35,7 +34,6 @@ use std::path::PathBuf;
 /// stops applying. Recording the names while the members are still
 /// identifiable is what keeps it working across LTO.
 pub type ExcludedLtoSymbols = FxHashSet<Vec<u8>>;
-
 #[derive(Clone, Copy)]
 pub struct SymbolOptions<'a> {
     pub trace_symbols: &'a [String],
@@ -61,7 +59,6 @@ pub struct SymbolOptions<'a> {
     /// How archive members are chosen, as for the final extraction.
     pub extraction: bald_resolve_extract::Roots<'a>,
 }
-
 #[derive(Clone, Copy)]
 pub struct LibraryOptions<'a> {
     pub directories: &'a [PathBuf],
@@ -70,7 +67,6 @@ pub struct LibraryOptions<'a> {
     /// A static output rejects a DSO even when positional search selects it.
     pub static_output: bool,
 }
-
 #[derive(Clone, Copy)]
 pub struct RunOptions<'a> {
     /// Reject IR ineligible for compilation after lazy-input selection.
@@ -79,25 +75,22 @@ pub struct RunOptions<'a> {
     pub symbols: SymbolOptions<'a>,
     pub libraries: LibraryOptions<'a>,
 }
-
 /// The archive members selected before the plugin runs, by kept input.
 struct ArchiveSelection {
     live: Vec<bool>,
     /// When each member is extracted (from 1), as `Place::extracted`.
     extracted: Vec<u32>,
 }
-
 /// Drop only unreachable lazy IR archive members before the plugin handshake.
 /// Regular lazy members stay available for references introduced by codegen.
 fn select_archive_ir<'link>(
     storage: &'link LinkStorage,
     raw: Vec<RawInput<'link>>,
     roots: bald_resolve_extract::Roots<'_>,
+    index_options: &[String],
     trace: &[String],
     trace_output: Option<&mut bald_elf_reports::symbol_trace::Deferred>,
 ) -> Result<(Vec<RawInput<'link>>, Option<ArchiveSelection>)> {
-    // Native archives also need selection: an unselected member must not
-    // preempt an eager IR definition during the plugin's resolution handshake.
     if !raw.iter().any(|unit| matches!(unit, RawInput::Lto(_)))
         || !raw.iter().any(|unit| {
             matches!(unit, RawInput::Member(_)) || matches!(unit, RawInput::Lto(lto) if lto.lazy)
@@ -144,11 +137,14 @@ fn select_archive_ir<'link>(
             kept.push(unit);
             kept_selection.live.push(live);
             kept_selection.extracted.push(extracted);
+        } else if bald_lto_index::skipped::enabled(index_options)
+            && let RawInput::Lto(unit) = unit
+        {
+            bald_lto_index::skipped::emit(unit.name, index_options)?;
         }
     }
     Ok((kept, Some(kept_selection)))
 }
-
 /// Parse code-generated objects into the final raw input stream at
 /// `generated_at`, and materialize non-relocatable pass-through libraries
 /// after it.
@@ -204,7 +200,6 @@ fn integrate_generated<'link>(
         };
     kept.splice(generated_at..generated_at, generated);
     input_context.forget_dependencies(&objects);
-    // Plugin pass-through libraries cannot contribute to relocatable output.
     if !libraries.is_empty() && !output_kind.is_relocatable() {
         let mut library_dirs = library_options.directories.to_vec();
         library_dirs.extend(extra_paths);
@@ -215,8 +210,6 @@ fn integrate_generated<'link>(
                 kind: InputKind::Lib(library.trim_start_matches("-l").to_string()),
                 direct: false,
                 script_applied: false,
-                // GNU ld's own copy of a library already on the line
-                // keeps its --as-needed; one never needed adds no DT_NEEDED.
                 as_needed: true,
                 copy_needed: false,
                 whole_archive: false,
@@ -237,7 +230,6 @@ fn integrate_generated<'link>(
     }
     Ok(kept)
 }
-
 struct ClaimedInputs<'link, 'names> {
     kept: Vec<RawInput<'link>>,
     /// The link-order position of each `kept` input.
@@ -251,7 +243,6 @@ struct ClaimedInputs<'link, 'names> {
     comdats: Option<Selection>,
     temporary_directory: Option<tempfile::TempDir>,
 }
-
 /// Offer IR to the plugin while collecting the regular and dynamic symbol
 /// context needed for the resolution callback.
 fn claim_inputs<'link: 'names, 'names>(
@@ -285,7 +276,6 @@ fn claim_inputs<'link: 'names, 'names>(
             .with_context(|| format!("cannot write LTO temporary {}", path.display()))?;
         Ok(bald_input_file_name::of_path(&path).into_owned())
     };
-
     let raw_count = raw.len();
     let mut claimed = Vec::with_capacity(lto_count);
     let mut claimed_member = false;
@@ -318,7 +308,6 @@ fn claim_inputs<'link: 'names, 'names>(
     for name in (symbol_options.script.iter()).flat_map(|script| script.symbol_refs()) {
         native.references.insert(name);
     }
-    // Explicit linker definitions preempt IR in both GNU ld and ld.lld.
     {
         native.redefined.extend(
             symbol_options
@@ -447,7 +436,6 @@ fn claim_inputs<'link: 'names, 'names>(
         temporary_directory,
     })
 }
-
 /// A library's undefined dynsym entries, weak ones too: references the IR
 /// definition must stay exported for, as GNU ld and lld export a definition
 /// any shared library uses.
@@ -509,15 +497,45 @@ pub fn run<'link: 'options, 'options>(
     raw: Vec<RawInput<'link>>,
     options: RunOptions<'options>,
 ) -> Result<RunOutput<'link>> {
-    // Ordinary reachability selects lazy IR before codegen, excluding unused
-    // constructors and competing definitions. Reconstruct opaque LLVM summaries
-    // first; regular members remain available for codegen-introduced references.
     let storage = input_context.storage();
     let mut raw = raw;
     let mut plugins = Vec::new();
+    let mut plugin_wrap = options.symbols.wrap.to_vec();
+    if options.symbols.extraction.ld_lld {
+        plugin_wrap.extend(options.symbols.defsyms.iter().map(|(name, _)| name.clone()));
+        plugin_wrap.extend(
+            options
+                .symbols
+                .defsym_aliases
+                .iter()
+                .map(|(name, _)| name.clone()),
+        );
+        if let Some(script) = options.symbols.script {
+            plugin_wrap.extend(
+                script
+                    .symbols()
+                    .into_iter()
+                    .map(|(name, _, _)| String::from_utf8_lossy(name).into_owned()),
+            );
+        }
+        for unit in &raw {
+            if let RawInput::Object(object) = unit {
+                plugin_wrap.extend(
+                    object.symbols[object.first_global..]
+                        .iter()
+                        .filter(|symbol| symbol.is_abs())
+                        .map(|symbol| {
+                            String::from_utf8_lossy(object.sym_name(symbol)).into_owned()
+                        }),
+                );
+            }
+        }
+        plugin_wrap.sort_unstable();
+        plugin_wrap.dedup();
+    }
     let opaque = needs_summary_reconstruction(&raw);
     let reconstructed = if opaque {
-        plugins = load_plugins(input_context, &raw, options.plugin, options.symbols.wrap)?;
+        plugins = load_plugins(input_context, &raw, options.plugin, &plugin_wrap)?;
         Some(summaries::claim(
             storage,
             &mut raw,
@@ -557,6 +575,7 @@ pub fn run<'link: 'options, 'options>(
         storage,
         raw,
         options.symbols.extraction,
+        options.plugin.arguments,
         options.symbols.trace_symbols,
         opaque.then_some(&mut trace),
     )?;
@@ -564,7 +583,6 @@ pub fn run<'link: 'options, 'options>(
         .as_ref()
         .map(|selection| selection.live.as_slice());
     (options.check_targets)(&raw, archive_live)?;
-    // Expansion already classified IR; inspect variants without rescanning bytes.
     let lto_count = raw.iter().filter(|u| matches!(u, RawInput::Lto(_))).count();
     if lto_count == 0 {
         for setup in &mut plugins {
@@ -573,7 +591,7 @@ pub fn run<'link: 'options, 'options>(
         return Ok(RunOutput::unchanged(raw, trace));
     }
     if reconstructed.is_none() {
-        plugins = load_plugins(input_context, &raw, options.plugin, options.symbols.wrap)?;
+        plugins = load_plugins(input_context, &raw, options.plugin, &plugin_wrap)?;
     }
     if plugins.is_empty() {
         return Ok(RunOutput::unchanged(raw, trace));
@@ -625,8 +643,6 @@ pub fn run<'link: 'options, 'options>(
         reconstructed,
     )?;
     if claimed.is_empty() {
-        // Fat LTO objects the plugin declined, or a false positive: nothing
-        // to do. (The plugin is dropped; its onload state is torn down.)
         for setup in &mut plugins {
             setup.plugin.cleanup()?;
         }
@@ -634,9 +650,6 @@ pub fn run<'link: 'options, 'options>(
     }
 
     if plugins.len() > 1 {
-        // Another plugin's IR becomes native code before this link resolves.
-        // Keep cross-plugin definitions visible without penalizing ordinary
-        // one-plugin links or blocking their internalization.
         let definitions: FxHashMap<&[u8], usize> = claimed
             .iter()
             .flat_map(|file| {
@@ -674,7 +687,6 @@ pub fn run<'link: 'options, 'options>(
             dynamic_list: options.symbols.dynamic_list,
         },
     )?;
-    // GNU inserts at the first IR position, preserving constructor/definition order.
     let generated_at =
         kept_positions.partition_point(|&position| position < claimed[0].position.index);
     let mut generated = GeneratedInputs {
@@ -739,8 +751,6 @@ pub fn run<'link: 'options, 'options>(
         generated,
         options.plugin.kind,
         options.libraries,
-        // GCC ignores get_wrap_symbols and may already have inlined the
-        // wrapped function, so only LLVM's output is redirected.
         (
             options.symbols.wrap,
             &if options.symbols.extraction.ld_lld {
@@ -765,7 +775,6 @@ pub fn run<'link: 'options, 'options>(
         },
     )?;
     bald_lto_symbols::apply_visibility(storage, &mut out, &resolutions.visibility)?;
-    // Map all generated objects before removing extracted GCC archive members.
     drop(temporary_directory);
     Ok(RunOutput {
         trace,

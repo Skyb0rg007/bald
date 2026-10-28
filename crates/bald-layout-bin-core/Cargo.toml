@@ -9,6 +9,7 @@ edition.workspace = true
 
 [dependencies]
 bald-layout-default-names = { path = "../bald-layout-default-names" }
+bald-layout-section-init = { path = "../bald-layout-section-init" }
 bald-output-section-bits = { path = "../bald-output-section-bits" }
 bald-layout-script-flags = { path = "../bald-layout-script-flags" }
 bald-merge-eligibility = { path = "../bald-merge-eligibility" }

@@ -694,3 +694,14 @@ mod repeated_properties {
         assert_eq!((previous & current, count), (3, 2));
     }
 }
+
+/// COPY and canonical PLT bindings invalidate indirect-external-access promises.
+pub fn finish_bindings(properties: &mut [GnuProperty], forced: Option<bool>, local_bindings: bool) {
+    if local_bindings && forced != Some(true) {
+        for property in properties {
+            if property.kind == GNU_PROPERTY_1_NEEDED {
+                property.value &= !GNU_PROPERTY_1_NEEDED_INDIRECT_EXTERN_ACCESS;
+            }
+        }
+    }
+}

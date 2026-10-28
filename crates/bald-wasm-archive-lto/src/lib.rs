@@ -155,6 +155,9 @@ pub fn compile(round: Round<'_, '_, '_>) -> Result<Action> {
     comdats.clear();
     native.clear();
     referenced.clear();
+    for object in objects.iter_mut() {
+        object.rejected_comdats.clear();
+    }
     select_comdats(objects, active, &mut HashSet::new());
     // Recompute after retiring generated objects: the previous merged
     // symbol table can hide a native definition behind an LTO winner.
@@ -167,6 +170,32 @@ pub fn compile(round: Round<'_, '_, '_>) -> Result<Action> {
         archive_pool.as_deref(),
         &[],
     )?;
+    let symbol_groups: Vec<HashMap<_, _>> = objects
+        .iter()
+        .map(|object| {
+            object
+                .comdats
+                .iter()
+                .flat_map(|group| {
+                    group.entries.iter().map(|&(kind, index)| {
+                        (
+                            (
+                                match kind {
+                                    0 => 1,
+                                    1 => 0,
+                                    2 => 2,
+                                    3 => 4,
+                                    _ => 255,
+                                },
+                                index,
+                            ),
+                            group.name,
+                        )
+                    })
+                })
+                .collect()
+        })
+        .collect();
     let native = native_defs
         .iter()
         .filter(|(_, (oi, _))| active[*oi])
@@ -175,6 +204,9 @@ pub fn compile(round: Round<'_, '_, '_>) -> Result<Action> {
             (
                 (*name).to_owned(),
                 bald_wasm_lto::lto::NativeDefinition {
+                    comdat: symbol_groups[oi]
+                        .get(&(symbol.kind, symbol.index))
+                        .map(|name| (*name).to_owned()),
                     rank: if symbol.weak() {
                         0
                     } else if symbol.common() {
@@ -212,6 +244,18 @@ pub fn compile(round: Round<'_, '_, '_>) -> Result<Action> {
         )
         .collect();
     timer.phase("wasm-lto-prepare");
+    let native_comdats = objects
+        .iter()
+        .zip(active.iter())
+        .filter(|(_, active)| **active)
+        .flat_map(|(object, _)| {
+            object
+                .comdats
+                .iter()
+                .filter(|group| object.comdat_discarded(group) != Some(true))
+                .map(|group| (group.name.to_owned(), input_order[&object.name]))
+        })
+        .collect();
     let generated = lto.compile(
         opts,
         // Reuse this link's bounded archive-pool policy, including its
@@ -223,6 +267,7 @@ pub fn compile(round: Round<'_, '_, '_>) -> Result<Action> {
         ),
         bald_wasm_lto::lto::Resolution {
             native: &native,
+            native_comdats: &native_comdats,
             input_order,
             first_met,
             visible: &visible,
@@ -231,6 +276,17 @@ pub fn compile(round: Round<'_, '_, '_>) -> Result<Action> {
         diagnostics,
     )?;
     timer.phase("wasm-lto-adapter");
+    for (object, active) in objects.iter_mut().zip(active.iter()) {
+        if *active {
+            object.rejected_comdats = object
+                .comdats
+                .iter()
+                .filter(|group| lto.winning_comdats.contains(group.name))
+                .map(|group| group.name.to_owned())
+                .collect();
+        }
+    }
+
     // Generated definitions can retire or disappear on later rounds.
     // Rebuild from authoritative native/IR state after the first LTO;
     // never retain speculative roots or pre-codegen references here.

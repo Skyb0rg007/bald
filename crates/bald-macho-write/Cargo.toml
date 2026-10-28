@@ -9,6 +9,7 @@ edition.workspace = true
 
 [dependencies]
 bald-macho-symtab-events = { path = "../bald-macho-symtab-events" }
+bald-macho-write-inputs = { path = "../bald-macho-write-inputs" }
 bald-input-file-name = { path = "../bald-input-file-name" }
 bald-symbol-pattern = { path = "../bald-symbol-pattern" }
 bald-macho-link-synthetics = { path = "../bald-macho-link-synthetics" }

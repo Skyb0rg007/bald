@@ -120,7 +120,14 @@ impl ImageEdits {
                         .map(|patch| patch.stub),
                 )
                 .collect();
-            bald_arm_exidx::finish(out, files, placements, outsecs, &thunks, big, merge)?;
+            bald_arm_exidx::finish(
+                out,
+                files,
+                placements,
+                outsecs,
+                &thunks,
+                (big, merge, layout.target.lld),
+            )?;
         }
         if self.arm_be8 {
             let sections = &layout.sections;

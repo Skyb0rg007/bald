@@ -333,7 +333,12 @@ fn merge(
 }
 
 /// The merged `.ARM.attributes` of `inputs`.
-pub fn merge_attributes(files: &[FileRef], inputs: &[InputSectionId], warn: impl Fn(&str, &anyhow::Error)) -> Result<Vec<u8>> {
+pub fn merge_attributes_for(
+    files: &[FileRef],
+    inputs: &[InputSectionId],
+    lld: bool,
+    warn: impl Fn(&str, &anyhow::Error),
+) -> Result<Vec<u8>> {
     let mut file = BTreeMap::new();
     let mut vendors = BTreeMap::new();
     let big = inputs
@@ -353,10 +358,17 @@ pub fn merge_attributes(files: &[FileRef], inputs: &[InputSectionId], warn: impl
         let mut extra = BTreeMap::new();
         let parsed = match parse(bytes, big, &mut extra) {
             Ok(parsed) => parsed,
-            Err(error) => { warn(obj.name, &error); continue; }
+            Err(error) => {
+                warn(obj.name, &error);
+                continue;
+            }
         };
         vendors.extend(extra);
-        merge(&mut file, parsed, obj.name, first)?;
+        if lld {
+            merge_lld(&mut file, parsed, obj.name)?;
+        } else {
+            merge(&mut file, parsed, obj.name, first)?;
+        }
     }
     // Tag_conformance leads, as the ABI asks.
     let conformance = file.remove(&TAG_CONFORMANCE);
@@ -382,15 +394,24 @@ pub fn has_vfp_args(data: &[u8], big: bool) -> Result<bool> {
 /// An explicit VFP calling convention; absence must not override an earlier one.
 pub fn vfp_args(data: &[u8], big: bool) -> Result<Option<u64>> {
     let parsed = parse(data, big, &mut BTreeMap::new())?;
-    Ok(parsed.contains_key(&TAG_ABI_VFP_ARGS).then(|| int(&parsed, TAG_ABI_VFP_ARGS)))
+    Ok(parsed
+        .contains_key(&TAG_ABI_VFP_ARGS)
+        .then(|| int(&parsed, TAG_ABI_VFP_ARGS)))
 }
 
 /// LLD's float ABI is the first explicitly declared VFP argument convention.
 pub fn lld_float_flags(files: &[FileRef], big: bool) -> Result<u32> {
     for file in files {
         if let Some(index) = file.attributes_section
-            && let Some(value) = vfp_args(file.section_bytes(index.get() as usize)?, big).ok().flatten() {
-            return Ok(match value { 0 => EF_ARM_ABI_FLOAT_SOFT, 1 => EF_ARM_ABI_FLOAT_HARD, _ => 0 });
+            && let Some(value) = vfp_args(file.section_bytes(index.get() as usize)?, big)
+                .ok()
+                .flatten()
+        {
+            return Ok(match value {
+                0 => EF_ARM_ABI_FLOAT_SOFT,
+                1 => EF_ARM_ABI_FLOAT_HARD,
+                _ => 0,
+            });
         }
     }
     Ok(0)
@@ -642,4 +663,46 @@ mod merge_regressions {
             assert!(!out.contains_key(&65));
         }
     }
+}
+
+fn merge_lld(
+    out: &mut BTreeMap<u64, Value>,
+    input: BTreeMap<u64, Value>,
+    name: &str,
+) -> Result<()> {
+    if let (Some(a), Some(b)) = (out.get(&TAG_ABI_VFP_ARGS), input.get(&TAG_ABI_VFP_ARGS))
+        && a != b
+        && *a != Value::Int(VFP_ARGS_COMPATIBLE)
+        && *b != Value::Int(VFP_ARGS_COMPATIBLE)
+    {
+        bail!("{name} has incompatible VFP register arguments");
+    }
+    let was = int(out, TAG_CPU_ARCH);
+    let theirs = int(&input, TAG_CPU_ARCH);
+    let mut arch = merge_arch(was, theirs).unwrap_or(was.max(theirs));
+    let (a, b) = (
+        int(out, TAG_CPU_ARCH_PROFILE),
+        int(&input, TAG_CPU_ARCH_PROFILE),
+    );
+    let profile = if a == 0 {
+        b
+    } else if b == 0 || a == b {
+        a
+    } else if a == 0x4d {
+        b
+    } else {
+        a
+    };
+    if a != 0 && b != 0 && a != b && (a == 0x4d || b == 0x4d) {
+        // ARM-state inputs need dual-state thunks even alongside M-profile code.
+        arch = 14;
+    }
+    out.insert(TAG_CPU_ARCH, Value::Int(arch));
+    if profile != 0 {
+        out.insert(TAG_CPU_ARCH_PROFILE, Value::Int(profile));
+    }
+    for (tag, value) in input {
+        out.entry(tag).or_insert(value);
+    }
+    Ok(())
 }

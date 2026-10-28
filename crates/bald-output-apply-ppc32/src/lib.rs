@@ -196,7 +196,7 @@ pub fn apply_section<'link>(
                     | R_PPC_TPREL16_HA
                     | R_PPC_TPREL32
             )
-            && values[sym].get() == Some(0)
+            && values[sym].get(layout.symbol_flags[file.index()][sym]) == Some(0)
             && weak_undef()
             && !layout.tls_loader_bound(
                 obj,
@@ -217,7 +217,7 @@ pub fn apply_section<'link>(
         {
             merged(sym, a)? as i64 - a
         } else {
-            let Some(value) = values[sym].get() else {
+            let Some(value) = values[sym].get(layout.symbol_flags[file.index()][sym]) else {
                 return Err(err("is undefined"));
             };
             value as i64

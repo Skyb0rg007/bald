@@ -38,7 +38,7 @@ fn capture(p: &GlobalPrep, globals: &[Global<'_>]) -> String {
     let mut text = format!(
         "{values:?}\n{:?}\n{:?}\n",
         p.sec_shndx,
-        globals.iter().map(|g| g.value.get()).collect::<Vec<_>>()
+        globals.iter().map(|g| g.value()).collect::<Vec<_>>()
     );
     for shndx in [1, SHN_ABS] {
         let sym = Sym {

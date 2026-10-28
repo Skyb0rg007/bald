@@ -91,6 +91,9 @@ pub struct ApplyInput {
     pub symbolic: bool,
     /// `--fix-v4bx`: an R_ARM_V4BX `bx rn` becomes `mov pc, rn`.
     pub fix_v4bx: bool,
+    pub cpu_arch: u64,
+    pub no_blx: bool,
+    pub lld: bool,
 }
 
 /// The field a whole rewritten instruction occupies.
@@ -302,7 +305,15 @@ pub fn apply<const BE: bool>(
         // A branch to an undefined weak symbol nothing bound falls through,
         // as calls and B.W do (lld branches to the next instruction).
         R_ARM_THM_JUMP8 | R_ARM_THM_JUMP11 | R_ARM_THM_JUMP19 if input.undef_weak => {
-            let nop = if width == 2 { THUMB_NOP } else { THUMB_NOP_W };
+            let nop = if width == 2 {
+                if bald_elf_arm::branch::has_j1j2(input.cpu_arch) {
+                    THUMB_NOP
+                } else {
+                    0x46c0
+                }
+            } else {
+                weak_thumb(input.cpu_arch, input.lld)
+            };
             store::<BE>(&mut dst[off..], field, nop);
         }
         R_ARM_THM_JUMP19 => {
@@ -377,18 +388,33 @@ fn apply_branch<const BE: bool>(
     } = input;
     let thumb = matches!(rtype, R_ARM_THM_CALL | R_ARM_THM_JUMP24);
     if input.undef_weak {
-        let nop = if thumb { THUMB_NOP_W } else { ARM_NOP };
+        let nop = if thumb {
+            weak_thumb(input.cpu_arch, input.lld)
+        } else if input.cpu_arch >= 7 {
+            ARM_NOP
+        } else {
+            0xe1a0_0000
+        };
         store::<BE>(&mut dst[off..], insn_field(thumb), nop);
         return Ok(());
     }
     let insn = match rtype {
         R_ARM_THM_CALL => {
+            let stub = input.plt_entry && input.no_blx;
+            let s = if stub { s - 4 } else { s };
+            let thumb_target = thumb_target || stub;
+            let bits = if bald_elf_arm::branch::has_j1j2(input.cpu_arch) {
+                25
+            } else {
+                23
+            };
             let v = s + a - p;
             // BLX targets Align(PC, 4): round the displacement up to it.
             let aligned = (v + 3) & !3;
-            if thumb_target && fits(v, 25) {
+            if thumb_target && fits(v, bits) {
                 encode(Field::ThumbBranch25, word, v as u32) | 0x1000_0000
-            } else if !thumb_target && fits(aligned, 25) && input.thunk.is_none() {
+            } else if !thumb_target && !input.no_blx && fits(aligned, bits) && input.thunk.is_none()
+            {
                 // BLX, unless the plan sent this call through a thunk
                 // (`--fix-arm1176` forbids the rewrite).
                 encode(Field::ThumbBranch25, word, aligned as u32) & !0x1000_0000
@@ -401,7 +427,12 @@ fn apply_branch<const BE: bool>(
             // A PLT entry is entered through its Thumb stub.
             let s = if input.plt_entry { s - 4 } else { s };
             let v = s + a - p;
-            if (thumb_target || input.plt_entry) && fits(v, 25) {
+            let bits = if bald_elf_arm::branch::has_j1j2(input.cpu_arch) {
+                25
+            } else {
+                23
+            };
+            if (thumb_target || input.plt_entry) && fits(v, bits) {
                 encode(Field::ThumbBranch25, word, v as u32)
             } else {
                 encode(
@@ -440,6 +471,16 @@ fn apply_branch<const BE: bool>(
     };
     store::<BE>(&mut dst[off..], insn_field(thumb), insn);
     Ok(())
+}
+
+fn weak_thumb(cpu_arch: u64, lld: bool) -> u32 {
+    if bald_elf_arm::branch::has_thumb2(cpu_arch) {
+        THUMB_NOP_W
+    } else if lld {
+        0xf800_f000
+    } else {
+        0x46c0_e000
+    }
 }
 
 #[cfg(test)]

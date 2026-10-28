@@ -87,7 +87,11 @@ impl DynamicList {
     }
     pub fn matches(&self, name: &[u8], is_data: bool) -> bool {
         (self.all_data && is_data)
-            || self.exact.contains(name)
+            || self.exact.contains(if self.lld {
+                name.split(|&byte| byte == b'@').next().unwrap_or(name)
+            } else {
+                name
+            })
             || self.globs.iter().any(|g| g.matches(name))
             || (!self.cpp.is_empty()
                 && bald_version_script_quoted::matches_cpp(&self.cpp, name, self.lld))

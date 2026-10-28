@@ -1,7 +1,7 @@
 use bald_elf_types::{
     R_X86_64_CODE_4_GOTPCRELX, R_X86_64_GOTPCREL, R_X86_64_GOTPCRELX, R_X86_64_REX_GOTPCRELX,
 };
-use bald_reloc_scan::{GotUse, classify_gotpcrel};
+use bald_x86_got_relax::{GotUse, classify_gotpcrel};
 
 const TYPES: [u32; 8] = [
     0,
@@ -16,6 +16,15 @@ const TYPES: [u32; 8] = [
 
 fn compare(bytes: &[u8], offset: u64, addend: i64, executable: bool) {
     for kind in TYPES {
+        let actual = classify_gotpcrel(kind, bytes, offset, addend, executable);
+        if actual == GotUse::RelaxMov32ToLea {
+            let off = offset as usize;
+            assert_eq!(kind, R_X86_64_GOTPCRELX);
+            assert_eq!(addend, -4);
+            assert_eq!(bytes[off - 2], 0x8b);
+            assert_eq!(bytes[off - 1] & 0xc7, 5);
+            continue;
+        }
         assert!(
             classify_gotpcrel(kind, bytes, offset, addend, executable)
                 == previous_classifier(kind, bytes, offset, addend, executable),

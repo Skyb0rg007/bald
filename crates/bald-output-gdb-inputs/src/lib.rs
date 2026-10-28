@@ -47,6 +47,7 @@ pub fn collect<'link>(
     files: &[FileRef<'link>],
     discarded: &[Option<Vec<bool>>],
     values: &[&[SymbolValue]],
+    symbol_flags: &[&[u8]],
     arch: Arch,
 ) -> Result<InputPubs<'link>> {
     let per_file = files
@@ -57,6 +58,7 @@ pub fn collect<'link>(
                 obj,
                 discarded.get(file).and_then(Option::as_deref),
                 values.get(file).copied().unwrap_or(&[]),
+                symbol_flags.get(file).copied().unwrap_or(&[]),
                 arch,
             )
         })
@@ -76,6 +78,7 @@ fn file_units<'link>(
     obj: &ObjectFile<'link>,
     discarded: Option<&[bool]>,
     values: &[SymbolValue],
+    flags: &[u8],
     arch: Arch,
 ) -> Result<FileUnits<'link>> {
     let mut names = Vec::new();
@@ -120,7 +123,7 @@ fn file_units<'link>(
         let bytes = obj.section_bytes(index)?;
         let relas = obj.relas_for(index)?;
         let out = if is_types { &mut types } else { &mut names };
-        section_units(obj, bytes, relas, values, arch, out)?;
+        section_units(obj, bytes, relas, values, flags, arch, out)?;
     }
     Ok((names, types))
 }
@@ -132,13 +135,14 @@ fn section_units<'link>(
     bytes: &'link [u8],
     relas: &Relocations<'_>,
     values: &[SymbolValue],
+    flags: &[u8],
     arch: Arch,
     out: &mut Vec<PubUnit<'link>>,
 ) -> Result<()> {
     if relas.is_sorted_by_key(|rela| rela.r_offset) {
-        read_units::<true>(obj, bytes, relas, values, arch, out)
+        read_units::<true>(obj, bytes, relas, values, flags, arch, out)
     } else {
-        read_units::<false>(obj, bytes, relas, values, arch, out)
+        read_units::<false>(obj, bytes, relas, values, flags, arch, out)
     }
 }
 
@@ -147,6 +151,7 @@ fn read_units<'link, const SORTED: bool>(
     bytes: &'link [u8],
     relas: &Relocations<'_>,
     values: &[SymbolValue],
+    flags: &[u8],
     arch: Arch,
     out: &mut Vec<PubUnit<'link>>,
 ) -> Result<()> {
@@ -180,7 +185,7 @@ fn read_units<'link, const SORTED: bool>(
         let field = start + header + 2;
         let raw = word(field, width)?;
         let unit_offset = match find(relas, SORTED, &mut first, field as u64) {
-            Some(rela) => relocated(obj, &rela, values, arch, width)?,
+            Some(rela) => relocated(obj, &rela, values, flags, arch, width)?,
             None => raw,
         };
         out.push(PubUnit {
@@ -239,6 +244,7 @@ fn relocated(
     obj: &ObjectFile<'_>,
     rela: &Rela,
     values: &[SymbolValue],
+    flags: &[u8],
     arch: Arch,
     width: usize,
 ) -> Result<u64> {
@@ -263,7 +269,7 @@ fn relocated(
     let symbol = SymbolId::from_u32(rela.sym()).index();
     let value = values
         .get(symbol)
-        .and_then(|value| value.get())
+        .and_then(|value| value.get(*flags.get(symbol)?))
         .with_context(|| format!("{}: undefined symbol in .debug_gnu_pubnames", obj.name))?
         .wrapping_add_signed(rela.r_addend);
     if width == 4 {

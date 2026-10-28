@@ -6,7 +6,10 @@ use bald_macho_core::OutSec;
 /// sections. __TEXT holds the header and __LINKEDIT is not a section's, so
 /// neither may be renamed or be a new name, and a rename may not land on a
 /// section that already exists.
-pub fn apply(header: &bald_macho_core::HeaderOptions, out_secs: &mut [OutSec]) -> Result<Vec<usize>> {
+pub fn apply(
+    header: &bald_macho_core::HeaderOptions,
+    out_secs: &mut [OutSec],
+) -> Result<Vec<usize>> {
     let mut renamed = Vec::new();
     if header.section_renames.is_empty() && header.segment_renames.is_empty() {
         return Ok(renamed);

@@ -146,13 +146,12 @@ pub fn plan(
                 // Explicit exports root executable definitions too. Export
                 // lists localize the other dylib definitions, which may die.
                 let listed = opts.exported.is_some() || opts.unexported.is_some();
-                let exported = |name: &[u8]| {
-                    bald_macho_link_synthetics::common::is_exported(
-                        name,
-                        opts.exported,
-                        opts.unexported,
-                    )
-                };
+                let policy = bald_macho_link_synthetics::common::IndexedVisibility::new(
+                    opts.exported,
+                    opts.unexported,
+                    None,
+                );
+                let exported = |name: &[u8]| policy.is_exported(name);
                 let globals = bald_macho_live::roots::Globals {
                     all: dylib && !listed,
                     exported: if listed && (dylib || opts.exported.is_some()) {

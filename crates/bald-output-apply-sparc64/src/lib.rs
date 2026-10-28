@@ -172,7 +172,7 @@ impl Section<'_, '_> {
             return Ok(plt);
         }
         self.layout.values[self.job.section.file().index()][sym]
-            .get()
+            .get(self.layout.symbol_flags[self.job.section.file().index()][sym])
             .ok_or_else(|| anyhow::anyhow!("{}: `__tls_get_addr` is undefined", self.obj.name))
     }
 }
@@ -255,7 +255,7 @@ pub fn apply_section<'link>(
         // must follow the scan's GOT allocation and GD relaxation form.
         if esym.sym_type() == STT_TLS
             && matches!(rtype, R_SPARC_TLS_LE_HIX22 | R_SPARC_TLS_LE_LOX10)
-            && values[sym].get() == Some(0)
+            && values[sym].get(layout.symbol_flags[file.index()][sym]) == Some(0)
             && s.flags(sym) & (GF_UNDEFINED_WEAK | GF_INTERPOSABLE) == GF_UNDEFINED_WEAK
         {
             continue;
@@ -269,7 +269,7 @@ pub fn apply_section<'link>(
         {
             merged(sym, a)?
         } else {
-            let Some(value) = values[sym].get() else {
+            let Some(value) = values[sym].get(layout.symbol_flags[file.index()][sym]) else {
                 return Err(err("is undefined"));
             };
             value.wrapping_add_signed(a)

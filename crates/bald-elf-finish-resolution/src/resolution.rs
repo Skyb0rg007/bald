@@ -250,11 +250,7 @@ pub fn run<'link>(
                     demangle: diagnostics.demangles(),
                 },
             );
-            // Marking is a linear walk of the precomputed graph. Proving and
-            // loading a retained closure hashed every input's symbols and
-            // sections, cost several times the marking, and serialized it
-            // behind resolution: linking Bald itself spent 44 ms on GC
-            // against 6 ms without the cache.
+            // Mark directly; retained-closure validation formerly cost 44 ms versus 6 ms uncached.
             match gc_work {
                 GcWork::Ready(gc_pre) if overlap_gc => {
                     let mut early = bald_gc_mark::gc_early(
@@ -496,8 +492,14 @@ pub fn run<'link>(
         writer.flush()?;
     }
     if let Some(script) = resolve.script {
-        resolution.absolute_assigned =
-            bald_elf_absolute_assignments::absolute_assignments(script, files, &resolution);
+        let kinds = bald_elf_absolute_assignments::absolute_assignments(
+            script,
+            files,
+            &resolution,
+            resolve.symbols.ld_lld,
+        );
+        resolution.absolute_assigned = kinds.absolute;
+        resolution.fixed_assigned = kinds.fixed;
         resolution.script_symbols = bald_script_symbol_types::script_symbols(
             script,
             files,
@@ -516,9 +518,7 @@ pub fn run<'link>(
     })
 }
 
-/// `-z start-stop-gc`: a `__start_`/`__stop_` whose sections were all
-/// collected names nothing, as in GNU ld: undefined, so a strong reference
-/// is an error and a weak one is zero.
+/// Collected start/stop targets are undefined: strong references fail, weak ones are zero.
 fn decide_constraints(sections: &Sections, files: &[FileRef<'_>], options: ResolveOptions<'_>) {
     if !sections
         .commands()
@@ -552,8 +552,7 @@ fn decide_constraints(sections: &Sections, files: &[FileRef<'_>], options: Resol
     sections.decide_constraints(&met);
 }
 
-/// The names a script's expressions read, apart by whether a `PROVIDE`'s
-/// expression reads them. `DEFINED()` is not a read.
+/// Script expression reads, separated by PROVIDE demand; DEFINED is not a read.
 fn script_reads(sections: &Sections) -> resolve_run::ScriptReads<'_> {
     fn assignment<'a>(a: &'a Assign, reads: &mut resolve_run::ScriptReads<'a>) {
         if a.provide && !a.is_dot() {
@@ -588,10 +587,8 @@ fn script_reads(sections: &Sections) -> resolve_run::ScriptReads<'_> {
     reads
 }
 
-/// The global each name input shared libraries reference or define
-/// resolves to: their regular definitions an executable exports, and so
-/// keeps. Empty when the link keeps every export anyway or has no shared
-/// library. The dynamic export scan later reuses the lookups.
+/// Regular definitions referenced or defined by DSOs that an executable exports
+/// and keeps. Empty without DSOs or when all exports survive; reused by dynsym.
 fn gc_dynamic_globals(
     gc: GcOptions<'_>,
     dsos: &[bald_dynamic::SharedObject<'_>],

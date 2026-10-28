@@ -417,7 +417,7 @@ pub fn apply_section<'link>(
                     | R_LARCH_TLS_LE_LO12_R
                     | R_LARCH_TLS_LE_ADD_R
             )
-            && values[sym].get() == Some(0)
+            && values[sym].get(layout.symbol_flags[file.index()][sym]) == Some(0)
             && weak_undef()
             && !layout.tls_loader_bound(
                 obj,
@@ -445,7 +445,7 @@ pub fn apply_section<'link>(
         {
             (merged(sym, rela.r_addend)?, 0i64)
         } else {
-            let Some(value) = values[sym].get() else {
+            let Some(value) = values[sym].get(layout.symbol_flags[file.index()][sym]) else {
                 return Err(err("is undefined"));
             };
             let mut a = rela.r_addend;

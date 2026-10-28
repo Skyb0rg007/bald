@@ -26,23 +26,22 @@ use bald_layout_placement::Placement;
 use bald_layout_types::ImportKind;
 use bald_reloc_records::Relocations;
 use bald_reloc_scan::{
-    GF_BASE_REL, GF_DYNAMIC, GF_INTERPOSABLE, GF_UNDEFINED_WEAK, GotUse, ScanCommonInputs,
-    ScanResult, X86ScanOptions, absolute_global, absolute_pc_error, classify_gotpcrel,
-    gotpcrel_relaxable, gottpoff_relaxable, ifunc_target, nocopy_object_word, pic_error, target_of,
-    tlsdesc_relaxable, tlsgd_form, tlsld_form,
+    GF_BASE_REL, GF_DYNAMIC, GF_INTERPOSABLE, GF_UNDEFINED_WEAK, ScanCommonInputs, ScanResult,
+    X86ScanOptions, absolute_global, absolute_pc_error, gotpcrel_relaxable, gottpoff_relaxable,
+    ifunc_target, nocopy_object_word, pic_error, target_of, tlsdesc_relaxable, tlsgd_form,
+    tlsld_form,
 };
 use bald_reloc_scan_loop::demands::Demands;
 use bald_reloc_scan_loop::{EhField, FileCx, RelocScan, Site, scan_eh_frame, scan_sections};
+use bald_x86_got_relax::{GotUse, classify_gotpcrel};
 use rayon::prelude::*;
 
-// Per-type class byte, so the common scan path settles most relocations with
-// one table load. RC_KNOWN also defines the validation set.
+// Per-type classes settle common relocations with one load; RC_KNOWN defines validation.
 const RC_KNOWN: u8 = 1 << 0;
 const RC_ABS64: u8 = 1 << 1;
 const RC_PIE_ABS: u8 = 1 << 2;
 const RC_FULL: u8 = 1 << 3;
-/// The link has an interposable symbol or an IFUNC, so even the common
-/// classes need their symbol.
+/// Interposable symbols and IFUNCs require symbols even for common classes.
 const RC_SYMBOL: u8 = 1 << 7;
 const RK_SHIFT: u8 = 4;
 const RK_NONE: u8 = 0;
@@ -75,9 +74,7 @@ const fn build_rclass(
         RC_ABS64,
         if shared { RK_ABSREF } else { RK_ABSDIRECT }
     );
-    // A PIC image cannot reach an absolute symbol PC- or GOT-relatively
-    // (nor call one without a PLT entry): only a link that defines one
-    // sends these down the full path to check.
+    // Only links defining absolute symbols need the full PIC reachability checks.
     let pc_relative = if pie && absolute { RC_FULL } else { 0 };
     set!(R_X86_64_PC32, pc_relative, RK_DIRECT);
     // A call needs a PLT entry, not a canonical address: as in GNU ld, only
@@ -816,6 +813,7 @@ impl X86<'_> {
         // The IPLT already owns a loader-filled address slot for an IFUNC.
         // In PIC, every GOT reference must load that resolver result.
         if s.cx.common.has_ifuncs
+            && !s.cx.common.lld
             && (self.options.pie || s.shared())
             && ifunc_target(
                 obj,
@@ -869,14 +867,19 @@ impl X86<'_> {
                         self.options.pie || s.shared(),
                         s.cx.common.has_ifuncs,
                     );
-                if !relaxable
-                    || classify_gotpcrel(
+                let form = if relaxable {
+                    classify_gotpcrel(
                         relocation_type,
                         section.bytes,
                         relocation.r_offset,
                         relocation.r_addend,
                         section.executable,
-                    ) == GotUse::Slot
+                    )
+                } else {
+                    GotUse::Slot
+                };
+                if form == GotUse::Slot
+                    || form == GotUse::RelaxAluToImmediate && (self.options.pie || s.shared())
                     || (self.options.keep_slots && self.keeps_slot(s))
                 {
                     out.got.push(GotEntry::Addr(s.got_target()));

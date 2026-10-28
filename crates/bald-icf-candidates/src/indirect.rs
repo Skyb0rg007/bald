@@ -5,7 +5,7 @@ use bald_elf_types::{
     R_X86_64_GOTPLT64, R_X86_64_REX_GOTPCRELX, SHF_EXECINSTR,
 };
 use bald_input_types::{ObjectFile, SectionId};
-use bald_reloc_scan::{GotUse, classify_gotpcrel};
+use bald_x86_got_relax::{GotUse, classify_gotpcrel};
 
 pub fn slot_identity(arch: Arch, object: &ObjectFile, section: SectionId, rela: &Rela) -> bool {
     if arch != Arch::X86_64 {

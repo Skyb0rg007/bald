@@ -1,9 +1,6 @@
 //! Fused relocation application, run inside each parallel copy job.
-
 mod arch;
-
 use anyhow::{Result, bail};
-
 use bald_elf_types::{Arch, R_X86_64_32, R_X86_64_64, R_X86_64_NONE};
 use bald_input_types::ObjectFile;
 use bald_output_apply_aarch64 as aarch64;
@@ -14,9 +11,7 @@ use bald_output_apply_util::{pc32_value, write32_at_off, write64_at_off};
 use bald_output_apply_x86_64 as x86_64;
 use bald_resolve_types::Resolution;
 use bald_veneer_routes::calls::{Backend, Visitor};
-
 use bald_output_apply_merge::{self as merge, MergeState};
-
 /// Build relocation errors out of line, only when the hot loop fails.
 #[cold]
 #[inline(never)]
@@ -33,7 +28,6 @@ pub(crate) fn reloc_err(obj: &ObjectFile, rtype: u32, sym_idx: usize, what: &str
         what
     )
 }
-
 /// `src` is the caller's pristine input slice: relaxation reads it rather than
 /// output other relocations touched, without repeating `section_bytes` calls.
 pub fn apply_relocations<'link>(

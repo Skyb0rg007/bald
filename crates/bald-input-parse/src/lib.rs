@@ -29,22 +29,14 @@ use bald_input_types::{
 use bald_section_class::SectionClass;
 use rustc_hash::FxHashMap;
 
-/// The string-table bytes from `offset` onward, *not* NUL-terminated. For
-/// prefix tests (`.starts_with`) that only inspect the first few bytes, this
-/// skips the SIMD NUL scan `c_str` would run over the whole name — worth it
-/// when checking every section name (LTO / .zdebug_ probes) across every file.
+/// String-table tail for bounded prefix probes, avoiding a full NUL scan.
 #[inline]
 fn name_at(strtab: &[u8], offset: u32) -> &[u8] {
     strtab.get(offset as usize..).unwrap_or(&[])
 }
 
-/// Marker in `sec_name_lens` for a section whose type makes its name
-/// irrelevant to the normal link. In particular, relocation-section names
-/// mirror their targets (`.rela.text.<long mangled name>`) but the relocation
-/// table is reached through `sh_info`, never by that name. Keeping these lazy
-/// avoids a full NUL scan over every mirrored name during parse. A cold or
-/// diagnostic caller can still ask for one: `section_name` falls back to the
-/// bounded scanner when it sees this marker.
+/// Names unused by normal linking stay lazy: relocation tables use sh_info.
+/// Cold and diagnostic section_name callers still perform a bounded NUL scan.
 #[inline]
 fn section_name_is_lazy(sh_type: u32) -> bool {
     matches!(
@@ -95,6 +87,7 @@ struct SymbolTables<'link> {
     first_global: usize,
     has_ifunc: bool,
     has_merge_symbol: bool,
+    has_large_common: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -318,6 +311,7 @@ fn parse_symbol_tables<'link, const LLD: bool>(
     let mut first_global = 0usize;
     let mut has_ifunc = false;
     let mut has_merge_symbol = false;
+    let mut has_large_common = false;
     if let Some((_, shdr)) = scan.symtab {
         if shdr.sh_entsize != size_of::<Sym>() as u64 {
             let size = shdr.sh_entsize;
@@ -333,9 +327,6 @@ fn parse_symbol_tables<'link, const LLD: bool>(
         symbols =
             aligned_slice::<Sym>(storage, headers.data, shdr.sh_offset, count, "symbol table")
                 .with_context(|| format!("{name}: bad symbol table"))?;
-        // sh_info is the index of the first global symbol. Every consumer
-        // slices `symbols[first_global..]`, so reject rather than normalizing
-        // a malformed value into a different symbol partition.
         first_global = shdr.sh_info as usize;
         if first_global > count {
             bail!("{name}: symbol table first-global index out of range");
@@ -387,10 +378,12 @@ fn parse_symbol_tables<'link, const LLD: bool>(
                 shndx_ext
                     .get(i)
                     .is_none_or(|&index| index as usize >= headers.sections.len())
+            } else if symbol.st_shndx >= SHN_LORESERVE {
+                has_large_common |= symbol.st_shndx == 0xff02
+                    && headers.ehdr.e_machine == bald_elf_types::EM_X86_64;
+                false
             } else {
-                symbol.st_shndx != SHN_UNDEF
-                    && symbol.st_shndx < SHN_LORESERVE
-                    && symbol.st_shndx as usize >= headers.sections.len()
+                symbol.st_shndx != SHN_UNDEF && symbol.st_shndx as usize >= headers.sections.len()
             };
             if section_out_of_range {
                 let st_shndx = symbol.st_shndx;
@@ -425,7 +418,11 @@ fn parse_symbol_tables<'link, const LLD: bool>(
             }
         }
     }
+    if has_large_common {
+        symbols = bald_input_scan::normalize_large_commons(storage, symbols);
+    }
     Ok(SymbolTables {
+        has_large_common,
         symbols,
         strtab,
         shndx_ext,
@@ -867,7 +864,9 @@ fn object_parse_impl<'link>(
             e_flags: headers.ehdr.e_flags,
             origin: bald_input_origin::Origin::default().with_native(storage.has_native_name(name)),
             gnu_osabi: headers.ehdr.e_ident[EI_OSABI] == ELFOSABI_GNU,
-            section_features: scan.section_features,
+            section_features: scan
+                .section_features
+                .with_large_common(symbols.has_large_common),
             common_storage: None,
             has_deplibs: scan.has_deplibs,
             attributes_section: scan.attributes_section,

@@ -115,6 +115,12 @@ impl Env for Distinct {
     fn section_exists(&self, _: &[u8]) -> bool {
         false
     }
+    fn section_has_at(&self, _: &[u8]) -> bool {
+        true
+    }
+    fn section_vma_processed(&self, _: &[u8]) -> bool {
+        false
+    }
     fn section_lma(&self, _: &[u8]) -> Option<u64> {
         Some(9)
     }
