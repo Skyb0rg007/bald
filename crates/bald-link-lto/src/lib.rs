@@ -126,21 +126,39 @@ fn select_archive_ir<'link>(
             trace_output,
         );
     }
+    let index_order =
+        (roots.ld_lld && bald_lto_index::skipped::enabled(index_options)).then(|| {
+            bald_link_lto_generated::index_order::ranks(
+                &raw,
+                &selection.load_at,
+                &selection.order,
+                selection.arrivals.as_deref(),
+            )
+        });
     let mut extracted = vec![0; raw.len()];
     for (order, &member) in selection.order.iter().enumerate() {
         extracted[member] = order as u32 + 1;
     }
     let mut kept = Vec::with_capacity(raw.len());
     let mut kept_selection = ArchiveSelection {
+        index_order: index_order.as_ref().map(|_| Vec::new()),
         runtime: selected.runtime,
         live: Vec::with_capacity(raw.len()),
         extracted: Vec::with_capacity(raw.len()),
     };
-    for ((unit, live), extracted) in raw.into_iter().zip(selection.live).zip(extracted) {
+    for (index, ((unit, live), extracted)) in raw
+        .into_iter()
+        .zip(selection.live)
+        .zip(extracted)
+        .enumerate()
+    {
         if live || !matches!(&unit, RawInput::Lto(lto) if lto.lazy) {
             kept.push(unit);
             kept_selection.live.push(live);
             kept_selection.extracted.push(extracted);
+            if let Some(order) = &mut kept_selection.index_order {
+                order.push(index_order.as_ref().unwrap()[index]);
+            }
         } else if bald_lto_index::skipped::enabled(index_options)
             && let RawInput::Lto(unit) = unit
         {
@@ -251,7 +269,8 @@ fn claim_inputs<'link: 'names, 'names>(
         native.references.extend(dso_references(dso));
     }
     let mut claim_names: FxHashMap<std::borrow::Cow<'_, str>, usize> = FxHashMap::default();
-    for (index, unit) in raw.into_iter().enumerate() {
+    let index_order = selection.and_then(|selection| selection.index_order.as_deref());
+    for (index, unit) in bald_link_lto_generated::index_order::inputs(raw, index_order) {
         let place = Place {
             index,
             extracted: selection.map_or(0, |selection| selection.extracted[index]),
@@ -347,6 +366,11 @@ fn claim_inputs<'link: 'names, 'names>(
         },
         &mut native,
     )?;
+    if index_order.is_some() {
+        let mut physical: Vec<_> = kept.into_iter().zip(kept_positions).collect();
+        physical.sort_by_key(|&(_, position)| position);
+        (kept, kept_positions) = physical.into_iter().unzip();
+    }
     Ok(ClaimedInputs {
         kept,
         kept_positions,
