@@ -11,32 +11,6 @@ use bald_lto_resolution::{ClaimedFile, Resolutions};
 use rustc_hash::FxHashSet;
 use std::sync::atomic::Ordering;
 
-#[derive(Default)]
-pub struct GeneratedObjects<'link> {
-    /// Prevailing IR names remain valid version-script definitions after LTO.
-    pub version_definitions: Vec<&'link [u8]>,
-    pub start: usize,
-    pub count: usize,
-    pub references: Vec<String>,
-    pub undefined: Vec<bald_script_name::Name>,
-}
-
-/// Version validation observes prevailing IR even after its code disappears.
-pub fn version_definitions<'link>(
-    storage: &'link LinkStorage,
-    prevailing: Option<&FxHashSet<Vec<u8>>>,
-    enabled: bool,
-) -> Vec<&'link [u8]> {
-    if !enabled {
-        return Vec::new();
-    }
-    prevailing
-        .into_iter()
-        .flatten()
-        .map(|name| storage.retain(name.clone()).as_slice())
-        .collect()
-}
-
 pub fn prevailing(claimed: &[ClaimedFile<'_>], resolutions: &Resolutions) -> FxHashSet<Vec<u8>> {
     let mut result = FxHashSet::default();
     for (file, (handle, answers)) in claimed.iter().zip(&resolutions.values) {

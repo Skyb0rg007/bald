@@ -21,5 +21,7 @@ bald-input-parse = { path = "../bald-input-parse" }
 bald-input-types = { path = "../bald-input-types" }
 bald-lto = { path = "../bald-lto" }
 bald-lto-wrap = { path = "../bald-lto-wrap" }
+bald-input-storage = { path = "../bald-input-storage" }
+bald-script-name = { path = "../bald-script-name" }
 [lints]
 workspace = true

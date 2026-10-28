@@ -19,7 +19,7 @@ use bald_lto_comdat::{Place, Selection};
 use bald_lto_resolution::{
     ClaimedFile, NativeSymbols, ResolutionOptions, build_resolutions, strong_references,
 };
-use bald_lto_symbols::order::GeneratedObjects;
+use bald_link_lto_generated::GeneratedObjects;
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::ffi::c_int;
 
@@ -630,7 +630,7 @@ pub fn run<'link: 'options, 'options>(
         .extraction
         .ld_lld
         .then(|| bald_lto_symbols::order::prevailing(&claimed, &resolutions));
-    let version_definitions = bald_lto_symbols::order::version_definitions(
+    let version_definitions = bald_link_lto_generated::version_definitions(
         storage,
         prevailing.as_ref(),
         options.symbols.version_script.is_some(),
