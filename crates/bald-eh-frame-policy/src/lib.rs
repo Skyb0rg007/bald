@@ -66,41 +66,33 @@ pub struct HeaderPlan {
     pub spans: Vec<Span>,
     pub exact: bool,
 }
-/// Monotonic sections need no per-FDE set. Reordered coordinates replay exactly.
-pub fn header_plan<I>(locations: I) -> Result<HeaderPlan>
-where
-    I: Iterator<Item = Result<Location>> + Clone,
-{
-    let (mut count, mut unordered, mut exact) = (0, false, false);
-    let mut spans: Vec<Span> = Vec::new();
-    for location in locations.clone() {
-        count += 1;
-        let (section, offset) = match location? {
-            Location::Omit => {
-                return Ok(HeaderPlan {
-                    table: Table::Omit,
-                    count: 0,
-                    spans: Vec::new(),
-                    exact: false,
-                });
-            }
-            Location::Unknown => {
-                exact = true;
-                continue;
-            }
-            Location::Known(section, offset, needs_exact) => {
-                exact |= needs_exact;
-                (section, offset)
-            }
-        };
-        if spans.len() <= section {
-            spans.resize_with(section + 1, || Span {
+/// Streaming coordinates need no per-FDE storage while each section is monotonic.
+#[derive(Default)]
+pub struct HeaderPlanBuilder {
+    count: usize,
+    spans: Vec<Span>,
+    unordered: bool,
+    exact: bool,
+    omitted: bool,
+}
+
+impl HeaderPlanBuilder {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    #[inline(always)]
+    pub fn push_known(&mut self, section: usize, offset: u64, exact: bool) {
+        self.count += 1;
+        self.exact |= exact;
+        if self.spans.len() <= section {
+            self.spans.resize_with(section + 1, || Span {
                 section: usize::MAX,
                 low: 0,
                 high: 0,
             });
         }
-        let span = &mut spans[section];
+        let span = &mut self.spans[section];
         if span.section == usize::MAX {
             *span = Span {
                 section,
@@ -108,45 +100,114 @@ where
                 high: offset,
             };
         } else {
-            unordered |= offset <= span.high;
+            self.unordered |= offset <= span.high;
             span.high = offset;
         }
     }
-    if !unordered {
-        return Ok(HeaderPlan {
-            table: Table::All,
-            count,
-            spans,
-            exact,
-        });
+
+    #[inline(always)]
+    pub fn push_unknown(&mut self) {
+        self.count += 1;
+        self.exact = true;
     }
-    for span in &mut spans {
-        span.low = u64::MAX;
-        span.high = 0;
+
+    pub fn push_omit(&mut self) {
+        self.omitted = true;
     }
-    let mut seen = FxHashSet::with_capacity_and_hasher(count, Default::default());
-    let mut unknown = 0;
-    for location in locations {
-        match location? {
-            Location::Known(section, offset, _) => {
-                seen.insert((section, offset));
-                spans[section].low = spans[section].low.min(offset);
-                spans[section].high = spans[section].high.max(offset);
-            }
-            Location::Unknown => unknown += 1,
-            Location::Omit => unreachable!("validated FDE location"),
+
+    pub fn omit(self) -> HeaderPlan {
+        HeaderPlan {
+            table: Table::Omit,
+            count: 0,
+            spans: Vec::new(),
+            exact: false,
         }
     }
-    let unique = seen.len() + unknown;
-    Ok(HeaderPlan {
-        table: if unique == count {
-            Table::All
-        } else {
-            Table::Unique
-        },
-        count: unique,
-        spans,
-        exact,
+
+    /// Replay is requested only when coordinates were repeated or reordered.
+    pub fn finish_with(
+        self,
+        replay: impl FnOnce(&mut HeaderReplay) -> Result<()>,
+    ) -> Result<HeaderPlan> {
+        if self.omitted {
+            return Ok(self.omit());
+        }
+        if !self.unordered {
+            return Ok(HeaderPlan {
+                table: Table::All,
+                count: self.count,
+                spans: self.spans,
+                exact: self.exact,
+            });
+        }
+        let mut state = HeaderReplay {
+            seen: FxHashSet::with_capacity_and_hasher(self.count, Default::default()),
+            unknown: 0,
+            spans: self.spans,
+        };
+        for span in &mut state.spans {
+            span.low = u64::MAX;
+            span.high = 0;
+        }
+        replay(&mut state)?;
+        let unique = state.seen.len() + state.unknown;
+        Ok(HeaderPlan {
+            table: if unique == self.count {
+                Table::All
+            } else {
+                Table::Unique
+            },
+            count: unique,
+            spans: state.spans,
+            exact: self.exact,
+        })
+    }
+}
+
+/// Second-pass state for a previously validated coordinate stream.
+/// Feed exactly the same known and unknown facts as the builder's first pass.
+pub struct HeaderReplay {
+    seen: FxHashSet<(usize, u64)>,
+    unknown: usize,
+    spans: Vec<Span>,
+}
+
+impl HeaderReplay {
+    #[inline(always)]
+    pub fn push_known(&mut self, section: usize, offset: u64) {
+        self.seen.insert((section, offset));
+        self.spans[section].low = self.spans[section].low.min(offset);
+        self.spans[section].high = self.spans[section].high.max(offset);
+    }
+
+    #[inline(always)]
+    pub fn push_unknown(&mut self) {
+        self.unknown += 1;
+    }
+}
+
+/// Iterator compatibility entry point; fused callers can feed the builder directly.
+pub fn header_plan<I>(locations: I) -> Result<HeaderPlan>
+where
+    I: Iterator<Item = Result<Location>> + Clone,
+{
+    let mut builder = HeaderPlanBuilder::new();
+    for location in locations.clone() {
+        match location? {
+            Location::Omit => return Ok(builder.omit()),
+            Location::Unknown => builder.push_unknown(),
+            Location::Known(section, offset, exact) => builder.push_known(section, offset, exact),
+        }
+    }
+    builder.finish_with(|replay| {
+        for location in locations {
+            match location? {
+                Location::Known(section, offset, _) => replay.push_known(section, offset),
+                Location::Unknown => replay.push_unknown(),
+                Location::Omit => unreachable!("validated FDE location"),
+            }
+        }
+        Ok(())
     })
 }
 
@@ -206,5 +267,98 @@ pub const fn input(records: usize, lld: bool) -> Input {
         Input::Lld
     } else {
         Input::Gnu
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{HeaderPlanBuilder, Location, Table, header_plan};
+
+    #[test]
+    fn monotonic_sparse_stream_never_replays() {
+        let mut plan = HeaderPlanBuilder::new();
+        plan.push_known(3, 4, false);
+        plan.push_unknown();
+        plan.push_known(3, 9, true);
+        plan.push_known(1, 2, false);
+        let plan = plan
+            .finish_with(|_| panic!("monotonic stream replayed"))
+            .unwrap();
+        assert!(plan.table == Table::All);
+        assert_eq!(plan.count, 4);
+        assert!(plan.exact);
+        assert_eq!(plan.spans.len(), 4);
+        assert_eq!(plan.spans[0].section, usize::MAX);
+        assert_eq!((plan.spans[3].low, plan.spans[3].high), (4, 9));
+        assert_eq!((plan.spans[1].low, plan.spans[1].high), (2, 2));
+    }
+
+    #[test]
+    fn reordered_stream_deduplicates_and_restores_extrema() {
+        let mut plan = HeaderPlanBuilder::new();
+        for offset in [9, 4, 9, 6] {
+            plan.push_known(2, offset, false);
+        }
+        plan.push_unknown();
+        let plan = plan
+            .finish_with(|replay| {
+                for offset in [9, 4, 9, 6] {
+                    replay.push_known(2, offset);
+                }
+                replay.push_unknown();
+                Ok(())
+            })
+            .unwrap();
+        assert!(plan.table == Table::Unique);
+        assert_eq!(plan.count, 4);
+        assert!(plan.exact);
+        assert_eq!((plan.spans[2].low, plan.spans[2].high), (4, 9));
+        assert_eq!(plan.spans[0].section, usize::MAX);
+    }
+
+    #[test]
+    fn unordered_unique_stream_retains_all_rows() {
+        let plan = header_plan(
+            [9, 4, 6]
+                .into_iter()
+                .map(|offset| Ok(Location::Known(0, offset, offset == 6))),
+        )
+        .unwrap();
+        assert!(plan.table == Table::All);
+        assert_eq!(plan.count, 3);
+        assert!(plan.exact);
+        assert_eq!((plan.spans[0].low, plan.spans[0].high), (4, 9));
+    }
+
+    #[test]
+    fn omission_overrides_facts_without_replay() {
+        let mut plan = HeaderPlanBuilder::new();
+        plan.push_known(1, 9, true);
+        plan.push_known(1, 4, false);
+        plan.push_omit();
+        plan.push_unknown();
+        let plan = plan
+            .finish_with(|_| panic!("omitted stream replayed"))
+            .unwrap();
+        assert!(plan.table == Table::Omit);
+        assert_eq!(plan.count, 0);
+        assert!(!plan.exact);
+        assert!(plan.spans.is_empty());
+        let plan = header_plan([Location::Omit, Location::Unknown].into_iter().map(Ok)).unwrap();
+        assert!(plan.table == Table::Omit);
+    }
+
+    #[test]
+    fn replay_errors_propagate() {
+        let mut plan = HeaderPlanBuilder::new();
+        plan.push_known(0, 1, false);
+        plan.push_known(0, 1, false);
+        assert_eq!(
+            plan.finish_with(|_| anyhow::bail!("replay failed"))
+                .err()
+                .unwrap()
+                .to_string(),
+            "replay failed"
+        );
     }
 }
