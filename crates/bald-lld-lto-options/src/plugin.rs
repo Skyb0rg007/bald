@@ -105,10 +105,10 @@ impl<'a> Selection<'a> {
         let labels = self.sections == Some("labels");
         let emit_map = labels || self.map == Some(true);
         let sections = self.sections.filter(|_| !labels);
-        if major <= 19 && emit_map && sections.is_some_and(|value| value != "none") {
+        if major <= 18 && emit_map && sections.is_some_and(|value| value != "none") {
             bail!(
                 "LLVM {major}'s gold plugin cannot combine basic-block address maps with \
-                 basic-block sections; use an LLVM 20 or newer gold plugin"
+                 basic-block sections; use an LLVM 19 or newer gold plugin"
             );
         }
         let mut adapted = Vec::with_capacity(options.len() + 1);
@@ -124,7 +124,7 @@ impl<'a> Selection<'a> {
                 adapted.push(option.clone());
             }
         }
-        if major <= 19 && emit_map {
+        if major <= 18 && emit_map {
             adapted.push("-basic-block-sections=labels".into());
         } else {
             if let Some(sections) = sections {
@@ -165,7 +165,7 @@ mod tests {
                 assert_eq!(map(major, &options), ["-basic-block-address-map"]);
             }
         }
-        for major in [15, 18, 19] {
+        for major in [15, 18] {
             assert_eq!(
                 map(major, &["-basic-block-address-map"]),
                 ["-basic-block-sections=labels"]
@@ -182,7 +182,7 @@ mod tests {
             ),
             ["-basic-block-address-map"]
         );
-        for major in [18, 23] {
+        for major in [18, 19, 23] {
             let expected = if major == 18 {
                 vec!["-basic-block-sections=labels"]
             } else {
@@ -217,13 +217,15 @@ mod tests {
                 }]
             );
         }
-        assert_eq!(
-            map(
-                23,
-                &["-basic-block-address-map", "-basic-block-sections=all"]
-            ),
-            ["-basic-block-sections=all", "-basic-block-address-map"]
-        );
+        for major in [19, 20, 23] {
+            assert_eq!(
+                map(
+                    major,
+                    &["-basic-block-address-map", "-basic-block-sections=all"]
+                ),
+                ["-basic-block-sections=all", "-basic-block-address-map"]
+            );
+        }
     }
 
     #[test]
