@@ -142,6 +142,9 @@ pub fn write_dynamic<'link>(
         iplt: layout.iplt,
         iplt_resolvers: layout.iplt_resolvers,
         got_addr: layout.got_addr,
+        outsecs: layout.outsecs,
+        placements: layout.placements,
+        deletions: layout.deletions,
     };
     bald_aarch64_pauth_got::write_dynamic(resolution, auth, dynamic.dynsym_map, false, |r| {
         if dynamic.auth_relr

@@ -6,7 +6,9 @@ use bald_aarch64_pauth::{
 };
 use bald_elf_types::{STT_FUNC, STT_GNU_IFUNC};
 use bald_got_types::{GotEntry, GotTable, GotTarget};
-use bald_input_types::{FileRef, SymbolValue};
+use bald_input_types::{FileRef, InputSymbolId, SymbolValue};
+use bald_layout_merge_types::OutputSection;
+use bald_layout_placement::{Deletions, Placement};
 use bald_layout_types::{DynsymMap, IpltTable};
 use bald_resolve_types::{Definition, Resolution};
 
@@ -43,7 +45,7 @@ fn binding(
                 }
                 Definition::LinkerDefined => (
                     false,
-                    false,
+                    bald_reloc_scan::absolute_global(flags[global.index()]),
                     resolution.script_symbol(global).map_or(0, |s| s.sym_type),
                 ),
                 Definition::Common { .. } | Definition::DiscardedCommon { .. } => (false, false, 0),
@@ -145,6 +147,9 @@ pub struct DynamicGot<'a, 'link> {
     pub iplt: &'a IpltTable,
     pub iplt_resolvers: &'a [u64],
     pub got_addr: u64,
+    pub outsecs: &'a [OutputSection],
+    pub placements: &'a [&'link mut [Placement]],
+    pub deletions: &'a Deletions,
 }
 
 /// IFUNC records follow all ordinary symbol relocations so resolvers may use
@@ -175,13 +180,36 @@ pub fn write_dynamic(
                 0,
             )
         } else if b.ifunc {
-            let resolver = layout
-                .iplt
-                .slots
-                .get(&target)
-                .and_then(|slot| layout.iplt_resolvers.get(slot.index()))
-                .copied()
-                .unwrap_or_else(value);
+            let origin = match target {
+                GotTarget::Local(file, sym) => Some(InputSymbolId::new(file, sym)),
+                GotTarget::Global(global) => match resolution.globals[global.index()].def {
+                    Definition::Section(origin) => Some(origin),
+                    Definition::Common { .. }
+                    | Definition::LinkerDefined
+                    | Definition::Absolute { .. }
+                    | Definition::WeakUndef
+                    | Definition::DeferredUndef
+                    | Definition::Dynamic { .. }
+                    | Definition::DiscardedCommon { .. } => None,
+                },
+            };
+            let resolver = if let Some(origin) = origin {
+                bald_pauth_data::ifunc_resolver(
+                    layout.files,
+                    origin,
+                    layout.outsecs,
+                    layout.placements,
+                    layout.deletions,
+                )?
+            } else {
+                layout
+                    .iplt
+                    .slots
+                    .get(&target)
+                    .and_then(|slot| layout.iplt_resolvers.get(slot.index()))
+                    .copied()
+                    .unwrap_or_else(value)
+            };
             (R_AARCH64_AUTH_IRELATIVE, 0, resolver as i64)
         } else if b.absolute {
             (R_AARCH64_AUTH_ABS64, 0, value() as i64)
