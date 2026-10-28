@@ -1,4 +1,5 @@
 //! Architecture-specific relocation classification and demand scanning.
+pub mod x86_errors;
 
 use anyhow::Result;
 use bald_elf_types::{Arch, R_X86_64_CODE_4_GOTTPOFF, STT_FUNC, STT_GNU_IFUNC};

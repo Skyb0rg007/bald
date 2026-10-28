@@ -136,6 +136,46 @@ class NoInhibit(Audit):
                 field = elf(image)['sections']['.debug_probe'][1]
                 self.assertEqual(int.from_bytes(field, 'little'), value & 0xffffffff)
 
+    def test_lld_absolute_pie_pc_errors_keep_applied_reference_bytes(self):
+        absolute = self.obj('absolute-pie-definition', '.globl absolute_target\n.set absolute_target,0x1234\n')
+        for expression in ['call absolute_target', '.byte 0xe8; .long absolute_target-.-4']:
+            obj = self.obj('absolute-pie-use', '.text\n.globl _start\n_start:'+expression+'\n')
+            flags = ['-pie', '-Ttext=0x10000']
+            fields = []
+            for reference in [True, False]:
+                image, diagnostic = self.kept('ld.lld', [obj, absolute], flags, reference)
+                self.assertIn('absolute', diagnostic)
+                text = elf(image)['sections']['.text'][1]
+                expected = b'\xe8' + ((0x1234-0x10000-5) & 0xffffffff).to_bytes(4, 'little')
+                self.assertEqual(text[:5], expected)
+                fields.append(text[:5])
+                self.assertFalse(elf(image)['sections'].get('.rela.dyn', (None, b''))[1])
+                gnu, _ = self.link('bald', [obj, absolute], [*flags, '--noinhibit-exec'], reference=reference)
+                self.assertNotEqual(gnu.returncode, 0, gnu.stderr.decode())
+            self.assertEqual(fields[0], fields[1])
+
+    def test_lld_shared_local_exec_tls_errors_keep_original_fields(self):
+        for width in [32, 64]:
+            for binding in ['.globl tls', '.globl tls\n.hidden tls', '']:
+                literal = 0x11223344 if width == 32 else 0x1122334455667788
+                word = '.long' if width == 32 else '.quad'
+                source = f'.text\n.globl _start\n_start:ret\n.data\nfield:{word} {literal}\n.reloc field,R_X86_64_TPOFF{width},tls\n.section .tdata,"awT",@progbits\n{binding}\ntls:.quad 7\n'
+                obj = self.obj('local-exec-shared', source)
+                fields = []
+                for reference in [True, False]:
+                    image, diagnostic = self.kept('ld.lld', [obj], ['-shared'], reference)
+                    self.assertIn('TPOFF'+str(width), diagnostic)
+                    data = elf(image)['sections']['.data'][1]
+                    self.assertEqual(data, literal.to_bytes(width // 8, 'little'))
+                    fields.append(data)
+                    self.assertFalse(elf(image)['sections'].get('.rela.dyn', (None, b''))[1])
+                    ordinary, _ = self.link('bald', [obj], ['-shared'], reference=reference)
+                    self.assertNotEqual(ordinary.returncode, 0, ordinary.stderr.decode())
+                    if width == 32 or not reference:
+                        gnu, _ = self.link('bald', [obj], ['-shared', '--noinhibit-exec'], reference=reference)
+                        self.assertNotEqual(gnu.returncode, 0, gnu.stderr.decode())
+                self.assertEqual(fields[0], fields[1])
+
     def test_lld_image_base_check_is_recoverable(self):
         obj = self.obj('entry', '.globl _start\n_start:ret\n')
         for reference in [True, False]:

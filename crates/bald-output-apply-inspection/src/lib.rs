@@ -2,7 +2,8 @@
 use anyhow::{Context as _, Result};
 use bald_elf_types::{
     Arch, R_X86_64_8, R_X86_64_16, R_X86_64_32, R_X86_64_32S, R_X86_64_64, R_X86_64_GOTOFF64,
-    R_X86_64_PC8, R_X86_64_PC16, R_X86_64_PC32, R_X86_64_PC64, SHF_ALLOC, SHF_WRITE,
+    R_X86_64_PC8, R_X86_64_PC16, R_X86_64_PC32, R_X86_64_PC64, R_X86_64_TPOFF32, R_X86_64_TPOFF64,
+    SHF_ALLOC, SHF_WRITE,
 };
 use bald_input_types::ObjectFile;
 use bald_output_apply_types::{Job, RelocationLayout};
@@ -43,6 +44,8 @@ pub fn restore_fields(
                 | R_X86_64_PC16
                 | R_X86_64_PC8
                 | R_X86_64_GOTOFF64
+                | R_X86_64_TPOFF32
+                | R_X86_64_TPOFF64
         ) {
             continue;
         }
@@ -52,6 +55,13 @@ pub fn restore_fields(
             .map(|index| resolution.file_globals[job.section.file().index()][index]);
         let global_flags = global.map_or(0, |global| layout.global_flags[global.index()]);
         let width = match rela.rtype() {
+            R_X86_64_TPOFF32 | R_X86_64_TPOFF64 if layout.shared => {
+                if rela.rtype() == R_X86_64_TPOFF32 {
+                    4
+                } else {
+                    8
+                }
+            }
             R_X86_64_8 | R_X86_64_16 | R_X86_64_32 | R_X86_64_32S
                 if layout.pie || layout.shared =>
             {

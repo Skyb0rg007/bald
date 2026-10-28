@@ -8,7 +8,7 @@ mod namespace;
 #[derive(Clone)]
 pub struct CachePaths {
     base: PathBuf,
-    base_name: Vec<u8>,
+    base_name_start: usize,
     identity: Option<(u64, u64)>,
 }
 impl CachePaths {
@@ -18,12 +18,12 @@ impl CachePaths {
             return None;
         };
         let base = absolute(path);
-        let name = |path: &Path| tail_name(path).to_vec();
+        let base_name_start = base.as_os_str().as_encoded_bytes().len() - tail_name(&base).len();
         let identity = bald_input_cache_io::stat_path(&base)
             .map(|(_, identity)| (identity.device, identity.inode));
         Some(Self {
             identity,
-            base_name: name(&base),
+            base_name_start,
             base,
         })
     }
@@ -32,7 +32,8 @@ impl CachePaths {
         // Cache basenames are prepared once. Ordinary inputs need only a tail
         // scan, with no component iterator, allocation, or filesystem lookup.
         let name = tail_name(path);
-        if namespace::contains(name, &self.base_name) {
+        let base_name = &self.base.as_os_str().as_encoded_bytes()[self.base_name_start..];
+        if namespace::contains(name, base_name) {
             return self.check_namespace(path);
         }
         Ok(())
@@ -190,7 +191,14 @@ pub fn native(args: &bald_args_types::Args<'_>, mode: &CacheMode) -> Result<Opti
     for path in &args.common.aux_files {
         paths.check_declared(path)?;
     }
-    for path in [
+    // Expand these few optional paths directly: an ordinary link constructs
+    // no temporary option array and performs no iterator bounds checks.
+    macro_rules! declared {
+        ($($path:expr),+ $(,)?) => { $(
+            if let Some(path) = $path { paths.check_declared(path)?; }
+        )+ };
+    }
+    declared!(
         args.common.map_file.as_deref(),
         args.common.dependency_file.as_deref(),
         args.common.time_trace.as_deref(),
@@ -207,12 +215,7 @@ pub fn native(args: &bald_args_types::Args<'_>, mode: &CacheMode) -> Result<Opti
         args.pe.base_file.as_deref(),
         args.pe.manifest_file.as_deref(),
         args.pe.print_symbol_order.as_deref(),
-    ]
-    .into_iter()
-    .flatten()
-    {
-        paths.check_declared(path)?;
-    }
+    );
     // Opened inputs are checked with their fd metadata, including searched
     // files and aliases. Cache reuse proves the unchanged input manifest.
     Ok(Some(paths))

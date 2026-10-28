@@ -24,6 +24,9 @@ use bald_layout_placement::MERGE_SEC;
 use bald_layout_placement::Placement;
 use bald_layout_types::ImportKind;
 use bald_reloc_records::Relocations;
+use bald_reloc_scan::x86_errors::{
+    shared_local_exec, symbol_name, unsupported_imported_tls, unsupported_relocation,
+};
 use bald_reloc_scan::{
     GF_BASE_REL, GF_DYNAMIC, GF_INTERPOSABLE, GF_UNDEFINED_WEAK, ScanCommonInputs, ScanResult,
     X86ScanOptions, absolute_global, absolute_pc_error, gotpcrel_relaxable, gottpoff_relaxable,
@@ -210,7 +213,7 @@ impl RelocScan for X86<'_> {
             0
         };
         if class & RC_KNOWN == 0 {
-            return Err(unsupported_relocation(cx, rela));
+            return Err(unsupported_relocation(cx.obj, rela));
         }
         Ok(Some(class))
     }
@@ -387,21 +390,6 @@ fn loader_site(out: &mut Demands, shndx: usize, index: usize, global: GlobalId, 
     out.import(global, kind);
 }
 
-#[cold]
-fn symbol_name<'a>(obj: &'a ObjectFile<'_>, relocation: &Rela) -> std::borrow::Cow<'a, str> {
-    obj.sym_display_name(SymbolId::from_u32(relocation.sym()).index())
-}
-
-#[cold]
-fn unsupported_relocation(cx: &FileCx<'_>, relocation: &Rela) -> anyhow::Error {
-    bald_error::unsupported(format!(
-        "{}: unsupported relocation {} against {}",
-        cx.obj.name,
-        rtype_name(relocation.rtype()),
-        symbol_name(cx.obj, relocation)
-    ))
-}
-
 /// A PIE's weak reference nothing defines but the loader may still bind:
 /// a link-time PC- or GOT-relative offset to it would be wrong if it does,
 /// and a canonical PLT entry would make its address non-null. GNU ld
@@ -433,17 +421,6 @@ fn direct_binding_error(cx: &FileCx<'_>, relocation: &Rela) -> anyhow::Error {
 fn unresolved_weak(cx: &FileCx<'_>, global: GlobalId) -> bool {
     matches!(cx.common.resolution.globals[global.index()].def,
         bald_resolve_types::Definition::Dynamic { source, weak: true, .. } if source.dso().is_none())
-}
-
-#[cold]
-fn unsupported_imported_tls(obj: &ObjectFile<'_>, relocation: &Rela) -> anyhow::Error {
-    bald_error::unsupported(format!(
-        "{}: TLS access form {} against imported `{}` is not supported \
-         (only GD/IE for imported thread-locals); recompile with -fPIC",
-        obj.name,
-        rtype_name(relocation.rtype()),
-        symbol_name(obj, relocation)
-    ))
 }
 
 #[inline(always)]
@@ -648,6 +625,10 @@ impl X86<'_> {
         out: &mut Demands,
         site: Option<SectionRelocationId>,
     ) -> Result<usize> {
+        if s.shared() && matches!(s.rtype, R_X86_64_TPOFF32 | R_X86_64_TPOFF64) {
+            shared_local_exec(s.cx.obj, s.rela, s.cx.common.report_errors, s.cx.common.lld)?;
+            return Ok(0);
+        }
         if self.reject_pie_absolute(s)? {
             if let Some(global) = s.gidx {
                 out.import(global, ImportKind::AbsRef);
@@ -670,7 +651,11 @@ impl X86<'_> {
                 None => s.cx.obj.symbols.get(s.si).is_some_and(|sym| sym.is_abs()),
             }
         {
-            return Err(absolute_pc_error(rtype_name, s.cx.obj, s.rtype, s.si));
+            bald_elf_error_policy::report(
+                s.cx.common.report_errors.filter(|_| s.cx.common.lld),
+                s.cx.common.lld,
+                absolute_pc_error(rtype_name, s.cx.obj, s.rtype, s.si),
+            )?;
         }
         if let Some(global) = s.interposable() {
             record_interposable_import(s, section, global, out, site)?;
@@ -888,7 +873,7 @@ impl X86<'_> {
             }
             _ => match self.scan_tls_need(s, section, out)? {
                 Some(consumed) => Ok(consumed),
-                None => Err(unsupported_relocation(s.cx, relocation)),
+                None => Err(unsupported_relocation(s.cx.obj, relocation)),
             },
         }
     }
