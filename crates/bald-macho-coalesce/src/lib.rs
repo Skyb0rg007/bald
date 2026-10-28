@@ -56,6 +56,13 @@ pub fn coalesce_with_aliases(
     aliases: &[(String, String)],
 ) -> Option<LiveSections> {
     use rayon::prelude::*;
+    // Only an external weak definition can lose an atom here. Ordinary
+    // objects need neither the global winner table nor per-atom liveness.
+    if !objects.iter().any(|object| object.symbols.iter().any(|symbol| {
+        symbol.is_weak_def() && symbol.is_ext() && symbol.is_defined_sect() && !symbol.is_stab()
+    })) {
+        return None;
+    }
     let mut definitions = chosen_definitions(objects, object_names, names.len());
     for _ in 0..aliases.len() {
         let mut changed = false;
