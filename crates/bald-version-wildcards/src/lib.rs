@@ -5,7 +5,7 @@ use std::sync::OnceLock;
 /// Negative filter for anchored wildcard prefixes. Hash collisions only
 /// request the original matcher; they never decide whether a name matches.
 #[derive(Clone, Debug, Default)]
-pub(super) struct Wildcards {
+pub struct Wildcards {
     pairs: [u64; 4],
     short: [u64; 4],
     other: bool,
@@ -15,7 +15,12 @@ pub(super) struct Wildcards {
 }
 
 impl Wildcards {
-    pub(super) fn new(patterns: &[Pattern]) -> Self {
+    /// Whether classification has needed the shared searcher yet.
+    pub fn has_shared_searcher(&self) -> bool {
+        self.star_set.get().is_some()
+    }
+
+    pub fn new(patterns: &[Pattern]) -> Self {
         let mut filter = Self::default();
         let mut star_globs = 0;
         for pattern in patterns {
@@ -45,12 +50,7 @@ impl Wildcards {
         filter
     }
 
-    pub(super) fn matches(
-        &self,
-        patterns: &[Pattern],
-        name: &[u8],
-        accelerate: bool,
-    ) -> (bool, bool) {
+    pub fn matches(&self, patterns: &[Pattern], name: &[u8], accelerate: bool) -> (bool, bool) {
         if accelerate
             && self.can_pack
             && let Some(set) = self.star_set.get_or_init(|| StarSet::new(patterns))

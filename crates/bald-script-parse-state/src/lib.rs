@@ -327,63 +327,28 @@ impl Acc {
     }
 }
 
-/// The `SHF_` names `INPUT_SECTION_FLAGS` can test.
-pub fn section_flag(name: &str) -> Option<u64> {
-    Some(match name {
-        "SHF_WRITE" => 0x1,
-        "SHF_ALLOC" => 0x2,
-        "SHF_EXECINSTR" => 0x4,
-        "SHF_MERGE" => 0x10,
-        "SHF_STRINGS" => 0x20,
-        "SHF_INFO_LINK" => 0x40,
-        "SHF_LINK_ORDER" => 0x80,
-        "SHF_OS_NONCONFORMING" => 0x100,
-        "SHF_GROUP" => 0x200,
-        "SHF_TLS" => 0x400,
-        "SHF_COMPRESSED" => 0x800,
-        "SHF_EXCLUDE" => 0x8000_0000,
-        _ => return None,
-    })
-}
-
-/// The segment types PHDRS can name, plus the `N` and `0xN` numeric forms
-/// the gABI leaves open.
-pub fn phdr_type(name: &str) -> Option<u32> {
-    Some(match name {
-        "PT_NULL" => 0,
-        "PT_LOAD" => 1,
-        "PT_DYNAMIC" => 2,
-        "PT_INTERP" => 3,
-        "PT_NOTE" => 4,
-        "PT_SHLIB" => 5,
-        "PT_PHDR" => 6,
-        "PT_TLS" => 7,
-        "PT_GNU_EH_FRAME" => 0x6474_e550,
-        "PT_GNU_STACK" => 0x6474_e551,
-        "PT_GNU_RELRO" => 0x6474_e552,
-        "PT_GNU_PROPERTY" => 0x6474_e553,
-        n => {
-            let (text, radix) = match n.strip_prefix("0x").or_else(|| n.strip_prefix("0X")) {
-                Some(hex) => (hex, 16),
-                None => (n, 10),
-            };
-            u32::from_str_radix(text, radix).ok()?
-        }
-    })
-}
-
 /// Characters a *pattern* word may contain: everything a filename or section
 /// glob needs, stopping only at the punctuation the grammar reserves.
 fn pattern_char(b: u8) -> bool {
     !(b.is_ascii_whitespace() || b == 0x0b)
         && !matches!(
             b,
-            b'(' | b')' | b'{' | b'}' | b';' | b',' | b'=' | b':' | b'"'
+            b'(' | b')' | b'{' | b'}' | b';' | b',' | b'=' | b':' | b'"' | b'#'
         )
 }
 
 /// Characters an *expression* identifier may contain. `-` and `*` are
 /// operators here, which is the whole reason the scanner has two modes.
+pub fn expression_char(b: u8, lld: bool) -> bool {
+    ident_char(b) || !lld && matches!(b, b'/' | b'~')
+}
+fn pattern_for(b: u8, lld: bool) -> bool {
+    if lld {
+        pattern_char(b)
+    } else {
+        (pattern_char(b) || matches!(b, b'=' | b',')) && b != b'&'
+    }
+}
 pub fn ident_char(b: u8) -> bool {
     b.is_ascii_alphanumeric() || matches!(b, b'_' | b'.' | b'$' | b'\\')
 }
@@ -586,19 +551,30 @@ impl<'a> Parser<'a> {
     }
     /// Borrow the existing filename token; compiled patterns own their storage.
     pub fn wild_slice(&mut self) -> Result<&'a [u8]> {
-        self.scan_token::<false>(|b| pattern_char(b) || b == b':', "a name")
+        let lld = self.st.lld;
+        self.scan_token::<false>(|b| pattern_for(b, lld) || b == b':', "a name")
     }
     /// [`Parser::word_bytes`] for a section pattern in a sort wrapper.
     pub fn pattern_bytes(&mut self) -> Result<bald_script_name::Name> {
-        Ok(self.scan_token::<false>(pattern_char, "a name")?.into())
+        let lld = self.st.lld;
+        Ok(self
+            .scan_token::<false>(|b| pattern_for(b, lld), "a name")?
+            .into())
     }
     /// An expression-mode identifier (or the location counter, `.`).
     pub fn ident(&mut self) -> Result<String> {
-        self.token(ident_char, "a symbol name")
+        let lld = self.st.lld;
+        self.scan_token::<false>(|b| expression_char(b, lld), "a symbol name")
+            .and_then(|bytes| {
+                std::str::from_utf8(bytes)
+                    .map(str::to_owned)
+                    .map_err(|_| "non-UTF-8 script symbol".into())
+            })
     }
 
     pub fn symbol_name(&mut self) -> Result<bald_script_name::Name> {
-        self.token_bytes(ident_char, "a symbol name")
+        let lld = self.st.lld;
+        self.scan_token::<false>(|b| expression_char(b, lld), "a symbol name")
             .map(Into::into)
     }
     pub fn optional_ident(&mut self) -> Result<Option<String>> {
@@ -708,6 +684,14 @@ impl<'a> Parser<'a> {
         self.skip_ws();
         if gnu_name::invalid_in::<AFTER>(&self.src[self.pos..]) {
             self.skip_gnu_name_noise_slow::<AFTER>();
+        }
+    }
+    #[inline]
+    pub fn skip_expression_noise(&mut self) {
+        if self.st.lld {
+            self.skip_ws();
+        } else {
+            self.skip_gnu_name_noise::<EXPRESSION>();
         }
     }
     #[cold]
@@ -936,31 +920,6 @@ impl<'a> Parser<'a> {
         self.expect("\"")?;
         Ok(s)
     }
-}
-
-/// ELF section types accepted by the GNU output-section TYPE attribute.
-pub fn section_type(name: &str) -> Option<u32> {
-    Some(match name {
-        "SHT_NULL" => 0,
-        "SHT_PROGBITS" => 1,
-        "SHT_SYMTAB" => 2,
-        "SHT_STRTAB" => 3,
-        "SHT_RELA" => 4,
-        "SHT_HASH" => 5,
-        "SHT_DYNAMIC" => 6,
-        "SHT_NOTE" => 7,
-        "SHT_NOBITS" => 8,
-        "SHT_REL" => 9,
-        "SHT_SHLIB" => 10,
-        "SHT_DYNSYM" => 11,
-        "SHT_INIT_ARRAY" => 14,
-        "SHT_FINI_ARRAY" => 15,
-        "SHT_PREINIT_ARRAY" => 16,
-        "SHT_GROUP" => 17,
-        "SHT_SYMTAB_SHNDX" => 18,
-        "SHT_RELR" => 19,
-        _ => return None,
-    })
 }
 
 /// `/DISCARD/ :` starts an output description after a trailer expression.

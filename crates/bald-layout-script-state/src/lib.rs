@@ -437,8 +437,7 @@ impl BaseEnv for LayoutEnv<'_> {
     }
     fn section_exists(&self, name: &[u8]) -> bool {
         // `ALIGNOF(NEXT_SECTION)` names whatever section comes next.
-        name == b"NEXT_SECTION"
-            || self.prev.contains_key(name)
+        self.prev.contains_key(name)
             || self
                 .outsecs
                 .iter()
@@ -492,7 +491,7 @@ impl BaseEnv for LayoutEnv<'_> {
             })
     }
     fn section_align(&self, name: &[u8]) -> Option<u64> {
-        if name == b"NEXT_SECTION" {
+        if name == b"NEXT_SECTION" && !self.sc.lld {
             return self
                 .empty
                 .next_section

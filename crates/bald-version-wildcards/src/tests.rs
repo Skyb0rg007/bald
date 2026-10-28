@@ -1,22 +1,6 @@
 use super::*;
 
 #[test]
-fn small_links_do_not_construct_a_shared_searcher() {
-    let patterns = (0..8).map(|i| format!("*anchor_{i}*;")).collect::<String>();
-    let script =
-        crate::VersionScript::parse(&format!("{{ global: {patterns} local: *; }};")).unwrap();
-    let expected = script.classify(b"anchor_7");
-    assert!(expected.is_some());
-    let classify = |count| script.classify_global(&vec![(); count], 0, b"anchor_7", false);
-    for count in [8, 4095] {
-        assert_eq!(classify(count), expected);
-        assert!(script.nodes[0].filters[0].star_set.get().is_none());
-    }
-    assert_eq!(classify(4096), expected);
-    assert!(script.nodes[0].filters[0].star_set.get().is_some());
-}
-
-#[test]
 fn filter_preserves_matches_for_every_two_byte_prefix() {
     for patterns in [
         vec!["Py*", "_Py*", "__Z*", "_init", "*"],

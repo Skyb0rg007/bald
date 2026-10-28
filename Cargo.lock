@@ -12649,6 +12649,7 @@ dependencies = [
  "bald-script-name",
  "bald-script-operators",
  "bald-script-parse-expr",
+ "bald-script-parse-policy",
  "bald-script-parse-state",
  "bald-script-targets",
  "bald-script-types",
@@ -12664,8 +12665,10 @@ dependencies = [
  "bald-script-fill-eval",
  "bald-script-fold",
  "bald-script-name",
+ "bald-script-name-lex",
  "bald-script-number",
  "bald-script-operators",
+ "bald-script-parse-policy",
  "bald-script-parse-selectors",
  "bald-script-parse-state",
  "bald-script-sections",
@@ -12686,6 +12689,13 @@ dependencies = [
  "bald-script-parse-state",
  "bald-script-sections",
  "bald-script-types",
+]
+
+[[package]]
+name = "bald-script-parse-policy"
+version = "1.0.0"
+dependencies = [
+ "bald-script-operators",
 ]
 
 [[package]]
@@ -12725,9 +12735,11 @@ dependencies = [
  "bald-script-decls",
  "bald-script-fill-eval",
  "bald-script-name",
+ "bald-script-name-lex",
  "bald-script-parse-directives",
  "bald-script-parse-expr",
  "bald-script-parse-overlay",
+ "bald-script-parse-policy",
  "bald-script-parse-state",
  "bald-script-sections",
  "bald-script-types",
@@ -13226,6 +13238,7 @@ dependencies = [
  "bald-version-script-lex",
  "bald-version-script-quoted",
  "bald-version-script-scope",
+ "bald-version-wildcards",
  "bstr",
  "rustc-hash",
 ]
@@ -13251,6 +13264,13 @@ dependencies = [
 [[package]]
 name = "bald-version-script-scope"
 version = "1.0.0"
+
+[[package]]
+name = "bald-version-wildcards"
+version = "1.0.0"
+dependencies = [
+ "bald-symbol-pattern",
+]
 
 [[package]]
 name = "bald-vfs-overlay"

@@ -2,10 +2,9 @@
 use bald_error::{ErrorKind, message};
 use bald_symbol_pattern::Pattern;
 use bald_version_script_lex::{Tok, tokenize_bytes_for};
+use bald_version_wildcards::Wildcards;
 use bstr::{BStr, BString, ByteSlice};
 use rustc_hash::{FxHashMap, FxHashSet};
-mod filter;
-use filter::Wildcards;
 /// Symbol set for dynamic-list and export-dynamic-symbol policies.
 #[derive(Debug, Clone, Default)]
 pub struct DynamicList {
@@ -310,6 +309,9 @@ impl VersionScript {
                 Wildcards::new(&node.cpp_locals),
             ];
             nodes.push(node);
+            if dynamic_list && lld && p.peek().is_some() {
+                return Err("expected EOF after dynamic list".into());
+            }
         }
         if nodes.is_empty() {
             return Err("empty version script".into());
@@ -460,12 +462,19 @@ impl VersionScript {
         self.classify_with(name, false)
     }
     fn classify_with(&self, name: &[u8], accelerate: bool) -> Option<ExportVersion> {
-        // Exact matches first, across all nodes, global beating local.
+        let anonymous = self.lld && self.nodes.first().is_some_and(|node| node.name.is_none());
+        if anonymous && self.exact_local_node(name).is_some() {
+            return None;
+        }
+        // Exact matches first, across named nodes, global beating local.
         if name.len() <= self.exact_global_max
             && let Some(&i) = self.exact_global.get(name)
         {
             // LLD assigns exact names in node order: an earlier `local:` wins.
-            let local_first = self.lld && self.exact_local_node(name).is_some_and(|l| l < i);
+            let local_first = self.lld
+                && self
+                    .exact_local_node(name)
+                    .is_some_and(|l| l < i || l == i && self.nodes[i].name.is_none());
             return (!local_first).then_some(ExportVersion::Node(i));
         }
         if let Some(at) = bald_byte_search::find(b'@', name) {
@@ -477,6 +486,13 @@ impl VersionScript {
                 .unwrap_or(Some(ExportVersion::Base));
         }
         let demangled = self.demangle(name);
+        if anonymous
+            && demangled
+                .as_deref()
+                .is_some_and(|name| self.exact_cpp_local.contains(name))
+        {
+            return None;
+        }
         if let Some(demangled) = demangled.as_deref()
             && let Some(&node) = self.exact_cpp_global.get(demangled)
         {
@@ -746,9 +762,18 @@ impl Parser<'_> {
         current_global: bool,
     ) -> Result<(), ParseError> {
         self.pos += 1;
+        let lld = self.lld;
         let cpp = match self.next() {
-            Some(Tok::Literal(language)) if language == "C++" => true,
-            Some(Tok::Literal(language)) if language == "C" => false,
+            Some(Tok::Literal(language))
+                if language == "C++" || !lld && language.eq_ignore_ascii_case(b"C++") =>
+            {
+                true
+            }
+            Some(Tok::Literal(language))
+                if language == "C" || !lld && language.eq_ignore_ascii_case(b"C") =>
+            {
+                false
+            }
             Some(Tok::Literal(language)) => {
                 return Err(ParseError::Unsupported(format!(
                     "unsupported extern language {language:?}"
@@ -804,11 +829,15 @@ impl Parser<'_> {
             Some(Tok::LBrace) => {}
             _ => return Err("expected '{' in version script".into()),
         }
+        let body_start = self.pos;
         let mut current_global = true;
         let mut scope = bald_version_script_scope::Scope::new(self.pos);
         loop {
             match self.peek() {
                 Some(Tok::RBrace) => {
+                    if self.dynamic_list && !self.lld && self.pos == body_start {
+                        return Err("empty GNU dynamic-list block".into());
+                    }
                     scope.finish(self.pos, self.lld)?;
                     self.pos += 1;
                     break;
@@ -817,7 +846,7 @@ impl Parser<'_> {
                     if self.toks.get(self.pos + 1) == Some(&Tok::Colon)
                         && (w == "global" || w == "local")
                     {
-                        if self.dynamic_list {
+                        if self.dynamic_list && (!self.lld || w == "local") {
                             return Err(
                                 "syntax error in dynamic list: scope labels are not allowed".into(),
                             );
@@ -853,8 +882,31 @@ impl Parser<'_> {
                 _ => break,
             }
             self.pos += 1;
+            if self.lld {
+                break;
+            }
         }
         self.semicolon()?;
         Ok(node)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+
+    #[test]
+    fn small_links_do_not_construct_a_shared_searcher() {
+        let patterns = (0..8).map(|i| format!("*anchor_{i}*;")).collect::<String>();
+        let script =
+            crate::VersionScript::parse(&format!("{{ global: {patterns} local: *; }};")).unwrap();
+        let expected = script.classify(b"anchor_7");
+        assert!(expected.is_some());
+        let classify = |count| script.classify_global(&vec![(); count], 0, b"anchor_7", false);
+        for count in [8, 4095] {
+            assert_eq!(classify(count), expected);
+            assert!(script.nodes[0].filters[0].has_shared_searcher() == false);
+        }
+        assert_eq!(classify(4096), expected);
+        assert!(script.nodes[0].filters[0].has_shared_searcher());
     }
 }
