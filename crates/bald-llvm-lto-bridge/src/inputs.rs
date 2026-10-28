@@ -111,6 +111,7 @@ impl Inputs<'_> {
             )
         };
         output.check(status)?;
+        super::outputs::save_macho_objects(request, &output.tasks)?;
         super::outputs::save_prelink(request, &output.tasks, &output.names)?;
         super::outputs::finish(request, &output.indexed, || {
             let mut marker = Output::default();
