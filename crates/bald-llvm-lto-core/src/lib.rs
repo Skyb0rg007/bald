@@ -1,12 +1,12 @@
 pub mod cache;
 pub mod runtime;
 mod runtime_symbols;
-use anyhow::{bail, Result};
+use anyhow::{Result, bail};
 use bald_dynamic_library::library::DynamicLibrary;
 use bald_llvm_lto_types::ModuleMetadata;
 use runtime::Runtime;
 use std::{
-    ffi::{c_char, c_void, CStr},
+    ffi::{CStr, c_char, c_void},
     path::Path,
 };
 /// A symbol's visibility, as libLTO reports it.
@@ -37,6 +37,20 @@ pub struct Lib {
 }
 
 impl Lib {
+    /// Older libLTO runtimes can omit this optional archive-selection query.
+    pub fn has_objc_category(&self, data: &[u8]) -> Result<Option<bool>> {
+        type Query = unsafe extern "C" fn(*const c_void, usize) -> bool;
+        // SAFETY: lookup is confined to this live library handle.
+        let symbol = unsafe { self.handle.symbol(c"lto_module_has_objc_category".as_ptr()) };
+        if symbol.is_null() {
+            return Ok(None);
+        }
+        // SAFETY: the C API specifies this signature; serialize LLVM access.
+        let query = unsafe { std::mem::transmute::<*mut c_void, Query>(symbol) };
+        let _operation = runtime::operation()?;
+        Ok(Some(unsafe { query(data.as_ptr().cast(), data.len()) }))
+    }
+
     pub fn runtime_libcalls(&self) -> Result<Option<Vec<Vec<u8>>>> {
         runtime_symbols::query(self)
     }

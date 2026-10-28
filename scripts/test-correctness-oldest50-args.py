@@ -13,6 +13,7 @@ import sys
 import tempfile
 import unittest
 from correctness_elf_support import Elf
+from correctness_completion_support import macho
 
 PARSER = argparse.ArgumentParser(description=__doc__)
 PARSER.add_argument('--bin-dir', type=Path, required=True)
@@ -121,6 +122,52 @@ class Arguments(unittest.TestCase):
             self.assertIsNotNone(name,line)
             result.setdefault(name,[]).append(Path(line[50:].strip()).name)
         return result
+
+    def test_f612_objc_extracts_bitcode_classes_and_categories_only(self):
+        library='/usr/lib/llvm-18/lib/libLTO.so'
+        for arch in ['x86_64','arm64']:
+            target=arch+'-apple-macos11'
+            stub=self.root/(arch+'.tbd')
+            stub.write_text('--- !tapi-tbd\ntbd-version: 4\ntargets: [ '+arch+'-macos ]\ninstall-name: /usr/lib/libSystem.B.dylib\nexports:\n  - targets: [ '+arch+'-macos ]\n    symbols: [ __objc_empty_cache, _OBJC_CLASS_$_Bar ]\n...\n')
+            native=self.obj('native-'+arch,'.globl _native\n_native:ret\n',target)
+            for thin in [False,True]:
+                folder=self.root/f'{arch}-{thin}';folder.mkdir()
+                members=[]
+                sources=[('class','__attribute__((objc_root_class)) @interface Foo @end @implementation Foo +(int)val{return 3;} @end','m'),
+                         ('category','@interface Bar @end @interface Bar(Cat) +(int)answer; @end @implementation Bar(Cat) +(int)answer{return 7;} @end','m'),
+                         ('unrelated','int unrelated(void){return 91;}','c')]
+                for name,code,ext in sources:
+                    source=folder/(name+'.'+ext);source.write_text(code)
+                    obj=source.with_suffix('.o')
+                    result=self.tool(['clang','--target='+target,'-O2','-flto=thin' if thin else '-flto','-c',source,'-o',obj])
+                    self.assertEqual(result.returncode,0,result.stderr);members.append(obj)
+                archive=folder/'objc.a'
+                self.assertEqual(self.tool(['llvm-ar','rcs',archive,*members]).returncode,0)
+                base=['-arch',arch,'-platform_version','macos','11','11','-dylib','-no_uuid',stub]
+                for reference in [True,False]:
+                    for mode in [[],['-ObjC'],['-all_load']]:
+                        flags=[*base,*mode,*([] if reference else ['--lto-library='+library])]
+                        path=self.good('ld64.lld',[native,archive],flags,reference=reference,label=str(folder/f'out-{reference}-{len(mode) if not mode else mode[0]}'))
+                        image=macho(path)
+                        self.assertEqual('_OBJC_CLASS_$_Foo' in image['symbols'],bool(mode))
+                        self.assertEqual('+[Bar(Cat) answer]' in image['symbols'],bool(mode))
+                        self.assertEqual('_unrelated' in image['symbols'],mode==['-all_load'])
+                        cats=[value for (segment,name),value in image['sections'].items() if name=='__objc_catlist']
+                        self.assertEqual(bool(cats),bool(mode))
+                        if mode==['-ObjC']:self.assertEqual(sum(row[1] for row in cats),8)
+                flags=[*base,'-ObjC','--lto-library='+library]
+                retained=self.good('ld64.lld',[native,archive],flags,label=str(folder/'retained'),cache=True)
+                result,_=self.link('ld64.lld',[native,archive],flags,label=str(folder/'retained'),cache=True)
+                self.assertEqual(result.returncode,0,result.stderr)
+                self.assertIn(b'null-link:',result.stderr)
+                old=retained.read_bytes()
+                source=folder/'category.m';source.write_text(sources[1][1].replace('return 7','return 19'))
+                self.assertEqual(self.tool(['clang','--target='+target,'-O2','-flto=thin' if thin else '-flto','-c',source,'-o',members[1]]).returncode,0)
+                self.assertEqual(self.tool(['llvm-ar','rcs',archive,*members]).returncode,0)
+                retained=self.good('ld64.lld',[native,archive],flags,label=str(folder/'retained'),cache=True)
+                self.assertNotEqual(old,retained.read_bytes())
+                fresh=self.good('ld64.lld',[native,archive],[*flags,'--incremental','--spare-program-headers=4'],label=str(folder/'fresh'))
+                self.assertEqual(retained.read_bytes(),fresh.read_bytes())
 
     def test_f1059_lld_plugin_alias_artifacts_and_native_execution(self):
         start=self.obj('native_start','.globl _start\n_start:call a;mov %eax,%edi;mov $60,%eax;syscall\n.section .note.GNU-stack,"",@progbits\n')

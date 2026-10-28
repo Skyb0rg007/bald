@@ -10,7 +10,7 @@ use bald_macho_driver_paths::default_lto_library;
 use bald_macho_input as macho_input;
 use bald_macho_load_types::{LoadRequest, LoadedState};
 use bald_macho_names::{NameId, NameTable};
-use rustc_hash::FxHashSet;
+use rustc_hash::{FxHashMap, FxHashSet};
 
 pub fn run_lto<'link>(
     input_context: &InputContext<'link>,
@@ -68,8 +68,12 @@ pub fn run_lto<'link>(
     let lto = Session::open_with_options(&library, &backend)?;
     mmap_input(input_context, lto.runtime().image())?;
 
+    // This cache belongs to one immutable input arena and one libLTO session.
+    // No native-input state or ordinary non-ObjC link needs category metadata.
+    let mut objc_members: Option<Box<FxHashMap<(usize, usize), bool>>> =
+        request.options.objc_load.then(Default::default);
     loop {
-        select_bitcode_archive_members(state, roots, &lto, request.options.objc_load)?;
+        select_bitcode_archive_members(state, roots, &lto, objc_members.as_deref_mut())?;
         if let Some(error) = &unsupported_apple
             && state
                 .bitcode
@@ -257,7 +261,7 @@ pub fn run_lto<'link>(
             roots,
             None,
         )?;
-        select_bitcode_archive_members(state, roots, &lto, request.options.objc_load)?;
+        select_bitcode_archive_members(state, roots, &lto, objc_members.as_deref_mut())?;
         if state.objects.len() == generated_end && state.bitcode.len() == bitcode_count {
             break;
         }
@@ -274,7 +278,7 @@ fn select_bitcode_archive_members(
     state: &mut LoadedState<'_>,
     roots: &[&[u8]],
     lto: &Session,
-    objc: bool,
+    objc: Option<&mut FxHashMap<(usize, usize), bool>>,
 ) -> Result<()> {
     if state.bitcode_members.is_empty() {
         return Ok(());
@@ -321,16 +325,36 @@ fn select_bitcode_archive_members(
         .iter()
         .map(|(_, module)| intern_lto_module_symbols(&mut names, lto, module))
         .collect::<Result<_>>()?;
-    if objc {
-        for module in &symbols {
-            for &name in &module.defined {
-                if names[name].starts_with(b"_OBJC_CLASS_$_") {
+    let mut selected = vec![false; state.bitcode_members.len()];
+    if let Some(cache) = objc {
+        for (index, (symbols, (_, input))) in symbols.iter().zip(&state.bitcode_members).enumerate()
+        {
+            let bytes = input.bytes();
+            let key = (bytes.as_ptr() as usize, bytes.len());
+            let forced = if let Some(&forced) = cache.get(&key) {
+                forced
+            } else {
+                let class = symbols.defined.iter().any(|&name| {
+                    names[name].starts_with(b"_OBJC_CLASS_$_")
+                        || names[name].starts_with(b"_OBJC_METACLASS_$_")
+                });
+                let forced = class
+                    || match lto.has_objc_category(bytes)? {
+                        Some(category) => category,
+                        None => bald_llvm_irsymtab::bitstream::has_objc_category(bytes)?,
+                    };
+                cache.insert(key, forced);
+                forced
+            };
+            if forced {
+                selected[index] = true;
+                live.add_definitions(symbols.defined.iter().copied());
+                for &name in &symbols.undefined {
                     live.reference(name);
                 }
             }
         }
     }
-    let mut selected = vec![false; state.bitcode_members.len()];
     loop {
         let mut progress = false;
         for (index, symbols) in symbols.iter().enumerate() {

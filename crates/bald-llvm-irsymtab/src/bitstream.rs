@@ -350,6 +350,7 @@ pub fn identification(bytes: &[u8]) -> Result<Option<Vec<u8>>> {
 enum Probe {
     Record(u64),
     Block(u64),
+    ObjcCategory,
 }
 
 fn block_text(
@@ -390,6 +391,14 @@ fn block_text(
                 parsed.0
             }
         };
+        if matches!(wanted, Probe::ObjcCategory) && code == 5 {
+            let section = if values.is_empty() { blob } else { &values };
+            if section.starts_with(b"__DATA,__objc_catlist")
+                || section.starts_with(b"__OBJC,__category")
+            {
+                return Ok(Some(Vec::new()));
+            }
+        }
         if matches!(wanted, Probe::Record(wanted) if code == wanted) {
             return Ok(Some(if values.is_empty() {
                 blob.to_vec()
@@ -506,6 +515,11 @@ pub fn without_symbol_tables(data: &[u8]) -> Result<Option<Vec<u8>>> {
 /// Nested type/function bodies are skipped as opaque length-bounded blocks.
 pub fn module_triple(bytes: &[u8]) -> Result<Option<Vec<u8>>> {
     module_probe(bytes, Probe::Record(2))
+}
+
+/// Match libLTO's Objective-C category section prefixes, including unused names.
+pub fn has_objc_category(bytes: &[u8]) -> Result<bool> {
+    Ok(module_probe(bytes, Probe::ObjcCategory)?.is_some())
 }
 
 /// A ThinLTO summary block, without reading function bodies or IR values.
