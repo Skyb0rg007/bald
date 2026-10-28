@@ -24,6 +24,8 @@ pub const LDPR_PREEMPTED_IR: c_int = 5;
 pub const LDPR_RESOLVED_IR: c_int = 6;
 pub const LDPR_RESOLVED_EXEC: c_int = 7;
 pub const LDPR_RESOLVED_DYN: c_int = 8;
+/// Referenced only by IR and dynamic export; omittable definitions may be hidden.
+pub const LDPR_PREVAILING_DEF_IRONLY_EXP: c_int = 9;
 
 /// ld_plugin_output_file_type.
 pub const LDPO_REL: c_int = 0;

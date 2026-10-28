@@ -9,7 +9,6 @@ use bald_llvm_lto_types::ModuleMetadata;
 use bald_pe_command_symbols::summary::object as summary_object;
 use rustc_hash::FxHashMap;
 use std::path::{Path, PathBuf};
-
 type Key = (usize, usize);
 struct Input<'a> {
     bitcode: bald_llvm_lto::native::NativeInput<'a>,
@@ -44,7 +43,6 @@ pub struct Lto<'ctx, 'link> {
     output: PathBuf,
     emitted: Option<Vec<(PathBuf, Vec<u8>)>>,
 }
-
 /// `--wrap` as it applies to bitcode: the summaries' undefined references
 /// are renamed as an object's are, the names stay out of internalisation
 /// (and the wrapped and `__real_` ones out of inlining, as lld-link keeps
@@ -239,7 +237,6 @@ impl<'ctx, 'link> Lto<'ctx, 'link> {
         }
         Ok(found.path)
     }
-
     /// Opens libLTO for the first bitcode file, `bytes` (perhaps a thin
     /// archive member), and the rest of the link's inputs.
     fn session(&mut self, bytes: &[u8]) -> Result<&Session> {
@@ -431,10 +428,15 @@ impl<'ctx, 'link> Lto<'ctx, 'link> {
                 }
             }
         }
-        if roots.export_all {
-            // GNU ld's export filter meets these definitions in the objects
-            // code generation made, in no archive: `--exclude-libs` and
-            // `--exclude-modules-for-implib` keep none of them unexported.
+        if roots.export_all
+            || (roots.auto_export
+                && roots.exports.is_empty()
+                && objects
+                    .iter()
+                    .all(|object| object.directive_values(b"export").next().is_none()))
+        {
+            // GNU auto-export sees codegen definitions as regular objects;
+            // --exclude-libs/--exclude-modules-for-implib cannot hide them.
             let filter = bald_pe_auto_export::filter::AutoExportFilter {
                 lld: roots.filter.lld,
                 symbols: roots.filter.symbols,
@@ -600,7 +602,6 @@ impl<'ctx, 'link> Lto<'ctx, 'link> {
         ))
     }
 }
-
 pub fn summary(machine: u16, metadata: &ModuleMetadata) -> Result<Vec<u8>> {
     let mut symbols = Vec::new();
     for (name, attributes) in &metadata.symbols {

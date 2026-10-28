@@ -17,7 +17,7 @@ pub fn apply(
 ) {
     if writes_bytes {
         section.flags |= SHF_ALLOC;
-        if section.sh_type == SHT_NOBITS {
+        if section.sh_type == SHT_NOBITS && (!lld || !section.inputs.any()) {
             section.sh_type = SHT_PROGBITS;
         }
     }

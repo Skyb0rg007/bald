@@ -164,6 +164,7 @@ pub fn prepare_link_expanded<'link>(
                         output: &args.common.output_name,
                         kind: lto_output_kind,
                         save_temps: args.elf.diagnostics.save_temps,
+                        lld: args.elf.linking.ld_lld,
                     },
                     symbols: lto::SymbolOptions {
                         trace_symbols: &args.elf.diagnostics.trace_symbols,
