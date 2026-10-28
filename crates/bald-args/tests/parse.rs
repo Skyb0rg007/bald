@@ -480,10 +480,33 @@ fn defsym_parsing() {
     assert!(chained.elf.dynamic.defsym_aliases.is_empty());
     let chained = chained.elf.script.script_sections.as_deref().unwrap();
     assert_eq!(chained.symbols().len(), 2);
-    for bad in ["x=other+", "x=.+4", "x=1;y=2"] {
+    for bad in ["x=other+", "x=1;y=2"] {
         assert!(p(&["--defsym", bad, "o.o"]).is_err(), "{bad}");
     }
-    assert!(p(&["-r", "--defsym=x=other+4", "o.o"]).is_err());
+    let environment = bald_script_expr::ConstEnv {
+        lld: false,
+        max_page_size: 4096,
+        common_page_size: 4096,
+    };
+    let dot = ok(&["--defsym=x=.+4", "o.o"]);
+    let dot = dot.elf.script.script_sections.as_deref().unwrap();
+    let assignment = dot
+        .effective_assignments()
+        .find(|assign| assign.name.as_bytes() == b"x")
+        .unwrap();
+    assert_eq!(
+        bald_script_expr::eval(&assignment.expr, &environment).unwrap(),
+        4
+    );
+    let partial = ok(&["-r", "--defsym=x=other+4", "o.o"]);
+    let partial = partial.elf.script.script_sections.as_deref().unwrap();
+    assert_eq!(partial.symbol_refs(), [b"other".as_slice()]);
+    let assignment = partial
+        .effective_assignments()
+        .find(|assign| assign.name.as_bytes() == b"x")
+        .unwrap();
+    // Valid forward-reference syntax still requires a definition during evaluation.
+    assert!(bald_script_expr::eval(&assignment.expr, &environment).is_err());
 }
 
 #[test]
