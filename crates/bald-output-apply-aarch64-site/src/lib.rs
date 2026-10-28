@@ -37,7 +37,18 @@ pub fn apply_site<const BE: bool>(
     routes: impl bald_veneer_routes::calls::Lookup,
     (relas, index): (&bald_reloc_records::Relocations<'_>, usize),
 ) -> Result<bool> {
-    if (581..=598).contains(&site.rela.rtype()) {
+    if (580..=598).contains(&site.rela.rtype()) {
+        if site.rela.rtype() == bald_aarch64_pauth::R_AARCH64_AUTH_ABS64 {
+            return apply_authenticated(
+                dst,
+                site.job,
+                site.obj,
+                site.resolution,
+                site.layout,
+                site.rela,
+                err,
+            );
+        }
         return bald_output_apply_aarch64_auth::apply_site::<BE>(dst, &site, err);
     }
     let Site {
@@ -51,9 +62,6 @@ pub fn apply_site<const BE: bool>(
         mut addend,
     } = site;
     let mut rtype = rela.rtype();
-    if rtype == bald_aarch64_pauth::R_AARCH64_AUTH_ABS64 {
-        return apply_authenticated(dst, job, obj, resolution, layout, rela, err);
-    }
     let off = rela.r_offset as usize;
     let place = (job.addr + rela.r_offset) as i64;
     let mut thread_pointer = layout.tp_addr as i64;
