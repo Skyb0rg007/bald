@@ -689,7 +689,6 @@ impl ParseState<'_> {
     }
 }
 
-/// INSERT/INCLUDE texts in encounter order, retaining the resolved INCLUDE files.
 #[derive(Default)]
 pub struct InsertScripts {
     pub text: Vec<u8>,

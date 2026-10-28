@@ -25,7 +25,6 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
 ) -> Result<ParseAction> {
     let mut next = |flag: &str| bald_args_values::required_value(argv, flag);
     match arg {
-        // -Bgroup confines loader lookup to the group and implies report-all.
         "-Bgroup" => {
             state.elf_link.z.flags.dt_flags_1 |= bald_elf_types::DF_1_GROUP;
             state
@@ -60,8 +59,6 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
         "--traditional-format" => diagnostics.warn(format_args!(
             "--traditional-format is ignored: bald writes its usual .eh_frame_hdr and merged tables"
         )),
-        // Warnings that cannot arise on bald's targets: no MIPS or Alpha GP
-        // values, and an input of another machine is an error.
         "--warn-multiple-gp" | "--warn-alternate-em" => {}
         "--target-help" => {
             return Ok(ParseAction::Print(PrintRequest::TargetHelp));
@@ -193,9 +190,6 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
         // static symbol table and its globals. Every backend reads the
         // shared setting after the input format is known.
         "-x" | "--discard-all" | "-discard-all" => state.common.discard_locals = true,
-        // Linker emulation. bald infers the target from the input objects,
-        // so -m is only checked against the arches it supports (in either
-        // the `-m <emu>` or joined `-m<emu>` spelling).
         "-m" => emulation(&mut state, next("-m")?)?,
         s if s.starts_with("-m") && s.len() > 2 => emulation(&mut state, &s[2..])?,
         "-z" => z_option(diagnostics, next("-z")?, &mut state)?,
@@ -233,7 +227,6 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
         // ld64 and GNU ld both spell "name each input as it is read" -t;
         // GNU ld names the archive members it extracts too under -t -t.
         "-t" | "--trace" => state.common.trace = state.common.trace.saturating_add(1),
-        // ld64: name the symbol that pulled each archive member in.
         "-why_load" | "-whyload" => state.macho.why_load = true,
         // GNU -Ur also binds start/stop symbols within this partial output.
         "-r" | "--relocatable" | "-i" | "-Ur" => {

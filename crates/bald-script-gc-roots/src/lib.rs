@@ -1,7 +1,7 @@
 //! Script expression roots and section-relative alias edges follow the frontend.
 use bald_input_types::{FileRef, InputSectionId};
 use bald_resolve_types::{Definition, Resolution};
-use bald_script_env::{BaseEnv, SectionRef};
+use bald_script_env::{BaseEnv, SectionRef, SymbolOrigin};
 use bald_script_expr::{Expr, eval::SymbolSection};
 use bald_script_name::Name;
 use bald_script_sections::{Command, SecCommand, Sections};
@@ -137,6 +137,7 @@ impl BaseEnv for AliasEnv<'_, '_> {
             }
             Definition::LinkerDefined => match self.alias(name)?.1 {
                 SymbolSection::Section(owner)
+                | SymbolSection::Input(owner)
                 | SymbolSection::BodyDot(owner)
                 | SymbolSection::DotIn(owner) => Some(owner),
                 SymbolSection::Absolute | SymbolSection::Dot => None,
@@ -149,6 +150,23 @@ impl BaseEnv for AliasEnv<'_, '_> {
             | Definition::Dynamic { .. }
             | Definition::DiscardedCommon { .. } => None,
         }
+    }
+    fn symbol_provenance(&self, name: &[u8]) -> (Option<SectionRef>, SymbolOrigin) {
+        let input = self.resolution.lookup(name).is_some_and(|global| {
+            matches!(global.def, Definition::Section(_))
+                || matches!(global.def, Definition::LinkerDefined)
+                    && self
+                        .alias(name)
+                        .is_some_and(|(_, section)| matches!(section, SymbolSection::Input(_)))
+        });
+        (
+            self.symbol_section(name),
+            if input {
+                SymbolOrigin::Input
+            } else {
+                SymbolOrigin::Ordinary
+            },
+        )
     }
     fn section(&self, _: &[u8]) -> Option<(u64, u64)> {
         Some((0, 0))
@@ -192,7 +210,12 @@ pub fn edges(
     env.assignments
         .keys()
         .filter_map(|&name| {
-            let (_, SymbolSection::Section(SectionRef::Name(owner))) = env.alias(name)? else {
+            let (
+                _,
+                SymbolSection::Section(SectionRef::Name(owner))
+                | SymbolSection::Input(SectionRef::Name(owner)),
+            ) = env.alias(name)?
+            else {
                 return None;
             };
             let Definition::Section(symbol) = resolution.lookup(&owner)?.def else {
