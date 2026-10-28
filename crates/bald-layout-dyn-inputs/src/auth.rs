@@ -126,6 +126,14 @@ pub fn textrel(
         .absolute
         .iter()
         .find_map(|&(file, site)| {
+            if got
+                .auth
+                .as_ref()?
+                .unsigned
+                .contains_key(&bald_got_types::auth::AuthSite::Absolute(file, site))
+            {
+                return None;
+            }
             let placement = &placements[file.index()][site.section().index()];
             (outsecs[placement.out_sec.output_index()].flags & bald_elf_types::SHF_WRITE == 0)
                 .then_some((file.index(), site))

@@ -209,6 +209,13 @@ fn write_selected<const AUTH: bool>(
                         .as_ref()
                         .is_some_and(|auth| auth.addresses.contains(&target))
                 {
+                    if let Some(value) = layout.got.auth.as_ref().and_then(|auth| {
+                        auth.unsigned
+                            .get(&bald_got_types::auth::AuthSite::Address(target))
+                    }) {
+                        put(output, output_offset(), *value);
+                        continue;
+                    }
                     let typ = match target {
                         GotTarget::Local(file, symbol) => {
                             layout.files[file.index()].symbols[symbol.index()].sym_type()

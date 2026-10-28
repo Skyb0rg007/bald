@@ -209,6 +209,23 @@ pub fn apply_site<const BE: bool>(
             )
             .map_err(|error| err(&error.to_string()))?;
             if kind == bald_aarch64_pauth_relocs::Kind::Absolute
+                && let Some(value) = layout.got.auth.as_ref().and_then(|auth| {
+                    auth.unsigned.get(&bald_got_types::auth::AuthSite::Absolute(
+                        job.section.file(),
+                        bald_input_types::SectionRelocationId::from_usize_unchecked(
+                            job.section.section().index(),
+                            index,
+                        ),
+                    ))
+                })
+            {
+                dst[off..off + 8].copy_from_slice(&if BE {
+                    value.to_be_bytes()
+                } else {
+                    value.to_le_bytes()
+                });
+            }
+            if kind == bald_aarch64_pauth_relocs::Kind::Absolute
                 && let Some(packed) = layout
                     .got
                     .auth

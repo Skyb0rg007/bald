@@ -351,6 +351,7 @@ pub fn build_dynamic_shape(
             &mut abs64_sites,
         )?;
     }
+    bald_aarch64_pauth_records::unsigned::classify(&mut got, files, resolution, &global_flags)?;
     let count_absolute = if opts.script.is_some() {
         count_abs64_dynamic_relocations::<true>
     } else {

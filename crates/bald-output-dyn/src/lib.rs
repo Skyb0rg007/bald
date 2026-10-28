@@ -54,6 +54,7 @@ pub fn write_dynamic<'link>(
         files,
         resolution,
         got: layout.got,
+        global_flags: layout.global_flags,
         got_addr: layout.got_addr,
         outsecs: layout.outsecs,
         placements: layout.placements,

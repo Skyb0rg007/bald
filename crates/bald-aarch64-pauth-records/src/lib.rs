@@ -1,4 +1,6 @@
 //! Dynamic signing records are separate from unsigned RELATIVE/RELR records.
+pub mod unsigned;
+
 use anyhow::Result;
 use bald_aarch64_pauth_relocs::{
     R_AARCH64_AUTH_ABS64, R_AARCH64_AUTH_GLOB_DAT, R_AARCH64_AUTH_IRELATIVE,
@@ -19,6 +21,7 @@ pub struct Context<'a, 'link> {
     pub files: &'a [FileRef<'link>],
     pub resolution: &'a Resolution<'link>,
     pub got: &'a GotTable,
+    pub global_flags: &'a [u8],
     pub got_addr: u64,
     pub outsecs: &'a [OutputSection],
     pub placements: &'a [&'link mut [Placement]],
@@ -37,6 +40,7 @@ impl Context<'_, '_> {
         };
         let dynamic = self.dynamic?;
         if dynamic.metadata.preemptible.contains(&global)
+            || self.global_flags[global.index()] & bald_reloc_scan::GF_INTERPOSABLE != 0
             || matches!(
                 self.resolution.globals[global.index()].def,
                 Definition::Dynamic { .. }
@@ -49,6 +53,31 @@ impl Context<'_, '_> {
                 .map(|index| index.get())
         } else {
             None
+        }
+    }
+    fn absolute(&self, target: GotTarget) -> bool {
+        match target {
+            GotTarget::Local(file, symbol) => {
+                symbol.index() == 0 || self.files[file.index()].symbols[symbol.index()].is_abs()
+            }
+            GotTarget::Global(global) => match self.resolution.globals[global.index()].def {
+                Definition::Section(site) => {
+                    self.files[site.file.index()].symbols[site.sym.index()].is_abs()
+                }
+                Definition::Absolute { .. } => true,
+                Definition::LinkerDefined => {
+                    self.resolution
+                        .script_sections
+                        .as_ref()
+                        .and_then(|sections| sections.get(&global))
+                        == Some(&bald_resolve_types::SCRIPT_ABSOLUTE)
+                }
+                Definition::Common { .. }
+                | Definition::WeakUndef
+                | Definition::DeferredUndef
+                | Definition::Dynamic { .. }
+                | Definition::DiscardedCommon { .. } => false,
+            },
         }
     }
     fn value(&self, target: GotTarget) -> u64 {
@@ -111,6 +140,9 @@ pub fn collect(context: Context<'_, '_>) -> Result<Vec<Record>> {
     };
     for &(file, site) in &auth.absolute {
         let source = AuthSite::Absolute(file, site);
+        if auth.unsigned.contains_key(&source) {
+            continue;
+        }
         let object = context.files[file.index()];
         let input_section = site.section().index();
         let relocation = object
@@ -164,7 +196,12 @@ pub fn collect(context: Context<'_, '_>) -> Result<Vec<Record>> {
                 );
                 context.value(target).wrapping_add_signed(addend)
             };
-            emit(source, address, R_AARCH64_AUTH_RELATIVE, 0, value as i64)?;
+            let kind = if context.absolute(target) {
+                R_AARCH64_AUTH_ABS64
+            } else {
+                R_AARCH64_AUTH_RELATIVE
+            };
+            emit(source, address, kind, 0, value as i64)?;
         }
     }
     // GOT order is deterministic, unlike hash-set iteration order.
@@ -172,6 +209,9 @@ pub fn collect(context: Context<'_, '_>) -> Result<Vec<Record>> {
         match entry {
             GotEntry::Addr(target) if auth.addresses.contains(&target) => {
                 let source = AuthSite::Address(target);
+                if auth.unsigned.contains_key(&source) {
+                    continue;
+                }
                 let address = context.got_addr + slot;
                 if let Some(symbol) = context.symbolic(target) {
                     emit(source, address, R_AARCH64_AUTH_GLOB_DAT, symbol, 0)?;
@@ -187,7 +227,11 @@ pub fn collect(context: Context<'_, '_>) -> Result<Vec<Record>> {
                     emit(
                         source,
                         address,
-                        R_AARCH64_AUTH_RELATIVE,
+                        if context.absolute(target) {
+                            R_AARCH64_AUTH_ABS64
+                        } else {
+                            R_AARCH64_AUTH_RELATIVE
+                        },
                         0,
                         context.value(target) as i64,
                     )?;
@@ -234,6 +278,7 @@ impl<'a, 'link> Context<'a, 'link> {
             files,
             resolution,
             got: &layout.synthetic.got,
+            global_flags: &layout.relocations.global_flags,
             got_addr: layout.synthetic.got_addr,
             outsecs: &layout.sections.outsecs,
             placements: &layout.sections.placements,

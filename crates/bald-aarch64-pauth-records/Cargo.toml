@@ -8,6 +8,7 @@ description.workspace = true
 edition.workspace = true
 
 [dependencies]
+bald-reloc-scan = { path = "../bald-reloc-scan" }
 rustc-hash.workspace = true
 bald-elf-relr = { path = "../bald-elf-relr" }
 anyhow.workspace = true
