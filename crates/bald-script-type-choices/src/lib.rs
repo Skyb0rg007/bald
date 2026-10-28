@@ -15,6 +15,81 @@ pub fn needed(expr: &Expr) -> bool {
     }
 }
 
+/// An input NOTYPE label cannot acquire a type from its final address. Keep
+/// such ordinary choices out of the late metadata pass entirely. Script names
+/// remain conservative: their assignment history can still change their type.
+pub fn prime(
+    script: &bald_script_sections::Sections,
+    files: &[bald_input_types::FileRef<'_>],
+    resolution: &bald_resolve_types::Resolution<'_>,
+) -> bool {
+    if !script.lld {
+        return false;
+    }
+    script
+        .type_observations
+        .get_or_init(|| {
+            let mut observations = rustc_hash::FxHashSet::default();
+            for assign in script.effective_assignments() {
+                if needed(&assign.expr) && potential(&assign.expr, script, files, resolution) {
+                    observations.insert(assign.id);
+                }
+            }
+            (!observations.is_empty()).then(|| Box::new(observations))
+        })
+        .is_some()
+}
+
+#[expect(clippy::wildcard_enum_match_arm)]
+fn potential(
+    expression: &Expr,
+    script: &bald_script_sections::Sections,
+    files: &[bald_input_types::FileRef<'_>],
+    resolution: &bald_resolve_types::Resolution<'_>,
+) -> bool {
+    use bald_resolve_types::Definition;
+    match expression {
+        Expr::Sym(name) => {
+            resolution
+                .lookup(name.as_bytes())
+                .is_some_and(|global| match global.def {
+                    Definition::Section(origin) => {
+                        files[origin.file.index()].symbols[origin.sym.index()].sym_type()
+                            != bald_elf_types::STT_NOTYPE
+                    }
+                    Definition::Absolute { sym_type, .. }
+                    | Definition::Dynamic { sym_type, .. } => {
+                        sym_type != bald_elf_types::STT_NOTYPE
+                    }
+                    Definition::LinkerDefined | Definition::Common { .. } => true,
+                    Definition::WeakUndef
+                    | Definition::DeferredUndef
+                    | Definition::DiscardedCommon { .. } => false,
+                })
+        }
+        Expr::Cond(_, yes, no) => {
+            potential(yes, script, files, resolution) || potential(no, script, files, resolution)
+        }
+        Expr::SegmentStart(name, fallback) => {
+            script.overrides().segment(name).is_none()
+                && potential(fallback, script, files, resolution)
+        }
+        Expr::Absolute(inner) | Expr::Align(Some(inner), _) => {
+            potential(inner, script, files, resolution)
+        }
+        _ => false,
+    }
+}
+
+pub fn observes(script: &bald_script_sections::Sections, id: AssignId, expression: &Expr) -> bool {
+    match script.type_observations.get() {
+        Some(observations) => observations
+            .as_deref()
+            .is_some_and(|observations| observations.contains(&id)),
+        None => needed(expression),
+    }
+}
+
 #[expect(clippy::wildcard_enum_match_arm)]
 pub fn source<'a>(expr: &'a Expr, env: &dyn Env) -> bald_error::Result<Option<&'a Name>> {
     Ok(match expr {
@@ -40,15 +115,14 @@ pub fn source<'a>(expr: &'a Expr, env: &dyn Env) -> bald_error::Result<Option<&'
 pub fn settle<'link, T>(
     script: Option<&bald_script_sections::Sections>,
     resolution: &mut bald_resolve_types::Resolution<'link>,
+    files: &[bald_input_types::FileRef<'_>],
     mut affects_scan: impl FnMut(
         &mut bald_resolve_types::Resolution<'link>,
         &mut Vec<bald_resolve_types::ScriptSymbol>,
     ) -> bool,
     mut compute: impl FnMut(&mut bald_resolve_types::Resolution<'link>) -> anyhow::Result<T>,
 ) -> anyhow::Result<T> {
-    if script.is_none_or(|script| {
-        !script.lld || !script.effective_assignments().any(|a| needed(&a.expr))
-    }) {
+    if script.is_none_or(|script| !prime(script, files, resolution)) {
         return compute(resolution);
     }
     for _ in 0..8 {

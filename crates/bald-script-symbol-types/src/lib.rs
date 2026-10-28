@@ -29,6 +29,9 @@ pub fn script_symbols(
     resolution: &mut Resolution<'_>,
     ld_lld: bool,
 ) -> Vec<ScriptSymbol> {
+    if ld_lld {
+        bald_script_type_choices::prime(script, files, resolution);
+    }
     script_symbols_observed(script, files, resolution, ld_lld, None)
 }
 

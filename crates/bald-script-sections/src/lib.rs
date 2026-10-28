@@ -1,6 +1,6 @@
 use bald_input_origin::Source;
 use bald_script_decls::{AddressOverrides, Insert, MemoryRegion, PhdrDecl};
-use bald_script_expr::{Assign, Expr};
+use bald_script_expr::{Assign, AssignId, Expr};
 use bald_script_file_match::FilePattern;
 use bald_script_name::Name;
 use bald_script_spec_index::{SpecAt, SpecIndex, name_bit, pattern_bits};
@@ -178,9 +178,7 @@ pub struct DataCommand {
     pub size: u8,
     pub expr: Expr,
 }
-/// A fill pattern: the bytes padding is made of. GNU ld takes the width from
-/// how the value was written — `=0x90` is one byte, `=0x90909090` four — and
-/// repeats it, most significant byte first.
+/// Source-width padding bytes, repeated most significant byte first.
 #[derive(Debug, Clone)]
 pub struct Fill {
     pub bytes: Vec<u8>,
@@ -363,6 +361,7 @@ fn command_bloom(cmd: &Command) -> u64 {
 pub type Classes = rustc_hash::FxHashMap<Name, bald_script_class_state::Class<InputSpec>>;
 #[derive(Clone, Debug, Default)]
 pub struct Sections {
+    pub type_observations: std::sync::OnceLock<Option<Box<rustc_hash::FxHashSet<AssignId>>>>,
     pub classes: Option<Box<Classes>>,
     pub check_assignment_arithmetic: bool,
     pub lld: bool,
@@ -411,6 +410,7 @@ impl Sections {
     ) -> Self {
         let mut sections = Self {
             classes: None,
+            type_observations: std::sync::OnceLock::new(),
             has_output_addresses: false,
             has_deferred_types: false,
             default_precedes: false,
@@ -808,7 +808,6 @@ impl Sections {
             .map(|a| a.name.as_bytes())
             .collect()
     }
-    /// Assigned names and PROVIDE/HIDDEN flags, before their values exist.
     pub fn symbols(&self) -> Vec<(&[u8], bool, bool)> {
         self.effective_assignments()
             .map(|a| (a.name.as_bytes(), a.provide, a.hidden))
@@ -983,8 +982,7 @@ impl Sections {
             .unwrap_or_default()
     }
 
-    /// The output section description of this name, if the script has one
-    /// the link kept.
+    /// The surviving output description of this name.
     pub fn output(&self, name: &[u8]) -> Option<&OutputSection> {
         self.commands
             .iter()

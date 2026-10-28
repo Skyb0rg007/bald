@@ -212,7 +212,9 @@ impl LayoutEnv<'_> {
         id: Option<AssignId>,
         expr: &bald_script_expr::Expr,
     ) {
-        let Some(id) = id.filter(|_| self.sc.lld && bald_script_type_choices::needed(expr)) else {
+        let Some(id) =
+            id.filter(|&id| self.sc.lld && bald_script_type_choices::observes(self.sc, id, expr))
+        else {
             return;
         };
         let rollback = self.effect_checkpoint();

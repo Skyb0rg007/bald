@@ -126,6 +126,7 @@ fn compute_impl<'link>(
             bald_script_type_choices::settle(
                 inputs.options.script.sections,
                 resolution,
+                inputs.files,
                 |resolution, before| {
                     bald_layout_build_options::binding_policy(inputs.options)
                         .script_types_change_scan(inputs.files, resolution, before)
