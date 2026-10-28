@@ -2415,6 +2415,7 @@ version = "1.0.0"
 dependencies = [
  "bald-elf-replace-elf",
  "bald-elf-types",
+ "rustc-hash",
 ]
 
 [[package]]
@@ -3689,6 +3690,7 @@ name = "bald-input-origin"
 version = "1.0.0"
 dependencies = [
  "bald-input-file-name",
+ "rustc-hash",
 ]
 
 [[package]]
@@ -6142,6 +6144,7 @@ dependencies = [
  "bald-lto-wrap",
  "bald-performance-policy",
  "bald-rayon",
+ "bald-resolve-scan-order",
  "bald-script-name",
  "rustc-hash",
 ]
@@ -14266,7 +14269,9 @@ name = "bald-script-type-choices"
 version = "1.0.0"
 dependencies = [
  "anyhow",
+ "bald-elf-types",
  "bald-error",
+ "bald-input-types",
  "bald-resolve-types",
  "bald-script-env",
  "bald-script-expr",

@@ -40,8 +40,30 @@ class Layout(Audit):
                 return value,True
         return value,False
 
+    def srec_records(self,path):
+        lines=path.read_bytes().splitlines();records=[]
+        for line in lines:
+            self.assertTrue(line.startswith(b'S'));kind=int(chr(line[1]));self.assertIn(kind,range(10))
+            record=bytes.fromhex(line[2:].decode());self.assertEqual(record[0],len(record)-1)
+            self.assertEqual(sum(record)&255,255);records.append((kind,record))
+        self.assertEqual(records[0][0],0);header=records[0][1]
+        self.assertEqual(header[1:3],bytes(2))
+        names={str(path).encode()[:40],path.name.encode()[:40],str(path.relative_to(self.root)).encode()[:40]}
+        self.assertIn(header[3:-1],names)
+        self.assertIn(records[-1][0],[7,8,9])
+        return records[1:]
+
     def replay(self,flavor,objects,flags):
         if REFERENCE_ONLY:return
+        if '--oformat=srec' in flags:
+            # S0 names each output; all memory/entry records and checksums remain exact.
+            for _ in range(2):
+                retained,image=self.link(flavor,objects,flags,warm=True)
+                fresh,cold=self.link(flavor,objects,[*flags,'--incremental'],output='fresh/out')
+                self.assertEqual(retained.returncode,0,retained.stderr);self.assertEqual(fresh.returncode,0,fresh.stderr)
+                self.assertEqual(self.srec_records(image),self.srec_records(cold))
+            self.assertIn(b'null-link:',retained.stderr)
+            return
         self.compare(flavor,objects,flags)
         _,stats=self.compare(flavor,objects,flags)
         self.assertIn('null-link:',stats)

@@ -63,7 +63,13 @@ impl Policy<'_, '_> {
                                 .st_value,
                         )
                     }),
-                _ => None,
+                Definition::Common { .. }
+                | Definition::LinkerDefined
+                | Definition::Absolute { .. }
+                | Definition::WeakUndef
+                | Definition::DeferredUndef
+                | Definition::Dynamic { .. }
+                | Definition::DiscardedCommon { .. } => None,
             }
         };
         match target {

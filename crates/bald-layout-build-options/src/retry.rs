@@ -40,10 +40,24 @@ pub fn options(opts: &Options<'_>) -> RetryOptions {
                 .aarch64_branch_range
                 .min(bald_elf_arm::branch::THUNK_RANGE),
             // A PowerPC `bl` reaches ±32 MiB.
-            arch if arch.is_ppc64() || arch == Arch::Ppc32 => {
+            Arch::Ppc32 | Arch::Ppc64 | Arch::Ppc64V1 | Arch::Ppc64Be => {
                 opts.target.aarch64_branch_range.min(1 << 25)
             }
-            _ => opts.target.aarch64_branch_range,
+            Arch::X86_64
+            | Arch::Aarch64
+            | Arch::Riscv64
+            | Arch::X86
+            | Arch::Riscv32
+            | Arch::Sh4
+            | Arch::S390x
+            | Arch::LoongArch64
+            | Arch::LoongArch32
+            | Arch::Sparc64
+            | Arch::M68k
+            | Arch::Aarch64Be
+            | Arch::Riscv64Be
+            | Arch::Riscv32Be
+            | Arch::Sh4Be => opts.target.aarch64_branch_range,
         },
         errata,
         cortex_a8,

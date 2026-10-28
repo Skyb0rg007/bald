@@ -2,6 +2,8 @@
 //! sections, symbols, relocations and COMDAT groups, and which sections a
 //! `--gc-sections` link keeps.
 
+pub mod aliases;
+
 use bald_elf_replace_elf::{Elf, Rela, Symbol, u32_at};
 use bald_elf_types::{
     EM_X86_64, ET_REL, SHF_ALLOC, SHT_FINI_ARRAY, SHT_GROUP, SHT_INIT_ARRAY, SHT_NOTE,

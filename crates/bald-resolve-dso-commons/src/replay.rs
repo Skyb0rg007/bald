@@ -61,14 +61,13 @@ pub fn bind(
         let events: Vec<_> = dsos
             .iter()
             .enumerate()
-            .filter_map(|(provider, dso)| {
-                dso.defs.contains_key(global.name).then(|| {
-                    (
-                        position(dso_positions.get(provider).copied().unwrap_or(0), arrivals),
-                        0,
-                        Event::Provider(provider),
-                    )
-                })
+            .filter(|(_, dso)| dso.defs.contains_key(global.name))
+            .map(|(provider, _)| {
+                (
+                    position(dso_positions.get(provider).copied().unwrap_or(0), arrivals),
+                    0,
+                    Event::Provider(provider),
+                )
             })
             .collect();
         if !events.is_empty() {
@@ -215,7 +214,7 @@ pub fn bind(
                                 provider: inherited,
                             }
                         }
-                        _ => {}
+                        Binding::Common { .. } | Binding::Weak(_) | Binding::Dynamic { .. } => {}
                     }
                 }
                 Event::Common { size, align } => {
@@ -265,7 +264,7 @@ pub fn bind(
                             align,
                             provider: Some(source),
                         },
-                        _ => Binding::Common {
+                        Binding::Empty => Binding::Common {
                             size,
                             align,
                             provider: None,

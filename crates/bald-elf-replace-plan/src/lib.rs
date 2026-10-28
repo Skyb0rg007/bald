@@ -607,16 +607,12 @@ fn lay_out(
     let sections = object.elf.sections.len();
     let eh_section = (0..sections).find(|&i| object.section_name(i) == b".eh_frame");
     let Definitions { pinned_in, defined } = definitions;
-    for pins in &pinned_in {
-        let mut prior = FxHashMap::default();
-        for &(value, pin) in pins {
-            if prior
-                .insert(value, pin.address)
-                .is_some_and(|at| at != pin.address)
-            {
-                return Err("new aliases had distinct addresses in the image".into());
-            }
-        }
+    if pinned_in.iter().any(|pins| {
+        bald_elf_replace_object::aliases::conflict(
+            pins.iter().map(|&(value, pin)| (value, pin.address)),
+        )
+    }) {
+        return Err("new aliases had distinct addresses in the image".into());
     }
     let mut address = vec![None; sections];
     for i in 0..sections {

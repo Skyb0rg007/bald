@@ -746,7 +746,7 @@ fn collect_dso_definitions<'link, 'table>(
         let target = lazy.entry_by_name(name_hash_keys, name)?;
         let preserving = check_commons
             && lazy.may_query_common(name_confirm(name_hash_keys, name))
-            && !dso.displaces_common(&dso.defs[name]);
+            && !dso.displaces_common(dso.defs[name]);
         Some((target, if preserving { WEAK_DEF } else { REAL_DEF }))
     };
     if bald_performance_policy::extraction::PRODUCTION

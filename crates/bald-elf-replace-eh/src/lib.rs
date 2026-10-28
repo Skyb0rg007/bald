@@ -164,13 +164,12 @@ pub fn parse(data: &[u8]) -> Result<Frames, String> {
         if length < 4 {
             return Err("an eh_frame record is shorter than its id".into());
         }
-        let end = at
-            .checked_add(4)
-            .and_then(|start| start.checked_add(length))
-            .ok_or("an eh_frame record length overflows")?;
-        if end > data.len() {
+        // The loop proves the four-byte length exists; subtraction checks
+        // both overflow and section bounds before computing the endpoint.
+        if length > data.len() - at - 4 {
             return Err("an eh_frame record overruns its section".into());
         }
+        let end = at + 4 + length;
         let id_at = at + 4;
         let id = u32_at(data, id_at).ok_or("eh_frame truncated")? as usize;
         if id == 0 {
@@ -181,20 +180,20 @@ pub fn parse(data: &[u8]) -> Result<Frames, String> {
             let (_, cie) = *cies.get(&cie_at).ok_or("an FDE precedes its CIE")?;
             let begin = id_at + 4;
             let w = width(cie.fde).ok_or("an FDE address encoding is not fixed-width")?;
+            if length < 4 + 2 * w {
+                return Err("an FDE is shorter than its address and range fields".into());
+            }
             let range = begin + w;
-            let mut after = range
-                .checked_add(w)
-                .filter(|&after| after <= end)
-                .ok_or("an FDE is shorter than its address and range fields")?;
+            let mut after = range + w;
             let mut lsda = None;
             if cie.augmented {
                 let length =
                     usize::try_from(uleb(&data[..end], &mut after).ok_or("eh_frame truncated")?)
                         .map_err(|_| "an FDE augmentation length exceeds usize")?;
-                let aug_end = after
-                    .checked_add(length)
-                    .filter(|&stop| stop <= end)
-                    .ok_or("an FDE augmentation exceeds its record")?;
+                if length > end - after {
+                    return Err("an FDE augmentation exceeds its record".into());
+                }
+                let aug_end = after + length;
                 if let Some(encoding) = cie.lsda.filter(|&e| e != OMIT && length > 0) {
                     let mut stop = after;
                     skip_encoded(&data[..aug_end], &mut stop, encoding)

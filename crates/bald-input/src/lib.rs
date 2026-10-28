@@ -1,7 +1,6 @@
 //! Input loading and borrowed parsing with mappings retained in [`bald_input_storage::LinkStorage`].
 use anyhow::{Context, Result, bail};
 use bald_error::{ErrorKind, ResultExt as _};
-use bald_input_cache_state as cache;
 use bald_input_elf32 as elf32;
 use bald_input_expansion_group::RawGroup;
 use bald_input_expansion_group::opening::GroupEnds;

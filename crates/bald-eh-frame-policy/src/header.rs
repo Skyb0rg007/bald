@@ -42,6 +42,42 @@ pub fn range(bytes: &[u8], encoding: u8, word: usize, big: bool) -> Option<u64> 
     }
 }
 
+/// A discoverable EH pointer without a binary-search count/table, as BFD emits
+/// when it cannot associate a PC relocation with an input section.
+#[cold]
+pub fn write_omitted(
+    image: &mut [u8],
+    section: &bald_layout_merge_types::OutputSection,
+    eh: u64,
+    wide: bool,
+    big: bool,
+) -> anyhow::Result<()> {
+    use anyhow::Context;
+    let width = if wide { 8 } else { 4 };
+    let at = usize::try_from(section.offset.get()).context(".eh_frame_hdr offset exceeds usize")?;
+    let bytes = image
+        .get_mut(at..at + 4 + width)
+        .context(".eh_frame_hdr exceeds output")?;
+    bytes[..4].copy_from_slice(&[1, if wide { 0x1c } else { 0x1b }, 0xff, 0xff]);
+    let value = eh.wrapping_sub(section.addr + 4);
+    if wide {
+        bytes[4..].copy_from_slice(&if big {
+            value.to_be_bytes()
+        } else {
+            value.to_le_bytes()
+        });
+    } else {
+        let value =
+            i32::try_from(value as i64).context(".eh_frame_hdr EH pointer is out of range")?;
+        bytes[4..].copy_from_slice(&if big {
+            value.to_be_bytes()
+        } else {
+            value.to_le_bytes()
+        });
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::{Probe, range};
@@ -80,40 +116,4 @@ mod tests {
             }
         }
     }
-}
-
-/// A discoverable EH pointer without a binary-search count/table, as BFD emits
-/// when it cannot associate a PC relocation with an input section.
-#[cold]
-pub fn write_omitted(
-    image: &mut [u8],
-    section: &bald_layout_merge_types::OutputSection,
-    eh: u64,
-    wide: bool,
-    big: bool,
-) -> anyhow::Result<()> {
-    use anyhow::Context;
-    let width = if wide { 8 } else { 4 };
-    let at = usize::try_from(section.offset.get()).context(".eh_frame_hdr offset exceeds usize")?;
-    let bytes = image
-        .get_mut(at..at + 4 + width)
-        .context(".eh_frame_hdr exceeds output")?;
-    bytes[..4].copy_from_slice(&[1, if wide { 0x1c } else { 0x1b }, 0xff, 0xff]);
-    let value = eh.wrapping_sub(section.addr + 4);
-    if wide {
-        bytes[4..].copy_from_slice(&if big {
-            value.to_be_bytes()
-        } else {
-            value.to_le_bytes()
-        });
-    } else {
-        let value =
-            i32::try_from(value as i64).context(".eh_frame_hdr EH pointer is out of range")?;
-        bytes[4..].copy_from_slice(&if big {
-            value.to_be_bytes()
-        } else {
-            value.to_le_bytes()
-        });
-    }
-    Ok(())
 }
