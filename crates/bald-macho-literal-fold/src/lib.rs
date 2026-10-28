@@ -10,7 +10,21 @@ use std::collections::hash_map::Entry;
 /// denotes a byte of that whole fragment, rather than a separate suffix.
 /// Folding is independent of code ICF: S_CSTRING_LITERALS permits sharing.
 pub fn fold_literals(objects: &[MachoObject<'_>]) -> Folds {
-    // Objective-C names, for example, must stay in their metadata section.
+    fold_literals_with_names(objects, true)
+}
+
+/// Output literal namespace used by ld64's default and explicit separate mode.
+pub fn literal_names<'a>(segment: &'a str, section: &'a str, separate: bool) -> (&'a str, &'a str) {
+    if !separate && segment == "__TEXT" && matches!(section, "__objc_classname" | "__objc_methtype")
+    {
+        (segment, "__cstring")
+    } else {
+        (segment, section)
+    }
+}
+
+/// Fold within the namespace which the final output section will use.
+pub fn fold_literals_with_names(objects: &[MachoObject<'_>], separate: bool) -> Folds {
     let mut namespaces: FxHashMap<(&str, &str), FxHashMap<&[u8], AtomId>> = FxHashMap::default();
     let mut folds = Folds::default();
     let mut cfstrings = false;
@@ -23,7 +37,7 @@ pub fn fold_literals(objects: &[MachoObject<'_>]) -> Folds {
                 continue;
             }
             let seen = namespaces
-                .entry((&section.segname, &section.sectname))
+                .entry(literal_names(&section.segname, &section.sectname, separate))
                 .or_default();
             // All atoms of an original section are adjacent and keep its
             // names and type. Select the namespace once, then consume the run

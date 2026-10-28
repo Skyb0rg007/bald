@@ -1,4 +1,4 @@
-//! ld64 warning, no-op and unsupported option policy.
+//! Compatibility spellings whose behavior needs no linker state.
 /// Options that would change the output in a way Bald does not implement,
 /// each with the reason.
 pub fn unsupported(name: &str) -> Option<(&'static str, &'static str)> {
@@ -28,33 +28,10 @@ pub fn unsupported(name: &str) -> Option<(&'static str, &'static str)> {
             "duplicate definitions are rejected before dead stripping",
         ),
         "tail-merge-strings" => ("--tail-merge-strings", "C strings are not tail merged"),
-        "no-separate-cstring-literal-sections" => (
-            "--no-separate-cstring-literal-sections",
-            "each C-string literal section stays separate",
-        ),
         "no-deduplicate-symbol-strings" => (
             "-no-deduplicate-symbol-strings",
             "symbol-table strings are always shared",
         ),
-        "warn-thin-archive-missing-members" => (
-            "--warn-thin-archive-missing-members",
-            "a missing thin archive member is an error",
-        ),
-        "slop_scale" => (
-            "--slop_scale",
-            "branch-range thunks are placed by Bald's own rule",
-        ),
-        "disable_verify" => ("--disable_verify", "the LTO plugin verifies its modules"),
-        "cs-profile-generate" => (
-            "--cs-profile-generate",
-            "context-sensitive PGO is not driven by the linker",
-        ),
-        "cs-profile-path" => (
-            "--cs-profile-path",
-            "context-sensitive PGO is not driven by the linker",
-        ),
-        "pgo-warn-mismatch" => ("--pgo-warn-mismatch", "PGO is not driven by the linker"),
-        "no-pgo-warn-mismatch" => ("--no-pgo-warn-mismatch", "PGO is not driven by the linker"),
         "codegen-data-generate-path" => (
             "--codegen-data-generate-path",
             "no codegen data is generated",
@@ -142,7 +119,6 @@ pub fn already(arg: &str) -> bool {
             | "-objc_stubs_fast"
             | "-no_dtrace_dof"
             | "--no-tail-merge-strings"
-            | "--separate-cstring-literal-sections"
             | "--no-warn-thin-archive-missing-members"
             | "-ld_classic"
             | "-ld_new"

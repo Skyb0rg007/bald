@@ -59,6 +59,22 @@ pub(crate) fn handle<'arg, I: Iterator<Item = &'arg str>>(
     };
     let macho = &mut *state.macho;
     match name {
+        "--icf" if joined == Some("safe_thunks") => {
+            state.common.icf = bald_args_common::IcfArg::Safe;
+            macho
+                .warnings
+                .push("--icf=safe_thunks uses safe ICF without address-taken thunks".into());
+        }
+        "--separate-cstring-literal-sections" => macho.separate_cstring_literals = true,
+        "--no-separate-cstring-literal-sections" => macho.separate_cstring_literals = false,
+        "--disable_verify"
+        | "--cs-profile-generate"
+        | "--pgo-warn-mismatch"
+        | "--no-pgo-warn-mismatch"
+        | "--warn-thin-archive-missing-members" => {}
+        "--cs-profile-path" => {
+            value(name)?;
+        }
         // ld64 ignores -no_pie for arm64, warning; see the Mach-O driver.
         "-no_pie" => macho.no_pie = true,
         "--keep-icf-stabs" => macho.keep_icf_stabs = true,

@@ -287,6 +287,38 @@ class MachoCases(unittest.TestCase):
             self.assertNotIn('_sfn',self.stabs(dropped))
             dropped=self.link([obj],['-non_global_symbols_no_strip_list','locals.txt','-x'],reference)
             self.assertNotIn('_sfn',macho(dropped)['symbols'])
+    def test_f602_default_and_explicit_cstring_namespaces(self):
+        source=self.root/'literals.s'
+        source.write_text('.section __TEXT,__cstring,cstring_literals\n.globl _plain\n_plain: .asciz "same"\n.section __TEXT,__objc_classname,cstring_literals\n.globl _class\n_class: .asciz "same"\n.section __TEXT,__objc_methtype,cstring_literals\n.globl _type\n_type: .asciz "same"\n.subsections_via_symbols\n')
+        obj=source.with_suffix('.o');self.run_cmd(['clang-18','-target','arm64-apple-macos13','-c',source,'-o',obj])
+        for flags,separate in [([],False),(['--no-separate-cstring-literal-sections'],False),(['--separate-cstring-literal-sections'],True),(['--separate-cstring-literal-sections','--no-separate-cstring-literal-sections'],False)]:
+            for reference in [False,True]:
+                image=macho(self.link([obj],['-dylib',*flags],reference))
+                addresses={image['symbols'][name][3] for name in ['_plain','_class','_type']}
+                self.assertEqual(len(addresses),3 if separate else 1)
+                self.assertEqual(image['sections'][('__TEXT','__cstring')][3],b'same\0')
+                for name in ['__objc_classname','__objc_methtype']:
+                    self.assertEqual(('__TEXT',name) in image['sections'],separate)
+    def test_f602_compatible_options_and_effective_lto_override(self):
+        obj=self.obj('int root(void){return 42;}')
+        for flags in [['--icf=safe_thunks'],['--disable_verify','--cs-profile-generate','--pgo-warn-mismatch','--no-pgo-warn-mismatch','--warn-thin-archive-missing-members'],['-lto_library','/missing/compatibility/libLTO']]:
+            for reference in [False,True]:
+                output=self.link([obj],['-dylib',*flags],reference)
+                self.assertIn('_root',macho(output)['symbols'])
+        source=self.root/'lto.c';source.write_text('int root(void){return 42;}')
+        bitcode=source.with_suffix('.bc')
+        self.run_cmd(['clang-18','-target','arm64-apple-macos13','-O1','-flto','-c',source,'-o',bitcode])
+        for reference in [False,True]:
+            self.assertIn('_root',macho(self.link([bitcode],['-dylib','-lto_library','/missing/compatibility/libLTO'],reference))['symbols'])
+        library=Path('/usr/lib/llvm-18/lib/libLTO.so.18.1')
+        self.assertTrue(library.is_file())
+        for flags in [['--lto-library',library],['--lto-library='+str(library)]]:
+            output=self.link([bitcode],['-dylib',*flags])
+            self.assertEqual(output.read_bytes()[:4],b'\xcf\xfa\xed\xfe')
+            self.assertIn('_root',macho(output)['symbols'])
+        result=self.run_cmd([self.root/'ld64.lld','-arch','arm64','-platform_version','macos','13','13','-dylib',bitcode,'--lto-library=/missing/effective/libLTO','-o',self.root/'bad'],False)
+        self.assertIn('/missing/effective/libLTO',result.stderr)
+        self.assertNotIn('Coff',result.stderr)
     def test_f598_executable_own_weak_slots_coalesce(self):
         for arch in ['arm64','x86_64']:
             obj=self.obj('__attribute__((weak)) int wv=1; __attribute__((weak)) int wf(void){return 2;} int *pw=&wv; int(*pf)(void)=wf; int main(void){return *pw+pf();}',arch)

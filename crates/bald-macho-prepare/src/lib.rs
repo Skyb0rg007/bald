@@ -156,6 +156,7 @@ pub fn prepare<'link>(
         ordered: opts.order_file.is_some(),
         incremental: opts.header.incremental,
         deduplicate_strings: opts.header.deduplicate_strings,
+        separate_cstring_literals: opts.header.separate_cstring_literals,
     };
     let ((mut object_names, mut boundary_names), split) = rayon::join(
         || {
@@ -239,6 +240,7 @@ pub fn prepare<'link>(
         &folds,
         live.as_ref(),
         (opts.header.incremental, &bounded),
+        opts.header.separate_cstring_literals,
     )?;
     phase("macho-merge");
     let symbols::Plan {

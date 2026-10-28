@@ -28,6 +28,7 @@ pub fn merge(
     folds: &Folds,
     live: Option<&LiveSections>,
     (incremental, bounded): (bool, &[(&str, &str)]),
+    separate_cstring_literals: bool,
 ) -> Result<Plan> {
     use rayon::prelude::*;
     let mut visit = visit_order(order_file, objects);
@@ -44,7 +45,7 @@ pub fn merge(
         .par_iter()
         .fold(rustc_hash::FxHashSet::default, |mut keys, object| {
             for section in &object.sections {
-                keys.insert(section_names(section));
+                keys.insert(section_names(section, separate_cstring_literals));
             }
             keys
         })
@@ -67,7 +68,7 @@ pub fn merge(
             let section = &objects[atom.object().index()].sections[atom.section().index()];
             (!should_skip(section, folds, live, atom)).then(|| Kept {
                 atom,
-                key: key_ids[&section_names(section)],
+                key: key_ids[&section_names(section, separate_cstring_literals)],
                 size: section.size,
                 align_pow2: section.align_pow2,
                 align_modulus: section.alignment_padding(0),
@@ -101,8 +102,12 @@ pub fn merge(
         let index = *output_of_key[key].get_or_insert_with(|| {
             let section = &objects[atom.object().index()].sections[atom.section().index()];
             output.push(OutSec {
-                segname: section_names(section).0.to_owned(),
-                sectname: section_names(section).1.to_owned(),
+                segname: section_names(section, separate_cstring_literals)
+                    .0
+                    .to_owned(),
+                sectname: section_names(section, separate_cstring_literals)
+                    .1
+                    .to_owned(),
                 flags: section.flags,
                 align_pow2: section.align_pow2,
                 size: 0,
@@ -280,10 +285,10 @@ fn visit_order(order_file: Option<&[BytePattern]>, objects: &[MachoObject]) -> V
         .collect()
 }
 
-fn section_names(section: &bald_macho_input::MachoSection) -> (&str, &str) {
+fn section_names(section: &bald_macho_input::MachoSection, separate: bool) -> (&str, &str) {
     match (section.segname.as_str(), section.sectname.as_str()) {
         ("__TEXT", "__StaticInit") => ("__TEXT", "__text"),
         ("__IMPORT", "__pointers") => ("__DATA", "__nl_symbol_ptr"),
-        names => names,
+        (segment, section) => bald_macho_literal_fold::literal_names(segment, section, separate),
     }
 }
