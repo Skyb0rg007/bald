@@ -16,14 +16,27 @@ fn wasm_integer_options_reject_signs_and_whitespace() {
         ("--lto-CGO", "1"),
         ("-O", "1"),
     ] {
-        let joined_only = matches!(option, "--initial-memory" | "--max-memory" | "--initial-heap"
-            | "--table-base" | "--page-size" | "--thinlto-jobs");
+        let joined_only = matches!(
+            option,
+            "--initial-memory"
+                | "--max-memory"
+                | "--initial-heap"
+                | "--table-base"
+                | "--page-size"
+                | "--thinlto-jobs"
+        );
         assert_eq!(
             parse(&["-o", "test.wasm", option, value, "input.o"], false).is_ok(),
             !joined_only,
             "{option}"
         );
-        assert!(parse(&["-o", "test.wasm", &format!("{option}={value}"), "input.o"], false).is_ok());
+        assert!(
+            parse(
+                &["-o", "test.wasm", &format!("{option}={value}"), "input.o"],
+                false
+            )
+            .is_ok()
+        );
         for malformed in [
             format!("+{value}"),
             format!("-{value}"),

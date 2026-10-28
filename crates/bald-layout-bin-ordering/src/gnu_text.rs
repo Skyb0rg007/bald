@@ -14,10 +14,7 @@ pub fn sort(
     placements: &mut [&mut [Placement]],
     incremental: bool,
 ) {
-    // The parser records this during its existing section-class walk.
-    if !files.iter().any(|file| file.name_flags.text_groups()) {
-        return;
-    }
+    // Binning observed a special GNU text group before requesting this pass.
     let Some(output) = outsecs
         .secs
         .iter()

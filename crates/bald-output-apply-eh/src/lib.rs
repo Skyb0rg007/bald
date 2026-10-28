@@ -335,7 +335,6 @@ struct FragContext<'a, 'b, 'link> {
     recording: bool,
 }
 
-#[derive(Default)]
 struct WrittenRun {
     fdes: Vec<(u64, u64)>,
     slots: Vec<(usize, FdeOutputSlot)>,
@@ -399,19 +398,16 @@ fn write_run<const BE: bool, const CLEAR_GAPS: bool>(
         osec,
         recording,
     } = *context;
-    let mut written = if CLEAR_GAPS {
-        // Every fragment emits at most one FDE and one recorded slot. Bounded
-        // canonical runs need no geometric reallocations while rendering.
-        WrittenRun {
-            fdes: Vec::with_capacity(frags.len()),
-            slots: if recording {
-                Vec::with_capacity(frags.len())
-            } else {
-                Vec::new()
-            },
-        }
-    } else {
-        WrittenRun::default()
+    // Each fragment emits at most one FDE/slot. Fresh runs have the same
+    // bound as rewritten runs; reserve only the optional slots we record.
+    let capacity = frags.len().min(layout.eh.fde_count);
+    let mut written = WrittenRun {
+        fdes: Vec::with_capacity(capacity),
+        slots: if recording {
+            Vec::with_capacity(capacity)
+        } else {
+            Vec::new()
+        },
     };
     let mut previous_end = 0;
 

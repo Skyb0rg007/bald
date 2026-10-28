@@ -66,6 +66,12 @@ pub(super) fn bin<'link, const COMMON: bool>(
     });
     let mut placements = Vec::with_capacity(files.len());
     let mut has_eh_frame = false;
+    let mut gnu_text_groups =
+        if !opts.mode.lld() && bald_layout_bin_classify::gnu_text::assignment_layout(script) {
+            bald_layout_bin_classify::gnu_text::DEFERRED
+        } else {
+            0
+        };
     for (file_idx, obj) in files.iter().enumerate() {
         let file_placements = storage.with_arena(|arena| {
             arena.slice(
@@ -200,6 +206,12 @@ pub(super) fn bin<'link, const COMMON: bool>(
             } else {
                 bald_layout_bin_names::orphan_output_name(obj.name, in_name, false, opts.mode.lld())
             };
+            if !relocatable && !opts.mode.lld() && script.is_none() && name == b".text" {
+                let group = bald_layout_bin_classify::gnu_text::group(in_name);
+                if group < 5 {
+                    gnu_text_groups |= 1u8 << group;
+                }
+            }
             let mut rank = ContribRank::ORPHAN;
             if let Some(bald_script_sections::Place::Into {
                 name: into,
@@ -211,7 +223,6 @@ pub(super) fn bin<'link, const COMMON: bool>(
                 rank = ContribRank::named(r)?;
             }
             if (!relocatable || opts.relocatable_merge_sections) && script.is_none() {
-                // aliases; partial merging can choose a record-class name.
                 let init_name = if !relocatable {
                     name
                 } else {
@@ -381,6 +392,7 @@ pub(super) fn bin<'link, const COMMON: bool>(
         stack_exec,
         link_warnings,
         has_eh_frame,
+        gnu_text_groups,
         prescanned: None,
         merge_gc: None,
     })

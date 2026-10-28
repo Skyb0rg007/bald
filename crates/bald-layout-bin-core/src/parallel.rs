@@ -48,7 +48,6 @@ pub(super) fn bin<'link>(
     let mut priority_inputs = Vec::new();
     let mut link_order_inputs = Vec::new();
     let mut link_warnings = Vec::new();
-    // Classify files in parallel, fold chunks in input order, then scatter placements.
     let file_bins: Vec<&'link mut FileBin<'link>> = match pre {
         // Classified earlier; only the packing runs here, against the current discard masks, which may include gc-sections' additions.
         Some(p) => par_collect_ok(files.par_iter().enumerate().map(|(fi, obj)| {
@@ -79,7 +78,6 @@ pub(super) fn bin<'link>(
         }))?,
     };
     let stack_exec = execstack.unwrap_or_else(|| file_bins.iter().any(|fb| fb.stack_exec));
-    // Merge scanning overlaps the serial fold, which reads none of its inputs.
     let mut maximum_file_names = 0;
     for (fi, fb) in file_bins.iter().enumerate() {
         maximum_file_names = maximum_file_names.max(fb.chunks.as_slice().len());
@@ -181,7 +179,6 @@ pub(super) fn bin<'link>(
             }
             chunk_places.push(places);
             has_eh_frame |= fb.has_eh_frame;
-            // Side-band inputs retain file order; merge inputs precede the fold.
             for &shndx in fb.special_secs {
                 let shndx = shndx.index();
                 match fb.classes[shndx].get() {
@@ -208,7 +205,6 @@ pub(super) fn bin<'link>(
             None
         }
         Some(MergePreparation::Deduplicated(ps, _)) => {
-            // Computed concurrently with the gc mark from the same classification, so the merge-input lists must agree.
             debug_assert_eq!(ps.merge_inputs, merge_inputs);
             fold()?;
             Some(ps.dedup)
@@ -229,7 +225,6 @@ pub(super) fn bin<'link>(
                 _ => scan_merge_sections_dispatch(storage, cache.read(), files, &merge_inputs),
             });
             folded?;
-            // Dedup here too: bin_core runs inside resolve's window on non-gc links, keeping it off layout's critical path.
             Some(record_and_dedup(
                 storage,
                 cache,
@@ -240,25 +235,26 @@ pub(super) fn bin<'link>(
             )?)
         }
     };
-
-    if !opts.mode.lld()
-        && script.is_none()
-        && files.iter().any(|file| file.name_flags.text_groups())
-    {
+    let gnu_text_groups = if !opts.mode.lld() && script.is_none() {
+        bald_layout_bin_classify::gnu_text::mask(&file_bins)
+    } else if !opts.mode.lld() && bald_layout_bin_classify::gnu_text::assignment_layout(script) {
+        bald_layout_bin_classify::gnu_text::DEFERRED
+    } else {
+        0
+    };
+    if gnu_text_groups & !bald_layout_bin_classify::gnu_text::DEFERRED != 0 {
         bald_layout_bin_classify::gnu_text::place(
             &file_bins,
             &mut chunk_places,
             &mut outsecs.secs,
         )?;
     }
-    // Pass C: final placements per file (parallel scatter).
     let placements = files
         .par_iter()
         .enumerate()
         .map(|(fi, _)| {
             let fb = &file_bins[fi];
             let places = &chunk_places[fi];
-            // Zeroed is all DROPPED: sections never visited below stay on untouched pages.
             let out = storage.with_arena(|arena| arena.slice_zeroed::<Placement>(fb.classes.len()));
             let placement = |class: SecClass| match class {
                 SecClass::Dropped | SecClass::Property | SecClass::RiscvAttrs => Placement {
@@ -293,7 +289,6 @@ pub(super) fn bin<'link>(
             out
         })
         .collect();
-    // Collect named contributions in parallel before the serial body replay.
     let script_plans = match script {
         None => Vec::new(),
         Some(sc) => {
@@ -310,7 +305,6 @@ pub(super) fn bin<'link>(
                 .map(|(fi, obj)| {
                     let fb = &file_bins[fi];
                     let places = &chunk_places[fi];
-                    // At most one entry per visited section; sizing avoids allocator-dependent regrowth copies.
                     let visited = fb.active_secs.map_or(fb.classes.len(), |a| a.iter().len());
                     let mut out = Vec::with_capacity(visited);
                     let mut visit = |shndx: usize| {
@@ -392,6 +386,7 @@ pub(super) fn bin<'link>(
         stack_exec,
         link_warnings,
         has_eh_frame,
+        gnu_text_groups,
         prescanned,
         merge_gc: None,
     })

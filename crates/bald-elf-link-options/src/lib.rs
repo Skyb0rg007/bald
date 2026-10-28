@@ -439,7 +439,7 @@ pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
     };
     // One input using GNU STB_/STT_ extensions makes the output claim GNU ABI.
     let osabi = args.elf.optimization.osabi.unwrap_or_else(|| {
-        if files.iter().any(|f| f.name_flags.gnu()) {
+        if files.iter().any(|f| f.gnu_osabi) {
             bald_elf_types::ELFOSABI_GNU
         } else {
             0
