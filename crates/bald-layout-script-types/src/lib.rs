@@ -602,16 +602,15 @@ pub struct EhFrames {
     pub frags: Vec<Frag>,
     pub size: u64,
     pub fde_count: usize,
-    /// Where the records start in the output `.eh_frame`, which
-    /// `out_off`s count from: past what a linker script put ahead of them
-    /// (`.eh_frame : { KEEP(*(.foo)) KEEP(*(.eh_frame)) }`), else zero.
+    /// Rebuilt record base, after any input payload a script placed first.
     pub base: u64,
-    /// The input sections whose relocations are out of offset order, in
-    /// order: the writer sorts them as the parse did.
+    /// Input sections with out-of-order relocations; the writer sorts them.
     pub unsorted: Vec<InputSectionId>,
     /// `.eh_frame_hdr` uses sdata8 pointers: one is out of sdata4's reach.
     pub wide_hdr: bool,
     pub table: bald_eh_frame_policy::Table,
+    pub generated: Option<Box<bald_plt_unwind_types::Plan>>,
+    pub input: bald_eh_frame_policy::Input,
 }
 
 impl EhFrames {

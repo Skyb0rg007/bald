@@ -122,7 +122,6 @@ fn dynamic_linker<'a>(args: &'a LinkArgs<'_, '_>, arch: Arch, e_flags: u32) -> &
         Arch::Sh4 | Arch::Sh4Be => "/lib/ld-linux.so.2",
     }
 }
-
 pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
     let LinkOptionsInputs {
         diagnostics,
@@ -639,6 +638,7 @@ pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
                 args.elf.script.script_sections.as_deref(),
                 b".eh_frame_hdr",
             ),
+        no_ld_generated_unwind_info: args.elf.layout.no_ld_generated_unwind_info,
         zero_to_bss: args.elf.layout.content.zero_to_bss,
         relocatable_merge_sections: args.elf.layout.content.relocatable_merge_sections,
         discard_sections: &args.elf.layout.content.discard_sections,

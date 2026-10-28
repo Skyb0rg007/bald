@@ -824,6 +824,8 @@ pub fn write_eh_frame<'link>(
         }
     }
 
+    bald_plt_unwind::write(out, layout.eh, osec, layout.outsecs, &mut fde_table)?;
+
     // .eh_frame_hdr: version 1; eh_frame_ptr as pcrel sdata4; fde_count as
     // udata4; table entries as datarel (hdr-relative) sdata4 pairs. A wide
     // table makes both pointers sdata8, as lld does when one needs it.

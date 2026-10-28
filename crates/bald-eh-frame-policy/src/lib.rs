@@ -125,3 +125,32 @@ pub fn converted_field(
         .binary_search(&{ relocation.r_offset })
         .is_ok())
 }
+
+/// Input EH presence and personality for linker-generated unwind policy.
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+pub enum Input {
+    #[default]
+    None,
+    Gnu,
+    Lld,
+}
+
+#[inline]
+pub fn input(
+    files: &[bald_input_types::FileRef<'_>],
+    sections: &[bald_input_types::InputSectionId],
+    lld: bool,
+) -> Input {
+    if !sections.iter().any(|section| {
+        files[section.file().index()]
+            .section_geometry(section.section().index())
+            .0
+            != 0
+    }) {
+        Input::None
+    } else if lld {
+        Input::Lld
+    } else {
+        Input::Gnu
+    }
+}

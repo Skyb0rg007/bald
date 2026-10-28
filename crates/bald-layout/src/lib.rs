@@ -840,8 +840,7 @@ fn prepare<'link>(
     dynamic_options.output.arm_thumb = bin.metadata.arm_thumb(dynamic_options.output.arch);
     dynamic_options.info.diagnostics = Some(diagnostics);
     let shape_pre = Some(scan_res?);
-    // Dynamic sizing and read-only unwind/jump scans run in parallel.
-    // Publish local weak bindings only after those readers join.
+    // Publish local weak bindings after concurrent dynamic/unwind/jump scans.
     let has_eh_frame = bin.has_eh_frame;
     let (shape, (eh, jump_sites)) = bald_join::join(
         serial,
@@ -916,11 +915,19 @@ fn prepare<'link>(
     }
     let mut eh = eh?;
     eh.wide_hdr = hints.wide_eh_frame_hdr;
+    if options.plt_unwind
+        && eh.input == bald_eh_frame_policy::Input::Gnu
+        && let Some(plt) = shape
+            .dyn_info
+            .as_ref()
+            .and_then(|info| info.layout.plt.entries())
+    {
+        bald_plt_unwind::attach(&mut eh, plt, &bin.outsecs.secs, options.scan.arch)?;
+    }
     let jump_sites = jump_sites?;
     (shape.eh_sec, shape.eh_hdr_sec) =
         bald_layout_unwind::attach_eh_frame(&mut bin.outsecs, &eh, eh_frame_hdr, resolution);
-    // GNU ld describes the x86-64 PLT it writes in `.sframe`; none writes
-    // a retpoline one.
+    // GNU x86-64 PLTs have SFrame descriptions; retpolines do not.
     let plt = (shape.dyn_info.as_ref())
         .and_then(|info| info.layout.plt.entries().filter(|plt| !plt.retpoline));
     if let (Some(sframe), Some(plt)) = (bin.metadata.sframe.as_mut(), plt)
@@ -930,8 +937,7 @@ fn prepare<'link>(
         (sframe.value).add_x86_64_plt(plt.code, size, plt.header_size, plt.entry_size, plt.ibt);
         bin.outsecs.secs[sframe.section].size = sframe.value.size();
     }
-    // Every linker-made section is sized now: inputs of the same name go
-    // after its contents.
+    // Place same-name inputs after the now-sized linker-made contents.
     bald_layout_bin::hosted::place_after(&mut bin);
     shape.eh = eh;
     Ok(Prepared {
@@ -940,7 +946,6 @@ fn prepare<'link>(
         jump_sites,
     })
 }
-
 #[expect(
     clippy::too_many_arguments,
     reason = "the layout phase boundary keeps independent retry state explicit"

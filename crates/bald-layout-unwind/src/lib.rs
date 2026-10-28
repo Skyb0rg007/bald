@@ -25,7 +25,7 @@ pub fn attach_eh_frame(
     let payload_alignment = 8;
     osec.size = eh.size;
     osec.set_generated_alignment(payload_alignment);
-    if !hdr || (eh.frags.is_empty() && !empty_header) {
+    if !hdr || (eh.frags.is_empty() && eh.generated.is_none() && !empty_header) {
         return (Some(sec), None);
     }
     let table = outsecs.get_sec(b".eh_frame_hdr", SHF_ALLOC, SHT_PROGBITS);

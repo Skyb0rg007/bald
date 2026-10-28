@@ -144,6 +144,9 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
         }
         // GNU's optional JSON argument requires `=`.
         "--package-metadata" if !state.common.lld => state.elf_layout.package_metadata = None,
+        "--ld-generated-unwind-info" | "--no-ld-generated-unwind-info" => {
+            state.elf_layout.no_ld_generated_unwind_info = arg == "--no-ld-generated-unwind-info";
+        }
         "--eh-frame-hdr" | "--no-eh-frame-hdr" => {
             state.elf_layout.eh_frame_hdr = arg == "--eh-frame-hdr";
             state.elf_layout.eh_frame_hdr_explicit = true;

@@ -294,6 +294,7 @@ pub struct ElfLayoutState {
     pub spare_program_headers: Option<u64>,
     pub rosegment: bool,
     pub eh_frame_hdr: bool,
+    pub no_ld_generated_unwind_info: bool,
     /// Whether `--[no-]eh-frame-hdr` was given.
     pub eh_frame_hdr_explicit: bool,
     pub hash_style: HashStyle,
@@ -802,6 +803,7 @@ impl Default for ElfLayoutState {
             spare_program_headers: None,
             rosegment: true,
             eh_frame_hdr: false,
+            no_ld_generated_unwind_info: false,
             eh_frame_hdr_explicit: false,
             hash_style: HashStyle::Both,
             compress_debug: DebugCompress::None,

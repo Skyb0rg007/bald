@@ -3993,6 +3993,7 @@ dependencies = [
  "bald-layout-veneer",
  "bald-layout-veneer-view",
  "bald-output-io",
+ "bald-plt-unwind",
  "bald-rayon",
  "bald-reloc",
  "bald-resolve-types",
@@ -5676,6 +5677,7 @@ dependencies = [
  "bald-input-types",
  "bald-layout-merge-types",
  "bald-layout-section-init",
+ "bald-plt-unwind-types",
  "bald-script-expr",
  "bald-script-name",
  "bald-script-sections",
@@ -8506,6 +8508,7 @@ dependencies = [
  "bald-layout-script-types",
  "bald-layout-types",
  "bald-output-compare",
+ "bald-plt-unwind",
  "bald-rayon",
  "bald-reloc-records",
  "bald-reloc-scan",
@@ -12302,6 +12305,26 @@ dependencies = [
 [[package]]
 name = "bald-performance-policy"
 version = "1.0.0"
+
+[[package]]
+name = "bald-plt-unwind"
+version = "1.0.0"
+dependencies = [
+ "anyhow",
+ "bald-eh-frame-policy",
+ "bald-elf-types",
+ "bald-layout-merge-types",
+ "bald-layout-script-types",
+ "bald-layout-types",
+ "bald-plt-unwind-types",
+]
+
+[[package]]
+name = "bald-plt-unwind-types"
+version = "1.0.0"
+dependencies = [
+ "bald-layout-merge-types",
+]
 
 [[package]]
 name = "bald-pool"

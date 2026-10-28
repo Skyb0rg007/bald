@@ -8,6 +8,7 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-plt-unwind = { path = "../bald-plt-unwind" }
 bald-eh-frame-policy = { path = "../bald-eh-frame-policy" }
 bald-layout-unwind = { path = "../bald-layout-unwind" }
 bald-layout-script-regions = { path = "../bald-layout-script-regions" }

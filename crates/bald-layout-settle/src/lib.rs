@@ -131,6 +131,11 @@ pub fn wide_eh_frame_hdr(files: &[FileRef<'_>], layout: &Layout<'_>) -> Result<b
     if !fits(eh_addr.wrapping_sub(4)) {
         return Ok(true);
     }
+    if let Some(plan) = &eh.generated
+        && (!fits(outsecs[plan.section].addr) || !fits(eh_addr + plan.fde_offset()))
+    {
+        return Ok(true);
+    }
     let mut sorted = None;
     for frag in &eh.frags {
         let FragKind::Fde { .. } = frag.kind else {
