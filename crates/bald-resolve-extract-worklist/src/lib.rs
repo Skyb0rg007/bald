@@ -27,14 +27,20 @@ pub struct Worklist<'link, 'table> {
 /// Choose speculative restart policy once for the process topology.
 #[inline]
 pub fn restart_on_conflict() -> bool {
-    let topology = bald_pool_topology::TopologySnapshot::current();
-    EXTRACTION.restart_on_conflict(
-        topology
-            .logical_cpus()
-            .max(bald_pool_topology::inherited_cpus().map_or(0, <[usize]>::len)),
-        topology.logical_per_core(),
-        topology.performance_cores(),
-    ) && !bald_pool_topology::linux_hybrid_host()
+    restart_for_host(bald_pool_topology::linux_hybrid_host(), || {
+        let topology = bald_pool_topology::TopologySnapshot::current();
+        EXTRACTION.restart_on_conflict(
+            topology
+                .logical_cpus()
+                .max(bald_pool_topology::inherited_cpus().map_or(0, <[usize]>::len)),
+            topology.logical_per_core(),
+            topology.performance_cores(),
+        )
+    })
+}
+#[inline]
+fn restart_for_host(hybrid: bool, discover: impl FnOnce() -> bool) -> bool {
+    !hybrid && discover()
 }
 // Ordered LLD drains finish as-needed activation even if COMMON tracking contests them.
 pub fn initial_choice<'link>(ld_lld: bool, compact: bool) -> Chosen<'link> {
@@ -296,5 +302,24 @@ pub fn keeps_seed(lazy: &LazyTable, entry: &QueueEntry<'_>) -> bool {
         state != REAL_DEF
     } else {
         state == NO_DEF
+    }
+}
+
+#[cfg(test)]
+mod topology_tests {
+    use super::restart_for_host;
+    #[test]
+    fn only_a_hybrid_skips_the_existing_topology_policy() {
+        for hybrid in [false, true] {
+            for late_policy in [false, true] {
+                let mut reads = 0;
+                let result = restart_for_host(hybrid, || {
+                    reads += 1;
+                    late_policy
+                });
+                assert_eq!(reads, usize::from(!hybrid));
+                assert_eq!(result, !hybrid && late_policy);
+            }
+        }
     }
 }
