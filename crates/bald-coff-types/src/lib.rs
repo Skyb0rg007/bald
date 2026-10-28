@@ -143,6 +143,7 @@ pub struct FileHeader {
 }
 
 /// Normalized object header, retaining bigobj's 32-bit section count.
+#[derive(Clone, Copy)]
 pub struct ObjectHeader {
     pub machine: u16,
     pub number_of_sections: u32,

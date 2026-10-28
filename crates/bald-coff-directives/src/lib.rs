@@ -7,6 +7,7 @@ use std::borrow::Cow;
 pub type Directive<'a> = (Cow<'a, [u8]>, Option<Cow<'a, [u8]>>);
 
 /// A parsed option with its producer syntax retained for GNU compatibility.
+#[derive(Clone)]
 pub struct SourceDirective<'a> {
     pub value: Directive<'a>,
     pub gnu_export: bool,
@@ -15,7 +16,7 @@ pub struct SourceDirective<'a> {
 }
 
 /// Cache the allocation-free common case; multiple sections use a lazy scan.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct RawSectionsCache<'a> {
     first: Option<&'a [u8]>,
     multiple: bool,

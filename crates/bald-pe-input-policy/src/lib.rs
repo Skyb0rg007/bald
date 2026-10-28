@@ -51,14 +51,19 @@ pub fn empty_fragment(sections: &Sections, objects: &[CoffObject<'_>]) -> Result
 /// Only byte-identical candidates need a filesystem identity query. The fixed
 /// sample separates ordinary inputs without hashing their whole contents or
 /// adding per-file metadata syscalls to the normal loader.
-pub fn identity_aliases(paths: &[PathBuf], data: &[&[u8]]) -> Vec<(usize, usize)> {
+#[derive(Default)]
+pub struct Aliases {
+    pub duplicates: Vec<(usize, usize)>,
+    pub contents: rustc_hash::FxHashMap<usize, usize>,
+}
+pub fn identity_aliases(paths: &[PathBuf], data: &[&[u8]]) -> Aliases {
     if paths.len() < 2 {
-        return Vec::new();
+        return Aliases::default();
     }
     let mut samples = rustc_hash::FxHashMap::<(usize, [u8; 32]), usize>::default();
     let mut next = vec![usize::MAX; paths.len()];
     let mut identities = rustc_hash::FxHashMap::default();
-    let mut aliases = Vec::new();
+    let mut aliases = Aliases::default();
     for (i, bytes) in data.iter().enumerate() {
         let mut sample = [0; 32];
         if bytes.len() >= 16 {
@@ -73,8 +78,13 @@ pub fn identity_aliases(paths: &[PathBuf], data: &[&[u8]]) -> Vec<(usize, usize)
         let mut candidate = *head;
         while candidate != usize::MAX {
             if bytes == &data[candidate] {
+                if bald_coff::is_coff(bytes) {
+                    aliases
+                        .contents
+                        .insert(bytes.as_ptr() as usize, data[candidate].as_ptr() as usize);
+                }
                 if let Some(first) = equal_file(&mut identities, paths, candidate, i) {
-                    aliases.push((first, i));
+                    aliases.duplicates.push((first, i));
                 }
                 break;
             }

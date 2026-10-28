@@ -56,3 +56,16 @@ fn ordinary_input_aliases_and_neighboring_names_remain_usable() {
     std::fs::create_dir(&neighbor).unwrap();
     guard.check(&neighbor.join("record.output")).unwrap();
 }
+
+#[test]
+fn directory_aliases_are_resolved_only_when_the_basename_matches() {
+    let dir = tempfile::tempdir().unwrap();
+    let real = dir.path().join("real");
+    std::fs::create_dir(&real).unwrap();
+    let alias = dir.path().join("alias");
+    std::os::unix::fs::symlink(&real, &alias).unwrap();
+    let guard = CachePaths::explicit(&CacheMode::Path(alias.join("record"))).unwrap();
+    assert!(guard.check(&real.join("record")).is_err());
+    assert!(guard.check(&real.join("record.elf-render-reuse")).is_err());
+    guard.check(&real.join("ordinary.o")).unwrap();
+}

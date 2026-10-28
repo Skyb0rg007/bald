@@ -17,12 +17,9 @@ impl CachePaths {
         let CacheMode::Path(path) = mode else {
             return None;
         };
-        let base = normalized(path);
+        let base = absolute(path);
         let temporary = base.with_extension(format!("bald-cache.tmp.{}", std::process::id()));
-        let name = |path: &Path| {
-            path.file_name()
-                .map_or_else(Vec::new, |name| name.as_encoded_bytes().to_vec())
-        };
+        let name = |path: &Path| tail_name(path).to_vec();
         let identities = [&base, &temporary]
             .into_iter()
             .filter_map(|path| bald_input_cache_io::stat_path(path))
@@ -40,11 +37,7 @@ impl CachePaths {
     pub fn check(&self, path: &Path) -> Result<()> {
         // Cache basenames are prepared once. Ordinary inputs need only a tail
         // scan, with no component iterator, allocation, or filesystem lookup.
-        let bytes = path.as_os_str().as_encoded_bytes();
-        let name = bytes
-            .iter()
-            .rposition(|&byte| byte == b'/' || cfg!(windows) && byte == b'\\')
-            .map_or(bytes, |at| &bytes[at + 1..]);
+        let name = tail_name(path);
         if name == self.base_name
             || name
                 .strip_prefix(self.base_name.as_slice())
@@ -121,20 +114,25 @@ impl CachePaths {
     /// Declared side files are few and may intentionally swallow later I/O errors.
     pub fn check_declared(&self, path: &Path) -> Result<()> {
         self.check(path)?;
-        if let Ok(target) = std::fs::canonicalize(path) {
-            self.check(&target)?;
-        }
-        if let Some((metadata, _)) = bald_input_cache_io::stat_path(path) {
-            self.check_opened(path, None, Some(&metadata))?;
+        if let Ok(metadata) = std::fs::symlink_metadata(path) {
+            if metadata.file_type().is_symlink() {
+                self.check(&std::fs::canonicalize(path)?)?;
+                if let Some((metadata, _)) = bald_input_cache_io::stat_path(path) {
+                    self.check_opened(path, None, Some(&metadata))?;
+                }
+            } else {
+                self.check_opened(path, None, Some(&metadata))?;
+            }
         }
         Ok(())
     }
     #[cold]
     fn check_namespace(&self, path: &Path) -> Result<()> {
         let path = normalized(path);
-        let base = self.base.as_os_str().as_encoded_bytes();
+        let normalized_base = normalized(&self.base);
+        let base = normalized_base.as_os_str().as_encoded_bytes();
         let name = path.as_os_str().as_encoded_bytes();
-        if path == self.temporary
+        if path == normalized(&self.temporary)
             || name == base
             || name
                 .strip_prefix(base)
@@ -149,12 +147,23 @@ impl CachePaths {
     }
 }
 
-fn normalized(path: &Path) -> PathBuf {
-    let absolute = if path.is_absolute() {
+#[inline]
+fn tail_name(path: &Path) -> &[u8] {
+    let bytes = path.as_os_str().as_encoded_bytes();
+    bytes
+        .iter()
+        .rposition(|&byte| byte == b'/' || cfg!(windows) && byte == b'\\')
+        .map_or(bytes, |at| &bytes[at + 1..])
+}
+fn absolute(path: &Path) -> PathBuf {
+    if path.is_absolute() {
         path.to_owned()
     } else {
         std::env::current_dir().unwrap_or_default().join(path)
-    };
+    }
+}
+fn normalized(path: &Path) -> PathBuf {
+    let absolute = absolute(path);
     if let Some(parent) = absolute.parent()
         && let Ok(parent) = std::fs::canonicalize(parent)
         && let Some(name) = absolute.file_name()

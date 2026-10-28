@@ -51,7 +51,12 @@ impl OsoPathResolver {
             }
             return Err(std::io::Error::other("debug-map archive member is missing"));
         }
-        let metadata = std::fs::metadata(bald_input_file_name::path(name))?;
+        let metadata = match std::fs::metadata(bald_input_file_name::path(name)) {
+            Ok(metadata) => metadata,
+            // In-memory LTO objects have no filesystem timestamp.
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(0),
+            Err(error) => return Err(error),
+        };
         Ok(metadata
             .modified()?
             .duration_since(std::time::UNIX_EPOCH)

@@ -126,6 +126,7 @@ class PE(Audit):
         copy = self.root/'copy.obj'; copy.write_bytes(obj.read_bytes())
         result, _ = self.link('lld-link', [obj, copy], self.base)
         self.assertNotEqual(result.returncode, 0); self.assertIn(b'duplicate symbol', result.stderr)
+        self.assertIn(str(obj).encode(), result.stderr); self.assertIn(str(copy).encode(), result.stderr)
 
     def test_F1166_live_local_in_losing_COMDAT(self):
         a = self.obj('a', '.section .text$cf,"xr",discard,cf\n.globl cf\ncf:movl $1,%eax\nret\n.text\n.globl mainCRTStartup\nmainCRTStartup:call cf\nret\n', self.target)
