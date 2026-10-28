@@ -63,9 +63,10 @@ def main():
                 ('late-member',['--start-group',archive,regular,start,'--end-group'],42),
             ]:
                 name=family+'-'+flavor+'-'+shape
+                layout_flags=['--image-base=0x400000'] if flavor=='ld.lld' else ['-Ttext-segment=0x400000']
                 oracle=root/(name+'-oracle')
                 reference='ld' if flavor=='bald' else reference_lld('ld.lld')
-                checked([reference,*inputs,'-o',oracle],plain)
+                checked([reference,*layout_flags,*inputs,'-o',oracle],plain)
                 status=subprocess.run([oracle],env=plain,timeout=10).returncode
                 if status!=expected:raise RuntimeError(('reference runtime',name,status,expected))
                 for route in ['cold','null']:
@@ -75,7 +76,7 @@ def main():
                         directory=root/(name+'-'+route+'-'+arm);directory.mkdir(exist_ok=True)
                         driver=directory/flavor;driver.unlink(missing_ok=True);driver.symlink_to(binary.resolve())
                         output=directory/'out'
-                        commands[arm]=[driver,'--no-fork','--threads=1','--stats',*(['--incremental'] if route=='null' else []),*inputs,'-o',output]
+                        commands[arm]=[driver,'--no-fork','--threads=1','--stats',*layout_flags,*(['--incremental'] if route=='null' else []),*inputs,'-o',output]
                         envs[arm]=dict(environment,BALD_CACHE=str(directory/'cache') if route=='null' else 'off')
                         checked(commands[arm],envs[arm])
                         actual=subprocess.run([output],env=plain,timeout=10).returncode
