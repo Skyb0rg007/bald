@@ -717,16 +717,21 @@ pub fn write_eh_frame<'link>(
     // Records normally occupy ascending, disjoint output ranges. That lets
     // fixed runs of records own disjoint slices of `.eh_frame`; anything
     // else keeps the single serial run over the whole section.
-    let disjoint = frags.windows(2).all(|pair| {
-        pair[0]
-            .out_off
-            .checked_add(u64::from(pair[0].len))
-            .is_some_and(|end| end <= pair[1].out_off)
-    }) && frags.last().is_none_or(|frag| {
-        frag.out_off
-            .checked_add(u64::from(frag.len))
-            .is_some_and(|end| end <= layout.eh.size)
-    });
+    // A fresh single-thread writer owns the whole zeroed section already.
+    // Keep its relocation cursor and FDE allocation across fragment chunks.
+    let partition = preserve || rayon::current_num_threads() > 1;
+    let disjoint = partition
+        && frags.windows(2).all(|pair| {
+            pair[0]
+                .out_off
+                .checked_add(u64::from(pair[0].len))
+                .is_some_and(|end| end <= pair[1].out_off)
+        })
+        && frags.last().is_none_or(|frag| {
+            frag.out_off
+                .checked_add(u64::from(frag.len))
+                .is_some_and(|end| end <= layout.eh.size)
+        });
     let compare_runs = preserve && disjoint;
     if preserve && !disjoint {
         // Irregular plans retain the original whole-region zero + serial writer.

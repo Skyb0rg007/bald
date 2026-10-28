@@ -82,6 +82,19 @@ class Output(Audit):
         self.assertGreater(count, 4200)
         keys = [section[3]+struct.unpack_from('<i', table, 12+8*i)[0] for i in range(count)]
         self.assertEqual(keys, sorted(keys))
+        self.checked(['g++', '-B'+str(self.root)+'/', '-Wl,--threads=2,--no-fork', self.root/'unwind.o', '-o', 'unwind-parallel'])
+        parallel = Elf(self.root/'unwind-parallel')
+        for name in ['.eh_frame', '.eh_frame_hdr']:
+            self.assertEqual(image.section_bytes(image.sections[name]), parallel.section_bytes(parallel.sections[name]))
+        expected = None
+        for warm, destination in [(False, 'fresh/unwind'), (True, 'retained-unwind'), (True, 'retained-unwind')]:
+            command = ['g++', '-B'+str(self.root)+'/', '-Wl,--threads=1,--no-fork,--incremental', self.root/'unwind.o', '-o', destination]
+            result = self.tool(command, cache=warm)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            retained = self.root/destination
+            self.assertEqual(self.tool([retained]).returncode, 7)
+            if expected is None: expected = retained.read_bytes()
+            self.assertEqual(retained.read_bytes(), expected)
 
     def test_f1108_default_script_orphan_policy(self):
         obj = self.obj('orphan', '.globl _start\n_start: ret\n.section .orph,"a"\n.byte 1\n.section .nonalloc,""\n.byte 2\n')
