@@ -994,6 +994,7 @@ dependencies = [
  "bald-special-output",
  "libc",
  "tempfile",
+ "windows-sys",
 ]
 
 [[package]]
@@ -3338,6 +3339,7 @@ dependencies = [
 name = "bald-input-cache-store"
 version = "1.0.0"
 dependencies = [
+ "bald-atomic-write",
  "bald-cache-gc-codec",
  "bald-chroot",
  "bald-elf-archive-patch",
@@ -3359,6 +3361,7 @@ dependencies = [
  "bald-input-snapshots",
  "bald-input-storage",
  "bald-input-types",
+ "bald-output-stage",
  "bytemuck",
  "memmap2",
 ]
@@ -11813,7 +11816,9 @@ dependencies = [
  "bald-coff",
  "bald-input-name",
  "bald-script-sections",
+ "libc",
  "rustc-hash",
+ "tempfile",
 ]
 
 [[package]]

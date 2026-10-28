@@ -37,6 +37,16 @@ empty_bytes=(root/'empty.obj').read_bytes();empty_objects=[]
 for i in range(256):
  out=root/f'empty{i}.obj';out.write_bytes(empty_bytes);empty_objects.append(out)
 fixtures['identical-empty-objects']=[root/'main.obj',*empty_objects]
+payload=root/'payload.s';payload.write_text('.section .foo,"dr"\n.zero 128\n')
+run(['llvm-mc','-triple=x86_64-windows-msvc','-filetype=obj',payload,'-o','payload.obj'])
+payload_bytes=(root/'payload.obj').read_bytes();section_count=struct.unpack_from('<H',payload_bytes,2)[0]
+word=next(struct.unpack_from('<I',payload_bytes,20+i*40+20)[0] for i in range(section_count) if payload_bytes[20+i*40:28+i*40].rstrip(b'\0')==b'.foo')+16
+payload_objects=[];sample_keys=set()
+for i in range(256):
+ data=bytearray(payload_bytes);struct.pack_into('<I',data,word,i);out=root/f'payload{i}.obj';out.write_bytes(data);payload_objects.append(out)
+ middle=(len(data)-8)//2;sample_keys.add(bytes(data[:8]+data[middle:middle+8]+data[-16:]))
+assert len(sample_keys)==1
+fixtures['colliding-unequal-content']=[root/'main.obj',*payload_objects]
 src=root/'relocations.s';src.write_text(start.read_text()+'.data\n.globl target\ntarget:.quad 7\n'+'.quad target\n'*8192)
 run(['llvm-mc','-triple=x86_64-windows-msvc','-filetype=obj',src,'-o','relocations.obj'])
 fixtures['dense-relocations']=[root/'relocations.obj']
@@ -47,13 +57,23 @@ for mode in ['full','thin']:
   run(['clang','--target=x86_64-pc-windows-msvc','-O2','-flto'+('=thin' if mode=='thin' else ''),'-c',src,'-o',out]);objs.append(out)
  fixtures[mode+'-lto']=objs
 
-def fact(path):
+def fact(path,case):
  data=path.read_bytes();pe=struct.unpack_from('<I',data,60)[0];entry=struct.unpack_from('<I',data,pe+40)[0]
  count=struct.unpack_from('<H',data,pe+6)[0];table=pe+24+struct.unpack_from('<H',data,pe+20)[0]
+ payload_fact={}
+ if case=='colliding-unequal-content':
+  for i in range(count):
+   if data[table+i*40:table+i*40+8].rstrip(b'\0')==b'.foo':
+    size,rva,raw_size,raw=struct.unpack_from('<4I',data,table+i*40+8)
+    words=[struct.unpack_from('<I',data,raw+128*n+16)[0] for n in range(256)]
+    assert words==list(range(256)),words
+    payload_fact={'preserved_distinct_payload_words':len(words),'payload_word_sum':sum(words)}
+    break
+  assert payload_fact
  for i in range(count):
   size,rva,raw_size,raw=struct.unpack_from('<4I',data,table+i*40+8)
   if rva<=entry<rva+min(size,raw_size):
-   at=raw+entry-rva;assert data[at:at+6]==bytes.fromhex('b82a000000c3'),data[at:at+16].hex();return {'entry_returns':42}
+   at=raw+entry-rva;assert data[at:at+6]==bytes.fromhex('b82a000000c3'),data[at:at+16].hex();return {'entry_returns':42,**payload_fact}
  raise AssertionError('entry unbacked')
 report={'cpu':a.cpu,'counter':'instructions:u','samples':a.samples,'artifacts':{arm:{'path':str(binary),'sha256':hashlib.sha256(binary.read_bytes()).hexdigest()} for arm,binary in binaries.items()},'rows':[]}
 for mode in ['lld-link','ld.lld']:
@@ -65,7 +85,7 @@ for mode in ['lld-link','ld.lld']:
     out=root/(arm+'-'+mode+'-'+case+'.exe');log=root/(arm+'-'+mode+'-'+case+'-'+str(sample)+'.perf')
     flags=['/entry:mainCRTStartup','/subsystem:console','/nodefaultlib','/timestamp:0','/out:'+str(out)] if mode=='lld-link' else ['-m','i386pep','-e','mainCRTStartup','-o',out]
     run(['perf','stat','--no-big-num','-x',';','-e','instructions:u','-o',log,'--',root/arm/mode,'--no-fork','--threads=1',*flags,*objects])
-    values[arm].append(int(re.search(r'^(\d+);[^\n]*instructions:u',log.read_text(),re.M)[1]));facts[arm]=fact(out)
+    values[arm].append(int(re.search(r'^(\d+);[^\n]*instructions:u',log.read_text(),re.M)[1]));facts[arm]=fact(out,case)
   assert facts['baseline']==facts['candidate']
   change=(statistics.median(values['candidate'])/statistics.median(values['baseline'])-1)*100
   report['rows'].append({'mode':mode,'case':case,'samples':values,'percent_change':change,'facts':facts})

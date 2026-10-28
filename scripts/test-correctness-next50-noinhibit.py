@@ -95,6 +95,16 @@ class NoInhibit(Audit):
             self.assertEqual(self.symbols(image)['undef_data'][2], 0)
             self.assertFalse(elf(image)['sections'].get('.rela.dyn', (None, b''))[1])
 
+    def test_lld_narrow_absolute_pic_fields_warn_and_keep_original_bytes(self):
+        obj = self.obj('narrow-pic', '.text\n.globl f\nf:movq $g+3,%rax\nret\n.data\n.long g+3\n.short g+5\n.byte g+7\n.globl g\ng:.quad 7\n')
+        for reference in [True, False]:
+            image, diagnostic = self.kept('ld.lld', [obj], ['-shared'], reference)
+            self.assertIn('R_X86_64_32', diagnostic)
+            self.assertIn('R_X86_64_32S', diagnostic)
+            self.assertEqual(elf(image)['sections']['.text'][1][3:7], bytes(4))
+            self.assertEqual(elf(image)['sections']['.data'][1][:7], bytes(7))
+            self.assertFalse(elf(image)['sections'].get('.rela.dyn', (None, b''))[1])
+
     def test_pc32_overflow_writes_truncated_inspection_displacement(self):
         entry = self.obj('entry', '.globl _start\n_start:jmp far\n.section .far,"ax",@progbits\n.globl far\nfar:ret\n')
         for flavor in ['bald', 'ld.lld']:

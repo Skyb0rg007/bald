@@ -354,17 +354,18 @@ pub(super) fn select_live_inputs<'link, T: ExtractionInput<'link>>(
     } else {
         initial_choice(
             ld_lld,
-            compact || lazy.is_partitioned() || !forced.is_empty() || conditional,
+            compact
+                || lazy.is_partitioned()
+                || !forced.is_empty()
+                || conditional
+                || ld_lld && why.is_some(),
         )
     };
     // Nonmonotone or backward LLD loads replay in read order; monotone
     // forward closures already have that order, including constructors.
     chosen.restart_on_conflict |= chosen.lld_watch;
     let selected = extract(&link, &lazy, live, &mut chosen, why.as_deref_mut())?;
-    // lld extracts in its own order, whatever GNU ld's scan would: depth
-    // first, as it reads the inputs. That differs from the breadth-first
-    // drain only where several members, or a later input, define a name the
-    // drain extracted a member for: drain again in lld's order then.
+    // Observable LLD load/definition conflicts replay depth first.
     if ld_lld && chosen.lld_conflict() {
         lazy.reset_states();
         if let Some(records) = why.as_deref_mut() {
@@ -374,12 +375,10 @@ pub(super) fn select_live_inputs<'link, T: ExtractionInput<'link>>(
         chosen.lld_order = true;
         return extract(&link, &lazy, eager_inputs(files), &mut chosen, why);
     }
-    if ld_lld || chosen.in_order() || !chosen.contested() {
+    if ld_lld || chosen.in_order() || !chosen.contested() && selected.order.is_sorted() {
         return Ok(selected);
     }
-    // A name more than one archive provides may have taken another
-    // provider than the one GNU ld's scan reaches first: start over in
-    // that order.
+    // Replay GNU definition conflicts or nonmonotone member loads in scan order.
     lazy.reset_states();
     if let Some(records) = why.as_deref_mut() {
         records.truncate(recorded);

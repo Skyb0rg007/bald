@@ -104,9 +104,8 @@ fn a_cache_never_vouches_for_inputs_a_full_link_read_differently() {
     // A vetoed link with nothing worth storing.
     links.full(30, None, true);
     assert_eq!(links.stored().0, 0);
-    // A rewrite that fails: a directory occupies the temporary file the
-    // rewrite is written to, which stops root as well as anyone else (a
-    // read-only directory does not stop root). The old cache is disowned.
+    // The former predictable temporary name may be an unrelated directory.
+    // Exclusive scratch creation must leave it alone and record fresh notes.
     links.full(20, Some(parsed(3, true)), false);
     assert_eq!(links.stored(), (7, 20));
     let temporary = links
@@ -115,7 +114,7 @@ fn a_cache_never_vouches_for_inputs_a_full_link_read_differently() {
     std::fs::create_dir(&temporary).unwrap();
     links.full(40, Some(parsed(3, true)), false);
     std::fs::remove_dir(&temporary).unwrap();
-    assert_eq!(links.stored().0, 0);
+    assert_eq!(links.stored(), (7, 40));
 }
 
 /// A link whose recording cannot be finished stores no rewrite either: the

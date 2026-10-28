@@ -67,6 +67,35 @@ class NativeElf(Audit):
                     self.assertIn('(f1)',header);self.assertIn('(f2)',header)
                     self.assertNotIn('--undefined (f3)',header)
 
+        for count in [2,300]:
+            names=[f'f{i}' for i in range(count)]
+            refs=self.obj('rank-main'+str(count),'.globl _start\n_start: '+''.join('call '+name+'; ' for name in reversed(names))+'ret\n')
+            member=self.obj('rank-member'+str(count),'.globl '+','.join(names)+'\n'+''.join(name+': ret\n' for name in names))
+            ranked=self.root/('rank'+str(count)+'.a');self.checked(['ar','rcs',ranked,member])
+            for forced in [[],['-u',names[0]]]:
+                for flavor in ['bald','ld.lld']:
+                    for reference in [True,False]:
+                        report=self.root/'rank-why'
+                        flags=['--why-extract='+str(report)] if flavor=='ld.lld' else ['-Map='+str(report)]
+                        self.linked(flavor,[refs,ranked],[*flags,*forced],reference)
+                        text=report.read_text()
+                        if flavor=='ld.lld':
+                            row=text.splitlines()[1].split()
+                            self.assertEqual(row[-1],names[0],text)
+                            self.assertEqual(row[0],str(refs),text)
+                        else:self.assertIn('('+names[0]+')',text.split('SECTION')[0].split('Memory Configuration')[0])
+
+            for reference in [True,False]:
+                report=self.root/'backward-why'
+                self.linked('ld.lld',[ranked,refs],['--why-extract='+str(report)],reference)
+                row=report.read_text().splitlines()[1].split()
+                self.assertEqual(row[-1],names[-1],row)
+                self.assertEqual(row[0],str(refs),row)
+                self.linked('ld.lld',[ranked,refs],['-u',names[0],'--why-extract='+str(report)],reference)
+                row=report.read_text().splitlines()[1].split()
+                self.assertEqual(row[-1],names[0],row)
+                self.assertEqual(row[0],'<internal>',row)
+
     def test_f1144_shared_plt_operands_use_the_stub(self):
         library=self.obj('provider','.globl dfun\n.type dfun,@function\ndfun: mov $6,%eax; ret\n.size dfun,.-dfun\n')
         self.linked('bald',[library],['-shared','-soname','libprovider.so'],True,'libprovider.so')
@@ -241,6 +270,15 @@ static int g(void){return 1;}static int f(void){return 2;}static void*r(void){re
             entry=self.obj('branch-main','.globl main,b,c\nmain: mov b(%rip),%eax; sub $'+str(value)+',%eax; ret\n.data\n.quad c\n.section .note.GNU-stack,"",@progbits\n')
             for reference in [True,False]:
                 output=self.executable(flavor,[entry,branch],reference=reference)
+                self.assertEqual(self.tool([output]).returncode,0)
+
+        first=self.cc('independent-b','extern int state;int bi(void){return 0;}__attribute__((constructor))static void init(void){state=state*10+2;}')
+        second=self.cc('independent-c','extern int state;int ci(void){return 0;}__attribute__((constructor))static void init(void){state=state*10+3;}')
+        main_reverse=self.cc('independent-main','int state;int bi(void),ci(void);int main(void){ci();bi();return state==23?0:1;}')
+        independent=self.root/'independent.a';self.checked(['ar','rcs',independent,first,second])
+        for flavor in ['bald','ld.lld']:
+            for reference in [True,False]:
+                output=self.executable(flavor,[main_reverse,independent],reference=reference)
                 self.assertEqual(self.tool([output]).returncode,0)
 
     def test_f1180_lld_lazy_version_names_are_defined_for_reassignment(self):

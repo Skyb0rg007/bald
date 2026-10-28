@@ -33,21 +33,6 @@ pub(crate) fn apply(dst: &mut [u8], input: ApplyInput<'_, '_>, kind: Kind) -> Re
         place: p,
         ..
     } = input;
-    if layout.report_errors.is_some()
-        && matches!(
-            kind,
-            Kind::PcRelative32 | Kind::PcRelative64 | Kind::PcRelative16 | Kind::PcRelative8
-        )
-        && rtype != bald_elf_types::R_X86_64_PLT32
-        && layout.shared
-        && layout.lld
-        && sym_idx.checked_sub(obj.first_global).is_some_and(|index| {
-            let global = resolution.file_globals[job.section.file().index()][index];
-            layout.global_flags[global.index()] & bald_reloc_scan::GF_INTERPOSABLE != 0
-        })
-    {
-        return Ok(());
-    }
     // SAFETY for unchecked stores: apply validated the relocation field before dispatch.
     match kind {
         Kind::Absolute64 => unsafe { write64_at_off(dst, off, s.wrapping_add(a) as u64) },

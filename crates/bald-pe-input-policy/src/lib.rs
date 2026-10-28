@@ -1,7 +1,10 @@
 //! PE input identity and deliberately empty GNU script fragments.
+mod buckets;
+mod identity;
 use anyhow::{Result, ensure};
 use bald_coff::CoffObject;
 use bald_script_sections::{Command, SecCommand, Sections};
+use identity::file_identity;
 use std::path::PathBuf;
 
 /// Check exact PE target spellings; machine agreement is checked after loading.
@@ -60,8 +63,8 @@ pub fn identity_aliases(paths: &[PathBuf], data: &[&[u8]]) -> Aliases {
     if paths.len() < 2 {
         return Aliases::default();
     }
-    let mut samples = rustc_hash::FxHashMap::<(usize, [u8; 32]), usize>::default();
-    let mut next = vec![usize::MAX; paths.len()];
+    let mut samples = rustc_hash::FxHashMap::<(usize, [u8; 32]), buckets::Bucket>::default();
+    let mut next = None;
     let mut identities = rustc_hash::FxHashMap::default();
     let mut aliases = Aliases::default();
     for (i, bytes) in data.iter().enumerate() {
@@ -74,25 +77,18 @@ pub fn identity_aliases(paths: &[PathBuf], data: &[&[u8]]) -> Aliases {
         } else {
             sample[..bytes.len()].copy_from_slice(bytes);
         }
-        let head = samples.entry((bytes.len(), sample)).or_insert(usize::MAX);
-        let mut candidate = *head;
-        while candidate != usize::MAX {
-            if bytes == &data[candidate] {
-                if bald_coff::is_coff(bytes) {
-                    aliases
-                        .contents
-                        .insert(bytes.as_ptr() as usize, data[candidate].as_ptr() as usize);
-                }
-                if let Some(first) = equal_file(&mut identities, paths, candidate, i) {
-                    aliases.duplicates.push((first, i));
-                }
-                break;
+        let bucket = samples
+            .entry((bytes.len(), sample))
+            .or_insert(buckets::Bucket::One(i));
+        if let Some(candidate) = buckets::find(bucket, i, data, &mut next) {
+            if bald_coff::is_coff(bytes) {
+                aliases
+                    .contents
+                    .insert(bytes.as_ptr() as usize, data[candidate].as_ptr() as usize);
             }
-            candidate = next[candidate];
-        }
-        if candidate == usize::MAX {
-            next[i] = *head;
-            *head = i;
+            if let Some(first) = equal_file(&mut identities, paths, candidate, i) {
+                aliases.duplicates.push((first, i));
+            }
         }
     }
     aliases
@@ -106,7 +102,7 @@ fn equal_file(
     representative: usize,
     input: usize,
 ) -> Option<usize> {
-    if paths[representative] == paths[input] {
+    if paths[representative].as_os_str() == paths[input].as_os_str() {
         return Some(representative);
     }
     let identities = groups.entry(representative).or_insert_with(|| {
@@ -123,16 +119,6 @@ fn equal_file(
             None
         }
     }
-}
-fn file_identity(path: &std::path::Path) -> Option<(u64, u64)> {
-    #[cfg(windows)]
-    let identity = {
-        let file = std::fs::File::open(path).ok()?;
-        bald_input_name::file_identity(&file, &file.metadata().ok()?)?
-    };
-    #[cfg(not(windows))]
-    let identity = bald_input_name::metadata_identity(&std::fs::metadata(path).ok()?);
-    Some((identity.device, identity.inode))
 }
 
 pub fn script(
