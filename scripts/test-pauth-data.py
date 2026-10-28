@@ -8,7 +8,7 @@ from correctness_completion_support import Audit, elf
 
 Audit.binary = Path(sys.argv.pop(1)).resolve()
 AUTH_ABS64, AUTH_RELATIVE, AUTH_IRELATIVE = 580, 1041, 1044
-SCHEMA = 0xB123456711223344
+SCHEMA = 0xF123456711223344
 
 
 class AuthenticatedData(Audit):
@@ -71,6 +71,37 @@ class AuthenticatedData(Audit):
             self.assertGreater(records[0][1]>>32,0)
             self.assertEqual(records[0][2],5)
             self.assertEqual(output['sections']['.data'][1],struct.pack('<Q',SCHEMA))
+
+    def test_imported_functions_and_objects_keep_auth_symbolic_records(self):
+        obj=self.auth_object('import','')
+        for function in [False,True]:
+            for protected in [False,True]:
+                source='.globl target\n'+('.protected target\n' if protected else '')
+                source+=('.text\n.type target,@function\ntarget: ret\n' if function else '.data\n.type target,@object\ntarget: .quad 11\n.size target,8\n')
+                provider=self.obj('provider',source,'aarch64-linux-gnu')
+                result,dso=self.link('ld.lld',[provider],['-shared'],output='libauth.so',reference=True)
+                self.assertEqual(result.returncode,0,result.stderr)
+                for flags in [[],['-pie'],['-shared']]:
+                    for reference in [True,False]:
+                        output=self.linked([obj,dso],flags,reference)
+                        records=self.records(output)
+                        self.assertEqual(len(records),1,(function,protected,flags,reference,records))
+                        self.assertEqual(records[0][1]&0xffffffff,AUTH_ABS64)
+                        self.assertGreater(records[0][1]>>32,0)
+                        self.assertEqual(records[0][2],5)
+                        self.assertNotIn('.plt',output['sections'])
+                        self.assertNotIn('.iplt',output['sections'])
+                        self.assertEqual(output['sections']['.data'][1],struct.pack('<Q',SCHEMA))
+
+    def test_both_driver_personalities_keep_static_authenticated_records(self):
+        obj=self.auth_object('drivers')
+        for flavor in ['bald','ld.lld']:
+            for flags in [[],['-pie'],['-shared']]:
+                result,path=self.link(flavor,[obj],flags)
+                self.assertEqual(result.returncode,0,result.stderr)
+                output=elf(path)
+                self.assertEqual(self.records(output)[0][1],AUTH_RELATIVE)
+                self.assertEqual(output['sections']['.data'][1],struct.pack('<Q',SCHEMA))
 
     def test_absolute_auth_uses_symbol_zero_without_an_aslr_base(self):
         # ABI-correct exception: pinned LLD23 emits AUTH_RELATIVE for SHN_ABS,
@@ -143,6 +174,52 @@ class AuthenticatedData(Audit):
             output=self.linked([obj],['-z','notext'],reference)
             self.assertEqual(self.records(output)[0][1],AUTH_RELATIVE)
             self.assertEqual(output['sections']['.auth_ro'][1],struct.pack('<Q',SCHEMA))
+
+    def test_auth_relr_changes_only_low32_and_preserves_reserved_schema_bits(self):
+        for big in [False,True]:
+            obj=self.auth_object('packed',big=big,leading='.p2align 3\n')
+            for flags in [[],['--no-apply-dynamic-relocs']]:
+                output=self.linked([obj],['-pie','-z','pack-relative-relocs',*flags])
+                packed=[(header,data) for header,data in output['sections'].values() if header[1]==0x70000004]
+                self.assertEqual(len(packed),1)
+                self.assertEqual(struct.unpack_from(output['endian']+'Q',packed[0][1])[0],output['sections']['.data'][0][3])
+                value=struct.unpack_from(output['endian']+'Q',output['sections']['.data'][1])[0]
+                self.assertEqual(value>>32,SCHEMA>>32)
+                self.assertEqual(value&0xffffffff,output['sections']['.text'][0][3]+9)
+                self.assertFalse(any(r[1]&0xffffffff==AUTH_RELATIVE for r in self.records(output)))
+
+    def test_emit_relocs_keeps_authentication_type_addend_and_schema(self):
+        obj=self.auth_object('emit')
+        for reference in [True,False]:
+            output=self.linked([obj],['-pie','--emit-relocs'],reference)
+            emitted=[r for header,data in output['sections'].values() if header[1]==4 and not header[2]&2
+                     for r in struct.iter_unpack(output['endian']+'QQq',data)]
+            self.assertEqual(len(emitted),1)
+            self.assertEqual(emitted[0][1]&0xffffffff,AUTH_ABS64)
+            self.assertEqual(emitted[0][2],9)
+            self.assertEqual(output['sections']['.data'][1],struct.pack('<Q',SCHEMA))
+            self.assertEqual(self.records(output)[0][1],AUTH_RELATIVE)
+
+    def test_retained_auth_schema_edits_and_resized_inputs_match_fresh_output(self):
+        flags=['-pie','-z','pack-relative-relocs','--spare-program-headers=4']
+        obj=self.auth_object('cached',leading='.p2align 3\n')
+        first,path=self.link('ld.lld',[obj],flags,warm=True)
+        self.assertEqual(first.returncode,0,first.stderr)
+        repeated,path=self.link('ld.lld',[obj],flags,warm=True)
+        self.assertEqual(repeated.returncode,0,repeated.stderr)
+        self.assertIn(b'null-link:',repeated.stderr)
+        for schema,tail in [(SCHEMA^(1<<48),''),(SCHEMA,'.space 4096\n')]:
+            obj=self.auth_object('cached',schema=schema,leading='.p2align 3\n',tail=tail)
+            retained,path=self.link('ld.lld',[obj],flags,warm=True)
+            self.assertEqual(retained.returncode,0,retained.stderr)
+            image=path.read_bytes()
+            fresh,fresh_path=self.link('ld.lld',[obj],[*flags,'--incremental'],output='fresh-output')
+            self.assertEqual(fresh.returncode,0,fresh.stderr)
+            self.assertEqual(image,fresh_path.read_bytes())
+            output=elf(path)
+            value=struct.unpack_from('<Q',output['sections']['.data'][1])[0]
+            self.assertEqual(value>>32,schema>>32)
+            self.assertEqual(value&0xffffffff,output['sections']['.text'][0][3]+9)
 
     def test_no_apply_dynamic_relocations_preserves_auth_schema(self):
         obj=self.auth_object('noapply')
