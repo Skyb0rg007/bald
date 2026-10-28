@@ -176,6 +176,41 @@ void trace(void){_Unwind_Backtrace(visit,0);}
         fresh,cold=self.link('bald',[code,trace,library],[*flags,'--incremental'],output='absolute-runtime-fresh')
         self.assertEqual(fresh.returncode,0,fresh.stderr);self.assertEqual(path.read_bytes(),cold.read_bytes())
 
+    def test_f522_ppc64_initial_locations_are_distinct_from_personality_indirection(self):
+        for big in [False,True]:
+            endian='>' if big else '<'
+            body=bytes(4)+b'\1zR\0\4\x78\x41\1\0'+bytes(3)
+            cie=struct.pack(endian+'I',len(body))+body
+            fde=struct.pack(endian+'IIQQ',24,len(cie)+4,0,8)+bytes(4)
+            obj=elf_object(self.root/'ppc-absolute.o',[
+                {'name':'.text','type':1,'flags':6,'data':struct.pack(endian+'II',0x60000000,0x4e800020)},
+                {'name':'.eh_frame','type':1,'flags':2,'align':8,'data':cie+fde+bytes(4)},
+                {'name':'.rela.eh_frame','type':4,'align':8,'entsize':24,'link':'.symtab','info':'.eh_frame',
+                 'data':struct.pack(endian+'QQq',len(cie)+8,(1<<32)|38,0)}],
+                [{'name':'_start','section':'.text','type':2,'visibility':2}],big=big,machine=21,flags=2)
+            flags=['-pie','--eh-frame-hdr']
+            reference=self.root/'ppc-reference'
+            result=self.tool(['powerpc64-linux-gnu-ld' if big else 'powerpc64le-linux-gnu-ld',*flags,obj,'-o',reference])
+            self.assertEqual(result.returncode,0,result.stderr)
+            for target in ['bald','reference']:
+                if target=='bald':
+                    result,path=self.link('bald',[obj],flags,warm=True)
+                    self.assertEqual(result.returncode,0,result.stderr)
+                else:path=reference
+                image=elf(path);header,data=image['sections']['.eh_frame']
+                entry=struct.unpack_from(endian+'I',data)[0]+4
+                offset,extent=struct.unpack_from(endian+'qQ',data,entry+8)
+                self.assertEqual((header[3]+entry+8+offset,extent),(image['sections']['.text'][0][3],8))
+                self.assertEqual(struct.unpack_from(endian+'I',image['sections']['.eh_frame_hdr'][1],8)[0],1)
+                if target=='bald':
+                    fresh,cold=self.link('bald',[obj],[*flags,'--incremental'],output='ppc-absolute-fresh')
+                    self.assertEqual(fresh.returncode,0,fresh.stderr);self.assertEqual(path.read_bytes(),cold.read_bytes())
+            # Keep LLD's rejection; only the GNU schema conversion changes
+            # the semantic role of this ADDR64 field to direct PC-relative.
+            for reference in [False,True]:
+                result,path=self.link('ld.lld',[obj],flags,reference=reference)
+                self.assertNotEqual(result.returncode,0,result.stderr)
+
     def test_f524_gnu_stabs_strings_and_chunk_headers_survive_final_and_partial_links(self):
         def source(file,function):
             return '.stabs "'+file+'",100,0,0,.L0\n.text\n.L0:\n.globl '+function+'\n'+function+':ret\n.stabs "'+function+':F1",36,0,0,'+function+'\n.stabs "shared:t1",128,0,0,0\n'

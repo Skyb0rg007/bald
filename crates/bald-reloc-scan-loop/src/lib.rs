@@ -501,7 +501,7 @@ fn eh_frame_relocation(
         rela: &relas.at(index),
         alloc: true,
     };
-    let field = if matches!(field, EhField::Absolute)
+    let field = if matches!(field, EhField::Absolute | EhField::Indirect)
         && cx.common.pic
         && !cx.common.lld
         && bald_eh_frame_rewrite::field(
