@@ -9328,6 +9328,7 @@ dependencies = [
  "bald-output-rel-copy",
  "bald-output-rel-metadata",
  "bald-output-rel-plan",
+ "bald-output-rel-tables",
  "bald-relink-reuse",
  "bald-resolve-types",
  "bald-sframe",
@@ -9427,6 +9428,18 @@ dependencies = [
  "bald-resolve-types",
  "bytemuck",
  "rustc-hash",
+]
+
+[[package]]
+name = "bald-output-rel-tables"
+version = "1.0.0"
+dependencies = [
+ "anyhow",
+ "bald-elf-abi",
+ "bald-elf-types",
+ "bald-layout-merge-types",
+ "bald-output-rel-copy",
+ "bytemuck",
 ]
 
 [[package]]

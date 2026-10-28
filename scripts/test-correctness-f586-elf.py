@@ -113,6 +113,46 @@ class ElfCases(unittest.TestCase):
         for reference in [False,True]:
             output=self.link([main,library],['-shared','--exclude-libs=ALL'],reference)
             self.assertRegex(self.run_cmd(['readelf','--dyn-syms','-W',output]).stdout,r'\bshared_var\b')
+    def test_f593_partial_preserves_profile_rel_pairs_and_ordering(self):
+        assembly=''.join(f'.section .text.{name},"ax",@progbits\n.globl {name}\n{name}:ret\n' for name in ['a','b','c','d'])
+        assembly+='.cg_profile a,d,100\n.cg_profile d,b,50\n.cg_profile c,a,10\n.section .note.GNU-stack,"",@progbits\n'
+        obj=self.obj('profile',assembly,True)
+        extra=self.obj('extra','.text\n.globl extra\nextra:ret\n.section .note.GNU-stack,"",@progbits\n',True)
+        def names(image):
+            symbols=image['sections']['.symtab'][1];strings=image['sections']['.strtab'][1]
+            return [strings[struct.unpack_from('<I',symbols,i)[0]:].split(b'\0',1)[0].decode() for i in range(0,len(symbols),24)]
+        expected=[('a','d'),('d','b'),('c','a')];orders=[]
+        for lld in [True,False]:
+            for reference in [False,True]:
+                partial=self.link([extra,obj],['-r'],reference,lld)
+                image=elf(partial);header,records=image['sections']['.rel.llvm.call-graph-profile']
+                self.assertEqual((header[1],header[9]),(9,16));self.assertEqual(len(records),96)
+                symbols=names(image);targets=[symbols[struct.unpack_from('<Q',records,i+8)[0]>>32] for i in range(0,len(records),16)]
+                self.assertEqual(list(zip(targets[::2],targets[1::2])),expected)
+                self.assertEqual(struct.unpack('<3Q',image['sections']['.llvm.call-graph-profile'][1]),(100,50,10))
+                # Host GNU BFD preserves pairs but emits profile sh_entsize=0,
+                # which pinned LLD rejects; its retention is checked above.
+                if not lld and reference:continue
+                saved=self.root/f'partial-{lld}-{reference}.o';saved.write_bytes(partial.read_bytes())
+                final=self.link([saved],['-shared'],reference=True)
+                self.assertNotIn('relocation section',self.last_stderr)
+                raw=elf(final);symbol_rows=raw['sections']['.symtab'][1];labels=names(raw)
+                positions={label:struct.unpack_from('<Q',symbol_rows,i*24+8)[0] for i,label in enumerate(labels) if label in ['a','b','c','d']}
+                orders.append(sorted(positions,key=positions.get))
+        self.assertTrue(all(order==orders[0] for order in orders),orders)
+        self.assertEqual(orders[0],['c','a','d','b'])
+    def test_f593_profile_rel_wire_width_and_byte_order(self):
+        for triple,ret in [('i386-linux-gnu','ret'),('armv7a-linux-gnueabihf','bx lr'),('riscv32-linux-gnu','ret'),('powerpc64-linux-gnu','blr')]:
+            obj=self.obj('wire','.text\n.globl f,g\nf: '+ret+'\ng: '+ret+'\n.cg_profile f,g,7\n',True,triple)
+            for reference in [False,True]:
+                image=elf(self.link([obj],['-r'],reference))
+                header,data=image['sections']['.rel.llvm.call-graph-profile'];bits=image['bits'];endian=image['endian'];width=bits//4
+                self.assertEqual((header[1],header[9],len(data)),(9,width,width*2))
+                symbols=image['sections']['.symtab'][1];strings=image['sections']['.strtab'][1];stride=24 if bits==64 else 16
+                labels=[strings[struct.unpack_from(endian+'I',symbols,i)[0]:].split(b'\0',1)[0].decode() for i in range(0,len(symbols),stride)]
+                ids=[struct.unpack_from(endian+('Q' if bits==64 else 'I'),data,i+width//2)[0]>>(32 if bits==64 else 8) for i in range(0,len(data),width)]
+                self.assertEqual([labels[i] for i in ids],['f','g'])
+                self.assertEqual(struct.unpack(endian+'Q',image['sections']['.llvm.call-graph-profile'][1]),(7,))
     def test_f595_elfv1_inline_plt_refuses_a_pointer_sized_descriptor(self):
         text='.abiversion 1\n.text\n.globl _start\n_start:addis 12,2,0\n.reloc _start+2,R_PPC64_ADDR16_HA,callee\nblr\n.section .opd,"aw",@progbits\n.p2align 3\n.globl callee\n.type callee,@function\ncallee:.quad .callee,0,0\n.text\n.callee:blr\n'
         obj=self.obj('ppc',text,True,'powerpc64-linux-gnu')

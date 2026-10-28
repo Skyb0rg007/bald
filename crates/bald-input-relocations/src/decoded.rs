@@ -27,6 +27,39 @@ pub(crate) fn retained<'link>(
     Ok((Relocations::Full(rows), maximum))
 }
 
+/// Profiles use REL symbol pairs even on ELF64 RELA targets. Keep a checked
+/// normalized view for partial links; final ordering still reads the wire table.
+pub(crate) fn profile<'link>(
+    storage: &'link LinkStorage,
+    bytes: &[u8],
+    symbols: u32,
+) -> Result<Relocations<'link>> {
+    anyhow::ensure!(bytes.len().is_multiple_of(16), "truncated REL record");
+    let records = storage.with_arena(|arena| arena.slice_uninit::<Rela>(bytes.len() / 16));
+    for (record, bytes) in records.iter_mut().zip(bytes.as_chunks::<16>().0) {
+        let row = profile_row(bytes, symbols)?;
+        record.write(row);
+    }
+    // SAFETY: every row was initialized only after validating its symbol.
+    Ok(Relocations::Full(unsafe {
+        &*(records as *const [MaybeUninit<Rela>] as *const [Rela])
+    }))
+}
+
+pub(crate) fn profile_row(bytes: &[u8; 16], symbols: u32) -> Result<Rela> {
+    let row = Rela {
+        r_offset: u64::from_le_bytes(bytes[..8].try_into().unwrap()),
+        r_info: u64::from_le_bytes(bytes[8..].try_into().unwrap()),
+        r_addend: 0,
+    };
+    anyhow::ensure!(
+        row.sym() < symbols,
+        "REL references symbol {} but table has {symbols}",
+        row.sym()
+    );
+    Ok(row)
+}
+
 #[cfg(test)]
 mod tests {
     use super::retained;
@@ -72,6 +105,17 @@ mod tests {
 
     fn fields(row: Rela) -> (u64, u64, i64) {
         (row.r_offset, row.r_info, row.r_addend)
+    }
+
+    #[test]
+    fn profile_pairs_validate_records_and_symbol_indices() {
+        let storage = LinkStorage::new();
+        assert!(super::profile(&storage, &[0; 15], 1).is_err());
+        let mut bytes = [0; 16];
+        bytes[12] = 1;
+        assert!(super::profile(&storage, &bytes, 1).is_err());
+        let records = super::profile(&storage, &bytes, 2).unwrap();
+        assert_eq!(records.iter().next().unwrap().sym(), 1);
     }
 
     #[test]

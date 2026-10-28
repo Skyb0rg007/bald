@@ -13,9 +13,11 @@ use bald_elf_abi::Rela;
 use bald_input_storage::LinkStorage;
 use bald_reloc_records::{CompactRela, Relocations};
 
-/// A non-allocated section's CREL table, validated for size at parse.
+/// A non-allocated section's CREL or profile REL table, size-checked at parse.
 pub struct LazyRelocations<'link> {
     pub target: u32,
+    // Nonzero for a profile REL table; uses the existing target-word padding.
+    profile_symbols: u32,
     bytes: &'link [u8],
     count: usize,
     // An arena-owned view's address, without a lifetime: ObjectFile remains
@@ -27,8 +29,19 @@ impl<'link> LazyRelocations<'link> {
     pub(crate) fn new(target: u32, bytes: &'link [u8], count: usize) -> Self {
         Self {
             target,
+            profile_symbols: 0,
             bytes,
             count,
+            decoded: OnceLock::new(),
+        }
+    }
+
+    pub(crate) fn profile(target: u32, bytes: &'link [u8], symbols: u32) -> Self {
+        Self {
+            target,
+            profile_symbols: symbols,
+            bytes,
+            count: bytes.len() / 16,
             decoded: OnceLock::new(),
         }
     }
@@ -41,8 +54,13 @@ impl<'link> LazyRelocations<'link> {
         if let Some(decoded) = self.kept() {
             return Ok(decoded);
         }
-        let (rows, _) = crate::decoded::retained(storage, self.bytes, self.count)
-            .context("invalid CREL relocation table")?;
+        let rows = if self.profile_symbols != 0 {
+            crate::decoded::profile(storage, self.bytes, self.profile_symbols)?
+        } else {
+            crate::decoded::retained(storage, self.bytes, self.count)
+                .context("invalid CREL relocation table")?
+                .0
+        };
         let decoded: &'link Relocations<'link> =
             storage.with_arena(|arena| &arena.copy_slice(&[rows])[0]);
         // Concurrent first users may produce equivalent copies, as before.
@@ -62,6 +80,20 @@ impl<'link> LazyRelocations<'link> {
     pub fn scratch(&self) -> Result<ScratchRelocations<'link>> {
         if let Some(decoded) = self.kept() {
             return Ok(ScratchRelocations::Kept(decoded));
+        }
+        if self.profile_symbols != 0 {
+            let mut buffer = SCRATCH.with(|scratch| std::mem::take(&mut scratch.borrow_mut().full));
+            buffer.clear();
+            for bytes in self.bytes.as_chunks::<16>().0 {
+                match crate::decoded::profile_row(bytes, self.profile_symbols) {
+                    Ok(row) => buffer.push(row),
+                    Err(error) => {
+                        give_full(buffer);
+                        return Err(error);
+                    }
+                }
+            }
+            return Ok(ScratchRelocations::Scratch(buffer));
         }
         let mut buffer = SCRATCH.with(|scratch| std::mem::take(&mut scratch.borrow_mut().compact));
         buffer.clear();
@@ -183,6 +215,27 @@ mod tests {
             .iter()
             .map(|r| (r.r_offset, r.sym(), r.rtype(), r.r_addend))
             .collect()
+    }
+
+    #[test]
+    fn profile_lazy_rows_reuse_the_sparse_record_size() {
+        assert_eq!(std::mem::size_of::<LazyRelocations>(), 48);
+        let mut bytes = [0u8; 16];
+        bytes[12] = 1;
+        let table = LazyRelocations::profile(3, &bytes, 2);
+        assert_eq!(table.count(), 1);
+        assert_eq!(table.scratch().unwrap().iter().next().unwrap().sym(), 1);
+        let storage = bald_input_storage::LinkStorage::new();
+        assert_eq!(
+            table
+                .decoded(&storage)
+                .unwrap()
+                .iter()
+                .next()
+                .unwrap()
+                .sym(),
+            1
+        );
     }
 
     #[test]

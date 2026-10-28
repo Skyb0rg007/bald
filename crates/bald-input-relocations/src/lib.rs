@@ -13,7 +13,7 @@ use bald_reloc_records::Relocations;
 use lazy::LazyRelocations;
 
 /// Parsed relocation tables: per-section decoded slices, the count of those
-/// targeting SHF_ALLOC sections, and non-allocated CREL tables left encoded
+/// targeting SHF_ALLOC sections, and non-allocated CREL/profile REL tables left encoded
 /// (sorted by target; their `relas` slot is empty).
 pub struct Parsed<'link> {
     pub relas: RelaTables<'link>,
@@ -156,7 +156,20 @@ pub fn parse<'link>(
                 if shdr.sh_entsize != 16 {
                     bail!("{name}: invalid call-graph profile REL entry size (expected 16)");
                 }
+                let bytes = bald_binary_read::slice_u64(data, shdr.sh_offset, shdr.sh_size)
+                    .with_context(|| format!("{name}: bad call-graph profile REL section"))?;
+                anyhow::ensure!(
+                    bytes.len().is_multiple_of(16),
+                    "{name}: truncated profile REL record"
+                );
                 tables.install(slots, target, Relocations::Full(&[]));
+                if !bytes.is_empty() {
+                    anyhow::ensure!(
+                        nsyms != 0,
+                        "{name}: profile REL has no symbol table entries"
+                    );
+                    lazy.push(LazyRelocations::profile(target as u32, bytes, nsyms));
+                }
                 continue;
             }
             // Whether the arm already proved every symbol index in range.
