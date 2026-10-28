@@ -121,6 +121,18 @@ exports:
                 self.assertEqual(dates[str(archive) + '(b.o)'], 1700000200 if setting == '0' else 0)
             os.utime(a, (1700000100, 1700000100))
 
+        source = self.root / 'lto.c'
+        source.write_text('int f(int x){return x+1;}')
+        bitcode = self.root / 'lto.o'
+        self.checked(['clang-18', '--target=x86_64-apple-macos13', '-g', '-flto', '-c', source, '-o', bitcode])
+        for reference in [True, False]:
+            driver = reference_lld('ld64.lld') if reference else self.root / 'ld64.lld'
+            flags = [] if reference else ['--no-fork', '--threads=1']
+            image = self.root / 'lto-image'
+            result = self.run_env([driver, *flags, *self.flags('x86_64', '-dylib'), bitcode, '-o', image], ZERO_AR_DATE='0')
+            self.assertEqual(result.returncode, 0, result.stderr.decode())
+            self.assertTrue(all(value == 0 for _, kind, _, _, value in self.symbol_rows(image) if kind == 0x66))
+
     def gcc_object(self, name, text, *flags):
         path = self.root / (name + '.c')
         path.write_text(text)
