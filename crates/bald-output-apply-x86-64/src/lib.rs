@@ -16,50 +16,13 @@ use bald_elf_types::{
     R_X86_64_REX_GOTPCRELX, R_X86_64_SIZE32, R_X86_64_SIZE64, R_X86_64_TLSDESC_CALL,
     R_X86_64_TLSGD, R_X86_64_TLSLD, R_X86_64_TPOFF32, R_X86_64_TPOFF64,
 };
-use bald_elf_x86_64::rtype_name;
 use bald_input_types::{GlobalId, ObjectFile};
 use bald_layout_merge_types::OutputSection;
 use bald_output_apply_routing::got_addr_offset;
 use bald_output_apply_types::{DynamicLayout, Job, RelocationLayout};
 use bald_output_apply_util::field_fits;
+use bald_output_apply_x86_64_errors::{reloc_err, unsupported_relocation};
 use bald_resolve_types::Resolution;
-#[cold]
-#[inline(never)]
-fn range_error(input: ApplyInput<'_, '_>, what: &str) -> Result<()> {
-    bald_elf_error_policy::report(
-        input.layout.report_errors,
-        input.layout.lld,
-        reloc_err(input.obj, input.rtype, input.sym_idx, what),
-    )
-}
-#[cold]
-#[inline(never)]
-fn reloc_err(obj: &ObjectFile, rtype: u32, sym_idx: usize, what: &str) -> anyhow::Error {
-    anyhow::anyhow!(
-        "{}: relocation {} against `{}` {}",
-        obj.name,
-        rtype_name(rtype),
-        obj.sym_display_name(sym_idx),
-        what
-    )
-}
-#[cold]
-#[inline(never)]
-fn internal_reloc_err(obj: &ObjectFile, rtype: u32, sym_idx: usize, what: &str) -> anyhow::Error {
-    bald_error::categorize(
-        bald_error::ErrorKind::InternalInvariant,
-        reloc_err(obj, rtype, sym_idx, what),
-    )
-    .into_anyhow()
-}
-#[cold]
-#[inline(never)]
-fn unsupported_relocation(name: &str, rtype: u32) -> anyhow::Error {
-    bald_error::unsupported(format!(
-        "{name}: unsupported relocation {}",
-        rtype_name(rtype)
-    ))
-}
 #[inline(always)]
 fn preemptible_plt_target(
     symbol: i64,

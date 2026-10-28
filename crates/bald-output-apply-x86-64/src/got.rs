@@ -1,9 +1,10 @@
-use crate::{ApplyInput, got_addr_offset, preemptible_plt_target, range_error};
+use crate::{ApplyInput, got_addr_offset, preemptible_plt_target};
 use anyhow::Result;
 use bald_elf_types::R_X86_64_CODE_4_GOTPCRELX;
 use bald_elf_types::SHF_EXECINSTR;
 use bald_input_types::{InputSymbolId, SymbolId};
 use bald_output_apply_util::{check_i32, write32_at_off, write64_at_off};
+use bald_output_apply_x86_64_errors::range_error;
 use bald_reloc_scan::{absolute_global, gotpcrel_relaxable};
 use bald_x86_got_relax::{GotReach, GotUse, classify_gotpcrel, gotpcrel_reach, rewrite_immediate};
 #[derive(Clone, Copy)]
@@ -40,7 +41,13 @@ pub(crate) fn apply(dst: &mut [u8], input: ApplyInput<'_, '_>, kind: Kind) -> Re
         Kind::GotPc32 => {
             let v = sap(layout.got_base as i64, a, p);
             if check_i32(v).is_err() {
-                range_error(input, "out of range for R_X86_64_GOTPC32")?;
+                range_error(
+                    layout,
+                    obj,
+                    rtype,
+                    sym_idx,
+                    "out of range for R_X86_64_GOTPC32",
+                )?;
             }
             unsafe { write32_at_off(dst, off, v as u32) };
         }
@@ -57,7 +64,13 @@ pub(crate) fn apply(dst: &mut [u8], input: ApplyInput<'_, '_>, kind: Kind) -> Re
                 .wrapping_sub(layout.got_base) as i64)
                 .wrapping_add(a);
             if check_i32(v).is_err() {
-                range_error(input, "out of range for R_X86_64_GOT32")?;
+                range_error(
+                    layout,
+                    obj,
+                    rtype,
+                    sym_idx,
+                    "out of range for R_X86_64_GOT32",
+                )?;
             }
             unsafe { write32_at_off(dst, off, v as u32) };
         }
@@ -186,7 +199,7 @@ pub(crate) fn apply(dst: &mut [u8], input: ApplyInput<'_, '_>, kind: Kind) -> Re
                     .wrapping_add(got_addr_offset(obj, resolution, layout, target)?);
                 let v = sap(got_entry as i64, a, p);
                 if check_i32(v).is_err() {
-                    range_error(input, "GOT out of range")?;
+                    range_error(layout, obj, rtype, sym_idx, "GOT out of range")?;
                 }
                 unsafe { write32_at_off(dst, off, v as u32) };
             }

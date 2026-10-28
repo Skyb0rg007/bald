@@ -52,7 +52,7 @@ class NoInhibit(Audit):
                 self.assertTrue('duplicate' in diagnostic or 'multiple definition' in diagnostic, diagnostic)
                 self.assertEqual(self.tool([image]).returncode, 11)
 
-    def test_textrel_policy_keeps_dynamic_relocation_and_textrel_tag(self):
+    def test_textrel_policy_matches_each_driver_records_and_flags(self):
         obj = self.obj('textrel', '.text\n.globl f\nf:movabs $g,%rax\nret\n.data\n.globl g\ng:.quad 0\n')
         for flavor in ['bald', 'ld.lld']:
             for reference in [True, False]:
@@ -74,7 +74,7 @@ class NoInhibit(Audit):
             self.assertEqual(result.returncode, 0, result.stderr.decode())
             self.assertEqual(len(elf(image)['sections']['.rela.dyn'][1]), 24)
 
-    def test_lld_preemptible_pc32_warns_and_fills_static_field(self):
+    def test_lld_preemptible_pc32_warns_and_preserves_original_field(self):
         obj = self.obj('relative', '.text\n.globl f\nf:mov g(%rip),%eax\nret\n.data\n.globl g\ng:.quad 7\n')
         for reference in [True, False]:
             image, diagnostic = self.kept('ld.lld', [obj], ['-shared'], reference)

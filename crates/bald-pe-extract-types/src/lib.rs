@@ -116,6 +116,8 @@ impl archive_extract::SymbolIds for ArchiveSymbols {
 /// in command-line order, including weak aliases and first-definition choices.
 #[derive(Default)]
 pub struct ExtractionCache<'a> {
+    /// Validated identical native COFF bytes; distinct files retain their identities.
+    pub same_bytes: rustc_hash::FxHashMap<usize, usize>,
     pub eager_imports: Vec<coff_archive::ShortImport>,
     pub names: ArchiveNames<'a>,
     pub indexed_inputs: usize,

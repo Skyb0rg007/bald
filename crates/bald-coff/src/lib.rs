@@ -1,7 +1,6 @@
 //! Zero-copy COFF (Windows object) definitions and reader.
 //!
-//! Mapped headers use Pod; packed 18-byte symbols and 10-byte relocations
-//! are decoded field by field to avoid unaligned references.
+//! Mapped headers use Pod; packed symbols/relocations are decoded without unaligned references.
 
 use anyhow::{Context, Result, bail};
 use bald_binary_read::FixedRecord;
@@ -15,6 +14,7 @@ use bald_coff_types::{
     RelocationTableError, SYMBOL_SIZE, SectionHeader, Symbol, SymbolId, SymbolRecord,
 };
 
+#[derive(Clone)]
 pub struct CoffObject<'a> {
     pub name: String,
     pub data: &'a [u8],
