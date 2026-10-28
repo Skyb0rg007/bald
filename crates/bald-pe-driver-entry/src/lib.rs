@@ -92,9 +92,15 @@ pub fn main_definitions(
         } else {
             names[index]
         };
+        let stem = base.strip_prefix(b"_").unwrap_or(base);
+        let lead = symbol
+            .strip_prefix(b"?")
+            .or_else(|| symbol.strip_prefix(b"@"))
+            .unwrap_or(symbol);
         symbol == base
             || symbol == names[index]
-            || bald_pe_write_types::find_mangle_bytes(base, i386, false, [symbol]).is_some()
+            || (symbol.starts_with(base) || lead.starts_with(stem))
+                && bald_pe_write_types::find_mangle_bytes(base, i386, false, [symbol]).is_some()
     };
     let eager = eager.get_or_insert_with(|| {
         std::array::from_fn(|index| {

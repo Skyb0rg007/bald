@@ -908,8 +908,12 @@ pub fn load<'link>(
                 SUBSYSTEM_CONSOLE
             })
         } else if pe_args.lld_link && settings.subsystem(pe_args.subsystem.as_deref()).is_none() {
-            let mains = main_definitions(&mut eager_entry_definitions, &extraction_cache, i386);
-            infer_subsystem(dll, mains)
+            if dll {
+                Some(SUBSYSTEM_GUI)
+            } else {
+                let mains = main_definitions(&mut eager_entry_definitions, &extraction_cache, i386);
+                infer_subsystem(false, mains)
+            }
         } else {
             None
         };
