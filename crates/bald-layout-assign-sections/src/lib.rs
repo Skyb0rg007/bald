@@ -29,8 +29,8 @@ use bald_layout_script_pass as script;
 use bald_layout_script_state::{ObjSym, ScriptLayoutInputs, ScriptSymbols};
 use bald_layout_script_types::{EhFrames, OutSecs, ScriptDataSite, ScriptDot, ScriptWrite};
 use bald_layout_segments::{
-    build_load_segments, has_phdr_header, note_groups, tls_layout,
-    validate_elf_program_header_count, validate_section_addresses, validate_tls_adjacent,
+    build_load_segments, has_phdr_header, tls_layout, validate_elf_program_header_count,
+    validate_section_addresses, validate_tls_adjacent,
 };
 use bald_layout_user_placement as user_placement;
 use bald_resolve_types::Resolution;
@@ -106,7 +106,9 @@ fn order_sections(
         }
         // INSERT moves script sections after ordinary ranking.
         script => {
-            order.sort_by_key(|id| bald_layout_builtin_order::key(&outsecs[*id], opts.lld));
+            order.sort_by_key(|id| {
+                bald_layout_builtin_order::key_for(&outsecs[*id], opts.lld, opts.arch.e_machine())
+            });
             if !opts.lld {
                 bald_layout_gnu_notes::place(outsecs, &mut order, opts.shared);
             }
@@ -573,7 +575,8 @@ pub fn prepare<'link>(
             Some(sc) if !sc.default_precedes => sc.marks_relro_end() || lld_relro.is_some(),
             _ => dyn_info.is_some() || !opts.headerless,
         };
-    let note_groups = note_groups(&outsecs, &order);
+    let note_groups =
+        bald_layout_segments::note_groups_for(&outsecs, &order, opts.script.filter(|_| opts.lld));
     let relro_phdr = relro_enabled
         && (replacing_script.is_some()
             || order.iter().any(|&id| {
@@ -769,6 +772,7 @@ pub fn prepare<'link>(
             base,
             page,
         );
+    let phdr_counted = script_plan.is_none();
     let phnum = match (&script_plan, &ordered) {
         (Some(p), _) => p.phnum,
         (None, Some(o)) => o.phnum,
@@ -855,6 +859,11 @@ pub fn prepare<'link>(
     let slack = opts.incremental && opts.script.is_none();
     let file_data_end = bald_layout_unloaded::add_room(slack, &mut outsecs, &order, file_data_end);
     let base = headers_addr.unwrap_or(base);
+    let unmapped_phdr = phdr_counted
+        && phdr
+        && interp_phdr.is_none()
+        && header_segment(&segments, ehdr_size(arch), headers_size).is_none();
+    let (phdr, phnum) = (phdr && !unmapped_phdr, phnum - u64::from(unmapped_phdr));
     if let Some(physical) = opts.control.physical_image_base {
         user_placement::apply_physical_image_base(physical, page, &mut segments, &mut outsecs);
     }

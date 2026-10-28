@@ -620,6 +620,7 @@ fn gc_merge_fragments<'link, const SHARDS: usize, const OFFSETS: usize>(
 
 #[derive(Clone, Copy)]
 pub struct MergeDedupContext<'a, 'opts, 'link> {
+    pub naming: bald_layout_bin_names::OrphanNaming,
     pub storage: &'link LinkStorage,
     pub files: &'a [FileRef<'link>],
     pub resolution: &'a Resolution<'link>,
@@ -684,6 +685,7 @@ pub fn finish_merge_dedup<'link, const SHARDS: usize, const OFFSETS: usize>(
 ) -> Result<(bool, MergeWritePlan<'link>)> {
     let MergeDedupContext {
         storage,
+        naming,
         files,
         resolution,
         gc_sections,
@@ -784,6 +786,25 @@ pub fn finish_merge_dedup<'link, const SHARDS: usize, const OFFSETS: usize>(
             }
         }
     }
+    let small_tail = (!naming.lld
+        && !naming.replacing_script
+        && files
+            .first()
+            .is_some_and(|file| file.e_machine == bald_elf_types::EM_RISCV))
+    .then(|| {
+        osec_of
+            .iter()
+            .copied()
+            .find(|&id| outsecs.secs[id].name.as_ref() == b".sdata")
+    })
+    .flatten()
+    .filter(|&id| outsecs.secs[id].size > 0)
+    .map(|id| {
+        let section = &mut outsecs.secs[id];
+        let tail = (id, section.size, section.align);
+        section.size = 0;
+        tail
+    });
     let noutsec = outsecs.secs.len();
 
     // Lay the shard regions end to end within each output section. The
@@ -813,6 +834,9 @@ pub fn finish_merge_dedup<'link, const SHARDS: usize, const OFFSETS: usize>(
         }
     }
 
+    if let Some((id, size, alignment)) = small_tail {
+        bald_layout_section_init::append_tail(&mut outsecs.secs, placements, id, size, alignment);
+    }
     // Preserve the workers' output-ordered streams for consecutive writes.
     let mut merge_writes = MergeWritePlanBuilder::new(noutsec);
     for (sh, shard) in shards.into_iter().enumerate() {

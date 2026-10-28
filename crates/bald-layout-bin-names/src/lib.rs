@@ -69,6 +69,7 @@ fn section_prefix(name: &[u8], prefix: &[u8]) -> bool {
 /// are in ld's own script: their `.ctors` holds the terminators of the old
 /// list, and folding those in would put a 0 and a -1 among the function
 /// pointers.
+#[inline(always)]
 pub fn output_name_from<'link>(obj_name: &str, name: &'link [u8]) -> &'link [u8] {
     // Almost every section starts with '.', so route the two legacy names on their distinguishing second byte instead of comparing both prefixes on
     // every ordinary input section.
@@ -198,12 +199,16 @@ fn kept_text_prefix(name: &[u8]) -> Option<&'static [u8]> {
 
 /// The output section of an input section no script places: its built-in
 /// name, or with `keep_text_prefix` the kept `.text.hot`-style prefix.
+#[inline(always)]
 pub fn orphan_output_name<'link>(
     obj_name: &str,
     name: &'link [u8],
     keep_text_prefix: bool,
     lld: bool,
 ) -> &'link [u8] {
+    if lld && name.starts_with(b".gnu.linkonce.") {
+        return name;
+    }
     if lld && name.get(1) == Some(&b'b') && section_prefix(name, b".bss.rel.ro") {
         return b".bss.rel.ro";
     }
@@ -221,9 +226,29 @@ pub struct OrphanNaming {
     pub keep_text_prefix: bool,
     pub replacing_script: bool,
     pub lld: bool,
+    pub shared: bool,
+    pub relocatable: bool,
 }
 
 impl OrphanNaming {
+    pub fn with_relocatable(mut self, relocatable: bool) -> Self {
+        self.relocatable = relocatable;
+        self
+    }
+    pub fn with_shared(mut self, shared: bool) -> Self {
+        self.shared = shared;
+        self
+    }
+    #[inline(always)]
+    pub fn discarded(self, object: &ObjectFile<'_>, name: &[u8]) -> bool {
+        if !matches!(name.get(1), Some(b'g' | b'f')) {
+            return false;
+        }
+        !self.lld
+            && !self.replacing_script
+            && !self.relocatable
+            && bald_layout_default_names::discarded(name, object.e_machine)
+    }
     pub fn of(
         keep_text_prefix: bool,
         script: Option<&bald_script_sections::Sections>,
@@ -232,6 +257,8 @@ impl OrphanNaming {
         Self {
             keep_text_prefix,
             lld,
+            shared: false,
+            relocatable: false,
             replacing_script: script.is_some_and(|sc| sc.insert().is_none()),
         }
     }
@@ -242,14 +269,25 @@ impl OrphanNaming {
 /// relocations join `.rel(a).dyn` and ARM's unwind tables `.ARM.exidx`, the
 /// one table the unwinder searches, as in lld; otherwise
 /// `orphan_output_name`'s.
+#[inline(always)]
 pub fn scripted_orphan_name<'link>(
-    obj_name: &str,
+    object: &ObjectFile<'link>,
     name: &'link [u8],
     shdr: &Shdr,
     naming: OrphanNaming,
 ) -> &'link [u8] {
     if !naming.replacing_script {
-        return orphan_output_name(obj_name, name, naming.keep_text_prefix, naming.lld);
+        if (name.get(1) == Some(&b's') || name.starts_with(b".gnu.linkonce."))
+            && let Some(small) = bald_layout_default_names::small_name(
+                name,
+                object.e_machine,
+                naming.shared,
+                naming.lld,
+            )
+        {
+            return small;
+        }
+        return orphan_output_name(object.name, name, naming.keep_text_prefix, naming.lld);
     }
     match shdr.sh_type {
         bald_elf_types::SHT_RELA if shdr.sh_flags & bald_elf_types::SHF_ALLOC != 0 => b".rela.dyn",
@@ -260,84 +298,9 @@ pub fn scripted_orphan_name<'link>(
 }
 
 /// Map an input section name to its output section name (mold-style binning).
-pub fn output_name<'link>(name: &'link [u8]) -> &'link [u8] {
-    // Dispatch on the first byte after '.'. Within a bucket order matters: `.data.rel.ro` must precede `.data` because both match `.data.rel.ro.*`.
-    let canonical: Option<&'link [u8]> = match name.get(1) {
-        Some(b't') => {
-            if section_prefix(name, b".text") {
-                Some(b".text")
-            } else if section_prefix(name, b".tbss") || name == b".tcommon" {
-                Some(b".tbss")
-            } else if section_prefix(name, b".tdata") {
-                Some(b".tdata")
-            } else {
-                None
-            }
-        }
-        Some(b'd') => {
-            if section_prefix(name, b".data.rel.ro") {
-                Some(b".data.rel.ro")
-            } else if section_prefix(name, b".data") {
-                Some(b".data")
-            } else {
-                None
-            }
-        }
-        Some(b'r') if section_prefix(name, b".rodata") => Some(b".rodata"),
-        Some(b's') if section_prefix(name, b".srodata") => Some(b".srodata"),
-        Some(b'b') if section_prefix(name, b".bss") => Some(b".bss"),
-        Some(b'i') if section_prefix(name, b".init_array") => Some(b".init_array"),
-        Some(b'f') if section_prefix(name, b".fini_array") => Some(b".fini_array"),
-        Some(b'g') if section_prefix(name, b".gcc_except_table") => Some(b".gcc_except_table"),
-        Some(b'p') if section_prefix(name, b".preinit_array") => Some(b".preinit_array"),
-        // 32-bit ARM's unwind tables, one index and one table per function, even with no dot after the prefix: clang names a function's in
-        // `section("farcode")` `.ARM.exidxfarcode`, and the unwinder only searches the one table (GNU ld's `*(.ARM.exidx*)`, lld's type).
-        Some(b'A') => {
-            if name.starts_with(b".ARM.exidx") {
-                Some(b".ARM.exidx")
-            } else if name.starts_with(b".ARM.extab") {
-                Some(b".ARM.extab")
-            } else {
-                None
-            }
-        }
-        Some(b'l') => {
-            if section_prefix(name, b".ldata") {
-                Some(b".ldata")
-            } else if section_prefix(name, b".lrodata") {
-                Some(b".lrodata")
-            } else if section_prefix(name, b".lbss") {
-                Some(b".lbss")
-            } else {
-                None
-            }
-        }
-        _ => None,
-    };
-    if let Some(name) = canonical {
-        return name;
-    }
-    // `.gnu.linkonce.t.foo` is a vague-linkage definition from before section groups, and the letter after the prefix says what kind it is. ld's
-    // default script collects each into the ordinary section for its kind, and a `.gnu.linkonce.t.*` left standing on its own would be a separate
-    // one-function output section per definition.
-    if let Some(rest) = name.strip_prefix(b".gnu.linkonce.".as_slice())
-        && let Some(kind) = rest.split(|&b| b == b'.').next()
-    {
-        return match kind {
-            b"t" => b".text",
-            b"r" => b".rodata",
-            b"d" | b"s" => b".data",
-            b"b" | b"sb" => b".bss",
-            b"l" => b".ldata",
-            b"lr" => b".lrodata",
-            b"lb" => b".lbss",
-            b"wi" => b".debug_info",
-            b"armexidx" => b".ARM.exidx",
-            b"armextab" => b".ARM.extab",
-            _ => name,
-        };
-    }
-    name
+#[inline(always)]
+pub fn output_name(name: &[u8]) -> &[u8] {
+    bald_layout_default_names::output_name(name)
 }
 /// Sort key for an init/fini section priority. The default priority is kept
 /// behind the type so callers cannot confuse its compact representation with

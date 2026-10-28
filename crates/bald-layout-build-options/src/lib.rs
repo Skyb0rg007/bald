@@ -17,7 +17,11 @@ where
             opts.dynamic.lld_exports,
         )
         .with_gdb_only(opts.sections.strip_debug_gdb),
-        mode: bald_layout_bin_core::LinkMode::new(opts.image.relocatable, opts.dynamic.lld_exports),
+        mode: bald_layout_default_names::LinkMode::new(
+            opts.image.relocatable,
+            opts.dynamic.lld_exports,
+        )
+        .with_shared(opts.image.shared),
         notes: bald_layout_bin_names::NotePolicy::new(
             opts.image.execstack,
             if opts.image.relocatable && opts.script.sections.is_some() {

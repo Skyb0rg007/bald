@@ -2,12 +2,13 @@
 
 use anyhow::Result;
 use bald_error::InternalErrorExt as _;
-use bald_input_types::FileRef;
+use bald_input_types::{FileRef, InputSectionId};
 use bald_layout_script_types::{
     LinkerMade, ScriptInputKey, ScriptItem, ScriptOrderGroup, ScriptSecPlan, SortedInputs,
 };
 use bald_script_sort_kind::FileSort;
 use bald_script_sort_kind::{SectionOrder, SortKind};
+use rustc_hash::{FxHashMap, FxHashSet};
 
 fn source_name<'link>(key: ScriptInputKey, files: &[FileRef<'link>]) -> &'link [u8] {
     match key {
@@ -662,6 +663,85 @@ pub fn compare_contributions(
         })
 }
 
+/// Put a script section's SHF_LINK_ORDER inputs in the order of the sections
+/// they point at.
+///
+/// The script's wildcards collect in file order, which is usually already
+/// the order of the text — but a `SORT_BY_NAME(.text.*)` in the same script
+/// moves the functions and not the table that describes them, and then entry
+/// i no longer belongs to function i. Only the link-order items move, and
+/// only among the positions they already occupy, so anything the script
+/// interleaved with them (a symbol assignment, a data command) stays where
+/// the script put it.
+#[expect(clippy::wildcard_enum_match_arm)]
+pub fn order_link_order_items(
+    files: &[FileRef],
+    link_order_inputs: &[InputSectionId],
+    plans: &mut [ScriptSecPlan],
+) -> Result<()> {
+    if link_order_inputs.is_empty() {
+        return Ok(());
+    }
+    let marked: FxHashSet<InputSectionId> = link_order_inputs.iter().copied().collect();
+    // Where every input section sits in the plans: the target's position is
+    // its place in this order, which is what SHF_LINK_ORDER is about.
+    let mut pos: FxHashMap<InputSectionId, (usize, usize)> = FxHashMap::default();
+    for (pi, plan) in plans.iter().enumerate() {
+        for (ii, item) in plan.items.iter().enumerate() {
+            if let ScriptItem::Input { section, .. } = item {
+                pos.insert(*section, (pi, ii));
+            }
+        }
+    }
+    for plan in plans {
+        let slots: Vec<(usize, InputSectionId)> = plan
+            .items
+            .iter()
+            .enumerate()
+            .filter_map(|(ii, item)| match item {
+                ScriptItem::Input { section, .. } if marked.contains(section) => {
+                    Some((ii, *section))
+                }
+                _ => None,
+            })
+            .collect();
+        if slots.len() < 2 {
+            continue;
+        }
+        let mut moved = Vec::with_capacity(slots.len());
+        for &(item_index, section) in &slots {
+            let file = section.file().index();
+            let section_index = section.section().index();
+            let obj = files.get(file).ok_or_else(|| {
+                bald_error::internal(format!(
+                    "internal error: script link-order item names missing file {file}"
+                ))
+            })?;
+            let link = obj
+                .sections
+                .get(section_index)
+                .ok_or_else(|| {
+                    bald_error::internal(format!(
+                        "internal error: script link-order item names missing section {file}:{section_index}"
+                    ))
+                })?
+                .sh_link;
+            let target = InputSectionId::from_u32(section.file().get(), link);
+            let target_position = pos.get(&target).copied();
+            let key = (
+                target_position.is_none(),
+                target_position.unwrap_or_default(),
+                section,
+            );
+            moved.push((plan.items[item_index].clone(), key));
+        }
+        moved.sort_by_key(|(_, key)| *key);
+        for (&(ii, _), (item, _)) in slots.iter().zip(moved) {
+            plan.items[ii] = item;
+        }
+    }
+    Ok(())
+}
 #[cfg(test)]
 mod tests {
     use super::init_priority_of;

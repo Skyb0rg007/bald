@@ -242,6 +242,9 @@ pub fn bin_finish<'link>(inputs: BinInputs<'_, 'link>, core: BinCore<'link>) -> 
     // --- SHF_MERGE dedup: split each mergeable section into fragments (NUL-terminated strings or fixed-size records), keep one copy of each
     // distinct fragment, and record per-input-section offset maps for symbol and relocation remapping. Sequential and in command-line order, so
     // output offsets are deterministic.
+    if !opts.lld && !scripted && !relocatable {
+        ordering::sort_small_data(files, deletions, &mut outsecs, &mut placements);
+    }
     let mut merge: Vec<FragMap<'link>> = Vec::with_capacity(merge_inputs.len());
     let many_merge_frags;
     let merge_writes;
@@ -253,13 +256,21 @@ pub fn bin_finish<'link>(inputs: BinInputs<'_, 'link>, core: BinCore<'link>) -> 
             None => {
                 let scanned =
                     scan_merge_sections_dispatch(storage, cache.read(), files, &merge_inputs)?;
-                record_and_dedup(storage, cache, files, &merge_inputs, scanned)?
+                record_and_dedup(
+                    storage,
+                    cache,
+                    files,
+                    &merge_inputs,
+                    scanned,
+                    core_options.naming(),
+                )?
             }
         };
         let context = MergeDedupContext {
             storage,
             files,
             resolution,
+            naming: core_options.naming(),
             gc_sections: opts.gc_sections,
             script: opts.script,
             merge_inputs: &merge_inputs,
