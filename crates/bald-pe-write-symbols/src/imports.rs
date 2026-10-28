@@ -1,7 +1,4 @@
 use anyhow::{Context, Result, ensure};
-use bstr::BString;
-use rayon::prelude::*;
-use rustc_hash::{FxHashMap, FxHashSet};
 use bald_arithmetic::align_up_pow2 as align_up;
 use bald_coff::CoffObject;
 use bald_coff_archive::ShortImport;
@@ -10,6 +7,9 @@ use bald_pe_import as import;
 use bald_pe_section_plan::SectionPlan;
 use bald_pe_write_plan::{ImportSelection, Placement, collect_forced_symbols, select_import};
 use bald_pe_write_types::OutputSectionId;
+use bstr::BString;
+use rayon::prelude::*;
+use rustc_hash::{FxHashMap, FxHashSet};
 pub struct ImportPlan<'a> {
     pub forced_symbols: Vec<&'a [u8]>,
     pub forced_imports: FxHashSet<&'a [u8]>,
