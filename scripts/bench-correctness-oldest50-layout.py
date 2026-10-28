@@ -31,7 +31,7 @@ def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--baseline',required=True,type=Path);parser.add_argument('--candidate',required=True,type=Path)
     parser.add_argument('--out',required=True,type=Path);parser.add_argument('--runs',type=int,default=15);parser.add_argument('--cpu',type=int,default=91)
-    parser.add_argument('--case',action='append',default=[])
+    parser.add_argument('--case',action='append',default=[]);parser.add_argument('--warmups',type=int,default=3)
     args=parser.parse_args();os.sched_setaffinity(0,{args.cpu})
     binaries={'baseline':args.baseline.resolve(),'candidate':args.candidate.resolve()}
     saved=sys.argv;sys.argv=['plt-helpers',str(args.baseline)]
@@ -39,7 +39,7 @@ def main():
     env=dict(os.environ,BALD_CACHE='off',DEBUGINFOD_URLS='')
     work=args.out.with_suffix('.work');work.mkdir(parents=True,exist_ok=False)
     rows=[];checks={};summary={};rng=random.Random(1072523)
-    report={'cpu':args.cpu,'counter':'instructions:u','pairs':args.runs,'validation_only':args.runs==0,'gate_percent':1.0,
+    report={'cpu':args.cpu,'counter':'instructions:u','pairs':args.runs,'warmups':args.warmups,'validation_only':args.runs==0,'gate_percent':1.0,
             'binary_sha256':{arm:digest(binary)for arm,binary in binaries.items()},'work':str(work),'cases':checks,'rows':rows,'summary':summary,'manual_alias_policy':'Cost reported only: baseline uses a simpler, distinct expression tree',
             'environment':{key:value for key,value in env.items()if key.startswith(('BALD_','MIMALLOC_','DEBUGINFOD_'))}}
     cases=[(kind,count)for kind in ['conditional','segment-start','manual-typed-alias']for count in [128,1024]]+[('gnu-plt-unwind',count)for count in [256,1024]]
@@ -99,12 +99,13 @@ def main():
         checks[label]={'kind':comparison,'input_sha256':digest(root/'input.o'),'scripts':scripts,'script_sha256':{arm:hashlib.sha256(text.encode()).hexdigest()for arm,text in scripts.items()},'reference':reference_checks,
                        'cold_sha256':{arm:item['cold_sha256']for arm,item in state.items()},'null_sha256':{arm:item['null_sha256']for arm,item in state.items()},'runtime_exit':42}
         for phase in ['cold','null']:
-            if phase=='null':
+            for _ in range(args.warmups):
                 for arm,item in state.items():
-                    run(item['warm'],item['directory'],item['cache_env'])
-                    routed=run(item['warm'],item['directory'],item['cache_env'])
-                    assert b'null-link:'in routed.stderr,routed.stderr
-                    assert digest(item['directory']/'out')==item['null_sha256']
+                    command=item['command']if phase=='cold'else item['warm']
+                    active_env=env if phase=='cold'else item['cache_env']
+                    warmed=run(command,item['directory'],active_env)
+                    assert digest(item['directory']/'out')==item[phase+'_sha256']
+                    if phase=='null':assert b'null-link:'in warmed.stderr,warmed.stderr
             for pair in range(args.runs):
                 order=list(binaries);rng.shuffle(order)
                 for arm in order:
