@@ -101,6 +101,7 @@ fn assign_options<'opts>(opts: &Options<'opts>) -> bald_layout_assign::AssignOpt
         no_cross_refs: opts.script.no_cross_refs,
         stats: opts.stats,
         sections: bald_layout_assign_sections::SectionOptions {
+            gc_sections: opts.sections.gc_sections,
             arm_merge_exidx: opts.target.arm.merge_exidx,
             no_cross_refs: opts.script.no_cross_refs,
             early_defined: opts.script.early_defined,

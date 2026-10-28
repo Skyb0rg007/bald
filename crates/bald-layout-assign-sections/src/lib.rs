@@ -42,6 +42,7 @@ pub struct SectionOptions<'a> {
     pub early_defined: Option<&'a Vec<bald_script_early::Defined>>,
     pub arch: Arch,
     pub arm_merge_exidx: bool,
+    pub gc_sections: bool,
     pub lld: bool,
     pub pie: bool,
     pub relro: bool,

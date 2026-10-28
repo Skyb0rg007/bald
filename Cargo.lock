@@ -8969,6 +8969,7 @@ dependencies = [
  "bald-input-types",
  "bald-layout-bin-types",
  "bald-layout-placement",
+ "bald-output-rel-metadata",
  "memmap2",
 ]
 
@@ -8977,7 +8978,9 @@ name = "bald-output-rel-metadata"
 version = "1.0.0"
 dependencies = [
  "anyhow",
+ "bald-arithmetic",
  "bald-cache-metadata-types",
+ "bald-eh-frame-read",
  "bald-elf-abi",
  "bald-elf-types",
  "bald-input-cache-state",
@@ -8992,6 +8995,7 @@ dependencies = [
  "bald-script-env",
  "bald-script-expr",
  "bald-script-rejected",
+ "rustc-hash",
 ]
 
 [[package]]

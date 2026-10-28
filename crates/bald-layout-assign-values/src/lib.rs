@@ -81,6 +81,7 @@ pub struct GlobalResolveContext<'a, 'link> {
     rejected: &'a rustc_hash::FxHashMap<GlobalId, bald_resolve_types::RejectedSymbol>,
     shared: bool,
     lld: bool,
+    gc_sections: bool,
     gnu_arrays: bool,
     relocation_needed: &'a [bool],
     linker_aliases: &'a [(&'a [u8], &'a [u8])],
@@ -95,6 +96,7 @@ pub struct GlobalResolvePolicy<'a> {
     pub rejected: &'a rustc_hash::FxHashMap<GlobalId, bald_resolve_types::RejectedSymbol>,
     pub shared: bool,
     pub lld: bool,
+    pub gc_sections: bool,
     pub relocation_needed: &'a [bool],
     pub script: Option<&'a bald_script_sections::Sections>,
     pub gnu_unique: bool,
@@ -142,6 +144,7 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
             rejected: policy.rejected,
             shared: policy.shared,
             lld: policy.lld,
+            gc_sections: policy.gc_sections,
             gnu_arrays: !policy.lld && policy.script.is_none(),
             relocation_needed: policy.relocation_needed,
             linker_aliases: policy.linker_aliases,
@@ -361,8 +364,8 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
     }
 
     fn unused_discarded_copy(&self, index: usize, global: &Global<'_>) -> bool {
-        global.lost_copy != bald_resolve_types::LostCopy::None
-            && global.strong_ref != Some(StrongReference::Forced)
+        (self.gc_sections || global.lost_copy != bald_resolve_types::LostCopy::None)
+            && (global.strong_ref != Some(StrongReference::Forced) || self.gc_sections && self.lld)
             && self.relocation_needed.get(index).copied() != Some(true)
     }
 
@@ -627,8 +630,6 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
                 if self.unused_discarded_copy(global_index, global) {
                     return Ok(None);
                 }
-                // Listed undefined, as lld and Mold list it: local when
-                // hidden (`is_local_record`).
                 self.prep.emit_symtab.then_some(GlobalOut {
                     symbol: Sym {
                         st_name: 0,
@@ -644,8 +645,9 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
             }
             Definition::DeferredUndef => {
                 global.value = SymbolValue::deferred_undefined();
-                // Undefined still, whether or not relaxation took every
-                // reference, as lld and Mold list `__tls_get_addr`.
+                if self.unused_discarded_copy(global_index, global) {
+                    return Ok(None);
+                }
                 self.prep.emit_symtab.then_some(GlobalOut {
                     symbol: Sym {
                         st_name: 0,

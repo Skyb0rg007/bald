@@ -41,6 +41,7 @@ pub fn relocation_globals(
     files: &[FileRef],
     placements: &[&mut [Placement]],
     resolution: &Resolution,
+    eh: &bald_layout_script_types::EhFrames,
 ) -> Result<Vec<bool>> {
     let per_file: Vec<Vec<GlobalId>> =
         par_collect_ok(files.par_iter().enumerate().map(|(fi, obj)| -> Result<_> {
@@ -52,6 +53,16 @@ pub fn relocation_globals(
                 for rela in obj.relas_for(shndx)? {
                     let si = SymbolId::from_u32(rela.sym()).index();
                     if si >= obj.first_global {
+                        if p.out_sec == EH_FRAME_SEC
+                            && eh
+                                .relocation_offset(
+                                    InputSectionId::from_usize_unchecked(fi, shndx),
+                                    rela.r_offset,
+                                )
+                                .is_none()
+                        {
+                            continue;
+                        }
                         named.push(resolution.file_globals[fi][si - obj.first_global]);
                     }
                 }

@@ -413,7 +413,11 @@ pub fn finish_link_expanded<'link>(
                 "shared libraries cannot appear in a relocatable (-r) link",
             ));
         }
-        let deletions = Default::default();
+        let deletions = if args.elf.layout.gc_sections {
+            bald_output_rel_metadata::unwind::deletions(&files, &resolution, &discarded)?
+        } else {
+            Default::default()
+        };
         let mut bin = bald_layout_bin::bin_sections(
             bald_layout_bin::BinInputs {
                 storage: input_context.storage(),
@@ -539,7 +543,9 @@ pub fn finish_link_expanded<'link>(
                 compress: compress.then_some(&scheme as &bald_output_rel_compress::Scheme<'_>),
                 transaction: output_transaction,
                 stack_note: args.elf.linking.ld_lld || opts.image.gnu_stack.is_some(),
+                deletions: &deletions,
                 symbols: bald_output_rel_metadata::SymbolOptions {
+                    gc_sections: args.elf.layout.gc_sections,
                     elf32: arch.is_32bit(),
                     lld: args.elf.linking.ld_lld,
                     common_type: args.elf.linking.z_flags.common_type,
@@ -614,8 +620,7 @@ pub fn finish_link_expanded<'link>(
         return Ok(());
     }
     // GC has fixed the live input: prepare as far as the copied bytes predict, and no further. A held reservation continues; one priced from
-    // all input stops early (libmergedlo reserves 768 MiB for a 190 MiB
-    // image, and truncating the excess ran alone for 17 ms).
+    // All-input reservations stop early (libmergedlo reserves 768 MiB for a 190 MiB image).
     if let Some(prepared) = &layout_prepopulate {
         // A giant image outgrows its first reservation (TensorFlow's debug
         // link prepared all 2 GiB of a 10 GiB output 300 ms before the
