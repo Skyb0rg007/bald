@@ -16,6 +16,7 @@ use bald_macho_types::{
 };
 
 mod records;
+use bald_macho_symtab_events::{Event, Name};
 
 use bald_macho_strtab::{
     InternedNames, Pending, commit_pending, intern, intern_deferred, intern_hashed,
@@ -80,10 +81,17 @@ pub fn build_symtab(input: &SymtabInputs<'_>) -> Result<BuiltSymtab> {
     // Local and defined symbols' events are gathered while the debug map's
     // are placed: they read only the inputs, and placing is mostly serial.
     let debug_events = if input.debug_map {
+        let common_owners = input
+            .common_syms
+            .iter()
+            .map(|s| (s.name, s.object))
+            .collect();
         Some(records::per_object(
             input,
             bald_macho_debug::OsoPathResolver::default,
-            |oso_paths, object_id, object| records::debug_map(input, oso_paths, object_id, object),
+            |oso_paths, object_id, object| {
+                records::debug_map(input, &common_owners, oso_paths, object_id, object)
+            },
         )?)
     } else {
         None
@@ -208,7 +216,7 @@ impl<'data> SymtabBuilder<'data> {
     fn write_debug_map(
         &mut self,
         input: &SymtabInputs<'data>,
-        events: Option<Vec<Vec<records::Event<'data>>>>,
+        events: Option<Vec<Vec<Event<'data>>>>,
     ) -> Result<()> {
         let Some(events) = events else {
             return Ok(());
@@ -221,7 +229,7 @@ impl<'data> SymtabBuilder<'data> {
 
     /// Intern and append each object's events in object order. Names are
     /// placed in order but copied into the table afterwards, in parallel.
-    fn emit(&mut self, names: &NameTable, events: Vec<Vec<records::Event<'data>>>) -> Result<()> {
+    fn emit(&mut self, names: &NameTable, events: Vec<Vec<Event<'data>>>) -> Result<()> {
         let count = events.iter().map(Vec::len).sum();
         self.nlists.reserve(count);
         self.interned.reserve(count);
@@ -237,7 +245,7 @@ impl<'data> SymtabBuilder<'data> {
         let mut pending = Pending::new(self.strtab.len());
         for event in events.iter().flatten() {
             match event {
-                records::Event::Symbol {
+                Event::Symbol {
                     name,
                     n_type,
                     n_sect,
@@ -253,10 +261,10 @@ impl<'data> SymtabBuilder<'data> {
                         n_value: *n_value,
                     });
                 }
-                records::Event::Intern(name) => {
+                Event::Intern(name) => {
                     self.intern_pending(names, name, &mut pending)?;
                 }
-                records::Event::Defined(name, definition) => {
+                Event::Defined(name, definition) => {
                     self.defined_at.insert(name, *definition);
                 }
             }
@@ -268,13 +276,13 @@ impl<'data> SymtabBuilder<'data> {
     fn intern_pending<'s>(
         &mut self,
         names: &'s NameTable<'s>,
-        name: &'s records::Name<'_>,
+        name: &'s Name<'_>,
         pending: &mut Pending<'s>,
     ) -> Result<u32> {
         let (bytes, hash) = match name {
-            records::Name::Bytes(bytes) => (*bytes, bald_name_table::hash_bytes(bytes)),
-            records::Name::Owned(text) => (text.as_slice(), bald_name_table::hash_bytes(text)),
-            records::Name::Named(id) => {
+            Name::Bytes(bytes) => (*bytes, bald_name_table::hash_bytes(bytes)),
+            Name::Owned(text) => (text.as_slice(), bald_name_table::hash_bytes(text)),
+            Name::Named(id) => {
                 let offset = self.named[id.index()];
                 if offset != 0 {
                     return Ok(offset);
@@ -446,10 +454,10 @@ pub struct ObjectSymbols {
 
 pub fn object_symbols(input: &SymtabInputs<'_>, object_id: ObjectId) -> Result<ObjectSymbols> {
     let object = &input.objects[object_id.index()];
-    let entries = |events: Vec<records::Event<'_>>| -> Vec<(Vec<u8>, Nlist64)> {
+    let entries = |events: Vec<Event<'_>>| -> Vec<(Vec<u8>, Nlist64)> {
         (events.into_iter())
             .filter_map(|event| match event {
-                records::Event::Symbol {
+                Event::Symbol {
                     name,
                     n_type,
                     n_sect,
@@ -457,9 +465,9 @@ pub fn object_symbols(input: &SymtabInputs<'_>, object_id: ObjectId) -> Result<O
                     n_value,
                 } => Some((
                     match name {
-                        records::Name::Bytes(bytes) => bytes.to_vec(),
-                        records::Name::Owned(text) => text,
-                        records::Name::Named(id) => input.names.get(id).to_vec(),
+                        Name::Bytes(bytes) => bytes.to_vec(),
+                        Name::Owned(text) => text,
+                        Name::Named(id) => input.names.get(id).to_vec(),
                     },
                     Nlist64 {
                         n_strx: 0,
@@ -469,13 +477,24 @@ pub fn object_symbols(input: &SymtabInputs<'_>, object_id: ObjectId) -> Result<O
                         n_value,
                     },
                 )),
-                records::Event::Intern(_) | records::Event::Defined(..) => None,
+                Event::Intern(_) | Event::Defined(..) => None,
             })
             .collect()
     };
     let debug_map = if input.debug_map {
         let mut paths = bald_macho_debug::OsoPathResolver::default();
-        entries(records::debug_map(input, &mut paths, object_id, object)?)
+        let common_owners = input
+            .common_syms
+            .iter()
+            .map(|s| (s.name, s.object))
+            .collect();
+        entries(records::debug_map(
+            input,
+            &common_owners,
+            &mut paths,
+            object_id,
+            object,
+        )?)
     } else {
         Vec::new()
     };
@@ -491,8 +510,8 @@ pub fn object_symbols(input: &SymtabInputs<'_>, object_id: ObjectId) -> Result<O
         definitions
             .iter()
             .filter_map(|event| match event {
-                records::Event::Defined(name, symbol) => Some((name.to_vec(), *symbol)),
-                records::Event::Symbol { .. } | records::Event::Intern(_) => None,
+                Event::Defined(name, symbol) => Some((name.to_vec(), *symbol)),
+                Event::Symbol { .. } | Event::Intern(_) => None,
             })
             .collect()
     };

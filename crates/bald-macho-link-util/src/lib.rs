@@ -143,6 +143,9 @@ pub fn collect_rebases(input: &RebaseInputs<'_>) -> Result<DataPointers> {
                 let mut weak_binds = Vec::new();
                 let object_id = ObjectId::from_usize_unchecked(oi);
                 for (si, sec) in obj.sections.iter().enumerate() {
+                    if !owns_fixups(sec, out_sections, placements, oi, si) {
+                        continue;
+                    }
                     // A thread-local descriptor holds { thunk, key, offset }: the thunk
                     // is BOUND (to __tlv_bootstrap) and the offset is rewritten to a
                     // region-relative value after relocation — neither is a pointer
@@ -308,6 +311,9 @@ pub fn collect_direct_binds(input: &DirectBindInputs<'_>) -> Result<Vec<NamedBin
                 let mut binds = Vec::new();
                 let object_id = ObjectId::from_usize_unchecked(oi);
                 for (si, sec) in obj.sections.iter().enumerate() {
+                    if !owns_fixups(sec, out_secs, placements, oi, si) {
+                        continue;
+                    }
                     // Debug data is never fixed up at load time, though its
                     // accelerator tables reach undefined symbols.
                     let Some(out_addr) = fixup_section_addr(out_secs, placements, oi, si) else {
@@ -360,4 +366,26 @@ pub fn collect_direct_binds(input: &DirectBindInputs<'_>) -> Result<Vec<NamedBin
             }))
         .collect::<Result<_>>()?;
     Ok(per_object.into_iter().flatten().collect())
+}
+
+// Folded constant descriptors share output bytes; only the atom recorded in
+// the output's part table owns the runtime fixups for those bytes.
+fn owns_fixups(
+    section: &bald_macho_input::MachoSection,
+    output: &[OutSec],
+    placements: &MachoPlacements,
+    oi: usize,
+    si: usize,
+) -> bool {
+    if section.sectname != "__cfstring" {
+        return true;
+    }
+    let atom = AtomId::from_indices_unchecked(oi, si);
+    let Some(placement) = placements.get(atom) else {
+        return false;
+    };
+    let parts = &output[placement.out_sec.index()].parts;
+    parts
+        .binary_search_by_key(&placement.offset, |(_, offset)| *offset)
+        .is_ok_and(|i| parts[i].0 == atom)
 }

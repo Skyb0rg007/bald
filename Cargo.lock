@@ -426,6 +426,7 @@ name = "bald-args-parse-macho"
 version = "1.0.0"
 dependencies = [
  "anyhow",
+ "bald-args-common",
  "bald-args-macho",
  "bald-args-state",
  "bald-args-values",
@@ -5925,6 +5926,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-macho-dependency-info"
+version = "1.0.0"
+dependencies = [
+ "anyhow",
+ "bald-args-macho",
+ "bald-output-io",
+]
+
+[[package]]
 name = "bald-macho-discover"
 version = "1.0.0"
 dependencies = [
@@ -5961,6 +5971,7 @@ dependencies = [
  "bald-macho-atoms",
  "bald-macho-coalesce",
  "bald-macho-core",
+ "bald-macho-dependency-info",
  "bald-macho-driver-dylibs",
  "bald-macho-driver-ld64",
  "bald-macho-driver-load",
@@ -6035,6 +6046,7 @@ dependencies = [
  "bald-macho-dylib",
  "bald-macho-dylib-directives",
  "bald-macho-dylib-merge",
+ "bald-macho-dylib-search",
  "bald-macho-input",
  "bald-macho-load-types",
  "bald-macho-tbd-cache",
@@ -6083,6 +6095,7 @@ dependencies = [
  "bald-macho-driver-lto",
  "bald-macho-driver-paths",
  "bald-macho-dylib",
+ "bald-macho-eh-prune",
  "bald-macho-fat",
  "bald-macho-input",
  "bald-macho-load-types",
@@ -6192,9 +6205,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-macho-dylib-search"
+version = "1.0.0"
+dependencies = [
+ "anyhow",
+ "bald-macho-driver-paths",
+ "bald-macho-dylib",
+ "bald-macho-fat",
+ "bald-macho-read",
+ "bald-macho-types",
+]
+
+[[package]]
 name = "bald-macho-eh-prune"
 version = "1.0.0"
 dependencies = [
+ "anyhow",
  "bald-binary-read",
  "bald-eh-frame-read",
  "bald-macho-ids",
@@ -6561,6 +6587,7 @@ dependencies = [
  "bald-macho-driver-dylibs",
  "bald-macho-dylib",
  "bald-macho-dylib-directives",
+ "bald-macho-dylib-search",
  "bald-macho-ids",
  "bald-macho-incr-image",
  "bald-macho-incr-objc",
@@ -6825,6 +6852,7 @@ dependencies = [
  "bald-macho-dylib",
  "bald-macho-ids",
  "bald-macho-input",
+ "bald-macho-section-renames",
  "bald-macho-types",
  "bald-relink-reuse",
  "serde",
@@ -7248,6 +7276,7 @@ version = "1.0.0"
 dependencies = [
  "anyhow",
  "bald-aarch64-encoding",
+ "bald-binary-read",
  "bald-error",
  "bald-macho-chain-encoding",
  "bald-macho-core",
@@ -7273,6 +7302,14 @@ dependencies = [
  "bald-macho-names",
  "bald-macho-types",
  "rustc-hash",
+]
+
+[[package]]
+name = "bald-macho-section-renames"
+version = "1.0.0"
+dependencies = [
+ "anyhow",
+ "bald-macho-core",
 ]
 
 [[package]]
@@ -7326,6 +7363,14 @@ dependencies = [
  "bald-macho-types",
  "bald-rayon",
  "rustc-hash",
+]
+
+[[package]]
+name = "bald-macho-symtab-events"
+version = "1.0.0"
+dependencies = [
+ "bald-macho-names",
+ "bald-macho-types",
 ]
 
 [[package]]
@@ -7446,6 +7491,7 @@ dependencies = [
  "bald-macho-link-synthetics",
  "bald-macho-names",
  "bald-macho-strtab",
+ "bald-macho-symtab-events",
  "bald-macho-types",
  "bald-name-table",
  "bald-rayon",

@@ -111,9 +111,7 @@ pub fn plan(
         bald_macho_types::BIND_SPECIAL_DYLIB_MAIN_EXECUTABLE,
     ));
     for name in loader_exports {
-        import_ordinal
-            .entry(names.intern_unchecked(name))
-            .or_insert(loader);
+        import_ordinal.insert(names.intern_unchecked(name), loader);
     }
     let flat = DylibOrdinal::from_raw(i64::from(bald_macho_types::BIND_SPECIAL_DYLIB_FLAT_LOOKUP));
     for name in dynamic_lookup {

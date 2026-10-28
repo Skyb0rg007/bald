@@ -920,6 +920,7 @@ pub fn data_in_code(
         }
     }
     entries.sort_unstable();
+    entries.dedup();
     (entries.iter())
         .flat_map(|&(offset, length, kind)| {
             let mut entry = [0u8; 8];

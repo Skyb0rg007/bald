@@ -213,14 +213,14 @@ fn split_object(obj: &mut MachoObject, narrow: Option<Narrow>, keep_lsda: bool) 
             && obj
                 .sections
                 .iter()
-                .any(|section| section.sect_type() == 0x2))
+                .any(|section| section.sect_type() == 0x2 || section.sectname == "__cfstring"))
         && !(obj.symbols.iter().enumerate()).any(|(index, symbol)| {
             narrow.wants(obj, symbol)
                 && symbol.is_defined_sect()
                 && obj
                     .sections
                     .get(obj.sym_sect[index].index())
-                    .is_some_and(|section| section.flags & S_ATTR_PURE_INSTRUCTIONS != 0)
+                    .is_some_and(can_split)
         })
     {
         return;
@@ -276,6 +276,10 @@ fn split_object(obj: &mut MachoObject, narrow: Option<Narrow>, keep_lsda: bool) 
         weak_function_cuts(obj, narrow, &old, &keep_whole, &mut cuts);
     }
     for (si, sec) in old.iter().enumerate() {
+        if sec.sectname == "__cfstring" && !keep_whole[si] && narrow.is_none_or(|n| n.literals) {
+            cuts[si].extend((32..sec.size).step_by(32));
+            continue;
+        }
         if narrow.is_some_and(|mode| !mode.literals) || sec.sect_type() != 0x2 || keep_whole[si] {
             continue;
         }
@@ -302,12 +306,12 @@ fn split_object(obj: &mut MachoObject, narrow: Option<Narrow>, keep_lsda: bool) 
         // C strings are indivisible NUL-terminated fragments. A symbol may
         // name an interior byte; cutting there would let folding or GC detach
         // the suffix from the string whose address the program uses.
-        if keep_whole[si] || sec.sect_type() == 0x2 {
+        if keep_whole[si] || sec.sect_type() == 0x2 || sec.sectname == "__cfstring" {
             continue;
         }
         // Zero is implicit. Only interior symbols can cause a split;
         // aliases at the section start need no cut-vector allocation.
-        if sym.n_value <= sec.addr || sym.n_value >= sec.addr + sec.size {
+        if sym.n_value <= sec.addr || sym.n_value > sec.addr + sec.size {
             continue;
         }
         cuts[si].push(sym.n_value - sec.addr);
@@ -339,7 +343,7 @@ fn split_object(obj: &mut MachoObject, narrow: Option<Narrow>, keep_lsda: bool) 
         }
         for (k, &start) in cuts[si].iter().enumerate() {
             let end = cuts[si].get(k + 1).copied().unwrap_or(sec.size);
-            if end > start {
+            if end >= start {
                 pieces[si].push((start, end, next));
                 next += 1;
             }
@@ -519,10 +523,13 @@ fn weak_function_cuts(
         }
         let si = obj.sym_sect[syi].index();
         let Some(sec) = old.get(si) else { continue };
-        if keep_whole[si] || sec.flags & S_ATTR_PURE_INSTRUCTIONS == 0 {
+        if keep_whole[si] {
             continue;
         }
-        if sym.n_value < sec.addr || sym.n_value >= sec.addr + sec.size {
+        if sym.n_value < sec.addr || sym.n_value > sec.addr + sec.size {
+            continue;
+        }
+        if !sym.is_ext() && obj.sym_name(sym).starts_with(b"l") {
             continue;
         }
         starts[si].push((sym.n_value - sec.addr, narrow.wants(obj, sym)));

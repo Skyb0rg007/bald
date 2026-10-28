@@ -14,6 +14,9 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 
 mod cache;
+use bald_macho_dylib_search::{
+    find_reexport_fallback, find_reexport_search, is_public_location, tbd_for_install_name,
+};
 mod cache_source;
 use bald_macho_dylib_directives as directives;
 
@@ -36,156 +39,14 @@ pub struct DylibRequest<'a, 'link> {
     /// The output, when it is an executable: what `@executable_path` in a
     /// re-exported library's install name names.
     pub executable: Option<&'a Path>,
+    pub runtime_paths: &'a [String],
+    pub flat_namespace: bool,
     /// Link the public libraries a dylib re-exports directly, as ld64 does
     /// unless `-no_implicit_dylibs`; see `is_public_location`.
     pub implicit_dylibs: bool,
     /// Names to keep from the stubs as though an object imported them:
     /// `-u` and the export lists' plain names.
     pub roots: &'a [&'a [u8]],
-}
-
-/// Where ld64 keeps public libraries, which a client links directly when a
-/// library it links re-exports one: `/usr/lib/<name>`, or the top level of
-/// a framework in `/System/Library/Frameworks`.
-pub fn is_public_location(path: &str) -> bool {
-    if let Some(rest) = path.strip_prefix("/usr/lib/") {
-        return !rest.contains('/');
-    }
-    let Some(rest) = path.strip_prefix("/System/Library/Frameworks/") else {
-        return false;
-    };
-    rest.split_once('.').is_some_and(|(framework, _)| {
-        (path.strip_suffix(framework)).is_some_and(|head| head.ends_with('/'))
-    })
-}
-
-/// The stub file for a library's install name, under the SDK.
-///
-/// An SDK ships `.tbd` stubs, not the binaries — the real library is in the
-/// dyld shared cache — and the stub sits at the framework's top level rather
-/// than under `Versions/A`, so the install name needs rewriting rather than
-/// just rooting.
-pub fn tbd_for_install_name(
-    syslibroot: &[PathBuf],
-    install: &str,
-    mut exists: impl FnMut(&Path) -> bool,
-) -> Option<PathBuf> {
-    let roots = if syslibroot.is_empty() {
-        &[PathBuf::from("/")][..]
-    } else {
-        syslibroot
-    };
-    let rel = install.trim_start_matches('/');
-    for root in roots {
-        let joined = root.join(rel);
-        if let Some(found) = [joined.with_extension("tbd"), joined]
-            .into_iter()
-            .find(|p| exists(p))
-        {
-            return Some(found);
-        }
-        // Framework stubs also live at the unversioned top level.
-        if let Some(name) = Path::new(rel).file_name() {
-            let mut path = PathBuf::from(rel);
-            path.pop();
-            if path.file_name().is_some_and(|v| v != "Versions") {
-                path.pop();
-            }
-            if path.file_name().is_some_and(|v| v == "Versions") {
-                path.pop();
-                let base = root.join(path).join(name);
-                if let Some(found) = [base.with_extension("tbd"), base]
-                    .into_iter()
-                    .find(|p| exists(p))
-                {
-                    return Some(found);
-                }
-            }
-        }
-    }
-    None
-}
-
-/// Resolve the basename before considering the original install location.
-pub fn find_reexport_search(
-    install: &str,
-    libraries: &[PathBuf],
-    frameworks: &[PathBuf],
-    search: &bald_macho_driver_paths::Search<'_>,
-    mut exists: impl FnMut(&Path) -> bool,
-) -> Option<PathBuf> {
-    let stem = Path::new(install).file_stem()?.to_str()?;
-    let marker = format!("/{stem}.framework/");
-    if let Some(at) = install.rfind(&marker) {
-        let relative = &install[at + 1..];
-        for dir in search.dirs(
-            frameworks,
-            ["Library/Frameworks", "System/Library/Frameworks"],
-        ) {
-            let candidate = dir.join(relative);
-            for path in [candidate.with_extension("tbd"), candidate] {
-                if exists(&path) {
-                    return Some(path);
-                }
-            }
-        }
-    } else {
-        for dir in search.dirs(libraries, ["usr/lib", "usr/local/lib"]) {
-            for extension in ["tbd", "dylib", "so"] {
-                let path = dir.join(format!("{stem}.{extension}"));
-                if exists(&path) {
-                    return Some(path);
-                }
-            }
-        }
-    }
-    None
-}
-
-/// Where ld64 looks for a re-exported library that is not under the SDK:
-/// at its install name itself, or with an `@executable_path`,
-/// `@loader_path` or `@rpath` prefix expanded, the last two relative to the
-/// library re-exporting it (`from`, whose bytes give its `LC_RPATH`s).
-pub fn find_reexport_fallback(
-    syslibroot: &[PathBuf],
-    install: &str,
-    (from, from_data, cputype, subtype): (&Path, &[u8], i32, Option<i32>),
-    executable: Option<&Path>,
-    arch: Option<&str>,
-    mut exists: impl FnMut(&Path) -> bool,
-) -> Option<PathBuf> {
-    if !install.starts_with('@') {
-        return (!syslibroot.is_empty())
-            .then(|| tbd_for_install_name(&[], install, exists))
-            .flatten();
-    }
-    let parent = |path: &Path| path.parent().map(Path::to_path_buf).unwrap_or_default();
-    // `@loader_path` or `@executable_path`, alone or followed by a path.
-    let expand = |path: &str| {
-        let (base, rest) = if let Some(rest) = path.strip_prefix("@loader_path") {
-            (parent(from), rest)
-        } else {
-            (parent(executable?), path.strip_prefix("@executable_path")?)
-        };
-        match rest.strip_prefix('/') {
-            Some(rest) => Some(base.join(rest)),
-            None => rest.is_empty().then_some(base),
-        }
-    };
-    let candidates: Vec<PathBuf> = match install.strip_prefix("@rpath/") {
-        Some(rest) => (bald_macho_dylib::rpaths(from_data, cputype, subtype, arch).iter())
-            .filter_map(|rpath| match rpath.starts_with('@') {
-                true => expand(rpath),
-                false => Some(PathBuf::from(rpath)),
-            })
-            .map(|dir| dir.join(rest))
-            .collect(),
-        None => expand(install).into_iter().collect(),
-    };
-    candidates
-        .into_iter()
-        .flat_map(|path| [path.with_extension("tbd"), path])
-        .find(|candidate| exists(candidate))
 }
 
 pub struct ParsedDylibs {
@@ -221,6 +82,8 @@ fn parse_uncached(request: DylibRequest<'_, '_>, closed: &AtomicBool) -> Result<
         framework_paths,
         no_default_search,
         executable,
+        runtime_paths,
+        flat_namespace,
         implicit_dylibs,
         roots,
     } = request;
@@ -276,18 +139,35 @@ fn parse_uncached(request: DylibRequest<'_, '_>, closed: &AtomicBool) -> Result<
     let pending = inputs
         .par_iter()
         .map(|(path, kind, _, data)| -> anyhow::Result<_> {
-            let parse_bytes = |path: &Path, data: &[u8]| {
+            let parse_bytes = |path: &Path, data: &[u8]| -> anyhow::Result<_> {
                 if bald_macho_dylib::is_tbd(data) {
-                    bald_macho_tbd_cache::parse(input_context, path, data, arch_name, metadata_only)
-                } else {
-                    bald_macho_dylib::parse_dylib_bytes(
-                        &path.display().to_string(),
+                    return bald_macho_tbd_cache::parse(
+                        input_context,
+                        path,
                         data,
-                        target_cputype,
-                        target_subtype,
+                        arch_name,
+                        metadata_only,
                     )
+                    .map_err(bald_error::Error::into_anyhow);
                 }
-                .map_err(bald_error::Error::into_anyhow)
+                let name = path.display().to_string();
+                let dependencies = bald_macho_dylib_search::binary_dependencies(
+                    data,
+                    &name,
+                    target_cputype,
+                    target_subtype,
+                    platform,
+                    flat_namespace,
+                )?;
+                let mut dylib = bald_macho_dylib::parse_dylib_bytes(
+                    &name,
+                    data,
+                    target_cputype,
+                    target_subtype,
+                )
+                .map_err(bald_error::Error::into_anyhow)?;
+                dylib.reexported.extend(dependencies);
+                Ok(dylib)
             };
             let mut dylib = parse_bytes(path, data)?;
             let directive_target = directives::Target { platform, min_os };
@@ -378,18 +258,16 @@ fn parse_uncached(request: DylibRequest<'_, '_>, closed: &AtomicBool) -> Result<
                             &install_name,
                             from,
                             executable,
+                            runtime_paths,
                             arch_name,
                             exists,
                         )
                     })
                 else {
-                    if froms[from].2 {
-                        bail!(
-                            "{}: unable to locate re-export with install name {install_name}",
-                            froms[from].0.display()
-                        );
-                    }
-                    continue;
+                    bail!(
+                        "{}: unable to locate re-export with install name {install_name}",
+                        froms[from].0.display()
+                    );
                 };
                 let identity = std::fs::canonicalize(&stub).unwrap_or_else(|_| stub.clone());
                 if !seen.insert((identity, owner)) {
