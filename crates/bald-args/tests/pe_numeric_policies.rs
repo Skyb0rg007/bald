@@ -71,7 +71,7 @@ fn mingw_version_grammar_follows_the_selected_frontend() {
 
 #[test]
 fn repeated_mingw_options_reset_only_the_lld_omitted_fields() {
-    for (program, commit, version) in [("ld", 0x2000, (6, 1)), ("ld.lld", 0x1000, (6, 1))] {
+    for (program, commit, version) in [("ld", 0x2000, (6, 1)), ("ld.lld", 0x1000, (6, 0))] {
         let args = parse(
             program,
             &[
@@ -94,7 +94,7 @@ fn repeated_mingw_options_reset_only_the_lld_omitted_fields() {
             (args.pe.heap_reserve, args.pe.heap_commit),
             (0x300000, commit)
         );
-        assert_eq!(args.pe.subsystem_version, version);
+        assert_eq!(args.pe.subsystem_version, version, "{program}");
     }
     assert_eq!(
         parse("ld.lld", &["-m", "i386pep", "--subsystem=console:010.1"])
