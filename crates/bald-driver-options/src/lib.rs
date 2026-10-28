@@ -120,11 +120,21 @@ fn matched(driver: Driver, arg: &str) -> Option<Matched> {
 
 /// Bald's own process, threading and retained-link controls are available
 /// independently of the emulated driver's option vocabulary.
-fn extension(arg: &str) -> bool {
+fn extension(driver: Driver, arg: &str) -> bool {
     let name = arg.split('=').next().unwrap_or(arg);
     matches!(
         name,
-        "--no-fork"
+        "--detach"
+            | "-detach"
+            | "--no-detach"
+            | "-no-detach"
+            | "--reproduce"
+            | "--repro"
+            | "-repro"
+            | "--chroot"
+            | "-chroot"
+            | "--lto-adapter"
+            | "--no-fork"
             | "-no-fork"
             | "--fork"
             | "-fork"
@@ -147,11 +157,30 @@ fn extension(arg: &str) -> bool {
             | "--mmap-output-file"
             | "--no-mmap-output-file"
     ) || name.starts_with("--bald-")
+        || driver == Driver::Coff && arg.starts_with("--lto-O")
+        // Documented native layout/report controls extend only the ELF driver.
+        || driver == Driver::Elf
+            && matches!(
+                name,
+                "--spare-program-headers"
+                    | "--section-order"
+                    | "--section-align"
+                    | "--physical-image-base"
+                    | "--filler"
+                    | "--reverse-sections"
+                    | "--separate-debug-file"
+                    | "--zero-to-bss"
+                    | "--discard-section"
+                    | "--no-discard-section"
+                    | "--relocatable-merge-sections"
+                    | "--print-dependencies"
+                    | "--print-symbol-counts"
+            )
 }
 
 /// `None` means a token is outside this driver's prefix/arity table.
 pub fn validate(driver: Driver, arg: &str) -> Option<Matched> {
-    if driver == Driver::Native || extension(arg) {
+    if driver == Driver::Native || extension(driver, arg) {
         return Some(Matched {
             short_joined: false,
         });
