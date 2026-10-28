@@ -112,6 +112,68 @@ class Cases(unittest.TestCase):
                 result = self.run_tool([consumer], success=None)
                 self.assertEqual(result.returncode, 0, (flag, reference))
 
+    def test_f477_donor_bindings_and_input_order(self):
+        donor_obj = self.assemble('donor', '.text\n.globl ds\nds: ret\n.data\n.globl varB\nvarB: .quad 1\n.weak weakC\nweakC: .quad 2\n')
+        donor = self.root / 'donor.exe'
+        self.run_tool(['/usr/bin/ld', '-e', 'ds', '-Ttext=0x500000', donor_obj, '-o', donor])
+        borrowed = self.symbols(donor)
+        weak = self.assemble('weak', '.data\n.weak varB,weakC\nvarB:.quad 3\nweakC:.quad 4\n')
+        strong = self.assemble('strong', '.data\n.globl varB,weakC\nvarB:.quad 3\nweakC:.quad 4\n')
+        use = self.assemble('use', '.text\n.globl _start2\n_start2: ret\n.data\n.quad varB,weakC\n')
+        for flavor in ['ld', 'ld.lld']:
+            for native in [weak, strong]:
+                for donor_first in [False, True]:
+                    args = ['--just-symbols=' + str(donor), native] if donor_first else [native, '--just-symbols=' + str(donor)]
+                    result = []
+                    for reference in [False, True]:
+                        tool = ('/usr/bin/ld' if flavor == 'ld' else reference_lld('ld.lld')) if reference else self.root / 'elf' / flavor
+                        output = self.root / 'donor.out'
+                        duplicate = flavor == 'ld.lld' and native == strong
+                        self.run_tool([tool, use, *args, '-e', '_start2', '-o', output], success=not duplicate)
+                        if not duplicate:
+                            symbols = self.symbols(output)
+                            result.append([(symbols[name][0] == borrowed[name][0], symbols[name][1] >> 4) for name in [b'varB', b'weakC']])
+                    self.assertEqual(*result) if result else None
+        archive = self.root / 'definitions.a'
+        self.run_tool(['ar', 'rcs', archive, strong])
+        for flavor in ['ld', 'ld.lld']:
+            for donor_first in [False, True]:
+                args = ['--just-symbols=' + str(donor), archive] if donor_first else [archive, '--just-symbols=' + str(donor)]
+                result = []
+                for reference in [False, True]:
+                    tool = ('/usr/bin/ld' if flavor == 'ld' else reference_lld('ld.lld')) if reference else self.root / 'elf' / flavor
+                    output = self.root / 'donor-archive.out'
+                    self.run_tool([tool, use, *args, '-e', '_start2', '-o', output])
+                    result.append(self.symbols(output)[b'varB'][0] == borrowed[b'varB'][0])
+                self.assertEqual(*result)
+        foreign = self.assemble('foreign-donor', '.globl x\n.set x,0x1234\n', 'powerpc-unknown-linux-gnu')
+        reader_foreign = self.assemble('foreign-use', '.text\n.globl _start2\n_start2: ret\n.data\n.quad x\n')
+        absolute = self.assemble('absolute-donor', '.globl x\n.set x,0x1234\n')
+        for option in [['--just-symbols', absolute], ['--just-symbols=' + str(absolute)], ['-R', absolute], ['-R' + str(absolute)]]:
+            for reference in [False, True]:
+                tool = '/usr/bin/ld' if reference else self.root / 'elf/ld'
+                output = self.root / 'foreign.out'
+                self.run_tool([tool, reader_foreign, *option, '-e', '_start2', '-o', output])
+                self.assertEqual(self.symbols(output)[b'x'][0], 0x1234)
+        output = self.root / 'foreign-donor.out'
+        self.run_tool([self.root / 'elf/ld', reader_foreign, '--just-symbols=' + str(foreign), '-e', '_start2', '-o', output])
+        self.assertEqual(self.symbols(output)[b'x'][0], 0x1234)
+        lone = self.root / 'lone.out'
+        self.run_tool([self.root / 'elf/ld', use, '--just-symbols=' + str(donor), '-e', '_start2', '-o', lone])
+        self.assertEqual(self.symbols(lone)[b'weakC'][1] >> 4, 2)
+        common = self.assemble('common-donor', '.comm donated,32,8\n')
+        reader = self.assemble('common-use', '.text\n.globl _start2\n_start2: lea donated(%rip),%rax; ret\n')
+        for flavor in ['ld', 'ld.lld']:
+            for reference in [False, True]:
+                tool = ('/usr/bin/ld' if flavor == 'ld' else reference_lld('ld.lld')) if reference else self.root / 'elf' / flavor
+                self.run_tool([tool, reader, '--just-symbols=' + str(common), '-e', '_start2', '-o', lone])
+                symbol = self.symbols(lone)[b'donated']
+                if flavor == 'ld':
+                    self.assertEqual((symbol[0], symbol[2]), (0, 0xfff1))
+                else:
+                    self.assertEqual(elf(lone)['sections']['.bss'][0][5], 32)
+                    self.assertNotEqual(symbol[2], 0xfff1)
+
     def test_f478_large_commons_allocate_and_merge_through_archives(self):
         source = self.root / 'large.c'
         source.write_text('int big[100]; void _start(void){big[3]=4; long code=big[0]||big[3]!=4; __asm__ volatile("syscall"::"a"(60L),"D"(code):"rcx","r11","memory"); __builtin_unreachable();}')

@@ -12202,6 +12202,7 @@ dependencies = [
 name = "bald-resolve-defsym"
 version = "1.0.0"
 dependencies = [
+ "bald-elf-types",
  "bald-input-name",
  "bald-input-storage",
  "bald-input-types",

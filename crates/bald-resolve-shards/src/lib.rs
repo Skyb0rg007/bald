@@ -800,6 +800,7 @@ fn resolve_mid_exclusions<'link, const EXCLUDE: bool>(
                             && (rank > g.rank || (unique && g.rank == RANK_COMMON)))
                     {
                         if allow_multiple_def
+                            || (!lld_duplicates && (just_section(obj, sym_idx) || matches!(g.def, Definition::Section(previous) if just_section(files[previous.file.index()], previous.sym.index()))))
                             || same_absolute(files, g.def, obj, sym_idx, lld_duplicates)
                             || lld_duplicates
                                 && bald_resolve_shard_state::glibc_thunk_duplicate(
@@ -993,4 +994,11 @@ fn record_tls_definition(
     } else {
         global.tls |= TLS_PLAIN_REFERENCE;
     }
+}
+
+fn just_section(file: FileRef<'_>, symbol: usize) -> bool {
+    symbol
+        .checked_sub(file.first_global)
+        .and_then(|global| file.gsym_meta_all().get(global))
+        .is_some_and(|meta| meta.flags & bald_input_types::GsymMeta::JUST_SYMBOLS_SECTION != 0)
 }

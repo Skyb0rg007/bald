@@ -50,8 +50,13 @@ pub fn merge(
     // no groups) holds no code and is never reported as lacking a property.
     // GNU ld still merges it as an input without properties, which clears
     // every AND and OR_AND property; ld.lld merges ELF objects only.
-    let has_code = |file: &FileRef<'_>| file.e_machine != 0;
-    let blob = |file: &FileRef<'_>| file.e_machine == 0 && file.comdat_groups.is_empty();
+    let has_code =
+        |file: &FileRef<'_>| file.e_machine != 0 && !file.section_features.just_symbols();
+    let blob = |file: &FileRef<'_>| {
+        file.e_machine == 0
+            && file.comdat_groups.is_empty()
+            && !file.section_features.just_symbols()
+    };
     let member = |file: &&FileRef<'_>| has_code(file) || (!lld && blob(file));
     let code_files = files.iter().filter(member).count();
     // Per-file feature bits, only when a report asks who lacks them.
