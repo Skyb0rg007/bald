@@ -13,6 +13,7 @@ use bald_macho_names::{NameId, NameTable, ObjectNames};
 use rustc_hash::{FxHashMap, FxHashSet};
 
 pub struct Prepared<'link> {
+    pub init_offsets: bald_macho_init_offsets::Plan,
     pub arch: Arch,
     pub page: u64,
     pub stub_size: usize,
@@ -210,11 +211,19 @@ pub fn prepare<'link>(
         &object_names,
     );
     phase("macho-icf");
+    let init_offsets = if opts.header.init_offsets {
+        bald_macho_init_offsets::convert(&mut objects, live.as_ref(), arch)?
+    } else {
+        bald_macho_init_offsets::Plan::default()
+    };
     // A `section$end$` bound takes in any room left inside its section.
-    let bounded: Vec<(&str, &str)> = (boundary_names.iter())
+    let mut bounded: Vec<(&str, &str)> = (boundary_names.iter())
         .filter_map(|&(_, name)| bald_macho_link_synthetics::boundaries::parse(name))
         .map(|(segment, section, _)| (segment, section))
         .collect();
+    if opts.header.init_offsets {
+        bounded.push(("__TEXT", "__init_offsets"));
+    }
     let sections::Plan {
         output: mut out_secs,
         placements,
@@ -293,6 +302,7 @@ pub fn prepare<'link>(
     phase("macho-resolve");
 
     Ok(Prepared {
+        init_offsets,
         arch,
         page: arch.page(),
         stub_size: arch.stub_size(),

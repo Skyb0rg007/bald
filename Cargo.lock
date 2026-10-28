@@ -7204,6 +7204,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-macho-init-offsets"
+version = "1.0.0"
+dependencies = [
+ "anyhow",
+ "bald-macho-core",
+ "bald-macho-ids",
+ "bald-macho-input",
+ "bald-macho-live-state",
+ "bald-macho-names",
+ "bald-macho-reloc-target",
+ "bald-macho-types",
+ "rustc-hash",
+]
+
+[[package]]
 name = "bald-macho-input"
 version = "1.0.0"
 dependencies = [
@@ -7279,6 +7294,7 @@ dependencies = [
  "bald-macho-names",
  "bald-macho-patch-snapshot",
  "bald-macho-prepare",
+ "bald-macho-reloc-target",
  "bald-macho-thunks",
  "bald-macho-types",
  "bald-process-lifetime",
@@ -7546,6 +7562,7 @@ dependencies = [
  "bald-macho-eh-prune",
  "bald-macho-icf",
  "bald-macho-ids",
+ "bald-macho-init-offsets",
  "bald-macho-input",
  "bald-macho-link-synthetics",
  "bald-macho-literal-fold",

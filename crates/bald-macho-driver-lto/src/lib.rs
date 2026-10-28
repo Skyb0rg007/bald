@@ -115,11 +115,22 @@ pub fn run_lto<'link>(
         weak::select(state, &lto)?;
         let hidden = hidden_definitions(state, &lto)?;
         let bitcode_count = state.bitcode.len();
+        let tuning = settings
+            .adapter
+            .save_temps
+            .then(|| bald_llvm_lto_types::Tuning {
+                save_macho_objects: true,
+                save_temps: Some(bald_llvm_lto_types::SaveTemps {
+                    output: request.output.to_owned(),
+                    stages: Vec::new(),
+                }),
+                ..Default::default()
+            });
         let options = bald_llvm_lto_types::CompileOptions {
             threads: settings.threads.unwrap_or_else(rayon::current_num_threads),
             cache_dir: request.options.lto_cache.as_deref(),
             backend: &backend,
-            tuning: None,
+            tuning: tuning.as_ref(),
         };
         let bitcode: Vec<_> = state.bitcode.iter().collect();
         let mut compilation = lto

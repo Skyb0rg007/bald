@@ -136,6 +136,7 @@ pub fn link<'link>(
         &effective
     };
     let Prepared {
+        init_offsets,
         arch,
         page,
         stub_size,
@@ -270,6 +271,7 @@ pub fn link<'link>(
         flat_ok,
         weak_defs: &weak_defs,
     });
+    init_offsets.finish_discovery(&mut objects);
     for name in opts.undefined {
         if let Some(id) = names.find(name.as_bytes()) {
             let id = import_aliases.get(&id).copied().unwrap_or(id);
@@ -479,7 +481,7 @@ pub fn link<'link>(
         section_order: (&text_out, &data_out),
     })?;
     let BuiltImage {
-        output: image,
+        output: mut image,
         out_secs,
         imports,
         common_symbols,
@@ -523,6 +525,19 @@ pub fn link<'link>(
         out_secs,
         addresses,
     })?;
+    init_offsets.write(
+        &mut image,
+        &bald_macho_reloc_target::RelocTargetContext {
+            out_secs: &out_secs,
+            placements: &placements,
+            objects: &objects,
+            object_names: &object_names,
+            globals: &globals,
+            demangle: opts.demangle,
+        },
+        &imports,
+        base,
+    )?;
     phase("macho-layout");
     // A patch could grow or move a section or segment while its section$ or
     // segment$ bounds keep their recorded addresses: such images relink in
@@ -531,6 +546,7 @@ pub fn link<'link>(
     // in full.
     // A patch rebuilds the export trie without re-exports.
     let record_patch = opts.record_patch
+        && !opts.header.init_offsets
         && section_boundaries.is_empty()
         && thunks.is_empty()
         && reexports.is_empty();

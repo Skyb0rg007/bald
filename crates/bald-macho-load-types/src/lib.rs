@@ -142,6 +142,7 @@ impl<'link> ArchiveMember<'link> {
 }
 
 pub struct LoadRequest<'view, 'arg> {
+    pub output: &'view std::path::Path,
     pub inputs: &'view [Input<'arg>],
     pub lib_dirs: &'view [PathBuf],
     pub entry: &'view str,

@@ -1,3 +1,5 @@
+pub mod obsolete;
+pub mod option_policy;
 use bald_symbol_pattern::bytes::BytePattern;
 use std::path::PathBuf;
 
@@ -173,6 +175,8 @@ pub struct MachoArgs {
     pub no_weak_imports: bool,
     /// `-no_inits`: a static initializer is an error.
     pub no_inits: bool,
+    /// Convert constructor pointers to header-relative 32-bit offsets.
+    pub init_offsets: bool,
     /// `-max_default_common_align`, as a power of two: the most a common
     /// symbol without an alignment of its own is aligned to its size.
     pub max_default_common_align: Option<u8>,
@@ -286,6 +290,7 @@ impl Default for MachoArgs {
             image_base: None,
             no_weak_imports: false,
             no_inits: false,
+            init_offsets: false,
             max_default_common_align: None,
             warnings: Vec::new(),
             lld_lto: Vec::new(),

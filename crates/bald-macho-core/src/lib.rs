@@ -1,12 +1,8 @@
 //! Shared Mach-O linking model: target arch, output kinds, output
 //! sections and placements, import tables, stub emission, and the
 //! byte-level read/write helpers every Mach-O crate shares.
-
 use anyhow::{Context, Result};
 use bald_binary_write::write_u32_le as write32;
-use bald_symbol_pattern::bytes::BytePattern;
-use rustc_hash::{FxHashMap, FxHashSet};
-
 use bald_macho_ids::{AtomId, InputSectionId, InputSymbolId, ObjectId, OutputSectionId};
 use bald_macho_names::NameId;
 use bald_macho_types::{
@@ -16,7 +12,8 @@ use bald_macho_types::{
     LC_LOAD_DYLIB, LC_LOAD_UPWARD_DYLIB, LC_LOAD_WEAK_DYLIB, LC_REEXPORT_DYLIB, LC_RPATH,
     X86_64_RELOC_BRANCH, X86_64_RELOC_GOT, X86_64_RELOC_GOT_LOAD, X86_64_RELOC_TLV,
 };
-
+use bald_symbol_pattern::bytes::BytePattern;
+use rustc_hash::{FxHashMap, FxHashSet};
 const PAGEZERO_SIZE: u64 = 0x1_0000_0000;
 pub const SYMTAB_CMD_SIZE: u32 = 24;
 pub const DYSYMTAB_CMD_SIZE: u32 = 80;
@@ -29,13 +26,11 @@ pub const ARM_THREAD_STATE64: u32 = 6;
 pub const ARM_THREAD_STATE64_COUNT: u32 = 68; // 34 u64 registers, counted in u32s
 pub const X86_THREAD_STATE64: u32 = 4;
 pub const X86_THREAD_STATE64_COUNT: u32 = 42; // 21 u64 registers, counted in u32s
-
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Arch {
     Arm64,
     X86_64,
 }
-
 impl Arch {
     pub fn from_cputype(ct: i32) -> Option<Arch> {
         match ct {
@@ -71,7 +66,6 @@ impl Arch {
         }
     }
 }
-
 /// Validate a non-empty set of Mach-O input names and CPU types.
 pub fn validate_architecture<'a>(mut inputs: impl Iterator<Item = (&'a str, i32)>) -> Result<Arch> {
     let (_, first_cputype) = inputs
@@ -262,6 +256,8 @@ pub struct HeaderOptions {
     pub incremental: bool,
     /// `-no_pie` for x86-64: no MH_PIE, and so no rebases.
     pub no_pie: bool,
+    /// Initializer tables contain header-relative 32-bit offsets.
+    pub init_offsets: bool,
     /// `-no_data_in_code_info`: no LC_DATA_IN_CODE.
     pub no_data_in_code: bool,
     /// Commands holding only a string, as (cmd, string): LC_SUB_CLIENT,
@@ -300,7 +296,8 @@ impl HeaderOptions {
     /// Whether a later link may patch the image: not when these options
     /// lay it out or encode it in ways the patcher does not reproduce.
     pub fn patchable(&self) -> bool {
-        !self.no_pie
+        !self.init_offsets
+            && !self.no_pie
             && self.image_base == 0
             && !self.no_data_in_code
             && !self.export_dynamic
