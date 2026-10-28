@@ -46,8 +46,38 @@ pub fn coalesce_weak_copies(
     names: &NameTable,
     object_names: &ObjectNames,
 ) -> Option<LiveSections> {
+    coalesce_with_aliases(objects, names, object_names, &[])
+}
+
+pub fn coalesce_with_aliases(
+    objects: &[MachoObject],
+    names: &NameTable,
+    object_names: &ObjectNames,
+    aliases: &[(String, String)],
+) -> Option<LiveSections> {
     use rayon::prelude::*;
-    let definitions = chosen_definitions(objects, object_names, names.len());
+    let mut definitions = chosen_definitions(objects, object_names, names.len());
+    for _ in 0..aliases.len() {
+        let mut changed = false;
+        for (real, alias) in aliases {
+            let Some((real, alias)) = names
+                .find(real.as_bytes())
+                .zip(names.find(alias.as_bytes()))
+            else {
+                continue;
+            };
+            let Some(target) = definitions[real.index()] else {
+                continue;
+            };
+            if definitions[alias.index()] != Some(target) {
+                definitions[alias.index()] = Some(target);
+                changed = true;
+            }
+        }
+        if !changed {
+            break;
+        }
+    }
     let rows: Vec<Vec<bool>> = (objects.par_iter().enumerate())
         .map(|(object_index, object)| {
             coalesced_row(object, object_index, &definitions, object_names)

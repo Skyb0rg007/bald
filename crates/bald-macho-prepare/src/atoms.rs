@@ -174,9 +174,12 @@ pub fn plan(
                     opts.aliases,
                 ))
             }
-            None if !opts.dead_strip => {
-                bald_macho_coalesce::coalesce_weak_copies(objects_view, names, object_names)
-            }
+            None if !opts.dead_strip => bald_macho_coalesce::coalesce_with_aliases(
+                objects_view,
+                names,
+                object_names,
+                opts.aliases,
+            ),
             None => None,
         },
     );

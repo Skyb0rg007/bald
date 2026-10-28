@@ -13,6 +13,7 @@ type Intrinsic = unsafe extern "C" fn(*const c_char, usize) -> u32;
 pub(super) struct Runtime {
     libcalls: Libcalls,
     bitcode_symbols: Read,
+    bitcode_comdats: Read,
     intrinsic: Intrinsic,
 }
 impl Runtime {
@@ -34,8 +35,22 @@ impl Runtime {
                 "bald_wasm_bitcode_symbols",
                 Read
             ),
+            bitcode_comdats: bald_dynamic_library::symbol!(
+                library,
+                "bald_wasm_bitcode_comdats",
+                Read
+            ),
             intrinsic,
         })
+    }
+    pub fn comdats(&self, bytes: &[u8]) -> Result<Vec<Vec<u8>>> {
+        let mut names = Names::default();
+        // SAFETY: synchronous callback borrows live buffers; Reader retains LLVM.
+        let status = unsafe {
+            (self.bitcode_comdats)(bytes.as_ptr().cast(), bytes.len(), names.context(), emit)
+        };
+        anyhow::ensure!(status == 1, "cannot read bitcode COMDATs");
+        Ok(names.values)
     }
     pub fn symbols(&self, triple: &[u8], inputs: &[&[u8]], producer: &[u8]) -> Result<Vec<String>> {
         let mut names = Names::default();

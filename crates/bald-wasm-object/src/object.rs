@@ -181,6 +181,10 @@ pub struct Object<'a> {
     /// garbage collector roots its constructors and retained segments only
     /// once one of its definitions is live.
     pub lazy: bool,
+    /// Weak definitions encountered after a shared definition of their name.
+    pub shared_weak: Vec<usize>,
+    /// Undefined declarations with an explicit import field or module.
+    pub import_constraints: Vec<usize>,
     pub relocations: Relocations,
     pub direct_calls: std::sync::OnceLock<Vec<bool>>,
     pub initializer_symbols: std::sync::OnceLock<hashbrown::HashMap<(u8, u32), usize>>,

@@ -56,6 +56,7 @@ pub fn load<'link>(
     }
     let preceding = dylibs_preceding_members(&loaded);
     let mut state = partition_loaded_inputs(loaded);
+    state.hidden_archives = hidden_archives(input_context, &request)?;
     let explicit_dylibs = state.dylibs.len();
     let mut foreign_objects = Vec::new();
     let arch = request.options.arch.as_deref();
@@ -66,7 +67,7 @@ pub fn load<'link>(
         &mut foreign_objects,
     );
 
-    let missing_autolinks = add_autolinked_libraries(
+    let mut missing_autolinks = add_autolinked_libraries(
         input_context,
         &mut state,
         &request,
@@ -91,7 +92,38 @@ pub fn load<'link>(
             .filter(|name| !name.bytes().any(|byte| b"*?[".contains(&byte)))
             .map(|name| name.as_bytes()),
     );
-    run_lto(input_context, &mut state, &request, &roots, phase)?;
+    run_lto(
+        input_context,
+        &mut state,
+        &request,
+        &roots,
+        phase,
+        &mut |state| {
+            let before = (
+                state.objects.len(),
+                state.dylibs.len(),
+                state.archive_members.len(),
+                state.bitcode.len(),
+                state.bitcode_members.len(),
+            );
+            missing_autolinks.extend(add_autolinked_libraries(
+                input_context,
+                state,
+                &request,
+                &paths,
+                target,
+                diagnostics,
+            )?);
+            Ok(before
+                != (
+                    state.objects.len(),
+                    state.dylibs.len(),
+                    state.archive_members.len(),
+                    state.bitcode.len(),
+                    state.bitcode_members.len(),
+                ))
+        },
+    )?;
     // LTO selection takes members out; its links are left unshadowed.
     let preceding = preceding.filter(|p| p.len() == state.archive_members.len());
     let first_exporters = match &preceding {
@@ -146,6 +178,7 @@ pub fn load<'link>(
     Ok(LoadedInputs {
         paths: paths.into_iter().map(|(path, _, _, _)| path).collect(),
         duplicate_archives,
+        hidden_archives: state.hidden_archives,
         objects: state.objects,
         dylib_paths: state.dylibs,
         target_cputype,
@@ -290,23 +323,23 @@ pub fn hidden_archives(
     request: &LoadRequest<'_, '_>,
 ) -> Result<Vec<PathBuf>> {
     let mut paths = Vec::with_capacity(request.options.hidden_inputs.len());
-    for input in request
-        .options
-        .hidden_inputs
-        .iter()
-        .filter_map(|&index| request.inputs.get(index))
-    {
-        paths.extend(
-            resolve_input_paths(
-                context,
-                &LoadRequest {
-                    inputs: std::slice::from_ref(input),
-                    ..*request
-                },
-            )?
-            .into_iter()
-            .map(|(path, _, _, _)| path),
-        );
+    if request.options.hidden_inputs.is_empty() {
+        return Ok(paths);
+    }
+    let mut seen = FxHashSet::default();
+    for (index, input) in request.inputs.iter().enumerate() {
+        let resolved = resolve_input_paths(
+            context,
+            &LoadRequest {
+                inputs: std::slice::from_ref(input),
+                ..*request
+            },
+        )?;
+        for (path, _, _, _) in resolved {
+            if seen.insert(path.clone()) && request.options.hidden_inputs.contains(&index) {
+                paths.push(path);
+            }
+        }
     }
     Ok(paths)
 }
@@ -619,7 +652,10 @@ fn add_autolinked_libraries<'link>(
     // Every command-line input, archives too: as in ld64, a library already
     // loaded is not loaded again, which for one loaded whole (as
     // `-force_load_swift_libs` loads `-lswift*`) would define it all twice.
-    let mut seen: FxHashSet<PathBuf> = (paths.iter()).map(|(path, _, _, _)| path.clone()).collect();
+    let mut seen = std::mem::take(&mut state.autolink_seen);
+    if seen.is_empty() {
+        seen.extend(paths.iter().map(|(path, _, _, _)| path.clone()));
+    }
     let options = |objects: &[macho_input::MachoObject<'link>],
                    members: &[ArchiveMember<'link>]| {
         objects
@@ -630,10 +666,12 @@ fn add_autolinked_libraries<'link>(
             .collect::<Vec<Vec<String>>>()
     };
     let mut wanted = options(&state.objects, &state.archive_members);
+    wanted.extend(std::mem::take(&mut state.extra_linker_options));
     let skip = |name: &str| (request.options.ignore_auto_link_options.iter()).any(|n| n == name);
     let mut missing = Vec::new();
-    let first_dylib = state.dylibs.len();
-    let mut dylib_options = FxHashMap::default();
+    let old_dylibs = state.dylibs.len();
+    let first_dylib = *state.autolink_first.get_or_insert(old_dylibs);
+    let mut dylib_options = std::mem::take(&mut state.autolink_options);
     while !wanted.is_empty() && !request.options.ignore_auto_link {
         let (objects, members) = (state.objects.len(), state.archive_members.len());
         for option in std::mem::take(&mut wanted) {
@@ -688,7 +726,11 @@ fn add_autolinked_libraries<'link>(
     }
     // LLD sorts the original option names, frameworks before libraries;
     // the directory chosen by library search cannot change binding order.
-    state.dylibs[first_dylib..].sort_by(|a, b| dylib_options[&a.0].cmp(&dylib_options[&b.0]));
+    if state.dylibs.len() != old_dylibs {
+        state.dylibs[first_dylib..].sort_by(|a, b| dylib_options[&a.0].cmp(&dylib_options[&b.0]));
+    }
+    state.autolink_options = dylib_options;
+    state.autolink_seen = seen;
     Ok(missing)
 }
 

@@ -94,6 +94,7 @@ fn parse_inner<'a>(name: String, bytes: &'a [u8], strip_debug: bool) -> Result<O
         r.take(8)? == b"\0asm\x01\0\0\0",
         "expected a WebAssembly relocatable object"
     );
+    let mut table_symbols = 0;
     let mut o = Object {
         name,
         file: bytes,
@@ -591,7 +592,10 @@ fn parse_inner<'a>(name: String, bytes: &'a [u8], strip_debug: bool) -> Result<O
                                 0 => &o.imports,
                                 2 => &o.globals,
                                 4 => &o.tag_imports,
-                                _ => &o.tables,
+                                _ => {
+                                    table_symbols += 1;
+                                    &o.tables
+                                }
                             };
                             if undefined {
                                 ensure!(
@@ -611,6 +615,11 @@ fn parse_inner<'a>(name: String, bytes: &'a [u8], strip_debug: bool) -> Result<O
                                                 },
                                     "invalid defined symbol index"
                                 );
+                            }
+                            if undefined
+                                && (flags & 0x40 != 0 || imports[index as usize].module != "env")
+                            {
+                                o.import_constraints.push(o.symbols.len());
                             }
                             let name = if !undefined || flags & 0x40 != 0 {
                                 sub.name_ref()?
@@ -673,6 +682,12 @@ fn parse_inner<'a>(name: String, bytes: &'a [u8], strip_debug: bool) -> Result<O
         }
         sub.finish()?;
     }
+    ensure!(
+        table_symbols == o.table_types.len() || (table_symbols == 0 && o.table_types.len() <= 1),
+        "expected one symbol table entry for each of the {} table(s) present, but got {} symbol(s) instead",
+        o.table_types.len(),
+        table_symbols
+    );
     for &ty in o.tags.iter().chain(o.tag_imports.iter().map(|i| &i.ty)) {
         ensure!(
             (ty as usize) < o.type_info.len(),
@@ -686,9 +701,7 @@ fn parse_inner<'a>(name: String, bytes: &'a [u8], strip_debug: bool) -> Result<O
     crate::input_relocs::parse_relocations(&mut o, &sections, relocations, strip_debug)?;
     for &(_, sym) in &o.constructors {
         ensure!(
-            o.symbols
-                .get(sym)
-                .is_some_and(|s| s.kind == 0 && !s.undefined()),
+            o.symbols.get(sym).is_some_and(|s| s.kind == 0),
             "invalid constructor symbol"
         );
     }

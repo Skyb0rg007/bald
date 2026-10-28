@@ -103,3 +103,30 @@ pub fn script_parent(script: &std::path::Path) -> &std::path::Path {
     let parent = unsafe { std::ffi::OsStr::from_encoded_bytes_unchecked(parent) };
     std::path::Path::new(parent)
 }
+
+/// Preserve the sysroot's logical namespace until the filesystem open. Absolute
+/// names in a script physically inside that root inherit it, including symlinks.
+pub fn sysroot_input_path(
+    root: Option<&std::path::Path>,
+    chroot: Option<&std::path::Path>,
+    script: &std::path::Path,
+    input: &std::path::Path,
+) -> std::path::PathBuf {
+    use std::path::Path;
+    if let Some(tail) = sysroot_tail(input) {
+        return root.unwrap_or(Path::new("/")).join(tail);
+    }
+    if input.is_absolute()
+        && let Some(root) = root
+    {
+        let inside = bald_chroot::resolve(chroot, script)
+            .canonicalize()
+            .ok()
+            .zip(bald_chroot::resolve(chroot, root).canonicalize().ok())
+            .is_some_and(|(script, root)| script.starts_with(root));
+        if inside {
+            return root.join(input.strip_prefix("/").unwrap_or(input));
+        }
+    }
+    input.to_path_buf()
+}

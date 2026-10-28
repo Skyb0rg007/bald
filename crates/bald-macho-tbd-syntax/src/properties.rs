@@ -255,6 +255,14 @@ fn version(node: &Node, key: &str) -> Result<Option<Value>> {
 #[cold]
 #[inline(never)]
 pub fn as_json(text: &str, arch: Option<&str>) -> Result<Value> {
+    as_json_with_policy(text, arch, |_, _, _| false)
+}
+
+pub fn as_json_with_policy(
+    text: &str,
+    arch: Option<&str>,
+    relaxed: impl Fn(usize, &str, &str) -> bool,
+) -> Result<Value> {
     let mut tree = Tree::default();
     Parser::new(text.chars())
         .load(&mut tree, true)
@@ -264,7 +272,7 @@ pub fn as_json(text: &str, arch: Option<&str>) -> Result<Value> {
         "invalid text stub YAML aliases or nesting"
     );
     let mut libraries = Vec::new();
-    for (node, initial_version) in tree.documents {
+    for (index, (node, initial_version)) in tree.documents.into_iter().enumerate() {
         ensure!(
             matches!(node.as_ref(), Node::Mapping(_)),
             "text stub expected document mapping"
@@ -276,15 +284,29 @@ pub fn as_json(text: &str, arch: Option<&str>) -> Result<Value> {
             .unwrap_or(initial_version);
         node.validate_keys(format, "")?;
         let selected = targets(&node)?;
+        let install = node
+            .get("install-name")
+            .context("text stub has no install-name")?
+            .scalar()?;
         let live = arch.is_none_or(|arch| {
             (selected.is_empty()
-                || selected
-                    .iter()
-                    .any(|t| super::matches_target(arch, t.as_str().unwrap())))
+                || selected.iter().any(|t| {
+                    super::matches_target(arch, t.as_str().unwrap())
+                        || relaxed(index, install, t.as_str().unwrap())
+                }))
                 && node.get("platform").is_none_or(|p| {
                     arch.split_once('-').is_none_or(|(_, platform)| {
-                        p.scalar()
-                            .is_ok_and(|p| super::matches_platform(platform, p))
+                        p.scalar().is_ok_and(|p| {
+                            super::matches_platform(platform, p)
+                                || relaxed(
+                                    index,
+                                    install,
+                                    &format!(
+                                        "{}-{p}",
+                                        arch.split_once('-').map_or(arch, |(cpu, _)| cpu)
+                                    ),
+                                )
+                        })
                     })
                 })
         });

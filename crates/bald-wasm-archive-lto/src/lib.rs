@@ -1,4 +1,6 @@
 #![forbid(unsafe_code)]
+pub mod order;
+pub mod shared;
 pub mod stubs;
 use anyhow::Result;
 use bald_wasm_archive::archive::Lazy;

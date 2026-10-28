@@ -111,9 +111,21 @@ impl Lib {
     }
 }
 
+struct MetadataContext {
+    raw: *mut c_void,
+    dispose: unsafe extern "C" fn(*mut c_void),
+}
+impl Drop for MetadataContext {
+    fn drop(&mut self) {
+        // SAFETY: this guard owns the local code generator and its context.
+        unsafe { (self.dispose)(self.raw) };
+    }
+}
+
 pub struct Module<'session> {
     _operation: std::sync::MutexGuard<'static, ()>,
     raw: LtoModule,
+    context: Option<MetadataContext>,
     lib: &'session Lib,
 }
 
@@ -131,8 +143,47 @@ impl<'session> Module<'session> {
         }
         Ok(Self {
             raw,
+            context: None,
             lib,
             _operation: operation,
+        })
+    }
+
+    /// Lazy metadata modules omit named metadata such as llvm.linker.options.
+    /// Materialize it in a private codegen context, released with the module.
+    pub fn parse_metadata_eager(lib: &'session Lib, data: &[u8]) -> Result<Self> {
+        type Create = unsafe extern "C" fn() -> *mut c_void;
+        type Dispose = unsafe extern "C" fn(*mut c_void);
+        type Parse =
+            unsafe extern "C" fn(*const c_void, usize, *const c_char, *mut c_void) -> LtoModule;
+        let _operation = runtime::operation()?;
+        let create = bald_dynamic_library::symbol!(
+            lib.handle(),
+            "lto_codegen_create_in_local_context",
+            Create
+        );
+        let dispose = bald_dynamic_library::symbol!(lib.handle(), "lto_codegen_dispose", Dispose);
+        let parse = bald_dynamic_library::symbol!(
+            lib.handle(),
+            "lto_module_create_in_codegen_context",
+            Parse
+        );
+        // SAFETY: these typed symbols belong to the live libLTO handle.
+        let raw = unsafe { create() };
+        if raw.is_null() {
+            bail!("libLTO could not create a metadata context: {}", lib.err());
+        }
+        let context = MetadataContext { raw, dispose };
+        // SAFETY: the input and path outlive parsing; context remains owned here.
+        let raw = unsafe { parse(data.as_ptr().cast(), data.len(), c"".as_ptr(), context.raw) };
+        if raw.is_null() {
+            bail!("libLTO could not read a bitcode module: {}", lib.err());
+        }
+        Ok(Self {
+            _operation,
+            raw,
+            context: Some(context),
+            lib,
         })
     }
 
@@ -192,5 +243,7 @@ impl Drop for Module<'_> {
     fn drop(&mut self) {
         // SAFETY: `raw` is owned by this guard and is disposed exactly once.
         unsafe { (self.lib.module_dispose)(self.raw) };
+        // Release the owning context after the module and before the operation lock.
+        drop(self.context.take());
     }
 }

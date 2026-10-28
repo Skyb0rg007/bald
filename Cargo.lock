@@ -1034,6 +1034,7 @@ dependencies = [
  "bald-args-diagnostics",
  "bald-args-types",
  "bald-error",
+ "bald-input-file-name",
  "bald-output-io",
  "bald-reproduce",
  "bald-timing",
@@ -2125,6 +2126,7 @@ dependencies = [
 name = "bald-elf-replace-image"
 version = "1.0.0"
 dependencies = [
+ "bald-elf-property-read",
  "bald-elf-replace-elf",
  "bald-elf-types",
  "rustc-hash",
@@ -5693,6 +5695,7 @@ dependencies = [
  "bald-llvm-lto-core",
  "bald-llvm-lto-types",
  "bald-sha256",
+ "tempfile",
 ]
 
 [[package]]
@@ -6268,6 +6271,7 @@ dependencies = [
  "bald-macho-fat",
  "bald-macho-read",
  "bald-macho-tbd-json-schema",
+ "bald-macho-tbd-policy",
  "bald-macho-tbd-syntax",
  "bald-macho-types",
  "bytemuck",
@@ -6979,6 +6983,7 @@ name = "bald-macho-link"
 version = "1.0.0"
 dependencies = [
  "anyhow",
+ "bald-macho-aliases",
  "bald-macho-core",
  "bald-macho-discover",
  "bald-macho-dylib",
@@ -7496,6 +7501,18 @@ version = "1.0.0"
 dependencies = [
  "anyhow",
  "bald-macho-tbd-syntax",
+ "serde_json",
+]
+
+[[package]]
+name = "bald-macho-tbd-policy"
+version = "1.0.0"
+dependencies = [
+ "anyhow",
+ "bald-macho-fat",
+ "bald-macho-read",
+ "bald-macho-tbd-syntax",
+ "bald-macho-types",
  "serde_json",
 ]
 
@@ -12114,6 +12131,7 @@ name = "bald-reproduce"
 version = "1.0.0"
 dependencies = [
  "anyhow",
+ "bald-args-macho",
  "bald-chroot",
  "bald-input-file-name",
  "bald-native-argv",
@@ -13051,6 +13069,9 @@ dependencies = [
 [[package]]
 name = "bald-script-text"
 version = "1.0.0"
+dependencies = [
+ "bald-chroot",
+]
 
 [[package]]
 name = "bald-script-types"
@@ -13525,15 +13546,19 @@ dependencies = [
  "bald-env",
  "bald-input-storage",
  "bald-llvm-lto",
+ "bald-llvm-wasm-metadata",
  "bald-pool",
  "bald-timing",
  "bald-wasm-archive",
+ "bald-wasm-definitions",
  "bald-wasm-inputs",
+ "bald-wasm-load-order",
  "bald-wasm-lto",
  "bald-wasm-names",
  "bald-wasm-object",
  "bald-wasm-options",
  "bald-wasm-reports",
+ "bald-wasm-resolution",
  "bald-wasm-select",
  "hashbrown 0.15.5",
 ]
@@ -14162,6 +14187,7 @@ dependencies = [
  "bald-ar",
  "bald-env",
  "bald-input-archive",
+ "bald-input-cache-state",
  "bald-input-file-name",
  "bald-input-load",
  "bald-input-storage",
@@ -14361,6 +14387,7 @@ dependencies = [
  "bald-wasm-reports",
  "bald-wasm-segments",
  "bald-wasm-value-types",
+ "bald-wasm-values",
  "bald-wasm-wrap",
  "hashbrown 0.15.5",
 ]

@@ -98,10 +98,10 @@ fn malformed_ranges_and_truncation_never_panic() {
 }
 
 #[test]
-fn preserves_comdat_membership_hint() {
+fn keeps_comdat_membership_separate_from_weak_binding() {
     let (mut table, strings) = fixture();
     put(&mut table, 116, 0);
     let metadata = read(&table, &strings, b"LLVM", 2).unwrap().unwrap();
-    assert_eq!(metadata.symbols[0].1 & 0x4000, 0x4000);
-    assert_eq!(metadata.symbols[2].1 & 0x4000, 0);
+    assert_ne!(metadata.symbols[0].1 & crate::wasm_metadata::COMDAT, 0);
+    assert_eq!(metadata.symbols[1].1 & crate::wasm_metadata::COMDAT, 0);
 }

@@ -20,8 +20,10 @@ int main(int argc, char **argv) {
 }
 "#;
 
+/// Unoptimized, a function has room at its old address for the jump to
+/// where it moves: 9 bytes when the compiler marks it for IBT.
 const FLAGS: &[&str] = &[
-    "-O1",
+    "-O0",
     "-fPIE",
     "-fasynchronous-unwind-tables",
     "-ffunction-sections",
@@ -503,4 +505,49 @@ fn a_binary_crates_codegen_units_come_and_go() {
     );
     let (_, log) = link(&t, &inputs, false);
     assert_runs_like_fresh(&t, &inputs, &log, "replace");
+}
+
+/// An edit first calls a function of an unchanged object the full link
+/// dropped, whose initialized data the image lacks too: it is added. Its
+/// zero-filled data may be in the image without a record of where, so a
+/// function using that links in full.
+#[test]
+fn an_unchanged_objects_dropped_data_is_added() {
+    if !elf_x86_64_host() {
+        return;
+    }
+    let mut t = TestDir::new();
+    let main = t.obj("main.c", MAIN, FLAGS);
+    let util = t.obj(
+        "util.c",
+        "static int counter = 10;\nint bump(int x) { counter += x; return counter; }\n\
+         static int zeros[4];\nint tally(int x) { zeros[x & 3] += x; return zeros[x & 3]; }\n",
+        FLAGS,
+    );
+    let greet = "const char *greet(void) { return \"hi\"; }\n";
+    t.obj(
+        "lib.c",
+        &format!("int value(int x) {{ return x; }}\n{greet}"),
+        FLAGS,
+    );
+    let inputs = [main, t.path("lib.o"), util];
+    assert_eq!(route(&link(&t, &inputs, false).1), "full");
+    t.obj(
+        "lib.c",
+        &format!("int bump(int);\nint value(int x) {{ bump(x); return bump(x); }}\n{greet}"),
+        FLAGS,
+    );
+    let (_, log) = link(&t, &inputs, false);
+    assert_runs_like_fresh(&t, &inputs, &log, "replace");
+    t.obj(
+        "lib.c",
+        &format!("int bump(int);\nint tally(int);\nint value(int x) {{ return bump(x) + tally(x); }}\n{greet}"),
+        FLAGS,
+    );
+    let (_, log) = link(&t, &inputs, false);
+    assert!(
+        log.contains("zero-filled") || log.contains("writable data would be added"),
+        "{log}"
+    );
+    assert_runs_like_fresh(&t, &inputs, &log, "full");
 }

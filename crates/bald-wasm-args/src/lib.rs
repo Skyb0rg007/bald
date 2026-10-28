@@ -531,11 +531,6 @@ pub fn parse(
                     named_memory_export = Some(name.into());
                 }
             }
-            "--no-export-memory" => {
-                explicit_memory_export = true;
-                named_memory_export = None;
-                opts.export_memory = None;
-            }
             "--import-table" => opts.import_table = true,
             "--export-table" => opts.export_table = true,
             "--growable-table" => opts.growable_table = true,

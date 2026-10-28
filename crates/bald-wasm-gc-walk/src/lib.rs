@@ -1,5 +1,5 @@
 #![forbid(unsafe_code)]
-use anyhow::{Context, Result, bail, ensure};
+use anyhow::{Result, bail, ensure};
 use bald_wasm_values::reachable::Reachable;
 use std::collections::{BTreeSet, HashSet};
 
@@ -163,7 +163,7 @@ pub fn walk<'ctx, 'a>(prepared: Prepared<'ctx, 'a>) -> Result<Live<'a>> {
                         && !opts.shared)))
                 && !s.undefined()
                 && !s.local()
-                && (s.flags & 0x20 != 0
+                && ((s.flags & 0x20 != 0 && resolve((i, si)) == (i, si))
                     || opts.export_all
                     || (opts.export_dynamic && {
                         // Export the chosen definition's visibility, rather
@@ -174,7 +174,8 @@ pub fn walk<'ctx, 'a>(prepared: Prepared<'ctx, 'a>) -> Result<Live<'a>> {
                     }));
             // Local NO_STRIP roots with its file (see `root_file`), so it
             // cannot promote a deferred archive member.
-            let keep = (s.flags & 0x80 != 0 && !s.local()) || (!opts.gc && s.kind == 5);
+            let keep = (s.flags & 0x80 != 0 && !s.local() && resolve((i, si)) == (i, si))
+                || (!opts.gc && s.kind == 5);
             if !export && !keep {
                 continue;
             }
@@ -188,7 +189,13 @@ pub fn walk<'ctx, 'a>(prepared: Prepared<'ctx, 'a>) -> Result<Live<'a>> {
             }
             // wasm-ld exports a function with an explicit export name only
             // under that name, which the export-section scan below adds.
-            let renamed = s.kind == 0 && o.exports.iter().any(|&(_, index)| index == s.index);
+            let owner = &selection.objects[r.0];
+            let winner = &owner.symbols[r.1];
+            let renamed = winner.kind == 0
+                && owner
+                    .exports
+                    .iter()
+                    .any(|&(_, index)| index == winner.index);
             if export && !renamed {
                 add_export(
                     &mut selection.exports,
@@ -210,12 +217,15 @@ pub fn walk<'ctx, 'a>(prepared: Prepared<'ctx, 'a>) -> Result<Live<'a>> {
             }
         }
         for (name, index) in &o.exports {
-            let si = export_symbols
-                .get(*index as usize)
-                .copied()
-                .flatten()
-                .context("export has no function symbol")?;
+            let Some(si) = export_symbols.get(*index as usize).copied().flatten() else {
+                // Signature recovery may remove this body and its old index.
+                continue;
+            };
             let r = resolve((i, si));
+            if r != (i, si) {
+                // Explicit export names belong to the prevailing body.
+                continue;
+            }
             add_export(
                 &mut selection.exports,
                 bald_wasm_wrap::wrap::export_name(opts, name),
