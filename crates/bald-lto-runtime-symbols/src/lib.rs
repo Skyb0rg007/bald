@@ -14,6 +14,17 @@ fn profile(triple: &[u8]) -> Option<usize> {
         arch if arch.starts_with("arm") || arch.starts_with("thumb") => "armv7",
         arch => arch,
     };
+    if triple.split('-').any(|part| part == "windows") {
+        let env = if triple.ends_with("gnu") {
+            "gnu"
+        } else {
+            "msvc"
+        };
+        let key = format!("{arch}-unknown-windows-{env}");
+        return include_str!("../runtime-data/profiles.txt")
+            .lines()
+            .position(|profile| profile == key);
+    }
     let os = [
         "linux", "freebsd", "openbsd", "netbsd", "solaris", "fuchsia",
     ]
@@ -90,6 +101,9 @@ mod tests {
     #[test]
     fn target_membership_keeps_abi_overrides_out_of_other_targets() {
         assert!(contains(b"x86_64-pc-linux-gnu", "memset"));
+        assert!(contains(b"i686-pc-windows-msvc", "memset"));
+        assert!(contains(b"x86_64-w64-windows-gnu", "___chkstk_ms"));
+        assert!(!contains(b"x86_64-pc-windows-msvc", "___chkstk_ms"));
         assert!(contains(b"x86_64-pc-linux-gnu", "__udivti3"));
         assert!(!contains(b"x86_64-pc-linux-gnu", "__aeabi_memset"));
         assert!(!contains(b"x86_64-pc-linux-gnu", "__gnu_f2h_ieee"));

@@ -8,7 +8,11 @@ The candidate names were expanded with llvm-tblgen from LLVM 22's
 and RuntimeLibcallsImpl.td. The names are LLVM ABI identifiers; LLVM source is
 under Apache-2.0 WITH LLVM-exception. Actual membership was measured with the
 repository's pinned LLD 23.1.1: one lazy bitcode input per candidate, no references,
-then `--trace --lto-emit-llvm --lto-O0 -r`. Only selected lazy inputs enter the set.
+then `--trace --lto-emit-llvm --lto-O0 -r`. Only selected lazy inputs enter the set. COFF profiles use real target data
+layouts and lld-link `/lldemit:llvm /verbose` with one archive member per
+candidate. Microsoft and MinGW profiles remain separate. z/OS names starting
+with `@@` are excluded from these profiles: ELF version parsing aliases their
+empty base names and cannot measure them with the ELF probe.
 LLVM <=21's two ARM half-conversion ABI names are added only to ARM profiles.
 32-bit RISC-V/Fuchsia is omitted because the reference rejects that combination.
 
