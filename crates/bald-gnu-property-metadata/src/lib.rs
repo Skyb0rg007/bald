@@ -1,18 +1,21 @@
 //! Generic GNU metadata: maximum stack requirement and no-copy constraint.
+pub mod pauth;
 use bald_layout_records::GnuProperty;
+use pauth::CoreInfo;
 
 #[derive(Default)]
 pub struct Metadata {
     stack: Option<u64>,
     no_copy: bool,
-    pub pauth: bool,
+    pub pauth: Option<CoreInfo>,
 }
 
 impl Metadata {
+    /// Merge generic stack/no-copy constraints; PAuth identities must pass
+    /// `pauth::merge` so conflicting signing schemas cannot be dropped.
     pub fn merge(&mut self, other: Self) {
         self.stack = self.stack.into_iter().chain(other.stack).max();
         self.no_copy |= other.no_copy;
-        self.pauth |= other.pauth;
     }
 
     pub fn append(self, properties: &mut Vec<GnuProperty>, elf32: bool) {
@@ -21,6 +24,7 @@ impl Metadata {
                 kind: 1,
                 value: stack as u32,
                 upper: (stack >> 32) as u32,
+                tail: 0,
                 size: if elf32 { 4 } else { 8 },
             });
         }
@@ -30,6 +34,7 @@ impl Metadata {
                 value: 0,
                 upper: 0,
                 size: 0,
+                tail: 0,
             });
         }
     }
@@ -42,23 +47,38 @@ pub fn read(
     sh_addralign: u64,
     lld: bool,
     four_byte: impl Fn(u32) -> bool,
-) -> Result<(Vec<(u32, u32)>, Metadata), String> {
-    let records = bald_elf_property_read::read_in(
-        data,
-        big,
-        elf32,
-        sh_addralign,
-        lld,
-        |kind, size| match kind {
-            1 => size == if elf32 { 4 } else { 8 },
-            2 => size == 0,
-            _ => !four_byte(kind) || size == 4,
-        },
-    )?;
+    aarch64: bool,
+) -> Result<(Vec<(u32, u32)>, Metadata), ReadError> {
+    let records =
+        bald_elf_property_read::read_checked(data, big, elf32, sh_addralign, lld, |kind, size| {
+            match kind {
+                1 => size == if elf32 { 4 } else { 8 },
+                2 => size == 0,
+                _ => !four_byte(kind) || size == 4,
+            }
+        })
+        .map_err(|error| ReadError {
+            fatal: aarch64 && (lld || error.kind == Some(pauth::PROPERTY)),
+            message: error.message,
+        })?;
     let mut words = Vec::new();
     let mut metadata = Metadata::default();
     for (kind, bytes) in records {
-        metadata.pauth |= kind == 0xc000_0001;
+        if aarch64 && kind == pauth::PROPERTY {
+            if metadata.pauth.is_some() {
+                return Err(ReadError {
+                    message:
+                        "multiple GNU_PROPERTY_AARCH64_FEATURE_PAUTH entries are not supported"
+                            .into(),
+                    fatal: true,
+                });
+            }
+            metadata.pauth = Some(CoreInfo::read(bytes, big).map_err(|message| ReadError {
+                message,
+                fatal: true,
+            })?);
+            continue;
+        }
         match kind {
             1 => {
                 let mut value = [0; 8];
@@ -72,7 +92,7 @@ pub fn read(
                 metadata.merge(Metadata {
                     stack: Some(stack),
                     no_copy: false,
-                    pauth: false,
+                    pauth: None,
                 });
             }
             2 => metadata.no_copy = true,
@@ -85,6 +105,18 @@ pub fn read(
     }
     Ok((words, metadata))
 }
+
+#[derive(Debug)]
+pub struct ReadError {
+    pub message: String,
+    pub fatal: bool,
+}
+impl std::fmt::Display for ReadError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        self.message.fmt(f)
+    }
+}
+impl std::error::Error for ReadError {}
 
 #[cfg(test)]
 mod tests {
@@ -137,6 +169,7 @@ mod tests {
                     if elf32 { 4 } else { 8 },
                     false,
                     |_| false,
+                    false,
                 )
                 .unwrap()
                 .1;
@@ -148,6 +181,7 @@ mod tests {
                         if elf32 { 4 } else { 8 },
                         false,
                         |_| false,
+                        false,
                     )
                     .unwrap()
                     .1,
@@ -172,8 +206,19 @@ mod tests {
     fn rejects_malformed_sizes_and_truncated_notes() {
         let mut data = note(false, false, 8, true);
         data[20..24].copy_from_slice(&4u32.to_le_bytes());
-        assert!(read(&data, false, false, 8, false, |_| false).is_err());
+        assert!(read(&data, false, false, 8, false, |_| false, false).is_err());
         let data = note(false, false, 8, true);
-        assert!(read(&data[..data.len() - 1], false, false, 8, false, |_| false).is_err());
+        assert!(
+            read(
+                &data[..data.len() - 1],
+                false,
+                false,
+                8,
+                false,
+                |_| false,
+                false
+            )
+            .is_err()
+        );
     }
 }

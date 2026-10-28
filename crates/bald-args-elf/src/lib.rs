@@ -855,14 +855,14 @@ impl Default for CallNop {
 /// protection.
 #[derive(Clone, Copy, Default, Debug)]
 pub struct CetOptions {
-    /// `-z force-bti`: mark the output BTI-compatible whatever the inputs
-    /// say (reporting inputs that lack it, as `-z bti-report=warning`).
+    /// `-z force-bti`: force BTI compatibility, reporting unmarked inputs.
     pub force_bti: bool,
-    /// `-z pac-plt`: PLT entries authenticate their target, and the output
-    /// is marked PAC.
+    /// `-z pac-plt`: authenticate PLT targets; legacy outputs carry the PAC bit.
     pub pac_plt: bool,
     /// `-z bti-report=`; `None` when not given.
     pub bti_report: Option<CetReport>,
+    /// Report unmarked objects when any input carries AArch64 PAuth core info.
+    pub pauth_report: CetReport,
     /// `-z gcs=always` (`Some(true)`) or `never` (`Some(false)`); `implicit`
     /// keeps what every input agrees on.
     pub gcs: Option<bool>,

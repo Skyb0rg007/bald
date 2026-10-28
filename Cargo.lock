@@ -2754,13 +2754,25 @@ dependencies = [
  "bald-args-diagnostics",
  "bald-args-elf",
  "bald-binary-read",
- "bald-elf-property-read",
  "bald-elf-types",
+ "bald-gnu-property-metadata",
  "bald-input-types",
  "bald-layout-bin-attrs",
  "bald-layout-records",
  "bald-rayon",
  "rustc-hash",
+]
+
+[[package]]
+name = "bald-gnu-property-metadata"
+version = "1.0.0"
+dependencies = [
+ "anyhow",
+ "bald-args-diagnostics",
+ "bald-args-elf",
+ "bald-binary-read",
+ "bald-elf-property-read",
+ "bald-layout-records",
 ]
 
 [[package]]

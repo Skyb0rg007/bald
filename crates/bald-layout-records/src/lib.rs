@@ -1,7 +1,7 @@
 //! Fixed-size records the layout hands to the output writers: GNU
 //! properties, AArch64 veneers and PT_NOTE segments.
 
-/// One merged GNU program property (flag, 4-byte word, or address-sized value).
+/// One merged GNU property, including the 16-byte AArch64 PAuth core identity.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct GnuProperty {
@@ -9,6 +9,8 @@ pub struct GnuProperty {
     pub value: u32,
     pub upper: u32,
     pub size: u32,
+    /// Second 64-bit payload word for AArch64 PAuth core info.
+    pub tail: u64,
 }
 
 impl GnuProperty {
@@ -19,6 +21,7 @@ impl GnuProperty {
             value,
             upper: 0,
             size: 4,
+            tail: 0,
         }
     }
 
@@ -34,7 +37,7 @@ impl GnuProperty {
         };
         out[..4].copy_from_slice(&word(self.kind));
         out[4..8].copy_from_slice(&word(self.size));
-        if self.size == 8 {
+        if self.size >= 8 {
             let (first, second) = if big {
                 (self.upper, self.value)
             } else {
@@ -42,6 +45,14 @@ impl GnuProperty {
             };
             out[8..12].copy_from_slice(&word(first));
             out[12..16].copy_from_slice(&word(second));
+            if self.size == 16 {
+                let tail = if big {
+                    self.tail.to_be_bytes()
+                } else {
+                    self.tail.to_le_bytes()
+                };
+                out[16..24].copy_from_slice(&tail);
+            }
         } else if self.size != 0 {
             out[8..12].copy_from_slice(&word(self.value));
         }
@@ -52,7 +63,7 @@ impl GnuProperty {
     }
 }
 
-const _: [(); 16] = [(); std::mem::size_of::<GnuProperty>()];
+const _: [(); 24] = [(); std::mem::size_of::<GnuProperty>()];
 
 /// One AArch64 range-extension veneer and its final branch target.
 #[repr(C)]

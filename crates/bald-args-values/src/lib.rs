@@ -290,6 +290,18 @@ pub fn handle_z(diagnostics: &Diagnostics, kw: &str, z: &mut ZOptions, lld: bool
         "x86-64-v4" => z.flags.cet.isa_level = bald_elf_types::GNU_PROPERTY_X86_ISA_1_V4,
         "force-bti" => z.flags.cet.force_bti = true,
         "pac-plt" => z.flags.cet.pac_plt = true,
+        s if s == "pauth-report" || s.starts_with("pauth-report=") => {
+            if lld {
+                z.flags.cet.pauth_report = match s.strip_prefix("pauth-report=").unwrap_or("") {
+                    "none" => bald_args_elf::CetReport::None,
+                    "warning" => bald_args_elf::CetReport::Warning,
+                    "error" => bald_args_elf::CetReport::Error,
+                    value => bail!("unknown -z pauth-report= value: {value}"),
+                };
+            } else {
+                diagnostics.warn(format_args!("-z {s} ignored"));
+            }
+        }
         "gcs=always" => z.flags.cet.gcs = Some(true),
         "gcs=never" => z.flags.cet.gcs = Some(false),
         "gcs=implicit" => z.flags.cet.gcs = None,
