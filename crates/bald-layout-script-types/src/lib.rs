@@ -614,6 +614,8 @@ pub struct EhFrames {
     pub input: bald_eh_frame_policy::Input,
 }
 
+// Larger inline metadata multiplies stack frames through layout's value copies.
+const _: () = assert!(core::mem::size_of::<EhFrames>() <= 96);
 impl EhFrames {
     pub fn relocation_offset(
         &self,
