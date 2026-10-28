@@ -79,11 +79,7 @@ pub(super) fn bin<'link>(
                 deletions,
                 opts.incremental,
                 script,
-                bald_layout_bin_names::OrphanNaming::of(
-                    opts.keep_text_section_prefix,
-                    script,
-                    opts.mode.lld(),
-                ),
+                opts.naming(),
             )
         }))?,
     };
@@ -232,7 +228,14 @@ pub(super) fn bin<'link>(
             });
             folded?;
             // Dedup here too: bin_core runs inside resolve's window on non-gc links, keeping it off layout's critical path.
-            Some(record_and_dedup(storage, cache, files, &merge_inputs, r?)?)
+            Some(record_and_dedup(
+                storage,
+                cache,
+                files,
+                &merge_inputs,
+                r?,
+                opts.naming(),
+            )?)
         }
     };
 

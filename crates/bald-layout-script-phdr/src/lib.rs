@@ -142,13 +142,45 @@ pub fn phdr_count(
     order: &[OutputSectionId],
 ) -> Result<u64> {
     if !sc.lld {
-        return Ok(sc.phdrs().len() as u64);
+        return Ok(sc.phdrs().len() as u64 + implicit_phdrs(sc, outsecs, order).len() as u64);
     }
     Ok(phdr_members(sc, outsecs, order)?
         .iter()
         .enumerate()
         .filter(|(index, members)| !omitted_load(sc, *index, members))
-        .count() as u64)
+        .count() as u64
+        + implicit_phdrs(sc, outsecs, order).len() as u64)
+}
+
+fn implicit_phdrs(
+    sc: &Sections,
+    outputs: &[OutputSection],
+    order: &[OutputSectionId],
+) -> Vec<Phdr> {
+    order
+        .iter()
+        .filter_map(|&id| {
+            let section = &outputs[id];
+            let kind = match section.sh_type {
+                bald_elf_arm::SHT_ARM_EXIDX if section.size > 0 => bald_elf_arm::PT_ARM_EXIDX,
+                bald_elf_types::SHT_RISCV_ATTRIBUTES => 0x7000_0003, // PT_RISCV_ATTRIBUTES
+                _ => return None,
+            };
+            if sc.phdrs().iter().any(|decl| decl.p_type == kind) {
+                return None;
+            }
+            Some(Phdr {
+                p_type: kind,
+                p_flags: bald_elf_types::PF_R,
+                p_offset: section.offset.get(),
+                p_vaddr: section.addr,
+                p_paddr: section.lma.get(),
+                p_filesz: section.size,
+                p_memsz: section.size,
+                p_align: section.align.max(1),
+            })
+        })
+        .collect()
 }
 
 /// Build the program header table a `PHDRS` command declared: each segment
@@ -518,6 +550,7 @@ pub fn declared_phdrs(inputs: &DeclaredPhdrInputs<'_>) -> Result<(Vec<Phdr>, Vec
         index += 1;
         keep
     });
+    out.extend(implicit_phdrs(sc, outsecs, order));
     Ok((out, warnings.into_inner()))
 }
 

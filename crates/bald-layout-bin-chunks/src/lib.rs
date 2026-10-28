@@ -1,4 +1,5 @@
 pub mod lookup;
+pub mod names;
 use bald_layout_bin_script::ContribRank;
 use bald_parallel_write::{assume_init_prefix, assume_init_prefix_mut};
 
@@ -99,7 +100,11 @@ impl Chunk<'_> {
     pub fn name_type_key(&self) -> (usize, usize) {
         (
             self.name.as_ptr() as usize,
-            (self.name.len() << 1) | usize::from(self.sh_type == bald_elf_types::SHT_NOTE),
+            (self.name.len() << 4)
+                | usize::from(bald_layout_section_init::orphan_class_key(
+                    self.first_flags,
+                    self.sh_type,
+                )),
         )
     }
 }

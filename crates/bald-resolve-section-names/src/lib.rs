@@ -174,6 +174,21 @@ pub fn dso_markers<'a, 'link: 'a>(
     markers.into_iter().map(|(name, _)| name).collect()
 }
 
+/// In LLD an explicit C-identifier description is a marker target even empty.
+pub fn script_present(script: Option<&bald_script_sections::Sections>, name: &[u8]) -> bool {
+    script.is_some_and(|script| script.commands().iter().enumerate().any(|(index, command)| !script.dropped(index) && matches!(command, bald_script_sections::Command::Output(output) if output.name.as_bytes() == name)))
+}
+
+/// Encapsulation markers take the more restrictive of their requested and
+/// reference visibility, with default visibility imposing no restriction.
+pub fn marker_visibility(reference: u8, marker: u8) -> u8 {
+    match (reference, marker) {
+        (0, marker) => marker,
+        (reference, 0) => reference,
+        (reference, marker) => reference.min(marker),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::scan;

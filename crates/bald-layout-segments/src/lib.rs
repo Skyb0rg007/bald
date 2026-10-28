@@ -291,6 +291,7 @@ pub fn drop_empty_sections(
         // LLD retains zero-size input sections, including their symbol identity.
         if keep_inputs
             && (o.inputs.any()
+                || o.inputs.boundary()
                 || script.is_some_and(|sc| {
                     bald_layout_script_types::output_description(sc, o)
                         .is_some_and(|description| description.overlay_lead)
@@ -637,6 +638,14 @@ pub fn note_groups(
     outsecs: &[OutputSection],
     order: &[OutputSectionId],
 ) -> Vec<(usize, usize, u64)> {
+    note_groups_for(outsecs, order, None)
+}
+
+pub fn note_groups_for(
+    outsecs: &[OutputSection],
+    order: &[OutputSectionId],
+    script: Option<&bald_script_sections::Sections>,
+) -> Vec<(usize, usize, u64)> {
     let mut groups: Vec<(usize, usize, u64)> = Vec::new();
     for (pos, &i) in order.iter().enumerate() {
         let osec = &outsecs[i];
@@ -648,7 +657,21 @@ pub fn note_groups(
             // gap between them is the alignment padding, which the note
             // walker skips the same way it skips a note's own padding.
             Some(last)
-                if last.1 + 1 == pos && outsecs[order[last.1].index()].align == osec.align =>
+                if last.1 + 1 == pos
+                    && outsecs[order[last.1].index()].align == osec.align
+                    && outsecs[order[last.1]]
+                        .lma
+                        .get()
+                        .checked_add(outsecs[order[last.1]].size)
+                        == Some(osec.lma.get())
+                    && outsecs[order[last.1]]
+                        .addr
+                        .checked_add(outsecs[order[last.1]].size)
+                        == Some(osec.addr)
+                    && !script.is_some_and(|sc| {
+                        bald_layout_script_types::output_description(sc, osec)
+                            .is_some_and(|o| o.at.is_some())
+                    }) =>
             {
                 last.1 = pos
             }

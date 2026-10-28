@@ -195,6 +195,7 @@ pub fn run<'link>(
                     undef_action: resolve.undef_action,
                     symbols: resolve.symbols,
                     just_symbols: (&just_symbols, !resolve.lld_duplicates),
+                    script_layout: resolve.script,
                     script_symbols: &script_symbols,
                     script_reads: &script_reads,
                     phys_start_stop: resolve.layout_control.physical_image_base.is_some(),
@@ -288,7 +289,9 @@ pub fn run<'link>(
                     pre_layout.keep_text_section_prefix,
                     pre_layout.script,
                     resolve.symbols.ld_lld,
-                ),
+                )
+                .with_shared(resolve.shared)
+                .with_relocatable(resolve.relocatable),
                 pre_layout.icf
                     && files.iter().any(|file| {
                         file.sections.iter().any(|s| {

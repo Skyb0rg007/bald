@@ -414,6 +414,7 @@ pub fn apply_script_order(
     for input in &contribs {
         fed[input.out_sec.index()] = true;
     }
+    let empty_sets = bald_layout_script_flags::empty_sets(sc, files, lld);
     let mut inherited_flags = bald_layout_script_flags::insert_flags(sc, &outsecs.secs);
     for (ci, cmd) in sc.commands().iter().enumerate() {
         let Command::Output(os) = cmd else {
@@ -457,6 +458,7 @@ pub fn apply_script_order(
                 .filter(|index| !sc.default_precedes && outsecs.secs[*index].script_command.is_none())
         }) {
             Some(i) => i,
+            None if empty_sets.contains(os.name.as_bytes()) => outsecs.get_script_sec(os.name.as_bytes(), SHF_ALLOC, bald_elf_types::SHT_PROGBITS, ci),
             // Data commands create output even without inputs.
             None if lld && os.overlay_lead => outsecs.get_script_sec(
                 os.name.as_bytes(), flags, empty_output_type(os.name.as_bytes()), ci,
@@ -503,6 +505,9 @@ pub fn apply_script_order(
                 outsecs.get_script_sec(os.name.as_bytes(), flags, if relocatable && first == b".note.gnu.property" { bald_elf_types::SHT_NOTE } else { linker_made_type(first) }, ci)
             }
         };
+        outsecs.secs[idx]
+            .inputs
+            .set_boundary(empty_sets.contains(os.name.as_bytes()));
         outsecs.secs[idx].script_command = NonZeroU32::new(ci as u32 + 1);
         outsecs.by_command.insert(ci, idx);
         let memory_eligible = outsecs.secs[idx].flags & SHF_ALLOC != 0;
@@ -714,92 +719,13 @@ pub fn apply_script_order(
         plan.order_groups
             .push(ScriptOrderGroup::Unsorted(begin..plan.items.len()));
     }
-    order_link_order_items(files, link_order_inputs, &mut plans)?;
+    bald_layout_script_input_order::order_link_order_items(files, link_order_inputs, &mut plans)?;
     Ok(plans)
 }
 /// An alignment a script asked for, as ld takes it: rounded up to a power
 /// of two, with 0 meaning none.
 pub fn power_of_two(n: u64) -> u64 {
     n.max(1).checked_next_power_of_two().unwrap_or(1 << 63)
-}
-/// Put a script section's SHF_LINK_ORDER inputs in the order of the sections
-/// they point at.
-///
-/// The script's wildcards collect in file order, which is usually already
-/// the order of the text — but a `SORT_BY_NAME(.text.*)` in the same script
-/// moves the functions and not the table that describes them, and then entry
-/// i no longer belongs to function i. Only the link-order items move, and
-/// only among the positions they already occupy, so anything the script
-/// interleaved with them (a symbol assignment, a data command) stays where
-/// the script put it.
-#[expect(clippy::wildcard_enum_match_arm)]
-fn order_link_order_items(
-    files: &[FileRef],
-    link_order_inputs: &[InputSectionId],
-    plans: &mut [ScriptSecPlan],
-) -> Result<()> {
-    if link_order_inputs.is_empty() {
-        return Ok(());
-    }
-    let marked: FxHashSet<InputSectionId> = link_order_inputs.iter().copied().collect();
-    // Where every input section sits in the plans: the target's position is
-    // its place in this order, which is what SHF_LINK_ORDER is about.
-    let mut pos: FxHashMap<InputSectionId, (usize, usize)> = FxHashMap::default();
-    for (pi, plan) in plans.iter().enumerate() {
-        for (ii, item) in plan.items.iter().enumerate() {
-            if let ScriptItem::Input { section, .. } = item {
-                pos.insert(*section, (pi, ii));
-            }
-        }
-    }
-    for plan in plans {
-        let slots: Vec<(usize, InputSectionId)> = plan
-            .items
-            .iter()
-            .enumerate()
-            .filter_map(|(ii, item)| match item {
-                ScriptItem::Input { section, .. } if marked.contains(section) => {
-                    Some((ii, *section))
-                }
-                _ => None,
-            })
-            .collect();
-        if slots.len() < 2 {
-            continue;
-        }
-        let mut moved = Vec::with_capacity(slots.len());
-        for &(item_index, section) in &slots {
-            let file = section.file().index();
-            let section_index = section.section().index();
-            let obj = files.get(file).ok_or_else(|| {
-                bald_error::internal(format!(
-                    "internal error: script link-order item names missing file {file}"
-                ))
-            })?;
-            let link = obj
-                .sections
-                .get(section_index)
-                .ok_or_else(|| {
-                    bald_error::internal(format!(
-                        "internal error: script link-order item names missing section {file}:{section_index}"
-                    ))
-                })?
-                .sh_link;
-            let target = InputSectionId::from_u32(section.file().get(), link);
-            let target_position = pos.get(&target).copied();
-            let key = (
-                target_position.is_none(),
-                target_position.unwrap_or_default(),
-                section,
-            );
-            moved.push((plan.items[item_index].clone(), key));
-        }
-        moved.sort_by_key(|(_, key)| *key);
-        for (&(ii, _), (item, _)) in slots.iter().zip(moved) {
-            plan.items[ii] = item;
-        }
-    }
-    Ok(())
 }
 fn fill_item(bytes: &[u8]) -> ScriptItem {
     ScriptItem::Fill {
@@ -865,7 +791,7 @@ pub fn order_profile_inputs(
             }
         }
     }
-    order_link_order_items(files, link_order_inputs, plans)
+    bald_layout_script_input_order::order_link_order_items(files, link_order_inputs, plans)
 }
 #[cold]
 #[expect(clippy::wildcard_enum_match_arm)]

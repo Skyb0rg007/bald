@@ -72,6 +72,15 @@ fn abi_tie_rank(name: &[u8], flags: u64, lld: bool) -> u8 {
     }
 }
 
+pub fn key_for(section: &OutputSection, lld: bool, machine: u16) -> (u32, bool, u8) {
+    let (rank, nobits, tie) = key(section, lld);
+    (
+        bald_layout_default_names::small_rank(&section.name, machine, lld, rank),
+        nobits,
+        tie,
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::unwind_place;

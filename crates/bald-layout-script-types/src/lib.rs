@@ -440,7 +440,8 @@ impl OutSecs {
                 }
                 index
             }
-            _ => self.get_sec(name, flags, sh_type),
+            Some(previous) => previous,
+            None => self.get_sec(name, flags, sh_type),
         };
         self.secs[index].script_command = std::num::NonZeroU32::new(command as u32 + 1);
         self.by_command.insert(command, index);
@@ -490,6 +491,7 @@ impl OutSecs {
         if self.by_name.len() < 256
             && let Some(&index) = self.by_name.get(name)
             && (self.secs[index].sh_type == SHT_NOTE) == (sh_type == SHT_NOTE)
+            && bald_layout_section_init::compatible(&self.secs[index], flags, sh_type, lld)
         {
             return index;
         }
@@ -506,6 +508,10 @@ impl OutSecs {
                 return index;
             }
         };
+        if !bald_layout_section_init::compatible(&self.secs[index], flags, sh_type, lld) {
+            return self.note_class(name, flags, sh_type);
+        }
+
         if (self.secs[index].sh_type == SHT_NOTE) != (sh_type == SHT_NOTE) {
             if !lld {
                 return self.note_class(name, flags, sh_type);
@@ -519,14 +525,7 @@ impl OutSecs {
     /// name. Preserve the first name binding used by script expressions.
     #[cold]
     fn note_class(&mut self, name: &[u8], flags: u64, sh_type: u32) -> OutputSectionId {
-        if let Some(index) = self.secs.iter().position(|section| {
-            section.name.as_ref() == name
-                && (section.sh_type == SHT_NOTE) == (sh_type == SHT_NOTE)
-                && section.script_command.is_none()
-        }) {
-            return OutputSectionId::from_usize_unchecked(index);
-        }
-        self.add_unique(name, flags, sh_type)
+        bald_layout_section_init::orphan_class(&mut self.secs, name, flags, sh_type)
     }
 
     /// A separately aligned payload inside a scripted section of its name.

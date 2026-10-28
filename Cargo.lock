@@ -4024,6 +4024,7 @@ dependencies = [
  "bald-elf-types",
  "bald-id",
  "bald-layout-bin-script",
+ "bald-layout-section-init",
  "bald-parallel-write",
  "bald-script-sections",
  "bytemuck",
@@ -4072,6 +4073,7 @@ dependencies = [
  "bald-layout-bin-names",
  "bald-layout-bin-script",
  "bald-layout-bin-types",
+ "bald-layout-default-names",
  "bald-layout-merge-types",
  "bald-layout-placement",
  "bald-layout-script-flags",
@@ -4138,9 +4140,11 @@ dependencies = [
  "bald-input-types",
  "bald-layout-bin-merge-core",
  "bald-layout-bin-merge-dedup",
+ "bald-layout-bin-names",
  "bald-layout-merge-types",
  "bald-layout-placement",
  "bald-layout-script-types",
+ "bald-layout-section-init",
  "bald-merge-fragment-live",
  "bald-parallel-write",
  "bald-rayon",
@@ -4184,6 +4188,7 @@ dependencies = [
  "bald-input-origin",
  "bald-input-storage",
  "bald-input-types",
+ "bald-layout-default-names",
  "bald-layout-merge-types",
  "bald-layout-script-state",
  "bald-layout-script-types",
@@ -4306,6 +4311,7 @@ dependencies = [
  "bald-layout-bin",
  "bald-layout-bin-core",
  "bald-layout-bin-names",
+ "bald-layout-default-names",
  "bald-layout-dyn",
  "bald-layout-dyn-info",
  "bald-layout-dyn-scan",
@@ -4320,6 +4326,7 @@ name = "bald-layout-builtin-order"
 version = "1.0.0"
 dependencies = [
  "bald-elf-types",
+ "bald-layout-default-names",
  "bald-layout-merge-types",
 ]
 
@@ -4402,6 +4409,13 @@ name = "bald-layout-control"
 version = "1.0.0"
 dependencies = [
  "anyhow",
+ "bald-elf-types",
+]
+
+[[package]]
+name = "bald-layout-default-names"
+version = "1.0.0"
+dependencies = [
  "bald-elf-types",
 ]
 
@@ -5004,6 +5018,7 @@ dependencies = [
  "bald-script-sections",
  "bald-script-sort-kind",
  "bald-script-sort-policy",
+ "rustc-hash",
 ]
 
 [[package]]
@@ -5122,6 +5137,7 @@ dependencies = [
  "anyhow",
  "bald-address-domains",
  "bald-elf-abi",
+ "bald-elf-arm",
  "bald-elf-types",
  "bald-layout-merge-types",
  "bald-layout-placement",
@@ -5318,7 +5334,10 @@ name = "bald-layout-section-init"
 version = "1.0.0"
 dependencies = [
  "bald-address-domains",
+ "bald-arithmetic",
+ "bald-elf-types",
  "bald-layout-merge-types",
+ "bald-layout-placement",
  "bald-output-section-bits",
 ]
 
@@ -12542,6 +12561,7 @@ dependencies = [
  "bald-parallel-write",
  "bald-rayon",
  "bald-resolve-types",
+ "bald-script-sections",
  "bald-section-class",
  "rustc-hash",
 ]

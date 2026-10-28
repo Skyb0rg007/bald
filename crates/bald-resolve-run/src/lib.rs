@@ -43,6 +43,7 @@ pub struct ResolveInputs<'a, 'link> {
     /// Borrowed `--just-symbols` addresses and GNU collision policy.
     pub just_symbols: JustSymbols<'a>,
     /// Names assigned by a linker script: `(name, PROVIDE, HIDDEN)`.
+    pub script_layout: Option<&'a bald_script_sections::Sections>,
     pub script_symbols: &'a [(&'a [u8], bool, bool)],
     pub script_reads: &'a ScriptReads<'a>,
     /// `--physical-image-base` defines `__phys_start_X`/`__phys_stop_X`.
@@ -76,6 +77,7 @@ pub struct ScriptReads<'a> {
 }
 #[derive(Clone, Copy)]
 struct UndefinedBindingInputs<'a, 'link> {
+    script_layout: Option<&'a bald_script_sections::Sections>,
     files: &'a [FileRef<'link>],
     dsos: &'a [bald_dynamic::SharedObject<'link>],
     shared: bool,
@@ -389,6 +391,9 @@ fn classify_undefined<'link>(
         .collect();
     let mut alloc_section_names: Option<FxHashSet<&'link [u8]>> = None;
     let mut have_section = |name: &[u8]| {
+        if inputs.symbols.ld_lld && section_names::script_present(inputs.script_layout, name) {
+            return true;
+        }
         alloc_section_names
             .get_or_insert_with(|| section_names::present(inputs.files, &marker_names))
             .contains(name)
@@ -399,11 +404,7 @@ fn classify_undefined<'link>(
     // `-z start-stop-visibility`: protected unless asked otherwise. The more constraining of
     // it and a reference's own (internal 1 < hidden 2 < protected 3; default 0 none) wins.
     let marker = inputs.symbols.start_stop_visibility.unwrap_or(3);
-    let marker_visibility = |reference: u8| match (reference, marker) {
-        (0, marker) => marker,
-        (reference, 0) => reference,
-        (reference, marker) => reference.min(marker),
-    };
+    let marker_visibility = |reference| section_names::marker_visibility(reference, marker);
     let mut strong_dynamic_references = Vec::new();
     let mut tls_candidates = Vec::new();
     // The form of the target's relocation records, which names the bounds of its IRELATIVE table (`__rel_iplt_*` or `__rela_iplt_*`).
@@ -698,6 +699,7 @@ pub fn resolve_finish<'link>(
         symbols,
         just_symbols,
         script_symbols,
+        script_layout,
         script_reads,
         phys_start_stop,
         version_script,
@@ -846,6 +848,7 @@ pub fn resolve_finish<'link>(
         &mut globals,
         &undefined,
         UndefinedBindingInputs {
+            script_layout,
             files,
             dsos,
             shared,

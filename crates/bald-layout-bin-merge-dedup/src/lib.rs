@@ -22,7 +22,7 @@ use bald_layout_bin_merge_core::{
 use bald_layout_bin_merge_scan::{
     MergePipeline, scan_merge_sections_dispatch, scan_merge_sections_dispatch_pipelined,
 };
-use bald_layout_bin_names::{decompressed_debug_suffix, output_name};
+use bald_layout_bin_names::{OrphanNaming, decompressed_debug_suffix, output_name};
 use bald_layout_merge_types::{MergeFrag, MergeWrite};
 use bald_parallel_write::{SharedInit, UninitVec, assume_init_mut};
 
@@ -80,7 +80,14 @@ pub fn prescan_merge<'link>(
     let merge_inputs = collect_merge_inputs(pre);
     let scanned =
         scan_merge_sections_dispatch(storage, cache_session.read(), files, &merge_inputs)?;
-    let dedup = record_and_dedup(storage, cache_session, files, &merge_inputs, scanned)?;
+    let dedup = record_and_dedup(
+        storage,
+        cache_session,
+        files,
+        &merge_inputs,
+        scanned,
+        pre.naming,
+    )?;
     Ok(Prescanned {
         merge_inputs,
         dedup,
@@ -106,7 +113,14 @@ pub fn prescan_merge_pipelined<'link>(
         loaded_indices,
         pipeline,
     )?;
-    let dedup = record_and_dedup(storage, cache_session, files, &merge_inputs, scanned)?;
+    let dedup = record_and_dedup(
+        storage,
+        cache_session,
+        files,
+        &merge_inputs,
+        scanned,
+        pre.naming,
+    )?;
     Ok(Prescanned {
         merge_inputs,
         dedup,
@@ -181,6 +195,7 @@ pub fn record_and_dedup<'link>(
     files: &[FileRef<'link>],
     merge_inputs: &[InputSectionId],
     scanned: ScannedSectionsAny<'link>,
+    naming: OrphanNaming,
 ) -> Result<PreDedup<'link>> {
     match scanned {
         ScannedSectionsAny::Small(scanned) => {
@@ -189,7 +204,11 @@ pub fn record_and_dedup<'link>(
                 SMALL_MERGE_SHARDS,
                 SMALL_MERGE_OFFSETS,
             >(
-                storage, files, merge_inputs, scans
+                storage,
+                files,
+                merge_inputs,
+                scans,
+                naming,
             )?))
         }
         ScannedSectionsAny::Large(scanned) => {
@@ -198,7 +217,11 @@ pub fn record_and_dedup<'link>(
                 LARGE_MERGE_SHARDS,
                 LARGE_MERGE_OFFSETS,
             >(
-                storage, files, merge_inputs, scans
+                storage,
+                files,
+                merge_inputs,
+                scans,
+                naming,
             )?))
         }
     }
@@ -420,6 +443,7 @@ fn dedup_frags<'link, const SHARDS: usize, const OFFSETS: usize>(
     files: &[FileRef<'link>],
     merge_inputs: &[InputSectionId],
     scans: DedupScans<'link, OFFSETS>,
+    naming: OrphanNaming,
 ) -> Result<PreDedupN<'link, OFFSETS>> {
     debug_assert_eq!(OFFSETS, SHARDS + 1);
     let DedupScans {
@@ -461,6 +485,9 @@ fn dedup_frags<'link, const SHARDS: usize, const OFFSETS: usize>(
                 let index = section.section().index();
                 let oname = match decompressed_debug_suffix(obj, index, raw_name) {
                     Some(suffix) => output_name(storage.retain([b".debug_", suffix].concat())),
+                    None if matches!(raw_name.get(1), Some(b's' | b'g')) => {
+                        bald_layout_bin_names::scripted_orphan_name(obj, raw_name, shdr, naming)
+                    }
                     None => output_name(raw_name),
                 };
                 let align = obj.section_geometry(index).1;
