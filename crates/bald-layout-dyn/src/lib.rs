@@ -128,8 +128,7 @@ struct RelrPolicy {
     size_hint: u64,
 }
 impl RelrPolicy {
-    /// GNU and LLD pack relative relocations when asked. This libc is only a candidate:
-    /// `build_requirements` adds GLIBC_ABI_DT_RELR only if it already needs a version there.
+    /// Opt-in RELR; GLIBC_ABI_DT_RELR needs another version to already require this libc.
     fn determine(
         dsos: &[bald_dynamic::SharedObject],
         pack_relative_relocs: bool,
@@ -243,6 +242,7 @@ pub fn build_dynamic_shape(
         false
     };
     let dynamic = if !auth_records
+        && got.authenticated().is_empty()
         && dsos.is_empty()
         && !opts.output.pie_loader
         && !opts.output.force_dynamic
@@ -327,6 +327,7 @@ pub fn build_dynamic_shape(
             && !opts.output.pie_loader
             && !opts.output.force_dynamic
             && !auth_records
+            && got.authenticated().is_empty()
         {
             DynamicMetadataState::Disabled(metadata.preemptible)
         } else {
@@ -490,8 +491,7 @@ pub fn build_dynamic_shape(
         got_sec,
     })
 }
-/// Place rebuilt `.eh_frame` and, with `hdr`, its search table and PT_GNU_EH_FRAME.
-/// `--no-eh-frame-hdr` keeps the frames without the table or its program header.
+/// Place frames, and with `hdr`, their search table and PT_GNU_EH_FRAME.
 pub fn attach_eh_frame(
     outsecs: &mut OutSecs,
     eh: &EhFrames,
