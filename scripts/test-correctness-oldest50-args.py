@@ -122,6 +122,49 @@ class Arguments(unittest.TestCase):
             result.setdefault(name,[]).append(Path(line[50:].strip()).name)
         return result
 
+    def test_f1059_lld_plugin_alias_artifacts_and_native_execution(self):
+        start=self.obj('native_start','.globl _start\n_start:call a;mov %eax,%edi;mov $60,%eax;syscall\n.section .note.GNU-stack,"",@progbits\n')
+        for thin in [False,True]:
+            for reference in [True,False]:
+                for alias in ['--plugin-opt=emit-asm','-plugin-opt=emit-asm']:
+                    folder=self.root/f'asm-{thin}-{reference}-{len(REPORT["cases"])}';folder.mkdir()
+                    objects=[]
+                    for name,code in [('a','extern int b(void);int a(void){return b()+1;}'),('b','int b(void){return 6;}')]:
+                        source=folder/(name+'.c');source.write_text(code)
+                        obj=source.with_suffix('.o')
+                        result=self.tool(['clang','-O2','-flto=thin' if thin else '-flto','-c',source,'-o',obj])
+                        self.assertEqual(result.returncode,0,result.stderr);objects.append(obj)
+                    result,out=self.link('ld.lld',objects,['-e','a',alias],reference=reference,label=str(folder/'out'))
+                    self.assertEqual(result.returncode,0,result.stderr)
+                    self.assertFalse(out.exists())
+                    assembly=sorted(folder.glob('out.lto*.s'))
+                    self.assertEqual([p.name for p in assembly],['out.lto.a.s','out.lto.b.s'] if thin else ['out.lto.s'])
+                    # Reference LLVM23 emits .prefalign, which host clang18
+                    # cannot assemble. Candidate assembly is reassembled and
+                    # executed; both emitted bitcode paths execute below.
+                    self.assertTrue(any('a:' in path.read_text() for path in assembly))
+                    if not reference:
+                        native=[]
+                        for index,path in enumerate(assembly):
+                            obj=folder/f'assembly{index}.o';result=self.tool(['clang','-c',path,'-o',obj]);self.assertEqual(result.returncode,0,result.stderr);native.append(obj)
+                        executable=self.good('ld.lld',[start,*native],reference=True,label=str(folder/'executable'))
+                        self.assertEqual(self.tool([executable]).returncode,7)
+                folder=self.root/f'llvm-{thin}-{reference}';folder.mkdir()
+                objects=[]
+                for name,code in [('a','extern int b(void);int a(void){return b()+1;}'),('b','int b(void){return 6;}')]:
+                    source=folder/(name+'.c');source.write_text(code);obj=source.with_suffix('.o')
+                    result=self.tool(['clang','-O2','-flto=thin' if thin else '-flto','-c',source,'-o',obj]);self.assertEqual(result.returncode,0,result.stderr);objects.append(obj)
+                bitcode=self.good('ld.lld',objects,['-r','--plugin-opt=emit-llvm'],reference=reference,label=str(folder/'bitcode'))
+                self.assertTrue(bitcode.read_bytes().startswith(b'BC\xc0\xde'))
+                executable=self.good('ld.lld',[start,bitcode],reference=True,label=str(folder/'executable'))
+                self.assertEqual(self.tool([executable]).returncode,7)
+                trace=folder/'trace.json'
+                self.good('ld.lld',[start,*objects],['--plugin-opt=time-trace='+str(trace)],reference=reference,label=str(folder/'traced'))
+                self.assertIsInstance(json.loads(trace.read_text())['traceEvents'],list)
+                if thin:
+                    self.good('ld.lld',objects,['--plugin-opt=thinlto-index-only','--plugin-opt=thinlto-emit-index-files'],reference=reference,label=str(folder/'index'))
+                    for obj in objects:self.assertTrue(Path(str(obj)+'.thinlto.bc').is_file())
+
     def test_f1060_cref_uses_map_sink_or_stdout(self):
         main=self.obj('main','.globl _start\n_start:call foo;mov $60,%eax;xor %edi,%edi;syscall\n.section .note.GNU-stack,"",@progbits\n')
         provider=self.obj('provider','.globl foo\nfoo:ret\n.section .note.GNU-stack,"",@progbits\n')

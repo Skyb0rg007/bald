@@ -11,6 +11,14 @@ pub fn handle<'a>(
     state: &mut ParseState<'_>,
     pe_gnu: bool,
 ) -> Result<bool> {
+    if state.common.lld
+        && !state.macho.ld64_syntax
+        && !pe_gnu
+        && (arg.starts_with("--plugin-opt") || arg.starts_with("-plugin-opt"))
+        && plugin_alias(arg, argv, state)?
+    {
+        return Ok(true);
+    }
     // In a PE emulation ld.lld's `--lto-CGO<n>` is lld-link's
     // `/opt:lldltocgo=<n>`, the code-generation level; ELF's LLVMgold has
     // no such setting, and refuses it below.
@@ -170,4 +178,35 @@ pub fn validate_thread_jobs(state: &ParseState<'_>) -> Result<()> {
         return Ok(());
     }
     anyhow::bail!("--thinlto-jobs: invalid job count: {value}")
+}
+
+/// ld.lld aliases name linker-owned artifacts rather than LLVMgold side effects.
+#[cold]
+fn plugin_alias<'a>(
+    arg: &str,
+    argv: &mut impl Iterator<Item = &'a str>,
+    state: &mut ParseState<'_>,
+) -> Result<bool> {
+    let option = if matches!(arg, "--plugin-opt" | "-plugin-opt") {
+        bald_args_values::required_value(argv, arg)?
+    } else if let Some(value) = arg
+        .strip_prefix("--plugin-opt=")
+        .or_else(|| arg.strip_prefix("-plugin-opt="))
+    {
+        value
+    } else {
+        return Ok(false);
+    };
+    if let Some(path) = option.strip_prefix("time-trace=") {
+        state.common.time_trace = (!path.is_empty()).then(|| path.into());
+        state.common.time_trace_on = state.common.time_trace.is_some();
+    } else {
+        let option = match option {
+            "emit-asm" => "bald-lld-emit-asm",
+            "thinlto-emit-index-files" => "bald-thinlto-emit-index-files",
+            other => other,
+        };
+        state.elf_link.push_plugin_option(option.to_owned(), true);
+    }
+    Ok(true)
 }
