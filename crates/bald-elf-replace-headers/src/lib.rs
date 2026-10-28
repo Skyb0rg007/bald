@@ -1,14 +1,26 @@
 //! The section header table after a re-placing patch, the non-loaded tables
 //! it points to, and the ELF header fields that name them.
 
-use crate::symtab::Symbols;
-use crate::tables::Tables;
 use bald_elf_replace_elf::{SECTION_SIZE, Section, Writes};
 use bald_elf_replace_image::Image;
 use bald_elf_replace_state::State;
 use bald_elf_types::{SHF_ALLOC, SHF_EXECINSTR, SHF_WRITE, SHN_LORESERVE, SHT_PROGBITS};
 
 pub const AREA_NAMES: [&[u8]; 3] = [b".bald.text", b".bald.rodata", b".bald.data"];
+
+/// Rebuilt symbol and string tables.
+pub struct Symbols {
+    pub symtab: Vec<u8>,
+    pub strtab: Vec<u8>,
+    pub first_global: u32,
+}
+
+/// Rebuilt loaded tables: address, file offset, size.
+pub struct Tables {
+    pub eh_frame: (u64, u64, u64),
+    pub eh_frame_hdr: (u64, u64, u64),
+    pub rela_dyn: Option<(u64, u64, u64)>,
+}
 
 pub struct Headers {
     pub build_id: Option<(u64, usize)>,
@@ -30,7 +42,23 @@ fn area_sections(image: &Image<'_>) -> [u32; 3] {
 /// The section index for a symbol at `address`.
 pub fn section_of<'a>(image: &'a Image<'_>, state: &'a State) -> impl Fn(u64) -> u32 + 'a {
     let areas = area_sections(image);
+    let original = image
+        .elf
+        .find(b".bald.eh_frame.orig")
+        .map(|i| (i as u32, image.elf.sections[i]))
+        .or_else(|| {
+            image
+                .elf
+                .find(b".eh_frame")
+                .map(|i| (image.elf.sections.len() as u32 + 3, image.elf.sections[i]))
+        });
     move |address| {
+        if let Some((index, section)) = original
+            && section.addr <= address
+            && address < section.addr + section.size
+        {
+            return index;
+        }
         for (n, area) in [state.code, state.rodata, state.data].iter().enumerate() {
             if area.vaddr <= address && address < area.end() {
                 return areas[n];
@@ -109,6 +137,14 @@ pub fn rewrite(
                 size: 0,
                 align,
                 ..Section::default()
+            });
+        }
+        if let Some(index) = image.elf.find(b".eh_frame") {
+            let name = names.len() as u32;
+            names.extend_from_slice(b".bald.eh_frame.orig\0");
+            sections.push(Section {
+                name,
+                ..image.elf.sections[index]
             });
         }
         let size = names.len() as u64;

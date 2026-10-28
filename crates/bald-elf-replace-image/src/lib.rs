@@ -5,8 +5,8 @@
 use bald_elf_replace_elf::{DYN_SIZE, Dyn, Elf, Rela, STV_DEFAULT, Symbol, string, u64_at};
 use bald_elf_types::{
     DT_NULL, DT_RELA, DT_RELACOUNT, DT_RELASZ, DT_RELR, ET_DYN, PT_DYNAMIC, PT_GNU_EH_FRAME,
-    PT_INTERP, PT_LOAD, PT_NULL, PT_TLS, R_X86_64_GLOB_DAT, R_X86_64_JUMP_SLOT, SHN_UNDEF,
-    SHT_DYNSYM, SHT_RELA, SHT_SYMTAB, STB_LOCAL,
+    PT_LOAD, PT_NULL, PT_TLS, R_X86_64_GLOB_DAT, R_X86_64_JUMP_SLOT, SHN_UNDEF, SHT_DYNSYM,
+    SHT_RELA, SHT_SYMTAB, STB_LOCAL,
 };
 use rustc_hash::{FxHashMap, FxHashSet};
 
@@ -16,6 +16,7 @@ pub struct Image<'a> {
     pub dynsym: Option<usize>,
     /// Position-independent: absolute addresses need dynamic relocations.
     pub pie: bool,
+    pub ibt: bool,
     pub dynamic: Option<Dynamic>,
 }
 
@@ -37,6 +38,8 @@ impl Dynamic {
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Import {
     pub index: u32,
+    pub address: u64,
+    pub plt: Option<u64>,
     /// A `GLOB_DAT` slot: the address a GOT load reads.
     pub got: Option<u64>,
     /// A `JUMP_SLOT` slot: the address a PLT entry jumps through.
@@ -48,7 +51,7 @@ impl<'a> Image<'a> {
         let elf = Elf::parse(data).ok_or("the output is not ELF64 little-endian")?;
         let symtab = (0..elf.sections.len()).find(|&i| elf.sections[i].kind == SHT_SYMTAB);
         let dynsym = (0..elf.sections.len()).find(|&i| elf.sections[i].kind == SHT_DYNSYM);
-        let pie = elf.header.kind == ET_DYN && elf.segments.iter().any(|s| s.kind == PT_INTERP);
+        let pie = elf.header.kind == ET_DYN;
         let dynamic = elf
             .segments
             .iter()
@@ -72,14 +75,33 @@ impl<'a> Image<'a> {
             })
             .map(|dynamic| dynamic.ok_or("the dynamic section is malformed"))
             .transpose()?;
-        if dynamic
-            .as_ref()
-            .is_some_and(|d| d.get(DT_RELR as u64).is_some())
-        {
-            return Err("RELR dynamic relocations are not re-placed".into());
+        if dynamic.as_ref().is_some_and(|d| {
+            d.get(DT_RELR as u64).is_some()
+                || d.get(0x6000000f).is_some()
+                || d.get(0x60000011).is_some()
+        }) {
+            return Err("packed dynamic relocations are not re-placed".into());
         }
+        let ibt = elf
+            .find(b".note.gnu.property")
+            .and_then(|i| {
+                bald_elf_types::parse_gnu_properties(
+                    elf.bytes(i)?,
+                    false,
+                    false,
+                    elf.sections[i].align,
+                    |_| true,
+                )
+                .ok()
+            })
+            .is_some_and(|properties| {
+                properties
+                    .iter()
+                    .any(|&(kind, value)| kind == 0xc0000002 && value & 1 != 0)
+            });
         Ok(Self {
             elf,
+            ibt,
             symtab,
             dynsym,
             pie,
@@ -162,6 +184,7 @@ impl<'a> Image<'a> {
                     name.to_vec(),
                     Import {
                         index,
+                        address: symbol.value,
                         ..Import::default()
                     },
                 );
@@ -180,7 +203,125 @@ impl<'a> Image<'a> {
                 _ => {}
             }
         }
+        // Match the image's self-contained PLT entries to their slots. In
+        // an IBT lazy PLT, jumping through the slot alone loses %r11's index.
+        let mut plt_slots = FxHashMap::default();
+        for name in [b".plt".as_slice(), b".plt.sec", b".plt.got"] {
+            let Some(index) = self.elf.find(name) else {
+                continue;
+            };
+            let section = self.elf.sections[index];
+            let Some(bytes) = self.elf.bytes(index) else {
+                continue;
+            };
+            for (i, entry) in bytes.chunks_exact(16).enumerate() {
+                let jump = if entry.starts_with(&[0xf3, 0x0f, 0x1e, 0xfa, 0x41, 0xbb]) {
+                    10
+                } else if entry.starts_with(&[0xf3, 0x0f, 0x1e, 0xfa, 0xff, 0x25]) {
+                    4
+                } else if entry.starts_with(&[0xff, 0x25]) {
+                    0
+                } else {
+                    continue;
+                };
+                if entry.get(jump..jump + 2) != Some(&[0xff, 0x25]) {
+                    continue;
+                }
+                let displacement =
+                    i32::from_le_bytes(entry[jump + 2..jump + 6].try_into().unwrap()) as i64;
+                let at = section.addr + i as u64 * 16;
+                let slot = at
+                    .wrapping_add((jump + 6) as u64)
+                    .wrapping_add(displacement as u64);
+                plt_slots.insert(slot, at);
+            }
+        }
+        for import in found.values_mut() {
+            import.plt = import
+                .plt_got
+                .or(import.got)
+                .and_then(|slot| plt_slots.get(&slot).copied());
+        }
         found
+    }
+
+    /// The version required by an imported dynamic-symbol index.
+    pub fn import_version(&self, index: u32) -> Result<Option<&'a [u8]>, String> {
+        let Some(table) = self.elf.find(b".gnu.version") else {
+            return Ok(None);
+        };
+        let versions = self.elf.bytes(table).ok_or("malformed symbol versions")?;
+        let version = bald_elf_replace_elf::u16_at(versions, index as usize * 2)
+            .ok_or("missing imported symbol version")?
+            & 0x7fff;
+        if version < 2 {
+            return Ok(None);
+        }
+        let table = self
+            .elf
+            .find(b".gnu.version_r")
+            .ok_or("missing required symbol versions")?;
+        let bytes = self
+            .elf
+            .bytes(table)
+            .ok_or("malformed required symbol versions")?;
+        let strings = self
+            .elf
+            .bytes(self.elf.sections[table].link as usize)
+            .ok_or("missing version strings")?;
+        let word = |at| bald_elf_replace_elf::u32_at(bytes, at).ok_or("truncated required version");
+        let mut at = 0;
+        for _ in 0..bytes.len() / 16 {
+            let count =
+                bald_elf_replace_elf::u16_at(bytes, at + 2).ok_or("truncated version count")?;
+            let mut aux = at
+                .checked_add(word(at + 8)? as usize)
+                .ok_or("version offset overflow")?;
+            for _ in 0..usize::from(count).min(bytes.len() / 16) {
+                let other = bald_elf_replace_elf::u16_at(bytes, aux + 6)
+                    .ok_or("truncated version auxiliary")?
+                    & 0x7fff;
+                if other == version {
+                    return string(strings, word(aux + 8)?)
+                        .map(Some)
+                        .ok_or_else(|| "bad required version name".into());
+                }
+                let next = word(aux + 12)? as usize;
+                if next == 0 {
+                    break;
+                }
+                aux = aux.checked_add(next).ok_or("version offset overflow")?;
+            }
+            let next = word(at + 12)? as usize;
+            if next == 0 {
+                break;
+            }
+            at = at.checked_add(next).ok_or("version offset overflow")?;
+        }
+        Err("imported symbol has no matching version requirement".into())
+    }
+
+    /// A patch cannot leave stale process properties or stack permissions.
+    pub fn check_metadata(&self, object: &Elf<'_>) -> Result<(), String> {
+        let output_note = self
+            .elf
+            .find(b".note.gnu.property")
+            .and_then(|i| self.elf.bytes(i));
+        let input_note = object
+            .find(b".note.gnu.property")
+            .and_then(|i| object.bytes(i));
+        if output_note != input_note {
+            return Err("changed GNU properties need a full link".into());
+        }
+        let stack = object.find(b".note.GNU-stack").map(|i| object.sections[i]);
+        let output = self.elf.segments.iter().find(|s| s.kind == 0x6474e551);
+        if let (Some(stack), Some(output)) = (stack, output)
+            && (stack.flags & bald_elf_types::SHF_EXECINSTR != 0)
+                == (output.flags & bald_elf_types::PF_X != 0)
+        {
+            return Ok(());
+        }
+        Err("changed stack policy needs a full link".into())
     }
 
     /// The names among `names` that `.dynsym` defines: the image exports them.

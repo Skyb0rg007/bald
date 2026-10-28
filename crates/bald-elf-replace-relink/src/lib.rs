@@ -22,6 +22,7 @@ pub struct Attempt {
     /// Why the in-place patch declined, for `--stats`.
     miss: FastRelinkMiss,
     stats: bool,
+    required: rustc_hash::FxHashSet<Vec<u8>>,
 }
 
 /// Add `verified` to the members the state knows unchanged; a member a
@@ -99,6 +100,9 @@ pub fn prepare(
     }
     if !matches!(elf.output_kind, OutputKind::Executable | OutputKind::Pie)
         || elf.script.script_sections.is_some()
+        || !elf.dynamic.wrap.is_empty()
+        || elf.dynamic.dynamic_list.is_some()
+        || elf.linking.export_dynamic
         || elf.optimization.emit_relocs
         || args.common.map_file.is_some()
         || args.common.icf != bald_args_common::IcfArg::None
@@ -107,12 +111,24 @@ pub fn prepare(
             "its output kind, script, map or ICF is not re-placed".into(),
         ));
     }
+    let mut required = rustc_hash::FxHashSet::default();
+    required.insert(args.common.entry_name().to_vec());
+    for name in args.common.init.iter().chain(elf.linking.fini.iter()) {
+        required.insert(name.as_bytes().to_vec());
+    }
+    for name in &elf.dynamic.undefined {
+        required.insert(name.as_bytes().to_vec());
+    }
+    for (_, name) in &elf.dynamic.defsym_aliases {
+        required.insert(name.as_bytes().to_vec());
+    }
     let attempt = |changes| Attempt {
         changes,
         gc: elf.layout.gc_sections,
         relax: elf.optimization.relax,
         miss: *miss,
         stats: args.common.stats,
+        required: required.clone(),
     };
     if churned {
         // A dependency file would list the cached link's inputs.
@@ -203,7 +219,9 @@ pub fn run(
     let shelf = unchanged::Shelf::new(loaded, &attempt.changes, state.as_ref());
     let parsed = bald_elf_replace_image::Image::parse(image)?;
     let named = changed.len();
-    let (changed, unused) = complete::complete(loaded, &parsed, state.as_ref(), changed, &shelf)?;
+    let (changed, mut unused) =
+        complete::complete(loaded, &parsed, state.as_ref(), changed, &shelf)?;
+    unused.retain(|name| !attempt.required.contains(name));
     timer.phase("replace-scan");
     if attempt.stats {
         let bytes: usize = changed.iter().map(|c| c.object.elf.data.len()).sum();
@@ -251,7 +269,7 @@ pub fn run(
             file.write_all_at(bytes, *offset)?;
             dirty.push(*offset as usize..*offset as usize + bytes.len());
         }
-        if let Some((at, len)) = patched.build_id {
+        if let Some((at, len)) = patched.build_id.filter(|_| loaded.bid_kind != 2) {
             // SAFETY: the staged output this process alone writes.
             let mut map = unsafe { memmap2::MmapMut::map_mut(&file) }?;
             let field = at as usize..at as usize + len;

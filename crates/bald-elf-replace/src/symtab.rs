@@ -1,20 +1,13 @@
 //! `.symtab` after a re-placing patch: the changed objects' old entries
 //! replaced by their current ones, locals before globals.
 
-use crate::headers;
-use crate::tables::Tables;
 use bald_elf_replace_elf::{STV_DEFAULT, Symbol, string};
+use bald_elf_replace_headers::{self as headers, Symbols, Tables};
 use bald_elf_replace_image::Image;
 use bald_elf_replace_object::Object;
 use bald_elf_replace_plan::{Old, Plan, Spans};
 use bald_elf_replace_state::State;
 use bald_elf_types::{STB_LOCAL, STT_FILE, STT_SECTION};
-
-pub struct Symbols {
-    pub symtab: Vec<u8>,
-    pub strtab: Vec<u8>,
-    pub first_global: u32,
-}
 
 pub fn rewrite(
     image: &Image<'_>,
@@ -49,10 +42,14 @@ pub fn rewrite(
         if replaced(symbol) {
             continue;
         }
+        let mut kept = *symbol;
+        if kept.in_section() {
+            kept.shndx = section_of(kept.value);
+        }
         if i < first_global {
-            locals.push(*symbol);
+            locals.push(kept);
         } else {
-            globals.push(*symbol);
+            globals.push(kept);
         }
     }
     for (k, (object, _)) in objects.iter().enumerate() {

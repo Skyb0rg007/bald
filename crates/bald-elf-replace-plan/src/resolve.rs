@@ -66,6 +66,22 @@ pub fn resolve(
                 if let Some(import) = import
                     && matches!(rela.kind, R_X86_64_PLT32 | R_X86_64_PC32)
                 {
+                    if rela.kind == R_X86_64_PC32
+                        && (!executable
+                            || !rela
+                                .offset
+                                .checked_sub(1)
+                                .and_then(|at| bytes.get(at as usize))
+                                .is_some_and(|opcode| matches!(*opcode, 0xe8 | 0xe9)))
+                    {
+                        return Err(
+                            "a non-call PC-relative import reference needs a full link".into()
+                        );
+                    }
+                    if let Some(address) = import.plt {
+                        target.address = address;
+                        continue;
+                    }
                     let stub = match stubs.get(&name) {
                         Some(&stub) => stub,
                         None => {
@@ -101,6 +117,7 @@ pub fn resolve(
                 {
                     let value = match import {
                         Some(import) => Slot::Import(import.index),
+                        None if target.absolute => Slot::Absolute(target.address),
                         None => Slot::Address(target.address),
                     };
                     let key = if object.symbols[index].binding() == STB_LOCAL {
@@ -155,7 +172,10 @@ fn symbol_target(
         ..Target::default()
     };
     if symbol.shndx == u32::from(SHN_ABS) {
-        return Ok(defined(symbol.value, symbol.size));
+        return Ok(Target {
+            absolute: true,
+            ..defined(symbol.value, symbol.size)
+        });
     }
     if symbol.shndx == u32::from(SHN_COMMON) {
         return Err("a changed object has common symbols".into());
@@ -181,14 +201,21 @@ fn symbol_target(
     // A global: the changed objects' own definitions first, then the image's.
     for defined_by in &plan.defined {
         if let Some(pinned) = defined_by.get(name) {
-            return Ok(defined(pinned.address, symbol.size));
+            return Ok(defined(pinned.address, pinned.size));
         }
     }
     if let Some(global) = image_globals.get(name) {
-        return Ok(defined(global.value, global.size));
+        if global.kind() == STT_GNU_IFUNC {
+            return Err("an image indirect function needs a full link".into());
+        }
+        return Ok(Target {
+            absolute: global.shndx == u32::from(SHN_ABS),
+            ..defined(global.value, global.size)
+        });
     }
     if let Some(import) = imports.get(name) {
         return Ok(Target {
+            address: import.address,
             got: import.got.or(import.plt_got),
             import: Some(import.index),
             ..Target::default()

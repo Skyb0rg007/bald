@@ -55,6 +55,9 @@ fn output<'n>(
             let index = (image.elf.find(name))
                 .ok_or_else(|| format!("the image has no {} to add to", lossy(name)))?;
             let section = image.elf.sections[index];
+            if section.flags & SHF_COMPRESSED != 0 {
+                return Err("compressed output debug sections need a full link".into());
+            }
             let end = section.offset + section.size;
             // Up to the next thing in the file.
             let next = (image.elf.sections.iter())

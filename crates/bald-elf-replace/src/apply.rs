@@ -10,7 +10,8 @@ use bald_elf_replace_plan::{Areas, Old, Plan, Slot};
 use bald_elf_replace_reloc::{Context, Dynamic};
 use bald_elf_replace_state::{Area, Name, State};
 use bald_elf_types::{
-    R_X86_64_64, R_X86_64_GLOB_DAT, R_X86_64_RELATIVE, SHF_ALLOC, SHF_EXECINSTR, SHT_NOBITS,
+    R_X86_64_64, R_X86_64_GLOB_DAT, R_X86_64_RELATIVE, SHF_ALLOC, SHF_EXECINSTR, SHF_WRITE,
+    SHT_NOBITS,
 };
 
 pub struct Applied {
@@ -123,6 +124,21 @@ pub fn apply(
                 if !object.relocations_of(i).is_empty() {
                     return Err("zero-filled data has relocations".into());
                 }
+                // Fresh patch storage and the image's memory-only BSS are
+                // already zero. Only a reused file-backed prefix can be stale.
+                let backed = image
+                    .elf
+                    .segments
+                    .iter()
+                    .find(|s| {
+                        s.kind == bald_elf_types::PT_LOAD
+                            && s.vaddr <= address
+                            && address < s.vaddr.saturating_add(s.filesz)
+                    })
+                    .map_or(0, |s| (s.vaddr + s.filesz - address).min(section.size));
+                let size =
+                    usize::try_from(backed).map_err(|_| "zero-filled section is too large")?;
+                put(writes, address, &vec![0; size])?;
                 continue;
             }
             let mut bytes = (object.elf.bytes(i))
@@ -145,8 +161,8 @@ pub fn apply(
                     &context,
                 )?;
                 if let Some(value) = applied {
-                    if executable {
-                        return Err("code would need a dynamic relocation".into());
+                    if section.flags & SHF_WRITE == 0 {
+                        return Err("a read-only section would need a dynamic relocation".into());
                     }
                     dynamics.push(dynamic(address + rela.offset, value));
                 }
@@ -162,6 +178,7 @@ pub fn apply(
                     dynamics.push(dynamic(at, Dynamic::Relative(value as i64)));
                 }
             }
+            Slot::Absolute(value) => put(writes, at, &value.to_le_bytes())?,
             Slot::Import(sym) => {
                 put(writes, at, &[0; 8])?;
                 dynamics.push(Rela {
@@ -182,9 +199,15 @@ pub fn apply(
         put(writes, at, &stub)?;
     }
     for &(at, to) in &plan.thunks {
-        let rel =
-            i32::try_from(to as i64 - (at as i64 + 5)).map_err(|_| "a thunk is out of range")?;
-        let mut thunk = vec![0xe9];
+        let prefix = if image.ibt { 4 } else { 0 };
+        let rel = i32::try_from(to as i64 - (at as i64 + prefix + 5))
+            .map_err(|_| "a thunk is out of range")?;
+        let mut thunk = if image.ibt {
+            vec![0xf3, 0x0f, 0x1e, 0xfa]
+        } else {
+            Vec::new()
+        };
+        thunk.push(0xe9);
         thunk.extend_from_slice(&rel.to_le_bytes());
         put(writes, at, &thunk)?;
     }
