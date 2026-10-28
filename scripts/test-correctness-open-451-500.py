@@ -349,6 +349,32 @@ class Cases(unittest.TestCase):
             output = self.link('pe', [obj, archive], ['-m', 'i386pep', '--shared', '--export-all-symbols'], reference=reference)
             self.assertNotIn(b'foo', self.pe(output)['exports'])
 
+    def test_f509_canonical_ifunc_agrees_for_direct_got_and_other_modules(self):
+        source = self.root / 'ifunc.c'
+        source.write_text('static int impl(void){return 42;} static void *res(void){return (void*)impl;} __attribute__((visibility("protected"))) int pifn(void) __attribute__((ifunc("res"))); void *direct_addr(void){return (void*)pifn;}')
+        self.run_tool(['clang-18', '-O2', '-fPIC', '-c', source, '-o', self.root / 'ifunc.o'])
+        got = self.assemble('got', '.text\n.globl got_addr\n.type got_addr,@function\ngot_addr: mov pifn@GOTPCREL(%rip),%rax\nret\n.section .note.GNU-stack,"",@progbits\n')
+        main = self.root / 'consumer.c'
+        main.write_text('extern int pifn(void); extern void *direct_addr(void), *got_addr(void); int main(void){return pifn()!=42 || (void*)pifn!=direct_addr() || (void*)pifn!=got_addr();}')
+        for reference in [False, True]:
+            library = self.link('elf', [self.root / 'ifunc.o', got], ['-shared'], reference=reference)
+            library.rename(self.root / 'libifunc.so')
+            output = self.root / 'consumer'
+            self.run_tool(['clang-18', '-fPIE', '-pie', main, '-L.', '-lifunc', '-Wl,-rpath,' + str(self.root), '-o', output])
+            self.assertEqual(self.run_tool([output], success=None).returncode, 0)
+
+    def test_f509_pie_exports_address_taken_ifunc_as_a_function(self):
+        library = self.root / 'caller.c'
+        library.write_text('int xif(void); void *other_addr(void){return (void*)xif;} int other_call(void){return xif();}')
+        self.run_tool(['clang-18', '-shared', '-fPIC', library, '-o', self.root / 'libcaller.so'])
+        source = self.root / 'ifunc-main.c'
+        source.write_text('static int impl(void){return 42;} static void *res(void){return (void*)impl;} int xif(void) __attribute__((ifunc("res"))); extern void *other_addr(void); extern int other_call(void); int main(void){void *volatile p=(void*)xif;return other_call()!=42 || p!=other_addr() || xif()!=42;}')
+        for reference in [False, True]:
+            tool = reference_lld('ld.lld') if reference else self.root / 'elf' / 'ld.lld'
+            output = self.root / 'ifunc-main'
+            self.run_tool(['clang-18', '--ld-path=' + str(tool), '-fPIE', '-pie', source, '-L.', '-lcaller', '-Wl,-rpath,' + str(self.root), '-o', output])
+            self.assertEqual(self.run_tool([output], success=None).returncode, 0)
+
 
 if __name__ == '__main__':
     unittest.main()

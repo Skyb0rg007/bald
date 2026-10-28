@@ -1,6 +1,5 @@
 //! What a file's relocations need from the link, as the scan collects it,
 //! and the shapes of demand most targets share.
-
 use crate::Site;
 use anyhow::Result;
 use bald_elf_types::SHF_WRITE;
@@ -9,11 +8,11 @@ use bald_input_types::{GlobalId, SectionRelocationId};
 use bald_layout_types::ImportKind;
 use bald_reloc_scan::{ScanResult, TlsForm, pic_error, readonly_word_import, tls_form};
 use std::mem::MaybeUninit;
-
 /// One file's demands, in relocation order.
 pub struct Demands {
     pub got: Vec<GotEntry>,
     pub ifunc_targets: Vec<GotTarget>,
+    pub canonical_ifuncs: Option<Box<Vec<GotTarget>>>,
     pub imports: Vec<(GlobalId, ImportKind)>,
     pub absolute: Vec<SectionRelocationId>,
     /// ppc64: a Power10 call goes through the PLT (`ScanResult::notoc_plt`).
@@ -24,19 +23,18 @@ pub struct Demands {
     pub relaxed_imports: Vec<GlobalId>,
     filter: ImportFilter,
 }
-
 impl Default for Demands {
     fn default() -> Self {
         Self::new()
     }
 }
-
 impl Demands {
     #[inline(always)]
     pub fn new() -> Self {
         Demands {
             got: Vec::new(),
             ifunc_targets: Vec::new(),
+            canonical_ifuncs: None,
             imports: Vec::new(),
             absolute: Vec::new(),
             notoc_plt: false,
@@ -45,33 +43,31 @@ impl Demands {
             filter: ImportFilter::off(),
         }
     }
-
-    /// Suppress repeated imports as they arrive, in a small direct-mapped
-    /// table: worth it where a file names the same import many times (an
-    /// x86-64 link against shared libraries). A collision only lets a
-    /// duplicate through; `finish` stays the exact deduplication.
+    /// Suppress repeated imports; collisions only let a duplicate through.
     #[inline(always)]
     pub fn filter_imports(&mut self) {
         self.filter.enable();
     }
-
-    /// Append another scan's demands, as if this scan had gone on to find
-    /// them.
     pub fn extend(&mut self, other: Demands) {
         self.got.extend(other.got);
         self.ifunc_targets.extend(other.ifunc_targets);
+        if let Some(targets) = other.canonical_ifuncs {
+            self.canonical_ifuncs
+                .get_or_insert_with(Default::default)
+                .extend(*targets);
+        }
         self.imports.extend(other.imports);
         self.absolute.extend(other.absolute);
         self.notoc_plt |= other.notoc_plt;
         self.toc_base |= other.toc_base;
         self.relaxed_imports.extend(other.relaxed_imports);
     }
-
     /// The file's result, with repeats dropped.
     pub fn finish(self) -> ScanResult {
         ScanResult {
             got: self.got,
             ifunc_targets: self.ifunc_targets,
+            canonical_ifuncs: self.canonical_ifuncs,
             imports: self.imports,
             absolute_sites: self.absolute,
             notoc_plt: self.notoc_plt,
@@ -80,7 +76,6 @@ impl Demands {
         }
         .deduped()
     }
-
     /// The loader binds `global` (a dynamic symbol) for a reference of
     /// `kind`.
     #[inline(always)]
@@ -94,7 +89,6 @@ impl Demands {
         }
         self.imports.push((global, kind));
     }
-
     /// `import`, for a global that may not be there.
     #[inline(always)]
     pub fn import_if(&mut self, global: Option<GlobalId>, kind: ImportKind) {
@@ -102,7 +96,6 @@ impl Demands {
             self.import(global, kind);
         }
     }
-
     /// A GOT slot, which the loader fills (an import of `kind`) when `bound`
     /// names a global.
     #[inline(always)]
@@ -110,7 +103,6 @@ impl Demands {
         self.got.push(entry);
         self.import_if(bound, kind);
     }
-
     /// A GOT slot holding the symbol's address, bound by the loader when
     /// the symbol is interposable.
     #[inline(always)]
@@ -121,7 +113,6 @@ impl Demands {
             ImportKind::Got,
         );
     }
-
     /// A tls_index pair, for a general-dynamic access kept as compiled.
     #[inline(always)]
     pub fn tls_index(&mut self, site: &Site<'_>) {
@@ -131,7 +122,6 @@ impl Demands {
             ImportKind::Tls,
         );
     }
-
     /// A GOT slot holding the thread-pointer offset (initial-exec).
     #[inline(always)]
     pub fn tp_offset(&mut self, site: &Site<'_>) {
@@ -141,14 +131,12 @@ impl Demands {
             ImportKind::Tls,
         );
     }
-
     /// A word-sized absolute address in data: base-relative in a PIC image,
     /// symbolic (bound by the loader) against an interposable symbol.
     #[inline(always)]
     pub fn absolute_word(&mut self, site: &Site<'_>) {
         self.import_if(site.interposable(), ImportKind::AbsRef);
     }
-
     /// `absolute_word`, in an executable that may also give an import a
     /// canonical PLT entry or a copy: a word in writable data stays a
     /// symbolic dynamic relocation, as in lld and GNU ld (so a pointer to a

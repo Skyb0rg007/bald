@@ -804,6 +804,7 @@ impl X86<'_> {
         // The IPLT already owns a loader-filled address slot for an IFUNC.
         // In PIC, every GOT reference must load that resolver result.
         if s.cx.common.has_ifuncs
+            && !s.cx.common.lld
             && (self.options.pie || s.shared())
             && ifunc_target(
                 obj,

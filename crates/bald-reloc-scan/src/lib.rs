@@ -26,6 +26,7 @@ pub fn target_of(gidx: Option<GlobalId>, target: InputSymbolId) -> GotTarget {
 pub struct ScanResult {
     pub got: Vec<GotEntry>,
     pub ifunc_targets: Vec<GotTarget>,
+    pub canonical_ifuncs: Option<Box<Vec<GotTarget>>>,
     pub imports: Vec<(GlobalId, ImportKind)>,
     /// Every absolute data relocation in this file's scanned sections.
     /// Collecting these here lets layout and both emission passes walk this
@@ -55,6 +56,9 @@ impl ScanResult {
         dedup(&mut self.got);
         dedup(&mut self.imports);
         dedup(&mut self.ifunc_targets);
+        if let Some(targets) = &mut self.canonical_ifuncs {
+            dedup(targets);
+        }
         dedup(&mut self.relaxed_imports);
         self
     }
@@ -836,4 +840,26 @@ pub fn dynamic_pc32(resolution: &Resolution, global: GlobalId) -> bool {
             ..
         }
     )
+}
+
+/// Direct addresses of locally bound x86-64 IFUNCs use a canonical IPLT in LLD.
+pub fn canonical_ifunc_address(machine: u16, kind: u32) -> bool {
+    use bald_elf_types::{
+        EM_X86_64, R_X86_64_8, R_X86_64_16, R_X86_64_32, R_X86_64_32S, R_X86_64_64,
+        R_X86_64_GOTOFF64, R_X86_64_PC8, R_X86_64_PC16, R_X86_64_PC32, R_X86_64_PC64,
+    };
+    machine == EM_X86_64
+        && matches!(
+            kind,
+            R_X86_64_64
+                | R_X86_64_PC32
+                | R_X86_64_PC64
+                | R_X86_64_GOTOFF64
+                | R_X86_64_32
+                | R_X86_64_32S
+                | R_X86_64_16
+                | R_X86_64_8
+                | R_X86_64_PC16
+                | R_X86_64_PC8
+        )
 }
