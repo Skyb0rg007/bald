@@ -92,6 +92,7 @@ pub fn update(
             rva: o.rva,
             file_off: o.file_off,
             has_raw: o.chars & IMAGE_SCN_CNT_UNINITIALIZED_DATA == 0,
+            initialized_size: None,
         })
         .collect();
     let mut modules = Vec::with_capacity(objects.len());

@@ -16,6 +16,7 @@ fn output_section(name: &[u8]) -> OutSec {
         rva: 0,
         file_off: 0,
         has_raw: false,
+        initialized_size: None,
     }
 }
 

@@ -85,6 +85,7 @@ fn apply_impl<const BATCH: bool>(
                     rva: 0,
                     file_off: 0,
                     has_raw: false,
+                    initialized_size: None,
                 });
                 prepared.out_index.insert(to, id);
                 prepared.original_sizes.push(0);
@@ -97,8 +98,16 @@ fn apply_impl<const BATCH: bool>(
             let section = &prepared.outsecs[source.index()];
             let (source_align, source_size, source_raw, source_chars) =
                 (section.align, section.size, section.has_raw, section.chars);
+            let source_initialized = section.raw_size();
             let target = &mut prepared.outsecs[destination.index()];
             let offset = align(target.size, source_align)?;
+            target.initialized_size = Some(target.raw_size().max(if source_initialized == 0 {
+                0
+            } else {
+                offset
+                    .checked_add(source_initialized)
+                    .context("merged initialized size overflows")?
+            }));
             target.size = offset
                 .checked_add(source_size)
                 .context("merged PE directory size overflows")?;
@@ -173,7 +182,10 @@ pub fn place_virtual(prepared: &mut Prepared<'_>) -> Result<()> {
     {
         let root = &prepared.outsecs[merged.target.index()];
         let (rva, file) = (root.rva, root.file_off);
+        let initialized = root.raw_size().saturating_sub(merged.offset);
         let source = &mut prepared.outsecs[id];
+        source.initialized_size = Some(initialized.min(source.size));
+        source.has_raw = initialized != 0;
         source.rva = rva
             .checked_add(merged.offset)
             .context("merged PE directory RVA overflows")?;
@@ -223,11 +235,13 @@ pub fn zero_storage(
             if !target.has_raw {
                 continue;
             }
-            let size = usize::try_from(section.size_of_raw_data.max(section.virtual_size))?;
+            let raw = target.raw_size();
+            let size = u64::from(section.size_of_raw_data.max(section.virtual_size))
+                .min(raw.saturating_sub(placement.off));
             let range = bald_pe_write_plan::output_range(
                 file.len(),
-                target.file_off + placement.off,
-                size,
+                target.file_off + placement.off.min(raw),
+                usize::try_from(size)?,
                 "merged zero storage",
             )?;
             file[range].fill(0);
@@ -239,8 +253,8 @@ pub fn zero_storage(
             for &(offset, size) in &prepared.common_spans {
                 let range = bald_pe_write_plan::output_range(
                     file.len(),
-                    section.file_off + offset,
-                    usize::try_from(size)?,
+                    section.file_off + offset.min(section.raw_size()),
+                    usize::try_from(size.min(section.raw_size().saturating_sub(offset)))?,
                     "merged common storage",
                 )?;
                 file[range].fill(0);

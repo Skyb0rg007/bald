@@ -70,8 +70,8 @@ pub fn place_sections(
         )?;
         section.rva = addresses[0];
         rva = end;
-        if section.has_raw {
-            let size = checked_align_up(section.size, prepared.file_align)?;
+        if section.raw_size() != 0 {
+            let size = checked_align_up(section.raw_size(), prepared.file_align)?;
             // Below a page the loader maps the file directly: raw offsets
             // must equal RVAs, including gaps left by zero-fill sections.
             if prepared.sect_align < 0x1000 {
@@ -165,6 +165,7 @@ pub fn append_base_relocations(
         rva,
         file_off: file_offset,
         has_raw: true,
+        initialized_size: None,
     });
     prepared.order.push(OutputSectionId::from_usize_unchecked(
         prepared.outsecs.len() - 1,

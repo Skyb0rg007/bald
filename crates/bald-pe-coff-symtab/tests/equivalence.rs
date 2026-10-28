@@ -63,6 +63,7 @@ fn compare(count: usize, seed: usize, retain_every: usize, flags: impl IntoItera
             rva: 0x1000,
             file_off: 0x200,
             has_raw: true,
+            initialized_size: None,
         },
         OutSec {
             name: b".debug_info".to_vec(),
@@ -72,6 +73,7 @@ fn compare(count: usize, seed: usize, retain_every: usize, flags: impl IntoItera
             rva: 0x20_0000,
             file_off: 0x400,
             has_raw: true,
+            initialized_size: None,
         },
     ];
     let mut groups = vec![Vec::new()];

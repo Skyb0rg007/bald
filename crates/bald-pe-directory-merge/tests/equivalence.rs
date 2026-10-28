@@ -60,6 +60,7 @@ fn fixture(count: usize, shape: &str) -> Prepared<'static> {
             rva: 0,
             file_off: 0,
             has_raw: true,
+            initialized_size: None,
         });
     }
     p.deferred_merges = match shape {

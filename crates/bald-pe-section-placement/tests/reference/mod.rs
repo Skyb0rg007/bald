@@ -88,6 +88,7 @@ pub(super) fn apply<'a>(objects: &'a [CoffObject<'a>], plan: &mut SectionPlan<'a
                 rva: 0,
                 file_off: 0,
                 has_raw: false,
+                initialized_size: None,
             });
             plan.out_index.insert(to, id);
             id

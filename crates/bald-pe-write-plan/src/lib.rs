@@ -708,6 +708,17 @@ pub struct OutSec {
     pub rva: u64,      // assigned by layout
     pub file_off: u64, // assigned by layout (0 for .bss)
     pub has_raw: bool, // any initialized data?
+    /// None means the entire section; merges retain the last initialized byte.
+    pub initialized_size: Option<u64>,
+}
+impl OutSec {
+    pub fn raw_size(&self) -> u64 {
+        if self.has_raw {
+            self.initialized_size.unwrap_or(self.size)
+        } else {
+            0
+        }
+    }
 }
 
 pub struct DebugPlan {

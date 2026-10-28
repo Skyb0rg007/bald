@@ -26,7 +26,7 @@ fn fill_code_padding(file: &mut [u8], prepared: &Prepared<'_>) -> Result<()> {
         if !section.has_raw || section.chars & IMAGE_SCN_CNT_CODE == 0 {
             continue;
         }
-        let width = usize::try_from(aligned_size(section.size, prepared.file_align)?)
+        let width = usize::try_from(aligned_size(section.raw_size(), prepared.file_align)?)
             .context("PE code-section size exceeds usize")?;
         let range = output_range(file.len(), section.file_off, width, "code section")?;
         if prepared.arm64 {

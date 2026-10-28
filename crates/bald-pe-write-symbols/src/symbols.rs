@@ -459,6 +459,7 @@ fn synthesize_runtime_list<'a>(
         target.size = base + source_size;
         target.align = target.align.max(source_align);
         target.has_raw = true;
+        target.initialized_size = None;
         for placements in &mut sections.placements {
             for placement in placements {
                 if !placement.dropped && placement.out.index() == source {
@@ -482,6 +483,7 @@ fn synthesize_runtime_list<'a>(
     output.align = output.align.max(width);
     output.chars |= IMAGE_SCN_CNT_INITIALIZED_DATA | IMAGE_SCN_MEM_READ | IMAGE_SCN_MEM_WRITE;
     output.has_raw = true;
+    output.initialized_size = None;
     defined.insert(symbol_name, ());
     Some(index)
 }
@@ -577,6 +579,7 @@ fn output_section(
         rva: 0,
         file_off: 0,
         has_raw,
+        initialized_size: None,
     });
     sections.out_index.insert(name, index);
     index

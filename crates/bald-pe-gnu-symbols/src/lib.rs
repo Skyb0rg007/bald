@@ -42,6 +42,7 @@ pub fn reserve(prepared: &mut Prepared<'_>, objects: &[CoffObject<'_>], opts: &P
         rva: 0,
         file_off: 0,
         has_raw: true,
+        initialized_size: None,
     });
     prepared.out_index.insert(b".idata", id);
     prepared.order.push(id);

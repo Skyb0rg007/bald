@@ -67,6 +67,7 @@ fn main() {
         rva: 0x1000,
         file_off: 0x200,
         has_raw: true,
+        initialized_size: None,
     }];
     // A fourth field selects a retain percentage for any source distribution.
     let retained = fields.get(3).map(|s| s.parse::<usize>().unwrap());

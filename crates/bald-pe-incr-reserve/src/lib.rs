@@ -67,5 +67,8 @@ pub fn reserve(
         let len = reserve_for(&outsec.name, hot[index], outsec.size, scale);
         prepared.reserves[index] = (start, len);
         outsec.size = start + len;
+        if outsec.has_raw {
+            outsec.initialized_size = None;
+        }
     }
 }

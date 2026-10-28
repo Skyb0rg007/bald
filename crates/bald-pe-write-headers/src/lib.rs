@@ -257,7 +257,7 @@ fn write_headers_inner(file: &mut [u8], inputs: &HeaderInputs<'_>) -> Diagnostic
                 outsecs.len()
             ))
         })?;
-        let aligned_size = checked_align_up(os.size, file_align, "section")?;
+        let aligned_size = checked_align_up(os.raw_size(), file_align, "section")?;
         let total = if os.chars & IMAGE_SCN_CNT_CODE != 0 {
             if base_of_code == 0 {
                 base_of_code = os.rva;
@@ -268,19 +268,24 @@ fn write_headers_inner(file: &mut [u8], inputs: &HeaderInputs<'_>) -> Diagnostic
         } else {
             &mut size_init
         };
+        let aggregate_size = if os.chars & IMAGE_SCN_CNT_UNINITIALIZED_DATA != 0 {
+            checked_align_up(os.size, file_align, "section")?
+        } else {
+            aligned_size
+        };
         *total = total
-            .checked_add(aligned_size)
+            .checked_add(aggregate_size)
             .ok_or_else(|| invariant("PE aggregate section size overflows u64"))?;
         encoded_sections.push(EncodedSection {
             output_index: index,
             virtual_size: u32_field(os.size, "section virtual size")?,
             rva: u32_field(os.rva, "section RVA")?,
-            raw_size: if os.has_raw {
+            raw_size: if os.raw_size() != 0 {
                 u32_field(aligned_size, "section raw size")?
             } else {
                 0
             },
-            file_offset: if os.has_raw {
+            file_offset: if os.raw_size() != 0 {
                 u32_field(os.file_off, "section file offset")?
             } else {
                 0
@@ -697,6 +702,7 @@ mod tests {
             rva: 0x1000,
             file_off: 0x200,
             has_raw: true,
+            initialized_size: None,
         }];
         let error = write_headers(
             &mut vec![0u8; 0x200],
@@ -717,6 +723,7 @@ mod tests {
                 rva: 0x1000,
                 file_off: 0x200,
                 has_raw: true,
+                initialized_size: None,
             })
             .collect();
         let error = write_headers(
