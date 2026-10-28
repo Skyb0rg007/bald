@@ -10,9 +10,18 @@ pub(super) fn plain_native_inputs<'link>(
     files: &[impl ExtractionInput<'link>],
     order: &bald_resolve_scan_order::ScanOrder,
 ) -> bool {
+    // Reject ordinary dependency-bearing DSOs before inspecting any eager
+    // symbol names. The certificate only helps self-contained libraries.
+    if files.iter().any(|file| {
+        !file.extraction_queries_complete()
+            || matches!(file.extraction_view(), ExtractionView::Dso(dso)
+                if dso.grouped || !dso.refs.is_empty() || !dso.needed.is_empty())
+    }) {
+        return false;
+    }
     let (mut cohort, mut last_eager) = (None, 0);
     for (index, file) in files.iter().enumerate() {
-        if !file.extraction_queries_complete() || file.rank() == 0 {
+        if file.rank() == 0 {
             return false;
         }
         match file.extraction_view() {
@@ -61,11 +70,7 @@ pub(super) fn plain_native_inputs<'link>(
                     return false;
                 }
             }
-            ExtractionView::Dso(dso) => {
-                if dso.grouped || !dso.refs.is_empty() || !dso.needed.is_empty() {
-                    return false;
-                }
-            }
+            ExtractionView::Dso(_) => {}
             ExtractionView::Summary { lazy: false, .. } => return false,
         }
     }
@@ -78,12 +83,20 @@ pub(super) fn plain_native_inputs<'link>(
 // or future/plugin-produced definitions. Certify only complete native ELF64LE
 // relocatables, retaining the conservative path for every other shape.
 fn plain_member(data: &[u8], syms: &[LazySym<'_>], meta: &[GsymMeta]) -> bool {
-    if syms.len() != meta.len()
-        || syms.iter().any(|symbol| match symbol {
-            LazySym::StrongDef(name) | LazySym::StrongUndef(name) => name.contains(&b'@'),
-            LazySym::Def(_) | LazySym::Common(_) | LazySym::WeakUndef(_) => true,
-        })
+    if syms.len() != meta.len() {
+        return false;
+    }
+    if meta
+        .first()
+        .is_some_and(|row| row.flags & GsymMeta::PLAIN_NATIVE_MEMBER != 0)
     {
+        return true;
+    }
+    // Pre-marker cached summaries retain the same complete cold certificate.
+    if syms.iter().any(|symbol| match symbol {
+        LazySym::StrongDef(name) | LazySym::StrongUndef(name) => name.contains(&b'@'),
+        LazySym::Def(_) | LazySym::Common(_) | LazySym::WeakUndef(_) => true,
+    }) {
         return false;
     }
     let Ok(view) = Elf64View::parse(data) else {
@@ -182,6 +195,10 @@ mod tests {
             &[LazySym::StrongDef(b"f")],
             &[metadata()]
         ));
+        let mut marked = metadata();
+        marked.flags = GsymMeta::PLAIN_NATIVE_MEMBER;
+        assert!(plain_member(&data, &[LazySym::StrongDef(b"f")], &[marked]));
+        assert!(!plain_member(&data, &[], &[marked]));
         assert!(plain_member(
             &data,
             &[LazySym::StrongUndef(b"f")],

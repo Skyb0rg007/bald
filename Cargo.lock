@@ -3874,12 +3874,14 @@ dependencies = [
  "bald-elf-types",
  "bald-elf64-view",
  "bald-error",
+ "bald-input-cache-format",
  "bald-input-elf32",
  "bald-input-name",
  "bald-input-storage",
  "bald-input-types",
  "bald-llvm-irsymtab",
  "bald-parallel-write",
+ "bytemuck",
 ]
 
 [[package]]
