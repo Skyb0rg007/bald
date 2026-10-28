@@ -444,11 +444,11 @@ pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
         }
     });
     let common = args.elf.linking.z_flags.common_page_size;
-    let page_size = args
-        .elf
-        .layout
-        .max_page_size
-        .unwrap_or_else(|| arch.default_max_page_size());
+    // GNU grows an implicit maximum; explicit maxima and LLD stay fixed.
+    let page_size = args.elf.layout.max_page_size.unwrap_or_else(|| {
+        arch.default_max_page_size()
+            .max(common.filter(|_| !args.elf.linking.ld_lld).unwrap_or(0))
+    });
     if !args.elf.linking.ld_lld
         && args.elf.layout.max_page_size.is_some()
         && let Some(common) = common.filter(|&common| common > page_size)

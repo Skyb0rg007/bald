@@ -117,6 +117,43 @@ class Elf(Audit):
         for out,_ in self.both([obj],['-z','common-page-size=0x1000','-z','max-page-size=0x10000']):
             self.assertTrue(all(p[7]==0x10000 for p in elf(out)['programs'] if p[0]==1))
 
+    def test_f571_explicit_valid_maximum_preserves_both_option_orders(self):
+        obj=self.obj('ordered-pages','.globl _start\n_start: ret\n.data\n.long 7\n')
+        for flavor in ['bald','ld.lld']:
+            for maximum in ([0x10000,0x20000] if flavor=='bald' else [0x1000,0x10000,0x20000]):
+                values=('common-page-size=0x10000',f'max-page-size={maximum:#x}')
+                for order in [values,values[::-1]]:
+                    for reference in [True,False]:
+                        result,out=self.link(flavor,[obj],['-z',order[0],'-z',order[1]],reference=reference)
+                        self.assertEqual(result.returncode,0,result.stderr)
+                        loads=[p for p in elf(out)['programs'] if p[0]==1]
+                        self.assertTrue(loads)
+                        self.assertTrue(all(p[7]==maximum for p in loads))
+
+    def test_f571_common_page_geometry_preserves_raw_and_script_policies(self):
+        obj=self.obj('page-controls','.globl _start\n_start: .quad _start\n.byte 0xaa\n.data\n.fill 32,1,0xbb\n')
+        script=self.root/'page-controls.ld'
+        for flavor in ['bald','ld.lld']:
+            for mode in ['raw','script']:
+                if mode=='raw':
+                    flags=['--oformat=binary']
+                else:
+                    script.write_text('SECTIONS { . = 0x10000; .text : { *(.text) } '
+                                      '.data : { LONG(CONSTANT(MAXPAGESIZE)); LONG(CONSTANT(COMMONPAGESIZE)); *(.data) } }')
+                    flags=['-T',script]
+                maxima=[[],['-z','max-page-size=0x20000']]
+                # The independent LLD implicit-COMMONPAGESIZE script issue is
+                # present in frozen0c95 too; keep this control explicitly valid.
+                if flavor=='ld.lld' and mode=='script': maxima=maxima[1:]
+                for maximum in maxima:
+                    expected=None
+                    for reference in [True,False]:
+                        result,out=self.link(flavor,[obj],[*flags,'-z','common-page-size=0x10000',*maximum],reference=reference)
+                        self.assertEqual(result.returncode,0,(flavor,mode,maximum,result.stderr))
+                        actual=out.read_bytes() if mode=='raw' else elf(out)['sections']['.data'][1]
+                        if reference: expected=actual
+                        self.assertEqual(actual,expected,(flavor,mode,maximum))
+
 if __name__=='__main__':
     Elf.binary=Path(sys.argv.pop(1)).resolve()
     unittest.main()
