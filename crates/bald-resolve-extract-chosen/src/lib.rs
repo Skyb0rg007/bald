@@ -190,7 +190,7 @@ impl Chosen<'_> {
     }
 
     /// Note that the regular input at `file` defines `entry`'s name
-    /// strongly after its first provider.
+    /// strongly, including before the first archive's COMMON provider.
     pub fn note_strong_definer(&mut self, entry: EntryRef<'_>, file: usize) {
         let first = self.strong_definers.entry(entry.key()).or_insert(file);
         *first = (*first).min(file);
@@ -216,6 +216,13 @@ impl Chosen<'_> {
             .is_some_and(|&definer| {
                 definer < member || order.key(definer, member) < order.key(upgrade, member)
             })
+    }
+
+    /// The archive map finds a regular strong definition already read.
+    pub fn strong_before(&self, order: &ScanOrder, entry: EntryRef<'_>, visit: Visit) -> bool {
+        self.strong_definers
+            .get(&entry.key())
+            .is_some_and(|&file| order.read(file) <= visit)
     }
 
     /// Note that `input`, inside a group, defines the name with table key
