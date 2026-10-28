@@ -409,13 +409,15 @@ pub fn layout(
     })
 }
 
+pub type RelroInput = (Option<(u64, u64)>, Option<(u64, u64, u64)>);
+
 /// Final replay mapping and RELRO calculation share the segment policy.
 pub fn finish(
     inputs: &bald_layout_script_state::PassInputs<'_>,
     outsecs: &mut [OutputSection],
     regions: &[bald_script_symbol_types::snapshots::Region],
     assigned_regions: &[Option<usize>],
-    relro: (Option<(u64, u64)>, Option<(u64, u64, u64)>),
+    relro: RelroInput,
 ) -> Result<Laid> {
     if !inputs.assign_addresses || inputs.relocatable {
         return Ok(Laid {
