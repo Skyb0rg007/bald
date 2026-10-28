@@ -775,7 +775,6 @@ pub fn finish_link_expanded<'link>(
             },
         },
     )?;
-    // Build compressed blobs before committing rewritten section geometry.
     let debug_blobs = if opts.sections.compress_debug == Default::default()
         && opts.sections.compress_sections.is_empty()
     {
@@ -818,7 +817,6 @@ pub fn finish_link_expanded<'link>(
         }
     }
     bald_pool_topology::TopologySnapshot::enter_output_placement();
-    // Phase 4: parallel copy + relocate into the output mmap.
     let write_workers = output::streaming_write_workers(
         layout.image.file_data_end,
         &layout.sections.merge_writes,

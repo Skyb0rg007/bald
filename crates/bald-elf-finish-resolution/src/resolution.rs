@@ -127,7 +127,6 @@ pub fn run<'link>(
         && resolve
             .script
             .is_some_and(bald_elf_script_constraints::present);
-    // GNU decides before collection; LLD considers only surviving inputs.
     if let Some(sections) = resolve.script {
         if let Some(first) = files.first() {
             bald_layout_bin_names::bind_linker_file(sections, first.origin.source(first.name));
@@ -289,7 +288,6 @@ pub fn run<'link>(
                     demangle: diagnostics.demangles(),
                 },
             );
-            // Mark directly; retained-closure validation formerly cost 44 ms versus 6 ms uncached.
             match gc_work {
                 GcWork::Ready(gc_pre)
                     if overlap_gc
