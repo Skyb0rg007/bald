@@ -132,15 +132,17 @@ pub fn collect_with_policy<'link>(
         .collect();
     let parsed = parsed.into_iter().collect::<Result<Vec<_>>>()?;
     let unsorted = (sections.iter().zip(&parsed))
-        .filter(|(_, (_, _, unsorted, _))| *unsorted)
+        .filter(|(_, (_, _, flags, _))| flags & 1 != 0)
         .map(|(&section, _)| section)
         .collect();
     let mut header = policy
         .header
         .then(Box::<bald_eh_frame_policy::HeaderPlanBuilder>::default);
+    let mut input = false;
     let parsed: Vec<_> = parsed
         .into_iter()
-        .map(|(recs, keys, _, proof)| {
+        .map(|(recs, keys, flags, proof)| {
+            input |= flags & 2 != 0;
             if let Some(proof) = proof {
                 header.as_mut().unwrap().append((*proof).finish());
             }
@@ -163,7 +165,7 @@ pub fn collect_with_policy<'link>(
         eh.size = 4;
     }
     eh.unsorted = unsorted;
-    eh.input = bald_eh_frame_policy::input(records, policy.lld);
+    eh.input = bald_eh_frame_policy::input(usize::from(input), policy.lld);
     if policy.header {
         bald_eh_frame_plan::plan(diagnostics, &mut eh, *header.unwrap())?;
     }
@@ -446,8 +448,7 @@ fn collect_serial<'link>(
 
 /// Parse one .eh_frame section into records, in input order. Pure: touches
 /// only this section, so sections can be parsed in parallel.
-/// The third field says the section's relocations were out of offset order
-/// (`EhFrames::unsorted`).
+/// Parsed flags retain unsorted relocations (bit 0) and input CFI before pruning (bit 1).
 fn parse_section<'link, const HEADER: bool>(
     files: &[FileRef<'link>],
     resolution: &Resolution<'link>,
@@ -457,20 +458,19 @@ fn parse_section<'link, const HEADER: bool>(
     policy: bald_eh_frame_policy::Policy,
 ) -> Result<Parsed<'link>> {
     let relas = obj.relas_for(section.section().index())?;
-    let parse = |relas, unsorted| {
-        parse_records::<HEADER>(
-            files, resolution, placements, section, relas, policy, unsorted,
-        )
+    let mut flags = 0;
+    let parse = |relas, flags: &mut u8| {
+        parse_records::<HEADER>(files, resolution, placements, section, relas, policy, flags)
     };
-    if let Some((recs, keys, proof)) = parse(relas, false)? {
-        return Ok((recs, keys, false, proof));
+    if let Some((recs, keys, proof)) = parse(relas, &mut flags)? {
+        return Ok((recs, keys, flags, proof));
     }
     let sorted = sorted_relas(obj, section.section().index())?;
-    let (recs, keys, proof) =
-        parse(&Relocations::Full(&sorted), true)?.context("sorted relocations read as unsorted")?;
-    Ok((recs, keys, true, proof))
+    flags = 1;
+    let (recs, keys, proof) = parse(&Relocations::Full(&sorted), &mut flags)?
+        .context("sorted relocations read as unsorted")?;
+    Ok((recs, keys, flags, proof))
 }
-
 type ParsedRecords<'link> = (
     Vec<Rec>,
     Vec<CieKey<'link>>,
@@ -479,10 +479,9 @@ type ParsedRecords<'link> = (
 type Parsed<'link> = (
     Vec<Rec>,
     Vec<CieKey<'link>>,
-    bool,
+    u8,
     Option<Box<bald_eh_frame_plan::Tracker>>,
 );
-
 // No-header inputs retain only one empty optional pointer beyond the old result.
 const _: () = assert!(std::mem::size_of::<ParsedRecords<'static>>() <= 56);
 const _: () = assert!(std::mem::size_of::<Parsed<'static>>() <= 64);
@@ -496,10 +495,11 @@ fn parse_records<'link, const HEADER: bool>(
     section: InputSectionId,
     relas: &Relocations<'_>,
     policy: bald_eh_frame_policy::Policy,
-    unsorted: bool,
+    flags: &mut u8,
 ) -> Result<Option<ParsedRecords<'link>>> {
     let obj = files[section.file().index()];
     let data = obj.section_bytes(section.section().index())?;
+    let unsorted = *flags & 1 != 0;
     let context = HEADER.then(|| {
         bald_eh_frame_plan::Context::new(
             files, resolution, placements, section, data, policy, unsorted,
@@ -733,6 +733,7 @@ fn parse_records<'link, const HEADER: bool>(
     {
         return Ok(None);
     }
+    *flags |= u8::from(!out.is_empty()) << 1;
     if dropped_fde && out.iter().all(|record| record.is_cie != 0) {
         out.clear();
         keys.clear();

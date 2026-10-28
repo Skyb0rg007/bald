@@ -154,15 +154,22 @@ class Plt(Audit):
             triple='i386-linux-gnu' if bits==32 else 'x86_64-linux-gnu'
             word=bits//8;ra=8 if bits==32 else 16;sp=4 if bits==32 else 7
             cie='.section .eh_frame,"a",@progbits\n.long 20,0\n.byte 1\n.asciz "zR"\n.uleb128 1\n.sleb128 -'+str(word)+'\n.byte '+str(ra)+'\n.uleb128 1\n.byte 0x1b,0xc,'+str(sp)+','+str(word)+','+str(0x80+ra)+',1,0,0\n.long 0\n'
-            fixtures=[('terminator','.section .eh_frame,"a",@progbits\n.long 0\n',False),('cie-only',cie,True),('collected','.section .text.dead,"ax",@progbits\ndead: .cfi_startproc\nret\n.cfi_endproc\n',True)]
+            fixtures=[('terminator','.section .eh_frame,"a",@progbits\n.long 0\n',False),('cie-only',cie,True),('collected','.section .text.dead,"ax",@progbits\ndead: .cfi_startproc\nret\n.cfi_endproc\n',True),('empty','.section .eh_frame,"a",@progbits\n',False),('collected-unsorted','.section .text.dead,"ax",@progbits\ndead: .cfi_startproc\nret\n.cfi_endproc\ndead2: .cfi_startproc\nret\n.cfi_endproc\n',True)]
             for name,source,available in fixtures:
                 extra=self.obj(name,source,target=triple)
-                for reference in [False,True]:
-                    result,out=self.link('bald',[obj,extra,lib],[*base,'--eh-frame-hdr','--gc-sections'],reference=reference)
-                    self.assertEqual(result.returncode,0,result.stderr.decode());image=elf(out)
-                    self.assertEqual(self.tool([out]).returncode,0)
-                    plt=image['sections']['.plt'][0][3]
-                    self.assertEqual(any(frame['start']==plt for frame in frames(image)),available,(bits,name,reference))
+                if name=='collected-unsorted':
+                    table,relocations=next(value for key,value in elf(extra)['sections'].items() if key in ['.rel.eh_frame','.rela.eh_frame'])
+                    width=table[9];self.assertGreaterEqual(len(relocations)//width,2)
+                    data=bytearray(extra.read_bytes())
+                    data[table[4]:table[4]+table[5]]=b''.join(reversed([relocations[at:at+width] for at in range(0,len(relocations),width)]))
+                    extra.write_bytes(data)
+                for header in [False,True]:
+                    for reference in [False,True]:
+                        result,out=self.link('bald',[obj,extra,lib],[*base,*(['--eh-frame-hdr'] if header else []),'--gc-sections'],reference=reference)
+                        self.assertEqual(result.returncode,0,result.stderr.decode());image=elf(out)
+                        self.assertEqual(self.tool([out]).returncode,0)
+                        plt=image['sections']['.plt'][0][3]
+                        self.assertEqual(any(frame['start']==plt for frame in frames(image)),available,(bits,name,header,reference))
             # Header marker reservation follows a real input CIE, with or without PLT.
             exit_='mov $1,%eax;xor %ebx,%ebx;int $0x80' if bits==32 else 'mov $60,%eax;xor %edi,%edi;syscall'
             noplt=self.obj('no-plt','.text\n.globl _start\n_start: '+exit_+'\n',target=triple)
