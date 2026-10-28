@@ -12,7 +12,7 @@ use bald_layout_assign_state::{
     PreparedSynthetic,
 };
 use bald_layout_bin_types::Bin;
-use bald_layout_builtin_segments::{BuiltinLayout, in_relro, is_relro};
+use bald_layout_builtin_segments::BuiltinLayout;
 use bald_layout_control::{LayoutControl, SeparateCode};
 use bald_layout_dyn::DynShape;
 use bald_layout_merge_types::{OutputSection, OutputSectionId};
@@ -377,7 +377,9 @@ fn ordered_layout(
             execute_only: opts.execute_only,
             extra_phdrs,
             headers_size: &|phnum| ehdr_size(arch) + phnum * phdr_size(arch),
-            relro: &|s| relro_enabled && is_relro(&s.name, s.flags, opts.now),
+            relro: &|s| {
+                relro_enabled && bald_layout_builtin_segments::in_relro_for(s, opts.now, opts.lld)
+            },
             dynamic,
         },
         outsecs,
@@ -578,7 +580,9 @@ pub fn prepare<'link>(
         && (replacing_script.is_some()
             || order.iter().any(|&id| {
                 let section = &outsecs[id];
-                section.flags & SHF_ALLOC != 0 && section.size > 0 && in_relro(section, opts.now)
+                section.flags & SHF_ALLOC != 0
+                    && section.size > 0
+                    && bald_layout_builtin_segments::in_relro_for(section, opts.now, opts.lld)
             }));
     let interp_phdr = bald_layout_script_types::interpreter_section(
         &outsecs,

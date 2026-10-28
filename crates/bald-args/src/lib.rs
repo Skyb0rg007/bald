@@ -258,6 +258,34 @@ fn parse_options<'arg, I: Iterator<Item = &'arg str> + Clone>(
         let long = pe_gnu.then(|| bald_args_pe_gnu::long_option(arg)).flatten();
         let arg = long.as_deref().unwrap_or(arg);
         pe_flags.gnu_option(arg);
+        if lld
+            && !pe_gnu
+            && matches!(
+                arg.split('=').next().unwrap_or(arg),
+                "--dynamic-list-data"
+                    | "--dynamic-list-cpp-new"
+                    | "--copy-dt-needed-entries"
+                    | "--add-needed"
+                    | "--enable-linker-version"
+                    | "--ld-generated-unwind-info"
+                    | "--no-ld-generated-unwind-info"
+                    | "--reduce-memory-overheads"
+                    | "--no-warn-rwx-segments"
+                    | "--warn-rwx-segments"
+                    | "--no-error-rwx-segments"
+                    | "--error-execstack"
+                    | "--no-warn-execstack"
+                    | "--no-print-map-discarded"
+                    | "-Bgroup"
+                    | "--accept-unknown-input-arch"
+                    | "--warn-constructors"
+                    | "--require-defined"
+                    | "--fix-cortex-a53-835769"
+                    | "-Ur"
+            )
+        {
+            bail!("unknown argument: {original_arg}");
+        }
         match bald_args_parse_a::handle(
             diagnostics,
             arg,
@@ -420,6 +448,12 @@ fn finalize_state(diagnostics: &Diagnostics, state: &mut ParseState<'_>) -> Resu
         bail!("unknown --orphan-handling mode: discard");
     }
     state.finish_output_format()?;
+    if state.common.relocatable {
+        // A partial link cannot consume a shared library, even after -Bdynamic.
+        for input in &mut state.input.inputs {
+            input.link_static = true;
+        }
+    }
     // A replacing script controls .eh_frame_hdr placement, as in GNU ld.
     if !state.elf_layout.eh_frame_hdr_explicit
         && (state.optimization.oformat.is_some()

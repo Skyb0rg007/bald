@@ -88,7 +88,13 @@ pub fn sort_init_priority(
                 };
                 contribs.sort_by(|&(a, pa), &(b, pb)| {
                     pa.cmp(&pb)
-                        .then_with(|| name(a).cmp(name(b)))
+                        .then_with(|| {
+                            if pa == init_priority(b".init_array", b".init_array", false) {
+                                std::cmp::Ordering::Equal
+                            } else {
+                                name(a).cmp(name(b))
+                            }
+                        })
                         .then_with(|| a.cmp(&b))
                 });
             }

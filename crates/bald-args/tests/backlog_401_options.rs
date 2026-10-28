@@ -99,3 +99,40 @@ fn lld_dynamic_lists_do_not_search_library_directories() {
         assert!(parsed("ld.lld", &[option, list.to_str().unwrap(), "a.o"]).is_ok());
     }
 }
+
+#[test]
+fn partial_links_search_static_libraries_even_after_bdynamic() {
+    for program in ["ld", "ld.lld"] {
+        let args = parsed(program, &["-r", "-Bdynamic", "-lx"]).unwrap();
+        assert!(args.common.inputs[0].link_static);
+    }
+}
+
+#[test]
+fn lld_refuses_gnu_only_switches() {
+    for option in [
+        "--dynamic-list-data",
+        "--dynamic-list-cpp-new",
+        "--copy-dt-needed-entries",
+        "--add-needed",
+        "--enable-linker-version",
+        "--ld-generated-unwind-info",
+        "--no-ld-generated-unwind-info",
+        "--reduce-memory-overheads",
+        "--no-warn-rwx-segments",
+        "--warn-rwx-segments",
+        "--no-error-rwx-segments",
+        "--error-execstack",
+        "--no-warn-execstack",
+        "--no-print-map-discarded",
+        "-Bgroup",
+        "--accept-unknown-input-arch",
+        "--warn-constructors",
+        "--require-defined=foo",
+        "--fix-cortex-a53-835769",
+        "-Ur",
+    ] {
+        let error = parsed("ld.lld", &[option, "a.o"]).err().unwrap();
+        assert!(error.contains("unknown argument"), "{option}: {error}");
+    }
+}

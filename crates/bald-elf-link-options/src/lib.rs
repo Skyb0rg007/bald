@@ -97,6 +97,9 @@ fn dynamic_linker<'a>(args: &'a LinkArgs<'_, '_>, arch: Arch, e_flags: u32) -> &
     if args.elf.layout.dynamic_linker_given || given.is_empty() {
         return given;
     }
+    if args.elf.linking.ld_lld {
+        return "";
+    }
     // EF_RISCV_FLOAT_ABI: soft, single, double (quad has no glibc port).
     let riscv = e_flags & 0x6;
     let loongarch = e_flags & bald_elf_loongarch::EF_LOONGARCH_ABI_MODIFIER_MASK;
@@ -367,6 +370,8 @@ pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
         && !args.common.entry_explicit
         && !args.common.entry_from_script
         && args.elf.dynamic.undefined.is_empty()
+        && args.common.init.is_none()
+        && args.elf.linking.fini.is_none()
         && !args.elf.linking.gc_keep_exported
     {
         anyhow::bail!("--gc-sections with -r requires a root specified by -e or -u");

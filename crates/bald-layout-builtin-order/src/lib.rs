@@ -16,7 +16,17 @@ pub fn key(s: &OutputSection, lld: bool) -> (u32, bool, u8) {
     {
         return (rank, nobits, tie);
     }
-    (s.rank, nobits, abi_tie_rank(&s.name, s.flags, lld))
+    let rank = if lld && s.flags & (SHF_ALLOC | SHF_WRITE) == SHF_ALLOC | SHF_WRITE {
+        match s.sh_type {
+            bald_elf_types::SHT_PREINIT_ARRAY => 31,
+            bald_elf_types::SHT_INIT_ARRAY => 32,
+            bald_elf_types::SHT_FINI_ARRAY => 33,
+            _ => s.rank,
+        }
+    } else {
+        s.rank
+    };
+    (rank, nobits, abi_tie_rank(&s.name, s.flags, lld))
 }
 
 /// The read-only unwind tables' order. GNU ld 2.44's default script lists

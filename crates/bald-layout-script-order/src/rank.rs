@@ -79,6 +79,7 @@ pub fn section_rank(name: &[u8], flags: u64, sh_type: u32) -> u32 {
                     b".preinit_array" => 31,
                     b".init_array" => 32,
                     b".fini_array" => 33,
+                    b".ctors" | b".dtors" | b".jcr" => 33,
                     b".dynamic" => 34,
                     b".data.rel.ro" | b".bss.rel.ro" => 34,
                     b".got" => 34, // writable in dynamic executables
