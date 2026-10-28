@@ -287,6 +287,41 @@ class MachoCases(unittest.TestCase):
             self.assertNotIn('_sfn',self.stabs(dropped))
             dropped=self.link([obj],['-non_global_symbols_no_strip_list','locals.txt','-x'],reference)
             self.assertNotIn('_sfn',macho(dropped)['symbols'])
+    def test_f596_input_and_synthetic_rename_order(self):
+        obj=self.obj('extern int ext; int *const cp=&ext; int d=7; int main(void){return *cp+d;}')
+        cases=[(['-rename_segment','__DATA','__MYD'],('__MYD','__data'),('__DATA_CONST','__const'),('__DATA_CONST','__got')),
+               (['-rename_segment','__DATA_CONST','__RO'],('__DATA','__data'),('__RO','__const'),('__RO','__got')),
+               (['-rename_section','__DATA','__const','__DATA','__cx'],('__DATA','__data'),('__DATA','__cx'),('__DATA_CONST','__got')),
+               (['-rename_segment','__DATA','__MYD','-rename_segment','__DATA_CONST','__RO'],('__MYD','__data'),('__RO','__const'),('__RO','__got'))]
+        for flags,*expected in cases:
+            for reference in [False,True]:
+                image=macho(self.link([obj],['-undefined','dynamic_lookup',*flags],reference))
+                for names in expected:self.assertIn(names,image['sections'])
+                bindings=self.run_cmd(['llvm-objdump','--macho','--chained-fixups',self.root/('ref' if reference else 'out')]).stdout
+                self.assertIn('_ext',bindings)
+        for flags in [['-rename_section','__DATA','__data','__DATA_CONST','__got']]:
+            for reference in [False,True]:self.link([obj],['-undefined','dynamic_lookup',*flags],reference,False)
+    def test_f596_renamed_pieces_merge_and_relocations_follow(self):
+        source=self.root/'rename.s';source.write_text('.text\n.globl _main\n_main: ret\n.data\n.globl _dd\n_dd: .long 8\n.section __DATA,__mydata\n.globl _md\n_md: .long 7\n.section CUSTOM,__custom\n.globl _custom\n_custom: .long 9\n.section __DATA,__ptr\n.globl _pointer\n_pointer: .quad _md\n.section __TEXT,__cstring,cstring_literals\n.globl _string\n_string: .asciz "rename"\n')
+        obj=source.with_suffix('.o');self.run_cmd(['clang-18','-target','arm64-apple-macos13','-c',source,'-o',obj])
+        for reference in [False,True]:
+            image=macho(self.link([obj],['-no_fixup_chains','-rename_section','__DATA','__mydata','__DATA','__data','-rename_segment','CUSTOM','__DATA','-rename_section','__TEXT','__cstring','__DATA','__cs'],reference))
+            section=image['sections'][('__DATA','__data')]
+            self.assertEqual(section[1],8)
+            for name,value in [('_dd',8),('_md',7)]:
+                offset=image['symbols'][name][3]-section[0]
+                self.assertEqual(struct.unpack_from('<I',section[3],offset)[0],value)
+            self.assertEqual(image['sections'][('__DATA','__custom')][3],struct.pack('<I',9))
+            pointer=image['sections'][('__DATA','__ptr')]
+            self.assertEqual(struct.unpack_from('<Q',pointer[3])[0]&((1<<36)-1),image['symbols']['_md'][3]&((1<<36)-1))
+            self.assertEqual(image['sections'][('__DATA','__cs')][3],b'rename\0')
+            self.assertNotIn(('__DATA','__mydata'),image['sections'])
+            self.assertNotIn(('CUSTOM','__data'),image['sections'])
+        # F596 explicitly permits retaining the header-segment rename refusal.
+        self.link([obj],['-rename_segment','__TEXT','MOVED'],False,False)
+        (self.root/'extra').write_bytes(b'END!')
+        output=self.link([obj],['--incremental','-rename_section','__DATA','__mydata','__DATA','__data','-sectcreate','__DATA','__mydata','extra','-no_fixup_chains'])
+        image=macho(output);self.assertEqual(image['sections'][('__DATA','__data')][3],struct.pack('<II',8,7)+b'END!')
     def test_f602_default_and_explicit_cstring_namespaces(self):
         source=self.root/'literals.s'
         source.write_text('.section __TEXT,__cstring,cstring_literals\n.globl _plain\n_plain: .asciz "same"\n.section __TEXT,__objc_classname,cstring_literals\n.globl _class\n_class: .asciz "same"\n.section __TEXT,__objc_methtype,cstring_literals\n.globl _type\n_type: .asciz "same"\n.subsections_via_symbols\n')

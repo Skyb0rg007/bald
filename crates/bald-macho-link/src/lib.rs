@@ -379,6 +379,7 @@ pub fn link<'link>(
         arch,
         cu_entry_count,
         got_const: opts.header.data_const != Some(false),
+        header: &opts.header,
         cu_lsda_count,
         personality_count: pers_names.len(),
         no_unwind_info: opts.no_compact_unwind,

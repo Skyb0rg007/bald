@@ -7375,6 +7375,7 @@ dependencies = [
  "bald-macho-core",
  "bald-macho-ids",
  "bald-macho-names",
+ "bald-macho-section-renames",
  "bald-macho-types",
  "bald-macho-unwind",
  "bald-symbol-pattern",
@@ -7419,6 +7420,7 @@ dependencies = [
  "bald-macho-atoms",
  "bald-macho-ids",
  "bald-macho-input",
+ "bald-macho-section-renames",
  "rustc-hash",
 ]
 
@@ -7616,6 +7618,7 @@ dependencies = [
  "bald-macho-live",
  "bald-macho-live-state",
  "bald-macho-names",
+ "bald-macho-section-renames",
  "bald-macho-symbol-plan",
  "bald-macho-types",
  "bald-macho-why-live",
@@ -7761,6 +7764,7 @@ version = "1.0.0"
 dependencies = [
  "anyhow",
  "bald-macho-core",
+ "rustc-hash",
 ]
 
 [[package]]

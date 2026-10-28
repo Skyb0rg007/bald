@@ -141,6 +141,7 @@ pub fn prepare<'link>(
     // Most symbols repeat a name: half the count bounds a large link's
     // distinct names without regrowing.
     let mut names = NameTable::with_capacity(total_symbols / 2);
+    let routing = bald_macho_section_renames::Routing::new(opts.header)?;
     let atom_options = atoms::AtomOptions {
         icf: opts.icf,
         flat_namespace: opts.flat_namespace && dylib,
@@ -157,6 +158,7 @@ pub fn prepare<'link>(
         incremental: opts.header.incremental,
         deduplicate_strings: opts.header.deduplicate_strings,
         separate_cstring_literals: opts.header.separate_cstring_literals,
+        routing: &routing,
     };
     let ((mut object_names, mut boundary_names), split) = rayon::join(
         || {
@@ -222,11 +224,13 @@ pub fn prepare<'link>(
     let mut bounded: Vec<(&str, &str)> = (boundary_names.iter())
         .filter_map(|&(_, name)| bald_macho_link_synthetics::boundaries::parse(name))
         .map(|(segment, section, _)| (segment, section))
-        .chain(
-            opts.sectcreate
-                .iter()
-                .map(|(segment, section, _)| (segment.as_str(), section.as_str())),
-        )
+        .chain(opts.sectcreate.iter().map(|(segment, section, _)| {
+            if routing.active() {
+                routing.input(segment, section)
+            } else {
+                (segment.as_str(), section.as_str())
+            }
+        }))
         .collect();
     if opts.header.init_offsets {
         bounded.push(("__TEXT", "__init_offsets"));
@@ -240,7 +244,7 @@ pub fn prepare<'link>(
         &folds,
         live.as_ref(),
         (opts.header.incremental, &bounded),
-        opts.header.separate_cstring_literals,
+        opts.header,
     )?;
     phase("macho-merge");
     let symbols::Plan {

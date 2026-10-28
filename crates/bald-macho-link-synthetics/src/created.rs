@@ -18,6 +18,7 @@ fn key(segment: &str, section: &str) -> u64 {
 pub(super) fn append(
     output: &mut Vec<OutSec>,
     requests: &[(String, String, Vec<u8>)],
+    routing: &bald_macho_section_renames::Routing,
 ) -> Result<Vec<(OutputSectionId, u64)>> {
     // Ordinary links do no indexing; many created sections get linear work.
     let mut indexed: Option<FxHashMap<u64, usize>> = (requests.len() > 8).then(|| {
@@ -29,8 +30,13 @@ pub(super) fn append(
     });
     let mut pieces = Vec::with_capacity(requests.len());
     for (segment, name, bytes) in requests {
+        let (segment, name) = if routing.active() {
+            routing.input(segment, name)
+        } else {
+            (segment.as_str(), name.as_str())
+        };
         let identity = key(segment, name);
-        let matches = |section: &OutSec| section.segname == *segment && section.sectname == *name;
+        let matches = |section: &OutSec| section.segname == segment && section.sectname == name;
         let existing = match &indexed {
             Some(indexed) => indexed.get(&identity).and_then(|&index| {
                 if matches(&output[index]) {
