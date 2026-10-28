@@ -315,7 +315,7 @@ pub fn build_dynamic_shape(
             DynamicMetadataState::Enabled(metadata)
         }
     };
-    // ppc64's PLT entries are never function addresses, so never base-relative, and ppc32's, x86-64's, AArch64's and RISC-V's are only when canonical (see the import classification).
+    // Only canonical PLT addresses slide with the image; ELFv2 uses a TOC-independent twin.
     let address_plts = bald_reloc::canonical_plts(opts.output.arch, dynamic.metadata());
     let base_relative_dynamic = dynamic
         .metadata()

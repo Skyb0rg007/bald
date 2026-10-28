@@ -705,6 +705,17 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
                         canonical = !dynamic.metadata.shared
                             && dynamic.metadata.canonical_plts.contains(&global_id);
                         if canonical || (!self.lld && dynamic.metadata.arch == Arch::X86_64) {
+                            let address = if canonical
+                                && matches!(dynamic.metadata.arch, Arch::Ppc64 | Arch::Ppc64Be)
+                            {
+                                // A function pointer may arrive with another module's TOC.
+                                address
+                                    + bald_elf_ppc64::plt_notoc_shift(
+                                        dynamic.metadata.plt_syms.len() as u64,
+                                    )
+                            } else {
+                                address
+                            };
                             global.value = SymbolValue::resolved(address);
                         }
                     } else if let Some(copy) = dynamic

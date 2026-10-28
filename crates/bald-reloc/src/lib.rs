@@ -31,7 +31,7 @@ pub struct BaseRelativeDynamic<'a> {
     pub copies: &'a [CopyRelocation],
 }
 /// The PLT entries that are their functions' addresses, for the targets
-/// whose other entries are not (none on ppc64, the canonical ones on ppc32,
+/// whose other entries are not (ELFv2 uses TOC-independent twins; ppc32,
 /// x86-64, AArch64 and RISC-V, where an executable's call-only imports, or
 /// ones only writable data points at, get plain entries).
 pub fn canonical_plts(
@@ -47,11 +47,18 @@ pub fn canonical_plts(
     }
 }
 /// Targets on which an executable's PLT entry is its function's address
-/// only when canonical (ppc64's never are).
+/// only when canonical. ELFv1 function descriptors are not code stubs.
 pub fn plain_plts(arch: Arch) -> bool {
     matches!(
         arch,
-        Arch::Ppc32 | Arch::X86_64 | Arch::X86 | Arch::S390x | Arch::Sparc64 | Arch::M68k
+        Arch::Ppc32
+            | Arch::Ppc64
+            | Arch::Ppc64Be
+            | Arch::X86_64
+            | Arch::X86
+            | Arch::S390x
+            | Arch::Sparc64
+            | Arch::M68k
     ) || arch.is_aarch64()
         || arch.is_loongarch()
         || arch.is_riscv()

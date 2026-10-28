@@ -163,9 +163,8 @@ const RISCV32: Dynamic = Dynamic {
 };
 
 /// SH-4's 16-bit instructions cannot hold an address, so its PLT entries
-/// carry two literal words after six instructions. It has no IFUNC (the
-/// scan refuses one) and no TLS descriptors. PLT0 is the PIC form's; an
-/// executable's is [`SH4_ABSOLUTE_PLT0_SIZE`].
+/// carry literal words after their instructions. GNU's lazy forms preserve
+/// the hidden return pointer in r2. SH has no IFUNC or TLS descriptors.
 const SH4: Dynamic = Dynamic {
     relative: sh4::R_SH_RELATIVE,
     glob_dat: sh4::R_SH_GLOB_DAT,
@@ -177,8 +176,8 @@ const SH4: Dynamic = Dynamic {
     tlsdesc: sh4::R_SH_NONE,
     dtpmod: sh4::R_SH_TLS_DTPMOD32,
     dtpoff: sh4::R_SH_TLS_DTPOFF32,
-    plt0_size: 20,
-    plt_entry_size: 20,
+    plt0_size: 28,
+    plt_entry_size: 28,
     ..BASE
 };
 
@@ -380,9 +379,8 @@ pub fn dtv_bias(arch: Arch) -> u64 {
 pub fn plt0_size(arch: Arch) -> u64 {
     dynamic(arch).plt0_size
 }
-/// SH-4's PLT0 in an executable, mold's: its literal is `.got.plt`'s
-/// absolute address, so it needs none of the PIC form's address arithmetic.
-pub const SH4_ABSOLUTE_PLT0_SIZE: u64 = 16;
+/// GNU SH-4 PLT0 preserves r2, the hidden struct-return pointer.
+pub const SH4_ABSOLUTE_PLT0_SIZE: u64 = 28;
 /// Size of one lazy PLT entry.
 pub const fn plt_entry_size(arch: Arch) -> u64 {
     dynamic(arch).plt_entry_size

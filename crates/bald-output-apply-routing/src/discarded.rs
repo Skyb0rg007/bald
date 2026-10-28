@@ -22,7 +22,11 @@ pub fn value(
     let section = job.section.section().index();
     if obj.sections[section].sh_flags & SHF_ALLOC != 0 {
         crate::discarded_target(obj, section, symbol, offset)?;
-        return Ok(addend as u64);
+        return Ok(if crate::opd_tombstone(obj, section) {
+            0
+        } else {
+            addend as u64
+        });
     }
     if let Some(twin) = crate::kept_twin(obj, layout, job, symbol) {
         return Ok(twin.wrapping_add_signed(addend));

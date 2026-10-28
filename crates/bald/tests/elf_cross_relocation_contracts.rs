@@ -298,7 +298,7 @@ fn m68k_runtime_weak_plt_literals_reach_the_entry() {
 
 #[test]
 fn sh4_runtime_weak_plt_literals_reach_the_entry() {
-    weak_plt_literal("sh4", "R_SH_PLT32", false, 20);
+    weak_plt_literal("sh4", "R_SH_PLT32", false, 28);
 }
 
 #[test]

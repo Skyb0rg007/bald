@@ -4,7 +4,7 @@ use bald_binary_write::{write_u32_le as write32, write_u64_le as write64};
 use bald_elf_types::Arch;
 use bald_input_types::GlobalId;
 use bald_layout_merge_types::{OutputSection, OutputSectionId};
-use bald_layout_types::{DynsymMap, PltSections};
+use bald_layout_types::{DynsymMap, GlobalSet, PltSections};
 use bald_output_plt::{
     PltSymbols, put_reloc, write_plt_aarch64, write_plt_arm, write_plt_i386, write_plt_loongarch,
     write_plt_m68k, write_plt_ppc32, write_plt_riscv64, write_plt_s390x, write_plt_sh4,
@@ -24,6 +24,7 @@ pub struct PltLayout<'a> {
     /// `-z mark-plt`: each x86-64 JUMP_SLOT's addend names its PLT entry.
     pub mark_plt: bool,
     pub ppc64_power10_stubs: bool,
+    pub canonical_plts: Option<&'a GlobalSet>,
 }
 
 #[derive(Clone, Copy)]
@@ -97,6 +98,7 @@ fn write_payloads(
         header_size: sections.header_size,
         got_addr: layout.got_addr,
         power10: layout.ppc64_power10_stubs,
+        canonical_plts: layout.canonical_plts,
     };
     match arch {
         Arch::Ppc64 => bald_output_plt_ppc64::write_plt::<bald_elf_ppc64::V2>(

@@ -666,7 +666,7 @@ pub fn prepare<'link>(
         bald_elf_section_contracts::validate_image_base(&outsecs, &order, requested_image_base)?;
     }
     let got_addr = got_sec.map(|section| outsecs[section].addr).unwrap_or(0);
-    let got_base = if matches!(arch, Arch::X86 | Arch::X86_64) {
+    let got_base = if matches!(arch, Arch::X86 | Arch::X86_64) || arch.is_sh4() {
         dyn_info
             .as_ref()
             .and_then(|d| {

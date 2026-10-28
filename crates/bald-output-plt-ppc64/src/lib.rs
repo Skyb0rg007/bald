@@ -20,7 +20,7 @@ use bald_elf_ppc64::{
 };
 use bald_input_types::GlobalId;
 use bald_layout_merge_types::OutputSection;
-use bald_layout_types::DynsymMap;
+use bald_layout_types::{DynsymMap, GlobalSet};
 
 pub mod v1;
 
@@ -95,6 +95,7 @@ pub struct PltSections<'a> {
     pub header_size: u64,
     pub got_addr: u64,
     pub power10: bool,
+    pub canonical_plts: Option<&'a GlobalSet>,
 }
 
 /// Write the PLT, its JUMP_SLOT relocations, and nothing into `.got.plt`.
@@ -111,6 +112,7 @@ pub fn write_plt<A: Abi>(
         header_size,
         got_addr,
         power10,
+        canonical_plts,
     } = sections;
     let base = plt.offset.get() as usize;
     let tail = plt.addr + PLT_TAIL;
@@ -152,7 +154,8 @@ pub fn write_plt<A: Abi>(
         let slot = got_plt.addr + 8 * (2 + i as u64);
         write_stub::<A>(out, base + stub as usize, plt.addr + stub, slot, toc, tail);
         let twin = stub + bald_elf_ppc64::plt_notoc_shift(symbols.len() as u64);
-        let legacy_tail = (!power10).then_some(plt.addr + header_size + 32 * symbols.len() as u64);
+        let legacy = !power10 || canonical_plts.is_some_and(|set| set.contains(&global));
+        let legacy_tail = legacy.then_some(plt.addr + header_size + 32 * symbols.len() as u64);
         write_notoc_stub::<A>(
             out,
             base + twin as usize,
@@ -162,7 +165,7 @@ pub fn write_plt<A: Abi>(
         );
         write_jump_slot(out, rela_plt, i as u64, slot, dynsym_map, global);
     }
-    if !power10 {
+    if !power10 || canonical_plts.is_some() {
         write_address_tail::<A>(
             out,
             base + (header_size + 32 * symbols.len() as u64) as usize,

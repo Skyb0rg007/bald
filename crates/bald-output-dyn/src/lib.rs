@@ -127,6 +127,11 @@ pub fn write_dynamic<'link>(
             },
             mark_plt: layout.mark_plt,
             ppc64_power10_stubs: layout.ppc64_power10_stubs,
+            canonical_plts: metadata
+                .canonical_plts
+                .iter()
+                .next()
+                .map(|_| &metadata.canonical_plts),
         },
     )?;
     let relocation_layout = relocs::RelocationLayout {

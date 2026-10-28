@@ -123,6 +123,7 @@ fn each_omitted_stream_preserves_all_backed_streams_on_every_architecture() {
                 got_addr: 0x30000,
                 mark_plt: false,
                 ppc64_power10_stubs: variant != 1,
+                canonical_plts: None,
             };
             let mut expected = vec![0xa5; 4096];
             write(&mut expected, arch, &sections, true, layout).unwrap();

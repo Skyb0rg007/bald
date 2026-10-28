@@ -130,7 +130,7 @@ pub fn configure_plt_relocations(
     section.set_generated_alignment(payload_alignment);
     section.size += u64::from(matches!(arch, Arch::Ppc64 | Arch::Ppc64Be))
         * (bald_elf_ppc64::plt_notoc_shift(plt_count)
-            + if protection.ppc64_power10_stubs {
+            + if protection.ppc64_power10_stubs && metadata.canonical_plts.iter().next().is_none() {
                 0
             } else {
                 32
