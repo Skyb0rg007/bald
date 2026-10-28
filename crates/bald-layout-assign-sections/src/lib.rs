@@ -218,6 +218,8 @@ pub fn prepare<'link>(
     }
     let pic = pie || shared;
     let default_base = match opts.arch {
+        Arch::X86_64 | Arch::Aarch64 | Arch::Aarch64Be if opts.lld && opts.headerless => 0x20_0000,
+        Arch::LoongArch64 if opts.lld && opts.headerless => 0x1_0000,
         Arch::X86 if opts.lld => BASE_ADDR,
         Arch::Riscv64 | Arch::Riscv64Be | Arch::Riscv32 | Arch::Riscv32Be => 0x1_0000,
         Arch::X86
@@ -637,6 +639,7 @@ pub fn prepare<'link>(
                 },
                 headers_apart,
                 ld_relro: opts.headerless
+                    && !opts.lld
                     && opts.relro
                     && bald_layout_builtin_segments::has_ld_relro(&outsecs, opts.now),
                 relro_enabled,
