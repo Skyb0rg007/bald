@@ -380,19 +380,27 @@ fn lto_preserve_set(
     for &root in roots {
         preserve.push(intern_lto_name(&mut names, root)?);
     }
+    let exported_patterns = request
+        .options
+        .exported_symbols
+        .as_deref()
+        .map(bald_symbol_pattern::bytes::PatternSet::new);
+    let unexported_patterns = request
+        .options
+        .unexported_symbols
+        .as_deref()
+        .map(bald_symbol_pattern::bytes::PatternSet::new);
     for module in &state.bitcode {
         for (name, flags) in &module.metadata(lto)?.symbols {
             if matches!(flags & 0x700, 0x400 | 0x500) {
                 continue;
             }
-            let exported = request.options.exported_symbols.as_ref().map_or(
+            let exported = exported_patterns.as_ref().map_or(
                 request.shared || request.options.bundle || request.options.export_dynamic,
-                |patterns| bald_macho_core::matches_compiled_pattern(name, patterns),
-            ) && !request
-                .options
-                .unexported_symbols
+                |patterns| patterns.matches(name),
+            ) && !unexported_patterns
                 .as_ref()
-                .is_some_and(|patterns| bald_macho_core::matches_compiled_pattern(name, patterns));
+                .is_some_and(|patterns| patterns.matches(name));
             if request.relocatable || (exported && !matches!(flags & 0x3800, 0x800 | 0x1000)) {
                 preserve.push(intern_lto_name(&mut names, name)?);
             }

@@ -101,6 +101,8 @@ pub fn live_atoms(
             })
             .collect();
     }
+    let exported = exported.map(bald_symbol_pattern::bytes::PatternSet::new);
+    let unexported = unexported.map(bald_symbol_pattern::bytes::PatternSet::new);
     let mut selected = vec![None; names.len()];
     for (&name, &definition) in globals {
         if let Def::Section { obj, sect, .. } = definition {
@@ -122,18 +124,12 @@ pub fn live_atoms(
                             bald_macho_ids::InputSymbolId::from_indices_unchecked(oi, si),
                         )) || (!symbol.is_private_ext()
                             && (keep_all_globals || exported.is_some())
-                            && exported.is_none_or(|p| {
-                                bald_macho_core::matches_compiled_pattern(
-                                    object.sym_name(symbol),
-                                    p,
-                                )
-                            })
-                            && unexported.is_none_or(|p| {
-                                !bald_macho_core::matches_compiled_pattern(
-                                    object.sym_name(symbol),
-                                    p,
-                                )
-                            })))
+                            && exported
+                                .as_ref()
+                                .is_none_or(|p| p.matches(object.sym_name(symbol)))
+                            && unexported
+                                .as_ref()
+                                .is_none_or(|p| !p.matches(object.sym_name(symbol)))))
                 });
                 if (held || old_keys.contains(&keys[oi][ai])) && !dropped.contains(&(oi, ai)) {
                     roots.push(AtomId::from_indices_unchecked(oi, ai));

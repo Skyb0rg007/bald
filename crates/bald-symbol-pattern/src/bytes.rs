@@ -59,6 +59,46 @@ impl AsRef<[u8]> for BytePattern {
     }
 }
 
+/// A borrowed index for one phase's repeated symbol-list lookups. Small lists
+/// keep their allocation-free linear path; large exact lists need one hash probe.
+pub struct PatternSet<'a> {
+    small: Option<&'a [BytePattern]>,
+    exact: rustc_hash::FxHashSet<&'a [u8]>,
+    globs: Vec<&'a BytePattern>,
+}
+impl<'a> PatternSet<'a> {
+    pub fn new(patterns: &'a [BytePattern]) -> Self {
+        if patterns.len() <= 8 {
+            return Self {
+                small: Some(patterns),
+                exact: Default::default(),
+                globs: Vec::new(),
+            };
+        }
+        let mut exact = rustc_hash::FxHashSet::default();
+        let mut globs = Vec::new();
+        for pattern in patterns {
+            if pattern.wildcard {
+                globs.push(pattern);
+            } else {
+                exact.insert(pattern.as_bytes());
+            }
+        }
+        Self {
+            small: None,
+            exact,
+            globs,
+        }
+    }
+    #[inline]
+    pub fn matches(&self, name: &[u8]) -> bool {
+        if let Some(patterns) = self.small {
+            return patterns.iter().any(|pattern| pattern.matches(name));
+        }
+        self.exact.contains(name) || self.globs.iter().any(|pattern| pattern.matches(name))
+    }
+}
+
 /// LLVM StringRef list padding: ASCII whitespace, including vertical tab.
 pub fn trim_list_space(mut bytes: &[u8]) -> &[u8] {
     let space = |byte: &u8| byte.is_ascii_whitespace() || *byte == 0x0b;

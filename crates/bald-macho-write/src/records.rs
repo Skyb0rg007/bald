@@ -10,13 +10,14 @@ use bald_macho_types::{
     REFERENCED_DYNAMICALLY, S_ATTR_PURE_INSTRUCTIONS,
 };
 
-use crate::{SymtabInputs, is_exported, output_section_number};
+use crate::{is_exported, output_section_number};
+use bald_macho_write_inputs::View;
 use rustc_hash::FxHashMap;
 
 use bald_macho_symtab_events::{Event, Name, symbol};
 
 pub(crate) fn per_object<'data, S: Send>(
-    input: &SymtabInputs<'data>,
+    input: &View<'_, 'data>,
     init: impl Fn() -> S + Sync + Send,
     events: impl Fn(&mut S, ObjectId, &'data MachoObject<'data>) -> Result<Vec<Event<'data>>>
     + Sync
@@ -33,7 +34,7 @@ pub(crate) fn per_object<'data, S: Send>(
 }
 
 pub(crate) fn debug_map<'data>(
-    input: &SymtabInputs<'data>,
+    input: &View<'_, 'data>,
     common_owners: &FxHashMap<NameId, usize>,
     oso_paths: &mut bald_macho_debug::OsoPathResolver,
     object_id: ObjectId,
@@ -53,7 +54,7 @@ pub(crate) fn debug_map<'data>(
 }
 
 fn forward_debug_map<'data>(
-    input: &SymtabInputs<'data>,
+    input: &View<'_, 'data>,
     object_id: ObjectId,
     object: &'data MachoObject<'data>,
 ) -> Result<Vec<Event<'data>>> {
@@ -140,7 +141,7 @@ fn forward_debug_map<'data>(
 }
 
 fn debug_object<'data>(
-    input: &SymtabInputs<'data>,
+    input: &View<'_, 'data>,
     common_owners: &FxHashMap<NameId, usize>,
     object_id: ObjectId,
     object: &'data MachoObject<'data>,
@@ -197,7 +198,7 @@ fn debug_object<'data>(
 }
 
 fn debug_section<'data>(
-    input: &SymtabInputs<'data>,
+    input: &View<'_, 'data>,
     object_id: ObjectId,
     object: &'data MachoObject<'data>,
     symbols: &[(InputSectionId, u64, SymbolId)],
@@ -249,7 +250,7 @@ fn debug_section<'data>(
 }
 
 pub(crate) fn local_symbols<'data>(
-    input: &SymtabInputs<'data>,
+    input: &View<'_, 'data>,
     object_id: ObjectId,
     object: &'data MachoObject<'data>,
 ) -> Result<Vec<Event<'data>>> {
@@ -266,8 +267,8 @@ pub(crate) fn local_symbols<'data>(
         {
             continue;
         }
-        if let Some((keep, patterns)) = input.local_symbols
-            && bald_macho_core::matches_compiled_pattern(name, patterns) != keep
+        if let Some((keep, patterns)) = &input.policy.local
+            && patterns.matches(name) != *keep
         {
             continue;
         }
@@ -325,7 +326,7 @@ pub(crate) fn local_symbols<'data>(
 
 /// Whether an external definition's merged visibility is hidden, as for a
 /// private extern or a weak name resolution found hidden.
-fn is_hidden(input: &SymtabInputs<'_>, object_id: ObjectId, symbol_index: usize) -> bool {
+fn is_hidden(input: &View<'_, '_>, object_id: ObjectId, symbol_index: usize) -> bool {
     let symbol = &input.objects[object_id.index()].symbols[symbol_index];
     if !symbol.is_weak_def() {
         return symbol.is_private_ext();
@@ -340,7 +341,7 @@ fn is_hidden(input: &SymtabInputs<'_>, object_id: ObjectId, symbol_index: usize)
 
 /// Whether resolution chose this copy of a weak definition.
 fn is_chosen(
-    input: &SymtabInputs<'_>,
+    input: &View<'_, '_>,
     object_id: ObjectId,
     symbol_index: usize,
     section_id: InputSectionId,
@@ -357,7 +358,7 @@ fn is_chosen(
 }
 
 pub(crate) fn defined_symbols<'data>(
-    input: &SymtabInputs<'data>,
+    input: &View<'_, 'data>,
     object_id: ObjectId,
     object: &'data MachoObject<'data>,
 ) -> Result<Vec<Event<'data>>> {
@@ -425,7 +426,7 @@ pub(crate) fn defined_symbols<'data>(
 }
 
 fn symbol_named<'data>(
-    input: &SymtabInputs<'data>,
+    input: &View<'_, 'data>,
     object_id: ObjectId,
     symbol_index: usize,
     n_type: u8,

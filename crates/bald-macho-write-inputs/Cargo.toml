@@ -1,0 +1,20 @@
+[package]
+name = "bald-macho-write-inputs"
+include.workspace = true
+license.workspace = true
+license-file.workspace = true
+description.workspace = true
+version = "1.0.0"
+edition.workspace = true
+
+[dependencies]
+rustc-hash.workspace = true
+bald-macho-link-synthetics = { path = "../bald-macho-link-synthetics" }
+bald-symbol-pattern = { path = "../bald-symbol-pattern" }
+bald-macho-core = { path = "../bald-macho-core" }
+bald-macho-ids = { path = "../bald-macho-ids" }
+bald-macho-input = { path = "../bald-macho-input" }
+bald-macho-names = { path = "../bald-macho-names" }
+
+[lints]
+workspace = true

@@ -80,6 +80,7 @@ fn invalid_link_order(obj: &ObjectFile<'_>, index: usize) -> anyhow::Error {
 }
 
 /// Where a script sends a section; ld's `/DISCARD/` takes its link-order sections too.
+#[inline(always)]
 pub fn script_placement<'a, const COMMON: bool>(
     script: Option<&'a bald_script_sections::Sections>,
     obj: &ObjectFile<'_>,

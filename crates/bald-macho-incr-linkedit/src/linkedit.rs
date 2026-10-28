@@ -302,7 +302,7 @@ pub fn rebuild(
                 .map(OutputSectionId::from_usize_unchecked)
         })
         .collect();
-    let input = bald_macho_write::SymtabInputs {
+    let input = bald_macho_write_inputs::SymtabInputs {
         out_secs: &mini.out_secs,
         sec_order: &sec_order,
         placements: &mini.placements,
@@ -389,16 +389,18 @@ pub fn rebuild(
             }
         }
     }
+    let exported_index = options
+        .exported
+        .map(bald_symbol_pattern::bytes::PatternSet::new);
+    let unexported_index = options
+        .unexported
+        .map(bald_symbol_pattern::bytes::PatternSet::new);
     for (name, mut symbol) in bald_macho_aliases::collect(
         options.aliases,
         |name| alias_targets.get(name).copied(),
         |name| {
-            options
-                .exported
-                .is_none_or(|p| bald_macho_core::matches_compiled_pattern(name, p))
-                && !options
-                    .unexported
-                    .is_some_and(|p| bald_macho_core::matches_compiled_pattern(name, p))
+            exported_index.as_ref().is_none_or(|p| p.matches(name))
+                && !unexported_index.as_ref().is_some_and(|p| p.matches(name))
         },
         options.discard_locals,
     ) {

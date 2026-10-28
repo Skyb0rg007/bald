@@ -2876,12 +2876,14 @@ dependencies = [
  "bald-input-rank",
  "bald-input-scan",
  "bald-input-script",
+ "bald-input-script-depth",
  "bald-input-storage",
  "bald-input-types",
  "bald-performance-policy",
  "bald-rayon",
  "bald-script-text",
  "bald-script-types",
+ "bald-stack-work",
  "tempfile",
 ]
 
@@ -3505,6 +3507,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-input-script-depth"
+version = "1.0.0"
+dependencies = [
+ "anyhow",
+ "rustc-hash",
+ "tempfile",
+]
+
+[[package]]
 name = "bald-input-snapshots"
 version = "1.0.0"
 dependencies = [
@@ -3586,6 +3597,7 @@ dependencies = [
  "bald-itanium-demangle-ast",
  "bald-itanium-demangle-modern",
  "bald-itanium-demangle-parse",
+ "bald-stack-work",
 ]
 
 [[package]]
@@ -3603,6 +3615,7 @@ version = "1.0.0"
 dependencies = [
  "bald-itanium-context",
  "bald-itanium-demangle-ast",
+ "bald-stack-work",
 ]
 
 [[package]]
@@ -6174,6 +6187,7 @@ dependencies = [
  "bald-macho-load-types",
  "bald-macho-names",
  "bald-rayon",
+ "bald-symbol-pattern",
  "rustc-hash",
 ]
 
@@ -6382,6 +6396,7 @@ dependencies = [
  "bald-macho-sign",
  "bald-macho-types",
  "bald-macho-write",
+ "bald-macho-write-inputs",
  "bald-rayon",
  "bald-sha256",
  "bald-symbol-pattern",
@@ -6668,6 +6683,7 @@ dependencies = [
  "bald-macho-linkedit",
  "bald-macho-types",
  "bald-macho-write",
+ "bald-macho-write-inputs",
  "bald-rayon",
  "bald-symbol-pattern",
  "rustc-hash",
@@ -7541,8 +7557,22 @@ dependencies = [
  "bald-macho-strtab",
  "bald-macho-symtab-events",
  "bald-macho-types",
+ "bald-macho-write-inputs",
  "bald-name-table",
  "bald-rayon",
+ "bald-symbol-pattern",
+ "rustc-hash",
+]
+
+[[package]]
+name = "bald-macho-write-inputs"
+version = "1.0.0"
+dependencies = [
+ "bald-macho-core",
+ "bald-macho-ids",
+ "bald-macho-input",
+ "bald-macho-link-synthetics",
+ "bald-macho-names",
  "bald-symbol-pattern",
  "rustc-hash",
 ]
@@ -13036,6 +13066,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-stack-work"
+version = "1.0.0"
+
+[[package]]
 name = "bald-subprocess"
 version = "1.0.0"
 dependencies = [
@@ -13051,6 +13085,7 @@ dependencies = [
  "bald-llvm-glob",
  "bald-locale-fnmatch",
  "memchr",
+ "rustc-hash",
 ]
 
 [[package]]

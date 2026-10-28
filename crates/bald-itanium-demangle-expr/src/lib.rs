@@ -21,15 +21,29 @@ pub fn parse_llvm(name: &[u8]) -> Option<(Tree<'_>, Id)> {
 }
 
 fn parse_mode(name: &[u8], llvm: bool) -> Option<(Tree<'_>, Id)> {
-    match parse_with(name, 1, llvm) {
+    match parse_attempt(name, llvm, false) {
         Ok(parsed) => Some(parsed),
-        Err(-1) => parse_with(name, 0, llvm).ok(),
+        Err(-2) => bald_stack_work::run(16 * 1024 * 1024, || parse_attempt(name, llvm, true))
+            .ok()?
+            .ok(),
         Err(_) => None,
     }
 }
 
+fn parse_attempt(name: &[u8], llvm: bool, deep: bool) -> Result<(Tree<'_>, Id), i8> {
+    match parse_with(name, 1, llvm, deep) {
+        Err(-1) => parse_with(name, 0, llvm, deep),
+        result => result,
+    }
+}
+
 /// One attempt; a failure reports whether `sr`'s new spelling was tried.
-fn parse_with(name: &[u8], unresolved_state: i8, llvm: bool) -> Result<(Tree<'_>, Id), i8> {
+fn parse_with(
+    name: &[u8],
+    unresolved_state: i8,
+    llvm: bool,
+    deep: bool,
+) -> Result<(Tree<'_>, Id), i8> {
     let hooks = Hooks {
         expression,
         expr_primary,
@@ -40,11 +54,18 @@ fn parse_with(name: &[u8], unresolved_state: i8, llvm: bool) -> Result<(Tree<'_>
         argument_decl: bald_itanium_demangle_modern::argument_decl,
     };
     let mut p = Parser::new(name, unresolved_state, hooks);
+    if deep {
+        p.budget.enlarge(2048);
+    }
     p.llvm = llvm;
     let root = root(&mut p);
     match root {
         Some(root) if p.pos == name.len() => Ok((p.tree, root)),
-        _ => Err(p.unresolved_state),
+        _ => Err(if p.budget.exhausted() {
+            -2
+        } else {
+            p.unresolved_state
+        }),
     }
 }
 
