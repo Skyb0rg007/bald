@@ -539,18 +539,7 @@ pub fn finish_link_expanded<'link>(
                 compress: compress.then_some(&scheme as &bald_output_rel_compress::Scheme<'_>),
                 transaction: output_transaction,
                 stack_note: args.elf.linking.ld_lld || opts.image.gnu_stack.is_some(),
-                symbols: bald_output_rel_metadata::SymbolOptions {
-                    elf32: arch.is_32bit(),
-                    lld: args.elf.linking.ld_lld,
-                    common_type: args.elf.linking.z_flags.common_type,
-                    unique_locals: args.elf.linking.z_flags.unique_locals,
-                    discard_locals: args.common.discard_locals
-                        || (args.common.strip_all
-                            && args.common.temporaries
-                                == bald_args_common::Temporaries::OutsideMerge),
-                    discard_temps: args.common.temporaries == bald_args_common::Temporaries::None,
-                    force_group_allocation: args.elf.script.force_group_allocation,
-                },
+                symbols: bald_elf_partial_policy::symbols(args, arch.is_32bit()),
                 script_symbols: script_symbols
                     .as_ref()
                     .map(bald_layout_script_relocatable::Symbols::view),
@@ -700,7 +689,7 @@ pub fn finish_link_expanded<'link>(
                 .map_or(0, |note| bald_gnu_properties::aarch64_features(&note.value)),
         )?;
     }
-    if args.elf.linking.z_flags.no_copy_reloc
+    if opts.dynamic.no_copy_reloc
         && layout
             .dynamic
             .info

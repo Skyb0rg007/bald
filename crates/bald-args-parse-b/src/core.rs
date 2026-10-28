@@ -224,11 +224,12 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
         "-t" | "--trace" => state.common.trace = state.common.trace.saturating_add(1),
         // ld64: name the symbol that pulled each archive member in.
         "-why_load" | "-whyload" => state.macho.why_load = true,
-        // ELF -Ur is -r: CONSTRUCTORS places no a.out constructor lists here.
+        // GNU -Ur also binds start/stop symbols within this partial output.
         "-r" | "--relocatable" | "-i" | "-Ur" => {
             if !state.common.lld && (state.common.shared || state.elf_layout.pie) {
                 bail!("-r and -shared/-pie may not be used together");
             }
+            state.elf_link.relocatable_constructors |= arg == "-Ur";
             state.common.relocatable = true;
             state.common.relocatable_seen = true;
         }

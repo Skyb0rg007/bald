@@ -328,6 +328,8 @@ pub struct ElfLinkState {
     pub fini: Option<String>,
     pub incremental: bool,
     pub force_common: bool,
+    /// GNU `-Ur`: bind encapsulation symbols inside the partial object.
+    pub relocatable_constructors: bool,
     pub fortran_common: Option<bool>,
     pub sort_common: bald_args_elf::SortCommon,
     pub inhibit_common: bool,
@@ -842,6 +844,7 @@ impl Default for ElfLinkState {
             fini: None,
             incremental: false,
             force_common: false,
+            relocatable_constructors: false,
             fortran_common: None,
             sort_common: bald_args_elf::SortCommon::None,
             inhibit_common: false,

@@ -53,6 +53,7 @@ def main():
             exe=[alias]
         else: exe=[refs/flavor if flavor!='ld' else '/usr/bin/ld']
         target = out/((('b-' if candidate else 'r-')+name))
+        target.unlink(missing_ok=True)
         command = [*exe, *values, '/out:'+str(target)] if flavor=='lld-link' else [*exe, *values, '-o',target]
         p = run(command, ok=ok, cwd=out)
         return target, p
@@ -99,6 +100,51 @@ def main():
             assert 'lto-start.obj' not in modules and 'lto-extra.obj' not in modules, modules
             assert image.name+'.lto.obj' in modules and '<lto:' not in modules, modules
         results.append('F694')
+    def compiler_link(cc, values, path, candidate):
+        aliases=out/'compiler-bald-ld';aliases.mkdir(exist_ok=True)
+        alias=aliases/'ld'
+        if not alias.exists():alias.symlink_to(bins/'bald-elf')
+        run([cc,*(['-B'+str(aliases)] if candidate else []),*values,'-o',path])
+    if test('F696'):
+        library=write('ifunc-library.c','extern int mfn(int); int library_call(void){return mfn(2);}')
+        main=write('ifunc-main.c','#include <stdio.h>\nstatic int impl(int x){return x*100;} static void *resolver(void){return (void*)impl;} int mfn(int) __attribute__((ifunc("resolver"))); int library_call(void); int (*volatile fp)(int)=mfn; int main(void){printf("%d %d\\n",library_call(),fp(1));}')
+        cc='powerpc64-linux-gnu-gcc'
+        run([cc,'-O2','-fPIC','-shared',library,'-o',out/'libifunc.so'])
+        for pie in [False,True]:
+            for candidate in [True,False]:
+                path=out/(('b-' if candidate else 'r-')+'ifunc'+str(pie))
+                compiler_link(cc,['-O2',*(['-fPIE','-pie'] if pie else ['-fno-pie','-no-pie']),main,'-L'+str(out),'-lifunc','-Wl,-z,now'],path,candidate)
+                for bind_now in [False,True]:
+                    command=['qemu-ppc64-static','-L','/usr/powerpc64-linux-gnu','-E','LD_LIBRARY_PATH='+str(out)]
+                    if bind_now:command+=['-E','LD_BIND_NOW=1']
+                    assert run([*command,path]).stdout==b'200 100\n'
+                symbols=run(['llvm-readelf','--dyn-syms',path]).stdout.decode()
+                assert any('IFUNC' in line and line.endswith(' mfn') for line in symbols.splitlines()),symbols
+        results.append('F696')
+    if test('F697'):
+        library=write('nocopy-library.c','int ld[4]={1,2,3,4}; int lf(int x){return x+ld[1];}')
+        main=write('nocopy-main.c','#include <stdio.h>\nextern int ld[4]; int lf(int); int main(void){ld[2]=7;printf("%d %d\\n",ld[2]+ld[3],lf(1));}')
+        for arch in ['powerpc','m68k','sh4']:
+            cc=arch+'-linux-gnu-gcc-13'
+            so=out/('libnocopy-'+arch+'.so');run([cc,'-O2','-fPIC','-shared',library,'-o',so])
+            obj=out/('nocopy-'+arch+'.o');run([cc,'-O2','-fno-pic','-c',main,'-o',obj])
+            for candidate in [True,False]:
+                path=out/(('b-' if candidate else 'r-')+'nocopy-'+arch)
+                compiler_link(cc,['-no-pie','-Wl,-z,nocopyreloc','-Wl,-z,now',obj,so],path,candidate)
+                assert run(['qemu-'+('ppc' if arch=='powerpc' else arch)+'-static','-L','/usr/'+arch+'-linux-gnu',path]).stdout==b'11 3\n'
+                relocs=run([arch+'-linux-gnu-readelf','-r',path]).stdout.decode()
+                if arch=='powerpc': assert 'R_PPC_ADDR16_HA' in relocs and 'R_PPC_ADDR16_LO' in relocs and 'R_PPC_COPY' not in relocs
+                else: assert '_COPY' in relocs
+        results.append('F697')
+    if test('F705'):
+        entry=asm('low-base','.globl _start\n_start: ret\n.data\n.long 42\n')
+        for option in ['-Ttext=0x1000','-Tdata=0x10','--section-start=.data=0x20']:
+            for candidate in [True,False]:
+                path,p=link('ld.lld',[option,entry],'low-base-'+option+'.out',candidate,False)
+                assert p.returncode and b'smaller than image base' in p.stderr and not path.exists(),p.stderr
+                link('ld.lld',['--image-base=0',option,entry],'low-base-explicit-'+option+'.out',candidate)
+                link('ld',[option,entry],'low-base-gnu-'+option+'.out',candidate)
+        results.append('F705')
     if test('F706'):
         source=write('wasm.c','void entry(void){}\n');obj=source.with_suffix('.o')
         run(['clang','--target=wasm32','-c',source,'-o',obj])
@@ -153,6 +199,50 @@ def main():
                 assert p.returncode and b'root' in p.stderr and not path.exists()
                 link('ld',['-r','--gc-sections',option,'present',obj],'gc-good'+option+'.o',candidate)
         results.append('F711')
+    if test('F712'):
+        cases=[('tls','.section .tt,"awT",@progbits\n.long 9\n','.section .tt,"aw",@progbits\n.long 9\n','incompatible section flags'),
+               ('type','.section .xx,"a",@0x6fffff00\n.quad 1\n','.section .xx,"a",@progbits\n.quad 2\n','section type mismatch'),
+               ('unknown','.section .xx,"a",@0x80000005\n.quad 1\n',None,'unknown section type')]
+        entry=asm('section-start','.globl _start\n_start: ret\n')
+        for name,left,right,diagnostic in cases:
+            objects=[]
+            for i,text in enumerate([left,right] if right else [left]):
+                source=write(name+str(i)+'.s',text);obj=source.with_suffix('.o');run(['as',source,'-o',obj]);objects.append(obj)
+            for mode in [[],['-r']]:
+                for candidate in [True,False]:
+                    path,p=link('ld.lld',[*mode,*objects,entry],name+str(bool(mode))+'.out',candidate,False)
+                    assert p.returncode and diagnostic.encode() in p.stderr and not path.exists(),p.stderr
+            if name=='tls':
+                for candidate in [True,False]:link('ld',['-r',*objects],'tls-gnu.o',candidate)
+        results.append('F712')
+    if test('F714'):
+        obj=asm('constructor-bounds','.section ms,"a",@progbits\n.long 1\n.text\n.quad __start_ms\n.quad __stop_ms\n')
+        for visibility in ['protected','hidden','default']:
+            for candidate in [True,False]:
+                path,_=link('ld',['-Ur','-z','start-stop-visibility='+visibility,obj],'constructor-bounds-'+visibility+'.o',candidate)
+                text=run(['llvm-readelf','-s',path]).stdout.decode()
+                for symbol,value in [('__start_ms',0),('__stop_ms',4)]:
+                    record=next(line for line in text.splitlines() if line.endswith(' '+symbol))
+                    fields=record.split(); assert int(fields[1],16)==value and fields[-2]!='UND',record
+                    assert visibility.upper() in record,record
+        results.append('F714')
+    if test('F715'):
+        note=asm('old-id','.section .note.gnu.build-id,"a",@note\n.balign 4\n.long 4,4,3\n.asciz "GNU"\n.long 0x12345678\n')
+        entry=asm('id-start','.globl _start\n_start: ret\n')
+        for flavor in ['ld','ld.lld']:
+            for mode in [[],['-r']]:
+                for build in [[],['--build-id'],['--build-id=none']]:
+                    for candidate in [True,False]:
+                        path,_=link(flavor,[*mode,*build,note,note,entry],'ids-'+flavor+str(len(mode))+str(build)+'.out',candidate)
+                        count=run(['llvm-readelf','-n',path]).stdout.count(b'Build ID:')
+                        expected=(2 if flavor=='ld' and mode else 0)+int(build==['--build-id'])
+                        assert count==expected,(flavor,mode,build,count,expected)
+        script=write('claim-id.ld','SECTIONS { .text : { *(.text*) } .keptnotes : { *(.note.gnu.build-id) } }')
+        for flavor in ['ld','ld.lld']:
+            for candidate in [True,False]:
+                path,_=link(flavor,['-T',script,note,note,entry],'ids-claimed-'+flavor,candidate)
+                assert run(['llvm-readelf','-n',path]).stdout.count(b'Build ID:')==0
+        results.append('F715')
     if test('F713'):
         obj=asm('markers','.section ms,"a",@progbits\n.long 1\n.text\n.quad __start_ms\n.quad __stop_ms\n')
         for flavor in ['ld','ld.lld']:

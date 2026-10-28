@@ -497,6 +497,14 @@ pub fn plan<'link>(
                 let info = (STB_GLOBAL << 4) | STT_OBJECT;
                 (info, g.visibility(), shndx, *offset, 0)
             }
+            Definition::LinkerDefined
+                if let Some(visibility) = options.constructor_bounds
+                    && let Some(record) = bald_output_rel_metadata::constructor_symbol(
+                        g, bin, &shndx_of, visibility,
+                    ) =>
+            {
+                record
+            }
             // Left for the final link to define: keep how it was referenced.
             Definition::LinkerDefined | Definition::DeferredUndef => (
                 ((if g.strong_reference().is_some() {

@@ -954,3 +954,30 @@ pub fn finish_merge_dedup<'link, const SHARDS: usize, const OFFSETS: usize>(
     }
     Ok((many_merge_frags, merge_writes.finish()))
 }
+
+/// Per file: which sections packing will place (not `DROPPED`).
+pub fn placed_sections(
+    files: &[FileRef<'_>],
+    discarded: &[Option<Vec<bool>>],
+    pre: &bald_layout_bin_classify::PreClass<'_>,
+) -> Vec<Vec<bool>> {
+    use rayon::prelude::*;
+    files
+        .par_iter()
+        .enumerate()
+        .map(|(fi, obj)| {
+            let mut placed = vec![false; obj.sections.len()];
+            let mask = discarded[fi].as_deref();
+            for (shndx, class) in pre.per_file[fi].active.iter() {
+                placed[shndx] = !mask.is_some_and(|mask| mask[shndx])
+                    && matches!(
+                        class,
+                        bald_layout_bin_classify::PreSec::Merge
+                            | bald_layout_bin_classify::PreSec::EhFrame
+                            | bald_layout_bin_classify::PreSec::Place(_)
+                    );
+            }
+            placed
+        })
+        .collect()
+}

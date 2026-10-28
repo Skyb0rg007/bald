@@ -109,6 +109,13 @@ pub(super) fn bin<'link, const COMMON: bool>(
             // Legacy -gz=zlib-gnu sections decompress at parse; their output
             // section carries the modern name (.zdebug_info → .debug_info),
             // since the contents are no longer in the ZLIB-header format.
+            if bald_elf_section_contracts::discard_build_id(
+                obj,
+                shndx,
+                relocatable && !opts.mode.lld(),
+            ) {
+                continue;
+            }
             let raw_name = obj.section_name(shdr);
             let in_name = match decompressed_debug_suffix(obj, shndx, raw_name) {
                 Some(suffix) => {

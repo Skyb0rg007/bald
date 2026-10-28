@@ -617,7 +617,8 @@ pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
             .z_flags
             .notext
             .unwrap_or(!args.elf.linking.ld_lld || matches!(arch, Arch::Sh4 | Arch::Sh4Be)),
-        no_copy_reloc: args.elf.linking.z_flags.no_copy_reloc,
+        no_copy_reloc: args.elf.linking.z_flags.no_copy_reloc
+            && (args.elf.linking.ld_lld || !matches!(arch, Arch::M68k | Arch::Sh4 | Arch::Sh4Be)),
         rodynamic: args.elf.linking.z_flags.rodynamic,
         relro: args.elf.layout.relro,
         now: args.elf.layout.now,

@@ -286,8 +286,8 @@ pub fn write_symbols<'link>(
                 // slot. Export its resolver too, so aliases and other modules
                 // obtain the same function address.
                 let pic_ifunc = resolver.is_some()
-                    && layout.pic
-                    && matches!(layout.arch, Arch::X86 | Arch::X86_64);
+                    && (layout.arch == Arch::Ppc64V1
+                        || layout.pic && matches!(layout.arch, Arch::X86 | Arch::X86_64));
                 let value = if let Some(resolver) = resolver.filter(|_| pic_ifunc) {
                     resolver
                 } else if sym.sym_type() == STT_TLS && sym.is_abs() {
@@ -313,8 +313,9 @@ pub fn write_symbols<'link>(
                 let mut info = g.defined_info(plain_binding(sym.st_info, layout.gnu_unique));
                 // An IFUNC this module binds itself exports the address its
                 // own references use — its `.iplt` stub, or ppc64 ELFv1's
-                // `.igot` descriptor — which another module must call as a
-                // function, not as a resolver.
+                // stub — which another module calls as a function. ELFv1
+                // exports the original resolver descriptor: copying an .igot
+                // descriptor during eager binding would copy unfilled words.
                 if resolver.is_some_and(|resolver| value != resolver) {
                     info = (info & 0xf0) | STT_FUNC;
                 }

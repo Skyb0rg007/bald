@@ -4,7 +4,7 @@ mod serial;
 use anyhow::Result;
 use bald_input_storage::LinkStorage;
 use bald_input_types::FileRef;
-use bald_layout_bin_classify::{PreClass, PreSec};
+use bald_layout_bin_classify::PreClass;
 use bald_layout_bin_merge_dedup::Prescanned;
 use bald_layout_bin_types::BinCore;
 use bald_layout_placement::Deletions;
@@ -92,6 +92,15 @@ pub fn bin_core<'link>(
     pre: Option<PreClass<'link>>,
     prescanned: Option<MergePreparation<'_, 'link>>,
 ) -> Result<BinCore<'link>> {
+    if opts.mode.lld() {
+        bald_elf_section_contracts::validate_lld(
+            files,
+            discarded,
+            opts.script,
+            opts.mode.relocatable(),
+            opts.keep_text_section_prefix,
+        )?;
+    }
     let total_sections: usize = files.iter().map(|object| object.sections.len()).sum();
     let parallel = bald_performance_policy::merge::PRODUCTION.parallel_bin(total_sections);
     // `--unique`, with a pattern or bare, is a serial-walk policy: the parallel packer names chunks by output name alone.
@@ -100,7 +109,7 @@ pub fn bin_core<'link>(
         match (prescanned, pre) {
             (Some(MergePreparation::Deduplicated(mut ps, Some(gc))), Some(pre)) => {
                 // GC only reads dropped identity (classification, discard mask, property/attributes), so it runs beside packing.
-                let placed = placed_sections(files, discarded, &pre);
+                let placed = bald_layout_bin_merge_finish::placed_sections(files, discarded, &pre);
                 let context = bald_layout_bin_merge_finish::MergeDedupContext {
                     storage,
                     files,
@@ -209,25 +218,4 @@ pub fn bin_core<'link>(
         bald_layout_zero_to_bss::split_nobits(&mut core, files, deletions);
     }
     Ok(core)
-}
-/// Per file: which sections packing will place (not `DROPPED`).
-fn placed_sections(
-    files: &[FileRef<'_>],
-    discarded: &[Option<Vec<bool>>],
-    pre: &PreClass<'_>,
-) -> Vec<Vec<bool>> {
-    use rayon::prelude::*;
-    files
-        .par_iter()
-        .enumerate()
-        .map(|(fi, obj)| {
-            let mut placed = vec![false; obj.sections.len()];
-            let mask = discarded[fi].as_deref();
-            for (shndx, class) in pre.per_file[fi].active.iter() {
-                placed[shndx] = !mask.is_some_and(|mask| mask[shndx])
-                    && matches!(class, PreSec::Merge | PreSec::EhFrame | PreSec::Place(_));
-            }
-            placed
-        })
-        .collect()
 }

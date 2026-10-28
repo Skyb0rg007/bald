@@ -28,22 +28,11 @@ use bald_layout_bin_chunks::{Chunk, Chunks, PackedClass, SecClass};
 /// objects with thousands of orphan/custom sections must not turn the two
 /// per-file classification passes into quadratic name walks, however.
 const HASHED_NAME_LOOKUP_THRESHOLD: usize = 32;
-/// A zero-length ARM code section contributes no EHABI coverage.
-#[inline(always)]
-pub fn empty_arm_exidx(obj: &ObjectFile<'_>, index: usize) -> bool {
-    let section = &obj.sections[index];
-    section.sh_type == 0x7000_0001
-        && obj.e_machine == bald_elf_types::EM_ARM
-        && obj
-            .sections
-            .get(section.sh_link as usize)
-            .is_some_and(|code| code.sh_size == 0)
-}
-
 /// Metadata omitted from final output without consulting section names.
 #[inline(always)]
 pub fn dropped_final_metadata(obj: &ObjectFile<'_>, index: usize, lld: bool) -> Result<bool> {
-    Ok(empty_arm_exidx(obj, index) || excluded_link_order(obj, index, lld)?)
+    Ok(bald_elf_section_contracts::empty_arm_exidx(obj, index)
+        || excluded_link_order(obj, index, lld)?)
 }
 
 /// A final link cannot retain metadata whose SHF_EXCLUDE anchor is removed.
@@ -395,7 +384,8 @@ fn prepass_file_impl<'link, const COMMON: bool>(
         // These types are never placed, and their names are deliberately
         // left lazy by the parser. Test the structural verdict before asking
         // for a name; `.rela.*` alone mirrors ~12 MB of mangled names on W8.
-        if !obj.sec_class[shndx].named() || empty_arm_exidx(obj, shndx) {
+        if !obj.sec_class[shndx].named() || bald_elf_section_contracts::empty_arm_exidx(obj, shndx)
+        {
             continue;
         }
         if comdat_mask.is_some_and(|m| m[shndx]) {
@@ -408,7 +398,9 @@ fn prepass_file_impl<'link, const COMMON: bool>(
             }
             continue;
         }
-        if excluded_link_order(obj, shndx, naming.lld)? {
+        if excluded_link_order(obj, shndx, naming.lld)?
+            || bald_elf_section_contracts::discard_build_id(obj, shndx, false)
+        {
             continue;
         }
         let Some(in_name) = classified_name(
@@ -759,7 +751,9 @@ fn classify_file_impl<'link, const COMMON: bool>(
     let mut warning_secs: Vec<(SectionId, LinkWarning<'link>)> = Vec::new();
     let mut chunk_lookup = ChunkLookup::default();
     for (shndx, shdr) in obj.sections.iter().enumerate() {
-        if name_irrelevant_type(shdr.sh_type) || empty_arm_exidx(obj, shndx) {
+        if name_irrelevant_type(shdr.sh_type)
+            || bald_elf_section_contracts::empty_arm_exidx(obj, shndx)
+        {
             continue;
         }
         if comdat_mask.is_some_and(|m| m[shndx]) {
@@ -768,7 +762,9 @@ fn classify_file_impl<'link, const COMMON: bool>(
             }
             continue;
         }
-        if excluded_link_order(obj, shndx, naming.lld)? {
+        if excluded_link_order(obj, shndx, naming.lld)?
+            || bald_elf_section_contracts::discard_build_id(obj, shndx, false)
+        {
             continue;
         }
         let Some(in_name) = classified_name(

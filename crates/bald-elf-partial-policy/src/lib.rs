@@ -59,3 +59,29 @@ pub fn validate_gc_roots(
     }
     Ok(())
 }
+
+/// Symbol binding and retention requested by the partial-link command line.
+pub fn symbols(
+    args: &bald_args_elf::LinkArgs<'_, '_>,
+    elf32: bool,
+) -> bald_output_rel_metadata::SymbolOptions {
+    bald_output_rel_metadata::SymbolOptions {
+        constructor_bounds: args.elf.linking.relocatable_constructors.then_some(
+            args.elf
+                .linking
+                .z_flags
+                .symbols
+                .start_stop_visibility
+                .unwrap_or(3),
+        ),
+        elf32,
+        lld: args.elf.linking.ld_lld,
+        common_type: args.elf.linking.z_flags.common_type,
+        unique_locals: args.elf.linking.z_flags.unique_locals,
+        discard_locals: args.common.discard_locals
+            || (args.common.strip_all
+                && args.common.temporaries == bald_args_common::Temporaries::OutsideMerge),
+        discard_temps: args.common.temporaries == bald_args_common::Temporaries::None,
+        force_group_allocation: args.elf.script.force_group_allocation,
+    }
+}

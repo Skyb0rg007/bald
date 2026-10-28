@@ -451,6 +451,7 @@ pub fn prepare<'link>(
     let base: u64 = opts
         .image_base
         .unwrap_or(if pic { 0 } else { default_base });
+    let requested_image_base = base;
     let page = page_size;
     let Bin {
         outsecs,
@@ -856,6 +857,9 @@ pub fn prepare<'link>(
     }
     validate_section_addresses(&mut outsecs, &order, opts.check_sections, arch, opts.script)?;
     validate_tls_adjacent(&outsecs, &order)?;
+    if opts.lld && opts.script.is_none_or(|script| script.insert().is_some()) {
+        bald_elf_section_contracts::validate_image_base(&outsecs, &order, requested_image_base)?;
+    }
     let got_addr = got_sec.map(|section| outsecs[section].addr).unwrap_or(0);
     let got_base = if matches!(arch, Arch::X86 | Arch::X86_64) {
         dyn_info

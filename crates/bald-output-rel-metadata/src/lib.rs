@@ -7,6 +7,8 @@ pub mod symbol_bounds;
 #[derive(Clone, Copy, Default)]
 pub struct SymbolOptions {
     pub lld: bool,
+    /// GNU -Ur binds start/stop symbols with this requested visibility.
+    pub constructor_bounds: Option<u8>,
     /// Address width of the relocatable output, set by its writer.
     pub elf32: bool,
     /// `-z common`: common symbols are STT_COMMON rather than STT_OBJECT.
@@ -182,7 +184,8 @@ pub fn write(
     if let Some(metadata) = &bin.metadata.build_id
         && !suppressed(bin, metadata.section)
     {
-        let at = offset(bin, offsets, own, metadata.section)?;
+        let at = offset(bin, offsets, own, metadata.section)?
+            + (bin.outsecs.secs[metadata.section].size as usize - 16 - metadata.value.len());
         note(
             out,
             at,
@@ -262,7 +265,8 @@ pub fn finish_build_id(
         && metadata.value.verbatim().is_none()
         && !suppressed(bin, metadata.section)
     {
-        let at = offset(bin, offsets, own, metadata.section)? + 16;
+        let at = offset(bin, offsets, own, metadata.section)?
+            + (bin.outsecs.secs[metadata.section].size as usize - metadata.value.len());
         let digest = bald_output_patch::build_id_bytes(out, metadata.value.len());
         copy(out, at, &digest)?;
     }
@@ -279,7 +283,8 @@ pub fn record_build_id(
     if let Some(metadata) = &bin.metadata.build_id
         && !suppressed(bin, metadata.section)
     {
-        let at = offset(bin, offsets, own, metadata.section)? + 16;
+        let at = offset(bin, offsets, own, metadata.section)?
+            + (bin.outsecs.secs[metadata.section].size as usize - metadata.value.len());
         let kind = if metadata.value.verbatim().is_none() {
             bald_cache_metadata_types::BuildIdKind::Hash
         } else {
@@ -446,5 +451,37 @@ pub fn common_symbol(
         index,
         value,
         size,
+    ))
+}
+
+/// `-Ur` encapsulates this component's own identifier sections.
+pub fn constructor_symbol(
+    global: &bald_resolve_types::Global<'_>,
+    bin: &Bin<'_>,
+    indices: &[u32],
+    visibility: u8,
+) -> Option<(u8, u8, SymbolSection, u64, u64)> {
+    let name = bald_resolve_types::start_stop_target(global.name)?;
+    let (index, section) = bin
+        .outsecs
+        .secs
+        .iter()
+        .enumerate()
+        .find(|(_, section)| section.name.as_ref() == name)?;
+    let visibility = match (global.visibility(), visibility) {
+        (0, visibility) | (visibility, 0) => visibility,
+        (reference, visibility) => reference.min(visibility),
+    };
+    let value = if global.name.starts_with(b"__stop_") {
+        section.size
+    } else {
+        0
+    };
+    Some((
+        bald_elf_types::STB_GLOBAL << 4,
+        visibility,
+        SymbolSection::Real(indices[index]),
+        value,
+        0,
     ))
 }

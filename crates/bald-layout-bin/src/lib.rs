@@ -529,7 +529,7 @@ pub fn bin_finish<'link>(inputs: BinInputs<'_, 'link>, core: BinCore<'link>) -> 
         osec.set_metadata_alignment(4);
         // namesz(4) descsz(4) type(4) + "GNU\0"(4) + the descriptor, whose
         // descriptor uses its exact size, including an odd-length literal ID.
-        osec.size = 16 + bid.len() as u64;
+        osec.size += 16 + bid.len() as u64;
         Some(MetadataSection::new(s, bid.clone()))
     } else {
         None

@@ -1,0 +1,121 @@
+//! Frontend contracts for input-section metadata and output merging.
+#![forbid(clippy::pub_use)]
+use anyhow::{Result, bail};
+use bald_elf_types::{SHF_ALLOC, SHF_TLS, SHT_NOBITS, SHT_NOTE, SHT_PROGBITS};
+use bald_input_types::{FileRef, ObjectFile};
+use bald_script_sections::{Place, Sections};
+use rustc_hash::FxHashMap;
+
+/// Build IDs describe the output that generated them. Only GNU partial
+/// links retain input IDs, even when a script explicitly claims the section.
+pub fn discard_build_id(object: &ObjectFile<'_>, index: usize, gnu_partial: bool) -> bool {
+    !gnu_partial
+        && object.sections[index].sh_type == SHT_NOTE
+        && object.section_name(&object.sections[index]) == b".note.gnu.build-id"
+}
+
+/// LLD refuses incompatible TLS flags/types instead of silently merging them.
+/// GNU's permissive merging remains independent of this validation.
+pub fn validate_lld(
+    files: &[FileRef<'_>],
+    discarded: &[Option<Vec<bool>>],
+    script: Option<&Sections>,
+    relocatable: bool,
+    keep_text_prefix: bool,
+) -> Result<()> {
+    // Plain PROGBITS/NOBITS contributors are mutually compatible. Keep
+    // ordinary links out of the indexed validation path entirely.
+    if !files.iter().any(|file| {
+        file.sections.iter().any(|section| {
+            section.sh_flags & SHF_TLS != 0
+                || section.sh_type >= 0x6000_0000
+                    && !bald_layout_bin_names::name_irrelevant_type(section.sh_type)
+        })
+    }) {
+        return Ok(());
+    }
+    let mut seen = FxHashMap::default();
+    for (fi, file) in files.iter().enumerate() {
+        for (si, section) in file.sections.iter().enumerate() {
+            if section.sh_type >= 0x8000_0000 && section.sh_flags & SHF_ALLOC != 0 {
+                bail!("{}: unknown section type {:#x}", file.name, {
+                    section.sh_type
+                });
+            }
+            if discarded[fi].as_ref().is_some_and(|mask| mask[si])
+                || bald_layout_bin_names::name_irrelevant_type(section.sh_type)
+            {
+                continue;
+            }
+            let name = file.section_name(section);
+            let place = script.and_then(|script| {
+                script.place(file.origin.source(file.name), name, section.sh_flags)
+            });
+            let name = match place {
+                Some(Place::Discard) => continue,
+                Some(Place::Into { name, .. }) => name,
+                None if !relocatable => bald_layout_bin_names::orphan_output_name(
+                    file.name,
+                    name,
+                    keep_text_prefix,
+                    true,
+                ),
+                None => name,
+            };
+            if let Some(&(flags, kind)) = seen.get(name) {
+                if (flags ^ section.sh_flags) & SHF_TLS != 0 {
+                    bail!(
+                        "{}: incompatible section flags for {}",
+                        file.name,
+                        String::from_utf8_lossy(name)
+                    );
+                }
+                if kind != section.sh_type
+                    && !matches!(
+                        (kind, section.sh_type),
+                        (SHT_NOBITS, SHT_PROGBITS) | (SHT_PROGBITS, SHT_NOBITS)
+                    )
+                {
+                    bail!(
+                        "{}: section type mismatch for {}",
+                        file.name,
+                        String::from_utf8_lossy(name)
+                    );
+                }
+            } else {
+                seen.insert(name, (section.sh_flags, section.sh_type));
+            }
+        }
+    }
+    Ok(())
+}
+
+/// A zero-length ARM code section contributes no EHABI coverage.
+#[inline(always)]
+pub fn empty_arm_exidx(obj: &ObjectFile<'_>, index: usize) -> bool {
+    let section = &obj.sections[index];
+    section.sh_type == 0x7000_0001
+        && obj.e_machine == bald_elf_types::EM_ARM
+        && obj
+            .sections
+            .get(section.sh_link as usize)
+            .is_some_and(|code| code.sh_size == 0)
+}
+
+/// An LLD image base bounds every allocated section in the built-in layout.
+pub fn validate_image_base(
+    sections: &[bald_layout_merge_types::OutputSection],
+    order: &[bald_layout_merge_types::OutputSectionId],
+    base: u64,
+) -> Result<()> {
+    for section in order.iter().map(|id| &sections[*id]) {
+        if section.flags & SHF_ALLOC != 0 && section.size != 0 && section.addr < base {
+            bail!(
+                "section '{}' address ({:#x}) is smaller than image base ({base:#x}); specify --image-base",
+                String::from_utf8_lossy(&section.name),
+                section.addr
+            );
+        }
+    }
+    Ok(())
+}

@@ -426,6 +426,12 @@ pub fn size_site(arch: Arch, rtype: u32) -> bool {
 #[inline]
 pub fn loader_type_site(arch: Arch, rtype: u32) -> bool {
     size_site(arch, rtype)
+        || arch == Arch::Ppc32
+            && matches!(
+                rtype,
+                bald_elf_ppc32::R_PPC_ADDR16
+                    ..=bald_elf_ppc32::R_PPC_ADDR16_HA | bald_elf_ppc32::R_PPC_UADDR16
+            )
         || arch == Arch::X86 && rtype == R_386_PC32
         || arch == Arch::S390x && rtype == bald_elf_s390x::R_390_PC64
         || bald_reloc_scan::loader_type_word(arch, rtype)
