@@ -2,6 +2,8 @@
 
 use bald_test_support_base::bald_executable;
 use bald_test_support_base::elf_tools::{available, read_at_va, readelf, sym_addr};
+use bald_test_support_base::fs::make_file_link;
+use bald_test_support_lld::{Flavor, reference_lld};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
@@ -153,7 +155,7 @@ fn resolved_zero_calls_keep_normal_pairs_in_rv32_and_within_rv64_reach() {
 }
 
 #[test]
-fn truly_unresolved_weak_calls_still_rewrite_to_the_zero_register() {
+fn unresolved_weak_calls_follow_each_driver_policy() {
     for bits in [32, 64] {
         let Some(t) = Fixture::new(bits) else {
             continue;
@@ -163,11 +165,49 @@ fn truly_unresolved_weak_calls_still_rewrite_to_the_zero_register() {
             for relaxation in ["--relax", "--no-relax"] {
                 let out = t.link("exe", &[&caller], &["-Ttext=0x90000000", relaxation]);
                 assert!(out.status.success(), "{out:?}");
-                assert_eq!(
-                    t.pair("exe"),
-                    [0x297, 0xe7],
-                    "RV{bits} {relocation} {relaxation}"
-                );
+                let pair = t.pair("exe");
+                assert_eq!(pair[0] & 0xfff, 0x297, "AUIPC t0");
+                assert_eq!(pair[1] & 0x7fff, 0xe7, "JALR ra");
+                assert!(matches!(pair[1] >> 15 & 31, 0 | 5));
+                let low = (pair[1] as i32 >> 20) as i64;
+                let base = if pair[1] >> 15 & 31 == 0 {
+                    0
+                } else {
+                    0x9000_0000 + (pair[0] & 0xffff_f000) as i32 as i64
+                };
+                let target = if bits == 32 {
+                    (base + low) as u32 as u64
+                } else {
+                    (base + low) as u64
+                };
+                assert_eq!(target, 0, "RV{bits} {relocation} {relaxation}: {pair:x?}");
+                // LLD sends an unresolved weak call back to its own site.
+                let driver = t.path("ld.lld");
+                if !driver.exists() {
+                    make_file_link(bald_executable(), &driver).unwrap();
+                }
+                for (name, mut command) in [
+                    ("lld-reference", reference_lld(Flavor::LdLld)),
+                    ("lld-bald", Command::new(&driver)),
+                ] {
+                    if name == "lld-bald" {
+                        command.arg("--no-fork");
+                    }
+                    let out = command
+                        .env("BALD_CACHE", "0")
+                        .args(["-static", "-Ttext=0x90000000", relaxation])
+                        .arg(&caller)
+                        .arg("-o")
+                        .arg(t.path(name))
+                        .output()
+                        .unwrap();
+                    assert!(out.status.success(), "{out:?}");
+                    assert_eq!(
+                        t.pair(name),
+                        [0x297, 0x280e7],
+                        "RV{bits} {relocation} {relaxation}"
+                    );
+                }
             }
         }
     }

@@ -16,7 +16,7 @@ fn link(dir: &Path, fresh: bool) -> String {
 }
 fn link_order(dir: &Path, fresh: bool, padding_first: bool) -> String {
     checked(
-        Command::new(env!("CARGO_BIN_EXE_bald"))
+        Command::new(bald_test_support_base::bald_executable())
             .current_dir(dir)
             .args([
                 "--wasm",

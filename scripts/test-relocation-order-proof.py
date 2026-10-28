@@ -39,7 +39,7 @@ class Ordering(unittest.TestCase):
                         for warm in (False,True):
                             out=root/'image';cache=root/('cache-'+target)
                             env={**os.environ,'BALD_CACHE':str(cache)}
-                            result=subprocess.run(['ld.lld','--threads=1','-static','--image-base=0x10000',str(path),'-o',str(out)],executable=str(BINARY),capture_output=True,text=True,env=env)
+                            result=subprocess.run(['ld.lld','--no-fork','--threads=1','-static','--image-base=0x10000',str(path),'-o',str(out)],executable=str(BINARY),capture_output=True,text=True,env=env)
                             self.assertEqual(result.returncode,0,result.stderr)
                             self.assertTrue(cache.is_file())
                             linked=Elf(out);texts.append(linked.section_bytes(linked.sections['.text']))

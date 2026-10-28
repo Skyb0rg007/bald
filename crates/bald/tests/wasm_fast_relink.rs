@@ -81,7 +81,7 @@ impl Relink {
 
     /// [`Relink::link`] with environment variables `envs` set.
     fn link_with_env(&self, output: &str, extra: &[&str], envs: &[(&str, &str)]) -> Output {
-        let mut command = Command::new(env!("CARGO_BIN_EXE_bald"));
+        let mut command = Command::new(bald_test_support_base::bald_executable());
         command.envs(envs.iter().copied());
         if output.starts_with("scratch/") {
             std::fs::create_dir_all(self.path("scratch")).unwrap();
@@ -476,7 +476,7 @@ fn plain_links_keep_no_cache() {
     }
     let t = two_objects(&[]);
     for _ in 0..2 {
-        let out = Command::new(env!("CARGO_BIN_EXE_bald"))
+        let out = Command::new(bald_test_support_base::bald_executable())
             .env_remove("BALD_CACHE")
             .args(["--wasm", "--stats", "--no-entry", "-o"])
             .arg(t.path("plain.wasm"))
@@ -580,7 +580,7 @@ fn cached_links_to_a_fifo_finish() {
             let fifo = fifo.clone();
             move || std::fs::read(fifo).unwrap()
         });
-        let mut child = Command::new(env!("CARGO_BIN_EXE_bald"))
+        let mut child = Command::new(bald_test_support_base::bald_executable())
             .env("BALD_CACHE", t.path("pipe.cache"))
             .args(["--wasm", "--no-entry", "-o"])
             .arg(&fifo)
@@ -631,7 +631,7 @@ fn outputs_take_executable_mode_less_umask() {
                 .arg("-c")
                 .arg(format!("umask {umask} && exec \"$@\""))
                 .arg("sh")
-                .arg(env!("CARGO_BIN_EXE_bald"))
+                .arg(bald_test_support_base::bald_executable())
                 .args(["--wasm", extra, "-o"])
                 .arg(&out)
                 .args(&t.inputs)
@@ -841,7 +841,7 @@ fn emitted_and_partial_relocations_follow_reframed_code_and_moved_fields() {
             assert_eq!(verdict(&t.link("out.wasm", &[&actual])), "null");
             assert_eq!(std::fs::read(&map).unwrap(), expected);
             if options.contains(&"-r") {
-                let out = Command::new(env!("CARGO_BIN_EXE_bald"))
+                let out = Command::new(bald_test_support_base::bald_executable())
                     .args(["--wasm", "--no-entry", "-o"])
                     .arg(t.path("linked.wasm"))
                     .arg(t.path("out.wasm"))

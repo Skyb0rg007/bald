@@ -9,6 +9,7 @@ import random
 import re
 import statistics
 import subprocess
+import time
 from bench_env import controlled_environment
 
 
@@ -19,6 +20,8 @@ def main():
     p.add_argument('--cpu',type=int,default=min(os.sched_getaffinity(0)))
     p.add_argument('--lld',action='store_true')
     p.add_argument('--fresh',action='store_true',help='unlink each image before linking')
+    p.add_argument('--no-fork',action='store_true')
+    p.add_argument('--latency',action='store_true',help='also collect user cycles, task time, and direct process elapsed time')
     a=p.parse_args();os.sched_setaffinity(0,{a.cpu});root=a.out.resolve();root.mkdir(parents=True,exist_ok=True)
     env=controlled_environment();env['BALD_CACHE']='off'
     binaries={k:v.resolve() for k,v in [('baseline',a.baseline),('candidate',a.candidate)]}
@@ -28,6 +31,10 @@ def main():
             binaries[label]=link
     report={'cpu':a.cpu,'counter':'instructions:u','lld':a.lld,'output_mode':'fresh' if a.fresh else 'reused','flags':['--threads=1','-static','--image-base=0x10000'],
         'artifacts':{k:{'path':str(v),'sha256':hashlib.sha256(v.read_bytes()).hexdigest()} for k,v in binaries.items()},'rows':[]}
+    if a.no_fork:report['flags'].insert(0,'--no-fork')
+    if a.latency:
+        report['latency_counters']=['cycles:u','task-clock']
+        report['elapsed_scope']='direct subprocess.run with controlled environment; excludes unlink and output execution'
     rng=random.Random(848914)
     def run(command):
         result=subprocess.run(list(map(str,command)),env=env,capture_output=True,timeout=60)
@@ -47,17 +54,33 @@ def main():
             stem=f'{target}-{count}';asm=root/(stem+'.s');asm.write_text(source);obj=asm.with_suffix('.o')
             run(['llvm-mc','-triple='+target,'-filetype=obj',asm,'-o',obj])
             row={'target':target,'functions':count,'samples':{k:[] for k in binaries}}
+            if a.latency:
+                row['cycles_samples']={k:[] for k in binaries}
+                row['elapsed_ns_samples']={k:[] for k in binaries}
+                row['task_ns_samples']={k:[] for k in binaries}
             for pair in range(a.samples):
                 order=list(binaries);rng.shuffle(order)
                 for label in order:
                     output=root/(stem+'.image');log=root/f'{stem}-{pair}-{label}.perf'
                     if a.fresh:output.unlink(missing_ok=True)
-                    run(['perf','stat','-x;','-e','instructions:u','-o',log,'--',binaries[label],*report['flags'],obj,'-o',output])
+                    run(['perf','stat','-x;','-e','instructions:u,cycles:u,task-clock' if a.latency else 'instructions:u','-o',log,'--',binaries[label],*report['flags'],obj,'-o',output])
                     match=re.search(r'^(\d+);[^\n]*instructions:u',log.read_text(),re.M);assert match,log.read_text()
-                    row['samples'][label].append(int(match[1]));run(([emulator] if emulator else [])+[output])
+                    row['samples'][label].append(int(match[1]))
+                    if a.latency:
+                        for event,key in [('cycles:u','cycles_samples'),('task-clock','task_ns_samples')]:
+                            counter=re.search(r'^([\d.]+);[^;]*;'+event+r';',log.read_text(),re.M);assert counter,log.read_text()
+                            row[key][label].append(round(float(counter[1])*1_000_000) if event=='task-clock' else int(counter[1]))
+                        if a.fresh:output.unlink(missing_ok=True)
+                        started=time.perf_counter_ns()
+                        run([binaries[label],*report['flags'],obj,'-o',output])
+                        row['elapsed_ns_samples'][label].append(time.perf_counter_ns()-started)
+                    run(([emulator] if emulator else [])+[output])
             row['percent_change']=(statistics.median(row['samples']['candidate'])/statistics.median(row['samples']['baseline'])-1)*100
+            if a.latency:
+                for key in ['cycles','elapsed_ns','task_ns']:
+                    row[key+'_percent_change']=(statistics.median(row[key+'_samples']['candidate'])/statistics.median(row[key+'_samples']['baseline'])-1)*100
             report['rows'].append(row);(root/'report.json').write_text(json.dumps(report,indent=2)+'\n')
-            print(stem,row['percent_change'],flush=True)
+            print(stem,row['percent_change'],{key:row[key+'_percent_change'] for key in ['cycles','elapsed_ns']} if a.latency else '',flush=True)
 
 
 if __name__=='__main__':main()
