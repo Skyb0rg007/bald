@@ -56,7 +56,7 @@ pub fn handle<'arg, I: Iterator<Item = &'arg str>>(
             state.macho.max_default_common_align = Some(align.max(1).trailing_zeros() as u8);
         }
         // ld64 spells the link map `-map <file>`; GNU spells it `-Map`.
-        "-map" => state.common.map_file = Some(PathBuf::from(next(arg)?)),
+        "-map" => state.common.map_file = bald_driver_options::report_path(next(arg)?),
         // The last of -execute, -dylib and -bundle decides, as in ld64.
         "-dylib" | "--dylib" => {
             state.common.shared = true;
@@ -172,7 +172,10 @@ pub fn handle<'arg, I: Iterator<Item = &'arg str>>(
                     "warning"
                 });
             }
-            other => bail!("unknown -undefined treatment: {other}"),
+            other => state
+                .macho
+                .warnings
+                .push(format!("unknown -undefined treatment: {other}; ignored")),
         },
         // Dylib versions, recorded in LC_ID_DYLIB. The clang driver passes
         // them on with a -dylib_ prefix.
@@ -198,7 +201,9 @@ pub fn handle<'arg, I: Iterator<Item = &'arg str>>(
         }
         // Xcode passes -dependency_info on every link and reads the file
         // back to decide what to rebuild. See `write_dependency_info`.
-        "-dependency_info" => state.macho.dependency_info = Some(PathBuf::from(next(arg)?)),
+        "-dependency_info" => {
+            state.macho.dependency_info = bald_driver_options::report_path(next(arg)?)
+        }
         // -sectalign <segment> <section> <alignment>: raise a section's
         // alignment, hexadecimal with or without 0x, as ld64 and ld64.lld
         // read it (`1000` is 4096).
@@ -288,8 +293,12 @@ pub fn handle<'arg, I: Iterator<Item = &'arg str>>(
         // with an architecture and/or the object it came from
         // (`arm64:foo.o:_main`); bald keys on the symbol alone.
         "-order_file" => {
-            let names = read_symbol_list(state.common, arg, next(arg)?, 13)?;
-            state.macho.order_file = Some(names);
+            let path = next(arg)?;
+            state.macho.order_file = if path.is_empty() {
+                None
+            } else {
+                Some(read_symbol_list(state.common, arg, path, 13)?)
+            };
         }
         "-no_fixup_chains" => state.macho.fixup_chains = Some(false),
         "-fixup_chains" => state.macho.fixup_chains = Some(true),

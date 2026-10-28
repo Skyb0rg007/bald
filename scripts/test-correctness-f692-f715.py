@@ -39,13 +39,14 @@ def main():
     args.out = args.out.resolve(); args.out.mkdir(parents=True, exist_ok=True)
     bins = args.bin_dir.resolve(); refs = args.reference_dir.resolve(); out = args.out
     results = []
+    option_evidence = []
     def write(name, text):
         path = out/name; path.write_text(text); return path
     def asm(name, text, triple='x86_64-linux-gnu'):
         source = write(name+'.s', text); obj = source.with_suffix('.o')
         run(['llvm-mc', '-triple='+triple, '-filetype=obj', source, '-o', obj]); return obj
     def link(flavor, values, name, candidate=True, ok=True):
-        exe = bins/('bald-pe' if flavor=='lld-link' or 'i386pep' in values else 'bald-wasm' if flavor=='wasm-ld' else 'bald-elf')
+        exe = bins/('bald-pe' if flavor=='lld-link' or 'i386pep' in values else 'bald-macho' if flavor=='ld64.lld' else 'bald-wasm' if flavor=='wasm-ld' else 'bald-elf')
         if candidate:
             aliases=out/('aliases-'+exe.name); aliases.mkdir(exist_ok=True)
             alias=aliases/flavor
@@ -136,6 +137,82 @@ def main():
                 if arch=='powerpc': assert 'R_PPC_ADDR16_HA' in relocs and 'R_PPC_ADDR16_LO' in relocs and 'R_PPC_COPY' not in relocs
                 else: assert '_COPY' in relocs
         results.append('F697')
+    if any(test(issue) for issue in ['F698','F699','F700','F701','F702','F703','F704']):
+        elf_obj=asm('options-elf','.globl _start\n_start: ret\n.section .note.GNU-stack,"",@progbits\n')
+        coff_obj=asm('options-coff','.globl mainCRTStartup\nmainCRTStartup: ret\n','x86_64-windows-msvc')
+        macho_obj=asm('options-macho','.globl _main\n_main: ret\n','arm64-apple-macos13')
+        write('libSystem.tbd','--- !tapi-tbd-v3\narchs: [ arm64 ]\nplatform: macosx\ninstall-name: /usr/lib/libSystem.B.dylib\nexports: [ { archs: [ arm64 ], symbols: [] } ]\n...\n')
+        macho=['-arch','arm64','-platform_version','macos','13','13',macho_obj,'-L',str(out),'-lSystem']
+        coff=['/nodefaultlib','/entry:mainCRTStartup','/subsystem:console',coff_obj]
+        mingw=['-m','i386pep','-e','mainCRTStartup',coff_obj]
+        def check_options(issue,cases,success=None):
+            for i,(flavor,base,options) in enumerate(cases):
+                statuses=[]
+                kinds=[]
+                for candidate in [True,False]:
+                    path,p=link(flavor,[*options,*base],issue+'-'+str(i)+('.exe' if flavor=='lld-link' else '.out'),candidate,False)
+                    statuses.append(p.returncode==0)
+                    if p.returncode==0:
+                        data=path.read_bytes()
+                        kinds.append(struct.unpack_from('<H',data,16)[0] if data[:4]==b'\x7fELF' else struct.unpack_from('<I',data,12)[0] if data[:4]==b'\xcf\xfa\xed\xfe' else data[:2])
+                assert statuses[0]==statuses[1],(flavor,options,statuses,p.stderr)
+                assert len(set(kinds))<=1,(flavor,options,kinds)
+                option_evidence.append({'issue':issue,'driver':flavor,'options':options,'accepted':statuses[0]})
+                if success is not None: assert statuses==[success,success],(flavor,options,statuses)
+            results.append(issue)
+    if test('F698'):
+        check_options('F698', [('ld.lld',[elf_obj],[flag]) for flag in ['-cref','-branch-to-branch','-fortran-common','-time-trace','-gdb-index','-debug-names','-why-extract','-dependency-file','-thinlto-jobs','-print-gc-sections','-package-metadata','-export-dynamic-symbol']]
+          + [('ld64.lld',macho+[ '-dylib'],[flag]) for flag in ['-verbose','--dylib','--static','--pie','-threads=1','-time-trace','-start-lib','-error-limit=1','-print-symbol-order=f']]
+          + [('ld.lld',mingw,[flag]) for flag in ['--static','--dy','--dn','--call_shared','--non_shared','-large-address-aware','-threads','-error-limit','-fat-lto-objects']])
+        for candidate in [True,False]:
+            path,p=link('ld.lld',[elf_obj,'-error-limit=1'],'F698-short-entry',candidate)
+            assert struct.unpack_from('<Q',path.read_bytes(),24)[0]==0
+            assert b'rror-limit=1' in p.stderr
+    if test('F699'):
+        check_options('F699',[('ld64.lld',macho,options) for options in [['-Ur'],['--relocatable'],['-shared'],['-rpath=/opt/x'],['--gc-sections'],['-Bsymbolic'],['-z','now'],['--entry','_main'],['--as-needed'],['-soname','x'],['--whole-archive'],['-E'],['-N'],['-n'],['-q'],['--no-undefined'],['--build-id'],['--start-group'],['--defsym','x=1'],['-Ttext','0'],['--strip-all'],['-Bstatic'],['-nostdlib'],['-EL'],['--hash-style=gnu'],['--eh-frame-hdr'],['--emit-relocs'],['-dc'],['-G','0'],['-assert','definitions'],['--fatal-warnings'],['-wx'],['-hidden-l']]]
+          + [(flavor,[elf_obj],options) for flavor in ['ld','ld.lld'] for options in [['-dylib'],['-bundle'],['-arch','x86_64'],['-dead_strip'],['/dll'],['/out:foreign-output'],['--subsystem','console'],['-all_load'],['-install_name','x'],['-macos_version_min','11.0'],['-headerpad','0x100'],['-exported_symbol','_x'],['-no_uuid'],['-why_live','_x'],['/subsystem:console'],['-flat_namespace'],['-pagezero_size'],['-stack_size'],['-search_paths_first']]]
+          + [('ld.lld',[elf_obj],['-ObjC'])] + [('lld-link',coff,options) for options in [['-o','missing-foreign-input'],['-z','now'],['-soname','missing-soname-input']]])
+        for candidate in [True,False]:
+            path,_=link('ld',['-ObjC',elf_obj],'F699-gnu-objc',candidate)
+            assert struct.unpack_from('<H',path.read_bytes(),16)[0]==2
+            path,_=link('ld64.lld',[*macho,'-i'],'F699-ignored-i',candidate)
+            assert struct.unpack_from('<I',path.read_bytes(),12)[0]==2
+            link('ld64.lld',[*macho,'-undefined','unknown-treatment'],'F699-undefined-treatment',candidate)
+    if test('F700'):
+        check_options('F700',[('lld-link',coff,[flag]) for flag in ['-noimplib=1','-nodbgdirmerge=1','--align:1','--entry:1','-align','-entry','-heap','-machine','-merge','-pdb','-i','-lfoo','--end-group','-###','--Xlink=-foo','/summary','-?base:0x140000000','/?base:0x140000000']],True)
+        for candidate in [True,False]:
+            _,p=link('lld-link',[*coff,'/WX','-newer-unknown-option'],'F700-fatal.exe',candidate,False)
+            assert p.returncode
+    if test('F701'):
+        check_options('F701',[('ld.lld',[elf_obj],options) for options in [['--unique=1'],['--verbose=1'],['--compress-debug-sections'],['--compress-debug-sections',''],['--why-extract','not-a-file'],['--print-archive-stats','not-a-file'],['--lto-partitions','1'],['--thinlto-jobs','1'],['--thinlto-cache-dir','not-a-dir'],['--lto-obj-path','not-a-file'],['--thinlto-object-suffix-replace','x'],['--lto-sample-profile','not-a-file'],['--lto-cs-profile-file','not-a-file'],['--lto-basic-block-sections','x']]]
+          + [('ld64.lld',macho+['-dylib'],options) for options in [['--verbose=1'],['--deduplicate-strings=1'],['--no-deduplicate-strings=1'],['--print-dylib-search=1'],['--warn-duplicate-rpath=1'],['--strict-auto-link=1'],['--error-limit','1'],['--threads','1'],['--read-workers','1'],['--print-symbol-order','not-a-file'],['--time-trace-granularity','1'],['--threads'],['--warn-dylib-install-name=1'],['--no-warn-dylib-install-name=1']]]
+          + [('ld.lld',mingw,options) for options in [['--verbose=1'],['--thinlto-jobs','1'],['--thinlto-cache-dir','not-a-dir'],['--lto-sample-profile','not-a-file'],['--lto-cs-profile-file','not-a-file']]])
+    if test('F702'):
+        check_options('F702',[('ld.lld',[elf_obj],[flag]) for flag in ['-Map=','--why-extract=','--print-archive-stats=','--time-trace=','--dependency-file=']]
+          + [('ld64.lld',macho+['-dylib'],[flag,'']) for flag in ['-map','-dependency_info','-order_file']]
+          + [('ld.lld',mingw,[flag]) for flag in ['--Map=','--out-implib=']],True)
+        for candidate in [True,False]:
+            _,p=link('ld',[elf_obj,'-Map='],'F702-gnu-map',candidate)
+            assert b'ignored' in p.stderr
+    if test('F703'):
+        check_options('F703',[('ld64.lld',macho+['-dylib'],[flag]) for flag in ['-Ofoo','-O1k','-O0x10','--threads=0x10','--time-trace-granularity=0x10']]
+          + [('ld64.lld',macho+['-dylib'],['-O','foo']),('ld.lld',[elf_obj],['--time-trace-granularity=0x10'])])
+        for candidate in [True,False]:
+            link('ld.lld',[elf_obj,'--time-trace-granularity=-1'],'F703-negative-elf',candidate)
+            link('ld64.lld',[*macho,'-dylib','--time-trace-granularity=-1','--read-workers=0x10'],'F703-llvm-macho',candidate)
+    if test('F704'):
+        for flavor in ['ld','ld.lld']:
+            for shared in [False,True]:
+                entries=[]
+                for candidate in [True,False]:
+                    path,p=link(flavor,[elf_obj,*(['-shared'] if shared else []),'-e',''],'F704-'+flavor+str(shared),candidate)
+                    entries.append(struct.unpack_from('<Q',path.read_bytes(),24)[0])
+                    assert b'entry symbol' not in p.stderr
+                assert entries[0]==entries[1] if flavor=='ld' else all(entries)
+        for candidate in [True,False]:
+            _,p=link('ld64.lld',[*macho,'-e',''],'F704-macho',candidate,False)
+            assert p.returncode
+        results.append('F704')
     if test('F705'):
         entry=asm('low-base','.globl _start\n_start: ret\n.data\n.long 42\n')
         for option in ['-Ttext=0x1000','-Tdata=0x10','--section-start=.data=0x20']:
@@ -252,7 +329,7 @@ def main():
                     symbols=run(['llvm-readelf','-s',p]).stdout.decode()
                     assert len(re.findall(r'DEFAULT\s+UND\s+__(?:start|stop)_ms',symbols))==2, symbols
         results.append('F713')
-    (out/'report.json').write_text(json.dumps({'passed':results},indent=2)+'\n')
+    (out/'report.json').write_text(json.dumps({'passed':results,'option_cases':option_evidence},indent=2)+'\n')
     print(json.dumps({'passed':results}))
 
 if __name__=='__main__': main()

@@ -1,6 +1,6 @@
 use super::{
     Bsymbolic, BuildId, CommonState, DiagnosticsState, ElfDynamicState, ElfLayoutState,
-    ElfLinkState, PathBuf, Result, UndefAction, load_dynamic_list, load_version_script,
+    ElfLinkState, Result, UndefAction, load_dynamic_list, load_version_script,
     parse_orphan_handling, parse_section_address, parse_section_start, parse_u64, parse_unresolved,
 };
 
@@ -39,6 +39,10 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
 ) -> Result<bool> {
     let mut next = |flag: &str| bald_args_values::required_value(argv, flag);
     match arg {
+        "-soname" | "-h" | "--soname" => state.common.soname = Some(next(arg)?.to_string()),
+        "-E" | "--export-dynamic" | "-export-dynamic" => state.elf_link.export_dynamic = true,
+        "--no-export-dynamic" => state.elf_link.export_dynamic = false,
+        "-rpath" | "--rpath" => state.common.rpath.push(next(arg)?.to_string()),
         "--image-base" => state.common.image_base = Some(image_base(next(arg)?, &state)?),
         s if s.starts_with("--image-base=") => {
             state.common.image_base = Some(image_base(&s["--image-base=".len()..], &state)?)
@@ -197,9 +201,12 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
         }
         "--orphan-handling" => state.elf_link.orphan_handling = parse_orphan_handling(next(arg)?)?,
         s if s.starts_with("--dependency-file=") => {
-            state.common.dependency_file = Some(PathBuf::from(&s["--dependency-file=".len()..]))
+            state.common.dependency_file =
+                bald_driver_options::report_path(&s["--dependency-file=".len()..])
         }
-        "--dependency-file" => state.common.dependency_file = Some(PathBuf::from(next(arg)?)),
+        "--dependency-file" => {
+            state.common.dependency_file = bald_driver_options::report_path(next(arg)?)
+        }
         // Audit and filter libraries: names the loader acts on, carried
         // into .dynamic and nothing more.
         "--audit" => state.elf_dynamic.audit.push(next(arg)?.to_string()),

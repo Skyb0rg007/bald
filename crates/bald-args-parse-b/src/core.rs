@@ -34,9 +34,13 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
         }
         // Only branch threading follows -O2 and above, as in lld. Joined
         // and separate spellings share Mach-O's last-option-wins slot.
-        "-O" => state.macho.optimize = opt_level(next("-O")?, state.common.lld)?,
+        "-O" => {
+            state.macho.optimize =
+                opt_level(next("-O")?, state.common.lld || state.common.llvm_grammar)?
+        }
         s if s.starts_with("-O") && s.len() > 2 => {
-            state.macho.optimize = opt_level(&s[2..], state.common.lld)?;
+            state.macho.optimize =
+                opt_level(&s[2..], state.common.lld || state.common.llvm_grammar)?;
         }
         // Accept unknown-architecture options; unsupported machines and known
         // architecture mismatches still receive the usual input diagnostics.
@@ -217,7 +221,14 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
         "-fini" | "--fini" => state.elf_link.fini = Some(next(arg)?.to_string()),
         "--incremental" => state.elf_link.incremental = true,
         "--no-incremental" | "--incremental-full" => state.elf_link.incremental = false,
-        "-Map" | "--Map" => state.common.map_file = Some(PathBuf::from(next(arg)?)),
+        "-Map" | "--Map" => {
+            state.common.map_file = bald_driver_options::report_path(next(arg)?);
+            if state.common.map_file.is_none() && !state.common.lld && !state.common.llvm_grammar {
+                diagnostics.warn(format_args!(
+                    "no file/directory name provided for map output; ignored"
+                ));
+            }
+        }
         "-M" | "--print-map" => state.diagnostics.print_map = true,
         // ld64 and GNU ld both spell "name each input as it is read" -t;
         // GNU ld names the archive members it extracts too under -t -t.

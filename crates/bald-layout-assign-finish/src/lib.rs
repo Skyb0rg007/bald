@@ -405,6 +405,9 @@ fn missing_entry(
 /// BFD's `bfd_scan_vma` with base 0, accepting only a whole number: hex
 /// after `0x`, octal after a leading `0`, decimal otherwise.
 fn scan_vma(text: &str) -> Option<u64> {
+    if text.is_empty() {
+        return Some(0);
+    }
     let (digits, radix) = match text.strip_prefix("0x").or_else(|| text.strip_prefix("0X")) {
         Some(hex) => (hex, 16),
         None if text.len() > 1 && text.starts_with('0') => (&text[1..], 8),

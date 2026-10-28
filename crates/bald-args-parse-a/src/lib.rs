@@ -41,15 +41,17 @@ pub fn handle<'arg, I: Iterator<Item = &'arg str>>(
     }
     // ld64's options come first: the generic prefix rules below would
     // otherwise claim several of them.
-    if bald_args_parse_macho::handle(
-        arg,
-        argv,
-        bald_args_parse_macho::State {
-            common: &mut *state.common,
-            elf_link: &mut *state.elf_link,
-            macho: &mut *state.macho,
-        },
-    )? {
+    if (state.common.cross_driver_options || state.macho.ld64_syntax)
+        && bald_args_parse_macho::handle(
+            arg,
+            argv,
+            bald_args_parse_macho::State {
+                common: &mut *state.common,
+                elf_link: &mut *state.elf_link,
+                macho: &mut *state.macho,
+            },
+        )?
+    {
         return Ok(ParseAction::Handled);
     }
     let action = driver::handle(

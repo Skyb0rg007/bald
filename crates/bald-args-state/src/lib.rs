@@ -49,7 +49,6 @@ pub struct InputScope<'state, 'arg> {
     input: &'state mut InputState<'arg>,
     stack: &'state mut Vec<SavedInputState>,
 }
-
 impl<'state, 'arg> InputScope<'state, 'arg> {
     pub fn new(
         input: &'state mut InputState<'arg>,
@@ -57,7 +56,6 @@ impl<'state, 'arg> InputScope<'state, 'arg> {
     ) -> Self {
         Self { input, stack }
     }
-
     pub fn push_state(&mut self) {
         self.stack.push(SavedInputState {
             as_needed: self.input.as_needed,
@@ -262,8 +260,9 @@ pub struct CommonState {
     pub chroot: Option<PathBuf>,
     /// `-v`/`-V`: print the version, then link any inputs named.
     pub print_version: bool,
-    /// Select the ld.lld personality.
     pub lld: bool,
+    pub llvm_grammar: bool,
+    pub cross_driver_options: bool,
     pub information: bald_args_gnu_defaults::Information,
 }
 
@@ -777,6 +776,8 @@ impl Default for CommonState {
             chroot: None,
             print_version: false,
             lld: false,
+            llvm_grammar: false,
+            cross_driver_options: true,
             information: Default::default(),
         }
     }

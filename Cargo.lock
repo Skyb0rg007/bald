@@ -202,6 +202,7 @@ dependencies = [
  "bald-args-parse-a",
  "bald-args-parse-b",
  "bald-args-parse-c",
+ "bald-args-parser",
  "bald-args-pe-compat",
  "bald-args-pe-gnu",
  "bald-args-pe-options",
@@ -212,6 +213,7 @@ dependencies = [
  "bald-args-types",
  "bald-args-values",
  "bald-chroot",
+ "bald-driver-options",
  "bald-elf-types",
  "bald-error",
  "bald-input-script",
@@ -373,6 +375,7 @@ dependencies = [
  "bald-args-spelling",
  "bald-args-state",
  "bald-args-values",
+ "bald-driver-options",
  "bald-pool-policy",
 ]
 
@@ -394,6 +397,7 @@ dependencies = [
  "bald-args-spelling",
  "bald-args-state",
  "bald-args-values",
+ "bald-driver-options",
  "bald-elf-types",
  "bald-layout-control",
 ]
@@ -418,6 +422,7 @@ dependencies = [
  "bald-balanced-order-types",
  "bald-call-graph-types",
  "bald-chroot",
+ "bald-driver-options",
  "bald-temporal-profile",
 ]
 
@@ -427,10 +432,33 @@ version = "1.0.0"
 dependencies = [
  "anyhow",
  "bald-args-macho",
+ "bald-args-spelling",
  "bald-args-state",
  "bald-args-values",
+ "bald-driver-options",
  "bald-lld-lto-options",
  "bald-symbol-pattern",
+]
+
+[[package]]
+name = "bald-args-parser"
+version = "1.0.0"
+dependencies = [
+ "anyhow",
+ "bald-args-common",
+ "bald-args-diagnostics",
+ "bald-args-lto",
+ "bald-args-native",
+ "bald-args-parse-a",
+ "bald-args-parse-b",
+ "bald-args-parse-c",
+ "bald-args-pe-compat",
+ "bald-args-pe-gnu",
+ "bald-args-pe-options",
+ "bald-args-spelling",
+ "bald-args-state",
+ "bald-driver-options",
+ "bald-native-argv",
 ]
 
 [[package]]
@@ -1030,6 +1058,13 @@ dependencies = [
 [[package]]
 name = "bald-demangle-tables"
 version = "1.0.0"
+
+[[package]]
+name = "bald-driver-options"
+version = "1.0.0"
+dependencies = [
+ "bald-args-spelling",
+]
 
 [[package]]
 name = "bald-driver-reports"

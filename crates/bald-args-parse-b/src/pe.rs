@@ -122,13 +122,10 @@ fn handle_option<'arg, I: Iterator<Item = &'arg str>>(
         s if s.starts_with("--base-file=") => {
             pe.base_file = Some(PathBuf::from(&s["--base-file=".len()..]));
         }
-        "--out-implib" => pe.out_implib = Some(PathBuf::from(next("--out-implib")?)),
+        "--out-implib" => pe.out_implib = bald_driver_options::report_path(next("--out-implib")?),
         s if s.starts_with("--out-implib=") => {
             let path = &s["--out-implib=".len()..];
-            if path.is_empty() {
-                bail!("--out-implib: missing output path");
-            }
-            pe.out_implib = Some(PathBuf::from(path));
+            pe.out_implib = bald_driver_options::report_path(path);
         }
         "--output-def" => pe.output_def = Some(PathBuf::from(next("--output-def")?)),
         s if s.starts_with("--output-def=") => {

@@ -108,38 +108,46 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
         "--time-trace" => state.common.time_trace_on = true,
         s if s.starts_with("--time-trace=") => {
             state.common.time_trace_on = true;
-            state.common.time_trace = Some(PathBuf::from(&s["--time-trace=".len()..]));
+            state.common.time_trace = bald_driver_options::report_path(&s["--time-trace=".len()..]);
+            state.common.time_trace_on = state.common.time_trace.is_some();
         }
         "--time-trace-file" => {
             state.common.time_trace_on = true;
-            state.common.time_trace = Some(PathBuf::from(next(arg)?));
+            state.common.time_trace = bald_driver_options::report_path(next(arg)?);
+            state.common.time_trace_on = state.common.time_trace.is_some();
         }
         s if s.starts_with("--time-trace-file=") => {
             state.common.time_trace_on = true;
-            state.common.time_trace = Some(PathBuf::from(&s["--time-trace-file=".len()..]));
+            state.common.time_trace =
+                bald_driver_options::report_path(&s["--time-trace-file=".len()..]);
+            state.common.time_trace_on = state.common.time_trace.is_some();
         }
         "--time-trace-granularity" => {
-            state.common.time_trace_granularity = parse_u64(next(arg)?)
-                .map_err(|e| anyhow::anyhow!("--time-trace-granularity: {e}"))?;
+            state.common.time_trace_granularity =
+                trace_granularity(next(arg)?, state.common.llvm_grammar || state.common.lld)?;
         }
         s if s.starts_with("--time-trace-granularity=") => {
-            state.common.time_trace_granularity =
-                parse_u64(&s["--time-trace-granularity=".len()..])
-                    .map_err(|e| anyhow::anyhow!("--time-trace-granularity: {e}"))?;
+            state.common.time_trace_granularity = trace_granularity(
+                &s["--time-trace-granularity=".len()..],
+                state.common.llvm_grammar || state.common.lld,
+            )?;
         }
         "--print-archive-stats" => {
-            state.diagnostics.print_archive_stats = Some(PathBuf::from(next(arg)?))
+            state.diagnostics.print_archive_stats = bald_driver_options::report_path(next(arg)?)
         }
         s if s.starts_with("--print-archive-stats=") => {
             state.diagnostics.print_archive_stats =
-                Some(PathBuf::from(&s["--print-archive-stats=".len()..]))
+                bald_driver_options::report_path(&s["--print-archive-stats=".len()..])
         }
         "--print-dependencies" | "-print-dependencies" => {
             state.diagnostics.print_dependencies = true
         }
-        "--why-extract" => state.diagnostics.why_extract = Some(PathBuf::from(next(arg)?)),
+        "--why-extract" => {
+            state.diagnostics.why_extract = bald_driver_options::report_path(next(arg)?)
+        }
         s if s.starts_with("--why-extract=") => {
-            state.diagnostics.why_extract = Some(PathBuf::from(&s["--why-extract=".len()..]))
+            state.diagnostics.why_extract =
+                bald_driver_options::report_path(&s["--why-extract=".len()..])
         }
         "--print-symbol-counts" => {
             state.diagnostics.print_symbol_counts = Some(PathBuf::from(next(arg)?))
@@ -238,4 +246,16 @@ fn shuffle(value: &str, layout: &mut ElfLayoutState, lld: bool) -> Result<()> {
         None => bail!("--shuffle-sections: expected <section_glob>=<seed>"),
     };
     Ok(())
+}
+
+fn trace_granularity(value: &str, llvm: bool) -> Result<u64> {
+    if llvm {
+        bald_args_spelling::numbers::llvm_signed(value, 10)
+            .map(|v| v as u64)
+            .ok_or_else(|| {
+                anyhow::anyhow!("--time-trace-granularity: expected a decimal number, got {value}")
+            })
+    } else {
+        parse_u64(value).map_err(anyhow::Error::msg)
+    }
 }

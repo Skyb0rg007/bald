@@ -50,6 +50,7 @@ fn main() {
     let mut single = BTreeSet::new();
     for name in [
         "bald-args",
+        "bald-args-parser",
         "bald-args-parse-a",
         "bald-args-parse-b",
         "bald-args-parse-c",

@@ -114,7 +114,12 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
             );
         }
         s if s.starts_with("-Map=") => {
-            state.common.map_file = Some(PathBuf::from(&s["-Map=".len()..]))
+            state.common.map_file = bald_driver_options::report_path(&s["-Map=".len()..]);
+            if state.common.map_file.is_none() && !state.common.lld && !state.common.llvm_grammar {
+                diagnostics.warn(format_args!(
+                    "no file/directory name provided for map output; ignored"
+                ));
+            }
         }
         s if s.starts_with("-init=") => state.common.init = Some(s["-init=".len()..].to_string()),
         s if s.starts_with("-fini=") => state.elf_link.fini = Some(s["-fini=".len()..].to_string()),
@@ -126,15 +131,12 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
             state.input.group(),
             diagnostics,
         )?,
-        // Both drivers accept a joined or separate compression algorithm;
-        // zlib-gabi is GNU ld's name for the same SHF_COMPRESSED format.
-        // Refuse unsupported algorithms instead of silently changing the
-        // requested output format to uncompressed sections.
+        // Both drivers accept a joined or separate compression algorithm.
+        // zlib-gabi is GNU's alias for the SHF_COMPRESSED format.
         s if s == "--compress-debug-sections" || s.starts_with("--compress-debug-sections=") => {
-            let value = match s.strip_prefix("--compress-debug-sections=") {
-                Some(value) => value,
-                None => next(s)?,
-            };
+            let value = s
+                .strip_prefix("--compress-debug-sections=")
+                .map_or_else(|| next(s), Ok)?;
             state.elf_layout.compress_debug = match value {
                 "zlib" => DebugCompress::Zlib,
                 "zlib-gabi" if !state.common.lld => DebugCompress::Zlib,
