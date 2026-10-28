@@ -173,10 +173,12 @@ impl CachePaths {
 #[inline]
 fn tail_name(path: &Path) -> &[u8] {
     let bytes = path.as_os_str().as_encoded_bytes();
-    bytes
-        .iter()
-        .rposition(|&byte| byte == b'/' || cfg!(windows) && byte == b'\\')
-        .map_or(bytes, |at| &bytes[at + 1..])
+    let separator = if cfg!(windows) {
+        memchr::memrchr2(b'/', b'\\', bytes)
+    } else {
+        memchr::memrchr(b'/', bytes)
+    };
+    separator.map_or(bytes, |at| &bytes[at + 1..])
 }
 fn absolute(path: &Path) -> PathBuf {
     if path.is_absolute() {

@@ -995,6 +995,7 @@ dependencies = [
  "bald-input-name",
  "bald-special-output",
  "libc",
+ "memchr",
  "tempfile",
 ]
 
