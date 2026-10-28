@@ -4538,6 +4538,7 @@ dependencies = [
  "anyhow",
  "bald-args-diagnostics",
  "bald-dynamic",
+ "bald-elf-types",
  "bald-input-origin",
  "bald-input-types",
  "bald-layout-dyn-common",

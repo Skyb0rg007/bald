@@ -492,7 +492,10 @@ fn check_non_exported(
                 continue;
             };
             // A `.symver` default exports another spelling of the name.
-            if !exports.contains(&gidx) && !file.versioned_globals {
+            if !exports.contains(&gidx)
+                && !bald_layout_dyn_common::default_version_alias(files, resolution, gidx)
+                    .is_some_and(|alias| exports.contains(&alias))
+            {
                 found.push(format!(
                     "non-exported symbol '{}' in '{}' is referenced by DSO '{}'",
                     diagnostics.symbol(reference.name),

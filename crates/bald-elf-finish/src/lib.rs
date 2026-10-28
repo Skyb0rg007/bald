@@ -31,6 +31,7 @@ pub fn finish_link_expanded<'link>(
     prepared: PreparedLink<'link>,
 ) -> Result<()> {
     let PreparedLink {
+        lazy_definitions,
         early_defined,
         undefined,
         archive_counts,
@@ -311,6 +312,7 @@ pub fn finish_link_expanded<'link>(
         },
     )?;
     bald_elf_partial_policy::validate_gc_roots(args, &resolution, &undefined)?;
+    resolution.lazy_definitions = lazy_definitions;
     if let Some(comdat_discarded) = &comdat_discarded {
         bald_elf_reports::dependencies::print_dependencies(
             bald_elf_reports::dependencies::DependencyInputs {

@@ -890,6 +890,7 @@ pub fn resolve_finish<'link>(
         undefined_assigned: Vec::new(),
         script_sections: None,
         cross_ref_sections: None,
+        lazy_definitions: Vec::new(),
         name_hash_keys,
         file_globals,
         shards,

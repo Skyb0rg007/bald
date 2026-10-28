@@ -16,6 +16,7 @@ pub struct TwoStagePlan {
 }
 
 pub struct PreparedLink<'link> {
+    pub lazy_definitions: Vec<&'link [u8]>,
     pub early_defined: Option<Box<Vec<bald_script_early::Defined>>>,
     /// `-u` names, with `--undefined-glob` patterns already expanded against
     /// the archive summaries.

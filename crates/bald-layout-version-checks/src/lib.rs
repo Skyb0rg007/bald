@@ -41,7 +41,11 @@ pub fn check(
     strict: bool,
     diagnostics: Option<&bald_args_diagnostics::Diagnostics>,
 ) -> anyhow::Result<()> {
-    let has = |name: &[u8]| resolution.lookup(name).is_some_and(|g| defined(g.def));
+    let lazy: FxHashSet<_> = resolution.lazy_definitions.iter().copied().collect();
+    let has = |name: &[u8]| {
+        resolution.lookup(name).is_some_and(|g| defined(g.def))
+            || (script.lld && lazy.contains(name))
+    };
     if !strict && !script.lld {
         return Ok(());
     }
@@ -119,6 +123,22 @@ pub fn check(
                 assigned_cpp[node].insert(name.clone());
             }
             all_cpp.insert(name);
+        }
+    }
+    if cpp && script.lld {
+        for &name in &resolution.lazy_definitions {
+            let demangled =
+                bald_demangle::llvm(name).map_or_else(|| name.to_vec(), String::into_bytes);
+            all_cpp.insert(demangled.clone());
+            for (index, node) in script.nodes.iter().enumerate() {
+                if node
+                    .patterns(true, false)
+                    .iter()
+                    .any(|pattern| pattern.exact_name() == Some(demangled.as_slice()))
+                {
+                    assigned_cpp[index].insert(demangled.clone());
+                }
+            }
         }
     }
     let mut first_cpp = FxHashMap::default();

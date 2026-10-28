@@ -421,6 +421,7 @@ pub struct CrossRefOwners {
 }
 
 pub struct Resolution<'link> {
+    pub lazy_definitions: Vec<&'link [u8]>,
     /// Key material shared with parse-time metadata and this link's cache.
     pub name_hash_keys: &'link NameHashKeys,
     pub globals: Vec<Global<'link>>,

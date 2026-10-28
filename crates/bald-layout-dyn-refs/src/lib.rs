@@ -1,6 +1,8 @@
 //! What an executable's shared libraries may not reference: a definition
 //! `--exclude-libs` or a hidden visibility keeps out of its `.dynsym`.
 
+mod tls;
+
 use anyhow::Result;
 use bald_input_origin::archive_member_is_excluded;
 use bald_input_types::{DsoId, FileRef};
@@ -31,13 +33,28 @@ pub fn check_excluded_references(
 ) -> Result<()> {
     let exclude_libs = opts.exclude_libs;
     let check_excluded = !opts.allow_shlib_undefined && !exclude_libs.is_empty();
-    if opts.shared || opts.lld_exports {
+    if opts.lld_exports {
         return Ok(());
     }
     let needed = opts.needed;
     let kept = bald_layout_dyn_common::kept_libraries(dsos, used_dsos, needed, false);
+    tls::check(files, &kept, resolution, placements)?;
+    if opts.shared {
+        return Ok(());
+    }
+    let compatible = std::cell::OnceCell::new();
     let defined_by_library = |name: &[u8]| {
         (dsos.iter().chain(&needed.libraries)).any(|other| other.defs.contains_key(name))
+            || compatible
+                .get_or_init(|| {
+                    dsos.iter()
+                        .chain(&needed.libraries)
+                        .flat_map(|dso| dso.defs.iter())
+                        .filter(|(_, symbol)| symbol.first_version)
+                        .map(|(&name, _)| name.split(|&byte| byte == b'@').next().unwrap_or(name))
+                        .collect::<FxHashSet<_>>()
+                })
+                .contains(name)
     };
     let excluded = |obj: &&FileRef| {
         // ld.lld links returned above.
@@ -65,7 +82,7 @@ pub fn check_excluded_references(
                 && let Some(kind) = if matches!(g.visibility(), 1 | 2) {
                     Some(bald_resolve_types::visibility_name(g.visibility()))
                 } else {
-                    version_local(opts, &file, g.name).then_some("local")
+                    version_local(opts, files, resolution, gidx).then_some("local")
                 }
                 && !excluded(&&file)
                 && !opts.excluded_lto_symbols.contains(g.name)
@@ -115,11 +132,17 @@ pub fn check_excluded_references(
 
 /// Whether the version script makes a default-visibility definition local.
 /// A `.symver` default in its file exports another spelling of the name.
-fn version_local(opts: &ScanPrepareOptions<'_>, file: &FileRef, name: &[u8]) -> bool {
-    !file.versioned_globals
-        && opts
-            .version_script
-            .is_some_and(|script| script.classify(name).is_none())
+fn version_local(
+    opts: &ScanPrepareOptions<'_>,
+    files: &[FileRef],
+    resolution: &Resolution,
+    id: bald_input_types::GlobalId,
+) -> bool {
+    let name = resolution.globals[id.index()].name;
+    opts.version_script
+        .is_some_and(|script| script.classify(name).is_none())
+        && !bald_layout_dyn_common::default_version_alias(files, resolution, id)
+            .is_some_and(|alias| resolution.globals[alias.index()].visibility() == 0)
 }
 
 /// Whether `def` is in a section the link dropped (--gc-sections).

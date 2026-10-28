@@ -103,6 +103,15 @@ impl<'a> BindingPolicy<'a> {
         }) {
             return true;
         }
+        if self.lld
+            && matches!(
+                self.bsymbolic,
+                Bsymbolic::Functions | Bsymbolic::NonWeakFunctions
+            )
+            && sym_type != Some(bald_elf_types::STT_FUNC)
+        {
+            return true;
+        }
         // TLS data must keep loader lookup too: binding its module/offset
         // locally under -Bsymbolic-functions would bypass interposition.
         let is_data = sym_type.is_some_and(|sym_type| matches!(sym_type, STT_OBJECT | STT_TLS))

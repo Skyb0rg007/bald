@@ -147,6 +147,7 @@ fn run() {
         undefined_assigned: Vec::new(),
         script_sections: None,
         cross_ref_sections: None,
+        lazy_definitions: Vec::new(),
     };
     let order: Vec<_> = (0..if shape == "export-only" { 0 } else { count })
         .map(GlobalId::from_usize_unchecked)

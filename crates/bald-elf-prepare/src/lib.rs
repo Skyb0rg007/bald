@@ -345,6 +345,28 @@ pub fn prepare_link_expanded<'link>(
     // table through the fixpoint and materialize only selected members. The
     // route is deliberately narrow: below this size the ordinary conversion
     // is cheap, while LTO units need the plugin/fallback materialization path.
+    // LLD's exact version-name checks consider lazy definitions present,
+    // without extracting their members or exporting the definitions.
+    let lazy_definitions = if args.elf.linking.ld_lld && args.elf.dynamic.version_script.is_some() {
+        raw.iter()
+            .filter_map(|unit| match unit {
+                input_types::RawInput::Member(member) => Some(member.syms),
+                input_types::RawInput::Lto(unit) if unit.lazy => unit.syms,
+                input_types::RawInput::Object(_)
+                | input_types::RawInput::Dso(_)
+                | input_types::RawInput::Lto(_) => None,
+            })
+            .flatten()
+            .filter_map(|symbol| match symbol {
+                input_types::LazySym::Def(name)
+                | input_types::LazySym::StrongDef(name)
+                | input_types::LazySym::Common(name) => Some(*name),
+                input_types::LazySym::StrongUndef(_) | input_types::LazySym::WeakUndef(_) => None,
+            })
+            .collect()
+    } else {
+        Vec::new()
+    };
     let raw_members = raw
         .iter()
         .filter(|unit| matches!(unit, input_types::RawInput::Member(_)))
@@ -371,8 +393,16 @@ pub fn prepare_link_expanded<'link>(
             &definitions,
             &provides,
         );
-        return secure_gateway_veneers(input_context, args, PreparedLink { needed, ..prepared })
-            .and_then(|prepared| resume_output_preparation(prepared, args));
+        return secure_gateway_veneers(
+            input_context,
+            args,
+            PreparedLink {
+                needed,
+                lazy_definitions,
+                ..prepared
+            },
+        )
+        .and_then(|prepared| resume_output_preparation(prepared, args));
     }
     let loaded = input_materialize::materialize_raw(input_context.storage(), raw)?;
     timer.phase("parse");
@@ -395,8 +425,16 @@ pub fn prepare_link_expanded<'link>(
         &definitions,
         &provides,
     );
-    secure_gateway_veneers(input_context, args, PreparedLink { needed, ..prepared })
-        .and_then(|prepared| resume_output_preparation(prepared, args))
+    secure_gateway_veneers(
+        input_context,
+        args,
+        PreparedLink {
+            needed,
+            lazy_definitions,
+            ..prepared
+        },
+    )
+    .and_then(|prepared| resume_output_preparation(prepared, args))
 }
 
 // Input mappings and archive parsing are complete; deferred output faults
