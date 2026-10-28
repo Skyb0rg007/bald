@@ -592,64 +592,6 @@ fn liveness(
 }
 
 #[allow(clippy::too_many_arguments)]
-/// Where a changed object's thread-local section goes: where it was, as its
-/// globals' old addresses say, or failing those its symbols' names in the
-/// image. Each thread's block is laid out from the template, so a section
-/// that would move or grow links in full.
-fn thread_local(
-    object: &Object<'_>,
-    i: usize,
-    old: &Old,
-    pinned_in: &[(u64, Pinned)],
-    image: &Image<'_>,
-) -> Result<u64, String> {
-    let tls = image
-        .tls
-        .ok_or("a changed object has thread-local data the image lacks")?;
-    let section = object.elf.sections[i];
-    let mut bases: Vec<u64> = (pinned_in.iter())
-        .map(|&(value, pinned)| pinned.address.wrapping_sub(value))
-        .collect();
-    // A local's name is the image's only when one symbol has it, and then
-    // the place is this object's only if the full link put it there.
-    let named = bases.is_empty();
-    if named {
-        let symbols: Vec<(usize, &[u8])> = (object.symbols.iter().enumerate())
-            .filter(|(_, s)| s.shndx as usize == i && s.kind() == bald_elf_types::STT_TLS)
-            .map(|(k, _)| (k, object.symbol_name(k)))
-            .filter(|(_, name)| !name.is_empty())
-            .collect();
-        let found = image.thread_locals(&symbols.iter().map(|&(_, name)| name).collect());
-        for (k, name) in symbols {
-            if let Some(&at) = found.get(name) {
-                bases.push(at.wrapping_sub(object.symbols[k].value));
-            }
-        }
-    }
-    let Some(&base) = bases.first() else {
-        return Err("a changed object's thread-local data has no known place".into());
-    };
-    let end = base.saturating_add(section.size);
-    let room = if section.kind == SHT_NOBITS {
-        tls.initialized <= base && end <= tls.end
-    } else {
-        tls.start <= base && end <= tls.initialized
-    };
-    let owned =
-        || (old.ranges.iter()).any(|&(at, size, _)| at <= base && end <= at.saturating_add(size));
-    let fits = (pinned_in.iter())
-        .all(|&(value, pinned)| value <= section.size && section.size - value <= pinned.room);
-    if bases.iter().any(|&b| b != base)
-        || !fits
-        || base % section.align.max(1) != 0
-        || !room
-        || (named && !owned())
-    {
-        return Err("a changed object's thread-local data would move or grow".into());
-    }
-    Ok(base)
-}
-
 fn lay_out(
     (object, old): (&Object<'_>, &Old),
     pinned: &FxHashMap<Vec<u8>, Pinned>,
@@ -681,7 +623,16 @@ fn lay_out(
             if old.present.is_some() {
                 return Err("an unchanged object's thread-local data would be added".into());
             }
-            address[i] = Some(thread_local(object, i, old, &pinned_in[i], image)?);
+            let pins: Vec<(u64, u64, u64)> = (pinned_in[i].iter())
+                .map(|&(v, p)| (v, p.address, p.room))
+                .collect();
+            address[i] = Some(bald_elf_replace_tls::place(
+                object,
+                i,
+                &old.ranges,
+                &pins,
+                image,
+            )?);
             continue;
         }
         let name = object.section_name(i);
