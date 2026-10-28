@@ -52,6 +52,7 @@ def main():
                 lib = root / (kind + str(count) + '.so')
                 checked(['ld', '-shared', libobj, '-soname', lib.name, '-o', lib])
                 cells.append((kind + '-' + str(count), [user, lib], ['--dynamic-linker=' + str(loader), '-rpath', str(root)], kind != 'triggered'))
+        cells += [(name + '-gc', inputs, [*flags, '--gc-sections'], equivalent) for name, inputs, flags, equivalent in cells]
         for name, inputs, flags, equivalent in cells:
             hashes = {}
             for pair in range(args.runs):
@@ -64,7 +65,7 @@ def main():
                     assert instructions > 0
                     assert subprocess.run([image], env=env, capture_output=True).returncode == 42
                     diagnostic = b'F1043 measured diagnostic' in result.stderr
-                    assert diagnostic == (name == 'object-warning-existing' or name.startswith('triggered') and arm == 'candidate'), result.stderr
+                    assert diagnostic == (name.startswith('object-warning-existing') or name.startswith('triggered') and arm == 'candidate'), result.stderr
                     hashes[arm] = hashlib.sha256(image.read_bytes()).hexdigest()
                     rows.append({'cell': name, 'pair': pair, 'arm': arm, 'instructions': instructions, 'diagnostic': diagnostic})
                     image.unlink()
