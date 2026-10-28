@@ -1,4 +1,5 @@
 pub mod settings;
+mod weak;
 
 use anyhow::{Context, Result};
 use bald_input_load::{InputContext, mmap_input};
@@ -92,6 +93,7 @@ pub fn run_lto<'link>(
             }
             continue;
         }
+        weak::select(state, &lto)?;
         let bitcode_count = state.bitcode.len();
         let options = bald_llvm_lto_types::CompileOptions {
             threads: settings.threads.unwrap_or_else(rayon::current_num_threads),

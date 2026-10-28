@@ -9,6 +9,7 @@ edition.workspace = true
 
 [dependencies]
 bald-symbol-pattern = { path = "../bald-symbol-pattern" }
+bald-macho-types = { path = "../bald-macho-types" }
 bald-llvm-irsymtab = { path = "../bald-llvm-irsymtab" }
 bald-archive-providers = { path = "../bald-archive-providers" }
 bald-error = { path = "../bald-error" }

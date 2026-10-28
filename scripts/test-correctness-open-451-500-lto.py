@@ -73,6 +73,13 @@ class LtoCases(unittest.TestCase):
             for reference in [False, True]:
                 self.mlink(inputs, reference=reference, success=False)
 
+    def test_f515_weak_native_ir_ties_follow_input_order(self):
+        ir = self.obj('weak-ir', '__attribute__((weak)) int wf(void){return 1;}', 'x86_64-apple-macos11', ['-flto'])
+        native = self.obj('weak-native', '__attribute__((weak)) int wf(void){return 2;}', 'x86_64-apple-macos11')
+        for inputs in [[ir, native], [native, ir]]:
+            bodies = [self.body(self.mlink(inputs, reference=reference), '_wf') for reference in [False, True]]
+            self.assertEqual(*bodies)
+
     def test_f515_common_sizes_and_flat_namespace_stay_strong(self):
         ir = self.obj('common-ir', 'int cm; int *get(void){return &cm;} int sf(void){return 1;}', 'x86_64-apple-macos11', ['-flto', '-fcommon'])
         native = self.obj('common-native', 'long long cm[4];', 'x86_64-apple-macos11', ['-fcommon'])

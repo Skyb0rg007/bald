@@ -200,6 +200,8 @@ pub enum LoadedInput<'link> {
 
 #[derive(Default)]
 pub struct LoadedState<'link> {
+    pub input_order: Option<Box<rustc_hash::FxHashMap<usize, (usize, usize)>>>,
+    pub next_input: usize,
     pub objects: Vec<macho_input::MachoObject<'link>>,
     pub dylibs: Vec<(PathBuf, DylibKind, bool, &'link [u8])>,
     pub archive_members: Vec<ArchiveMember<'link>>,
