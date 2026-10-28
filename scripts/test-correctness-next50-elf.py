@@ -2,6 +2,8 @@
 """F1142/F1144--F1145, F1158--F1185: native ELF reference witnesses."""
 from pathlib import Path
 import shutil
+import json
+import os
 import struct
 import sys
 import unittest
@@ -37,6 +39,11 @@ class NativeElf(Audit):
         if not reference:command+=['-Wl,--no-fork,--threads=1']
         if warm:command+=['-Wl,--stats,--incremental']
         result=self.tool(command,cache=warm)
+        if warm:
+            entry={'test':self.id(),'flavor':flavor,'status':result.returncode,'stderr':result.stderr.decode(errors='replace')}
+            self.routes.append(entry)
+            if os.environ.get('BALD_COMPLETION_ROUTES'):
+                with open(os.environ['BALD_COMPLETION_ROUTES'],'a') as stream:stream.write(json.dumps(entry)+'\n')
         self.assertEqual(result.returncode,0,result.stderr.decode(errors='replace'))
         return target
 

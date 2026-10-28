@@ -23,10 +23,11 @@ pub fn deduplicate_objects(
     data: &mut Vec<&[u8]>,
     modes: &mut Vec<InputMode>,
     duplicates: &[(usize, usize)],
-) {
-    let extra = bald_pe_input_policy::identity_aliases(paths, data);
+) -> rustc_hash::FxHashMap<usize, usize> {
+    let aliases = bald_pe_input_policy::identity_aliases(paths, data);
+    let extra = aliases.duplicates;
     if duplicates.is_empty() && extra.is_empty() {
-        return;
+        return aliases.contents;
     }
     let mut keep = vec![true; paths.len()];
     for &(first, again) in duplicates.iter().chain(&extra) {
@@ -54,6 +55,7 @@ pub fn deduplicate_objects(
         at += 1;
         yes
     });
+    aliases.contents
 }
 
 /// Replace each whole archive's members by eager inputs, named

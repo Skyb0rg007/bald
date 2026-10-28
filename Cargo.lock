@@ -8829,7 +8829,6 @@ dependencies = [
  "anyhow",
  "bald-binary-write",
  "bald-elf-abi",
- "bald-elf-error-policy",
  "bald-elf-types",
  "bald-elf-x86-64",
  "bald-error",
@@ -8839,11 +8838,24 @@ dependencies = [
  "bald-output-apply-routing",
  "bald-output-apply-types",
  "bald-output-apply-util",
+ "bald-output-apply-x86-64-errors",
  "bald-reloc",
  "bald-reloc-scan",
  "bald-resolve-types",
  "bald-veneer-routes",
  "bald-x86-got-relax",
+]
+
+[[package]]
+name = "bald-output-apply-x86-64-errors"
+version = "1.0.0"
+dependencies = [
+ "anyhow",
+ "bald-elf-error-policy",
+ "bald-elf-x86-64",
+ "bald-error",
+ "bald-input-types",
+ "bald-output-apply-types",
 ]
 
 [[package]]
@@ -10585,6 +10597,7 @@ dependencies = [
  "bald-pe-driver-lto",
  "bald-pe-extract-types",
  "bald-rayon",
+ "rustc-hash",
 ]
 
 [[package]]

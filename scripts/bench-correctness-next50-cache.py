@@ -67,7 +67,7 @@ def main():
     if args.format == 'macho':
         flags += ['-arch', 'x86_64', '-platform_version', 'macos', '13', '13', '-static', '-e', '_main', '-no_uuid']
     output = root / 'program'
-    report = {'counter': 'instructions:u', 'matched_pairs': args.samples, 'cpu': args.cpu, 'format': args.format,
+    report = {'counter': 'instructions:u', 'matched_pairs': args.samples, 'seed_uses_same_perf_environment': True, 'cpu': args.cpu, 'format': args.format,
               'harness_sha256': digest(Path(__file__)), 'artifacts': {arm: {'path': str(binary), 'sha256': digest(binary)} for arm, binary in binaries.items()},
               'inputs': {str(obj): digest(obj) for obj in objects}, 'rows': []}
     for case in ['null-default', 'null-explicit', 'retained-explicit']:
@@ -85,14 +85,15 @@ def main():
                 if case != 'null-default':
                     arm_env['BALD_CACHE'] = str(root / 'record')
                 command = [drivers[arm], *flags, *objects, '-o', output]
-                seed = run(command, root, arm_env)
+                seed_log = root / f'{case}-{pair}-{arm}.seed.perf'
+                seed = run(['perf', 'stat', '--no-big-num', '-x', ';', '-e', 'instructions:u', '-o', seed_log, '--', *command], root, arm_env)
                 if case == 'retained-explicit':
                     objects[1].write_bytes(new)
                 log = root / f'{case}-{pair}-{arm}.perf'
                 result = run(['perf', 'stat', '--no-big-num', '-x', ';', '-e', 'instructions:u', '-o', log, '--', *command], root, arm_env)
                 stderr = result.stderr.decode(errors='replace')
                 if case.startswith('null'):
-                    assert 'null-link' in stderr, stderr
+                    assert 'null-link' in stderr, case + '/' + arm + '\n' + stderr
                 else:
                     assert 'null-link' not in stderr, stderr
                 (root / f'{case}-{pair}-{arm}.stderr').write_text(stderr)
