@@ -40,6 +40,9 @@ pub fn merge(
     target: Target,
 ) -> Result<Vec<GnuProperty>> {
     let Target { x86, aarch64, lld } = target;
+    let riscv = files
+        .iter()
+        .any(|file| file.e_machine == bald_elf_types::EM_RISCV);
     let mut merged = Merged::default();
     // Virtual COMMON blocks, appended after the objects, carry no notes.
     let virtual_files = (files.iter().rev())
@@ -67,7 +70,7 @@ pub fn merge(
     // Payloads of other sizes in the properties merged as 4-byte words make a
     // note corrupt; the processor-specific ones are only the target's.
     let four_byte = |kind: u32| {
-        if aarch64 && kind == GNU_PROPERTY_AARCH64_FEATURE_1_AND {
+        if (aarch64 || riscv) && kind == GNU_PROPERTY_AARCH64_FEATURE_1_AND {
             return true;
         }
         (x86 || kind < GNU_PROPERTY_LOPROC)
@@ -121,6 +124,12 @@ pub fn merge(
         // u32::MAX, so every zero-based FileId is at most u32::MAX - 1.
         let fi = unsafe { std::num::NonZeroU32::new_unchecked(section.file().get() + 1) };
         let (properties, input_metadata) = properties?;
+        if aarch64 && input_metadata.pauth {
+            bail!(
+                "{}: AArch64 PAuth ABI core-info properties are unsupported",
+                files[section.file().index()].name
+            );
+        }
         metadata.merge(input_metadata);
         for (kind, value) in properties {
             if x86 {
@@ -131,7 +140,10 @@ pub fn merge(
                     value,
                 );
             }
-            match merged.add(fi, kind, value, aarch64) {
+            if riscv && kind == 0xc000_0000 && value & 5 == 5 {
+                bail!("incompatible RISC-V CFI landing-pad properties: UNLABELED and FUNC_SIG");
+            }
+            match merged.add(fi, kind, value, (x86, aarch64, riscv)) {
                 Contribution::Aarch64(value) => {
                     let bits = &mut aarch64_bits[section.file().index()];
                     *bits = Some(bits.unwrap_or(0) | value);
@@ -148,7 +160,7 @@ pub fn merge(
             .expect("one more than an index");
         let (mut aarch64_value, mut feature_value) = (None, 0);
         for &(kind, value) in properties {
-            match merged.add(fi, kind, value, aarch64) {
+            match merged.add(fi, kind, value, (x86, aarch64, riscv)) {
                 Contribution::Aarch64(value) => {
                     aarch64_value = Some(aarch64_value.unwrap_or(0) | value);
                 }
@@ -296,12 +308,15 @@ impl Merged {
         fi: std::num::NonZeroU32,
         kind: u32,
         value: u32,
-        aarch64: bool,
+        (x86, aarch64, riscv): (bool, bool, bool),
     ) -> Contribution {
         if aarch64 && kind == GNU_PROPERTY_AARCH64_FEATURE_1_AND {
             return Contribution::Aarch64(value);
         }
-        if is_and_property(kind) {
+        if kind >= GNU_PROPERTY_LOPROC && !x86 && !(riscv && kind == 0xc000_0000) {
+            return Contribution::Other;
+        }
+        if is_and_property(kind) || (riscv && kind == 0xc000_0000) {
             let e = self.and_props.entry(kind).or_insert((u32::MAX, 0, None, 0));
             if e.2 == Some(fi) {
                 e.3 |= value;

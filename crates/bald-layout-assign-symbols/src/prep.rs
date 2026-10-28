@@ -226,8 +226,8 @@ pub fn prepare_globals(request: GlobalPrepRequest<'_, '_>) -> GlobalPrep {
     // Not in a shared library: `gp` is loaded once by the executable's
     // startup code and points at *its* small-data window, so an access
     // inside a library that named gp would read the wrong module's data.
-    // (A PIE is fine — its own startup sets gp, and the library's data and
-    // gp move together.)
+    // The caller also disables relaxation for PIE: its IFUNC resolvers
+    // may run before startup initializes gp.
     let gp_addr = (arch.is_riscv()
         && relax_gp
         && !shared

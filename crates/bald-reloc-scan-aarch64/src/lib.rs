@@ -331,7 +331,8 @@ impl RelocScan for Aarch64<'_> {
             | R_AARCH64_LDST128_ABS_LO12_NC => {}
             // A local-dynamic variable's offset in its module's block: a
             // link-time constant, of a variable this module defines.
-            R_AARCH64_TLSLD_MOVW_DTPREL_G2..=R_AARCH64_TLSLD_LDST64_DTPREL_LO12_NC
+            bald_elf_types::R_AARCH64_TLS_DTPREL64
+            | R_AARCH64_TLSLD_MOVW_DTPREL_G2..=R_AARCH64_TLSLD_LDST64_DTPREL_LO12_NC
             | R_AARCH64_TLSLD_LDST128_DTPREL_LO12
             | R_AARCH64_TLSLD_LDST128_DTPREL_LO12_NC => {
                 s.module_tls_offset(|| rtype_name(rtype))?;

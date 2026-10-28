@@ -353,7 +353,7 @@ pub fn build_dynamic_shape(
         pic,
         relr.enabled.then(|| opts.output.arch.word_size()),
         (&outsecs.secs, placements),
-        opts.output.arch,
+        (opts.output.arch, opts.output.lld),
         deletions,
     )?;
     if opts.output.text && dynamic.metadata().is_some() {

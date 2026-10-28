@@ -53,7 +53,7 @@ impl Call<'_, '_> {
         } else {
             (plan.target as i64).wrapping_sub(p)
         };
-        if !(-(1 << 25)..(1 << 25)).contains(&v) || v & 3 != 0 {
+        if !(-(1 << 25)..(1 << 25)).contains(&v) {
             return Err(err(&format!("branch is out of range: {v:#x}")));
         }
         patch::<A>(dst, off, 0x03ff_fffc, v as u32);

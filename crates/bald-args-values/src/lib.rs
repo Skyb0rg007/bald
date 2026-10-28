@@ -194,10 +194,10 @@ pub fn handle_z(diagnostics: &Diagnostics, kw: &str, z: &mut ZOptions, lld: bool
                 .ok_or_else(|| anyhow::anyhow!("-z {s}: bad value"))?;
             // Any power of two, as in GNU ld: glibc's tests ask for 0x100 to
             // check that the loader refuses segments aligned below a page.
-            if !v.is_power_of_two() {
+            if !v.is_power_of_two() && (lld || v != 0) {
                 bail!("-z max-page-size={v:#x}: must be a power of two");
             }
-            z.max_page_size = Some(v);
+            z.max_page_size = (v != 0).then_some(v);
         }
         // Bits the loader reads, and nothing for the linker to decide: the
         // link line is asking for a promise about this object's lifetime,
@@ -377,10 +377,10 @@ pub fn handle_z(diagnostics: &Diagnostics, kw: &str, z: &mut ZOptions, lld: bool
         s if s.starts_with("common-page-size=") => {
             let v = number(&s["common-page-size=".len()..])
                 .ok_or_else(|| anyhow::anyhow!("-z {s}: bad value"))?;
-            if !v.is_power_of_two() {
+            if !v.is_power_of_two() && (lld || v != 0) {
                 bail!("-z common-page-size={v:#x}: must be a power of two");
             }
-            z.flags.common_page_size = Some(v);
+            z.flags.common_page_size = (v != 0).then_some(v);
         }
         // GNU ld and lld warn and go on; a newer compiler driver may pass
         // keywords this linker predates.

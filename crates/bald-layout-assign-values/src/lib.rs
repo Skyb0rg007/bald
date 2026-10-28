@@ -697,9 +697,11 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
                     if let Some(address) =
                         (dynamic.plt_addr(outsecs, global_id)).filter(|_| !calls_only)
                     {
-                        global.value = SymbolValue::resolved(address);
                         canonical = !dynamic.metadata.shared
                             && dynamic.metadata.canonical_plts.contains(&global_id);
+                        if canonical || (!self.lld && dynamic.metadata.arch == Arch::X86_64) {
+                            global.value = SymbolValue::resolved(address);
+                        }
                     } else if let Some(copy) = dynamic
                         .metadata
                         .copies

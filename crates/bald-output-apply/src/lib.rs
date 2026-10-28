@@ -609,7 +609,7 @@ fn apply_relocations_loop<
                 ));
             }
             let displacement = if unresolved.is_some() {
-                4
+                if layout.lld { 4 } else { 0 }
             } else {
                 s.wrapping_add(a).wrapping_sub(p)
             };

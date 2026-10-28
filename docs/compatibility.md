@@ -3859,3 +3859,7 @@ directives as a compatibility extension, using their existing LLVM grammar
 and archive/LTO roots. GNU's exact lowercase `-export` spelling uses the GNU
 DEF grammar and is processed after archive extraction. Producer syntax is
 retained while parsing, including when one object mixes both spellings.
+
+AArch64 PAuth ABI relocations and the `GNU_PROPERTY_AARCH64_FEATURE_PAUTH`
+core-info property (0xc0000001) are unsupported. Bald rejects those inputs
+instead of publishing an image without their authentication contract.

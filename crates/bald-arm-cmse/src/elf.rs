@@ -287,6 +287,16 @@ pub(crate) fn relocatable(
                 align: 1,
                 entsize: 0,
             },
+            Section {
+                name: ".note.GNU-stack",
+                kind: 1,
+                flags: 0,
+                data: &[],
+                link: 0,
+                info: 0,
+                align: 1,
+                entsize: 0,
+            },
         ],
     )
 }

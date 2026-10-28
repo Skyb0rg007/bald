@@ -78,7 +78,7 @@ pub fn count_abs64_dynamic_relocations<const SCRIPTED: bool>(
     pic: bool,
     relr_word: Option<u64>,
     placed: (&[OutputSection], &[&mut [Placement]]),
-    arch: bald_elf_types::Arch,
+    (arch, lld): (bald_elf_types::Arch, bool),
     deletions: &Deletions,
 ) -> Result<DynamicRelocCounts> {
     if !pic && !dynamic_present {
@@ -109,7 +109,7 @@ pub fn count_abs64_dynamic_relocations<const SCRIPTED: bool>(
                         (preemptible, global_flags),
                         site.section().index(),
                         target,
-                        bald_reloc_scan::nopie_weak_words(arch),
+                        bald_reloc_scan::nopie_weak_words(arch, lld),
                     )
                     .is_none()
                 {
