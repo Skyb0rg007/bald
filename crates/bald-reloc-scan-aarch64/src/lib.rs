@@ -185,7 +185,6 @@ impl RelocScan for Aarch64<'_> {
         out: &mut Demands,
     ) -> Result<usize> {
         let shared = s.shared();
-        let dso = s.dso();
         match rtype {
             581..=594 => out.slot(
                 GotEntry::AuthAddr(s.got_target()),
@@ -233,7 +232,7 @@ impl RelocScan for Aarch64<'_> {
             // word naming a protected symbol, a text relocation too.
             R_AARCH64_ABS64 => {
                 out.absolute_word(s);
-                if !shared && let Some(global) = dso {
+                if !shared && let Some(global) = s.dso() {
                     if !*writable && !nocopy_object_word(s.cx.common, global) {
                         out.import(global, ImportKind::Direct);
                     } else if !*writable
@@ -281,7 +280,7 @@ impl RelocScan for Aarch64<'_> {
             | R_AARCH64_LDST32_ABS_LO12_NC
             | R_AARCH64_LDST64_ABS_LO12_NC
             | R_AARCH64_LDST128_ABS_LO12_NC
-                if self.pic && (shared || dso.is_none()) && s.interposable().is_some() =>
+                if self.pic && (shared || s.dso().is_none()) && s.interposable().is_some() =>
             {
                 return Err(pc_relative_error(*s, shared));
             }
@@ -299,7 +298,7 @@ impl RelocScan for Aarch64<'_> {
             | R_AARCH64_PREL16
             | R_AARCH64_MOVW_PREL_G0..=R_AARCH64_MOVW_PREL_G3
                 if self.pic
-                    && ((shared || dso.is_none()) && s.interposable().is_some()
+                    && ((shared || s.dso().is_none()) && s.interposable().is_some()
                         || target_is_absolute(
                             s.cx.obj,
                             s.cx.common.resolution,
@@ -331,7 +330,7 @@ impl RelocScan for Aarch64<'_> {
             | R_AARCH64_LDST32_ABS_LO12_NC
             | R_AARCH64_LDST64_ABS_LO12_NC
             | R_AARCH64_LDST128_ABS_LO12_NC
-                if !shared && let Some(dso) = dso =>
+                if !shared && let Some(dso) = s.dso() =>
             {
                 out.import(dso, ImportKind::AbsRef);
                 out.import(dso, ImportKind::Direct);
