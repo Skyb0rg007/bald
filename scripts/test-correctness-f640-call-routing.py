@@ -34,6 +34,50 @@ class ImportCalls(Audit):
                 plt=image['sections']['.plt'][0]
                 self.assertTrue(plt[3]<=address<plt[3]+plt[5],(target,reference,hex(address),plt))
 
+    def test_other_architectures_import_calls_keep_separate_plt_addresses(self):
+        cases=[('armv7a','bl u',4),('i386','call u@PLT',4),
+               ('powerpc64le','.abiversion 2\nbl u\nnop',8),
+               ('powerpc64','.abiversion 2\nbl u\nnop',8),
+               ('s390x','brasl %r14,u@PLT',8),('sparc64','call u\nnop',8)]
+        for target,code,width in cases:
+            obj=self.obj('call-'+target,'.text\n.globl h\nh: '+code+'\n.section .debug_info,""\n'+('.long u' if width==4 else '.quad u')+'\n',target+'-linux-gnu')
+            for reference in [True,False]:
+                result,path=self.link('ld.lld',[obj],['-shared'],reference=reference)
+                self.assertEqual(result.returncode,0,result.stderr)
+                image=elf(path);row,data=image['sections']['.text'];pc=row[3]
+                self.assertEqual(image['sections']['.debug_info'][1],bytes(width))
+                order=image['endian'];instruction=struct.unpack_from(order+'I',data)[0]
+                if target=='i386': address=pc+5+struct.unpack_from('<i',data,1)[0]
+                elif target=='armv7a':address=pc+8+(signed(instruction&0xffffff,24)<<2)
+                elif target=='s390x':address=pc+2*struct.unpack_from('>i',data,2)[0]
+                elif target=='sparc64':address=pc+(signed(instruction&0x3fffffff,30)<<2)
+                else:address=pc+signed(instruction&0x3fffffc,26)
+                if target.startswith('powerpc64'):
+                    stub=next((payload[address-section[3]:address-section[3]+4]
+                        for section,payload in image['sections'].values()
+                        if section[2]&4 and section[3]<=address<section[3]+section[5]),None)
+                    self.assertEqual(stub,struct.pack(order+'I',0xf8410018),(target,reference,hex(address)))
+                    self.assertEqual(struct.unpack_from(order+'I',data,4)[0],0xe8410018)
+                else:
+                    plt=image['sections']['.plt'][0]
+                    self.assertTrue(plt[3]<=address<plt[3]+plt[5],(target,reference,hex(address),plt))
+
+    def test_sparc_executable_import_calls_with_zero_debug_value(self):
+        provider=self.obj('sparc-provider','.globl u\n.type u,@function\nu: retl\nnop\n','sparc64-linux-gnu')
+        result,library=self.link('ld.lld',[provider],['-shared'],reference=True,output='sparc-library.so')
+        self.assertEqual(result.returncode,0,result.stderr)
+        obj=self.obj('sparc-start','.globl _start\n_start: call u\nnop\n.section .debug_info,""\n.quad u\n','sparc64-linux-gnu')
+        for pie in [False,True]:
+            for flavor,reference in [('ld.lld',True),('ld.lld',False),('bald',False)]:
+                result,path=self.link(flavor,[obj,library],['-pie'] if pie else [],reference=reference)
+                self.assertEqual(result.returncode,0,result.stderr)
+                image=elf(path);row,data=image['sections']['.text'];pc=row[3]
+                instruction=struct.unpack_from('>I',data)[0]
+                address=pc+(signed(instruction&0x3fffffff,30)<<2)
+                plt=image['sections']['.plt'][0]
+                self.assertTrue(plt[3]<=address<plt[3]+plt[5],(flavor,reference,pie,hex(address)))
+                self.assertEqual(image['sections']['.debug_info'][1],bytes(8))
+
     def test_executable_address_taken_import_retains_canonical_plt(self):
         provider=self.obj('provider','.globl u\n.type u,@function\nu: ret\n')
         r,library=self.link('ld.lld',[provider],['-shared'],reference=True,output='libu.so')
