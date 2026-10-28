@@ -1,8 +1,8 @@
 use bald_input_name::{NameHashContext, name_bytes_hash, name_confirm};
 use bald_input_types::{GsymMeta, LazySym, LoadedFile, MemberUnit};
-use bald_resolve_map_walk::MapWalk;
 use bald_resolve_extract_queue::REAL_DEF;
 use bald_resolve_lazy_table::build_lazy_table;
+use bald_resolve_map_walk::MapWalk;
 use std::cell::Cell;
 use std::sync::atomic::Ordering;
 

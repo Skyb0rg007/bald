@@ -2,21 +2,19 @@
 use anyhow::{Context, Result, bail};
 use bald_args_elf::{UndefAction, Unresolved};
 use bald_elf_types::STT_TLS;
-use bald_input_name::NameHashKeys;
 use bald_input_storage::LinkStorage;
-use bald_input_types::{FileId, FileRef, GlobalId, SymbolValue};
+use bald_input_types::{FileId, FileRef, GlobalId};
 use bald_parallel_write::UninitVec;
 use bald_resolve_section_names as section_names;
 use bald_resolve_shard_state::{JustSymbols, MergedResolution, ShardOut, UndefinedClassification};
 use bald_resolve_shards::ResolveMid;
 use bald_resolve_types::{
-    Definition, DynamicSource, Global, NSHARDS, PositionalHistory, RANK_STRONG, RANK_UNDEF,
-    Resolution, Shard, StrongReference, intern_extra, lookup_gidx, start_stop_target, tls_mismatch,
-    visibility_name,
+    Definition, DynamicSource, Global, NSHARDS, PositionalHistory, RANK_UNDEF, Resolution,
+    StrongReference, intern_extra, lookup_gidx, visibility_name,
 };
 use bald_script_gc_roots::ScriptReads;
 use rayon::prelude::*;
-use rustc_hash::{FxHashMap, FxHashSet};
+use rustc_hash::FxHashSet;
 /// Inputs consumed by the merge-and-classify tail of symbol resolution.
 #[derive(Clone, Copy)]
 pub struct ResolveInputs<'a, 'link> {
@@ -51,19 +49,6 @@ pub struct ResolveInputs<'a, 'link> {
     pub lld_duplicates: bool,
     /// No replacing SECTIONS script: define the standard image bounds.
     pub standard_symbols: bool,
-}
-#[derive(Clone, Copy)]
-struct ExplicitDefinitionInputs<'a, 'link> {
-    dsos: &'a [bald_dynamic::SharedObject<'link>],
-    storage: &'link LinkStorage,
-    defsyms: &'a [(String, u64)],
-    just_symbols: JustSymbols<'a>,
-    files: &'a [FileRef<'link>],
-    script_symbols: &'a [(&'a [u8], bool, bool)],
-    script_reads: &'a ScriptReads<'a>,
-    undefined: &'a [bald_script_name::Name],
-    version_nodes: &'a [bald_version_script::VersionNode],
-    marker_visibility: Option<u8>,
 }
 /// Script expression reads are references that take up `PROVIDE` definitions.
 
@@ -182,151 +167,6 @@ fn merge_mid<'link>(mid: ResolveMid<'link>, spare: usize) -> Result<MergedResolu
         undefined,
         tls_candidates,
     })
-}
-/// Install definitions supplied outside object symbol tables before ordinary
-/// undefined-name classification.
-fn inject_explicit_definitions<'link>(
-    shards: &mut [Shard],
-    globals: &mut Vec<Global<'link>>,
-    name_hash_keys: &NameHashKeys,
-    inputs: ExplicitDefinitionInputs<'_, 'link>,
-    errors: &mut Vec<String>,
-    tls_candidates: &mut Vec<GlobalId>,
-) -> FxHashMap<GlobalId, Definition> {
-    let mut originals = FxHashMap::default();
-    inputs.storage.with_arena(|arena| {
-        for (name, value) in inputs.defsyms {
-            let name = arena.aligned_copy(name.as_bytes());
-            let index = intern_extra(shards, globals, name_hash_keys, name);
-            let global = &mut globals[index.index()];
-            global.def = Definition::Absolute {
-                value: *value,
-                size: 0,
-                sym_type: 0,
-                version_name: false,
-            };
-            global.value = SymbolValue::resolved(*value);
-            global.rank = RANK_STRONG;
-        }
-        let (just_symbols, gnu) = inputs.just_symbols;
-        for symbol in just_symbols {
-            let name = arena.aligned_copy(&symbol.name);
-            let index = intern_extra(shards, globals, name_hash_keys, name);
-            let global = &mut globals[index.index()];
-            let files = inputs.files;
-            errors.extend(bald_resolve_defsym::bind_just_symbol(
-                global, symbol, files, gnu,
-            ));
-            if let Definition::Absolute { sym_type, .. } = global.def
-                && tls_mismatch(global.tls, sym_type == STT_TLS)
-            {
-                tls_candidates.push(index);
-            }
-        }
-        bald_resolve_defsym::version_nodes(
-            arena,
-            name_hash_keys,
-            shards,
-            globals,
-            inputs.version_nodes,
-            inputs.files,
-            errors,
-        );
-        bald_resolve_defsym::force_names(arena, shards, globals, name_hash_keys, inputs.undefined);
-
-        let mut taken = FxHashSet::default();
-        for &(name, provide, _hidden) in inputs.script_symbols {
-            if provide {
-                if lookup_gidx(shards, name_hash_keys, name).is_none()
-                    && inputs.dsos.iter().any(|d| {
-                        d.defs.contains_key(name)
-                            || d.refs.iter().any(|r| {
-                                r.kind != bald_dynamic::DsoRefKind::Needed
-                                    && !r.versioned
-                                    && r.name == name
-                            })
-                    })
-                {
-                    intern_extra(shards, globals, name_hash_keys, arena.aligned_copy(name));
-                }
-                let Some(index) = lookup_gidx(shards, name_hash_keys, name) else {
-                    continue;
-                };
-                let global = &mut globals[index.index()];
-                if global.rank == RANK_UNDEF {
-                    global.def = Definition::LinkerDefined;
-                    global.rank = RANK_STRONG;
-                    if start_stop_target(name).is_some()
-                        && let Some(visibility) = inputs.marker_visibility
-                        && global.visibility == 0
-                    {
-                        global.visibility = visibility;
-                    }
-                    taken.insert(name);
-                }
-            } else {
-                let name = arena.aligned_copy(name);
-                let index = intern_extra(shards, globals, name_hash_keys, name);
-                let global = &mut globals[index.index()];
-                if !matches!(
-                    global.def,
-                    Definition::LinkerDefined | Definition::WeakUndef | Definition::DeferredUndef
-                ) {
-                    originals.entry(index).or_insert(global.def);
-                }
-                global.def = Definition::LinkerDefined;
-                global.rank = RANK_STRONG;
-            }
-        }
-        // Take up PROVIDEs transitively read by the script.
-        let reads = inputs.script_reads;
-        let mut work: Vec<&[u8]> = reads.always.clone();
-        for (name, read) in &reads.provides {
-            if taken.contains(name) {
-                work.extend(read);
-            }
-        }
-        let assigned: FxHashSet<&[u8]> = (inputs.script_symbols.iter())
-            .filter(|(_, provide, _)| !provide)
-            .map(|(name, ..)| *name)
-            .collect();
-        while let Some(name) = work.pop() {
-            if taken.contains(name)
-                || assigned.contains(name)
-                || !reads.provides.iter().any(|(n, _)| *n == name)
-                || lookup_gidx(shards, name_hash_keys, name)
-                    .is_some_and(|index| globals[index.index()].rank != RANK_UNDEF)
-            {
-                continue;
-            }
-            let interned = arena.aligned_copy(name);
-            let index = intern_extra(shards, globals, name_hash_keys, interned);
-            let global = &mut globals[index.index()];
-            global.def = Definition::LinkerDefined;
-            global.rank = RANK_STRONG;
-            taken.insert(name);
-            for (n, read) in &reads.provides {
-                if *n == name {
-                    work.extend(read);
-                }
-            }
-        }
-        // Apply HIDDEN and PROVIDE_HIDDEN visibility.
-        for &(name, provide, hidden) in inputs.script_symbols {
-            if hidden
-                && (!provide || taken.contains(name))
-                && let Some(index) = lookup_gidx(shards, name_hash_keys, name)
-            {
-                let visibility = &mut globals[index.index()].visibility;
-                *visibility = if *visibility == 0 {
-                    2
-                } else {
-                    (*visibility).min(2)
-                };
-            }
-        }
-    });
-    originals
 }
 /// Confirm unresolved candidates are actually relocation-referenced, then
 /// apply the requested ignore/warn/report/fail policy.
@@ -502,6 +342,11 @@ pub fn resolve_finish<'link>(
     let version_nodes = version_script
         .filter(|_| dynamic && !relocatable && !symbols.ld_lld)
         .map_or(&[][..], |script| script.nodes.as_slice());
+    let gnu_bounds = !relocatable
+        && !shared
+        && !symbols.ld_lld
+        && (standard_symbols
+            || script_layout.is_some_and(|script| script.default_overrides(b"_end")));
     // Bound pending insertions before filling the final global table.
     let spare = [
         defsyms.len(),
@@ -510,6 +355,7 @@ pub fn resolve_finish<'link>(
         script_reads.provides.len(),
         undefined_names.len(),
         defsym_aliases.len(),
+        if gnu_bounds { 3 } else { 0 },
         version_nodes
             .iter()
             .filter(|node| node.name.is_some())
@@ -548,13 +394,8 @@ pub fn resolve_finish<'link>(
             &mut globals,
         );
     }
-    if standard_symbols && !relocatable && !shared && !symbols.ld_lld {
-        for name in [b"_edata".as_slice(), b"__bss_start", b"_end"] {
-            if let Some(index) = lookup_gidx(&shards, name_hash_keys, name) {
-                globals[index.index()].def = Definition::LinkerDefined;
-            }
-        }
-    }
+    let default_bounds = gnu_bounds
+        .then(|| bald_resolve_defsym::default_bounds(&mut shards, &mut globals, name_hash_keys));
     let merged_len = globals.len();
     if symbols.ld_lld {
         bald_resolve_wrappers::intern(storage, name_hash_keys, &mut shards, &mut globals, wrap);
@@ -564,11 +405,13 @@ pub fn resolve_finish<'link>(
         || !just_symbols.0.is_empty()
         || !script_symbols.is_empty()
         || files.iter().any(|file| file.versioned_globals);
-    let original_script_defs = inject_explicit_definitions(
+    let injected = bald_resolve_defsym::explicit::inject(
         &mut shards,
         &mut globals,
         name_hash_keys,
-        ExplicitDefinitionInputs {
+        bald_resolve_defsym::explicit::Inputs {
+            lld: symbols.ld_lld,
+            aliases: defsym_aliases,
             dsos,
             storage,
             defsyms,
@@ -663,7 +506,7 @@ pub fn resolve_finish<'link>(
             standard_symbols,
         },
     );
-    let (linker_aliases, alias_globals) = bald_resolve_defsym::resolve_defsym_aliases(
+    let (mut linker_aliases, alias_globals) = bald_resolve_defsym::resolve_defsym_aliases(
         storage,
         name_hash_keys,
         bald_resolve_defsym::DefsymAliases {
@@ -677,6 +520,9 @@ pub fn resolve_finish<'link>(
         &mut start_stop_defined,
         &mut errors,
     );
+    if let Some(bounds) = default_bounds {
+        bounds.restore(&mut globals, &mut linker_aliases);
+    }
     tls_candidates.extend(dynamic_tls_candidates);
     if !tls_candidates.is_empty() {
         bald_resolve_tls::diagnose_tls_mismatches(
@@ -697,7 +543,8 @@ pub fn resolve_finish<'link>(
     }
 
     Ok(Resolution {
-        original_script_defs,
+        original_script_defs: injected.originals,
+        active_script_provides: injected.provides,
         rejected_symbols: bald_resolve_types::RejectedSymbols::default(),
         undefined_assigned: Vec::new(),
         script_sections: None,
