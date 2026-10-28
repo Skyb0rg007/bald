@@ -5,6 +5,8 @@
 //! An lld option the plugin has no counterpart for stays an error.
 
 pub mod cache_policy;
+#[cfg(unix)]
+pub mod plugin;
 
 use anyhow::{Result, bail};
 
@@ -148,6 +150,10 @@ refused_pairs!(
             "the LLVM gold plugin loads no pass plugins",
         ),
         ("--lto=", "the LLVM gold plugin has no unified-LTO mode"),
+        (
+            "--lto-basic-block-address-map",
+            "the LLVM gold plugin exposes no basic-block address-map option",
+        ),
         (
             "--thinlto-distributor",
             "the LLVM gold plugin has no distributed ThinLTO backend",

@@ -5843,6 +5843,7 @@ name = "bald-lld-lto-options"
 version = "1.0.0"
 dependencies = [
  "anyhow",
+ "libc",
 ]
 
 [[package]]
@@ -6026,6 +6027,7 @@ dependencies = [
  "bald-error",
  "bald-execution",
  "bald-input-file-name",
+ "bald-lld-lto-options",
  "bald-lto-abi",
  "bald-lto-input-fd",
  "bald-memory-advice",
@@ -12967,6 +12969,7 @@ version = "1.0.0"
 dependencies = [
  "bald-input-name",
  "bald-input-storage",
+ "bald-input-types",
  "bald-resolve-types",
 ]
 

@@ -401,9 +401,12 @@ pub fn finish<'link>(
         safe_seh: i386 && pe_args.lld_link && pe_args.safe_seh.unwrap_or(!pe_args.lld_mingw),
         gnu_symbols: !pe_args.lld_link && !ld_lld,
         gnu_ld: !pe_args.lld_link && !ld_lld,
+        // MinGW's PDB replaces the COFF symtab unless -S requests it too.
         // GNU ld's unless `-s`; lld-link's with /DEBUG:DWARF or SYMTAB.
         coff_symbols: if pe_args.lld_link {
             pe_args.debug_symtab
+        } else if ld_lld {
+            !strip_all && (pe_args.pdb.is_none() || strip_debug)
         } else {
             !strip_all
         },
