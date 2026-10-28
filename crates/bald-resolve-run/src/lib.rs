@@ -509,7 +509,7 @@ fn classify_undefined<'link>(
             && (inputs.relocatable || bald_byte_search::find(b'@', global.name).is_none())
             // `-z defs` (sparing weak references) and report-all refuse undefined symbols
             // unless waived or only warned about; the rest are the loader's, as in ld and lld.
-            && (inputs.undef_action != UndefAction::Fail
+            && (inputs.relocatable || inputs.undef_action != UndefAction::Fail
                 || ((!inputs.no_undefined || weak_ref || weak_unresolved
                     || matches!(inputs.unresolved, Unresolved::IgnoreAll | Unresolved::IgnoreInObjectFiles))
                     && !matches!(inputs.unresolved, Unresolved::ReportAll | Unresolved::IgnoreInSharedLibs)))
@@ -671,6 +671,10 @@ fn diagnose_undefined<'link>(
     }
     reports.sort();
     for text in reports {
+        if inputs.ld_lld {
+            diagnostics.warn(format_args!("{text}"));
+            continue;
+        }
         eprintln!("bald: error: {text} (--noinhibit-exec: writing the output anyway)");
     }
 }

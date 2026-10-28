@@ -29,9 +29,22 @@ pub struct LinkOptionsInputs<'a> {
     pub rpath: Option<&'a str>,
 }
 
-/// Native x86 has no big-endian output target; both frontends retain its order.
+/// Ignore byte-order switches where the frontend has no alternate target.
 pub fn ignores_byte_order(elf: &bald_args_elf::ElfArgs, arch: Arch) -> bool {
-    elf.optimization.big_endian == Some(true) && matches!(arch, Arch::X86 | Arch::X86_64)
+    elf.optimization
+        .big_endian
+        .is_some_and(|big| big != arch.big_endian())
+        && (elf.linking.ld_lld
+            || matches!(
+                arch,
+                Arch::X86
+                    | Arch::X86_64
+                    | Arch::LoongArch64
+                    | Arch::LoongArch32
+                    | Arch::Sparc64
+                    | Arch::M68k
+                    | Arch::S390x
+            ))
 }
 
 /// An in-place `--gdb-index` on a RELA target reads GNU pubnames/pubtypes
@@ -231,6 +244,7 @@ pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
         }
     }
     match (arch, args.elf.optimization.arm_be8) {
+        (Arch::Arm, Some(true)) if args.elf.linking.ld_lld => {}
         (Arch::ArmBe, Some(true)) => {}
         (Arch::ArmBe, _) if relocatable => {}
         (Arch::ArmBe, _) => {
@@ -751,13 +765,13 @@ fn validate_merge_strings(files: &[FileRef<'_>]) -> Result<()> {
             if section.sh_flags & (SHF_MERGE | SHF_STRINGS) != SHF_MERGE | SHF_STRINGS
                 || section.sh_size == 0
                 || section.sh_type == SHT_NOBITS
+                || section.sh_entsize == 0
             {
                 continue;
             }
             let data = file.section_bytes(index)?;
             let width = usize::try_from(section.sh_entsize).unwrap_or(usize::MAX);
-            if width == 0
-                || data.len() % width != 0
+            if data.len() % width != 0
                 || data
                     .get(data.len().saturating_sub(width)..)
                     .is_none_or(|tail| tail.len() != width || tail.iter().any(|&b| b != 0))

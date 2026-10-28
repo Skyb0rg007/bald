@@ -32,6 +32,7 @@ const DW_EH_PE_ULEB128: u8 = 0x01;
 const DW_EH_PE_UDATA2: u8 = 0x02;
 const DW_EH_PE_UDATA4: u8 = 0x03;
 const DW_EH_PE_UDATA8: u8 = 0x04;
+const DW_EH_PE_SIGNED: u8 = 0x08;
 const DW_EH_PE_SLEB128: u8 = 0x09;
 const DW_EH_PE_SDATA2: u8 = 0x0a;
 const DW_EH_PE_SDATA4: u8 = 0x0b;
@@ -87,7 +88,7 @@ impl<'a> Reader<'a> {
     /// `absptr` is the width of DW_EH_PE_absptr: the target's word.
     fn skip_encoded_ptr(&mut self, enc: u8, absptr: usize) -> Result<()> {
         match enc & 0x0f {
-            DW_EH_PE_ABSPTR => self.skip(absptr),
+            DW_EH_PE_ABSPTR | DW_EH_PE_SIGNED => self.skip(absptr),
             DW_EH_PE_UDATA8 | DW_EH_PE_SDATA8 => self.skip(8),
             DW_EH_PE_UDATA4 | DW_EH_PE_SDATA4 => self.skip(4),
             DW_EH_PE_UDATA2 | DW_EH_PE_SDATA2 => self.skip(2),
@@ -788,8 +789,9 @@ pub fn decode_pc_begin_in(
         anyhow::Ok(if big { v.swap_bytes() } else { v })
     };
     let (raw, empty): (i64, bool) = match enc & 0x0f {
+        DW_EH_PE_SIGNED if absptr == 4 => (u32_at(bytes)? as i32 as i64, empty4(bytes)),
         DW_EH_PE_ABSPTR if absptr == 4 => (u32_at(bytes)? as i64, empty4(bytes)),
-        DW_EH_PE_ABSPTR | DW_EH_PE_UDATA8 | DW_EH_PE_SDATA8 => {
+        DW_EH_PE_ABSPTR | DW_EH_PE_SIGNED | DW_EH_PE_UDATA8 | DW_EH_PE_SDATA8 => {
             let v = bald_binary_read::read_i64_le(bytes, 0).context(truncated)?;
             let empty = bald_binary_read::read_i64_le(bytes, 8).is_some_and(|v| v == 0);
             (if big { v.swap_bytes() } else { v }, empty)

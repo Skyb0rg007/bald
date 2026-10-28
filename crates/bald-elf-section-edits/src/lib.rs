@@ -332,6 +332,10 @@ pub fn check_script_discarded_references(
         Ok(reports)
     });
     for text in reports.collect::<Result<Vec<_>>>()?.into_iter().flatten() {
+        if lld {
+            diagnostics.warn(format_args!("{text}"));
+            continue;
+        }
         eprintln!("bald: error: {text} (--noinhibit-exec: writing the output anyway)");
     }
     Ok(())
