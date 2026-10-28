@@ -435,7 +435,10 @@ fn finalize_state(diagnostics: &Diagnostics, state: &mut ParseState<'_>) -> Resu
         let script = state.elf_dynamic.version_script.take().unwrap_or_default();
         state.elf_dynamic.version_script = Some(script.with_default_version(&name));
     }
-    if state.input.inputs.is_empty() && !(state.macho.filelist_given && state.macho.ld64_syntax) {
+    if state.input.inputs.is_empty()
+        && state.elf_link.just_symbols.is_empty()
+        && !(state.macho.filelist_given && state.macho.ld64_syntax)
+    {
         bail!("no input files");
     }
     if state.elf_link.inhibit_common && !state.common.shared {
