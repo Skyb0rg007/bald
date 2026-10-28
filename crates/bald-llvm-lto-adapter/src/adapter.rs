@@ -361,7 +361,13 @@ fn compile_request<'a>(
     select: Option<&'a mut Select<'a>>,
 ) -> Result<Vec<Vec<u8>>> {
     // The cache holds objects, which these modes do not produce.
-    let emits = request.options.emit_llvm || request.options.emit_asm;
+    let emits = request.options.emit_llvm || request.options.emit_asm || request.options.index_only;
+    if request.options.index_only {
+        if let Some(root) = request.cache {
+            std::fs::create_dir_all(root)
+                .with_context(|| format!("creating ThinLTO cache {}", root.display()))?;
+        }
+    }
     // Saved-stage hooks must run even when a cached native object exists.
     let cache = (request
         .cache
