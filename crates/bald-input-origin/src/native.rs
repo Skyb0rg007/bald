@@ -1,6 +1,6 @@
 //! Link-owned registration for cold native names. Keys are stable name addresses,
 //! never diagnostic spelling: replacement-character decoys stay independent.
-use std::collections::HashMap;
+use rustc_hash::FxHashMap;
 use std::sync::{Arc, Mutex, OnceLock};
 
 #[derive(Debug)]
@@ -20,7 +20,7 @@ impl NativeName {
         )
     }
 }
-type Names = Mutex<HashMap<(usize, usize), Arc<NativeName>>>;
+type Names = Mutex<FxHashMap<(usize, usize), Arc<NativeName>>>;
 fn table() -> &'static Names {
     static TABLE: OnceLock<Names> = OnceLock::new();
     TABLE.get_or_init(Default::default)
