@@ -112,7 +112,12 @@ impl Reader<'_, '_> {
     }
     fn raw(&mut self) -> Result<Name> {
         let start = self.pos;
-        let len = self.input.as_bytes().get(start..)?.iter().position(|&byte| byte == b'@')?;
+        let len = self
+            .input
+            .as_bytes()
+            .get(start..)?
+            .iter()
+            .position(|&byte| byte == b'@')?;
         if len == 0 {
             return None;
         }
@@ -879,8 +884,7 @@ impl Reader<'_, '_> {
             let n = self.numeric(n);
             name = self.concat(&[name, Name::Static("`adjustor{"), n, Name::Static("}'")])?;
         }
-        if conversion
-            && let Kind::Function { ret: Some(ret), .. } = self.state.arena.nodes[t].kind
+        if conversion && let Kind::Function { ret: Some(ret), .. } = self.state.arena.nodes[t].kind
         {
             let ret = self.render(ret, EMPTY)?;
             name = if self.text(name).contains("{conversion}<") {

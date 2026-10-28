@@ -1,7 +1,5 @@
 use anyhow::{Context, Result, bail};
 use bald_error::{ErrorKind, ResultExt as _};
-#[cfg(test)]
-use bald_response_bytes::decode as decode_response;
 use bald_response_bytes::{nul_len, response_whitespace, windows_response_whitespace};
 
 /// Enough nesting for generated build-system response trees while keeping a

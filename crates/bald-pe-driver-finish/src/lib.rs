@@ -101,15 +101,16 @@ pub fn finish<'link>(
     directives::validate(&objects, !pe_args.lld_link && !ld_lld, diagnostics)?;
     let mut excluded_symbols = pe_args.excluded_symbols.clone();
     directives::excluded_symbols(&objects, &mut excluded_symbols);
-    if !pe_args.lld_link && !ld_lld {
-        if let Some(definition) = &module_definition {
-            excluded_symbols.extend(
-                definition
-                    .excluded_symbols
-                    .iter()
-                    .map(|name| bald_input_file_name::encode(name).into_owned()),
-            );
-        }
+    if !pe_args.lld_link
+        && !ld_lld
+        && let Some(definition) = &module_definition
+    {
+        excluded_symbols.extend(
+            definition
+                .excluded_symbols
+                .iter()
+                .map(|name| bald_input_file_name::encode(name).into_owned()),
+        );
     }
     if pe_args.lld_link || ld_lld {
         for object in &mut objects {
@@ -720,17 +721,15 @@ pub fn finish<'link>(
             relink_files::save_patch(context, bytes);
         }
     });
-    if retain {
-        if let Some(cache) = input_context.cache_read().cache_path() {
-            let (output, pdb, cache) = (
-                output.to_path_buf(),
-                pe_args.pdb.clone(),
-                cache.to_path_buf(),
-            );
-            input_context.defer(move |_| {
-                bald_pe_driver_relink_commit::retain_outputs(&output, pdb.as_deref(), &cache)
-            });
-        }
+    if retain && let Some(cache) = input_context.cache_read().cache_path() {
+        let (output, pdb, cache) = (
+            output.to_path_buf(),
+            pe_args.pdb.clone(),
+            cache.to_path_buf(),
+        );
+        input_context.defer(move |_| {
+            bald_pe_driver_relink_commit::retain_outputs(&output, pdb.as_deref(), &cache)
+        });
     }
     timer.phase("pe-write");
     Ok(())
