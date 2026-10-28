@@ -160,6 +160,25 @@ big: .zero {size}
             if step:self.assertIn('patch-link:',log)
             self.assert_aggregates(image)
 
+    def test_first_import_patch_into_merged_data_does_not_back_virtual_tail(self):
+        names=b'api\0sample.dll\0'
+        imported=self.root/'import.obj'
+        imported.write_bytes(struct.pack('<HHHHIIHH',0,65535,0,0x8664,0,len(names),0,4)+names)
+        library=self.root/'import.lib'
+        self.checked(['llvm-ar','rcs',library,imported])
+        for step in range(3):
+            source='.text\n.globl entry\nentry: ret\n.data\n.quad '+('0' if not step else '__imp_api')+'\n.quad '+str(step)+'\n.bss\n.zero 0x80000000\n'
+            obj=self.obj('import-edit',source,'x86_64-windows-msvc')
+            path,log=self.link_pe(obj,flags=['/incremental','/merge:.idata=.data',library],cache=True,output='imports.exe')
+            image=Pe(path)
+            self.assertLess(len(image.data),64<<20)
+            self.assertLess(image.sections['.data'][2],64<<20)
+            self.assert_aggregates(image)
+            if step:
+                self.assertIn('patch-link:',log)
+                pointer=struct.unpack_from('<Q',image.raw('.data'))[0]-image.base
+                self.assertEqual(len(image.read(pointer,8)),8)
+
     def test_first_initialized_patch_uses_prefix_capacity_before_large_bss(self):
         # With no original initialized .data, default BSS merging still needs
         # free capacity before that BSS for a future initialized contribution.
