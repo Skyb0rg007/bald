@@ -82,6 +82,19 @@ pub fn finish(input: Finish<'_, '_>) -> Result<Linked> {
         wrapper_ids,
         synthetic_wrapper_ids,
     } = input;
+    if !opts.relocatable && !opts.trace_symbols.is_empty() {
+        for name in [
+            Some("__wasm_call_ctors"),
+            (!opts.pic()).then(|| opts.stack_pointer_name()),
+        ]
+        .into_iter()
+        .flatten()
+        {
+            if opts.trace_symbols.contains(name) {
+                opts.trace_line(format!("<internal>: definition of {name}"));
+            }
+        }
+    }
     if opts.keep_metadata("name") {
         let (maps, literal) = {
             let mut literal = HashSet::new();
@@ -269,13 +282,35 @@ pub fn finish(input: Finish<'_, '_>) -> Result<Linked> {
     crate::metadata::append(&mut output, objects, &active, features, opts);
     if opts.print_map || opts.map.is_some() {
         let segment_index = crate::segments::AddressIndex::new(&output_segments);
-        let rows = symbols
+        let mut rows: Vec<_> = objects
             .iter()
-            .filter_map(|&r| {
+            .enumerate()
+            .filter(|(oi, _)| active[*oi])
+            .flat_map(|(oi, object)| (0..object.symbols.len()).map(move |si| (oi, si)))
+            .filter_map(|r| {
                 let s = &objects[r.0].symbols[r.1];
                 // A weak undefined function taken only by address has no
                 // index, and no address in wasm-ld's map either.
-                let &value = values.get(&r)?;
+                if !matches!(s.kind, 0..=2) || objects[r.0].name.starts_with("<linker-") {
+                    return None;
+                }
+                let value = values.get(&r).copied().or_else(|| {
+                    (s.kind == 0 && !s.undefined())
+                        .then(|| {
+                            (s.index as usize)
+                                .checked_sub(objects[r.0].imports.len())
+                                .and_then(|ci| function_ids[r.0].get(ci).copied().flatten())
+                                .map(u64::from)
+                        })
+                        .flatten()
+                })?;
+                if s.kind == 0
+                    && s.undefined()
+                    && value >= u64::from(weak_start)
+                    && value < u64::from(weak_start) + weak_functions.len() as u64
+                {
+                    return None;
+                }
                 let location = if s.kind == 0 {
                     crate::reports::Location::Function(value as u32)
                 } else if s.kind == 1 {
@@ -303,18 +338,72 @@ pub fn finish(input: Finish<'_, '_>) -> Result<Linked> {
                 } else {
                     crate::reports::Location::Index(value)
                 };
-                Some(crate::reports::MapSymbol::new(
-                    &objects[r.0],
-                    r.1,
-                    location,
-                    || {
-                        segment_index
-                            .containing(value)
-                            .map_or(".bss", |i| output_segments[i].name.as_str())
-                    },
-                ))
+                let mut row = crate::reports::MapSymbol::new(&objects[r.0], r.1, location, || {
+                    segment_index
+                        .containing(value)
+                        .map_or(".bss", |i| output_segments[i].name.as_str())
+                });
+                if let Some(name) = row.name.strip_prefix("signature_mismatch:") {
+                    row.source = "<internal>".into();
+                    row.input = name.to_owned();
+                    row.name = name.to_owned();
+                }
+                Some(row)
             })
             .collect();
+        let mut internal = |name: String, index| {
+            rows.push(crate::reports::MapSymbol::internal(
+                name,
+                crate::reports::Location::Function(index),
+            ))
+        };
+        for (emit, name, index) in [
+            (emit_ctors, "__wasm_call_ctors", ctors_id),
+            (emit_memory_init, "__wasm_init_memory", init_memory_id),
+            (emit_data_relocs, "__wasm_apply_data_relocs", data_relocs_id),
+            (
+                emit_global_relocs,
+                "__wasm_apply_global_relocs",
+                global_relocs_id,
+            ),
+            (
+                emit_global_relocs && emit_memory_init,
+                "__wasm_start",
+                global_relocs_id + 1,
+            ),
+        ] {
+            if emit {
+                internal(name.into(), index);
+            }
+        }
+        if let Some(index) = tls_id {
+            internal("__wasm_init_tls".into(), index);
+        }
+        for (i, stub) in weak_functions.iter().enumerate() {
+            let name = if stub.weak {
+                objects[stub.symbol.0].symbols[stub.symbol.1]
+                    .name
+                    .to_owned()
+            } else {
+                "undefined_stub".into()
+            };
+            internal(name, weak_start + i as u32);
+        }
+        for (&r, &index) in &wrapper_ids {
+            internal(
+                format!("{}.command_export", objects[r.0].symbols[r.1].name),
+                index,
+            );
+        }
+        for (name, &index) in &synthetic_wrapper_ids {
+            internal(format!("{name}.command_export"), index);
+        }
+        for (name, &index) in &synthetic_global_ids {
+            rows.push(crate::reports::MapSymbol::internal(
+                name.clone(),
+                crate::reports::Location::Index(global_imports.len() as u64 + u64::from(index)),
+            ));
+        }
         crate::reports::map(opts, &output, imports.len() as u32, rows)?;
     }
     Ok(Linked {

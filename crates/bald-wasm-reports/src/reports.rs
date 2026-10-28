@@ -323,6 +323,19 @@ pub struct MapSymbol {
     pub output: String,
 }
 impl MapSymbol {
+    pub fn internal(name: String, location: Location) -> Self {
+        Self {
+            location,
+            input: name.clone(),
+            name,
+            source: "<internal>".into(),
+            size: 0,
+            input_size: 0,
+            input_offset: 0,
+            output: String::new(),
+        }
+    }
+
     /// The row for symbol `si` of `object`. A data symbol lists its input
     /// segment and the output segment `data_output` names.
     pub fn new<'o>(
@@ -393,7 +406,7 @@ pub fn map(
         let base = reader.pos - payload.len();
         let mut body = Reader::new(payload);
         let label = match id {
-            0 => body.name()?,
+            0 => format!("CUSTOM({})", body.name()?),
             1 => "TYPE".into(),
             2 => "IMPORT".into(),
             3 => "FUNCTION".into(),
@@ -430,6 +443,10 @@ pub fn map(
                     )?;
                     let mut at = head;
                     while let Some(&(row, next)) = function_rows.get(at) {
+                        if row.source == "<internal>" {
+                            at = next;
+                            continue;
+                        }
                         writeln!(
                             text,
                             "       - {offset:8x} {size:8x}                 {}",
@@ -527,16 +544,20 @@ pub fn map(
                 }
             }
         } else if id == 6 {
+            let mut globals = std::collections::BTreeMap::new();
             for row in &symbols {
                 if let Location::Index(index) = row.location {
-                    writeln!(
-                        text,
-                        "{index:8x} {:8x} {:8x}         {}",
-                        0,
-                        0,
-                        crate::metadata::display_name(&row.name, opts.demangle)
-                    )?;
+                    globals.entry(index).or_insert(row);
                 }
+            }
+            for (index, row) in globals {
+                writeln!(
+                    text,
+                    "{index:8x} {:8x} {:8x}         {}",
+                    0,
+                    0,
+                    crate::metadata::display_name(&row.name, opts.demangle)
+                )?;
             }
         }
     }
@@ -566,7 +587,9 @@ pub fn archives(
         .enumerate()
         .filter_map(|(rank, &(member, symbol))| symbol.map(|_| (member, rank)))
         .collect();
-    rows.sort_by_key(|(member, _)| ranks.get(member).copied().unwrap_or(usize::MAX));
+    if opts.why_extract.is_none() {
+        rows.sort_by_key(|(member, _)| ranks.get(member).copied().unwrap_or(usize::MAX));
+    }
     if !opts.trace && opts.trace_symbols.is_empty()
         || opts
             .input_trace

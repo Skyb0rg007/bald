@@ -14184,6 +14184,7 @@ dependencies = [
  "bald-wasm-reports",
  "bald-wasm-select",
  "bald-wasm-variants",
+ "bald-wasm-why-replay",
  "bald-wasm-wrap",
  "hashbrown 0.15.5",
 ]
@@ -15271,6 +15272,16 @@ dependencies = [
  "bald-wasm-resolution",
  "hashbrown 0.15.5",
  "serde",
+]
+
+[[package]]
+name = "bald-wasm-why-replay"
+version = "1.0.0"
+dependencies = [
+ "bald-wasm-archive",
+ "bald-wasm-load-order",
+ "bald-wasm-object",
+ "bald-wasm-options",
 ]
 
 [[package]]
