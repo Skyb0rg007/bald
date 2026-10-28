@@ -2136,7 +2136,6 @@ dependencies = [
 name = "bald-elf-replace-inputs"
 version = "1.0.0"
 dependencies = [
- "aho-corasick",
  "bald-elf-archive-patch",
  "bald-elf-archive-units",
  "bald-elf-replace",
