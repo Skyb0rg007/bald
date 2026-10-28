@@ -4735,6 +4735,7 @@ dependencies = [
  "bald-input-origin",
  "bald-input-types",
  "bald-resolve-types",
+ "bald-script-sections",
  "bald-version-script",
  "rustc-hash",
 ]
