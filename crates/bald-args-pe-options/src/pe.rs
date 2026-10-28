@@ -4,7 +4,6 @@ use bald_args_diagnostics::Diagnostics;
 use bald_args_pe_values::{boolean, number, version_pair};
 use bald_args_state::ParseState;
 use bald_error::implementation::message as msg;
-
 pub fn handle(
     arg: &str,
     state: &mut ParseState<'_>,
@@ -63,7 +62,10 @@ pub fn handle(
         "lib" if program_is_lld_link => {
             bail!("lld-link /lib librarian mode is not supported; use llvm-lib");
         }
-        "out" => state.common.output = required()?.into(),
+        "out" => {
+            state.common.output = required()?.into();
+            state.common.output_explicit = true;
+        }
         "entry" => {
             state.common.entry = required()?.into();
             state.common.entry_explicit = true;
@@ -74,7 +76,6 @@ pub fn handle(
         }
         "libpath" => state.input.lib_dirs.push(required()?.into()),
         "implib" => state.pe.out_implib = Some(required()?.into()),
-        // lld-link: an empty `/pdb:` is the default name.
         "pdb" => {
             state.pe.pdb = Some(
                 value
@@ -180,28 +181,31 @@ pub fn handle(
         }
         "delayload" => state.pe.delay_load.push(required()?.into()),
         "natvis" => state.pe.natvis.push(required()?.into()),
-        "manifest" => match value.map(str::to_ascii_lowercase).as_deref() {
-            None => {
-                state.pe.manifest_side_by_side = true;
-                state.pe.manifest_embed = false;
+        "manifest" => {
+            state.pe.manifest_explicit = true;
+            match value.map(str::to_ascii_lowercase).as_deref() {
+                None => {
+                    state.pe.manifest_side_by_side = true;
+                    state.pe.manifest_embed = false;
+                }
+                Some("embed") => {
+                    state.pe.manifest_embed = true;
+                    state.pe.manifest_side_by_side = false;
+                    state.pe.manifest_id = None;
+                }
+                Some("no") => {
+                    state.pe.manifest_embed = false;
+                    state.pe.manifest_side_by_side = false;
+                }
+                Some(mode) if mode.starts_with("embed,id=") => {
+                    let id = u16::try_from(number(&mode[9..])?)?;
+                    state.pe.manifest_embed = true;
+                    state.pe.manifest_side_by_side = false;
+                    state.pe.manifest_id = Some(id);
+                }
+                _ => return Err(msg(format!("unsupported manifest output mode: {arg}"))),
             }
-            Some("embed") => {
-                state.pe.manifest_embed = true;
-                state.pe.manifest_side_by_side = false;
-                state.pe.manifest_id = None;
-            }
-            Some("no") => {
-                state.pe.manifest_embed = false;
-                state.pe.manifest_side_by_side = false;
-            }
-            Some(mode) if mode.starts_with("embed,id=") => {
-                let id = u16::try_from(number(&mode[9..])?)?;
-                state.pe.manifest_embed = true;
-                state.pe.manifest_side_by_side = false;
-                state.pe.manifest_id = Some(id);
-            }
-            _ => return Err(msg(format!("unsupported manifest output mode: {arg}"))),
-        },
+        }
         "manifestfile" => state.pe.manifest_file = Some(required()?.into()),
         "manifestdependency" => state.pe.manifest_dependencies.push(required()?.to_owned()),
         "manifestinput" => state.pe.manifest_inputs.push(required()?.into()),
@@ -231,7 +235,6 @@ pub fn handle(
             state.pe.profile = true;
         }
         "incremental" => state.elf_link.incremental = boolean(value)?,
-        // Relocatable images, non-tail-merged sections and deterministic ordering.
         "fixed" => state.pe.fixed = boolean(value)?,
         "safeseh" => state.pe.safe_seh = Some(boolean(value)?),
         "noseh" => {
@@ -249,7 +252,6 @@ pub fn handle(
             state.pe.file_alignment =
                 u32::try_from(bald_args_pe_values::numbers(required()?, false)?.0)?
         }
-
         "call-graph-ordering-file" => bald_args_parse_c::optimization::call_graph_file(
             required()?,
             &mut state.common,

@@ -24,6 +24,7 @@ struct LegacyRelocations {
     branch_routes: VeneerRoutes,
     x86_jump_flips: FxHashMap<InputSectionId, X86JumpFlip>,
     relr: Option<Vec<u64>>,
+    auth_data_sites: Option<Box<bald_layout_types::AuthDataSites>>,
 }
 
 #[allow(dead_code)]

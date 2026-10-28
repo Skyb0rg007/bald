@@ -29,9 +29,8 @@ pub struct Field {
 #[inline]
 pub fn checked(machine: u16, rtype: u16, absolute: bool) -> bool {
     (machine == IMAGE_FILE_MACHINE_AMD64 && rtype == IMAGE_REL_AMD64_ADDR32)
-        || (absolute
-            && machine == IMAGE_FILE_MACHINE_AMD64
-            && (rtype == IMAGE_REL_AMD64_ADDR32NB
+        || (machine == IMAGE_FILE_MACHINE_AMD64
+            && ((absolute && rtype == IMAGE_REL_AMD64_ADDR32NB)
                 || (IMAGE_REL_AMD64_REL32..=IMAGE_REL_AMD64_REL32_5).contains(&rtype)))
         || (machine == IMAGE_FILE_MACHINE_I386 && rtype == IMAGE_REL_I386_REL32)
 }

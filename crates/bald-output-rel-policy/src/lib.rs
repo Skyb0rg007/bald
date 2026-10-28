@@ -1,0 +1,90 @@
+//! Cold validation and explicit symbol retention for relocatable ELF output.
+#![forbid(clippy::pub_use)]
+use anyhow::{Context, Result, bail};
+use bald_input_types::{FileRef, InputSectionId};
+use bald_layout_bin_types::Bin;
+use bald_layout_placement::{DROPPED, Deletions};
+use bald_output_rel_metadata::symbol_bounds::add_u64;
+
+pub fn validate(files: &[FileRef<'_>], bin: &Bin<'_>, deletions: &Deletions) -> Result<()> {
+    let placements = &bin.placements;
+    let outsecs = &bin.outsecs.secs;
+    if placements.len() != files.len() {
+        bail!(
+            "relocatable plan has {} input files but {} placement tables",
+            files.len(),
+            placements.len()
+        );
+    }
+    for (file_index, (object, object_placements)) in files.iter().zip(placements).enumerate() {
+        if object_placements.len() != object.sections.len() {
+            bail!(
+                "{}: relocatable plan has {} sections but {} placements",
+                object.name,
+                object.sections.len(),
+                object_placements.len()
+            );
+        }
+        for (section_index, placement) in object_placements.iter().enumerate() {
+            if placement.out_sec == DROPPED {
+                continue;
+            }
+            let output_index = placement.out_sec.output_index();
+            let Some(output_section) = outsecs.get(output_index) else {
+                bail!(
+                    "{}: section {section_index} in input {file_index} references missing output section {output_index}",
+                    object.name,
+                );
+            };
+            // A compressed input's placement holds its decompressed bytes.
+            let placement_end = add_u64(
+                placement.offset,
+                object.section_geometry(section_index).0
+                    - deletions.total(InputSectionId::from_usize_unchecked(
+                        file_index,
+                        section_index,
+                    )),
+                "input-section placement",
+            )?;
+            if placement_end > output_section.size {
+                bail!(
+                    "{}: section {section_index} ends at {placement_end:#x}, past output section {} size {:#x}",
+                    object.name,
+                    String::from_utf8_lossy(&output_section.name),
+                    output_section.size
+                );
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Empty when no retain list was requested, so the ordinary path allocates nothing.
+pub fn retained_globals(
+    files: &[FileRef<'_>],
+    resolution: &bald_resolve_types::Resolution<'_>,
+    bin: &Bin<'_>,
+    deletions: &Deletions,
+    names: Option<&[Vec<u8>]>,
+) -> Result<Vec<bool>> {
+    let Some(names) = names else {
+        return Ok(Vec::new());
+    };
+    let names: rustc_hash::FxHashSet<&[u8]> = names.iter().map(Vec::as_slice).collect();
+    let mut keep = bald_output_rel_metadata::needed_globals(files, resolution, bin, deletions)?;
+    for (index, global) in resolution.globals.iter().enumerate() {
+        keep[index] |= names.contains(global.name);
+    }
+    for (file, object) in files.iter().enumerate() {
+        for section in object.sections.iter().filter(|s| s.sh_type == 17) {
+            let symbol = section.sh_info as usize;
+            if let Some(global) = symbol
+                .checked_sub(object.first_global)
+                .and_then(|i| resolution.file_globals[file].get(i))
+            {
+                keep[global.index()] = true;
+            }
+        }
+    }
+    Ok(keep)
+}

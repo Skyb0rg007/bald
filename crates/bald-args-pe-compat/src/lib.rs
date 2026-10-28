@@ -436,13 +436,7 @@ pub fn empty_joined(key: &str, state: &mut ParseState<'_>) -> bool {
 }
 
 pub fn incremental_ref_warning(state: &ParseState<'_>, explicit_ref: bool) -> bool {
-    state.pe.lld_link
-        && state.elf_link.incremental
-        && if explicit_ref {
-            state.elf_layout.gc_sections
-        } else {
-            !state.pe.debug_keep_sections
-        }
+    state.pe.lld_link && state.elf_link.incremental && explicit_ref && state.elf_layout.gc_sections
 }
 
 /// Last-wins SDK path options use an empty joined value to cancel an earlier one.

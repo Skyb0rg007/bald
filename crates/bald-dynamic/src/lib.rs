@@ -1,7 +1,6 @@
 //! Shared object (DSO) inputs: parse the dynamic symbol table and soname.
 //!
-//! A DSO contributes definitions to symbol resolution (at lower precedence
-//! than any regular definition) and a DT_NEEDED entry; nothing of its
+//! A DSO contributes definitions to symbol resolution (at lower precedence than any regular definition) and a DT_NEEDED entry; nothing of its
 //! contents is copied into the output.
 mod security;
 mod warnings;
@@ -25,20 +24,17 @@ use rustc_hash::FxHashMap;
 pub struct DsoSym<'link> {
     pub variant_cc: bool,
     pub weak: bool,
-    /// STV_PROTECTED: the library binds it locally, so a copy in an
-    /// executable would split it in two.
+    /// STV_PROTECTED: the library binds it locally, so a copy in an executable would split it in two.
     pub protected: bool,
     pub readonly: bool,
     pub sym_type: u8,
     pub first_version: bool,
-    /// The defining section's index, for the alignment a copy keeps (see
-    /// [`SharedObject::copy_alignment`]). Fits in the padding.
+    /// The defining section's index, for the alignment a copy keeps (see [`SharedObject::copy_alignment`]). Fits in the padding.
     shndx: u16,
     pub size: u64,
     /// Address within the DSO — used to find aliases for COPY relocations.
     pub value: u64,
-    /// Version name (e.g. b"GLIBC_2.14") this default definition carries, or
-    /// None if the symbol is unversioned. References must bind to this exact
+    /// Version name (e.g. b"GLIBC_2.14") this default definition carries, or None if the symbol is unversioned. References must bind to this exact
     /// version at runtime.
     pub version: Option<&'link [u8]>,
 }
@@ -54,8 +50,7 @@ impl DsoSym<'_> {
     pub fn is_absolute(self) -> bool {
         self.shndx == bald_elf_types::SHN_ABS
     }
-    /// An IFUNC is a resolver-bearing definition in its defining DSO, but a
-    /// consumer describes the undefined callable symbol as an ordinary FUNC.
+    /// An IFUNC is a resolver-bearing definition in its defining DSO, but a consumer describes the undefined callable symbol as an ordinary FUNC.
     /// The runtime linker discovers IFUNC semantics from the provider.
     #[inline]
     pub fn import_type(self) -> u8 {
@@ -125,12 +120,8 @@ pub struct SharedObject<'link> {
     /// Read under `--copy-dt-needed-entries`: the libraries it needs join
     /// the link, binding its references as GNU ld's do.
     pub copy_needed: bool,
-    /// Whether this DSO defines the GLIBC_ABI_DT_RELR version in its
-    /// .gnu.version_d — a bare version no imported symbol references, but
-    /// which a dynamic output using DT_RELR must depend on so an old loader
-    /// refuses to map it rather than mis-relocating. A single bool (not the
-    /// full version-name list) keeps `SharedObject`'s layout minimal:
-    /// growing this hot struct perturbs ThinLTO's whole-program codegen.
+    /// Defines GLIBC_ABI_DT_RELR: RELR outputs must depend on this version.
+    /// Store one bit here to keep the hot DSO record compact.
     pub provides_relr_ver: bool,
     /// DF_1_PIE distinguishes an executable from a shared-library input.
     pub is_pie: bool,
@@ -171,6 +162,10 @@ pub fn export_candidate_names<'link>(
 }
 
 impl<'link> SharedObject<'link> {
+    /// Original input ABI, retained outside the hot DSO record.
+    pub fn osabi(&self) -> u8 {
+        self.sections.osabi
+    }
     pub fn link_warnings(&self) -> &[(&'link [u8], &'link [u8])] {
         self.sections.warnings
     }
@@ -180,10 +175,7 @@ impl<'link> SharedObject<'link> {
         self.sections.headers.as_ptr() as usize
     }
 
-    /// lld's `getAlignment`: the alignment an executable's copy of `symbol`
-    /// keeps, the trailing zeros of its address capped by its section's
-    /// `sh_addralign`; beyond 2^31 (a zero address in no section) nothing
-    /// is known and the copy is byte-aligned.
+    /// LLD copy alignment: trailing address zeros capped by section alignment.
     pub fn copy_alignment(&self, symbol: &DsoSym<'_>) -> u64 {
         let mut log2 = if symbol.value == 0 {
             u32::MAX

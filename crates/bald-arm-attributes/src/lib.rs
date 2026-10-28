@@ -414,7 +414,7 @@ pub fn lld_float_flags(files: &[FileRef], big: bool) -> Result<u32> {
             });
         }
     }
-    Ok(0)
+    Ok(EF_ARM_ABI_FLOAT_SOFT)
 }
 
 /// Whether the merged attributes describe ARMv7-A (Tag_CPU_arch v7 with the
@@ -712,4 +712,40 @@ fn merge_lld(
         out.entry(tag).or_insert(value);
     }
     Ok(())
+}
+
+/// Merged ARM requirements used by code generation independently of output bytes.
+#[derive(Clone, Copy, Default)]
+pub struct Summary {
+    pub cpu_arch: u64,
+    pub v7a: bool,
+    pub m_profile: bool,
+    pub thumb_only: bool,
+}
+
+/// LLD validates and merges requirements, but emits the first attributes verbatim.
+pub fn merge_output(
+    files: &[FileRef],
+    inputs: &[InputSectionId],
+    lld: bool,
+    warn: impl Fn(&str, &anyhow::Error),
+) -> Result<(Vec<u8>, Summary)> {
+    let merged = merge_attributes_for(files, inputs, lld, warn)?;
+    let big = inputs
+        .first()
+        .is_some_and(|s| files[s.file().index()].big_endian);
+    let summary = Summary {
+        cpu_arch: cpu_arch(&merged, big),
+        v7a: is_v7a(&merged, big),
+        m_profile: is_m_profile(&merged, big),
+        thumb_only: thumb_only(&merged, big),
+    };
+    let bytes = if lld && let Some(first) = inputs.first() {
+        files[first.file().index()]
+            .section_bytes(first.section().index())?
+            .to_vec()
+    } else {
+        merged
+    };
+    Ok((bytes, summary))
 }

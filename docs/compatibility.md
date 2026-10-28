@@ -2166,7 +2166,8 @@ ones, from COFF objects, import libraries and static archives.
   and clang's typeinfo) as `SAME_SIZE`, as lld's MinGW mode does.
   A size mismatch is an error in every personality (GNU ld only warns).
 - **GC.** `--gc-sections` (`/OPT:REF`) drops unreachable COMDAT code and data
-  with their unwind and debug contributions. Entry points, exports,
+  with their unwind and debug contributions. GNU mode also collects ordinary
+  sections and retains its built-in constructor, TLS, resource and unwind roots. Entry points, exports,
   `/INCLUDE` roots and TLS metadata stay live. In an lld-link-style link,
   what a collected COMDAT refers to must still be defined, imported or
   linker-defined (or `/FORCE:UNRESOLVED` warns), as lld-link resolves

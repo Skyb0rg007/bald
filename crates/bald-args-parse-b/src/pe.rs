@@ -1,6 +1,5 @@
 use super::{PathBuf, PeArgs, Result, bail};
 use bald_args_pe_values::mingw::{alignment, size_pair};
-
 pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
     arg: &str,
     argv: &mut I,
@@ -17,7 +16,6 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
     }
     Ok(handled)
 }
-
 fn handle_option<'arg, I: Iterator<Item = &'arg str>>(
     arg: &str,
     argv: &mut I,

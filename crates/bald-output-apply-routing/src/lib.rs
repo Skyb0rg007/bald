@@ -1,23 +1,18 @@
-//! Rare per-relocation decisions the applier's hot loop defers to: where a
-//! call to an undefined weak symbol goes, whether an i386 GD/LD sequence
+//! Rare per-relocation decisions the applier's hot loop defers to: where a call to an undefined weak symbol goes, whether an i386 GD/LD sequence
 //! was relaxed, and whether a reference into a discarded section is allowed. Both run only on uncommon paths, so they live apart from the
 //! loop they would otherwise crowd.
-
 use bald_got_types::GotEntry;
 pub mod discarded;
 pub mod ppc64;
 pub mod tls;
 pub mod unapplied;
-
 use bald_elf_types::Arch;
 use bald_input_types::{GlobalId, InputSectionId, ObjectFile};
 use bald_layout_placement::DROPPED;
 use bald_output_apply_types::{Job, RelocationLayout};
 use bald_reloc_records::Relocations;
 use bald_resolve_types::Resolution;
-
-/// Repeated calls to one global in a shared section use the same PLT entry.
-/// The caller establishes a shared output, a global symbol, and a call type.
+/// Repeated calls to one global in a shared section use the same PLT entry. The caller establishes a shared output, a global symbol, and a call type.
 #[inline(always)]
 pub fn aarch64_call_plt(
     obj: &ObjectFile<'_>,
@@ -41,9 +36,7 @@ pub fn aarch64_call_plt(
     }
     cache.1
 }
-
-/// The PLT entry a call to an undefined weak symbol takes in a dynamic
-/// executable, when layout gave it one. Only call relocations route through
+/// The PLT entry a call to an undefined weak symbol takes in a dynamic executable, when layout gave it one. Only call relocations route through
 /// it: an address reference must still read zero.
 #[cold]
 #[expect(clippy::wildcard_enum_match_arm)]
@@ -99,9 +92,7 @@ pub fn weak_call_plt(
         .plt_addr(layout.outsecs, global)
         .map(|address| address as i64)
 }
-
-/// The global behind `sym_idx` when it is an undefined weak symbol, or a
-/// weak import whose address is left to the loader (value 0).
+/// The global behind `sym_idx` when it is an undefined weak symbol, or a weak import whose address is left to the loader (value 0).
 #[cold]
 pub fn undefined_weak(
     obj: &ObjectFile<'_>,
@@ -114,9 +105,7 @@ pub fn undefined_weak(
     let global_ref = &resolution.globals[global.index()];
     global_ref.is_unbound_weak().then_some(global)
 }
-
-/// A noncanonical PLT entry, including imports whose address value stays zero.
-/// Keep this rare lookup outside the architecture's inlined relocation loop.
+/// A noncanonical PLT entry, including imports whose address value stays zero. Keep this rare lookup outside the architecture's inlined relocation loop.
 #[cold]
 #[inline(never)]
 pub fn plt_address(
@@ -130,11 +119,8 @@ pub fn plt_address(
     let global = *resolution.file_globals[job.section.file().index()].get(index)?;
     Some(layout.dynamic.as_ref()?.plt_addr(layout.outsecs, global)? as i64)
 }
-
-/// Whether the scan relaxed this i386 GD/LD sequence, and how: in an
-/// executable, LD always and GD for this image's own variable to
-/// local-exec; GD for an imported one to initial-exec, with the
-/// `%ebx`-relative offset of the negated-TP-offset slot the scan gave it.
+/// Whether the scan relaxed this i386 GD/LD sequence, and how: in an executable, LD always and GD for this image's own variable to
+/// local-exec; GD for an imported one to initial-exec, with the `%ebx`-relative offset of the negated-TP-offset slot the scan gave it.
 /// Only the psABI sequence's bytes relax.
 #[cold]
 pub fn i386_relaxed_tls(
@@ -176,9 +162,7 @@ pub fn i386_relaxed_tls(
         layout.undefined_weak(obj, resolution, target),
     )))
 }
-
-/// A relocation in an allocated section names a local symbol of a section
-/// the link discarded (a COMDAT group whose kept copy is another file's):
+/// A relocation in an allocated section names a local symbol of a section the link discarded (a COMDAT group whose kept copy is another file's):
 /// it has no address. ld.bfd and lld refuse it rather than write 0. As in
 /// lld, ppc's `.got2` and `.toc` may, and debug info is tombstoned instead.
 #[cold]
@@ -294,12 +278,18 @@ impl<'a, 'data, 'link> KeptTwinCache<'a, 'data, 'link> {
     }
 
     #[inline]
-    pub fn find(&mut self, symbol: usize) -> Option<u64> {
+    pub fn find(&mut self, symbol: usize, offset: u64) -> anyhow::Result<Option<u64>> {
         if self.symbol != symbol {
+            let section = self.job.section.section().index();
+            if !self.layout.lld
+                && !discarded::gnu_ignored(self.obj.section_name(&self.obj.sections[section]))
+            {
+                discarded_target(self.obj, section, symbol, offset, false)?;
+            }
             self.value = kept_twin(self.obj, self.layout, self.job, symbol);
             self.symbol = symbol;
         }
-        self.value
+        Ok(self.value)
     }
 }
 

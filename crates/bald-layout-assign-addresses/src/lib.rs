@@ -160,6 +160,13 @@ pub fn assign_addresses(
                 gnu_insert: script.filter(|script| !script.lld && script.insert().is_some()),
                 base: &mut base,
                 page,
+                bss_word: if control.ld_lld || script.is_some() {
+                    0
+                } else if arch.is_32bit() {
+                    4
+                } else {
+                    8
+                },
                 relro_enabled,
                 headerless,
                 separate,

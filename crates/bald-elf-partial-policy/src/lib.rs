@@ -53,7 +53,19 @@ pub fn validate_gc_roots(
         };
         let entry_root = (args.common.entry_explicit || args.common.entry_from_script)
             && defined(args.common.entry_name());
-        if !entry_root && !undefined.iter().any(|name| defined(name.as_bytes())) {
+        let lifecycle_root = args
+            .common
+            .init
+            .as_deref()
+            .is_some_and(|name| defined(name.as_bytes()))
+            || args
+                .elf
+                .linking
+                .fini
+                .as_deref()
+                .is_some_and(|name| defined(name.as_bytes()));
+        if !entry_root && !lifecycle_root && !undefined.iter().any(|name| defined(name.as_bytes()))
+        {
             anyhow::bail!("--gc-sections requires a defined symbol root specified by -e or -u");
         }
     }
@@ -61,11 +73,12 @@ pub fn validate_gc_roots(
 }
 
 /// Symbol binding and retention requested by the partial-link command line.
-pub fn symbols(
-    args: &bald_args_elf::LinkArgs<'_, '_>,
+pub fn symbols<'a>(
+    args: &'a bald_args_elf::LinkArgs<'_, '_>,
     elf32: bool,
-) -> bald_output_rel_metadata::SymbolOptions {
+) -> bald_output_rel_metadata::SymbolOptions<'a> {
     bald_output_rel_metadata::SymbolOptions {
+        retain: args.elf.linking.retain_symbols.as_deref(),
         gc_sections: args.elf.layout.gc_sections,
         constructor_bounds: args.elf.linking.relocatable_constructors.then_some(
             args.elf

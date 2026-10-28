@@ -1,4 +1,5 @@
 //! How a long option is spelled: GNU ld and lld take one dash or two.
+pub mod program;
 
 pub mod numbers;
 pub mod targets;
@@ -540,27 +541,15 @@ pub fn auto_radix_digits(text: &str) -> (u32, &str) {
 /// or without Windows' `.exe`, which lld drops in any case before reading
 /// its name. (`file_stem` would leave `ld` of `ld.lld`.)
 pub fn names_ld_lld(program: &std::ffi::OsStr) -> bool {
-    program_name(program).is_some_and(|name| {
-        name == "ld.lld" || name.starts_with("ld.lld-") || name.ends_with("-ld.lld")
-    })
+    program::flavor(Some(program)) == Some(program::Flavor::Elf)
 }
 
-/// Whether `program` was run as lld-link or ld64.lld, whose `--version`
-/// names LLD as ld.lld's does.
+/// All aliases for the COFF and Darwin LLVM drivers expose LLD's version.
 pub fn names_lld_link_or_ld64(program: &std::ffi::OsStr) -> bool {
-    program_name(program).is_some_and(|name| {
-        name.eq_ignore_ascii_case("lld-link") || name.eq_ignore_ascii_case("ld64.lld")
-    })
-}
-
-fn program_name(program: &std::ffi::OsStr) -> Option<&str> {
-    let name = std::path::Path::new(program).file_name()?.to_str()?;
-    Some(match name.len().checked_sub(4) {
-        Some(stem) if name.is_char_boundary(stem) && name[stem..].eq_ignore_ascii_case(".exe") => {
-            &name[..stem]
-        }
-        _ => name,
-    })
+    matches!(
+        program::flavor(Some(program)),
+        Some(program::Flavor::Coff | program::Flavor::Macho)
+    )
 }
 
 /// GNU-only exact long names remain valid when another port also knows them.

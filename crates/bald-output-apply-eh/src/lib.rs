@@ -204,10 +204,42 @@ impl SectionRelocations<'_> {
         }
     }
 }
+
+// Probe each input table once, outside the chunk/render writer. Typed slice
+// reductions let the ordinary all-false case vectorize without decoding rows.
+#[inline(never)]
+fn has_extensions(files: &[FileRef<'_>], placements: &[&mut [Placement]]) -> bool {
+    let extended = |kind: u32| {
+        matches!(
+            kind,
+            bald_elf_types::R_X86_64_GOTPCREL | bald_elf_types::R_X86_64_PC16
+        )
+    };
+    placements.iter().enumerate().any(|(file, placements)| {
+        placements.iter().enumerate().any(|(section, placement)| {
+            if placement.out_sec != bald_layout_placement::EH_FRAME_SEC {
+                return false;
+            }
+            let Ok(relas) = files[file].relas_for(section) else {
+                return true;
+            };
+            match *relas {
+                Relocations::Full(rows) => rows
+                    .iter()
+                    .fold(false, |found, row| found | extended(row.rtype())),
+                Relocations::Compact(rows) => rows
+                    .iter()
+                    .fold(false, |found, row| found | extended(row.decode().rtype())),
+            }
+        })
+    })
+}
+
 /// Copy and relocate one ascending run of records. `run` begins at output
 /// `.eh_frame` offset `base` and contains every byte of those records.
 /// `BE`: the target is big-endian, and so is every field written here.
-fn write_run<const BE: bool, const CLEAR_GAPS: bool, const REPLAY: bool>(
+#[inline(never)]
+fn write_run<const BE: bool, const CLEAR_GAPS: bool, const REPLAY: bool, const EXTENDED: bool>(
     context: &FragContext<'_, '_, '_>,
     frags: &[Frag],
     base: usize,
@@ -312,7 +344,10 @@ fn write_run<const BE: bool, const CLEAR_GAPS: bool, const REPLAY: bool>(
             }
             // Cache raw classification only: later GNU PIC conversion is fragment-specific.
             if last_kind.0 != rtype {
-                last_kind = (rtype, eh_reloc_kind(layout.arch, rtype, layout.lld));
+                last_kind = (
+                    rtype,
+                    eh_reloc_kind::<EXTENDED>(layout.arch, rtype, layout.lld),
+                );
             }
             let Some(mut kind) = last_kind.1 else {
                 return Err(bald_error::unsupported(format!(
@@ -334,8 +369,8 @@ fn write_run<const BE: bool, const CLEAR_GAPS: bool, const REPLAY: bool>(
             };
             let field = dst_off + rel;
             let si = bald_input_types::SymbolId::from_u32(rela.sym()).index();
-            let p = frag_addr.wrapping_add(rel as u64);
-            if matches!(kind, EhReloc::GotPc32) {
+            if EXTENDED && matches!(kind, EhReloc::GotPc32) {
+                let p = frag_addr.wrapping_add(rel as u64);
                 let symbol = bald_input_types::InputSymbolId::new(
                     frag.section.file(),
                     bald_input_types::SymbolId::from_usize_unchecked(si),
@@ -389,6 +424,7 @@ fn write_run<const BE: bool, const CLEAR_GAPS: bool, const REPLAY: bool>(
                 )));
             }
             let (s, a) = layout.section_target(obj, frag.section.file(), si, s, rela.r_addend)?;
+            let p = frag_addr.wrapping_add(rel as u64);
             let relocation_error = || range_error(layout.arch, obj, &rela, si);
             let checked_signed32 = |value| signed32(value).ok_or_else(relocation_error);
             let checked_unsigned32 = |value| unsigned32(value).ok_or_else(relocation_error);
@@ -423,6 +459,9 @@ fn write_run<const BE: bool, const CLEAR_GAPS: bool, const REPLAY: bool>(
                     checked_signed32(absolute.wrapping_sub(p) as i64)?,
                 ),
                 EhReloc::Pc16 => {
+                    if !EXTENDED {
+                        return Err(literal("internal .eh_frame extension dispatch mismatch"));
+                    }
                     let value = absolute.wrapping_sub(p) as i64;
                     let bound = if layout.lld { 0x8000 } else { 0x1_0000 };
                     if !(-bound..bound).contains(&value) {
@@ -492,7 +531,7 @@ fn write_run<const BE: bool, const CLEAR_GAPS: bool, const REPLAY: bool>(
             .with_context(|| format!("{}: bad FDE", obj.name))?;
             // LLD indexes the relocated symbol, even if an unsigned two-byte
             // field wraps a negative displacement; GNU indexes decoded bytes.
-            if pc_enc == 0x12 && layout.lld && layout.arch == Arch::X86_64 {
+            if EXTENDED && pc_enc == 0x12 && layout.lld && layout.arch == Arch::X86_64 {
                 pc = layout.short_pc(obj, frag, &fragment_relas)?.unwrap_or(pc);
             }
             let mut empty_fde = false;
@@ -589,9 +628,9 @@ pub fn fde_locations<'link>(
         .unwrap_or(0);
     let mut scratch = vec![0; largest];
     let written = if layout.arch.big_endian() {
-        write_run::<true, false, true>(&context, &layout.eh.frags, 0, &mut scratch)?
+        write_run::<true, false, true, true>(&context, &layout.eh.frags, 0, &mut scratch)?
     } else {
-        write_run::<false, false, true>(&context, &layout.eh.frags, 0, &mut scratch)?
+        write_run::<false, false, true, true>(&context, &layout.eh.frags, 0, &mut scratch)?
     };
     for (pc, record) in written.fdes {
         visit(pc, record)?;
@@ -688,6 +727,7 @@ pub fn write_eh_frame<'link>(
     } else {
         runs.push((frags, 0, eh_out));
     }
+    let extended = layout.arch == Arch::X86_64 && has_extensions(files, layout.placements);
     let context = FragContext {
         files,
         layout: &layout,
@@ -697,11 +737,32 @@ pub fn write_eh_frame<'link>(
     let results = runs
         .into_par_iter()
         .map(|(chunk, base, run)| -> Result<WrittenRun> {
-            let render = |bytes: &mut [u8]| match (layout.arch.big_endian(), compare_runs) {
-                (true, true) => write_run::<true, true, false>(&context, chunk, base, bytes),
-                (false, true) => write_run::<false, true, false>(&context, chunk, base, bytes),
-                (true, false) => write_run::<true, false, false>(&context, chunk, base, bytes),
-                (false, false) => write_run::<false, false, false>(&context, chunk, base, bytes),
+            let render = |bytes: &mut [u8]| match (layout.arch.big_endian(), compare_runs, extended)
+            {
+                (true, true, false) => {
+                    write_run::<true, true, false, false>(&context, chunk, base, bytes)
+                }
+                (false, true, false) => {
+                    write_run::<false, true, false, false>(&context, chunk, base, bytes)
+                }
+                (true, false, false) => {
+                    write_run::<true, false, false, false>(&context, chunk, base, bytes)
+                }
+                (false, false, false) => {
+                    write_run::<false, false, false, false>(&context, chunk, base, bytes)
+                }
+                (true, true, true) => {
+                    write_run::<true, true, false, true>(&context, chunk, base, bytes)
+                }
+                (false, true, true) => {
+                    write_run::<false, true, false, true>(&context, chunk, base, bytes)
+                }
+                (true, false, true) => {
+                    write_run::<true, false, false, true>(&context, chunk, base, bytes)
+                }
+                (false, false, true) => {
+                    write_run::<false, false, false, true>(&context, chunk, base, bytes)
+                }
             };
             if compare_runs
                 && let Some(written) = bald_output_compare::scratch::materialize(run, render)?
@@ -857,20 +918,20 @@ mod tests {
     #[test]
     fn only_modulo_width_architectures_use_wrapping_abs32() {
         assert!(matches!(
-            eh_reloc_kind(Arch::X86, R_386_32, false),
+            eh_reloc_kind::<false>(Arch::X86, R_386_32, false),
             Some(EhReloc::Wrap32)
         ));
         assert!(matches!(
-            eh_reloc_kind(Arch::Riscv64, R_RISCV_32, false),
+            eh_reloc_kind::<false>(Arch::Riscv64, R_RISCV_32, false),
             Some(EhReloc::Wrap32)
         ));
         assert!(matches!(
-            eh_reloc_kind(Arch::X86_64, R_X86_64_32, false),
+            eh_reloc_kind::<false>(Arch::X86_64, R_X86_64_32, false),
             Some(EhReloc::Unsigned32)
         ));
         // AAELF64 checks ABS32 as -2^31 <= X < 2^32.
         assert!(matches!(
-            eh_reloc_kind(Arch::Aarch64, R_AARCH64_ABS32, false),
+            eh_reloc_kind::<false>(Arch::Aarch64, R_AARCH64_ABS32, false),
             Some(EhReloc::Abs32)
         ));
     }

@@ -1,8 +1,6 @@
-//! lld-link options beyond the core set in `pe`: header flags, link-behaviour
-//! switches, toolchain search paths, and the options Bald refuses by name.
+//! lld-link options beyond the core set in `pe`: header flags, link-behaviour switches, toolchain search paths, and the options Bald refuses by name.
 //!
-//! Options whose names GNU linkers also spell with one dash (`-build-id`,
-//! `-start-lib`, `-reproduce`, ...) are taken with a dash only when Bald runs
+//! Options whose names GNU linkers also spell with one dash (`-build-id`, `-start-lib`, `-reproduce`, ...) are taken with a dash only when Bald runs
 //! as `lld-link`; otherwise a dash leaves them to the GNU parser.
 use anyhow::{Result, bail};
 use bald_args_common::{Input, InputKind};

@@ -492,11 +492,8 @@ pub fn bin_finish<'link>(inputs: BinInputs<'_, 'link>, core: BinCore<'link>) -> 
             !property_inputs.is_empty(),
         );
     }
-    // `.riscv.attributes` is a nested, length-delimited format. Raw
-    // concatenation is invalid, and keeping the first input understates the
-    // ISA required by later objects, so rebuild one file-scope superset.
-    // AArch64's, read for the program property, would otherwise claim the
-    // first input's features for the whole output.
+    // Merge attributes before choosing the frontend-specific output bytes.
+    let mut arm_attributes = None;
     let riscv_attributes = if riscv_attribute_inputs.is_empty() {
         None
     } else {
@@ -509,7 +506,7 @@ pub fn bin_finish<'link>(inputs: BinInputs<'_, 'link>, core: BinCore<'link>) -> 
             let merged = bald_gnu_properties::aarch64_attributes(&gnu_properties, big);
             (merged, b".ARM.attributes".as_slice())
         } else if machine == bald_elf_types::EM_ARM {
-            let merged = bald_arm_attributes::merge_attributes_for(
+            let (merged, summary) = bald_arm_attributes::merge_output(
                 files,
                 &riscv_attribute_inputs,
                 opts.lld,
@@ -519,6 +516,7 @@ pub fn bin_finish<'link>(inputs: BinInputs<'_, 'link>, core: BinCore<'link>) -> 
                     }
                 },
             )?;
+            arm_attributes = Some(summary);
             (merged, b".ARM.attributes".as_slice())
         } else if matches!(machine, bald_elf_types::EM_PPC | bald_elf_types::EM_PPC64) {
             let merged = if opts.lld {
@@ -667,6 +665,7 @@ pub fn bin_finish<'link>(inputs: BinInputs<'_, 'link>, core: BinCore<'link>) -> 
         }),
         gnu_property,
         riscv_attributes,
+        arm_attributes,
         sframe,
     };
     bald_layout_bin_names::mark_metadata_storage(&metadata, &mut script_plans, &mut outsecs.secs);

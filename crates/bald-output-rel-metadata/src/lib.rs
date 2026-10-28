@@ -6,7 +6,8 @@ pub mod unwind;
 
 /// How a relocatable link writes symbols, as GNU ld's `-z` options ask.
 #[derive(Clone, Copy, Default)]
-pub struct SymbolOptions {
+pub struct SymbolOptions<'a> {
+    pub retain: Option<&'a [Vec<u8>]>,
     pub lld: bool,
     /// GNU -Ur binds start/stop symbols with this requested visibility.
     pub constructor_bounds: Option<u8>,
@@ -28,7 +29,7 @@ pub struct SymbolOptions {
 /// Encode a script's section offset after subtracting the owner's VMA.
 /// Both frontends publish ELF32 offsets modulo the symbol field width.
 #[inline]
-pub fn section_offset(value: u64, base: u64, options: SymbolOptions) -> u64 {
+pub fn section_offset(value: u64, base: u64, options: SymbolOptions<'_>) -> u64 {
     let offset = value.wrapping_sub(base);
     if options.elf32 {
         u64::from(offset as u32)

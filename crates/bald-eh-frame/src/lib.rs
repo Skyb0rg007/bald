@@ -485,7 +485,6 @@ type Parsed<'link> = (
 // No-header inputs retain only one empty optional pointer beyond the old result.
 const _: () = assert!(std::mem::size_of::<ParsedRecords<'static>>() <= 56);
 const _: () = assert!(std::mem::size_of::<Parsed<'static>>() <= 64);
-
 /// `parse_section` over relocations in offset order, which the record walk
 /// relies on: `None` if they turn out not to be.
 fn parse_records<'link, const HEADER: bool>(
@@ -741,6 +740,7 @@ fn parse_records<'link, const HEADER: bool>(
     Ok(Some((out, keys, proof)))
 }
 
+#[inline(always)]
 pub fn frag_bytes<'link>(files: &[FileRef<'link>], frag: &Frag) -> Result<&'link [u8]> {
     let data = files[frag.section.file().index()].section_bytes(frag.section.section().index())?;
     Ok(&data[frag.in_off as usize..(frag.in_off + frag.len) as usize])

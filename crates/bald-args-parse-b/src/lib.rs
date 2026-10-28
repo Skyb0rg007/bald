@@ -29,7 +29,6 @@ pub struct State<'state, 'arg> {
     pub optimization: &'state mut OptimizationState,
     pub pe: &'state mut PeArgs,
 }
-
 pub fn handle<'arg, I: Iterator<Item = &'arg str>>(
     diagnostics: &bald_args_diagnostics::Diagnostics,
     arg: &str,

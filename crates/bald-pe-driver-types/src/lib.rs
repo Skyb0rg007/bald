@@ -137,6 +137,18 @@ impl<'view> LinkRequest<'view, '_> {
         .collect()
     }
 
+    /// Cache a possible dependency-derived manifest even when no directive is
+    /// visible until inputs load. Missing optional outputs are sealed as missing.
+    pub fn cache_side_outputs(&self) -> Vec<std::path::PathBuf> {
+        let mut paths = self.side_outputs();
+        if let Some(path) = dependency_manifest_path(self.options, self.output_name)
+            && !paths.contains(&path)
+        {
+            paths.push(path);
+        }
+        paths
+    }
+
     /// Where the link map goes: each of `/LLDMAP`, `/MAP` and `-Map`, once.
     pub fn map_files(&self) -> Vec<&'view std::path::Path> {
         let mut paths: Vec<&std::path::Path> = Vec::new();
@@ -159,6 +171,17 @@ impl<'view> LinkRequest<'view, '_> {
 /// Where `/MANIFEST` writes the manifest: `/MANIFESTFILE`, else beside the image.
 pub fn manifest_path(options: &PeArgs, output: &std::path::Path) -> Option<PathBuf> {
     options.manifest_side_by_side.then(|| {
+        options.manifest_file.clone().unwrap_or_else(|| {
+            let mut path = output.as_os_str().to_owned();
+            path.push(".manifest");
+            path.into()
+        })
+    })
+}
+
+/// Implicit dependency manifests apply only to lld-link's Default mode.
+pub fn dependency_manifest_path(options: &PeArgs, output: &std::path::Path) -> Option<PathBuf> {
+    (options.lld_link && !options.manifest_explicit).then(|| {
         options.manifest_file.clone().unwrap_or_else(|| {
             let mut path = output.as_os_str().to_owned();
             path.push(".manifest");

@@ -20,12 +20,13 @@ pub fn value(
     addend: i64,
 ) -> Result<u64> {
     let section = job.section.section().index();
-    if obj.sections[section].sh_flags & SHF_ALLOC != 0 {
-        crate::discarded_target(
+    if obj.sections[section].sh_flags & SHF_ALLOC != 0
+        || !layout.lld && !gnu_ignored(obj.section_name(&obj.sections[section]))
+    {
+        check(
             obj,
-            section,
-            symbol,
-            offset,
+            (section, symbol, offset),
+            layout.lld,
             layout.lld && layout.noinhibit_exec,
         )?;
         return Ok(if crate::opd_tombstone(obj, section) {
@@ -133,4 +134,25 @@ mod tests {
         assert_eq!(named_tombstone(b".zdebug_ranges", &rules, true), Some(42));
         assert_eq!(named_tombstone(b".foo", &rules, true), None);
     }
+}
+
+/// GNU's ignored metadata references may follow a kept COMDAT twin or tombstone.
+pub fn gnu_ignored(name: &[u8]) -> bool {
+    name.starts_with(b".debug")
+        || name.starts_with(b".zdebug")
+        || name.starts_with(b".stab")
+        || matches!(name, b".eh_frame" | b".gcc_except_table")
+}
+
+/// GNU ignores discarded references in its designated metadata sections.
+pub fn check(
+    obj: &ObjectFile<'_>,
+    (section, symbol, offset): (usize, usize, u64),
+    lld: bool,
+    report_only: bool,
+) -> Result<()> {
+    if lld || !gnu_ignored(obj.section_name(&obj.sections[section])) {
+        crate::discarded_target(obj, section, symbol, offset, report_only)?;
+    }
+    Ok(())
 }

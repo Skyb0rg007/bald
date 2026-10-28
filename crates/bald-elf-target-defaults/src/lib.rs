@@ -1,0 +1,82 @@
+//! Target-specific ELF header and loader defaults.
+#![forbid(clippy::pub_use)]
+use bald_args_elf::LinkArgs;
+use bald_elf_types::Arch;
+/// PT_INTERP: an explicit path, no path after `--no-dynamic-linker`, or the
+/// target's glibc loader inferred as GCC does, rather than GNU ld's defaults.
+pub fn dynamic_linker<'a>(args: &'a LinkArgs<'_, '_>, arch: Arch, e_flags: u32) -> &'a str {
+    let given = &args.elf.layout.dynamic_linker;
+    if args.elf.layout.dynamic_linker_given || given.is_empty() {
+        return given;
+    }
+    if args.elf.linking.ld_lld {
+        return "";
+    }
+    let riscv = e_flags & 0x6;
+    let loongarch = e_flags & bald_elf_loongarch::EF_LOONGARCH_ABI_MODIFIER_MASK;
+    match arch {
+        Arch::X86_64 => "/lib64/ld-linux-x86-64.so.2",
+        Arch::X86 => "/lib/ld-linux.so.2",
+        Arch::Aarch64 => "/lib/ld-linux-aarch64.so.1",
+        Arch::Aarch64Be => "/lib/ld-linux-aarch64_be.so.1",
+        Arch::Riscv64 | Arch::Riscv64Be => match riscv {
+            0 => "/lib/ld-linux-riscv64-lp64.so.1",
+            2 => "/lib/ld-linux-riscv64-lp64f.so.1",
+            _ => "/lib/ld-linux-riscv64-lp64d.so.1",
+        },
+        Arch::Riscv32 | Arch::Riscv32Be => match riscv {
+            0 => "/lib/ld-linux-riscv32-ilp32.so.1",
+            2 => "/lib/ld-linux-riscv32-ilp32f.so.1",
+            _ => "/lib/ld-linux-riscv32-ilp32d.so.1",
+        },
+        Arch::Arm | Arch::ArmBe if e_flags & bald_elf_arm::EF_ARM_ABI_FLOAT_HARD != 0 => {
+            "/lib/ld-linux-armhf.so.3"
+        }
+        Arch::Arm | Arch::ArmBe => "/lib/ld-linux.so.3",
+        Arch::Ppc64 | Arch::Ppc64Be => "/lib64/ld64.so.2",
+        Arch::Ppc64V1 => "/lib64/ld64.so.1",
+        Arch::S390x => "/lib/ld64.so.1",
+        Arch::Ppc32 | Arch::M68k => "/lib/ld.so.1",
+        Arch::LoongArch64 => match loongarch {
+            1 => "/lib64/ld-linux-loongarch-lp64s.so.1",
+            2 => "/lib64/ld-linux-loongarch-lp64f.so.1",
+            _ => "/lib64/ld-linux-loongarch-lp64d.so.1",
+        },
+        Arch::LoongArch32 => match loongarch {
+            1 => "/lib32/ld-linux-loongarch-ilp32s.so.1",
+            2 => "/lib32/ld-linux-loongarch-ilp32f.so.1",
+            _ => "/lib32/ld-linux-loongarch-ilp32d.so.1",
+        },
+        Arch::Sparc64 => "/lib64/ld-linux.so.2",
+        Arch::Sh4 | Arch::Sh4Be => "/lib/ld-linux.so.2",
+    }
+}
+
+/// LLD inherits the first ELF input's ABI only without explicit emulation.
+pub fn osabi(
+    args: &LinkArgs<'_, '_>,
+    files: &[bald_input_types::FileRef<'_>],
+    dsos: &[bald_dynamic::SharedObject<'_>],
+    file_indices: &[usize],
+    dso_indices: &[usize],
+) -> u8 {
+    args.elf.optimization.osabi.unwrap_or_else(|| {
+        if args.elf.linking.ld_lld && args.elf.optimization.emulation.is_some() {
+            0
+        } else if args.elf.linking.ld_lld {
+            let object = files.iter().zip(file_indices).map(|(f, &i)| (i, f.data[7]));
+            let shared = dsos.iter().zip(dso_indices).map(|(d, &i)| (i, d.osabi()));
+            object
+                .chain(shared)
+                .filter(|&(_, abi)| abi != 0)
+                .min_by_key(|&(i, _)| i)
+                .map_or(0, |(_, abi)| abi)
+        } else if files.iter().any(|f| f.name_flags.gnu()) {
+            bald_elf_types::ELFOSABI_GNU
+        } else {
+            0
+        }
+    })
+}
+#[cfg(test)]
+mod target_tests;

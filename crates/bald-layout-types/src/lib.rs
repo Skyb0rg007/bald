@@ -938,6 +938,8 @@ pub struct MetadataLayout {
     pub gnu_property: Option<MetadataSection<Vec<bald_layout_records::GnuProperty>>>,
     /// Merged RISC-V file attributes and their synthetic output section.
     pub riscv_attributes: Option<MetadataSection<Vec<u8>>>,
+    /// ARM code generation uses merged requirements even when LLD emits raw attributes.
+    pub arm_attributes: Option<bald_arm_attributes::Summary>,
     /// The merged `.sframe` table, written once addresses are known.
     pub sframe: Option<MetadataSection<bald_sframe::Plan>>,
     /// The merged output promises IBT (x86) or BTI (AArch64), so every stub
@@ -948,9 +950,9 @@ pub struct MetadataLayout {
 impl MetadataLayout {
     pub fn arm_thumb(&self, arch: Arch) -> bool {
         arch.is_arm()
-            && self.riscv_attributes.as_ref().is_some_and(|attributes| {
-                bald_arm_attributes::thumb_only(&attributes.value, arch.big_endian())
-            })
+            && self
+                .arm_attributes
+                .is_some_and(|attributes| attributes.thumb_only)
     }
 }
 

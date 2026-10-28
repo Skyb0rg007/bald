@@ -116,7 +116,11 @@ impl MergedGlobals<'_> {
 }
 
 #[inline]
-pub fn merge<'a>(objects: &'a [MachoObject], demangle: bool) -> Result<MergedGlobals<'a>> {
+pub fn merge<'a>(
+    objects: &'a [MachoObject],
+    demangle: bool,
+    max_default_align: u8,
+) -> Result<MergedGlobals<'a>> {
     let mut globals: Vec<Global> = Vec::new();
     let mut global_of: FxHashMap<&[u8], GlobalId> = FxHashMap::default();
     // Weak definitions that LOST the merge — every reference now goes to the
@@ -151,7 +155,14 @@ pub fn merge<'a>(objects: &'a [MachoObject], demangle: bool) -> Result<MergedGlo
             };
             let g = &mut globals[gi.index()];
             if sym.is_common() {
-                let align = sym.comm_align();
+                let align = match sym.comm_align() {
+                    0 => sym
+                        .n_value
+                        .checked_next_power_of_two()
+                        .map_or(64, |size| size.trailing_zeros())
+                        .min(u32::from(max_default_align)),
+                    align => align,
+                };
                 g.common = Some(match g.common {
                     Some((sz, al, private, pinned)) => (
                         sz.max(sym.n_value),

@@ -66,55 +66,7 @@ pub fn apply_dynamic_relocs(args: &LinkArgs<'_, '_>, arch: Arch) -> bool {
             Arch::Riscv64 | Arch::Riscv64Be | Arch::Sparc64
         ))
 }
-/// PT_INTERP: an explicit path, no path after `--no-dynamic-linker`, or the
-/// target's glibc loader inferred as GCC does, rather than GNU ld's defaults.
-fn dynamic_linker<'a>(args: &'a LinkArgs<'_, '_>, arch: Arch, e_flags: u32) -> &'a str {
-    let given = &args.elf.layout.dynamic_linker;
-    if args.elf.layout.dynamic_linker_given || given.is_empty() {
-        return given;
-    }
-    if args.elf.linking.ld_lld {
-        return "";
-    }
-    let riscv = e_flags & 0x6;
-    let loongarch = e_flags & bald_elf_loongarch::EF_LOONGARCH_ABI_MODIFIER_MASK;
-    match arch {
-        Arch::X86_64 => "/lib64/ld-linux-x86-64.so.2",
-        Arch::X86 => "/lib/ld-linux.so.2",
-        Arch::Aarch64 => "/lib/ld-linux-aarch64.so.1",
-        Arch::Aarch64Be => "/lib/ld-linux-aarch64_be.so.1",
-        Arch::Riscv64 | Arch::Riscv64Be => match riscv {
-            0 => "/lib/ld-linux-riscv64-lp64.so.1",
-            2 => "/lib/ld-linux-riscv64-lp64f.so.1",
-            _ => "/lib/ld-linux-riscv64-lp64d.so.1",
-        },
-        Arch::Riscv32 | Arch::Riscv32Be => match riscv {
-            0 => "/lib/ld-linux-riscv32-ilp32.so.1",
-            2 => "/lib/ld-linux-riscv32-ilp32f.so.1",
-            _ => "/lib/ld-linux-riscv32-ilp32d.so.1",
-        },
-        Arch::Arm | Arch::ArmBe if e_flags & bald_elf_arm::EF_ARM_ABI_FLOAT_HARD != 0 => {
-            "/lib/ld-linux-armhf.so.3"
-        }
-        Arch::Arm | Arch::ArmBe => "/lib/ld-linux.so.3",
-        Arch::Ppc64 | Arch::Ppc64Be => "/lib64/ld64.so.2",
-        Arch::Ppc64V1 => "/lib64/ld64.so.1",
-        Arch::S390x => "/lib/ld64.so.1",
-        Arch::Ppc32 | Arch::M68k => "/lib/ld.so.1",
-        Arch::LoongArch64 => match loongarch {
-            1 => "/lib64/ld-linux-loongarch-lp64s.so.1",
-            2 => "/lib64/ld-linux-loongarch-lp64f.so.1",
-            _ => "/lib64/ld-linux-loongarch-lp64d.so.1",
-        },
-        Arch::LoongArch32 => match loongarch {
-            1 => "/lib32/ld-linux-loongarch-ilp32s.so.1",
-            2 => "/lib32/ld-linux-loongarch-ilp32f.so.1",
-            _ => "/lib32/ld-linux-loongarch-ilp32d.so.1",
-        },
-        Arch::Sparc64 => "/lib64/ld-linux.so.2",
-        Arch::Sh4 | Arch::Sh4Be => "/lib/ld-linux.so.2",
-    }
-}
+
 pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
     let LinkOptionsInputs {
         diagnostics,
@@ -435,17 +387,18 @@ pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
     } else {
         object_flags.chain(dso_flags).next().unwrap_or(0)
     };
-    let osabi = args.elf.optimization.osabi.unwrap_or_else(|| {
-        if files.iter().any(|f| f.name_flags.gnu()) {
-            bald_elf_types::ELFOSABI_GNU
-        } else {
-            0
-        }
-    });
+    let osabi = bald_elf_target_defaults::osabi(args, files, dsos, file_indices, dso_indices);
+    let bare = !args.elf.linking.ld_lld
+        && args.elf.optimization.arm.bare_metal
+        && args.elf.script.script_sections.is_none();
     let common = args.elf.linking.z_flags.common_page_size;
     let page_size = args.elf.layout.max_page_size.unwrap_or_else(|| {
-        arch.default_max_page_size()
-            .max(common.filter(|_| !args.elf.linking.ld_lld).unwrap_or(0))
+        (if bare && arch.is_arm() {
+            4096
+        } else {
+            arch.default_max_page_size()
+        })
+        .max(common.filter(|_| !args.elf.linking.ld_lld).unwrap_or(0))
     });
     if !args.elf.linking.ld_lld
         && args.elf.layout.max_page_size.is_some()
@@ -512,9 +465,10 @@ pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
             file.name
         );
     }
-    // GNU ld reduces the inputs' stack notes itself, with a missing note
-    // counting on most targets; ld.lld ignores them by default.
-    let gnu_stack = (!args.elf.linking.ld_lld && args.elf.layout.execstack.is_none()).then(|| {
+    // GNU partial links reduce input notes even with explicit stack flags.
+    let gnu_stack = (!args.elf.linking.ld_lld
+        && (relocatable || args.elf.layout.execstack.is_none()))
+    .then(|| {
         let z = &args.elf.linking.z_flags;
         bald_elf_stack_policy::gnu(
             files,
@@ -532,8 +486,7 @@ pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
         noinhibit_exec: args.elf.linking.noinhibit_exec,
         entry: args.common.entry_name(),
         thumb_entry: args.common.thumb_entry,
-        // GNU warns only for requested entries: -e in shared links, or the
-        // default ENTRY(_start) unless a replacing script displaces it.
+        // GNU warns for requested entries and the unreplaced default ENTRY.
         entry_warning: args.common.entry_explicit
             || (!args.elf.output_kind.is_shared()
                 && (args.common.entry_from_script
@@ -544,7 +497,9 @@ pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
                         .as_ref()
                         .is_none_or(|sc| sc.insert().is_some()))),
         pie: args.elf.output_kind.is_pie(),
-        execstack: (args.elf.layout.execstack).or(gnu_stack.map(|stack| stack.exec)),
+        execstack: gnu_stack
+            .map(|stack| stack.exec)
+            .or(args.elf.layout.execstack),
         missing_stack_note: gnu_stack.and_then(|stack| stack.missing),
         just_symbols: &args.elf.linking.just_symbols,
         build_id: args
@@ -569,7 +524,7 @@ pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
         // A re-placing patch turns spare headers into its segments.
         spare_program_headers: (args.elf.layout.spare_program_headers)
             .unwrap_or(if args.elf.linking.incremental { 4 } else { 0 }),
-        headerless: args.elf.optimization.oformat.is_some(),
+        headerless: args.elf.optimization.oformat.is_some() || bare,
         memtag: args.elf.optimization.memtag,
         cet: args.elf.linking.z_flags.cet,
         property_stack_size: args.elf.linking.z_flags.stack_size.unwrap_or(0),
@@ -584,7 +539,10 @@ pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
             && !args.elf.output_kind.is_relocatable()
             && args.elf.optimization.oformat.is_none(),
         relocatable: args.elf.output_kind.is_relocatable(),
-        image_base: args.common.image_base,
+        image_base: args
+            .common
+            .image_base
+            .or_else(|| bare.then_some(if arch.is_arm() { 0x8000 } else { 0x400000 })),
         check_sections: args.elf.optimization.check_sections,
         control: &args.elf.layout.control,
     };
@@ -649,7 +607,7 @@ pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
         no_combreloc: args.elf.linking.z_flags.no_combreloc,
         undefined_glob: &args.elf.dynamic.undefined_glob,
         require_defined: &args.elf.dynamic.require_defined,
-        interp: dynamic_linker(args, arch, e_flags),
+        interp: bald_elf_target_defaults::dynamic_linker(args, arch, e_flags),
         interp_given: args.elf.layout.dynamic_linker_given,
         android_relr_tags: args.elf.optimization.android_relr_tags,
         dt_flags_1: args.elf.linking.z_flags.dt_flags_1,
@@ -809,9 +767,6 @@ fn validate_merge_strings(files: &[FileRef<'_>]) -> Result<()> {
     Ok(())
 }
 
-#[cfg(test)]
-mod target_tests;
-
 fn validate_target_options(
     args: &LinkArgs<'_, '_>,
     arch: Arch,
@@ -841,3 +796,6 @@ fn validate_target_options(
     }
     Ok(())
 }
+
+#[cfg(test)]
+mod target_tests;

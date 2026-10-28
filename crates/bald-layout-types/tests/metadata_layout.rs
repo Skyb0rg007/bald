@@ -17,6 +17,7 @@ struct SplitMetadataLayout {
     gnu_properties: Vec<GnuProperty>,
     riscv_attributes_sec: Option<OutputSectionId>,
     riscv_attributes: Option<Vec<u8>>,
+    arm_attributes: Option<bald_arm_attributes::Summary>,
     landing_pads: bool,
     sframe_sec: Option<OutputSectionId>,
     sframe: Option<bald_sframe::Plan>,

@@ -112,7 +112,20 @@ pub fn wrapper(text: &str, lld: bool) -> Result<Option<bald_script_expr::Assign>
         include_eof: false,
         output_address: false,
     };
-    let mut assign = parser.provide_call(kind)?;
+    parser.expect("(")?;
+    let (name, remaining, compound) = parse(&text[parser.pos..], false, None)?;
+    anyhow::ensure!(compound.is_none(), "{kind} requires `=`");
+    // Plain --defsym already implements expression-state assignment names.
+    // Rewind its '=' so the shared assignment parser retains PROVIDE demand.
+    parser.pos = text.len() - remaining.len() - 1;
+    let mut assign = parser
+        .assign_rest(
+            name.into_bytes().into(),
+            kind != "HIDDEN",
+            kind != "PROVIDE",
+        )?
+        .ok_or_else(|| anyhow::anyhow!("{kind} requires an assignment"))?;
+    parser.expect(")")?;
     parser.eat(";");
     parser.skip_ws();
     anyhow::ensure!(

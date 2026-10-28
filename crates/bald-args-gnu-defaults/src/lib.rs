@@ -24,25 +24,13 @@ pub fn host() -> Arch {
 
 /// Configured cross drivers select a default before explicit -m options.
 pub fn program_emulation(program: Option<&OsStr>) -> Option<String> {
-    let path = Path::new(program?);
-    let name = path.file_name()?.to_str()?;
-    let name = name.strip_suffix(".exe").unwrap_or(name);
-    let triple = name
-        .strip_suffix("-ld.lld")
-        .or_else(|| name.strip_suffix("-ld.bfd"))
-        .or_else(|| name.strip_suffix("-ld"))
-        .or_else(|| {
-            if !matches!(name, "ld" | "ld.bfd" | "ld.lld" | "ld.gold" | "ld.mold") {
-                return None;
-            }
-            let bin = path.parent()?;
-            (bin.file_name()? == "bin").then_some(())?;
-            bin.parent()?.file_name()?.to_str()
-        })?;
+    let triple = bald_args_spelling::program::target(program)?;
     let arch = triple.split('-').next()?;
     let emulation = match arch {
         "x86_64" | "amd64" => "elf_x86_64",
         "i386" | "i486" | "i586" | "i686" => "elf_i386",
+        "aarch64" | "arm64" if triple.contains("-none-") => "aarch64elf",
+        "aarch64_be" if triple.contains("-none-") => "aarch64elfb",
         "aarch64" | "arm64" => "aarch64linux",
         "aarch64_be" => "aarch64linuxb",
         "arm" | "armv7" | "armv7a" | "thumbv7" if triple.contains("-none-") => "armelf",

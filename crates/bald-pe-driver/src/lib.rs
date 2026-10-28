@@ -11,7 +11,11 @@ pub fn link<'link>(
     request: LinkRequest<'_, '_>,
     timer: &mut bald_timing::Timer,
 ) -> bald_error::Result<()> {
-    let side_outputs = request.side_outputs();
+    let side_outputs = if input_context.cache_read().is_enabled() {
+        request.cache_side_outputs()
+    } else {
+        request.side_outputs()
+    };
     let maps: Vec<_> = request
         .map_files()
         .into_iter()

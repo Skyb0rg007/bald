@@ -313,7 +313,19 @@ class UnwindPointers(Audit):
             options = flags(self, 'exec', encoding == 0x12)
             for _ in range(2):
                 path, _ = self.compare('bald', [obj], options)
-                inspect(self, path, personality=personality, encoding=encoding)
+                _, record = inspect(self, path, personality=personality, encoding=encoding)
+                self.assertEqual(record['extent'], 1)
+            original = source(encoding, personality=personality)
+            changed = original.replace('.Lbegin:\nret\n.Lend:', '.Lbegin:\nnop;nop;ret\n.Lend:')
+            self.assertNotEqual(changed, original)
+            obj = self.obj('retained', changed)
+            path, _ = self.compare('bald', [obj], options)
+            _, record = inspect(self, path, personality=personality, encoding=encoding)
+            self.assertEqual(record['extent'], 3)
+            path, route = self.compare('bald', [obj], options)
+            _, record = inspect(self, path, personality=personality, encoding=encoding)
+            self.assertEqual(record['extent'], 3)
+            self.assertIn('bald: null-link:', route)
 
     def test_cpp_exception_unwinds_through_got_and_pc16_frames(self):
         helper = self.root / 'helper.cc'

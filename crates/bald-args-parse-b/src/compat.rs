@@ -1,5 +1,4 @@
 use super::{InputState, Result, bail};
-
 pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
     arg: &str,
     argv: &mut I,

@@ -87,14 +87,8 @@ fn run(
         std::process::exit(0);
     }
 
-    let wasm_program_name = arguments.program().is_some_and(|program| {
-        matches!(
-            std::path::Path::new(program)
-                .file_stem()
-                .and_then(|name| name.to_str()),
-            Some("wasm-ld" | "bald-wasm")
-        )
-    });
+    let wasm_program_name = bald_args_spelling::program::flavor(arguments.program())
+        == Some(bald_args_spelling::program::Flavor::Wasm);
     if wasm_program_name
         || argv.first() == Some(&"--wasm")
         || argv
