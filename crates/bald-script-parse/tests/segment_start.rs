@@ -4,6 +4,24 @@ use bald_script_parse::parse_expression_for;
 
 struct Override(bool);
 impl BaseEnv for Override {
+    fn dot(&self) -> u64 {
+        0x20000
+    }
+    fn symbol(&self, _: &[u8]) -> Option<u64> {
+        None
+    }
+    fn section(&self, _: &[u8]) -> Option<(u64, u64)> {
+        None
+    }
+    fn headers_size(&self) -> u64 {
+        0x100
+    }
+    fn max_page_size(&self) -> u64 {
+        0x1000
+    }
+    fn common_page_size(&self) -> u64 {
+        0x1000
+    }
     fn lld(&self) -> bool {
         self.0
     }
