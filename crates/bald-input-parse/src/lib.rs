@@ -734,18 +734,22 @@ fn object_parse_impl<'link>(
     )?;
     scan.section_features
         .note_ordered_relocations(allocated_ordered);
-    let decompressed = bald_input_decompress::sections::parse(
-        storage,
-        name,
-        bald_input_decompress::sections::Inputs {
-            data: headers.data,
-            headers: headers.sections,
-            names: headers.shstrtab,
-            elf32: headers.ehdr.e_ident[EI_WIDENED_ELF32] == ELFCLASS32,
-            lld: options.lld,
-            has_rewrites: scan.has_rewrites,
-        },
-    )?;
+    let decompressed = if scan.has_rewrites {
+        bald_input_decompress::sections::parse(
+            storage,
+            name,
+            bald_input_decompress::sections::Inputs {
+                data: headers.data,
+                headers: headers.sections,
+                names: headers.shstrtab,
+                elf32: headers.ehdr.e_ident[EI_WIDENED_ELF32] == ELFCLASS32,
+                lld: options.lld,
+                has_rewrites: scan.has_rewrites,
+            },
+        )?
+    } else {
+        None
+    };
     let lookup = lookup_cache(options.cache.read(), headers, symbols, options.cache_key);
     let gsym_meta = global_symbol_metadata(
         storage,
@@ -780,7 +784,7 @@ fn object_parse_impl<'link>(
         .zip(headers.sections)
         .zip(sec_name_lens)
     {
-        *class = SectionClass::of(shdr).with_stabstr(shdr, headers.shstrtab, options.lld);
+        *class = SectionClass::of(shdr);
         may_have_link_order |= shdr.sh_flags & bald_elf_types::SHF_LINK_ORDER != 0;
         if options.lld
             && shdr.sh_flags & bald_elf_types::SHF_LINK_ORDER != 0
@@ -804,6 +808,13 @@ fn object_parse_impl<'link>(
                 merge_bytes = merge_bytes.saturating_add(shdr.sh_size);
             }
         }
+    }
+    if scan.has_rewrites && !options.lld {
+        copied_bytes = copied_bytes.saturating_add(SectionClass::mark_stabstr(
+            sec_class,
+            headers.sections,
+            headers.shstrtab,
+        ));
     }
     let sec_class: &'link [SectionClass] = sec_class;
     let cache_record = if let Some(key) = options.cache_key

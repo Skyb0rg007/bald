@@ -48,19 +48,22 @@ impl SectionClass {
         Self(class)
     }
 
-    /// GNU stabs string tables are input payload, unlike ELF symbol strings.
-    #[inline]
-    pub fn with_stabstr(self, shdr: &Shdr, names: &[u8], lld: bool) -> Self {
-        if shdr.sh_type == bald_elf_types::SHT_STRTAB
-            && !lld
-            && names
-                .get(shdr.sh_name as usize..)
-                .is_some_and(|name| name.starts_with(b".stabstr\0"))
-        {
-            Self(self.0 | Self::COPIED | Self::NAMED)
-        } else {
-            self
+    /// GNU stabs tables are payload. Only objects needing a rewritten view
+    /// call this cold pass; ordinary section classification stays unchanged.
+    #[cold]
+    pub fn mark_stabstr(classes: &mut [Self], headers: &[Shdr], names: &[u8]) -> u64 {
+        let mut bytes = 0u64;
+        for (class, header) in classes.iter_mut().zip(headers) {
+            if header.sh_type == bald_elf_types::SHT_STRTAB
+                && names
+                    .get(header.sh_name as usize..)
+                    .is_some_and(|name| name.starts_with(b".stabstr\0"))
+            {
+                class.0 |= Self::COPIED | Self::NAMED;
+                bytes = bytes.saturating_add(header.sh_size);
+            }
         }
+        bytes
     }
 
     #[inline]
