@@ -204,7 +204,12 @@ impl RelocScan for Sparc64 {
             // Calls, and PLT-relative words.
             R_SPARC_WDISP30 | R_SPARC_WPLT30 | R_SPARC_PCPLT32 | R_SPARC_PCPLT22
             | R_SPARC_PCPLT10 | R_SPARC_HIPLT22 | R_SPARC_LOPLT10 | R_SPARC_PLT32
-            | R_SPARC_PLT64 => out.call(s),
+            | R_SPARC_PLT64 => {
+                if s.cx.common.lld {
+                    s.not_absolute(rtype_name)?;
+                }
+                out.call(s);
+            }
             // A GOT slot holding the address.
             R_SPARC_GOT10 | R_SPARC_GOT13 | R_SPARC_GOT22 => out.got_address(s),
             // A GOT load the writer turns into arithmetic unless the

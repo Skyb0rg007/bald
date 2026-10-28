@@ -790,7 +790,7 @@ pub fn prepare<'link>(
         vaddr,
         file_data_end,
         block_bases,
-        script,
+        mut script,
         script_syms,
         script_sym_sections,
         relro_addr,
@@ -854,6 +854,12 @@ pub fn prepare<'link>(
     };
     let slack = opts.incremental && opts.script.is_none();
     let file_data_end = bald_layout_unloaded::add_room(slack, &mut outsecs, &order, file_data_end);
+    bald_layout_script_phdr::refresh_nonallocated(
+        opts.script,
+        &outsecs,
+        &order,
+        script.script_phdrs.as_mut(),
+    )?;
     let base = headers_addr.unwrap_or(base);
     if let Some(physical) = opts.control.physical_image_base {
         user_placement::apply_physical_image_base(physical, page, &mut segments, &mut outsecs);

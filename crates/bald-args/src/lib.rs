@@ -743,6 +743,9 @@ fn finish_parse<'arg>(
     let mut elf = elf;
     elf.linking.lld_bracket_error = lld_bracket_error;
     elf.linking.lld_options = lld_options;
+    if elf.linking.in_implib.is_some() && !elf.linking.cmse_implib {
+        bail!("--in-implib may not be used without --cmse-implib");
+    }
     if elf.linking.cmse_implib {
         elf.linking.out_implib = pe.out_implib.clone();
     }

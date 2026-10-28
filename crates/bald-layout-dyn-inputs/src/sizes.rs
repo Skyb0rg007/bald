@@ -55,3 +55,39 @@ pub fn settle(
     }
     Ok(())
 }
+
+/// An executable's COPY or canonical PLT fixes the symbol's size locally.
+pub fn local_definitions(
+    arch: Arch,
+    files: &[FileRef],
+    resolution: &Resolution,
+    flags: &[u8],
+    sites: &mut [Vec<SectionRelocationId>],
+) -> Result<()> {
+    if arch != Arch::X86_64 {
+        return Ok(());
+    }
+    for (file, sites) in sites.iter_mut().enumerate() {
+        let object = files[file];
+        let mut kept = 0;
+        for i in 0..sites.len() {
+            let site = sites[i];
+            let relocation = object
+                .relas_for(site.section().index())?
+                .at(site.relocation().index());
+            let local_size = bald_reloc::size_site(arch, relocation.rtype())
+                && (relocation.sym() as usize)
+                    .checked_sub(object.first_global)
+                    .and_then(|i| resolution.file_globals[file].get(i))
+                    .is_some_and(|global| {
+                        flags[global.index()] & bald_reloc_scan::GF_BASE_REL != 0
+                    });
+            if !local_size {
+                sites[kept] = site;
+                kept += 1;
+            }
+        }
+        sites.truncate(kept);
+    }
+    Ok(())
+}

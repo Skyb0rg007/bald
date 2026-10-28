@@ -52,13 +52,14 @@ struct IslandSection {
     output: OutputSectionId,
     positions: Vec<u64>,
     counts: Vec<usize>,
+    phase: u64,
 }
 
 impl IslandSection {
     /// Each group's position and the bytes it takes (see `group_bytes`).
     fn spans(&self, stride: u64) -> impl Iterator<Item = (u64, u64)> + '_ {
         let groups = self.positions.iter().zip(&self.counts);
-        groups.map(move |(&at, &count)| (at, group_bytes(at, count, stride)))
+        groups.map(move |(&at, &count)| (at, group_bytes(at + self.phase, count, stride)))
     }
 }
 
@@ -72,10 +73,6 @@ pub struct Islands {
     /// ppc64, whose r2-saving thunks take two slots when their `b` cannot
     /// reach (`bald_reloc_scan_ppc64::calls::thunk_slots`).
     ppc64: bool,
-    /// The least alignment of a section holding thunks: 32-bit ARM's start
-    /// with ARM code or a literal load, at a word GNU ld's 8-aligned stub
-    /// sections give them even in 2-aligned Thumb code.
-    align: u64,
     /// BTI landing pads; at an input boundary they follow any thunk group.
     pads: Pads,
 }
@@ -140,10 +137,6 @@ impl Islands {
             let total = prefix.last().copied().unwrap() + pads.map_or(0, |pads| pads.total());
             if total == 0 {
                 continue;
-            }
-            if prefix.last() != Some(&0) {
-                let section = &mut bin.outsecs.secs[output];
-                section.align = section.align.max(self.align);
             }
             // Thunks first, then pads: the replayed script body makes room
             // for both where they sit, or it puts an input section back on
@@ -222,8 +215,8 @@ impl Islands {
             .map(|(_, b)| b)
             .sum();
         let pads = self.pads.shift(section.output, position, false);
-        let start = position.next_multiple_of(4);
-        Ok(outsecs[section.output].addr + start + shift + pads)
+        let start = (outsecs[section.output].addr + position).next_multiple_of(4);
+        Ok(start + shift + pads)
     }
 
     /// Whether the entries the exact route leaves unused are too few to
@@ -438,6 +431,7 @@ fn plan_spaced(
     for output in outputs {
         let osec = &layout.outsecs[output];
         let mut section = IslandSection {
+            phase: layout.outsecs[output].addr & 3,
             output,
             positions: Vec::new(),
             counts: Vec::new(),
@@ -554,7 +548,8 @@ fn plan_spaced(
                 let pads_between = pads
                     .shift(output, group_position, false)
                     .saturating_sub(pads.shift(output, first_offset, true));
-                let bytes = group_bytes(group_position, count, stride) + pads_between;
+                let bytes =
+                    group_bytes(group_position + section.phase, count, stride) + pads_between;
                 if bytes <= margin {
                     break (needed_calls, count);
                 }
@@ -601,7 +596,6 @@ fn plan_spaced(
             sections,
             stride,
             ppc64: layout.ppc64.is_some(),
-            align: if layout.arm.is_some() { 8 } else { 1 },
             pads,
         },
         bases,

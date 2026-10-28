@@ -221,7 +221,7 @@ pub fn declared_phdrs(inputs: &DeclaredPhdrInputs<'_>) -> Result<(Vec<Phdr>, Vec
             // `.tbss` takes no room outside PT_TLS: its range overlaps the
             // sections after it (BFD's ELF_TBSS_SPECIAL).
             let tbss = o.flags & SHF_TLS != 0 && o.is_nobits();
-            if !tbss || d.p_type == PT_TLS {
+            if (lld || o.flags & SHF_ALLOC != 0) && (!tbss || d.p_type == PT_TLS) {
                 mem_end = mem_end.max(o.addr + o.size);
                 lma_end = lma_end.max(u128::from(o.lma.get()) + u128::from(o.size));
             }
@@ -599,4 +599,38 @@ pub fn validate_relocatable_flags(
         }
     }
     Ok(warnings.into_inner())
+}
+
+/// Nonallocated file offsets settle after the loaded layout and its PHDRs.
+pub fn refresh_nonallocated(
+    sc: Option<&Sections>,
+    outputs: &[OutputSection],
+    order: &[OutputSectionId],
+    headers: Option<&mut Vec<Phdr>>,
+) -> Result<()> {
+    let (Some(sc), Some(headers)) = (sc, headers) else {
+        return Ok(());
+    };
+    let members = phdr_members(sc, outputs, order)?;
+    for (header, sections) in headers.iter_mut().zip(members) {
+        if header.p_type == PT_LOAD || !sections.iter().any(|&i| outputs[i].flags & SHF_ALLOC == 0)
+        {
+            continue;
+        }
+        let mut offsets = sections
+            .iter()
+            .map(|&i| &outputs[i])
+            .filter(|s| !s.is_nobits());
+        let Some(first) = offsets.next() else {
+            continue;
+        };
+        let (mut start, mut end) = (first.offset.get(), (first.offset + first.size).get());
+        for section in offsets {
+            start = start.min(section.offset.get());
+            end = end.max((section.offset + section.size).get());
+        }
+        header.p_offset = start;
+        header.p_filesz = end.saturating_sub(start);
+    }
+    Ok(())
 }

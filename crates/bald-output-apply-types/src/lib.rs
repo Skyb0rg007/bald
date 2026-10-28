@@ -459,11 +459,19 @@ impl<'a, 'link> RelocationLayout<'a, 'link> {
             // canonical PLT entry holds its size at link time (the scan's
             // choice under `-z text`; under `-z notext` an x86-64 record
             // writes the same value again).
-            let copied = self.lld
-                && !self.shared
+            let copied = !self.shared
                 && self.arch == Arch::X86_64
                 && flags & bald_reloc_scan::GF_BASE_REL != 0
-                && obj.sections[section].sh_flags & bald_elf_types::SHF_WRITE == 0;
+                && (!self.lld || obj.sections[section].sh_flags & bald_elf_types::SHF_WRITE == 0);
+            if copied {
+                return Some(bald_reloc::symbol_size(
+                    self.files,
+                    obj,
+                    resolution,
+                    symbol,
+                    Some(self.deletions),
+                ));
+            }
             if flags & bald_reloc_scan::GF_STATIC_SIZE != 0 || copied {
                 return Some(if self.lld {
                     bald_reloc::symbol_size(

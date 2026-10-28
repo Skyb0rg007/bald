@@ -964,21 +964,16 @@ fn cmse_import_library(
     resolution: &bald_resolve_types::Resolution<'_>,
     layout: &bald_layout_types::Layout<'_>,
 ) -> anyhow::Result<()> {
-    let veneers = files
-        .iter()
-        .position(|file| file.name == bald_arm_cmse::OBJECT_NAME)
-        .map(|file| {
-            let values = &layout.symbols.values[file];
-            let value = |index: usize| values.get(index)?.get();
-            let binding = |name: &[u8]| match resolution.lookup(name).map(|global| global.def) {
-                Some(bald_resolve_types::Definition::Section(id)) => {
-                    files[id.file.index()].symbols[id.sym.index()].st_info >> 4
-                }
-                _ => bald_elf_types::STB_GLOBAL,
-            };
-            bald_arm_cmse::veneers(files[file], value, binding)
-        })
-        .unwrap_or_default();
+    let veneers = bald_arm_cmse::linked_entries(
+        files,
+        |file, index| layout.symbols.values.get(file)?.get(index)?.get(),
+        |name| match resolution.lookup(name).map(|global| global.def) {
+            Some(bald_resolve_types::Definition::Section(id)) => {
+                files[id.file.index()].symbols[id.sym.index()].st_info >> 4
+            }
+            _ => bald_elf_types::STB_GLOBAL,
+        },
+    )?;
     let linked = bald_arm_cmse::Linked {
         veneers,
         section: (layout.sections.outsecs.iter())

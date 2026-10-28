@@ -1,37 +1,30 @@
 //! Layout phase 3 and driver: order sections into segments, assign virtual
 //! addresses and file offsets, place the TLS template, resolve every symbol
 //! value, and assemble the final Layout.
-
 use anyhow::Result;
-use bald_error::{ErrorKind, ResultExt as _};
-
+use bald_aarch64_errata_types::Errata;
 use bald_args_diagnostics::Diagnostics;
 use bald_elf_types::{Arch, SHF_ALLOC};
+use bald_error::{ErrorKind, ResultExt as _};
 use bald_input_cache_state::CacheRecorder;
 use bald_input_storage::LinkStorage;
 use bald_input_types::{FileRef, SectionFold};
 use bald_layout_assign::assign_addresses;
-use bald_resolve_types::Resolution;
-use rayon::prelude::*;
-
-use bald_layout_merge_types::{MergeRoot, OutputSectionId};
-use bald_layout_options::Options;
-use bald_layout_placement::Deletions;
-use bald_layout_retain::{Prepared, Retained};
-use bald_layout_settle::SizeHints as Hints;
-use bald_layout_types::Layout;
-
-use bald_layout_errata as errata;
-use bald_layout_errata::ErrataLayout;
-use bald_layout_relax as relax;
-use bald_layout_veneer as veneer;
-
-use bald_aarch64_errata_types::Errata;
-
 use bald_layout_bin::rebin::{CodeRebin, RelaxationCycle};
 use bald_layout_bin_types::{PreLayout, PreLayoutPrescan};
 use bald_layout_build_options::{BuildOptions, build_options};
-
+use bald_layout_errata as errata;
+use bald_layout_errata::ErrataLayout;
+use bald_layout_merge_types::{MergeRoot, OutputSectionId};
+use bald_layout_options::Options;
+use bald_layout_placement::Deletions;
+use bald_layout_relax as relax;
+use bald_layout_retain::{Prepared, Retained};
+use bald_layout_settle::SizeHints as Hints;
+use bald_layout_types::Layout;
+use bald_layout_veneer as veneer;
+use bald_resolve_types::Resolution;
+use rayon::prelude::*;
 /// Immutable inputs shared by every pass of one layout computation.
 #[derive(Clone, Copy)]
 pub struct LayoutInputs<'a, 'opts, 'link> {
@@ -44,7 +37,6 @@ pub struct LayoutInputs<'a, 'opts, 'link> {
     pub merge_roots: Option<&'a [MergeRoot]>,
     pub folds: &'a [SectionFold],
 }
-
 #[derive(Clone, Copy)]
 struct BuildInputs<'a, 'link> {
     storage: &'link LinkStorage,
@@ -55,7 +47,6 @@ struct BuildInputs<'a, 'link> {
     merge_roots: Option<&'a [MergeRoot]>,
     folds: &'a [SectionFold],
 }
-
 #[derive(Clone, Copy)]
 struct RetryOptions {
     arch: Arch,
@@ -73,13 +64,11 @@ struct RetryOptions {
     errata: Errata,
     cortex_a8: Option<bool>,
 }
-
 struct LayoutPlan<'a, 'link> {
     build_inputs: BuildInputs<'a, 'link>,
     build_options: BuildOptions<'a>,
     retry: RetryOptions,
 }
-
 #[expect(clippy::wildcard_enum_match_arm)]
 fn layout_plan<'a, 'opts, 'link>(inputs: LayoutInputs<'a, 'opts, 'link>) -> LayoutPlan<'a, 'link>
 where
@@ -128,7 +117,6 @@ where
         },
     }
 }
-
 /// Layout entry. With `-z pack-relative-relocs`, relative dynamic relocations
 /// pack into `.relr.dyn`, whose encoded size depends on the addresses its own
 /// size shifts. Pass 1 sizes it 0; later passes lay out again until the
@@ -165,7 +153,6 @@ pub fn compute<'link>(
     }
     Ok(layout)
 }
-
 fn compute_impl<'link>(
     diagnostics: &Diagnostics,
     cache: CacheRecorder<'link>,
@@ -217,7 +204,6 @@ fn compute_impl<'link>(
     let relr = relr.filter(|_| pack_relative_relocs);
     settle(diagnostics, cache, &plan, resolution, l0, relr)
 }
-
 /// Size `.relr.dyn` and `.eh_frame_hdr` from `layout`'s addresses, laying
 /// out again (from scratch: pass 1 consumed `pre`) until they fit.
 fn settle<'link>(
@@ -233,7 +219,6 @@ fn settle<'link>(
         compute_inner(diagnostics, cache, plan, res, None, hints)
     })
 }
-
 fn compute_inner<'link>(
     diagnostics: &Diagnostics,
     cache: CacheRecorder<'link>,
@@ -442,7 +427,6 @@ fn compute_inner<'link>(
     bald_arm_mapping::map_stubs(&mut layout, plan.build_inputs.storage, discard);
     Ok(layout)
 }
-
 /// Add range-extension thunks to `planning` (stripped when the flag says
 /// so), whose stubs are `patches`.
 #[expect(
@@ -521,7 +505,6 @@ fn thunk_layout<'link>(
         skip_near = false;
     };
     drop(planning);
-
     // Now that every address is known, discard pessimistic entries and
     // recompute layout once. Shrinking cannot make any displacement longer.
     if let Some(shrunk) = islands.shrink_to(&route)?
@@ -557,7 +540,6 @@ fn thunk_layout<'link>(
     )?;
     Ok(layout)
 }
-
 /// What a build inserts into executable output sections: erratum stub
 /// groups into the binning, then thunk islands.
 #[derive(Clone, Copy)]
@@ -565,7 +547,6 @@ struct Stubs<'a> {
     islands: &'a veneer::Islands,
     patches: &'a errata::Patches,
 }
-
 /// Lay out again with `stubs`, from `prepared` binning and shape when
 /// available. `strip` omits the symbol tables of a planning layout.
 #[expect(
@@ -606,7 +587,6 @@ fn island_build<'link>(
         Deletions::default(),
     )
 }
-
 /// A layout only planned from needs no symbol tables.
 fn assign_options<'a>(
     plan: &LayoutPlan<'a, '_>,
@@ -913,6 +893,16 @@ fn prepare<'link>(
         },
     );
     let mut shape = shape?;
+    if !dynamic_options.output.lld
+        && let (Some(note), Some(info)) = (&mut bin.metadata.gnu_property, &shape.dyn_info)
+    {
+        bald_gnu_properties::finish_bindings(
+            &mut note.value,
+            bin_finish.cet.indirect_extern_access,
+            !info.metadata.copies.is_empty()
+                || info.metadata.canonical_plts.iter().next().is_some(),
+        );
+    }
     if scan_options.prepare.dynamic_undefined_weak == Some(false) {
         bald_layout_dyn_inputs::weak::settle(resolution, &shape.global_flags);
     }
