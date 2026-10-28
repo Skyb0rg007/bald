@@ -49,10 +49,13 @@ class RuntimeRoots(unittest.TestCase):
         return self.exports(output)
 
     def test_pe_unused_runtime_ir_is_selected_before_codegen(self):
-        for triple, machine in [('x86_64-pc-windows-msvc', 'x64'), ('i686-pc-windows-msvc', 'x86'), ('aarch64-pc-windows-msvc', 'arm64')]:
+        for triple, machine in [('x86_64-pc-windows-msvc', 'x64'), ('i686-pc-windows-msvc', 'x86'), ('aarch64-pc-windows-msvc', 'arm64'), ('x86_64-w64-windows-gnu', 'x64'), ('aarch64-w64-windows-gnu', 'arm64'), ('i686-w64-windows-gnu', 'x86')]:
             with self.subTest(triple=triple):
-                entry = self.compile('entry', '__declspec(dllexport) int entry(void){return 7;}', triple)
-                runtime = self.compile('runtime', 'void *memcpy(void*d,const void*s,__SIZE_TYPE__ n){return d;} __declspec(dllexport) int runtime_marker(void){return 123;}', triple)
+                # Match the direct COFF driver's export spellings for MinGW i386.
+                entry_name = 'int entry(void) __asm__("entry");' if triple == 'i686-w64-windows-gnu' else ''
+                marker_name = 'int runtime_marker(void) __asm__("runtime_marker");' if entry_name else ''
+                entry = self.compile('entry', entry_name + '__declspec(dllexport) int entry(void){return 7;}', triple)
+                runtime = self.compile('runtime', marker_name + 'void *memcpy(void*d,const void*s,__SIZE_TYPE__ n){return d;} __declspec(dllexport) int runtime_marker(void){return 123;}', triple)
                 for thin in [False, True]:
                     library = self.archive(runtime, thin)
                     for reference in [False, True]:
