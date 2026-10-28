@@ -213,11 +213,13 @@ fn parse_options<'arg, I: Iterator<Item = &'arg str> + Clone>(
             }
             continue;
         }
-        if slash::handle(original_arg, &mut state, diagnostics, &mut pe_flags)? {
+        if !lld && slash::handle(original_arg, &mut state, diagnostics, &mut pe_flags)? {
             continue;
         }
         if !arg.starts_with('-') {
-            slash::check_input(arg)?;
+            if !lld {
+                slash::check_input(arg)?;
+            }
             state.input.push_file(original_arg);
             continue;
         }

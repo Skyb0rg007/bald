@@ -24,12 +24,21 @@ pub fn host() -> Arch {
 
 /// Configured cross drivers select a default before explicit -m options.
 pub fn program_emulation(program: Option<&OsStr>) -> Option<String> {
-    let name = Path::new(program?).file_name()?.to_str()?;
+    let path = Path::new(program?);
+    let name = path.file_name()?.to_str()?;
     let name = name.strip_suffix(".exe").unwrap_or(name);
     let triple = name
         .strip_suffix("-ld.lld")
         .or_else(|| name.strip_suffix("-ld.bfd"))
-        .or_else(|| name.strip_suffix("-ld"))?;
+        .or_else(|| name.strip_suffix("-ld"))
+        .or_else(|| {
+            if !matches!(name, "ld" | "ld.bfd" | "ld.lld" | "ld.gold" | "ld.mold") {
+                return None;
+            }
+            let bin = path.parent()?;
+            (bin.file_name()? == "bin").then_some(())?;
+            bin.parent()?.file_name()?.to_str()
+        })?;
     let arch = triple.split('-').next()?;
     let emulation = match arch {
         "x86_64" | "amd64" => "elf_x86_64",

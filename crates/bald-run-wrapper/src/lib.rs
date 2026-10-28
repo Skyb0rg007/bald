@@ -23,7 +23,7 @@ static SHIM: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/bald-wrapper.so")
 /// is a mode of the executable, not a link option. Returns `Ok` when no run
 /// was requested.
 ///
-/// `first` is the first expanded argument, which rules out an ordinary link
+/// `first` is the first raw argument, which rules out an ordinary link
 /// without copying the process arguments; the command itself is then taken
 /// from the raw arguments, so its own `@file`s reach it unexpanded.
 pub fn exec_if_requested(first: Option<&str>) -> Result<()> {
@@ -75,6 +75,7 @@ fn run(args: Vec<OsString>) -> Result<()> {
         command.as_os_str()
     };
     let error = std::process::Command::new(program)
+        .arg0(command)
         .args(rest)
         .env("LD_PRELOAD", preload)
         .env("BALD_PATH", &bald)
@@ -120,8 +121,9 @@ fn private_dir() -> Result<PathBuf> {
     // SAFETY: getuid has no preconditions and cannot fail.
     let uid = unsafe { libc::getuid() };
     let private = |dir: &Path| {
-        std::fs::symlink_metadata(dir)
-            .is_ok_and(|meta| meta.is_dir() && meta.uid() == uid && meta.mode() & 0o022 == 0)
+        preload_directory(dir)
+            && std::fs::symlink_metadata(dir)
+                .is_ok_and(|meta| meta.is_dir() && meta.uid() == uid && meta.mode() & 0o022 == 0)
     };
     if let Some(dir) = std::env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from)
         && private(&dir)
@@ -138,11 +140,39 @@ fn private_dir() -> Result<PathBuf> {
     }
     if !private(&dir) {
         bail!(
-            "-run: {} is not a directory private to this user",
+            "-run: {} is not a private directory usable by the dynamic loader",
             dir.display()
         );
     }
     Ok(dir)
+}
+
+#[cfg(unix)]
+fn preload_directory(dir: &Path) -> bool {
+    if dir
+        .as_os_str()
+        .as_encoded_bytes()
+        .iter()
+        .any(|b| b.is_ascii_whitespace() || *b == b':')
+    {
+        return false;
+    }
+    #[cfg(target_os = "linux")]
+    {
+        use std::os::unix::ffi::OsStrExt as _;
+        let Ok(path) = std::ffi::CString::new(dir.as_os_str().as_bytes()) else {
+            return false;
+        };
+        let mut stat = std::mem::MaybeUninit::<libc::statvfs>::uninit();
+        // SAFETY: path is terminated; a successful call initializes stat.
+        if unsafe { libc::statvfs(path.as_ptr(), stat.as_mut_ptr()) } != 0 {
+            return false;
+        }
+        // SAFETY: the successful statvfs call initialized this value.
+        return unsafe { stat.assume_init() }.f_flag & libc::ST_NOEXEC == 0;
+    }
+    #[cfg(not(target_os = "linux"))]
+    true
 }
 
 #[cfg(all(test, unix))]
