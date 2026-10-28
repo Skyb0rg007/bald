@@ -21,6 +21,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 pub struct ResolveInputs<'a, 'link> {
     /// Plain-name version bindings, for folding `foo` into `foo@V`.
     pub version_script: Option<&'a bald_version_script::VersionScript>,
+    pub wrap: &'a [String],
     pub storage: &'link LinkStorage,
     pub files: &'a [FileRef<'link>],
     pub dsos: &'a [bald_dynamic::SharedObject<'link>],
@@ -716,6 +717,7 @@ pub fn resolve_finish<'link>(
         script_reads,
         phys_start_stop,
         version_script,
+        wrap,
         allow_multiple_definitions,
         lld_duplicates,
         standard_symbols,
@@ -760,6 +762,15 @@ pub fn resolve_finish<'link>(
         mut undefined,
         mut tls_candidates,
     } = merge_mid(mid, spare)?;
+    if lld_duplicates && !wrap.is_empty() {
+        bald_resolve_wrap_metadata::apply(
+            files,
+            &file_globals,
+            &shards,
+            name_hash_keys,
+            &mut globals,
+        );
+    }
     let merged_len = globals.len();
     // Explicit definitions and versioned input names need version folding.
     let may_version = !defsyms.is_empty()

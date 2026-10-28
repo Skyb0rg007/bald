@@ -9,6 +9,7 @@ edition.workspace = true
 
 [dependencies]
 bald-elf-reserved-symbols = { path = "../bald-elf-reserved-symbols" }
+bald-resolve-wrap-metadata = { path = "../bald-resolve-wrap-metadata" }
 bald-script-name = { path = "../bald-script-name" }
 bald-resolve-section-names = { path = "../bald-resolve-section-names" }
 bald-undefined-references = { path = "../bald-undefined-references" }

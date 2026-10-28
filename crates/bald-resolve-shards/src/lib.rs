@@ -612,7 +612,12 @@ pub fn resolve_mid<'link>(
                         obj.sym_real_section(sym_idx)
                             .is_some_and(|x| mask[x.index()])
                     });
-                    let visibility = sym.st_other & 0x3;
+                    let visibility =
+                        if lld_duplicates && matches!(occ.name(), OccName::Wrapped { .. }) {
+                            0
+                        } else {
+                            sym.st_other & 0x3
+                        };
                     // Incoming DEFAULT cannot relax an existing constraint,
                     // and is by far the common case. Keep both the Global
                     // load and the merge work off that hot path.

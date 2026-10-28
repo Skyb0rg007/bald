@@ -184,6 +184,7 @@ pub fn run<'link>(
                     script_reads: &script_reads,
                     phys_start_stop: resolve.layout_control.physical_image_base.is_some(),
                     version_script: gc.version_script,
+                    wrap: resolve.wrap,
                     allow_multiple_definitions: resolve.allow_multiple_definitions,
                     lld_duplicates: resolve.lld_duplicates,
                     standard_symbols: resolve.script.is_none_or(|sc| sc.insert().is_some()),

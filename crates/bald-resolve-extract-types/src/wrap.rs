@@ -1,25 +1,59 @@
-//! Whether LLD's wrap option has an eager original symbol to redirect.
+//! The binding LLD transfers from an eager original to its wrapper.
 use crate::{ExtractionInput, ExtractionView};
 use bald_input_types::LazySym;
 
 pub fn eager_original<'link, T: ExtractionInput<'link>>(files: &[T], name: &[u8]) -> bool {
-    files.iter().any(|file| match file.extraction_view() {
-        ExtractionView::Object(object) => object.symbols[object.first_global..]
-            .iter()
-            .any(|symbol| object.sym_name(symbol) == name),
-        ExtractionView::Summary {
-            syms, lazy: false, ..
-        } => syms.iter().any(|symbol| {
-            let (LazySym::Def(original)
-            | LazySym::StrongDef(original)
-            | LazySym::Common(original)
-            | LazySym::StrongUndef(original)
-            | LazySym::WeakUndef(original)) = symbol;
-            *original == name
-        }),
-        ExtractionView::Dso(dso) => {
-            dso.defs.contains_key(name) || dso.refs.iter().any(|reference| reference.name == name)
+    let (mut definition, mut strong_reference, mut dso) = (None, false, None);
+    for file in files {
+        match file.extraction_view() {
+            ExtractionView::Object(object) => {
+                for symbol in &object.symbols[object.first_global..] {
+                    if object.sym_name(symbol) != name {
+                        continue;
+                    }
+                    let strong = symbol.binding() != 2;
+                    if symbol.is_undef() {
+                        strong_reference |= strong;
+                    } else {
+                        definition = Some(definition.unwrap_or(false) || strong);
+                    }
+                }
+            }
+            ExtractionView::Summary {
+                syms, lazy: false, ..
+            } => {
+                for symbol in syms {
+                    match symbol {
+                        LazySym::Def(original) if *original == name => {
+                            definition.get_or_insert(false);
+                        }
+                        LazySym::StrongDef(original) | LazySym::Common(original)
+                            if *original == name =>
+                        {
+                            definition = Some(true)
+                        }
+                        LazySym::StrongUndef(original) if *original == name => {
+                            strong_reference = true
+                        }
+                        LazySym::Def(_)
+                        | LazySym::StrongDef(_)
+                        | LazySym::Common(_)
+                        | LazySym::StrongUndef(_)
+                        | LazySym::WeakUndef(_) => {}
+                    }
+                }
+            }
+            ExtractionView::Dso(library) => {
+                if let Some(symbol) = library.defs.get(name) {
+                    dso = Some(!symbol.weak);
+                }
+                strong_reference |= library
+                    .refs
+                    .iter()
+                    .any(|r| r.name == name && r.kind == bald_dynamic::DsoRefKind::Strong);
+            }
+            ExtractionView::Summary { lazy: true, .. } => {}
         }
-        ExtractionView::Summary { lazy: true, .. } => false,
-    })
+    }
+    definition.or(dso).unwrap_or(strong_reference)
 }

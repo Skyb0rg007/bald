@@ -12301,6 +12301,7 @@ dependencies = [
  "bald-resolve-symver",
  "bald-resolve-tls",
  "bald-resolve-types",
+ "bald-resolve-wrap-metadata",
  "bald-script-name",
  "bald-script-sections",
  "bald-undefined-references",
@@ -12396,6 +12397,15 @@ dependencies = [
  "bald-rayon",
  "hashbrown 0.15.5",
  "rustc-hash",
+]
+
+[[package]]
+name = "bald-resolve-wrap-metadata"
+version = "1.0.0"
+dependencies = [
+ "bald-input-name",
+ "bald-input-types",
+ "bald-resolve-types",
 ]
 
 [[package]]
