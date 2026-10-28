@@ -149,16 +149,16 @@ impl<'a> ExprParser for Parser<'a> {
                 self.expect("(")?;
                 let name = self.symbol_name()?;
                 self.expect(")")?;
-                let (inputs, used) = self
+                let class = self
                     .st
                     .classes
                     .get_mut(&name)
                     .ok_or_else(|| format!("undefined section class '{name}'"))?;
-                if !*used {
-                    out.extend(inputs.iter().cloned().map(SecCommand::Input));
-                    *used = true;
+                if !class.used {
+                    out.extend(class.inputs.iter().cloned().map(SecCommand::Input));
+                    class.used = true;
                 }
-                self.st.class_references += 1;
+                self.st.class_references.push(name);
             }
             // ELF ignores these commands; they must not replace an active FILL.
             "CONSTRUCTORS" | "CREATE_OBJECT_SYMBOLS" if self.src[self.pos - 1] != b'"' => {

@@ -360,7 +360,7 @@ fn command_bloom(cmd: &Command) -> u64 {
         .flat_map(|spec| spec.sections.iter())
         .fold(0, |bits, pattern| bits | pattern_bits(pattern))
 }
-pub type Classes = rustc_hash::FxHashMap<Name, (Vec<InputSpec>, bool)>;
+pub type Classes = rustc_hash::FxHashMap<Name, bald_script_class_state::Class<InputSpec>>;
 #[derive(Clone, Debug, Default)]
 pub struct Sections {
     pub classes: Option<Box<Classes>>,

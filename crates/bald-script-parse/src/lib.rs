@@ -170,7 +170,7 @@ fn parse_with_inner(
         let mut specs: Vec<_> = state
             .classes
             .values_mut()
-            .flat_map(|(specs, _)| specs.iter_mut())
+            .flat_map(|class| class.inputs.iter_mut())
             .collect();
         specs.sort_unstable_by_key(|spec| spec.rank);
         for spec in specs {

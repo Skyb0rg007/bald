@@ -23,7 +23,6 @@ use bald_script_sections::{Command, SecCommand, Sections};
 use rustc_hash::FxHashMap;
 
 /// Assignments with inherited metadata, ascending by global.
-#[expect(clippy::wildcard_enum_match_arm)]
 pub fn script_symbols(
     script: &Sections,
     files: &[FileRef<'_>],
@@ -51,6 +50,7 @@ pub fn apply_choices(
     }
 }
 
+#[expect(clippy::wildcard_enum_match_arm)]
 fn script_symbols_observed(
     script: &Sections,
     files: &[FileRef<'_>],

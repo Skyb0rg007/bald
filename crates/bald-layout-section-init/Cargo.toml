@@ -8,6 +8,8 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-script-class-state = { path = "../bald-script-class-state" }
+bald-input-types = { path = "../bald-input-types" }
 bald-script-sections = { path = "../bald-script-sections" }
 bald-layout-placement = { path = "../bald-layout-placement" }
 bald-arithmetic = { path = "../bald-arithmetic" }

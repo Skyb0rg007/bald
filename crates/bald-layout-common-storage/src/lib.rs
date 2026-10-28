@@ -16,7 +16,17 @@ use bytemuck::Zeroable;
 use rustc_hash::FxHashMap;
 
 /// File selectors make ownership relevant, even when later specs are universal.
+fn class_common(script: &Sections) -> bool {
+    script.classes.as_deref().is_some_and(|classes| {
+        classes
+            .values()
+            .any(|class| class.inputs.iter().any(|input| input.common))
+    })
+}
 pub fn selected(script: &Sections) -> bool {
+    if class_common(script) {
+        return true;
+    }
     let specific = |spec: &bald_script_sections::InputSpec| {
         spec.common
             && (!spec.file.is_any()
@@ -44,6 +54,9 @@ pub fn selected(script: &Sections) -> bool {
 /// One owning input matched by the default selector already fits the single
 /// block allocator. Keep it there, including large file-qualified scripts.
 pub fn requires_storage(script: &Sections, files: &[FileRef], resolution: &Resolution) -> bool {
+    if class_common(script) {
+        return true;
+    }
     if !script_commons(script, resolution).is_empty() {
         return true;
     }

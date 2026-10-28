@@ -1,5 +1,6 @@
 //! Initial empty output-section records.
 #![forbid(unsafe_code)]
+pub mod classes;
 
 use bald_address_domains::FileOffset;
 use bald_address_domains::Lma;
@@ -101,6 +102,27 @@ pub fn lld_inputless_header(
     else {
         return;
     };
+    if description.class_reference
+        && let Some(header) = classes::header(script, description.name.as_bytes())
+    {
+        let output = &mut outputs[id];
+        output.flags = header.flags
+            & if description.readonly {
+                !SHF_WRITE
+            } else {
+                u64::MAX
+            };
+        if description.nonalloc {
+            output.flags &= !SHF_ALLOC;
+        }
+        output.align = output.align.max(header.align);
+        output.entsize = header.align;
+        output.sh_type = description.sh_type.unwrap_or(header.sh_type);
+        if description.noload {
+            output.sh_type = SHT_NOBITS;
+        }
+        return;
+    }
     let mask = SHF_ALLOC
         | SHF_WRITE
         | if description.class_reference {

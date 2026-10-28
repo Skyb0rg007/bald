@@ -375,7 +375,7 @@ class Layout(Audit):
             for body in cases:
                 script=self.script('ENTRY(_start) SECTIONS { '+body+' }');flags=[*emulation,'-T',script]
                 ref=self.good('ld.lld',[obj],flags,True,output='ref');expected=self.facts(ref,['.text','.class','.class2','.data','.rodata','.text.a'])
-                if not REFERENCE_ONLY:self.assertEqual(self.facts(self.good('ld.lld',[obj],flags),list(expected)),expected,body);self.replay('ld.lld',[obj],flags)
+                if not REFERENCE_ONLY:self.assertEqual(self.facts(self.good('ld.lld',[obj],flags),['.text','.class','.class2','.data','.rodata','.text.a']),expected,body);self.replay('ld.lld',[obj],flags)
                 for reference in self.both():
                     result,_=self.link('bald',[obj],flags,reference=reference);self.assertNotEqual(result.returncode,0)
             script=self.script('ENTRY(_start) SECTIONS { CLASS(c) { KEEP(*(.text.a)) *(.rodata) } .text 0x1000 : { *(.text) } .class : { CLASS(c) } }')
@@ -416,10 +416,18 @@ class Layout(Audit):
             common=self.obj('class-common'+str(bits),'.comm common,8,8\n.globl _start\n.text\n_start: ret\n','x86_64-linux-gnu'if bits==64 else'i386-linux-gnu')
             for body in ['CLASS(c) { *(COMMON) } .ordinary : { *(COMMON) } .class : { CLASS(c) }',
                          '.ordinary : { *(COMMON) } CLASS(c) { *(COMMON) } .class : { CLASS(c) }',
-                         'CLASS(c) { *(COMMON) } CLASS(d) { *(COMMON) } .other : { CLASS(d) } .class : { CLASS(c) }']:
+                         'CLASS(c) { *(COMMON) } CLASS(d) { *(COMMON) } .other : { CLASS(d) } .class : { CLASS(c) }',
+                         'CLASS(c) { *(COMMON) } .class : { CLASS(c) } .again : { CLASS(c) }']:
                 script=self.script('SECTIONS { .text 0x10000 : { *(.text) } '+body+' }','common-class.ld');flags=machine+['-T',script]
-                reference=self.good('ld.lld',[common],flags,True,output='ref');expected=self.facts(reference,['.class','.ordinary','.other'])
+                reference=self.good('ld.lld',[common],flags,True,output='ref');expected=self.facts(reference,['.class','.ordinary','.other','.again'])
                 if not REFERENCE_ONLY:self.assertEqual(self.facts(self.good('ld.lld',[common],flags),list(expected)),expected);self.replay('ld.lld',[common],flags)
+            aligned=self.obj('class-aligned'+str(bits),'.globl _start\n.text\n_start: ret\n.section .rodata.aligned,"a",@progbits\n.p2align 5\n.byte 7\n.data\n.byte 9\n', 'x86_64-linux-gnu'if bits==64 else'i386-linux-gnu')
+            for mixed in [False,True]:
+                script=self.script('SECTIONS { CLASS(c) { *(.rodata.aligned) } .text 0x10000 : { *(.text) } .one : { CLASS(c) '+('*(.data)'if mixed else'')+' } .data : { *(.data) } .again : { CLASS(c) } }','class-aligned.ld')
+                for gc in [[],['--gc-sections','-e','_start']]:
+                    flags=machine+['-T',script]+gc
+                    expected=self.facts(self.good('ld.lld',[aligned],flags,True,output='ref'),['.one','.again','.data'])
+                    if not REFERENCE_ONLY:self.assertEqual(self.facts(self.good('ld.lld',[aligned],flags),['.one','.again','.data']),expected);self.replay('ld.lld',[aligned],flags)
             # Editing a class definition changes the retained selector and invalidates reuse.
             first.write_text('SECTIONS { CLASS(c) { *(.text.a) } }')
             flags=machine+['-T',first,'-T',second,'-T',last]

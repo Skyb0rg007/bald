@@ -350,36 +350,7 @@ impl<'a> TopParser for Parser<'a> {
                 std::str::from_utf8(raw_word).unwrap_or("")
             };
             match w {
-                "CLASS" if self.st.lld => {
-                    self.expect("(")?;
-                    let name = self.symbol_name()?;
-                    self.expect(")")?;
-                    if self.st.classes.contains_key(&name) {
-                        return Err(format!("section class '{name}' already defined").into());
-                    }
-                    self.expect("{")?;
-                    let mut inputs = Vec::new();
-                    while !self.eat("}") {
-                        if self.unquoted_word_is("CLASS") {
-                            return Err(
-                                format!("section class '{name}' references another class").into()
-                            );
-                        }
-                        let position = self.pos;
-                        let keep = self.unquoted_word_is("KEEP");
-                        self.pos = position;
-                        let spec = if keep {
-                            let SecCommand::Input(spec) = self.section_body_command()? else {
-                                unreachable!();
-                            };
-                            spec
-                        } else {
-                            self.input_item_for(true)?
-                        };
-                        inputs.push(spec);
-                    }
-                    self.st.classes.insert(name, (inputs, false));
-                }
+                "CLASS" if self.st.lld => bald_script_parse_class::parse(self)?,
                 "PROVIDE" | "PROVIDE_HIDDEN" | "HIDDEN" => {
                     out.push(Command::Assign(self.provide_call(w)?));
                     self.assignment_end()?;
@@ -446,9 +417,9 @@ impl<'a> TopParser for Parser<'a> {
 
     /// The `{ ... }` of an output section description.
     fn section_contents(&mut self, sec: &mut OutputSection) -> Result<()> {
-        let before = self.st.class_references;
+        let before = self.st.class_references.len();
         section_items(self, &sec.name, &mut sec.body, false)?;
-        sec.class_reference = self.st.class_references != before;
+        sec.class_reference = self.st.class_output(&sec.name, before);
         Ok(())
     }
 

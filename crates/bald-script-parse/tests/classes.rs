@@ -59,12 +59,12 @@ fn deferred_explicit_scripts_share_class_namespace_without_losing_selection() {
         .unwrap()
     };
     let definitions = parse(b"SECTIONS { CLASS(c) { KEEP(*(.text.a)) } }", None);
-    assert!(!definitions.classes.as_ref().unwrap()[b"c".as_slice()].1);
+    assert!(!definitions.classes.as_ref().unwrap()[b"c".as_slice()].used);
     let references = parse(
         b"SECTIONS { .text : { CLASS(c) } .again : { CLASS(c) } }",
         definitions.classes.as_deref(),
     );
-    assert!(references.classes.as_ref().unwrap()[b"c".as_slice()].1);
+    assert!(references.classes.as_ref().unwrap()[b"c".as_slice()].used);
     assert!(references.output(b".again").unwrap().body.is_empty());
     assert!(
         matches!(references.place("a.o", b".text.a", 6), Some(Place::Into { name, .. }) if name == b".text")

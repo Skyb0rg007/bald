@@ -957,7 +957,7 @@ pub fn expand_sysroot_inputs(inputs: &mut [Input<'_>], sysroot: Option<&Path>) {
 /// Class definitions may be referenced by a later explicit script.
 pub fn validate_classes(sections: Option<&Sections>) -> Result<()> {
     if let Some(classes) = sections.and_then(|s| s.classes.as_deref())
-        && let Some((name, _)) = classes.iter().find(|(_, (_, used))| !used)
+        && let Some((name, _)) = classes.iter().find(|(_, class)| !class.used)
     {
         return Err(message(format!("section class '{name}' is unreferenced")));
     }

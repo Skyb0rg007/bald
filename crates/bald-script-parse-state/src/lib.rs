@@ -34,6 +34,17 @@ fn long_comment_end(bytes: &[u8]) -> Option<usize> {
 pub type Result<T> = std::result::Result<T, bald_error::Diagnostic>;
 
 impl State {
+    pub fn class_output(&mut self, output: &bald_script_name::Name, start: usize) -> bool {
+        for name in &self.class_references[start..] {
+            self.classes
+                .get_mut(name)
+                .expect("parsed class exists")
+                .outputs
+                .push(output.clone());
+        }
+        self.class_references.len() != start
+    }
+
     /// Eager consumers (selectors and FILL) create GNU regions during parsing.
     /// Ordinary expressions must leave this until their evaluation phase.
     #[inline(always)]
@@ -143,8 +154,8 @@ impl Acc {
     }
 
     pub fn finish(mut self, mut st: State) -> Result<Script> {
-        for (name, (_, used)) in &st.classes {
-            if !used && !st.defer_classes {
+        for (name, class) in &st.classes {
+            if !class.used && !st.defer_classes {
                 return Err(format!("section class '{name}' is unreferenced").into());
             }
         }
@@ -393,8 +404,8 @@ pub struct State {
     /// overlay is parsed and merged into the script at the end.
     pub no_cross_refs: Vec<NoCrossRefs>,
     pub rank: u32,
-    pub classes: FxHashMap<bald_script_name::Name, (Vec<InputSpec>, bool)>,
-    pub class_references: usize,
+    pub classes: bald_script_sections::Classes,
+    pub class_references: Vec<bald_script_name::Name>,
     pub defer_classes: bool,
     pub next_assign_id: u32,
     pub overlay_selection: bald_script_assignments::parsed::Parsed,
