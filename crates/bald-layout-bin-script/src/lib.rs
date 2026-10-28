@@ -230,7 +230,7 @@ pub fn apply_script_order(
             contribs.len()
         ))
     })?;
-    let addressed: FxHashSet<_> = if relocatable {
+    let addressed: FxHashSet<_> = if relocatable || lld {
         bald_layout_script_flags::addressed_outputs(sc)
             .into_iter()
             .collect()
@@ -430,6 +430,16 @@ pub fn apply_script_order(
             .position(|(name, _)| *name == os.name.as_bytes())
             .map(|at| own_orphans.swap_remove(at))
             .filter(|_| !os.body.iter().any(|c| matches!(c, SecCommand::Data(_))));
+        let retained = lld
+            && (addressed.contains(os.name.as_bytes())
+                || os
+                    .addr
+                    .iter()
+                    .chain(&os.at)
+                    .chain(&os.align)
+                    .any(|expression| {
+                        expression.any(&|node| matches!(node, bald_script_expr::Expr::Sym(_)))
+                    }));
         let writes_bytes = os.body.iter().any(|c| matches!(c, SecCommand::Data(_)));
         let reserves = os
             .body
@@ -495,7 +505,7 @@ pub fn apply_script_order(
             {
                 outsecs.get_script_sec(os.name.as_bytes(), if lld && !relocatable { flags } else { SHF_WRITE }, empty_output_type(os.name.as_bytes()), ci)
             }
-            None if relocatable && addressed.contains(os.name.as_bytes()) && (!sc.default_precedes || !outsecs.by_name.contains_key(os.name.as_bytes())) => outsecs.get_script_sec(os.name.as_bytes(), SHF_WRITE, empty_output_type(os.name.as_bytes()), ci),
+            None if (retained || relocatable && addressed.contains(os.name.as_bytes())) && (!sc.default_precedes || !outsecs.by_name.contains_key(os.name.as_bytes())) => outsecs.get_script_sec(os.name.as_bytes(), SHF_WRITE, empty_output_type(os.name.as_bytes()), ci),
             None if relocatable && !os.body.iter().any(|command| matches!(command, SecCommand::Input(spec) if linker_made.iter().any(|(name, rank)| *rank == spec.rank && notes.contains(name)))) => continue,
             // Patterns may claim generated sections without ordinary inputs.
             None => {
@@ -509,7 +519,7 @@ pub fn apply_script_order(
         };
         outsecs.secs[idx]
             .inputs
-            .set_boundary(empty_sets.contains(os.name.as_bytes()));
+            .set_boundary(empty_sets.contains(os.name.as_bytes()) || retained);
         outsecs.secs[idx].script_command = NonZeroU32::new(ci as u32 + 1);
         outsecs.by_command.insert(ci, idx);
         let memory_eligible = outsecs.secs[idx].flags & SHF_ALLOC != 0;

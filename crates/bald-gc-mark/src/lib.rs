@@ -343,7 +343,7 @@ fn prepare_gc<'link, 'd, F>(
     files: &[FileRef<'link>],
     pre: GcPre<'link>,
     keys: usize,
-    lld: bool,
+    (lld, builtin): (bool, bool),
     key_of: F,
 ) -> GcEarly<'link>
 where
@@ -413,13 +413,17 @@ where
             &*t
         })
         .collect();
-    // The cache's pages are released off the critical path.
     rayon::spawn(move || drop(cache));
     let rings = files.par_iter().map(|obj| group_ring(obj)).collect();
     for &section in &pre.pinned {
         let object = &files[section.file().index()];
         let header = &object.sections[section.section().index()];
-        if !bald_section_class::keeps_pin(object.section_name(header), header, lld) {
+        if !bald_section_class::keeps_pin_with_script(
+            object.section_name(header),
+            header,
+            lld,
+            builtin,
+        ) {
             continue;
         }
         if live.mark(section) {
@@ -479,16 +483,15 @@ pub fn gc_early<'link>(
     mid: &bald_resolve_shards::ResolveMid<'link>,
     pre: GcPre<'link>,
     entry: &[u8],
-    lld: bool,
+    policy: (bool, bool),
 ) -> GcEarly<'link> {
-    // Cache keys: shard-global slots, laid out shard after shard.
     let mut shard_base = Vec::with_capacity(mid.shard_out.len());
     let mut keys = 0usize;
     for shard in &mid.shard_out {
         shard_base.push(keys);
         keys += shard.globals.len();
     }
-    let mut early = prepare_gc(storage, files, pre, keys, lld, |file, symbol| {
+    let mut early = prepare_gc(storage, files, pre, keys, policy, |file, symbol| {
         let obj = &files[file.index()];
         let local = symbol.index().checked_sub(obj.first_global)?;
         let (shard, index) = mid.def_slot(file.index(), local);
@@ -759,7 +762,11 @@ pub fn collect_after_resolve<'link>(
     let files = inputs.files;
     let resolution = inputs.resolution;
     let keys = resolution.globals.len();
-    let mut early = prepare_gc(storage, files, pre, keys, lld, |file, symbol| {
+    let policy = (
+        lld,
+        inputs.script.is_none_or(|script| script.insert().is_some()),
+    );
+    let mut early = prepare_gc(storage, files, pre, keys, policy, |file, symbol| {
         let obj = &files[file.index()];
         let global = symbol.index().checked_sub(obj.first_global)?;
         let global_index = *resolution.file_globals.get(file.index())?.get(global)?;

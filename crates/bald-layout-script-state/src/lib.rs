@@ -881,6 +881,7 @@ impl PassInputs<'_> {
     }
     pub fn stripped_output(&self, section: usize, output: &OutputSection) -> bool {
         if self.relocatable
+            || self.lld && output.inputs.boundary()
             || self.lld
                 && output.size == 0
                 && bald_layout_script_types::output_description(self.layout.sections, output)
@@ -900,7 +901,10 @@ impl PassInputs<'_> {
     }
     /// Empty inputs lose their headers unless KEEP (or, as in LLD, any input) retains them.
     pub fn stripped_empty_section(&self, section: usize, output: &OutputSection) -> bool {
-        if self.relocatable || output.size != 0 || self.lld && output.inputs.any() {
+        if self.relocatable
+            || output.size != 0
+            || self.lld && (output.inputs.any() || output.inputs.boundary())
+        {
             return false;
         }
         let Some(plan) = self

@@ -123,4 +123,82 @@ class Layout(Audit):
                     path=self.good(flavor,[obj],['-T',script]);self.assertEqual(self.facts(path,['.bss']),expected);self.assertEqual(Elf(path).symbols()['result'][0],value)
                     self.replay(flavor,[obj],['-T',script])
 
+    def test_f547_constraints_use_live_inputs_only_in_lld(self):
+        obj=self.obj('constraints','.globl _start\n_start: lea ra(%rip),%rax\n.section .r.a,"a"\nra: .byte 4\n.section .w.a,"aw"\n.byte 5\n')
+        for constraint in ['RO','RW']:
+            script=self.script(f'ENTRY(_start) SECTIONS {{ . = 0x10000; .text : {{ *(.text) }} .x : ONLY_IF_{constraint} {{ *(.r.a) *(.w.a) }} .y : {{ *(.r.a) *(.w.a) }} }}')
+            for gc in [False,True]:
+                flags=['-T',script]+(['--gc-sections']if gc else[])
+                for flavor in ['bald','ld.lld']:
+                    path=self.good(flavor,[obj],flags,True,output='ref');expected=self.facts(path,['.x','.y'])
+                    self.assertIn('.x'if (constraint=='RO')==(flavor=='ld.lld'and gc)else'.y',expected)
+                    if not REFERENCE_ONLY:
+                        self.assertEqual(self.facts(self.good(flavor,[obj],flags),['.x','.y']),expected);self.replay(flavor,[obj],flags)
+
+    def test_f620_inputless_sections_inherit_storage_and_permissions(self):
+        obj=self.basic()
+        for predecessor in ['.text','.data']:
+            for body in ['. += 16;','. = ALIGN(256);','symbol = .; . += 16;','BYTE(3); . += 15;']:
+                script=self.script(f'SECTIONS {{ . = 0x10000; {predecessor} : {{ *({predecessor}) }} .gap : {{ {body} }} .tail : {{ *(.text.a) *(.rodata) }} }}')
+                for flavor in ['bald','ld.lld']:
+                    path=self.good(flavor,[obj],['-T',script],True,output='ref');expected=self.facts(path,['.gap'])
+                    self.assertIn('.gap',expected)
+                    if flavor=='ld.lld':self.assertEqual(expected['.gap'][0][0],1)
+                    if not REFERENCE_ONLY:
+                        self.assertEqual(self.facts(self.good(flavor,[obj],['-T',script]),['.gap']),expected);self.replay(flavor,[obj],['-T',script])
+
+    def test_f621_empty_references_preserve_alignment_and_load_offset(self):
+        obj=self.obj('empty','.globl _start\n.text\n_start: ret\n.data\n.quad 2\n.section .k,"aw"\n.quad 3\n')
+        for expr in ['ADDR','LOADADDR','SIZEOF','ALIGNOF',None]:
+            script=self.script('SECTIONS { . = 0x10000; .text : { *(.text) } .data : { *(.data) } .e ALIGN(4096) : { *(.none) } .k : { *(.k) } }'+(f' x = {expr}(.e);'if expr else''))
+            for flavor in ['bald','ld.lld']:
+                path=self.good(flavor,[obj],['-T',script],True,output='ref');expected=self.facts(path,['.e','.k'])
+                self.assertEqual('.e'in expected,flavor=='ld.lld'and expr in ['ADDR','LOADADDR'],(flavor,expr))
+                if not REFERENCE_ONLY:
+                    self.assertEqual(self.facts(self.good(flavor,[obj],['-T',script]),['.e','.k']),expected);self.replay(flavor,[obj],['-T',script])
+        script=self.script('SECTIONS { . = 0x10000; .text : { *(.text) } .data : { *(.data) } .e : AT(ADDR(.e)+4096) {} . = ALIGN(4096); .k : { *(.k) } }')
+        for flavor in ['bald','ld.lld']:
+            ref=elf(self.good(flavor,[obj],['-T',script],True,output='ref'))
+            if not REFERENCE_ONLY:
+                own=elf(self.good(flavor,[obj],['-T',script]));self.assertEqual(self.facts(self.root/'out',['.e','.k']),self.facts(self.root/'ref',['.e','.k']))
+                self.assertEqual([(p[3],p[4])for p in own['programs']if p[0]==1],[(p[3],p[4])for p in ref['programs']if p[0]==1]);self.replay(flavor,[obj],['-T',script])
+
+    def test_f622_replacing_gnu_script_roots_only_kept_constructors(self):
+        obj=self.obj('roots','.globl _start\n_start: ret\n.section .text.f,"ax"\nf: ret\n.section .ctors,"aw"\n.quad f\n.section .init,"ax"\ncall f\n.section .myinit,"aw",@init_array\n.quad f\n.section .fini_array,"aw",@fini_array\n.quad f\n.section .preinit_array,"aw",@preinit_array\n.quad f\n')
+        names=['.text','.ctors','.init','.myinit','.fini_array','.preinit_array']
+        for keep in [False,True]:
+            statements=' '.join(f'{name} : {{ '+(('KEEP(*('+name+'))')if keep else'*('+name+')')+' }'for name in names[1:])
+            script=self.script('ENTRY(_start) SECTIONS { . = 0x10000; .text : { *(.text*) } '+statements+' }')
+            for flavor in ['bald','ld.lld']:
+                flags=['--gc-sections','-T',script];path=self.good(flavor,[obj],flags,True,output='ref');expected=self.facts(path,names)
+                self.assertEqual('.ctors'in expected,keep or flavor=='ld.lld')
+                if not REFERENCE_ONLY:
+                    self.assertEqual(self.facts(self.good(flavor,[obj],flags),names),expected);self.replay(flavor,[obj],flags)
+
+    def test_f624_trailing_discard_does_not_pull_orphans_before_end(self):
+        obj=self.obj('trailing','.globl _start\n_start: ret\n.data\n.quad 3\n.section .orw,"aw"\n.quad 1\n.section .dropme,"a"\n.byte 7\n')
+        for memory in [False,True]:
+            for discard in [False,True]:
+                script=self.script(('MEMORY { ram (rwx) : ORIGIN = 0x300000, LENGTH = 1M } 'if memory else'')+'SECTIONS { '+(''if memory else'. = 0x300000; ')+'.out2 : { *(.data) } '+('> ram 'if memory else'')+('/DISCARD/ : { *(.dropme) } 'if discard else'')+'_end = .; PROVIDE(end = .); }')
+                for flavor in ['bald','ld.lld']:
+                    flags=['-T',script,'-u','end'];path=self.good(flavor,[obj],flags,True,output='ref');expected={n:Elf(path).symbols()[n][0]for n in ['_end','end']}
+                    if flavor=='ld.lld'and memory and discard:self.assertEqual(expected['_end'],0x300008)
+                    if not REFERENCE_ONLY:
+                        path=self.good(flavor,[obj],flags);self.assertEqual({n:Elf(path).symbols()[n][0]for n in expected},expected);self.replay(flavor,[obj],flags)
+
+    def test_f623_f1048_command_line_address_changes_orphan_rank_and_cursor(self):
+        obj=self.obj('ordered','.globl _start\n_start: ret\n.section .text.a,"ax"\n.byte 0x90\n.section .rodata,"a"\n.quad 1\n.data\n.quad 2\n.section .data.rel.ro,"aw"\n.quad 3\n.section .foo,"aw"\n.quad 4\n.bss\n.zero 8\n')
+        script=self.script('SECTIONS { . = 0x10000; .text : { *(.text) } .rodata : { *(.rodata) } .data : { *(.data) } .bss : { *(.bss) } }')
+        for setting in ['--section-start=.foo=0x700000','--section-start=.data.rel.ro=0x9000','-Tdata=0x500000','-Ttext=0x5000','-Tbss=0x9000',None]:
+            flags=['-T',script]+([setting]if setting else[])
+            for flavor in ['bald','ld.lld']:
+                names=['.text','.text.a','.rodata','.data.rel.ro','.data','.foo','.bss']
+                path=self.good(flavor,[obj],flags,True,output='ref');expected=self.facts(path,names)
+                if not REFERENCE_ONLY:
+                    self.assertEqual(self.facts(self.good(flavor,[obj],flags),names),expected,(flavor,setting));self.replay(flavor,[obj],flags)
+        flags=['-T',script,'--section-start=.foo=0x8000','--section-start=.data.rel.ro=0x7000']
+        path=self.good('ld.lld',[obj],flags,True,output='ref');expected=self.facts(path,['.foo','.data.rel.ro','.text'])
+        self.assertEqual(expected['.text'][0][2],0x8008)
+        if not REFERENCE_ONLY:self.assertEqual(self.facts(self.good('ld.lld',[obj],flags),list(expected)),expected);self.replay('ld.lld',[obj],flags)
+
 if __name__=='__main__':unittest.main()

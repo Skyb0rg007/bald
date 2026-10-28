@@ -154,6 +154,17 @@ pub fn keeps_pin(name: &[u8], shdr: &Shdr, lld: bool) -> bool {
     !is_pinned(name, shdr) || is_pinned_for(name, shdr, lld)
 }
 
+/// A replacing GNU script supplies its own KEEP roots; flags and notes stay intrinsic.
+pub fn keeps_pin_with_script(name: &[u8], shdr: &Shdr, lld: bool, builtin: bool) -> bool {
+    if lld || builtin {
+        return keeps_pin(name, shdr, lld);
+    }
+    !is_pinned(name, shdr)
+        || shdr.sh_flags & SHF_GNU_RETAIN != 0
+        || shdr.sh_type == bald_elf_types::SHT_NOTE
+            && shdr.sh_flags & bald_elf_types::SHF_GROUP == 0
+}
+
 /// The cached classifier is a personality-independent candidate set. Apply
 /// the selected linker's KEEP rules only to those few candidates at marking.
 pub fn is_pinned_for(name: &[u8], shdr: &Shdr, lld: bool) -> bool {
@@ -187,6 +198,35 @@ mod tests {
         shdr.sh_type = bald_elf_types::SHT_PROGBITS;
         shdr.sh_flags = flags;
         shdr
+    }
+
+    #[test]
+    fn replacing_gnu_script_retains_intrinsic_roots_only() {
+        for name in [b".ctors".as_slice(), b".init", b".fini_array"] {
+            let header = shdr(bald_elf_types::SHF_ALLOC);
+            assert!(!keeps_pin_with_script(name, &header, false, false));
+            assert!(keeps_pin_with_script(name, &header, false, true));
+            assert!(keeps_pin_with_script(name, &header, true, false));
+            assert!(keeps_pin_with_script(
+                name,
+                &shdr(SHF_GNU_RETAIN),
+                false,
+                false
+            ));
+        }
+        // A CIE personality edge is in pre.pinned but is not an implicit root.
+        assert!(keeps_pin_with_script(
+            b".text.personality",
+            &shdr(2),
+            false,
+            false
+        ));
+        let mut array = shdr(2);
+        array.sh_type = bald_elf_types::SHT_INIT_ARRAY;
+        assert!(!keeps_pin_with_script(b".custom", &array, false, false));
+        assert!(keeps_pin_with_script(b".custom", &array, true, false));
+        array.sh_type = bald_elf_types::SHT_NOTE;
+        assert!(keeps_pin_with_script(b".custom", &array, false, false));
     }
 
     #[test]

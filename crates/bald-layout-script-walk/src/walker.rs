@@ -430,6 +430,7 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
         if vma_region.is_none()
             && !(self.inputs.lld && self.outsecs[section].inputs.any())
             && self.outsecs[section].size == 0
+            && !(self.inputs.lld && self.outsecs[section].inputs.boundary())
             && plan.is_some_and(|p| {
                 p.items
                     .iter()

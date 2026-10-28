@@ -937,11 +937,10 @@ pub fn lld_empty_header(
     script: &bald_script_sections::Sections,
 ) {
     let output = &outsecs[plan.out_sec];
-    if output.size != 0
-        || !plan
-            .items
-            .iter()
-            .all(|item| item.assignment_only_or_absent(made))
+    if !plan
+        .items
+        .iter()
+        .all(|item| item.assignment_only_or_absent(made) || matches!(item, ScriptItem::Data { .. }))
     {
         return;
     }

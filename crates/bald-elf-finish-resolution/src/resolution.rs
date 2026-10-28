@@ -130,7 +130,15 @@ pub fn run<'link>(
         if let Some(first) = files.first() {
             bald_layout_bin_names::bind_linker_file(sections, first.origin.source(first.name));
         }
-        decide_constraints(sections, files, resolve);
+        if !gc.enabled || !resolve.symbols.ld_lld {
+            bald_layout_script_constraints::decide(
+                sections,
+                files,
+                None,
+                resolve.synthetic,
+                resolve.relocatable,
+            );
+        }
     }
     let empty_deletions = bald_layout_placement::Deletions::default();
     let overlap_gc = gc.enabled
@@ -266,7 +274,12 @@ pub fn run<'link>(
                         &mid,
                         gc_pre,
                         gc.entry,
-                        resolve.symbols.ld_lld,
+                        (
+                            resolve.symbols.ld_lld,
+                            resolve
+                                .script
+                                .is_none_or(|script| script.insert().is_some()),
+                        ),
                     );
                     let (resolution, _) =
                         rayon::join(|| finish(mid), || bald_gc_mark::gc_drain(&mut early, files));
@@ -423,6 +436,18 @@ pub fn run<'link>(
             (resolution, None)
         }
     };
+    if gc.enabled
+        && resolve.symbols.ld_lld
+        && let Some(sections) = resolve.script
+    {
+        bald_layout_script_constraints::decide(
+            sections,
+            files,
+            Some(&discarded),
+            resolve.synthetic,
+            resolve.relocatable,
+        );
+    }
     if gc.enabled {
         bald_gc_start_stop::unbracket_collected(
             files,
@@ -561,39 +586,6 @@ pub fn run<'link>(
         merge_roots,
         pre_core,
     })
-}
-
-fn decide_constraints(sections: &Sections, files: &[FileRef<'_>], options: ResolveOptions<'_>) {
-    if !sections
-        .commands()
-        .iter()
-        .any(|c| matches!(c, Command::Output(os) if os.only_if_write.is_some()))
-    {
-        return;
-    }
-    let mut met: Vec<(bool, Vec<u32>)> = files
-        .par_iter()
-        .flat_map_iter(|file| {
-            file.sections.iter().filter_map(move |shdr| {
-                sections
-                    .constrained_matches(
-                        file.origin.source(file.name),
-                        file.section_name(shdr),
-                        shdr.sh_flags,
-                    )
-                    .map(|met| (shdr.sh_flags & bald_elf_types::SHF_WRITE != 0, met))
-            })
-        })
-        .collect();
-    met.extend(bald_layout_common_storage::constrained_inputs(
-        sections, files,
-    ));
-    met.extend(bald_layout_bin_names::synthetic_constraints(
-        sections,
-        options.synthetic,
-        options.relocatable,
-    ));
-    sections.decide_constraints(&met);
 }
 
 fn gc_inputs<'a, 'link>(
