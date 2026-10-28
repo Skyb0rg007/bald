@@ -3,6 +3,7 @@
 //! that goes, and which defines a name the image dropped.
 
 pub mod dso;
+mod selection;
 
 use bald_elf_archive_units::AllRecordedKeys;
 use bald_elf_replace_elf::{SYMBOL_SIZE, Symbol, string};
@@ -423,14 +424,18 @@ impl Shelf<'_, '_> {
                         .filter(|hash| !unchanged.contains(hash)),
                 );
             } else if let Some(entry) = entry {
-                // A group's signature names a definition, not a demand,
-                // whether the object still defines it or not.
+                // A group's signature, or a weak definition in a group (an
+                // archive member records which), names a definition, not a
+                // demand, whether the object still defines it or not.
                 let grouped: FxHashSet<u64> = entry.sig.iter().map(|m| m.c).collect();
+                let demand = |m: &&bald_input_types::GsymMeta| {
+                    m.flags & bald_input_types::GsymMeta::GROUPED_DEFINITION == 0
+                        && !grouped.contains(&m.c)
+                };
                 risky.extend(
-                    entry
-                        .meta
-                        .iter()
-                        .filter(|m| !unchanged.contains(&m.c) && !grouped.contains(&m.c))
+                    (entry.meta.iter())
+                        .filter(demand)
+                        .filter(|m| !unchanged.contains(&m.c))
                         .map(|m| m.c),
                 );
             }
@@ -442,7 +447,10 @@ impl Shelf<'_, '_> {
         if tables.incomplete.is_some() {
             return Err("an archive selection input is unreadable".into());
         }
-        for table in &tables.tables {
+        // A member a name the edit stops demanding selected stays when a
+        // full link would still select it for something else.
+        let mut selected = None;
+        for (k, table) in tables.tables.iter().enumerate() {
             if table.member.name.is_none() || table.member.recorded.is_none() {
                 continue;
             }
@@ -454,12 +462,19 @@ impl Shelf<'_, '_> {
                 }
                 let name = string(table.strtab, symbol.name)
                     .ok_or("an archive symbol name is unreadable")?;
-                if risky.contains(&bald_input_name::name_confirm(self.keys, name)) {
+                if !risky.contains(&bald_input_name::name_confirm(self.keys, name)) {
+                    continue;
+                }
+                if selected.is_none() {
+                    selected = Some(selection::selected(&tables, changed)?);
+                }
+                if selected.as_ref().is_some_and(|s| !s.contains(&k)) {
                     return Err(format!(
                         "{} no longer demands its selected archive member",
                         String::from_utf8_lossy(name)
                     ));
                 }
+                break;
             }
         }
         Ok(())
