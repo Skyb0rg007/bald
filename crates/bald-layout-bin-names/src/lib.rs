@@ -462,7 +462,7 @@ pub fn section_disposition<'link>(
     section_disposition_in(shdr, name, debug, WarningSections::for_input(true, lld))
 }
 
-#[inline]
+#[inline(always)]
 pub fn section_disposition_in<'link>(
     shdr: &Shdr,
     name: &'link [u8],
