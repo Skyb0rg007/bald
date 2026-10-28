@@ -701,10 +701,10 @@ mod repeated_properties {
         let mut merged = Merged::default();
         let one = std::num::NonZeroU32::new(1).unwrap();
         let two = std::num::NonZeroU32::new(2).unwrap();
-        merged.add(one, GNU_PROPERTY_X86_FEATURE_1_AND, 1, false);
-        merged.add(one, GNU_PROPERTY_X86_FEATURE_1_AND, 2, false);
-        merged.add(two, GNU_PROPERTY_X86_FEATURE_1_AND, 3, false);
-        merged.add(two, GNU_PROPERTY_X86_FEATURE_1_AND, 1, false);
+        merged.add(one, GNU_PROPERTY_X86_FEATURE_1_AND, 1, (true, false, false));
+        merged.add(one, GNU_PROPERTY_X86_FEATURE_1_AND, 2, (true, false, false));
+        merged.add(two, GNU_PROPERTY_X86_FEATURE_1_AND, 3, (true, false, false));
+        merged.add(two, GNU_PROPERTY_X86_FEATURE_1_AND, 1, (true, false, false));
         let (previous, count, _, current) = merged.and_props[&GNU_PROPERTY_X86_FEATURE_1_AND];
         assert_eq!((previous & current, count), (3, 2));
     }

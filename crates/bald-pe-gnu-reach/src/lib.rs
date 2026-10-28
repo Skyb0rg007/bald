@@ -95,8 +95,8 @@ pub fn truncated(field: Field) -> Option<String> {
 mod tests {
     use super::{Field, truncated};
     use bald_coff_types::{
-        IMAGE_FILE_MACHINE_AMD64, IMAGE_FILE_MACHINE_I386, IMAGE_REL_AMD64_ADDR32,
-        IMAGE_REL_AMD64_ADDR32NB, IMAGE_REL_AMD64_REL32, IMAGE_REL_I386_REL32,
+        IMAGE_FILE_MACHINE_AMD64, IMAGE_FILE_MACHINE_I386, IMAGE_REL_AMD64_ADDR32NB,
+        IMAGE_REL_AMD64_REL32, IMAGE_REL_I386_REL32,
     };
 
     const BASE: u64 = 0x1_4000_0000;

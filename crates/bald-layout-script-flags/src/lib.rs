@@ -171,6 +171,16 @@ pub fn addressed_outputs(script: &Sections) -> Vec<&[u8]> {
     names
 }
 
+/// LLD's generated name table participates in script discard matching.
+pub fn invalid_name_table(script: Option<&Sections>, lld: bool) -> bool {
+    lld && script.is_some_and(|script| {
+        matches!(
+            script.place(script.linker_file(), b".shstrtab", 0),
+            Some(Place::Discard)
+        )
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use bald_elf_types::{SHF_ALLOC, SHF_EXECINSTR, SHF_TLS, SHF_WRITE};
@@ -217,14 +227,4 @@ mod tests {
         }
         assert_eq!(name_flags(b".data", true, true), 0);
     }
-}
-
-/// LLD's generated name table participates in script discard matching.
-pub fn invalid_name_table(script: Option<&Sections>, lld: bool) -> bool {
-    lld && script.is_some_and(|script| {
-        matches!(
-            script.place(script.linker_file(), b".shstrtab", 0),
-            Some(Place::Discard)
-        )
-    })
 }
