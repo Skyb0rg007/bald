@@ -298,12 +298,24 @@ class AuthGot(Audit):
 struct R { U place,info; long addend; };
 extern U _DYNAMIC[];
 extern U auth_tls_resolver(void);
+extern unsigned char __ehdr_start[];
+struct P { unsigned type,flags; U off,address,physical,filesz,memsz,align; };
+static unsigned char tls_block[128] __attribute__((aligned(64)));
 static U sign(U value,U place,U key) {
  if(key==0) __asm__(".arch_extension pauth\npacia %0,%1":"+r"(value):"r"(place));
  else __asm__(".arch_extension pauth\npacda %0,%1":"+r"(value):"r"(place));
  return value;
 }
 void initialize_auth(void) {
+ unsigned char *header=__ehdr_start;
+ struct P *phdr=(struct P *)(header+*(U *)(header+32));
+ U bias=16; /* The AArch64 variant-I TCB occupies16 bytes before the TLS image. */
+ for(unsigned i=0;i<*(unsigned short *)(header+56);i++)if(phdr[i].type==7) {
+  U align=phdr[i].align;
+  bias=(16+align-1)&-align;
+  for(U j=0;j<phdr[i].filesz;j++)tls_block[bias+j]=((unsigned char *)phdr[i].address)[j];
+ }
+ __asm__("msr tpidr_el0,%0"::"r"(tls_block):"memory");
  struct R *relocs=0; U size=0;
  for(U *d=_DYNAMIC;d[0];d+=2) { if(d[0]==7)relocs=(struct R *)d[1]; if(d[0]==8)size=d[1]; }
  for(U pass=0;pass<2;pass++) for(U i=0;i<size/sizeof(*relocs);i++) {
@@ -312,7 +324,7 @@ void initialize_auth(void) {
   U *place=(U *)r->place,value=r->addend;
   if(type==1043) {
    place[0]=sign((U)auth_tls_resolver,r->place,0);
-   place[1]=sign(value,r->place+8,2); continue;
+   place[1]=sign(value+bias,r->place+8,2); continue;
   }
   if(type!=1041 && type!=1044 && type!=580)continue;
   if(type==1044)value=((U(*)(void))value)();
@@ -338,7 +350,7 @@ bl get_ifunc
 cmp x0,44
 b.ne fail
 bl get_descriptor
-cmp x0,8
+cmp x0,45
 b.ne fail
 mov x0,42
 b done
@@ -377,6 +389,8 @@ ldr x16,[x0,:tlsdesc_lo12:target_tls]
 add x0,x0,:tlsdesc_lo12:target_tls
 .tlsdesccall target_tls
 blraa x16,x0
+mrs x1,tpidr_el0
+ldr x0,[x1,x0]
 ldp x29,x30,[sp],#16
 ret
 .text
