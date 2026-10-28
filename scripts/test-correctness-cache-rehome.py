@@ -19,24 +19,47 @@ class RehomedNamespace(unittest.TestCase):
         environment=controlled_environment();environment['BALD_CACHE']=str(cache)
         return subprocess.run(list(map(str,command)),cwd=cwd,env=environment,capture_output=True,timeout=60)
 
-    def check_case(self,root,backend,universal,chroot=False):
+    def check_case(self,root,backend,universal,chroot=False,storage="direct",valid_rehome=False):
         root.mkdir()
         inputs=root/'input';inputs.mkdir()
-        victim=inputs/'cache.victim.o'
+        victim=inputs/('state.victim.o' if storage=='parent' else 'cache.member.o' if storage=='member' else 'cache.victim.o')
         source=root/('input.c' if backend=='wasm' else 'input.s')
         source.write_text('int entry(void){return 42;}\n' if backend=='wasm' else
                           '.globl _start\n_start:mov $42,%edi\nmov $60,%eax\nsyscall\n')
         compile=['clang',*(['--target=wasm32-unknown-unknown','-O2'] if backend=='wasm' else []),'-c',source,'-o',victim]
         result=subprocess.run(list(map(str,compile)),capture_output=True,timeout=30)
         self.assertEqual(result.returncode,0,result.stderr)
-        frozen_input=victim.read_bytes()
+        frozen_inputs={victim:victim.read_bytes()}
+        input_arguments=['/input/cache.victim.o' if chroot else victim]
+        moved_name='state' if storage=='parent' else 'cache'
+        if storage in ['alias','parent']:
+            alias=inputs/'alias.o';alias.symlink_to(victim.name)
+            input_arguments=[alias]
+            # Exercise the >=64 input-snapshot shortcut as well as full opens.
+            padding=root/('padding.c' if backend=='wasm' else 'padding.s');padding.write_text('')
+            empty=inputs/'empty.o'
+            result=subprocess.run(list(map(str,['clang',*(['--target=wasm32-unknown-unknown'] if backend=='wasm' else []),'-c',padding,'-o',empty])),capture_output=True,timeout=30)
+            self.assertEqual(result.returncode,0,result.stderr)
+            for i in range(65):
+                path=inputs/('padding'+str(i)+'.o');shutil.copy2(empty,path);input_arguments.append(path)
+        elif storage!='direct':
+            archive=inputs/('libordinary.a' if storage=='member' else 'libcache.a')
+            result=subprocess.run(['llvm-ar','crsT' if storage!='archive' else 'crs',archive,victim],capture_output=True,timeout=30)
+            self.assertEqual(result.returncode,0,result.stderr)
+            frozen_inputs[archive]=archive.read_bytes()
+            input_arguments=['--undefined=_start','-L'+str(inputs),'-lordinary' if storage=='member' else '-lcache']
+            moved_name='cache' if storage=='member' else 'libcache'
         driver=BIN/('bald' if universal else 'bald-wasm' if backend=='wasm' else 'bald-elf')
         command=[driver,*(['--wasm'] if universal and backend=='wasm' else []),
                  *(['--no-fork'] if backend=='elf' else []),'--threads=1','--stats','--incremental',
                  *(['--no-entry','--export=entry'] if backend=='wasm' else []),
                  *(['--chroot='+str(root)] if chroot else []),
-                 '/input/cache.victim.o' if chroot else victim,'-o','out']
+                 *input_arguments,'-o','out']
         previous=inputs/'state'
+        if storage=='parent':
+            safe=root/'safe';safe.mkdir()
+            location=root/'cache-location';location.symlink_to(safe,target_is_directory=True)
+            previous=Path('cache-location/state')
         for phase in ['prime','null']:
             result=self.run_link(command,previous,root)
             self.assertEqual(result.returncode,0,result.stderr)
@@ -56,21 +79,34 @@ class RehomedNamespace(unittest.TestCase):
             self.assertEqual(subprocess.run([node,'-e',javascript,str(root/'out')],capture_output=True,timeout=15).returncode,0)
         # Move the accepted cache and all side files without changing argv,
         # output, or any recorded input's bytes or identity.
-        current=inputs/'cache'
+        if valid_rehome:moved_name='unreserved'
+        current=inputs/moved_name
         copied=[]
-        for path in inputs.glob('state*'):
+        cache_parent=root/previous.parent if not previous.is_absolute() else previous.parent
+        for path in cache_parent.glob('state*'):
             if path.is_file():
-                destination=inputs/('cache'+path.name[len('state'):])
+                destination=inputs/(moved_name+path.name[len('state'):])
                 shutil.copy2(path,destination);copied.append(destination.name)
-        self.assertIn('cache',copied)
+        self.assertIn(moved_name,copied)
+        if storage=='parent':
+            (root/'cache-location').unlink();(root/'cache-location').symlink_to(inputs,target_is_directory=True)
+            current=previous
         result=self.run_link(command,current,root)
-        self.assertNotEqual(result.returncode,0,'a moved cache reused a now-reserved input name')
-        self.assertNotIn(b'null-link:',result.stderr)
-        self.assertIn(b'BALD_CACHE',result.stderr)
-        self.assertIn(b'namespace',result.stderr)
-        self.assertEqual(victim.read_bytes(),frozen_input)
+        if valid_rehome:
+            self.assertEqual(result.returncode,0,result.stderr)
+            self.assertNotIn(b'null-link:',result.stderr,'a new namespace must establish its own proof')
+            repeat=self.run_link(command,current,root)
+            self.assertEqual(repeat.returncode,0,repeat.stderr);self.assertIn(b'null-link:',repeat.stderr)
+        else:
+            self.assertNotEqual(result.returncode,0,'a moved cache reused a now-reserved input name')
+            self.assertNotIn(b'null-link:',result.stderr)
+            self.assertIn(b'BALD_CACHE',result.stderr)
+            self.assertIn(b'namespace',result.stderr)
+        for path,data in frozen_inputs.items():self.assertEqual(path.read_bytes(),data)
         if (root/'out').exists():self.assertEqual((root/'out').read_bytes(),frozen_output)
         # A valid namespace still recovers through a full link or null proof.
+        if storage=='parent':
+            (root/'cache-location').unlink();(root/'cache-location').symlink_to(safe,target_is_directory=True)
         recovered=self.run_link(command,previous,root)
         self.assertEqual(recovered.returncode,0,recovered.stderr)
         self.assertEqual((root/'out').read_bytes(),frozen_output)
@@ -81,6 +117,28 @@ class RehomedNamespace(unittest.TestCase):
                 for universal in [False,True]:
                     with self.subTest(backend=backend,universal=universal):
                         self.check_case(Path(directory)/(backend+str(universal)),backend,universal)
+
+    def test_rehomed_cache_rechecks_searched_archives_and_external_thin_members(self):
+        with tempfile.TemporaryDirectory(prefix='bald-cache-rehome-search-') as directory:
+            for storage in ['archive','thin','member']:
+                for universal in [False,True]:
+                    with self.subTest(storage=storage,universal=universal):
+                        self.check_case(Path(directory)/(storage+str(universal)),'elf',universal,storage=storage)
+
+    def test_rehomed_cache_rechecks_symlink_targets(self):
+        with tempfile.TemporaryDirectory(prefix='bald-cache-rehome-alias-') as directory:
+            for storage in ['alias','parent']:
+                for backend in ['elf','wasm']:
+                    for universal in [False,True]:
+                        with self.subTest(storage=storage,backend=backend,universal=universal):
+                            self.check_case(Path(directory)/(storage+backend+str(universal)),backend,universal,storage=storage)
+
+    def test_valid_rehome_rebuilds_then_proves_null(self):
+        with tempfile.TemporaryDirectory(prefix='bald-cache-rehome-valid-') as directory:
+            for backend in ['elf','wasm']:
+                for universal in [False,True]:
+                    with self.subTest(backend=backend,universal=universal):
+                        self.check_case(Path(directory)/(backend+str(universal)),backend,universal,valid_rehome=True)
 
     def test_rehomed_native_cache_checks_the_chrooted_input_namespace(self):
         with tempfile.TemporaryDirectory(prefix='bald-cache-rehome-root-') as directory:

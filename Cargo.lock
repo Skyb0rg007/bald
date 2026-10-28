@@ -3322,10 +3322,13 @@ dependencies = [
 name = "bald-input-cache-io"
 version = "1.0.0"
 dependencies = [
+ "bald-cache-metadata-types",
  "bald-input-cache-format",
  "bald-input-name",
  "bald-output-digest",
+ "bald-relink-args",
  "libc",
+ "tempfile",
 ]
 
 [[package]]
