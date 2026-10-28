@@ -8,12 +8,11 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
     let mut next = |flag: &str| bald_args_values::required_value(argv, flag);
     match arg {
         // Defaults or process-tuning hints that cannot change the image.
-        "--no-ld-generated-unwind-info"
         // Advisory too: these trade memory for speed, size a hash table,
         // warn about odd RISC-V uleb128 pairs, or keep doing what bald
         // already does. None of them changes the output, and refusing one
         // fails a build for nothing.
-        | "--no-keep-memory" | "--keep-memory" | "--reduce-memory-overheads"
+        "--no-keep-memory" | "--keep-memory" | "--reduce-memory-overheads"
         | "--strip-discarded" | "--no-strip-discarded"
         | "--no-warn-search-mismatch" | "--check-uleb128" | "--no-check-uleb128"
         // Compatibility spellings from other linkers' command lines that
@@ -26,11 +25,6 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
         | "--no-ctf-variables"
         | "--no-print-map-locals"
         | "--no-print-map-discarded" => {}
-        // GNU ld's default, which bald does not follow: it writes no
-        // `.eh_frame` FDEs for the PLT (as lld, whose PLT has none either;
-        // the x86-64 `.sframe` does describe it). Accepted for the command
-        // lines that spell the default out; docs/compatibility.md says so.
-        "--ld-generated-unwind-info" => {}
         s if s.starts_with("--max-cache-size=")
             || s.starts_with("-flto")
             || s.starts_with("-fuse-ld=")

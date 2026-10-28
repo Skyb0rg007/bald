@@ -639,6 +639,7 @@ pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
         gc_sections: args.elf.layout.gc_sections,
         unique_orphans: args.elf.optimization.unique_orphans,
         emit_relocs: args.elf.optimization.emit_relocs,
+        ld_generated_unwind_info: args.elf.layout.ld_generated_unwind_info,
         eh_frame_hdr: args.elf.layout.eh_frame_hdr
             && !bald_layout_bin_names::discarded_note(
                 args.elf.script.script_sections.as_deref(),

@@ -903,6 +903,13 @@ fn prepare<'link>(
         bald_layout_dyn_inputs::weak::settle(resolution, &shape.global_flags);
     }
     let mut eh = eh?;
+    bald_layout_dyn_plt::attach_unwind(
+        files,
+        &bin.outsecs.secs,
+        shape.dyn_info.as_ref(),
+        &mut eh,
+        options.ld_generated_unwind_info,
+    )?;
     eh.wide_hdr = hints.wide_eh_frame_hdr;
     eh.header_count = hints.eh_header_count;
     let jump_sites = jump_sites?;

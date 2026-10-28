@@ -144,3 +144,22 @@ pub fn resolve_target<'link>(
         Ok(GotTarget::local(file, SymbolId::from_u32(sym_idx)))
     }
 }
+
+/// A field out of its relocation's reach: a user-facing range error naming
+/// where it is, as GNU ld's "relocation truncated to fit" does.
+#[cold]
+#[inline(never)]
+pub fn range_error(arch: Arch, obj: &ObjectFile<'_>, rela: &Rela, si: usize) -> anyhow::Error {
+    let target = format!("`{}`", obj.sym_display_name(si));
+    bald_error::message(
+        bald_error::ErrorKind::MalformedInput,
+        format!(
+            "{}:(.eh_frame+{:#x}): {} against {target} is out of range: the unwind \
+             table cannot reach it from where the layout put it",
+            obj.name,
+            { rela.r_offset },
+            bald_elf_reloc_names::rtype_name(arch, rela.rtype()),
+        ),
+    )
+    .into_anyhow()
+}

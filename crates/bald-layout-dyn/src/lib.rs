@@ -110,6 +110,7 @@ impl DynShape {
             ifunc_sections: self.ifunc_sections,
             eh: EhFrames {
                 frags,
+                plt_unwind: self.eh.plt_unwind.clone(),
                 size: self.eh.size,
                 fde_count: self.eh.fde_count,
                 header_count: self.eh.header_count,

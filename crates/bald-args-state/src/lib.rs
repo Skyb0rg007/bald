@@ -294,12 +294,11 @@ pub struct ElfLayoutState {
     pub spare_program_headers: Option<u64>,
     pub rosegment: bool,
     pub eh_frame_hdr: bool,
-    /// Whether `--[no-]eh-frame-hdr` was given.
+    pub ld_generated_unwind_info: bool,
     pub eh_frame_hdr_explicit: bool,
     pub hash_style: HashStyle,
     pub compress_debug: DebugCompress,
     pub section_start: Vec<(String, u64)>,
-    /// LLD short section options override generic --section-start requests.
     pub section_start_short: [bool; 3],
     pub content: ContentOptions,
     pub control: bald_layout_control::LayoutControl,
@@ -806,6 +805,7 @@ impl Default for ElfLayoutState {
             spare_program_headers: None,
             rosegment: true,
             eh_frame_hdr: false,
+            ld_generated_unwind_info: true,
             eh_frame_hdr_explicit: false,
             hash_style: HashStyle::Both,
             compress_debug: DebugCompress::None,

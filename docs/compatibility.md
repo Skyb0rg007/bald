@@ -164,11 +164,13 @@ their own sections below.
   image's word naming its own IFUNC with a non-zero addend is the `.iplt`
   stub plus it, a RELATIVE record, as in lld; GNU ld refuses it), `.eh_frame`
   rebuild and `.eh_frame_hdr` (by default; under a replacing script only
-  with `--eh-frame-hdr`, as in ld). Unlike GNU ld, whose default is
-  `--ld-generated-unwind-info`, bald writes no `.eh_frame` FDEs for the PLT
-  or other linker-made code, as lld does not (the option is accepted, and
-  the x86-64 `.sframe` does describe the PLT): an unwinder stepping through
-  a PLT stub finds no CFI there. `.eh_frame` always ends in one zero
+  with `--eh-frame-hdr`, as in ld). GNU mode defaults to
+  `--ld-generated-unwind-info`: live input exception frames also describe
+  the x86 classic and IBT PLT, unless `--no-ld-generated-unwind-info` follows.
+  LLD mode emits no PLT FDEs. The non-GNU `-z retpolineplt` extension keeps
+  its existing lack of PLT CFI: its shared thunk has path-dependent stack
+  depths and cannot use the classic program. The x86-64 `.sframe` also
+  describes non-retpoline PLTs. `.eh_frame` always ends in one zero
   terminator, as mold writes it, even without `crtend.o` to supply one.
   On every target an absolute personality or LSDA pointer to an import
   (non-PIC code's CIE) gets a canonical PLT entry or copy in an executable.

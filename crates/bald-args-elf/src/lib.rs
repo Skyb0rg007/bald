@@ -324,6 +324,7 @@ pub struct LayoutArgs {
     /// it. On by default; `--no-eh-frame-hdr` drops both, which is what
     /// freestanding images that supply their own unwinder ask for.
     pub eh_frame_hdr: bool,
+    pub ld_generated_unwind_info: bool,
     /// Resolve all relocations at load time (BIND_NOW); makes .got.plt RELRO
     /// too (full RELRO).
     pub now: bool,

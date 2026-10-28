@@ -287,6 +287,7 @@ pub struct BuildOptions<'a> {
     pub dynamic: bald_layout_dyn::DynamicOptions<'a>,
     pub assign: bald_layout_assign::AssignOptions<'a>,
     pub eh_frame_hdr: bool,
+    pub ld_generated_unwind_info: bool,
     pub branch_sites: bool,
 }
 
@@ -365,6 +366,7 @@ where
         dynamic: dynamic_options(opts, scan),
         assign: assign_options(opts),
         eh_frame_hdr: opts.sections.eh_frame_hdr,
+        ld_generated_unwind_info: opts.sections.ld_generated_unwind_info,
         branch_sites: opts.target.branch_to_branch && !opts.image.relocatable,
     }
 }

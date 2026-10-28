@@ -322,25 +322,6 @@ struct WrittenRun {
     slots: Vec<(usize, FdeOutputSlot)>,
 }
 
-/// A field out of its relocation's reach: a user-facing range error naming
-/// where it is, as GNU ld's "relocation truncated to fit" does.
-#[cold]
-#[inline(never)]
-fn range_error(arch: Arch, obj: &ObjectFile<'_>, rela: &Rela, si: usize) -> anyhow::Error {
-    let target = format!("`{}`", obj.sym_display_name(si));
-    bald_error::message(
-        bald_error::ErrorKind::MalformedInput,
-        format!(
-            "{}:(.eh_frame+{:#x}): {} against {target} is out of range: the unwind \
-             table cannot reach it from where the layout put it",
-            obj.name,
-            { rela.r_offset },
-            bald_elf_reloc_names::rtype_name(arch, rela.rtype()),
-        ),
-    )
-    .into_anyhow()
-}
-
 #[inline(always)]
 fn put32<const BE: bool>(out: &mut [u8], at: usize, value: u32) {
     write32(out, at, if BE { value.swap_bytes() } else { value });
@@ -507,7 +488,8 @@ fn write_run<const BE: bool, const CLEAR_GAPS: bool>(
             }
             let (s, a) = layout.section_target(obj, frag.section.file(), si, s, rela.r_addend)?;
             let p = frag_addr.wrapping_add(rel as u64);
-            let relocation_error = || range_error(layout.arch, obj, &rela, si);
+            let relocation_error =
+                || bald_eh_frame_policy::range_error(layout.arch, obj, &rela, si);
             let checked_signed32 = |value| signed32(value).ok_or_else(relocation_error);
             let checked_unsigned32 = |value| unsigned32(value).ok_or_else(relocation_error);
             let absolute = s.wrapping_add_signed(a);
@@ -677,7 +659,7 @@ pub fn header_ranges<'link>(
         write_run::<false, false>(&context, &layout.eh.frags, 0, &mut bytes)?
     };
     let base = osec.addr + layout.eh.base;
-    result
+    let mut ranges = result
         .fdes
         .into_iter()
         .map(|(pc, fde)| {
@@ -706,7 +688,11 @@ pub fn header_ranges<'link>(
             .context("eh_frame: truncated or unsupported FDE range")?;
             Ok((pc, fde, range))
         })
-        .collect()
+        .collect::<Result<Vec<_>>>()?;
+    if let Some(plan) = layout.eh.plt_unwind.as_deref() {
+        ranges.extend(plan.ranges(base, layout.outsecs));
+    }
+    Ok(ranges)
 }
 
 fn clear_gap(bytes: &mut [u8]) {
@@ -837,6 +823,14 @@ pub fn write_eh_frame<'link>(
         }
     }
 
+    if let Some(plan) = layout.eh.plt_unwind.as_deref() {
+        let base = osec.addr + layout.eh.base;
+        plan.write(&mut out[eh_start..eh_end], base, layout.outsecs)?;
+        fde_table.extend(
+            plan.ranges(base, layout.outsecs)
+                .map(|(pc, fde, _)| (pc, fde)),
+        );
+    }
     if recording {
         for (i, slots) in fde_slots.into_iter().enumerate() {
             if !slots.is_empty() {

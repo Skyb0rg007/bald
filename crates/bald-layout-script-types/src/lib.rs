@@ -597,6 +597,7 @@ pub enum FragKind {
 
 #[derive(Clone, Default)]
 pub struct EhFrames {
+    pub plt_unwind: Option<Box<bald_plt_unwind::Plan>>,
     /// Ordered by input section, then input offset.
     pub frags: Vec<Frag>,
     /// Total output .eh_frame size (including the 4-byte terminator).

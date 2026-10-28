@@ -213,3 +213,70 @@ pub fn configure_reserved_got_plt(
     section.set_generated_alignment(payload_alignment);
     Some(id)
 }
+
+/// GNU emits PLT CFI only when live input exception frames create an EH block.
+pub fn attach_unwind(
+    files: &[bald_input_types::FileRef<'_>],
+    outsecs: &[bald_layout_merge_types::OutputSection],
+    info: Option<&bald_layout_types::DynInfo>,
+    eh: &mut bald_layout_script_types::EhFrames,
+    enabled: bool,
+) -> anyhow::Result<()> {
+    let Some(info) = info.filter(|info| {
+        enabled
+            && !info.metadata.lld
+            && matches!(
+                info.metadata.arch,
+                bald_elf_types::Arch::X86_64 | bald_elf_types::Arch::X86
+            )
+            && eh.fde_count != 0
+    }) else {
+        return Ok(());
+    };
+    let Some(plt) = info.layout.plt.entries().filter(|plt| !plt.retpoline) else {
+        return Ok(());
+    };
+    let x64 = info.metadata.arch == bald_elf_types::Arch::X86_64;
+    let standard = bald_plt_unwind::cie(x64);
+    let mut reusable = None;
+    for frag in &eh.frags {
+        if matches!(frag.kind, bald_layout_script_types::FragKind::Cie)
+            && bald_eh_frame::frag_bytes(files, frag)? == standard
+        {
+            let file = &files[frag.section.file().index()];
+            if !file
+                .relas_for(frag.section.section().index())?
+                .iter()
+                .any(|relocation| {
+                    (u64::from(frag.in_off)..u64::from(frag.in_off) + u64::from(frag.len))
+                        .contains(&{ relocation.r_offset })
+                })
+            {
+                reusable = Some(frag.out_off);
+                break;
+            }
+        }
+    }
+    let kind = if !plt.ibt {
+        bald_plt_unwind::Kind::Classic
+    } else if x64 {
+        bald_plt_unwind::Kind::Ibt64
+    } else {
+        bald_plt_unwind::Kind::Ibt32
+    };
+    let plan = bald_plt_unwind::Plan::new(
+        x64,
+        eh.size - 4,
+        reusable,
+        &[bald_plt_unwind::Code {
+            section: plt.code,
+            offset: 0,
+            size: outsecs[plt.code].size,
+            kind,
+        }],
+    )?;
+    eh.size += plan.size;
+    eh.fde_count += plan.count();
+    eh.plt_unwind = Some(Box::new(plan));
+    Ok(())
+}
