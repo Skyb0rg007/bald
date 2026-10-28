@@ -1,3 +1,4 @@
+mod order;
 pub mod settings;
 mod weak;
 
@@ -26,6 +27,13 @@ pub fn run_lto<'link>(
     Session::require_support()?;
     let settings = settings::settings(request.options)?;
     let index_only = settings.adapter.index_only;
+    let mut eager = index_only.then(|| {
+        state
+            .bitcode
+            .iter()
+            .map(|input| input.bytes().as_ptr() as usize)
+            .collect::<FxHashSet<_>>()
+    });
     let mut unsupported_apple = None;
     let library = match request.options.lto_library.clone() {
         Some(library) => Some(library),
@@ -93,7 +101,15 @@ pub fn run_lto<'link>(
                 }
             }
         }
+        let before_autolink = state.bitcode.len();
         if autolink(state)? {
+            if let Some(eager) = &mut eager {
+                eager.extend(
+                    state.bitcode[before_autolink..]
+                        .iter()
+                        .map(|input| input.bytes().as_ptr() as usize),
+                );
+            }
             continue;
         }
         let native_count = state.objects.len();
@@ -132,7 +148,10 @@ pub fn run_lto<'link>(
             backend: &backend,
             tuning: tuning.as_ref(),
         };
-        let bitcode: Vec<_> = state.bitcode.iter().collect();
+        let bitcode = match &eager {
+            Some(eager) => order::indices(state, &lto, eager, roots, request.options.objc_load)?,
+            None => state.bitcode.iter().collect(),
+        };
         let mut compilation = lto
             .native_link(&bitcode, options)
             .with_adapter_options(settings.adapter.clone());
