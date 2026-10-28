@@ -1,8 +1,6 @@
 //! ELF target validation and layout-option construction.
-
 use anyhow::Result;
 use rustc_hash::FxHashSet;
-
 use bald_args_elf::{DebugCompress, LinkArgs};
 use bald_dynamic::SharedObject;
 use bald_elf_types::Arch;

@@ -1,7 +1,5 @@
 //! Fused relocation application, run inside each parallel copy job.
-
 mod arch;
-
 use anyhow::{Result, bail};
 
 use bald_elf_types::{Arch, R_X86_64_32, R_X86_64_64, R_X86_64_NONE};

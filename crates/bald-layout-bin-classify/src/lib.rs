@@ -22,7 +22,6 @@ use bald_parallel_write::{assume_init_prefix, prefetch_ahead, prefetch_read};
 use bald_script_sections::Place;
 use rayon::prelude::*;
 use rustc_hash::FxHashMap;
-
 /// Bound linear name searches before switching to hashed lookup.
 const HASHED_NAME_LOOKUP_THRESHOLD: usize = 32;
 /// A zero-length ARM code section contributes no EHABI coverage.

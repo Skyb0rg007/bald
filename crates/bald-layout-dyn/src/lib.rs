@@ -178,7 +178,6 @@ impl DynamicMetadataState {
         }
     }
 }
-
 /// Whether an output has input sections, including deferred hosted contents
 /// (`bald_layout_bin::hosted`).
 fn has_inputs(outsecs: &OutSecs, placements: &[&mut [Placement]], name: &[u8]) -> bool {
