@@ -170,3 +170,9 @@ fn gnu_pe_option_prefixes_use_the_emulation_union() {
         .unwrap();
     assert!(error.contains("ambiguous"), "{error}");
 }
+
+#[test]
+fn gnu_stripped_outputs_can_keep_relocations() {
+    assert!(parsed("ld", &["-s", "--emit-relocs", "a.o"]).is_ok());
+    assert!(parsed("ld.lld", &["-s", "--emit-relocs", "a.o"]).is_err());
+}

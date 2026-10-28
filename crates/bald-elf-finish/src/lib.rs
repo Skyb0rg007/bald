@@ -853,7 +853,8 @@ pub fn finish_link_expanded<'link>(
                 files: &files,
                 resolution: &resolution,
                 layout: &layout,
-                strip_all: args.common.strip_all,
+                strip_all: args.common.strip_all
+                    && !(args.elf.optimization.emit_relocs && !args.elf.linking.ld_lld),
                 dynamic_linker: opts.dynamic.interp,
                 debug_blobs: &debug_blobs,
                 prepared_output: layout_prepopulate,

@@ -80,6 +80,24 @@ class Layout(Audit):
         result, _ = self.link('ld.lld', [obj, archive])
         self.assertNotEqual(result.returncode, 0)
 
+    def test_f464_gnu_strips_all_but_symbols_required_by_retained_relocations(self):
+        obj = self.obj('stripped', '.globl _start,target,unneeded\n_start: call target\nret\ntarget: ret\nunneeded: ret\n.data\n.quad target\n')
+        from correctness_elf_facts import elf as facts
+        for reference in [True, False]:
+            result, image = self.link('bald', [obj], ['-s', '--emit-relocs'], reference=reference)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            parsed = facts(image)
+            self.assertIn('target', parsed['symbols'])
+            self.assertNotIn('unneeded', parsed['symbols'])
+            for relocation in parsed['relocations']:
+                if relocation['type'] not in (2, 4):
+                    continue
+                source = parsed['sections'][relocation['source_section']]
+                at = relocation['offset'] - source['address']
+                actual = struct.unpack_from('<i', bytes.fromhex(source['bytes_hex']), at)[0]
+                expected = relocation['symbol']['value'] + relocation['addend'] - relocation['offset']
+                self.assertEqual(actual, expected)
+
     def test_f1028_explicit_init_fini_are_partial_gc_roots(self):
         obj = self.obj('roots', '.globl foo,bar\n.section .text.foo,"ax"\nfoo: ret\n.section .text.bar,"ax"\nbar: ret\n')
         for option in ['--init=bar', '--fini=bar']:

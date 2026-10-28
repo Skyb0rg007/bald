@@ -83,16 +83,11 @@ fn discard_all_omits_local_symbols_but_keeps_the_symbol_table() {
     let emitted = t.link_ok(&["-x", "--emit-relocs"]);
     readelf_ok(&["-rW"], &emitted);
 
-    // Kept records name symbols, so stripping the table under them is
-    // refused, as lld does; -r keeps its relocations regardless.
+    // GNU retains the reduced table that emitted relocations require.
+    // The LLD personality rejects the pair in the argument regressions.
     for strip in ["-s", "--strip-all"] {
-        let (_, out) = t.link(&["-q", strip]);
-        let stderr = String::from_utf8_lossy(&out.stderr);
-        assert!(!out.status.success(), "-q {strip} linked");
-        assert!(
-            stderr.contains("--strip-all and --emit-relocs may not be used together"),
-            "{stderr}"
-        );
+        let emitted = t.link_ok(&["-q", strip]);
+        readelf_ok(&["-rW"], &emitted);
     }
     t.link_ok(&["-r", "-q", "-s"]);
 }

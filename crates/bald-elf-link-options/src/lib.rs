@@ -566,6 +566,10 @@ pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
         check_sections: args.elf.optimization.check_sections,
         control: &args.elf.layout.control,
     };
+    let stripped_relocations = !args.elf.linking.ld_lld
+        && args.common.strip_all
+        && args.elf.optimization.emit_relocs
+        && !args.elf.output_kind.is_relocatable();
     let sections = SectionOptions {
         section_order: args.elf.layout.section_order.clone(),
         unique: args
@@ -602,7 +606,7 @@ pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
         strip_debug: args.common.strip_debug || args.common.strip_all,
         strip_debug_gdb: args.common.strip_debug_gdb,
         omit_gnu_pubnames: omit_gnu_pubnames(args, arch),
-        strip_all: args.common.strip_all,
+        strip_all: args.common.strip_all && !stripped_relocations,
         discard_locals: args.common.discard_locals,
         temporaries: args.common.temporaries,
         unique_locals: args.elf.linking.z_flags.unique_locals,
@@ -667,7 +671,11 @@ pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
         fini: args.elf.linking.fini.as_deref(),
     };
     let symbols = SymbolOptions {
-        retain_symbols: args.elf.linking.retain_symbols.as_deref(),
+        retain_symbols: if stripped_relocations {
+            Some(&[])
+        } else {
+            args.elf.linking.retain_symbols.as_deref()
+        },
         symbol_order: &args.elf.layout.symbol_order,
         section_ordering: &args.elf.layout.section_ordering,
         warn_symbol_ordering: args.elf.layout.warn_symbol_ordering,
