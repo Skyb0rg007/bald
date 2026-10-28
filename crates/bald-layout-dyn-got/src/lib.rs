@@ -183,7 +183,11 @@ pub fn count_tls_relocations(
             GotEntry::TlsIndex(target) if uses_dynsym(target) => 2,
             GotEntry::TlsIndex(_) => u64::from(loader),
             GotEntry::TlsLdIndex => u64::from(loader),
-            GotEntry::TlsDesc(_) => 1,
+            GotEntry::TlsDesc(target) => u64::from(
+                !got.auth
+                    .as_ref()
+                    .is_some_and(|auth| auth.descriptors.contains(&target)),
+            ),
             GotEntry::Addr(_) | GotEntry::AddrAt(..) => 0,
         })
         .sum()

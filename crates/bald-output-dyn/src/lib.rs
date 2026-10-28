@@ -49,7 +49,27 @@ pub fn write_dynamic<'link>(
     interp_path: &str,
 ) -> Result<bald_output_plt::RelAddends> {
     let addends = bald_output_plt::RelAddends::default();
+    let auth = || bald_output_aarch64_pauth::Context {
+        arch: layout.arch,
+        files,
+        resolution,
+        got: layout.got,
+        got_addr: layout.got_addr,
+        outsecs: layout.outsecs,
+        placements: layout.placements,
+        values: layout.values,
+        deletions: layout.deletions,
+        merge: layout.merge,
+        dynamic: layout.dynamic,
+        iplt: layout.ifuncs.0,
+        resolvers: layout.ifuncs.1,
+        tls_base: layout.tls_vaddr,
+    };
+
     let Some(dynamic) = layout.dynamic else {
+        if layout.got.auth.is_some() {
+            bald_output_aarch64_pauth::write(out, auth())?;
+        }
         return Ok(addends);
     };
     let metadata = &dynamic.metadata;
@@ -169,6 +189,9 @@ pub fn write_dynamic<'link>(
     };
     relocs::write_iplt(out, relocation_layout, relocation_info)?;
     relocs::write_dynamic(out, files, resolution, relocation_layout, relocation_info)?;
+    if layout.got.auth.is_some() {
+        bald_output_aarch64_pauth::write(out, auth())?;
+    }
     if let Some(section) = sections.rela_dyn_sec
         && !layout.outsecs[section].is_nobits()
         && (metadata.lld || files.iter().any(|file| file.has_ifunc))

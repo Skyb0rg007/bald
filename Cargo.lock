@@ -134,6 +134,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-aarch64-pauth-apply"
+version = "1.0.0"
+dependencies = [
+ "anyhow",
+ "bald-aarch64-encoding",
+ "bald-aarch64-pauth-relocs",
+]
+
+[[package]]
+name = "bald-aarch64-pauth-relocs"
+version = "1.0.0"
+
+[[package]]
 name = "bald-address-domains"
 version = "1.0.0"
 
@@ -2807,6 +2820,7 @@ dependencies = [
  "bald-elf-types",
  "bald-error",
  "bald-input-types",
+ "bald-layout-merge-types",
  "rustc-hash",
 ]
 
@@ -4791,6 +4805,7 @@ name = "bald-layout-dyn-inputs"
 version = "1.0.0"
 dependencies = [
  "anyhow",
+ "bald-aarch64-pauth-relocs",
  "bald-args-elf",
  "bald-dynamic",
  "bald-elf-reloc-names",
@@ -8169,6 +8184,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-output-aarch64-pauth"
+version = "1.0.0"
+dependencies = [
+ "anyhow",
+ "bald-aarch64-pauth-relocs",
+ "bald-elf-abi",
+ "bald-elf-byteorder",
+ "bald-elf-types",
+ "bald-got-types",
+ "bald-input-types",
+ "bald-layout-merge-types",
+ "bald-layout-placement",
+ "bald-layout-types",
+ "bald-reloc",
+ "bald-resolve-types",
+]
+
+[[package]]
 name = "bald-output-apply"
 version = "1.0.0"
 dependencies = [
@@ -8233,6 +8266,8 @@ version = "1.0.0"
 dependencies = [
  "anyhow",
  "bald-aarch64-got-relax",
+ "bald-aarch64-pauth-apply",
+ "bald-aarch64-pauth-relocs",
  "bald-elf-types",
  "bald-got-types",
  "bald-input-types",
@@ -8808,6 +8843,7 @@ dependencies = [
  "bald-layout-merge-types",
  "bald-layout-placement",
  "bald-layout-types",
+ "bald-output-aarch64-pauth",
  "bald-output-dyn-meta",
  "bald-output-dyn-relocs",
  "bald-output-dyn-symbols",
@@ -12332,6 +12368,7 @@ version = "1.0.0"
 dependencies = [
  "anyhow",
  "bald-aarch64-got-relax",
+ "bald-aarch64-pauth-relocs",
  "bald-elf-abi",
  "bald-elf-reloc-names",
  "bald-elf-types",

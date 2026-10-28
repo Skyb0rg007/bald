@@ -84,6 +84,12 @@ pub trait RelocScan {
     /// only in allocated sections.
     fn absolute(&self, class: Self::Class) -> bool;
 
+    /// Whether a reference needs an unsigned IFUNC canonical address.
+    #[inline(always)]
+    fn ifunc_reference(&self, _class: Self::Class) -> bool {
+        true
+    }
+
     /// Can `scan` need the symbol at all? A target can say no for a link
     /// where nothing could come of it, and skip the lookup.
     #[inline(always)]
@@ -627,7 +633,7 @@ fn scan_relocations<'a, A: RelocScan, const IFUNCS: bool>(
             rela,
             alloc,
         };
-        if IFUNCS {
+        if IFUNCS && arch.ifunc_reference(class) {
             match A::IFUNC {
                 Ifunc::Collect | Ifunc::CollectAllocated => {
                     if (A::IFUNC == Ifunc::Collect || alloc)
@@ -651,7 +657,7 @@ fn scan_relocations<'a, A: RelocScan, const IFUNCS: bool>(
                 }
                 Ifunc::Refuse(arch_name) => {
                     if ifunc_target(cx.obj, cx.global_flags, site.gidx(), site.target()).is_some() {
-                        return Err(refuse_ifunc(cx, site.si(), arch_name));
+                        return Err(bald_reloc_scan::refuse_ifunc(cx.obj, site.si(), arch_name));
                     }
                 }
             }
@@ -679,13 +685,4 @@ fn note_consumed(cx: &FileCx<'_>, relas: &Relocations<'_>, out: &mut Demands) {
             out.relaxed_imports.push(global);
         }
     }
-}
-
-#[cold]
-fn refuse_ifunc(cx: &FileCx<'_>, si: usize, arch: &str) -> anyhow::Error {
-    bald_error::unsupported(format!(
-        "{}: GNU ifunc symbol `{}` is not supported on {arch}",
-        cx.obj.name,
-        cx.symbol_name(si)
-    ))
 }

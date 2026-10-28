@@ -179,6 +179,37 @@ pub fn apply_site<const BE: bool>(
             thread_pointer = layout.tls_vaddr as i64;
             None
         }
+        bald_aarch64_pauth_relocs::R_AARCH64_AUTH_ABS64
+            ..=bald_aarch64_pauth_relocs::R_AARCH64_AUTH_TLSDESC_CALL => {
+            let kind = bald_aarch64_pauth_relocs::kind(rtype).unwrap();
+            let target = InputSymbolId::new(job.section.file(), SymbolId::from_u32(rela.sym()));
+            let slot = if kind == bald_aarch64_pauth_relocs::Kind::Absolute {
+                0
+            } else {
+                layout
+                    .got_slot(
+                        obj,
+                        resolution,
+                        target,
+                        if kind == bald_aarch64_pauth_relocs::Kind::Descriptor {
+                            GotEntry::TlsDesc
+                        } else {
+                            GotEntry::Addr
+                        },
+                    )?
+                    .wrapping_add_signed(addend)
+            };
+            bald_aarch64_pauth_apply::apply(
+                dst,
+                rela.r_offset as usize,
+                rtype,
+                job.addr + rela.r_offset,
+                slot,
+                layout.got_addr,
+            )
+            .map_err(|error| err(&error.to_string()))?;
+            return Ok(false);
+        }
         _ => None,
     };
 

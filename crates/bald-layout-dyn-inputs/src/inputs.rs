@@ -129,6 +129,13 @@ pub fn collect(
                         resolution.file_globals[file.index()][symbol.index() - object.first_global],
                     )
                 };
+                if matches!(
+                    scan_options.arch,
+                    bald_elf_types::Arch::Aarch64 | bald_elf_types::Arch::Aarch64Be
+                ) && crate::auth::record(&mut got, file, site, target, relocation.rtype())
+                {
+                    continue;
+                }
                 if matches!(key, bald_got_types::GotEntry::DtpOffAt(..)) {
                     got.add_dtpoff_at(key, target, relocation.r_addend);
                 } else if matches!(key, bald_got_types::GotEntry::TpOffAt(..)) {
@@ -145,6 +152,10 @@ pub fn collect(
                 return Err(bald_error::unsupported("too many IPLT slots"));
             }
         }
+    }
+
+    if got.auth.is_some() {
+        crate::auth::validate(&got, files, resolution, placements)?;
     }
 
     // Strong undefined symbol-table entries can retain as-needed providers

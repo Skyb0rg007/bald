@@ -110,7 +110,8 @@ pub(super) fn configure_dynamic_sections(
         + tls_reloc_count
         + relacount
         + irelative_count
-        + plan.counts.symbolic;
+        + plan.counts.symbolic
+        + got.auth.as_ref().map_or(0, |auth| auth.count());
 
     let relocations = configure_dynamic_relocations(
         outsecs,

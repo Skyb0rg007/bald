@@ -167,6 +167,11 @@ impl RelocScan for Aarch64<'_> {
     }
 
     #[inline(always)]
+    fn ifunc_reference(&self, rtype: u32) -> bool {
+        bald_aarch64_pauth_relocs::kind(rtype).is_none()
+    }
+
+    #[inline(always)]
     fn absolute(&self, rtype: u32) -> bool {
         rtype == R_AARCH64_ABS64
     }
@@ -429,6 +434,24 @@ impl RelocScan for Aarch64<'_> {
                     out.got.push(GotEntry::Addr(target));
                 }
                 out.import_if(s.interposable(), ImportKind::Got);
+            }
+            bald_aarch64_pauth_relocs::R_AARCH64_AUTH_ABS64
+                ..=bald_aarch64_pauth_relocs::R_AARCH64_AUTH_TLSDESC_CALL => {
+                let kind = bald_aarch64_pauth_relocs::kind(rtype).unwrap();
+                out.got.push(GotEntry::AddrAt(
+                    s.cx.file,
+                    bald_input_types::SectionRelocationId::from_usize_unchecked(s.shndx, s.index),
+                ));
+                out.import_if(
+                    s.interposable(),
+                    if kind == bald_aarch64_pauth_relocs::Kind::Absolute {
+                        ImportKind::AbsRef
+                    } else if kind == bald_aarch64_pauth_relocs::Kind::Descriptor {
+                        ImportKind::Tls
+                    } else {
+                        ImportKind::Got
+                    },
+                );
             }
             other => bail!(
                 "{}: unsupported aarch64 relocation R_AARCH64_<{other}>",

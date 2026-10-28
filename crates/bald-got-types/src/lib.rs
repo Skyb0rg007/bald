@@ -1,4 +1,5 @@
 //! GOT keys and tables, with rare PPC64 addends kept off ordinary slot storage.
+pub mod auth;
 pub mod tls;
 use bald_elf_types::Arch;
 use bald_input_types::{FileId, GlobalId, SectionRelocationId, SymbolId};
@@ -125,6 +126,8 @@ pub struct GotTable {
     pub word: u64,
     /// Allocated only for GNU PPC64 references with nonzero addends.
     pub addends: Option<Box<GotAddends>>,
+    /// Allocated only by authenticated AArch64 relocation demands.
+    pub auth: Option<Box<auth::AuthPlan>>,
 }
 const _: [(); 16] = [(); std::mem::size_of::<GotEntry>()];
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
@@ -256,7 +259,12 @@ impl GotTable {
     }
     pub fn import_slot_count(&self, imports: &[GlobalId]) -> usize {
         if self.addends.is_none() {
-            return imports.len();
+            return self.auth.as_ref().map_or(imports.len(), |auth| {
+                imports
+                    .iter()
+                    .filter(|&&global| !auth.addresses.contains(&GotTarget::Global(global)))
+                    .count()
+            });
         }
         let imports: FxHashSet<_> = imports.iter().copied().collect();
         self.entries.iter().filter(|(entry, _)| {

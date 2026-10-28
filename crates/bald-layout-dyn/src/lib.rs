@@ -64,7 +64,6 @@ pub struct DynamicOutputOptions<'a> {
     pub memtag: Option<[bool; 3]>,
     pub placed_sections: bool,
 }
-/// Everything phase 2 decides.
 #[derive(Clone)]
 pub struct DynShape {
     pub got: GotTable,
@@ -97,7 +96,6 @@ impl DynShape {
             word,
         )?)
     }
-    /// Copy the shape for another address assignment.
     pub fn duplicate(&self) -> Self {
         use rayon::prelude::*;
         let (abs64_sites, frags) = rayon::join(
@@ -218,7 +216,7 @@ pub fn build_dynamic_shape(
         mut explicit_ver,
         preemptible,
         mut global_flags,
-        got,
+        mut got,
         iplt,
         import_flags,
         mut import_order,
@@ -370,7 +368,11 @@ pub fn build_dynamic_shape(
         (opts.output.arch, opts.output.lld),
         deletions,
     )?;
-    if opts.output.text && dynamic.metadata().is_some() {
+    if got.auth.is_some() && counts.first_textrel.is_none() {
+        counts.first_textrel =
+            bald_layout_dyn_inputs::auth::textrel(&got, files, placements, &outsecs.secs);
+    }
+    if opts.output.text && (dynamic.metadata().is_some() || got.auth.is_some()) {
         relocations::refuse_textrel(files, counts.first_textrel, opts.output.arch)?;
     }
     counts.relative += count_got_relative_relocations(
@@ -421,6 +423,7 @@ pub fn build_dynamic_shape(
             opts.output,
         )
     });
+    bald_layout_dyn_inputs::auth::configure(&mut got, dyn_info.as_ref(), outsecs);
     let ifunc_sections = configure_ifunc_sections(
         outsecs,
         &iplt,
@@ -432,6 +435,7 @@ pub fn build_dynamic_shape(
     // Moved sections and GNU replacing scripts also put static GOTs with
     // writable orphans, preserving reach and the script's storage class.
     let writable = dyn_info.is_some()
+        || got.auth.is_some()
         || opts.output.arch == bald_elf_types::Arch::Sparc64
         || opts.output.placed_sections
         || opts.script.is_some_and(|script| script.insert().is_none());
