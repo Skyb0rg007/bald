@@ -208,7 +208,7 @@ impl DynamicLayout<'_> {
     /// can interpose it.
     #[inline]
     pub fn preemptible_plt(&self, outsecs: &[OutputSection], global: GlobalId) -> Option<u64> {
-        if self.preemptible.contains(&global) {
+        if self.shared || self.preemptible.contains(&global) {
             self.plt_addr(outsecs, global)
         } else {
             None

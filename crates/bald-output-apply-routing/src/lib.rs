@@ -84,10 +84,17 @@ pub fn weak_call_plt(
         }
         _ => false,
     };
-    if dynamic.shared || !call {
+    if !call {
         return None;
     }
-    let global = undefined_weak(obj, resolution, job, sym_idx)?;
+    let index = sym_idx.checked_sub(obj.first_global)?;
+    let global = *resolution.file_globals[job.section.file().index()].get(index)?;
+    let resolved = &resolution.globals[global.index()];
+    if !resolved.is_undefined_weak()
+        && !matches!(resolved.def, bald_resolve_types::Definition::Dynamic { .. })
+    {
+        return None;
+    }
     dynamic
         .plt_addr(layout.outsecs, global)
         .map(|address| address as i64)

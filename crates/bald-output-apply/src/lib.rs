@@ -320,10 +320,7 @@ fn apply_relocations_loop<
         && shared_dyn.is_none();
     // Dynamic executables route undefined weak calls through the PLT.
     // ARM unwind data and AArch64 PLT32 data can also name a PLT entry.
-    let weak_calls = layout
-        .dynamic
-        .as_ref()
-        .is_some_and(|dynamic| !dynamic.shared)
+    let weak_calls = layout.dynamic.is_some()
         && obj.sections[shndx].sh_flags
             & if ARM || A64 {
                 bald_elf_types::SHF_ALLOC
