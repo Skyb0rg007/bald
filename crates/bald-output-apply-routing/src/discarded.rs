@@ -36,6 +36,9 @@ pub fn value(
             addend as u64
         });
     }
+    if !uses_tombstone(obj, section, layout.dead_reloc, layout.lld) {
+        return Ok(addend as u64);
+    }
     if let Some(twin) = crate::kept_twin(obj, layout, job, symbol) {
         return Ok(twin.wrapping_add_signed(addend));
     }
@@ -56,6 +59,22 @@ pub fn tombstone(
     lld: bool,
 ) -> u64 {
     named_tombstone(obj.section_name(&obj.sections[section]), dead_reloc, lld)
+}
+
+/// LLD limits tombstones to DWARF metadata and explicitly matched sections.
+#[cold]
+pub fn uses_tombstone(
+    obj: &ObjectFile<'_>,
+    section: usize,
+    rules: &[(String, u64)],
+    lld: bool,
+) -> bool {
+    let name = obj.section_name(&obj.sections[section]);
+    !lld || name.starts_with(b".debug_")
+        || name.starts_with(b".zdebug_")
+        || rules
+            .iter()
+            .any(|(pattern, _)| bald_symbol_pattern::matches_glob(pattern, name))
 }
 
 fn named_tombstone(raw: &[u8], dead_reloc: &[(String, u64)], lld: bool) -> u64 {

@@ -19,7 +19,12 @@ impl Tombstones {
             return None;
         }
         let name = obj.section_name(&obj.sections[section]);
-        if !name.starts_with(b".debug_") && !name.starts_with(b".zdebug_") {
+        if !bald_output_apply_routing::discarded::uses_tombstone(
+            obj,
+            section,
+            layout.dead_reloc,
+            true,
+        ) {
             return None;
         }
         Some(Self {

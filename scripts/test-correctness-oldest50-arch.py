@@ -21,6 +21,36 @@ def got_addresses(image):
 
 
 class Architecture(Audit):
+    def test_f526_only_debug_or_explicit_sections_use_lld_tombstones(self):
+        source=('.text\n.globl _start\n_start:call one\ncall two\nret\n'
+                '.section .text.one,"ax",@progbits\none:ret\n'
+                '.section .text.two,"ax",@progbits\ntwo:ret\n'
+                '.section .text.dead,"ax",@progbits\ndead:ret\n')
+        for name in ['.foo','.stab','.debug_info']:
+            source+='.section '+name+',"",@progbits\n.quad dead+7,one+9,two+11\n'
+        obj=self.obj('tombstones',source)
+        for flags in [['--gc-sections','--icf=all'],['--gc-sections','--icf=all','-z','dead-reloc-in-nonalloc=.foo=42']]:
+            result,path=self.link('ld.lld',[obj],flags,warm=True)
+            reference,other=self.link('ld.lld',[obj],flags,reference=True,output='tombstone-reference')
+            self.assertEqual(result.returncode,0,result.stderr)
+            self.assertEqual(reference.returncode,0,reference.stderr)
+            image=elf(path);oracle=elf(other)
+            # VMAs differ, so compare addend-preserving alias relationships.
+            for output in [image,oracle]:
+                words={name:struct.unpack('<QQQ',output['sections'][name][1]) for name in ['.foo','.stab','.debug_info']}
+                self.assertEqual(words['.stab'][0],7)
+                self.assertEqual(words['.stab'][2]-words['.stab'][1],2)
+                self.assertEqual(words['.debug_info'][0],0)
+                self.assertIn(0,words['.debug_info'][1:])
+                if len(flags)==2:
+                    self.assertEqual(words['.foo'],words['.stab'])
+                else:
+                    self.assertEqual(words['.foo'][0],42)
+                    self.assertIn(42,words['.foo'][1:])
+            fresh,cold=self.link('ld.lld',[obj],[*flags,'--incremental'],output='tombstone-fresh')
+            self.assertEqual(fresh.returncode,0,fresh.stderr)
+            self.assertEqual(path.read_bytes(),cold.read_bytes())
+
     def test_f628_local_ifunc_direct_pointer_uses_canonical_iplt_in_lld(self):
         for bits in [64]:
             for global_symbol in [False,True]:

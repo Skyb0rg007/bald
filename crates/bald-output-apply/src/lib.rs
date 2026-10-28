@@ -6,7 +6,7 @@ use bald_input_types::ObjectFile;
 use bald_output_apply_aarch64 as aarch64;
 use bald_output_apply_merge::{self as merge, MergeState};
 use bald_output_apply_riscv64 as riscv64;
-use bald_output_apply_routing::tls;
+use bald_output_apply_routing::{discarded, tls};
 use bald_output_apply_types::{Job, RelocationLayout};
 use bald_output_apply_util::{pc32_value, write32_at_off, write64_at_off};
 use bald_output_apply_x86_64 as x86_64;
@@ -334,9 +334,10 @@ fn apply_relocations_loop<
     let jump_flip = layout.x86_jump_flips.get(&job.section);
     let arm_debug = ARM && obj.sections[shndx].sh_flags & bald_elf_types::SHF_ALLOC == 0;
     let unallocated = obj.sections[shndx].sh_flags & bald_elf_types::SHF_ALLOC == 0;
-    let tombstone = if unallocated {
-        bald_output_apply_routing::discarded::tombstone(obj, shndx, layout.dead_reloc, layout.lld)
-            as i64
+    let use_tombstone =
+        unallocated && discarded::uses_tombstone(obj, shndx, layout.dead_reloc, layout.lld);
+    let tombstone = if use_tombstone {
+        discarded::tombstone(obj, shndx, layout.dead_reloc, layout.lld) as i64
     } else {
         0
     };
@@ -440,13 +441,13 @@ fn apply_relocations_loop<
             && !is_merge
             && symbol_flags[sym_idx] & bald_input_types::symbol_flags::DISCARDED != 0
         {
-            if unallocated {
+            if use_tombstone {
                 match twins.find(sym_idx) {
                     Some(twin) => value = twin,
                     None if dtp_relocs.write_tombstone(rtype, dst, off, tombstone) => continue,
                     None => a = narrow_tombstone(layout.arch, rtype, tombstone),
                 }
-            } else {
+            } else if !unallocated {
                 bald_output_apply_routing::discarded_target(
                     obj,
                     shndx,
