@@ -87,6 +87,9 @@ fn got_view<'a, 'link>(
     layout: &'a Layout<'link>,
 ) -> DynamicGot<'a, 'link> {
     DynamicGot {
+        outsecs: &layout.sections.outsecs,
+        placements: &layout.sections.placements,
+        deletions: &layout.relocations.deletions,
         got: &layout.synthetic.got,
         files,
         global_flags: &layout.relocations.global_flags,
