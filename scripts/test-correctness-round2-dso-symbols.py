@@ -46,6 +46,43 @@ class Repairs(Audit):
             self.images(mode,[both,first,second],['--as-needed'],False)
             self.images(mode,[],['--as-needed',obj,first,'--no-as-needed',second],mode=='bald')
 
+    def test_F734_later_non_as_needed_duplicate_forces_canonical_loader_demand(self):
+        first=self.shared('first','int foo(void){return 1;} int afn(void){return 1;}', ['-Wl,-soname,libdup.so'])
+        second=self.shared('second','int foo(void){return 2;} int bfn(void){return 2;}', ['-Wl,-soname,libdup.so'])
+        empty=self.obj('empty','.text\n.globl _start\n_start: ret\n')
+        weak=self.obj('weak','.text\n.globl _start\n.weak foo\n_start: mov foo@GOTPCREL(%rip),%rax\ncall bfn\nret\n')
+        for mode in ['bald','ld.lld']:
+            for obj,shared in [(empty,False),(empty,True),(weak,True)]:
+                flags=[obj,'--as-needed',first,'--no-as-needed',second,*(['-shared'] if shared else [])]
+                for output in self.images(mode,[],flags):
+                    dynamic=self.checked(['readelf','-dW',output]).decode()
+                    self.assertEqual(dynamic.count('Shared library: [libdup.so]'),1)
+                    if mode=='ld.lld' and obj==weak:
+                        syms=self.checked(['readelf','--dyn-syms','--wide',output]).decode()
+                        row=next(line for line in syms.splitlines() if line.endswith(' bfn'))
+                        self.assertIn('NOTYPE',row)  # The duplicate's definitions stay excluded.
+
+    def test_F734_dependent_library_promotes_an_earlier_canonical_DSO(self):
+        first=self.shared('first','int first_only(void){return 1;}', ['-Wl,-soname,libdup.so'])
+        second=self.shared('second','int second_only(void){return 2;}', ['-Wl,-soname,libdup.so'])
+        obj=self.obj('deplibs','.text\n.globl _start\n_start: ret\n.section .deplibs,"MS",@llvm_dependent_libraries,1\n.asciz "'+str(second)+'"\n')
+        for output in self.images('ld.lld',[],['--as-needed',first,'--no-as-needed',obj]):
+            self.assertIn('Shared library: [libdup.so]',self.checked(['readelf','-dW',output]).decode())
+        # Requesting only the duplicate's symbol still fails: the earlier file
+        # supplies symbols even when dependency expansion makes it required.
+        reference=self.obj('second-ref','.text\n.globl _start\n_start: call second_only\nret\n.section .deplibs,"MS",@llvm_dependent_libraries,1\n.asciz "'+str(second)+'"\n')
+        self.images('ld.lld',[],['--as-needed',first,'--no-as-needed',reference],False)
+
+    def test_F734_lto_dependent_library_keeps_the_first_DSO_identity(self):
+        first=self.shared('first','int first_only(void){return 1;}', ['-Wl,-soname,libdup.so'])
+        second=self.shared('second','int second_only(void){return 2;}', ['-Wl,-soname,libdup.so'])
+        source=self.root/'empty.c';source.write_text('void _start(void){}')
+        for mode in ['-flto','-flto=thin']:
+            obj=self.root/'empty.o'
+            self.checked(['clang','-O2',mode,'-Xclang','--dependent-lib='+str(second),'-c',source,'-o',obj])
+            for output in self.images('ld.lld',[],['--as-needed',first,'--no-as-needed',obj]):
+                self.assertIn('Shared library: [libdup.so]',self.checked(['readelf','-dW',output]).decode())
+
     def test_F763_defsym_before_positional_provide_keeps_identity(self):
         obj = self.obj('use', '.text\n.globl _start,f\n_start: f: ret\n')
         script = self.root / 'provide.ld'

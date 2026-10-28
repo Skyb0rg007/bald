@@ -5,20 +5,35 @@ use rustc_hash::FxHashMap;
 use std::collections::hash_map::Entry;
 use std::sync::atomic::Ordering;
 
-/// Duplicate SONAMEs never participate in resolution; preserve the first input.
-pub fn duplicate_dsos(units: &[RawInput<'_>], lld: bool) -> Vec<usize> {
-    let mut seen = rustc_hash::FxHashSet::default();
+/// Only the first LLD SONAME provides symbols. Any non-as-needed occurrence
+/// still makes that canonical input required by the output's loader scope.
+pub fn duplicate_dsos(units: &mut [RawInput<'_>], lld: bool) -> Vec<usize> {
+    let mut seen = FxHashMap::default();
     let mut duplicates = Vec::new();
+    let mut forced = Vec::new();
     for (index, unit) in units.iter().enumerate() {
         if let RawInput::Dso(dso) = unit {
-            if seen.contains(dso.soname.as_slice()) {
+            if let Some(&first) = seen.get(dso.soname.as_slice()) {
                 duplicates.push(index);
+                if lld && !dso.as_needed {
+                    forced.push(first);
+                }
             } else if lld || !dso.as_needed {
-                seen.insert(dso.soname.as_slice());
+                seen.insert(dso.soname.as_slice(), index);
             }
         }
     }
+    drop(seen);
+    force_needed(units, forced);
     duplicates
+}
+
+fn force_needed(units: &mut [RawInput<'_>], forced: Vec<usize>) {
+    for index in forced {
+        if let RawInput::Dso(dso) = &mut units[index] {
+            dso.as_needed = false;
+        }
+    }
 }
 
 /// Remove input identities while mapping every boundary, even unsorted ones.
@@ -39,24 +54,38 @@ pub fn remove_indices(units: &mut Vec<RawInput<'_>>, positions: &mut [u32], remo
     });
 }
 
-/// LTO dependency discovery can open a library already present on the line.
+/// LTO and dependency discovery retain the earlier DSO's symbol identity,
+/// promoting its loader demand when the later occurrence is non-as-needed.
 pub fn without_preceding_dsos<'a>(
     mut units: Vec<RawInput<'a>>,
-    preceding: &[RawInput<'_>],
+    preceding: &mut [RawInput<'_>],
     lld: bool,
 ) -> Vec<RawInput<'a>> {
-    let seen: rustc_hash::FxHashSet<_> = preceding
+    let seen: FxHashMap<_, _> = preceding
         .iter()
-        .filter_map(|unit| match unit {
-            RawInput::Dso(dso) if lld || !dso.as_needed => Some(dso.soname.as_slice()),
+        .enumerate()
+        .filter_map(|(index, unit)| match unit {
+            RawInput::Dso(dso) if lld || !dso.as_needed => Some((dso.soname.as_slice(), index)),
             RawInput::Object(_) | RawInput::Member(_) | RawInput::Lto(_) | RawInput::Dso(_) => None,
         })
         .collect();
+    let mut forced = Vec::new();
     if !seen.is_empty() {
-        units.retain(
-            |unit| !matches!(unit, RawInput::Dso(dso) if seen.contains(dso.soname.as_slice())),
-        );
+        units.retain(|unit| {
+            let RawInput::Dso(dso) = unit else {
+                return true;
+            };
+            let Some(&first) = seen.get(dso.soname.as_slice()) else {
+                return true;
+            };
+            if lld && !dso.as_needed {
+                forced.push(first);
+            }
+            false
+        });
     }
+    drop(seen);
+    force_needed(preceding, forced);
     units
 }
 

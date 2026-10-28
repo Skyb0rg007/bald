@@ -1,11 +1,9 @@
-//! Input loading and borrowed parsing with mappings retained in [`LinkStorage`].
-
+//! Input loading and borrowed parsing with mappings retained in [`bald_input_storage::LinkStorage`].
 use anyhow::{Context, Result, bail};
 use bald_error::{ErrorKind, ResultExt as _};
-use rayon::prelude::*;
-use std::borrow::Cow;
-use std::path::{Path, PathBuf};
-
+use bald_input_archive as archive;
+use bald_input_cache_state as cache;
+use bald_input_elf32 as elf32;
 use bald_input_expansion_group::RawGroup;
 use bald_input_expansion_group::opening::GroupEnds;
 use bald_input_expansion_group::path::{
@@ -20,22 +18,20 @@ use bald_input_libsearch::{LibrarySearch, probe};
 use bald_input_load::{InputContext, mmap_input, mmap_input_meta_mode};
 use bald_input_scan::{is_bitcode, scan_member_retained};
 use bald_input_script::ImplicitScript;
-use bald_input_storage::LinkStorage;
 use bald_input_types::{ExpandedInputs, MemberUnit, RawInput};
-
-use bald_input_archive as archive;
-use bald_input_cache_state as cache;
-use bald_input_elf32 as elf32;
+use rayon::prelude::*;
+use std::borrow::Cow;
+use std::path::{Path, PathBuf};
 
 use bald_args_common::{Input, InputKind};
-/// Expand libraries and archives in command-line order, after `preceding`.
-/// The driver may interpose an LTO claim pass before parsing the units.
+/// Expand libraries and archives after `preceding`, keeping its DSO identities.
+/// A non-as-needed repeat can make an earlier DSO required by the loader.
 pub fn expand_inputs<'arg: 'link, 'link>(
     input_context: &InputContext<'link>,
     inputs: &[Input<'arg>],
     lib_dirs: &[PathBuf],
     static_mode: bool,
-    preceding: &[RawInput<'link>],
+    preceding: &mut [RawInput<'link>],
 ) -> bald_error::Result<Vec<RawInput<'link>>> {
     let base = bald_input_rank::rank_after(preceding);
     expand_inputs_mode(
@@ -47,7 +43,9 @@ pub fn expand_inputs<'arg: 'link, 'link>(
         Some(base),
         &[],
     )
-    .map(|expanded| bald_input_dedup::without_preceding_dsos(expanded.units, preceding, input_context.lld()))
+    .map(|expanded| {
+        bald_input_dedup::without_preceding_dsos(expanded.units, preceding, input_context.lld())
+    })
     .with_kind(ErrorKind::MalformedInput)
 }
 /// Expand inputs and retain their object-like byte volume for routing.
@@ -397,8 +395,13 @@ fn expand_inputs_mode<'arg: 'link, 'link>(
     } else {
         object_bytes
     };
-    let removed =
-        bald_input_expansion_group::deduplicate(input_context.lld(), &mut out, dedup_bytes, &mut ranks, &mut scripts);
+    let removed = bald_input_expansion_group::deduplicate(
+        input_context.lld(),
+        &mut out,
+        dedup_bytes,
+        &mut ranks,
+        &mut scripts,
+    );
     if let Some(bindings) = literal_bindings {
         scripts.push(ImplicitScript {
             bindings: Some(bindings),
@@ -429,7 +432,7 @@ fn resolve_input<'arg: 'link, 'link>(
             None,
         ),
         InputKind::File(Cow::Owned(p)) => (
-            FilePath::Text(retain_string(input_context.storage(), p.clone())),
+            FilePath::Text(input_context.storage().retain(p.clone()).as_str()),
             None,
         ),
         InputKind::Lib(name) => {
@@ -463,10 +466,6 @@ fn resolve_input<'arg: 'link, 'link>(
         checks_entries: !input.direct,
         script_applied: input.script_applied,
     })
-}
-
-fn retain_string(storage: &LinkStorage, value: String) -> &str {
-    storage.retain(value).as_str()
 }
 
 fn expand_archive<'link>(
