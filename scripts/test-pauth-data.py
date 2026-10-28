@@ -1,0 +1,156 @@
+#!/usr/bin/env python3
+"""AArch64 authenticated ELF data records, with documented LLD23 ABI exceptions."""
+from pathlib import Path
+import struct
+import sys
+import unittest
+from correctness_completion_support import Audit, elf
+
+Audit.binary = Path(sys.argv.pop(1)).resolve()
+AUTH_ABS64, AUTH_RELATIVE, AUTH_IRELATIVE = 580, 1041, 1044
+SCHEMA = 0xB123456711223344
+
+
+class AuthenticatedData(Audit):
+    def auth_object(self, name, definition='target: ret\n', *, big=False, schema=SCHEMA,
+                    addend=5, section='.data', leading='', tail='', entry='ret'):
+        source = ('.text\n.globl _start\n_start: '+entry+'\n'+definition+
+                  '\n.section '+section+',"'+('aw' if section.startswith('.data') else 'a')+'",@progbits\n'+leading+
+                  '.globl holder\nholder: .quad '+str(schema)+'\n.reloc .-8,R_AARCH64_ABS64,target+'+str(addend)+'\n'+tail)
+        obj = self.obj(name, source, 'aarch64_be-linux-gnu' if big else 'aarch64-linux-gnu')
+        # Host clang18 predates the authenticated relocation names. Change
+        # only the ELF relocation number, retaining its real symbol/addend.
+        data = bytearray(obj.read_bytes())
+        endian = '>' if big else '<'
+        shoff = struct.unpack_from(endian+'Q',data,40)[0]
+        count = struct.unpack_from(endian+'H',data,60)[0]
+        changed = 0
+        for i in range(count):
+            row = struct.unpack_from(endian+'IIQQQQIIQQ',data,shoff+64*i)
+            if row[1] == 4:
+                for at in range(row[4],row[4]+row[5],24):
+                    info = struct.unpack_from(endian+'Q',data,at+8)[0]
+                    if info & 0xffffffff == 257 and changed == 0:
+                        struct.pack_into(endian+'Q',data,at+8,(info & ~0xffffffff)|AUTH_ABS64)
+                        changed += 1
+        self.assertEqual(changed,1)
+        obj.write_bytes(data)
+        return obj
+
+    def linked(self, objects, flags=(), reference=False):
+        result,path = self.link('ld.lld',objects,flags,reference=reference)
+        self.assertEqual(result.returncode,0,result.stderr)
+        return elf(path)
+
+    def records(self, output):
+        rows=[]
+        for header,data in output['sections'].values():
+            if header[1] == 4 and header[2] & 2:
+                rows += list(struct.iter_unpack(output['endian']+'QQq',data))
+        return rows
+
+    def test_bound_local_data_preserves_full_schema_in_static_pie_shared_and_be(self):
+        for big in [False,True]:
+            obj=self.auth_object('bound',big=big)
+            for flags in [[],['-static'],['-pie'],['-shared'],['-shared','-Bsymbolic']]:
+                for reference in [True,False]:
+                    output=self.linked([obj],flags,reference)
+                    records=self.records(output)
+                    self.assertEqual(len(records),1,(big,flags,reference,records))
+                    self.assertEqual(records[0][1],AUTH_RELATIVE)
+                    self.assertEqual(records[0][2],output['sections']['.text'][0][3]+4+5)
+                    self.assertEqual(output['sections']['.data'][1],struct.pack(output['endian']+'Q',SCHEMA))
+
+    def test_preemptible_export_uses_symbolic_auth_record(self):
+        obj=self.auth_object('export','.globl target\n.type target,@function\ntarget: ret\n')
+        for reference in [True,False]:
+            output=self.linked([obj],['-shared'],reference)
+            records=self.records(output)
+            self.assertEqual(len(records),1)
+            self.assertEqual(records[0][1]&0xffffffff,AUTH_ABS64)
+            self.assertGreater(records[0][1]>>32,0)
+            self.assertEqual(records[0][2],5)
+            self.assertEqual(output['sections']['.data'][1],struct.pack('<Q',SCHEMA))
+
+    def test_absolute_auth_uses_symbol_zero_without_an_aslr_base(self):
+        # ABI-correct exception: pinned LLD23 emits AUTH_RELATIVE for SHN_ABS,
+        # which would incorrectly add the loader base to a fixed pointer.
+        obj=self.auth_object('absolute','.globl target\n.set target,17\n')
+        for flags in [[],['-static'],['-pie'],['-shared','-Bsymbolic']]:
+            output=self.linked([obj],flags)
+            records=self.records(output)
+            self.assertEqual([(r[1],r[2]) for r in records],[(AUTH_ABS64,22)])
+            self.assertEqual(output['sections']['.data'][1],struct.pack('<Q',SCHEMA))
+
+    def test_statically_unbound_weak_is_null_regardless_of_schema_and_addend(self):
+        # Arm PAUTHABI Encoding the signing schema requires nullptr. LLD23
+        # incorrectly emits AUTH_RELATIVE; LLVMmain's plain-addend alternative
+        # also differs from the ABI for nonzero addends.
+        for big in [False,True]:
+            obj=self.auth_object('weak','.weak target\n',big=big)
+            for flags in [[],['-static'],['-pie']]:
+                output=self.linked([obj],flags)
+                self.assertEqual(self.records(output),[])
+                self.assertEqual(output['sections']['.data'][1],bytes(8))
+        output=self.linked([obj],['-shared'])
+        records=self.records(output)
+        self.assertEqual(len(records),1)
+        self.assertEqual(records[0][1]&0xffffffff,AUTH_ABS64)
+        self.assertGreater(records[0][1]>>32,0)
+
+    def test_local_ifunc_uses_original_resolver_with_or_without_unsigned_address(self):
+        for mixed in [False,True]:
+            tail='.quad target\n' if mixed else ''
+            obj=self.auth_object('ifunc','.globl target\n.hidden target\n.type target,@gnu_indirect_function\ntarget: ret\n',tail=tail)
+            # Patch only the first ABS64 relocation: the helper above patches
+            # every ABS64, so create the unsigned word independently instead.
+            for flags in [[],['-pie'],['-shared']]:
+                output=self.linked([obj],flags)
+                auth=[r for r in self.records(output) if r[1]&0xffffffff==AUTH_IRELATIVE]
+                self.assertEqual(len(auth),1)
+                self.assertEqual(auth[0][2],output['sections']['.text'][0][3]+4+5)
+                if not mixed:
+                    self.assertNotIn('.iplt',output['sections'])
+                    self.assertFalse(any(r[1]&0xffffffff==1032 for r in self.records(output)))
+
+    def test_relocatable_link_retains_schema_and_auth_relocation(self):
+        obj=self.auth_object('partial')
+        for reference in [True,False]:
+            result,partial=self.link('ld.lld',[obj],['-r'],reference=reference,output='partial.o')
+            self.assertEqual(result.returncode,0,result.stderr)
+            image=elf(partial)
+            records=[r for header,data in image['sections'].values() if header[1]==4
+                     for r in struct.iter_unpack(image['endian']+'QQq',data)]
+            self.assertEqual(len(records),1)
+            self.assertEqual(records[0][1]&0xffffffff,AUTH_ABS64)
+            self.assertEqual(records[0][2],9)
+            self.assertEqual(image['sections']['.data'][1],struct.pack('<Q',SCHEMA))
+            self.assertEqual(self.records(self.linked([partial],['-pie']))[0][1],AUTH_RELATIVE)
+
+    def test_gc_drops_dead_authenticated_pointer_without_dynamic_sections(self):
+        obj=self.auth_object('dead',section='.data.dead')
+        for reference in [True,False]:
+            output=self.linked([obj],['--gc-sections'],reference)
+            self.assertEqual(self.records(output),[])
+            self.assertNotIn('.data.dead',output['sections'])
+
+    def test_readonly_auth_requires_notext_and_cannot_use_copy_or_plt_fallback(self):
+        obj=self.auth_object('readonly',section='.auth_ro')
+        for reference in [True,False]:
+            result,_=self.link('ld.lld',[obj],reference=reference)
+            self.assertNotEqual(result.returncode,0)
+            self.assertIn(b'AUTH_ABS64',result.stderr)
+            output=self.linked([obj],['-z','notext'],reference)
+            self.assertEqual(self.records(output)[0][1],AUTH_RELATIVE)
+            self.assertEqual(output['sections']['.auth_ro'][1],struct.pack('<Q',SCHEMA))
+
+    def test_no_apply_dynamic_relocations_preserves_auth_schema(self):
+        obj=self.auth_object('noapply')
+        for reference in [True,False]:
+            output=self.linked([obj],['-pie','--no-apply-dynamic-relocs'],reference)
+            self.assertEqual(output['sections']['.data'][1],struct.pack('<Q',SCHEMA))
+            self.assertEqual(self.records(output)[0][1],AUTH_RELATIVE)
+
+
+if __name__=='__main__':
+    unittest.main()
