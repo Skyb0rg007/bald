@@ -407,7 +407,7 @@ fn record_inner(inputs: &Inputs<'_, '_>) -> State<'static> {
         chain_names: chain_names(inputs),
         exporters: exporters(inputs, &refs),
         // As `codeview_guid_and_digests` mixes them.
-        guid_imports: inputs.guid_imports.map(bald_pe_guid::codec::fields),
+        guid_imports: bald_pe_guid_policy::records(inputs.guid_imports, inputs.options),
         guid_imports_updated: false,
         owners: Default::default(),
         placed_owners: Vec::new(),

@@ -1,4 +1,3 @@
-//! Symbol, COMDAT-group, and relocation planning for ELF -r output.
 mod tombstones;
 use anyhow::{Context, Result, bail};
 use bald_elf_abi::{Rela, Sym};

@@ -201,6 +201,7 @@ fn link_output<'a>(
         )
     };
     phase("pe-sections");
+    bald_pe_guid_policy::apply(prepared.debug_plan.as_mut(), opts);
     bald_pe_gnu_symbols::reserve(&mut prepared, objects, opts);
     // GNU ld's `-N`: a `.text` the program may write.
     if opts.writable_text {

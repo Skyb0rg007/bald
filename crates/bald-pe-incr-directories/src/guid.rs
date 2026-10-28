@@ -17,7 +17,7 @@ pub fn offset(image: &[u8], headers: &Headers) -> Option<usize> {
 /// The GUID a full link of the state's objects hashes
 /// (`codeview_guid_and_digests`), when the image's GUID is such a hash.
 pub fn hashed(state: &State) -> Option<[u8; 16]> {
-    let imports = state.guid_imports.as_ref()?;
+    let (imports, policy) = bald_pe_guid::codec::split_policy(state.guid_imports.as_ref()?)?;
     let mut hash = bald_pe_guid::GuidHash::new();
     if let Some(order) = state
         .roots
@@ -57,5 +57,6 @@ pub fn hashed(state: &State) -> Option<[u8; 16]> {
         import_hash.record(record.iter().map(Vec::as_slice));
     }
     import_hash.mix_into(&mut hash);
-    Some(hash.finish())
+    let guid = hash.finish();
+    Some(policy.map_or(guid, |policy| bald_pe_guid::codec::mix_policy(guid, policy)))
 }

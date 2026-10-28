@@ -9824,6 +9824,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-pe-guid-policy"
+version = "1.0.0"
+dependencies = [
+ "bald-coff-archive",
+ "bald-pe-guid",
+ "bald-pe-write-plan",
+]
+
+[[package]]
 name = "bald-pe-icf-candidates"
 version = "1.0.0"
 dependencies = [
@@ -10502,6 +10511,7 @@ dependencies = [
  "bald-pdb-incremental-state",
  "bald-pe-comdat",
  "bald-pe-guid",
+ "bald-pe-guid-policy",
  "bald-pe-incr-dependencies",
  "bald-pe-incr-image",
  "bald-pe-incr-model",
@@ -11315,6 +11325,7 @@ dependencies = [
  "bald-pe-coff-symtab",
  "bald-pe-directory-merge",
  "bald-pe-gnu-symbols",
+ "bald-pe-guid-policy",
  "bald-pe-image-layout",
  "bald-pe-image-metadata",
  "bald-pe-image-relocations",
