@@ -70,13 +70,13 @@ def note_bytes(core, endian, duplicate=False, malformed=None):
 
 
 def object_file(folder, name, big, *, note=None, attrs=None, duplicate=False, malformed=None,
-                overflow=False, x86=False):
+                overflow=False, x86=False, attrs_raw=None):
     target = 'x86_64-linux-gnu' if x86 else ('aarch64_be-linux-gnu' if big else 'aarch64-linux-gnu')
     endian = '>' if big else '<'
     text = f'.text\n.globl probe_{name}\nprobe_{name}: ret\n'
     for section, data in [
         ('.note.gnu.property,"a",%note\n.p2align 3', note_bytes(note, endian, duplicate, malformed) if note is not None else None),
-        ('.ARM.attributes,"",%0x70000003', attribute_bytes(attrs, endian, overflow) if attrs is not None else None),
+        ('.ARM.attributes,"",%0x70000003', attrs_raw if attrs_raw is not None else (attribute_bytes(attrs, endian, overflow) if attrs is not None else None)),
     ]:
         if data is not None:
             text += '.section ' + section + '\n.byte ' + ','.join(map(str, data)) + '\n'
@@ -122,6 +122,50 @@ def output_core(path, big, partial=False):
     return cores[0] if cores else None
 
 
+def output_attributes(path, big, required=False):
+    image = Elf(path)
+    section = image.sections.get('.ARM.attributes')
+    assert section is not None or not required, 'missing output attributes for marked/mixed inputs'
+    if section is None:
+        return None, None
+    data, at, core, features = image.section_bytes(section), 1, None, 0
+    assert data[:1] == b'A'
+    while at < len(data):
+        size = struct.unpack_from(image.endian + 'I', data, at)[0]
+        end = at + size
+        assert at + 4 <= end <= len(data)
+        name_end = data.index(0, at + 4, end)
+        name, cursor = data[at + 4:name_end], name_end + 1
+        comprehension, parameter_type = data[cursor:cursor + 2]
+        cursor += 2
+        assert parameter_type == 0
+        values = {}
+        while cursor < end:
+            pair = []
+            for _ in range(2):
+                value, shift = 0, 0
+                while True:
+                    assert cursor < end and shift < 70
+                    byte = data[cursor]
+                    cursor += 1
+                    value |= (byte & 127) << shift
+                    if not byte & 128:
+                        break
+                    shift += 7
+                assert value < 1 << 64
+                pair.append(value)
+            values[pair[0]] = pair[1]
+        if name == b'aeabi_pauthabi':
+            assert comprehension == 0 and set(values) == {1, 2}, ('PAuth output must be required', values)
+            core = (values[1], values[2])
+            if core == (0, 1):
+                core = (0, 0)
+        elif name == b'aeabi_feature_and_bits':
+            features = sum(1 << tag for tag, value in values.items() if value == 1)
+        at = end
+    return core, features
+
+
 class Runner:
     def __init__(self, name, binary, folder, report, big):
         self.name, self.folder, self.report, self.big = name, folder, report, big
@@ -135,7 +179,7 @@ class Runner:
             self.binary.symlink_to(binary.resolve())
 
     def link(self, label, objects, *, flags=(), expected=None, success=True, fragments=(),
-             warnings=None, partial=False, retained=False, output=None, null=None):
+             warnings=None, partial=False, retained=False, output=None, null=None, require_attributes=False):
         output = self.folder / (output or (label + ('.o' if partial else '.so')))
         options = ['-r'] if partial else ['-shared']
         options += ['--build-id=none', *flags]
@@ -165,6 +209,11 @@ class Runner:
         if success:
             actual_core = output_core(output, self.big, partial)
             assert actual_core == expected, (label, actual_core, expected, row)
+            if not self.reference:
+                attr_core, features = output_attributes(output, self.big, require_attributes)
+                if features is not None:
+                    assert attr_core == expected, ('output attributes lost signing identity', attr_core, expected, row)
+                    row.update(attribute_core=attr_core, attribute_features=features)
             row.update(core=actual_core, core_hex=[f'0x{value:016x}' for value in actual_core] if actual_core else None, output_sha256=digest(output))
         self.flush()
         return output, row
@@ -188,6 +237,17 @@ def fixtures(folder, big):
         'overflow': dict(attrs=(1, 1), overflow=True), 'reserved': dict(attrs=(0, 2)),
         'plain_before': {}, 'plain_after': {},
     }
+    endian = '>' if big else '<'
+    def raw(vendor, comprehension, values):
+        body = vendor + bytes([0, comprehension, 0]) + values
+        return b'A' + struct.pack(endian + 'I', len(body) + 4) + body
+    specs.update({
+        'required_vendor': dict(attrs_raw=raw(b'anon_future', 0, bytes([1, 42]))),
+        'optional_vendor': dict(attrs_raw=raw(b'anon_future', 1, bytes([1, 42]))),
+        'required_tag': dict(attrs_raw=raw(b'aeabi_pauthabi', 0, bytes([1, 1, 2, 7, 99, 42]))),
+        'optional_tag': dict(attrs_raw=raw(b'aeabi_pauthabi', 1, bytes([1, 1, 2, 7, 99, 42]))),
+        'known_features': dict(attrs_raw=raw(b'aeabi_feature_and_bits', 0, bytes([0, 1, 1, 1, 2, 1]))),
+    })
     return {name: object_file(folder, name, big, **spec) for name, spec in specs.items()}
 
 
@@ -244,6 +304,25 @@ def abi_exceptions(runner, obj):
                     fragments=['overflowing AArch64 PAuth'])
         runner.link('reserved_attributes_rejected', [obj['reserved']], success=False,
                     fragments=['reserved AArch64 PAuth'])
+
+
+def required_attribute_cases(runner, obj):
+    if runner.reference:
+        return
+    runner.link('unknown_required_vendor', [obj['required_vendor']], success=False,
+                fragments=['unknown required', 'anon_future'])
+    runner.link('unknown_optional_vendor', [obj['optional_vendor']], require_attributes=True)
+    runner.link('unknown_required_tag', [obj['required_tag']], success=False,
+                fragments=['unknown required AArch64 PAuth attribute 99'])
+    runner.link('unknown_optional_tag', [obj['optional_tag']], expected=SMALL, require_attributes=True)
+    output, _ = runner.link('known_required_feature_vendor', [obj['known_features']], require_attributes=True)
+    assert output_attributes(output, runner.big, True) == (None, 7)
+    partial, _ = runner.link('partial_mixed_wide_attributes', [obj['note_wide'], obj['attrs_wide']],
+                             partial=True, expected=WIDE, require_attributes=True)
+    runner.link('partial_mixed_wide_final', [partial], expected=WIDE, require_attributes=True)
+    partial, _ = runner.link('partial_invalid_attributes', [obj['invalid_both']],
+                             partial=True, expected=(0, 0), require_attributes=True)
+    runner.link('partial_invalid_final', [partial], expected=(0, 0), require_attributes=True)
 
 
 def partial_replay(runner, obj):
@@ -308,6 +387,7 @@ def main():
             runner.flush()
             common_cases(runner, obj)
             abi_exceptions(runner, obj)
+            required_attribute_cases(runner, obj)
             partial_replay(runner, obj)
             print(name + (' BE' if big else ' LE') + ': metadata/frontend cases PASS', flush=True)
     x86 = object_file(args.work, 'x86', False, x86=True)
