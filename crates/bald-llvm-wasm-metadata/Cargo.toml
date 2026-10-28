@@ -8,6 +8,7 @@ version = "1.0.0"
 edition = "2021"
 
 [dependencies]
+bald-lto-runtime-symbols = { path = "../bald-lto-runtime-symbols" }
 bald-llvm-lto-core = { path = "../bald-llvm-lto-core" }
 bald-dynamic-library = { path = "../bald-dynamic-library" }
 bald-llvm-lto-types = { path = "../bald-llvm-lto-types" }

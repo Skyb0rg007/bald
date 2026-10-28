@@ -5791,6 +5791,7 @@ dependencies = [
  "bald-llvm-irsymtab",
  "bald-llvm-lto-core",
  "bald-llvm-lto-types",
+ "bald-lto-runtime-symbols",
  "bald-test-support-bitcode",
 ]
 

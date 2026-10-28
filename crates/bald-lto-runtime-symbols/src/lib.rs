@@ -14,6 +14,19 @@ fn profile(triple: &[u8]) -> Option<usize> {
         arch if arch.starts_with("arm") || arch.starts_with("thumb") => "armv7",
         arch => arch,
     };
+    if matches!(arch, "wasm32" | "wasm64") {
+        let os = if triple.split('-').any(|part| part == "emscripten") {
+            "emscripten"
+        } else if triple.split('-').any(|part| part.starts_with("wasi")) {
+            "wasi"
+        } else {
+            "unknown"
+        };
+        let key = format!("{arch}-unknown-{os}");
+        return include_str!("../runtime-data/profiles.txt")
+            .lines()
+            .position(|profile| profile == key);
+    }
     if triple.split('-').any(|part| part == "windows") {
         let env = if triple.ends_with("gnu") {
             "gnu"
@@ -114,6 +127,36 @@ mod tests {
         let fallback = runtime_names(b"i686-pc-windows-msvc", None);
         assert!(fallback.contains(b"memset".as_slice()));
         assert!(!fallback.contains(b"___chkstk_ms".as_slice()));
+    }
+    #[test]
+    fn wasm_profiles_correct_legacy_compiler_names_and_preserve_target_extensions() {
+        for triple in [
+            b"wasm32-unknown-unknown".as_slice(),
+            b"wasm64-unknown-wasi",
+            b"wasm32-wasip1",
+            b"wasm64-unknown-wasip2",
+        ] {
+            let symbols = runtime_names(
+                triple,
+                Some(vec![
+                    b"__gnu_f2h_ieee".to_vec(),
+                    b"__gnu_h2f_ieee".to_vec(),
+                    b"__future_runtime".to_vec(),
+                ]),
+            );
+            assert!(!symbols.contains(b"__gnu_f2h_ieee".as_slice()));
+            assert!(!symbols.contains(b"__gnu_h2f_ieee".as_slice()));
+            assert!(symbols.contains(b"memset".as_slice()));
+            assert!(symbols.contains(b"__divti3".as_slice()));
+            assert!(symbols.contains(b"__future_runtime".as_slice()));
+            assert!(!symbols.contains(b"__small_printf".as_slice()));
+        }
+        for triple in [
+            b"wasm32-unknown-emscripten".as_slice(),
+            b"wasm64-unknown-emscripten",
+        ] {
+            assert!(runtime_names(triple, None).contains(b"__small_printf".as_slice()));
+        }
     }
     #[test]
     fn target_membership_keeps_abi_overrides_out_of_other_targets() {
