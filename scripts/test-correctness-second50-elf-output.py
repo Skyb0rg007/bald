@@ -62,8 +62,10 @@ class Output(Audit):
                 p = self.linked(flavor, [obj], ['-z', 'common-page-size=0x10000'], reference)
                 image = Elf(p)
                 alignments.append([seg[7] for seg in image.segments if seg[0] == 1])
-                self.assertTrue(all(value == (0x10000 if flavor == 'bald' else 0x1000)
-                                    for value in alignments[-1]), (flavor, reference, alignments[-1]))
+                self.assertTrue(all(value == 0x1000 for value in alignments[-1]),
+                                (flavor, reference, alignments[-1]))
+                if flavor == 'bald':
+                    self.assertEqual(image.sections['.text'][3] % 0x10000, 0)
             self.assertEqual(*alignments)
             if flavor == 'ld.lld':
                 q = self.linked(flavor, [obj], output='plain')
