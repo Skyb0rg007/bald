@@ -34,6 +34,45 @@ class WrapMetadata(Audit):
             r,_=self.link('ld.lld',[original,main],['--wrap=s2'],reference=reference)
             self.assertEqual(r.returncode,0,r.stderr)
 
+    def test_f655_weak_definition_preserves_independent_wrapper_demands(self):
+        for absolute in [False,True]:
+            definition='.set s2,17' if absolute else 's2: ret'
+            original=self.obj('weak-original','.weak s2\n'+definition+'\n')
+            main=self.obj('strong-original-reference','.globl _start\n_start: ret\n.data\n.quad s2\n')
+            direct=self.obj('direct-wrapper-reference','.data\n.quad __wrap_s2\n')
+            for forced in [[],['-u','s2'],['-u','__wrap_s2']]:
+                for direct_reference in [False,True]:
+                    objects=[original,main]+([direct] if direct_reference else [])
+                    for order in [objects,list(reversed(objects))]:
+                        statuses=[]
+                        for reference in [True,False]:
+                            result,_=self.link('ld.lld',order,['--wrap=s2',*forced],reference=reference)
+                            statuses.append(result.returncode==0)
+                            if result.returncode:
+                                self.assertIn(b'__wrap_s2',result.stderr)
+                        self.assertEqual(statuses[1],statuses[0],(absolute,forced,direct_reference))
+
+    def test_f655_explicit_wrapper_roots_keep_their_independent_demand(self):
+        original=self.obj('extern-weak-original','.weak s2\ns2: ret\n')
+        main=self.obj('extern-main','.globl _start\n_start: ret\n.data\n.quad s2\n')
+        script=self.root/'extern-wrapper.ld'
+        script.write_text('EXTERN(__wrap_s2)\n')
+        for flavor,flags in [('ld.lld',['-T',script]),('bald',['--require-defined=__wrap_s2'])]:
+            for order in [[original,main],[main,original]]:
+                for reference in [True,False]:
+                    result,_=self.link(flavor,order,['--wrap=s2',*flags],reference=reference)
+                    self.assertNotEqual(result.returncode,0)
+                    self.assertIn(b'__wrap_s2',result.stderr)
+
+    def test_f655_same_file_strong_definition_still_demands_wrapper(self):
+        original=self.obj('same-file-original','.globl s2,_start\ns2: ret\n_start: call s2\nret\n')
+        main=self.obj('same-file-other','.globl other\nother: ret\n')
+        for order in [[original,main],[main,original]]:
+            for reference in [True,False]:
+                result,_=self.link('ld.lld',order,['--wrap=s2'],reference=reference)
+                self.assertNotEqual(result.returncode,0)
+                self.assertIn(b'__wrap_s2',result.stderr)
+
     def test_f656_original_visibility_does_not_hide_wrapper(self):
         original=self.obj('original','.globl s1,__wrap_s1,_start\ns1: ret\n__wrap_s1: ret\n_start: jmp s1\n')
         hidden=self.obj('hidden','.data\n.hidden s1\n.quad s1\n')
