@@ -11,7 +11,6 @@ impl<'arg> LinkConfiguration<'_, 'arg> {
         }
     }
 }
-
 use anyhow::{Context, Result, bail};
 use bald_args_common::{Input, InputKind};
 use bald_args_defsym_order::append_assignments;
@@ -488,7 +487,6 @@ fn push_script_inputs<'arg>(
         });
     }
 }
-
 /// Read a version script and add it to the link's version text. Several of
 /// them accumulate — `--version-script` twice, or once beside a `VERSION`
 /// command in a linker script — because the grammar is a list of version
@@ -506,7 +504,6 @@ pub fn load_version_script(
     let bytes = std::fs::read(chroot(root, path))
         .with_context(|| format!("cannot read version script {path}"))?;
     *aux_hash = aux_hash.rotate_left(9) ^ fnv1a(&bytes);
-
     // Parsed here only to report a syntax error against the file it came
     // from; the accumulated text is parsed and validated as one script
     // later, so a node may inherit from another file's, as in ld and lld.
@@ -515,7 +512,6 @@ pub fn load_version_script(
     text_out.push(bytes);
     Ok(())
 }
-
 pub fn load_dynamic_list(
     aux_files: &mut Vec<PathBuf>,
     (root, lib_dirs): (Option<&Path>, &[PathBuf]),
@@ -524,7 +520,11 @@ pub fn load_dynamic_list(
     aux_hash: &mut u64,
     lld: bool,
 ) -> Result<()> {
-    let found = find_command_file(root, path, lib_dirs, aux_hash);
+    let found = if lld {
+        path.to_owned()
+    } else {
+        find_command_file(root, path, lib_dirs, aux_hash)
+    };
     let path = found.as_str();
     aux_files.push(path.into());
     let bytes = std::fs::read(chroot(root, path))

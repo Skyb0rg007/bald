@@ -72,6 +72,10 @@ fn run(
     }
     let timing_start = std::time::Instant::now();
     bald_bumpalloc::configure_one_shot_process();
+    // Run mode owns the raw child argv, including response-file-looking names.
+    let first = std::env::args_os().nth(1);
+    bald_run_wrapper::exec_if_requested(first.as_ref().and_then(|arg| arg.to_str()))
+        .map_err(|error| CliFailure::categorized(ErrorKind::Environment, error, 1))?;
     // The expanded command line is both parsed and hashed (keying the
     // null-link fast path).
     let arguments = bald_response::Arguments::load()?;
@@ -84,9 +88,6 @@ fn run(
         std::process::exit(0);
     }
 
-    // mold's `bald -run COMMAND...`: does not return when it runs.
-    bald_run_wrapper::exec_if_requested(argv.first().copied())
-        .map_err(|error| CliFailure::categorized(ErrorKind::Environment, error, 1))?;
     let wasm_program_name = arguments.program().is_some_and(|program| {
         matches!(
             std::path::Path::new(program)

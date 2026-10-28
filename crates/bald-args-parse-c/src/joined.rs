@@ -4,7 +4,6 @@ use super::{
     apply_linker_script, bail, load_dynamic_list, load_version_script, parse_hash_style,
     parse_section_address, push_defsym, set_build_id,
 };
-
 pub(super) struct State<'state, 'arg> {
     pub input: &'state mut InputState<'arg>,
     pub common: &'state mut CommonState,
@@ -14,7 +13,6 @@ pub(super) struct State<'state, 'arg> {
     pub macho: &'state mut MachoArgs,
     pub script: &'state mut ScriptState,
 }
-
 pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
     diagnostics: &bald_args_diagnostics::Diagnostics,
     arg: &str,
@@ -128,13 +126,16 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
             state.input.group(),
             diagnostics,
         )?,
-        // --compress-debug-sections[=zlib|zstd|none]. A bare flag means zlib,
-        // and zlib-gabi is GNU ld's name for the same SHF_COMPRESSED format.
+        // Both drivers accept a joined or separate compression algorithm;
+        // zlib-gabi is GNU ld's name for the same SHF_COMPRESSED format.
         // Refuse unsupported algorithms instead of silently changing the
         // requested output format to uncompressed sections.
-        "--compress-debug-sections" => state.elf_layout.compress_debug = DebugCompress::Zlib,
-        s if s.starts_with("--compress-debug-sections=") => {
-            state.elf_layout.compress_debug = match &s["--compress-debug-sections=".len()..] {
+        s if s == "--compress-debug-sections" || s.starts_with("--compress-debug-sections=") => {
+            let value = match s.strip_prefix("--compress-debug-sections=") {
+                Some(value) => value,
+                None => next(s)?,
+            };
+            state.elf_layout.compress_debug = match value {
                 "zlib" => DebugCompress::Zlib,
                 "zlib-gabi" if !state.common.lld => DebugCompress::Zlib,
                 "zstd" => DebugCompress::Zstd,
@@ -268,7 +269,6 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
     }
     Ok(true)
 }
-
 /// --subsystem <name>[:major[.minor]] selects the Windows PE subsystem and
 /// can set its optional-header version in one form.
 /// `default`: `-dT`, which ld reads only after the whole command line.
@@ -342,7 +342,6 @@ fn apply_script(state: &mut State<'_, '_>, path: &str, default: bool) -> Result<
     bald_args_defsym_order::implicit::record_script_counts(state.elf_dynamic, default);
     Ok(())
 }
-
 fn segment_address(layout: &mut ElfLayoutState, option: &str, addr: u64) {
     if option == "-Trodata-segment" {
         layout.control.rodata_segment = Some(addr);

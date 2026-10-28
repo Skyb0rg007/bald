@@ -1,5 +1,4 @@
 //! Input-section naming, filtering, and warning policy.
-
 use anyhow::Result;
 use bald_elf_abi::Shdr;
 use bald_elf_types::{
@@ -9,7 +8,6 @@ use bald_elf_types::{
 use bald_input_storage::LinkStorage;
 use bald_input_types::{ObjectFile, SectionId, incremental_slot_of};
 use bald_layout_types::LinkWarning;
-
 /// Suffix of decompressed `.zdebug_*` data. Callers retain the reconstructed
 /// `.debug_*` name in the link arena; this hot-loop predicate allocates nothing.
 #[inline(always)]
@@ -29,7 +27,6 @@ pub fn decompressed_debug_suffix<'link>(
 pub fn is_gnu_property_section(name: &[u8]) -> bool {
     name == b".note.gnu.property"
 }
-
 /// Build attributes merged for RISC-V, ARM, AArch64 and PowerPC.
 #[inline(always)]
 pub fn is_riscv_attributes_section(name: &[u8], machine: u16) -> bool {
@@ -39,19 +36,16 @@ pub fn is_riscv_attributes_section(name: &[u8], machine: u16) -> bool {
         || (name == b".gnu.attributes"
             && matches!(machine, bald_elf_types::EM_PPC | bald_elf_types::EM_PPC64))
 }
-
 #[inline(always)]
 pub fn is_eh_frame_section(name: &[u8]) -> bool {
     name == b".eh_frame" || (name.starts_with(b".eh_frame") && name.get(9) == Some(&b'.'))
 }
-
 /// --incremental: the padded slot a section of `size` bytes occupies, so a
 /// size-drifting edit can be patched in place (the rule and why it is
 /// quantized are `incremental_slot_of`'s).
 pub fn incremental_slot(size: u64) -> u64 {
     incremental_slot_of(size)
 }
-
 /// Which sections get incremental slack: executable PROGBITS whose OUTPUT
 /// name is .text (i.e. .text and .text.*). The name rule is load-bearing:
 /// it excludes .init/.fini (concatenated code fragments that FALL THROUGH
@@ -61,14 +55,12 @@ pub fn incremental_slot(size: u64) -> u64 {
 pub fn incremental_pad_eligible(sh_type: u32, sh_flags: u64, out_name: &[u8]) -> bool {
     sh_type == SHT_PROGBITS && sh_flags & SHF_EXECINSTR != 0 && out_name.starts_with(b".text")
 }
-
 /// `name` is `prefix` or `prefix.<suffix>`.
 #[inline(always)]
 fn section_prefix(name: &[u8], prefix: &[u8]) -> bool {
     name == prefix
         || (name.len() > prefix.len() && name.starts_with(prefix) && name[prefix.len()] == b'.')
 }
-
 /// Where a section goes, given the file it came from.
 ///
 /// Only `.ctors`/`.dtors` need to know: they fold into `.init_array` and
@@ -94,7 +86,6 @@ pub fn output_name_from<'link>(obj_name: &str, name: &'link [u8]) -> &'link [u8]
     }
     output_name(name)
 }
-
 /// crtbegin/crtend, whose `.ctors`/`.dtors` are list terminators rather than
 /// constructor pointers (ld's default script excludes exactly these). The
 /// relink probe asks too: renaming a file into or out of this set reroutes
@@ -102,9 +93,17 @@ pub fn output_name_from<'link>(obj_name: &str, name: &'link [u8]) -> &'link [u8]
 pub fn is_crt_list_file(obj_name: &str) -> bool {
     let base = obj_name.rsplit('/').next().unwrap_or(obj_name);
     let base = base.rsplit('(').next().unwrap_or(base);
-    base.starts_with("crtbegin") || base.starts_with("crtend")
+    let base = base.strip_suffix(')').unwrap_or(base);
+    let Some(stem) = base.strip_suffix(".o") else {
+        return false;
+    };
+    ["crtbegin", "crtend"].iter().any(|name| {
+        stem.ends_with(name)
+            || stem
+                .get(..stem.len().saturating_sub(1))
+                .is_some_and(|prefix| prefix.ends_with(name))
+    })
 }
-
 /// The section names GNU ld's built-in linker script places by name, taken
 /// from `ld --verbose`. Everything else is an ORPHAN — a section the script
 /// never mentions, which ld places by guessing from its flags.
