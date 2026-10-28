@@ -7,7 +7,6 @@ use bald_args_elf::{LinkArgs, OutputKind};
 use bald_elf_replace::{Changed, Options};
 use bald_elf_replace_object::Object;
 use bald_elf_replace_state::State;
-use bald_elf_types::SHF_TLS;
 use bald_fast_relink_plan::{FastRelinkMiss, FastVerdict, ForeignChanges, ForeignVerdict};
 use bald_input_cache_state::{CacheCommit, CacheRead};
 use bald_input_load::InputContext;
@@ -214,14 +213,6 @@ pub fn run(
             object: Object::parse(input.data)?,
             old: input.old,
         });
-    }
-    // Thread-local data stays where the full link put it; check before the
-    // costlier work.
-    let tls = |c: &Changed<'_>| {
-        (c.object.elf.sections.iter()).any(|s| s.flags & SHF_TLS != 0 && s.size != 0)
-    };
-    if changed.iter().any(tls) {
-        return Err("a changed object has thread-local data".into());
     }
     let shelf = bald_elf_replace_inputs::Shelf::new(
         loaded,

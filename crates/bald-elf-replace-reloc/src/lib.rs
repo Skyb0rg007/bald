@@ -2,9 +2,10 @@
 //! Unsupported forms decline the patch rather than approximate one.
 
 use bald_elf_types::{
-    R_X86_64_32, R_X86_64_32S, R_X86_64_64, R_X86_64_GOTPCREL, R_X86_64_GOTPCRELX, R_X86_64_NONE,
-    R_X86_64_PC32, R_X86_64_PC64, R_X86_64_PLT32, R_X86_64_REX_GOTPCRELX, R_X86_64_SIZE32,
-    R_X86_64_SIZE64,
+    R_X86_64_32, R_X86_64_32S, R_X86_64_64, R_X86_64_DTPOFF32, R_X86_64_DTPOFF64,
+    R_X86_64_GOTPCREL, R_X86_64_GOTPCRELX, R_X86_64_GOTTPOFF, R_X86_64_NONE, R_X86_64_PC32,
+    R_X86_64_PC64, R_X86_64_PLT32, R_X86_64_REX_GOTPCRELX, R_X86_64_SIZE32, R_X86_64_SIZE64,
+    R_X86_64_TLSGD, R_X86_64_TLSLD, R_X86_64_TPOFF32, R_X86_64_TPOFF64,
 };
 use bald_x86_got_relax::{GotUse, classify_gotpcrel};
 
@@ -40,6 +41,44 @@ pub struct Context {
     pub pie: bool,
     /// The link relaxes GOT loads of names it defines (`--relax`).
     pub relax: bool,
+    /// The thread pointer's address in the thread-local template, past its
+    /// aligned end, if the image has one.
+    pub tls_end: Option<u64>,
+}
+
+/// A thread-local access's offset from the thread pointer.
+fn tpoff(context: &Context, value: i64) -> Result<i64, String> {
+    let end = context
+        .tls_end
+        .ok_or("a thread-local access in an image without TLS")?;
+    Ok(value.wrapping_sub(end as i64))
+}
+
+fn tpoff32(value: i64) -> Result<u32, String> {
+    i32::try_from(value)
+        .map(|v| v as u32)
+        .map_err(|_| "a thread-local offset is out of range".into())
+}
+
+/// Rewrite `bytes[at - before..]` to `with`, if it held `was` there.
+fn rewrite(
+    section: &mut [u8],
+    at: usize,
+    before: usize,
+    was: &[u8],
+    with: &[u8],
+) -> Result<(), String> {
+    let start = at
+        .checked_sub(before)
+        .ok_or("a TLS access is outside its section")?;
+    let field = section
+        .get_mut(start..start + with.len())
+        .ok_or("a TLS access is outside its section")?;
+    if !field.starts_with(was) {
+        return Err("a thread-local access has an unknown code sequence".into());
+    }
+    field.copy_from_slice(with);
+    Ok(())
 }
 
 /// Whether this relocation reads a GOT slot once relaxation is decided.
@@ -230,6 +269,77 @@ pub fn apply(
             }
             Ok(None)
         }
+        // An executable's thread-locals are at fixed offsets from the
+        // thread pointer: every access becomes local-exec, as a full link
+        // relaxes it.
+        R_X86_64_TPOFF32 | R_X86_64_TPOFF64 | R_X86_64_DTPOFF32 | R_X86_64_DTPOFF64
+        | R_X86_64_GOTTPOFF | R_X86_64_TLSGD | R_X86_64_TLSLD
+            if target.import.is_some() || target.weak_undefined =>
+        {
+            Err("a thread-local access to a shared library's variable needs a full link".into())
+        }
+        R_X86_64_TPOFF32 | R_X86_64_DTPOFF32 => {
+            write32(
+                section,
+                at,
+                tpoff32(tpoff(context, s.wrapping_add(addend))?)?,
+            )?;
+            Ok(None)
+        }
+        R_X86_64_TPOFF64 | R_X86_64_DTPOFF64 => {
+            write64(section, at, tpoff(context, s.wrapping_add(addend))? as u64)?;
+            Ok(None)
+        }
+        R_X86_64_GOTTPOFF => {
+            // mov x@gottpoff(%rip),%reg or add x@gottpoff(%rip),%reg: the
+            // offset as an immediate.
+            let start = at
+                .checked_sub(3)
+                .ok_or("a TLS access is outside its section")?;
+            let [rex, opcode, modrm] = *section
+                .get(start..at)
+                .ok_or("a TLS access is outside its section")?
+            else {
+                return Err("a TLS access is outside its section".into());
+            };
+            if rex & 0xf0 != 0x40 || modrm & 0xc7 != 0x05 {
+                return Err("a thread-local access has an unknown code sequence".into());
+            }
+            let reg = (modrm >> 3) & 7;
+            let rex = 0x40 | (rex & 0x08) | ((rex >> 2) & 1);
+            let opcode = match opcode {
+                0x8b => 0xc7,
+                0x03 => 0x81,
+                _ => return Err("a thread-local access has an unknown code sequence".into()),
+            };
+            section[start..at].copy_from_slice(&[rex, opcode, 0xc0 | reg]);
+            let value = tpoff(context, s.wrapping_add(addend).wrapping_add(4))?;
+            write32(section, at, tpoff32(value)?)?;
+            Ok(None)
+        }
+        R_X86_64_TLSGD => {
+            // Its __tls_get_addr call is not applied: see
+            // `Object::applied_relocations_of`.
+            let value = tpoff32(tpoff(context, s.wrapping_add(addend).wrapping_add(4))?)?;
+            let mut local_exec = vec![0x64, 0x48, 0x8b, 0x04, 0x25, 0, 0, 0, 0, 0x48, 0x8d, 0x80];
+            local_exec.extend_from_slice(&value.to_le_bytes());
+            // data16 lea x@tlsgd(%rip),%rdi; data16 data16 rex.W call
+            let gd = section.get(at + 4..at + 8) == Some(&[0x66, 0x66, 0x48, 0xe8][..]);
+            if !gd {
+                return Err("a thread-local access has an unknown code sequence".into());
+            }
+            rewrite(section, at, 4, &[0x66, 0x48, 0x8d, 0x3d], &local_exec)?;
+            Ok(None)
+        }
+        R_X86_64_TLSLD => {
+            if section.get(at + 4) != Some(&0xe8) {
+                return Err("a thread-local access has an unknown code sequence".into());
+            }
+            // mov %fs:0,%rax, padded to the lea and call it replaces.
+            let local_exec = [0x66, 0x66, 0x66, 0x64, 0x48, 0x8b, 0x04, 0x25, 0, 0, 0, 0];
+            rewrite(section, at, 3, &[0x48, 0x8d, 0x3d], &local_exec)?;
+            Ok(None)
+        }
         other => Err(format!("relocation type {other} is not re-placed")),
     }
 }
@@ -248,6 +358,7 @@ mod tests {
             ..Target::default()
         };
         let context = Context {
+            tls_end: None,
             pie: true,
             relax: true,
         };
@@ -276,6 +387,7 @@ mod tests {
             ..Target::default()
         };
         let context = Context {
+            tls_end: None,
             pie: true,
             relax: true,
         };

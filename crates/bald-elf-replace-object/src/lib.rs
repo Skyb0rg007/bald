@@ -160,6 +160,26 @@ impl<'a> Object<'a> {
             .unwrap_or_default()
     }
 
+    /// The relocations against section `index` a patch applies: all but
+    /// the `__tls_get_addr` calls of general- and local-dynamic accesses,
+    /// which become local-exec in an executable and call nothing.
+    pub fn applied_relocations_of(&self, index: usize) -> Vec<Rela> {
+        let mut relocations = self.relocations_of(index);
+        let calls: Vec<u64> = (relocations.iter())
+            .filter_map(|r| match r.kind {
+                // data16 lea x@tlsgd(%rip),%rdi; data16 data16 rex.W call
+                bald_elf_types::R_X86_64_TLSGD => Some(r.offset + 8),
+                // lea x@tlsld(%rip),%rdi; call
+                bald_elf_types::R_X86_64_TLSLD => Some(r.offset + 5),
+                _ => None,
+            })
+            .collect();
+        if !calls.is_empty() {
+            relocations.retain(|r| !calls.contains(&r.offset));
+        }
+        relocations
+    }
+
     /// Whether section `index` is one a link places in memory.
     pub fn allocated(&self, index: usize) -> bool {
         self.elf

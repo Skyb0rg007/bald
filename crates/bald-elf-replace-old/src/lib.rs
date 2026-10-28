@@ -10,7 +10,7 @@ use bald_elf_replace_object::Object;
 use bald_elf_replace_plan::{Old, Pinned};
 use bald_elf_replace_state::State;
 use bald_elf_types::{
-    SHF_ALLOC, SHF_EXECINSTR, SHF_TLS, SHT_NOBITS, STB_GLOBAL, STT_FUNC, STT_SECTION,
+    SHF_ALLOC, SHF_EXECINSTR, SHF_TLS, SHT_NOBITS, STB_GLOBAL, STT_FUNC, STT_SECTION, STT_TLS,
 };
 use bald_fast_relink_plan::{ChangedInput, ForeignChanges};
 use bald_input_cache_format::Loaded;
@@ -146,9 +146,12 @@ pub fn from_cache(
             {
                 continue;
             }
-            let output = Symbol::read(symtab, slot.index() * SYMBOL_SIZE)
-                .ok_or("a symbol slot is out of range")?;
-            if output.in_section() && symbol.kind() != STT_SECTION {
+            let output = image.addressed(
+                Symbol::read(symtab, slot.index() * SYMBOL_SIZE)
+                    .ok_or("a symbol slot is out of range")?,
+            );
+            let tls = output.kind() == STT_TLS;
+            if (output.in_section() || tls) && symbol.kind() != STT_SECTION {
                 present.insert(section, output.value.wrapping_sub(symbol.value));
             }
         }
@@ -158,18 +161,25 @@ pub fn from_cache(
         if input.index() < entry.first_global as usize {
             continue;
         }
-        let symbol = Symbol::read(symtab, slot.index() * SYMBOL_SIZE)
-            .ok_or("a symbol slot is out of range")?;
-        if !symbol.in_section() {
+        let symbol = image.addressed(
+            Symbol::read(symtab, slot.index() * SYMBOL_SIZE)
+                .ok_or("a symbol slot is out of range")?,
+        );
+        // A thread-local symbol's section index says nothing; its value,
+        // made an address, does.
+        let tls = (image.tls).filter(|_| symbol.kind() == STT_TLS);
+        if !symbol.in_section() && tls.is_none() {
             continue;
         }
         let name = string(strtab, symbol.name).ok_or("a symbol's name is malformed")?;
         // Zero-filled data has no bytes in the file: the cache records no
         // placement, and the symbol gives it.
-        let output = image.elf.sections.get(symbol.shndx as usize);
-        if output.is_some_and(|s| s.kind == SHT_NOBITS && s.flags & SHF_TLS == 0)
-            && symbol.binding() == STB_GLOBAL
-        {
+        let zeroed = match tls {
+            Some(tls) => symbol.value >= tls.initialized,
+            None => (image.elf.sections.get(symbol.shndx as usize))
+                .is_some_and(|s| s.kind == SHT_NOBITS && s.flags & SHF_TLS == 0),
+        };
+        if zeroed && symbol.binding() == STB_GLOBAL {
             old.ranges.push((symbol.value, symbol.size.max(1), false));
         }
         // A slot names the definition the name resolved to, which can be

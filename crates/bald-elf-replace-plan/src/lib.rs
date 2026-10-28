@@ -565,7 +565,7 @@ fn liveness(
         let mut grew = false;
         for (k, (object, _)) in objects.iter().enumerate() {
             for section in (0..object.elf.sections.len()).filter(|&i| lives[k].0[i]) {
-                for rela in object.relocations_of(section) {
+                for rela in object.applied_relocations_of(section) {
                     let index = rela.sym as usize;
                     let Some(symbol) = object.symbols.get(index) else {
                         continue;
@@ -620,7 +620,20 @@ fn lay_out(
         }
         let section = object.elf.sections[i];
         if section.flags & SHF_TLS != 0 {
-            return Err("a changed object's thread-local data is not re-placed".into());
+            if old.present.is_some() {
+                return Err("an unchanged object's thread-local data would be added".into());
+            }
+            let pins: Vec<(u64, u64, u64)> = (pinned_in[i].iter())
+                .map(|&(v, p)| (v, p.address, p.room))
+                .collect();
+            address[i] = Some(bald_elf_replace_tls::place(
+                object,
+                i,
+                &old.ranges,
+                &pins,
+                image,
+            )?);
+            continue;
         }
         let name = object.section_name(i);
         let identifier = !name.is_empty()

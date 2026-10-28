@@ -2285,6 +2285,7 @@ dependencies = [
  "bald-elf-replace-object",
  "bald-elf-replace-reloc",
  "bald-elf-replace-spans",
+ "bald-elf-replace-tls",
  "bald-elf-types",
  "rustc-hash",
 ]
@@ -2345,6 +2346,15 @@ version = "1.0.0"
 [[package]]
 name = "bald-elf-replace-state"
 version = "1.0.0"
+
+[[package]]
+name = "bald-elf-replace-tls"
+version = "1.0.0"
+dependencies = [
+ "bald-elf-replace-image",
+ "bald-elf-replace-object",
+ "bald-elf-types",
+]
 
 [[package]]
 name = "bald-elf-replan"

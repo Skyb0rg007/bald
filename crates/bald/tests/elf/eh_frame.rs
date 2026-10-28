@@ -570,3 +570,31 @@ fn a_note_section_of_its_own_name_preserves_the_script_input_order() {
         b"\x04\0\0\0\x14\0\0\0\x03\0\0\0GNU\0"
     );
 }
+
+/// clang types `.eh_frame` `SHT_X86_64_UNWIND`; gcc's startup files type it
+/// `SHT_PROGBITS`. Both are one output section.
+#[test]
+fn clang_unwind_sections_join_gcc_ones() {
+    if !x86_64_host() {
+        return;
+    }
+    let t = TestDir::new();
+    let source = t.path("a.c");
+    std::fs::write(&source, "int main(void) { return 7; }\n").unwrap();
+    let object = t.path("a.o");
+    let mut clang = Command::new("clang");
+    clang.args(["-c", "-fasynchronous-unwind-tables", "-o"]);
+    if clang.arg(&object).arg(&source).output().is_err() {
+        return;
+    }
+    assert!(readelf_stdout(&["-SW"], &object).contains("X86_64_UNWIND"));
+    let mut link = driver(&t, "cc");
+    let out = link
+        .arg("-o")
+        .arg(t.path("out"))
+        .arg(&object)
+        .output()
+        .unwrap();
+    assert_success(&out);
+    assert_eq!(run(&t.path("out")).status.code(), Some(7));
+}

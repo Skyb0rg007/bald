@@ -11,7 +11,7 @@ use bald_elf_types::{
 };
 use rustc_hash::FxHashMap;
 pub fn resolve(
-    _image: &Image<'_>,
+    image: &Image<'_>,
     objects: &[(&Object<'_>, &crate::Old)],
     image_globals: &FxHashMap<Vec<u8>, Symbol>,
     imports: &FxHashMap<Vec<u8>, Import>,
@@ -22,6 +22,7 @@ pub fn resolve(
     let context = Context {
         pie: options.pie,
         relax: options.relax,
+        tls_end: image.tls.map(|tls| tls.end),
     };
     // Shared across objects: one stub and one slot per import or name.
     let mut stubs: FxHashMap<Vec<u8>, u64> = FxHashMap::default();
@@ -32,7 +33,7 @@ pub fn resolve(
         let mut used: Vec<(usize, Vec<bald_elf_replace_elf::Rela>)> =
             (0..object.elf.sections.len())
                 .filter(|&i| laid.live[i])
-                .map(|i| (i, object.relocations_of(i)))
+                .map(|i| (i, object.applied_relocations_of(i)))
                 .collect();
         if let (Some(eh), Some(section)) = (&laid.eh, laid.eh_section) {
             used.push((section, eh.relocations.clone()));
