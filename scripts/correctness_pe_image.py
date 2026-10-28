@@ -81,8 +81,8 @@ class Pe:
                 kind, site = entry >> 12, page + (entry & 4095)
                 if not kind:
                     continue
-                assert kind in (3, 10), kind
-                width = 8 if kind == 10 else 4
+                assert kind in (2, 3, 10), kind
+                width = 8 if kind == 10 else 2 if kind == 2 else 4
                 value = (self.integer(site, width) + delta) % (1 << (8*width))
                 self.memory[site:site+width] = value.to_bytes(width, 'little')
                 sites.append(site)

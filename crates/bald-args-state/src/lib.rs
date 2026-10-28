@@ -304,13 +304,12 @@ pub struct ElfLayoutState {
     pub content: ContentOptions,
     pub control: bald_layout_control::LayoutControl,
 }
-
 pub struct ElfLinkState {
     pub retain_symbols: Option<Vec<Vec<u8>>>,
     pub undef_action: UndefAction,
+    pub noinhibit_exec: bool,
     pub allow_shlib_undefined: bool,
-    /// The last option deciding shared libraries' references asked for
-    /// them to be reported, which a shared output then does too.
+    /// The final shlib-reference option requested reporting, even in shared output.
     pub report_shlib_undefined: bool,
     pub just_symbols: Vec<String>,
     pub just_symbol_positions: Vec<usize>,
@@ -822,6 +821,7 @@ impl Default for ElfLinkState {
         Self {
             retain_symbols: None,
             undef_action: UndefAction::default(),
+            noinhibit_exec: false,
             allow_shlib_undefined: false,
             report_shlib_undefined: false,
             just_symbols: Vec::new(),

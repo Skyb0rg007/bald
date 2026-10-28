@@ -9980,6 +9980,7 @@ dependencies = [
  "bald-pe-section-order",
  "bald-pe-write-link",
  "bald-pe-write-plan",
+ "bald-pe-write-symbols",
  "bald-pe-write-types",
  "bald-rayon",
  "bald-relink-reuse",
@@ -10286,7 +10287,11 @@ dependencies = [
 name = "bald-pe-gnu-reach"
 version = "1.0.0"
 dependencies = [
+ "anyhow",
+ "bald-coff",
  "bald-coff-types",
+ "bald-pe-write-plan",
+ "bald-pe-write-types",
 ]
 
 [[package]]
@@ -11736,6 +11741,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-pe-symbol-declarations"
+version = "1.0.0"
+dependencies = [
+ "bald-coff",
+ "bald-coff-types",
+ "bald-pe-names",
+ "bald-pe-write-plan",
+ "bald-rayon",
+ "rustc-hash",
+]
+
+[[package]]
 name = "bald-pe-symbol-events"
 version = "1.0.0"
 dependencies = [
@@ -11974,6 +11991,7 @@ dependencies = [
  "bald-pe-import",
  "bald-pe-names",
  "bald-pe-section-plan",
+ "bald-pe-symbol-declarations",
  "bald-pe-weak",
  "bald-pe-write-plan",
  "bald-pe-write-types",

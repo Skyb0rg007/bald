@@ -25,7 +25,6 @@ pub fn subsystem(value: &str) -> Result<Subsystem> {
             | "native"
             | "posix"
             | "windows"
-            | "windowsce"
             | "xbox"
     ) {
         bail!("unknown subsystem: {name}");

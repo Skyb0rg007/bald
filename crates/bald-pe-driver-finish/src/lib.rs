@@ -36,6 +36,7 @@ pub fn finish<'link>(
         shared: dll,
         mut image_base,
         allow_multiple_definition,
+        noinhibit_exec,
         gc_sections,
         icf,
         incremental,
@@ -186,6 +187,7 @@ pub fn finish<'link>(
         );
     }
     let mut warnings = load_warnings;
+    lld_options::option_warnings(&objects, pe_args, &mut warnings);
     let resource_data = resources::build(
         &resource_paths,
         &mut objects,
@@ -279,7 +281,7 @@ pub fn finish<'link>(
     let mut opts = PeOptions {
         replan: bald_relink_reuse::Session::open_derived(input_context.cache_read(), "pe"),
         auto_import,
-        ignore_local_imports: pe_args.ignore_local_imports,
+        ignore_local_imports: pe_args.ignore_local_imports(),
         runtime_pseudo_reloc: pe_args.runtime_pseudo_reloc,
         auto_import_symbols: auto_import_names,
         incremental,
@@ -378,7 +380,7 @@ pub fn finish<'link>(
         repro: pe_args.repro,
         function_pad_min,
         dependent_load_flags: pe_args.dependent_load_flags,
-        force_unresolved: pe_args.force_unresolved,
+        force_unresolved: pe_args.force_unresolved || noinhibit_exec,
         force_multiple: pe_args.force_multiple,
         duplicate_weak: (pe_args.lld_link
             && !pe_args.allow_duplicate_weak.unwrap_or(pe_args.lld_mingw))
@@ -401,6 +403,7 @@ pub fn finish<'link>(
         safe_seh: i386 && pe_args.lld_link && pe_args.safe_seh.unwrap_or(!pe_args.lld_mingw),
         gnu_symbols: !pe_args.lld_link && !ld_lld,
         gnu_ld: !pe_args.lld_link && !ld_lld,
+        mingw_driver: !pe_args.lld_link,
         // MinGW's PDB replaces the COFF symtab unless -S requests it too.
         // GNU ld's unless `-s`; lld-link's with /DEBUG:DWARF or SYMTAB.
         coff_symbols: if pe_args.lld_link {
@@ -515,7 +518,10 @@ pub fn finish<'link>(
         &pe_args.order,
         i386,
         pe_args.lld_mingw,
-    ) {
+    )
+    .into_iter()
+    .filter(|_| !pe_args.ignore_missing_order())
+    {
         warnings.push(format!("/order: missing symbol: {name} [LNK4037]"));
     }
     // Conventional suffixes guarantee distinct final path components even on
@@ -614,6 +620,7 @@ pub fn finish<'link>(
     let warnings: Vec<String> = warnings
         .into_iter()
         .chain(linked.warnings.clone())
+        .filter(|warning| !pe_args.ignore_missing_debug() || !warning.contains("[LNK4099]"))
         .collect();
     for warning in &warnings {
         diagnostics.warn(format_args!("{warning}"));

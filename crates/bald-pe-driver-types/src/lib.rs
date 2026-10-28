@@ -76,6 +76,7 @@ pub struct LinkRequest<'view, 'arg> {
     pub shared: bool,
     pub image_base: Option<u64>,
     pub allow_multiple_definition: bool,
+    pub noinhibit_exec: bool,
     pub gc_sections: bool,
     pub icf: IcfMode,
     pub incremental: bool,

@@ -18,7 +18,6 @@ use bald_pe_write_sections::plan_with_security_timed as plan_sections;
 use bald_pe_write_symbols::{imports, symbols};
 use bald_pe_write_types::{OutputSectionId, RelocationSite};
 use rustc_hash::{FxHashMap, FxHashSet};
-
 #[derive(Clone, Copy)]
 pub struct MergedSection {
     pub target: OutputSectionId,
@@ -118,7 +117,6 @@ impl Prepared<'_> {
             .map_or(out, |merged| merged.target)
     }
 }
-
 #[derive(Clone, Copy)]
 pub struct PrepareOptions<'a> {
     pub reuse: Option<&'a bald_relink_reuse::Session>,
@@ -136,6 +134,7 @@ pub struct PrepareOptions<'a> {
     pub one_hop_alternates: bool,
     /// GNU ld's PE personality, rather than either LLD frontend.
     pub gnu_ld: bool,
+    pub mingw_driver: bool,
     pub safe_seh: bool,
     /// Duplicate weak definitions: error, or warning under `/FORCE:MULTIPLE`.
     pub duplicate_weak: Option<bool>,
@@ -265,6 +264,7 @@ pub fn prepare_timed<'a>(
         one_hop,
         opts.exports.stdcall,
         !opts.gnu_ld && opts.duplicate_weak.is_none(),
+        opts.mingw_driver,
     )?;
     if let Some(warn) = opts.duplicate_weak {
         sections

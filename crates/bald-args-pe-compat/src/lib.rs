@@ -344,6 +344,47 @@ pub fn save_temps(value: Option<&str>, pe: &mut PeArgs) -> Result<()> {
     Ok(())
 }
 
+/// Joined options whose empty argument is accepted by lld-link.
+pub fn empty_joined(key: &str, state: &mut ParseState<'_>) -> bool {
+    match key.to_ascii_lowercase().as_str() {
+        "libpath" => state.input.lib_dirs.push(".".into()),
+        "implib" => state.pe.out_implib = None,
+        "pdbaltpath" => state.pe.pdb_alt_path = Some(String::new()),
+        "pdbsourcepath" => state.pe.pdb_source_path = None,
+        "manifestfile" => state.pe.manifest_file = None,
+        "print-symbol-order" => state.pe.print_symbol_order = None,
+        "lldltocache" => state.pe.lto_cache = None,
+        "pdbpagesize" => state.pe.pdb_page_size = None,
+        "linkrepro" => state.common.reproduce = None,
+        "dwodir" => state.pe.lto_tuning.dwo_dir = None,
+        "manifestuac" => state
+            .pe
+            .set_manifest_uac("")
+            .expect("empty UAC resets defaults"),
+        "defaultlib" | "natvis" | "ignore" | "wholearchive" | "manifestdependency"
+        | "discard-section" | "exclude-symbols" | "includeoptional" | "includeglob"
+        | "pdbstripped" | "lto-obj-path" | "pdbstream" | "defarm64native" | "wrap" => {}
+        _ => return false,
+    }
+    true
+}
+
+pub fn incremental_ref_warning(state: &ParseState<'_>, explicit_ref: bool) -> bool {
+    state.pe.lld_link
+        && state.elf_link.incremental
+        && if explicit_ref {
+            state.elf_layout.gc_sections
+        } else {
+            !state.pe.debug_keep_sections
+        }
+}
+
+/// Last-wins SDK path options use an empty joined value to cancel an earlier one.
+pub fn joined_path(value: Option<&str>, arg: &str) -> Result<Option<String>> {
+    let value = value.ok_or_else(|| anyhow::anyhow!("{arg} requires a value"))?;
+    Ok((!value.is_empty()).then(|| value.to_owned()))
+}
+
 #[cfg(test)]
 mod tests {
     use super::{cache_policy, ignored};
