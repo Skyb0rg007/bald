@@ -8,6 +8,7 @@ use rustc_hash::FxHashMap;
 
 /// Build IDs describe the output that generated them. Only GNU partial
 /// links retain input IDs, even when a script explicitly claims the section.
+#[inline(always)]
 pub fn discard_build_id(object: &ObjectFile<'_>, index: usize, gnu_partial: bool) -> bool {
     !gnu_partial
         && object.sections[index].sh_type == SHT_NOTE

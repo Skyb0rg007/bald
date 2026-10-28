@@ -917,7 +917,7 @@ fn pack_section<'link>(
 }
 
 /// Do not silently erase NUMA placement requirements from GNU inputs.
-#[inline]
+#[inline(always)]
 pub fn check_mbind(obj: &ObjectFile<'_>, index: usize, lld: bool) -> Result<()> {
     if !lld && obj.sections[index].sh_flags & 0x0100_0000 != 0 {
         anyhow::bail!(

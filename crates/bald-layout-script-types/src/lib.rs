@@ -1,12 +1,11 @@
 //! Linker-script replay and rebuilt EH-frame data structures.
-use bald_gnu_section_policy::array_type;
-
 use bald_elf_types::{
     SHF_ALLOC, SHF_EXCLUDE, SHF_EXECINSTR, SHF_GROUP, SHF_TLS, SHF_WRITE, SHT_NOTE, SHT_PROGBITS,
 };
+use bald_gnu_section_policy::array_type;
 use bald_input_types::InputSectionId;
 use bald_layout_merge_types::{OutputSection, OutputSectionId};
-use bald_layout_section_init::{compatibility, empty_section};
+use bald_layout_section_init::{compatibility, compatible, empty_section};
 use bald_script_expr::{AssignId, DataCommandId};
 use rustc_hash::FxHashMap;
 
@@ -493,10 +492,16 @@ impl OutSecs {
         // Ordinary tables favor read-only hits; wide tables amortize entries.
         if self.by_name.len() < 256
             && let Some(&index) = self.by_name.get(name)
-            && (self.secs[index].sh_type == SHT_NOTE) == (sh_type == SHT_NOTE)
-            && (lld
-                || compatibility(self.secs[index].flags, self.secs[index].sh_type)
-                    == compatibility(flags, sh_type))
+            && if lld {
+                (self.secs[index].sh_type == SHT_NOTE) == (sh_type == SHT_NOTE)
+            } else {
+                compatible(
+                    self.secs[index].flags,
+                    self.secs[index].sh_type,
+                    flags,
+                    sh_type,
+                )
+            }
         {
             return index;
         }
@@ -520,8 +525,12 @@ impl OutSecs {
             }
         };
         if !lld
-            && compatibility(self.secs[index].flags, self.secs[index].sh_type)
-                != compatibility(flags, sh_type)
+            && !compatible(
+                self.secs[index].flags,
+                self.secs[index].sh_type,
+                flags,
+                sh_type,
+            )
         {
             return self.orphan_class(name, flags, sh_type);
         }

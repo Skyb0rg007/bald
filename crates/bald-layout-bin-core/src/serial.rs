@@ -222,20 +222,22 @@ pub(super) fn bin<'link, const COMMON: bool>(
                 name = into;
                 rank = ContribRank::named(r)?;
             }
-            let init_name = bald_layout_bin_names::orphan_output_name(
-                obj.name,
-                in_name,
-                false,
-                opts.mode.lld(),
-            );
-            if matches!(init_name, b".init_array" | b".fini_array")
-                || opts.mode.lld() && matches!(init_name, b".ctors" | b".dtors")
-            {
-                // The number in `.init_array.00101` is a later link's sort
-                // key, so `-r` keeps each priority section distinct, as GNU
-                // ld does. Only the final link collapses them, or a `-r`
-                // asked to merge by name, whose merged array is sorted here.
-                if (!relocatable || opts.relocatable_merge_sections) && script.is_none() {
+            if (!relocatable || opts.relocatable_merge_sections) && script.is_none() {
+                // Ordinary final-link naming already resolved constructor
+                // aliases; partial merging can choose a record-class name.
+                let init_name = if !relocatable {
+                    name
+                } else {
+                    bald_layout_bin_names::orphan_output_name(
+                        obj.name,
+                        in_name,
+                        false,
+                        opts.mode.lld(),
+                    )
+                };
+                if matches!(init_name, b".init_array" | b".fini_array")
+                    || opts.mode.lld() && matches!(init_name, b".ctors" | b".dtors")
+                {
                     priority_inputs.push(InputSectionId::from_usize_unchecked(file_idx, shndx));
                 }
             }
