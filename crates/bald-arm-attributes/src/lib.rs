@@ -21,8 +21,10 @@ const TAG_CPU_NAME: u64 = 5;
 const TAG_CPU_ARCH: u64 = 6;
 const TAG_CPU_ARCH_PROFILE: u64 = 7;
 const TAG_FP_ARCH: u64 = 10;
-const TAG_ABI_PCS_RW_DATA: u64 = 14;
-const TAG_ABI_PCS_RO_DATA: u64 = 15;
+const TAG_ABI_PCS_R9_USE: u64 = 14;
+const TAG_ABI_PCS_RW_DATA: u64 = 15;
+const TAG_ABI_PCS_RO_DATA: u64 = 16;
+const ORDER_021: [u64; 3] = [17, 20, 24];
 const TAG_ABI_PCS_WCHAR_T: u64 = 18;
 const TAG_ABI_FP_NUMBER_MODEL: u64 = 23;
 const TAG_ABI_ALIGN_PRESERVED: u64 = 25;
@@ -84,6 +86,7 @@ fn merge_arch(a: u64, b: u64) -> Option<u64> {
             .filter(|&v| v != X)
             .map(u64::from),
         21 if low < 18 => V8_1M_WITH.contains(&low).then_some(21),
+        23 => (low >= 2 && !matches!(low, 15 | 18..=20)).then_some(low),
         _ => Some(high),
     }
 }
@@ -167,7 +170,18 @@ fn merge(
     first_input: bool,
 ) -> Result<()> {
     let first = out.is_empty();
-    let (was, theirs) = (int(out, TAG_CPU_ARCH), int(&input, TAG_CPU_ARCH));
+    let declared_arch = |attrs: &BTreeMap<u64, Value>| {
+        let arch = int(attrs, TAG_CPU_ARCH);
+        match attrs.get(&TAG_ALSO_COMPATIBLE_WITH) {
+            Some(Value::Str(pair))
+                if (arch == 2 && pair == &[6, 11]) || (arch == 11 && pair == &[6, 2]) =>
+            {
+                23
+            }
+            _ => arch,
+        }
+    };
+    let (was, theirs) = (declared_arch(out), declared_arch(&input));
     let arch = if first {
         theirs
     } else {
@@ -178,6 +192,18 @@ fn merge(
                 arch_name(theirs)
             )
         })?
+    };
+    let (r9_out, r9_in) = (
+        int(out, TAG_ABI_PCS_R9_USE),
+        int(&input, TAG_ABI_PCS_R9_USE),
+    );
+    if !first_input && r9_out != r9_in && r9_out != 3 && r9_in != 3 {
+        bail!("{name}: conflicting use of R9");
+    }
+    let r9 = if first_input || r9_out == 3 {
+        r9_in
+    } else {
+        r9_out
     };
     let profile = int(&input, TAG_CPU_ARCH_PROFILE);
     let profile = if first {
@@ -243,13 +269,28 @@ fn merge(
                     out.insert(tag, value);
                 }
             }
-            (TAG_CPU_ARCH | TAG_CPU_ARCH_PROFILE, _) => {}
+            (TAG_CPU_ARCH | TAG_CPU_ARCH_PROFILE | TAG_ABI_PCS_R9_USE, _) => {}
+            (TAG_ALSO_COMPATIBLE_WITH, _) if !first => {}
             (TAG_FP_ARCH, Value::Int(v)) => {
                 out.insert(tag, Value::Int(merge_fp_arch(int(out, tag), v)));
             }
             (TAG_ABI_PCS_WCHAR_T | TAG_ABI_ENUM_SIZE, value) => {
                 if int(out, tag) == 0 {
                     out.insert(tag, value);
+                }
+            }
+            (tag, Value::Int(v)) if ORDER_021.contains(&tag) => {
+                let rank = |v| {
+                    if v == 1 {
+                        2
+                    } else if v == 2 {
+                        1
+                    } else {
+                        v
+                    }
+                };
+                if rank(v) > rank(int(out, tag)) {
+                    out.insert(tag, Value::Int(v));
                 }
             }
             (_, Value::Int(v)) => {
@@ -262,7 +303,16 @@ fn merge(
             }
         }
     }
-    for (tag, v) in [(TAG_CPU_ARCH, arch), (TAG_CPU_ARCH_PROFILE, profile)] {
+    if arch == 23 {
+        out.insert(TAG_ALSO_COMPATIBLE_WITH, Value::Str(vec![6, 11]));
+    } else if !first {
+        out.remove(&TAG_ALSO_COMPATIBLE_WITH);
+    }
+    for (tag, v) in [
+        (TAG_CPU_ARCH, if arch == 23 { 2 } else { arch }),
+        (TAG_CPU_ARCH_PROFILE, profile),
+        (TAG_ABI_PCS_R9_USE, r9),
+    ] {
         if v == 0 {
             out.remove(&tag);
         } else {
@@ -515,5 +565,60 @@ mod tests {
     fn non_fp_input_keeps_compatible_vfp_args() {
         let out = merged(&[&[(23, 3), (28, 3)], &[(6, 10)], &[(23, 3), (28, 1)]]).unwrap();
         assert_eq!(int(&out, TAG_ABI_VFP_ARGS), VFP_ARGS_VFP);
+    }
+}
+
+#[cfg(test)]
+mod merge_regressions {
+    use super::*;
+
+    fn attrs(pairs: &[(u64, u64)]) -> BTreeMap<u64, Value> {
+        pairs.iter().map(|&(k, v)| (k, Value::Int(v))).collect()
+    }
+
+    #[test]
+    fn addressing_tags_use_abi_numbers_and_strength_order() {
+        for (a, b) in [(1, 2), (2, 1), (0, 1), (1, 0)] {
+            let mut out = attrs(&[(14, 3), (15, a), (16, a), (17, a), (20, a), (24, a)]);
+            merge(
+                &mut out,
+                attrs(&[(14, 3), (15, b), (16, b), (17, b), (20, b), (24, b)]),
+                "second",
+                false,
+            )
+            .unwrap();
+            for tag in [15, 16] {
+                assert_eq!(int(&out, tag), a.min(b));
+            }
+            for tag in [17, 20, 24] {
+                assert_eq!(int(&out, tag), 1);
+            }
+        }
+        let mut out = attrs(&[(14, 1)]);
+        assert!(
+            merge(&mut out, attrs(&[(14, 2)]), "second", false)
+                .unwrap_err()
+                .to_string()
+                .contains("conflicting use of R9")
+        );
+        let mut out = attrs(&[(14, 3)]);
+        merge(&mut out, attrs(&[(14, 2)]), "second", false).unwrap();
+        assert_eq!(int(&out, 14), 2);
+    }
+
+    #[test]
+    fn shared_v4t_v6m_compatibility_survives_in_both_orders() {
+        let mut a = attrs(&[(6, 2)]);
+        a.insert(65, Value::Str(vec![6, 11]));
+        let mut b = attrs(&[(6, 11)]);
+        b.insert(65, Value::Str(vec![6, 2]));
+        for (mut out, input) in [(a.clone(), b.clone()), (b.clone(), a.clone())] {
+            merge(&mut out, input, "second", false).unwrap();
+            assert_eq!(int(&out, 6), 2);
+            assert_eq!(out.get(&65), Some(&Value::Str(vec![6, 11])));
+            merge(&mut out, attrs(&[(6, 11)]), "third", false).unwrap();
+            assert_eq!(int(&out, 6), 11);
+            assert!(!out.contains_key(&65));
+        }
     }
 }

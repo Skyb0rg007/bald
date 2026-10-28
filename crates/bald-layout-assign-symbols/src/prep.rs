@@ -160,14 +160,18 @@ pub fn prepare_globals(request: GlobalPrepRequest<'_, '_>) -> GlobalPrep {
     let end_of = |s: &&OutputSection| s.addr + s.size;
     let image_end = image.last().map_or(vaddr, end_of);
     // The last initialized section, ahead of the trailing NOBITS run.
-    let file_backed_end = image.iter().rfind(|s| !s.is_nobits()).map_or(base, end_of);
+    let ordinary = |s: &&OutputSection| arch != Arch::X86_64 || s.flags & (1 << 28) == 0;
+    let file_backed_end = image
+        .iter()
+        .rfind(|s| !s.is_nobits() && ordinary(s))
+        .map_or(base, end_of);
     let bss_start = by_name
         .get(b".bss".as_slice())
         .map(|section| outsecs[*section].addr)
         .unwrap_or(file_backed_end);
     // End of the executable region, for the traditional etext/_etext/__etext:
     // the last of the first run of code sections.
-    let is_exec = |s: &&OutputSection| s.flags & SHF_EXECINSTR != 0;
+    let is_exec = |s: &&OutputSection| s.flags & SHF_EXECINSTR != 0 && ordinary(s);
     let exec_end = image
         .iter()
         .skip_while(|s| !is_exec(s))
@@ -183,7 +187,7 @@ pub fn prepare_globals(request: GlobalPrepRequest<'_, '_>) -> GlobalPrep {
                     .map(OutputSectionId::from_usize_unchecked)
             })
         };
-        let file = image.iter().rfind(|s| !s.is_nobits());
+        let file = image.iter().rfind(|s| !s.is_nobits() && ordinary(s));
         [
             owner(image.last()),
             owner(file),

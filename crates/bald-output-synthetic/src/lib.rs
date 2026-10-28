@@ -577,18 +577,9 @@ fn write_notes(out: &mut [u8], layout: NoteLayout<'_>, own: &[(OutputSectionId, 
         out[o + 12..o + 16].copy_from_slice(b"GNU\0");
         let mut p = o + 16;
         for property in properties.value {
-            write32(out, p, property.kind);
-            write32(out, p + 4, property.size);
-            if property.size == 8 && big {
-                write32(out, p + 8, property.upper);
-                write32(out, p + 12, property.value);
-            } else if property.size != 0 {
-                write32(out, p + 8, property.value);
-                if property.size == 8 {
-                    write32(out, p + 12, property.upper);
-                }
-            }
-            p += property.encoded_size(layout.arch.is_32bit()) as usize;
+            let size = property.encoded_size(layout.arch.is_32bit()) as usize;
+            property.encode_into(&mut out[p..p + size], big);
+            p += size;
         }
     }
     if let Some(attributes) = layout.riscv_attributes

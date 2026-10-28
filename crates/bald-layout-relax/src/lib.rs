@@ -51,13 +51,27 @@ fn padding_error(name: &str, offset: u64, reason: &str) -> anyhow::Error {
     anyhow!("{name}: R_RISCV_ALIGN at {offset:#x} has {reason} padding")
 }
 
-fn pcrel_low_label(rela: &Rela, symbols: &[Sym], shndx: usize) -> Option<u64> {
+fn pcrel_low_label(
+    rela: &Rela,
+    (symbols, extended): (&[Sym], &[u32]),
+    shndx: usize,
+) -> Option<u64> {
     if !matches!(rela.rtype(), R_RISCV_PCREL_LO12_I | R_RISCV_PCREL_LO12_S) {
         return None;
     }
     symbols
         .get(rela.sym() as usize)
-        .filter(|label| label.st_shndx as usize == shndx)
+        .filter(|label| {
+            let index = if label.st_shndx == bald_elf_types::SHN_XINDEX {
+                extended
+                    .get(rela.sym() as usize)
+                    .copied()
+                    .map(|index| index as usize)
+            } else {
+                Some(label.st_shndx as usize)
+            };
+            index == Some(shndx)
+        })
         .map(|label| label.st_value)
 }
 
@@ -160,7 +174,7 @@ impl<T: Copy> LabelIndex<T> {
 }
 
 impl PcRelPairs {
-    fn new(relas: &Relocations<'_>, symbols: &[Sym], shndx: usize) -> Self {
+    fn new(relas: &Relocations<'_>, symbols: (&[Sym], &[u32]), shndx: usize) -> Self {
         let mut lows = 0usize;
         let mut first = u64::MAX;
         let mut last = 0u64;
@@ -218,7 +232,7 @@ impl PcRelPairs {
 // retain the indexed lookup to avoid quadratic scans.
 fn collect_pcrel_rebases(
     relas: &Relocations<'_>,
-    symbols: &[Sym],
+    symbols: (&[Sym], &[u32]),
     shndx: usize,
     offset: u64,
     cache: &mut Option<PcRelPairs>,
@@ -644,8 +658,8 @@ impl Section<'_, '_, '_> {
         let values = layout.values[self.file_idx];
         let gp = self.gp;
         let mut pairs = None;
-        // Relocations arrive sorted by offset from the assembler; process
-        // them in that order so `deleted` reflects everything earlier.
+        let mut sorted = Vec::new();
+        let relas = &relas.in_offset_order(&mut sorted);
         let mut dels: Vec<(u32, u32)> = Vec::new();
         // Low parts whose base register relaxation changed, with the
         // register: gp (x3) or tp (x4).
@@ -733,7 +747,6 @@ impl Section<'_, '_, '_> {
                 }
                 // An absolute `lui`/`%lo` pair whose symbol sits in the
                 // small-data window: the high part goes, and every low part
-                // for that symbol names gp instead.
                 R_RISCV_HI20 if gp_ok(rela.sym()) => {
                     dels.push((off as u32, 4));
                     deleted += 4;
@@ -741,22 +754,15 @@ impl Section<'_, '_, '_> {
                 R_RISCV_LO12_I | R_RISCV_LO12_S if gp_ok(rela.sym()) => {
                     rebase.push((off as u32, GP_REG));
                 }
-                // The PC-relative form of the same thing. Here the low parts
-                // name the `auipc` by a label rather than the symbol, so one
-                // decision covers the pair outright and the low parts are
-                // found by that label.
                 R_RISCV_PCREL_HI20
                     if gp.gp.is_some()
                         && layout.pcrel_gp
                         && relaxable(relas, i)
                         && gp_reaches(rela.sym(), rela.r_addend) =>
                 {
-                    // Keep the established conservative choice for adjacent
-                    // high parts; other deletions need not be adjacent, so
-                    // apply uses original offsets to distinguish all labels.
                     if collect_pcrel_rebases(
                         relas,
-                        obj.symbols,
+                        (obj.symbols, obj.shndx_ext),
                         self.shndx,
                         off,
                         &mut pairs,
@@ -767,12 +773,6 @@ impl Section<'_, '_, '_> {
                     }
                 }
                 R_RISCV_ALIGN => {
-                    // r_addend NOP bytes sit at [off, off+n); the alignment
-                    // is the next power of two past the addend. Keep only
-                    // enough NOPs to align the following instruction. The
-                    // section keeps its address modulo its own alignment,
-                    // which covers this one, so the choice stands in the
-                    // final layout (see bald-layout-relax-drift).
                     let n = rela.r_addend as u64;
                     let Some(align) = padding_alignment(rela.r_addend, off, section_size) else {
                         return Err(padding_error(obj.name, off, "invalid"));
@@ -794,15 +794,21 @@ impl Section<'_, '_, '_> {
                 _ => {}
             }
         }
-        // A section can lose nothing and still have low parts to rebase: their
-        // high part was in another section.
         if dels.is_empty() && rebase.is_empty() {
             return Ok(None);
         }
         dels.sort_unstable();
         rebase.sort_unstable();
         rebase.dedup();
-        // Validate disjoint ranges while building the prefix sums.
+        if dels
+            .iter()
+            .any(|&(off, size)| u64::from(off) + u64::from(size) > section_size)
+        {
+            return Err(anyhow!(
+                "{}: relaxation deletion exceeds section size",
+                obj.name
+            ));
+        }
         SectionDels::try_with_rebase(dels, rebase)
             .map(Some)
             .ok_or_else(|| padding_error(obj.name, 0, "overlapping or overflowing"))
@@ -842,10 +848,9 @@ mod tests {
             rela(44, R_RISCV_PCREL_LO12_I, 3),
             rela(48, R_RISCV_LO12_I, 0), // absolute low part is unrelated
         ];
-        // Relocation order need not match the order of the labels they name.
         for _ in 0..relas.len() {
             relas.rotate_left(1);
-            let pairs = PcRelPairs::new(&Relocations::Full(&relas), &symbols, 3);
+            let pairs = PcRelPairs::new(&Relocations::Full(&relas), (&symbols, &[]), 3);
             let mut lows: Vec<_> = pairs.lows_at(8).collect();
             lows.sort_unstable();
             assert_eq!(lows, [24, 28]);
@@ -896,7 +901,7 @@ mod tests {
             relas.push(rela(labels[1].wrapping_add(4), R_RISCV_GOT_HI20, 0));
             for _ in 0..relas.len() {
                 relas.rotate_left(1);
-                let pairs = PcRelPairs::new(&Relocations::Full(&relas), &symbols, 3);
+                let pairs = PcRelPairs::new(&Relocations::Full(&relas), (&symbols, &[]), 3);
                 if labels == [8, 24, 40, 56] {
                     assert!(matches!(&pairs.lows, LabelIndex::Dense(_)));
                 }
@@ -906,7 +911,9 @@ mod tests {
                         .any(|r| r.r_offset == query.wrapping_add(4) && is_pcrel_hi20(r.rtype()));
                     let mut expected: Vec<_> = relas
                         .iter()
-                        .filter(|r| !collision && pcrel_low_label(r, &symbols, 3) == Some(query))
+                        .filter(|r| {
+                            !collision && pcrel_low_label(r, (&symbols, &[]), 3) == Some(query)
+                        })
                         .map(|r| r.r_offset as u32)
                         .collect();
                     let mut actual: Vec<_> = pairs.lows_at(query).collect();
@@ -959,7 +966,7 @@ mod tests {
                     assert_eq!(
                         collect_pcrel_rebases(
                             &Relocations::Full(&relas),
-                            &symbols,
+                            (&symbols, &[]),
                             3,
                             8,
                             &mut cache,

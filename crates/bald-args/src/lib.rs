@@ -84,7 +84,13 @@ fn parse_with_diagnostics_inner<'arg, I: Iterator<Item = &'arg str>>(
                     .flatten()
                     .or_else(|| bald_args_gnu_defaults::program_emulation(program));
                 if let Some(name) = name {
-                    state.optimization.emulation = bald_args_values::check_emulation(&name)?;
+                    state.optimization.emulation =
+                        bald_args_values::check_emulation(&name)?.map(|arch| {
+                            bald_args_gnu_defaults::implicit_byte_order(
+                                arch,
+                                state.optimization.big_endian,
+                            )
+                        });
                     state.optimization.osabi = name.ends_with("_fbsd").then_some(9);
                     state.optimization.arm.bare_metal =
                         matches!(name.as_str(), "armelf" | "armelfb");
@@ -228,11 +234,13 @@ fn parse_options<'arg, I: Iterator<Item = &'arg str> + Clone>(
             }
             continue;
         }
-        if slash::handle(original_arg, &mut state, diagnostics, &mut pe_flags)? {
+        if !lld && slash::handle(original_arg, &mut state, diagnostics, &mut pe_flags)? {
             continue;
         }
         if !arg.starts_with('-') {
-            slash::check_input(arg)?;
+            if !lld {
+                slash::check_input(arg)?;
+            }
             state.input.push_file(original_arg);
             continue;
         }
@@ -442,7 +450,10 @@ fn finalize_state(diagnostics: &Diagnostics, state: &mut ParseState<'_>) -> Resu
         let script = state.elf_dynamic.version_script.take().unwrap_or_default();
         state.elf_dynamic.version_script = Some(script.with_default_version(&name));
     }
-    if state.input.inputs.is_empty() && !(state.macho.filelist_given && state.macho.ld64_syntax) {
+    if state.input.inputs.is_empty()
+        && state.elf_link.just_symbols.is_empty()
+        && !(state.macho.filelist_given && state.macho.ld64_syntax)
+    {
         bail!("no input files");
     }
     if state.elf_link.inhibit_common && !state.common.shared {

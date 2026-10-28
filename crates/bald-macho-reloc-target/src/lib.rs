@@ -86,6 +86,28 @@ impl<'a> SectionIndex<'a> {
         oi: ObjectId,
         value: u64,
     ) -> Option<u64> {
+        self.lookup(out_secs, placements, oi, value, None)
+    }
+
+    pub fn addr_in_input_section(
+        &self,
+        out_secs: &[OutSec],
+        placements: &MachoPlacements,
+        oi: ObjectId,
+        value: u64,
+        input: InputSectionId,
+    ) -> Option<u64> {
+        self.lookup(out_secs, placements, oi, value, Some(input))
+    }
+
+    fn lookup(
+        &self,
+        out_secs: &[OutSec],
+        placements: &MachoPlacements,
+        oi: ObjectId,
+        value: u64,
+        input: Option<InputSectionId>,
+    ) -> Option<u64> {
         if let Some(queries) = &self.queries {
             queries
                 .lock()
@@ -105,7 +127,10 @@ impl<'a> SectionIndex<'a> {
             .partition_point(|&(start, _, _)| start <= value)
             .checked_sub(1)?;
         let (start, end, si) = ranges[at];
-        if value >= end {
+        if value >= end
+            || input
+                .is_some_and(|input| self.objects[oi.index()].sections[si].input_section != input)
+        {
             return None;
         }
         let pl = placements.get(AtomId::new(oi, InputSectionId::from_usize_unchecked(si)))?;

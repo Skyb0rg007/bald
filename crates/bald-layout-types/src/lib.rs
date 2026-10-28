@@ -564,6 +564,7 @@ pub struct VerNeed {
 pub struct VersionRequirement {
     pub hash: u32,
     pub index: u16,
+    pub flags: u16,
     pub name: DynStringOffset,
 }
 

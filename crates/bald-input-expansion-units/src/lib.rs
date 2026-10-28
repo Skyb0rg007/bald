@@ -107,7 +107,7 @@ pub fn binary_input<'link>(
 ) -> Result<RawGroup<'link>> {
     let data = mmap_input(input_context, path.as_path())?;
     let storage = input_context.storage();
-    let obj = binary_object(storage, path.as_path(), data);
+    let obj = binary_object(storage, path.as_path(), data, input_context.lld());
     let path = path.name(storage);
     let object = parse_object(storage, path, obj)?;
     object.origin = object.origin.with_rank(rank);

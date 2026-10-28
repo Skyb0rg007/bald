@@ -220,6 +220,7 @@ pub fn build_dyn_info(request: DynInfoRequest<'_>) -> Result<DynamicMetadata> {
         resolution,
         &effective_dynamic,
         versions::RequirementInputs {
+            lld: options.lld,
             needed_names: if options.lld { &loader.needed } else { &[] },
             dynsyms: &symbols.dynsyms,
             verdefs: &definitions.records,

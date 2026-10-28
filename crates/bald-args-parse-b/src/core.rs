@@ -81,10 +81,19 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
         "--default-symver" => state.elf_link.default_symver = true,
         // -d/-dc/-dp: allocate commons even in a link that would leave
         // them tentative.
+        "-d" if state.common.lld => {}
         "-d" | "-dc" | "-dp" | "--dc" | "--dp" | "--define-common" => {
+            if state.common.lld {
+                bail!("unknown argument: {arg}");
+            }
             state.elf_link.force_common = true
         }
-        "--no-define-common" => state.elf_link.inhibit_common = true,
+        "--no-define-common" => {
+            if state.common.lld {
+                bail!("unknown argument: {arg}");
+            }
+            state.elf_link.inhibit_common = true;
+        }
         // The default: locals are kept unless -X/-x says otherwise.
         // ld's other spelling for --dynamic-linker.
         "-I" => {

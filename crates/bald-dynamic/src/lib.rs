@@ -129,6 +129,8 @@ pub struct SharedObject<'link> {
     /// full version-name list) keeps `SharedObject`'s layout minimal:
     /// growing this hot struct perturbs ThinLTO's whole-program codegen.
     pub provides_relr_ver: bool,
+    /// DF_1_PIE distinguishes an executable from a shared-library input.
+    pub is_pie: bool,
     /// ELF machine used both to infer DSO-only output targets and to reject a
     /// DSO from a different architecture than the regular inputs.
     pub e_machine: u16,
@@ -311,6 +313,7 @@ impl<'link> SharedObject<'link> {
         // version name to each definition.
         let verdef_names = parse_verdef(&name, data, sections)?;
         let provides_relr_ver = verdef_names.values().any(|v| *v == b"GLIBC_ABI_DT_RELR");
+        let mut is_pie = false;
         let versym = parse_versym(&name, data, sections)?;
 
         for shdr in sections {
@@ -505,6 +508,9 @@ impl<'link> SharedObject<'link> {
                             break;
                         }
                         match d.d_tag {
+                            bald_elf_types::DT_FLAGS_1 => {
+                                is_pie |= d.d_val & bald_elf_types::DF_1_PIE != 0;
+                            }
                             DT_SONAME => {
                                 let string_offset = d.d_val;
                                 let value = c_str(strtab, string_offset).with_context(|| {
@@ -582,6 +588,7 @@ impl<'link> SharedObject<'link> {
             name,
             soname,
             provides_relr_ver,
+            is_pie,
             e_machine: ehdr.e_machine,
             elf32: ehdr.e_ident[bald_elf_types::EI_WIDENED_ELF32] == bald_elf_types::ELFCLASS32,
             big_endian: ehdr.e_ident[bald_elf_types::EI_TRANSCODED_MSB]
