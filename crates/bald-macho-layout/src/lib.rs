@@ -341,6 +341,11 @@ fn layout_regions(
         } else {
             0
         },
+        if opts.header.encryptable {
+            bald_macho_types::ENCRYPTION_INFO_64_CMD_SIZE
+        } else {
+            0
+        },
         SYMTAB_CMD_SIZE,
         DYSYMTAB_CMD_SIZE,
         if opts.header.platform_variant.is_some() {
@@ -467,6 +472,11 @@ fn layout_regions(
         .and_then(|size| size.checked_add(headerpad))
         .context("Mach-O header and command padding exceed u64")?;
 
+    let header_and_cmds = if opts.header.encryptable {
+        checked_align_up(header_and_cmds, page, "encrypted text start")?
+    } else {
+        header_and_cmds
+    };
     // __TEXT layout: sections begin after the header+commands.
     let mut addr = base
         .checked_add(header_and_cmds)

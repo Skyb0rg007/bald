@@ -30,9 +30,9 @@ class MachoCases(unittest.TestCase):
         path=self.root/(name+'.c');path.write_text(text)
         self.run_cmd(['clang-18','-target',arch+'-apple-macos13','-O1',*(['-g'] if debug else []),'-c',path,'-o',path.with_suffix('.o')])
         return path.with_suffix('.o')
-    def link(self, objects, flags=(), reference=False, success=True, arch='arm64'):
+    def link(self, objects, flags=(), reference=False, success=True, arch='arm64', platform=('macos','13','13')):
         output=self.root/('ref' if reference else 'out')
-        self.run_cmd([reference_lld('ld64.lld') if reference else self.root/'ld64.lld','-arch',arch,'-platform_version','macos','13','13','-no_uuid','-L.', '-lSystem',*objects,*flags,'-o',output],success)
+        self.run_cmd([reference_lld('ld64.lld') if reference else self.root/'ld64.lld','-arch',arch,'-platform_version',*platform,'-no_uuid','-L.', '-lSystem',*objects,*flags,'-o',output],success)
         return output
     def test_ordinary_strong_exports_are_preserved(self):
         obj=self.obj('int public_data=7; int public_fn(void){return public_data;}')
@@ -145,6 +145,36 @@ class MachoCases(unittest.TestCase):
             output=self.link([macos],['-dylib','-platform_version','macos','11','12','-platform_version','macos','12','13'],reference)
             commands=[struct.unpack_from('<III',data,8) for kind,data in macho(output)['commands'] if kind==0x32]
             self.assertEqual(commands,[(1,12<<16,13<<16)])
+    def test_f585_device_encryption_ranges_and_last_option_win(self):
+        original=self.obj('int main(void){return 0;}')
+        object_bytes=original.read_bytes()
+        platforms=[('ios',2,'16','arm64-ios',True),('tvos',3,'16','arm64-tvos',True),('watchos',4,'9','arm64-watchos',True),('xros',11,'1','arm64-xros',True),('ios-simulator',7,'16','arm64-ios-simulator',False),('macos',1,'13','arm64-macos',False)]
+        for platform,identifier,minimum,target,default in platforms:
+            raw=bytearray(object_bytes);at=32
+            for _ in range(struct.unpack_from('<I',raw,16)[0]):
+                command,size=struct.unpack_from('<II',raw,at)
+                if command==0x32:struct.pack_into('<III',raw,at+8,identifier,int(minimum)<<16,int(minimum)<<16)
+                at+=size
+            original.write_bytes(raw)
+            (self.root/'libSystem.tbd').write_text(f'--- !tapi-tbd\ntbd-version: 4\ntargets: [ {target} ]\ninstall-name: /usr/lib/libSystem.B.dylib\nexports:\n  - targets: [ {target} ]\n    symbols: [ dyld_stub_binder ]\n...\n')
+            for mode in [[],['-dylib']]:
+                for options,present in [([],default),(['-no_encryption'],False),(['-no_encryption','-encryptable'],True),(['-encryptable','-no_encryption'],False)]:
+                    for reference in [False,True]:
+                        output=self.link([original],[*mode,*options],reference,platform=(platform,minimum,minimum))
+                        image=macho(output)
+                        commands=[data for kind,data in image['commands'] if kind==0x2c]
+                        self.assertEqual(len(commands),int(present),(platform,mode,options))
+                        text=image['sections'][('__TEXT','__text')]
+                        self.assertEqual(text[3][:8],bytes.fromhex('00008052c0035fd6'))
+                        if present:
+                            cryptoff,cryptsize,cryptid,pad=struct.unpack_from('<IIII',commands[0],8)
+                            segment=next(data for kind,data in image['commands'] if kind==0x19 and data[8:24].split(b'\0',1)[0]==b'__TEXT')
+                            base,_,fileoff,filesize=struct.unpack_from('<QQQQ',segment,24)
+                            self.assertEqual(cryptoff,16384)
+                            self.assertEqual(cryptoff+cryptsize,fileoff+filesize)
+                            self.assertEqual(cryptsize%16384,0)
+                            self.assertEqual((cryptid,pad),(0,0))
+                            self.assertGreaterEqual(text[0]-base,cryptoff)
     def test_f578_x86_dynamic_executable_sets_lib64(self):
         obj=self.obj('int main(void){return 0;}','x86_64')
         for flags,expected in [([],0x80000003),(['-no_pie'],0x80000003),(['-dylib'],3),(['-platform_version','macos','10.4','10.4'],3)]:

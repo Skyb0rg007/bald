@@ -30,7 +30,6 @@ fn unsupported(name: &str) -> Option<(&'static str, &'static str)> {
             "-objc_stubs_small",
             "Objective-C stubs are the fast form only",
         ),
-        "encryptable" => ("-encryptable", "no LC_ENCRYPTION_INFO_64 is emitted"),
         "save-temps" => ("-save-temps", "Mach-O LTO keeps no intermediate files"),
         "check-category-conflicts" => (
             "--check-category-conflicts",
@@ -157,7 +156,6 @@ fn already(arg: &str) -> bool {
             | "-no_objc_category_merging"
             | "-no_objc_relative_method_lists"
             | "-objc_stubs_fast"
-            | "-no_encryption"
             | "-no_dtrace_dof"
             | "--no-tail-merge-strings"
             | "--separate-cstring-literal-sections"
@@ -225,6 +223,8 @@ pub(crate) fn handle<'arg, I: Iterator<Item = &'arg str>>(
         // ld64 ignores -no_pie for arm64, warning; see the Mach-O driver.
         "-no_pie" => macho.no_pie = true,
         "--keep-icf-stabs" => macho.keep_icf_stabs = true,
+        "-encryptable" => macho.encryptable = Some(true),
+        "-no_encryption" => macho.encryptable = Some(false),
         "-data_const" => macho.data_const = Some(true),
         "-no_data_const" => macho.data_const = Some(false),
         "-function_starts" => macho.no_function_starts = false,

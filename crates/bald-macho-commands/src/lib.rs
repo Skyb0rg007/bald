@@ -206,6 +206,29 @@ pub fn write_header_and_commands(
             }),
         );
     }
+    if header.options.encryptable {
+        let cryptoff = text_out
+            .iter()
+            .map(|section| u64::from(out_secs[section.index()].offset))
+            .min()
+            .unwrap_or(segments.text_filesize);
+        let cryptsize = segments
+            .text_filesize
+            .checked_sub(cryptoff)
+            .context("encrypted text precedes its payload")?;
+        let cryptoff = u32::try_from(cryptoff).context("encrypted text offset exceeds u32")?;
+        let cryptsize = u32::try_from(cryptsize).context("encrypted text size exceeds u32")?;
+        for field in [
+            bald_macho_types::LC_ENCRYPTION_INFO_64,
+            bald_macho_types::ENCRYPTION_INFO_64_CMD_SIZE,
+            cryptoff,
+            cryptsize,
+            0,
+            0,
+        ] {
+            put(out, &mut offset, &field.to_le_bytes());
+        }
+    }
     write_uuid_and_build_version(out, &mut offset, header);
 
     if header.mode.is_dynamic_executable() {

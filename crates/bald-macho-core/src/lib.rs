@@ -216,6 +216,7 @@ pub struct DylibUse {
 /// Header flags and optional load commands chosen on the command line.
 #[derive(Clone, Default, Debug)]
 pub struct HeaderOptions {
+    pub encryptable: bool,
     pub platform_variant: Option<(u32, u32, u32)>,
     pub keep_icf_stabs: bool,
     pub cpu_subtype: Option<i32>,
@@ -272,6 +273,7 @@ impl HeaderOptions {
     pub fn command_count_change(&self, mode: OutputMode) -> i32 {
         i32::from(matches!(mode, OutputMode::Dylib) && self.umbrella.is_some())
             + i32::from(self.platform_variant.is_some())
+            + i32::from(self.encryptable)
             + i32::try_from(self.string_commands.len()).unwrap_or(i32::MAX)
             - i32::from(self.no_data_in_code)
             - i32::from(self.no_uuid)

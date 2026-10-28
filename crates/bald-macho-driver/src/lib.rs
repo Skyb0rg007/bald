@@ -672,6 +672,9 @@ fn link_inner(
         init,
         emit_map: map_file.is_some(),
         header: HeaderOptions {
+            encryptable: macho_args
+                .encryptable
+                .unwrap_or(matches!(macho_args.platform_version.0, 2 | 3 | 4 | 11)),
             platform_variant: macho_args.platform_variant,
             keep_icf_stabs: macho_args.keep_icf_stabs,
             cpu_subtype: macho_args.arch.as_deref().map(|arch| match arch {

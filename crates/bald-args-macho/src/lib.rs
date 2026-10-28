@@ -94,6 +94,7 @@ pub struct MachoArgs {
     /// `-no_function_starts`: leave out LC_FUNCTION_STARTS.
     pub no_function_starts: bool,
     pub keep_icf_stabs: bool,
+    pub encryptable: Option<bool>,
     /// `-U`: names left for dyld to find by flat lookup if nothing defines
     /// them.
     pub dynamic_lookup: Vec<String>,
@@ -254,6 +255,7 @@ impl Default for MachoArgs {
             no_uuid: false,
             no_function_starts: false,
             keep_icf_stabs: false,
+            encryptable: None,
             dynamic_lookup: Vec::new(),
             dead_strip_dylibs: false,
             needed_inputs: Vec::new(),
