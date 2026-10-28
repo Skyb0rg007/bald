@@ -31,6 +31,8 @@ pub struct PltProtection {
     pub bind_now: bool,
     /// A shared library or PIE, whose SH-4 PLT0 computes its own address.
     pub pic: bool,
+    /// GNU ARM combines the PLT header/slots and normal entries in .got.
+    pub arm_got: bool,
 }
 
 /// Size `.rel[a].plt` and the PLT's code and slot sections.
@@ -86,6 +88,8 @@ pub fn configure_plt_relocations(
     let gnu_ppc = arch.is_ppc64() || arch == Arch::Ppc32;
     let (code_name, table_name) = if gnu_ppc {
         (b".glink".as_slice(), b".plt".as_slice())
+    } else if protection.arm_got {
+        (b".plt".as_slice(), b".got".as_slice())
     } else {
         (b".plt".as_slice(), b".got.plt".as_slice())
     };
@@ -189,13 +193,15 @@ pub fn configure_plt_relocations(
 pub fn configure_reserved_got_plt(
     outsecs: &mut OutSecs,
     arch: Arch,
-    script: &bald_script_sections::Sections,
+    script: Option<&bald_script_sections::Sections>,
 ) -> Option<OutputSectionId> {
     if !matches!(arch, Arch::X86 | Arch::X86_64)
-        || matches!(
-            script.place(script.linker_file(), b".got.plt", SHF_ALLOC | SHF_WRITE),
-            Some(bald_script_sections::Place::Discard)
-        )
+        || script.is_some_and(|script| {
+            matches!(
+                script.place(script.linker_file(), b".got.plt", SHF_ALLOC | SHF_WRITE),
+                Some(bald_script_sections::Place::Discard)
+            )
+        })
     {
         return None;
     }

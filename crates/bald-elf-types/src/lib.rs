@@ -5,7 +5,6 @@
 //! A big-endian or 32-bit input is transcoded into this form first; see
 //! `bald-input-elf32`.
 mod emulation;
-
 pub const ELF_MAGIC: [u8; 4] = [0x7f, b'E', b'L', b'F'];
 pub const ELFCLASS32: u8 = 1;
 pub const ELFCLASS64: u8 = 2;
@@ -14,7 +13,6 @@ pub const ELFDATA2MSB: u8 = 2;
 /// Index of EI_DATA (the byte order) in e_ident.
 pub const EI_DATA: usize = 5;
 pub const EV_CURRENT: u8 = 1;
-
 pub const ET_REL: u16 = 1;
 pub const ET_DYN: u16 = 3;
 pub const ET_EXEC: u16 = 2;
@@ -307,7 +305,11 @@ impl Arch {
             | Arch::Ppc64Be
             | Arch::Ppc64V1
             | Arch::Ppc32
-            | Arch::Sparc64 => 1,
+            | Arch::Sparc64
+            | Arch::Riscv64
+            | Arch::Riscv64Be
+            | Arch::Riscv32
+            | Arch::Riscv32Be => 1,
             Arch::S390x => 3,
             _ => 0,
         }

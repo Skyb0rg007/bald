@@ -64,7 +64,14 @@ pub fn collect(
 
     let mut got = GotTable::new(scan_options.arch);
     // ppc64's `.TOC.` word and s390x's three psABI words head the GOT.
-    got.size = scan_options.arch.got_reserved() * got.word;
+    let reserved = if !scan_options.prepare.lld_exports && scan_options.arch.is_arm() {
+        3
+    } else if !scan_options.prepare.lld_exports && scan_options.arch.is_loongarch() {
+        1
+    } else {
+        scan_options.arch.got_reserved()
+    };
+    got.size = reserved * got.word;
     let mut iplt = IpltTable::default();
     for scan in &per_file_got {
         if let Some(targets) = &scan.canonical_ifuncs {

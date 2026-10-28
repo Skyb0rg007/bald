@@ -218,7 +218,7 @@ pub fn build_dynamic_shape(
         mut explicit_ver,
         preemptible,
         mut global_flags,
-        got,
+        mut got,
         iplt,
         import_flags,
         mut import_order,
@@ -402,6 +402,9 @@ pub fn build_dynamic_shape(
         opts.output.arch,
     );
     let dyn_info = dynamic.into_metadata().map(|metadata| {
+        if opts.output.arch.is_arm() && !opts.output.lld {
+            got.prepend(metadata.plt_syms.len() as u64 * got.word);
+        }
         configure_dynamic_sections(
             metadata,
             outsecs,
@@ -438,9 +441,9 @@ pub fn build_dynamic_shape(
     let got_sec = configure_got_section(outsecs, &got, resolution, writable, toc_base);
     if dyn_info.is_none()
         && got_sec.is_some()
-        && let Some(script) = opts.script
+        && (opts.script.is_some() || resolution.lookup(b"_GLOBAL_OFFSET_TABLE_").is_some())
     {
-        bald_layout_dyn_plt::configure_reserved_got_plt(outsecs, opts.output.arch, script);
+        bald_layout_dyn_plt::configure_reserved_got_plt(outsecs, opts.output.arch, opts.script);
     }
     Ok(DynShape {
         got,

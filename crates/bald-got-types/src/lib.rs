@@ -157,6 +157,17 @@ impl GotTable {
             ..Default::default()
         }
     }
+    /// Extend a cold target-specific header after PLT selection, before any
+    /// address-bearing relocation records have been constructed.
+    pub fn prepend(&mut self, size: u64) {
+        for (_, offset) in &mut self.entries {
+            *offset += size;
+        }
+        for offset in self.offsets.values_mut() {
+            *offset += size;
+        }
+        self.size += size;
+    }
     pub fn add(&mut self, entry: GotEntry) {
         if let Entry::Vacant(e) = self.offsets.entry(entry) {
             e.insert(self.size);
