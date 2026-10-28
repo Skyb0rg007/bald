@@ -6,10 +6,21 @@ use bald_layout_script_types::{EhFrames, OutSecs};
 /// `--no-eh-frame-hdr` keeps the frames without the table or its program header.
 pub fn attach_eh_frame(
     outsecs: &mut OutSecs,
-    eh: &EhFrames,
+    eh: &mut EhFrames,
     hdr: bool,
     resolution: &bald_resolve_types::Resolution<'_>,
+    count: Option<usize>,
 ) -> (Option<OutputSectionId>, Option<OutputSectionId>) {
+    if let Some(count) = count
+        && eh.table != bald_eh_frame_policy::Table::Omit
+    {
+        eh.fde_count = count;
+        eh.table = if count == 0 && eh.input == bald_eh_frame_policy::Input::Gnu {
+            bald_eh_frame_policy::Table::Empty
+        } else {
+            bald_eh_frame_policy::Table::Unique
+        };
+    }
     let empty_header = hdr
         && eh.size == 0
         && resolution

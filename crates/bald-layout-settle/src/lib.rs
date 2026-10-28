@@ -4,6 +4,7 @@
 //! until both fit. A script's ASSERTs are checked against the last.
 
 use anyhow::{Result, bail};
+mod unwind;
 use bald_elf_types::SHF_ALLOC;
 use bald_input_types::FileRef;
 use bald_layout_merge_types::OutputSectionId;
@@ -21,6 +22,7 @@ pub struct SizeHints {
     /// `.eh_frame_hdr` holds 8-byte (sdata8) pointers.
     pub wide_eh_frame_hdr: bool,
     pub auth_relr: bald_aarch64_auth_relr::Hints,
+    pub eh_count: Option<usize>,
 }
 
 impl SizeHints {
@@ -33,6 +35,7 @@ impl SizeHints {
             packed: 0,
             fallback: false,
         },
+        eh_count: None,
     };
 }
 
@@ -85,7 +88,13 @@ pub fn settle<'link>(
         };
         // Once wide, a table stays wide: the loop cannot oscillate.
         let wide = hints.wide_eh_frame_hdr || wide_eh_frame_hdr(files, &layout)?;
-        if relr_fits && auth_fits && wide == hints.wide_eh_frame_hdr {
+        let count = if unwind::needed(&layout) {
+            unwind::count(files, resolution, &layout)?
+        } else {
+            None
+        };
+        let eh_fits = count.is_none_or(|n| n == layout.synthetic.eh.fde_count);
+        if relr_fits && auth_fits && eh_fits && wide == hints.wide_eh_frame_hdr {
             // Only the settled image's ASSERTs count.
             if let Some(message) = &layout.script.assertion_failure {
                 return Err(bald_error::message_bytes(
@@ -111,6 +120,7 @@ pub fn settle<'link>(
             return Ok(layout);
         }
         hints.wide_eh_frame_hdr = wide;
+        hints.eh_count = count;
         layout = relayout(resolution, hints)?;
     }
     bail!(

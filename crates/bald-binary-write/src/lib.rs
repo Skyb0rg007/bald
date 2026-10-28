@@ -66,9 +66,29 @@ pub fn write_uleb128_fixed(field: &mut [u8], mut value: u64) -> bool {
     fits
 }
 
+#[inline]
+pub fn signed32(value: i64) -> Option<u32> {
+    i32::try_from(value).ok().map(|value| value as u32)
+}
+
+#[inline]
+pub fn unsigned32(value: u64) -> Option<u32> {
+    u32::try_from(value).ok()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn fixed_width_encoders_reject_truncation() {
+        assert_eq!(unsigned32(u64::from(u32::MAX)), Some(u32::MAX));
+        assert_eq!(unsigned32(u64::from(u32::MAX) + 1), None);
+
+        assert_eq!(signed32(i64::from(i32::MIN)), Some(i32::MIN as u32));
+        assert_eq!(signed32(i64::from(i32::MAX)), Some(i32::MAX as u32));
+        assert_eq!(signed32(i64::from(i32::MAX) + 1), None);
+    }
 
     #[test]
     fn signed_encodings_preserve_sign_and_extremes() {

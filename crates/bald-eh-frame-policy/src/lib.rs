@@ -1,5 +1,5 @@
 //! Personality rules for FDE targets and unwind search tables.
-use anyhow::{Result, bail};
+use anyhow::Result;
 use bald_input_types::{FileId, FileRef, InputSectionId};
 use bald_resolve_types::{Definition, Resolution};
 use rustc_hash::FxHashSet;
@@ -10,6 +10,7 @@ pub enum Table {
     All,
     Unique,
     Omit,
+    Empty,
 }
 #[derive(Clone, Copy, Default)]
 pub struct Policy {
@@ -46,45 +47,107 @@ pub fn section_target(
     ))
 }
 
-/// Most compiler FDEs progress monotonically within each output section.
-/// Those need only one small entry per output section, with no per-FDE set.
-/// Aliases or reordered inputs take the exact replay path.
-pub fn header_plan<I>(locations: I, lld: bool) -> Result<(Table, usize)>
+/// Conservative function-PC coordinates, one entry per output section.
+#[derive(Clone)]
+pub struct Span {
+    pub section: usize,
+    pub low: u64,
+    pub high: u64,
+}
+#[derive(Clone)]
+pub enum Location {
+    Omit,
+    Unknown,
+    Known(usize, u64, bool),
+}
+pub struct HeaderPlan {
+    pub table: Table,
+    pub count: usize,
+    pub spans: Vec<Span>,
+    pub exact: bool,
+}
+/// Monotonic sections need no per-FDE set. Reordered coordinates replay exactly.
+pub fn header_plan<I>(locations: I) -> Result<HeaderPlan>
 where
-    I: Iterator<Item = Result<Option<(usize, u64)>>> + Clone,
+    I: Iterator<Item = Result<Location>> + Clone,
 {
-    let mut count = 0;
-    let mut previous: Vec<Option<u64>> = Vec::new();
-    let mut unordered = false;
+    let (mut count, mut unordered, mut exact) = (0, false, false);
+    let mut spans: Vec<Span> = Vec::new();
     for location in locations.clone() {
         count += 1;
-        let Some((section, offset)) = location? else {
-            return Ok((Table::Omit, 0));
+        let (section, offset) = match location? {
+            Location::Omit => {
+                return Ok(HeaderPlan {
+                    table: Table::Omit,
+                    count: 0,
+                    spans: Vec::new(),
+                    exact: false,
+                });
+            }
+            Location::Unknown => {
+                exact = true;
+                continue;
+            }
+            Location::Known(section, offset, needs_exact) => {
+                exact |= needs_exact;
+                (section, offset)
+            }
         };
-        if previous.len() <= section {
-            previous.resize(section + 1, None);
+        if spans.len() <= section {
+            spans.resize_with(section + 1, || Span {
+                section: usize::MAX,
+                low: 0,
+                high: 0,
+            });
         }
-        unordered |= previous[section].is_some_and(|old| offset <= old);
-        previous[section] = Some(offset);
+        let span = &mut spans[section];
+        if span.section == usize::MAX {
+            *span = Span {
+                section,
+                low: offset,
+                high: offset,
+            };
+        } else {
+            unordered |= offset <= span.high;
+            span.high = offset;
+        }
     }
     if !unordered {
-        return Ok((Table::All, count));
+        return Ok(HeaderPlan {
+            table: Table::All,
+            count,
+            spans,
+            exact,
+        });
+    }
+    for span in &mut spans {
+        span.low = u64::MAX;
+        span.high = 0;
     }
     let mut seen = FxHashSet::with_capacity_and_hasher(count, Default::default());
+    let mut unknown = 0;
     for location in locations {
-        let key = location?.expect("validated FDE target");
-        if !seen.insert(key) && !lld {
-            bail!("overlapping FDEs in .eh_frame");
+        match location? {
+            Location::Known(section, offset, _) => {
+                seen.insert((section, offset));
+                spans[section].low = spans[section].low.min(offset);
+                spans[section].high = spans[section].high.max(offset);
+            }
+            Location::Unknown => unknown += 1,
+            Location::Omit => unreachable!("validated FDE location"),
         }
     }
-    Ok((
-        if seen.len() == count {
+    let unique = seen.len() + unknown;
+    Ok(HeaderPlan {
+        table: if unique == count {
             Table::All
         } else {
             Table::Unique
         },
-        seen.len(),
-    ))
+        count: unique,
+        spans,
+        exact,
+    })
 }
 
 /// Called only for GNU PIC absolute fields. Decode this section once, lazily.

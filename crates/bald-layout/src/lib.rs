@@ -21,6 +21,7 @@ use bald_layout_relax as relax;
 use bald_layout_retain::{Prepared, Retained};
 use bald_layout_settle::SizeHints as Hints;
 use bald_layout_types::Layout;
+use bald_layout_unwind::attach_eh_frame;
 use bald_layout_veneer as veneer;
 use bald_resolve_types::Resolution;
 /// Immutable inputs shared by every pass of one layout computation.
@@ -444,11 +445,8 @@ fn thunk_layout<'link>(
     } else {
         plan.retry.aarch64_branch_range
     };
-    // Plan every executable output section with a single forward scan. Calls
-    // whose final destination is not known at the scan cursor reserve a slot
-    // pessimistically, making the first thunked build grow-only and safe.
-    // Branches far inside the range are left out; should one still leave it,
-    // routing says so and every branch is planned instead.
+    // Reserve unresolved calls pessimistically during the forward section scan.
+    // Omit safely in-range branches; if one escapes, routing retries all branches.
     let mut skip_near = true;
     let (veneer_plan, mut islands, mut layout, mut route) = loop {
         let stub_ends = patches.stub_ends(files, &planning.sections.placements);
@@ -772,10 +770,8 @@ fn prepare<'link>(
         deletions,
         merge_roots,
     };
-    // The relocation scan reads only each placement's `out_sec` and the
-    // output flags; binning's tail changes offsets/sizes and appends sections,
-    // never those fields of existing ones. Snapshot the flags, hand the scan
-    // arena-stable placement views to run both concurrently.
+    // Binning preserves existing placement targets and section flags. Snapshot
+    // flags and arena-stable placement views for the concurrent relocation scan.
     // Prepare dynamic symbols with binning; only the relocation walk waits for placements.
     let serial = rayon::current_num_threads() == 1;
     let (core, scan_prepare) = bald_join::join(
@@ -922,8 +918,13 @@ fn prepare<'link>(
         bald_plt_unwind::attach(&mut eh, plt, &bin.outsecs.secs, options.scan.arch)?;
     }
     let jump_sites = jump_sites?;
-    (shape.eh_sec, shape.eh_hdr_sec) =
-        bald_layout_unwind::attach_eh_frame(&mut bin.outsecs, &eh, eh_frame_hdr, resolution);
+    (shape.eh_sec, shape.eh_hdr_sec) = attach_eh_frame(
+        &mut bin.outsecs,
+        &mut eh,
+        eh_frame_hdr,
+        resolution,
+        hints.eh_count,
+    );
     // GNU x86-64 PLTs have SFrame descriptions; retpolines do not.
     let plt = (shape.dyn_info.as_ref())
         .and_then(|info| info.layout.plt.entries().filter(|plt| !plt.retpoline));
@@ -959,10 +960,11 @@ fn finish<'link>(
 ) -> Result<Layout<'link>> {
     let Prepared {
         mut bin,
-        shape,
+        mut shape,
         jump_sites,
     } = prepared;
     if let Some(stubs) = stubs {
+        shape.eh.header_exact = true;
         stubs.patches.apply(inputs.files, &mut bin);
         // Before the islands go in: their positions are island-free.
         let mut groups = stubs.islands.groups();
@@ -970,12 +972,9 @@ fn finish<'link>(
         bald_arm_exidx::reserve_thunks(inputs.files, &mut bin, &groups);
         stubs.islands.apply(&mut bin);
     }
-    // --icf: every phase so far treated folded sections as discarded (no
-    // copy jobs, no GOT/PLT demands, duplicate FDEs dropped). From here on
-    // their symbols must resolve INTO the representative: overwrite each
-    // folded placement with its representative's, so address assignment,
-    // symbol values, and the symtab writers need no fold awareness at all.
-    // Representatives are never themselves folded, so order is free.
+    // Folded inputs were discarded through binning and dynamic scans. Their
+    // symbols now point into representatives, which are never folded themselves;
+    // install those placements before address and symbol assignment.
     bald_layout_placement::apply_folds(&mut bin.placements, inputs.folds);
     let mut layout = assign_addresses(
         bald_layout_assign::AssignInputs {

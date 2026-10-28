@@ -1,7 +1,7 @@
 //! Rebuild and relocate ELF exception-frame sections.
 
 use anyhow::{Context, Result, bail};
-use bald_binary_write::{write_u32_le as write32, write_u64_le as write64};
+use bald_binary_write::{signed32, unsigned32, write_u32_le as write32, write_u64_le as write64};
 use bald_elf_abi::Rela;
 use bald_elf_types::{
     Arch, R_386_32, R_386_PC32, R_386_PLT32, R_AARCH64_ABS32, R_AARCH64_ABS64, R_AARCH64_PREL32,
@@ -17,6 +17,7 @@ use bald_layout_merge_types::{FragMap, OutputSection, OutputSectionId};
 use bald_layout_placement::{MERGE_SEC, Placement};
 use bald_layout_script_types::{EhFrames, Frag, FragKind};
 use bald_layout_types::Layout;
+use bald_output_compare::scratch::clear_gap;
 use bald_reloc_records::Relocations;
 use bald_reloc_scan::GF_DYNAMIC;
 use bald_resolve_types::Resolution;
@@ -100,16 +101,6 @@ fn absolute_in_pic(arch: Arch, obj: &ObjectFile<'_>, rtype: u32, si: usize) -> R
         bald_elf_reloc_names::rtype_name(arch, rtype),
         obj.sym_display_name(si),
     )))
-}
-
-#[inline]
-fn signed32(value: i64) -> Option<u32> {
-    i32::try_from(value).ok().map(|value| value as u32)
-}
-
-#[inline]
-fn unsigned32(value: u64) -> Option<u32> {
-    u32::try_from(value).ok()
 }
 
 /// Map a target's `.eh_frame` relocation type to its effect. Returns `None` for
@@ -386,7 +377,7 @@ impl SectionRelocations<'_> {
 /// Copy and relocate one ascending run of records. `run` begins at output
 /// `.eh_frame` offset `base` and contains every byte of those records.
 /// `BE`: the target is big-endian, and so is every field written here.
-fn write_run<const BE: bool, const CLEAR_GAPS: bool>(
+fn write_run<const BE: bool, const CLEAR_GAPS: bool, const REPLAY: bool>(
     context: &FragContext<'_, '_, '_>,
     frags: &[Frag],
     base: usize,
@@ -399,7 +390,7 @@ fn write_run<const BE: bool, const CLEAR_GAPS: bool>(
         osec,
         recording,
     } = *context;
-    let mut written = if CLEAR_GAPS {
+    let mut written = if CLEAR_GAPS || REPLAY {
         // Every fragment emits at most one FDE and one recorded slot. Bounded
         // canonical runs need no geometric reallocations while rendering.
         WrittenRun {
@@ -421,6 +412,9 @@ fn write_run<const BE: bool, const CLEAR_GAPS: bool>(
     let mut next_rela = 0;
     let mut previous_rela_end = None;
     for frag in frags {
+        if REPLAY && !matches!(frag.kind, FragKind::Fde { .. }) {
+            continue;
+        }
         let obj = &files[frag.section.file().index()];
         if section_relas
             .as_ref()
@@ -439,9 +433,13 @@ fn write_run<const BE: bool, const CLEAR_GAPS: bool>(
             .as_ref()
             .map_or_else(Relocations::default, |(_, relas)| relas.view());
         let bytes = bald_eh_frame::frag_bytes(files, frag)?;
-        let dst_off = (frag.out_off as usize)
-            .checked_sub(base)
-            .context(".eh_frame record precedes its output run")?;
+        let dst_off = if REPLAY {
+            0
+        } else {
+            (frag.out_off as usize)
+                .checked_sub(base)
+                .context(".eh_frame record precedes its output run")?
+        };
         if CLEAR_GAPS && previous_end < dst_off {
             clear_gap(&mut run[previous_end..dst_off]);
         }
@@ -660,14 +658,14 @@ fn write_run<const BE: bool, const CLEAR_GAPS: bool>(
                         .deletions
                         .remap_size(id, start, u64::from_le_bytes(raw));
                     range.copy_from_slice(&size.to_le_bytes()[..width]);
-                    empty_fde = size == 0;
+                    empty_fde = size == 0 && u64::from_le_bytes(raw) != 0;
                     break;
                 }
             }
-            // A function split into basic-block sections can leave an FDE
-            // that covers nothing; like lld, it gets no search-table entry
-            // (two entries for one address would make the lookup ambiguous).
-            if !empty_fde && !covers_nothing {
+            // Omit deletion-empty programs; GNU also omits original empty ranges.
+            if !empty_fde
+                && (!covers_nothing || layout.eh.input == bald_eh_frame_policy::Input::Lld)
+            {
                 written.fdes.push((pc, frag_addr));
             }
 
@@ -691,10 +689,48 @@ fn write_run<const BE: bool, const CLEAR_GAPS: bool>(
     Ok(written)
 }
 
-fn clear_gap(bytes: &mut [u8]) {
-    if bytes.iter().any(|&byte| byte != 0) {
-        bytes.fill(0);
+/// Reuse the actual record relocator for address-dependent header planning.
+/// The scratch allocation is bounded by the largest FDE, never the image.
+#[cold]
+pub fn fde_locations<'link>(
+    files: &[FileRef<'link>],
+    layout: EhLayout<'_, 'link>,
+    mut visit: impl FnMut(u64, u64) -> Result<()>,
+) -> Result<()> {
+    let Some(section) = layout.eh_sec else {
+        return Ok(());
+    };
+    let osec = &layout.outsecs[section];
+    let context = FragContext {
+        files,
+        layout: &layout,
+        osec,
+        recording: false,
+    };
+    let largest = layout
+        .eh
+        .frags
+        .iter()
+        .filter(|frag| matches!(frag.kind, FragKind::Fde { .. }))
+        .map(|frag| frag.len as usize)
+        .max()
+        .unwrap_or(0);
+    let mut scratch = vec![0; largest];
+    let written = if layout.arch.big_endian() {
+        write_run::<true, false, true>(&context, &layout.eh.frags, 0, &mut scratch)?
+    } else {
+        write_run::<false, false, true>(&context, &layout.eh.frags, 0, &mut scratch)?
+    };
+    for (pc, record) in written.fdes {
+        visit(pc, record)?;
     }
+    if let Some(plan) = &layout.eh.generated {
+        visit(
+            layout.outsecs[plan.section].addr,
+            osec.addr + layout.eh.base + plan.fde_offset(),
+        )?;
+    }
+    Ok(())
 }
 
 pub fn write_eh_frame<'link>(
@@ -729,9 +765,7 @@ pub fn write_eh_frame<'link>(
     (osec.addr + layout.eh.base)
         .checked_add(layout.eh.size)
         .context(".eh_frame address range overflows u64")?;
-    // Incremental recording: remember where each FDE record landed in the
-    // output so a later relink can copy a drifted FDE body (pc_range, CFI
-    // deltas) in place.
+    // Incremental recording retains each FDE's file slot for later body updates.
     let recording = cache::incremental_enabled(cache_session.read());
     let frags = &layout.eh.frags;
     let eh_out = &mut out[eh_start..eh_end];
@@ -789,10 +823,10 @@ pub fn write_eh_frame<'link>(
         .into_par_iter()
         .map(|(chunk, base, run)| -> Result<WrittenRun> {
             let render = |bytes: &mut [u8]| match (layout.arch.big_endian(), compare_runs) {
-                (true, true) => write_run::<true, true>(&context, chunk, base, bytes),
-                (false, true) => write_run::<false, true>(&context, chunk, base, bytes),
-                (true, false) => write_run::<true, false>(&context, chunk, base, bytes),
-                (false, false) => write_run::<false, false>(&context, chunk, base, bytes),
+                (true, true) => write_run::<true, true, false>(&context, chunk, base, bytes),
+                (false, true) => write_run::<false, true, false>(&context, chunk, base, bytes),
+                (true, false) => write_run::<true, false, false>(&context, chunk, base, bytes),
+                (false, false) => write_run::<false, false, false>(&context, chunk, base, bytes),
             };
             if compare_runs
                 && let Some(written) = bald_output_compare::scratch::materialize(run, render)?
@@ -826,12 +860,8 @@ pub fn write_eh_frame<'link>(
 
     bald_plt_unwind::write(out, layout.eh, osec, layout.outsecs, &mut fde_table)?;
 
-    // .eh_frame_hdr: version 1; eh_frame_ptr as pcrel sdata4; fde_count as
-    // udata4; table entries as datarel (hdr-relative) sdata4 pairs. A wide
-    // table makes both pointers sdata8, as lld does when one needs it.
-    //
-    // There may be no header section: --no-eh-frame-hdr suppresses it while
-    // .eh_frame stays.
+    // Header v1: pcrel frame pointer, udata4 count, datarel PC/FDE pairs.
+    // Wide tables promote pointers to sdata8; --no-eh-frame-hdr omits all of it.
     let Some(hdr_sec) = layout.eh_hdr_sec else {
         return Ok(());
     };
@@ -841,8 +871,14 @@ pub fn write_eh_frame<'link>(
     if layout.eh.table == bald_eh_frame_policy::Table::Unique {
         fde_table.dedup_by_key(|entry| entry.0);
     }
-    if layout.eh.table == bald_eh_frame_policy::Table::Omit {
+    if matches!(
+        layout.eh.table,
+        bald_eh_frame_policy::Table::Omit | bald_eh_frame_policy::Table::Empty
+    ) {
         let start = usize::try_from(hdr.offset).context(".eh_frame_hdr offset exceeds usize")?;
+        if layout.eh.table == bald_eh_frame_policy::Table::Empty {
+            out[start + 4 + width..start + 8 + width].fill(0);
+        }
         let bytes = &mut out[start..start + 4 + width];
         bytes[..4].copy_from_slice(&[1, if width == 8 { 0x1c } else { 0x1b }, 0xff, 0xff]);
         let pointer = (osec.addr + layout.eh.base).wrapping_sub(hdr.addr + 4);
@@ -941,16 +977,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn fixed_width_encoders_reject_truncation() {
-        assert_eq!(unsigned32(u64::from(u32::MAX)), Some(u32::MAX));
-        assert_eq!(unsigned32(u64::from(u32::MAX) + 1), None);
-
-        assert_eq!(signed32(i64::from(i32::MIN)), Some(i32::MIN as u32));
-        assert_eq!(signed32(i64::from(i32::MAX)), Some(i32::MAX as u32));
-        assert_eq!(signed32(i64::from(i32::MAX) + 1), None);
-    }
-
-    #[test]
     fn only_modulo_width_architectures_use_wrapping_abs32() {
         assert!(matches!(
             eh_reloc_kind(Arch::X86, R_386_32),
@@ -969,27 +995,5 @@ mod tests {
             eh_reloc_kind(Arch::Aarch64, R_AARCH64_ABS32),
             Some(EhReloc::Abs32)
         ));
-    }
-}
-
-#[cfg(all(test, target_os = "linux"))]
-mod gap_tests {
-    #[test]
-    fn zero_holes_remain_clean_and_corrupted_holes_are_repaired() {
-        use std::io::Write;
-        use std::time::{Duration, UNIX_EPOCH};
-        let mut file = tempfile::tempfile().unwrap();
-        file.write_all(&[0; 8193]).unwrap();
-        file.sync_all().unwrap();
-        // SAFETY: the exclusively owned backing file stays mapped and is never resized.
-        let mut map = unsafe { memmap2::MmapMut::map_mut(&file).unwrap() };
-        let old = UNIX_EPOCH + Duration::from_secs(1_000_000_000);
-        file.set_times(std::fs::FileTimes::new().set_modified(old))
-            .unwrap();
-        super::clear_gap(&mut map);
-        assert_eq!(file.metadata().unwrap().modified().unwrap(), old);
-        map[4095..4098].fill(0xa5);
-        super::clear_gap(&mut map[4096..4098]);
-        assert_eq!(&map[4095..4099], &[0xa5, 0, 0, 0]);
     }
 }

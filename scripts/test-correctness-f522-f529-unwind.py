@@ -166,6 +166,137 @@ class Unwind(Audit):
             unique = list({record['pc']: record for record in reversed(records)}.values())
             check_header(parsed, unique)
 
+    def test_f529_zero_ranges_preserve_personality_and_first_live_table_row(self):
+        for ranges in [[0], [0, 1], [1, 0], [0, 0], [1, 1]]:
+            obj = self.obj('zero', '.globl _start\n_start: ret\n' + cie() +
+                           ''.join(fde(str(i), '_start-.').replace('.long 1\n', f'.long {extent}\n')
+                                   for i, extent in enumerate(ranges)))
+            for flavor in ['bald', 'ld.lld']:
+                for reference in [True, False]:
+                    result, path = self.link(flavor, [obj], ['--eh-frame-hdr'], reference=reference)
+                    success = flavor == 'ld.lld' or sum(bool(n) for n in ranges) < 2
+                    self.assertEqual(result.returncode == 0, success, (ranges,flavor,reference,result.stderr))
+                    if not success:
+                        self.assertIn(b'overlapping FDEs', result.stderr)
+                        continue
+                    parsed, _, records = frames(path)
+                    row, data = self.header(path)
+                    if flavor == 'bald' and not any(ranges):
+                        self.assertEqual(row[5], 12)
+                        self.assertEqual(data[:4], b'\x01\x1b\xff\xff')
+                    else:
+                        candidates = records if flavor == 'ld.lld' else [record for record in records if record['extent']]
+                        check_header(parsed, candidates[:1])
+                        self.assertEqual(row[5], 20)
+
+    def test_f529_default_and_gnu_unique_end_aliases_need_no_address_option(self):
+        for unique in [False, True]:
+            section = '.text.a' if unique else '.init'
+            other = '.text.b' if unique else '.text'
+            obj = self.obj('unconfigured', f'.section {section},"ax"\na: .fill 16,1,0x90\nend_a:\n'
+                           f'.section {other},"ax"\n.globl _start\n_start:\nb: nop\n' +
+                           cie() + fde('a', 'end_a-.') + fde('b', 'b-.'))
+            flags = ['--unique=.text.*'] if unique else []
+            for reference in [True, False]:
+                result, path = self.link('bald', [obj], flags, reference=reference)
+                self.assertEqual(result.returncode, 0, (unique,reference,result.stderr))
+                symbols = elf_symbols(elf(path))
+                self.assertEqual(symbols['end_a'][0], symbols['b'][0], (unique,reference,symbols))
+                result, _ = self.link('bald', [obj], [*flags,'--eh-frame-hdr'], reference=reference)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(b'overlapping FDEs', result.stderr)
+
+    def test_f529_script_alignment_can_create_or_break_aliases(self):
+        for length in [3, 4]:
+            obj = self.obj('align', f'.section .text.a,"ax"\na: .fill {length},1,0x90\nend_a:\n'
+                           '.section .text.b,"ax"\n.globl _start\n_start:\nb: nop\n' +
+                           cie() + fde('a', 'end_a-.') + fde('b', 'b-.'))
+            script = self.root / 'align.ld'
+            size = 20 if length == 3 else 28
+            script.write_text('SECTIONS { .t 0x10001 : {*(.text.a) . = ALIGN(4); *(.text.b)} '
+                              '.eh_frame 0x20000 : {*(.eh_frame)} .eh_frame_hdr : {*(.eh_frame_hdr)} '
+                              '.after : { QUAD(SIZEOF(.eh_frame_hdr)); } } ASSERT(SIZEOF(.eh_frame_hdr) == '+str(size)+', "final count");')
+            for flavor in ['bald', 'ld.lld']:
+                for reference in [True, False]:
+                    result, path = self.link(flavor, [obj], ['-T',script,'--eh-frame-hdr'], reference=reference)
+                    success = length == 4 or flavor == 'ld.lld'
+                    self.assertEqual(result.returncode == 0, success, (length,flavor,reference,result.stderr))
+                    if not success:
+                        self.assertIn(b'overlapping FDEs',result.stderr)
+                        continue
+                    parsed, _, records = frames(path)
+                    self.assertEqual([record['pc'] for record in records], [0x10001+length, 0x10004 if length == 3 else 0x10008])
+                    check_header(parsed, records[:1] if length == 3 else records)
+                    data = elf(path)
+                    self.assertEqual(data['sections']['.eh_frame_hdr'][0][5], size)
+                    self.assertEqual(struct.unpack('<Q',data['sections']['.after'][1])[0],size)
+
+    def test_f529_final_addresses_reflow_header_and_following_symbols(self):
+        for boundary, wide in [(False, False), (True, False), (False, True), (True, True)]:
+            obj = self.obj('alias', '.section .text.a,"ax"\n.globl _start\n_start:\na: nop\n'
+                           '.section .text.b,"ax"\nb: nop\n' + cie() +
+                           fde('a', 'a+1-.' if boundary else 'a-.') + fde('b', 'b-.'))
+            script = self.root / 'alias.ld'
+            address = 0x100000000 if wide else 0x30000
+            size = 32 if wide else 20
+            script.write_text('SECTIONS { .a 0x10000 : {*(.text.a)} .b '+
+                              ('0x10001' if boundary else '0x10000') +
+                              ' : {*(.text.b)} .eh_frame 0x20000 : {*(.eh_frame)} .eh_frame_hdr '+hex(address)+
+                              ' : {*(.eh_frame_hdr)} .after : { after_start = .; QUAD(SIZEOF(.eh_frame_hdr)); QUAD(ADDR(.after)); } }'+
+                              ' ASSERT(SIZEOF(.eh_frame_hdr) == '+str(size)+', "final table count");')
+            flags = ['-T', script, '--eh-frame-hdr', *([] if boundary else ['--no-check-sections'])]
+            for flavor in ['ld.lld', 'bald']:
+                for reference in [True, False]:
+                    result, path = self.link(flavor, [obj], flags, reference=reference)
+                    self.assertEqual(result.returncode == 0, flavor == 'ld.lld', (boundary,wide,flavor,reference,result.stderr))
+                    if flavor == 'bald':
+                        self.assertIn(b'overlapping FDEs', result.stderr)
+                        continue
+                    parsed, _, records = frames(path)
+                    self.assertEqual(len(records), 2)
+                    self.assertEqual(records[0]['pc'], records[1]['pc'])
+                    check_header(parsed, records[:1])
+                    data = elf(path)
+                    self.assertEqual(data['sections']['.eh_frame_hdr'][0][5], size)
+                    after = data['sections']['.after']
+                    self.assertEqual(after[0][3], address + size)
+                    self.assertEqual(struct.unpack('<QQ', after[1]), (size, address + size))
+                    self.assertEqual(elf_symbols(data)['after_start'][0], address + size)
+
+    def test_f529_cross_relocations_and_zero_ranges_use_actual_written_fields(self):
+        for target, instruction, word in [('riscv64-linux-gnu', 'nop', 8), ('loongarch64-linux-gnu', 'nop', 8),
+                                           ('i386-linux-gnu', 'nop', 4)]:
+            for empty in [False, True]:
+                obj = self.obj('cross', '.section .text.a,"ax"\n.globl _start\n_start: .cfi_startproc\n'+instruction+'\n.cfi_endproc\n'
+                               '.section .text.b,"ax"\nb: .cfi_startproc\n'+('' if empty else instruction+'\n')+'.cfi_endproc\n', target)
+                script = self.root / 'cross.ld'
+                script.write_text('SECTIONS { .a 0x10000 : {*(.text.a)} .b 0x10000 : {*(.text.b)} .eh_frame 0x20000 : {*(.eh_frame)} .eh_frame_hdr : {*(.eh_frame_hdr)} }')
+                for reference in [True, False]:
+                    result, path = self.link('ld.lld', [obj], ['-T', script, '--no-check-sections', '--eh-frame-hdr'], reference=reference)
+                    self.assertEqual(result.returncode, 0, (target,empty,reference,result.stderr))
+                    parsed, _, records = frames(path)
+                    live = [record for record in records if record['extent']]
+                    self.assertGreaterEqual(len(live), 1)
+                    check_header(parsed, live[:1])
+                    self.assertEqual(elf(path)['sections']['.eh_frame_hdr'][0][5], 20)
+
+    def test_f529_generated_plt_overlap_errors_only_when_enabled(self):
+        provider = self.obj('provider', '.globl external\n.type external,@function\nexternal: ret\n')
+        self.checked(['ld', '-shared', provider, '-o', self.root / 'libprovider.so'])
+        main = self.obj('plt-main', '.globl _start\n_start: .cfi_startproc\ncall external@PLT\nret\n.cfi_endproc\n')
+        script = self.root / 'plt-alias.ld'
+        script.write_text('SECTIONS { .text 0x10000 : {*(.text)} .plt 0x10000 : {*(.plt)} .eh_frame 0x20000 : {*(.eh_frame)} .eh_frame_hdr : {*(.eh_frame_hdr)} }')
+        for enabled in [False, True]:
+            for reference in [True, False]:
+                result, path = self.link('bald', [main, self.root/'libprovider.so'],
+                                         ['-T',script,'--no-check-sections','--eh-frame-hdr', *([] if enabled else ['--no-ld-generated-unwind-info'])], reference=reference)
+                self.assertEqual(result.returncode == 0, not enabled, (enabled,reference,result.stderr))
+                if enabled: self.assertIn(b'overlapping FDEs', result.stderr)
+                else:
+                    parsed, _, records = frames(path)
+                    self.assertEqual(len(records), 1)
+                    check_header(parsed, records)
+
     def test_f529_duplicate_starts_keep_first_only_in_lld_header(self):
         for order in ['sorted', 'reversed']:
             obj = self.obj('duplicate', '.globl _start\n_start: ret\n.globl f\nf: ret\n' + cie() +

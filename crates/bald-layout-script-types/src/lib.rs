@@ -609,6 +609,8 @@ pub struct EhFrames {
     /// `.eh_frame_hdr` uses sdata8 pointers: one is out of sdata4's reach.
     pub wide_hdr: bool,
     pub table: bald_eh_frame_policy::Table,
+    pub header_spans: Vec<bald_eh_frame_policy::Span>,
+    pub header_exact: bool,
     pub generated: Option<Box<bald_plt_unwind_types::Plan>>,
     pub input: bald_eh_frame_policy::Input,
 }

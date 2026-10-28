@@ -118,6 +118,8 @@ impl DynShape {
                 unsorted: self.eh.unsorted.clone(),
                 wide_hdr: self.eh.wide_hdr,
                 table: self.eh.table,
+                header_spans: self.eh.header_spans.clone(),
+                header_exact: self.eh.header_exact,
                 generated: self.eh.generated.clone(),
                 input: self.eh.input,
             },

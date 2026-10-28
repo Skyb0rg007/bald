@@ -1203,6 +1203,7 @@ dependencies = [
  "anyhow",
  "bald-args-diagnostics",
  "bald-binary-read",
+ "bald-eh-frame-plan",
  "bald-eh-frame-policy",
  "bald-eh-frame-read",
  "bald-elf-abi",
@@ -1218,6 +1219,23 @@ dependencies = [
  "bald-resolve-types",
  "bald-test-support-eh-frame",
  "rustc-hash",
+]
+
+[[package]]
+name = "bald-eh-frame-plan"
+version = "1.0.0"
+dependencies = [
+ "anyhow",
+ "bald-args-diagnostics",
+ "bald-binary-read",
+ "bald-eh-frame-policy",
+ "bald-elf-abi",
+ "bald-elf-arm",
+ "bald-elf-types",
+ "bald-input-types",
+ "bald-layout-placement",
+ "bald-layout-script-types",
+ "bald-resolve-types",
 ]
 
 [[package]]
@@ -5813,6 +5831,7 @@ dependencies = [
  "bald-layout-placement",
  "bald-layout-script-types",
  "bald-layout-types",
+ "bald-output-apply-eh",
  "bald-pauth-relr",
  "bald-rayon",
  "bald-reloc",

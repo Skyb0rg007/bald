@@ -157,61 +157,7 @@ pub fn collect_with_policy<'link>(
     eh.unsorted = unsorted;
     eh.input = bald_eh_frame_policy::input(records, policy.lld);
     if policy.header {
-        let mut cursor = (None, 0usize);
-        let unsorted = &eh.unsorted;
-        let locations = eh
-            .frags
-            .iter()
-            .filter(|f| matches!(f.kind, FragKind::Fde { .. }))
-            .map(move |frag| {
-                let object = &files[frag.section.file().index()];
-                let relocations = object.relas_for(frag.section.section().index())?;
-                let offset = u64::from(frag.in_off) + 8;
-                let relocation = if unsorted.binary_search(&frag.section).is_ok() {
-                    relocations.iter().find(|r| r.r_offset == offset)
-                } else {
-                    if cursor.0 != Some(frag.section) {
-                        cursor = (Some(frag.section), 0);
-                    }
-                    while relocations
-                        .get(cursor.1)
-                        .is_some_and(|r| r.r_offset < offset)
-                    {
-                        cursor.1 += 1;
-                    }
-                    relocations.get(cursor.1).filter(|r| r.r_offset == offset)
-                };
-                let Some(relocation) = relocation else {
-                    return Ok(None);
-                };
-                if !policy.lld && object.symbols[relocation.sym() as usize].is_undef() {
-                    return Ok(None);
-                }
-                let Some((target, value)) = bald_eh_frame_policy::section_target(
-                    files,
-                    resolution,
-                    frag.section.file(),
-                    relocation.sym(),
-                ) else {
-                    return Ok(None);
-                };
-                let placement = placements[target.file().index()][target.section().index()];
-                Ok(placement.out_sec.output_section().map(|section| {
-                    (
-                        section.index(),
-                        placement
-                            .offset
-                            .wrapping_add(value)
-                            .wrapping_add_signed(relocation.r_addend),
-                    )
-                }))
-            });
-        (eh.table, eh.fde_count) = bald_eh_frame_policy::header_plan(locations, policy.lld)?;
-        if eh.table == bald_eh_frame_policy::Table::Omit {
-            diagnostics.warn(format_args!(
-                "error in .eh_frame; no .eh_frame_hdr table will be created"
-            ));
-        }
+        bald_eh_frame_plan::plan(diagnostics, files, resolution, placements, &mut eh, policy)?;
     }
     Ok(eh)
 }
