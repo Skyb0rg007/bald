@@ -13180,7 +13180,6 @@ dependencies = [
  "anyhow",
  "bald-elf-types",
  "bald-input-types",
- "bald-resolve-extract-seeds",
  "bald-resolve-extract-types",
  "bald-resolve-scan-order",
 ]

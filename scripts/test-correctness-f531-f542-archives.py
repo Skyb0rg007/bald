@@ -137,6 +137,24 @@ class ArchiveCases(unittest.TestCase):
         for iteration in range(2):self.execute(self.link(options,flags),42)
         self.obj('trigger','.data\n.globl trigger\ntrigger:.quad helper\n.quad 7\n')
         self.execute(self.link(options,flags),42)
+    def test_f534_lazy_common_keeps_the_dso_and_weak_load_moments(self):
+        main=self.obj('main','.text\n.globl _start\n.weak s1\n_start:call helperC\nmov s1(%rip),%rdi\nmov $60,%eax\nsyscall\n')
+        common=self.obj('common','.comm s1,8,8\n.text\n.globl helperC\nhelperC:ret\n');commons=self.archive('commons',[common])
+        weak=self.obj('weak','.data\n.weak s1\n.type s1,@object\n.size s1,8\ns1:.quad 42\n.text\n.globl helperW\nhelperW:ret\n');weaks=self.archive('weaks',[weak])
+        trigger=self.obj('trigger','.data\n.globl trigger\ntrigger:.quad helperW\n')
+        libobj=self.obj('library','.data\n.globl s1\n.type s1,@object\n.size s1,8\ns1:.quad 1\n')
+        path=self.link([libobj],['-shared','-soname','libtarget.so'],True);library=self.root/'libtarget.so';library.write_bytes(path.read_bytes())
+        flags=['-pie','--dynamic-linker=/lib64/ld-linux-x86-64.so.2','-rpath',str(self.root)]
+        options=[main,'--start-group',commons,weaks,library,trigger,'--end-group']
+        for reference in [False,True]:
+            for extra in [[],['--gc-sections'],['--as-needed']]:
+                output=self.link(options,[*flags,*extra],reference);self.execute(output,42)
+                self.assertIn('libtarget.so',self.command(['readelf','-dW',output]).stdout)
+            self.execute(self.link([main,'--start-group',commons,weaks,trigger,'--end-group'],[],reference),0)
+        self.env['BALD_CACHE']=str(self.root/'lazy-common-cache')
+        for iteration in range(2):self.execute(self.link(options,flags),42)
+        self.obj('trigger','.data\n.globl trigger\ntrigger:.quad helperW\n.quad 9\n')
+        self.execute(self.link(options,flags),42)
     def test_f534_nobits_and_weak_dsos_allow_common_archive_upgrade(self):
         main=self.obj('main','.text\n.globl _start\n.weak s1\n_start:mov s1(%rip),%rdi\nmov $60,%eax\nsyscall\n')
         common=self.obj('common','.comm s1,8,8\n')

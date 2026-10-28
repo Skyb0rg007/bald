@@ -6,13 +6,8 @@ use bald_resolve_scan_order::Visit;
 /// Standard object-then-library links retain speculative extraction. A lazy
 /// input preceding an eager weak/common/COMDAT/linkonce definition can change
 /// equal-rank ownership across that eager input and needs its exact frontier.
-pub fn needed<'link>(
-    files: &[impl ExtractionInput<'link>],
-    seeds: &[bald_resolve_extract_seeds::FileSeed<'_, '_>],
-    gnu: bool,
-) -> bool {
+pub fn needed<'link>(files: &[impl ExtractionInput<'link>], gnu: bool) -> bool {
     let mut archive = false;
-    let mut commons = None;
     for file in files {
         match file.extraction_view() {
             ExtractionView::Summary { lazy: true, .. } => archive = true,
@@ -37,18 +32,9 @@ pub fn needed<'link>(
                     return true;
                 }
             }
-            ExtractionView::Dso(_) if gnu && archive => {
-                // A later DSO can turn COMMON into a dynamic definition before a
-                // rescan extracts an earlier archive's weak definition. Use the
-                // existing COMMON query metadata, not another symbol scan.
-                if *commons.get_or_insert_with(|| {
-                    seeds
-                        .iter()
-                        .any(|seed| seed.queue.iter().any(|entry| entry.upgrade_common))
-                }) {
-                    return true;
-                }
-            }
+            // A later DSO can change regular binding at its load moment, even
+            // when the participating COMMON or weak definition is still lazy.
+            ExtractionView::Dso(_) if gnu && archive => return true,
             ExtractionView::Object(_) | ExtractionView::Summary { .. } | ExtractionView::Dso(_) => {
             }
         }
