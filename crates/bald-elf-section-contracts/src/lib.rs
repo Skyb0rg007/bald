@@ -1,7 +1,7 @@
 //! Frontend contracts for input-section metadata and output merging.
 #![forbid(clippy::pub_use)]
 use anyhow::{Result, bail};
-use bald_elf_types::{SHF_ALLOC, SHF_TLS, SHT_NOBITS, SHT_NOTE, SHT_PROGBITS};
+use bald_elf_types::{SHF_ALLOC, SHF_TLS, SHT_NOBITS, SHT_NOTE, SHT_PROGBITS, SHT_X86_64_UNWIND};
 use bald_input_types::{FileRef, ObjectFile};
 use bald_script_sections::{Place, Sections};
 use rustc_hash::FxHashMap;
@@ -74,7 +74,11 @@ pub fn validate_lld(
                 if kind != section.sh_type
                     && !matches!(
                         (kind, section.sh_type),
-                        (SHT_NOBITS, SHT_PROGBITS) | (SHT_PROGBITS, SHT_NOBITS)
+                        (SHT_NOBITS, SHT_PROGBITS)
+                            | (SHT_PROGBITS, SHT_NOBITS)
+                            // clang's .eh_frame beside gcc's.
+                            | (SHT_PROGBITS, SHT_X86_64_UNWIND)
+                            | (SHT_X86_64_UNWIND, SHT_PROGBITS)
                     )
                 {
                     bail!(

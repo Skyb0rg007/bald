@@ -58,6 +58,11 @@ rather than written with zeros.
   object refers to it, and it is relocated in full. That covers local
   functions and constants, exception tables, unwind records and debug
   contributions.
+* A changed object's thread-local sections stay where the full link put
+  them in the TLS template, found by their globals or their symbols' names
+  in the image: every thread's block is laid out from it. One that would
+  move or grow, a new one, or an access to a shared library's variable,
+  links in full.
 * A changed object may define new globals. A global defined elsewhere stays
   with its definer. A COMDAT group another object provides stays that
   object's.
@@ -98,7 +103,9 @@ rather than written with zeros.
 * **Relocations** of the changed objects. x86-64 only: absolute, PC-relative,
   PLT and GOT forms. A GOT load of a defined name is relaxed as a full link
   relaxes it. Otherwise it uses the import's existing GOT slot, or a slot the
-  patch adds. TLS relocations link in full.
+  patch adds. Thread-local accesses become local-exec, as an executable's are: the
+  general- and local-dynamic sequences lose their `__tls_get_addr` call,
+  and initial-exec loads become immediates.
 * **Dynamic relocations** of a PIE. `.rela.dyn` is rewritten in the read-only
   segment: the changed objects' old entries are dropped and their new ones
   added. `RELATIVE` entries come first, as `DT_RELACOUNT` requires.
