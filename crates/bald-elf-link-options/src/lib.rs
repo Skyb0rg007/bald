@@ -9,7 +9,6 @@ use bald_layout_options::{
     TargetOptions, Tuning,
 };
 use rustc_hash::FxHashSet;
-
 pub struct LinkOptionsInputs<'a> {
     pub diagnostics: &'a bald_args_diagnostics::Diagnostics,
     pub early_defined: Option<&'a Vec<bald_script_early::Defined>>,

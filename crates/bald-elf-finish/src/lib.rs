@@ -753,6 +753,7 @@ pub fn finish_link_expanded<'link>(
             resolution: &resolution,
         },
         bald_elf_diagnostics::PostLayoutView {
+            symtab: &layout.symbols.symtab,
             script_regions: &layout.script.script_regions,
             stack_exec: layout.image.stack_exec,
             segments: &layout.image.segments,

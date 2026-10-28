@@ -165,7 +165,14 @@ pub fn load_address(
         {
             cursor + padding
         } else {
-            align_up(cursor, declared_align)
+            align_up(
+                cursor,
+                if lld {
+                    section.align.max(1)
+                } else {
+                    declared_align
+                },
+            )
         }
     } else if let Some((last_vma, last_lma)) = last.filter(|_| allocated) {
         if address < last_vma && size != 0 && address + size <= last_vma {

@@ -53,15 +53,17 @@ impl LldLoadLmas {
             return Ok(None);
         }
         // PHDR AT changes only segment paddr. Section LMAs stay identical to
-        // VMAs unless a materialized output introduces AT or AT>region.
-        if !order.iter().any(|section| {
-            matches!(
-                outputs[section.index()]
-                    .script_index()
-                    .and_then(|index| sc.commands().get(index)),
-                Some(Command::Output(output)) if output.at.is_some() || output.lma_region.is_some()
-            )
-        }) {
+        // VMAs unless an active output or an assignment anchor introduces AT.
+        let active = order.iter().any(|section| {
+            matches!(outputs[section.index()].script_index().and_then(|index| sc.commands().get(index)),
+                Some(Command::Output(output)) if output.at.is_some() || output.lma_region.is_some())
+        });
+        let anchor = sc.commands().iter().any(|command| {
+            matches!(command, Command::Output(output) if
+                (output.at.is_some() || output.lma_region.is_some())
+                && output.body.iter().any(|command| command.assign().is_some_and(|assign| !assign.is_dot())))
+        });
+        if !active && !anchor {
             return Ok(None);
         }
         let members = if has_load {
@@ -81,6 +83,14 @@ impl LldLoadLmas {
                 }
             }
         }
+        for &section in order {
+            let output = &outputs[section];
+            if output.size == 0
+                && let Some(command) = output.script_index()
+            {
+                groups[section.index()] = load_binding(sc, command);
+            }
+        }
         Ok(Some(Box::new(Self {
             groups,
             anchors: vec![None; sc.phdrs().len()],
@@ -93,6 +103,26 @@ impl LldLoadLmas {
         let (vma, lma) = *self.anchors[group].get_or_insert((address, proposed));
         lma.wrapping_add(address.wrapping_sub(vma))
     }
+    /// An unmaterialized assignment section still establishes its LOAD's LMA.
+    pub fn absent(&mut self, sc: &Sections, command: usize, address: u64, proposed: u64) {
+        if let Some(group) = load_binding(sc, command) {
+            self.anchors[group].get_or_insert((address, proposed));
+        }
+    }
+}
+fn load_binding(sc: &Sections, command: usize) -> Option<usize> {
+    let output = sc.commands()[..=command].iter().rev().find_map(|command| {
+        if let Command::Output(output) = command {
+            (!output.phdrs.is_empty()).then_some(output)
+        } else {
+            None
+        }
+    })?;
+    output.phdrs.iter().rev().find_map(|name| {
+        sc.phdrs()
+            .iter()
+            .position(|decl| decl.name == *name && decl.p_type == PT_LOAD)
+    })
 }
 
 /// A LOAD declaration and its (file-order position, section index) members.
@@ -274,6 +304,22 @@ pub fn declared_phdrs(inputs: &DeclaredPhdrInputs<'_>) -> Result<(Vec<Phdr>, Vec
                     u128::from(section.lma.get()).max(end) + u128::from(section.size)
                 });
         }
+        if lld
+            && d.p_type == PT_TLS
+            && let Some(&last) = secs.last()
+            && let Some(&first) = secs.iter().min_by_key(|&&section| outsecs[section].addr)
+        {
+            let start = &outsecs[first];
+            let size = bald_layout_segments::tls_file_size(
+                outsecs,
+                order,
+                OutputSectionId::from_usize_unchecked(last),
+                start.addr,
+                mem_end,
+            );
+            offset = Some(start.offset.get());
+            file_end = start.offset.get() + size;
+        }
         let mut vaddr = vaddr.unwrap_or(0);
         let mut paddr = paddr.unwrap_or(0);
         // A LOAD whose lowest section is NOBITS (`.stack (NOLOAD)` ahead of
@@ -351,8 +397,23 @@ pub fn declared_phdrs(inputs: &DeclaredPhdrInputs<'_>) -> Result<(Vec<Phdr>, Vec
                 ehdr_size(arch)
             };
             let back = offset.min(head_off);
-            vaddr = vaddr.saturating_sub(offset - back);
-            paddr = paddr.saturating_sub(offset - back);
+            let distance = offset - back;
+            if d.p_type == PT_LOAD && (vaddr < distance || !lld && paddr < distance) {
+                anyhow::bail!(if lld {
+                    "could not allocate headers"
+                } else {
+                    "not enough room for program headers in LOAD segment"
+                });
+            }
+            if lld && paddr < distance {
+                lma_end += 1u128 << 64;
+            }
+            vaddr = vaddr.saturating_sub(distance);
+            paddr = if lld {
+                paddr.wrapping_sub(distance)
+            } else {
+                paddr.saturating_sub(distance)
+            };
             offset = back;
             file_end = file_end.max(head_len);
             mem_end = mem_end.max(vaddr + head_len - back);

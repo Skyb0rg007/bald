@@ -1,7 +1,6 @@
 //! Staged ELF section-liveness marking and sweeping.
 use rayon::prelude::*;
 use std::sync::atomic::{AtomicU64, Ordering};
-
 use bald_elf_types::{SHF_ALLOC, SHF_LINK_ORDER, STT_OBJECT};
 use bald_gc_edges::{GcEdge, GcEdgeTarget, GcFileEdges};
 use bald_gc_pre::{GcPre, dense_idx, script_keep_roots};
@@ -11,7 +10,6 @@ use bald_input_types::{FileId, FileRef, GlobalId, InputSectionId, SectionId, Sym
 use bald_layout_merge_types::MergeRoot;
 use bald_parallel_write::prefetch_read;
 use bald_resolve_types::{Definition, Resolution};
-
 use bald_gc_state::{Live, merge_roots_from_pre, sweep_pre};
 /// One .eh_frame FDE's conditional edge: a live function keeps its LSDA
 /// (and what the LSDA references) alive, but never the reverse.
@@ -20,17 +18,14 @@ struct Fde {
     lsda_start: u32,
     lsda_len: u32,
 }
-
 struct ArmedFdeGroup {
     fdes: Vec<Fde>,
     lsdas: Vec<InputSectionId>,
 }
-
 #[derive(Default)]
 struct ArmedFdes {
     groups: Vec<ArmedFdeGroup>,
 }
-
 fn arm_fdes<F>(pre: &GcPre, files: &[FileRef], target_of: &F) -> ArmedFdes
 where
     F: Fn(FileId, SymbolId) -> Option<InputSectionId> + Sync,
