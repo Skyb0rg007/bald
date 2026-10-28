@@ -12,10 +12,10 @@ use bald_resolve_shard_state::{JustSymbols, MergedResolution, ShardOut, Undefine
 use bald_resolve_shards::ResolveMid;
 use bald_resolve_types::{
     Definition, DynamicSource, Global, NSHARDS, PositionalHistory, RANK_STRONG, RANK_UNDEF,
-    Resolution, Shard, StrongReference, defines_reserved, intern_extra, lookup_gidx,
-    phys_start_stop_target, start_stop_spells, start_stop_suffix, start_stop_target, tls_mismatch,
-    visibility_name,
+    Resolution, Shard, StrongReference, intern_extra, lookup_gidx, phys_start_stop_target,
+    start_stop_spells, start_stop_suffix, start_stop_target, tls_mismatch, visibility_name,
 };
+use bald_script_gc_roots::ScriptReads;
 use rayon::prelude::*;
 use rustc_hash::{FxHashMap, FxHashSet};
 /// Inputs consumed by the merge-and-classify tail of symbol resolution.
@@ -67,14 +67,7 @@ struct ExplicitDefinitionInputs<'a, 'link> {
     marker_visibility: Option<u8>,
 }
 /// Script expression reads are references that take up `PROVIDE` definitions.
-#[derive(Default)]
-pub struct ScriptReads<'a> {
-    /// Read wherever the script stands: an assignment, a data command, an address.
-    pub always: Vec<&'a [u8]>,
-    /// Read by a `PROVIDE(name = ...)`, which only counts once that
-    /// `PROVIDE` is itself taken up.
-    pub provides: Vec<(&'a [u8], Vec<&'a [u8]>)>,
-}
+
 #[derive(Clone, Copy)]
 struct UndefinedBindingInputs<'a, 'link> {
     script_layout: Option<&'a bald_script_sections::Sections>,
@@ -410,7 +403,19 @@ fn classify_undefined<'link>(
     let mut tls_candidates = Vec::new();
     // The form of the target's relocation records, which names the bounds of its IRELATIVE table (`__rel_iplt_*` or `__rela_iplt_*`).
     let arch = (inputs.files.iter()).find_map(|file| Arch::from_machine(file.e_machine));
-    let rela = arch.is_none_or(Arch::uses_rela);
+    let reserved = bald_elf_reserved_symbols::Policy {
+        arch,
+        lld: inputs.symbols.ld_lld,
+        standard: inputs.standard_symbols,
+        tls: undefined
+            .iter()
+            .any(|&i| globals[i].name == b"_TLS_MODULE_BASE_")
+            && inputs.files.iter().any(|f| {
+                f.sections
+                    .iter()
+                    .any(|s| s.sh_flags & bald_elf_types::SHF_TLS != 0)
+            }),
+    };
     for index in undefined {
         let global = &mut globals[index];
         if inputs.symbols.ld_lld
@@ -422,35 +427,16 @@ fn classify_undefined<'link>(
         let index = GlobalId::from_usize_unchecked(index);
         let weak_unresolved = inputs.symbols.weak_unresolved;
         let weak_ref = global.strong_ref.is_none();
-        if defines_reserved(global.name, rela, inputs.standard_symbols)
-            && !(inputs.symbols.ld_lld && global.name == b"__etext")
-            && (global.name != b"_DYNAMIC" || inputs.dynamic)
-            && (!inputs.shared || global.name != b"__global_pointer$")
-            && (!(inputs.shared || inputs.pic)
-                || !matches!(
-                    global.name,
-                    b"__rela_iplt_start"
-                        | b"__rela_iplt_end"
-                        | b"__rel_iplt_start"
-                        | b"__rel_iplt_end"
-                ))
-            && (!(inputs.shared && !inputs.symbols.ld_lld)
-                || !matches!(
-                    global.name,
-                    b"__executable_start"
-                        | b"__dso_handle"
-                        | b"__preinit_array_start"
-                        | b"__preinit_array_end"
-                        | b"__init_array_start"
-                        | b"__init_array_end"
-                        | b"__fini_array_start"
-                        | b"__fini_array_end"
-                ))
-        {
+        if reserved.defines_image(global.name, inputs.dynamic, inputs.shared, inputs.pic) {
             global.def = Definition::LinkerDefined;
+            if global.name == b"__tdata_start" && global.visibility == 0 {
+                global.visibility = 2;
+            }
         } else if start_stop_target(global.name).is_some_and(&mut have_section) {
             global.def = Definition::LinkerDefined;
-            global.visibility = marker_visibility(global.visibility);
+            if !inputs.relocatable {
+                global.visibility = marker_visibility(global.visibility);
+            }
             start_stop_defined.push(index);
         } else if inputs.symbols.start_stop_all
             && let Some(suffix) = start_stop_suffix(global.name)
@@ -461,7 +447,9 @@ fn classify_undefined<'link>(
         {
             // Diagnose collected markers too; only identifier sections are GC roots.
             global.def = Definition::LinkerDefined;
-            global.visibility = marker_visibility(global.visibility);
+            if !inputs.relocatable {
+                global.visibility = marker_visibility(global.visibility);
+            }
             start_stop_defined.push(index);
             if section != suffix {
                 start_stop_renamed.push((suffix, section));
@@ -693,7 +681,6 @@ pub fn resolve_finish<'link>(
         defsyms,
         defsym_aliases,
         undefined: undefined_names,
-        wrap,
         no_undefined,
         unresolved,
         undef_action,
@@ -704,6 +691,7 @@ pub fn resolve_finish<'link>(
         script_reads,
         phys_start_stop,
         version_script,
+        wrap,
         allow_multiple_definitions,
         lld_duplicates,
         standard_symbols,
@@ -748,6 +736,15 @@ pub fn resolve_finish<'link>(
         mut undefined,
         mut tls_candidates,
     } = merge_mid(mid, spare)?;
+    if lld_duplicates && !wrap.is_empty() {
+        bald_resolve_wrap_metadata::apply(
+            files,
+            &file_globals,
+            &shards,
+            name_hash_keys,
+            &mut globals,
+        );
+    }
     if standard_symbols && !relocatable && !shared && !symbols.ld_lld {
         for name in [b"_edata".as_slice(), b"__bss_start", b"_end"] {
             if let Some(index) = lookup_gidx(&shards, name_hash_keys, name) {
@@ -902,6 +899,7 @@ pub fn resolve_finish<'link>(
         undefined_assigned: Vec::new(),
         script_sections: None,
         cross_ref_sections: None,
+        lazy_definitions: Vec::new(),
         name_hash_keys,
         file_globals,
         shards,

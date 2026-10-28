@@ -120,6 +120,7 @@ fn main() {
         undefined_assigned: Vec::new(),
         script_sections: None,
         cross_ref_sections: None,
+        lazy_definitions: Vec::new(),
     };
     let mut copies: Vec<_> = (0..count)
         .map(|i| CopyRelocation {

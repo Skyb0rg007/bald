@@ -29,6 +29,7 @@ pub fn resolution<'a>(keys: &'a NameHashKeys, globals: Vec<Global<'a>>) -> Resol
         undefined_assigned: Vec::new(),
         script_sections: None,
         cross_ref_sections: None,
+        lazy_definitions: Vec::new(),
     }
 }
 

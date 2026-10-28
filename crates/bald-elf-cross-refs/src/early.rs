@@ -178,6 +178,7 @@ impl BaseEnv for Phase<'_, '_, '_> {
         if let Some((_, section)) = self.values.get(name) {
             return match section {
                 SymbolSection::Section(section) => (Some(section.clone()), SymbolOrigin::Ordinary),
+                SymbolSection::Input(section) => (Some(section.clone()), SymbolOrigin::Input),
                 SymbolSection::DotIn(section) => (Some(section.clone()), SymbolOrigin::Offset),
                 SymbolSection::BodyDot(section) => (Some(section.clone()), SymbolOrigin::Dot),
                 SymbolSection::Dot => (Some(SectionRef::Undefined), SymbolOrigin::Offset),
@@ -186,7 +187,7 @@ impl BaseEnv for Phase<'_, '_, '_> {
         }
         (
             self.source.lookup(name, 0).and_then(|(_, section)| section),
-            SymbolOrigin::Ordinary,
+            SymbolOrigin::Input,
         )
     }
     fn defined(&self, name: &[u8]) -> bool {

@@ -1,11 +1,11 @@
 //! Linker-script section ordering and replay.
 use anyhow::Result;
 use bald_elf_types::{SHF_ALLOC, SHF_WRITE, SHT_NOBITS};
+use bald_gnu_section_policy::name_flags;
 use bald_input_types::{FileRef, InputSectionId};
 use bald_layout_bin_names::{empty_output_type, linker_made_type};
 use bald_layout_merge_types::{OutputSection, OutputSectionId};
 use bald_layout_placement::Placement;
-use bald_layout_script_flags::name_flags;
 use bald_layout_script_input_order::{init_priority_of, tree_order};
 use bald_layout_script_replay::replay_script_section;
 use bald_layout_script_types::{

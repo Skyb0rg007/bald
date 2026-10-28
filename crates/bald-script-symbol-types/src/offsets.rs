@@ -73,6 +73,24 @@ pub fn dot_in(section: usize) -> SymbolSection {
     SymbolSection::DotIn(SectionRef::Output(section as u32))
 }
 impl DotSections {
+    /// Bind pending dot assignments when an ordinary allocated output arrives.
+    pub fn note(
+        &mut self,
+        section: usize,
+        output: &OutputSection,
+        stripped: bool,
+        symbols: &mut FxHashMap<Vec<u8>, SymbolSection>,
+    ) {
+        if output.flags & SHF_ALLOC == 0 || output.flags & SHF_TLS != 0 || stripped {
+            return;
+        }
+        let owner = dot_in(section);
+        for name in std::mem::take(&mut self.pending) {
+            symbols.insert(name, owner.clone());
+        }
+        self.previous = Some(section);
+        self.prefer_next = false;
+    }
     pub fn owner(&self, lld: bool, next: Option<usize>) -> Option<usize> {
         if lld {
             self.lld_current.or(next)

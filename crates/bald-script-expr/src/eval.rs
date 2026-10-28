@@ -1,7 +1,8 @@
 //! Typed GNU ldexp.c values and LLD relocation-base arithmetic.
 use crate::Expr;
+use bald_script_env::values::{offset_end, vma};
 use bald_script_env::{Env, SectionRef, SymbolOrigin};
-use bald_script_operators::{BinOp, ConstantKind, align_n, section_offset_value};
+use bald_script_operators::{BinOp, ConstantKind, align_n, alignment};
 /// What a value is relative to.
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum Base {
@@ -12,6 +13,8 @@ enum Base {
     DotSection(SectionRef),
     Offset(SectionRef),
     Section(SectionRef),
+    Input(SectionRef),
+    ForcedInput(SectionRef),
 }
 #[derive(Clone, Debug)]
 struct Val {
@@ -29,6 +32,8 @@ pub enum SymbolSection {
     Section(SectionRef),
     /// Section-body dot origin, exempt from LLD cross-reference restrictions.
     BodyDot(SectionRef),
+    /// An input-defined base: offset -1 remains ordinary address arithmetic.
+    Input(SectionRef),
 }
 type Error = bald_error::Diagnostic;
 struct Evaluator<'a> {
@@ -53,24 +58,23 @@ impl<'a> Evaluator<'a> {
             dot_assignment: false,
         }
     }
-    fn vma(&self, section: &SectionRef) -> u64 {
-        self.env.section_ref(section).map_or(0, |(addr, _)| addr)
-    }
     fn absolute(&self, v: &Val) -> u64 {
         if self.lld {
             return v.value;
         }
         match &v.base {
             Base::Number => match self.section {
-                Some(section) => v.value.wrapping_add(self.vma(section)),
+                Some(section) => v.value.wrapping_add(vma(self.env, section)),
                 None => v.value,
             },
             Base::Absolute => v.value,
-            Base::Section(s)
+            Base::Input(s)
+            | Base::ForcedInput(s)
+            | Base::Section(s)
             | Base::DotSection(s)
             | Base::Offset(s)
             | Base::ForcedAbsolute(s)
-            | Base::ForcedOffset(s) => v.value.wrapping_add(self.vma(s)),
+            | Base::ForcedOffset(s) => v.value.wrapping_add(vma(self.env, s)),
         }
     }
     fn scalar_expr(&mut self, e: &Expr) -> Result<u64, Error> {
@@ -83,24 +87,19 @@ impl<'a> Evaluator<'a> {
         }
         Ok(self.eval(e)?.value)
     }
-    fn alignment(&self, v: &Val) -> Result<u64, Error> {
-        let value = v.value;
-        if self.lld && value != 0 && !value.is_power_of_two() {
-            return Err("alignment must be power of 2".into());
-        }
-        Ok(value)
-    }
     fn make_abs(&mut self, v: Val) -> Val {
         self.from_dot = false;
         let value = match &v.base {
-            Base::Section(s)
+            Base::Input(s)
+            | Base::ForcedInput(s)
+            | Base::Section(s)
             | Base::DotSection(s)
             | Base::Offset(s)
             | Base::ForcedAbsolute(s)
             | Base::ForcedOffset(s)
                 if !self.lld =>
             {
-                v.value.wrapping_add(self.vma(s))
+                v.value.wrapping_add(vma(self.env, s))
             }
             Base::Number
             | Base::Absolute
@@ -108,7 +107,9 @@ impl<'a> Evaluator<'a> {
             | Base::ForcedOffset(_)
             | Base::DotSection(_)
             | Base::Offset(_)
-            | Base::Section(_) => v.value,
+            | Base::Section(_)
+            | Base::Input(_)
+            | Base::ForcedInput(_) => v.value,
         };
         Val {
             value,
@@ -123,21 +124,27 @@ impl<'a> Evaluator<'a> {
             let (section, offset) = self
                 .section
                 .map_or_else(|| self.env.dot_provenance(), |s| (Some(s.clone()), false));
+            let value = if offset {
+                if value == u64::MAX {
+                    section
+                        .as_ref()
+                        .map_or(0, |s| offset_end(self.env, self.section, s))
+                } else {
+                    value
+                }
+            } else {
+                value
+            };
             let base = match section {
                 Some(section) if offset => Base::Offset(section),
                 Some(section) => Base::DotSection(section),
                 None => Base::Absolute,
             };
-            let value = if offset {
-                section_offset_value(value, 0)
-            } else {
-                value
-            };
             return Val { value, base };
         }
         match self.section {
             Some(section) => Val {
-                value: value.wrapping_sub(self.vma(section)),
+                value: value.wrapping_sub(vma(self.env, section)),
                 base: Base::Section(section.clone()),
             },
             None => Val {
@@ -216,28 +223,52 @@ impl<'a> Evaluator<'a> {
         let base = match op {
             BinOp::Add | BinOp::And | BinOp::Or | BinOp::Xor => match (l.base, r.base) {
                 (
-                    left @ (Base::Section(_) | Base::DotSection(_) | Base::Offset(_)),
-                    Base::Section(_) | Base::DotSection(_) | Base::Offset(_),
+                    left @ (Base::Section(_)
+                    | Base::Input(_)
+                    | Base::DotSection(_)
+                    | Base::Offset(_)),
+                    Base::Section(_) | Base::Input(_) | Base::DotSection(_) | Base::Offset(_),
                 ) => {
                     if !self.data {
                         return Err("at least one side of the expression must be absolute".into());
                     }
                     left
                 }
-                (section @ (Base::Section(_) | Base::DotSection(_) | Base::Offset(_)), _)
-                | (_, section @ (Base::Section(_) | Base::DotSection(_) | Base::Offset(_))) => {
-                    section
-                }
-                (forced @ (Base::ForcedAbsolute(_) | Base::ForcedOffset(_)), _)
-                | (_, forced @ (Base::ForcedAbsolute(_) | Base::ForcedOffset(_))) => forced,
+                (
+                    section @ (Base::Section(_)
+                    | Base::Input(_)
+                    | Base::DotSection(_)
+                    | Base::Offset(_)),
+                    _,
+                )
+                | (
+                    _,
+                    section @ (Base::Section(_)
+                    | Base::Input(_)
+                    | Base::DotSection(_)
+                    | Base::Offset(_)),
+                ) => section,
+                (
+                    forced @ (Base::ForcedAbsolute(_)
+                    | Base::ForcedInput(_)
+                    | Base::ForcedOffset(_)),
+                    _,
+                )
+                | (
+                    _,
+                    forced @ (Base::ForcedAbsolute(_)
+                    | Base::ForcedInput(_)
+                    | Base::ForcedOffset(_)),
+                ) => forced,
                 _ => Base::Absolute,
             },
             BinOp::Sub => match l.base {
                 Base::ForcedAbsolute(s) => Base::Section(s),
+                Base::ForcedInput(s) => Base::Input(s),
                 Base::ForcedOffset(s) => Base::Offset(s),
                 base if !matches!(
                     r.base,
-                    Base::Section(_) | Base::DotSection(_) | Base::Offset(_)
+                    Base::Section(_) | Base::Input(_) | Base::DotSection(_) | Base::Offset(_)
                 ) =>
                 {
                     base
@@ -247,17 +278,23 @@ impl<'a> Evaluator<'a> {
             _ => Base::Absolute,
         };
         let value = match &base {
-            Base::Offset(_) | Base::ForcedOffset(_) => section_offset_value(value, 0),
-            // LLD's section offset -1 is the section's end; this value is
-            // an address, so -1 is the address below the section's start.
+            Base::Offset(s) | Base::ForcedOffset(s) => {
+                if value == u64::MAX {
+                    offset_end(self.env, self.section, s)
+                } else {
+                    value
+                }
+            }
+            // Only output-section offset -1 denotes the section's current end.
             Base::Section(s) | Base::DotSection(s) | Base::ForcedAbsolute(s) => {
                 match self.env.section_ref(s) {
-                    Some((address, size)) if value == address.wrapping_sub(1) => {
-                        address.wrapping_add(size)
+                    Some((address, _)) if value == address.wrapping_sub(1) => {
+                        address.wrapping_add(offset_end(self.env, self.section, s))
                     }
                     _ => value,
                 }
             }
+            Base::Input(_) | Base::ForcedInput(_) => value,
             Base::Number | Base::Absolute => {
                 self.from_dot = false;
                 value
@@ -272,8 +309,11 @@ impl<'a> Evaluator<'a> {
         if let Expr::Addr(name) | Expr::LoadAddr(name) | Expr::SizeOf(name) | Expr::AlignOf(name) =
             e
             && !env.section_exists(name)
+            && !(name == "NEXT_SECTION"
+                && !env.lld()
+                && matches!(e, Expr::AlignOf(_) | Expr::SizeOf(_)))
         {
-            if matches!(e, Expr::SizeOf(_)) && env.lld() {
+            if matches!(e, Expr::SizeOf(_)) && env.lld() && name != "NEXT_SECTION" {
                 return Ok(self.number(0));
             }
             return Err(format!(
@@ -305,14 +345,19 @@ impl<'a> Evaluator<'a> {
                 } {
                     (Some(section), origin) => Val {
                         value: if origin == SymbolOrigin::Offset {
-                            section_offset_value(value, 0)
+                            if value == u64::MAX {
+                                offset_end(self.env, self.section, &section)
+                            } else {
+                                value
+                            }
                         } else if self.lld {
                             value
                         } else {
-                            value.wrapping_sub(self.vma(&section))
+                            value.wrapping_sub(vma(self.env, &section))
                         },
                         base: match origin {
                             SymbolOrigin::Ordinary => Base::Section(section),
+                            SymbolOrigin::Input => Base::Input(section),
                             SymbolOrigin::Dot => Base::DotSection(section),
                             SymbolOrigin::Offset => Base::Offset(section),
                         },
@@ -330,7 +375,7 @@ impl<'a> Evaluator<'a> {
                 }
                 let section = env.section_identity(name);
                 Val {
-                    value: if self.lld { self.vma(&section) } else { 0 },
+                    value: if self.lld { vma(self.env, &section) } else { 0 },
                     base: Base::Section(section),
                 }
             }
@@ -363,7 +408,7 @@ impl<'a> Evaluator<'a> {
                 // LLD measures the current body as it grows, not its final extent.
                 let size = match self.section {
                     Some(section) if self.lld && *section == env.section_identity(name) => {
-                        env.dot().saturating_sub(self.vma(section))
+                        env.dot().saturating_sub(vma(self.env, section))
                     }
                     _ => env.section(name).map_or(0, |(_, size)| size),
                 };
@@ -427,7 +472,7 @@ impl<'a> Evaluator<'a> {
             }
             Expr::Align(None, a) => {
                 let a = self.eval(a)?;
-                let value = align_n(env.dot(), self.alignment(&a)?);
+                let value = align_n(env.dot(), alignment(a.value, self.lld)?);
                 if self.lld {
                     self.number(value)
                 } else {
@@ -437,7 +482,7 @@ impl<'a> Evaluator<'a> {
             Expr::Align(Some(v), a) => {
                 let (v, a) = (self.eval(v)?, self.eval(a)?);
                 if self.lld {
-                    let value = align_n(v.value, self.alignment(&a)?);
+                    let value = align_n(v.value, alignment(a.value, self.lld)?);
                     Val {
                         value,
                         base: v.base,
@@ -475,6 +520,7 @@ impl<'a> Evaluator<'a> {
                         value: v.value,
                         base: match v.base {
                             Base::Offset(s) | Base::ForcedOffset(s) => Base::ForcedOffset(s),
+                            Base::Input(s) | Base::ForcedInput(s) => Base::ForcedInput(s),
                             Base::Section(s) | Base::DotSection(s) | Base::ForcedAbsolute(s) => {
                                 Base::ForcedAbsolute(s)
                             }
@@ -550,6 +596,7 @@ fn evaluate_with(
         (Base::DotSection(s), _) => SymbolSection::BodyDot(s),
         (Base::Offset(s), _) => SymbolSection::DotIn(s),
         (Base::Section(s), _) => SymbolSection::Section(s),
+        (Base::Input(s), _) => SymbolSection::Input(s),
         (Base::Number, Some(s)) => SymbolSection::Section(s.clone()),
         (Base::Absolute, _) | (Base::Number, None) if evaluator.from_dot => SymbolSection::Dot,
         _ => SymbolSection::Absolute,
@@ -589,8 +636,7 @@ pub(crate) fn eval_absolute(e: &Expr, env: &dyn Env) -> Result<u64, Error> {
     Ok(evaluator.absolute(&v))
 }
 
-/// Data expressions run after address assignments; LLD suppresses the recorded
-/// moveAbsRight diagnostic there, but cannot provide an explicit dot primary.
+/// LLD data expressions suppress moveAbsRight diagnostics but reject explicit dot.
 pub fn eval_data(e: &Expr, env: &dyn Env) -> bald_error::Result<u64> {
     let mut evaluator = Evaluator::new(env, None);
     evaluator.data = true;

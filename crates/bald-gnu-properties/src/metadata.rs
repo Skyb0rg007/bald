@@ -5,12 +5,14 @@ use bald_layout_records::GnuProperty;
 pub struct Metadata {
     stack: Option<u64>,
     no_copy: bool,
+    pub pauth: bool,
 }
 
 impl Metadata {
     pub fn merge(&mut self, other: Self) {
         self.stack = self.stack.into_iter().chain(other.stack).max();
         self.no_copy |= other.no_copy;
+        self.pauth |= other.pauth;
     }
 
     pub fn append(self, properties: &mut Vec<GnuProperty>, elf32: bool) {
@@ -56,6 +58,7 @@ pub fn read(
     let mut words = Vec::new();
     let mut metadata = Metadata::default();
     for (kind, bytes) in records {
+        metadata.pauth |= kind == 0xc000_0001;
         match kind {
             1 => {
                 let mut value = [0; 8];
@@ -69,6 +72,7 @@ pub fn read(
                 metadata.merge(Metadata {
                     stack: Some(stack),
                     no_copy: false,
+                    pauth: false,
                 });
             }
             2 => metadata.no_copy = true,

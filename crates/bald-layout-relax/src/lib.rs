@@ -3,15 +3,9 @@
 //! (now closer) alignment boundary needs. Only relocations the assembler
 //! marked with a paired `R_RISCV_RELAX` may be touched.
 //!
-//! The other two relaxations shorten an address computation rather than a
-//! branch, by pointing an access at a register that already holds a nearby
-//! base. A thread-local within 2 KB of the thread pointer does not need the
-//! `lui`/`add tp` before it: the access names `tp` itself. A symbol within
-//! 2 KB of `__global_pointer$` does not need its `lui`/`auipc`: the access
-//! names `gp`. The gp form is only sound when the link actually defines
-//! `__global_pointer$` — that definition is what makes the startup code load
-//! the register — which is why `Layout::synthetic.gp_addr` is an `Option` rather than
-//! an address.
+//! Address relaxations use `tp` or a defined `__global_pointer$` when the
+//! target is within 2 KB. GP relaxation requires that symbol because startup
+//! code must initialize the register; its absence is distinct from address 0.
 //!
 use anyhow::{Result, anyhow};
 use bald_elf_abi::{Rela, Sym};
@@ -24,12 +18,12 @@ use bald_elf_types::{
 use bald_input_types::{FileRef, InputSectionId, SectionFold, SymbolId, SymbolValue};
 use bald_layout_merge_types::OutputSection;
 use bald_layout_placement::{DROPPED, Deletions, EH_FRAME_SEC, MERGE_SEC, Placement, SectionDels};
-use bald_layout_relax_drift::{Drift, reaches};
+use bald_layout_relax_drift::{Drift, reaches, tp_reachable};
 use bald_layout_types::Layout;
 use bald_ragged_table::dense::DenseRange;
 use bald_reloc_records::Relocations;
 use bald_resolve_types::{Definition, Resolution};
-use bald_riscv_encoding::{is_pcrel_hi20, padding_alignment};
+use bald_riscv_encoding::{absolute_or_tls, is_pcrel_hi20, padding_alignment};
 use rayon::prelude::*;
 use rustc_hash::FxHashMap;
 use std::collections::hash_map::Entry;
@@ -66,19 +60,6 @@ fn pcrel_low_label(
             index == Some(shndx)
         })
         .map(|label| label.st_value)
-}
-#[inline]
-fn absolute_or_tls(kind: u32) -> bool {
-    matches!(
-        kind,
-        R_RISCV_HI20
-            | R_RISCV_LO12_I
-            | R_RISCV_LO12_S
-            | R_RISCV_TPREL_HI20
-            | R_RISCV_TPREL_ADD
-            | R_RISCV_TPREL_LO12_I
-            | R_RISCV_TPREL_LO12_S
-    )
 }
 /// Section-local lookup for PC-relative gp relaxation. A low part names a
 /// label at its high instruction, rather than the high part's target symbol.
@@ -252,17 +233,6 @@ const TP_REG: u8 = 4;
 /// Is a thread-local within the 2 KB an access off `tp` can reach? Unlike
 /// the gp window this needs no margin: a variable's offset inside the TLS
 /// block does not move when text shrinks.
-fn tp_reachable(values: &[SymbolValue], flags: &[u8], tp_addr: u64, sym: u32, addend: i64) -> bool {
-    let i = sym as usize;
-    let Some(value) = values.get(i).and_then(|value| value.get(*flags.get(i)?)) else {
-        return false;
-    };
-    let tprel = (value as i64)
-        .wrapping_add(addend)
-        .wrapping_sub(tp_addr as i64);
-    (-2048..2048).contains(&tprel)
-}
-
 /// Where a gp-relative access may point: the sections near `gp`, each with
 /// the margin its distance to gp can drift by.
 struct GpWindow {
@@ -359,7 +329,14 @@ impl GpWindow {
 
     /// Is `values[sym] + addend` within reach of `gp` — the whole symbol,
     /// not just its first byte, and with its section's margin held back?
-    fn reaches(&self, obj: &FileRef, values: &[SymbolValue], flags: &[u8], sym: u32, addend: i64) -> bool {
+    fn reaches(
+        &self,
+        obj: &FileRef,
+        values: &[SymbolValue],
+        flags: &[u8],
+        sym: u32,
+        addend: i64,
+    ) -> bool {
         let Some(gp) = self.gp else { return false };
         let i = sym as usize;
         let Some(addr) = values.get(i).and_then(|value| value.get(*flags.get(i)?)) else {
@@ -450,7 +427,7 @@ pub fn plan_layout<'link>(
         outsecs: &layout.sections.outsecs,
         placements: &layout.sections.placements,
         values: &layout.symbols.values,
-            symbol_flags: &layout.symbols.symbol_flags,
+        symbol_flags: &layout.symbols.symbol_flags,
         relax,
         gp_addr: layout.synthetic.gp_addr.filter(|_| relax),
         pcrel_gp: !layout.target.lld,
@@ -575,7 +552,13 @@ impl Agreement {
             {
                 let ok = relaxable(relas, i)
                     && section.movable(r.sym() as usize)
-                    && gp.reaches(section.obj, values, layout.symbol_flags[section.file_idx], r.sym(), r.r_addend);
+                    && gp.reaches(
+                        section.obj,
+                        values,
+                        layout.symbol_flags[section.file_idx],
+                        r.sym(),
+                        r.r_addend,
+                    );
                 let entry = self.gp_syms.entry(r.sym()).or_insert((true, false));
                 entry.0 &= ok;
                 entry.1 |= r.rtype() == R_RISCV_HI20;
@@ -583,7 +566,14 @@ impl Agreement {
             let ok = match r.rtype() {
                 R_RISCV_TPREL_HI20 | R_RISCV_TPREL_ADD | R_RISCV_TPREL_LO12_I
                 | R_RISCV_TPREL_LO12_S => {
-                    relaxable(relas, i) && tp_reachable(values, layout.symbol_flags[section.file_idx], layout.tp_addr, r.sym(), r.r_addend)
+                    relaxable(relas, i)
+                        && tp_reachable(
+                            values,
+                            layout.symbol_flags[section.file_idx],
+                            layout.tp_addr,
+                            r.sym(),
+                            r.r_addend,
+                        )
                 }
                 _ => continue,
             };
@@ -668,7 +658,13 @@ impl Section<'_, '_, '_> {
             }
             let reachable = gp.gp.is_some()
                 && self.movable(symbol as usize)
-                && gp.reaches(obj, values, layout.symbol_flags[self.file_idx], symbol, addend);
+                && gp.reaches(
+                    obj,
+                    values,
+                    layout.symbol_flags[self.file_idx],
+                    symbol,
+                    addend,
+                );
             previous_reach = Some((symbol, addend, reachable));
             reachable
         };
@@ -701,7 +697,9 @@ impl Section<'_, '_, '_> {
                                     if sym == 0 {
                                         Some(0)
                                     } else {
-                                        values.get(sym).and_then(|value| value.get(layout.symbol_flags[self.file_idx][sym]))
+                                        values.get(sym).and_then(|value| {
+                                            value.get(layout.symbol_flags[self.file_idx][sym])
+                                        })
                                     }
                                 })
                                 .flatten()

@@ -28,6 +28,9 @@ fn build(
         dso_name_globals: &[],
         outsecs: &mut OutSecs::default(),
         options: DynInfoOptions {
+            no_combreloc: false,
+            ignore_data_address_equality: false,
+            ignore_function_address_equality: false,
             script: None,
             dso_positions: &[],
             arch: Arch::X86_64,
@@ -148,6 +151,7 @@ fn run() {
         undefined_assigned: Vec::new(),
         script_sections: None,
         cross_ref_sections: None,
+        lazy_definitions: Vec::new(),
     };
     let order: Vec<_> = (0..if shape == "export-only" { 0 } else { count })
         .map(GlobalId::from_usize_unchecked)

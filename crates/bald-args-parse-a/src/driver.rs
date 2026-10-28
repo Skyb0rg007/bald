@@ -18,6 +18,7 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
     state: State<'_, 'arg>,
 ) -> Result<ParseAction> {
     let mut next = |flag: &str| bald_args_values::required_value(argv, flag);
+    let macho = state.common.cross_driver_options || state.macho.ld64_syntax;
     match arg {
         "-o" | "--output" => {
             state.common.output = PathBuf::from(next("-o")?);
@@ -25,7 +26,13 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
         }
         "-e" | "--entry" => {
             state.common.entry = next("-e")?.to_string();
-            state.common.entry_explicit = true;
+            if state.common.entry.is_empty() && state.macho.ld64_syntax {
+                bail!("undefined entry symbol: empty -e");
+            }
+            state.common.entry_explicit = !state.common.lld || !state.common.entry.is_empty();
+            if state.common.lld && state.common.entry.is_empty() {
+                state.common.entry = "_start".into();
+            }
         }
         s if s.starts_with("--thumb-entry=") || s == "--thumb-entry" => {
             state.common.entry = match s.strip_prefix("--thumb-entry=") {
@@ -46,7 +53,7 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
         // -weak_framework differs only in how dyld treats a missing
         // symbol at runtime; the search is the same, and bald does not
         // yet distinguish weak imports here.
-        "-framework" | "-weak_framework" => {
+        "-framework" | "-weak_framework" if macho => {
             let kind = InputKind::Framework(next(arg)?.to_string());
             state.input.inputs.push(Input {
                 weak: arg == "-weak_framework",
@@ -62,7 +69,7 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
         }
         // This exact ld64 option must precede the joined `-bFORMAT`
         // spelling below, or `-bundle` is misread as `-b undle`.
-        "-bundle" => {
+        "-bundle" if macho => {
             state.common.shared = true;
             state.macho.bundle = true;
         }
@@ -164,16 +171,16 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
         }
         // Not positional: ld64 loads every archive in full, wherever the
         // flag appears.
-        "-all_load" => state.macho.all_load = true,
+        "-all_load" if macho => state.macho.all_load = true,
         // A library whose absence at runtime is tolerated.
-        "-weak_library" => {
+        "-weak_library" if macho => {
             let kind = InputKind::File(next("-weak_library")?.into());
             state.input.inputs.push(Input {
                 weak: true,
                 ..state.input.input(kind, false)
             });
         }
-        s if s.starts_with("-weak-l") => {
+        s if macho && s.starts_with("-weak-l") => {
             let kind = InputKind::Lib(s["-weak-l".len()..].to_string());
             state.input.inputs.push(Input {
                 weak: true,
@@ -182,14 +189,14 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
         }
         // Deprecated in ld64, which links these as -l, a path and
         // -framework would, warning.
-        "-lazy_library" => {
+        "-lazy_library" if macho => {
             state
                 .macho
                 .warnings
                 .push(format!("{arg} is deprecated, changing to regular link"));
             state.input.push(InputKind::File(next(arg)?.into()));
         }
-        "-lazy_framework" => {
+        "-lazy_framework" if macho => {
             state
                 .macho
                 .warnings
@@ -198,7 +205,7 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
                 .input
                 .push(InputKind::Framework(next(arg)?.to_string()));
         }
-        s if s.starts_with("-lazy-l") && s.len() > 7 => {
+        s if macho && s.starts_with("-lazy-l") && s.len() > 7 => {
             state
                 .macho
                 .warnings
@@ -210,10 +217,11 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
         // index says which.
         // -hidden-l is -l for an archive whose globals become private
         // externs. An -upward_* dylib gets LC_LOAD_UPWARD_DYLIB.
-        s if s.starts_with("-needed")
-            || s.starts_with("-reexport")
-            || s.starts_with("-hidden-l")
-            || s.starts_with("-upward") =>
+        s if macho
+            && (s.starts_with("-needed")
+                || s.starts_with("-reexport")
+                || s.starts_with("-hidden-l")
+                || s.starts_with("-upward")) =>
         {
             let (list, rest) = if let Some(rest) = s.strip_prefix("-needed") {
                 (Some(&mut state.macho.needed_inputs), rest)
@@ -227,9 +235,7 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
             let kind = match rest {
                 "_library" => InputKind::File(next(s)?.into()),
                 "_framework" => InputKind::Framework(next(s)?.to_string()),
-                lib if lib.starts_with("-l") && lib.len() > 2 => {
-                    InputKind::Lib(lib[2..].to_string())
-                }
+                lib if lib.starts_with("-l") => InputKind::Lib(lib[2..].to_string()),
                 _ => return Ok(ParseAction::Unrecognized),
             };
             if let Some(list) = list {
@@ -238,7 +244,7 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
             state.input.push(kind);
         }
         // An archive, like -hidden-l, named by its path.
-        "-load_hidden" => {
+        "-load_hidden" if macho => {
             let kind = InputKind::File(next(arg)?.into());
             state.macho.hidden_inputs.push(state.input.inputs.len());
             state.input.push(kind);
@@ -249,8 +255,8 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
         // nothing ever refers to the member by symbol and normal archive
         // extraction leaves it out — the program then fails at runtime
         // with an unrecognised selector.
-        "-ObjC" => state.macho.objc_load = true,
-        "-filelist" => {
+        "-ObjC" if macho => state.macho.objc_load = true,
+        "-filelist" if macho => {
             let spec = next("-filelist")?;
             bald_args_macho::for_filelist(spec, |path| {
                 // List-selected inputs fold into the relink argument identity.
@@ -271,7 +277,7 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
             .map_err(|error| anyhow::anyhow!("-filelist {spec}: {error}"))?;
             state.macho.filelist_given = true;
         }
-        "-force_load" => {
+        "-force_load" if macho => {
             let kind = InputKind::File(next("-force_load")?.into());
             state.input.inputs.push(Input {
                 whole_archive: true,
@@ -283,8 +289,8 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
     Ok(ParseAction::Handled)
 }
 
-fn thread_count(value: &str) -> Result<usize> {
-    bald_args_spelling::numbers::llvm_unsigned(value, 0)
+fn thread_count(value: &str, decimal: bool) -> Result<usize> {
+    bald_args_spelling::numbers::llvm_unsigned(value, if decimal { 10 } else { 0 })
         .and_then(|n| usize::try_from(n).ok())
         .filter(|n| (1..=bald_pool_policy::MAX_THREADS).contains(n))
         .ok_or_else(|| {
@@ -307,7 +313,7 @@ fn input_format_checked(name: &str, lld: bool) -> Result<bool> {
 }
 
 fn set_threads(common: &mut CommonState, value: &str) -> Result<()> {
-    common.threads = Some(thread_count(value)?);
+    common.threads = Some(thread_count(value, common.llvm_grammar && !common.lld)?);
     common.invalid_thread_jobs = (common.lld
         && bald_args_spelling::numbers::llvm_unsigned(value, 10)
             .and_then(|n| u32::try_from(n).ok())

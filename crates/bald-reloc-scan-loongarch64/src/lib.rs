@@ -382,6 +382,27 @@ impl RelocScan for LoongArch<'_> {
             // halves pair with a high one.
             R_LARCH_PCADD_HI20 | R_LARCH_PCALA_HI20 | R_LARCH_PCALA_LO12 | R_LARCH_PCALA64_LO20
             | R_LARCH_PCALA64_HI12 | R_LARCH_PCREL20_S2 => {
+                let function = s.gidx().is_some_and(|id| {
+                    match s.cx.common.resolution.globals[id.index()].def {
+                        Definition::Dynamic { sym_type, .. } => {
+                            sym_type == bald_elf_types::STT_FUNC
+                        }
+                        Definition::Section(id) => {
+                            self.files[id.file.index()].symbols[id.sym.index()].sym_type()
+                                == bald_elf_types::STT_FUNC
+                        }
+                        Definition::Common { .. }
+                        | Definition::LinkerDefined
+                        | Definition::Absolute { .. }
+                        | Definition::WeakUndef
+                        | Definition::DeferredUndef
+                        | Definition::DiscardedCommon { .. } => false,
+                    }
+                });
+                if shared && !s.cx.common.lld && function {
+                    out.call(s);
+                    return Ok(0);
+                }
                 let dso = if rtype == R_LARCH_PCALA_LO12 {
                     s.dso()
                 } else {

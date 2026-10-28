@@ -23,6 +23,7 @@ pub struct PltProtection {
     pub pac: bool,
     /// ARM `--long-plt`: four ARM instructions reach any `.got.plt` slot.
     pub arm_long: bool,
+    pub arm_thumb: bool,
     pub ppc64_power10_stubs: bool,
     /// `-z retpolineplt` (x86 only), which takes the place of landing pads
     /// as in lld; under `bind_now` x86-64's entries have no lazy path.
@@ -93,12 +94,17 @@ pub fn configure_plt_relocations(
     let payload_alignment = 16;
     // An ARM entry opens with a 4-byte Thumb stub; the entry's address, which
     // is also an import's canonical address, is the ARM code after it.
-    let stub = if arch.is_arm() { 4 } else { 0 };
+    let stub = if arch.is_arm() && !protection.arm_thumb {
+        4
+    } else {
+        0
+    };
     let (retpoline_header, retpoline_entry) =
         bald_x86_retpoline::plt_geometry(arch == Arch::X86_64, protection.bind_now);
     let header_size = match arch {
         _ if retpoline => retpoline_header,
         Arch::X86_64 if ibt => 32,
+        Arch::Arm | Arch::ArmBe if protection.arm_thumb => 32,
         // ppc64's header carries a lazy-binding stub per entry, and its call
         // stubs are repeated for Power10 callers after the ordinary ones.
         Arch::Ppc64 | Arch::Ppc64Be => bald_elf_ppc64::plt_header_size(plt_count),
@@ -115,7 +121,7 @@ pub fn configure_plt_relocations(
         32
     } else if aarch64 && (protection.pads || protection.pac) {
         24
-    } else if arch.is_arm() && protection.arm_long {
+    } else if arch.is_arm() && protection.arm_long && !protection.arm_thumb {
         20
     } else {
         plt_entry_size(arch)
@@ -143,6 +149,7 @@ pub fn configure_plt_relocations(
                 ibt: false,
                 pac: false,
                 retpoline: false,
+                thumb: false,
             }),
         };
     }
@@ -171,6 +178,7 @@ pub fn configure_plt_relocations(
             ibt: ibt && (aarch64 || x86),
             pac: protection.pac && aarch64,
             retpoline,
+            thumb: arch.is_arm() && protection.arm_thumb,
         }),
     }
 }

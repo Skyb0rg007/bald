@@ -23,3 +23,6 @@ workspace = true
 
 [dev-dependencies]
 bald-test-support-macho = { path = "../bald-test-support-macho" }
+
+[build-dependencies]
+bald-build-runtime = { path = "../bald-build-runtime" }

@@ -41,12 +41,18 @@ pub fn reserve(
             continue;
         }
         for (section, placement) in placements.iter().enumerate() {
-            if !placement.dropped && !placement.folded {
+            if !placement.dropped
+                && !placement.folded
+                && object.sections[section].characteristics
+                    & bald_coff_types::IMAGE_SCN_CNT_UNINITIALIZED_DATA
+                    == 0
+            {
                 hot[placement.out.index()] += bald_pe_write_plan::incremental_slot(object, section);
             }
         }
     }
     prepared.reserves = vec![(0, 0); prepared.outsecs.len()];
+    let common_output = prepared.common_out.map(|id| prepared.canonical(id).index());
     for (index, outsec) in prepared.outsecs.iter_mut().enumerate() {
         // Every reservable section gets room: a new section may need it.
         // Uninitialized data reserves address space only.
@@ -59,13 +65,52 @@ pub fn reserve(
         {
             continue;
         }
-        let start = outsec.size.next_multiple_of(outsec.align.max(1));
+        let prefix = outsec.raw_size();
+        let virtual_tail = prefix < outsec.size && (outsec.has_raw || outsec.name != b".bss");
+        let alignment = outsec.align.max(1);
+        let start = if virtual_tail { prefix } else { outsec.size }.next_multiple_of(alignment);
         let scale = scales
             .iter()
             .find(|(name, _)| *name == outsec.name)
             .map_or(1, |&(_, scale)| u64::from(scale));
         let len = reserve_for(&outsec.name, hot[index], outsec.size, scale);
         prepared.reserves[index] = (start, len);
-        outsec.size = start + len;
+        if virtual_tail {
+            let shift = (start + len - prefix).next_multiple_of(alignment);
+            outsec.size += shift;
+            outsec.initialized_size = Some(start + len);
+            for placements in &mut prepared.placements {
+                for placement in placements {
+                    if !placement.dropped
+                        && placement.out.index() == index
+                        && placement.off >= prefix
+                    {
+                        placement.off += shift;
+                    }
+                }
+            }
+            if common_output == Some(index) {
+                for offset in prepared.common_place.values_mut() {
+                    if *offset >= prefix {
+                        *offset += shift;
+                    }
+                }
+                for (offset, _) in &mut prepared.common_spans {
+                    if *offset >= prefix {
+                        *offset += shift;
+                    }
+                }
+            }
+            for merged in prepared.merged.iter_mut().flatten() {
+                if merged.target.index() == index && merged.offset >= prefix {
+                    merged.offset += shift;
+                }
+            }
+        } else {
+            outsec.size = start + len;
+            if outsec.has_raw {
+                outsec.initialized_size = None;
+            }
+        }
     }
 }

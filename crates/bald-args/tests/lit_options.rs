@@ -85,7 +85,7 @@ fn graph_files_and_native_def_paths_accept_each_option_spelling() {
 }
 
 #[test]
-fn lld_single_dash_names_override_gnu_short_option_clusters() {
+fn lld_two_dash_only_names_keep_short_joined_interpretations() {
     for program in ["ld.lld", "ld.lld-23", "ld.lld.exe"] {
         let argv = [
             "-output=a.out",
@@ -103,17 +103,13 @@ fn lld_single_dash_names_override_gnu_short_option_clusters() {
         let ControlFlow::Continue(args) = outcome else {
             panic!("print request")
         };
-        assert_eq!(args.common.output, std::path::Path::new("a.out"));
+        assert_eq!(args.common.output, std::path::Path::new("utput=a.out"));
         assert!(args.common.inputs.iter().any(
             |input| matches!(&input.kind, bald_args_common::InputKind::Lib(name) if name == "foo")
         ));
-        assert!(
-            args.elf
-                .linking
-                .plugin_opts
-                .iter()
-                .any(|option| option == "lto-partitions=2")
-        );
+        assert!(args.elf.linking.plugin_opts.is_empty());
+        assert!(args.common.inputs.iter().any(|input|
+            matches!(&input.kind, bald_args_common::InputKind::Lib(name) if name == "to-partitions=2")));
     }
 }
 

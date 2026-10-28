@@ -31,29 +31,26 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
                 .elf_link
                 .set_unresolved(bald_args_elf::Unresolved::ReportAll);
         }
-        "-O" => state.macho.optimize = opt_level(next("-O")?, state.common.lld)?,
-        s if s.starts_with("-O") && s.len() > 2 => {
-            state.macho.optimize = opt_level(&s[2..], state.common.lld)?;
+        "-O" => {
+            state.macho.optimize =
+                opt_level(next("-O")?, state.common.lld || state.common.llvm_grammar)?
         }
-        // architecture mismatches still receive the usual input diagnostics.
+        s if s.starts_with("-O") && s.len() > 2 => {
+            state.macho.optimize =
+                opt_level(&s[2..], state.common.lld || state.common.llvm_grammar)?;
+        }
         "--no-accept-unknown-input-arch" | "--accept-unknown-input-arch" => {}
         "--enable-non-contiguous-regions-warnings" => bail!(
             "--enable-non-contiguous-regions-warnings is not implemented: Bald does not implement non-contiguous MEMORY-region placement"
         ),
-        // GNU ld 2.42 links the same ELF objects with and without it: two equal absolute definitions stay one, unequal ones collide.
         "--disable-multiple-abs-defs" => {}
-        // GNU ld's warning for each output section an input's alignment
-        // moved: a report on its own layout, which bald does not write.
         "--warn-section-align" => diagnostics.warn(format_args!(
             "--warn-section-align is ignored: bald does not report sections moved for alignment"
         )),
-        // GNU's older format omits merged stabs strings and .eh_frame_hdr;
         // bald keeps its usual output.
         "--traditional-format" => diagnostics.warn(format_args!(
             "--traditional-format is ignored: bald writes its usual .eh_frame_hdr and merged tables"
         )),
-        // Warnings that cannot arise on bald's targets: no MIPS or Alpha GP
-        // values, and an input of another machine is an error.
         "--warn-multiple-gp" | "--warn-alternate-em" => {}
         "--target-help" => {
             return Ok(ParseAction::Print(PrintRequest::TargetHelp));
@@ -185,9 +182,6 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
         // static symbol table and its globals. Every backend reads the
         // shared setting after the input format is known.
         "-x" | "--discard-all" | "-discard-all" => state.common.discard_locals = true,
-        // Linker emulation. bald infers the target from the input objects,
-        // so -m is only checked against the arches it supports (in either
-        // the `-m <emu>` or joined `-m<emu>` spelling).
         "-m" => emulation(&mut state, next("-m")?)?,
         s if s.starts_with("-m") && s.len() > 2 => emulation(&mut state, &s[2..])?,
         "-z" => z_option(diagnostics, next("-z")?, &mut state)?,
@@ -213,17 +207,25 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
         "-fini" | "--fini" => state.elf_link.fini = Some(next(arg)?.to_string()),
         "--incremental" => state.elf_link.incremental = true,
         "--no-incremental" | "--incremental-full" => state.elf_link.incremental = false,
-        "-Map" | "--Map" => state.common.map_file = Some(PathBuf::from(next(arg)?)),
+        "-Map" | "--Map" => {
+            state.common.map_file = bald_driver_options::report_path(next(arg)?);
+            if state.common.map_file.is_none() && !state.common.lld && !state.common.llvm_grammar {
+                diagnostics.warn(format_args!(
+                    "no file/directory name provided for map output; ignored"
+                ));
+            }
+        }
         "-M" | "--print-map" => state.diagnostics.print_map = true,
         // ld64 and GNU ld both spell "name each input as it is read" -t;
         // GNU ld names the archive members it extracts too under -t -t.
         "-t" | "--trace" => state.common.trace = state.common.trace.saturating_add(1),
-        // ld64: name the symbol that pulled each archive member in.
         "-why_load" | "-whyload" => state.macho.why_load = true,
+        // GNU -Ur also binds start/stop symbols within this partial output.
         "-r" | "--relocatable" | "-i" | "-Ur" => {
             if !state.common.lld && (state.common.shared || state.elf_layout.pie) {
                 bail!("-r and -shared/-pie may not be used together");
             }
+            state.elf_link.relocatable_constructors |= arg == "-Ur";
             state.common.relocatable = true;
             state.common.relocatable_seen = true;
         }

@@ -1,0 +1,110 @@
+use super::{Driver, GNU, Matched, lookup, matched};
+
+fn rows(source: &str) -> Vec<(&str, u8)> {
+    source
+        .lines()
+        .filter(|line| !line.starts_with('#'))
+        .map(|line| {
+            let (kind, name) = line.split_once(' ').unwrap();
+            (name, kind.parse().unwrap())
+        })
+        .collect()
+}
+
+// The original prefix/arity matcher is intentionally independent of trie
+// construction. Exercise the entire pinned vocabulary, not selected flags.
+fn reference(rows: &[(&str, u8)], arg: &str, coff: bool) -> Option<Matched> {
+    let exact = |token: &str| {
+        rows.iter()
+            .find(|(name, _)| {
+                if coff {
+                    name.eq_ignore_ascii_case(token)
+                } else {
+                    *name == token
+                }
+            })
+            .map(|(_, kind)| *kind)
+    };
+    if exact(arg).is_some() {
+        return Some(Matched {
+            short_joined: false,
+        });
+    }
+    if let Some(at) = arg.find(if coff { ':' } else { '=' })
+        && (exact(&arg[..=at]).is_some_and(|kind| matches!(kind, 2 | 3))
+            || !coff
+                && arg.starts_with("--")
+                && exact(&arg[..at]).is_some_and(|kind| matches!(kind, 1 | 3)))
+    {
+        return Some(Matched {
+            short_joined: false,
+        });
+    }
+    rows.iter()
+        .filter(|(name, kind)| {
+            matches!(kind, 2 | 3)
+                && !name.ends_with(['=', ':'])
+                && arg.get(..name.len()).is_some_and(|head| {
+                    if coff {
+                        name.eq_ignore_ascii_case(head)
+                    } else {
+                        *name == head
+                    }
+                })
+        })
+        .max_by_key(|(name, _)| name.len())
+        .map(|(name, _)| Matched {
+            short_joined: name.len() == 2 && arg.len() > 2,
+        })
+}
+
+#[test]
+fn packed_tables_preserve_every_option_prefix_and_arity() {
+    let tables = [
+        (Driver::Elf, rows(include_str!("elf.txt"))),
+        (Driver::Macho, rows(include_str!("macho.txt"))),
+        (Driver::Coff, rows(include_str!("coff.txt"))),
+        (Driver::Mingw, rows(include_str!("mingw.txt"))),
+    ];
+    for (driver, rows) in &tables {
+        for &(name, _) in rows {
+            let mut cases = vec![
+                name.to_owned(),
+                format!("{name}x"),
+                format!("{name}=x"),
+                format!("{name}:x"),
+                format!("{name}é"),
+                name.to_ascii_uppercase(),
+                name.trim_end_matches(['=', ':']).to_owned(),
+                format!("-{}", name.trim_start_matches('-')),
+                format!("--{}", name.trim_start_matches('-')),
+                name[..name.len().min(3)].to_owned(),
+            ];
+            if name.len() > 2 {
+                let mut wrong = name.as_bytes().to_vec();
+                wrong[2] = b'~';
+                cases.push(String::from_utf8(wrong).unwrap());
+            }
+            for arg in cases {
+                assert_eq!(
+                    matched(*driver, &arg),
+                    reference(rows, &arg, *driver == Driver::Coff),
+                    "{driver:?}: {arg}"
+                );
+                let (mask, short) = lookup(GNU, &arg, false);
+                for (bit, (_, rows)) in [1, 2, 4]
+                    .into_iter()
+                    .zip([&tables[0], &tables[1], &tables[3]])
+                {
+                    let old = reference(rows, &arg, false);
+                    assert_eq!(mask & bit != 0, old.is_some(), "union: {arg}");
+                    assert_eq!(
+                        short & bit != 0,
+                        old.is_some_and(|m| m.short_joined),
+                        "joined union: {arg}"
+                    );
+                }
+            }
+        }
+    }
+}

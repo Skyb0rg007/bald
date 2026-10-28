@@ -97,7 +97,7 @@ fn tokenize_inner<const IMPLICIT: bool>(b: &[u8], lld: bool) -> Result<Vec<Tok>,
             }
             byte if !lld
                 && depth == 0
-                && !tag_byte(byte)
+                && (!tag_byte(byte) || byte.is_ascii_digit())
                 && !matches!(byte, b'{' | b'}' | b';' | b'#')
                 && !(byte == b'/' && b.get(i + 1) == Some(&b'*'))
                 && !byte.is_ascii_whitespace() =>

@@ -1,7 +1,6 @@
 mod driver;
 mod elf;
 mod reporting;
-
 use std::path::PathBuf;
 
 use anyhow::{Result, bail};
@@ -39,17 +38,18 @@ pub fn handle<'arg, I: Iterator<Item = &'arg str>>(
     if arg == "--help-hidden" {
         return Ok(ParseAction::Print(bald_args_state::PrintRequest::Help));
     }
-    // ld64's options come first: the generic prefix rules below would
-    // otherwise claim several of them.
-    if bald_args_parse_macho::handle(
-        arg,
-        argv,
-        bald_args_parse_macho::State {
-            common: &mut *state.common,
-            elf_link: &mut *state.elf_link,
-            macho: &mut *state.macho,
-        },
-    )? {
+    // Parse ld64 options before the generic prefixes that could also claim them.
+    if (state.common.cross_driver_options || state.macho.ld64_syntax)
+        && bald_args_parse_macho::handle(
+            arg,
+            argv,
+            bald_args_parse_macho::State {
+                common: &mut *state.common,
+                elf_link: &mut *state.elf_link,
+                macho: &mut *state.macho,
+            },
+        )?
+    {
         return Ok(ParseAction::Handled);
     }
     let action = driver::handle(

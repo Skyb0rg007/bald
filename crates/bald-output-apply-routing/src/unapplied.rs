@@ -81,7 +81,7 @@ fn clear<const SPARC: bool, const M68K: bool>(
                 (dynamic.preemptible, layout.global_flags),
                 section.index(),
                 target,
-                layout.pie || bald_reloc_scan::nopie_weak_words(layout.arch),
+                layout.pie || bald_reloc_scan::nopie_weak_words(layout.arch, layout.lld),
             )
             .is_some()
                 || layout.pie && bald_reloc_scan::tp_word(layout.arch, rela.rtype())

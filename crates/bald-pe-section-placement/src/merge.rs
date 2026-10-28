@@ -110,6 +110,7 @@ pub(super) fn apply<'a>(
                     rva: 0,
                     file_off: 0,
                     has_raw: false,
+                    initialized_size: None,
                 });
                 plan.out_index.insert(target, id);
             }
@@ -186,6 +187,7 @@ pub(super) fn apply<'a>(
                 rva: 0,
                 file_off: 0,
                 has_raw: false,
+                initialized_size: None,
             });
             plan.out_index.insert(to, id);
             id
@@ -198,12 +200,20 @@ pub(super) fn apply<'a>(
             has_raw: source_raw,
             ..
         } = &plan.outsecs[source.index()];
+        let source_initialized = plan.outsecs[source.index()].raw_size();
         let target = &mut plan.outsecs[destination.index()];
         let offset = target
             .size
             .checked_add(source_align - 1)
             .context("merged section offset overflow")?
             & !(source_align - 1);
+        target.initialized_size = Some(target.raw_size().max(if source_initialized == 0 {
+            0
+        } else {
+            offset
+                .checked_add(source_initialized)
+                .context("merged initialized size overflow")?
+        }));
         target.size = offset
             .checked_add(source_size)
             .context("merged section size overflow")?;

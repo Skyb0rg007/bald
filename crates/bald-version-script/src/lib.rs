@@ -2,10 +2,9 @@
 use bald_error::{ErrorKind, message};
 use bald_symbol_pattern::Pattern;
 use bald_version_script_lex::{Tok, tokenize_bytes_for};
+use bald_version_wildcards::Wildcards;
 use bstr::{BStr, BString, ByteSlice};
 use rustc_hash::{FxHashMap, FxHashSet};
-mod filter;
-use filter::Wildcards;
 /// Symbol set for dynamic-list and export-dynamic-symbol policies.
 #[derive(Debug, Clone, Default)]
 pub struct DynamicList {
@@ -133,6 +132,7 @@ pub struct VersionScript {
     exact_cpp_local: FxHashMap<Vec<u8>, usize>,
     exact_global_max: usize,
     exact_local_max: usize,
+    has_exact: bool,
     has_cpp: bool,
     needs_locale: bool,
     /// `--default-symver`'s node: the version of globals no node matches.
@@ -311,6 +311,9 @@ impl VersionScript {
                 Wildcards::new(&node.cpp_locals),
             ];
             nodes.push(node);
+            if dynamic_list && lld && p.peek().is_some() {
+                return Err("expected EOF after dynamic list".into());
+            }
         }
         if nodes.is_empty() {
             return Err("empty version script".into());
@@ -360,6 +363,10 @@ impl VersionScript {
             nodes,
             exact_global_max: exact_global.keys().map(Vec::len).max().unwrap_or(0),
             exact_local_max: exact_local.keys().map(Vec::len).max().unwrap_or(0),
+            has_exact: !(exact_global.is_empty()
+                && exact_local.is_empty()
+                && exact_cpp_global.is_empty()
+                && exact_cpp_local.is_empty()),
             exact_global,
             exact_local,
             exact_cpp_global,
@@ -452,8 +459,9 @@ impl VersionScript {
     /// distinguishing the base version from a named script node; `None` if it
     /// is local/hidden.
     ///
-    /// Precedence follows ld: an exact `global:` match wins over any wildcard;
-    /// then exact `local:`; then non-catch-all global wildcards, non-catch-all
+    /// Exact matches choose the first node across raw/C++ names and scopes.
+    /// Globals win ties within named nodes; LLD anonymous nodes prefer locals.
+    /// Exact matches precede non-catch-all global wildcards, non-catch-all
     /// local wildcards, `global: *`, and finally `local: *`. For matching
     /// non-catch-all global wildcards, the last node wins; wildcard textual
     /// specificity is not considered.
@@ -465,30 +473,39 @@ impl VersionScript {
     }
     fn classify_with(&self, name: &[u8], accelerate: bool) -> Option<ExportVersion> {
         let demangled = self.demangle(name);
-        let raw_global = (name.len() <= self.exact_global_max)
-            .then(|| self.exact_global.get(name))
+        // Wildcard-only scripts need none of the exact precedence work.
+        if self.has_exact {
+            let raw_global = (name.len() <= self.exact_global_max)
+                .then(|| self.exact_global.get(name))
+                .flatten()
+                .copied();
+            let raw_local = self.exact_local_node(name);
+            let cpp_global = demangled
+                .as_deref()
+                .and_then(|name| self.exact_cpp_global.get(name))
+                .copied();
+            let cpp_local = demangled
+                .as_deref()
+                .and_then(|name| self.exact_cpp_local.get(name))
+                .copied();
+            if self.lld
+                && self.nodes.first().is_some_and(|node| node.name.is_none())
+                && (raw_local.is_some() || cpp_local.is_some())
+            {
+                return None;
+            }
+            if let Some((node, local)) = [
+                raw_global.map(|node| (node, false)),
+                raw_local.map(|node| (node, true)),
+                cpp_global.map(|node| (node, false)),
+                cpp_local.map(|node| (node, true)),
+            ]
+            .into_iter()
             .flatten()
-            .copied();
-        let raw_local = self.exact_local_node(name);
-        let cpp_global = demangled
-            .as_deref()
-            .and_then(|name| self.exact_cpp_global.get(name))
-            .copied();
-        let cpp_local = demangled
-            .as_deref()
-            .and_then(|name| self.exact_cpp_local.get(name))
-            .copied();
-        if let Some((node, local)) = [
-            raw_global.map(|node| (node, false)),
-            raw_local.map(|node| (node, true)),
-            cpp_global.map(|node| (node, false)),
-            cpp_local.map(|node| (node, true)),
-        ]
-        .into_iter()
-        .flatten()
-        .min()
-        {
-            return (!local).then_some(ExportVersion::Node(node));
+            .min()
+            {
+                return (!local).then_some(ExportVersion::Node(node));
+            }
         }
         if let Some(at) = bald_byte_search::find(b'@', name) {
             let version = name[at + 1..].strip_prefix(b"@");
@@ -573,6 +590,9 @@ impl VersionScript {
             .values_mut()
             .for_each(|node| *node += 1);
         self.exact_local.values_mut().for_each(|node| *node += 1);
+        self.exact_cpp_local
+            .values_mut()
+            .for_each(|node| *node += 1);
         self.default_node = Some(0);
         self
     }
@@ -747,9 +767,18 @@ impl Parser<'_> {
         current_global: bool,
     ) -> Result<(), ParseError> {
         self.pos += 1;
+        let lld = self.lld;
         let cpp = match self.next() {
-            Some(Tok::Literal(language)) if language == "C++" => true,
-            Some(Tok::Literal(language)) if language == "C" => false,
+            Some(Tok::Literal(language))
+                if language == "C++" || !lld && language.eq_ignore_ascii_case(b"C++") =>
+            {
+                true
+            }
+            Some(Tok::Literal(language))
+                if language == "C" || !lld && language.eq_ignore_ascii_case(b"C") =>
+            {
+                false
+            }
             Some(Tok::Literal(language)) => {
                 return Err(ParseError::Unsupported(format!(
                     "unsupported extern language {language:?}"
@@ -803,11 +832,15 @@ impl Parser<'_> {
             Some(Tok::LBrace) => {}
             _ => return Err("expected '{' in version script".into()),
         }
+        let body_start = self.pos;
         let mut current_global = true;
         let mut scope = bald_version_script_scope::Scope::new(self.pos);
         loop {
             match self.peek() {
                 Some(Tok::RBrace) => {
+                    if self.dynamic_list && !self.lld && self.pos == body_start {
+                        return Err("empty GNU dynamic-list block".into());
+                    }
                     scope.finish(self.pos, self.lld)?;
                     self.pos += 1;
                     break;
@@ -816,7 +849,7 @@ impl Parser<'_> {
                     if self.toks.get(self.pos + 1) == Some(&Tok::Colon)
                         && (w == "global" || w == "local")
                     {
-                        if self.dynamic_list {
+                        if self.dynamic_list && (!self.lld || w == "local") {
                             return Err(
                                 "syntax error in dynamic list: scope labels are not allowed".into(),
                             );
@@ -852,8 +885,31 @@ impl Parser<'_> {
                 _ => break,
             }
             self.pos += 1;
+            if self.lld {
+                break;
+            }
         }
         self.semicolon()?;
         Ok(node)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+
+    #[test]
+    fn small_links_do_not_construct_a_shared_searcher() {
+        let patterns = (0..8).map(|i| format!("*anchor_{i}*;")).collect::<String>();
+        let script =
+            crate::VersionScript::parse(&format!("{{ global: {patterns} local: *; }};")).unwrap();
+        let expected = script.classify(b"anchor_7");
+        assert!(expected.is_some());
+        let classify = |count| script.classify_global(&vec![(); count], 0, b"anchor_7", false);
+        for count in [8, 4095] {
+            assert_eq!(classify(count), expected);
+            assert!(!script.nodes[0].filters[0].has_shared_searcher());
+        }
+        assert_eq!(classify(4096), expected);
+        assert!(script.nodes[0].filters[0].has_shared_searcher());
     }
 }

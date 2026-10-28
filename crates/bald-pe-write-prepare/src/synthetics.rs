@@ -166,6 +166,7 @@ fn reserve_import_thunks(
     let base = align_up(sections.outsecs[index.index()].size, 16);
     sections.outsecs[index.index()].size = base + thunk_symbols.len() as u64 * thunk_size;
     sections.outsecs[index.index()].has_raw = true;
+    sections.outsecs[index.index()].initialized_size = None;
     (base, text_idx)
 }
 
@@ -258,6 +259,7 @@ fn add_debug_section(
     output.align = output.align.max(4);
     output.size = cet_off.map_or(record_off + u64::from(record_size), |off| off + 4);
     output.has_raw = true;
+    output.initialized_size = None;
     let (hashed, object_digests) = codeview_guid_and_digests(objects, imports);
     let guid = opts.build_id_guid.unwrap_or(hashed);
     Ok(Some(DebugPlan {
@@ -304,6 +306,7 @@ fn reserve_arm64_range_thunks(
     output.align = output.align.max(4);
     output.chars |= IMAGE_SCN_CNT_CODE | IMAGE_SCN_MEM_EXECUTE | IMAGE_SCN_MEM_READ;
     output.has_raw = true;
+    output.initialized_size = None;
     Ok(thunks)
 }
 
@@ -323,6 +326,7 @@ fn add_output_section(
         rva: 0,
         file_off: 0,
         has_raw: true,
+        initialized_size: None,
     });
     let index = OutputSectionId::from_usize_unchecked(sections.outsecs.len() - 1);
     if index_by_name {
@@ -368,6 +372,7 @@ fn reserve(
     section.size = offset + size;
     section.align = section.align.max(align);
     section.has_raw = true;
+    section.initialized_size = None;
     // An ordinary /MERGE can already have redirected this name. Reserving
     // synthetic storage must keep the destination's explicit permissions,
     // just as moving the ordinary contributions did.

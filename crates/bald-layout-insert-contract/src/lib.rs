@@ -213,3 +213,189 @@ pub fn permits_absent(sc: &Sections, arch: Arch, anchor: &[u8]) -> bool {
                 && matches!(command, Command::Output(os) if os.name.as_bytes() == anchor)
         })
 }
+
+/// GNU INSERT names statements even when they collected no input. Keep the
+/// statement order separate from the built-in layout's coarser section ranks.
+pub fn default_order(name: &[u8], flags: u64, sh_type: u32) -> u16 {
+    use bald_elf_types::{SHF_ALLOC, SHF_EXECINSTR, SHF_TLS, SHF_WRITE, SHT_NOBITS};
+    const STATEMENTS: &[&[u8]] = &[
+        b".interp",
+        b".note",
+        b".hash",
+        b".gnu.hash",
+        b".dynsym",
+        b".dynstr",
+        b".gnu.version",
+        b".gnu.version_d",
+        b".gnu.version_r",
+        b".rela.dyn",
+        b".rel.dyn",
+        b".rela.plt",
+        b".rel.plt",
+        b".relr.dyn",
+        b".init",
+        b".plt",
+        b".iplt",
+        b".plt.got",
+        b".plt.sec",
+        b".text",
+        b".fini",
+        b".rodata",
+        b".rodata1",
+        b".eh_frame_hdr",
+        b".eh_frame",
+        b".sframe",
+        b".gcc_except_table",
+        b".gnu_extab",
+        b".exception_ranges",
+        b".eh_frame.rw",
+        b".sframe.rw",
+        b".gnu_extab.rw",
+        b".gcc_except_table.rw",
+        b".exception_ranges.rw",
+        b".tdata",
+        b".tbss",
+        b".preinit_array",
+        b".init_array",
+        b".fini_array",
+        b".ctors",
+        b".dtors",
+        b".jcr",
+        b".data.rel.ro",
+        b".dynamic",
+        b".got",
+        b".got2",
+        b".toc",
+        b".got.plt",
+        b".data",
+        b".data1",
+        b".bss",
+        b".lbss",
+        b".lrodata",
+        b".ldata",
+        b".stab",
+        b".stabstr",
+        b".stab.excl",
+        b".stab.exclstr",
+        b".stab.index",
+        b".stab.indexstr",
+        b".comment",
+        b".gnu.build.attributes",
+        b".debug",
+        b".line",
+        b".debug_srcinfo",
+        b".debug_sfnames",
+        b".debug_aranges",
+        b".debug_pubnames",
+        b".debug_info",
+        b".debug_abbrev",
+        b".debug_line",
+        b".debug_frame",
+        b".debug_str",
+        b".debug_loc",
+        b".debug_macinfo",
+        b".debug_weaknames",
+        b".debug_funcnames",
+        b".debug_typenames",
+        b".debug_varnames",
+        b".debug_pubtypes",
+        b".debug_ranges",
+        b".debug_addr",
+        b".debug_line_str",
+        b".debug_loclists",
+        b".debug_macro",
+        b".debug_names",
+        b".debug_rnglists",
+        b".debug_str_offsets",
+        b".debug_sup",
+        b".gnu.attributes",
+    ];
+    // GNU repeats these descriptions after DATA_SEGMENT_ALIGN under
+    // ONLY_IF_RW. Their input flags select the statement that survives.
+    let name = if flags & SHF_WRITE != 0 {
+        match name {
+            b".eh_frame" => b".eh_frame.rw".as_slice(),
+            b".sframe" => b".sframe.rw",
+            b".gnu_extab" => b".gnu_extab.rw",
+            b".gcc_except_table" => b".gcc_except_table.rw",
+            b".exception_ranges" => b".exception_ranges.rw",
+            _ => name,
+        }
+    } else {
+        name
+    };
+    if let Some(index) = STATEMENTS.iter().position(|&statement| statement == name) {
+        return index as u16;
+    }
+    let class: &[u8] = if name.starts_with(b".note") {
+        b".note"
+    } else if flags & SHF_ALLOC == 0 {
+        b".debug".as_slice()
+    } else if flags & SHF_TLS != 0 {
+        if sh_type == SHT_NOBITS {
+            b".tbss"
+        } else {
+            b".tdata"
+        }
+    } else if flags & SHF_WRITE != 0 {
+        if sh_type == SHT_NOBITS {
+            b".bss"
+        } else {
+            b".data"
+        }
+    } else if flags & SHF_EXECINSTR != 0 {
+        b".text"
+    } else {
+        b".rodata"
+    };
+    STATEMENTS
+        .iter()
+        .position(|&statement| statement == class)
+        .unwrap() as u16
+}
+
+pub fn duplicate_unwind(name: &[u8]) -> bool {
+    matches!(
+        name,
+        b".eh_frame" | b".sframe" | b".gnu_extab" | b".gcc_except_table" | b".exception_ranges"
+    )
+}
+/// BEFORE inserts after the previous surviving output statement, ahead of
+/// the data-alignment assignment before a writable unwind description.
+pub fn anchor_order(name: &[u8], after: bool, flags: u64, sh_type: u32) -> u16 {
+    let flags = if duplicate_unwind(name) && !after {
+        flags & !bald_elf_types::SHF_WRITE
+    } else {
+        flags
+    };
+    default_order(name, flags, sh_type)
+}
+
+/// The default-script statement containing an inserted output. Follow other
+/// INSERT groups' anchors without making empty descriptions disappear.
+pub fn inserted_order(
+    sc: &Sections,
+    command: usize,
+    existing: impl Fn(&[u8]) -> Option<u16>,
+) -> Option<u16> {
+    let mut command = command;
+    for _ in sc.insert_groups() {
+        let (insert, _) = sc
+            .insert_groups()
+            .find(|(_, range)| range.contains(&command))?;
+        let name = insert.section.as_bytes();
+        if let Some((other, _)) = sc.commands().iter().enumerate().find(|(index, entry)| {
+            *index != command
+                && matches!(entry, Command::Output(output) if output.name.as_bytes() == name)
+        }) {
+            command = other;
+        } else {
+            return Some(if duplicate_unwind(name) && !insert.after {
+                default_order(name, 0, 0)
+            } else {
+                existing(name).unwrap_or_else(|| default_order(name, 0, 0))
+            });
+        }
+    }
+    None
+}

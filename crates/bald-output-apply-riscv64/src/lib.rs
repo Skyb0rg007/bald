@@ -16,15 +16,6 @@
 use anyhow::{Result, bail};
 use bald_binary_write::write_u32_le as write32;
 use bald_elf_byteorder::{get16, get32, get64, put16, put32, put64};
-use bald_got_types::{GotEntry, GotTarget};
-use bald_output_apply_util::read32;
-use bald_ragged_table::dense::DenseRange;
-use bald_riscv_encoding::{
-    fits_branch, is_pcrel_hi20, padding_alignment, patch_hi20 as set_hi20,
-    patch_lo12_i as set_lo12_i, patch_lo12_s as set_lo12_s, set_branch, set_jal, set_rvc_branch,
-    set_rvc_jump,
-};
-use rustc_hash::FxHashMap;
 use bald_elf_types::{
     R_RISCV_32, R_RISCV_32_PCREL, R_RISCV_64, R_RISCV_ADD8, R_RISCV_ADD16, R_RISCV_ADD32,
     R_RISCV_ADD64, R_RISCV_ALIGN, R_RISCV_BRANCH, R_RISCV_CALL, R_RISCV_CALL_PLT, R_RISCV_GOT_HI20,
@@ -39,10 +30,22 @@ use bald_elf_types::{
     R_RISCV_TLS_DTPREL32, R_RISCV_TLS_DTPREL64, R_RISCV_TLSDESC_ADD_LO12, R_RISCV_TLSDESC_CALL,
     R_RISCV_TLSDESC_HI20, R_RISCV_TLSDESC_LOAD_LO12, SHF_ALLOC,
 };
+use bald_got_types::{GotEntry, GotTarget};
 use bald_input_types::{InputSymbolId, ObjectFile, SymbolId, SymbolValue};
-use bald_resolve_types::Resolution;
+use bald_output_apply_util::read32;
+use bald_ragged_table::dense::DenseRange;
+use bald_riscv_encoding::{
+    fits_branch, is_pcrel_hi20, padding_alignment, patch_hi20 as set_hi20,
+    patch_lo12_i as set_lo12_i, patch_lo12_s as set_lo12_s, set_branch, set_jal, set_rvc_branch,
+    set_rvc_jump,
+};
+use rustc_hash::FxHashMap;
+
 use bald_output_apply_routing::tls;
 use bald_output_apply_types::{Job, RelocationLayout};
+use bald_output_apply_util::riscv::read_uleb128;
+use bald_resolve_types::Resolution;
+
 // Most function sections contain one PC-relative pair. Keep that index inline;
 // larger sections allocate their complete index once, without repeated growth.
 #[derive(Default)]
@@ -160,23 +163,6 @@ fn width(rtype: u32, deleted: bool, call_width: impl Fn() -> usize) -> usize {
         R_RISCV_64 | R_RISCV_ADD64 | R_RISCV_SUB64 | R_RISCV_TLS_DTPREL64 => 8,
         _ => 4,
     }
-}
-
-/// Decode the ULEB128 at `o`, returning its value and encoded byte length.
-#[inline]
-fn read_uleb128(b: &[u8], o: usize) -> Result<(u64, usize)> {
-    use bald_binary_read::leb128::Leb128Error;
-
-    let mut end = o;
-    let value = bald_binary_read::leb128::read_uleb128(b, &mut end).map_err(|error| {
-        let reason = match error {
-            Leb128Error::Truncated => "truncated value",
-            Leb128Error::Overflow => "value overflows u64",
-            Leb128Error::TooLong => "value is too long",
-        };
-        anyhow::anyhow!("RISC-V ULEB128 relocation at {o:#x}: {reason}")
-    })?;
-    Ok((value, end - o))
 }
 
 /// Apply every relocation of one input section.
@@ -790,7 +776,11 @@ pub fn apply_section<'link, const BE: bool>(
             // difference they cannot hold, or a negative one, is refused (GNU ld).
             R_RISCV_SET_ULEB128 | R_RISCV_SUB_ULEB128 => {
                 let (cur, len) = read_uleb128(dst, off)?;
-                let v = sa(rela.sym(), rela.r_addend)? as u64;
+                let v = if unallocated && rela.sym() == 0 {
+                    0
+                } else {
+                    sa(rela.sym(), rela.r_addend)? as u64
+                };
                 let out = if rtype == R_RISCV_SET_ULEB128 {
                     uleb_set = (off, v);
                     v
@@ -900,42 +890,6 @@ pub fn apply_section<'link, const BE: bool>(
         }
     }
     Ok(())
-}
-
-#[cfg(test)]
-mod uleb_tests {
-    use super::read_uleb128;
-    use bald_binary_write::write_uleb128_fixed;
-
-    #[test]
-    fn fixed_width_relocation_preserves_padding_and_surrounding_bytes() {
-        let mut bytes = [0xaa, 0x80, 0x80, 0x80, 0, 0xbb];
-        let (value, len) = read_uleb128(&bytes, 1).unwrap();
-        assert_eq!((value, len), (0, 4));
-        write_uleb128_fixed(&mut bytes[1..1 + len], 129);
-        assert_eq!(bytes, [0xaa, 0x81, 0x81, 0x80, 0, 0xbb]);
-        assert_eq!(read_uleb128(&bytes, 1).unwrap(), (129, 4));
-    }
-
-    #[test]
-    fn malformed_relocation_values_return_errors() {
-        for (bytes, offset, reason) in [
-            (&[][..], 0, "truncated value"),
-            (&[0][..], usize::MAX, "truncated value"),
-            (&[0x80][..], 0, "truncated value"),
-            (&[0x80; 10][..], 0, "value is too long"),
-            (
-                &[0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 2][..],
-                0,
-                "value overflows u64",
-            ),
-        ] {
-            assert_eq!(
-                read_uleb128(bytes, offset).unwrap_err().to_string(),
-                format!("RISC-V ULEB128 relocation at {offset:#x}: {reason}")
-            );
-        }
-    }
 }
 
 #[cfg(test)]

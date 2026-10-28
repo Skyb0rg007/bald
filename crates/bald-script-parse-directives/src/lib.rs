@@ -2,7 +2,8 @@ use bald_script_decls::PhdrDecl;
 use bald_script_expr::{ConstEnv, Expr};
 use bald_script_operators::BinOp;
 use bald_script_parse_expr::ExprParser;
-use bald_script_parse_state::{Acc, Parser, Result, phdr_type};
+use bald_script_parse_policy::phdr_type;
+use bald_script_parse_state::{Acc, Parser, Result};
 use bald_script_types::NoCrossRefs;
 
 // LD_FEATURE("SANE_EXPR") makes ld treat numbers outside output sections as

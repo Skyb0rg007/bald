@@ -41,6 +41,7 @@ fn fixture(count: usize, sources: usize) -> Discovered<'static> {
             rva: 0,
             file_off: 0,
             has_raw: true,
+            initialized_size: None,
         });
         out_index.insert(name, id);
     }
@@ -309,6 +310,7 @@ fn default_ordinary_aliases_are_placed_before_directory_reservations() {
             rva: 0,
             file_off: 0,
             has_raw: i != 0,
+            initialized_size: None,
         })
         .collect();
     let out_index = names

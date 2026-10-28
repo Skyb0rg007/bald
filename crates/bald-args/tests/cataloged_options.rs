@@ -124,7 +124,21 @@ fn x8_9_gnu_filters_replace_while_lld_filters_accumulate() {
     ];
     assert_eq!(parse("bald", &options).elf.dynamic.filter, ["last.so"]);
     assert_eq!(
-        parse("ld.lld", &options).elf.dynamic.filter,
+        parse(
+            "ld.lld",
+            &[
+                "-F",
+                "first.so",
+                "--filter",
+                "second.so",
+                "-F",
+                "third.so",
+                "--filter=last.so"
+            ]
+        )
+        .elf
+        .dynamic
+        .filter,
         ["first.so", "second.so", "third.so", "last.so"]
     );
 }
@@ -190,9 +204,16 @@ fn x19_2_lld_warning_defaults_allow_explicit_overrides() {
     let args = parse("ld.lld", &[]);
     assert!(args.elf.diagnostics.warn_execstack);
     assert!(!args.elf.diagnostics.warn_rwx_segments);
-    let args = parse("ld.lld", &["--warn-execstack", "--warn-rwx-segments"]);
+    let args = parse("ld.lld", &["--warn-execstack"]);
     assert!(args.elf.diagnostics.warn_execstack);
-    assert!(args.elf.diagnostics.warn_rwx_segments);
+    assert!(
+        parse_with_diagnostics_and_program(
+            &Diagnostics::default(),
+            ["--warn-rwx-segments", "input.o"].into_iter(),
+            Some(OsStr::new("ld.lld"))
+        )
+        .is_err()
+    );
     let args = parse("bald", &[]);
     assert!(args.elf.diagnostics.warn_execstack);
     assert!(args.elf.diagnostics.warn_rwx_segments);
@@ -233,7 +254,7 @@ fn x8_13_lld_explicit_export_survives_exclusion_in_both_orders() {
         ["--export-all-symbols", "--exclude-all-symbols"],
         ["--exclude-all-symbols", "--export-all-symbols"],
     ] {
-        let args = parse("ld.lld", &options);
+        let args = parse("ld.lld", &[&["-m", "i386pep"][..], &options[..]].concat());
         assert!(args.pe.export_all_symbols && args.pe.exclude_all_symbols);
     }
 }

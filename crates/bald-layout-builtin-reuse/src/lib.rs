@@ -51,6 +51,14 @@ fn proof(i: &BuiltinLayout<'_, '_>) -> [u8; 16] {
         k.word(n);
     }
     k.optional(*i.relro_start);
+    if let Some(script) = i.gnu_insert {
+        k.bytes(b"gnu-insert-statements-v1");
+        for section in i.outsecs.iter() {
+            k.word(u64::from(bald_layout_builtin_segments::insert_rank(
+                script, section, i.outsecs,
+            )));
+        }
+    }
     k.word(i.order.len() as u64);
     for id in i.order {
         k.word(id.index() as u64);
@@ -155,6 +163,7 @@ pub fn layout(mut input: BuiltinLayout<'_, '_>, session: Option<&Session>) -> an
             separate: input.separate,
             headers_apart: input.headers_apart,
             ld_relro: input.ld_relro,
+            gnu_insert: input.gnu_insert,
             vaddr: input.vaddr,
             off: input.off,
             relro_start: input.relro_start,
@@ -172,6 +181,7 @@ pub fn layout(mut input: BuiltinLayout<'_, '_>, session: Option<&Session>) -> an
 
 /// Cold policy for freezing the default-owned prefix before positional replay.
 pub struct SnapshotOptions<'a> {
+    pub lld: bool,
     pub arch: bald_elf_types::Arch,
     pub control: &'a bald_layout_control::LayoutControl,
     pub section_start: &'a [(String, u64)],
@@ -206,6 +216,7 @@ pub fn positional_snapshot(
     use bald_layout_control::SeparateCode;
     use bald_layout_placement::{ehdr_size, phdr_size};
     let SnapshotOptions {
+        lld,
         arch,
         control,
         section_start,
@@ -228,9 +239,8 @@ pub fn positional_snapshot(
         magic,
         rosegment,
         section_start,
-        execute_only,
-        false,
-        false,
+        (execute_only, lld),
+        (false, None),
     );
     let apart = magic == bald_args_elf::Magic::Normal
         && !headerless
@@ -307,6 +317,7 @@ pub fn positional_snapshot(
             separate,
             headers_apart: apart,
             ld_relro,
+            gnu_insert: None,
             vaddr: &mut vaddr,
             off: &mut off,
             relro_start: &mut relro_start,

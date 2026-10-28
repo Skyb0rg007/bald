@@ -1,0 +1,284 @@
+//! Personality-aware option dispatch, independent of finalized argument types.
+#![forbid(clippy::pub_use)]
+mod pe_lld;
+use anyhow::{Result, bail};
+use bald_args_common::InputKind;
+use bald_args_diagnostics::Diagnostics;
+use bald_args_pe_options::slash;
+use bald_args_spelling::canonical_option;
+use bald_args_state::{ParseAction, ParseState, PrintRequest};
+use bald_driver_options::Driver;
+use std::ops::ControlFlow;
+use std::path::PathBuf;
+pub type OptionsOutcome<'arg> = ControlFlow<PrintRequest, ParseState<'arg>>;
+pub fn parse_options<'arg, I: Iterator<Item = &'arg str> + Clone>(
+    diagnostics: &Diagnostics,
+    (chroot, pe_gnu, mut pe_flags, lld, driver): (
+        Option<PathBuf>,
+        bool,
+        slash::Flags,
+        bool,
+        Driver,
+    ),
+    native_argv: bald_native_argv::Parse,
+    argv: &mut bald_args_spelling::JoinedValues<'_, 'arg, I>,
+) -> Result<OptionsOutcome<'arg>> {
+    let mut state = ParseState::default();
+    state.common.chroot = chroot;
+    state.input.native_argv = native_argv;
+    state.set_lld(lld, argv.lld_library_dirs());
+    state.common.llvm_grammar = driver.llvm();
+    state.common.cross_driver_options = driver == Driver::Native;
+    state.macho.ld64_syntax = driver == Driver::Macho;
+    state.pe.lld_link = driver == Driver::Coff;
+    let mut empty_input = false;
+    while let Some(arg) = argv.next() {
+        if state.input.native_argv.active() && bald_args_native::handle(&mut state, arg)? {
+            continue;
+        }
+        if arg.is_empty() {
+            if lld {
+                continue;
+            }
+            empty_input = true;
+        }
+        // Relative files and nested absolute paths cannot be options. Avoid
+        // PE option dispatch and lowercasing for ordinary absolute inputs.
+        if !arg.starts_with(['-', '/']) || slash::is_nested_absolute_path(arg) {
+            state.input.push_file(arg);
+            continue;
+        }
+        if arg.starts_with('/') && !matches!(driver, Driver::Native | Driver::Coff) {
+            state.input.push_file(arg);
+            continue;
+        }
+        let normalized = (driver == Driver::Coff)
+            .then(|| bald_driver_options::normalize_coff(arg))
+            .flatten();
+        let arg = normalized.map_or(arg, |text| &*Box::leak(text.into_boxed_str()));
+        let Some(option) = bald_driver_options::validate(driver, arg) else {
+            if driver == Driver::Coff {
+                if arg.starts_with('/') && std::path::Path::new(arg).is_file() {
+                    state.input.push_file(arg);
+                    continue;
+                }
+                diagnostics.warn(format_args!("ignoring unknown argument '{arg}'"));
+                continue;
+            }
+            bail!("unknown argument: {arg}");
+        };
+        if driver == Driver::Macho && arg == "-i" {
+            diagnostics.warn(format_args!("-i is undocumented and ignored"));
+            continue;
+        }
+        if driver == Driver::Coff && arg[1..].eq_ignore_ascii_case("summary") {
+            state.common.stats = true;
+            continue;
+        }
+        // Record token identity after operands/`--`: text alone cannot classify a switch.
+        if matches!(
+            arg,
+            "--stats" | "-stats" | "-print_statistics" | "--no-fork"
+        ) || arg.starts_with("-plugin-opt=-fresolution=")
+        {
+            state.relink_ignored_args.push(arg);
+        }
+        let arg = if arg == "-undefined" && driver == Driver::Macho {
+            arg
+        } else if arg == "-undefined" && matches!(driver, Driver::Gnu | Driver::GnuPe) {
+            "--undefined"
+        } else if arg.starts_with('-') && !option.short_joined {
+            argv.split(arg)
+        } else {
+            arg
+        };
+        let original_arg = arg;
+        let canonical = if option.short_joined || matches!(driver, Driver::Macho | Driver::Coff) {
+            None
+        } else {
+            canonical_option(arg, lld)
+        };
+        let arg = canonical.as_deref().unwrap_or(arg);
+        if pe_gnu && lld && pe_lld::handle(arg, original_arg)? {
+            continue;
+        }
+        if let Some((name, _)) = bald_args_spelling::targets::option(arg) {
+            state.elf_link.target_options.push(name);
+        }
+        if let Some(name) = bald_args_spelling::targets::negative_option(arg) {
+            state.elf_link.target_options.retain(|&item| item != name);
+        }
+        state.input.lld_options |= bald_args_spelling::lld_only_option(arg);
+        if matches!(arg, "--color-diagnostics" | "--no-color-diagnostics") {
+            diagnostics.set_color(arg == "--color-diagnostics");
+            continue;
+        }
+        if let Some(when) = arg.strip_prefix("--color-diagnostics=") {
+            diagnostics.set_color(match when {
+                "always" => true,
+                "never" => false,
+                "auto" => std::io::IsTerminal::is_terminal(&std::io::stderr()),
+                other => bail!("--color-diagnostics={other}: expected always, never or auto"),
+            });
+            continue;
+        }
+        if let Some(on) = bald_args_spelling::demangle_option(arg) {
+            diagnostics.set_demangle(on);
+            state.macho.demangle = on;
+            continue;
+        }
+        if matches!(arg, "-soname" | "--soname" | "-h")
+            || arg.starts_with("-soname=")
+            || arg.starts_with("--soname=")
+        {
+            let name = match arg.split_once('=') {
+                Some((_, name)) => name,
+                None => bald_args_values::required_value(argv, arg)?,
+            };
+            if name.is_empty() && !lld {
+                diagnostics.warn(format_args!("SONAME must not be empty string; ignored"));
+            } else {
+                state.common.soname = (!name.is_empty()).then(|| name.to_owned());
+            }
+            continue;
+        }
+        if bald_args_lto::handle(arg, argv, &mut state, pe_gnu)? {
+            state.pe.lld_link |= arg.starts_with('/');
+            continue;
+        }
+        if arg.eq_ignore_ascii_case("-lldmingw") || arg.eq_ignore_ascii_case("/lldmingw") {
+            (state.pe.lld_link, state.pe.lld_mingw, state.pe.auto_import) = (true, true, true);
+            state.pe.stdcall.mingw = true;
+            continue;
+        }
+        if let Some(options) =
+            bald_args_pe_compat::mingw_option(arg, pe_gnu, || argv.next(), &mut state.pe)?
+        {
+            pe_flags.gnu_option(arg);
+            for option in options.into_iter().map(|o| &*Box::leak(o.into_boxed_str())) {
+                if !slash::handle(option, &mut state, diagnostics, &mut pe_flags)? {
+                    slash::check_input(option)?;
+                    state.input.push_file(option);
+                }
+            }
+            continue;
+        }
+        if (matches!(driver, Driver::Native | Driver::Coff) || pe_gnu)
+            && slash::handle(original_arg, &mut state, diagnostics, &mut pe_flags)?
+        {
+            continue;
+        }
+        if !arg.starts_with('-') {
+            if matches!(driver, Driver::Native | Driver::Coff) || pe_gnu {
+                slash::check_input(arg)?;
+            }
+            state.input.push_file(original_arg);
+            continue;
+        }
+        if !lld
+            && !state.macho.ld64_syntax
+            && (!original_arg.starts_with("--") || pe_gnu)
+            && original_arg.len() > 2
+            && let Some(expanded) = (if pe_gnu {
+                bald_args_spelling::gnu_abbreviation_iter(
+                    original_arg,
+                    bald_args_pe_gnu::long_options(),
+                )
+            } else {
+                bald_args_spelling::gnu_abbreviation(original_arg)
+            })
+            .map_err(anyhow::Error::msg)?
+        {
+            argv.prepend(Box::leak(expanded.into_boxed_str()));
+            continue;
+        }
+        let long = pe_gnu.then(|| bald_args_pe_gnu::long_option(arg)).flatten();
+        let arg = long.as_deref().unwrap_or(arg);
+        pe_flags.gnu_option(arg);
+        match bald_args_parse_a::handle(
+            diagnostics,
+            arg,
+            argv,
+            bald_args_parse_a::State {
+                input: &mut state.input,
+                common: &mut state.common,
+                elf_layout: &mut state.elf_layout,
+                elf_link: &mut state.elf_link,
+                elf_dynamic: &mut state.elf_dynamic,
+                diagnostics: &mut state.diagnostics,
+                macho: &mut state.macho,
+                pe_gnu,
+            },
+        )? {
+            ParseAction::Handled => continue,
+            ParseAction::Print(request) => return Ok(ControlFlow::Break(request)),
+            ParseAction::Unrecognized => {}
+        }
+        match bald_args_parse_b::handle(
+            diagnostics,
+            arg,
+            argv,
+            bald_args_parse_b::State {
+                input: &mut state.input,
+                input_stack: &mut state.input_stack,
+                common: &mut state.common,
+                diagnostics: &mut state.diagnostics,
+                elf_dynamic: &mut state.elf_dynamic,
+                elf_layout: &mut state.elf_layout,
+                elf_link: &mut state.elf_link,
+                macho: &mut state.macho,
+                optimization: &mut state.optimization,
+                pe: &mut state.pe,
+            },
+        )? {
+            ParseAction::Handled => continue,
+            ParseAction::Print(request) => return Ok(ControlFlow::Break(request)),
+            ParseAction::Unrecognized => {}
+        }
+        let result = bald_args_parse_c::handle(
+            diagnostics,
+            arg,
+            argv,
+            bald_args_parse_c::State {
+                input: &mut state.input,
+                common: &mut state.common,
+                diagnostics: &mut state.diagnostics,
+                elf_dynamic: &mut state.elf_dynamic,
+                elf_layout: &mut state.elf_layout,
+                elf_link: &mut state.elf_link,
+                macho: &mut state.macho,
+                optimization: &mut state.optimization,
+                pe: &mut state.pe,
+                script: &mut state.script,
+            },
+        );
+        if let Err(error) = result {
+            if !lld
+                && !pe_gnu
+                && !state.macho.ld64_syntax
+                && error.to_string().starts_with("unknown flag:")
+                && let Some(expanded) = bald_args_spelling::gnu_abbreviation(original_arg)
+                    .map_err(anyhow::Error::msg)?
+            {
+                argv.prepend(Box::leak(expanded.into_boxed_str()));
+                continue;
+            }
+            return Err(error);
+        }
+    }
+    anyhow::ensure!(
+        !(lld && state.common.shared && state.elf_layout.pie),
+        "-shared and -pie may not be used together"
+    );
+    slash::finish(&mut state, pe_flags)?;
+    if driver == Driver::Coff && state.common.fatal_warnings && diagnostics.warnings() != 0 {
+        bail!("warnings being treated as errors");
+    }
+    if empty_input && state.pe.lld_link {
+        state.input.inputs.retain(|input| {
+            !matches!(&input.kind,
+            InputKind::File(path) if input.direct && path.is_empty())
+        });
+    }
+    Ok(ControlFlow::Continue(state))
+}

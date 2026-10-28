@@ -110,6 +110,7 @@ impl Fixture {
             undefined_assigned: vec![],
             script_sections: None,
             cross_ref_sections: None,
+            lazy_definitions: Vec::new(),
         };
         f(
             &Diagnostics::default(),

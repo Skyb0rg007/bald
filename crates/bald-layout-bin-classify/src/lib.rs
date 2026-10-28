@@ -22,22 +22,11 @@ use bald_merge_eligibility::is_mergeable;
 use bald_parallel_write::{assume_init_prefix, prefetch_ahead, prefetch_read};
 use bald_script_sections::Place;
 use rayon::prelude::*;
-/// A zero-length ARM code section contributes no EHABI coverage.
-#[inline(always)]
-pub fn empty_arm_exidx(obj: &ObjectFile<'_>, index: usize) -> bool {
-    let section = &obj.sections[index];
-    section.sh_type == 0x7000_0001
-        && obj.e_machine == bald_elf_types::EM_ARM
-        && obj
-            .sections
-            .get(section.sh_link as usize)
-            .is_some_and(|code| code.sh_size == 0)
-}
-
 /// Metadata omitted from final output without consulting section names.
 #[inline(always)]
 pub fn dropped_final_metadata(obj: &ObjectFile<'_>, index: usize, lld: bool) -> Result<bool> {
-    Ok(empty_arm_exidx(obj, index) || excluded_link_order(obj, index, lld)?)
+    Ok(bald_elf_section_contracts::empty_arm_exidx(obj, index)
+        || excluded_link_order(obj, index, lld)?)
 }
 
 /// A final link cannot retain metadata whose SHF_EXCLUDE anchor is removed.
@@ -333,7 +322,8 @@ fn prepass_file_impl<'link, const COMMON: bool>(
         // These types are never placed, and their names are deliberately
         // left lazy by the parser. Test the structural verdict before asking
         // for a name; `.rela.*` alone mirrors ~12 MB of mangled names on W8.
-        if !obj.sec_class[shndx].named() || empty_arm_exidx(obj, shndx) {
+        if !obj.sec_class[shndx].named() || bald_elf_section_contracts::empty_arm_exidx(obj, shndx)
+        {
             continue;
         }
         if comdat_mask.is_some_and(|m| m[shndx]) {
@@ -346,7 +336,9 @@ fn prepass_file_impl<'link, const COMMON: bool>(
             }
             continue;
         }
-        if excluded_link_order(obj, shndx, naming.lld)? {
+        if excluded_link_order(obj, shndx, naming.lld)?
+            || bald_elf_section_contracts::discard_build_id(obj, shndx, false)
+        {
             continue;
         }
         let Some(in_name) = classified_name(
@@ -694,7 +686,9 @@ fn classify_file_impl<'link, const COMMON: bool>(
     let mut warning_secs: Vec<(SectionId, LinkWarning<'link>)> = Vec::new();
     let mut chunk_lookup = ChunkLookup::new(naming.lld);
     for (shndx, shdr) in obj.sections.iter().enumerate() {
-        if name_irrelevant_type(shdr.sh_type) || empty_arm_exidx(obj, shndx) {
+        if name_irrelevant_type(shdr.sh_type)
+            || bald_elf_section_contracts::empty_arm_exidx(obj, shndx)
+        {
             continue;
         }
         if comdat_mask.is_some_and(|m| m[shndx]) {
@@ -703,7 +697,9 @@ fn classify_file_impl<'link, const COMMON: bool>(
             }
             continue;
         }
-        if excluded_link_order(obj, shndx, naming.lld)? {
+        if excluded_link_order(obj, shndx, naming.lld)?
+            || bald_elf_section_contracts::discard_build_id(obj, shndx, false)
+        {
             continue;
         }
         let Some(in_name) = classified_name(
@@ -888,3 +884,23 @@ pub fn check_mbind(obj: &ObjectFile<'_>, index: usize, lld: bool) -> Result<()> 
     Ok(())
 }
 
+/// Per file: which sections packing will place (not `DROPPED`).
+pub fn placed_sections(
+    files: &[FileRef<'_>],
+    discarded: &[Option<Vec<bool>>],
+    pre: &PreClass<'_>,
+) -> Vec<Vec<bool>> {
+    files
+        .par_iter()
+        .enumerate()
+        .map(|(fi, obj)| {
+            let mut placed = vec![false; obj.sections.len()];
+            let mask = discarded[fi].as_deref();
+            for (shndx, class) in pre.per_file[fi].active.iter() {
+                placed[shndx] = !mask.is_some_and(|mask| mask[shndx])
+                    && matches!(class, PreSec::Merge | PreSec::EhFrame | PreSec::Place(_));
+            }
+            placed
+        })
+        .collect()
+}

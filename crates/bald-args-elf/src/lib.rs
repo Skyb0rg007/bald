@@ -21,9 +21,7 @@ pub enum SectionOrder {
     /// `--sort-section=alignment`: strictest alignment first.
     SortByAlignment,
 }
-/// `-N`/`-n`: the old a.out "magic" layouts, still how a boot image or a
-/// standalone binary asks for one compact segment instead of page-separated
-/// text and data.
+/// `-N`/`-n`: a.out "magic" layouts with one compact segment for boot or standalone images.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub enum Magic {
     /// Page-aligned segments, one per permission class. The default.
@@ -456,6 +454,8 @@ pub struct LinkingArgs {
     pub incremental: bool,
     /// `FORCE_COMMON_ALLOCATION`: allocate common symbols even under `-r`.
     pub force_common: bool,
+    /// GNU `-Ur`: bind encapsulation symbols inside the partial object.
+    pub relocatable_constructors: bool,
     /// `--fortran-common` (true) or `--no-fortran-common`: whether an
     /// archive member's real definition upgrades a common symbol. Unset,
     /// GNU ld's drivers do and ld.lld, as lld 23, does not.

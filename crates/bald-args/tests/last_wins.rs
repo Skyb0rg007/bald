@@ -120,7 +120,13 @@ fn lld_ignores_strip_options_in_a_relocatable_link() {
 fn gnu_keeps_only_the_last_filter() {
     let argv = ["-F", "a.so", "--filter=b.so", "-Fc.so", "a.o"];
     assert_eq!(gnu(&argv).elf.dynamic.filter, ["c.so"]);
-    assert_eq!(lld(&argv).elf.dynamic.filter, ["a.so", "b.so", "c.so"]);
+    assert_eq!(
+        lld(&["-F", "a.so", "--filter=b.so", "-F", "c.so", "a.o"])
+            .elf
+            .dynamic
+            .filter,
+        ["a.so", "b.so", "c.so"]
+    );
 }
 
 #[test]

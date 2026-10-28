@@ -1,14 +1,7 @@
 //! LoongArch relocation application.
-//!
-//! A section is processed as one relocation stream, in offset order, because
-//! relaxation rewrites instruction *pairs*: when the planner deleted the
-//! first instruction of a `pcalau12i` pair, the relocation at that offset
-//! now describes a `pcaddi` written over the instruction that moved into its
-//! place, and the pair's low-part relocation is consumed with it. The
-//! planner (bald-layout-relax-loongarch64) decides; this reads the decision
-//! back from the deletions — "was a deletion placed exactly here" — the same
-//! way mold reads its `r_deltas`.
-
+//! Relocations run in offset order because relaxation rewrites instruction pairs.
+//! Deleting a `pcalau12i` replaces the moved instruction with `pcaddi` and consumes
+//! the low relocation. Deletions record the planner's decisions, like mold r_deltas.
 use anyhow::{Result, bail};
 use bald_binary_write::write_u32_le as write32;
 use bald_elf_abi::Rela;
@@ -130,12 +123,9 @@ fn pcala_reaches(target: u64, p: u64) -> bool {
     )
 }
 
-/// Whether the high part `relas[next - 1]` begins a 64-bit sequence, whose
-/// `kind` relocation against the same symbol supplies the upper 32 bits:
-/// the 20-bit high part is then truncated on purpose. A PC-relative
-/// sequence's `lu32i.d` is 8 bytes after its `pcalau12i` (the psABI
-/// computes it from `PC - 8`), whatever other relocations lie between; an
-/// absolute one's may be scheduled anywhere before the next sequence.
+/// Does the previous high relocation begin a 64-bit sequence? Its upper relocation
+/// names the same symbol, allowing high-20 truncation. PC-relative lu32i.d follows
+/// pcalau12i by 8 bytes (psABI PC-8); an absolute upper part may precede the next sequence.
 #[inline(never)]
 fn extended(relas: &Relocations<'_>, next: usize, kind: u32, sym: u32) -> bool {
     let rest = relas.get_range(next..).unwrap_or_default();
@@ -482,6 +472,21 @@ pub fn apply_section<'link>(
             )
         {
             sa = calls.ifunc_plt(sym, sa, a);
+        }
+        if layout.shared
+            && !layout.lld
+            && matches!(
+                rtype,
+                R_LARCH_PCADD_HI20
+                    | R_LARCH_PCADD_LO12
+                    | R_LARCH_PCALA_HI20
+                    | R_LARCH_PCALA_LO12
+                    | R_LARCH_PCALA64_LO20
+                    | R_LARCH_PCALA64_HI12
+                    | R_LARCH_PCREL20_S2
+            )
+        {
+            sa = calls.address(sym, sa, a);
         }
         // Only branches use the cached PLT address; address fields retain S.
         if matches!(

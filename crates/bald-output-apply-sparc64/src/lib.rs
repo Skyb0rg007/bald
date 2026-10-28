@@ -149,11 +149,11 @@ impl Section<'_, '_> {
         if let Some(dynamic) = self.layout.dynamic.as_ref()
             && let Some(g) = self.global(sym)
         {
-            let routed = if dynamic.shared {
-                dynamic.preemptible.contains(&g)
-            } else {
-                value == 0 && self.resolution.globals[g.index()].is_unbound_weak()
-            };
+            let global = &self.resolution.globals[g.index()];
+            let routed = dynamic.shared && dynamic.preemptible.contains(&g)
+                || value == 0
+                    && (global.is_unbound_weak()
+                        || matches!(global.def, bald_resolve_types::Definition::Dynamic { .. }));
             if routed && let Some(plt) = dynamic.plt_addr(self.layout.outsecs, g) {
                 return plt;
             }

@@ -2,8 +2,8 @@
 //! lld-link and LLD's MinGW driver do not make: they truncate.
 
 use bald_coff_types::{
-    IMAGE_FILE_MACHINE_AMD64, IMAGE_FILE_MACHINE_I386, IMAGE_REL_AMD64_ADDR32NB,
-    IMAGE_REL_AMD64_REL32, IMAGE_REL_AMD64_REL32_5, IMAGE_REL_I386_REL32,
+    IMAGE_FILE_MACHINE_AMD64, IMAGE_FILE_MACHINE_I386, IMAGE_REL_AMD64_ADDR32,
+    IMAGE_REL_AMD64_ADDR32NB, IMAGE_REL_AMD64_REL32, IMAGE_REL_AMD64_REL32_5, IMAGE_REL_I386_REL32,
 };
 
 /// A relocation GNU ld may refuse as "truncated to fit".
@@ -27,10 +27,11 @@ pub struct Field {
 /// and every i386 displacement.
 #[inline]
 pub fn checked(machine: u16, rtype: u16, absolute: bool) -> bool {
-    (absolute
-        && machine == IMAGE_FILE_MACHINE_AMD64
-        && (rtype == IMAGE_REL_AMD64_ADDR32NB
-            || (IMAGE_REL_AMD64_REL32..=IMAGE_REL_AMD64_REL32_5).contains(&rtype)))
+    (machine == IMAGE_FILE_MACHINE_AMD64 && rtype == IMAGE_REL_AMD64_ADDR32)
+        || (absolute
+            && machine == IMAGE_FILE_MACHINE_AMD64
+            && (rtype == IMAGE_REL_AMD64_ADDR32NB
+                || (IMAGE_REL_AMD64_REL32..=IMAGE_REL_AMD64_REL32_5).contains(&rtype)))
         || (machine == IMAGE_FILE_MACHINE_I386 && rtype == IMAGE_REL_I386_REL32)
 }
 
@@ -44,6 +45,16 @@ pub fn checked(machine: u16, rtype: u16, absolute: bool) -> bool {
 pub fn truncated(field: Field) -> Option<String> {
     if !checked(field.machine, field.rtype, field.absolute) {
         return None;
+    }
+    if field.machine == IMAGE_FILE_MACHINE_AMD64 && field.rtype == IMAGE_REL_AMD64_ADDR32 {
+        let address = i128::from(field.target)
+            + if field.absolute {
+                0
+            } else {
+                i128::from(field.image_base)
+            };
+        return (!(-(1i128 << 32)..(1i128 << 32)).contains(&(address + i128::from(field.addend))))
+            .then(|| "IMAGE_REL_AMD64_ADDR32".to_owned());
     }
     let target = i128::from(field.target)
         - if field.absolute {

@@ -161,7 +161,7 @@ pub fn assign_addresses<'link>(
         outsecs: &layout.sections.outsecs,
         by_name: &symbols.by_name,
         arch: options.sections.arch,
-        relax_gp: options.relax_gp,
+        relax_gp: options.relax_gp && !options.sections.pie,
         shared: options.sections.shared,
         strip_all: options.strip_all,
         emit_relocs: options.emit_relocs,
@@ -199,6 +199,8 @@ pub fn assign_addresses<'link>(
                 matches!(
                     section,
                     bald_script_expr::eval::SymbolSection::Section(
+                        bald_script_env::SectionRef::Undefined
+                    ) | bald_script_expr::eval::SymbolSection::Input(
                         bald_script_env::SectionRef::Undefined
                     ) | bald_script_expr::eval::SymbolSection::BodyDot(
                         bald_script_env::SectionRef::Undefined
@@ -382,6 +384,7 @@ pub fn assign_addresses<'link>(
             .filter_map(|(name, section)| {
                 let section = match section {
                     SymbolSection::Section(section)
+                    | SymbolSection::Input(section)
                     | SymbolSection::DotIn(section)
                     | SymbolSection::BodyDot(section) => section,
                     // Absolute in .dynsym as in .symtab, as GNU ld writes it.
@@ -651,6 +654,7 @@ pub fn assign_addresses<'link>(
         symbol_flags: &symbol_flags,
         global_flags: &layout.synthetic.global_flags,
         x86_relax: options.finish.x86_relax,
+        lld: options.sections.lld,
         pic: options.finish.pie || options.finish.shared,
         shared: options.finish.shared,
         tp_addr: layout.synthetic.tp_addr,
@@ -810,6 +814,7 @@ fn moved_from_removed_sections(
     use bald_script_expr::eval::SymbolSection;
     for (name, section) in &mut symbols.script_sym_sections {
         let (SymbolSection::Section(SectionRef::Name(removed))
+        | SymbolSection::Input(SectionRef::Name(removed))
         | SymbolSection::BodyDot(SectionRef::Name(removed))
         | SymbolSection::DotIn(SectionRef::Name(removed))) = section
         else {
@@ -828,6 +833,7 @@ fn moved_from_removed_sections(
         ) {
             *section = match section {
                 SymbolSection::BodyDot(_) => SymbolSection::BodyDot(SectionRef::Output(kept.get())),
+                SymbolSection::Input(_) => SymbolSection::Input(SectionRef::Output(kept.get())),
                 SymbolSection::Absolute
                 | SymbolSection::Dot
                 | SymbolSection::DotIn(_)

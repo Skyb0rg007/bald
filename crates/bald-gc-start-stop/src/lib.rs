@@ -216,12 +216,20 @@ pub fn unbracket_script(
 
 /// LLD defines encapsulation bounds for an explicit identifier description,
 /// including when it contributes no input payload.
-fn keep_explicit(script: Option<&bald_script_sections::Sections>, names: &[&[u8]], live: &mut [bool]) {
-    let Some(script) = script.filter(|script| script.lld) else { return; };
+fn keep_explicit(
+    script: Option<&bald_script_sections::Sections>,
+    names: &[&[u8]],
+    live: &mut [bool],
+) {
+    let Some(script) = script.filter(|script| script.lld) else {
+        return;
+    };
     for (index, command) in script.commands().iter().enumerate() {
         if !script.dropped(index)
             && let bald_script_sections::Command::Output(output) = command
-            && let Some(index) = names.iter().position(|name| *name == output.name.as_bytes())
+            && let Some(index) = names
+                .iter()
+                .position(|name| *name == output.name.as_bytes())
         {
             live[index] = true;
         }

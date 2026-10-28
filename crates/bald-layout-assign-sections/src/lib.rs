@@ -1,4 +1,3 @@
-//! Output-section ordering, segment construction, and address placement.
 use anyhow::{Context, Result};
 use bald_args_diagnostics::Diagnostics;
 use bald_args_elf::Magic;
@@ -23,8 +22,8 @@ use bald_layout_script_order::{anchors, fed_sections, insert_order, order_keys};
 use bald_layout_script_pass as script;
 use bald_layout_script_types::{EhFrames, OutSecs};
 use bald_layout_segments::{
-    build_load_segments, has_phdr_header, validate_elf_program_header_count,
-    validate_section_addresses, validate_tls_adjacent,
+    build_load_segments, has_phdr_header, has_property_header, has_tls_sections,
+    validate_elf_program_header_count, validate_section_addresses, validate_tls_adjacent,
 };
 use bald_layout_user_placement as user_placement;
 use bald_resolve_types::Resolution;
@@ -103,9 +102,13 @@ fn order_sections(
             bald_layout_script_order::drop_absorbed(sc, outsecs, &fed, &mut order);
         }
         script => {
-            order.sort_by_key(|id| {
-                bald_layout_builtin_order::key_for(&outsecs[*id], opts.lld, opts.arch.e_machine())
-            });
+            bald_layout_builtin_order::sort(
+                outsecs,
+                &mut order,
+                opts.lld,
+                script.is_some(),
+                opts.arch.e_machine(),
+            );
             if !opts.lld {
                 bald_layout_gnu_notes::place(outsecs, &mut order, opts.shared);
             }
@@ -208,6 +211,9 @@ pub fn prepare<'link>(
     {
         anyhow::bail!(".TOC. cannot be redefined by a linker script in ld.lld mode");
     }
+    if bald_layout_script_flags::invalid_name_table(opts.script, opts.lld) {
+        anyhow::bail!("discarding .shstrtab section is not allowed");
+    }
     let pic = pie || shared;
     let default_base = match opts.arch {
         Arch::X86 if opts.lld => BASE_ADDR,
@@ -229,6 +235,7 @@ pub fn prepare<'link>(
     let base: u64 = opts
         .image_base
         .unwrap_or(if pic { 0 } else { default_base });
+    let requested_image_base = base;
     let page = page_size;
     let Bin {
         outsecs,
@@ -263,6 +270,13 @@ pub fn prepare<'link>(
         mut by_name,
         by_command: _,
     } = outsecs;
+    if !opts.lld && opts.magic != Magic::OMagic {
+        for output in &mut outsecs {
+            if output.name.as_ref() == b".text" {
+                output.flags &= !bald_elf_types::SHF_WRITE;
+            }
+        }
+    }
     for &(suffix, section) in &resolution.start_stop_renamed {
         if let Some(&id) = by_name.get(section) {
             by_name.entry(suffix.into()).or_insert(id);
@@ -281,7 +295,7 @@ pub fn prepare<'link>(
         got_sec,
     } = shape;
     let (emit_reloc_secs, named) = bald_layout_emit_relocs::plan_sections(
-        opts.emit_relocs,
+        (opts.emit_relocs, opts.lld),
         arch,
         files,
         &placements,
@@ -334,9 +348,7 @@ pub fn prepare<'link>(
     };
     let (mut order, script_anchors) =
         order_sections(diagnostics, &mut outsecs, &placements, &opts, &input_types)?;
-    let has_tls = outsecs
-        .iter()
-        .any(|s| s.flags & SHF_TLS != 0 && (s.size != 0 || s.inputs.any()));
+    let has_tls = has_tls_sections(&outsecs);
     let replacing_script = opts
         .script
         .filter(|sc| bald_layout_script_order::owns_addresses(sc, &outsecs));
@@ -351,12 +363,7 @@ pub fn prepare<'link>(
     let note_groups = bald_layout_segments::note_groups_for(&outsecs, &order, opts.script);
     let relro_phdr = relro_enabled
         && (replacing_script.is_some()
-            || order.iter().any(|&id| {
-                let section = &outsecs[id];
-                section.flags & SHF_ALLOC != 0
-                    && section.size > 0
-                    && bald_layout_builtin_segments::in_relro_for(section, opts.now, opts.lld)
-            }));
+            || bald_layout_builtin_segments::has_relro(&outsecs, &order, opts.now, opts.lld));
     let interp_phdr = bald_layout_script_types::interpreter_section(
         &outsecs,
         &by_name,
@@ -370,12 +377,7 @@ pub fn prepare<'link>(
         + has_tls as u64
         + eh_hdr_sec.is_some() as u64
         + note_groups.len() as u64
-        + metadata.gnu_property.as_ref().is_some_and(|_| {
-            order.iter().any(|id| {
-                outsecs[*id].name.as_ref() == b".note.gnu.property"
-                    && outsecs[*id].flags & SHF_ALLOC != 0
-            })
-        }) as u64
+        + has_property_header(&outsecs, &order, metadata.gnu_property.is_some()) as u64
         + metadata.sframe.is_some() as u64
         + relro_phdr as u64
         + (arch.is_arm() && bald_arm_exidx::segment(&outsecs).is_some()) as u64
@@ -390,7 +392,7 @@ pub fn prepare<'link>(
         .context("program-header count overflows")?;
     validate_elf_program_header_count(extra_phdrs)?;
     let mut script_objsyms =
-        bald_layout_script_state::object_symbols(opts.script, resolution, files, &placements);
+        bald_script_object_values::object_symbols(opts.script, resolution, files, &placements);
     if let Some(dynamic) = &dyn_info {
         let section = |name: &[u8]| by_name.get(name).copied();
         bald_layout_script_imports::add(
@@ -444,6 +446,7 @@ pub fn prepare<'link>(
                     &mut outsecs,
                     &order,
                     bald_layout_builtin_reuse::SnapshotOptions {
+                        lld: opts.lld,
                         arch,
                         base,
                         page,
@@ -466,6 +469,7 @@ pub fn prepare<'link>(
             };
             let assigned = script::assign_refined(
                 script::AssignInputs {
+                    check_sections: opts.check_sections,
                     early_defined,
                     reuse,
                     default_relro,
@@ -525,6 +529,9 @@ pub fn prepare<'link>(
             dyn_info.is_some(),
         )?)
     };
+    let gnu_insert = opts
+        .script
+        .filter(|script| !opts.lld && script.insert().is_some());
     let (segments, one_segment) = match ordered {
         Some(_) => (Vec::new(), false),
         None => build_load_segments(
@@ -534,11 +541,19 @@ pub fn prepare<'link>(
             opts.magic,
             opts.rosegment,
             opts.section_start,
-            opts.execute_only,
-            script_plan.is_some(),
-            !opts.lld && opts.script.is_some_and(|script| script.insert().is_some()),
+            (opts.execute_only, opts.lld),
+            (script_plan.is_some(), gnu_insert),
         ),
     };
+    if relro_phdr
+        && opts.magic == Magic::Normal
+        && gnu_insert.is_some_and(|script| {
+            bald_layout_builtin_segments::insert_data_prefix(script, &outsecs, &order, &segments)
+        })
+    {
+        extra_phdrs -= 1;
+    }
+    // GNU ld's `-z separate-code` (on for x86) keeps the headers off code, as lld's read-only segment does.
     let headers_apart = script_plan.is_none()
         && ordered.is_none()
         && opts.magic == Magic::Normal
@@ -611,21 +626,9 @@ pub fn prepare<'link>(
                     _ => opts.control.builtin_separate_code(arch, opts.execute_only),
                 },
                 headers_apart,
-                // GNU's ONLY_IF_RW .eh_frame matches even read-only unwind tables.
                 ld_relro: opts.headerless
                     && opts.relro
-                    && outsecs.iter().any(|section| {
-                        section.flags & SHF_ALLOC != 0
-                            && section.size > 0
-                            && (bald_layout_builtin_segments::is_ld_relro(
-                                &section.name,
-                                section.flags,
-                                opts.now,
-                            ) || matches!(
-                                &section.name[..],
-                                b".eh_frame" | b".gcc_except_table" | b".exception_ranges"
-                            ))
-                    }),
+                    && bald_layout_builtin_segments::has_ld_relro(&outsecs, opts.now),
                 relro_enabled,
             },
             &mut outsecs,
@@ -657,6 +660,9 @@ pub fn prepare<'link>(
     }
     validate_section_addresses(&mut outsecs, &order, opts.check_sections, arch, opts.script)?;
     validate_tls_adjacent(&outsecs, &order)?;
+    if opts.lld && opts.script.is_none_or(|script| script.insert().is_some()) {
+        bald_elf_section_contracts::validate_image_base(&outsecs, &order, requested_image_base)?;
+    }
     let got_addr = got_sec.map(|section| outsecs[section].addr).unwrap_or(0);
     let got_base = if matches!(arch, Arch::X86 | Arch::X86_64) {
         dyn_info
@@ -675,7 +681,7 @@ pub fn prepare<'link>(
         got_addr
     };
     let iplt_addr = ifunc_sections
-        .map(|sections| outsecs[sections.iplt].addr)
+        .map(|sections| outsecs[sections.iplt].addr | u64::from(metadata.arm_thumb(arch)))
         .unwrap_or(0);
     let igot_addr = ifunc_sections
         .map(|sections| outsecs[sections.igot].addr)

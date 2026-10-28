@@ -1297,7 +1297,7 @@ their own sections below.
   `--warn-once`, `--warn-constructors`, `-nodefaultlibs` and `-z nocombreloc`
   are accepted as no-ops, and so is lld's `--warn-ifunc-textrel`, which
   lld 18 and 23 accept and warn of nothing for.
-- `-Ur` is `-r`, as GNU ld's ELF output makes it. `--no-mmap-output-file`
+- `-Ur` writes a relocatable object and binds its `__start_SEC`/`__stop_SEC` symbols to that component's own sections, as GNU ld does. `--no-mmap-output-file`
   (gold), `--accept-unknown-input-arch`, `--disable-multiple-abs-defs`
   (GNU ld 2.42 links ELF objects the same with it), `--warn-multiple-gp` and
   `--warn-alternate-em` (whose cases cannot arise on bald's targets) are
@@ -3865,3 +3865,7 @@ directives as a compatibility extension, using their existing LLVM grammar
 and archive/LTO roots. GNU's exact lowercase `-export` spelling uses the GNU
 DEF grammar and is processed after archive extraction. Producer syntax is
 retained while parsing, including when one object mixes both spellings.
+
+AArch64 PAuth ABI relocations and the `GNU_PROPERTY_AARCH64_FEATURE_PAUTH`
+core-info property (0xc0000001) are unsupported. Bald rejects those inputs
+instead of publishing an image without their authentication contract.

@@ -1,6 +1,59 @@
 //! Canonical seven-field selected import records and optional current overrides.
 use bald_cache_codec::{Cursor, write_blob, write_usize};
 use bald_coff_archive::ShortImport;
+const POLICY: &[u8] = b"bald-image-pdb-guid-policy-v1";
+
+pub fn with_policy(mut imports: Vec<Vec<u8>>, policy: [u8; 16]) -> Vec<Vec<u8>> {
+    imports.extend([
+        POLICY.to_vec(),
+        policy.to_vec(),
+        vec![],
+        vec![],
+        vec![],
+        vec![],
+        vec![],
+    ]);
+    imports
+}
+
+/// The tagged policy record cannot be confused with a two-byte COFF machine.
+pub type PolicyRecords<'a> = (&'a [Vec<u8>], Option<[u8; 16]>);
+pub fn split_policy(imports: &[Vec<u8>]) -> Option<PolicyRecords<'_>> {
+    if imports.len() >= 7 && imports[imports.len() - 7] == POLICY {
+        let split = imports.len() - 7;
+        if imports[split + 2..].iter().any(|field| !field.is_empty()) {
+            return None;
+        }
+        Some((
+            &imports[..split],
+            Some(imports[split + 1].as_slice().try_into().ok()?),
+        ))
+    } else {
+        Some((imports, None))
+    }
+}
+
+pub fn mix_policy(guid: [u8; 16], policy: [u8; 16]) -> [u8; 16] {
+    let mut hash = crate::GuidHash::new();
+    hash.mix(POLICY);
+    hash.mix(&guid);
+    hash.mix(&policy);
+    hash.finish()
+}
+
+pub fn refresh(imports: &mut Vec<Vec<u8>>, current: &[Vec<u8>]) -> bool {
+    let Some((old, policy)) = split_policy(imports) else {
+        return false;
+    };
+    if old == current {
+        return false;
+    }
+    *imports = policy.map_or_else(
+        || current.to_vec(),
+        |policy| with_policy(current.to_vec(), policy),
+    );
+    true
+}
 pub fn fields(imports: &[ShortImport]) -> Vec<Vec<u8>> {
     imports
         .iter()

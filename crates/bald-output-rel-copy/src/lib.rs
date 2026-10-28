@@ -1,6 +1,7 @@
 //! Copy partial-link contributions and record their actual file placements.
 pub mod bounds;
 pub mod image;
+pub mod tombstones;
 use anyhow::{Context, Result, bail};
 use bald_elf_types::{Arch, SHF_EXECINSTR};
 use bald_input_types::{FileRef, InputSectionId, SectionId};

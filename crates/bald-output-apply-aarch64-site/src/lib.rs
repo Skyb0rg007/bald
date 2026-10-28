@@ -68,6 +68,20 @@ pub fn apply_site<const BE: bool>(
     {
         symbol = thread_pointer;
     }
+    if rtype == bald_elf_types::R_AARCH64_TLS_DTPREL64 {
+        let value = symbol
+            .wrapping_add(addend)
+            .wrapping_sub(layout.tls_vaddr as i64);
+        let bytes = if BE {
+            value.to_be_bytes()
+        } else {
+            value.to_le_bytes()
+        };
+        dst.get_mut(off..off.wrapping_add(8))
+            .ok_or_else(|| err("has out-of-bounds offset"))?
+            .copy_from_slice(&bytes);
+        return Ok(false);
+    }
     let target_id = InputSymbolId::new(job.section.file(), SymbolId::from_u32(rela.sym()));
     // GOT-relative forms reference a GOT slot's address, not the symbol's.
     // Address loads use an Addr slot, TLS initial-exec a TpOff slot, and a
@@ -75,7 +89,7 @@ pub fn apply_site<const BE: bool>(
     // A defined executable TLS offset is fixed. Keep the allocated slot for
     // unpaired users and very large TLS blocks, but remove the load from a
     // standard pair once the final offset is known to fit both MOVWs.
-    if layout.x86_relax
+    if (layout.lld || layout.x86_relax)
         && !layout.shared
         && matches!(
             rtype,
@@ -187,12 +201,22 @@ pub fn apply_site<const BE: bool>(
     // ADR, a literal load or a relative word reach the place plus addend.
     if (branch || page || relative)
         && symbol == 0
-        && bald_output_apply_routing::undefined_weak(obj, resolution, job, sym_idx).is_some()
+        && (bald_output_apply_routing::undefined_weak(obj, resolution, job, sym_idx).is_some()
+            || (layout.lld && !page && sym_idx >= obj.first_global && {
+                let global =
+                    resolution.file_globals[job.section.file().index()][sym_idx - obj.first_global];
+                resolution.globals[global.index()].is_undefined_weak()
+            }))
     {
         if branch {
-            return aarch64::unresolved_weak_branch(dst, off, err).map(|()| false);
+            if bald_output_apply_routing::undefined_weak(obj, resolution, job, sym_idx).is_some() {
+                return aarch64::unresolved_weak_branch(dst, off, err).map(|()| false);
+            }
+            branch_symbol = place + 4;
+            branch_addend = 0;
+        } else {
+            branch_symbol = if page { place & !0xfff } else { place };
         }
-        branch_symbol = if page { place & !0xfff } else { place };
     }
     let in_branch_range = |target: u64| {
         let distance = (target as i64).wrapping_sub(place);

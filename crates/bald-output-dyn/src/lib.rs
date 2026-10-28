@@ -130,6 +130,7 @@ pub fn write_dynamic<'link>(
         },
     )?;
     let relocation_layout = relocs::RelocationLayout {
+        lld: metadata.lld,
         compare_reused: layout.compare_reused,
         cet: layout
             .cet

@@ -101,7 +101,31 @@ fn local_imports<'a>(
         let target = &name[b"__imp_".len()..];
         let alias = prepared.coff_weak_by_source.contains_key(target)
             || (prepared.alternate_by_source.contains_key(target) && referenced.contains(target));
-        !defined.contains(name) && (defined.contains(target) || alias)
+        let synthetic = matches!(
+            target,
+            b"__ImageBase"
+                | b"___ImageBase"
+                | b"__image_base__"
+                | b"__CTOR_LIST__"
+                | b"___CTOR_LIST__"
+                | b"__DTOR_LIST__"
+                | b"___DTOR_LIST__"
+                | b"__RUNTIME_PSEUDO_RELOC_LIST__"
+                | b"___RUNTIME_PSEUDO_RELOC_LIST__"
+                | b"__RUNTIME_PSEUDO_RELOC_LIST_END__"
+                | b"___RUNTIME_PSEUDO_RELOC_LIST_END__"
+                | b"__guard_flags"
+                | b"__guard_fids_table"
+                | b"__guard_fids_count"
+                | b"__guard_iat_table"
+                | b"__guard_iat_count"
+                | b"__guard_longjmp_table"
+                | b"__guard_longjmp_count"
+                | b"__guard_eh_cont_table"
+                | b"__guard_eh_cont_count"
+                | b"__enclave_config"
+        );
+        !defined.contains(name) && (defined.contains(target) || alias || synthetic)
     });
     candidates
 }

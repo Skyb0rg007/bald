@@ -345,7 +345,10 @@ pub(crate) fn handle<'arg, I: Iterator<Item = &'arg str>>(
         // maps them on demand, so only the count is checked.
         "--read-workers" => {
             let count = value(name)?;
-            if count.parse::<usize>().is_err() {
+            if bald_args_spelling::numbers::llvm_unsigned(&count, 0)
+                .and_then(|v| usize::try_from(v).ok())
+                .is_none()
+            {
                 bail!("--read-workers: expected a count, got {count}");
             }
         }

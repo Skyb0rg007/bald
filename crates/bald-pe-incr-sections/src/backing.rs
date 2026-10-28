@@ -41,7 +41,10 @@ pub fn ensure(
         ));
     }
     let align = u64::from(headers.file_alignment.max(1));
-    let size = capacity.next_multiple_of(align);
+    // A mixed initialized/BSS output can have gigabytes of virtual tail.
+    // Claim only the requested prefix; later backing misses can grow it again.
+    let desired = needed.max(u64::from(header.raw_size) * 2).max(64 << 10);
+    let size = desired.min(capacity).next_multiple_of(align);
     if size > capacity {
         return Err("section backing cannot meet PE file alignment".into());
     }
@@ -59,6 +62,22 @@ pub fn ensure(
     out.file_off = at;
     image.write(header.at + 16, &(size as u32).to_le_bytes())?;
     image.write(header.at + 20, &(at as u32).to_le_bytes())?;
+    if out.chars & bald_coff_types::IMAGE_SCN_CNT_UNINITIALIZED_DATA == 0 {
+        let at = headers.optional
+            + if out.chars & bald_coff_types::IMAGE_SCN_CNT_CODE != 0 {
+                4
+            } else {
+                8
+            };
+        let before = image
+            .read_u32(at)
+            .ok_or("aggregate initialized size is unreadable")?;
+        let after = u64::from(before)
+            .checked_add(size - u64::from(header.raw_size))
+            .and_then(|n| u32::try_from(n).ok())
+            .ok_or("aggregate initialized size exceeds PE limits")?;
+        image.write(at, &after.to_le_bytes())?;
+    }
     let mut updated = headers.clone();
     updated.sections[number].raw_size = size as u32;
     updated.sections[number].raw_offset = at as u32;

@@ -122,7 +122,8 @@ pub fn build_global_flags(
                 // process-wide dynamic scope.
                 Definition::WeakUndef
                     if loader_weak != 0
-                        && !(local_weak_tls && glob.tls & bald_resolve_types::TLS_REFERENCE != 0)
+                        && !(local_weak_tls
+                            && glob.tls & bald_resolve_types::TLS_REFERENCE != 0)
                         && glob.visibility() == 0
                         && (loader_strong_undefs || glob.strong_ref.is_none()) =>
                 {
@@ -263,7 +264,11 @@ pub fn base_relative_site(
 /// An absolute TLS-IE operand addresses a moving GOT slot, whatever its target.
 #[inline]
 pub fn got_address_site(arch: Arch, rtype: u32) -> bool {
-    arch == Arch::S390x && matches!(rtype, bald_elf_s390x::R_390_TLS_IE32 | bald_elf_s390x::R_390_TLS_IE64)
+    arch == Arch::S390x
+        && matches!(
+            rtype,
+            bald_elf_s390x::R_390_TLS_IE32 | bald_elf_s390x::R_390_TLS_IE64
+        )
 }
 /// This image's own IFUNC: a PIC x86 address word takes the resolver's
 /// answer from an IRELATIVE record, and a GOT reference reuses its `.igot`
@@ -435,6 +440,12 @@ pub fn size_site(arch: Arch, rtype: u32) -> bool {
 #[inline]
 pub fn loader_type_site(arch: Arch, rtype: u32) -> bool {
     size_site(arch, rtype)
+        || arch == Arch::Ppc32
+            && matches!(
+                rtype,
+                bald_elf_ppc32::R_PPC_ADDR16
+                    ..=bald_elf_ppc32::R_PPC_ADDR16_HA | bald_elf_ppc32::R_PPC_UADDR16
+            )
         || arch == Arch::X86 && rtype == R_386_PC32
         || arch == Arch::S390x && rtype == bald_elf_s390x::R_390_PC64
         || bald_reloc_scan::loader_type_word(arch, rtype)

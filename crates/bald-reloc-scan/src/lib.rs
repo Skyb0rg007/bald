@@ -287,11 +287,13 @@ pub fn nocopy_object_word(common: &ScanCommonInputs<'_>, global: GlobalId) -> bo
 /// x86-64, RISC-V or LoongArch, where GNU ld and lld write the link-time
 /// value and glibc's loader would leave the word 0, addend and all.
 #[inline]
-pub fn nopie_weak_words(arch: Arch) -> bool {
-    !matches!(
-        arch,
-        Arch::X86_64 | Arch::Riscv64 | Arch::Riscv32 | Arch::Riscv64Be | Arch::Riscv32Be
-    ) && !arch.is_loongarch()
+pub fn nopie_weak_words(arch: Arch, lld: bool) -> bool {
+    !lld && arch != Arch::Aarch64
+        && !matches!(
+            arch,
+            Arch::X86_64 | Arch::Riscv64 | Arch::Riscv32 | Arch::Riscv64Be | Arch::Riscv32Be
+        )
+        && !arch.is_loongarch()
 }
 
 /// A field the loader fills with a record of its own type when the scan

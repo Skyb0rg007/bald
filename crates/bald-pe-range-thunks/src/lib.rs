@@ -421,6 +421,7 @@ mod tests {
                 rva: 0,
                 file_off: 0,
                 has_raw: true,
+                initialized_size: None,
             }],
         };
         assert!(
@@ -487,6 +488,7 @@ mod tests {
                     rva: 0x1000 + i as u64 * 0x9000000,
                     file_off: 0,
                     has_raw: true,
+                    initialized_size: None,
                 })
                 .collect(),
         };

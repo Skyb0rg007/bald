@@ -4,6 +4,7 @@ use anyhow::{Result, bail};
 use bald_elf_types::{Arch, R_X86_64_32, R_X86_64_64, R_X86_64_NONE};
 use bald_input_types::ObjectFile;
 use bald_output_apply_aarch64 as aarch64;
+use bald_output_apply_merge::{self as merge, MergeState};
 use bald_output_apply_riscv64 as riscv64;
 use bald_output_apply_routing::tls;
 use bald_output_apply_types::{Job, RelocationLayout};
@@ -11,7 +12,6 @@ use bald_output_apply_util::{pc32_value, write32_at_off, write64_at_off};
 use bald_output_apply_x86_64 as x86_64;
 use bald_resolve_types::Resolution;
 use bald_veneer_routes::calls::{Backend, Visitor};
-use bald_output_apply_merge::{self as merge, MergeState};
 /// Build relocation errors out of line, only when the hot loop fails.
 #[cold]
 #[inline(never)]
@@ -28,8 +28,7 @@ pub(crate) fn reloc_err(obj: &ObjectFile, rtype: u32, sym_idx: usize, what: &str
         what
     )
 }
-/// `src` is the caller's pristine input slice: relaxation reads it rather than
-/// output other relocations touched, without repeating `section_bytes` calls.
+/// Read relaxation operands from pristine `src`, avoiding repeated section_bytes calls.
 pub fn apply_relocations<'link>(
     job: &Job,
     dst: &mut [u8],
@@ -63,8 +62,7 @@ fn apply_section<'link>(
     layout: &RelocationLayout<'_, 'link>,
     src: &'link [u8],
 ) -> Result<()> {
-    // Empty native tables need no architecture setup. Deferred CREL tables
-    // have empty eager slots too, so leave those objects on the decoding path.
+    // Empty eager tables need no setup; deferred CREL tables still need decoding.
     if obj.lazy_relas.is_empty() && obj.relas.get(job.section.section().index()).is_empty() {
         return Ok(());
     }
@@ -132,8 +130,7 @@ fn apply_section<'link>(
             |sym, addend| unsafe { merge_state.resolve(job, obj, &merge_layout, sym, addend) },
         );
     }
-    // Name the compile-time configuration without changing any specialization.
-    // S390x/m68k keep BE=false here: their appliers handle byte order themselves.
+    // S390x/m68k handle byte order internally, so their specialization keeps BE=false.
     macro_rules! apply_arch {
         ($target:ident) => {
             apply_arch!($target, false)
@@ -314,10 +311,7 @@ fn apply_relocations_loop<
         && shared_dyn.is_none();
     // Dynamic executables route undefined weak calls through the PLT.
     // ARM unwind data and AArch64 PLT32 data can also name a PLT entry.
-    let weak_calls = layout
-        .dynamic
-        .as_ref()
-        .is_some_and(|dynamic| !dynamic.shared)
+    let weak_calls = layout.dynamic.is_some()
         && obj.sections[shndx].sh_flags
             & if ARM || A64 {
                 bald_elf_types::SHF_ALLOC
@@ -461,8 +455,7 @@ fn apply_relocations_loop<
             value = value.wrapping_sub(tls::tls_base(layout, true, symbol_flags[sym_idx]));
         }
         let mut s = value as i64;
-        // A call to an undefined weak symbol the loader may still bind goes
-        // through its PLT entry; only such a symbol has value 0 and an entry.
+        // Zero-valued weak/imported calls use the PLT; address references retain zero.
         if weak_calls
             && s == 0
             && !is_merge
@@ -598,7 +591,7 @@ fn apply_relocations_loop<
                 ));
             }
             let displacement = if unresolved.is_some() {
-                4
+                if layout.lld { 4 } else { 0 }
             } else {
                 s.wrapping_add(a).wrapping_sub(p)
             };

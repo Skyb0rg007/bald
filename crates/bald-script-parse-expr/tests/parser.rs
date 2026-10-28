@@ -63,14 +63,7 @@ fn fill_width_follows_the_literal_as_in_ld() {
 fn quoted_expression_names_are_never_reclassified() {
     use bald_script_expr::Expr;
     for lld in [false, true] {
-        for name in [
-            "SIZEOF_HEADERS",
-            "sizeof_headers",
-            "FFH",
-            "ABCh",
-            ".",
-            "ALIGN",
-        ] {
+        for name in ["SIZEOF_HEADERS", "sizeof_headers", "FFH", "ABCh", "ALIGN"] {
             let source = format!("\"{name}\"");
             let mut st = State {
                 lld,

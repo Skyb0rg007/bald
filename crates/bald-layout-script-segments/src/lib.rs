@@ -27,6 +27,7 @@ use bald_script_sections::Sections;
 /// segments end ([`SegmentRules`]).
 #[derive(Clone, Copy)]
 pub struct SegmentPolicy<'a> {
+    pub anchors: &'a [i64],
     pub headerless: bool,
     pub page: u64,
     pub rules: SegmentRules,
@@ -53,6 +54,7 @@ fn is_tbss(o: &OutputSection) -> bool {
 /// rule ([`bald_layout_placement::LldSegments::relro`]) — the PT_GNU_RELRO
 /// region.
 pub struct Laid {
+    pub address_diagnostics: Vec<(bool, String)>,
     pub segments: Vec<Segment>,
     pub file_end: u64,
     pub image_end: u64,
@@ -204,7 +206,7 @@ pub fn layout(
     }
     let declared = !policy.script.phdrs().is_empty();
     if declared {
-        groups = load_groups(policy.script, outsecs, order)?
+        groups = load_groups(policy.script, outsecs, order, policy.anchors)?
             .into_iter()
             .map(|(_, group)| group)
             .collect();
@@ -218,6 +220,12 @@ pub fn layout(
         groups.pop();
     }
 
+    let mut address_diagnostics = Vec::new();
+    if declared && !policy.script.lld {
+        for group in &groups {
+            original_lmas(group, outsecs, &mut address_diagnostics);
+        }
+    }
     let mut segments: Vec<Segment> = Vec::new();
     let mut offset = headers_size;
     let gnu_omagic = policy.rules.paging == Paging::OMagic && policy.rules.lld.is_none();
@@ -335,6 +343,15 @@ pub fn layout(
                 // NOBITS does not consume its AT> region, but does consume
                 // space within a declared LOAD before subsequent bytes.
                 if !is_tbss(o) {
+                    if !policy.script.lld && o.is_nobits() && u128::from(o.lma.get()) < lma_end {
+                        address_diagnostics.push((
+                            false,
+                            format!(
+                                "section {}: lma adjusted to {lma_end:#x}",
+                                String::from_utf8_lossy(&o.name)
+                            ),
+                        ));
+                    }
                     o.lma = Lma::new(u64::try_from(u128::from(o.lma.get()).max(lma_end)).map_err(
                         |_| {
                             bald_error::invalid_invocation(
@@ -402,11 +419,46 @@ pub fn layout(
         }
     }
     Ok(Laid {
+        address_diagnostics,
         segments,
         file_end: offset,
         image_end,
         relro: relro.bounds(),
     })
+}
+
+fn original_lmas(
+    group: &[(usize, usize)],
+    outputs: &[OutputSection],
+    diagnostics: &mut Vec<(bool, String)>,
+) {
+    let mut previous: Option<(usize, u128)> = None;
+    for &(_, index) in group {
+        let section = &outputs[index];
+        if section.is_nobits() || section.size == 0 {
+            continue;
+        }
+        let start = u128::from(section.lma.get());
+        let end = start + u128::from(section.size);
+        if let Some((prior, prior_end)) = previous
+            && start < prior_end
+        {
+            diagnostics.push((
+                true,
+                format!(
+                    "section {} LMA [{start:#x},{:#x}] overlaps section {} LMA [{:#x},{:#x}]",
+                    String::from_utf8_lossy(&section.name),
+                    end - 1,
+                    String::from_utf8_lossy(&outputs[prior].name),
+                    outputs[prior].lma.get(),
+                    prior_end - 1
+                ),
+            ));
+        }
+        if previous.is_none_or(|(_, prior_end)| end > prior_end) {
+            previous = Some((index, end));
+        }
+    }
 }
 
 pub type RelroInput = (Option<(u64, u64)>, Option<(u64, u64, u64)>);
@@ -421,6 +473,7 @@ pub fn finish(
 ) -> Result<Laid> {
     if !inputs.assign_addresses || inputs.relocatable {
         return Ok(Laid {
+            address_diagnostics: Vec::new(),
             segments: Vec::new(),
             file_end: 0,
             image_end: 0,
@@ -433,6 +486,7 @@ pub fn finish(
         inputs.headers_size,
         inputs.layout.base,
         SegmentPolicy {
+            anchors: inputs.anchors,
             headerless: inputs.layout.headerless,
             page: inputs.layout.page,
             rules: inputs.layout.segments,

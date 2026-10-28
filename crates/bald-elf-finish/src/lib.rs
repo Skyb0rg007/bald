@@ -31,6 +31,7 @@ pub fn finish_link_expanded<'link>(
     prepared: PreparedLink<'link>,
 ) -> Result<()> {
     let PreparedLink {
+        lazy_definitions,
         early_defined,
         undefined,
         archive_counts,
@@ -56,7 +57,6 @@ pub fn finish_link_expanded<'link>(
         elf: typed.as_deref().unwrap_or(args.elf),
     };
     let script_warnings = bald_elf_diagnostics::script_warnings(args.elf, diagnostics);
-    // Prove compact-ID bounds after extraction, before unchecked hot loops.
     u32::try_from(files.len()).context("too many regular input files")?;
     u32::try_from(dsos.len()).context("too many shared-object inputs")?;
     bald_elf_prepare::capacity::validate(
@@ -76,7 +76,6 @@ pub fn finish_link_expanded<'link>(
         && files.len() >= 1024
         && total_file_bytes >= 2 << 30
     {
-        // Archive expansion exposes inputs the early estimate could not count.
         let estimate = (total_file_bytes / 4 + (48 << 20)).min(2 << 30) as usize;
         layout_prepopulate = LayoutPrepopulate::start(
             output_transaction.staging(),
@@ -124,7 +123,6 @@ pub fn finish_link_expanded<'link>(
         },
     );
     let mut discarded = discarded?;
-    // Mask discarded definitions before resolution's second phase reads them.
     if !args.elf.layout.content.discard_sections.is_empty() {
         bald_elf_section_edits::discard_sections(
             &files,
@@ -140,15 +138,11 @@ pub fn finish_link_expanded<'link>(
         .then(|| discarded.clone());
     let phase1 = phase1?;
     let gc_work = gc_work?;
-    // With neither section GC nor ICF, COMDAT dedup above is the last pass that can discard ordinary input sections. Price that exact live set now and start the sparse mapping while resolve and layout are still ahead. Other links retain the post-GC route below.
-    //
-    // Settle any prepared output here, not after resolution: on Linux 6.17 preparation runs at about 6.5 GB/s, and libmergedlo debug reached 1.3 GB of its 802 MB image by the later settle, 850 MB by this one. Truncating the excess held its write. A held reservation (Godot's debug archives, small archive links) also stops waiting here.
     let exact_early_liveness = (automatic_sparse_candidate || layout_prepopulate.is_some())
         && !args.elf.output_kind.is_relocatable()
         && !args.elf.linking.incremental
         && !args.elf.layout.gc_sections
         && args.common.icf == IcfArg::None;
-    // In-place --gdb-index omits GNU pubnames, most of libmergedlo debug.
     let target = files
         .iter()
         .find_map(|f| bald_elf_types::Arch::from_ident(f.e_machine, f.elf32, f.big_endian));
@@ -315,6 +309,8 @@ pub fn finish_link_expanded<'link>(
             gc_work,
         },
     )?;
+    bald_elf_partial_policy::validate_gc_roots(args, &resolution, &undefined)?;
+    resolution.lazy_definitions = lazy_definitions;
     if let Some(comdat_discarded) = &comdat_discarded {
         bald_elf_reports::dependencies::print_dependencies(
             bald_elf_reports::dependencies::DependencyInputs {
@@ -434,6 +430,8 @@ pub fn finish_link_expanded<'link>(
             &discarded,
             None,
         )?;
+        let alignment_padding =
+            bald_elf_partial_align::prepare(&files, &mut bin, arch, args.elf.linking.ld_lld)?;
         let script = args.elf.script.script_sections.as_deref();
         let script_reuse = bald_relink_reuse::Session::open_derived(
             input_context.cache_read(),
@@ -483,9 +481,8 @@ pub fn finish_link_expanded<'link>(
         );
         let compress = args.elf.layout.compress_debug != bald_args_elf::DebugCompress::None
             || !args.elf.layout.compress_rules.is_empty();
-        // Data expressions can emit lazy warnings. Resolve them before opening an existing output so --fatal-warnings preserves its bytes.
         let script_data = if let Some(sc) = script.filter(|_| !bin.script_data.is_empty()) {
-            let mut objects = bald_layout_script_state::object_symbols(
+            let mut objects = bald_script_object_values::object_symbols(
                 Some(sc),
                 &resolution,
                 &files,
@@ -532,6 +529,7 @@ pub fn finish_link_expanded<'link>(
         bald_output_rel::write(
             input_context.storage(),
             bald_output_rel::RelocatableOutput {
+                alignment_padding: &alignment_padding,
                 script_data: &script_data,
                 output_machine: opts.target.output_machine,
                 osabi: opts.target.osabi,
@@ -543,19 +541,7 @@ pub fn finish_link_expanded<'link>(
                 transaction: output_transaction,
                 stack_note: args.elf.linking.ld_lld || opts.image.gnu_stack.is_some(),
                 deletions: &deletions,
-                symbols: bald_output_rel_metadata::SymbolOptions {
-                    gc_sections: args.elf.layout.gc_sections,
-                    elf32: arch.is_32bit(),
-                    lld: args.elf.linking.ld_lld,
-                    common_type: args.elf.linking.z_flags.common_type,
-                    unique_locals: args.elf.linking.z_flags.unique_locals,
-                    discard_locals: args.common.discard_locals
-                        || (args.common.strip_all
-                            && args.common.temporaries
-                                == bald_args_common::Temporaries::OutsideMerge),
-                    discard_temps: args.common.temporaries == bald_args_common::Temporaries::None,
-                    force_group_allocation: args.elf.script.force_group_allocation,
-                },
+                symbols: bald_elf_partial_policy::symbols(args, arch.is_32bit()),
                 script_symbols: script_symbols
                     .as_ref()
                     .map(bald_layout_script_relocatable::Symbols::view),
@@ -569,7 +555,6 @@ pub fn finish_link_expanded<'link>(
             arch,
             e_flags,
         )?;
-        // glibc uses partial-link maps for its dynamic loader.
         if args.common.map_file.is_some() || args.elf.diagnostics.print_map {
             let order: Vec<_> = (0..bin.outsecs.secs.len())
                 .map(bald_layout_merge_types::OutputSectionId::from_usize_unchecked)
@@ -618,14 +603,7 @@ pub fn finish_link_expanded<'link>(
         }
         return Ok(());
     }
-    // GC has fixed the live input: prepare as far as the copied bytes predict, and no further. A held reservation continues; one priced from
-    // All-input reservations stop early (libmergedlo reserves 768 MiB for a 190 MiB image).
     if let Some(prepared) = &layout_prepopulate {
-        // A giant image outgrows its first reservation (TensorFlow's debug
-        // link prepared all 2 GiB of a 10 GiB output 300 ms before the
-        // write). Extend it to what the unmergeable input alone will fill,
-        // less a sixteenth for .eh_frame and relaxation; folding,
-        // compression, stripping and --gdb-index (which omits pubnames) shrink that input.
         if args.common.icf == IcfArg::None
             && args.elf.layout.compress_debug == Default::default()
             && !(args.common.strip_debug || args.common.strip_all)
@@ -704,7 +682,7 @@ pub fn finish_link_expanded<'link>(
                 .map_or(0, |note| bald_gnu_properties::aarch64_features(&note.value)),
         )?;
     }
-    if args.elf.linking.z_flags.no_copy_reloc
+    if opts.dynamic.no_copy_reloc
         && layout
             .dynamic
             .info
@@ -879,7 +857,13 @@ pub fn finish_link_expanded<'link>(
     let collect_pubs = || {
         bald_elf_link_options::omit_gnu_pubnames(args, arch)
             .then(|| {
-                bald_output_gdb_inputs::collect(&files, &discarded, &layout.symbols.values, &layout.symbols.symbol_flags, arch)
+                bald_output_gdb_inputs::collect(
+                    &files,
+                    &discarded,
+                    &layout.symbols.values,
+                    &layout.symbols.symbol_flags,
+                    arch,
+                )
             })
             .transpose()
     };
@@ -971,7 +955,14 @@ fn cmse_import_library(
 ) -> anyhow::Result<()> {
     let veneers = bald_arm_cmse::linked_entries(
         files,
-        |file, index| layout.symbols.values.get(file)?.get(index)?.get(layout.symbols.symbol_flags[file][index]),
+        |file, index| {
+            layout
+                .symbols
+                .values
+                .get(file)?
+                .get(index)?
+                .get(layout.symbols.symbol_flags[file][index])
+        },
         |name| match resolution.lookup(name).map(|global| global.def) {
             Some(bald_resolve_types::Definition::Section(id)) => {
                 files[id.file.index()].symbols[id.sym.index()].st_info >> 4

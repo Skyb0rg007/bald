@@ -1,7 +1,7 @@
 //! Copy optional runtime-libcall hints from the already selected libLTO.
-use crate::{Lib, runtime};
-use anyhow::{Result, ensure};
-use std::ffi::{CStr, c_char, c_void};
+use crate::{runtime, Lib};
+use anyhow::{ensure, Result};
+use std::ffi::{c_char, c_void, CStr};
 
 type List = unsafe extern "C" fn(*mut usize) -> *const *const c_char;
 type Create = unsafe extern "C" fn() -> *mut c_void;

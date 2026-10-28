@@ -12,6 +12,16 @@ pub fn phdr_members(
     outsecs: &[OutputSection],
     order: &[OutputSectionId],
 ) -> Result<Vec<Vec<usize>>> {
+    phdr_members_with_anchors(sc, outsecs, order, &[])
+}
+
+/// Orphan anchors retain dropped predecessor descriptions in the PHDR history.
+pub fn phdr_members_with_anchors(
+    sc: &Sections,
+    outsecs: &[OutputSection],
+    order: &[OutputSectionId],
+    anchors: &[i64],
+) -> Result<Vec<Vec<usize>>> {
     let decls = sc.phdrs();
     let mut members: Vec<Vec<usize>> = vec![Vec::new(); decls.len()];
     let assigned = |os: &bald_script_sections::OutputSection| -> Result<Option<Vec<usize>>> {
@@ -108,6 +118,21 @@ pub fn phdr_members(
                 read = read.max(command + 1);
             }
             None => {
+                if !sc.lld
+                    && let Some(anchor) = anchors
+                        .get(si)
+                        .and_then(|&anchor| usize::try_from(anchor).ok())
+                {
+                    for command in read..=anchor.min(sc.commands().len().saturating_sub(1)) {
+                        if let Some(Command::Output(output)) = sc.commands().get(command)
+                            && !sc.dropped(command)
+                            && let Some(segments) = assigned(output)?
+                        {
+                            current = segments;
+                        }
+                    }
+                    read = read.max(anchor + 1);
+                }
                 if let Some(os) = bald_layout_script_types::output_description(sc, output) {
                     current = assigned(os)?.unwrap_or(current);
                 }
@@ -137,5 +162,100 @@ pub fn phdr_members(
             members[d].push(si);
         }
     }
+    note_orphans(sc, outsecs, order, &mut members);
     Ok(members)
+}
+
+/// GNU groups orphan notes with the adjacent NOTE outputs. An orphan starts
+/// a new inheritance boundary, so inherited PROGBITS after that group are not
+/// part of its NOTE, while explicit user memberships retain their meaning.
+fn note_orphans(
+    sc: &Sections,
+    outputs: &[OutputSection],
+    order: &[OutputSectionId],
+    members: &mut [Vec<usize>],
+) {
+    use bald_elf_types::{PT_NOTE, SHT_NOTE};
+    if sc.lld
+        || !sc.phdrs().iter().any(|decl| decl.p_type == PT_NOTE)
+        || !order.iter().any(|&id| {
+            outputs[id].sh_type == SHT_NOTE
+                && outputs[id].script_index().is_none()
+                && outputs[id].size != 0
+        })
+    {
+        return;
+    }
+    let allocated: Vec<usize> = order
+        .iter()
+        .map(|id| id.index())
+        .filter(|&id| outputs[id].flags & SHF_ALLOC != 0 && outputs[id].size != 0)
+        .collect();
+    for (index, _declaration) in sc
+        .phdrs()
+        .iter()
+        .enumerate()
+        .filter(|(_, declaration)| declaration.p_type == PT_NOTE)
+    {
+        let mut at = 0;
+        while at < allocated.len() {
+            if outputs[allocated[at]].sh_type != SHT_NOTE {
+                at += 1;
+                continue;
+            }
+            let start = at;
+            while at < allocated.len() && outputs[allocated[at]].sh_type == SHT_NOTE {
+                at += 1;
+            }
+            let group = &allocated[start..at];
+            if !group.iter().any(|&id| outputs[id].script_index().is_none())
+                || !group.iter().any(|id| members[index].contains(id))
+            {
+                continue;
+            }
+            let tail = &allocated[at..];
+            let end = tail
+                .iter()
+                .position(|&id| {
+                    bald_layout_script_types::output_description(sc, &outputs[id])
+                        .is_some_and(|o| !o.phdrs.is_empty())
+                })
+                .unwrap_or(tail.len());
+            let following = &tail[..end];
+            members[index]
+                .retain(|&id| outputs[id].sh_type == SHT_NOTE || !following.contains(&id));
+            for &id in group {
+                if !members[index].contains(&id) {
+                    members[index].push(id);
+                }
+            }
+            members[index].sort_by_key(|&id| outputs[id].addr);
+        }
+    }
+}
+
+/// BFD gives every output named by a GNU script NOTE header SHT_NOTE.
+pub fn apply_note_types(
+    sc: &Sections,
+    outputs: &mut [OutputSection],
+    order: &[OutputSectionId],
+    anchors: &[i64],
+) -> Result<()> {
+    if sc.lld
+        || !sc
+            .phdrs()
+            .iter()
+            .any(|decl| decl.p_type == bald_elf_types::PT_NOTE)
+    {
+        return Ok(());
+    }
+    let members = phdr_members_with_anchors(sc, outputs, order, anchors)?;
+    for (declaration, group) in sc.phdrs().iter().zip(members) {
+        if declaration.p_type == bald_elf_types::PT_NOTE {
+            for index in group {
+                outputs[index].sh_type = bald_elf_types::SHT_NOTE;
+            }
+        }
+    }
+    Ok(())
 }

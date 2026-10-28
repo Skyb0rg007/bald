@@ -53,6 +53,8 @@ pub struct Region {
 /// dot assignment prepares its address; symbols past _end are excluded.
 #[derive(Default)]
 pub struct Overlay {
+    /// An orphan interrupted consecutive members without ending their group.
+    pub interrupted: bool,
     pub group: Option<u32>,
     pub vma: u64,
     pub lma: u64,
@@ -61,5 +63,53 @@ pub struct Overlay {
 impl Overlay {
     pub fn continuation_lma(&self, address: u64, gnu_relocatable: bool) -> u64 {
         if gnu_relocatable { address } else { self.lma }
+    }
+}
+
+/// What GNU ld consults to give a section without `AT` a load address.
+#[derive(Default)]
+pub struct LoadTracking {
+    /// Per run-time region (slot 0 for none): the address and load address
+    /// of the last section placed there without a load region.
+    pub last: Vec<Option<(u64, u64)>>,
+    pub assigned: Vec<Option<usize>>,
+    /// TLS NOBITS extent independent of the image location counter.
+    pub tls_bss_end: u64,
+    /// Last allocated INSERT output permissions and whether its LMA resets.
+    pub recent: Vec<Option<(u32, bool)>>,
+    lld_insert: bool,
+    /// The previous output section's run-time and load regions.
+    pub previous: Option<(Option<usize>, Option<usize>)>,
+}
+
+impl LoadTracking {
+    pub fn record(
+        &mut self,
+        section: usize,
+        region: Option<usize>,
+        output: &bald_layout_merge_types::OutputSection,
+    ) {
+        if self.last.len() != 1 {
+            self.assigned
+                .resize(self.assigned.len().max(section + 1), None);
+            self.assigned[section] = region;
+        }
+        if self.lld_insert && output.size != 0 && output.flags & bald_elf_types::SHF_ALLOC != 0 {
+            self.recent.resize(self.last.len(), None);
+            self.recent[region.map_or(0, |index| index + 1)] = Some((
+                output.perm(),
+                self.previous.is_some_and(|(_, load)| load.is_some()),
+            ));
+        }
+    }
+    pub fn new(regions: usize, lld_insert: bool) -> Self {
+        Self {
+            last: vec![None; regions + 1],
+            previous: None,
+            assigned: Vec::new(),
+            tls_bss_end: 0,
+            recent: Vec::new(),
+            lld_insert,
+        }
     }
 }

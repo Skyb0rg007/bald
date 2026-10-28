@@ -1,9 +1,10 @@
 use anyhow::{Context, Result, bail};
 use bald_coff::CoffObject;
 use bald_parallel_write::SharedMut;
+use bald_pe_relocation_routing::{maybe_write_range_thunk, target_section};
 use bald_pe_write_plan::Placement;
 use bald_pe_write_prepare::Prepared;
-use bald_pe_write_reloc::{RelocInput, RelocTargetContext, arm64_branch_bits, resolve_target};
+use bald_pe_write_reloc::{RelocInput, RelocTargetContext, resolve_target};
 use bald_pe_write_types::RelocationSite;
 use rayon::prelude::*;
 
@@ -16,6 +17,7 @@ pub struct Applied {
     pub base_relocations: Vec<(u64, u16)>,
     /// SECTION fields using the provisional absolute-symbol sentinel.
     pub absolute_sections: Vec<usize>,
+    deferred: Vec<(usize, usize)>,
 }
 
 struct SectionJob {
@@ -48,6 +50,7 @@ pub fn apply(
             section_numbers,
         );
     }
+    let stage_debug = bald_pe_image_layout::layout::debug_tail(prepared, objects).is_some();
     let output = SharedMut::new(file);
     let results: Vec<Result<Applied>> = objects
         .par_iter()
@@ -65,6 +68,7 @@ pub fn apply(
                     section_numbers,
                     &job,
                     &mut applied,
+                    stage_debug,
                 )
             })?;
             Ok(applied)
@@ -79,6 +83,7 @@ fn concat(results: Vec<Result<Applied>>) -> Result<Applied> {
         let result = result?;
         applied.base_relocations.extend(result.base_relocations);
         applied.absolute_sections.extend(result.absolute_sections);
+        applied.deferred.extend(result.deferred);
     }
     Ok(applied)
 }
@@ -133,8 +138,14 @@ fn apply_section(
     section_numbers: &[u16],
     job: &SectionJob,
     applied: &mut Applied,
+    stage_debug: bool,
 ) -> Result<()> {
     let object = &objects[job.object];
+    if stage_debug && object.is_kept_dwarf(job.section) {
+        applied.deferred.push((job.object, job.section));
+        return Ok(());
+    }
+    let mut deferred = false;
     let source = object.section_data(&object.sections[job.section]);
     // SAFETY: section_job derives the destination length from this immutable
     // source and checks image bounds. Both dispatch paths assign each retained
@@ -212,6 +223,10 @@ fn apply_section(
             }
             target => target?,
         };
+        deferred |= stage_debug
+            && target
+                .out
+                .is_some_and(|out| prepared.outsecs[out.index()].name.starts_with(b".debug_"));
         if let Some(proof) = &mut proof {
             let code = target.out.is_some_and(|out| {
                 prepared.outsecs[out.index()].chars & bald_coff_types::IMAGE_SCN_CNT_CODE != 0
@@ -310,6 +325,9 @@ fn apply_section(
             base_relocations,
         )?;
     }
+    if deferred {
+        applied.deferred.push((job.object, job.section));
+    }
     Ok(())
 }
 
@@ -376,85 +394,6 @@ fn gnu_reach(
     )
 }
 
-fn target_section(
-    target: bald_pe_write_plan::RelocTarget,
-    prepared: &Prepared<'_>,
-    section_numbers: &[u16],
-    machine: u16,
-    rtype: u16,
-) -> Result<(Option<u64>, Option<u16>)> {
-    let synthetic = || {
-        (!target.absolute && bald_pe_write_reloc::section_relative(machine, rtype))
-            .then(|| {
-                bald_pe_write_reloc::section_at_rva(&prepared.outsecs, section_numbers, target.rva)
-            })
-            .flatten()
-    };
-    let Some(out) = target.out.or_else(synthetic) else {
-        // MSVC's SECTION sentinel for absolute and synthetic header symbols.
-        return Ok((
-            None,
-            matches!(rtype, 10 | 13).then(|| {
-                section_numbers
-                    .iter()
-                    .copied()
-                    .max()
-                    .unwrap_or(0)
-                    .wrapping_add(1)
-            }),
-        ));
-    };
-    let out = prepared.canonical(out);
-    let offset = target
-        .rva
-        .checked_sub(prepared.outsecs[out.index()].rva)
-        .context("relocation target precedes its PE section")?;
-    let number = section_numbers[out.index()];
-    Ok((Some(offset), (number != 0).then_some(number)))
-}
-
-fn maybe_write_range_thunk(
-    file: SharedMut<'_, u8>,
-    prepared: &Prepared<'_>,
-    location: RelocationSite,
-    reloc_type: u16,
-    site_rva: u64,
-    target: bald_pe_write_plan::RelocTarget,
-) -> Result<(u64, bool)> {
-    // The relocation writer already checks direct branch ranges and applies
-    // their addends. No routing work is needed when no veneers were reserved.
-    let unrouted = Ok((target.rva, target.absolute));
-    if !prepared.arm64 || prepared.arm64_range_thunks.is_empty() {
-        return unrouted;
-    }
-    let thunks = &prepared.arm64_range_thunks;
-    match arm64_branch_bits(reloc_type) {
-        // A thunk reserved for a branch to an absolute address (a symbol
-        // /FORCE:UNRESOLVED leaves at zero) loads it whole.
-        Some(_) if target.absolute && thunks.contains_key(&location) => {
-            let thunk = bald_pe_range_thunks::route_absolute(
-                file,
-                thunks,
-                &prepared.outsecs,
-                location,
-                target.rva,
-            )?;
-            Ok((thunk, false))
-        }
-        Some(_) if target.absolute => unrouted,
-        Some(bits) => bald_pe_range_thunks::route(
-            file,
-            thunks,
-            &prepared.outsecs,
-            (location, bits),
-            site_rva,
-            target.rva,
-        )
-        .map(|rva| (rva, false)),
-        None => unrouted,
-    }
-}
-
 fn apply_by_section(
     file: &mut [u8],
     objects: &[CoffObject<'_>],
@@ -472,6 +411,7 @@ fn apply_by_section(
         })?;
     }
 
+    let stage_debug = bald_pe_image_layout::layout::debug_tail(prepared, objects).is_some();
     let output = SharedMut::new(file);
     let results: Vec<Result<Applied>> = jobs
         .par_iter()
@@ -487,6 +427,7 @@ fn apply_by_section(
                 section_numbers,
                 job,
                 &mut applied,
+                stage_debug,
             )?;
             Ok(applied)
         })
@@ -546,6 +487,60 @@ fn section_job(
         file_end,
         rva,
     }))
+}
+
+/// Write deferred DWARF once, and refresh the rare loaded section referencing it.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "same explicit contexts as the first pass"
+)]
+pub fn finish_deferred(
+    file: &mut [u8],
+    objects: &[CoffObject<'_>],
+    opts: RelocationOptions<'_>,
+    prepared: &Prepared<'_>,
+    symbols: &Symbols<'_>,
+    imports: &ImportAddresses,
+    section_numbers: &[u16],
+    applied: &mut Applied,
+) -> Result<()> {
+    let deferred = std::mem::take(&mut applied.deferred);
+    if deferred.is_empty() {
+        return Ok(());
+    }
+    let output = SharedMut::new(file);
+    let results: Vec<Result<Applied>> = deferred
+        .par_iter()
+        .map(|&(oi, si)| {
+            let mut result = Applied::default();
+            if let Some(job) = section_job(
+                oi,
+                si,
+                &objects[oi],
+                prepared.placements[oi][si],
+                prepared,
+                output.len(),
+            )? {
+                apply_section(
+                    output,
+                    objects,
+                    opts,
+                    prepared,
+                    symbols,
+                    imports,
+                    section_numbers,
+                    &job,
+                    &mut result,
+                    false,
+                )?;
+            }
+            Ok(result)
+        })
+        .collect();
+    for result in results {
+        applied.absolute_sections.extend(result?.absolute_sections);
+    }
+    Ok(())
 }
 
 /// Entry symbols may also name an absolute, the image base or an import.

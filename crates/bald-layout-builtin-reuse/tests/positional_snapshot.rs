@@ -32,6 +32,7 @@ fn options<'a>(
     relro: bool,
 ) -> SnapshotOptions<'a> {
     SnapshotOptions {
+        lld: false,
         arch: Arch::X86_64,
         control,
         section_start: starts,

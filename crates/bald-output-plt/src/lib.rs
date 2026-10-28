@@ -1,4 +1,5 @@
 //! Architecture-specific PLT and dynamic relocation emission.
+pub mod thumb;
 
 use bald_binary_write::{write_u32_le as write32, write_u64_le as write64};
 use bald_elf_abi::{Elf32RangeError, Rel32, Rela};

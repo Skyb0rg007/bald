@@ -5,6 +5,7 @@ use bald_coff_types::{IMAGE_SCN_CNT_CODE, IMAGE_SCN_MEM_EXECUTE, IMAGE_SYM_CLASS
 use bald_pe_incr_model::{ObjectDetail, ObjectState, OutputState, Pinned, Resolved, SectionState};
 use bald_pe_incr_record_types::Inputs;
 use bald_pe_incr_state::state::{State, name_key};
+use bald_pe_write_plan::image_base::is_symbol as is_image_base;
 use bald_pe_write_plan::{Def, NO_RVA};
 use bald_pe_write_prepare::Prepared;
 use rayon::prelude::*;
@@ -153,7 +154,7 @@ fn record_inner(inputs: &Inputs<'_, '_>) -> State<'static> {
     };
     for map in [&p.coff_weak_by_source, &p.alternate_by_source] {
         for (&from, &to) in map {
-            let mut name = to;
+            let mut name = if is_image_base(from) { from } else { to };
             for _ in 0..=p.coff_weak_by_source.len() + p.alternate_by_source.len() {
                 if let Some(resolved) = direct(name) {
                     names.push((name_key(from), resolved, used_by(from, true), None));
@@ -178,14 +179,15 @@ fn record_inner(inputs: &Inputs<'_, '_>) -> State<'static> {
         (p.coff_weak_by_source.keys())
             .filter(|&&from| {
                 // Defined as the alias's default, not by a symbol of its own.
-                inputs.definitions.get(from).is_none_or(|def| {
-                    def.source().is_none_or(|(o, s)| {
-                        (inputs.objects.get(o)).is_none_or(|object| {
-                            (object.symbols.get(s))
-                                .is_none_or(|sym| object.symbol_name(sym) != from)
+                !is_image_base(from)
+                    && inputs.definitions.get(from).is_none_or(|def| {
+                        def.source().is_none_or(|(o, s)| {
+                            (inputs.objects.get(o)).is_none_or(|object| {
+                                (object.symbols.get(s))
+                                    .is_none_or(|sym| object.symbol_name(sym) != from)
+                            })
                         })
                     })
-                })
             })
             .map(|from| name_key(from))
             .collect()
@@ -405,7 +407,7 @@ fn record_inner(inputs: &Inputs<'_, '_>) -> State<'static> {
         chain_names: chain_names(inputs),
         exporters: exporters(inputs, &refs),
         // As `codeview_guid_and_digests` mixes them.
-        guid_imports: inputs.guid_imports.map(bald_pe_guid::codec::fields),
+        guid_imports: bald_pe_guid_policy::records(inputs.guid_imports, inputs.options),
         guid_imports_updated: false,
         owners: Default::default(),
         placed_owners: Vec::new(),

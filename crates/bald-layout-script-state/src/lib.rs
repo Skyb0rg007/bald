@@ -1,7 +1,6 @@
 //! Shared linker-script layout state and expression environment.
 use anyhow::Result;
-use bald_elf_types::SHN_ABS;
-use bald_input_types::{FileRef, GlobalId, InputSectionId};
+use bald_input_types::{GlobalId, InputSectionId};
 use bald_layout_merge_types::{OutputSection, OutputSectionId};
 use bald_layout_placement::{Placement, Segment};
 use bald_layout_script_types::{
@@ -14,7 +13,6 @@ use bald_script_expr::eval::SymbolSection;
 use bald_script_sections::Sections;
 use bald_script_symbol_types::snapshots::{Region, SectionSnapshot};
 use rustc_hash::FxHashMap;
-/// GNU empty sections leave dot unchanged; ADDR/ALIGNOF retain their measured positions.
 #[derive(Default)]
 pub struct EmptySections {
     pub next_section: Option<usize>,
@@ -39,29 +37,21 @@ impl EmptySections {
     }
 }
 pub struct LayoutEnv<'a> {
-    /// LLD partial LOADADDR observes the walk VMA, ignoring AT/AT> clauses.
     pub relocatable: bool,
     pub assignment: Option<&'a [u8]>,
     pub sc: &'a Sections,
     pub dot: u64,
     pub dot_section: Option<usize>,
     pub syms: &'a FxHashMap<Vec<u8>, u64>,
-    /// The section each of `syms` is relative to, as ld assigned it.
     pub sym_sections: &'a FxHashMap<Vec<u8>, SymbolSection>,
-    /// Previous-pass values for names read above their assignments.
     pub previous: Option<ScriptSymbols<'a>>,
-    /// Deferred ASSERT failures during convergence; None once addresses are final.
     pub asserts: Option<&'a std::cell::RefCell<Vec<Vec<u8>>>>,
-    /// Earlier assignments in this section body, consulted before `syms`.
     pub body: &'a FxHashMap<Vec<u8>, (u64, SymbolSection)>,
     pub outsecs: &'a [OutputSection],
     pub placed: &'a [bool],
     pub regions: &'a [Region],
-    /// Previous-pass addresses for forward references such as LOADADDR(.data).
     pub prev: &'a FxHashMap<Vec<u8>, SectionSnapshot>,
-    /// Script-read input/linker values retain (output section, offset) across passes.
     pub objsyms: &'a FxHashMap<Vec<u8>, ObjSym>,
-    /// RELRO end, data segment start, and preceding-pass RELRO length.
     pub relro_end: &'a std::cell::Cell<Option<(u64, u64, u64)>>,
     pub dataseg: &'a std::cell::Cell<Option<(u64, u64)>>,
     pub prev_relro_len: Option<bald_script_relro_types::RelroAdjustment>,
@@ -329,7 +319,10 @@ impl BaseEnv for LayoutEnv<'_> {
         self.symbol_provenance(name).0
     }
     fn symbol_from_dot(&self, name: &[u8]) -> bool {
-        self.symbol_provenance(name).1 != bald_script_env::SymbolOrigin::Ordinary
+        matches!(
+            self.symbol_provenance(name).1,
+            bald_script_env::SymbolOrigin::Dot | bald_script_env::SymbolOrigin::Offset
+        )
     }
     #[expect(clippy::wildcard_enum_match_arm)]
     fn symbol_provenance(
@@ -339,6 +332,7 @@ impl BaseEnv for LayoutEnv<'_> {
         use bald_script_env::SymbolOrigin;
         let relative = |section: &SymbolSection| match section {
             SymbolSection::Section(name) => (Some(name.clone()), SymbolOrigin::Ordinary),
+            SymbolSection::Input(name) => (Some(name.clone()), SymbolOrigin::Input),
             SymbolSection::BodyDot(name) => (Some(name.clone()), SymbolOrigin::Dot),
             SymbolSection::DotIn(name) if self.relocatable && self.sc.lld => {
                 (Some(name.clone()), SymbolOrigin::Offset)
@@ -370,7 +364,15 @@ impl BaseEnv for LayoutEnv<'_> {
                     Some(SectionRef::Output(sec.index() as u32))
                 }
             };
-            return (section, SymbolOrigin::Ordinary);
+            let origin = if matches!(
+                object,
+                ObjSym::Sec { .. } | ObjSym::Common { .. } | ObjSym::Undefined(_)
+            ) {
+                SymbolOrigin::Input
+            } else {
+                SymbolOrigin::Ordinary
+            };
+            return (section, origin);
         }
         self.previous
             .and_then(|p| p.sections.get(name))
@@ -430,8 +432,7 @@ impl BaseEnv for LayoutEnv<'_> {
     }
     fn section_exists(&self, name: &[u8]) -> bool {
         // `ALIGNOF(NEXT_SECTION)` names whatever section comes next.
-        name == b"NEXT_SECTION"
-            || self.prev.contains_key(name)
+        self.prev.contains_key(name)
             || self
                 .outsecs
                 .iter()
@@ -493,7 +494,7 @@ impl BaseEnv for LayoutEnv<'_> {
             })
     }
     fn section_align(&self, name: &[u8]) -> Option<u64> {
-        if name == b"NEXT_SECTION" {
+        if name == b"NEXT_SECTION" && !self.sc.lld {
             return self
                 .empty
                 .next_section
@@ -552,6 +553,7 @@ pub struct RelroBounds {
     pub align: u64,
 }
 pub struct PassResult {
+    pub address_diagnostics: Vec<(bool, String)>,
     pub segments: Vec<Segment>,
     pub file_offset: u64,
     pub image_end: u64,
@@ -734,65 +736,6 @@ pub fn validate(
     }
     Ok(())
 }
-#[expect(clippy::wildcard_enum_match_arm)]
-pub fn object_symbols(
-    sc: Option<&Sections>,
-    resolution: &Resolution,
-    files: &[FileRef],
-    placements: &[&mut [Placement]],
-) -> FxHashMap<Vec<u8>, ObjSym> {
-    let Some(sc) = sc else {
-        return FxHashMap::default();
-    };
-    sc.symbol_refs()
-        .into_iter()
-        .filter_map(|name| {
-            let g = resolution.lookup(name)?;
-            let definition = resolution
-                .lookup_idx(name)
-                .and_then(|id| {
-                    resolution
-                        .original_script_defs
-                        .get(&id)
-                        .copied()
-                        .or_else(|| {
-                            resolution
-                                .rejected_symbols
-                                .get(&id)
-                                .and_then(|original| original.original)
-                        })
-                })
-                .unwrap_or(g.def);
-            let value = match definition {
-                Definition::Absolute { value, .. } => ObjSym::Abs(value),
-                Definition::DiscardedCommon { .. } => ObjSym::Abs(0),
-                Definition::Common { .. } => ObjSym::Abs(0),
-                Definition::Section(reference) => {
-                    let object = &files[reference.file.index()];
-                    let symbol = object.symbols.get(reference.sym.index())?;
-                    if symbol.st_shndx == SHN_ABS {
-                        ObjSym::Abs(symbol.st_value)
-                    } else {
-                        let section = object.sym_real_section(reference.sym.index())?;
-                        let placement = placements[reference.file.index()].get(section.index())?;
-                        let Some(sec) = placement.out_sec.output_section() else {
-                            return matches!(g.def, Definition::LinkerDefined)
-                                .then(|| (name.to_vec(), ObjSym::Undefined(symbol.st_value)));
-                        };
-                        ObjSym::Sec {
-                            sec,
-                            off: placement.offset + symbol.st_value,
-                            input: InputSectionId::new(reference.file, section),
-                            val: symbol.st_value,
-                        }
-                    }
-                }
-                _ => return None,
-            };
-            Some((name.to_vec(), value))
-        })
-        .collect()
-}
 pub fn region_index(sections: &Sections, regions: &[Region], name: &[u8]) -> Result<usize> {
     let resolved = sections.region_of(name);
     regions
@@ -862,6 +805,7 @@ impl PassInputs<'_> {
     ) -> Option<usize> {
         let reference = match section {
             SymbolSection::Section(reference)
+            | SymbolSection::Input(reference)
             | SymbolSection::BodyDot(reference)
             | SymbolSection::DotIn(reference) => reference,
             SymbolSection::Absolute | SymbolSection::Dot => return None,

@@ -1,27 +1,25 @@
 //! Parallel final ELF symbol resolution.
-use bald_resolve_shard_state::undefined::{Declaration, UndefinedTypes};
-use bald_resolve_shard_state::{
-    LOCAL_MASK, SHARD_SHIFT, ShardGlobalId, ShardOut, ShardedGlobalId, UnrebasedPositionalHistory,
-};
-use std::sync::atomic::{AtomicU8, Ordering};
 use anyhow::{Context, Result, bail};
-use rayon::prelude::*;
 use bald_cardinality::Cardinality;
 use bald_elf_types::{SHF_TLS, STB_WEAK, STT_NOTYPE, STT_TLS};
 use bald_input_name::NameHashKeys;
 use bald_input_storage::{ArenaAlloc, LinkStorage};
 use bald_input_types::{FileId, FileRef, InputSymbolId};
 use bald_parallel_write::{SharedMut, assume_init_prefix, prefetch_ahead, prefetch_read};
+use bald_resolve_shard_state::undefined::{Declaration, UndefinedTypes};
+use bald_resolve_shard_state::{
+    LOCAL_MASK, SHARD_SHIFT, ShardGlobalId, ShardOut, ShardedGlobalId, UnrebasedPositionalHistory,
+};
 use bald_resolve_types::{
     Definition, FileOccurrences, Global, NSHARDS, Occ, OccName, RANK_COMMON, RANK_STRONG,
     RANK_UNDEF, RANK_WEAK, Shard, ShardEntry, StrongReference, TLS_PLAIN_REFERENCE, TLS_REFERENCE,
     UniqueState, WrappedOccurrence, build_wrap_rename, merge_visibility, name_confirm, name_hash,
     shard_of_hash,
 };
+use rayon::prelude::*;
+use std::sync::atomic::{AtomicU8, Ordering};
 
-/// Phase 1 of resolution, split out so the caller can run it CONCURRENTLY
-/// with COMDAT dedup: phase 1 reads only the symbol tables (never the
-/// discard masks, which only phase 2 consults).
+/// Phase 1 reads symbols only, allowing concurrent COMDAT dedup; phase 2 reads discard masks.
 pub struct Phase1<'link> {
     per_file: Vec<FileOccurrences<'link>>,
     /// Per file: (symbol index, renamed name, route, identity) for
@@ -488,17 +486,10 @@ fn resolve_mid_exclusions<'link, const EXCLUDE: bool>(
         distinct,
     } = phase1;
 
-    // Phase 2 (parallel per shard): resolve every name whose route lands in the
-    // shard. Every occurrence of a name shares one shard, and each shard walks
-    // the occurrences in (file, symbol) command-line order, so the ELF
-    // precedence outcome — strong > common > weak, first-of-equal-rank wins,
-    // duplicate-strong is an error — is bit-for-bit identical to a single
-    // serial pass, just split across cores by name.
-    // Dense per-file symbol -> global-index tables, written DIRECTLY by the
-    // shards below (a (file, sym) pair's name belongs to exactly one shard,
-    // so the writes are disjoint). Each entry is written shard-encoded —
-    // (shard << 28) | shard-local index — and rebased in place after the
-    // prefix sum, which is cheaper than building and replaying a scatter list.
+    // Each name belongs to one parallel shard. Walking occurrences in
+    // (file, symbol) order preserves serial ELF precedence and duplicate errors.
+    // Shards write disjoint (file, symbol) entries as (shard << 28) | local
+    // index, then rebase after the prefix sum, avoiding a scatter replay.
     let mut file_globals: Vec<&'link mut [ShardedGlobalId]> = files
         .par_iter()
         .map(|o| {
@@ -548,11 +539,15 @@ fn resolve_mid_exclusions<'link, const EXCLUDE: bool>(
             let mut ahead = prefetch_ahead().then(|| Lookahead::new(files, &per_file, s));
 
             for (file_idx, obj) in files.iter().enumerate() {
+                let (occs, offsets) = &per_file[file_idx];
+                let occurrences = &occs[offsets[s] as usize..offsets[s + 1] as usize];
+                if occurrences.is_empty() {
+                    continue;
+                }
                 let comdat_mask = discarded[file_idx].as_deref();
                 let excludes = EXCLUDE && obj.section_features.has_excluded(lld_duplicates);
                 let (slots, fg) = fg_out[file_idx];
-                let (occs, offsets) = &per_file[file_idx];
-                for occ in &occs[offsets[s] as usize..offsets[s + 1] as usize] {
+                for occ in occurrences {
                     if let Some(ahead) = &mut ahead {
                         ahead.step();
                     }
@@ -637,7 +632,12 @@ fn resolve_mid_exclusions<'link, const EXCLUDE: bool>(
                         obj.sym_real_section(sym_idx)
                             .is_some_and(|x| mask[x.index()])
                     });
-                    let visibility = sym.st_other & 0x3;
+                    let visibility =
+                        if lld_duplicates && matches!(occ.name(), OccName::Wrapped { .. }) {
+                            0
+                        } else {
+                            sym.st_other & 0x3
+                        };
                     // Incoming DEFAULT cannot relax an existing constraint,
                     // and is by far the common case. Keep both the Global
                     // load and the merge work off that hot path.

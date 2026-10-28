@@ -1,5 +1,4 @@
-//! Stable-layout replay for changed direct objects only. Symbol identities,
-//! relocation bindings and GC edges are proved before reusing any addresses.
+//! Stable-layout replay proves object symbols, bindings and GC before reuse.
 use bald_cache_codec::{Cursor, write_blob as blob, write_usize as put};
 use bald_coff::CoffObject;
 use bald_coff_types::{
@@ -125,7 +124,6 @@ fn binding(c: &Context, symbol: usize, kind: u16) -> Option<&Reloc> {
         .flat_map(|s| &s.relocs)
         .find(|r| r.symbol == symbol && r.kind == kind)
 }
-/// Appends the COFF file header fields that a snapshot proof covers.
 pub fn prove_header(out: &mut Vec<u8>, o: &CoffObject<'_>) {
     for n in [
         o.header.machine as usize,
@@ -377,6 +375,7 @@ pub fn record(
             rva: s.rva,
             file_off: s.file_off,
             has_raw: s.has_raw,
+            initialized_size: s.initialized_size,
         })
         .collect();
     let mut c = Context {
@@ -573,7 +572,8 @@ pub fn record(
     Some(encode(&c))
 }
 fn encode(c: &Context) -> Vec<u8> {
-    let mut out = c.proof.to_vec();
+    let mut out = b"PDBGCTX2".to_vec();
+    out.extend_from_slice(&c.proof);
     put(&mut out, c.image_base as usize);
     blob(&mut out, &c.state);
     blob(&mut out, c.source_path.as_bytes());
@@ -587,6 +587,7 @@ fn encode(c: &Context) -> Vec<u8> {
             s.rva as usize,
             s.file_off as usize,
             usize::from(s.has_raw),
+            s.initialized_size.map_or(usize::MAX, |size| size as usize),
             n as usize,
         ] {
             put(&mut out, v);
@@ -649,6 +650,9 @@ fn encode(c: &Context) -> Vec<u8> {
 }
 fn decode(bytes: &[u8]) -> Option<Context> {
     let mut c = Cursor::new(bytes);
+    if &c.array::<8>()? != b"PDBGCTX2" {
+        return None;
+    }
     let proof = c.array::<16>()?;
     let image_base = c.num()? as u64;
     let state = c.blob()?.to_vec();
@@ -664,6 +668,10 @@ fn decode(bytes: &[u8]) -> Option<Context> {
         let rva = c.num()? as u64;
         let file_off = c.num()? as u64;
         let has_raw = c.flag()?;
+        let initialized_size = match c.num()? {
+            usize::MAX => None,
+            n => Some(n as u64),
+        };
         numbers.push(u16::try_from(c.num()?).ok()?);
         outputs.push(OutSec {
             name,
@@ -673,6 +681,7 @@ fn decode(bytes: &[u8]) -> Option<Context> {
             rva,
             file_off,
             has_raw,
+            initialized_size,
         });
     }
     let n = c.count(24)?;

@@ -34,11 +34,31 @@ pub struct SegmentBoundary {
 pub struct Boundaries {
     pub sections: Vec<SectionBoundary>,
     pub segments: Vec<SegmentBoundary>,
+    deferred: Vec<(NameId, String, String, bool)>,
 }
 
 impl Boundaries {
     pub fn is_empty(&self) -> bool {
-        self.sections.is_empty() && self.segments.is_empty()
+        self.sections.is_empty() && self.segments.is_empty() && self.deferred.is_empty()
+    }
+
+    /// Synthetic sections do not exist during symbol resolution. Bind them
+    /// after synthesis so boundary references do not create colliding inputs.
+    pub fn complete(&mut self, out_secs: &mut Vec<OutSec>) {
+        for (name, segment, section, end) in self.deferred.drain(..) {
+            let index = out_secs
+                .iter()
+                .position(|out| out.segname == segment && out.sectname == section)
+                .unwrap_or_else(|| {
+                    out_secs.push(crate::section(&segment, &section, S_REGULAR, 0, 0));
+                    out_secs.len() - 1
+                });
+            self.sections.push(SectionBoundary {
+                name,
+                section: OutputSectionId::from_usize_unchecked(index),
+                end,
+            });
+        }
     }
 
     /// The output sections named, which layout must not pad past their
@@ -120,6 +140,25 @@ pub fn plan(
         let Some((segment, section, end)) = parse(bytes) else {
             continue;
         };
+        if matches!(
+            (segment, section),
+            (
+                "__TEXT",
+                "__stubs" | "__unwind_info" | "__objc_stubs" | "__objc_methname"
+            ) | (
+                "__DATA" | "__DATA_CONST",
+                "__got" | "__thread_ptrs" | "__objc_selrefs"
+            )
+        ) && !out_secs
+            .iter()
+            .any(|out| out.segname == segment && out.sectname == section)
+        {
+            globals.insert(name, Def::Common { addr: 0 });
+            boundaries
+                .deferred
+                .push((name, segment.to_owned(), section.to_owned(), end));
+            continue;
+        }
         let index = out_secs
             .iter()
             .position(|out| out.segname == segment && out.sectname == section)

@@ -580,7 +580,10 @@ pub fn merge_riscv_attributes(
         let bytes = obj.section_bytes(section.section().index())?;
         let parsed = match parse_riscv_attributes(bytes, obj.big_endian) {
             Ok(parsed) => parsed,
-            Err(error) => { warn(obj.name, &error); continue; }
+            Err(error) => {
+                warn(obj.name, &error);
+                continue;
+            }
         };
         merge_priv_spec(&mut attributes, &parsed.file, lld)
             .with_context(|| format!("{}: cannot merge .riscv.attributes", obj.name))?;

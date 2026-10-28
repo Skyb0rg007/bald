@@ -353,6 +353,7 @@ impl BaseEnv for At<'_, '_, '_> {
                 SymbolSection::Dot => Some(SectionRef::from(b".probe".as_slice())),
                 SymbolSection::DotIn(section)
                 | SymbolSection::Section(section)
+                | SymbolSection::Input(section)
                 | SymbolSection::BodyDot(section) => Some(section),
             };
         }

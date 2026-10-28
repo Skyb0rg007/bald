@@ -46,6 +46,15 @@ pub fn resolve<'a>(
     options: &bald_pe_write_plan::PeOptions,
     prepared: &Prepared<'a>,
 ) -> Result<Symbols<'a>> {
+    resolve_with_synthetics(objects, options, prepared, |_| Ok(()))
+}
+
+pub fn resolve_with_synthetics<'a>(
+    objects: &'a [CoffObject<'a>],
+    options: &bald_pe_write_plan::PeOptions,
+    prepared: &Prepared<'a>,
+    before_aliases: impl FnOnce(&mut Symbols<'a>) -> Result<()>,
+) -> Result<Symbols<'a>> {
     // `/FORCE:MULTIPLE` keeps the first definition, as the multiple-definition
     // policy does, but reports each duplicate.
     let warn_multiple = options.force_multiple;
@@ -193,17 +202,27 @@ pub fn resolve<'a>(
         local_rvas.push(local);
     }
     add_synthetic_definitions(&mut definitions, prepared);
+    let mut symbols = Symbols {
+        local_import_publics: Vec::new(),
+        absolutes,
+        definitions,
+        local_rvas,
+        public_sources: collect_publics
+            .then(|| duplicates.into_iter().map(|(_, publics)| publics).collect()),
+        warnings,
+    };
+    before_aliases(&mut symbols)?;
     resolve_local_weak_aliases(
         objects,
         prepared,
-        &local_rvas,
-        &mut definitions,
-        &mut absolutes,
+        &symbols.local_rvas,
+        &mut symbols.definitions,
+        &mut symbols.absolutes,
     );
-    resolve_aliases(&mut definitions, &mut absolutes, prepared);
+    resolve_aliases(&mut symbols.definitions, &mut symbols.absolutes, prepared);
     for &name in &prepared.forced_symbols {
-        if !definitions.contains_key(name)
-            && !absolutes.contains_key(name)
+        if !symbols.definitions.contains_key(name)
+            && !symbols.absolutes.contains_key(name)
             && !prepared.forced_imports.contains(name)
             && !is_image_base_alias(name, prepared)
         {
@@ -214,19 +233,11 @@ pub fn resolve<'a>(
             if !options.force_unresolved {
                 bail!(message);
             }
-            warnings.push(message);
-            absolutes.insert(name, 0);
+            symbols.warnings.push(message);
+            symbols.absolutes.insert(name, 0);
         }
     }
-    Ok(Symbols {
-        local_import_publics: Vec::new(),
-        absolutes,
-        definitions,
-        local_rvas,
-        public_sources: collect_publics
-            .then(|| duplicates.into_iter().map(|(_, publics)| publics).collect()),
-        warnings,
-    })
+    Ok(symbols)
 }
 
 // Header addresses have no output section and therefore no Def entry.
@@ -305,7 +316,10 @@ fn resolve_local_weak_aliases<'a>(
 ) {
     for alias in &prepared.local_weak {
         let name = alias.name;
-        if definitions.contains_key(name) || absolutes.contains_key(name) {
+        if matches!(name, b"__ImageBase" | b"___ImageBase" | b"__image_base__")
+            || definitions.contains_key(name)
+            || absolutes.contains_key(name)
+        {
             continue;
         }
         let oi = alias.object;
@@ -346,7 +360,8 @@ fn resolve_aliases<'a>(
     loop {
         let before = definitions.len();
         for &(name, fallback) in &prepared.weak_aliases {
-            if !definitions.contains_key(name)
+            if !matches!(name, b"__ImageBase" | b"___ImageBase" | b"__image_base__")
+                && !definitions.contains_key(name)
                 && let Some(definition) = definitions.get(fallback).copied()
             {
                 definitions.insert(name, definition);
@@ -379,7 +394,10 @@ fn resolve_absolute_aliases<'a>(
             .iter()
             .filter(|(name, _)| !coff_weak.contains_key(name));
         for &(name, fallback) in weak.iter().chain(eligible) {
-            if definitions.contains_key(name) || absolutes.contains_key(name) {
+            if matches!(name, b"__ImageBase" | b"___ImageBase" | b"__image_base__")
+                || definitions.contains_key(name)
+                || absolutes.contains_key(name)
+            {
                 continue;
             }
             if let Some(definition) = definitions.get(fallback).copied() {

@@ -4,8 +4,7 @@ use bald_elf_common_policy::default_bounds;
 use bald_input_types::FileRef;
 use bald_resolve_run as resolve_run;
 use bald_resolve_types as resolve_types;
-use bald_script_expr::Assign;
-use bald_script_sections::{Command, SecCommand, Sections};
+use bald_script_sections::{Command, Sections};
 use rayon::prelude::*;
 
 #[derive(Clone, Copy)]
@@ -154,7 +153,10 @@ pub fn run<'link>(
             .order_symbols()
             .map(|name| (name.as_bytes(), false, false)),
     );
-    let mut script_reads = resolve.script.map(script_reads).unwrap_or_default();
+    let mut script_reads = resolve
+        .script
+        .map(bald_script_gc_roots::script_reads)
+        .unwrap_or_default();
     if !script_reads.provides.is_empty() {
         script_reads
             .always
@@ -258,6 +260,7 @@ pub fn run<'link>(
                         &mid,
                         gc_pre,
                         gc.entry,
+                        resolve.symbols.ld_lld,
                     );
                     let (resolution, _) =
                         rayon::join(|| finish(mid), || bald_gc_mark::gc_drain(&mut early, files));
@@ -342,28 +345,17 @@ pub fn run<'link>(
     let resolve_arm = resolve_arm?;
     let pre_core = pre_core?;
     let before_gc = gc.print_collected_sections.then(|| discarded.clone());
-    // What a script expression or a --defsym alias reads stays, as in lld: its value comes from the section that defines it.
-    let script_refs = gc.script.map(Sections::symbol_refs).unwrap_or_default();
-    let with_roots: Vec<bald_script_name::Name>;
-    let undefined = if script_refs.is_empty() && resolve.defsym_aliases.is_empty() {
-        undefined
-    } else {
-        with_roots = undefined
-            .iter()
-            .map(|name| name.as_bytes())
-            .chain(script_refs)
-            .chain(
-                resolve
-                    .defsym_aliases
-                    .iter()
-                    .map(|(_, target)| target.as_bytes()),
-            )
-            .map(Into::into)
-            .collect();
-        &with_roots
-    };
+    let mut with_roots = None;
     let (mut resolution, merge_roots) = match resolve_arm {
         ResolveArm::GcOverlapped { resolution, early } => {
+            with_roots = bald_script_gc_roots::roots(
+                undefined,
+                gc.script,
+                resolve.defsym_aliases,
+                &resolution,
+                resolve.symbols.ld_lld,
+            );
+            let undefined = with_roots.as_deref().unwrap_or(undefined);
             timer.phase("resolve");
             let dynamic_globals = gc_dynamic_globals(gc, dsos, &resolution);
             let merge_roots = bald_gc_mark::gc_finish(
@@ -383,6 +375,14 @@ pub fn run<'link>(
         }
         ResolveArm::GcAfterResolve(mid, gc_pre) => {
             let mut resolution = finish(mid)?;
+            with_roots = bald_script_gc_roots::roots(
+                undefined,
+                gc.script,
+                resolve.defsym_aliases,
+                &resolution,
+                resolve.symbols.ld_lld,
+            );
+            let undefined = with_roots.as_deref().unwrap_or(undefined);
             timer.phase("resolve");
             let dynamic_globals = gc_dynamic_globals(gc, dsos, &resolution);
             let merge_roots = bald_gc_mark::collect_after_resolve(
@@ -396,6 +396,7 @@ pub fn run<'link>(
                     undefined,
                     &dynamic_globals,
                 ),
+                resolve.symbols.ld_lld,
             );
             resolution.dso_name_globals = dynamic_globals;
             (resolution, merge_roots)
@@ -417,6 +418,13 @@ pub fn run<'link>(
             resolve.script,
         );
     }
+    let undefined = with_roots.as_deref().unwrap_or(undefined);
+    bald_script_gc_roots::discarded_alias_values(
+        &mut resolution,
+        files,
+        &discarded,
+        resolve.symbols.ld_lld,
+    );
     if let Some(script) = resolve.script {
         bald_gc_start_stop::unbracket_script(
             files,
@@ -551,43 +559,10 @@ fn decide_constraints(sections: &Sections, files: &[FileRef<'_>], options: Resol
     sections.decide_constraints(&met);
 }
 
-/// Script expression reads, separated by PROVIDE demand; DEFINED is not a read.
-fn script_reads(sections: &Sections) -> resolve_run::ScriptReads<'_> {
-    fn assignment<'a>(a: &'a Assign, reads: &mut resolve_run::ScriptReads<'a>) {
-        if a.provide && !a.is_dot() {
-            let mut read = Vec::new();
-            a.expr.value_refs(&mut read);
-            reads.provides.push((a.name.as_bytes(), read));
-        } else {
-            a.expr.value_refs(&mut reads.always);
-        }
-    }
-    let mut reads = resolve_run::ScriptReads::default();
-    for command in sections.commands().iter() {
-        match command {
-            Command::Assign(a) => assignment(a, &mut reads),
-            Command::Assert(e, _) => e.value_refs(&mut reads.always),
-            Command::Output(os) => {
-                let exprs = [&os.addr, &os.align, &os.subalign, &os.at];
-                for e in exprs.into_iter().flatten() {
-                    e.value_refs(&mut reads.always);
-                }
-                for c in &os.body {
-                    match c {
-                        SecCommand::Assign(a) => assignment(a, &mut reads),
-                        SecCommand::Data(d) => d.expr.value_refs(&mut reads.always),
-                        SecCommand::Input(_) | SecCommand::Fill(_) => {}
-                    }
-                }
-            }
-            Command::Discard(_) => {}
-        }
-    }
-    reads
-}
-
-/// Regular definitions referenced or defined by DSOs that an executable exports
-/// and keeps. Empty without DSOs or when all exports survive; reused by dynsym.
+/// The global each name input shared libraries reference or define
+/// resolves to: their regular definitions an executable exports, and so
+/// keeps. Empty when the link keeps every export anyway or has no shared
+/// library. The dynamic export scan later reuses the lookups.
 fn gc_dynamic_globals(
     gc: GcOptions<'_>,
     dsos: &[bald_dynamic::SharedObject<'_>],

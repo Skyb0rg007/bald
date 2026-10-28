@@ -4,14 +4,12 @@ use super::{
 };
 use anyhow::Context as _;
 use bald_call_graph_types::CallGraphProfileSort;
-
 pub(super) struct State<'state> {
     pub common: &'state mut CommonState,
     pub diagnostics: &'state mut DiagnosticsState,
     pub elf_layout: &'state mut ElfLayoutState,
     pub optimization: &'state mut OptimizationState,
 }
-
 pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
     arg: &str,
     argv: &mut I,
@@ -203,7 +201,6 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
     }
     Ok(true)
 }
-
 pub fn call_graph_file(
     path: &str,
     common: &mut CommonState,

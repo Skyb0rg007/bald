@@ -573,6 +573,14 @@ pub fn gnu_abbreviation_with<'a>(
     arg: &str,
     extras: &'a [&'a str],
 ) -> Result<Option<String>, String> {
+    gnu_abbreviation_iter(arg, extras.iter().copied())
+}
+
+/// Prefix matching with additional names stored without static string pointers.
+pub fn gnu_abbreviation_iter<'a>(
+    arg: &str,
+    extras: impl Iterator<Item = &'a str> + Clone,
+) -> Result<Option<String>, String> {
     let Some(rest) = arg.strip_prefix("--").or_else(|| arg.strip_prefix('-')) else {
         return Ok(None);
     };
@@ -580,8 +588,8 @@ pub fn gnu_abbreviation_with<'a>(
         .split_once('=')
         .map_or((rest, None), |(n, v)| (n, Some(v)));
     if name.len() < 2
-        || (parsed_long_option(name) && !extras.iter().any(|option| option.starts_with(name)))
-        || extras.contains(&name)
+        || (parsed_long_option(name) && !extras.clone().any(|option| option.starts_with(name)))
+        || extras.clone().any(|option| option == name)
         || parsed_single_option(name)
         || short_with_one_dash(name) && !arg.starts_with("--")
     {
@@ -599,7 +607,7 @@ pub fn gnu_abbreviation_with<'a>(
                 full.starts_with(name)
                     .then_some((full, usize::from(identity)))
             })
-            .chain(extras.iter().enumerate().filter_map(|(index, &full)| {
+            .chain(extras.clone().enumerate().filter_map(|(index, full)| {
                 if second || !full.starts_with(name) {
                     return None;
                 }

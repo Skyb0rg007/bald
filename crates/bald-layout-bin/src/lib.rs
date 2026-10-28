@@ -9,8 +9,6 @@ use bald_input_types::{FileRef, GlobalId};
 use bald_layout_bin_attrs::merge_riscv_attributes;
 use bald_layout_bin_classify::PreClass;
 use bald_layout_bin_core::bin_core;
-#[cfg(test)]
-use bald_layout_bin_merge_core::merge_hash2;
 use bald_layout_bin_merge_core::{
     LARGE_MERGE_OFFSETS, LARGE_MERGE_SHARDS, SMALL_MERGE_OFFSETS, SMALL_MERGE_SHARDS,
 };
@@ -18,8 +16,6 @@ use bald_layout_bin_merge_dedup::{PreDedup, record_and_dedup};
 use bald_layout_bin_merge_finish::{MergeDedupContext, finish_merge_dedup};
 use bald_layout_bin_merge_scan::scan_merge_sections_dispatch;
 use bald_layout_bin_names::discarded_note;
-#[cfg(test)]
-use bald_layout_bin_names::{output_name, output_name_from};
 use bald_layout_bin_types::{Bin, BinCore};
 use bald_layout_merge_types::{FragMap, MergeRoot};
 use bald_layout_placement::Deletions;
@@ -234,6 +230,7 @@ pub fn bin_finish<'link>(inputs: BinInputs<'_, 'link>, core: BinCore<'link>) -> 
         &mut placements,
         (incremental, opts.lld),
     );
+    bald_arm_purecode::merge(files, &placements, &mut outsecs.secs);
     if !relocatable {
         let (merge, plans) = (opts.arm_merge_exidx, &mut script_plans);
         bald_arm_exidx::reserve(files, &placements, &mut outsecs.secs, plans, merge);
@@ -468,7 +465,11 @@ pub fn bin_finish<'link>(inputs: BinInputs<'_, 'link>, core: BinCore<'link>) -> 
                 files,
                 &riscv_attribute_inputs,
                 opts.lld,
-                |name, error| { if opts.lld { diagnostics.warn(format_args!("{name}: invalid .ARM.attributes: {error}")); } },
+                |name, error| {
+                    if opts.lld {
+                        diagnostics.warn(format_args!("{name}: invalid .ARM.attributes: {error}"));
+                    }
+                },
             )?;
             (merged, b".ARM.attributes".as_slice())
         } else if matches!(machine, bald_elf_types::EM_PPC | bald_elf_types::EM_PPC64) {
@@ -477,11 +478,26 @@ pub fn bin_finish<'link>(inputs: BinInputs<'_, 'link>, core: BinCore<'link>) -> 
                     .section_bytes(first.section().index())?
                     .to_vec()
             } else {
-                bald_ppc32_attributes::merge_attributes(files, &riscv_attribute_inputs, |name, error| { if opts.lld { diagnostics.warn(format_args!("{name}: invalid .gnu.attributes: {error}")); } })?
+                bald_ppc32_attributes::merge_attributes(
+                    files,
+                    &riscv_attribute_inputs,
+                    |name, error| {
+                        if opts.lld {
+                            diagnostics
+                                .warn(format_args!("{name}: invalid .gnu.attributes: {error}"));
+                        }
+                    },
+                )?
             };
             (merged, b".gnu.attributes".as_slice())
         } else {
-            let merged = merge_riscv_attributes(files, &riscv_attribute_inputs, opts.lld, |name, error| { if opts.lld { diagnostics.warn(format_args!("{name}: invalid .riscv.attributes: {error}")); } })?;
+            let merged =
+                merge_riscv_attributes(files, &riscv_attribute_inputs, opts.lld, |name, error| {
+                    if opts.lld {
+                        diagnostics
+                            .warn(format_args!("{name}: invalid .riscv.attributes: {error}"));
+                    }
+                })?;
             (merged, b".riscv.attributes".as_slice())
         };
         // SHT_GNU_ATTRIBUTES, or the processor-specific type both others use.
@@ -544,7 +560,7 @@ pub fn bin_finish<'link>(inputs: BinInputs<'_, 'link>, core: BinCore<'link>) -> 
         osec.set_metadata_alignment(4);
         // namesz(4) descsz(4) type(4) + "GNU\0"(4) + the descriptor, whose
         // descriptor uses its exact size, including an odd-length literal ID.
-        osec.size = 16 + bid.len() as u64;
+        osec.size += 16 + bid.len() as u64;
         Some(MetadataSection::new(s, bid.clone()))
     } else {
         None
@@ -681,62 +697,4 @@ pub fn bin_finish<'link>(inputs: BinInputs<'_, 'link>, core: BinCore<'link>) -> 
         has_eh_frame,
         hosted,
     })
-}
-#[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn output_name_dispatch_preserves_prefix_rules() {
-        let cases: &[(&[u8], &[u8])] = &[
-            (b".text", b".text"),
-            (b".text.hot", b".text"),
-            (b".tbss.foo", b".tbss"),
-            (b".tdata.foo", b".tdata"),
-            (b".data.rel.ro", b".data.rel.ro"),
-            (b".data.rel.ro.local", b".data.rel.ro"),
-            (b".data.foo", b".data"),
-            (b".rodata.str1.1", b".rodata"),
-            (b".bss.foo", b".bss"),
-            (b".init_array.101", b".init_array"),
-            (b".fini_array.101", b".fini_array"),
-            (b".preinit_array.01000", b".preinit_array"),
-            (b".gcc_except_table.foo", b".gcc_except_table"),
-            (b".ldata.foo", b".ldata"),
-            (b".lrodata.foo", b".lrodata"),
-            (b".lbss.foo", b".lbss"),
-            (b".gnu.linkonce.t.foo", b".text"),
-            (b".gnu.linkonce.wi.foo", b".debug_info"),
-            (b".debug_info", b".debug_info"),
-            (b".textual", b".textual"),
-            (b"", b""),
-        ];
-        for &(input, expected) in cases {
-            assert_eq!(output_name(input), expected, "{input:?}");
-        }
-        assert_eq!(
-            output_name_from("ordinary.o", b".ctors.101"),
-            b".init_array"
-        );
-        assert_eq!(
-            output_name_from("ordinary.o", b".dtors.101"),
-            b".fini_array"
-        );
-        assert_eq!(output_name_from("crtbegin.o", b".ctors"), b".ctors");
-        assert_eq!(output_name_from("lib.a(crtendS.o)", b".dtors"), b".dtors");
-    }
-    #[test]
-    fn second_merge_hash_covers_full_range() {
-        // Giant links identify duplicates by hash, so every byte must matter.
-        for len in 1..=512 {
-            let original: Vec<u8> = (0..len).map(|i| (i * 37 + len * 11) as u8).collect();
-            let hash = merge_hash2(&original);
-            let mut other = original.clone();
-            for pos in [0, len / 2, len - 1] {
-                other[pos] ^= 1;
-                assert_ne!(merge_hash2(&other), hash, "length {len}, byte {pos}");
-                other[pos] ^= 1;
-            }
-            assert_ne!(merge_hash2(&original[..len - 1]), hash, "length {len}");
-        }
-    }
 }

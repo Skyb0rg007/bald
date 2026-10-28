@@ -74,9 +74,8 @@ impl Selected {
     /// between frontend loading and the patch's stable reads.
     pub fn refresh_guid(&self, state: &mut State) {
         if let Some(imports) = &mut state.guid_imports
-            && *imports != self.imports
+            && bald_pe_guid::codec::refresh(imports, &self.imports)
         {
-            *imports = self.imports.clone();
             state.guid_imports_updated = true;
         }
     }

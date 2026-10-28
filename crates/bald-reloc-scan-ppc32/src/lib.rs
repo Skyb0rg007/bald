@@ -118,7 +118,15 @@ impl RelocScan for Ppc32 {
             | R_PPC_ADDR14_BRTAKEN
             | R_PPC_ADDR14_BRNTAKEN
             | R_PPC_ADDR24 => {
-                out.absolute_field(s, self.pic, name)?;
+                if let Some(global) = s
+                    .dso()
+                    .filter(|&global| bald_reloc_scan::nocopy_object_word(s.cx.common, global))
+                {
+                    out.loader_word(s, global);
+                    out.import(global, ImportKind::TextWord);
+                } else {
+                    out.absolute_field(s, self.pic, name)?;
+                }
             }
             // ADDR30 is (S + A - P) >> 2: PC-relative, like REL32.
             R_PPC_REL14 | R_PPC_REL14_BRTAKEN | R_PPC_REL14_BRNTAKEN | R_PPC_REL16

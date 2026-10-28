@@ -1,5 +1,6 @@
 //! Collect MEMORY exhaustion diagnostics through the whole layout walk.
 use anyhow::Result;
+use bald_script_symbol_types::snapshots::LoadTracking;
 use bald_script_symbol_types::snapshots::Region;
 
 #[derive(Default)]
@@ -32,12 +33,21 @@ impl RegionChecks {
         index: usize,
         section: &[u8],
         (address, size): (u64, u64),
-        (advances, overlay): (bool, bool),
+        (advances, overlay, lld): (bool, bool, bool),
     ) -> Result<()> {
-        check_start(region, address, section)?;
+        if !lld {
+            check_start(region, address, section)?;
+        }
         if advances {
             let floor = if overlay { region.cursor } else { 0 };
-            region.cursor = address.saturating_add(size).max(floor);
+            let base = if lld {
+                region.cursor.max(address)
+            } else {
+                address
+            };
+            region.cursor = base.saturating_add(size).max(floor);
+        } else if !lld {
+            region.cursor = region.cursor.max(address);
         }
         self.check(region, index, section);
         Ok(())
@@ -198,53 +208,6 @@ pub fn check_spent(regions: &[bald_layout_script_types::MemoryRegionUsage]) -> R
         )));
     }
     Ok(())
-}
-
-/// What GNU ld consults to give a section without `AT` a load address.
-#[derive(Default)]
-pub struct LoadTracking {
-    /// Per run-time region (slot 0 for none): the address and load address
-    /// of the last section placed there without a load region.
-    pub last: Vec<Option<(u64, u64)>>,
-    /// Actual VMA region assignment, independent of address containment.
-    pub assigned: Vec<Option<usize>>,
-    /// End of TLS NOBITS separate from the image location counter.
-    pub tls_bss_end: u64,
-    pub recent: Vec<Option<(u32, bool)>>,
-    /// The previous output section's run-time and load regions.
-    pub previous: Option<(Option<usize>, Option<usize>)>,
-}
-
-impl LoadTracking {
-    pub fn record(
-        &mut self,
-        section: usize,
-        region: Option<usize>,
-        output: &bald_layout_merge_types::OutputSection,
-        lld_insert: bool,
-    ) {
-        if self.last.len() != 1 {
-            self.assigned
-                .resize(self.assigned.len().max(section + 1), None);
-            self.assigned[section] = region;
-        }
-        if lld_insert && output.size != 0 && output.flags & bald_elf_types::SHF_ALLOC != 0 {
-            self.recent.resize(self.last.len(), None);
-            self.recent[bald_layout_script_types::region_slot(region)] = Some((
-                output.perm(),
-                self.previous.is_some_and(|(_, load)| load.is_some()),
-            ));
-        }
-    }
-    pub fn new(regions: usize) -> Self {
-        Self {
-            last: vec![None; regions + 1],
-            previous: None,
-            assigned: Vec::new(),
-            tls_bss_end: 0,
-            recent: Vec::new(),
-        }
-    }
 }
 
 /// INSERT's LLD default layout resets an inherited LMA at the next orphan.

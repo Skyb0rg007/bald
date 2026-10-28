@@ -78,6 +78,7 @@ impl ImageEdits {
         record: bool,
     ) -> Prepared {
         Prepared {
+            arm_relocation_offsets: std::sync::Mutex::new(Vec::new()),
             endbr_kept: if self.rewrite_endbr {
                 bald_output_endbr::referenced_in(files, resolution, layout, record)
             } else {
@@ -120,14 +121,21 @@ impl ImageEdits {
                         .map(|patch| patch.stub),
                 )
                 .collect();
-            bald_arm_exidx::finish(
+            let track = layout
+                .relocations
+                .emit_relocs
+                .iter()
+                .any(|r| outsecs[r.target].sh_type == 0x7000_0001);
+            let offsets = bald_arm_exidx::finish(
                 out,
                 files,
                 placements,
                 outsecs,
                 &thunks,
                 (big, merge, layout.target.lld),
+                track,
             )?;
+            *prepared.arm_relocation_offsets.lock().unwrap() = offsets;
         }
         if self.arm_be8 {
             let sections = &layout.sections;
@@ -139,6 +147,7 @@ impl ImageEdits {
 
 /// See `ImageEdits::prepare`.
 pub struct Prepared {
+    pub arm_relocation_offsets: std::sync::Mutex<bald_arm_exidx::RelocationOffsets>,
     /// The landing pads `-z rewrite-endbr` keeps.
     endbr_kept: bald_output_endbr::References,
 }

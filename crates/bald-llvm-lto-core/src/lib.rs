@@ -1,12 +1,12 @@
 pub mod cache;
 pub mod runtime;
 mod runtime_symbols;
-use anyhow::{Result, bail};
+use anyhow::{bail, Result};
 use bald_dynamic_library::library::DynamicLibrary;
 use bald_llvm_lto_types::ModuleMetadata;
 use runtime::Runtime;
 use std::{
-    ffi::{CStr, c_char, c_void},
+    ffi::{c_char, c_void, CStr},
     path::Path,
 };
 /// A symbol's visibility, as libLTO reports it.

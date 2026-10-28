@@ -75,9 +75,8 @@ pub(super) fn assign(
             input.magic,
             input.rosegment,
             input.section_start,
-            input.execute_only,
-            false,
-            !script.lld,
+            (input.execute_only, script.lld),
+            (false, (!script.lld).then_some(script)),
         );
         split_addresses(&mut segments, input.order, outputs, &addresses);
         let (mut base, mut vaddr, mut off) = (
@@ -107,6 +106,7 @@ pub(super) fn assign(
                 magic: input.magic,
                 now: input.now,
                 script_addresses: Some(&addresses),
+                gnu_insert: (!script.lld).then_some(script),
                 base: &mut base,
                 page: input.page,
                 relro_enabled: input.relro_enabled,
@@ -187,6 +187,7 @@ pub(super) fn assign(
             headers,
             base,
             bald_layout_script_segments::SegmentPolicy {
+                anchors: &[],
                 headerless: input.headerless,
                 page: input.page,
                 rules,

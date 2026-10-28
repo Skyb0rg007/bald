@@ -106,7 +106,17 @@ fn local_version_definitions_follow_frontend_policy() {
     let storage = LinkStorage::new();
     let dso = SharedObject::parse(&storage, "local.so".into(), "local.so", &bytes, false).unwrap();
     assert!(dso.defs.contains_key(b"foo".as_slice()));
-    assert!(SharedObject::parse_with_policy(&storage, "local.so".into(), b"local.so", &bytes, false, true).is_err());
+    assert!(
+        SharedObject::parse_with_policy(
+            &storage,
+            "local.so".into(),
+            b"local.so",
+            &bytes,
+            false,
+            true
+        )
+        .is_err()
+    );
 }
 #[test]
 fn dynamic_null_terminates_metadata() {

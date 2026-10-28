@@ -1,0 +1,16 @@
+[package]
+name = "bald-resolve-wrap-metadata"
+include.workspace = true
+license.workspace = true
+license-file.workspace = true
+description.workspace = true
+version = "1.0.0"
+edition.workspace = true
+
+[dependencies]
+bald-input-types = { path = "../bald-input-types" }
+bald-input-name = { path = "../bald-input-name" }
+bald-resolve-types = { path = "../bald-resolve-types" }
+
+[lints]
+workspace = true

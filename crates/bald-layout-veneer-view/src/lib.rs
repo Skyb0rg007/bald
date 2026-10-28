@@ -36,7 +36,7 @@ pub fn of<'view, 'link>(
             style: arm_thunk_style(layout),
         }),
         ppc32: (arch == Arch::Ppc32).then(|| Calls::of(resolution, layout)),
-        shared_plt: bald_veneer_calls::SharedPlt::of(&resolution.file_globals, layout),
+        shared_plt: bald_veneer_calls::SharedPlt::of(resolution, layout),
         weak_plt: bald_veneer_calls::WeakPlt::of(resolution, layout),
         bti: arch.is_aarch64() && layout.metadata.landing_pads,
         ppc64: arch.is_ppc64().then(|| {
@@ -61,4 +61,11 @@ pub fn of<'view, 'link>(
 pub fn arm_thunk_style(layout: &Layout<'_>) -> bald_elf_arm::branch::ThunkStyle {
     let (target, pic) = (&layout.target, layout.image.pie || layout.dynamic.shared);
     bald_elf_arm::branch::ThunkStyle::new(target.arm_cpu_arch, target.arm_m_profile, pic)
+        .without_literals(
+            layout
+                .sections
+                .outsecs
+                .iter()
+                .any(|s| s.flags & 0x2000_0000 != 0),
+        )
 }

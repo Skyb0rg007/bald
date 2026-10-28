@@ -77,16 +77,14 @@ const fn build_rclass(
     // Only links defining absolute symbols need the full PIC reachability checks.
     let pc_relative = if pie && absolute { RC_FULL } else { 0 };
     set!(R_X86_64_PC32, pc_relative, RK_DIRECT);
-    // A call needs a PLT entry, not a canonical address: as in GNU ld, only
-    // an executable's address-taking references make one.
+    // Calls need PLT entries; executable address-taking alone makes canonical addresses.
     set!(R_X86_64_PLT32, pc_relative, RK_PLTCALL);
     set!(R_X86_64_PC64, pc_relative, RK_DIRECT);
     set!(R_X86_64_PC16, pc_relative, RK_DIRECT);
     set!(R_X86_64_PC8, pc_relative, RK_DIRECT);
     set!(R_X86_64_GOTPC32, 0, RK_DIRECT);
     set!(R_X86_64_GOTPC64, 0, RK_DIRECT);
-    // S + A - GOT needs a canonical address for imports just as S + A - P
-    // does. It cannot reach a preemptible definition from a shared library.
+    // S+A-GOT needs canonical imports like S+A-P; shared preemptible definitions cannot reach.
     set!(R_X86_64_GOTOFF64, pc_relative, RK_DIRECT);
     set!(R_X86_64_PLTOFF64, pc_relative, RK_PLTCALL);
     let pie_absolute = if pie { RC_PIE_ABS } else { 0 };
@@ -115,8 +113,7 @@ const fn build_rclass(
         if shared { RC_FULL } else { 0 },
         RK_TLSERR
     );
-    // A symbol's size is a link-time constant unless the loader binds the
-    // symbol, when it becomes a dynamic record of the same type.
+    // Symbol size is constant unless loader binding requires a dynamic record.
     set!(R_X86_64_SIZE32, 0, RK_SIZE);
     set!(R_X86_64_SIZE64, 0, RK_SIZE);
     let full = [
@@ -271,6 +268,9 @@ impl RelocScan for X86<'_> {
                 && s.flags() & GF_UNDEFINED_WEAK != 0
                 && matches!(kind, RK_DIRECT | RK_ABSREF | RK_ABSDIRECT)
             {
+                if !s.cx.common.lld && !section.writable {
+                    out.import(global, ImportKind::Direct);
+                }
                 return Ok(0);
             }
             // Bound by the loader, it would take a symbolic 32-bit record.

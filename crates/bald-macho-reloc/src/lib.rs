@@ -286,6 +286,9 @@ pub fn apply_relocs_arm64(
         }
 
         if r.is_extern()
+            && obj
+                .sym_name(&obj.symbols[r.symbolnum() as usize])
+                .starts_with(b"___dtrace_")
             && dtrace(
                 out,
                 (out_base as i64 + r.r_address as i64) as usize,
@@ -580,7 +583,12 @@ pub fn apply_relocs_x86_64(
         let rtype = r.r_type();
         let field = (out_base as i64 + r.r_address as i64) as usize;
 
-        if r.is_extern() && dtrace(out, field, obj, r, false)? {
+        if r.is_extern()
+            && obj
+                .sym_name(&obj.symbols[r.symbolnum() as usize])
+                .starts_with(b"___dtrace_")
+            && dtrace(out, field, obj, r, false)?
+        {
             idx += 1;
             continue;
         }
@@ -601,8 +609,9 @@ pub fn apply_relocs_x86_64(
         got_extern(Arch::X86_64, obj, sec, r)?;
         let external_symbol_id = r.is_extern().then(|| SymbolId::from_raw(r.symbolnum()));
         let import_name = external_symbol_id.and_then(|symbol| context.import_name(oi, symbol));
-        let zero_branch_addend =
-            rtype != X86_64_RELOC_BRANCH || bald_binary_read::read_i32_le(out, field) == Some(0);
+        let zero_branch_addend = rtype != X86_64_RELOC_BRANCH
+            || import_name.is_none() && imports.weak_stub.is_empty()
+            || bald_binary_read::read_i32_le(out, field) == Some(0);
         let mut import_target = match (import_name, rtype) {
             (Some(n), X86_64_RELOC_BRANCH) if zero_branch_addend => Some(imports.stub[&n]),
             (Some(n), X86_64_RELOC_GOT_LOAD | X86_64_RELOC_GOT) => Some(imports.got[&n]),
@@ -803,6 +812,8 @@ fn subtractor_value(span: i128, addend: i128, width: usize, object: &str) -> Res
         .map_err(|_| anyhow::anyhow!("{object}: SUBTRACTOR difference out of range"))
 }
 
+#[cold]
+#[inline(never)]
 fn dtrace(
     out: &mut [u8],
     field: usize,

@@ -83,7 +83,11 @@ fn merge(out: &mut BTreeMap<u64, Value>, input: BTreeMap<u64, Value>, name: &str
 }
 
 /// The merged `.gnu.attributes` of `inputs`, in the input byte order.
-pub fn merge_attributes(files: &[FileRef], inputs: &[InputSectionId], warn: impl Fn(&str, &anyhow::Error)) -> Result<Vec<u8>> {
+pub fn merge_attributes(
+    files: &[FileRef],
+    inputs: &[InputSectionId],
+    warn: impl Fn(&str, &anyhow::Error),
+) -> Result<Vec<u8>> {
     let big = inputs
         .first()
         .is_none_or(|section| files[section.file().index()].big_endian);
@@ -92,12 +96,22 @@ pub fn merge_attributes(files: &[FileRef], inputs: &[InputSectionId], warn: impl
     for &section in inputs {
         let obj = files[section.file().index()];
         let mut extra = BTreeMap::new();
-        let mut parsed = match parse(obj.section_bytes(section.section().index())?, big, &mut extra) {
+        let mut parsed = match parse(
+            obj.section_bytes(section.section().index())?,
+            big,
+            &mut extra,
+        ) {
             Ok(parsed) => parsed,
-            Err(error) => { warn(obj.name, &error); continue; }
+            Err(error) => {
+                warn(obj.name, &error);
+                continue;
+            }
         };
         vendors.extend(extra);
-        if !obj.elf32 { parsed.remove(&TAG_VECTOR); parsed.remove(&TAG_STRUCT_RETURN); }
+        if !obj.elf32 {
+            parsed.remove(&TAG_VECTOR);
+            parsed.remove(&TAG_STRUCT_RETURN);
+        }
         merge(&mut file, parsed, obj.name)?;
     }
     Ok(write(file, big, vendors))

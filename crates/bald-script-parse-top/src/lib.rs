@@ -467,6 +467,7 @@ impl<'a> TopParser for Parser<'a> {
         loop {
             self.skip_ws();
             if self.eat(":") {
+                header_colon(self)?;
                 break;
             }
             if self.peek() == Some(b'(') {
@@ -497,7 +498,7 @@ impl<'a> TopParser for Parser<'a> {
                     self.expect("=")?;
                     let type_start = self.pos;
                     let name = self.ident().unwrap_or_default();
-                    let value = if let Some(value) = bald_script_parse_state::section_type(&name) {
+                    let value = if let Some(value) = bald_script_parse_policy::section_type(&name) {
                         value
                     } else {
                         self.pos = type_start;
@@ -519,6 +520,7 @@ impl<'a> TopParser for Parser<'a> {
                         self.expect(")")?;
                     }
                     self.expect(":")?;
+                    header_colon(self)?;
                     break;
                 }
                 if matches!(t.as_str(), "NOLOAD" | "DSECT" | "COPY" | "INFO" | "OVERLAY") {
@@ -526,6 +528,7 @@ impl<'a> TopParser for Parser<'a> {
                     sec.noload = t == "NOLOAD";
                     sec.nonalloc = t != "NOLOAD";
                     self.expect(":")?;
+                    header_colon(self)?;
                     break;
                 }
                 self.pos = save;
@@ -863,20 +866,20 @@ fn parse_memory_region(
     name: bald_script_name::Name,
     attributes: Option<MemoryAttributes>,
 ) -> Result<MemoryRegion> {
-    if !matches!(parser.ident().ok().as_deref(), Some("ORIGIN" | "org" | "o")) {
+    if !matches!(parser.command_bytes().ok(), Some(b"ORIGIN" | b"org" | b"o")) {
         return Err(format!("memory region `{name}` expects ORIGIN before LENGTH").into());
     }
-    parser.expect("=")?;
+    memory_equals(parser)?;
     let origin = parser.expr()?;
     if parser.st.lld {
         parser.expect(",")?;
     } else {
         parser.eat(",");
     }
-    if !matches!(parser.ident().ok().as_deref(), Some("LENGTH" | "len" | "l")) {
+    if !matches!(parser.command_bytes().ok(), Some(b"LENGTH" | b"len" | b"l")) {
         return Err(format!("memory region `{name}` expects LENGTH after ORIGIN").into());
     }
-    parser.expect("=")?;
+    memory_equals(parser)?;
     let length = parser.expr()?;
     // GNU lexes the next token before leaving expression mode. An unseparated
     // `bad` or `faceh` is therefore an integer, not the next region's NAME.
@@ -960,4 +963,32 @@ fn parse_top_assignment(
         }
         None => Err(format!("unknown script command `{command}` {}", parser.here()).into()),
     }
+}
+
+fn memory_equals(parser: &mut Parser<'_>) -> Result<()> {
+    if parser.src.get(parser.pos) == Some(&b'=') {
+        return Err("MEMORY field keyword must be separated from `=`".into());
+    }
+    parser.skip_ws();
+    if parser.st.lld
+        && parser
+            .src
+            .get(parser.pos + 1)
+            .is_some_and(|b| bald_script_name_lex::lld_script(*b))
+    {
+        return Err("MEMORY `=` must be a separate token".into());
+    }
+    parser.expect("=")
+}
+
+fn header_colon(parser: &Parser<'_>) -> Result<()> {
+    if parser.st.lld
+        && parser
+            .src
+            .get(parser.pos)
+            .is_some_and(|b| bald_script_name_lex::lld_script(*b))
+    {
+        return Err("output section `:` must be a separate token".into());
+    }
+    Ok(())
 }

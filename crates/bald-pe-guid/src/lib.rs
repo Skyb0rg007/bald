@@ -1,6 +1,7 @@
 //! Semantic CodeView identities keep object order and canonicalize import sets.
 #![forbid(unsafe_code)]
 pub mod codec;
+#[derive(Clone, Copy)]
 pub struct GuidHash {
     a: u64,
     b: u64,

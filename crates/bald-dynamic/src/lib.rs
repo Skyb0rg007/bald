@@ -28,6 +28,7 @@ pub struct DsoSym<'link> {
     pub protected: bool,
     pub readonly: bool,
     pub sym_type: u8,
+    pub first_version: bool,
     /// The defining section's index, for the alignment a copy keeps (see
     /// [`SharedObject::copy_alignment`]). Fits in the padding.
     shndx: u16,
@@ -466,6 +467,7 @@ impl<'link> SharedObject<'link> {
                             protected: sym.st_other & 3 == 3,
                             readonly: readonly(sym),
                             sym_type: sym.sym_type(),
+                            first_version: vndx <= 2,
                             shndx: sym.st_shndx,
                             size: sym.st_size,
                             value: sym.st_value,

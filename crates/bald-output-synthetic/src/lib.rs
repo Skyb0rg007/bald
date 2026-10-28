@@ -23,6 +23,7 @@ use bald_x86_retpoline::{write_i386_iplt_stub, write_x86_64_iplt_stub};
 pub struct IpltLayout<'a> {
     pub ppc64_power10_stubs: bool,
     pub arch: Arch,
+    pub arm_thumb: bool,
     pub outsecs: &'a [OutputSection],
     pub sections: IfuncSections,
     pub resolvers: &'a [u64],
@@ -314,6 +315,8 @@ fn write_iplt(out: &mut [u8], layout: IpltLayout<'_>) -> Result<(), Elf32RangeEr
             };
             put(at, &stub_words);
             put(body_at, &body);
+        } else if layout.arch.is_arm() && layout.arm_thumb {
+            bald_output_plt::thumb::write_entry(out, stub, stub_addr, slot_addr);
         } else if layout.arch.is_arm() {
             // ARM code that loads the slot through a PC-relative literal,
             // mold's form: the stub is an IFUNC's canonical address, so it
@@ -671,27 +674,59 @@ pub fn write_auxiliary(
     emit_relocs: &[OutputRelocationSection],
     script_writes: &[ScriptWrite],
 ) -> anyhow::Result<()> {
+    write_auxiliary_remapped(out, arch, outsecs, emit_relocs, script_writes, None)
+}
+
+type ExidxOffsets = Vec<(u64, Option<u64>)>;
+
+pub fn write_auxiliary_remapped(
+    out: &mut [u8],
+    arch: Arch,
+    outsecs: &[OutputSection],
+    emit_relocs: &[OutputRelocationSection],
+    script_writes: &[ScriptWrite],
+    offsets: Option<&std::sync::Mutex<ExidxOffsets>>,
+) -> anyhow::Result<()> {
+    let offsets = offsets.filter(|_| arch.is_arm()).map(|m| m.lock().unwrap());
     for relocations in emit_relocs {
         let section = &outsecs[relocations.section];
         let start = section.offset.get() as usize;
+        let mut remapped;
+        let entries = if outsecs[relocations.target].sh_type == 0x7000_0001
+            && offsets.as_ref().is_some_and(|m| !m.is_empty())
+        {
+            let offsets = offsets.as_ref().unwrap();
+            remapped = relocations.entries.clone();
+            for entry in &mut remapped {
+                let old_offset = entry.r_offset;
+                if let Ok(index) = offsets.binary_search_by_key(&old_offset, |e| e.0) {
+                    if let Some(offset) = offsets[index].1 {
+                        entry.r_offset = offset;
+                    } else {
+                        entry.r_info = 0;
+                    }
+                }
+            }
+            remapped.as_slice()
+        } else {
+            relocations.entries.as_slice()
+        };
         let narrowed: Vec<Rel32>;
         let narrowed_rela: Vec<Rela32>;
         let bytes: &[u8] = if arch.is_32bit() && arch.uses_rela() {
-            narrowed_rela = relocations
-                .entries
+            narrowed_rela = entries
                 .iter()
                 .map(Rela32::try_from)
                 .collect::<std::result::Result<_, _>>()?;
             bytemuck::cast_slice(&narrowed_rela)
         } else if arch.is_32bit() {
-            narrowed = relocations
-                .entries
+            narrowed = entries
                 .iter()
                 .map(Rel32::try_from)
                 .collect::<std::result::Result<_, _>>()?;
             bytemuck::cast_slice(&narrowed)
         } else {
-            bytemuck::cast_slice(&relocations.entries)
+            bytemuck::cast_slice(entries)
         };
         if start + bytes.len() <= out.len() {
             let table = &mut out[start..start + bytes.len()];

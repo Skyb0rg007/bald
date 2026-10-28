@@ -36,6 +36,17 @@ pub fn compatibility(flags: u64, sh_type: u32) -> u8 {
         | (u8::from(flags & SHF_EXCLUDE != 0) << 3)
 }
 
+/// The ordinary same-type path compares identity flags without constructing
+/// two class keys. Other payload types retain the complete class policy.
+#[inline(always)]
+pub fn compatible(left_flags: u64, left_type: u32, right_flags: u64, right_type: u32) -> bool {
+    use bald_elf_types::{SHF_ALLOC, SHF_EXCLUDE, SHT_NOBITS, SHT_NOTE};
+    (left_flags ^ right_flags) & (SHF_ALLOC | SHF_EXCLUDE) == 0
+        && (left_type == right_type
+            || (left_type == SHT_NOTE) == (right_type == SHT_NOTE)
+                && (left_type == SHT_NOBITS) == (right_type == SHT_NOBITS))
+}
+
 /// The common identical-type case needs only a masked flag comparison.
 #[inline(always)]
 pub fn same_class(a_flags: u64, a_type: u32, b_flags: u64, b_type: u32, lld: bool) -> bool {

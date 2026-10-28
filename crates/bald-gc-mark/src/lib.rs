@@ -1,5 +1,4 @@
 //! Staged ELF section-liveness marking and sweeping.
-
 use rayon::prelude::*;
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -79,10 +78,8 @@ where
     ArmedFdes { groups }
 }
 
-/// Default/protected definitions exported by a shared library are roots.
-/// The loader may resolve an external reference to any of them even when no
-/// input relocation points at the section. Hidden/internal definitions remain
-/// ordinary reachability nodes, including names localized by a version script.
+/// Exported default/protected definitions are shared-library roots, even without
+/// input references. Hidden/internal and version-localized names use reachability.
 pub fn exported_section_roots(
     files: &[FileRef],
     resolution: &Resolution,
@@ -114,10 +111,8 @@ pub fn exported_section_roots(
         .collect()
 }
 
-/// An executable exports the default/protected definitions whose names an
-/// input shared library references or defines, as GNU ld, lld and mold do:
-/// the loader binds the library's references to them even when no input
-/// relocation reaches their sections.
+/// Executables export default/protected names referenced or defined by input DSOs,
+/// as GNU ld, lld and mold do, even without input relocations to their sections.
 fn dynamic_reference_roots(
     files: &[FileRef],
     resolution: &Resolution,
@@ -174,6 +169,7 @@ fn export_root(
 /// fixpoint concurrently with `resolve_finish`, and `gc_finish` applies
 /// the rare final-resolution roots and sweeps.
 pub struct GcEarly<'link> {
+    storage: &'link LinkStorage,
     pre: GcPre<'link>,
     live: Live,
     worklist: Vec<InputSectionId>,
@@ -354,6 +350,7 @@ fn prepare_gc<'link, 'd, F>(
     files: &[FileRef<'link>],
     pre: GcPre<'link>,
     keys: usize,
+    lld: bool,
     key_of: F,
 ) -> GcEarly<'link>
 where
@@ -427,11 +424,17 @@ where
     rayon::spawn(move || drop(cache));
     let rings = files.par_iter().map(|obj| group_ring(obj)).collect();
     for &section in &pre.pinned {
+        let object = &files[section.file().index()];
+        let header = &object.sections[section.section().index()];
+        if !bald_section_class::is_pinned_for(object.section_name(header), header, lld) {
+            continue;
+        }
         if live.mark(section) {
             worklist.push(section);
         }
     }
     GcEarly {
+        storage,
         pre,
         live,
         worklist,
@@ -483,6 +486,7 @@ pub fn gc_early<'link>(
     mid: &bald_resolve_shards::ResolveMid<'link>,
     pre: GcPre<'link>,
     entry: &[u8],
+    lld: bool,
 ) -> GcEarly<'link> {
     // Cache keys: shard-global slots, laid out shard after shard.
     let mut shard_base = Vec::with_capacity(mid.shard_out.len());
@@ -491,7 +495,7 @@ pub fn gc_early<'link>(
         shard_base.push(keys);
         keys += shard.globals.len();
     }
-    let mut early = prepare_gc(storage, files, pre, keys, |file, symbol| {
+    let mut early = prepare_gc(storage, files, pre, keys, lld, |file, symbol| {
         let obj = &files[file.index()];
         let local = symbol.index().checked_sub(obj.first_global)?;
         let (shard, index) = mid.def_slot(file.index(), local);
@@ -642,6 +646,7 @@ fn fde_fixpoint(
 /// drain's poorly-parallel frontier fills the merge's spare capacity.
 pub fn gc_drain(early: &mut GcEarly<'_>, files: &[FileRef<'_>]) {
     let GcEarly {
+        storage: _,
         pre,
         live,
         worklist,
@@ -756,11 +761,12 @@ pub fn collect_after_resolve<'link>(
     storage: &'link LinkStorage,
     pre: GcPre<'link>,
     inputs: GcInputs<'_, 'link>,
+    lld: bool,
 ) -> Option<Vec<MergeRoot>> {
     let files = inputs.files;
     let resolution = inputs.resolution;
     let keys = resolution.globals.len();
-    let mut early = prepare_gc(storage, files, pre, keys, |file, symbol| {
+    let mut early = prepare_gc(storage, files, pre, keys, lld, |file, symbol| {
         let obj = &files[file.index()];
         let global = symbol.index().checked_sub(obj.first_global)?;
         let global_index = *resolution.file_globals.get(file.index())?.get(global)?;
@@ -890,14 +896,51 @@ pub fn gc_finish<'link>(
         }
     }
     let GcEarly {
+        storage,
         pre,
         live,
         mut worklist,
-        targets,
+        mut targets,
         rings,
         mut fdes,
     } = early;
+    let alias_edges = bald_script_gc_roots::edges(script, resolution, files);
+    for name in std::iter::once(entry)
+        .chain(undefined.iter().map(|name| name.as_bytes()))
+        .chain(header_roots.iter().map(|name| name.as_bytes()))
+    {
+        if let Some(&target) = alias_edges.get(name) {
+            late_roots.push(target);
+        }
+    }
     let mut changed = false;
+    if !alias_edges.is_empty() {
+        for (fi, file) in files.iter().enumerate() {
+            let mut rewritten = None;
+            for (word, &bits) in pre.referenced[fi].iter().enumerate() {
+                let mut bits = bits;
+                while bits != 0 {
+                    let symbol = word * 64 + bits.trailing_zeros() as usize;
+                    bits &= bits - 1;
+                    if let Some(&target) = alias_edges.get(file.sym_name(&file.symbols[symbol])) {
+                        let table = rewritten.get_or_insert_with(|| targets[fi].to_vec());
+                        table[dense_idx(pre.referenced[fi], pre.rank[fi], symbol) as usize] =
+                            GcTarget::resolved(target);
+                    }
+                }
+            }
+            if let Some(table) = rewritten {
+                targets[fi] = storage.with_arena(|arena| &*arena.copy_slice(&table));
+                for si in 0..file.sections.len() {
+                    let section = InputSectionId::from_usize_unchecked(fi, si);
+                    if live.get(section) {
+                        worklist.push(section);
+                        changed = true;
+                    }
+                }
+            }
+        }
+    }
     if let Some(group) = start_stop_edges.filter(|group| !group.fdes.is_empty()) {
         fdes.groups.push(group);
         changed = true;

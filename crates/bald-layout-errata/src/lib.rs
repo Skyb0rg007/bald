@@ -59,7 +59,7 @@ impl<'view, 'link> ErrataLayout<'view, 'link> {
             veneer_route: &layout.relocations.veneer_route,
             icf_folded: &layout.sections.icf_folded,
             big_endian: layout.target.arch.big_endian(),
-            shared_plt: bald_veneer_calls::SharedPlt::of(&resolution.file_globals, layout),
+            shared_plt: bald_veneer_calls::SharedPlt::of(resolution, layout),
             plt,
         }
     }

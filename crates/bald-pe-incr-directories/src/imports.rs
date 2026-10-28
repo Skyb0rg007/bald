@@ -233,7 +233,7 @@ pub fn bind(
             output,
             headers,
             number,
-            output.size,
+            output.reserve.1,
             true,
             image,
         )

@@ -5,8 +5,6 @@ pub mod synthetics;
 use anyhow::{Context, Result};
 use bald_coff::CoffObject;
 use bald_coff_archive::ShortImport;
-use rustc_hash::{FxHashMap, FxHashSet};
-
 use bald_pe_export as export;
 use bald_pe_export_request::AssignedExport;
 use bald_pe_import as import;
@@ -19,6 +17,7 @@ use bald_pe_write_plan::{
 use bald_pe_write_sections::plan_with_security_timed as plan_sections;
 use bald_pe_write_symbols::{imports, symbols};
 use bald_pe_write_types::{OutputSectionId, RelocationSite};
+use rustc_hash::{FxHashMap, FxHashSet};
 
 #[derive(Clone, Copy)]
 pub struct MergedSection {
@@ -123,8 +122,7 @@ impl Prepared<'_> {
 #[derive(Clone, Copy)]
 pub struct PrepareOptions<'a> {
     pub reuse: Option<&'a bald_relink_reuse::Session>,
-    /// The objects an incremental layout gives growth slots, by name; `None`
-    /// outside incremental links.
+    /// Objects receiving incremental growth slots, if enabled.
     pub slotted: Option<&'a rustc_hash::FxHashSet<String>>,
     pub gc_entry: Option<&'a str>,
     pub icf: bald_pe_write_plan::IcfMode,
@@ -139,9 +137,7 @@ pub struct PrepareOptions<'a> {
     /// GNU ld's PE personality, rather than either LLD frontend.
     pub gnu_ld: bool,
     pub safe_seh: bool,
-    /// lld-link without `/lld-allow-duplicate-weak`: duplicate weak
-    /// definitions are an error, or with `Some(true)` (`/FORCE:MULTIPLE`)
-    /// a warning.
+    /// Duplicate weak definitions: error, or warning under `/FORCE:MULTIPLE`.
     pub duplicate_weak: Option<bool>,
     /// The entry symbol, if any.
     pub entry: &'a str,
@@ -463,6 +459,7 @@ pub fn reserve_rdata(prepared: &mut Prepared<'_>, size: u64) -> Result<(OutputSe
             rva: 0,
             file_off: 0,
             has_raw: true,
+            initialized_size: None,
         });
         prepared.out_index.insert(b".rdata", index);
         prepared.order.push(index);
@@ -476,12 +473,10 @@ pub fn reserve_rdata(prepared: &mut Prepared<'_>, size: u64) -> Result<(OutputSe
         .context("PE read-only table size overflows u64")?;
     section.align = section.align.max(4);
     section.has_raw = true;
+    section.initialized_size = None;
     Ok((index, offset))
 }
-
-/// Zero the uninitialized storage that `/MERGE` put into a code section
-/// (`/MERGE:.bss=.text`), which the image's trap fill would otherwise
-/// leave reading as padding: as lld-link, only gaps get the fill.
+/// Zero file-backed BSS merged into code, preserving trap fill in gaps.
 pub fn zero_code_storage(
     file: &mut [u8],
     objects: &[CoffObject<'_>],
@@ -490,32 +485,38 @@ pub fn zero_code_storage(
     use bald_coff_types::{IMAGE_SCN_CNT_CODE, IMAGE_SCN_CNT_UNINITIALIZED_DATA};
     let code = |out: OutputSectionId| {
         let section = &prepared.outsecs[out.index()];
-        (section.has_raw && section.chars & IMAGE_SCN_CNT_CODE != 0).then_some(section.file_off)
+        (section.has_raw && section.chars & IMAGE_SCN_CNT_CODE != 0)
+            .then_some((section.file_off, section.raw_size()))
     };
     let mut ranges = Vec::new();
     for (object, placements) in objects.iter().zip(&prepared.placements) {
         for (header, placement) in object.sections.iter().zip(placements) {
             if !placement.dropped
                 && header.characteristics & IMAGE_SCN_CNT_UNINITIALIZED_DATA != 0
-                && let Some(start) = code(placement.out)
+                && let Some((start, raw)) = code(placement.out)
             {
+                let raw = bald_pe_write_plan::aligned_size(raw, prepared.file_align)?;
                 let size = header.size_of_raw_data.max(header.virtual_size);
-                ranges.push((start + placement.off, u64::from(size)));
+                ranges.push((
+                    start + placement.off.min(raw),
+                    u64::from(size).min(raw.saturating_sub(placement.off)),
+                ));
             }
         }
     }
-    // COMMON data has one zeroing owner, including ordinary and deferred
-    // merges. Its source can be virtual while the canonical target has bytes.
     if let Some(out) = prepared.common_out
         && prepared.outsecs[prepared.canonical(out).index()].has_raw
     {
         let start = prepared.outsecs[out.index()].file_off;
+        let root = &prepared.outsecs[prepared.canonical(out).index()];
+        let raw = bald_pe_write_plan::aligned_size(root.raw_size(), prepared.file_align)?
+            .saturating_sub(start.saturating_sub(root.file_off));
         for &(offset, size) in &prepared.common_spans {
             ranges.push((
                 start
-                    .checked_add(offset)
+                    .checked_add(offset.min(raw))
                     .context("COMMON zero fill overflows")?,
-                size,
+                size.min(raw.saturating_sub(offset)),
             ));
         }
     }

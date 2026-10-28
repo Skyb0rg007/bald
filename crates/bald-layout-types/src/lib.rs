@@ -166,6 +166,7 @@ pub struct PltSections {
     pub pac: bool,
     /// x86 entries are lld's `-z retpolineplt` forms.
     pub retpoline: bool,
+    pub thumb: bool,
 }
 
 impl PltSections {
@@ -576,7 +577,7 @@ impl DynInfo {
     /// PLT entry address for a gidx (entry 0 is PLT0).
     pub fn plt_addr(&self, outsecs: &[OutputSection], gidx: GlobalId) -> Option<u64> {
         let (section, offset) = self.plt_entry(gidx)?;
-        Some(outsecs[section].addr + offset)
+        Some((outsecs[section].addr + offset) | u64::from(self.layout.plt.entries()?.thumb))
     }
 
     /// The section-relative PLT entry for a gidx.
@@ -932,6 +933,15 @@ pub struct MetadataLayout {
     /// The merged output promises IBT (x86) or BTI (AArch64), so every stub
     /// needs a landing pad.
     pub landing_pads: bool,
+}
+
+impl MetadataLayout {
+    pub fn arm_thumb(&self, arch: Arch) -> bool {
+        arch.is_arm()
+            && self.riscv_attributes.as_ref().is_some_and(|attributes| {
+                bald_arm_attributes::thumb_only(&attributes.value, arch.big_endian())
+            })
+    }
 }
 
 pub struct Layout<'link> {

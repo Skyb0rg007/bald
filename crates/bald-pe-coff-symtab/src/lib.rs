@@ -360,6 +360,7 @@ mod tests {
             rva: 0x1000,
             file_off: 0x200,
             has_raw: true,
+            initialized_size: None,
         }];
         let inputs = Inputs {
             objects: &[],

@@ -50,6 +50,7 @@ fn section_secrel_and_image_relative_fields_share_effective_target_coordinates()
             rva: 0x3000,
             file_off: 512,
             has_raw: true,
+            initialized_size: None,
         }];
         let placements = [vec![Placement::default()]];
         let local_rvas = [vec![NO_RVA]];

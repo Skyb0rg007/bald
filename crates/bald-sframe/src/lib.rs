@@ -394,7 +394,9 @@ pub fn write(
         .map(|(index, fde)| {
             let value = values[fde.section.file().index()]
                 .get(fde.sym as usize)
-                .and_then(|value| value.get(symbol_flags[fde.section.file().index()][fde.sym as usize]))
+                .and_then(|value| {
+                    value.get(symbol_flags[fde.section.file().index()][fde.sym as usize])
+                })
                 .context("an SFrame FDE's function has no address")?;
             Ok((value.wrapping_add_signed(fde.addend), index))
         })

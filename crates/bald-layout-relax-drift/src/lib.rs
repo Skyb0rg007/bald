@@ -220,6 +220,25 @@ pub fn fixed_target(
     }
 }
 
+/// Whether the symbol's TLS offset fits a signed 12-bit TP-relative access.
+#[inline]
+pub fn tp_reachable(
+    values: &[bald_input_types::SymbolValue],
+    flags: &[u8],
+    tp_addr: u64,
+    sym: u32,
+    addend: i64,
+) -> bool {
+    let i = sym as usize;
+    let Some(value) = values.get(i).and_then(|value| value.get(*flags.get(i)?)) else {
+        return false;
+    };
+    let tprel = (value as i64)
+        .wrapping_add(addend)
+        .wrapping_sub(tp_addr as i64);
+    (-2048..2048).contains(&tprel)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -377,6 +377,7 @@ pub fn advance_cursor(
                 overlay.vma = address;
                 overlay.end = address;
             }
+            overlay.interrupted = false;
             overlay.lma = lma + size;
             overlay.end = overlay.end.max(address + size);
             if advances {
@@ -384,7 +385,7 @@ pub fn advance_cursor(
             }
         }
         None => {
-            overlay.group = None;
+            overlay.interrupted = overlay.group.is_some();
             if advances {
                 *dot = address + size;
             }

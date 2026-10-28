@@ -5,7 +5,7 @@ use bald_elf_abi::Rela;
 use bald_elf_ppc32::{PLT_ENTRY_SIZE, R_PPC_LOCAL24PC, R_PPC_PLTREL24, R_PPC_REL24};
 use bald_input_types::{GlobalId, ObjectFile};
 use bald_layout_types::{GlobalSet, Layout, PltSlotId};
-use bald_resolve_types::Resolution;
+use bald_resolve_types::{Definition, Resolution};
 use rustc_hash::FxHashMap;
 
 /// The addend a branch relocation adds to its callee, or `None` for a
@@ -50,8 +50,8 @@ impl<'a, 'link> Calls<'a, 'link> {
 
     /// Where a call to symbol `sym` (whose value is `value`) lands: the PLT
     /// entry of a symbol the loader binds, the definition otherwise; an
-    /// executable's imports and IFUNCs already have their stubs' addresses
-    /// as values. `bl x@local` (LOCAL24PC) binds locally whatever `x` is. A
+    /// imports route explicitly through the PLT and local IFUNCs keep their
+    /// stub addresses as values. `bl x@local` (LOCAL24PC) binds locally whatever `x` is. A
     /// weak function nobody defined has no destination: the call is guarded
     /// and branches to itself.
     #[inline]
@@ -67,11 +67,13 @@ impl<'a, 'link> Calls<'a, 'link> {
             return Some(value);
         }
         let global = self.resolution.file_globals[file][sym - obj.first_global];
-        let weak = self.resolution.globals[global.index()].is_unbound_weak();
-        // A weak reference the loader may still bind has a PLT entry in a
-        // library as in an executable: its value is 0, not that entry.
-        let bound =
-            weak || self.shared && self.preemptible.is_some_and(|set| set.contains(&global));
+        let definition = &self.resolution.globals[global.index()];
+        let weak = definition.is_unbound_weak();
+        // Noncanonical imports have value zero. Their call destination still
+        // comes from the PLT, in executables as well as shared libraries.
+        let bound = matches!(definition.def, Definition::Dynamic { .. })
+            || weak
+            || self.shared && self.preemptible.is_some_and(|set| set.contains(&global));
         if bound
             && let Some((base, map)) = self.plt
             && let Some(slot) = map.get(&global)

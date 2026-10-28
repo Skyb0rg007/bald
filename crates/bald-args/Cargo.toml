@@ -8,6 +8,8 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-args-parser = { path = "../bald-args-parser" }
+bald-driver-options = { path = "../bald-driver-options" }
 bald-args-implicit-directives = { path = "../bald-args-implicit-directives" }
 bald-script-targets = { path = "../bald-script-targets" }
 bald-args-gnu-defaults = { path = "../bald-args-gnu-defaults" }

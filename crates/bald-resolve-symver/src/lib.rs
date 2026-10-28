@@ -181,7 +181,10 @@ pub fn fold_versions<'link>(
                     }
             })
         } else {
-            None
+            explicit.filter(|&index| {
+                matches!(globals[index.index()].def, Definition::Section(_))
+                    && matches!(def, Definition::Section(_))
+            })
         };
         if let Some(index) = merged_explicit {
             aliases.merge_definition(

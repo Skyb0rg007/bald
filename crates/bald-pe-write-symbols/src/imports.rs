@@ -1,8 +1,4 @@
 use anyhow::{Context, Result, ensure};
-use bstr::BString;
-use rayon::prelude::*;
-use rustc_hash::{FxHashMap, FxHashSet};
-
 use bald_arithmetic::align_up_pow2 as align_up;
 use bald_coff::CoffObject;
 use bald_coff_archive::ShortImport;
@@ -11,7 +7,9 @@ use bald_pe_import as import;
 use bald_pe_section_plan::SectionPlan;
 use bald_pe_write_plan::{ImportSelection, Placement, collect_forced_symbols, select_import};
 use bald_pe_write_types::OutputSectionId;
-
+use bstr::BString;
+use rayon::prelude::*;
+use rustc_hash::{FxHashMap, FxHashSet};
 pub struct ImportPlan<'a> {
     pub forced_symbols: Vec<&'a [u8]>,
     pub forced_imports: FxHashSet<&'a [u8]>,
@@ -59,7 +57,6 @@ pub fn plan<'a>(
         thunk_symbols: &mut thunk_syms,
         thunk_seen: &mut thunk_seen,
     };
-
     select_relocation_imports(objects, &sections.placements, gc, &mut selection)?;
     for object in objects.iter().filter(|_| safe_seh || guard_cf) {
         for section in 0..object.sections.len() {
@@ -155,13 +152,16 @@ fn select_relocation_imports(
     gc: bool,
     selection: &mut ImportSelection<'_>,
 ) -> Result<()> {
+    // With no provider, the no-GC symbol walk cannot select an import.
+    if !gc && selection.available.is_empty() {
+        return Ok(());
+    }
     let defined = selection.defined;
     let candidates: Vec<Result<Vec<_>>> = objects
         .par_iter()
         .enumerate()
         .map(|(object_index, object)| {
-            // Selecting a name again has no effect, so keep only each name's
-            // first use; most relocations repeat an already named import.
+            // Keep each name's first use; most relocations repeat an import.
             let mut names = Vec::new();
             let mut seen = FxHashSet::default();
             if !gc {

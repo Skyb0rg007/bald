@@ -51,6 +51,26 @@ pub fn prepare<'ctx, 'a>(input: LiveInputs<'ctx, 'a>) -> Result<Prepared<'ctx, '
         );
     }
     let pointer_type = if memory64 { 0x7e } else { 0x7f };
+    if !opts.relocatable {
+        for (name, kind) in [
+            (opts.stack_pointer_name(), 2),
+            ("__memory_base", 2),
+            ("__table_base", 2),
+            (INDIRECT, 5),
+        ] {
+            let synthesized = name != INDIRECT
+                || objects
+                    .iter()
+                    .enumerate()
+                    .any(|(i, o)| active[i] && o.tables.iter().any(|table| table.name == INDIRECT));
+            if synthesized && let Some(&(oi, si)) = defs.get(name) {
+                ensure!(
+                    objects[oi].symbols[si].kind == kind,
+                    "symbol type mismatch: {name} (input definition conflicts with <internal>)"
+                );
+            }
+        }
+    }
     let address_limit = if memory64 {
         u64::MAX
     } else {

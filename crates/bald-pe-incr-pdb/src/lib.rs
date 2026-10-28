@@ -84,14 +84,22 @@ pub fn update(
     let outsecs: Vec<OutSec> = state
         .outputs
         .iter()
-        .map(|o| OutSec {
-            name: o.name.clone(),
-            chars: o.chars,
-            align: 1,
-            size: o.size,
-            rva: o.rva,
-            file_off: o.file_off,
-            has_raw: o.chars & IMAGE_SCN_CNT_UNINITIALIZED_DATA == 0,
+        .zip(&numbers)
+        .map(|(o, &number)| {
+            let raw = headers
+                .sections
+                .get(usize::from(number.wrapping_sub(1)))
+                .map_or(0, |h| u64::from(h.raw_size));
+            OutSec {
+                name: o.name.clone(),
+                chars: o.chars,
+                align: 1,
+                size: o.size,
+                rva: o.rva,
+                file_off: o.file_off,
+                has_raw: raw != 0,
+                initialized_size: Some(raw),
+            }
         })
         .collect();
     let mut modules = Vec::with_capacity(objects.len());

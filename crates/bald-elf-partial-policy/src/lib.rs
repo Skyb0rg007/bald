@@ -28,3 +28,61 @@ pub fn compression(
         }
     }
 }
+
+/// GNU partial collection requires a root that actually names a definition.
+pub fn validate_gc_roots(
+    args: &bald_args_elf::LinkArgs<'_, '_>,
+    resolution: &bald_resolve_types::Resolution<'_>,
+    undefined: &[bald_script_name::Name],
+) -> anyhow::Result<()> {
+    if args.elf.output_kind.is_relocatable()
+        && args.elf.layout.gc_sections
+        && !args.elf.linking.ld_lld
+        && !args.elf.linking.gc_keep_exported
+    {
+        let defined = |name: &[u8]| {
+            resolution.lookup(name).is_some_and(|global| {
+                matches!(
+                    global.def,
+                    bald_resolve_types::Definition::Section(_)
+                        | bald_resolve_types::Definition::Common { .. }
+                        | bald_resolve_types::Definition::Absolute { .. }
+                        | bald_resolve_types::Definition::LinkerDefined
+                )
+            })
+        };
+        let entry_root = (args.common.entry_explicit || args.common.entry_from_script)
+            && defined(args.common.entry_name());
+        if !entry_root && !undefined.iter().any(|name| defined(name.as_bytes())) {
+            anyhow::bail!("--gc-sections requires a defined symbol root specified by -e or -u");
+        }
+    }
+    Ok(())
+}
+
+/// Symbol binding and retention requested by the partial-link command line.
+pub fn symbols(
+    args: &bald_args_elf::LinkArgs<'_, '_>,
+    elf32: bool,
+) -> bald_output_rel_metadata::SymbolOptions {
+    bald_output_rel_metadata::SymbolOptions {
+        gc_sections: args.elf.layout.gc_sections,
+        constructor_bounds: args.elf.linking.relocatable_constructors.then_some(
+            args.elf
+                .linking
+                .z_flags
+                .symbols
+                .start_stop_visibility
+                .unwrap_or(3),
+        ),
+        elf32,
+        lld: args.elf.linking.ld_lld,
+        common_type: args.elf.linking.z_flags.common_type,
+        unique_locals: args.elf.linking.z_flags.unique_locals,
+        discard_locals: args.common.discard_locals
+            || (args.common.strip_all
+                && args.common.temporaries == bald_args_common::Temporaries::OutsideMerge),
+        discard_temps: args.common.temporaries == bald_args_common::Temporaries::None,
+        force_group_allocation: args.elf.script.force_group_allocation,
+    }
+}

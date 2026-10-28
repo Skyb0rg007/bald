@@ -1,6 +1,5 @@
-//! Layout phase 3 and driver: order sections into segments, assign virtual
-//! addresses and file offsets, place the TLS template, resolve every symbol
-//! value, and assemble the final Layout.
+//! Order sections into segments, assign addresses and file offsets, place TLS,
+//! resolve symbol values, and assemble the final Layout.
 use anyhow::Result;
 use bald_aarch64_errata_types::Errata;
 use bald_args_diagnostics::Diagnostics;
@@ -313,7 +312,7 @@ fn compute_inner<'link>(
             hints,
             retained.prepared.take().zip(rebin),
             |layout, resolution| {
-                let plt = bald_veneer_calls::SharedPlt::of(&resolution.file_globals, layout);
+                let plt = bald_veneer_calls::SharedPlt::of(resolution, layout);
                 let entry = plt.map(|plt| {
                     move |file, global| plt.entry(&layout.sections.outsecs, file, global)
                 });
@@ -854,6 +853,7 @@ fn prepare<'link>(
     );
     let mut bin = bin_res?;
     dynamic_options.output.ibt_plt |= bin.metadata.landing_pads;
+    dynamic_options.output.arm_thumb = bin.metadata.arm_thumb(dynamic_options.output.arch);
     dynamic_options.info.diagnostics = Some(diagnostics);
     let shape_pre = Some(scan_res?);
     // Dynamic sizing and read-only unwind/jump scans run in parallel.

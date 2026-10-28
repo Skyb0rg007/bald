@@ -77,10 +77,18 @@ impl<'a, 'link> ContentLayout<'a, 'link> {
                     layout.target.arm_cpu_arch,
                     layout.target.arm_m_profile,
                     layout.image.pie || layout.dynamic.shared,
+                )
+                .without_literals(
+                    layout
+                        .sections
+                        .outsecs
+                        .iter()
+                        .any(|s| s.flags & 0x2000_0000 != 0),
                 ),
             },
             got_sec: layout.synthetic.got_sec,
             iplt: layout.synthetic.ifunc_sections.map(|sections| IpltLayout {
+                arm_thumb: layout.metadata.arm_thumb(layout.target.arch),
                 ppc64_power10_stubs: layout.target.ppc64_power10_stubs,
                 arch: layout.target.arch,
                 outsecs: &layout.sections.outsecs,
@@ -295,7 +303,15 @@ pub fn write_content(request: ContentRequest<'_, '_>, output: &mut [u8]) -> Resu
                 let outsecs = layout.relocation.outsecs;
                 let section = &outsecs[sframe.section];
                 let (files, values) = (copy.inputs.files, layout.relocation.values);
-                bald_sframe::write(output, &sframe.value, section, outsecs, files, values, layout.relocation.symbol_flags)?;
+                bald_sframe::write(
+                    output,
+                    &sframe.value,
+                    section,
+                    outsecs,
+                    files,
+                    values,
+                    layout.relocation.symbol_flags,
+                )?;
             }
             Ok(())
         },

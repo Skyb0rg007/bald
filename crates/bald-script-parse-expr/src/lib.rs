@@ -3,7 +3,8 @@ use bald_script_file_match::FilePattern;
 use bald_script_fold::fold_constants_for;
 use bald_script_name::Name;
 use bald_script_operators::{BinOp, ConstantKind};
-use bald_script_parse_state::{Parser, Result, ident_char, section_flag};
+use bald_script_parse_policy::{is_sort_keyword, section_flag, unescape};
+use bald_script_parse_state::{Parser, Result, expression_char};
 use bald_script_sections::{DataCommand, Fill, InputSpec, InputSpecId, SecCommand};
 use bald_script_sort_kind::{FileSort, SortKind};
 use bald_symbol_pattern::Pattern;
@@ -30,7 +31,10 @@ pub trait ExprParser {
         provide: bool,
         hidden: bool,
     ) -> Result<AssignmentOrName>;
-    fn provide_call(&mut self, kind: &str) -> Result<Assign>;
+    fn provide_call(&mut self, kind: &str) -> Result<Assign> {
+        self.provide_call_for(kind, false)
+    }
+    fn provide_call_for(&mut self, kind: &str, wild: bool) -> Result<Assign>;
     fn fill_value(&mut self) -> Result<Fill> {
         self.fill_value_for(false)
     }
@@ -40,7 +44,6 @@ pub trait ExprParser {
     fn paren_expr(&mut self) -> Result<Expr>;
     fn paren_pair(&mut self) -> Result<(Expr, Expr)>;
     fn binary(&mut self, min_prec: u8) -> Result<Expr>;
-    fn peek_binop(&self) -> Option<(BinOp, u8, usize)>;
     fn unary(&mut self) -> Result<Expr>;
     fn unary_operand(&mut self) -> Result<Expr>;
     fn primary(&mut self) -> Result<Expr>;
@@ -62,7 +65,7 @@ impl<'a> ExprParser for Parser<'a> {
                 return Ok(SecCommand::Input(spec));
             }
             "PROVIDE" | "PROVIDE_HIDDEN" | "HIDDEN" if self.src[self.pos - 1] != b'"' => {
-                let a = self.provide_call(w)?;
+                let a = self.provide_call_for(w, true)?;
                 self.expect(";")?;
                 return Ok(SecCommand::Assign(a));
             }
@@ -311,13 +314,20 @@ impl<'a> ExprParser for Parser<'a> {
         loop {
             self.skip_ws();
             if self.eat(")") {
-                if pending_exclusion {
-                    return Err("EXCLUDE_FILE requires a following section pattern".into());
+                if pending_exclusion || !self.st.lld && spec.sections.is_empty() && !spec.common {
+                    return Err("expected an input section pattern".into());
                 }
                 bald_script_parse_selectors::record_group(&mut spec, &mut plain_start, self.st.lld);
                 break;
             }
-            if self.eat(",") {
+            if self.peek() == Some(b',')
+                && (self.st.lld
+                    || self
+                        .src
+                        .get(self.pos + 1)
+                        .is_none_or(|b| b.is_ascii_whitespace() || *b == b')'))
+            {
+                self.pos += 1;
                 continue;
             }
             if self.peek() == Some(b'"') {
@@ -499,6 +509,12 @@ impl<'a> ExprParser for Parser<'a> {
         hidden: bool,
     ) -> Result<AssignmentOrName> {
         self.skip_ws();
+        if !self.st.lld && self.src[self.pos..].starts_with(b"%=") {
+            self.st
+                .lex_warnings
+                .push(bald_script_name_lex::ignored_warning(b'%'));
+            self.pos += 1;
+        }
         let op = if self.src[self.pos..].starts_with(b"==") {
             return Ok(AssignmentOrName::Name(name));
         } else if self.eat("+=") {
@@ -549,9 +565,26 @@ impl<'a> ExprParser for Parser<'a> {
         self.st.overlay_selection.user(&assignment);
         Ok(AssignmentOrName::Assign(assignment))
     }
-    fn provide_call(&mut self, kind: &str) -> Result<Assign> {
+    fn provide_call_for(&mut self, kind: &str, wild: bool) -> Result<Assign> {
         self.expect("(")?;
-        let name = self.symbol_name()?;
+        let name = if self.st.lld {
+            self.symbol_name()?
+        } else {
+            self.script_name_bytes()?
+        };
+        self.skip_ws();
+        if !self.src[self.pos..].starts_with(b"=") || self.src[self.pos..].starts_with(b"==") {
+            return Err(format!("{kind} requires `=`").into());
+        }
+        if wild
+            && !self.st.lld
+            && self
+                .src
+                .get(self.pos + 1)
+                .is_some_and(|b| !b.is_ascii_whitespace())
+        {
+            return Err("PROVIDE `=` must be separated from its expression".into());
+        }
         let a = self
             .assign_rest(name, kind != "HIDDEN", kind != "PROVIDE")?
             .ok_or_else(|| format!("{kind} needs an assignment {}", self.here()))?;
@@ -648,8 +681,11 @@ impl<'a> ExprParser for Parser<'a> {
         let lhs = self.unary()?;
         let mut rest = Vec::new();
         loop {
-            self.skip_ws();
-            let Some((op, prec, len)) = self.peek_binop() else {
+            self.skip_expression_noise();
+            let Some((op, prec, len)) = bald_script_parse_policy::binary_operator(
+                &self.src[self.pos..],
+                bald_script_parse_state::discard_trailer,
+            ) else {
                 break;
             };
             if prec < min_prec {
@@ -673,45 +709,6 @@ impl<'a> ExprParser for Parser<'a> {
             _ => Expr::Chain(Box::new(lhs), rest),
         })
     }
-    fn peek_binop(&self) -> Option<(BinOp, u8, usize)> {
-        let s = &self.src[self.pos..];
-        // Two-character operators first: `<<` must not read as `<`.
-        let two: &[(&[u8], BinOp, u8)] = &[
-            (b"||", BinOp::OrOr, 1),
-            (b"&&", BinOp::AndAnd, 2),
-            (b"==", BinOp::Eq, 6),
-            (b"!=", BinOp::Ne, 6),
-            (b"<=", BinOp::Le, 7),
-            (b">=", BinOp::Ge, 7),
-            (b"<<", BinOp::Shl, 8),
-            (b">>", BinOp::Shr, 8),
-        ];
-        for &(t, op, p) in two {
-            if s.starts_with(t) {
-                return Some((op, p, 2));
-            }
-        }
-        // `>>=`/`<<=`/`+=` are assignments, not operators: an expression
-        // never continues into one.
-        if s.len() >= 2 && matches!(s[0], b'+' | b'-' | b'*' | b'/' | b'&' | b'|') && s[1] == b'=' {
-            return None;
-        }
-        let (op, precedence) = match *s.first()? {
-            b'|' => (BinOp::Or, 3),
-            b'^' => (BinOp::Xor, 4),
-            b'&' => (BinOp::And, 5),
-            b'<' => (BinOp::Lt, 7),
-            b'>' => (BinOp::Gt, 7),
-            b'+' => (BinOp::Add, 9),
-            b'-' => (BinOp::Sub, 9),
-            b'*' => (BinOp::Mul, 10),
-            b'/' if bald_script_parse_state::discard_trailer(s) => return None,
-            b'/' => (BinOp::Div, 10),
-            b'%' => (BinOp::Mod, 10),
-            _ => return None,
-        };
-        Some((op, precedence, 1))
-    }
     /// Every level of nesting — a parenthesis, a function's operand, a
     /// unary operator — passes through here, so this is where the depth is
     /// bounded: parsing, folding and evaluating all recurse once per level.
@@ -729,7 +726,7 @@ impl<'a> ExprParser for Parser<'a> {
         e
     }
     fn unary_operand(&mut self) -> Result<Expr> {
-        self.skip_ws();
+        self.skip_expression_noise();
         if self.eat("-") {
             return Ok(Expr::Neg(Box::new(self.unary()?)));
         }
@@ -755,11 +752,23 @@ impl<'a> ExprParser for Parser<'a> {
             return Ok(e);
         }
         match self.peek() {
-            Some(b'.') if self.src.get(self.pos + 1).is_none_or(|&b| !ident_char(b)) => {
+            Some(b'.')
+                if self
+                    .src
+                    .get(self.pos + 1)
+                    .is_none_or(|&b| !expression_char(b, self.st.lld)) =>
+            {
                 self.pos += 1;
                 return Ok(Expr::Dot);
             }
-            Some(b'"') => return Ok(Expr::Sym(self.symbol_name()?)),
+            Some(b'"') => {
+                let name = self.symbol_name()?;
+                return Ok(if name == "." {
+                    Expr::Dot
+                } else {
+                    Expr::Sym(name)
+                });
+            }
             Some(b) if b.is_ascii_digit() => return self.number(),
             Some(b'$')
                 if bald_script_number::scan_for(&self.src[self.pos..], self.st.lld)?.is_some() =>
@@ -774,6 +783,14 @@ impl<'a> ExprParser for Parser<'a> {
             return Ok(Expr::Dot);
         }
         if self.peek() != Some(b'(') {
+            if bald_script_parse_policy::expression_function(&name)
+                || !self.st.lld
+                    && name != "SIZEOF_HEADERS"
+                    && (bald_script_name_lex::keyword(name.as_bytes())
+                        || bald_script_parse_policy::expression_keyword(&name))
+            {
+                return Err(format!("expected `(` after {name}").into());
+            }
             if name.len() > 1
                 && (matches!(name.as_bytes().last(), Some(b'h' | b'H'))
                     || !self.st.lld && matches!(name.as_bytes().last(), Some(b'x' | b'X')))
@@ -821,7 +838,15 @@ impl<'a> ExprParser for Parser<'a> {
                     });
                 }
                 if name == "DEFINED" {
+                    let quoted = self.peek() == Some(b'"');
                     let arg = self.symbol_name()?;
+                    if !self.st.lld
+                        && !quoted
+                        && (bald_script_name_lex::keyword(arg.as_bytes())
+                            || bald_script_parse_policy::expression_keyword(&arg.to_string()))
+                    {
+                        return Err("expected a symbol name, found a keyword".into());
+                    }
                     self.expect(")")?;
                     return Ok(Expr::Defined(arg));
                 }
@@ -861,7 +886,11 @@ impl<'a> ExprParser for Parser<'a> {
             }
             "CONSTANT" => {
                 self.expect("(")?;
-                let k = self.ident()?;
+                let k = if self.st.lld {
+                    self.script_name_bytes()?.to_string()
+                } else {
+                    self.ident()?
+                };
                 self.expect(")")?;
                 Ok(Expr::Constant(match k.as_str() {
                     "MAXPAGESIZE" => ConstantKind::MaxPageSize,
@@ -937,59 +966,4 @@ impl<'a> ExprParser for Parser<'a> {
         }
         Ok(Expr::Num(value))
     }
-}
-/// The keywords that wrap patterns to put what they match in order.
-fn is_sort_keyword(word: impl AsRef<[u8]>) -> bool {
-    matches!(
-        word.as_ref(),
-        b"SORT"
-            | b"SORT_BY_NAME"
-            | b"SORT_BY_ALIGNMENT"
-            | b"SORT_BY_INIT_PRIORITY"
-            | b"SORT_NONE"
-            | b"REVERSE"
-    )
-}
-/// The bytes `ASCIZ` writes for a string: GNU ld understands `\n`, `\r`,
-/// `\t` and octal bytes (two digits when starting with 4–7); other escapes
-/// stands for itself.
-fn unescape(text: &[u8]) -> Vec<u8> {
-    let mut out = Vec::with_capacity(text.len());
-    let mut i = 0;
-    while i < text.len() {
-        let b = text[i];
-        if b == 0 {
-            break;
-        }
-        i += 1;
-        if b != b'\\' {
-            out.push(b);
-            continue;
-        }
-        let Some(&c) = text.get(i) else { break };
-        if c == 0 {
-            break;
-        }
-        i += 1;
-        out.push(match c {
-            b'n' => b'\n',
-            b'r' => b'\r',
-            b't' => b'\t',
-            b'0'..=b'7' => {
-                let mut value = u32::from(c - b'0');
-                for _ in 0..if c <= b'3' { 2 } else { 1 } {
-                    match text.get(i) {
-                        Some(&d @ b'0'..=b'7') => {
-                            value = value * 8 + u32::from(d - b'0');
-                            i += 1;
-                        }
-                        _ => break,
-                    }
-                }
-                value as u8
-            }
-            other => other,
-        });
-    }
-    out
 }

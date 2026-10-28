@@ -7,6 +7,7 @@
 //! a silent default. An environment that answers queries itself implements
 //! [`BaseEnv`], whose defaults describe an environment without that fact,
 //! and receives `Env` through the blanket implementation.
+pub mod values;
 use bald_script_relro_types::RelroAdjustment;
 
 /// Output identity; same-named descriptions can have distinct bases.
@@ -39,6 +40,8 @@ pub enum SymbolOrigin {
     Ordinary,
     Dot,
     Offset,
+    /// A definition whose relocation base is an input section.
+    Input,
 }
 
 /// Every query and effect of expression evaluation. Implement it directly only

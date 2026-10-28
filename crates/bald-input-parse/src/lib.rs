@@ -768,7 +768,8 @@ fn object_parse_impl<'link>(
         (symbols.symbols.len(), scan.symtab.map(|(_, table)| table)),
         scan.relocation_tables,
     )?;
-    scan.section_features.note_ordered_relocations(allocated_ordered);
+    scan.section_features
+        .note_ordered_relocations(allocated_ordered);
     let decompressed = parse_compressed_sections(storage, name, headers, scan.has_compressed)?;
     let lookup = lookup_cache(options.cache.read(), headers, symbols, options.cache_key);
     let gsym_meta = global_symbol_metadata(

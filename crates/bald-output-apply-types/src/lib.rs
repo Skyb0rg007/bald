@@ -208,7 +208,7 @@ impl DynamicLayout<'_> {
     /// can interpose it.
     #[inline]
     pub fn preemptible_plt(&self, outsecs: &[OutputSection], global: GlobalId) -> Option<u64> {
-        if self.preemptible.contains(&global) {
+        if self.shared || self.preemptible.contains(&global) {
             self.plt_addr(outsecs, global)
         } else {
             None
@@ -335,7 +335,7 @@ impl<'a, 'link> RelocationLayout<'a, 'link> {
                     .layout
                     .plt
                     .entries()
-                    .map_or(0, |plt| plt.header_size),
+                    .map_or(0, |plt| plt.header_size | u64::from(plt.thumb)),
                 plt_entry_size: dynamic.layout.plt.entries().map_or(0, |plt| plt.entry_size),
                 loader: dynamic.metadata.shared || dynamic.layout.interp_sec.is_some(),
             }),

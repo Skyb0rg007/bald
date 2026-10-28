@@ -1,7 +1,7 @@
-use anyhow::Result;
-use bald_output_apply_util::{check_i32, pc32_value, write32_at_off, write64_at_off};
-use bald_input_types::{InputSymbolId, SymbolId};
 use crate::{ApplyInput, preemptible_plt_target, reloc_err};
+use anyhow::Result;
+use bald_input_types::{InputSymbolId, SymbolId};
+use bald_output_apply_util::{check_i32, pc32_value, write32_at_off, write64_at_off};
 #[derive(Clone, Copy)]
 pub(crate) enum Kind {
     Absolute64,

@@ -8,6 +8,7 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-version-wildcards = { path = "../bald-version-wildcards" }
 bald-version-script-scope = { path = "../bald-version-script-scope" }
 bstr.workspace = true
 bald-version-script-quoted = { path = "../bald-version-script-quoted" }

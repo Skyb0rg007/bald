@@ -224,3 +224,35 @@ pub fn definition_file<'link>(
         | Definition::DiscardedCommon { .. } => None,
     }
 }
+
+/// An exported default version of this particular symbol, rather than a
+/// different versioned name that happens to live in the same object.
+pub fn default_version_alias(
+    files: &[bald_input_types::FileRef<'_>],
+    resolution: &bald_resolve_types::Resolution<'_>,
+    id: bald_input_types::GlobalId,
+) -> Option<bald_input_types::GlobalId> {
+    let global = &resolution.globals[id.index()];
+    let bald_resolve_types::Definition::Section(def) = global.def else {
+        return None;
+    };
+    let file = &files[def.file.index()];
+    if !file.versioned_globals {
+        return None;
+    }
+    let symbol = &file.symbols[def.sym.index()];
+    file.symbols[file.first_global..]
+        .iter()
+        .find_map(|candidate| {
+            let name = file.sym_name(candidate);
+            let version = name.strip_prefix(global.name)?.strip_prefix(b"@@")?;
+            if version.is_empty()
+                || candidate.is_undef()
+                || candidate.st_shndx != symbol.st_shndx
+                || candidate.st_value != symbol.st_value
+            {
+                return None;
+            }
+            resolution.lookup_idx(name)
+        })
+}

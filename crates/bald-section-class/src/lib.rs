@@ -128,13 +128,37 @@ pub fn is_pinned(name: &[u8], shdr: &Shdr) -> bool {
         Some(b'p') => one(b".preinit_array"),
         Some(b'c') => one(b".ctors"),
         Some(b'd') => one(b".dtors"),
-        Some(b'n') => one(b".note"),
+        Some(b'n') => false,
         Some(b't') => one(b".tm_clone_table"),
         Some(b's') => name == b".stapsdt.base",
         // GNU ld's KEEP (*(.jcr)); ld.lld keeps it too.
         Some(b'j') => name == b".jcr",
         _ => false,
     }
+}
+
+/// The cached classifier is a personality-independent candidate set. Apply
+/// the selected linker's KEEP rules only to those few candidates at marking.
+pub fn is_pinned_for(name: &[u8], shdr: &Shdr, lld: bool) -> bool {
+    use bald_elf_types::{SHF_GROUP, SHT_FINI_ARRAY, SHT_INIT_ARRAY, SHT_NOTE, SHT_PREINIT_ARRAY};
+    if shdr.sh_flags & SHF_GNU_RETAIN != 0
+        || (shdr.sh_type == SHT_NOTE && shdr.sh_flags & SHF_GROUP == 0)
+        || (lld
+            && matches!(
+                shdr.sh_type,
+                SHT_INIT_ARRAY | SHT_FINI_ARRAY | SHT_PREINIT_ARRAY
+            ))
+    {
+        return true;
+    }
+    let one = |p: &[u8]| name == p || (name.starts_with(p) && name.get(p.len()) == Some(&b'.'));
+    name == b".init"
+        || name == b".fini"
+        || name == b".jcr"
+        || one(b".init_array")
+        || one(b".ctors")
+        || one(b".dtors")
+        || (!lld && (one(b".fini_array") || name == b".preinit_array"))
 }
 
 #[cfg(test)]

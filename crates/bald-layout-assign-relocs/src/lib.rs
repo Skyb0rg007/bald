@@ -44,6 +44,7 @@ pub struct EmitRelocInputs<'a, 'link> {
     pub symbol_flags: &'a [&'link [u8]],
     pub global_flags: &'a [u8],
     pub x86_relax: bool,
+    pub lld: bool,
     pub pic: bool,
     pub shared: bool,
     pub tp_addr: u64,
@@ -78,6 +79,7 @@ pub fn build<'link>(inputs: EmitRelocInputs<'_, 'link>) -> Result<EmitRelocOutpu
         symbol_flags,
         global_flags,
         x86_relax,
+        lld,
         pic,
         shared,
         tp_addr,
@@ -275,7 +277,7 @@ pub fn build<'link>(inputs: EmitRelocInputs<'_, 'link>) -> Result<EmitRelocOutpu
                     }
                     // Retained records describe the instructions we actually wrote.
                     if obj.e_machine == bald_elf_types::EM_AARCH64
-                        && x86_relax
+                        && (lld || x86_relax)
                         && !shared
                         && matches!(
                             rtype,

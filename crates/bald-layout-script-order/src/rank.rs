@@ -7,6 +7,15 @@ pub fn section_rank(name: &[u8], flags: u64, sh_type: u32) -> u32 {
     if flags & SHF_ALLOC == 0 {
         return 100;
     }
+    if flags & (0x1000_0000 | SHF_EXECINSTR | SHF_TLS) == 0x1000_0000 {
+        return if flags & SHF_WRITE == 0 {
+            15
+        } else if sh_type == SHT_NOBITS {
+            42
+        } else {
+            41
+        };
+    }
     let w = flags & SHF_WRITE != 0;
     let x = flags & SHF_EXECINSTR != 0;
     match (w, x) {

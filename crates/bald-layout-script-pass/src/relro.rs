@@ -8,6 +8,7 @@ struct Attempt {
     original: u64,
     start: u64,
     end: u64,
+    offset: u64,
 }
 #[derive(Default)]
 pub struct Adjuster {
@@ -29,6 +30,16 @@ impl Adjuster {
             .is_some_and(|attempt| bounds.start != attempt.start)
         {
             self.attempt = None;
+        }
+        let offset = bounds.content_end.checked_sub(bounds.prefix_end)?;
+        if let Some(attempt) = &self.attempt
+            && attempt.offset != offset
+        {
+            // A forward SIZEOF(.got.plt) can settle from zero to a nonzero
+            // RELRO offset. Replay the original base before packing again.
+            let original = attempt.original;
+            self.attempt = None;
+            return Some(RelroAdjustment::Start(original, original));
         }
         if let Some(attempt) = &mut self.attempt {
             // Explicit dot/address assignments can consume the padding removed
@@ -62,6 +73,7 @@ impl Adjuster {
             original: bounds.start,
             start,
             end: bounds.region_end,
+            offset,
         });
         Some(RelroAdjustment::Start(bounds.start, start))
     }

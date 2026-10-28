@@ -20,6 +20,15 @@ fn missing(name: &[u8]) -> anyhow::Error {
     ))
 }
 
+fn anonymous_warning(diagnostics: Option<&bald_args_diagnostics::Diagnostics>, name: &[u8]) {
+    if let Some(diagnostics) = diagnostics {
+        diagnostics.warn(format_args!(
+            "attempt to reassign symbol '{}' of VER_NDX_LOCAL to VER_NDX_GLOBAL",
+            String::from_utf8_lossy(name)
+        ));
+    }
+}
+
 /// Does an ld.lld `local:` name with no plain definition find a versioned
 /// one? LLD looks for `name@NODE`, and for `name@@VER` under `name`.
 fn versioned_local(
@@ -42,7 +51,11 @@ pub fn check(
     explicitly_versioned: &FxHashMap<bald_input_types::GlobalId, (Vec<u8>, bool)>,
     diagnostics: Option<&bald_args_diagnostics::Diagnostics>,
 ) -> anyhow::Result<()> {
-    let has = |name: &[u8]| resolution.lookup(name).is_some_and(|g| defined(g.def));
+    let lazy: FxHashSet<_> = resolution.lazy_definitions.iter().copied().collect();
+    let has = |name: &[u8]| {
+        resolution.lookup(name).is_some_and(|g| defined(g.def))
+            || (script.lld && lazy.contains(name))
+    };
     let plain = |name: &[u8]| {
         resolution.lookup_idx(name).is_some_and(|id| {
             defined(resolution.globals[id.index()].def) && !explicitly_versioned.contains_key(&id)
@@ -59,6 +72,10 @@ pub fn check(
                 .lookup_idx(name)
                 .is_some_and(|id| explicitly_versioned.contains_key(&id))
         {
+            continue;
+        }
+        if script.lld && version.is_none() && plain(name) && script.classify(name).is_none() {
+            anonymous_warning(diagnostics, name);
             continue;
         }
         if script.lld && !assigned && plain(name) {
@@ -134,6 +151,22 @@ pub fn check(
             all_cpp.insert(name);
         }
     }
+    if cpp && script.lld {
+        for &name in &resolution.lazy_definitions {
+            let demangled =
+                bald_demangle::llvm(name).map_or_else(|| name.to_vec(), String::into_bytes);
+            all_cpp.insert(demangled.clone());
+            for (index, node) in script.nodes.iter().enumerate() {
+                if node
+                    .patterns(true, false)
+                    .iter()
+                    .any(|pattern| pattern.exact_name() == Some(demangled.as_slice()))
+                {
+                    assigned_cpp[index].insert(demangled.clone());
+                }
+            }
+        }
+    }
     let mut first_cpp = FxHashMap::default();
     for (index, node) in script.nodes.iter().enumerate() {
         for pattern in node.patterns(true, false) {
@@ -141,6 +174,14 @@ pub fn check(
                 continue;
             };
             let first = *first_cpp.entry(name).or_insert(index);
+            if script.lld
+                && node.name().is_none()
+                && all_cpp.contains(name)
+                && !assigned_cpp[index].contains(name)
+            {
+                anonymous_warning(diagnostics, name);
+                continue;
+            }
             if script.lld && first != index && all_cpp.contains(name) {
                 if let Some(diagnostics) = diagnostics {
                     diagnostics.warn(format_args!(
@@ -174,6 +215,7 @@ pub fn check(
                 // LLD assigns exact names in node order, warning about the
                 // later of a `global:` and a `local:` naming one symbol.
                 if let Some(global) = script.exact_global_node(name)
+                    && node.name().is_some()
                     && script.exact_local_node(name) == Some(index)
                     && plain(name)
                     && let Some(diagnostics) = diagnostics

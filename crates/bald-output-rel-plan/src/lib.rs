@@ -1,5 +1,3 @@
-//! Symbol, COMDAT-group, and relocation planning for ELF -r output.
-mod tombstones;
 use anyhow::{Context, Result, bail};
 use bald_elf_abi::{Rela, Sym};
 use bald_elf_ppc32::R_PPC_PLTREL24;
@@ -33,7 +31,7 @@ pub struct RelPlan {
     pub groups: Vec<GroupPlan>,
     pub out_relas: Vec<Vec<Rela>>,
     pub sym_xindex: Option<Vec<u32>>,
-    tombstones: Vec<(usize, u64, u32, u64)>,
+    pub tombstones: Vec<(usize, u64, u32, u64)>,
 }
 impl RelPlan {
     pub fn n_headers(&self) -> usize {
@@ -48,7 +46,11 @@ pub fn plan<'link>(
     resolution: &Resolution<'link>,
     bin: &Bin<'link>,
     script_symbols: Option<ScriptSymbols<'_>>,
-    (options, deletions): (SymbolOptions, &bald_layout_placement::Deletions),
+    (options, alignment_padding, deletions): (
+        SymbolOptions,
+        &[bald_elf_partial_align::Padding],
+        &bald_layout_placement::Deletions,
+    ),
     reuse: Option<&bald_relink_reuse::Session>,
 ) -> Result<RelPlan> {
     let outsecs = &bin.outsecs.secs;
@@ -532,6 +534,14 @@ pub fn plan<'link>(
                 let info = (STB_GLOBAL << 4) | STT_OBJECT;
                 (info, g.visibility(), shndx, *offset, 0)
             }
+            Definition::LinkerDefined
+                if let Some(visibility) = options.constructor_bounds
+                    && let Some(record) = bald_output_rel_metadata::constructor_symbol(
+                        g, bin, &shndx_of, visibility,
+                    ) =>
+            {
+                record
+            }
             // Left for the final link to define: keep how it was referenced.
             Definition::LinkerDefined | Definition::DeferredUndef => (
                 ((if g.strong_reference().is_some() {
@@ -736,6 +746,18 @@ pub fn plan<'link>(
     // sections (legacy linkonce) carry their key in their name.
     // Built on the first miss only, since most links discard nothing.
     let mut out_relas: Vec<Vec<Rela>> = vec![Vec::new(); n_content];
+    for padding in alignment_padding {
+        let placement =
+            bin.placements[padding.input.file().index()][padding.input.section().index()];
+        out_relas[placement.out_sec.output_index()].push(Rela {
+            r_offset: placement
+                .offset
+                .checked_sub(padding.bytes)
+                .context("partial alignment padding precedes section")?,
+            r_info: u64::from(padding.relocation),
+            r_addend: i64::try_from(padding.bytes)?,
+        });
+    }
     let noload: FxHashSet<_> = bin
         .script_plans
         .iter()
@@ -795,7 +817,29 @@ pub fn plan<'link>(
                     bail!("{}: relocation references bad symbol index {si}", obj.name);
                 };
                 // `None` neutralizes a reference to discarded code.
-                let target = if si == 0 {
+                let discarded_local = si != 0
+                    && si < obj.first_global
+                    && obj
+                        .sym_real_section(si)
+                        .is_some_and(|section| placements[fi][section.index()].out_sec == DROPPED);
+                let discarded_alloc =
+                    !options.lld && discarded_local && input_section.sh_flags & SHF_ALLOC != 0;
+                if discarded_alloc
+                    && !matches!(
+                        obj.section_name(input_section),
+                        b".eh_frame" | b".gcc_except_table"
+                    )
+                {
+                    bail!(
+                        "{}: symbol `{}` referenced in section `{}` is defined in a discarded section",
+                        obj.name,
+                        String::from_utf8_lossy(obj.sym_name(sym)),
+                        String::from_utf8_lossy(obj.section_name(input_section))
+                    );
+                }
+                let target = if discarded_alloc {
+                    None
+                } else if si == 0 {
                     Some((0, 0))
                 } else if si < obj.first_global {
                     if sym.sym_type() == STT_SECTION {
@@ -928,6 +972,11 @@ pub fn plan<'link>(
             })
             .collect()
     });
+    if !alignment_padding.is_empty() {
+        for entries in &mut out_relas {
+            entries.sort_by_key(|entry| entry.r_offset);
+        }
+    }
     Ok(RelPlan {
         n_groups,
         n_content,

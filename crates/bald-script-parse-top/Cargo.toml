@@ -8,6 +8,8 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-script-name-lex = { path = "../bald-script-name-lex" }
+bald-script-parse-policy = { path = "../bald-script-parse-policy" }
 bald-script-clause-policy = { path = "../bald-script-clause-policy" }
 bald-script-parse-overlay = { path = "../bald-script-parse-overlay" }
 bald-script-fill-eval = { path = "../bald-script-fill-eval" }

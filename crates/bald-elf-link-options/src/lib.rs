@@ -1,4 +1,3 @@
-//! ELF target validation and layout-option construction.
 use anyhow::Result;
 use bald_args_elf::{DebugCompress, LinkArgs};
 use bald_dynamic::SharedObject;
@@ -45,8 +44,7 @@ pub fn ignores_byte_order(elf: &bald_args_elf::ElfArgs, arch: Arch) -> bool {
             ))
 }
 
-/// An in-place `--gdb-index` on a RELA target reads GNU pubnames/pubtypes
-/// from the inputs, so their bytes need not be written and read back.
+/// In-place RELA `--gdb-index` reads GNU pubnames/pubtypes from the inputs.
 pub fn omit_gnu_pubnames(args: &LinkArgs<'_, '_>, arch: Arch) -> bool {
     args.elf.diagnostics.gdb_index
         && args.elf.diagnostics.separate_debug_file.is_none()
@@ -59,9 +57,7 @@ pub fn omit_gnu_pubnames(args: &LinkArgs<'_, '_>, arch: Arch) -> bool {
         )
 }
 
-/// Whether the image the writer maps is the final output: no raw
-/// `--oformat` conversion and no `--gdb-index` or separate-debug pass
-/// rewrites it afterwards.
+/// Whether the mapped image needs no later format or debug rewrite.
 pub fn output_final_at_write(args: &LinkArgs<'_, '_>) -> bool {
     args.elf.optimization.oformat.is_none()
         && !args.elf.diagnostics.gdb_index
@@ -69,12 +65,9 @@ pub fn output_final_at_write(args: &LinkArgs<'_, '_>) -> bool {
         && args.elf.diagnostics.separate_debug_file.is_none()
 }
 
-/// `--[no-]apply-dynamic-relocs`: whether a place a RELA dynamic relocation
-/// fills also holds its link-time value. Yes by default, except on riscv64,
-/// where GNU ld and mold both leave it zero: mold found static PIEs that
-/// crash on startup in some RISC-V environments when the addends are there.
-/// And on SPARC, whose loader adds the place's contents to the record's
-/// addend, so a value there would be counted twice.
+/// Whether RELA places hold their link-time values. RISC-V static PIEs
+/// require zero places; SPARC's loader adds the place to its RELA addend.
+/// `--[no-]apply-dynamic-relocs` explicitly overrides those defaults.
 pub fn apply_dynamic_relocs(args: &LinkArgs<'_, '_>, arch: Arch) -> bool {
     args.elf
         .layout
@@ -98,7 +91,6 @@ fn dynamic_linker<'a>(args: &'a LinkArgs<'_, '_>, arch: Arch, e_flags: u32) -> &
     if args.elf.linking.ld_lld {
         return "";
     }
-    // EF_RISCV_FLOAT_ABI: soft, single, double (quad has no glibc port).
     let riscv = e_flags & 0x6;
     let loongarch = e_flags & bald_elf_loongarch::EF_LOONGARCH_ABI_MODIFIER_MASK;
     match arch {
@@ -391,6 +383,13 @@ pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
     } else if arch == Arch::M68k {
         bald_elf_m68k::merge_eflags(object_flags).map_err(anyhow::Error::msg)?
     } else if arch.is_arm() {
+        if args.elf.linking.ld_lld
+            && arch.big_endian()
+            && args.elf.optimization.arm.fix_cortex_a8 == Some(true)
+            && !relocatable
+        {
+            anyhow::bail!("--fix-cortex-a8 is not supported on big endian targets");
+        }
         // EABI version and float ABI must agree; a DSO's float ABI binds
         // the calls made into it as much as an object's does.
         let arm_flags = files
@@ -647,7 +646,8 @@ pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
             .z_flags
             .notext
             .unwrap_or(!args.elf.linking.ld_lld || matches!(arch, Arch::Sh4 | Arch::Sh4Be)),
-        no_copy_reloc: args.elf.linking.z_flags.no_copy_reloc,
+        no_copy_reloc: args.elf.linking.z_flags.no_copy_reloc
+            && (args.elf.linking.ld_lld || !matches!(arch, Arch::M68k | Arch::Sh4 | Arch::Sh4Be)),
         rodynamic: args.elf.linking.z_flags.rodynamic,
         relro: args.elf.layout.relro,
         now: args.elf.layout.now,

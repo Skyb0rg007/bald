@@ -19,14 +19,8 @@ fn runtime_paths_match_gnu_and_lld_at_colon_and_empty_boundaries() {
         (vec!["/foo::", ""], "/foo::", "/foo:::"),
     ] {
         let paths: Vec<String> = paths.into_iter().map(str::to_owned).collect();
-        assert_eq!(
-            bald_elf_rpath::join(&paths, false).as_deref(),
-            Some(gnu)
-        );
-        assert_eq!(
-            bald_elf_rpath::join(&paths, true).as_deref(),
-            Some(lld)
-        );
+        assert_eq!(bald_elf_rpath::join(&paths, false).as_deref(), Some(gnu));
+        assert_eq!(bald_elf_rpath::join(&paths, true).as_deref(), Some(lld));
     }
     assert_eq!(bald_elf_rpath::join(&[], false), None);
 }

@@ -49,7 +49,6 @@ pub struct InputScope<'state, 'arg> {
     input: &'state mut InputState<'arg>,
     stack: &'state mut Vec<SavedInputState>,
 }
-
 impl<'state, 'arg> InputScope<'state, 'arg> {
     pub fn new(
         input: &'state mut InputState<'arg>,
@@ -57,7 +56,6 @@ impl<'state, 'arg> InputScope<'state, 'arg> {
     ) -> Self {
         Self { input, stack }
     }
-
     pub fn push_state(&mut self) {
         self.stack.push(SavedInputState {
             as_needed: self.input.as_needed,
@@ -80,11 +78,9 @@ impl<'state, 'arg> InputScope<'state, 'arg> {
         self.input.lazy_objects = saved.lazy_objects;
         true
     }
-
     pub fn set_as_needed(&mut self, enabled: bool) {
         self.input.as_needed = enabled;
     }
-
     pub fn set_whole_archive(&mut self, enabled: bool) {
         self.input.whole_archive = enabled;
     }
@@ -266,8 +262,9 @@ pub struct CommonState {
     pub chroot: Option<PathBuf>,
     /// `-v`/`-V`: print the version, then link any inputs named.
     pub print_version: bool,
-    /// Select the ld.lld personality.
     pub lld: bool,
+    pub llvm_grammar: bool,
+    pub cross_driver_options: bool,
     pub information: bald_args_gnu_defaults::Information,
 }
 
@@ -334,6 +331,8 @@ pub struct ElfLinkState {
     pub fini: Option<String>,
     pub incremental: bool,
     pub force_common: bool,
+    /// GNU `-Ur`: bind encapsulation symbols inside the partial object.
+    pub relocatable_constructors: bool,
     pub fortran_common: Option<bool>,
     pub sort_common: bald_args_elf::SortCommon,
     pub inhibit_common: bool,
@@ -457,7 +456,6 @@ impl ParseState<'_> {
     }
 
     /// Select ld.lld defaults and its -L directories collected before -T scripts.
-    /// GNU's directory list is empty here.
     pub fn set_lld(&mut self, lld: bool, lib_dirs: Vec<PathBuf>) {
         self.common.lld = lld;
         self.input.lib_dirs = lib_dirs;
@@ -466,13 +464,14 @@ impl ParseState<'_> {
         self.elf_dynamic.no_undefined_version = lld;
         // ld.lld reports ordering-file names it cannot place unless told not to.
         self.elf_layout.warn_symbol_ordering = lld;
-        // ld.lld ignores the note for stack permissions; only -z execstack
-        // requests them. Its RWX warning is disabled by default.
+        // ld.lld uses -z execstack for stack permissions; its RWX warning defaults off.
         self.elf_link.z.execstack = lld.then_some(false);
         self.diagnostics.warn_execstack = true;
         self.diagnostics.warn_rwx_segments = !lld;
         // ld.lld relaxes to gp only under an explicit --relax-gp.
         self.optimization.relax_gp = !lld;
+        self.optimization.arm.fix_arm1176 = !lld;
+        self.optimization.arm.fix_cortex_a8 = lld.then_some(false);
         // ld never threads branches; ld.lld does from -O2 unless told not to.
         self.optimization.branch_to_branch = (!lld).then_some(false);
     }
@@ -647,8 +646,7 @@ impl ParseState<'_> {
         let targets = &mut self.script.script_targets;
         let mut raw = targets.iter().find_map(|name| RawFormat::from_name(name));
         targets.retain(|name| RawFormat::from_name(name).is_none());
-        // Both frontends take the first script OUTPUT_FORMAT, raw or native,
-        // and ignore later declarations (Repeated::OutputFormat).
+        // Both frontends take only the first raw/native script OUTPUT_FORMAT.
         let mut first = None;
         for event in &self.script.format_events {
             let keep = bald_script_clause_policy::Repeated::OutputFormat.keep(self.common.lld);
@@ -692,7 +690,6 @@ impl ParseState<'_> {
     }
 }
 
-/// INSERT/INCLUDE texts in encounter order, retaining the resolved INCLUDE files.
 #[derive(Default)]
 pub struct InsertScripts {
     pub text: Vec<u8>,
@@ -778,6 +775,8 @@ impl Default for CommonState {
             chroot: None,
             print_version: false,
             lld: false,
+            llvm_grammar: false,
+            cross_driver_options: true,
             information: Default::default(),
         }
     }
@@ -844,6 +843,7 @@ impl Default for ElfLinkState {
             fini: None,
             incremental: false,
             force_common: false,
+            relocatable_constructors: false,
             fortran_common: None,
             sort_common: bald_args_elf::SortCommon::None,
             inhibit_common: false,

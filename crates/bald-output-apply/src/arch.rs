@@ -101,6 +101,7 @@ pub(super) fn apply_arm<const BE: bool>(dst: &mut [u8], input: ApplyInput<'_, '_
         s = address as i64;
     }
     let plt_entry = branch
+        && s & 1 == 0
         && layout
             .dynamic
             .as_ref()
@@ -162,7 +163,13 @@ pub(super) fn apply_arm<const BE: bool>(dst: &mut [u8], input: ApplyInput<'_, '_
             symbol: s,
             addend,
             place,
-            thread_pointer: if layout.lld && undef_weak && layout.weak_tls(obj, resolution, InputSymbolId::new(job.section.file(), SymbolId::from_usize_unchecked(sym_idx))) {
+            thread_pointer: if layout.lld
+                && undef_weak
+                && layout.weak_tls(
+                    obj,
+                    resolution,
+                    InputSymbolId::new(job.section.file(), SymbolId::from_usize_unchecked(sym_idx)),
+                ) {
                 0
             } else {
                 thread_pointer

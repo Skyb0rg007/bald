@@ -143,7 +143,9 @@ pub fn collect_rebases(input: &RebaseInputs<'_>) -> Result<DataPointers> {
                 let mut weak_binds = Vec::new();
                 let object_id = ObjectId::from_usize_unchecked(oi);
                 for (si, sec) in obj.sections.iter().enumerate() {
-                    if !owns_fixups(sec, out_sections, placements, oi, si) {
+                    if sec.sectname == "__cfstring"
+                        && !owns_fixups(out_sections, placements, oi, si)
+                    {
                         continue;
                     }
                     // A thread-local descriptor holds { thunk, key, offset }: the thunk
@@ -311,7 +313,7 @@ pub fn collect_direct_binds(input: &DirectBindInputs<'_>) -> Result<Vec<NamedBin
                 let mut binds = Vec::new();
                 let object_id = ObjectId::from_usize_unchecked(oi);
                 for (si, sec) in obj.sections.iter().enumerate() {
-                    if !owns_fixups(sec, out_secs, placements, oi, si) {
+                    if sec.sectname == "__cfstring" && !owns_fixups(out_secs, placements, oi, si) {
                         continue;
                     }
                     // Debug data is never fixed up at load time, though its
@@ -370,16 +372,9 @@ pub fn collect_direct_binds(input: &DirectBindInputs<'_>) -> Result<Vec<NamedBin
 
 // Folded constant descriptors share output bytes; only the atom recorded in
 // the output's part table owns the runtime fixups for those bytes.
-fn owns_fixups(
-    section: &bald_macho_input::MachoSection,
-    output: &[OutSec],
-    placements: &MachoPlacements,
-    oi: usize,
-    si: usize,
-) -> bool {
-    if section.sectname != "__cfstring" {
-        return true;
-    }
+#[cold]
+#[inline(never)]
+fn owns_fixups(output: &[OutSec], placements: &MachoPlacements, oi: usize, si: usize) -> bool {
     let atom = AtomId::from_indices_unchecked(oi, si);
     let Some(placement) = placements.get(atom) else {
         return false;

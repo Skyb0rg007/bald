@@ -66,6 +66,7 @@ fn duplicate_gnu_names_hold_members_and_keep_separate_file_ranges() {
     );
     let loads = [load(4096), load(8192)];
     let phdrs = declared_phdrs(&DeclaredPhdrInputs {
+        anchors: &[],
         sections: &sections,
         output_sections: &outputs,
         order: &ORDER,
@@ -106,6 +107,7 @@ fn lld_uses_first_duplicate_name_and_omits_unused_loads() {
         );
         assert_eq!(phdr_count(&sections, &outputs, &ORDER).unwrap(), 1);
         let phdrs = declared_phdrs(&DeclaredPhdrInputs {
+            anchors: &[],
             sections: &sections,
             output_sections: &outputs,
             order: &ORDER,
@@ -143,6 +145,7 @@ fn backwards_gnu_at_retains_physical_extent_and_moves_file_payload() {
     let sections = script("text PT_LOAD AT(0) FLAGS(5);", ":text", false);
     let mut outputs = [output(4096)];
     let mut headers = declared_phdrs(&DeclaredPhdrInputs {
+        anchors: &[],
         sections: &sections,
         output_sections: &outputs,
         order: &ORDER,
@@ -165,6 +168,7 @@ fn backwards_gnu_at_retains_physical_extent_and_moves_file_payload() {
         &sections,
         &mut outputs,
         &ORDER,
+        &[],
         &mut headers,
         &mut end,
     )
@@ -192,6 +196,7 @@ fn unused_gnu_load_starts_after_the_program_header_table() {
     );
     let outputs = [output(4096)];
     let headers = declared_phdrs(&DeclaredPhdrInputs {
+        anchors: &[],
         sections: &sections,
         output_sections: &outputs,
         order: &ORDER,
@@ -263,6 +268,7 @@ fn headers_for(
     loads: &[Segment],
 ) -> Vec<bald_elf_abi::Phdr> {
     declared_phdrs(&DeclaredPhdrInputs {
+        anchors: &[],
         sections,
         output_sections: outputs,
         order,
@@ -407,6 +413,7 @@ fn load_memory_extent_uses_placed_lmas_instead_of_output_order() {
         text_segment,
     ];
     let headers = declared_phdrs(&DeclaredPhdrInputs {
+        anchors: &[],
         sections: &sections,
         output_sections: &outputs,
         order: &[OutputSectionId::from_u32(0), OutputSectionId::from_u32(1)],
@@ -437,6 +444,7 @@ fn missing_gnu_regions_return_warnings_for_the_callers_diagnostic_policy() {
         sections: &Default::default(),
     };
     let (headers, warnings) = declared_phdrs(&DeclaredPhdrInputs {
+        anchors: &[],
         sections: &sections,
         output_sections: &outputs,
         order: &ORDER,
@@ -474,6 +482,7 @@ fn phdr_and_ordinary_missing_region_warnings_share_one_canonical_key() {
             sections.lazy_warnings.missing_region(b"missing");
         }
         let (_, messages) = declared_phdrs(&DeclaredPhdrInputs {
+            anchors: &[],
             sections: &sections,
             output_sections: &[output(4096)],
             order: &ORDER,

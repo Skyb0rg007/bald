@@ -21,7 +21,7 @@
 //! the inputs' entries are copied into the table where layout placed them,
 //! so the table keeps at least their room. Once they are relocated,
 //! [`finish`] rewrites it sorted, complete and merged. Spare slots retain
-//! redundant coverage at distinct real code addresses, preserving strict
+//! redundant coverage at real code addresses, preserving sorted
 //! address ordering without changing unwind behavior. Should a script split
 //! the inputs over several output sections, each is sorted in place, and
 //! the first takes the added entries.
@@ -41,6 +41,8 @@ use rayon::prelude::*;
 use rustc_hash::{FxHashMap, FxHashSet};
 
 const NAME: &[u8] = b".ARM.exidx";
+pub type RelocationOffsets = Vec<(u64, Option<u64>)>;
+type Written = Vec<(u64, u64, u32, Option<u64>)>;
 
 fn is_table(section: &OutputSection) -> bool {
     section.sh_type == SHT_ARM_EXIDX && section.flags & SHF_ALLOC != 0
@@ -436,7 +438,8 @@ pub fn finish(
     outsecs: &[OutputSection],
     thunks: &[u64],
     (big, merge, lld): (bool, bool, bool),
-) -> Result<()> {
+    track: bool,
+) -> Result<RelocationOffsets> {
     let word = |bytes: &[u8]| {
         let bytes = bytes[..4].try_into().unwrap();
         if big {
@@ -446,8 +449,10 @@ pub fn finish(
         }
     };
     let Some(exidx) = exidx_section(outsecs).filter(|_| arm(files)) else {
-        return Ok(());
+        return Ok(Vec::new());
     };
+    let mut originals = Vec::new();
+    let mut written = Vec::new();
     // (function, unwind word, extab address, an input's own entry) per
     // table: an extab reference is kept absolute until its final position
     // is known.
@@ -473,12 +478,11 @@ pub fn finish(
                     let function = prel31(word(&entry[..4]), at);
                     let unwind = word(&entry[4..]);
                     let inline = unwind == EXIDX_CANTUNWIND || unwind & 0x8000_0000 != 0;
-                    (
-                        function,
-                        unwind,
-                        (!inline).then(|| prel31(unwind, at + 4)),
-                        true,
-                    )
+                    let extab = (!inline).then(|| prel31(unwind, at + 4));
+                    if track {
+                        originals.push((at, function, unwind, extab));
+                    }
+                    (function, unwind, extab, true)
                 }),
         );
     }
@@ -503,10 +507,44 @@ pub fn finish(
         {
             entries.push((end, EXIDX_CANTUNWIND, None, false));
         }
-        entries.dedup_by_key(|entry| entry.0);
-        write_table(out, &outsecs[table], entries, big, merge)?;
+        // A zero-length function can end exactly where the next starts.
+        // Its earlier unwind program must not describe the next function.
+        // Keep reserved slots as identical zero-length coverage entries.
+        let mut start = 0;
+        while start < entries.len() {
+            let end = start + entries[start..].partition_point(|e| e.0 == entries[start].0);
+            let winner = entries[start..end]
+                .iter()
+                .rfind(|e| e.3)
+                .copied()
+                .unwrap_or(entries[end - 1]);
+            entries[start..end].fill(winner);
+            start = end;
+        }
+        write_table(
+            out,
+            &outsecs[table],
+            entries,
+            big,
+            merge,
+            track.then_some(&mut written),
+        )?;
     }
-    Ok(())
+    written.sort_by_key(|e: &(u64, u64, u32, Option<u64>)| e.0);
+    let mut offsets = Vec::with_capacity(originals.len() * 2);
+    for (old, function, unwind, extab) in originals {
+        let index = written.partition_point(|e| e.0 <= function);
+        let entry = index.checked_sub(1).and_then(|i| written.get(i));
+        offsets.push((old, entry.map(|e| e.1)));
+        offsets.push((
+            old + 4,
+            entry
+                .filter(|e| e.2 == unwind && e.3 == extab)
+                .map(|e| e.1 + 4),
+        ));
+    }
+    offsets.sort_unstable_by_key(|e| e.0);
+    Ok(offsets)
 }
 
 /// Write one table's sorted `entries`, merged by ld's walk, over the whole
@@ -517,6 +555,7 @@ fn write_table(
     mut entries: Vec<(u64, u32, Option<u64>, bool)>,
     big: bool,
     merge: bool,
+    mut written: Option<&mut Written>,
 ) -> Result<()> {
     let start = section.offset.get() as usize;
     let table = out
@@ -525,10 +564,13 @@ fn write_table(
     let mut walk = Walk { last: None, merge };
     let mut described = false;
     let mut kept = 0;
+    let mut previous = None;
     for entry in &mut entries {
         described |= entry.3;
         // After coverage selection the ownership bit records a required entry.
-        entry.3 = described && walk.keeps(unwind_kind(entry.1, entry.2.is_some()));
+        let unique = previous != Some(entry.0);
+        previous = Some(entry.0);
+        entry.3 = described && unique && walk.keeps(unwind_kind(entry.1, entry.2.is_some()));
         kept += usize::from(entry.3);
     }
     let slots = table.len() / 8;
@@ -552,6 +594,9 @@ fn write_table(
         let at = section.addr + i as u64 * 8;
         if !in_prel31(function, at) || extab.is_some_and(|address| !in_prel31(address, at + 4)) {
             anyhow::bail!(".ARM.exidx PREL31 entry at {at:#x} is out of range");
+        }
+        if let Some(written) = written.as_deref_mut() {
+            written.push((function, at, unwind, extab));
         }
         let word0 = (function.wrapping_sub(at) as u32) & 0x7fff_ffff;
         let word1 = match extab {

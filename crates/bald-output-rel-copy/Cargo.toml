@@ -8,6 +8,8 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-layout-merge-types = { path = "../bald-layout-merge-types" }
+bald-icf-relocations = { path = "../bald-icf-relocations" }
 bald-output-rel-metadata = { path = "../bald-output-rel-metadata" }
 anyhow.workspace = true
 memmap2.workspace = true

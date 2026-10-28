@@ -124,3 +124,12 @@ pub fn data_segment_base(
 pub fn section_offset_value(offset: u64, size: u64) -> u64 {
     if offset == u64::MAX { size } else { offset }
 }
+
+/// LLD requires nonzero alignment operands to be powers of two.
+#[inline]
+pub fn alignment(value: u64, lld: bool) -> Result<u64, bald_error::Diagnostic> {
+    if lld && value != 0 && !value.is_power_of_two() {
+        return Err("alignment must be power of 2".into());
+    }
+    Ok(value)
+}

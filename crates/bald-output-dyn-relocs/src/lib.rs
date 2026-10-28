@@ -30,6 +30,7 @@ pub struct RelocationLayout<'view, 'link> {
         bald_input_cache_state::CacheRead<'link>,
     )>,
     pub arch: Arch,
+    pub lld: bool,
     pub outsecs: &'view [OutputSection],
     pub placements: &'view [&'link mut [Placement]],
     pub got: &'view GotTable,
@@ -811,7 +812,7 @@ fn non_pie_file_symbolic(
             words,
             section_index,
             target,
-            bald_reloc_scan::nopie_weak_words(layout.arch),
+            bald_reloc_scan::nopie_weak_words(layout.arch, layout.lld),
         ) else {
             continue;
         };

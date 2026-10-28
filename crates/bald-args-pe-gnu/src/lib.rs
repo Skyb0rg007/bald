@@ -27,81 +27,22 @@ pub fn program_machine(program: Option<&std::ffi::OsStr>) -> Option<u16> {
     })
 }
 
+include!(concat!(env!("OUT_DIR"), "/long_options.rs"));
+
 /// The long options GNU ld's PE emulations add (`ld/emultempl/pep.em`),
 /// with `out-implib`.
-pub const LONG_OPTIONS: &[&str] = &[
-    "add-stdcall-alias",
-    "base-file",
-    "build-id",
-    "compat-implib",
-    "disable-auto-image-base",
-    "disable-auto-import",
-    "disable-dynamicbase",
-    "disable-forceinteg",
-    "disable-high-entropy-va",
-    "disable-long-section-names",
-    "disable-no-bind",
-    "disable-no-isolation",
-    "disable-no-seh",
-    "disable-nxcompat",
-    "disable-reloc-section",
-    "disable-runtime-pseudo-reloc",
-    "disable-stdcall-fixup",
-    "disable-tsaware",
-    "disable-wdmdriver",
-    "dll",
-    "dll-search-prefix",
-    "dynamicbase",
-    "enable-auto-image-base",
-    "enable-auto-import",
-    "enable-extra-pep-debug",
-    "enable-long-section-names",
-    "enable-reloc-section",
-    "enable-runtime-pseudo-reloc",
-    "enable-runtime-pseudo-reloc-v1",
-    "enable-runtime-pseudo-reloc-v2",
-    "enable-stdcall-fixup",
-    "exclude-all-symbols",
-    "exclude-libs",
-    "exclude-modules-for-implib",
-    "exclude-symbols",
-    "export-all-symbols",
-    "file-alignment",
-    "forceinteg",
-    "heap",
-    "high-entropy-va",
-    "image-base",
-    "insert-timestamp",
-    "kill-at",
-    "leading-underscore",
-    "major-image-version",
-    "major-os-version",
-    "major-subsystem-version",
-    "minor-image-version",
-    "minor-os-version",
-    "minor-subsystem-version",
-    "no-bind",
-    "no-default-excludes",
-    "no-insert-timestamp",
-    "no-isolation",
-    "no-leading-underscore",
-    "no-seh",
-    "nxcompat",
-    "out-implib",
-    "output-def",
-    "pdb",
-    "section-alignment",
-    "stack",
-    "subsystem",
-    "support-old-code",
-    "tsaware",
-    "use-nul-prefixed-import-tables",
-    "warn-duplicate-exports",
-    "wdmdriver",
-];
+pub fn long_options() -> impl Iterator<Item = &'static str> + Clone {
+    LONG_OPTIONS
+        .iter()
+        .map(|&(at, len)| &NAMES[usize::from(at)..usize::from(at) + usize::from(len)])
+}
 
 fn long_option_name(name: &str) -> bool {
-    LONG_OPTIONS.binary_search(&name).is_ok()
+    LONG_OPTIONS
+        .binary_search_by(|&(at, len)| {
+            NAMES[usize::from(at)..usize::from(at) + usize::from(len)].cmp(name)
+        })
+        .is_ok()
 }
 
 /// Whether the command line selects a PE emulation, as GNU ld decides
@@ -296,5 +237,98 @@ mod tests {
         assert_eq!(strtoul("010"), 8);
         assert_eq!(strtoul("123abc"), 123);
         assert_eq!(strtoul("zz"), 0);
+    }
+}
+
+#[cfg(test)]
+mod packed_tests {
+    use super::long_options;
+    const LONG_OPTIONS: &[&str] = &[
+        "add-stdcall-alias",
+        "base-file",
+        "build-id",
+        "compat-implib",
+        "disable-auto-image-base",
+        "disable-auto-import",
+        "disable-dynamicbase",
+        "disable-forceinteg",
+        "disable-high-entropy-va",
+        "disable-long-section-names",
+        "disable-no-bind",
+        "disable-no-isolation",
+        "disable-no-seh",
+        "disable-nxcompat",
+        "disable-reloc-section",
+        "disable-runtime-pseudo-reloc",
+        "disable-stdcall-fixup",
+        "disable-tsaware",
+        "disable-wdmdriver",
+        "dll",
+        "dll-search-prefix",
+        "dynamicbase",
+        "enable-auto-image-base",
+        "enable-auto-import",
+        "enable-extra-pep-debug",
+        "enable-long-section-names",
+        "enable-reloc-section",
+        "enable-runtime-pseudo-reloc",
+        "enable-runtime-pseudo-reloc-v1",
+        "enable-runtime-pseudo-reloc-v2",
+        "enable-stdcall-fixup",
+        "exclude-all-symbols",
+        "exclude-libs",
+        "exclude-modules-for-implib",
+        "exclude-symbols",
+        "export-all-symbols",
+        "file-alignment",
+        "forceinteg",
+        "heap",
+        "high-entropy-va",
+        "image-base",
+        "insert-timestamp",
+        "kill-at",
+        "leading-underscore",
+        "major-image-version",
+        "major-os-version",
+        "major-subsystem-version",
+        "minor-image-version",
+        "minor-os-version",
+        "minor-subsystem-version",
+        "no-bind",
+        "no-default-excludes",
+        "no-insert-timestamp",
+        "no-isolation",
+        "no-leading-underscore",
+        "no-seh",
+        "nxcompat",
+        "out-implib",
+        "output-def",
+        "pdb",
+        "section-alignment",
+        "stack",
+        "subsystem",
+        "support-old-code",
+        "tsaware",
+        "use-nul-prefixed-import-tables",
+        "warn-duplicate-exports",
+        "wdmdriver",
+    ];
+    #[test]
+    fn all_pe_prefixes_keep_the_original_ambiguity_and_identity_rules() {
+        assert_eq!(long_options().collect::<Vec<_>>(), LONG_OPTIONS);
+        for name in LONG_OPTIONS {
+            for length in 2..=name.len() {
+                for dash in ["-", "--"] {
+                    for suffix in ["", "=value"] {
+                        let arg = format!("{dash}{}{suffix}", &name[..length]);
+                        assert_eq!(
+                            bald_args_spelling::gnu_abbreviation_iter(&arg, long_options()),
+                            bald_args_spelling::gnu_abbreviation_with(&arg, LONG_OPTIONS),
+                            "{arg}"
+                        );
+                    }
+                }
+            }
+        }
     }
 }

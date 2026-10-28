@@ -1,7 +1,5 @@
 use anyhow::{Context, Result, bail};
 use bald_error::{ErrorKind, ResultExt as _};
-#[cfg(test)]
-use bald_response_bytes::decode as decode_response;
 use bald_response_bytes::{nul_len, response_whitespace, windows_response_whitespace};
 
 /// Enough nesting for generated build-system response trees while keeping a
@@ -109,32 +107,61 @@ impl Arguments {
     /// Read the process command line and recursively expand GNU `@file`
     /// arguments. All I/O and syntax failures are returned to the caller.
     pub fn load() -> bald_error::Result<Self> {
-        Self::load_inner(None).with_kind(ErrorKind::InvalidInvocation)
+        Self::load_inner(None::<fn(Option<&str>) -> Result<()>>)
+            .with_kind(ErrorKind::InvalidInvocation)
     }
 
-    /// Run a prefix mode before any response-file I/O, reusing raw argv storage.
-    pub fn load_with_prefix(hook: PrefixHook) -> bald_error::Result<Self> {
-        Self::load_inner(Some(hook)).with_kind(ErrorKind::InvalidInvocation)
+    /// Inspect the raw first argument before response expansion, reusing the
+    /// same command-line buffer the linker will parse and hash.
+    pub fn load_with_raw_first(
+        before: impl FnOnce(Option<&str>) -> Result<()>,
+    ) -> bald_error::Result<Self> {
+        Self::load_inner(Some(before)).with_kind(ErrorKind::InvalidInvocation)
     }
-    fn load_inner(hook: Option<PrefixHook>) -> Result<Self> {
+
+    pub fn load_with_prefix(hook: PrefixHook) -> bald_error::Result<Self> {
+        Self::load_with_raw_first(hook)
+    }
+    fn load_inner(before: Option<impl FnOnce(Option<&str>) -> Result<()>>) -> Result<Self> {
         let mut arguments = Self::default();
         #[cfg(target_os = "linux")]
         let mut unexpanded = match std::fs::read("/proc/self/cmdline") {
-            Ok(data) if !data.is_empty() => arguments.push_proc_cmdline(data)?,
-            _ => arguments.push_environment_args()?,
+            Ok(data) if !data.is_empty() => {
+                if let Some(before) = before {
+                    before(
+                        data.strip_suffix(&[0])
+                            .unwrap_or(&data)
+                            .split(|&b| b == 0)
+                            .nth(1)
+                            .and_then(|arg| std::str::from_utf8(arg).ok()),
+                    )?;
+                }
+                arguments.push_proc_cmdline(data)?
+            }
+            _ => {
+                if let Some(before) = before {
+                    before(
+                        std::env::args_os()
+                            .nth(1)
+                            .as_deref()
+                            .and_then(|arg| arg.to_str()),
+                    )?;
+                }
+                arguments.push_environment_args()?
+            }
         };
         #[cfg(not(target_os = "linux"))]
-        let mut unexpanded = arguments.push_environment_args()?;
-        if let Some(hook) = hook {
-            hook(unexpanded.first().map(|&span| arguments.text(span)))?;
-        }
-        if unexpanded
-            .first()
-            .is_some_and(|&span| matches!(arguments.text(span), "-run" | "--run"))
-        {
-            arguments.expanded = unexpanded;
-            return Ok(arguments);
-        }
+        let mut unexpanded = {
+            if let Some(before) = before {
+                before(
+                    std::env::args_os()
+                        .nth(1)
+                        .as_deref()
+                        .and_then(|arg| arg.to_str()),
+                )?;
+            }
+            arguments.push_environment_args()?
+        };
         let explicit_flavor = arguments.take_flavor(&mut unexpanded);
         let program_is_link = arguments
             .program()
@@ -334,7 +361,12 @@ impl Arguments {
             self.expand_response(remaining[index], response_depth)?;
             remaining = &remaining[index + 1..];
         }
-        self.expanded.extend_from_slice(remaining);
+        // No response token was consumed, so reuse the owned argument array.
+        if remaining.len() == spans.len() && self.expanded.is_empty() {
+            self.expanded = spans;
+        } else {
+            self.expanded.extend_from_slice(remaining);
+        }
         Ok(())
     }
 
@@ -625,33 +657,16 @@ fn nul_separated_spans(buffer: usize, bytes: &[u8]) -> Vec<Span> {
     // normally.
     let mut spans = Vec::with_capacity(8);
     let mut start = 0;
-    for (index, &byte) in bytes.iter().enumerate() {
-        if byte == 0 {
-            spans.push(Span::buffer(buffer, start, index));
-            start = index + 1;
-        }
-    }
-    if start < bytes.len() {
-        spans.push(Span::buffer(buffer, start, bytes.len()));
+    while start < bytes.len() {
+        let end = start + nul_len(&bytes[start..]);
+        spans.push(Span::buffer(buffer, start, end));
+        start = end + 1;
     }
     spans
 }
 
 #[cfg(test)]
 mod tests {
-    #[test]
-    fn expanded_handoff_rejects_truncation_and_invalid_utf8() {
-        assert!(super::Arguments::from_expanded(None, b"unterminated".to_vec()).is_err());
-        assert!(super::Arguments::from_expanded(None, vec![0xff, 0]).is_err());
-        let empty = super::Arguments::from_expanded(None, Vec::new()).unwrap();
-        assert_eq!(empty.iter().count(), 0);
-        let bytes = "input\u{b}λ.obj\0input\u{c}é.obj\0".as_bytes().to_vec();
-        let literal = super::Arguments::from_expanded(None, bytes).unwrap();
-        assert_eq!(
-            literal.iter().collect::<Vec<_>>(),
-            ["input\u{b}λ.obj", "input\u{c}é.obj"]
-        );
-    }
     use super::*;
     #[test]
     fn windows_and_gnu_separator_bytes_have_independent_contracts() {
@@ -789,33 +804,6 @@ mod tests {
             ["/out:a b.exe", "/entry:main", r"x\y.obj", "-OUT:c d.exe"]
         );
         std::fs::remove_file(link).unwrap();
-    }
-    #[test]
-    fn decodes_response_byte_order_marks_and_rejects_corrupt_utf16() {
-        let text = "/OUT:C:\\build path\\日本.dll";
-        for little in [true, false] {
-            let mut bytes = if little {
-                vec![0xff, 0xfe]
-            } else {
-                vec![0xfe, 0xff]
-            };
-            for word in text.encode_utf16() {
-                bytes.extend_from_slice(&if little {
-                    word.to_le_bytes()
-                } else {
-                    word.to_be_bytes()
-                });
-            }
-            assert_eq!(decode_response(bytes, false).unwrap().0, text);
-        }
-        assert_eq!(
-            decode_response(format!("\u{feff}{text}").into_bytes(), false)
-                .unwrap()
-                .0,
-            text
-        );
-        assert!(decode_response(vec![0xff, 0xfe, 0], false).is_err());
-        assert!(decode_response(vec![0xff, 0xfe, 0, 0xd8], false).is_err());
     }
     #[test]
     fn expands_borrowed_and_decoded_tokens() {

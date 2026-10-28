@@ -66,14 +66,19 @@ pub fn resolve(input: ResolveInputs<'_, '_>) -> Result<Plan> {
             globals.remove(&name);
         }
     }
+    for spelling in [b"___dso_handle".as_slice(), header_symbol] {
+        let name = names.intern_unchecked(spelling);
+        if globals.contains_key(&name) && !weak.contains_key(&name) {
+            bail!(
+                "duplicate symbol: {} (defined in an input object and <internal>)",
+                diagnostic_symbol(spelling, demangle)
+            );
+        }
+        globals.insert(name, Def::Common { addr: base });
+    }
     let hidden_weak: FxHashSet<NameId> = (weak.into_iter())
         .filter_map(|(name, hidden)| hidden.then_some(name))
         .collect();
-    globals
-        .entry(names.intern_unchecked(b"___dso_handle"))
-        .or_insert(Def::Common { addr: base });
-    let header = names.intern_unchecked(header_symbol);
-    globals.entry(header).or_insert(Def::Common { addr: base });
     let mut commons = common_symbols(objects, &globals, object_names, max_default_common_align);
     if let Some(live) = live {
         commons.retain(|name, _| live.name_is_referenced(name.index()));
@@ -186,6 +191,8 @@ fn defined_symbols(
 
 // Linker-discarded metadata and ld64's temporary literal labels never define
 // a link-visible name, even when the input gives the nlist N_EXT.
+#[cold]
+#[inline(never)]
 fn ignored_label(object: &MachoObject<'_>, index: usize) -> bool {
     let section = &object.sections[object.sym_sect[index].index()];
     if section.segname == "__LLVM" {

@@ -20,16 +20,18 @@ pub fn build_load_segments(
     magic: bald_args_elf::Magic,
     rosegment: bool,
     section_start: &[(String, u64)],
-    execute_only: bool,
-    scripted: bool,
-    inherit_inserted: bool,
+    (execute_only, lld): (bool, bool),
+    (scripted, gnu_insert): (bool, Option<&bald_script_sections::Sections>),
 ) -> (Vec<Segment>, bool) {
     let one_segment = magic != bald_args_elf::Magic::Normal;
     let mut segments: Vec<Segment> = Vec::new();
     // After an orphan placed by hand, the layout resumes where it was.
     let mut after_orphan = false;
-    let mut anchor_perm = 0;
     if !scripted {
+        // GNU's INSERT augments the default script inside its existing LOAD
+        // region. Section permissions widen that LOAD without creating a new
+        // permission boundary in the surrounding default-script statements.
+        let mut segment_perm = PF_R;
         for (pos, &i) in order.iter().enumerate() {
             // Non-alloc sections (a strict suffix, by rank) join no segment.
             if outsecs[i].flags & SHF_ALLOC == 0 {
@@ -37,15 +39,31 @@ pub fn build_load_segments(
             }
             // Without a read-only segment, read-only sections share code's
             // LOAD; one that merges with no code stays R (GNU ld, lld).
-            let perm = outsecs[i].perm();
-            let inserted = inherit_inserted && outsecs[i].script_index().is_some();
+            let perm = if lld && outsecs[i].flags & 0x2000_0000 != 0 {
+                outsecs[i].perm() & !PF_R
+            } else {
+                outsecs[i].perm()
+            };
+            let grouping_perm = gnu_insert
+                .filter(|_| outsecs[i].script_index().is_some())
+                .map_or(perm, |script| {
+                    let rank =
+                        bald_layout_builtin_segments::insert_rank(script, &outsecs[i], outsecs);
+                    bald_layout_builtin_segments::insert_perm(rank)
+                });
             if one_segment {
+                let after_bss = gnu_insert.is_some()
+                    && !outsecs[i].is_nobits()
+                    && segments.last().is_some_and(|segment| {
+                        let previous = &outsecs[order[segment.last]];
+                        previous.is_nobits() && previous.flags & SHF_TLS == 0
+                    });
                 match segments.last_mut() {
-                    Some(seg) => {
+                    Some(seg) if !after_bss => {
                         seg.last = pos;
                         seg.flags |= perm;
                     }
-                    None => segments.push(empty_segment(perm, pos)),
+                    _ => segments.push(empty_segment(perm, pos)),
                 }
                 continue;
             }
@@ -64,27 +82,28 @@ pub fn build_load_segments(
             // zero-filled tail (`.ldata` after `.bss`).
             let after_bss = segments.last().is_some_and(|seg| {
                 let prev = &outsecs[order[seg.last].index()];
-                prev.is_nobits() && prev.flags & SHF_TLS == 0 && !outsecs[i].is_nobits()
+                prev.is_nobits()
+                    && prev.flags & SHF_TLS == 0
+                    && !outsecs[i].is_nobits()
+                    && !(gnu_insert.is_some() && outsecs[i].script_index().is_some())
             });
             match segments.last_mut() {
                 Some(seg)
-                    if (inserted
-                        || anchor_perm == perm
-                        || !rosegment && (anchor_perm | perm) & PF_W == 0)
+                    if (seg.flags == perm
+                        || gnu_insert.is_some() && segment_perm == grouping_perm
+                        || !rosegment && (segment_perm | grouping_perm) & PF_W == 0)
                         && !placed
                         && !resumes
                         && !after_bss =>
                 {
                     seg.last = pos;
                     seg.flags |= perm;
+                    segment_perm = grouping_perm;
                 }
                 _ => {
                     segments.push(empty_segment(perm, pos));
-                    anchor_perm = perm;
+                    segment_perm = grouping_perm;
                 }
-            }
-            if !inserted {
-                anchor_perm = perm;
             }
         }
     }
@@ -625,6 +644,24 @@ pub fn tls_layout_in(
 /// load none. Nothing needs it there: glibc takes a library's or a static
 /// PIE's load bias from its mapping or `_DYNAMIC`, and the kernel finds
 /// AT_PHDR from `e_phoff` in the LOAD that maps it.
+/// A nonempty TLS input or description reserves the TLS program header.
+pub fn has_tls_sections(outsecs: &[OutputSection]) -> bool {
+    outsecs
+        .iter()
+        .any(|section| section.flags & SHF_TLS != 0 && (section.size != 0 || section.inputs.any()))
+}
+/// GNU emits its property header only for a mapped section of the ABI name.
+pub fn has_property_header(
+    outsecs: &[OutputSection],
+    order: &[OutputSectionId],
+    present: bool,
+) -> bool {
+    present
+        && order.iter().any(|&id| {
+            outsecs[id].name.as_ref() == b".note.gnu.property" && outsecs[id].flags & SHF_ALLOC != 0
+        })
+}
+
 pub fn has_phdr_header(
     interp: bool,
     lld: bool,

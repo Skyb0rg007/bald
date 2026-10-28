@@ -593,6 +593,7 @@ mod tests {
             rva: 100,
             file_off: 0,
             has_raw: true,
+            initialized_size: None,
         }];
         let indices = [vec![1], vec![0]];
         let collect = |sources| {

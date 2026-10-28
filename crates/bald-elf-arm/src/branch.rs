@@ -20,49 +20,33 @@ pub const THUNK_RANGE: i64 = (1 << 24) - 32;
 /// state change B and B.W cannot make. The thunk jumps to the target
 /// without this bit.
 pub const FORCED: u64 = 1 << 63;
-/// The planned "target" of a kept TLS descriptor call: the trampoline that
-/// calls the descriptor's function, synthesized as a thunk.
 pub const TLSDESC_TRAMPOLINE: u64 = u64::MAX;
 
-/// Link facts the classification needs.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct BranchContext {
-    /// The `.plt` section's address range.
     pub plt: (u64, u64),
-    /// TLS descriptors are kept (a shared library), so TLS calls need the
-    /// trampoline.
     pub shared: bool,
-    /// BL and BLX may not be rewritten into each other: GNU ld's
-    /// `--fix-arm1176` for ARMv5T to ARMv6K code (bar ARMv6T2), so a call
-    /// changing state goes through a thunk.
     pub no_blx: bool,
-    /// The instructions thunks are made of.
     pub style: ThunkStyle,
 }
 
-/// The code of a link's thunks, which its target architecture decides.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum ThunkStyle {
-    /// A Thumb entry switching to an ARM one, for ARMv7 on, where an ALU
-    /// write to `pc` changes state.
     #[default]
     Interworking,
-    /// The same for a core before ARMv7, where such a write does not
-    /// change state: the thunk ends with `bx ip`.
     PreV7,
-    /// A Thumb-only (M-profile) core with MOVW and MOVT: ARMv7-M, ARMv7E-M
-    /// and ARMv8-M. A single Thumb entry, lld's `movw`/`movt`/`bx` thunk, in
-    /// its PC-relative form in a position-independent image (`pic`).
-    ThumbMovw { pic: bool },
-    /// ARMv6-M, which has neither MOVW nor a load into `ip`: lld's thunk
-    /// through `r0` and the stack.
-    ThumbV6m { pic: bool },
+    ThumbMovw {
+        pic: bool,
+    },
+    ThumbV6m {
+        pic: bool,
+    },
+    ThumbV6mPure {
+        pic: bool,
+    },
 }
 
 impl ThunkStyle {
-    /// The thunks of a link whose merged Tag_CPU_arch is `cpu_arch`, for an
-    /// M-profile core (`m_profile`: no ARM state) or not, and a
-    /// position-independent image (`pic`) or not.
     pub fn new(cpu_arch: u64, m_profile: bool, pic: bool) -> Self {
         const V7: u64 = 10;
         const V6_M: u64 = 11;
@@ -75,15 +59,28 @@ impl ThunkStyle {
         }
     }
 
-    /// Bytes per thunk: room for the longest this style writes (and for the
-    /// TLS trampoline), a multiple of 16 but before ARMv7.
     pub fn slot(self) -> u64 {
-        if self == Self::PreV7 { 20 } else { 16 }
+        if matches!(self, Self::ThumbV6mPure { .. }) {
+            32
+        } else if self == Self::PreV7 {
+            20
+        } else {
+            16
+        }
     }
 
-    /// Whether thunks have a single, Thumb, entry.
+    pub fn without_literals(self, pure: bool) -> Self {
+        if pure && let Self::ThumbV6m { pic } = self {
+            return Self::ThumbV6mPure { pic };
+        }
+        self
+    }
+
     pub fn thumb_only(self) -> bool {
-        matches!(self, Self::ThumbMovw { .. } | Self::ThumbV6m { .. })
+        matches!(
+            self,
+            Self::ThumbMovw { .. } | Self::ThumbV6m { .. } | Self::ThumbV6mPure { .. }
+        )
     }
 }
 
@@ -97,9 +94,6 @@ pub const fn has_thumb2(cpu_arch: u64) -> bool {
 }
 
 impl BranchContext {
-    /// Whether a link whose merged Tag_CPU_arch is `cpu_arch` may not use
-    /// BLX, as GNU ld decides (`check_use_blx`): it may for ARMv6T2 and
-    /// ARMv7 on, or for anything after ARMv4T without the ARM1176 fix.
     pub fn no_blx(cpu_arch: u64, fix_arm1176: bool) -> bool {
         const V4T: u64 = 2;
         const V6T2: u64 = 8;
@@ -112,7 +106,6 @@ impl BranchContext {
     }
 }
 
-/// Whether a relocation is a Thumb instruction's.
 pub fn is_thumb_reloc(rtype: u32) -> bool {
     matches!(
         rtype,
@@ -211,7 +204,8 @@ pub fn thunk_len(target: u64, style: ThunkStyle) -> u64 {
         ThunkStyle::ThumbMovw { pic: false } => 10,
         ThunkStyle::ThumbMovw { pic: true } | ThunkStyle::ThumbV6m { pic: false } => 12,
         ThunkStyle::Interworking | ThunkStyle::ThumbV6m { pic: true } => 16,
-        ThunkStyle::PreV7 => 20,
+        ThunkStyle::PreV7 | ThunkStyle::ThumbV6mPure { pic: false } => 20,
+        ThunkStyle::ThumbV6mPure { pic: true } => 22,
     }
 }
 
@@ -222,7 +216,7 @@ pub fn thunk_mapping(target: u64, style: ThunkStyle) -> &'static [(u64, &'static
         return &[(0, b"$a")];
     }
     match style {
-        ThunkStyle::ThumbMovw { .. } => &[(0, b"$t")],
+        ThunkStyle::ThumbMovw { .. } | ThunkStyle::ThumbV6mPure { .. } => &[(0, b"$t")],
         ThunkStyle::ThumbV6m { pic: false } => &[(0, b"$t"), (8, b"$d")],
         ThunkStyle::ThumbV6m { pic: true } => &[(0, b"$t"), (12, b"$d")],
         ThunkStyle::PreV7 => &[(0, b"$t"), (4, b"$a"), (16, b"$d")],
@@ -254,6 +248,22 @@ fn thumb_thunk_code(at: u64, target: u64, big_endian: bool, style: ThunkStyle) -
             }
             let tail: &[u16] = if pic { &[0x44fc, 0x4760] } else { &[0x4760] };
             code.extend(tail.iter().flat_map(|half| half.to_le_bytes()));
+        }
+        ThunkStyle::ThumbV6mPure { pic } => {
+            let value = if pic {
+                target.wrapping_sub(at as u32 + 20)
+            } else {
+                target
+            };
+            let mut halfwords = vec![0xb403, 0x2000 | (value >> 24) as u16];
+            for shift in [16, 8, 0] {
+                halfwords.extend([0x0200, 0x3000 | ((value >> shift) as u16 & 0xff)]);
+            }
+            if pic {
+                halfwords.push(0x4478);
+            }
+            halfwords.extend([0x9001, 0xbd01]);
+            code.extend(halfwords.into_iter().flat_map(u16::to_le_bytes));
         }
         ThunkStyle::ThumbV6m { pic: false } => {
             // push {r0, r1}; ldr r0, 1f; str r0, [sp, #4]; pop {r0, pc}; 1: .word S

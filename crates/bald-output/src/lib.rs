@@ -348,7 +348,7 @@ fn write_parallel(request: ParallelWriteRequest<'_, '_>) -> Result<ParallelWrite
             // REL addends go in places the copy and GOT writers also fill:
             // store them now, after both, so one write lands last.
             let dyn_eh_res = dyn_eh_res.map(|addends| addends.apply(content, layout.target.arch));
-            if let Some(prepared) = prepared
+            if let Some(prepared) = prepared.as_ref()
                 && content_res.is_ok()
                 && dyn_eh_res.is_ok()
             {
@@ -357,7 +357,7 @@ fn write_parallel(request: ParallelWriteRequest<'_, '_>) -> Result<ParallelWrite
                     files,
                     resolution,
                     layout,
-                    &prepared,
+                    prepared,
                     (cache, reuse.map(|reuse| reuse.session.as_ref())),
                 );
                 let redo = image_edits
@@ -373,15 +373,14 @@ fn write_parallel(request: ParallelWriteRequest<'_, '_>) -> Result<ParallelWrite
                     }
                 }
             }
-            // Script data, fills and --emit-relocs tables go in after the
-            // copy and before the digest, which covers them like any byte.
             if content_res.is_ok() && dyn_eh_res.is_ok() {
-                content_res = bald_output_synthetic::write_auxiliary(
+                content_res = bald_output_synthetic::write_auxiliary_remapped(
                     content,
                     layout.target.arch,
                     &layout.sections.outsecs,
                     &layout.relocations.emit_relocs,
                     &layout.script.script_writes,
+                    prepared.as_ref().map(|p| &p.arm_relocation_offsets),
                 );
             }
             if content_res.is_ok() && dyn_eh_res.is_ok() {

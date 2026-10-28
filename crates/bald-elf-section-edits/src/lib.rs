@@ -361,9 +361,13 @@ pub fn zero_to_bss<'link>(storage: &'link LinkStorage, files: &mut [FileRef<'lin
     let mut mixed_identifiers = std::collections::BTreeSet::new();
     for object in files.iter() {
         for (index, section) in object.sections.iter().enumerate() {
-            if section.sh_type != SHT_PROGBITS { continue; }
+            if section.sh_type != SHT_PROGBITS {
+                continue;
+            }
             let name = object.section_name(section);
-            if name.first().is_some_and(|b| b.is_ascii_alphabetic() || *b == b'_')
+            if name
+                .first()
+                .is_some_and(|b| b.is_ascii_alphabetic() || *b == b'_')
                 && name.iter().all(|b| b.is_ascii_alphanumeric() || *b == b'_')
                 && !converts(object, index, section)?
             {
@@ -376,7 +380,9 @@ pub fn zero_to_bss<'link>(storage: &'link LinkStorage, files: &mut [FileRef<'lin
         .map(|obj| {
             let mut zero = Vec::new();
             for (index, shdr) in obj.sections.iter().enumerate() {
-                if converts(obj, index, shdr)? && !mixed_identifiers.contains(obj.section_name(shdr)) {
+                if converts(obj, index, shdr)?
+                    && !mixed_identifiers.contains(obj.section_name(shdr))
+                {
                     zero.push(index);
                 }
             }

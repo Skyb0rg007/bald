@@ -64,7 +64,7 @@ pub fn short_branch(
         return Err(err("has out-of-bounds offset"));
     }
     let limit = if conditional { 1 << 20 } else { 1 << 15 };
-    if displacement & 3 != 0 || !(-limit..limit).contains(&displacement) {
+    if (conditional && displacement & 3 != 0) || !(-limit..limit).contains(&displacement) {
         return Err(err(if conditional {
             "conditional branch out of ±1MB range"
         } else {
@@ -493,7 +493,7 @@ pub fn apply<const BE: bool>(
         // B / BL: 26-bit word offset from P (±128MB).
         R_AARCH64_JUMP26 | R_AARCH64_CALL26 => {
             let v = sa.wrapping_sub(p);
-            if v & 0x3 != 0 || !(-(1 << 27)..(1 << 27)).contains(&v) {
+            if !(-(1 << 27)..(1 << 27)).contains(&v) {
                 return Err(err("branch target out of ±128MB range"));
             }
             patch_at(dst, off, 0, 26, (v >> 2) as u32);

@@ -40,6 +40,7 @@ struct SettledState {
 }
 
 pub struct AssignInputs<'a> {
+    pub check_sections: bool,
     pub early_defined: Option<&'a Vec<bald_script_early::Defined>>,
     pub reuse: Option<&'a bald_relink_reuse::Session>,
     pub sections: &'a Sections,
@@ -214,6 +215,7 @@ pub fn assign(
     arch: bald_elf_types::Arch,
 ) -> Result<Assigned> {
     let AssignInputs {
+        check_sections,
         reuse,
         sections: sc,
         early_defined,
@@ -237,7 +239,10 @@ pub fn assign(
     let dots = dot_offsets(script_dots);
     let bounds = linker_bounds(sc, outsecs, base, &objsyms);
     objsyms.extend(bounds);
-    let ReplayGeometry { linker_made, injected_tails } = prepare_replay(arch, sc, outsecs, plans, placements)?;
+    let ReplayGeometry {
+        linker_made,
+        injected_tails,
+    } = prepare_replay(arch, sc, outsecs, plans, placements)?;
     // A script that declares PHDRS decides the count outright, so the header
     // size is known before the first pass instead of converging on it.
     // Script replay can change an attribute host to PROGBITS or NOBITS.
@@ -365,6 +370,17 @@ pub fn assign(
                 || segment_count as u64 == nseg
                 || segment_floor != 0 && segment_count as u64 <= nseg);
         if settled {
+            if check_sections && pass.address_diagnostics.iter().any(|(error, _)| *error) {
+                anyhow::bail!(
+                    "{}",
+                    pass.address_diagnostics
+                        .iter()
+                        .filter(|(error, _)| *error)
+                        .map(|(_, message)| message.as_str())
+                        .collect::<Vec<_>>()
+                        .join("\n")
+                );
+            }
             // The addresses are final for these sizes, so an ASSERT that is
             // false now is false about the image unless a later layout grows
             // `.relr.dyn` or `.eh_frame_hdr`; that layout's pass decides.
@@ -375,9 +391,15 @@ pub fn assign(
             // (the alternative is moving addresses the script chose). The
             // warning itself is the general RWX-segment one, raised where
             // every path's segments are final.
-            let mut warnings = Vec::new();
+            let mut warnings: Vec<String> = pass
+                .address_diagnostics
+                .iter()
+                .filter(|(error, _)| !error)
+                .map(|(_, message)| message.clone())
+                .collect();
             let mut phdrs = if declared.is_some() {
                 let (headers, messages) = declared_phdrs(&DeclaredPhdrInputs {
+                    anchors,
                     sections: sc,
                     output_sections: outsecs,
                     order,
@@ -393,18 +415,21 @@ pub fn assign(
                     lld,
                     relro: live_relro.map(|bounds| (bounds.start, bounds.region_end)),
                 })?;
-                warnings = messages;
+                warnings.extend(messages);
                 Some(headers)
             } else {
                 None
             };
+            if phdrs.is_some() {
+                bald_layout_script_phdr_members::apply_note_types(sc, outsecs, order, anchors)?;
+            }
             let relro = live_relro.map(|bounds| (bounds.start, bounds.region_end - bounds.start));
             // ld computes in 64 bits and writes an ELF32 value truncated: the
             // vDSO's `vvar_start = . - 4 * PAGE_SIZE` at address 0 is
             // 0xffffc000 there.
             let mut pass = pass;
             if let Some(headers) = &mut phdrs {
-                apply_at_padding(sc, outsecs, order, headers, &mut pass.file_offset)?;
+                apply_at_padding(sc, outsecs, order, anchors, headers, &mut pass.file_offset)?;
             }
             // A script may finish with RELRO and no following .data/.bss.
             // Its page padding must still be mapped on kernels whose pages
@@ -542,7 +567,10 @@ pub fn prepare_replay(
         let section = plan.out_sec.index();
         injected_tails[section] = outsecs[section].size.saturating_sub(provisional);
     }
-    Ok(ReplayGeometry { linker_made, injected_tails })
+    Ok(ReplayGeometry {
+        linker_made,
+        injected_tails,
+    })
 }
 pub struct SymbolReplay<'a> {
     pub reuse: Option<&'a bald_relink_reuse::Session>,
@@ -559,16 +587,23 @@ pub fn symbols(
     plans: &[ScriptSecPlan],
     replay: SymbolReplay<'_>,
 ) -> Result<InsertSymbols> {
-    let SymbolReplay { reuse, defer_assertions, geometry } = replay;
+    let SymbolReplay {
+        reuse,
+        defer_assertions,
+        geometry,
+    } = replay;
     let dots = dot_offsets(inputs.script_dots);
     let relayout = inputs.sections.has_output_addresses() || !inputs.sections.regions().is_empty();
     // Address-sensitive INSERT bodies also replay during geometry convergence.
-    let replay_nonallocated = relayout || plans
-        .iter()
-        .any(|plan| outsecs[plan.out_sec].flags & SHF_ALLOC == 0);
+    let replay_nonallocated = relayout
+        || plans
+            .iter()
+            .any(|plan| outsecs[plan.out_sec].flags & SHF_ALLOC == 0);
     let replayed_sections: FxHashSet<_> = plans
         .iter()
-        .filter(|plan| plan.address_sensitive && (relayout || outsecs[plan.out_sec].flags & SHF_ALLOC == 0))
+        .filter(|plan| {
+            plan.address_sensitive && (relayout || outsecs[plan.out_sec].flags & SHF_ALLOC == 0)
+        })
         .map(|plan| plan.out_sec)
         .collect();
     let bounds = linker_bounds(inputs.sections, outsecs, inputs.base, inputs.object_symbols);
@@ -631,7 +666,9 @@ pub fn symbols(
                 && next.as_ref().is_none_or(|next| *next == placed)
         });
         if repeated {
-            if !defer_assertions { check_assertions(&pass.assertion_failures)?; }
+            if !defer_assertions {
+                check_assertions(&pass.assertion_failures)?;
+            }
             let mut pass = pass;
             if arch.is_32bit() {
                 pass.symbols

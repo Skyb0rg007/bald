@@ -725,7 +725,7 @@ pub fn load<'link>(
         }
         if pe_args.lld_link
             && !pe_args.no_entry
-            && !defaulted_entry
+            && (!defaulted_entry || dll)
             && let Some(mangled) = mangled_entry(&entry, i386, &extraction_cache)
         {
             entry = mangled;
@@ -764,6 +764,11 @@ pub fn load<'link>(
                 format!("_{startup}")
             } else {
                 startup.to_owned()
+            };
+            let startup = if pe_args.lld_link {
+                mangled_entry(&startup, i386, &extraction_cache).unwrap_or(startup)
+            } else {
+                startup
             };
             if entry != startup {
                 entry = startup;
@@ -853,7 +858,11 @@ pub fn load<'link>(
                         datas[slot] = object;
                     } else {
                         generated_slots.push(datas.len());
-                        paths.push(format!("<lto:{i}>").into());
+                        paths.push(if i == 0 {
+                            format!("{}.lto.obj", output.display()).into()
+                        } else {
+                            format!("{}.lto.{i}.obj", output.display()).into()
+                        });
                         datas.push(object);
                     }
                 }
@@ -894,8 +903,12 @@ pub fn load<'link>(
                 SUBSYSTEM_CONSOLE
             })
         } else if pe_args.lld_link && settings.subsystem(pe_args.subsystem.as_deref()).is_none() {
-            let mains = main_definitions(&mut eager_entry_definitions, &extraction_cache, i386);
-            infer_subsystem(dll, mains)
+            if dll {
+                Some(SUBSYSTEM_GUI)
+            } else {
+                let mains = main_definitions(&mut eager_entry_definitions, &extraction_cache, i386);
+                infer_subsystem(false, mains)
+            }
         } else {
             None
         };
@@ -910,6 +923,10 @@ pub fn load<'link>(
             Default::default()
         };
     drop(extraction_cache);
+    let objects: Vec<_> = objects
+        .into_iter()
+        .filter(|object| !lto.is_summary(object.data))
+        .collect();
     let lto_emitted = lto.take_emitted();
     let mut comdats = lto.take_comdats();
     if pe_args.force_multiple {

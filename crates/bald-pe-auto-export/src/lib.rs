@@ -4,97 +4,22 @@
 
 pub mod filter;
 
-/// The runtime libraries whose symbols GNU ld (and lld's MinGW driver) never
-/// export automatically, by archive name without its extension.
-const EXCLUDED_LIBRARIES: &[&str] = &[
-    "libgcc",
-    "libgcc_s",
-    "libstdc++",
-    "libmingw32",
-    "libmingwex",
-    "libg2c",
-    "libsupc++",
-    "libobjc",
-    "libgcj",
-    "libclang_rt.builtins",
-    "libclang_rt.builtins-aarch64",
-    "libclang_rt.builtins-arm",
-    "libclang_rt.builtins-i386",
-    "libclang_rt.builtins-x86_64",
-    "libclang_rt.profile",
-    "libclang_rt.profile-aarch64",
-    "libclang_rt.profile-arm",
-    "libclang_rt.profile-i386",
-    "libclang_rt.profile-x86_64",
-    "libc++",
-    "libc++abi",
-    "libFortran_main",
-    "libFortranRuntime",
-    "libFortranDecimal",
-    "libunwind",
-    "libmsvcrt",
-    "libmsvcrt-os",
-    "libucrt",
-    "libucrtbase",
-    "libucrtapp",
-];
-/// Startup objects, by file name.
-const EXCLUDED_OBJECTS: &[&str] = &[
-    "crt0.o",
-    "crt1.o",
-    "crt1u.o",
-    "crt2.o",
-    "crt2u.o",
-    "dllcrt1.o",
-    "dllcrt2.o",
-    "gcrt0.o",
-    "gcrt1.o",
-    "gcrt2.o",
-    "crtbegin.o",
-    "crtend.o",
-];
-/// Import machinery, C++ runtime artifacts, artificial (`.refptr.`) and
-/// profiling symbols.
-const EXCLUDED_PREFIXES: &[&str] = &[
-    "__imp_",
-    "__IMPORT_DESCRIPTOR_",
-    "__nm_",
-    "__rtti_",
-    "__builtin_",
-    ".",
-    "__profc_",
-    "__profd_",
-    "__profvp_",
-];
-const EXCLUDED_SUFFIXES: &[&str] = &["_iname", "_NULL_THUNK_DATA"];
-const EXCLUDED_SYMBOLS: &[&str] = &[
-    "__NULL_IMPORT_DESCRIPTOR",
-    "_pei386_runtime_relocator",
-    "do_pseudo_reloc",
-    "impure_ptr",
-    "_impure_ptr",
-    "_fmode",
-    "environ",
-    "__dso_handle",
-    "DllMain",
-    "DllEntryPoint",
-    "DllMainCRTStartup",
-];
-const EXCLUDED_I386_SYMBOLS: &[&str] = &[
-    "__NULL_IMPORT_DESCRIPTOR",
-    "_impure_ptr",
-    // i386's spellings (lld's i386 list): C names take a leading
-    // underscore there, and the entry points their stdcall decoration.
-    "__pei386_runtime_relocator",
-    "_do_pseudo_reloc",
-    "__impure_ptr",
-    "__fmode",
-    "_environ",
-    "___dso_handle",
-    "_DllMain@12",
-    "_DllEntryPoint@12",
-    "_DllMainCRTStartup@12",
-];
+// Immutable built-in policies use one byte blob and integer spans.
+include!(concat!(env!("OUT_DIR"), "/exclusions.rs"));
+fn text((at, len): (u16, u8)) -> &'static str {
+    &TEXT[usize::from(at)..usize::from(at) + usize::from(len)]
+}
+fn entries((at, len): (usize, usize)) -> &'static [(u16, u8)] {
+    &NAMES[at..at + len]
+}
+fn contains(range: (usize, usize), name: &str) -> bool {
+    entries(range)
+        .binary_search_by(|&span| text(span).cmp(name))
+        .is_ok()
+}
+fn names(range: (usize, usize)) -> impl Iterator<Item = &'static str> {
+    entries(range).iter().copied().map(text)
+}
 
 /// Match built-in exclusions against the target's raw COFF symbol names.
 /// i386 cdecl startup names are distinct from its excluded stdcall names.
@@ -111,10 +36,10 @@ fn default_allows_for(object: &str, symbol: &[u8], i386: bool, eager: bool) -> b
     } else {
         EXCLUDED_SYMBOLS
     };
-    if excluded.contains(&symbol)
+    if contains(excluded, symbol)
         || symbol.starts_with(if i386 { "__head_" } else { "_head_" })
-        || EXCLUDED_PREFIXES.iter().any(|p| symbol.starts_with(p))
-        || EXCLUDED_SUFFIXES.iter().any(|s| symbol.ends_with(s))
+        || names(EXCLUDED_PREFIXES).any(|p| symbol.starts_with(p))
+        || names(EXCLUDED_SUFFIXES).any(|s| symbol.ends_with(s))
     {
         return false;
     }
@@ -125,8 +50,70 @@ fn default_allows_for(object: &str, symbol: &[u8], i386: bool, eager: bool) -> b
         Some((archive, _)) => {
             let archive = file_name(archive);
             let library = archive.rsplit_once('.').map_or(archive, |(stem, _)| stem);
-            eager || !EXCLUDED_LIBRARIES.contains(&library)
+            eager || !contains(EXCLUDED_LIBRARIES, library)
         }
-        None => !EXCLUDED_OBJECTS.contains(&file_name(object)),
+        None => !contains(EXCLUDED_OBJECTS, file_name(object)),
+    }
+}
+
+#[cfg(test)]
+mod reference;
+#[cfg(test)]
+mod packed_tests {
+    use super::{default_allows, default_allows_for, reference};
+    #[test]
+    fn immutable_exclusion_packing_preserves_every_rule_and_boundary() {
+        let mut symbols = vec![b"user".to_vec(), vec![b'x', 0xff]];
+        for name in reference::EXCLUDED_SYMBOLS
+            .iter()
+            .chain(reference::EXCLUDED_I386_SYMBOLS)
+            .chain(reference::EXCLUDED_PREFIXES)
+            .chain(reference::EXCLUDED_SUFFIXES)
+        {
+            for value in [
+                name.to_string(),
+                format!("_{name}"),
+                format!("{name}x"),
+                format!("x{name}"),
+            ] {
+                symbols.push(value.into_bytes());
+            }
+        }
+        let mut objects = vec!["user.o".to_owned(), "user.a(member.o)".to_owned()];
+        for name in reference::EXCLUDED_OBJECTS {
+            objects.extend([
+                name.to_string(),
+                format!("dir/{name}"),
+                format!("dir\\{name}"),
+                name.to_uppercase(),
+            ]);
+        }
+        for name in reference::EXCLUDED_LIBRARIES {
+            for suffix in ["a", "lib", "so"] {
+                objects.extend([
+                    format!("{name}.{suffix}(member.o)"),
+                    format!("dir/{name}.{suffix}(member.o)"),
+                    format!("{name}.{suffix}(member.o"),
+                    format!("{name}x.{suffix}(member.o)"),
+                ]);
+            }
+        }
+        for object in objects {
+            for symbol in &symbols {
+                for i386 in [false, true] {
+                    assert_eq!(
+                        default_allows(&object, symbol, i386),
+                        reference::default_allows(&object, symbol, i386),
+                    );
+                    for eager in [false, true] {
+                        assert_eq!(
+                            default_allows_for(&object, symbol, i386, eager),
+                            reference::default_allows_for(&object, symbol, i386, eager),
+                            "{object} {symbol:?} i386={i386} eager={eager}"
+                        );
+                    }
+                }
+            }
+        }
     }
 }

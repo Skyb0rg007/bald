@@ -45,6 +45,7 @@ pub struct DynamicOutputOptions<'a> {
     pub legacy_rpath: bool,
     pub mark_plt: bool,
     pub arm_long_plt: bool,
+    pub arm_thumb: bool,
     pub ppc64_power10_stubs: bool,
     pub init: Option<&'a str>,
     pub fini: Option<&'a str>,
@@ -150,8 +151,7 @@ impl RelrPolicy {
         }
     }
 }
-/// Own preemption state exactly once while preserving the distinction
-/// between a link with no dynamic metadata and one whose metadata owns it.
+/// Own preemption state once, preserving absence of dynamic metadata.
 #[expect(
     clippy::large_enum_variant,
     reason = "boxing would add a heap allocation to every dynamic link; this phase-local value is moved once and never collected"
@@ -180,8 +180,7 @@ impl DynamicMetadataState {
         }
     }
 }
-/// Whether an output has input sections, including deferred hosted contents
-/// (`bald_layout_bin::hosted`).
+/// Whether an output has inputs, including deferred `bald_layout_bin::hosted` contents.
 fn has_inputs(outsecs: &OutSecs, placements: &[&mut [Placement]], name: &[u8]) -> bool {
     let Some(&section) = outsecs.by_name.get(name) else {
         return false;
@@ -368,7 +367,7 @@ pub fn build_dynamic_shape(
         pic,
         relr.enabled.then(|| opts.output.arch.word_size()),
         (&outsecs.secs, placements),
-        opts.output.arch,
+        (opts.output.arch, opts.output.lld),
         deletions,
     )?;
     if opts.output.text && dynamic.metadata().is_some() {

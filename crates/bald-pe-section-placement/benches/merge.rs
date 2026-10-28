@@ -43,6 +43,7 @@ fn fixture(count: usize, sources: usize) -> Discovered<'static> {
             rva: 0,
             file_off: 0,
             has_raw: true,
+            initialized_size: None,
         });
         out_index.insert(name, id);
     }

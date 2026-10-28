@@ -43,13 +43,16 @@ impl<'link> ChunkLookup<'link> {
         chunks.as_slice().iter().position(|chunk| {
             (std::ptr::eq(chunk.name, name) || chunk.name == name)
                 && chunk.rank == rank
-                && bald_layout_section_init::same_class(
-                    chunk.first_flags,
-                    chunk.sh_type,
-                    flags,
-                    sh_type,
-                    self.lld,
-                )
+                && if self.lld {
+                    (chunk.sh_type == SHT_NOTE) == (sh_type == SHT_NOTE)
+                } else {
+                    bald_layout_section_init::compatible(
+                        chunk.first_flags,
+                        chunk.sh_type,
+                        flags,
+                        sh_type,
+                    )
+                }
         })
     }
 

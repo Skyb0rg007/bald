@@ -11,6 +11,7 @@ pub(super) fn apply(
     sc: &Sections,
     sections: &mut [OutputSection],
     order: &[OutputSectionId],
+    anchors: &[i64],
     headers: &mut [Phdr],
     file_end: &mut u64,
 ) -> Result<()> {
@@ -22,7 +23,7 @@ pub(super) fn apply(
     {
         return Ok(());
     }
-    let members = super::phdr_members(sc, sections, order)?;
+    let members = super::phdr_members_with_anchors(sc, sections, order, anchors)?;
     let mut loads: Vec<_> = sc
         .phdrs()
         .iter()

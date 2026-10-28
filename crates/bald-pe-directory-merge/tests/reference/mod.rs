@@ -72,6 +72,7 @@ pub fn apply(prepared: &mut Prepared<'_>, section_layout: &[Vec<u8>]) -> Result<
                     rva: 0,
                     file_off: 0,
                     has_raw: false,
+                    initialized_size: None,
                 });
                 prepared.out_index.insert(to, id);
                 prepared.original_sizes.push(0);

@@ -1,0 +1,59 @@
+#!/usr/bin/env python3
+"""Wrapping transfers resolved binding but keeps original visibility."""
+from pathlib import Path
+import re
+import sys
+import unittest
+from correctness_completion_support import Audit
+
+Audit.binary=Path(sys.argv.pop(1)).resolve()
+
+
+class WrapMetadata(Audit):
+    def test_f655_weak_only_reference_does_not_extract_wrapper(self):
+        main=self.obj('main','.globl _start\n.weak s2\n_start: mov s2@GOTPCREL(%rip),%rax\ntest %rax,%rax\njz 1f\ncall *%rax\njmp 2f\n1: mov $7,%eax\n2: mov %eax,%edi\nmov $60,%eax\nsyscall\n')
+        wrapper=self.obj('wrapper','.globl __wrap_s2\n__wrap_s2: mov $42,%eax\nret\n')
+        archive=self.root/'wrapper.a';self.checked(['ar','rcs',archive,wrapper])
+        for reference in [True,False]:
+            r,p=self.link('ld.lld',[main,archive],['--wrap=s2'],reference=reference)
+            self.assertEqual(r.returncode,0,r.stderr)
+            self.assertEqual(self.tool([p]).returncode,7)
+
+    def test_f655_defined_strong_original_makes_wrapper_reference_strong(self):
+        original=self.obj('original','.globl s2\ns2: ret\n')
+        weak=self.obj('weak','.globl _start\n.weak s2\n_start: mov s2@GOTPCREL(%rip),%rax\nret\n')
+        for reference in [True,False]:
+            r,_=self.link('ld.lld',[original,weak],['--wrap=s2'],reference=reference)
+            self.assertNotEqual(r.returncode,0,r.stderr)
+            self.assertIn(b'__wrap_s2',r.stderr)
+
+    def test_f655_weak_definition_transfers_weak_binding_even_from_strong_reference(self):
+        original=self.obj('original','.weak s2\ns2: ret\n')
+        main=self.obj('main','.globl _start\n_start: mov s2@GOTPCREL(%rip),%rax\nret\n')
+        for reference in [True,False]:
+            r,_=self.link('ld.lld',[original,main],['--wrap=s2'],reference=reference)
+            self.assertEqual(r.returncode,0,r.stderr)
+
+    def test_f656_original_visibility_does_not_hide_wrapper(self):
+        original=self.obj('original','.globl s1,__wrap_s1,_start\ns1: ret\n__wrap_s1: ret\n_start: jmp s1\n')
+        hidden=self.obj('hidden','.data\n.hidden s1\n.quad s1\n')
+        for reference in [True,False]:
+            r,p=self.link('ld.lld',[original,hidden],['--wrap=s1','-E','-pie'],reference=reference)
+            self.assertEqual(r.returncode,0,r.stderr)
+            symbols=self.checked(['llvm-readelf','--dyn-syms',p]).decode()
+            self.assertRegex(symbols,r'(?m)\b__wrap_s1\s*$')
+            self.assertNotRegex(symbols,r'(?m)\bs1\s*$')
+
+    def test_f656_hidden_original_cannot_bind_real_reference_to_dso(self):
+        original=self.obj('provider','.globl s1\ns1: ret\n')
+        r,dso=self.link('ld.lld',[original],['-shared'],reference=True,output='libe.so')
+        self.assertEqual(r.returncode,0,r.stderr)
+        hidden=self.obj('hidden','.weak s1\n.hidden s1\n.data\n.quad s1\n')
+        wrapper=self.obj('wrapper','.globl __wrap_s1,_start\n__wrap_s1: jmp __real_s1\n_start: ret\n')
+        for reference in [True,False]:
+            r,_=self.link('ld.lld',[hidden,wrapper,dso],['--wrap=s1'],reference=reference)
+            self.assertNotEqual(r.returncode,0,r.stderr)
+            self.assertIn(b's1',r.stderr)
+
+
+if __name__=='__main__':unittest.main()

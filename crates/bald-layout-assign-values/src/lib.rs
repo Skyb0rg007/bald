@@ -63,12 +63,10 @@ pub struct FastGlobalOut<'link> {
 }
 const _: [(); std::mem::size_of::<(Sym, &'static [u8])>()] =
     [(); std::mem::size_of::<FastGlobalOut<'static>>()];
-
 pub enum GlobalRecords<'link> {
     General(Vec<Option<GlobalOut<'link>>>),
     Fast(Vec<Option<FastGlobalOut<'link>>>),
 }
-
 pub struct GlobalResolveContext<'a, 'link> {
     files: &'a [FileRef<'link>],
     layout: &'a PreparedLayout<'link>,
@@ -90,7 +88,6 @@ pub struct GlobalResolveContext<'a, 'link> {
     /// type; see [`Self::settle_alias_targets`].
     alias_targets: FxHashMap<&'a [u8], (u64, u8)>,
 }
-
 #[derive(Clone, Copy)]
 pub struct GlobalResolvePolicy<'a> {
     pub rejected: &'a rustc_hash::FxHashMap<GlobalId, bald_resolve_types::RejectedSymbol>,
@@ -104,7 +101,6 @@ pub struct GlobalResolvePolicy<'a> {
     pub linker_aliases: &'a [(&'a [u8], &'a [u8])],
     pub start_stop_renamed: &'a [(&'a [u8], &'a [u8])],
 }
-
 impl<'a, 'link> GlobalResolveContext<'a, 'link> {
     pub fn new(
         files: &'a [FileRef<'link>],
@@ -223,7 +219,6 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
         }
         Ok(())
     }
-
     fn alias_type<'n>(&self, mut name: &'n [u8]) -> u8
     where
         'a: 'n,
@@ -254,6 +249,15 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
         if let Some(&(value, _)) = self.alias_targets.get(name) {
             return Ok(value);
         }
+        if let Some((section, end)) = bald_elf_reserved_symbols::gnu_bound(name) {
+            let bounds = self.init_array_bounds(section);
+            let value = if end { bounds.1 } else { bounds.0 };
+            return Ok(if end && section == b".bss" {
+                value.next_multiple_of(self.prep.arch.word_size())
+            } else {
+                value
+            });
+        }
         Ok(match name {
             b"__ehdr_start" | b"__executable_start" | b"__dso_handle" => self.layout.image.base,
             b"_edata" | b"edata" => self.prep.file_backed_end,
@@ -264,8 +268,6 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
             b"_TLS_MODULE_BASE_" => self.prep.tls_vaddr,
             b"__global_pointer$" => self.prep.gp_anchor,
             b".TOC." => self.layout.synthetic.got_addr + 0x8000,
-            // GNU ld's: 32 KiB into `.sdata`, the reach of r13's
-            // signed displacements. mold's 0 without one.
             b"_SDA_BASE_" => match self.array_bounds(b".sdata").0 {
                 0 => 0,
                 sdata => sdata + 0x8000,
@@ -307,7 +309,6 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
             ),
         })
     }
-
     fn array_bounds(&self, name: &[u8]) -> (u64, u64) {
         self.symbols
             .by_name
@@ -318,7 +319,6 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
             })
             .unwrap_or((0, 0))
     }
-
     /// Absent init/fini arrays use the image base, within startup's PC-relative reach.
     fn init_array_bounds(&self, name: &[u8]) -> (u64, u64) {
         match self.symbols.by_name.get(name) {
@@ -326,7 +326,9 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
             None if self.gnu_arrays => {
                 let rank = bald_layout_script_order::rank::section_rank(
                     name,
-                    SHF_ALLOC | bald_elf_types::SHF_WRITE,
+                    SHF_ALLOC
+                        | bald_elf_types::SHF_WRITE
+                        | if name == b".tdata" { SHF_TLS } else { 0 },
                     bald_elf_types::SHT_PROGBITS,
                 );
                 let value = self
@@ -356,12 +358,10 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
             .unwrap_or((0, 0))
     }
 
-    /// TLS segment base for symbol values.
     pub fn tls_vaddr(&self) -> u64 {
         self.prep.tls_vaddr
     }
 
-    /// The layout the values are assigned in.
     pub fn layout(&self) -> &'a PreparedLayout<'link> {
         self.layout
     }
@@ -400,11 +400,13 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
         match self.symbols.script_sym_sections.get(name) {
             Some(
                 SymbolSection::Section(SectionRef::Undefined)
+                | SymbolSection::Input(SectionRef::Undefined)
                 | SymbolSection::BodyDot(SectionRef::Undefined),
             ) => (SHN_UNDEF, 0),
             Some(SymbolSection::Absolute) => (SHN_ABS, 0),
             Some(
                 SymbolSection::Section(section)
+                | SymbolSection::Input(section)
                 | SymbolSection::BodyDot(section)
                 | SymbolSection::DotIn(section),
             ) => self
@@ -700,9 +702,11 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
                     if let Some(address) =
                         (dynamic.plt_addr(outsecs, global_id)).filter(|_| !calls_only)
                     {
-                        global.value = SymbolValue::resolved(address);
                         canonical = !dynamic.metadata.shared
                             && dynamic.metadata.canonical_plts.contains(&global_id);
+                        if canonical || (!self.lld && dynamic.metadata.arch == Arch::X86_64) {
+                            global.value = SymbolValue::resolved(address);
+                        }
                     } else if let Some(copy) = dynamic
                         .metadata
                         .copies
