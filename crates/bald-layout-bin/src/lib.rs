@@ -469,10 +469,20 @@ pub fn bin_finish<'link>(inputs: BinInputs<'_, 'link>, core: BinCore<'link>) -> 
             let merged = bald_gnu_properties::aarch64_attributes(&gnu_properties, big);
             (merged, b".ARM.attributes".as_slice())
         } else if machine == bald_elf_types::EM_ARM {
-            let merged = bald_arm_attributes::merge_attributes(files, &riscv_attribute_inputs)?;
+            let merged = bald_arm_attributes::merge_attributes_for(
+                files,
+                &riscv_attribute_inputs,
+                opts.lld,
+            )?;
             (merged, b".ARM.attributes".as_slice())
         } else if matches!(machine, bald_elf_types::EM_PPC | bald_elf_types::EM_PPC64) {
-            let merged = bald_ppc32_attributes::merge_attributes(files, &riscv_attribute_inputs)?;
+            let merged = if opts.lld {
+                files[first.file().index()]
+                    .section_bytes(first.section().index())?
+                    .to_vec()
+            } else {
+                bald_ppc32_attributes::merge_attributes(files, &riscv_attribute_inputs)?
+            };
             (merged, b".gnu.attributes".as_slice())
         } else {
             let merged = merge_riscv_attributes(files, &riscv_attribute_inputs, opts.lld)?;

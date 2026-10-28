@@ -1,7 +1,6 @@
 use anyhow::Result;
-use bald_got_types::GotEntry;
-
 use bald_elf_abi::Rela;
+use bald_got_types::GotEntry;
 use bald_input_types::{InputSymbolId, ObjectFile, SymbolId};
 use bald_output_apply_types::{DynamicLayout, Job, RelocationLayout};
 use bald_resolve_types::Resolution;
@@ -178,6 +177,9 @@ pub(super) fn apply_arm<const BE: bool>(dst: &mut [u8], input: ApplyInput<'_, '_
                 .flatten(),
             symbolic,
             fix_v4bx: layout.arm.fix_v4bx == bald_args_elf::FixV4bx::Rewrite,
+            cpu_arch: layout.arm_cpu_arch,
+            no_blx: branch::BranchContext::no_blx(layout.arm_cpu_arch, layout.arm.fix_arm1176),
+            lld: layout.lld,
         },
         &err_ctx,
     )

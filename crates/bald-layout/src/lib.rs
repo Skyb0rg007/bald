@@ -375,6 +375,11 @@ fn compute_inner<'link>(
     )?;
     let errata = errata::settled(errata, retry.cortex_a8, layout.target.arm_v7a);
     if !errata.any() {
+        bald_arm_mapping::map_stubs(
+            &mut layout,
+            plan.build_inputs.storage,
+            plan.build_options.assign.discard_locals,
+        );
         return Ok(layout);
     }
     // Stubs move the code after them, which can make new erratum 843419
@@ -445,7 +450,13 @@ fn thunk_layout<'link>(
 ) -> Result<Layout<'link>> {
     let files = plan.build_inputs.files;
     let storage = plan.build_inputs.storage;
-    let range = plan.retry.aarch64_branch_range;
+    let range = if planning.target.arch.is_arm()
+        && !bald_elf_arm::branch::has_j1j2(planning.target.arm_cpu_arch)
+    {
+        plan.retry.aarch64_branch_range.min((1 << 22) - 32)
+    } else {
+        plan.retry.aarch64_branch_range
+    };
     // Plan every executable output section with a single forward scan. Calls
     // whose final destination is not known at the scan cursor reserve a slot
     // pessimistically, making the first thunked build grow-only and safe.
