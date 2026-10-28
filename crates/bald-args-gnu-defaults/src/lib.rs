@@ -162,3 +162,9 @@ pub fn verbose(format: &str, base: u64, dirs: &[PathBuf]) -> String {
     text.push_str("\n==================================================\n");
     text
 }
+
+/// An implicit emulation follows an explicit byte-order selection.
+pub fn implicit_byte_order(arch: Arch, big: Option<bool>) -> Arch {
+    big.and_then(|big| Arch::from_ident(arch.e_machine(), arch.is_32bit(), big))
+        .unwrap_or(arch)
+}

@@ -256,13 +256,13 @@ fn widen_in<'link, const BE: bool>(
         ET_REL if summary => Some(Partial::Summary),
         _ => None,
     };
+    let names = headers
+        .get(shstrndx)
+        .map(content)
+        .transpose()?
+        .unwrap_or(&[]);
     let keep = match partial {
         Some(partial) => {
-            let names = headers
-                .get(shstrndx)
-                .map(content)
-                .transpose()?
-                .unwrap_or(&[]);
             let sections: Vec<Section> = headers
                 .iter()
                 .map(|h| Section {
@@ -399,9 +399,23 @@ fn widen_in<'link, const BE: bool>(
                 // inflated bytes. RELA's are in the record, except SH-4's.
                 let inflated;
                 if (stride == 8 || sh_addends)
-                    && target_header.is_some_and(|t| u64::from(t[2]) & SHF_COMPRESSED != 0)
+                    && target_header.is_some_and(|t| {
+                        u64::from(t[2]) & SHF_COMPRESSED != 0
+                            || names
+                                .get(t[0] as usize..)
+                                .is_some_and(|n| n.starts_with(b".zdebug_"))
+                    })
                 {
-                    inflated = inflate::<BE>(target).unwrap_or_default();
+                    inflated =
+                        if target_header.is_some_and(|t| u64::from(t[2]) & SHF_COMPRESSED != 0) {
+                            inflate::<BE>(target).unwrap_or_default()
+                        } else {
+                            bald_binary_read::read_u64_be(target, 4)
+                                .and_then(|size| {
+                                    bald_input_decompress::inflate(1, size, target.get(12..)?).ok()
+                                })
+                                .unwrap_or_default()
+                        };
                     target = &inflated;
                 }
                 for (e, d) in raw.chunks_exact(stride).zip(dst.as_chunks_mut::<24>().0) {
