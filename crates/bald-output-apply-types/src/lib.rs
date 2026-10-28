@@ -334,7 +334,7 @@ impl<'a, 'link> RelocationLayout<'a, 'link> {
                     .layout
                     .plt
                     .entries()
-                    .map_or(0, |plt| plt.header_size),
+                    .map_or(0, |plt| plt.header_size | u64::from(plt.thumb)),
                 plt_entry_size: dynamic.layout.plt.entries().map_or(0, |plt| plt.entry_size),
                 loader: dynamic.metadata.shared || dynamic.layout.interp_sec.is_some(),
             }),

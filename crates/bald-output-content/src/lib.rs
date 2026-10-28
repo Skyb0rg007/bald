@@ -80,6 +80,7 @@ impl<'a, 'link> ContentLayout<'a, 'link> {
             },
             got_sec: layout.synthetic.got_sec,
             iplt: layout.synthetic.ifunc_sections.map(|sections| IpltLayout {
+                arm_thumb: layout.metadata.arm_thumb(layout.target.arch),
                 arch: layout.target.arch,
                 outsecs: &layout.sections.outsecs,
                 sections,

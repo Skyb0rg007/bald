@@ -394,6 +394,13 @@ pub fn is_m_profile(merged: &[u8], big: bool) -> bool {
     })
 }
 
+/// Whether the input contract excludes ARM-state instructions.
+pub fn thumb_only(merged: &[u8], big: bool) -> bool {
+    parse(merged, big, &mut BTreeMap::new()).is_ok_and(|parsed| {
+        int(&parsed, 8) == 0 && (int(&parsed, 9) != 0 || int(&parsed, TAG_CPU_ARCH_PROFILE) == 0x4d)
+    })
+}
+
 /// The output's header flags: the inputs' merged `e_flags` with the float
 /// ABI GNU ld derives from the merged attributes — hard when arguments
 /// travel in VFP registers, soft otherwise. A shared library whose header

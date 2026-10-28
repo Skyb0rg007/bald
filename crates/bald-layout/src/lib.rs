@@ -861,6 +861,7 @@ fn prepare<'link>(
     );
     let mut bin = bin_res?;
     dynamic_options.output.ibt_plt |= bin.metadata.landing_pads;
+    dynamic_options.output.arm_thumb = bin.metadata.arm_thumb(dynamic_options.output.arch);
     dynamic_options.info.diagnostics = Some(diagnostics);
     let shape_pre = Some(scan_res?);
     // Dynamic sizing and read-only unwind/jump scans run in parallel.

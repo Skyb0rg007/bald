@@ -466,6 +466,21 @@ pub fn apply_section<'link>(
         {
             sa = calls.ifunc_plt(sym, sa, a);
         }
+        if layout.shared
+            && !layout.lld
+            && matches!(
+                rtype,
+                R_LARCH_PCADD_HI20
+                    | R_LARCH_PCADD_LO12
+                    | R_LARCH_PCALA_HI20
+                    | R_LARCH_PCALA_LO12
+                    | R_LARCH_PCALA64_LO20
+                    | R_LARCH_PCALA64_HI12
+                    | R_LARCH_PCREL20_S2
+            )
+        {
+            sa = calls.address(sym, sa, a);
+        }
         // Only branches use the cached PLT address; address fields retain S.
         if matches!(
             rtype,

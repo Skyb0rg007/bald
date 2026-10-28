@@ -203,6 +203,7 @@ where
             android_packed_relocs: opts.dynamic.android_packed_relocs,
             legacy_rpath: opts.dynamic.legacy_rpath,
             mark_plt: opts.dynamic.mark_plt,
+            arm_thumb: false,
             arm_long_plt: opts.target.arm.long_plt,
             init: opts.dynamic.init,
             fini: opts.dynamic.fini,

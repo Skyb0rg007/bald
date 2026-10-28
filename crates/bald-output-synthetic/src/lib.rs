@@ -22,6 +22,7 @@ use bald_x86_retpoline::{write_i386_iplt_stub, write_x86_64_iplt_stub};
 #[derive(Clone, Copy)]
 pub struct IpltLayout<'a> {
     pub arch: Arch,
+    pub arm_thumb: bool,
     pub outsecs: &'a [OutputSection],
     pub sections: IfuncSections,
     pub resolvers: &'a [u64],
@@ -301,6 +302,8 @@ fn write_iplt(out: &mut [u8], layout: IpltLayout<'_>) -> Result<(), Elf32RangeEr
             };
             put(at, &stub_words);
             put(body_at, &body);
+        } else if layout.arch.is_arm() && layout.arm_thumb {
+            bald_output_plt::thumb::write_entry(out, stub, stub_addr, slot_addr);
         } else if layout.arch.is_arm() {
             // ARM code that loads the slot through a PC-relative literal,
             // mold's form: the stub is an IFUNC's canonical address, so it

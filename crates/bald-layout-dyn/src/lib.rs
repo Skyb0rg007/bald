@@ -44,6 +44,7 @@ pub struct DynamicOutputOptions<'a> {
     pub legacy_rpath: bool,
     pub mark_plt: bool,
     pub arm_long_plt: bool,
+    pub arm_thumb: bool,
     pub init: Option<&'a str>,
     pub fini: Option<&'a str>,
     pub bind_now: bool,

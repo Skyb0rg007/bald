@@ -5296,6 +5296,7 @@ version = "1.0.0"
 dependencies = [
  "bald-aarch64-errata-types",
  "bald-args-elf",
+ "bald-arm-attributes",
  "bald-bumpalloc",
  "bald-comdat-twins",
  "bald-elf-abi",
@@ -8641,6 +8642,7 @@ dependencies = [
  "bald-binary-write",
  "bald-elf-abi",
  "bald-elf-arch-dynamic",
+ "bald-elf-arm",
  "bald-elf-byteorder",
  "bald-elf-loongarch",
  "bald-elf-ppc32",
@@ -8926,6 +8928,7 @@ dependencies = [
  "bald-layout-types",
  "bald-output-build",
  "bald-output-bytes",
+ "bald-output-plt",
  "bald-output-plt-ppc64",
  "bald-output-section-bits",
  "bald-veneer-pads",

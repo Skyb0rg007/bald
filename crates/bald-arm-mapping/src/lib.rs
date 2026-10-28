@@ -58,18 +58,30 @@ pub fn map_stubs<'link>(
         && outsecs[plt].size >= 20
     {
         let (addr, size) = (outsecs[plt].addr, outsecs[plt].size);
-        let stride = if layout.target.arm.long_plt { 20 } else { 16 };
-        let entries = (size - 20) / stride;
-        let marks = PLT0.iter().copied().chain(
-            (0..entries).flat_map(|i| PLT_ENTRY.map(|(at, name)| (20 + i * stride + at, name))),
-        );
-        runs.extend(marks.map(|(at, name)| (addr + at, name, Some(plt))));
+        if layout.metadata.arm_thumb(layout.target.arch) {
+            runs.extend([
+                (addr, b"$t".as_slice(), Some(plt)),
+                (addr + 12, b"$d".as_slice(), Some(plt)),
+                (addr + 32, b"$t".as_slice(), Some(plt)),
+            ]);
+        } else {
+            let stride = if layout.target.arm.long_plt { 20 } else { 16 };
+            let entries = (size - 20) / stride;
+            let marks = PLT0.iter().copied().chain(
+                (0..entries).flat_map(|i| PLT_ENTRY.map(|(at, name)| (20 + i * stride + at, name))),
+            );
+            runs.extend(marks.map(|(at, name)| (addr + at, name, Some(plt))));
+        }
     }
     if let Some(iplt) = outsecs.iter().position(|s| &*s.name == b".iplt") {
         let addr = outsecs[iplt].addr;
-        let marks = (0..outsecs[iplt].size / 16)
-            .flat_map(|i| IPLT_ENTRY.map(|(at, name)| (addr + i * 16 + at, name, Some(iplt))));
-        runs.extend(marks);
+        if layout.metadata.arm_thumb(layout.target.arch) {
+            runs.push((addr, b"$t", Some(iplt)));
+        } else {
+            let marks = (0..outsecs[iplt].size / 16)
+                .flat_map(|i| IPLT_ENTRY.map(|(at, name)| (addr + i * 16 + at, name, Some(iplt))));
+            runs.extend(marks);
+        }
     }
     if runs.is_empty() {
         return;

@@ -105,6 +105,7 @@ pub(super) fn apply_arm<const BE: bool>(dst: &mut [u8], input: ApplyInput<'_, '_
         s = address as i64;
     }
     let plt_entry = branch
+        && s & 1 == 0
         && layout
             .dynamic
             .as_ref()

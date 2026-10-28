@@ -874,7 +874,7 @@ pub fn prepare<'link>(
         got_addr
     };
     let iplt_addr = ifunc_sections
-        .map(|sections| outsecs[sections.iplt].addr)
+        .map(|sections| outsecs[sections.iplt].addr | u64::from(metadata.arm_thumb(arch)))
         .unwrap_or(0);
     let igot_addr = ifunc_sections
         .map(|sections| outsecs[sections.igot].addr)

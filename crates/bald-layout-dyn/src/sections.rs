@@ -128,6 +128,7 @@ pub(super) fn configure_dynamic_sections(
             pads: opts.ibt_plt,
             pac: opts.pac_plt,
             arm_long: opts.arm_long_plt,
+            arm_thumb: opts.arm_thumb,
             retpoline: opts.retpoline_plt,
             bind_now: opts.bind_now,
             pic: opts.shared || opts.pie,

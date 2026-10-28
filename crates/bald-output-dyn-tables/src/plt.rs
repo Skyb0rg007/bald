@@ -127,7 +127,11 @@ pub fn write(
             write_word(out, arch, got_plt.offset.get() as usize, dynamic_addr);
             let big = arch.big_endian();
             let long = sections.entry_size == 20;
-            write_plt_arm(out, symbols, plt, got_plt, rela_plt, big, long)?;
+            if sections.thumb {
+                bald_output_plt::thumb::write(out, symbols, [plt, got_plt, rela_plt], big)?;
+            } else {
+                write_plt_arm(out, symbols, plt, got_plt, rela_plt, big, long)?;
+            }
         }
         _ if sections.ibt => {
             let mark = layout.mark_plt;
