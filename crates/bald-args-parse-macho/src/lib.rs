@@ -106,7 +106,10 @@ pub fn handle<'arg, I: Iterator<Item = &'arg str>>(
         }
         // ld64 deduplicates identical unobservable functions at -O1 and
         // above; clang passes -no_deduplicate at -O0.
-        "-no_deduplicate" => state.macho.deduplicate = Some(false),
+        "-no_deduplicate" => {
+            state.macho.deduplicate = Some(false);
+            state.common.icf = bald_args_common::IcfArg::None;
+        }
         "-deduplicate" => state.macho.deduplicate = Some(true),
         s if s.len() == 3 && s.starts_with("-O") && s.as_bytes()[2].is_ascii_digit() => {
             state.macho.optimize = s.as_bytes()[2] - b'0';
@@ -261,6 +264,7 @@ pub fn handle<'arg, I: Iterator<Item = &'arg str>>(
             let bytes = std::fs::read(&path)
                 .with_context(|| format!("cannot read {arg} {}", path.display()))?;
             state.common.aux_hash = state.common.aux_hash.rotate_left(15) ^ fnv1a(&bytes);
+            state.macho.sectcreate_paths.push(path.clone());
             state.common.aux_files.push(path);
             state.macho.sectcreate.push((seg, sect, bytes));
         }

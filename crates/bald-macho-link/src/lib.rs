@@ -200,10 +200,10 @@ pub fn link<'link>(
     };
     weak_defs.extend(interposable.iter().copied());
     let Discovery {
-        stub_names,
+        mut stub_names,
         objc_stub_names,
         objc_msg_send,
-        got_names,
+        mut got_names,
         mut import_all,
         local_got_names,
         local_got_def,
@@ -238,6 +238,23 @@ pub fn link<'link>(
             {
                 import_all.insert(id);
             }
+        }
+    }
+    if mode.has_dyld() && !mode.is_dylib_like() {
+        let candidates = bald_macho_core::entry_candidates(opts.entry, opts.static_executable);
+        if let Some(name) = candidates
+            .iter()
+            .find_map(|candidate| names.find(candidate.as_bytes()))
+            && !globals.contains_key(&name)
+            && (flat_ok || import_ordinal.contains_key(&name))
+        {
+            if !stub_names.contains(&name) {
+                stub_names.push(name);
+            }
+            if !got_names.contains(&name) {
+                got_names.push(name);
+            }
+            import_all.insert(name);
         }
     }
     tls::check(tls::Inputs {

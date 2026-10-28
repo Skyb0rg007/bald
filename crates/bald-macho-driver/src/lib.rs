@@ -511,8 +511,11 @@ fn link_inner(
         no_default_search: macho_args.no_default_search,
         syslibroot: &macho_args.syslibroot,
         executable: (!shared && !macho_args.bundle).then_some(output),
+        runtime_paths: rpaths,
+        flat_namespace: macho_args.flat_namespace,
         implicit_dylibs: !macho_args.no_implicit_dylibs && !macho_args.flat_namespace,
         roots: &(undefined.iter().map(String::as_bytes))
+            .chain((!shared && !macho_args.bundle).then_some(entry.as_bytes()))
             .chain(macho_args.export_patterns().map(|name| name.as_bytes()))
             .chain(macho_args.aliases.iter().map(|(real, _)| real.as_bytes()))
             .chain(bald_macho_driver_ld64::common_roots(
@@ -588,7 +591,6 @@ fn link_inner(
         }
     }
     let sectcreate = macho_args.created_sections();
-    // ld64 reads `-oso_prefix .` as the working directory and its slash.
     let oso_prefix = match macho_args.oso_prefix.as_deref() {
         Some(".") => Some(format!(
             "{}/",
@@ -599,7 +601,6 @@ fn link_inner(
         other => other.map(str::to_string),
     };
     bald_macho_driver_load::attach_signature_reuse(input_context, &mut objects);
-    // Open before linking so segment emission overlaps symbol-table construction.
     // Rollback removes the staged image and may restore the previous output.
     #[cfg(unix)]
     let output_file = {
@@ -715,7 +716,7 @@ fn link_inner(
         },
     };
     options.record_patch &= options.icf == IcfMode::None && options.header.patchable();
-    write_dependency_info(macho_args, &paths, output, output_transaction)?;
+    bald_macho_dependency_info::write(macho_args, &paths, output, output_transaction)?;
     timer.phase("dylibs");
     let hidden_archives: Vec<_> = macho_args
         .hidden_inputs
@@ -858,46 +859,6 @@ mod tests {
         ));
         assert!(ensure_executable(&path).is_err());
     }
-}
-
-/// Write Xcode's compact linker-dependency ledger when requested.
-fn write_dependency_info(
-    options: &MachoArgs,
-    inputs: &[PathBuf],
-    output: &Path,
-    output_transaction: &OutputTransaction,
-) -> Result<()> {
-    let Some(path) = &options.dependency_info else {
-        return Ok(());
-    };
-    let mut bytes = Vec::new();
-    let mut record = |opcode: u8, value: &[u8]| {
-        bytes.push(opcode);
-        bytes.extend_from_slice(value);
-        bytes.push(0);
-    };
-    record(0x00, concat!("bald ", env!("CARGO_PKG_VERSION")).as_bytes());
-    let cwd = inputs
-        .iter()
-        .any(|input| input.is_relative())
-        .then(std::env::current_dir)
-        .transpose()
-        .context("cannot resolve relative inputs for -dependency_info")?;
-    for input in inputs {
-        // Prefer the filesystem identity while the input still exists, but
-        // retain a correct absolute spelling if it vanished after being read.
-        let absolute = match std::fs::canonicalize(input) {
-            Ok(absolute) => absolute,
-            Err(_) => match &cwd {
-                Some(cwd) if input.is_relative() => cwd.join(input),
-                _ => input.clone(),
-            },
-        };
-        record(0x10, absolute.as_os_str().as_encoded_bytes());
-    }
-    record(0x40, output.as_os_str().as_encoded_bytes());
-    write_artifact(path, &bytes, output_transaction)
-        .with_context(|| format!("cannot write -dependency_info {}", path.display()))
 }
 
 /// Complete the signature and write whatever of the image `emit` did not

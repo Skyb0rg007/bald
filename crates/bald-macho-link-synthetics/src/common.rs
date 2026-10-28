@@ -10,13 +10,14 @@ use rustc_hash::FxHashSet;
 pub struct Definition {
     pub size: u64,
     pub align: u32,
-    /// A merged common is private only when every copy is private.
+    /// Visibility of the selected (largest, then latest) common.
     pub private: bool,
-    /// First declaring object, for ld64's per-object common allocation order.
+    /// Object supplying the selected common definition.
     pub object: usize,
 }
 
 pub struct Symbol {
+    pub object: usize,
     pub name: NameId,
     pub address: u64,
     pub section: u8,

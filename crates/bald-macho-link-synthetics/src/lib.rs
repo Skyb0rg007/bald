@@ -65,11 +65,11 @@ pub struct SyntheticSections {
     pub stubs: Option<OutputSectionId>,
     pub got: Option<OutputSectionId>,
     pub common: Option<OutputSectionId>,
-    pub common_layout: Vec<(NameId, u64, bool)>,
+    pub common_layout: Vec<(NameId, u64, bool, usize)>,
 }
 
 /// The `__common` section, and each common symbol's offset in it.
-type CommonSection = (Option<OutputSectionId>, Vec<(NameId, u64, bool)>);
+type CommonSection = (Option<OutputSectionId>, Vec<(NameId, u64, bool, usize)>);
 
 fn section(segname: &str, sectname: &str, flags: u32, align_pow2: u32, size: u64) -> OutSec {
     OutSec {
@@ -382,14 +382,14 @@ fn add_common(
             size: symbol_size,
             align: align_pow2,
             private,
-            ..
+            object,
         } = commons[&name];
         max_align = max_align.max(align_pow2);
         let alignment = 1u64
             .checked_shl(align_pow2)
             .context("Mach-O common-symbol alignment exponent is too large")?;
         size = checked_align_up(size, alignment, "common section size")?;
-        layout.push((name, size, private));
+        layout.push((name, size, private, object));
         size = size
             .checked_add(symbol_size)
             .context("Mach-O common section exceeds u64")?;
@@ -407,7 +407,7 @@ fn add_common(
             .checked_add(size)
             .context("Mach-O common section exceeds u64")?;
         existing.align_pow2 = existing.align_pow2.max(max_align);
-        for (_, offset, _) in &mut layout {
+        for (_, offset, _, _) in &mut layout {
             *offset += base;
         }
         return Ok((Some(OutputSectionId::from_usize_unchecked(index)), layout));
