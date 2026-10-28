@@ -1,8 +1,6 @@
 //! Which provider each name with several takes, as the archive-extraction
 //! drain chooses them, and where GNU ld's scan may have chosen another.
 
-pub mod map_walk;
-
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -37,7 +35,7 @@ pub struct Chosen<'link> {
     /// The owner will discard a conflicted speculative selection and replay
     /// it in order. Other drain callers still receive a complete selection.
     pub restart_on_conflict: bool,
-    pub map_walk: map_walk::MapWalk,
+    pub map_walk: bald_resolve_map_walk::MapWalk,
     pub group_passes: bald_resolve_group_passes::tracking::GroupTracking<'link>,
     weak_definers: FxHashMap<usize, usize>,
     weak_pairs: Vec<(usize, usize)>,
@@ -179,7 +177,7 @@ impl FirstSweep {
     }
 }
 
-impl Chosen<'_> {
+impl<'tracking> Chosen<'tracking> {
     /// Drain in GNU ld's scan order, so that the first reference to choose
     /// a provider is the one its scan meets first.
     pub fn in_scan_order(lazy: &LazyTable, inputs: usize) -> Self {
@@ -187,6 +185,30 @@ impl Chosen<'_> {
             visits: Some((0..inputs).map(|input| lazy.order().read(input)).collect()),
             ..Self::default()
         }
+    }
+
+    pub fn in_scan_order_seeded<T, R>(
+        keys: &'tracking bald_input_name::NameHashKeys,
+        files: &[T],
+        lazy: &bald_resolve_lazy_table::LazyTable,
+        roots: &[bald_script_name::Name],
+        rename: &R,
+        seeds: &[bald_resolve_extract_seeds::FileSeed<'_, '_>],
+    ) -> Self
+    where
+        T: bald_resolve_extract_types::ExtractionInput<'tracking>,
+        R: Fn(&[u8]) -> Option<&'tracking [u8]> + Sync,
+    {
+        let mut chosen = Self::in_scan_order(lazy, files.len());
+        chosen.map_walk.track_commons(keys, files, lazy, rename);
+        chosen.map_walk.track_weak(
+            lazy,
+            seeds.iter().enumerate().map(|(index, seed)| {
+                (index, seed.weak_undefined.as_slice(), seed.queue.as_slice())
+            }),
+        );
+        chosen.group_passes.seed(files, lazy, roots, keys, rename);
+        chosen
     }
 
     /// Note that the regular input at `file` defines `entry`'s name

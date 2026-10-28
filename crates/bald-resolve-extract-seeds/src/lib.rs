@@ -57,7 +57,7 @@ impl<'table> DefinitionSeed<'table> {
 pub struct FileSeed<'link, 'table> {
     pub definitions: Vec<DefinitionSeed<'table>>,
     pub weak_undefined: Vec<EntryRef<'table>>,
-    /// Collect weak-undefined state only for LLD links with DSOs.
+    /// GNU archive-map history, or LLD weak preservation for DSO references.
     pub track_weak: bool,
     pub queue: Vec<QueueEntry<'table>>,
     /// Lockstep with `queue`, and populated only under --why-extract.
@@ -104,8 +104,8 @@ where
     R: Fn(&[u8]) -> Option<&'link [u8]> + Sync,
 {
     let lld = lazy.order().is_lld();
-    let track_weak = lld
-        && files
+    let track_weak = !lld
+        || files
             .iter()
             .any(|file| matches!(file.extraction_view(), ExtractionView::Dso(_)));
     let mut seeds: Vec<_> = files
@@ -210,7 +210,7 @@ where
             seed
         })
         .collect();
-    if track_weak {
+    if lld && track_weak {
         let weak: rustc_hash::FxHashSet<_> = seeds
             .iter()
             .flat_map(|seed| seed.weak_undefined.iter().map(|entry| entry.key()))
@@ -546,8 +546,8 @@ fn record_object_hit<'link, 'table, const SPARC: bool>(
             if want_why {
                 seed.names.push(name);
             }
-        } else if seed.track_weak && file_index < target.as_match(lazy).member.index() {
-            seed.weak_undefined.push(target);
+        } else {
+            weak_reference(lazy, file_index, target, seed);
         }
     } else if symbol.is_common() {
         common(lazy, file_index, target, name, want_why, seed);
@@ -558,6 +558,23 @@ fn record_object_hit<'link, 'table, const SPARC: bool>(
             REAL_DEF
         };
         define(lazy, file_index, target, state, seed);
+    }
+}
+
+fn weak_reference<'table>(
+    lazy: &LazyTable,
+    file: usize,
+    target: EntryRef<'table>,
+    seed: &mut FileSeed<'_, 'table>,
+) {
+    if seed.track_weak
+        && if lazy.order().is_lld() {
+            file < target.as_match(lazy).member.index()
+        } else {
+            target.state_and_members(lazy).2.is_some()
+        }
+    {
+        seed.weak_undefined.push(target);
     }
 }
 
@@ -671,9 +688,8 @@ fn collect_summary_seed<'link, 'table, R>(
             LazySym::WeakUndef(name) => {
                 if seed.track_weak
                     && let Some(target) = lazy.entry(meta.h, meta.c, name.len())
-                    && file_index < target.as_match(lazy).member.index()
                 {
-                    seed.weak_undefined.push(target);
+                    weak_reference(lazy, file_index, target, seed);
                 }
                 continue;
             }

@@ -7,6 +7,55 @@ from correctness_completion_support import Audit
 
 
 class Archives(Audit):
+    def test_f532_member_weak_history_and_forced_roots(self):
+        main = self.obj('history-main', '.globl _start\n.weak s2\n_start: lea s2(%rip),%rax\n'
+                        'mov $99,%edi\ntest %rax,%rax\njz done\nmov (%rax),%edi\ndone: mov $60,%eax\nsyscall\n')
+        root = self.obj('history-root', '.data\n.quad s0,s1\n')
+        provider = self.obj('history-provider', '.data\n.globl s2\ns2: .quad 11\n')
+        common = self.obj('history-common', '.data\n.globl s1\ns1: .quad 22\n.comm s2,8,8\n')
+        for strong, forced in [(False, False), (True, False), (False, True)]:
+            first = self.obj('history-first', '.data\n.globl s0\ns0: .quad 7\n' +
+                             ('' if strong else '.weak s2\n') + '.quad s2\n')
+            archive = self.root / 'history.a'
+            archive.unlink(missing_ok=True)
+            self.checked(['ar', 'rcs', archive, first, provider, common])
+            for flavor in ['bald', 'ld.lld']:
+                expected = None
+                for reference in [True, False]:
+                    result, image = self.link(flavor, [root, archive, main], ['-u', 's2'] if forced else [], reference=reference)
+                    self.assertEqual(result.returncode, 0, (strong, forced, flavor, result.stderr))
+                    value = self.tool([image]).returncode
+                    if reference:
+                        expected = value
+                    self.assertEqual(value, expected, (strong, forced, flavor))
+                    if flavor == 'bald':
+                        self.assertEqual(value, 11 if strong or forced else 0)
+
+    def test_f532_archive_map_does_not_revisit_weak_undefined_entry_for_common(self):
+        main = self.obj('map-main', '.globl _start\n.weak s2\n_start: lea s2(%rip),%rax\n'
+                        'mov $99,%edi\ntest %rax,%rax\njz done\nmov (%rax),%edi\ndone: mov $60,%eax\nsyscall\n')
+        root = self.obj('map-root', '.data\n.quad s1\n')
+        provider = self.obj('map-provider', '.data\n.globl s2\ns2: .quad 11\n')
+        common = self.obj('map-common', '.data\n.globl s1\ns1: .quad 22\n.comm s2,8,8\n')
+        for reverse in [False, True]:
+            archive = self.root / 'map.a'
+            archive.unlink(missing_ok=True)
+            self.checked(['ar', 'rcs', archive, *([common, provider] if reverse else [provider, common])])
+            for early in ['none', 'weak', 'strong']:
+                before = self.obj('map-before', '.data\n' + ('.weak s2\n' if early == 'weak' else '') + '.quad s2\n')
+                inputs = [root, *([] if early == 'none' else [before]), archive, main]
+                for flavor in ['bald', 'ld.lld']:
+                    expected = None
+                    for reference in [True, False]:
+                        result, image = self.link(flavor, inputs, reference=reference)
+                        self.assertEqual(result.returncode, 0, (reverse, early, flavor, result.stderr))
+                        value = self.tool([image]).returncode
+                        if reference:
+                            expected = value
+                        self.assertEqual(value, expected, (reverse, early, flavor))
+                        if flavor == 'bald':
+                            self.assertEqual(value, 0 if early == 'weak' and not reverse else 11)
+
     def test_f530_regular_strong_definition_blocks_unread_common_upgrade(self):
         start = self.obj('start', '.globl _start\n_start: mov s0(%rip),%edi\nmov $60,%eax\nsyscall\n')
         common = self.obj('common', '.comm s0,8,8\n')

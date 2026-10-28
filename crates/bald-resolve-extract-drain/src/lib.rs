@@ -404,6 +404,9 @@ where
             visits[extracted] = visit;
         }
         if let Some((symbols, metadata, entries)) = members(extracted) {
+            chosen
+                .map_walk
+                .extracted(extracted, visit, symbols, entries);
             chosen.group_passes.extracted(
                 lazy,
                 (extracted, visit),

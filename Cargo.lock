@@ -12680,6 +12680,7 @@ dependencies = [
  "bald-resolve-extract-types",
  "bald-resolve-extract-worklist",
  "bald-resolve-lazy-table",
+ "bald-resolve-map-walk",
  "bald-resolve-queries",
  "bald-resolve-types",
  "bald-script-name",
@@ -12695,10 +12696,13 @@ dependencies = [
  "bald-input-types",
  "bald-rayon",
  "bald-resolve-extract-queue",
+ "bald-resolve-extract-seeds",
  "bald-resolve-extract-types",
  "bald-resolve-group-passes",
  "bald-resolve-lazy-table",
+ "bald-resolve-map-walk",
  "bald-resolve-scan-order",
+ "bald-script-name",
  "rustc-hash",
 ]
 
@@ -12926,6 +12930,20 @@ dependencies = [
  "bald-resolve-scan-order",
  "bald-resolve-types",
  "hashbrown 0.15.5",
+ "rustc-hash",
+]
+
+[[package]]
+name = "bald-resolve-map-walk"
+version = "1.0.0"
+dependencies = [
+ "bald-input-name",
+ "bald-input-types",
+ "bald-rayon",
+ "bald-resolve-extract-queue",
+ "bald-resolve-extract-types",
+ "bald-resolve-lazy-table",
+ "bald-resolve-scan-order",
  "rustc-hash",
 ]
 

@@ -11,7 +11,9 @@ use bald_resolve_extract_members::{MemberResolver, ResolvedMembers, resolve_lazy
 use bald_resolve_extract_queue::{Cause, QueueEntry};
 use bald_resolve_extract_seeds::shadows::{DsoShadows, dso_shadows};
 use bald_resolve_extract_seeds::{FileSeed, collect_eager_seeds};
-use bald_resolve_extract_types::{ExtractionInput, ExtractionView, WhyExtract, WhyReferrer};
+use bald_resolve_extract_types::{
+    ExtractionInput, ExtractionView, WhyExtract, WhyReferrer, eager_inputs,
+};
 use bald_resolve_extract_worklist::{
     HeldReferences, Worklist, apply_definitions, drop_defined_command_line_seeds,
     hold_as_needed_libraries, initial_choice, keeps_seed, queue_file_seeds, read_definitions,
@@ -335,12 +337,14 @@ pub(super) fn select_live_inputs<'link, T: ExtractionInput<'link>>(
             .iter()
             .any(|seed| seed.as_needed && !seed.codegen_shadows.is_empty());
     let ordered_gnu = || {
-        let mut chosen = Chosen::in_scan_order(&lazy, files.len());
-        chosen.map_walk.track_commons(name_hash_keys, files, &lazy);
-        chosen
-            .group_passes
-            .seed(files, &lazy, undefined, name_hash_keys, &rename);
-        chosen
+        Chosen::in_scan_order_seeded(
+            name_hash_keys,
+            files,
+            &lazy,
+            undefined,
+            &rename,
+            &file_seeds,
+        )
     };
     let direct_gnu = !ld_lld
         && lazy.is_partitioned()
@@ -384,13 +388,6 @@ pub(super) fn select_live_inputs<'link, T: ExtractionInput<'link>>(
     extract(&link, &lazy, eager_inputs(files), &mut chosen, why)
 }
 /// Every input but the archive members, which start out not live.
-fn eager_inputs<'link, T: ExtractionInput<'link>>(files: &[T]) -> Vec<bool> {
-    let member = |view| matches!(view, ExtractionView::Summary { lazy: true, .. });
-    files
-        .iter()
-        .map(|file| !member(file.extraction_view()))
-        .collect()
-}
 /// What extraction reads besides the table.
 struct Link<'a, 'link, 'table, T, R> {
     storage: &'link bald_input_storage::LinkStorage,
@@ -457,6 +454,7 @@ where
         &mut worklist,
     );
     let command_line_seeds = worklist.queue.len();
+    chosen.map_walk.strong_roots(&worklist.queue);
     let mut scan = (*scan).clone();
     for (file, seed) in file_seeds.iter().enumerate() {
         for &entry in &seed.strong_shadows {
