@@ -12967,6 +12967,7 @@ version = "1.0.0"
 dependencies = [
  "bald-input-name",
  "bald-input-storage",
+ "bald-input-types",
  "bald-resolve-types",
 ]
 
