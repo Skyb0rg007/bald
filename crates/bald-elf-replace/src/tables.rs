@@ -5,7 +5,7 @@ use crate::apply::Applied;
 use bald_elf_replace_elf::{Rela, Segment, Writes};
 use bald_elf_replace_image::Image;
 use bald_elf_replace_object::Object;
-use bald_elf_replace_plan::{Old, Plan, Spans};
+use bald_elf_replace_plan::{Old, Plan, replaced};
 use bald_elf_replace_reloc::Context;
 use bald_elf_replace_state::{Area, State};
 use bald_elf_types::{
@@ -32,7 +32,7 @@ pub fn rewrite(
     applied: &Applied,
     writes: &mut Writes,
 ) -> Result<Tables, String> {
-    let code = Spans::replaced(objects, true);
+    let code = replaced(objects, true);
     let old_code = |address: u64| code.contains(address);
     // crtbegin may still register this original copy directly. Empty stale
     // ranges there too, while preserving its section for strip/objcopy.
@@ -204,7 +204,7 @@ fn rela_dyn(
         return Err("the image has no .rela.dyn for new dynamic relocations".into());
     };
     let dynamic = image.dynamic.as_ref().ok_or("the image has no .dynamic")?;
-    let old = Spans::replaced(objects, false);
+    let old = replaced(objects, false);
     let in_old = |address: u64| old.contains(address);
     let mut records: Vec<Rela> = current.into_iter().filter(|r| !in_old(r.offset)).collect();
     records.extend_from_slice(&applied.dynamic);
