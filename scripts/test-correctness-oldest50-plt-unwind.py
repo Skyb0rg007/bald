@@ -185,13 +185,13 @@ class PltUnwind(Audit):
         user,library,base=self.inputs(64)
         script=self.root/'prefix.ld'
         for prefix in [8,16,8]:
-            script.write_text(f'SECTIONS {{ .eh_frame : {{ . += {prefix}; *(.eh_frame) }} }} INSERT AFTER .text;')
+            script.write_text(f'SECTIONS {{ .text 0x400000 + SIZEOF_HEADERS : {{ *(.text) }} .plt ALIGN(16) : {{ *(.plt) }} .eh_frame ALIGN(8) : {{ . += {prefix}; *(.eh_frame) }} . = ALIGN(4096); .data : {{ *(.data) }} .got : {{ *(.got) *(.got.plt) }} .dynamic : {{ *(.dynamic) }} }}')
             flags=base+['-T',script]
             for reference in self.references():
-                image=Elf(self.good('bald',[user,library],flags,reference,output='ref'if reference else'out'));self.assertTrue(self.plt_frames(image)[0][2])
+                image=Elf(self.good('bald',[user,library],flags,reference,output='ref'if reference else'out'));self.assertNotEqual(image.sections['.eh_frame'][1],8);self.assertTrue(self.plt_frames(image)[0][2])
             self.replay('bald',[user,library],flags)
         for code_prefix in [0,16]:
-            script.write_text(f'SECTIONS {{ .code : {{ . += {code_prefix}; plt_begin = .; *(.plt) plt_end = .; }} .eh_frame : {{ . += 16; *(.eh_frame) }} }} INSERT AFTER .text;')
+            script.write_text(f'SECTIONS {{ .text 0x400000 + SIZEOF_HEADERS : {{ *(.text) }} .code ALIGN(16) : {{ . += {code_prefix}; plt_begin = .; *(.plt) plt_end = .; }} .eh_frame ALIGN(8) : {{ . += 16; *(.eh_frame) }} . = ALIGN(4096); .data : {{ *(.data) }} .got : {{ *(.got) *(.got.plt) }} .dynamic : {{ *(.dynamic) }} }}')
             flags=base+['-T',script]
             for reference in self.references():
                 image=Elf(self.good('bald',[user,library],flags,reference,output='ref'if reference else'out'))
