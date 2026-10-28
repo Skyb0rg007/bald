@@ -138,7 +138,7 @@ printf("%ld %ld %ld %ld %d %ld %ld\\n",val(p),val(q),val(a),val(b),f?f():-2,val(
                         facts = self.compare(mode, keep)
                         if kind == 'default' and mode == 'bald' and keep:
                             self.assertEqual(facts[3], b'9 9 6 6 9 0 0\n')
-                            self.assertIn('V1', facts[1]);self.assertIn('V1', facts[2]['libversion.so'])
+                            self.assertIn('V1', facts[1]);self.assertNotIn('libversion.so', facts[2])
                             self.assertEqual(facts[0]['V1'], (0, 'OBJECT', 'GLOBAL', 'DEFAULT', 'ABS', 'V1'))
 
     def test_explicit_export_and_version_script_precedence(self):
@@ -152,7 +152,10 @@ printf("%ld %ld %ld %ld %d %ld %ld\\n",val(p),val(q),val(a),val(b),f?f():-2,val(
         for declaration in ['.globl provided', '.weak provided', '.globl V1', '.globl provider_get']:
             obj = self.obj('declaration', declaration + '\n.section .note.GNU-stack,"",@progbits\n')
             for mode in ['bald', 'ld.lld']:
-                with self.subTest(declaration=declaration, mode=mode):self.compare(mode, extra=[obj])
+                with self.subTest(declaration=declaration, mode=mode):
+                    facts = self.compare(mode, extra=[obj])
+                    if declaration == '.globl provider_get':
+                        self.assertIn('V1', facts[2]['libversion.so'])
         for mode in ['bald', 'ld.lld']:
             self.compare(mode, flags=['-Wl,-u,provided'])
             self.compare(mode, flags=['-Wl,--defsym,V1=99'])
