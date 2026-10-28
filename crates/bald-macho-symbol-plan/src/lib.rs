@@ -191,6 +191,8 @@ fn defined_symbols(
 
 // Linker-discarded metadata and ld64's temporary literal labels never define
 // a link-visible name, even when the input gives the nlist N_EXT.
+#[cold]
+#[inline(never)]
 fn ignored_label(object: &MachoObject<'_>, index: usize) -> bool {
     let section = &object.sections[object.sym_sect[index].index()];
     if section.segname == "__LLVM" {

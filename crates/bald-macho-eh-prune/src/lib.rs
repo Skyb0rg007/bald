@@ -278,6 +278,18 @@ pub fn validate_personalities(object: &MachoObject<'_>) -> anyhow::Result<()> {
         .iter()
         .filter(|s| s.sectname == "__eh_frame")
     {
+        if !section.relocs.iter().any(|r| {
+            if object.cputype == CPU_TYPE_X86_64 {
+                matches!(
+                    r.r_type(),
+                    bald_macho_types::X86_64_RELOC_GOT | bald_macho_types::X86_64_RELOC_GOT_LOAD
+                )
+            } else {
+                r.r_type() == bald_macho_types::ARM64_RELOC_POINTER_TO_GOT
+            }
+        }) {
+            continue;
+        }
         for entry in bald_eh_frame_read::records(object.section_bytes(section)) {
             let Ok(bald_eh_frame_read::Entry::Record(record)) = entry else {
                 continue;

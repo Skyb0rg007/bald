@@ -13,9 +13,11 @@ pub fn fold_literals(objects: &[MachoObject<'_>]) -> Folds {
     // Objective-C names, for example, must stay in their metadata section.
     let mut namespaces: FxHashMap<(&str, &str), FxHashMap<&[u8], AtomId>> = FxHashMap::default();
     let mut folds = Folds::default();
+    let mut cfstrings = false;
     for (oi, obj) in objects.iter().enumerate() {
         let mut start = 0;
         while let Some(section) = obj.sections.get(start) {
+            cfstrings |= section.sectname == "__cfstring";
             if section.sect_type() != 0x2 || section.size == 0 {
                 start += 1;
                 continue;
@@ -29,7 +31,9 @@ pub fn fold_literals(objects: &[MachoObject<'_>]) -> Folds {
             start += fold_run(obj, oi, start, seen, &mut folds);
         }
     }
-    fold_cfstrings(objects, &mut folds);
+    if cfstrings {
+        fold_cfstrings(objects, &mut folds);
+    }
     folds
 }
 
