@@ -1,17 +1,9 @@
 use bald_fast_relink_plan::CacheRenamePlan;
-use bald_fast_relink_plan::input::FileCheck;
+use bald_fast_relink_plan::input::{FileCheck, InputManifest};
 use bald_input_cache_format::Loaded;
 use bald_input_cache_notes::{CacheNotesCursor, DecodedCacheNotes};
 use std::borrow::Cow;
 use std::path::Path;
-
-pub(crate) struct InputManifest<'link> {
-    pub files: Vec<FileCheck<'link>>,
-    pub misses: Vec<Cow<'link, str>>,
-    /// The warnings the cached link gave that a relink repeats, in order.
-    pub warnings: Vec<&'link str>,
-    pub rename: Option<CacheRenamePlan>,
-}
 
 pub(crate) fn decode<'arg: 'link, 'link>(
     loaded: &Loaded<'link>,

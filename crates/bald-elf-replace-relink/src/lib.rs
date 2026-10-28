@@ -77,19 +77,24 @@ pub fn prepare(
     verdict: &FastVerdict,
 ) -> Result<Attempt, Option<String>> {
     let elf = args.elf;
-    let FastVerdict::Full(miss) = verdict else {
-        return Err(None);
-    };
     if !elf.linking.incremental {
         return Err(None);
     }
-    if !matches!(
-        miss,
-        FastRelinkMiss::PatchProofFailed
-            | FastRelinkMiss::InspectionBytePolicy { .. }
-            | FastRelinkMiss::InspectionFilePolicy { .. }
-            | FastRelinkMiss::ResizeCountPolicy { .. }
-    ) {
+    // Read before this link's record replaces it.
+    let previous = bald_elf_replace_churn::exchange(context.cache_read());
+    let FastVerdict::Full(miss) = verdict else {
+        return Err(None);
+    };
+    let churned = matches!(miss, FastRelinkMiss::CommandChanged);
+    if !churned
+        && !matches!(
+            miss,
+            FastRelinkMiss::PatchProofFailed
+                | FastRelinkMiss::InspectionBytePolicy { .. }
+                | FastRelinkMiss::InspectionFilePolicy { .. }
+                | FastRelinkMiss::ResizeCountPolicy { .. }
+        )
+    {
         return Err(Some(format!("the relink needs a full link ({miss:?})")));
     }
     if !matches!(elf.output_kind, OutputKind::Executable | OutputKind::Pie)
@@ -102,20 +107,42 @@ pub fn prepare(
             "its output kind, script, map or ICF is not re-placed".into(),
         ));
     }
+    let attempt = |changes| Attempt {
+        changes,
+        gc: elf.layout.gc_sections,
+        relax: elf.optimization.relax,
+        miss: *miss,
+        stats: args.common.stats,
+    };
+    if churned {
+        // A dependency file would list the cached link's inputs.
+        if args.common.dependency_file.is_some() {
+            return Err(Some("a dependency file needs a full link".into()));
+        }
+        return bald_elf_replace_churn::churned(
+            context.cache_read(),
+            previous,
+            &args.common.inputs,
+        )
+        .map(attempt)
+        .map_err(|reason| Some(format!("the relink needs a full link: {reason}")));
+    }
     match bald_fast_relink_probe::cached_foreign_relink(
         context.cache_read(),
         &args.common.inputs,
         None,
     ) {
-        ForeignVerdict::Changed(changes) => Ok(Attempt {
-            changes,
-            gc: elf.layout.gc_sections,
-            relax: elf.optimization.relax,
-            miss: *miss,
-            stats: args.common.stats,
-        }),
+        ForeignVerdict::Changed(changes) => Ok(attempt(changes)),
         ForeignVerdict::Full(miss) => Err(Some(format!("its changed inputs: {miss:?}"))),
         ForeignVerdict::Null(_) => Err(None),
+    }
+}
+
+/// Commit the cache for `changes`, whose output the patch rewrote at `dirty`.
+fn commit(cache: CacheCommit<'_>, changes: &ForeignChanges, dirty: &[std::ops::Range<usize>]) {
+    match &changes.churn {
+        Some(churn) => bald_elf_replace_churn::commit(cache, changes, churn, dirty),
+        None => bald_fast_relink_commit::commit_foreign(cache, changes, dirty),
     }
 }
 
@@ -141,12 +168,13 @@ pub fn run(
     // patch reads it before it writes anything.
     let map = unsafe { memmap2::Mmap::map(&file) }.map_err(|_| "the output cannot be mapped")?;
     let image: &[u8] = &map;
-    let (inputs, verified) = bald_elf_replace_old::changed_objects(loaded, image, state.as_ref(), &attempt.changes)?;
+    let (inputs, verified) =
+        bald_elf_replace_old::changed_objects(loaded, image, state.as_ref(), &attempt.changes)?;
     timer.phase("replace-inputs");
     if inputs.is_empty() {
         // The changed inputs hold the objects the image has: it stays.
         drop(map);
-        bald_fast_relink_commit::commit_foreign(cache, &attempt.changes, &[]);
+        commit(cache, &attempt.changes, &[]);
         if let Some(mut state) = state {
             remember(&mut state, verified);
             save_state(cache_path, &state);
@@ -239,7 +267,7 @@ pub fn run(
         return Err("the patched output could not be written".into());
     }
     timer.phase("replace-write");
-    bald_fast_relink_commit::commit_foreign(cache, &attempt.changes, &dirty);
+    commit(cache, &attempt.changes, &dirty);
     let mut state = patched.state;
     remember(&mut state, verified);
     save_state(cache_path, &state);

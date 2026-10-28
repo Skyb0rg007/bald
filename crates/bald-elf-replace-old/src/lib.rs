@@ -299,12 +299,32 @@ pub fn changed_objects<'a>(
             .map(|o| (o.key.as_str(), o))
             .collect();
     let hash = bald_input_fingerprint::probe_hash;
+    // A codegen unit rustc stopped making defines nothing now; one it
+    // started making is a new object.
+    let (added, units_removed) = match &changes.churn {
+        Some(churn) => (churn.added.as_slice(), churn.removed.as_slice()),
+        None => (&[][..], &[][..]),
+    };
+    for path in units_removed {
+        let key = stable(path);
+        let old = match state.and_then(|s| from_state(s, &key)) {
+            Some(old) => old,
+            None => from_cache(loaded, &image, state, path, None)?,
+        };
+        found.push(Input {
+            key,
+            hash: 0,
+            data: bald_elf_replace_object::empty(),
+            old: changed(old),
+        });
+    }
     for input in &changes.files {
         let bytes: &'a [u8] = input.data;
         if !bytes.starts_with(b"!<arch>\n") {
             let key = stable(&input.cache_path);
             let old = match state.and_then(|s| from_state(s, &key)) {
                 Some(old) => changed(old),
+                None if added.contains(&input.cache_path) => Old::default(),
                 None => from_cache(loaded, &image, state, &input.cache_path, None)?,
             };
             found.push(Input {

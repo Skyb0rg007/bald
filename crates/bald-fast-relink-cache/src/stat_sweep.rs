@@ -1,5 +1,4 @@
-use crate::manifest::InputManifest;
-use bald_fast_relink_plan::input::{Candidate, CandidateKind, FileCheck};
+use bald_fast_relink_plan::input::{Candidate, CandidateKind, FileCheck, InputManifest};
 use bald_input_cache_io::stat_id;
 use bald_input_name::{MetadataIdentity, note_time};
 

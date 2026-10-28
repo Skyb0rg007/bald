@@ -558,7 +558,7 @@ fn run(
                 parsed.relink_ignored_args.iter(),
                 exe_arg_identity,
                 parsed.elf.dynamic.aux_hash,
-                pe_or_macho,
+                pe_or_macho || parsed.elf.linking.incremental,
             )
         } else {
             bald_relink_args::ArgumentHashes::default()
@@ -579,7 +579,13 @@ fn run(
         ) {
             [hashes.strict, hashes.strict, 0]
         } else {
-            [hashes.strict, hashes.rename, 0]
+            // An --incremental re-place adds and drops rustc's codegen units.
+            let churn = if parsed.elf.linking.incremental {
+                hashes.churn
+            } else {
+                0
+            };
+            [hashes.strict, hashes.rename, churn]
         };
         let cache_session = if input_format != InputFormat::Coff || parsed.elf.linking.incremental {
             bald_input_cache_state::open_for_output(

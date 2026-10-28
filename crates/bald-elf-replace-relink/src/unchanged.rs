@@ -8,6 +8,7 @@ use bald_elf_replace_state::State;
 use bald_elf_types::{SHN_UNDEF, SHT_SYMTAB, STB_LOCAL};
 use bald_fast_relink_plan::ForeignChanges;
 use bald_input_cache_format::Loaded;
+use bald_input_cache_notes::DecodedCacheNotes;
 use rayon::prelude::*;
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::cell::OnceCell;
@@ -89,12 +90,21 @@ impl<'l, 'c> Shelf<'l, 'c> {
     /// The unchanged input files the cache records, mapped.
     fn maps(&self) -> &[(String, Option<memmap2::Mmap>)] {
         self.maps.get_or_init(|| {
-            let changed: FxHashSet<&str> = (self.changes.files.iter())
+            let mut changed: FxHashSet<&str> = (self.changes.files.iter())
                 .map(|input| input.cache_path.as_str())
                 .collect();
+            changed.extend(
+                (self.changes.churn.iter()).flat_map(|c| c.removed.iter().map(String::as_str)),
+            );
+            // The cache keeps the records of codegen units a relink dropped:
+            // the link's inputs are the ones its manifest notes.
+            let noted: Option<FxHashSet<&str>> =
+                DecodedCacheNotes::decode(self.loaded.notes, self.loaded.notes_off)
+                    .map(|notes| notes.into_notes().map(|note| note.path).collect());
             let mut paths: Vec<String> = (self.loaded.index.keys())
                 .filter_map(|key| std::str::from_utf8(key).ok())
                 .filter(|key| !key.ends_with(')') && !changed.contains(key))
+                .filter(|key| noted.as_ref().is_none_or(|noted| noted.contains(key)))
                 .map(str::to_owned)
                 .collect();
             paths.sort_unstable();

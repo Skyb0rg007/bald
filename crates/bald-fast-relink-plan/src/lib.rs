@@ -179,6 +179,34 @@ pub struct CacheRenamePlan {
 pub struct ForeignChanges {
     pub cache: CacheUpdatePlan,
     pub files: Vec<ChangedInput>,
+    /// For a link whose command line differs from the cached one only in
+    /// rustc's codegen-unit objects, how its direct inputs differ.
+    pub churn: Option<Churn>,
+}
+
+impl ForeignChanges {
+    /// Changes to a link with the cached link's direct inputs.
+    pub fn new(cache: CacheUpdatePlan, files: Vec<ChangedInput>) -> Self {
+        Self {
+            cache,
+            files,
+            churn: None,
+        }
+    }
+}
+
+/// How a link's direct inputs differ from the cached link's, in rustc's
+/// codegen-unit objects alone. The cache's input manifest is rebuilt for
+/// the new set when the patch commits.
+pub struct Churn {
+    /// The direct inputs now, in order.
+    pub direct: Vec<String>,
+    /// The codegen units the cached link had that this one lacks, by the
+    /// paths the cache records.
+    pub removed: Vec<String>,
+    /// The codegen units the cached link lacked: changed inputs of `files`
+    /// the cache has no note of.
+    pub added: Vec<String>,
 }
 
 /// A format-specific early refusal before hashing a resized candidate.

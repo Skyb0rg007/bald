@@ -1,6 +1,16 @@
 //! One decoded source identity and its cache repair fields.
 use bald_input_name::{MetadataIdentity, NoteTime};
 use std::borrow::Cow;
+
+/// A cached link's inputs, as a relink proves them.
+pub struct InputManifest<'link> {
+    pub files: Vec<FileCheck<'link>>,
+    /// Paths the link looked for and did not find.
+    pub misses: Vec<Cow<'link, str>>,
+    /// The warnings the cached link gave that a relink repeats, in order.
+    pub warnings: Vec<&'link str>,
+    pub rename: Option<crate::CacheRenamePlan>,
+}
 /// One decoded input-note record. All strings borrow the process-lifetime
 /// cache mapping or the process-lifetime parsed argument storage.
 pub struct FileCheck<'link> {

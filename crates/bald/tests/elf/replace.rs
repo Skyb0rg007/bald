@@ -420,3 +420,87 @@ fn edited_archive_members_are_re_placed() {
     }
     let _ = run;
 }
+
+/// A binary crate's codegen units are direct inputs, renamed on every build
+/// (`crate-hash.unit.session.rcgu.o`): rustc adds a unit, then drops one,
+/// changing the command line, and each relink is re-placed.
+#[test]
+fn a_binary_crates_codegen_units_come_and_go() {
+    if !elf_x86_64_host() {
+        return;
+    }
+    let mut t = TestDir::new();
+    // The units a build has, by name and source, renamed for `session`.
+    let build = |t: &mut TestDir, session: &str, units: &[(&str, &str)]| {
+        let mut inputs = Vec::new();
+        for (unit, source) in units {
+            let object = t.obj(&format!("{unit}.c"), source, FLAGS);
+            let named = t.path(&format!("prog-0123456789abcdef.{unit}.{session}.rcgu.o"));
+            std::fs::rename(object, &named).unwrap();
+            inputs.push(named);
+        }
+        for stale in std::fs::read_dir(t.path("")).unwrap() {
+            let stale = stale.unwrap().path();
+            let name = stale.to_string_lossy().into_owned();
+            if name.ends_with(".rcgu.o") && !inputs.contains(&stale) {
+                std::fs::remove_file(stale).unwrap();
+            }
+        }
+        inputs
+    };
+    let main = "#include <stdio.h>\nint f(int);\nint g(int);\n\
+                int main(int c, char **v) { printf(\"%d %d\\n\", f(c), g(c)); return 0; }\n";
+    let inputs = build(
+        &mut t,
+        "aaaaaaa",
+        &[
+            ("main", main),
+            ("unita", "int f(int x) { return x * 5; }\n"),
+            ("unitb", "int g(int x) { return x + 7; }\n"),
+        ],
+    );
+    assert_eq!(route(&link(&t, &inputs, false).1), "full");
+    // `g` calls a function in a unit that is new.
+    let inputs = build(
+        &mut t,
+        "bbbbbbb",
+        &[
+            ("main", main),
+            ("unita", "int f(int x) { return x * 5; }\n"),
+            ("unitb", "int h(int);\nint g(int x) { return h(x) + 7; }\n"),
+            ("unitc", "int h(int x) { return x * x; }\n"),
+        ],
+    );
+    let (_, log) = link(&t, &inputs, false);
+    assert_runs_like_fresh(&t, &inputs, &log, "replace");
+    // `f` moves into another unit, and its own unit goes.
+    let inputs = build(
+        &mut t,
+        "ccccccc",
+        &[
+            ("main", main),
+            ("unitb", "int h(int);\nint g(int x) { return h(x) + 7; }\n"),
+            (
+                "unitc",
+                "int h(int x) { return x * x; }\nint f(int x) { return x * 6 + 1; }\n",
+            ),
+        ],
+    );
+    let (_, log) = link(&t, &inputs, false);
+    assert_runs_like_fresh(&t, &inputs, &log, "replace");
+    // The cache follows: a later rebuild renames every unit again.
+    let inputs = build(
+        &mut t,
+        "ddddddd",
+        &[
+            ("main", main),
+            ("unitb", "int h(int);\nint g(int x) { return h(x) + 9; }\n"),
+            (
+                "unitc",
+                "int h(int x) { return x * x; }\nint f(int x) { return x * 6 + 1; }\n",
+            ),
+        ],
+    );
+    let (_, log) = link(&t, &inputs, false);
+    assert_runs_like_fresh(&t, &inputs, &log, "replace");
+}

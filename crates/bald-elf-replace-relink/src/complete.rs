@@ -3,11 +3,11 @@
 //! a full link dropped it. And the globals the changed objects may stop
 //! defining, which nothing else uses.
 
-use bald_elf_replace_old::{from_cache, from_state, stable};
 use crate::unchanged::Shelf;
 use bald_elf_replace::Changed;
 use bald_elf_replace_image::Image;
 use bald_elf_replace_object::Object;
+use bald_elf_replace_old::{from_cache, from_state, stable};
 use bald_elf_replace_plan::Old;
 use bald_elf_replace_state::State;
 use bald_elf_types::{SHN_UNDEF, STB_LOCAL, STB_WEAK};
@@ -93,10 +93,7 @@ type Reached<'a> = (Vec<&'a [u8]>, Vec<(&'a [u8], bool)>);
 
 /// What each unchanged object defines, and the names its sections that
 /// define a `wanted` name use, and what those reach.
-fn reached<'a>(
-    changed: &'a [Changed<'_>],
-    wanted: &FxHashSet<&[u8]>,
-) -> Vec<Reached<'a>> {
+fn reached<'a>(changed: &'a [Changed<'_>], wanted: &FxHashSet<&[u8]>) -> Vec<Reached<'a>> {
     (changed.par_iter())
         .filter(|c| c.old.present.is_some())
         .map(|c| {

@@ -103,10 +103,7 @@ fn foreign_batches_seal_all_fields_before_committing_the_output_identity() {
         std::fs::write(&output, b"new output bytes").unwrap();
         commit_foreign(
             handles.commit(),
-            &ForeignChanges {
-                cache: CacheUpdatePlan::default(),
-                files,
-            },
+            &ForeignChanges::new(CacheUpdatePlan::default(), files),
             &[],
         );
         let next_storage = LinkStorage::new();

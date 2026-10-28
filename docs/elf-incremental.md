@@ -78,6 +78,15 @@ rather than written with zeros.
   members come and go between builds. A member that went is a changed
   object that now defines nothing; one that came is an unselected member.
   A function moving from one to the other keeps its address.
+* A binary crate's codegen units are direct inputs, so when rustc adds or
+  drops one the command line changes. Each link keeps a hash of its
+  arguments without them in `<cache>.elf-churn`, beside the hash the cache
+  records. When the cache's link left that file and only its codegen units
+  differ, the relink is re-placed: a unit that went is a changed object that
+  now defines nothing, one that came is a new object. The units must come
+  before every archive and library, as rustc passes them. The commit
+  rebuilds the cache's input manifest for the new set, and its records
+  follow the inputs rustc renamed.
 * With `--gc-sections`, the live sections are the ones reachable from the
   pinned globals' definitions, across all the objects the patch lays out.
   Unwind records and exception tables of live functions are live.

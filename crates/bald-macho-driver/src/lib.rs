@@ -180,7 +180,7 @@ fn link_inner(
                 }) =>
             {
                 let files = Vec::new();
-                let changes = bald_fast_relink_plan::ForeignChanges { cache: plan, files };
+                let changes = bald_fast_relink_plan::ForeignChanges::new(plan, files);
                 ForeignVerdict::Changed(changes)
             }
             verdict => verdict,

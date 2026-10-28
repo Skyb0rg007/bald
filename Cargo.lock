@@ -2060,6 +2060,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-elf-replace-churn"
+version = "1.0.0"
+dependencies = [
+ "bald-args-common",
+ "bald-fast-relink-cache",
+ "bald-fast-relink-commit",
+ "bald-fast-relink-plan",
+ "bald-fast-relink-probe",
+ "bald-input-cache-format",
+ "bald-input-cache-io",
+ "bald-input-cache-manifest",
+ "bald-input-cache-notes",
+ "bald-input-cache-state",
+ "bald-input-cache-store",
+ "bald-input-name",
+ "rustc-hash",
+]
+
+[[package]]
 name = "bald-elf-replace-debug"
 version = "1.0.0"
 dependencies = [
@@ -2150,6 +2169,7 @@ dependencies = [
  "bald-elf-archive-patch",
  "bald-elf-archive-units",
  "bald-elf-replace",
+ "bald-elf-replace-churn",
  "bald-elf-replace-elf",
  "bald-elf-replace-image",
  "bald-elf-replace-object",
@@ -2163,6 +2183,7 @@ dependencies = [
  "bald-input-cache-fingerprint",
  "bald-input-cache-format",
  "bald-input-cache-io",
+ "bald-input-cache-notes",
  "bald-input-cache-patch",
  "bald-input-cache-state",
  "bald-input-fingerprint",

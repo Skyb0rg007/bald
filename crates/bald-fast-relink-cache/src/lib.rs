@@ -8,6 +8,7 @@ mod inspect;
 mod manifest;
 mod stat_sweep;
 
+use bald_fast_relink_plan::input::{FileCheck, InputManifest};
 use bald_fast_relink_plan::{
     CacheUpdatePlan, ChangedInput, FastPatchPlan, FastRelinkMiss, FastVerdict, ForeignChanges,
     ForeignVerdict,
@@ -16,6 +17,7 @@ use bald_input_cache_format::Loaded;
 use bald_input_cache_io::{is_loaded_output, stat_path};
 use bald_input_cache_patch::{BuildIdDescriptor, PatchPlan};
 use bald_input_cache_state::{CacheRead, args_identity, output_digests};
+use bald_input_patch_bytes::InputBytes;
 use bald_performance_policy::fast_relink::PRODUCTION as FAST_RELINK_POLICY;
 
 /// Prove whether the existing output can be reused or incrementally patched.
@@ -96,38 +98,60 @@ pub fn foreign_relink<'arg>(
     current_direct_inputs: &dyn Fn() -> Vec<&'arg str>,
     fixed_macho_inputs: Option<&dyn bald_fast_relink_plan::ResizeProof>,
 ) -> ForeignVerdict {
-    // The patch keeps the changed inputs' bytes for the rest of the
-    // process, so they are mapped rather than copied.
-    let reads = inspect::Reads {
+    match prove(
+        cache,
+        current_direct_inputs,
+        foreign_reads(fixed_macho_inputs),
+        &foreign_input,
+    ) {
+        Err(miss) => ForeignVerdict::Full(miss),
+        Ok((cache, files)) if files.is_empty() => ForeignVerdict::Null(cache),
+        Ok((cache, files)) => ForeignVerdict::Changed(ForeignChanges::new(cache, files)),
+    }
+}
+
+/// [`foreign_relink`] for a link whose arguments the caller proved another
+/// way: the cached link's inputs are `manifest`, and only the output and
+/// input proofs run.
+pub fn foreign_relink_manifest(
+    cache: CacheRead<'_>,
+    manifest: InputManifest<'_>,
+) -> Result<(CacheUpdatePlan, Vec<ChangedInput>), FastRelinkMiss> {
+    let loaded = cache.loaded().ok_or(FastRelinkMiss::CacheUnavailable)?;
+    prove_inputs(cache, loaded, manifest, foreign_reads(None), &foreign_input)
+}
+
+/// The patch keeps the changed inputs' bytes for the rest of the process,
+/// so they are mapped rather than copied.
+fn foreign_reads(
+    fixed_macho_inputs: Option<&dyn bald_fast_relink_plan::ResizeProof>,
+) -> inspect::Reads<'_> {
+    inspect::Reads {
         limit: FAST_RELINK_POLICY.max_foreign_rehash_bytes(),
         map: true,
         requires_patch_entry: false,
         fixed_macho_inputs,
         max_files: FAST_RELINK_POLICY.max_foreign_patch_files(),
-    };
-    let proved = prove(
-        cache,
-        current_direct_inputs,
-        reads,
-        &|check, data, hash, mtime| {
-            Some(ChangedInput {
-                path: check.path.to_owned(),
-                cache_path: check.cache_path.to_owned(),
-                read_time: data.read_time(),
-                data: data.leak(),
-                content_hash: hash,
-                verified_time: mtime,
-                note_size_off: check.size_field_off,
-                note_mtime_off: check.mtime_field_off,
-                note_chash_off: check.chash_field_off,
-            })
-        },
-    );
-    match proved {
-        Err(miss) => ForeignVerdict::Full(miss),
-        Ok((cache, files)) if files.is_empty() => ForeignVerdict::Null(cache),
-        Ok((cache, files)) => ForeignVerdict::Changed(ForeignChanges { cache, files }),
     }
+}
+
+fn foreign_input(
+    check: &FileCheck<'_>,
+    data: InputBytes,
+    hash: u64,
+    mtime: Option<bald_input_name::NoteTime>,
+) -> Option<ChangedInput> {
+    Some(ChangedInput {
+        path: check.path.to_owned(),
+        cache_path: check.cache_path.to_owned(),
+        read_time: data.read_time(),
+        data: data.leak(),
+        content_hash: hash,
+        verified_time: mtime,
+        note_size_off: check.size_field_off,
+        note_mtime_off: check.mtime_field_off,
+        note_chash_off: check.chash_field_off,
+    })
 }
 
 /// The proof both verdicts share: the cache bookkeeping, and what `build`
@@ -145,7 +169,6 @@ fn prove<'arg, P: Send>(
             FastRelinkMiss::CacheDisabled
         });
     };
-    let output = cache.output_path().ok_or(FastRelinkMiss::CacheDisabled)?;
     let arguments = args_identity(cache).ok_or(FastRelinkMiss::CacheDisabled)?;
     let args_hash = arguments.args_hash();
     let rename_args_hash = arguments.rename_args_hash();
@@ -174,6 +197,18 @@ fn prove<'arg, P: Send>(
         current_direct_inputs,
     )
     .ok_or(FastRelinkMiss::ManifestRejected)?;
+    prove_inputs(cache, loaded, manifest, reads, build)
+}
+
+/// The output and input proofs, for the cached link's inputs `manifest`.
+fn prove_inputs<P: Send>(
+    cache: CacheRead<'_>,
+    loaded: &Loaded<'_>,
+    manifest: InputManifest<'_>,
+    reads: inspect::Reads,
+    build: &inspect::Build<'_, P>,
+) -> Result<(CacheUpdatePlan, Vec<P>), FastRelinkMiss> {
+    let output = cache.output_path().ok_or(FastRelinkMiss::CacheDisabled)?;
     if reads.requires_patch_entry
         && bald_elf_archive_patch::resize::rejects_before_output(
             loaded,
