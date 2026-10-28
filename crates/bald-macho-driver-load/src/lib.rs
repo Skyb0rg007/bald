@@ -71,9 +71,6 @@ pub fn load<'link>(
         target,
         diagnostics,
     )?;
-    // Apple ld orders auto-linked dylibs by path, after the explicit ones;
-    // imports bind to the first that exports them.
-    state.dylibs[explicit_dylibs..].sort_by(|a, b| a.0.cmp(&b.0));
     phase("parse");
     let entries = if request.shared || request.options.bundle || request.relocatable {
         Vec::new()
@@ -527,6 +524,8 @@ fn add_autolinked_libraries<'link>(
     let mut wanted = options(&state.objects, &state.archive_members);
     let skip = |name: &str| (request.options.ignore_auto_link_options.iter()).any(|n| n == name);
     let mut missing = Vec::new();
+    let first_dylib = state.dylibs.len();
+    let mut dylib_options = FxHashMap::default();
     while !wanted.is_empty() && !request.options.ignore_auto_link {
         let (objects, members) = (state.objects.len(), state.archive_members.len());
         for option in std::mem::take(&mut wanted) {
@@ -572,10 +571,16 @@ fn add_autolinked_libraries<'link>(
                 request.options.objc_load,
                 diagnostics,
             )?;
+            if matches!(&loaded, LoadedInput::Dylib(..)) {
+                dylib_options.insert(path, (!framework, name.to_owned()));
+            }
             add_loaded_input(state, loaded);
         }
         wanted = options(&state.objects[objects..], &state.archive_members[members..]);
     }
+    // LLD sorts the original option names, frameworks before libraries;
+    // the directory chosen by library search cannot change binding order.
+    state.dylibs[first_dylib..].sort_by(|a, b| dylib_options[&a.0].cmp(&dylib_options[&b.0]));
     Ok(missing)
 }
 

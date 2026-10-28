@@ -172,9 +172,9 @@ impl<'a> RelocContext<'a> {
             .filter(|name| self.imports.names.contains(name))
     }
 
-    /// A nonzero symbol displacement may address a different split atom.
-    /// One within the symbol's own atom, its end included (see
-    /// `within_own_atom`), resolves through that atom.
+    /// Only content-split C strings resolve an offset through another piece.
+    /// A normal symbol displacement remains relative to its selected atom,
+    /// even when it points outside that atom or its original input section.
     #[inline]
     fn symbol_plus(&self, oi: ObjectId, symbol: Option<SymbolId>, addend: i64) -> Option<u64> {
         if addend == 0 {
@@ -190,11 +190,18 @@ impl<'a> RelocContext<'a> {
         }
         let value = sym.n_value.wrapping_add_signed(addend);
         let section = &object.sections[object.sym_sect[symbol_id.index()].index()];
-        if bald_macho_reloc_target::liveness::within_own_atom(section, value) {
+        if section.sect_type() != bald_macho_types::S_CSTRING_LITERALS
+            || bald_macho_reloc_target::liveness::within_own_atom(section, value)
+        {
             return None;
         }
-        self.sections
-            .addr_in_object(self.out_secs, self.placements, oi, value)
+        self.sections.addr_in_input_section(
+            self.out_secs,
+            self.placements,
+            oi,
+            value,
+            section.input_section,
+        )
     }
 }
 
