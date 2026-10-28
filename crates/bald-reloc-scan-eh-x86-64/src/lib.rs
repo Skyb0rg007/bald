@@ -19,6 +19,7 @@ pub fn scan(
 ) -> Result<()> {
     let relas = cx.obj.relas_for(shndx)?;
     let mut dead = None;
+    let mut relative_fields = None;
     let first_global = (cx.obj.first_global as u64) << 32;
     for first in (0..relas.len()).step_by(16) {
         let end = (first + 16).min(relas.len());
@@ -80,7 +81,15 @@ pub fn scan(
                     }
                     _ => EhField::Other,
                 };
-                eh_frame_relocation(cx, shndx, relas, index, field, rtype_name, out)?;
+                eh_frame_relocation(
+                    cx,
+                    shndx,
+                    relas,
+                    index,
+                    (field, &mut relative_fields),
+                    rtype_name,
+                    out,
+                )?;
             }
         }
     }
