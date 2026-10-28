@@ -150,9 +150,9 @@ pub fn load_address(
     } else {
         (padding, section.align.max(1))
     };
-    if partial && (lld || at.is_none() && lma_region.is_none()) {
-        address
-    } else if in_overlay && !lld && overlay.interrupted {
+    if partial && (lld || at.is_none() && lma_region.is_none())
+        || in_overlay && !lld && overlay.interrupted
+    {
         address
     } else if in_overlay {
         overlay.continuation_lma(address, partial && !lld)
