@@ -16,7 +16,7 @@ use rayon::prelude::*;
 use rustc_hash::{FxHashMap, FxHashSet};
 
 /// The most objects a patch lays out.
-const MOST_OBJECTS: usize = 256;
+pub const MOST_OBJECTS: usize = 256;
 
 fn lossy(name: &[u8]) -> String {
     String::from_utf8_lossy(name).into_owned()
@@ -210,7 +210,10 @@ pub fn complete<'a>(
         // link (scripts/bench-replace-sessions.py measures where).
         if changed.len() + pulled.len() > MOST_OBJECTS {
             return Err(format!(
-                "the edit reaches more than {MOST_OBJECTS} objects, which a full link places sooner"
+                "the edit reaches more than {MOST_OBJECTS} objects ({} changed, {} more), \
+                 which a full link places sooner",
+                changed.len(),
+                pulled.len()
             ));
         }
         for index in pulled {
