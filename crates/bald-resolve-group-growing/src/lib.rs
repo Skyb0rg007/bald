@@ -8,8 +8,29 @@ use rayon::prelude::*;
 use rustc_hash::FxHashSet;
 use std::borrow::Cow;
 
-const SEEN: u8 = 1;
-const DEFINED: u8 = 2;
+pub const SEEN: u8 = 1;
+pub const DEFINED: u8 = 2;
+pub const WEAK_ONLY: u8 = 4;
+
+/// Eager-event kinds: 0 is strong undefined, 1 COMMON, 3 weak undefined.
+/// A COMMON after a weak reference does not grow GNU's undefined list;
+/// a strong reference does, even when the name was observed weakly first.
+#[inline]
+pub fn note_reference(flags: &mut u8, kind: u8) -> bool {
+    debug_assert!(matches!(kind, 0 | 1 | 3));
+    if *flags & DEFINED != 0 {
+        return false;
+    }
+    if kind == 3 {
+        if *flags & SEEN == 0 {
+            *flags |= SEEN | WEAK_ONLY;
+        }
+    } else if *flags & SEEN == 0 || kind == 0 && *flags & WEAK_ONLY != 0 {
+        *flags = (*flags | SEEN) & !WEAK_ONLY;
+        return true;
+    }
+    false
+}
 struct State<'link> {
     name: Cow<'link, [u8]>,
     confirm: u64,
@@ -120,11 +141,8 @@ impl<'link> GrowingPasses<'link> {
             let flags = self.state(name.confirm, Cow::Borrowed(name.bytes));
             if kind == 2 {
                 *flags |= DEFINED;
-            } else if *flags & (SEEN | DEFINED) == 0 {
-                *flags |= SEEN;
-                if kind != 3 {
-                    self.changed.insert(at.group_pass());
-                }
+            } else if note_reference(flags, kind) {
+                self.changed.insert(at.group_pass());
             }
             self.read += 1;
         }
@@ -160,7 +178,8 @@ impl<'link> GrowingPasses<'link> {
                 let name = renamed.unwrap_or(name);
                 let hash = hash(index, name, renamed.is_some());
                 if lazy.may_query(hash) {
-                    *self.state(hash, Cow::Borrowed(name)) |= SEEN;
+                    let flags = self.state(hash, Cow::Borrowed(name));
+                    note_reference(flags, 3);
                 }
             }
         }
@@ -178,8 +197,7 @@ impl<'link> GrowingPasses<'link> {
                 && (common || entry.is_none_or(|entry| entry.definition_state(lazy) == 0))
             {
                 let flags = self.state(hash, Cow::Borrowed(name));
-                if *flags & (SEEN | DEFINED) == 0 {
-                    *flags |= SEEN;
+                if note_reference(flags, u8::from(common)) {
                     self.changed.insert(visit.group_pass());
                 }
             }

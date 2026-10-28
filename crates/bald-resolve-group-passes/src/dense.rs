@@ -1,7 +1,7 @@
 //! Immutable name lookup plus mutable, dense group-rescan state.
 use bald_input_name::{NameHashKeys, name_confirm};
 use bald_input_types::{GsymMeta, LazySym};
-use bald_resolve_group_growing::EagerName;
+use bald_resolve_group_growing::{DEFINED, EagerName, SEEN, note_reference};
 use bald_resolve_lazy_table::{EntryRef, LazyTable};
 use bald_resolve_scan_order::Visit;
 use hashbrown::HashTable;
@@ -10,8 +10,6 @@ use rustc_hash::FxHashSet;
 #[cfg(test)]
 use std::borrow::Cow;
 
-pub(super) const SEEN: u8 = 1;
-pub(super) const DEFINED: u8 = 2;
 struct State<'link> {
     name: &'link [u8],
     hash: u64,
@@ -89,11 +87,8 @@ impl<'link> DensePasses<'link> {
             let flags = &mut self.states[id].flags;
             if kind == 2 {
                 *flags |= DEFINED;
-            } else if *flags & (SEEN | DEFINED) == 0 {
-                *flags |= SEEN;
-                if kind != 3 {
-                    self.changed.insert(at.group_pass());
-                }
+            } else if note_reference(flags, kind) {
+                self.changed.insert(at.group_pass());
             }
             self.read += 1;
         }
@@ -119,7 +114,8 @@ impl<'link> DensePasses<'link> {
             if let LazySym::WeakUndef(name) = symbol {
                 let name = rename(name).unwrap_or(name);
                 if let Some(id) = self.find(name_confirm(keys, name), name) {
-                    self.states[id].flags |= SEEN;
+                    let flags = &mut self.states[id].flags;
+                    note_reference(flags, 3);
                 }
             }
         }
@@ -139,12 +135,10 @@ impl<'link> DensePasses<'link> {
             };
             if let Some(id) = self.find(confirm, name) {
                 let flags = &mut self.states[id].flags;
-                if *flags & DEFINED == 0
-                    && (matches!(symbol, LazySym::Common(_))
-                        || entry.is_none_or(|entry| entry.definition_state(lazy) == 0))
-                    && *flags & SEEN == 0
+                let common = matches!(symbol, LazySym::Common(_));
+                if (common || entry.is_none_or(|entry| entry.definition_state(lazy) == 0))
+                    && note_reference(flags, u8::from(common))
                 {
-                    *flags |= SEEN;
                     self.changed.insert(visit.group_pass());
                 }
             }
@@ -183,16 +177,16 @@ impl<'link> DensePasses<'link> {
             return;
         };
         for &id in &actions.weak {
-            self.states[id].flags |= SEEN;
+            let flags = &mut self.states[id].flags;
+            note_reference(flags, 3);
         }
         let mut grew = false;
         for &(id, symbol, common) in &actions.references {
             if let Some(entry) = entries.get(symbol) {
                 let flags = &mut self.states[id].flags;
-                if *flags & (DEFINED | SEEN) == 0
-                    && (common || entry.is_none_or(|entry| entry.definition_state(lazy) == 0))
+                if (common || entry.is_none_or(|entry| entry.definition_state(lazy) == 0))
+                    && note_reference(flags, u8::from(common))
                 {
-                    *flags |= SEEN;
                     grew = true;
                 }
             }

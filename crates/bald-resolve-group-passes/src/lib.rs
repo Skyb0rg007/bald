@@ -14,6 +14,7 @@ use std::borrow::Cow;
 #[derive(Default)]
 pub struct GroupPasses<'link> {
     seen: FxHashSet<Cow<'link, [u8]>>,
+    weak_only: FxHashSet<Cow<'link, [u8]>>,
     eager: Vec<(Visit, EagerName<'link>, u8)>,
     defined: FxHashSet<Cow<'link, [u8]>>,
     read: usize,
@@ -114,11 +115,16 @@ impl<'link> GroupPasses<'link> {
             if *kind == 2 {
                 self.defined
                     .insert(Cow::Borrowed(std::mem::take(name).bytes));
-            } else if !self.defined.contains(name.bytes)
-                && self.seen.insert(Cow::Borrowed(std::mem::take(name).bytes))
-                && *kind != 3
-            {
-                self.changed.insert(at.group_pass());
+            } else if !self.defined.contains(name.bytes) {
+                let name = std::mem::take(name).bytes;
+                let new = self.seen.insert(Cow::Borrowed(name));
+                if *kind == 3 {
+                    if new {
+                        self.weak_only.insert(Cow::Borrowed(name));
+                    }
+                } else if new || *kind == 0 && self.weak_only.remove(name) {
+                    self.changed.insert(at.group_pass());
+                }
             }
             self.read += 1;
         }
@@ -136,7 +142,10 @@ impl<'link> GroupPasses<'link> {
     ) {
         for symbol in symbols {
             if let LazySym::WeakUndef(name) = symbol {
-                insert_new_name(&mut self.seen, rename(name).unwrap_or(name));
+                let name = rename(name).unwrap_or(name);
+                if !self.defined.contains(name) && self.seen.insert(Cow::Borrowed(name)) {
+                    self.weak_only.insert(Cow::Borrowed(name));
+                }
             }
         }
         for (symbol, entry) in symbols.iter().zip(entries) {
@@ -148,22 +157,18 @@ impl<'link> GroupPasses<'link> {
             if !self.defined.contains(name)
                 && (matches!(symbol, LazySym::Common(_))
                     || entry.is_none_or(|entry| entry.definition_state(lazy) == 0))
-                && insert_new_name(&mut self.seen, name)
+                && (self.seen.insert(Cow::Borrowed(name))
+                    || matches!(symbol, LazySym::StrongUndef(_)) && self.weak_only.remove(name))
             {
                 self.changed.insert(visit.group_pass());
             }
         }
         for symbol in symbols {
             if let LazySym::Def(name) | LazySym::StrongDef(name) = symbol {
-                insert_new_name(&mut self.defined, name);
+                self.defined.insert(Cow::Borrowed(name));
             }
         }
     }
-}
-
-// Input spellings remain immutable and mapped for the extraction's lifetime.
-fn insert_new_name<'link>(set: &mut FxHashSet<Cow<'link, [u8]>>, name: &'link [u8]) -> bool {
-    set.insert(Cow::Borrowed(name))
 }
 
 #[cfg(test)]
@@ -239,7 +244,7 @@ mod tests {
                 .chain(&passes.seen)
                 .all(|name| matches!(name, Cow::Borrowed(_)))
         );
-        assert!(!insert_new_name(&mut passes.seen, b"need"));
-        assert!(insert_new_name(&mut passes.seen, b"different"));
+        assert!(!passes.seen.insert(Cow::Borrowed(b"need")));
+        assert!(passes.seen.insert(Cow::Borrowed(b"different")));
     }
 }

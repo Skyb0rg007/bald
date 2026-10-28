@@ -108,12 +108,21 @@ fn closed_queries_prune_unused_definitions_without_losing_renamed_weak_history()
     growing.extracted(
         &lazy,
         visit,
-        &symbols[16_387..],
-        &metadata[16_387..],
-        &[None, None],
+        &symbols[16_387..16_388],
+        &metadata[16_387..16_388],
+        &[None],
         &rename,
     );
     assert!(!growing.allows(next));
+    growing.extracted(
+        &lazy,
+        visit,
+        &symbols[16_388..],
+        &metadata[16_388..],
+        &[None],
+        &rename,
+    );
+    assert!(growing.allows(next));
     let entries: Vec<_> = symbols
         .iter()
         .map(|s| {
