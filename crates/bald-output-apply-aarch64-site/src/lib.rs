@@ -390,7 +390,7 @@ fn rare_form(
 }
 
 /// RELA must leave the complete signing schema untouched. Only a statically
-/// unbound weak pointer is zero, irrespective of its addend or schema.
+/// unbound weak pointer keeps its unsigned addend without a signing schema.
 #[cold]
 fn apply_authenticated<'link>(
     dst: &mut [u8],
@@ -421,7 +421,11 @@ fn apply_authenticated<'link>(
         )
         .ok_or_else(|| err("has out-of-bounds offset"))?;
     if binding.classify(target) == bald_pauth_data::Kind::Null {
-        field.fill(0);
+        field.copy_from_slice(&if obj.big_endian {
+            rela.r_addend.to_be_bytes()
+        } else {
+            rela.r_addend.to_le_bytes()
+        });
     } else if obj.sections[job.section.section().index()].sh_flags & bald_elf_types::SHF_ALLOC == 0
     {
         return Err(err(

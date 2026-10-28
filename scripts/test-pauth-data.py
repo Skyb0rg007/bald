@@ -117,36 +117,85 @@ class AuthenticatedData(Audit):
             self.assertEqual([(r[1],r[2]) for r in records],[(AUTH_ABS64,22)])
             self.assertEqual(output['sections']['.data'][1],struct.pack('<Q',SCHEMA))
 
-    def test_statically_unbound_weak_is_null_regardless_of_schema_and_addend(self):
-        # Arm PAUTHABI Encoding the signing schema requires nullptr. LLD23
-        # incorrectly emits AUTH_RELATIVE; LLVMmain's plain-addend alternative
-        # also differs from the ABI for nonzero addends.
+    def test_statically_unbound_weak_preserves_unsigned_addend_without_signing(self):
+        # Current LLVM PR194636 follows the Arm PR391 clarification: resolve
+        # nonpreemptible weak S=0 to unsigned A, independent of signing schema.
+        # The symbol-zero literal case is separate and still needs AUTH_ABS64.
         for big in [False,True]:
-            obj=self.auth_object('weak','.weak target\n',big=big)
-            for flags in [[],['-static'],['-pie']]:
-                output=self.linked([obj],flags)
-                self.assertEqual(self.records(output),[])
-                self.assertEqual(output['sections']['.data'][1],bytes(8))
-        output=self.linked([obj],['-shared'])
-        records=self.records(output)
-        self.assertEqual(len(records),1)
-        self.assertEqual(records[0][1]&0xffffffff,AUTH_ABS64)
-        self.assertGreater(records[0][1]>>32,0)
+            endian = '>' if big else '<'
+            for key in range(4):
+                for addend in [0,5,-7,0x80000000,-0x80000001,-(1<<63),(1<<63)-1]:
+                    schema=(key<<60)|(0x9876<<32)|(int(key%2==0)<<63)
+                    obj=self.auth_object('weak','.weak target\n',big=big,schema=schema,addend=addend)
+                    for flags in [[],['-static'],['-pie'],['-pie','--pack-dyn-relocs=relr']]:
+                        output=self.linked([obj],flags)
+                        self.assertEqual(self.records(output),[])
+                        self.assertEqual(output['sections']['.data'][1],struct.pack(endian+'Q',addend&((1<<64)-1)))
+                        self.assertFalse(output['sections'].get('.relr.auth.dyn',(None,b''))[1])
+            output=self.linked([obj],['-shared'])
+            records=self.records(output)
+            self.assertEqual(len(records),1)
+            self.assertEqual(records[0][1]&0xffffffff,AUTH_ABS64)
+            self.assertGreater(records[0][1]>>32,0)
+            self.assertEqual(records[0][2],addend)
+            self.assertEqual(output['sections']['.data'][1],struct.pack(endian+'Q',schema))
 
-    def test_local_ifunc_uses_original_resolver_with_or_without_unsigned_address(self):
-        for mixed in [False,True]:
-            tail='.quad target\n' if mixed else ''
-            obj=self.auth_object('ifunc','.globl target\n.hidden target\n.type target,@gnu_indirect_function\ntarget: ret\n',tail=tail)
-            # Patch only the first ABS64 relocation: the helper above patches
-            # every ABS64, so create the unsigned word independently instead.
+    def test_ifunc_data_preserves_canonical_identity_or_uses_its_raw_resolver(self):
+        for big in [False,True]:
+            for alias in [False,True]:
+                definition=('.globl actual,target\n.hidden actual,target\n.type actual,@gnu_indirect_function\n'
+                            'actual: ret\n.set target,actual\n' if alias else
+                            '.globl target\n.hidden target\n.type target,@gnu_indirect_function\ntarget: ret\n')
+                for mixed in [False,True]:
+                    tail=('.quad '+('actual' if alias else 'target')+'\n') if mixed else ''
+                    obj=self.auth_object('ifunc',definition,big=big,tail=tail)
+                    for flags in [[],['-pie'],['-shared']]:
+                        output=self.linked([obj],flags)
+                        place=output['sections']['.data'][0][3]
+                        auth=[r for r in self.records(output) if r[0]==place]
+                        self.assertEqual(len(auth),1)
+                        if mixed:
+                            pointer=struct.unpack_from(output['endian']+'Q',output['sections']['.data'][1],8)[0]
+                            self.assertGreaterEqual(pointer,output['sections']['.iplt'][0][3])
+                            self.assertLess(pointer,output['sections']['.iplt'][0][3]+output['sections']['.iplt'][0][5])
+                            self.assertEqual(auth[0][1],AUTH_RELATIVE)
+                            self.assertEqual(auth[0][2],pointer+5)
+                        else:
+                            self.assertEqual(auth[0][1],AUTH_IRELATIVE)
+                            self.assertEqual(auth[0][2],output['sections']['.text'][0][3]+4+5)
+                            self.assertNotIn('.iplt',output['sections'])
+
+    def test_two_ifunc_names_sharing_a_resolver_keep_their_own_canonical_pairs(self):
+        definition=('.globl target,second\n.hidden target,second\n'
+                    '.type target,@gnu_indirect_function\n.type second,@gnu_indirect_function\n'
+                    'target: second: adr x0,impl\nret\nimpl: ret\n')
+        entry=('adrp x8,:got:target\nldr x9,[x8,:got_lo12:target]\n'
+               'adrp x10,:got:second\nldr x11,[x10,:got_lo12:second]\nret')
+        tail=('.quad target\n.quad '+str(SCHEMA)+'\n.reloc .-8,R_AARCH64_ABS64,second\n.quad second\n')
+        for big in [False,True]:
+            obj=self.auth_object('two-ifuncs',definition,big=big,entry=entry,tail=tail,
+                                 addend=0,auth_offsets=(0,16),auth_got=True,leading='.p2align 3\n')
             for flags in [[],['-pie'],['-shared']]:
                 output=self.linked([obj],flags)
-                auth=[r for r in self.records(output) if r[1]&0xffffffff==AUTH_IRELATIVE]
-                self.assertEqual(len(auth),1)
-                self.assertEqual(auth[0][2],output['sections']['.text'][0][3]+4+5)
-                if not mixed:
-                    self.assertNotIn('.iplt',output['sections'])
-                    self.assertFalse(any(r[1]&0xffffffff==1032 for r in self.records(output)))
+                rows=self.records(output)
+                data=output['sections']['.data']
+                first,second=[struct.unpack_from(output['endian']+'Q',data[1],offset)[0] for offset in [8,24]]
+                self.assertNotEqual(first,second)
+                self.assertEqual(abs(first-second),16)
+                self.assertFalse(any(r[1]&0xffffffff==AUTH_IRELATIVE for r in rows))
+                auth={r[0]:r for r in rows if r[1]&0xffffffff==AUTH_RELATIVE}
+                self.assertEqual(auth[data[0][3]][2],first)
+                self.assertEqual(auth[data[0][3]+16][2],second)
+                code_header,code=output['sections']['.text']
+                for offset,pointer in [(0,first),(8,second)]:
+                    page,load=struct.unpack_from('<II',code,offset)
+                    delta=((page>>29)&3)|(((page>>5)&0x7ffff)<<2)
+                    if delta&(1<<20):delta-=1<<21
+                    slot=((code_header[3]+offset)&~4095)+(delta<<12)+(((load>>10)&0xfff)*8)
+                    self.assertEqual(auth[slot][2],pointer)
+                ordinary=[r for r in rows if r[1]&0xffffffff==1032]
+                self.assertEqual(len(ordinary),2)
+                self.assertEqual(ordinary[0][2],ordinary[1][2])
 
     def test_mixed_dynamic_records_sort_before_final_big_endian_table_swap(self):
         # IFUNC authentication follows the ABI beyond pinned LLD23's subset.

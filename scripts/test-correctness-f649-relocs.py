@@ -367,10 +367,10 @@ weak_pointer:.quad weakdata+7@AUTH(db,65535,addr)
                                     addend -= names['data'][0]
                                 normalized.append((field, info & 0xffffffff, dynnames.get(info >> 32, ''), addend, schema))
                         if not reference and not dynamic_weak:
-                            # PAuthABI's nonpreemptible undefined-weak rule is
-                            # nullptr, regardless of the input addend or schema.
+                            # Arm PR391 and merged LLVM PR194636 clarify that
+                            # nonpreemptible weak data preserves unsigned A.
                             self.assertEqual(struct.unpack(image['endian'] + 'Q',
-                                at_address(image, names['weak_pointer'][0]))[0], 0)
+                                at_address(image, names['weak_pointer'][0]))[0], 7)
                             self.assertNotIn(names['weak_pointer'][0],
                                              [address for address, _, _ in records(image)])
                         signatures.append(sorted(normalized))
@@ -383,6 +383,33 @@ weak_pointer:.quad weakdata+7@AUTH(db,65535,addr)
                     # addend7; retain that oracle limitation explicitly.
                     self.assertEqual(signatures[0],
                                      [*expected, ('weak', 1041, '', 7, 0xb000ffff)])
+
+    def test_script_function_alias_uses_instruction_key_schema(self):
+        source = '''.text
+.globl _start
+_start:
+ adrp x0,:got_auth:alias
+ ldr x0,[x0,:got_auth_lo12:alias]
+ ret
+.globl function
+.type function,@function
+function:ret
+'''
+        script = self.root / 'function-alias.t'
+        script.write_text('alias = function; SECTIONS {} INSERT AFTER .text;')
+        for big in [False, True]:
+            obj = self.obj(source, big)
+            for flags in [[], ['-pie'], ['-shared'], ['-shared', '-Bsymbolic']]:
+                for reference in [True, False]:
+                    image = elf(self.good(obj, [*flags, '-T', script], reference))
+                    rows = records(image)
+                    self.assertEqual(len(rows), 1)
+                    address, info, addend = rows[0]
+                    self.assertIn(info & 0xffffffff, [1041, 1042])
+                    self.assertEqual(struct.unpack(image['endian'] + 'Q', at_address(image, address))[0],
+                                     0x8000000000000000)
+                    if info & 0xffffffff == 1041:
+                        self.assertEqual(addend, symbols(image)['function'][0])
 
     def test_fixed_absolute_signing_never_acquires_load_bias(self):
         source = '''.text
@@ -464,8 +491,8 @@ literal:
                     names = symbols(image)
                     for addend in [0, 7, 37]:
                         value = struct.unpack(image['endian'] + 'Q', at_address(image, names[f'p{addend}'][0]))[0]
-                        # Arm PAuthABI requires nullptr even for nonzero A.
-                        self.assertEqual(value, 0)
+                        # Unresolved nonpreemptible weak data retains unsigned A.
+                        self.assertEqual(value, addend)
                     dynamic = image['sections'].get('.dynamic')
                     if dynamic:
                         entries = dict(struct.iter_unpack(image['endian'] + 'qQ', dynamic[1]))
@@ -579,6 +606,31 @@ literal:
                     plain = symbols(image)['plain_use'][0]
                     self.assertEqual(struct.unpack('<I', at_address(image, plain + 12, 4))[0],
                                      0xd503201f)  # Only the ordinary call relaxes to NOP.
+
+    def test_mixed_signed_and_unsigned_accesses_get_distinct_slots(self):
+        for tls in [False, True]:
+            suffix = ('''\n.text
+adrp x12,:tlsdesc:tls
+ldr x13,[x12,:tlsdesc_lo12:tls]
+add x12,x12,:tlsdesc_lo12:tls
+.tlsdesccall tls
+blr x13
+''' if tls else '\n.text\nadrp x12,:got:data\nldr x12,[x12,:got_lo12:data]\n')
+            obj = self.obj(GOT_SOURCE + suffix)
+            image = elf(self.good(obj, ['-shared']))
+            rows = records(image)
+            ordinary_type, signed_type, width = (1031, 1043, 16) if tls else (1025, 1042, 8)
+            ordinary = [address for address, info, _ in rows if info & 0xffffffff == ordinary_type]
+            self.assertEqual(len(ordinary), 1)
+            signed = [address for address, info, _ in rows if info & 0xffffffff == signed_type]
+            self.assertTrue(signed)
+            for address in signed:
+                self.assertTrue(address + width <= ordinary[0] or ordinary[0] + width <= address)
+            # Pinned23 exercises the independent implementation limitation;
+            # the ABI expressly permits implementing the two-slot extension.
+            result, _ = self.link(obj, ['-shared'], True)
+            self.assertEqual(result.returncode, 1, result.stderr)
+            self.assertIn(b'both AUTH and non-AUTH', result.stderr)
 
     def test_qemu_authentication_and_tls_through_standard_signing_records(self):
         source = (Path(__file__).parent / 'fixtures/aarch64-pauth-runtime.s').read_text()

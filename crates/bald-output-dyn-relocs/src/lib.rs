@@ -972,6 +972,7 @@ fn write_auth_data<'link>(
     ifuncs: bool,
 ) -> Result<()> {
     bald_pauth_data::View {
+        ifuncs: (layout.iplt, layout.iplt_resolvers),
         binding: bald_pauth_data::Binding {
             files,
             resolution,

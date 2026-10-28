@@ -195,7 +195,7 @@ class AuthGot(Audit):
             else:self.assertEqual(rows,[(address,kind,0x12345678)])
             self.compare('ld.lld',objects,['-pie','--no-dynamic-linker'])
 
-    def test_local_ifunc_uses_raw_resolver_with_and_without_plain_references(self):
+    def test_local_ifunc_uses_canonical_plain_pointer_or_raw_resolver(self):
         self.only_candidate()
         for mixed in [False,True]:
             plain = '.section .text.plain,"ax"\n.globl plain\nplain: adrp x8,:got:v\nldr x9,[x8,:got_lo12:v]\nret\n' if mixed else ''
@@ -203,10 +203,11 @@ class AuthGot(Audit):
             obj = self.obj('ifunc',CODE+plain+definition)
             authenticate(obj,ADDRESS)
             path = self.good(obj,['-shared','--no-relax'])
-            auth = [r for r in relocs(path) if r[1] & 0xffffffff == 1044]
+            auth = [r for r in relocs(path) if r[1] & 0xffffffff == (1041 if mixed else 1044)]
             self.assertEqual(len(auth),1)
             address, info, addend = auth[0]
-            self.assertEqual(addend,Elf(path).symbols()['raw_resolver'][0])
+            expected=word_at(path,slot_address(path,'.text.plain')) if mixed else Elf(path).symbols()['raw_resolver'][0]
+            self.assertEqual(addend,expected)
             self.assertEqual(word_at(path,address),0x8000000000000000)
             self.assertEqual(slot_address(path),address)
             if not mixed:self.assertNotIn('.iplt',Elf(path).sections)

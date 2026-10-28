@@ -11,6 +11,7 @@ use bald_layout_merge_types::{OutputSection, OutputSectionId};
 use bald_layout_placement::{Deletions, Placement};
 use bald_layout_types::{DynsymMap, IpltTable};
 use bald_resolve_types::{Definition, Resolution};
+use std::cell::OnceCell;
 
 #[derive(Clone, Copy)]
 struct Binding {
@@ -190,6 +191,39 @@ impl DynamicGot<'_, '_> {
         self.got_sec
             .is_some_and(|section| !self.outsecs[section].is_nobits())
     }
+    fn resolver(self, target: GotTarget, resolution: &Resolution<'_>) -> Result<u64> {
+        let value = || bald_reloc::got_target_value(target, resolution, self.values);
+        let origin = match target {
+            GotTarget::Local(file, sym) => Some(InputSymbolId::new(file, sym)),
+            GotTarget::Global(global) => match resolution.globals[global.index()].def {
+                Definition::Section(origin) => Some(origin),
+                Definition::Common { .. }
+                | Definition::LinkerDefined
+                | Definition::Absolute { .. }
+                | Definition::WeakUndef
+                | Definition::DeferredUndef
+                | Definition::Dynamic { .. }
+                | Definition::DiscardedCommon { .. } => None,
+            },
+        };
+        let resolver = if let Some(origin) = origin {
+            bald_pauth_data::ifunc_resolver(
+                self.files,
+                origin,
+                self.outsecs,
+                self.placements,
+                self.deletions,
+            )?
+        } else {
+            self.iplt
+                .slots
+                .get(&target)
+                .and_then(|slot| self.iplt_resolvers.get(slot.index()))
+                .copied()
+                .unwrap_or_else(value)
+        };
+        Ok(resolver)
+    }
 }
 
 /// IFUNC records follow all ordinary symbol relocations so resolvers may use
@@ -201,15 +235,49 @@ pub fn write_dynamic(
     ifuncs: bool,
     mut emit: impl FnMut(bald_elf_abi::Rela) -> Result<()>,
 ) -> Result<()> {
+    let canonical = OnceCell::new();
     for &(entry, got_offset) in layout.got.authenticated() {
         let GotEntry::AuthAddr(target) = entry else {
             continue;
         };
         let b = binding(target, resolution, layout.files, layout.global_flags);
-        if b.undefined && !b.bound || b.ifunc != ifuncs {
+        if b.undefined && !b.bound {
             continue;
         }
         let value = || bald_reloc::got_target_value(target, resolution, layout.values);
+        let exact = b.ifunc && layout.iplt.slots.contains_key(&target);
+        let resolver = if b.ifunc && !exact {
+            Some(layout.resolver(target, resolution)?)
+        } else {
+            None
+        };
+        let pointer = if exact {
+            Some(value())
+        } else {
+            resolver.and_then(|raw| {
+                canonical
+                    .get_or_init(|| {
+                        bald_pauth_data::CanonicalIfuncs::new(
+                            layout.iplt.keys.iter().zip(layout.iplt_resolvers).map(
+                                |(&key, &raw)| {
+                                    (
+                                        raw,
+                                        bald_reloc::got_target_value(
+                                            key,
+                                            resolution,
+                                            layout.values,
+                                        ),
+                                    )
+                                },
+                            ),
+                        )
+                    })
+                    .pointer(raw)
+            })
+        };
+        if (b.ifunc && pointer.is_none()) != ifuncs {
+            continue;
+        }
         let (kind, symbol, addend) = if b.bound {
             let GotTarget::Global(global) = target else {
                 unreachable!()
@@ -219,38 +287,10 @@ pub fn write_dynamic(
                 u64::from(dynsym.index(global).get()),
                 0,
             )
+        } else if let Some(pointer) = pointer {
+            (R_AARCH64_AUTH_RELATIVE, 0, pointer as i64)
         } else if b.ifunc {
-            let origin = match target {
-                GotTarget::Local(file, sym) => Some(InputSymbolId::new(file, sym)),
-                GotTarget::Global(global) => match resolution.globals[global.index()].def {
-                    Definition::Section(origin) => Some(origin),
-                    Definition::Common { .. }
-                    | Definition::LinkerDefined
-                    | Definition::Absolute { .. }
-                    | Definition::WeakUndef
-                    | Definition::DeferredUndef
-                    | Definition::Dynamic { .. }
-                    | Definition::DiscardedCommon { .. } => None,
-                },
-            };
-            let resolver = if let Some(origin) = origin {
-                bald_pauth_data::ifunc_resolver(
-                    layout.files,
-                    origin,
-                    layout.outsecs,
-                    layout.placements,
-                    layout.deletions,
-                )?
-            } else {
-                layout
-                    .iplt
-                    .slots
-                    .get(&target)
-                    .and_then(|slot| layout.iplt_resolvers.get(slot.index()))
-                    .copied()
-                    .unwrap_or_else(value)
-            };
-            (R_AARCH64_AUTH_IRELATIVE, 0, resolver as i64)
+            (R_AARCH64_AUTH_IRELATIVE, 0, resolver.unwrap() as i64)
         } else if b.absolute {
             (R_AARCH64_AUTH_ABS64, 0, value() as i64)
         } else {

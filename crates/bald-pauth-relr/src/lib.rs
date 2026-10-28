@@ -82,6 +82,7 @@ fn data_view<'a, 'link>(
 ) -> Option<View<'a, 'link>> {
     let dynamic = layout.dynamic.info.as_ref()?;
     Some(View {
+        ifuncs: (&layout.synthetic.iplt, &layout.synthetic.iplt_resolvers),
         binding: Binding {
             files,
             resolution,

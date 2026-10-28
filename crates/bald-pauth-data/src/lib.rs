@@ -9,9 +9,10 @@ use bald_input_types::{
 };
 use bald_layout_merge_types::{FragMap, OutputSection};
 use bald_layout_placement::{Deletions, MERGE_SEC, Placement, legacy};
-use bald_layout_types::{AuthDataSites, DynsymMap, GlobalSet};
+use bald_layout_types::{AuthDataSites, DynsymMap, GlobalSet, IpltTable};
 use bald_reloc_scan::GF_INTERPOSABLE;
 use bald_resolve_types::{Definition, Resolution};
+use std::cell::OnceCell;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
@@ -20,7 +21,7 @@ pub enum Kind {
     /// A fixed address uses symbol zero, so ASLR never adds the image base.
     Absolute,
     Ifunc(InputSymbolId),
-    /// The ABI requires nullptr, without an authentication schema or addend.
+    /// A nonpreemptible undefined symbol keeps its unsigned addend, without signing.
     Null,
 }
 
@@ -63,6 +64,14 @@ impl Binding<'_, '_> {
                 {
                     return Kind::Absolute;
                 }
+                Definition::LinkerDefined
+                    if self
+                        .resolution
+                        .script_symbol(global)
+                        .is_some_and(|symbol| symbol.sym_type == STT_GNU_IFUNC) =>
+                {
+                    return Kind::Ifunc(target);
+                }
                 Definition::Common { .. } | Definition::LinkerDefined => return Kind::Relative,
                 Definition::DiscardedCommon { .. } => return Kind::Absolute,
                 Definition::Dynamic { .. } => unreachable!(),
@@ -95,6 +104,30 @@ pub struct View<'a, 'link> {
     pub values: &'a [&'link [SymbolValue]],
     pub merge: &'a [FragMap<'link>],
     pub deletions: &'a Deletions,
+    pub ifuncs: (&'a IpltTable, &'a [u64]),
+}
+
+/// Alias fallback is allowed only when a resolver has one canonical pointer.
+/// Distinct symbols can share a resolver while owning different IPLT entries.
+pub struct CanonicalIfuncs(rustc_hash::FxHashMap<u64, Option<u64>>);
+impl CanonicalIfuncs {
+    pub fn new(pairs: impl IntoIterator<Item = (u64, u64)>) -> Self {
+        let mut values = rustc_hash::FxHashMap::default();
+        for (resolver, pointer) in pairs {
+            values
+                .entry(resolver)
+                .and_modify(|previous| {
+                    if *previous != Some(pointer) {
+                        *previous = None;
+                    }
+                })
+                .or_insert(Some(pointer));
+        }
+        Self(values)
+    }
+    pub fn pointer(&self, resolver: u64) -> Option<u64> {
+        self.0.get(&resolver).copied().flatten()
+    }
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -140,12 +173,20 @@ impl Record {
 
 impl View<'_, '_> {
     pub fn evaluate(self, file: FileId, site: SectionRelocationId) -> Result<Record> {
+        self.evaluate_cached(file, site, &OnceCell::new())
+    }
+    fn evaluate_cached(
+        self,
+        file: FileId,
+        site: SectionRelocationId,
+        canonical: &OnceCell<CanonicalIfuncs>,
+    ) -> Result<Record> {
         let obj = &self.binding.files[file.index()];
         let section = site.section().index();
         let relas = obj.relas_for(section)?;
         let rela = relas.at(site.relocation().index());
         let target = InputSymbolId::new(file, SymbolId::from_u32(rela.sym()));
-        let kind = self.binding.classify(target);
+        let mut kind = self.binding.classify(target);
         let placement = &self.placements[file.index()][section];
         let output = &self.outsecs[placement.out_sec.output_index()];
         let offset = self
@@ -167,16 +208,53 @@ impl View<'_, '_> {
             u64::from_le_bytes(encoded.try_into()?)
         };
         let addend = match kind {
-            Kind::Null => 0,
-            Kind::Symbolic(_) => rela.r_addend as u64,
-            Kind::Ifunc(origin) => ifunc_resolver(
-                self.binding.files,
-                origin,
-                self.outsecs,
-                self.placements,
-                self.deletions,
-            )?
-            .wrapping_add_signed(rela.r_addend),
+            Kind::Null | Kind::Symbolic(_) => rela.r_addend as u64,
+            Kind::Ifunc(origin) => {
+                let key = bald_reloc::got_target(obj, self.binding.resolution, target)?;
+                let value =
+                    |key| bald_reloc::got_target_value(key, self.binding.resolution, self.values);
+                let pointer = if self.ifuncs.0.slots.contains_key(&key) {
+                    Some(value(key))
+                } else {
+                    None
+                };
+                let resolver = if pointer.is_some() {
+                    0
+                } else if self.binding.files[origin.file.index()].symbols[origin.sym.index()]
+                    .is_undef()
+                {
+                    value(key) // An evaluated script-defined IFUNC alias.
+                } else {
+                    ifunc_resolver(
+                        self.binding.files,
+                        origin,
+                        self.outsecs,
+                        self.placements,
+                        self.deletions,
+                    )?
+                };
+                let pointer = pointer.or_else(|| {
+                    canonical
+                        .get_or_init(|| {
+                            CanonicalIfuncs::new(
+                                self.ifuncs
+                                    .0
+                                    .keys
+                                    .iter()
+                                    .zip(self.ifuncs.1)
+                                    .map(|(&key, &raw)| (raw, value(key))),
+                            )
+                        })
+                        .pointer(resolver)
+                });
+                if let Some(pointer) = pointer {
+                    kind = Kind::Relative;
+                    pointer
+                } else {
+                    resolver
+                }
+                .wrapping_add_signed(rela.r_addend)
+            }
             Kind::Relative | Kind::Absolute => {
                 let symbol = &obj.symbols[target.sym.index()];
                 if let Some(section) = obj.sym_real_section(target.sym.index())
@@ -215,9 +293,10 @@ impl View<'_, '_> {
         sites: &AuthDataSites,
         mut emit: impl FnMut(Record) -> Result<()>,
     ) -> Result<()> {
+        let canonical = OnceCell::new();
         for (file, entries) in sites {
             for &site in entries {
-                emit(self.evaluate(*file, site)?)?;
+                emit(self.evaluate_cached(*file, site, &canonical)?)?;
             }
         }
         Ok(())
@@ -334,6 +413,23 @@ mod tests {
             .unwrap();
         assert_eq!((absolute.r_info, absolute.r_addend), (580, 17));
         assert!(!record(Kind::Absolute, 17).packable());
-        assert!(record(Kind::Null, 0).relocation(&dynsym).unwrap().is_none());
+        for value in [i64::MIN, -0x8000_0001, -7, 0, 17, 0x8000_0000, i64::MAX] {
+            let weak = record(Kind::Null, value);
+            assert_eq!(weak.addend, value as u64);
+            assert!(weak.relocation(&dynsym).unwrap().is_none());
+            assert!(!weak.packable());
+        }
+    }
+    #[test]
+    fn aliases_use_only_unambiguous_canonical_pointers() {
+        for pairs in [vec![(3, 11), (3, 11), (7, 13)], vec![(7, 13), (3, 11)]] {
+            let values = super::CanonicalIfuncs::new(pairs);
+            assert_eq!(values.pointer(3), Some(11));
+            assert_eq!(values.pointer(7), Some(13));
+            assert_eq!(values.pointer(9), None);
+        }
+        for pairs in [vec![(3, 11), (3, 17)], vec![(3, 17), (3, 11), (3, 17)]] {
+            assert_eq!(super::CanonicalIfuncs::new(pairs).pointer(3), None);
+        }
     }
 }

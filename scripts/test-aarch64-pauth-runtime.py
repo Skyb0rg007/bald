@@ -73,10 +73,14 @@ def slots(expanded):
     if expanded:
         result += [dict(name='auth_absolute', key=2, div=0x4321, address=True,
                         target='absolute_value', addend=7, kind='absolute'),
-                   dict(name='auth_weak', key=1, div=0x9876, address=True,
-                        target='weak_value', addend=17, kind='null'),
                    dict(name='auth_ifunc', key=0, div=0x6543, address=True,
                         target='indirect_function', addend=0, kind='ifunc')]
+        for key in range(4):
+            for address in [False, True]:
+                for index, addend in enumerate([0, 17, -7, 0x80000000, -0x80000001, -(1 << 63), (1 << 63) - 1]):
+                    result.append(dict(name=f'auth_weak_{key}_{int(address)}_{index}', key=key,
+                                       div=0x9876, address=address, target='weak_value',
+                                       addend=addend, kind='weak'))
     return result
 
 
@@ -89,8 +93,8 @@ def source(expanded, pie):
         data += [f'.globl {name}', f'{name}: .quad {schema}',
                  f'.reloc .-8,R_AARCH64_ABS64,{slot["target"]}+{slot["addend"]}']
         checks += [f'adrp x2,{name}', f'add x2,x2,:lo12:{name}', 'ldr x0,[x2]']
-        if slot['kind'] == 'null':
-            checks += ['cbnz x0,.Lfail']
+        if slot['kind'] == 'weak':
+            checks += [immediate('x4', slot['addend']), 'cmp x0,x4', 'b.ne .Lfail']
             continue
         if slot['address']:
             checks += ['mov x1,x2' if div == 0 else 'and x1,x2,#0x0000ffffffffffff']
@@ -231,7 +235,7 @@ def inspect(path, places, packed, expanded):
     symbols, relas = image.symbols(), records(image)
     words, compressed = relr_places(image)
     relative = {r[0] for r in relas if r[1] == AUTH_RELATIVE}
-    expected = {symbols[s['name']][0] for s in places if s['kind'] not in ('absolute', 'null', 'ifunc')}
+    expected = {symbols[s['name']][0] for s in places if s['kind'] not in ('absolute', 'weak', 'ifunc')}
     assert relative | set(compressed) == expected, (relas, compressed, expected)
     assert not relative & set(compressed), 'duplicate RELA/RELR destination'
     far = symbols['auth_far'][0]
@@ -245,10 +249,14 @@ def inspect(path, places, packed, expanded):
     else:
         assert not words and len(relative) == 97, (words, relas)
     if expanded:
-        absolute, weak, indirect = (symbols[n][0] for n in ('auth_absolute', 'auth_weak', 'auth_ifunc'))
+        absolute, indirect = (symbols[n][0] for n in ('auth_absolute', 'auth_ifunc'))
         assert [r for r in relas if r[0] == absolute] == [(absolute, AUTH_ABS64, 0x12345678 + 7)]
         assert [r for r in relas if r[0] == indirect] == [(indirect, AUTH_IRELATIVE, symbols['indirect_function'][0])]
-        assert not any(r[0] == weak for r in relas) and image.bytes_at(weak, 8) == bytes(8)
+        for slot in places:
+            if slot['kind'] == 'weak':
+                place = symbols[slot['name']][0]
+                assert not any(r[0] == place for r in relas) and place not in compressed
+                assert struct.unpack('<Q', image.bytes_at(place, 8))[0] == slot['addend'] & ((1 << 64) - 1), slot
     dynamic = image.sections.get('.dynamic')
     tags = dict(struct.iter_unpack('<QQ', image.section_bytes(dynamic))) if dynamic else {}
     if packed and tags:
@@ -363,9 +371,12 @@ def main():
                   cpu_affinity=sorted(os.sched_getaffinity(0)),
                   qemu=str(qemu), qemu_version=checked([qemu, '--version']).stdout.decode().splitlines()[0], cpu='max',
                   startup_contract='Arm PAUTHABI Static Linking; custom signing startup; no host dynamic loader',
+                  weak_data_contract=dict(nonpreemptible='unsigned addend modulo 2^64; no AUTH or RELR record',
+                                          llvm='https://github.com/llvm/llvm-project/pull/194636',
+                                          arm='https://github.com/ARM-software/abi-aa/pull/391'),
                   reference_exceptions=[
                       'LLD23 uses AUTH_RELATIVE for SHN_ABS; ABI requires AUTH_ABS64 symbol zero without load bias',
-                      'LLD23 signs statically undefined weak addends; ABI requires an unsigned NULL regardless of schema/addend',
+                      'LLD23 signs statically undefined weak addends; merged LLVM PR194636 and Arm PR391 clarification require the unsigned addend',
                       'LLD23 signs the IFUNC PLT address; ABI requires AUTH_IRELATIVE of the original resolver'],
                   cases=[])
     for pie in [False, True]:
