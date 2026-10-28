@@ -685,7 +685,6 @@ impl Sections {
     pub fn dropped(&self, command: usize) -> bool {
         self.dropped.get().is_some_and(|dropped| dropped[command])
     }
-    /// The addresses the command line imposes on the layout.
     pub fn overrides(&self) -> &AddressOverrides {
         &self.overrides
     }
@@ -995,7 +994,6 @@ impl Sections {
             .find(|os| os.name.as_bytes() == name)
     }
 
-    /// Does any spec in the script use KEEP? (Lets gc skip the whole check.)
     pub fn has_keep(&self) -> bool {
         self.spec_flags.iter().any(|f| f.0)
     }
