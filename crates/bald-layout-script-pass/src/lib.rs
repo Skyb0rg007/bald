@@ -40,6 +40,7 @@ struct SettledState {
 }
 
 pub struct AssignInputs<'a> {
+    pub check_sections: bool,
     pub early_defined: Option<&'a Vec<bald_script_early::Defined>>,
     pub reuse: Option<&'a bald_relink_reuse::Session>,
     pub sections: &'a Sections,
@@ -180,6 +181,7 @@ pub fn assign(
     arch: bald_elf_types::Arch,
 ) -> Result<Assigned> {
     let AssignInputs {
+        check_sections,
         reuse,
         sections: sc,
         early_defined,
@@ -358,6 +360,17 @@ pub fn assign(
                 || segment_count as u64 == nseg
                 || segment_floor != 0 && segment_count as u64 <= nseg);
         if settled {
+            if check_sections && pass.address_diagnostics.iter().any(|(error, _)| *error) {
+                anyhow::bail!(
+                    "{}",
+                    pass.address_diagnostics
+                        .iter()
+                        .filter(|(error, _)| *error)
+                        .map(|(_, message)| message.as_str())
+                        .collect::<Vec<_>>()
+                        .join("\n")
+                );
+            }
             // The addresses are final for these sizes, so an ASSERT that is
             // false now is false about the image unless a later layout grows
             // `.relr.dyn` or `.eh_frame_hdr`; that layout's pass decides.
@@ -368,9 +381,15 @@ pub fn assign(
             // (the alternative is moving addresses the script chose). The
             // warning itself is the general RWX-segment one, raised where
             // every path's segments are final.
-            let mut warnings = Vec::new();
+            let mut warnings: Vec<String> = pass
+                .address_diagnostics
+                .iter()
+                .filter(|(error, _)| !error)
+                .map(|(_, message)| message.clone())
+                .collect();
             let mut phdrs = if declared.is_some() {
                 let (headers, messages) = declared_phdrs(&DeclaredPhdrInputs {
+                    anchors,
                     sections: sc,
                     output_sections: outsecs,
                     order,
@@ -386,7 +405,7 @@ pub fn assign(
                     lld,
                     relro: live_relro.map(|bounds| (bounds.start, bounds.region_end)),
                 })?;
-                warnings = messages;
+                warnings.extend(messages);
                 Some(headers)
             } else {
                 None
@@ -397,7 +416,7 @@ pub fn assign(
             // 0xffffc000 there.
             let mut pass = pass;
             if let Some(headers) = &mut phdrs {
-                apply_at_padding(sc, outsecs, order, headers, &mut pass.file_offset)?;
+                apply_at_padding(sc, outsecs, order, anchors, headers, &mut pass.file_offset)?;
             }
             // A script may finish with RELRO and no following .data/.bss.
             // Its page padding must still be mapped on kernels whose pages

@@ -284,7 +284,11 @@ pub fn order(
                                 .get(source_a.0)
                                 .or_else(|| files.first())
                                 .map_or_else(|| "".into(), |file| file.origin.source(file.name));
-                            bald_script_pattern_order::kind(spec, source, an)
+                            if group.pattern_order {
+                                bald_script_pattern_order::kind(spec, source, an)
+                            } else {
+                                bald_script_pattern_order::gnu_kind(spec, source, an)
+                            }
                         });
                         compare_source_sections(kind, (an, aa), (bn, ba), source_a, source_b)
                     })
@@ -656,7 +660,11 @@ pub fn compare_contributions(
         .then_with(|| {
             let kind = spec.map_or(kind, |spec| {
                 let file = a.0.expect("script contribution owner");
-                bald_script_pattern_order::kind(spec, file.origin.source(file.name), a.1)
+                if pattern_order {
+                    bald_script_pattern_order::kind(spec, file.origin.source(file.name), a.1)
+                } else {
+                    bald_script_pattern_order::gnu_kind(spec, file.origin.source(file.name), a.1)
+                }
             });
             compare_source_sections(kind, (a.1, a.2), (b.1, b.2), a.3, b.3)
         })

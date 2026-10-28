@@ -314,7 +314,7 @@ impl<'a> ExprParser for Parser<'a> {
         loop {
             self.skip_ws();
             if self.eat(")") {
-                if pending_exclusion || !self.st.lld && spec.sections.is_empty() {
+                if pending_exclusion || !self.st.lld && spec.sections.is_empty() && !spec.common {
                     return Err("expected an input section pattern".into());
                 }
                 bald_script_parse_selectors::record_group(&mut spec, &mut plain_start, self.st.lld);

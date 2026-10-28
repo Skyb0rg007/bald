@@ -2615,6 +2615,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-gnu-section-policy"
+version = "1.0.0"
+dependencies = [
+ "bald-elf-types",
+]
+
+[[package]]
 name = "bald-got-reach"
 version = "1.0.0"
 dependencies = [
@@ -3812,6 +3819,7 @@ dependencies = [
  "bald-layout-gnu-notes",
  "bald-layout-merge-types",
  "bald-layout-placement",
+ "bald-layout-script-flags",
  "bald-layout-script-imports",
  "bald-layout-script-input-order",
  "bald-layout-script-order",
@@ -4190,6 +4198,7 @@ dependencies = [
  "anyhow",
  "bald-elf-types",
  "bald-error",
+ "bald-gnu-section-policy",
  "bald-input-types",
  "bald-layout-bin-names",
  "bald-layout-merge-types",
@@ -4890,6 +4899,7 @@ version = "1.0.0"
 dependencies = [
  "bald-address-domains",
  "bald-elf-types",
+ "bald-gnu-section-policy",
  "bald-input-origin",
  "bald-input-types",
  "bald-layout-merge-types",
@@ -5191,6 +5201,7 @@ name = "bald-layout-script-types"
 version = "1.0.0"
 dependencies = [
  "bald-elf-types",
+ "bald-gnu-section-policy",
  "bald-id",
  "bald-input-types",
  "bald-layout-merge-types",

@@ -917,6 +917,7 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
         self.dot_sections.prefer_next = false;
     }
     fn finish(mut self) -> Result<PassResult> {
+        pass::validate_phdr_names(self.inputs, self.outsecs)?;
         std::mem::take(&mut self.region_checks).finish(&self.regions)?;
         if let Some(previous) = self.dot_sections.previous {
             let owner = dot_in(previous);
@@ -933,6 +934,7 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
             self.inputs.linker_made,
         )?;
         let assign = self.inputs.assign_addresses && !self.inputs.relocatable;
+        let mut address_diagnostics = Vec::new();
         let (segments, file_offset, image_end, relro) = if assign {
             let laid = bald_layout_script_segments::layout(
                 self.outsecs,
@@ -940,6 +942,7 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
                 self.inputs.headers_size,
                 self.inputs.layout.base,
                 bald_layout_script_segments::SegmentPolicy {
+                    anchors: self.inputs.anchors,
                     headerless: self.inputs.layout.headerless,
                     page: self.inputs.layout.page,
                     rules: self.inputs.layout.segments,
@@ -949,6 +952,7 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
                     relro_padding: self.relro_end.get().map(|(from, to, _)| (from, to)),
                 },
             )?;
+            address_diagnostics = laid.address_diagnostics;
             let relro = match self.inputs.layout.segments.lld.and_then(|lld| lld.relro) {
                 Some(_) => laid.relro,
                 None => pass::relro_bounds(
@@ -965,6 +969,7 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
         self.empty.memory_cursor = Some(self.dot);
         replayed.empty = self.empty;
         Ok(PassResult {
+            address_diagnostics,
             segments,
             file_offset,
             image_end,

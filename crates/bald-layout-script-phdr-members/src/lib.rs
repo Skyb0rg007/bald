@@ -12,6 +12,16 @@ pub fn phdr_members(
     outsecs: &[OutputSection],
     order: &[OutputSectionId],
 ) -> Result<Vec<Vec<usize>>> {
+    phdr_members_with_anchors(sc, outsecs, order, &[])
+}
+
+/// Orphan anchors retain dropped predecessor descriptions in the PHDR history.
+pub fn phdr_members_with_anchors(
+    sc: &Sections,
+    outsecs: &[OutputSection],
+    order: &[OutputSectionId],
+    anchors: &[i64],
+) -> Result<Vec<Vec<usize>>> {
     let decls = sc.phdrs();
     let mut members: Vec<Vec<usize>> = vec![Vec::new(); decls.len()];
     let assigned = |os: &bald_script_sections::OutputSection| -> Result<Option<Vec<usize>>> {
@@ -108,6 +118,21 @@ pub fn phdr_members(
                 read = read.max(command + 1);
             }
             None => {
+                if !sc.lld
+                    && let Some(anchor) = anchors
+                        .get(si)
+                        .and_then(|&anchor| usize::try_from(anchor).ok())
+                {
+                    for command in read..=anchor.min(sc.commands().len().saturating_sub(1)) {
+                        if let Some(Command::Output(output)) = sc.commands().get(command)
+                            && !sc.dropped(command)
+                            && let Some(segments) = assigned(output)?
+                        {
+                            current = segments;
+                        }
+                    }
+                    read = read.max(anchor + 1);
+                }
                 if let Some(os) = bald_layout_script_types::output_description(sc, output) {
                     current = assigned(os)?.unwrap_or(current);
                 }

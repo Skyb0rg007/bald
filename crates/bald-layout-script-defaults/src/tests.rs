@@ -34,6 +34,7 @@ fn default_bounds_replace_only_final_definitions_and_skip_appended_sections() {
         .unwrap();
     script.default_precedes = true;
     let mut pass = PassResult {
+        address_diagnostics: Vec::new(),
         segments: Vec::new(),
         file_offset: 0,
         image_end: 0,

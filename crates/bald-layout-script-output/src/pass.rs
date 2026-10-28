@@ -202,3 +202,29 @@ pub fn load_region(
     };
     Ok((effective, load))
 }
+
+/// GNU checks memberships only for descriptions that survive; LLD ignores
+/// every membership if the script declares no PHDRS command.
+pub fn validate_phdr_names(
+    inputs: &bald_layout_script_state::PassInputs<'_>,
+    outputs: &[OutputSection],
+) -> anyhow::Result<()> {
+    let script = inputs.layout.sections;
+    if inputs.lld || !script.phdrs().is_empty() {
+        return Ok(());
+    }
+    for (index, section) in outputs.iter().enumerate() {
+        if inputs.stripped_output(index, section) {
+            continue;
+        }
+        if let Some(description) = bald_layout_script_types::output_description(script, section)
+            && let Some(name) = description.phdrs.iter().find(|name| *name != "NONE")
+        {
+            anyhow::bail!(
+                "section {} assigned to non-existent phdr {name}",
+                description.name
+            );
+        }
+    }
+    Ok(())
+}

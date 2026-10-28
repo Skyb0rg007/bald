@@ -1,8 +1,8 @@
 //! Linker-script replay and rebuilt EH-frame data structures.
+use bald_gnu_section_policy::array_type;
 
 use bald_elf_types::{
-    SHF_ALLOC, SHF_EXECINSTR, SHF_GROUP, SHF_TLS, SHF_WRITE, SHT_FINI_ARRAY, SHT_INIT_ARRAY,
-    SHT_NOTE, SHT_PREINIT_ARRAY, SHT_PROGBITS,
+    SHF_ALLOC, SHF_EXECINSTR, SHF_GROUP, SHF_TLS, SHF_WRITE, SHT_NOTE, SHT_PROGBITS,
 };
 use bald_input_types::InputSectionId;
 use bald_layout_merge_types::{OutputSection, OutputSectionId};
@@ -653,15 +653,6 @@ pub fn output_description<'a>(
     }
 }
 
-fn array_type(name: &[u8], sh_type: u32) -> u32 {
-    match name {
-        b".init_array" => SHT_INIT_ARRAY,
-        b".fini_array" => SHT_FINI_ARRAY,
-        b".preinit_array" => SHT_PREINIT_ARRAY,
-        _ => sh_type,
-    }
-}
-
 /// What GNU ld consults to give a section without `AT` a load address.
 #[derive(Default)]
 pub struct LoadTracking {
@@ -860,6 +851,17 @@ pub fn update_output_size(
         } else {
             bald_elf_types::SHF_ALLOC
         };
+    if size == 0 && !description.nonalloc {
+        let named = bald_gnu_section_policy::name_flags(&output.name, script.lld, false);
+        if named != 0 {
+            output.flags = named
+                & if description.readonly {
+                    !SHF_WRITE
+                } else {
+                    u64::MAX
+                };
+        }
+    }
     output.sh_type = if (relocatable || size == 0) && output.name.starts_with(b".note") {
         bald_elf_types::SHT_NOTE
     } else if size == 0 || description.nonalloc {

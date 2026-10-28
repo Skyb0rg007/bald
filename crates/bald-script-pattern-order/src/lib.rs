@@ -82,3 +82,13 @@ pub fn first_matches_all<'a>(spec: &InputSpec, names: impl Iterator<Item = &'a [
         | bald_symbol_pattern::Pattern::LlvmGlob(_) => names.all(|name| first.matches(name)),
     }
 }
+
+/// GNU builds one tree for a whole input statement: a sorted match has
+/// precedence over an unsorted overlapping pattern within that statement.
+pub fn gnu_kind(spec: &InputSpec, source: Source<'_>, name: &[u8]) -> SortKind {
+    spec.sections
+        .iter()
+        .zip(&spec.pattern_sorts)
+        .find(|(pattern, (kind, _))| *kind != SortKind::None && pattern.matches(name))
+        .map_or_else(|| kind(spec, source, name), |(_, &(kind, _))| kind)
+}

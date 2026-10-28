@@ -206,6 +206,16 @@ pub fn positions(
             inputs: false,
         };
         let Some(oi) = command_sections.get(command).copied().flatten() else {
+            if let Some(made) = outsecs
+                .iter()
+                .find(|o| o.name.as_ref() == name && o.backend_metadata.produced())
+            {
+                return Some(Statement {
+                    flags: flags_of(made),
+                    sh_type: Some(made.sh_type),
+                    inputs: true,
+                });
+            }
             return Some(unplaced);
         };
         let o = &outsecs[oi];
@@ -224,7 +234,8 @@ pub fn positions(
         }
         // A body that only moves `.` (`.stack : { . += 0x40; }`) has no
         // flags yet when ld places orphans: no orphan follows it.
-        if fed.get(oi).copied().unwrap_or(false)
+        if o.backend_metadata.produced()
+            || fed.get(oi).copied().unwrap_or(false)
             || (o.size != 0
                 && !body.iter().any(|c| matches!(c, SecCommand::Data(_)))
                 && body.iter().any(|c| matches!(c, SecCommand::Input(_))))

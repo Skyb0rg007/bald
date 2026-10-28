@@ -181,11 +181,7 @@ impl Acc {
                         continue;
                     }
                     if self.phdrs.is_empty() {
-                        return Err(format!(
-                            "{}: `:{name}` needs a PHDRS command declaring the segments",
-                            os.name
-                        )
-                        .into());
+                        continue;
                     }
                     if !declared {
                         return Err(format!("{}: no PHDRS segment `{name}`", os.name).into());

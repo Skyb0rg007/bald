@@ -9,7 +9,7 @@ use bald_elf_types::{PF_R, PT_LOAD, PT_PHDR, PT_TLS, SHF_ALLOC, SHF_TLS};
 use bald_layout_merge_types::{OutputSection, OutputSectionId};
 use bald_layout_placement::{Segment, ehdr_size};
 use bald_layout_script_output::congruent;
-use bald_layout_script_phdr_members::phdr_members;
+use bald_layout_script_phdr_members::{phdr_members, phdr_members_with_anchors};
 use bald_layout_script_state::{
     EmptySections, LayoutEnv, ObjSym, ScriptSymbols, evaluate_memory_regions,
 };
@@ -19,6 +19,7 @@ use std::cell::{Cell, RefCell};
 
 /// Inputs for building a linker-script-declared program header table.
 pub struct DeclaredPhdrInputs<'a> {
+    pub anchors: &'a [i64],
     pub sections: &'a Sections,
     pub output_sections: &'a [OutputSection],
     pub order: &'a [OutputSectionId],
@@ -119,8 +120,9 @@ pub fn load_groups(
     sc: &Sections,
     outsecs: &[OutputSection],
     order: &[OutputSectionId],
+    anchors: &[i64],
 ) -> Result<Vec<LoadGroup>> {
-    let members = phdr_members(sc, outsecs, order)?;
+    let members = phdr_members_with_anchors(sc, outsecs, order, anchors)?;
     let mut position = vec![usize::MAX; outsecs.len()];
     for (at, section) in order.iter().enumerate() {
         position[section.index()] = at;
@@ -173,6 +175,7 @@ pub fn phdr_count(
 pub fn declared_phdrs(inputs: &DeclaredPhdrInputs<'_>) -> Result<(Vec<Phdr>, Vec<String>)> {
     let warnings = RefCell::new(Vec::new());
     let &DeclaredPhdrInputs {
+        anchors,
         sections: sc,
         output_sections: outsecs,
         order,
@@ -186,8 +189,8 @@ pub fn declared_phdrs(inputs: &DeclaredPhdrInputs<'_>) -> Result<(Vec<Phdr>, Vec
         relro,
     } = inputs;
     let decls = sc.phdrs();
-    let members = phdr_members(sc, outsecs, order)?;
-    let groups = load_groups(sc, outsecs, order)?;
+    let members = phdr_members_with_anchors(sc, outsecs, order, anchors)?;
+    let groups = load_groups(sc, outsecs, order, anchors)?;
     let first = load_segments
         .len()
         .checked_sub(groups.len())
@@ -541,10 +544,11 @@ pub fn apply_at_padding(
     sc: &Sections,
     sections: &mut [OutputSection],
     order: &[OutputSectionId],
+    anchors: &[i64],
     headers: &mut [Phdr],
     file_end: &mut u64,
 ) -> Result<()> {
-    padding::apply(sc, sections, order, headers, file_end)
+    padding::apply(sc, sections, order, anchors, headers, file_end)
 }
 
 /// A partial link emits no program headers, but still checks PHDR FLAGS in

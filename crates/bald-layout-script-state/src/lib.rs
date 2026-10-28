@@ -552,6 +552,7 @@ pub struct RelroBounds {
 }
 /// Everything one iteration of the linker-script layout walk decided.
 pub struct PassResult {
+    pub address_diagnostics: Vec<(bool, String)>,
     pub segments: Vec<Segment>,
     pub file_offset: u64,
     pub image_end: u64,

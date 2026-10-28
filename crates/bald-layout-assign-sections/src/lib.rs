@@ -430,6 +430,9 @@ pub fn prepare<'link>(
     {
         anyhow::bail!(".TOC. cannot be redefined by a linker script in ld.lld mode");
     }
+    if bald_layout_script_flags::invalid_name_table(opts.script, opts.lld) {
+        anyhow::bail!("discarding .shstrtab section is not allowed");
+    }
     let pic = pie || shared;
     let default_base = match opts.arch {
         Arch::X86 if opts.lld => BASE_ADDR,
@@ -486,6 +489,13 @@ pub fn prepare<'link>(
         mut by_name,
         by_command: _,
     } = outsecs;
+    if !opts.lld && opts.magic != Magic::OMagic {
+        for output in &mut outsecs {
+            if output.name.as_ref() == b".text" {
+                output.flags &= !bald_elf_types::SHF_WRITE;
+            }
+        }
+    }
     // `--start-stop` markers spelled differently from their section find it under their own suffix too.
     for &(suffix, section) in &resolution.start_stop_renamed {
         if let Some(&id) = by_name.get(section) {
@@ -682,6 +692,7 @@ pub fn prepare<'link>(
             };
             let assigned = script::assign(
                 script::AssignInputs {
+                    check_sections: opts.check_sections,
                     early_defined,
                     reuse,
                     default_relro,
