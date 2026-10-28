@@ -363,7 +363,6 @@ fn prepass_file_impl<'link, const COMMON: bool>(
         if placed == Some(Place::Discard) {
             continue;
         }
-        check_mbind(obj, shndx, naming.lld)?;
         let claimed = matches!(placed, Some(bald_script_sections::Place::Into { .. }));
         // Under a replacing script, an orphan keeps its own name, which the
         // merge pipeline's built-in names would not: it is placed whole, as
@@ -721,7 +720,6 @@ fn classify_file_impl<'link, const COMMON: bool>(
         if placed == Some(Place::Discard) {
             continue;
         }
-        check_mbind(obj, shndx, naming.lld)?;
         let claimed = matches!(placed, Some(bald_script_sections::Place::Into { .. }));
         if !claimed
             && !naming.replacing_script
@@ -869,19 +867,6 @@ fn pack_section<'link>(
         .checked_add(advance)
         .context("input section size overflows u64")?;
     Ok(class)
-}
-
-/// Do not silently erase NUMA placement requirements from GNU inputs.
-#[inline(always)]
-pub fn check_mbind(obj: &ObjectFile<'_>, index: usize, lld: bool) -> Result<()> {
-    if !lld && obj.sections[index].sh_flags & 0x0100_0000 != 0 {
-        anyhow::bail!(
-            "{}: section {}: SHF_GNU_MBIND NUMA placement is not implemented",
-            obj.name,
-            String::from_utf8_lossy(obj.section_name(&obj.sections[index]))
-        );
-    }
-    Ok(())
 }
 
 /// Per file: which sections packing will place (not `DROPPED`).

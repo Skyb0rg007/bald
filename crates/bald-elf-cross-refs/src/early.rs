@@ -354,6 +354,7 @@ mod tests {
         .sections
         .unwrap();
         let outputs = [true, false, true, false].map(|primary| OutputSection {
+            mbind_node: 0,
             name: b".same".as_slice().into(),
             flags: 0,
             sh_type: 1,

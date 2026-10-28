@@ -219,7 +219,7 @@ pub fn order_keys(
             |(ci, name)| match by_command[ci as usize].map(|index| &outsecs[index]) {
                 Some(o) => ScriptSection {
                     command: ci,
-                    rank: o.rank,
+                    rank: u32::from(o.rank),
                     permissions: o.perm(),
                     name,
                     nobits: o.is_nobits(),
@@ -275,7 +275,7 @@ pub fn order_keys(
                         nonalloc,
                         sc.commands().len().saturating_sub(1) as i64,
                         1,
-                        o.rank,
+                        u32::from(o.rank),
                         oi,
                     )
                 }
@@ -318,7 +318,7 @@ pub fn order_keys(
                         // everything in between.
                         && !(!o.is_nobits() && section.nobits)
                     {
-                        return OrderKey::new(nonalloc, section.command, 1, o.rank, oi);
+                        return OrderKey::new(nonalloc, section.command, 1, u32::from(o.rank), oi);
                     }
                     // A section with contents never goes after a NOBITS one
                     // of its own class: everything between them would have
@@ -335,14 +335,14 @@ pub fn order_keys(
                     let first_of_class = same.peek().map(|section| section.command);
                     let after = match first_of_class {
                         Some(first) => same
-                            .filter(|section| section.rank <= o.rank)
+                            .filter(|section| section.rank <= u32::from(o.rank))
                             .map(|section| section.command)
                             .max()
                             .unwrap_or(first - 1),
                         None => script_secs
                             .iter()
                             .filter(|section| !(contentful && section.nobits))
-                            .filter(|section| section.rank <= o.rank)
+                            .filter(|section| section.rank <= u32::from(o.rank))
                             .map(|section| section.command)
                             .max()
                             .unwrap_or(-1),
@@ -356,7 +356,7 @@ pub fn order_keys(
                     } else {
                         after.max(script_secs[0].command)
                     };
-                    OrderKey::new(nonalloc, after, 1, o.rank, oi)
+                    OrderKey::new(nonalloc, after, 1, u32::from(o.rank), oi)
                 }
             }
         })

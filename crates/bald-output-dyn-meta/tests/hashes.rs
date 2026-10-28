@@ -16,6 +16,7 @@ fn hash(name: &[u8]) -> u32 {
 
 fn section(size: usize) -> OutputSection {
     OutputSection {
+        mbind_node: 0,
         name: Box::default(),
         flags: 0,
         sh_type: 0,

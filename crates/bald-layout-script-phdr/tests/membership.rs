@@ -20,6 +20,7 @@ fn script(declarations: &str, tags: &str, lld: bool) -> Sections {
 }
 fn output(offset: u64) -> OutputSection {
     OutputSection {
+        mbind_node: 0,
         name: b".text".to_vec().into_boxed_slice(),
         flags: 6,
         sh_type: 1,

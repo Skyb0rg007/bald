@@ -139,6 +139,7 @@ fn declared_loads_use_first_member_lma_independently_of_phdr_at() {
                 )
                 .unwrap();
             OutputSection {
+                mbind_node: 0,
                 name: name.to_vec().into_boxed_slice(),
                 flags: if name == b".probe" && probe_at == "NONALLOC" {
                     0

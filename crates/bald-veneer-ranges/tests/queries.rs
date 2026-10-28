@@ -6,6 +6,7 @@ use bald_veneer_ranges::AllocatedRanges;
 
 fn section(addr: u64, size: u64, flags: u64) -> OutputSection {
     OutputSection {
+        mbind_node: 0,
         name: Box::default(),
         flags,
         addr,

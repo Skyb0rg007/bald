@@ -27,6 +27,7 @@ pub struct TargetOptions {
     pub x86_no_reloc_overflow: bool,
     pub arm: bald_args_elf::ArmOptions,
     pub page_size: u64,
+    pub common_page_size: u64,
     pub relax: bool,
     pub ppc64_power10_stubs: bool,
     pub relax_gp: bool,

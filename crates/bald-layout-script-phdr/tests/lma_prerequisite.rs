@@ -17,6 +17,7 @@ fn output(script: &Sections, command: usize) -> OutputSection {
         panic!()
     };
     OutputSection {
+        mbind_node: 0,
         name: description.name.as_bytes().into(),
         flags: 6,
         sh_type: 1,

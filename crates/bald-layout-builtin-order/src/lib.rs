@@ -49,10 +49,10 @@ pub fn key(s: &OutputSection, lld: bool) -> (u32, bool, u8) {
             bald_elf_types::SHT_PREINIT_ARRAY => 31,
             bald_elf_types::SHT_INIT_ARRAY => 32,
             bald_elf_types::SHT_FINI_ARRAY => 33,
-            _ => s.rank,
+            _ => u32::from(s.rank),
         }
     } else {
-        s.rank
+        u32::from(s.rank)
     };
     (rank, nobits, abi_tie_rank(&s.name, s.flags, lld))
 }

@@ -4056,6 +4056,7 @@ dependencies = [
  "bald-layout-dyn",
  "bald-layout-emit-relocs",
  "bald-layout-gnu-notes",
+ "bald-layout-mbind",
  "bald-layout-merge-types",
  "bald-layout-orphan-diagnostics",
  "bald-layout-placement",
@@ -4271,6 +4272,7 @@ dependencies = [
  "bald-layout-bin-script",
  "bald-layout-bin-types",
  "bald-layout-default-names",
+ "bald-layout-mbind",
  "bald-layout-merge-types",
  "bald-layout-placement",
  "bald-layout-script-flags",
@@ -4317,6 +4319,7 @@ dependencies = [
  "bald-layout-bin-merge-core",
  "bald-layout-bin-merge-scan",
  "bald-layout-bin-names",
+ "bald-layout-mbind",
  "bald-layout-merge-types",
  "bald-merge-radix",
  "bald-parallel-write",
@@ -4339,6 +4342,7 @@ dependencies = [
  "bald-layout-bin-merge-core",
  "bald-layout-bin-merge-dedup",
  "bald-layout-bin-names",
+ "bald-layout-mbind",
  "bald-layout-merge-types",
  "bald-layout-placement",
  "bald-layout-script-types",
@@ -5009,6 +5013,18 @@ dependencies = [
  "anyhow",
  "bald-elf-types",
  "bald-script-sections",
+]
+
+[[package]]
+name = "bald-layout-mbind"
+version = "1.0.0"
+dependencies = [
+ "anyhow",
+ "bald-elf-abi",
+ "bald-elf-types",
+ "bald-layout-merge-types",
+ "bald-layout-script-types",
+ "rustc-hash",
 ]
 
 [[package]]
@@ -9093,6 +9109,7 @@ dependencies = [
  "bald-input-patch-bytes",
  "bald-input-patch-relocs",
  "bald-input-patch-spans",
+ "bald-layout-mbind",
  "bald-layout-merge-types",
  "bald-layout-placement",
  "bald-layout-records",

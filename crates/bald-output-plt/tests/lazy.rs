@@ -17,6 +17,7 @@ const ARCHES: [Arch; 5] = [
 
 fn section(offset: u64, addr: u64) -> OutputSection {
     OutputSection {
+        mbind_node: 0,
         name: Box::default(),
         flags: 0,
         sh_type: 1,

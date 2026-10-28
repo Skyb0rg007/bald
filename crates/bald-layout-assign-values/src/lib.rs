@@ -336,7 +336,7 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
                     .sections
                     .outsecs
                     .iter()
-                    .filter(|s| s.flags & SHF_ALLOC != 0 && s.rank >= rank)
+                    .filter(|s| s.flags & SHF_ALLOC != 0 && u32::from(s.rank) >= rank)
                     .map(|s| s.addr)
                     .min()
                     .unwrap_or(self.prep.image_end);

@@ -43,6 +43,7 @@ pub struct RelroSegment {
 
 #[derive(Clone, Copy)]
 pub struct ElfHeaderLayout<'a> {
+    pub paged: bool,
     pub arch: Arch,
     pub output_machine: u16,
     pub osabi: u8,
@@ -330,6 +331,7 @@ pub fn write_elf_headers(
         phdrs.splice(lead..lead, riscv);
         phdrs.extend(dynamic.into_iter().chain(notes).chain(tls).chain(property));
         phdrs.extend(eh_frame.into_iter().chain(sframe).chain(exidx).chain(stack));
+        phdrs.extend(bald_layout_mbind::segments(layout.outsecs, layout.paged));
         phdrs.extend(relro);
     }
     // A segment that describes sections inside a LOAD is loaded where they

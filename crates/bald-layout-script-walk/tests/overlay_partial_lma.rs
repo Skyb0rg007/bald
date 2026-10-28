@@ -24,7 +24,8 @@ fn partial_overlay_load_addresses_follow_each_frontend_phase() {
         .unwrap();
         let mut outputs: Vec<_> = [(b".one".as_slice(), 3), (b".two".as_slice(), 2)].into_iter().map(|(name, size)| {
             let command = sections.commands().iter().position(|command| matches!(command, Command::Output(section) if section.name == name)).unwrap();
-            OutputSection { name: name.to_vec().into_boxed_slice(), flags: 2, sh_type: 1,
+            OutputSection { mbind_node: 0,
+        name: name.to_vec().into_boxed_slice(), flags: 2, sh_type: 1,
                 script_command: NonZeroU32::new(command as u32 + 1), align: 1, size,
                 entsize: 0, addr: 0, lma: Lma::new(0), offset: FileOffset::new(0), rank: 0, inputs: bald_output_section_bits::HostedInputs::ORDINARY,
                 script_name_primary: true, backend_metadata: bald_output_section_bits::BackendMetadata::NONE, script_input_policy: bald_output_section_bits::ScriptInputPolicy::NONE }

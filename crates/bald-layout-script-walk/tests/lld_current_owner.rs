@@ -32,6 +32,7 @@ fn lld_restores_nonalloc_dot_without_restoring_the_current_output_owner() {
                     .position(|c| matches!(c, Command::Output(o) if o.name.as_bytes() == name))
                     .unwrap();
                 OutputSection {
+                    mbind_node: 0,
                     name: name.to_vec().into_boxed_slice(),
                     flags,
                     sh_type: 1,

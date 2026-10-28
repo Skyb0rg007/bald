@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""GNU orphan compatibility, partial-link exclusion, and NUMA diagnostics."""
+"""GNU orphan compatibility, partial-link exclusion, and NUMA metadata."""
 from pathlib import Path
 import os
 import subprocess
@@ -74,13 +74,15 @@ class Classes(unittest.TestCase):
             self.assertIn('main', symbols)
             self.assertEqual(symbols.get('main1', (0,0,0,0,0))[4], 0)
 
-    def test_mbind_refused_before_losing_metadata(self):
+    def test_mbind_preserves_node_metadata(self):
         obj = self.assemble('numa', '.section .mbind.data,"adw",@progbits,3\n.byte 1\n')
         for flags in [[], ['-r'], ['-shared'], ['-pie']]:
             with self.subTest(flags=flags):
-                r = self.run_cmd([BINARY, *flags, '-e', '0', obj, '-o', 'out'], success=False)
-                self.assertNotEqual(r.returncode, 0)
-                self.assertIn('SHF_GNU_MBIND NUMA placement is not implemented', r.stderr)
+                self.run_cmd([BINARY, *flags, '-e', '0', obj, '-o', 'out'])
+                image = Elf(self.root/'out')
+                mbind = [row for row in image.headers if row[2] & 0x01000000]
+                self.assertEqual(len(mbind), 1)
+                self.assertEqual(mbind[0][7], 3)
         (self.root/'script').write_text('SECTIONS { /DISCARD/ : { *(.mbind.*) } }')
         self.run_cmd([BINARY, '-T', 'script', '-e', '0', obj, '-o', 'out'])
         self.run_cmd([BINARY, '-flavor', 'gnu', '-e', '0', obj, '-o', 'out'])

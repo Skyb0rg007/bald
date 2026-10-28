@@ -16,6 +16,7 @@ fn output(inputs: u8, sh_type: u32) -> OutputSection {
         hosted.add_merged();
     }
     OutputSection {
+        mbind_node: 0,
         name: b".probe".as_slice().into(),
         flags: SHF_ALLOC,
         sh_type,

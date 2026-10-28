@@ -30,6 +30,7 @@ fn fixed_vma_keeps_frontend_memory_eligibility_and_explicit_region_controls() {
                     };
                     let sections = parsed.sections.unwrap();
                     let mut outputs = [OutputSection {
+                        mbind_node: 0,
                         name: b".text".to_vec().into_boxed_slice(),
                         flags: 6,
                         sh_type: 1,

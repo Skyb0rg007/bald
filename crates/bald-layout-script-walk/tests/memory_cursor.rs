@@ -51,6 +51,7 @@ fn memory_cursor_retains_the_final_raw_walk_including_empty_orphan_resets() {
                     |command| matches!(command, Command::Output(section) if section.name == name),
                 );
                     OutputSection {
+                        mbind_node: 0,
                         name: name.to_vec().into_boxed_slice(),
                         flags,
                         sh_type: if name == b".tbss" { 8 } else { 1 },

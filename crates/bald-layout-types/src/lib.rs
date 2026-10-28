@@ -856,6 +856,8 @@ pub struct RelocationLayout {
 }
 
 pub struct ImageLayout {
+    /// Normal paging policy, independent of an explicitly one-byte max page.
+    pub paged: bool,
     pub segments: Vec<Segment>,
     /// Image base address (0 for PIE).
     pub base: u64,
