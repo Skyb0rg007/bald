@@ -166,6 +166,46 @@ class Unwind(Audit):
             unique = list({record['pc']: record for record in reversed(records)}.values())
             check_header(parsed, unique)
 
+    def test_f529_exact_first_still_checks_later_gnu_omit(self):
+        for reason in ['zero', 'global']:
+            first = fde('first', 'global_code-.' if reason == 'global' else 'code-.')
+            if reason == 'zero':
+                first = first.replace('.long 1\n.uleb128 0', '.long 0\n.uleb128 0')
+            obj = self.obj('later-omit', '.globl _start,global_code\n_start:\n'
+                           'global_code:\ncode: ret\n' + cie() + first + fde('raw', '0x1234'))
+            for reference in [True, False]:
+                result, path = self.link('bald', [obj], ['--eh-frame-hdr'], reference=reference)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                row, header = self.header(path)
+                self.assertEqual(len(header), 8)
+                self.assertEqual(header[2:4], b'\xff\xff')
+                self.assertIn(b'no .eh_frame_hdr table', result.stderr)
+
+    def test_f529_combines_independent_input_proofs_before_deduplication(self):
+        for alias in [False, True]:
+            inputs = []
+            for index in range(3):
+                prefix = '.globl _start\n_start:\n' if index == 0 else ''
+                # Each object has its own CIE/relocations and a local section PC.
+                # The first object's end label aliases the second input's start.
+                target = 'code+4-.' if alias and index == 0 else 'code-.'
+                inputs.append(self.obj(f'part{index}', '.section .text.parts,"ax",@progbits\n' + prefix + 'code: .fill 4,1,0x90\n'
+                                       + cie() + fde('frame', target)))
+            for flavor in ['bald', 'ld.lld']:
+                for reference in [True, False]:
+                    result, path = self.link(flavor, inputs, ['--eh-frame-hdr'], reference=reference)
+                    if alias and flavor == 'bald':
+                        self.assertNotEqual(result.returncode, 0, result.stderr)
+                        self.assertIn(b'overlapping FDEs', result.stderr)
+                        continue
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    parsed, _, records = frames(path)
+                    self.assertEqual(len(records), 3)
+                    distinct = list({record['pc']: record for record in reversed(records)}.values())
+                    check_header(parsed, distinct)
+                    _, header = self.header(path)
+                    self.assertEqual(struct.unpack_from('<I', header, 8)[0], 2 if alias else 3)
+
     def test_f529_zero_ranges_preserve_personality_and_first_live_table_row(self):
         for ranges in [[0], [0, 1], [1, 0], [0, 0], [1, 1]]:
             obj = self.obj('zero', '.globl _start\n_start: ret\n' + cie() +

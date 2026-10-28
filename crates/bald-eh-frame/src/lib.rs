@@ -126,18 +126,30 @@ pub fn collect_with_policy<'link>(
         .par_iter()
         .map(|&section| {
             let obj = &files[section.file().index()];
-            parse_section(files, resolution, placements, section, obj, policy)
-                .with_context(|| format!("{}: bad .eh_frame", obj.name))
+            let parsed = if policy.header {
+                parse_section::<true>(files, resolution, placements, section, obj, policy)
+            } else {
+                parse_section::<false>(files, resolution, placements, section, obj, policy)
+            };
+            parsed.with_context(|| format!("{}: bad .eh_frame", obj.name))
         })
         .collect();
     let parsed = parsed.into_iter().collect::<Result<Vec<_>>>()?;
     let unsorted = (sections.iter().zip(&parsed))
-        .filter(|(_, (_, _, unsorted))| *unsorted)
+        .filter(|(_, (_, _, unsorted, _))| *unsorted)
         .map(|(&section, _)| section)
         .collect();
+    let mut header = policy
+        .header
+        .then(Box::<bald_eh_frame_policy::HeaderPlanBuilder>::default);
     let parsed: Vec<_> = parsed
         .into_iter()
-        .map(|(recs, keys, _)| (recs, keys))
+        .map(|(recs, keys, _, proof)| {
+            if let Some(proof) = proof {
+                header.as_mut().unwrap().append((*proof).finish());
+            }
+            (recs, keys)
+        })
         .collect();
     let records: usize = parsed.iter().map(|(recs, _)| recs.len()).sum();
     let mut eh = if !bald_performance_policy::unwind::PRODUCTION.parallel_fragments(records) {
@@ -157,7 +169,7 @@ pub fn collect_with_policy<'link>(
     eh.unsorted = unsorted;
     eh.input = bald_eh_frame_policy::input(records, policy.lld);
     if policy.header {
-        bald_eh_frame_plan::plan(diagnostics, files, resolution, placements, &mut eh, policy)?;
+        bald_eh_frame_plan::plan(diagnostics, &mut eh, *header.unwrap())?;
     }
     Ok(eh)
 }
@@ -440,7 +452,7 @@ fn collect_serial<'link>(
 /// only this section, so sections can be parsed in parallel.
 /// The third field says the section's relocations were out of offset order
 /// (`EhFrames::unsorted`).
-fn parse_section<'link>(
+fn parse_section<'link, const HEADER: bool>(
     files: &[FileRef<'link>],
     resolution: &Resolution<'link>,
     placements: &[&'link mut [Placement]],
@@ -449,32 +461,57 @@ fn parse_section<'link>(
     policy: bald_eh_frame_policy::Policy,
 ) -> Result<Parsed<'link>> {
     let relas = obj.relas_for(section.section().index())?;
-    let parse = |relas| parse_records(files, resolution, placements, section, obj, relas, policy);
-    if let Some((recs, keys)) = parse(relas)? {
-        return Ok((recs, keys, false));
+    let parse = |relas, unsorted| {
+        parse_records::<HEADER>(
+            files, resolution, placements, section, relas, policy, unsorted,
+        )
+    };
+    if let Some((recs, keys, proof)) = parse(relas, false)? {
+        return Ok((recs, keys, false, proof));
     }
     let sorted = sorted_relas(obj, section.section().index())?;
-    let (recs, keys) =
-        parse(&Relocations::Full(&sorted))?.context("sorted relocations read as unsorted")?;
-    Ok((recs, keys, true))
+    let (recs, keys, proof) =
+        parse(&Relocations::Full(&sorted), true)?.context("sorted relocations read as unsorted")?;
+    Ok((recs, keys, true, proof))
 }
 
-type Parsed<'link> = (Vec<Rec>, Vec<CieKey<'link>>, bool);
+type ParsedRecords<'link> = (
+    Vec<Rec>,
+    Vec<CieKey<'link>>,
+    Option<Box<bald_eh_frame_plan::Tracker>>,
+);
+type Parsed<'link> = (
+    Vec<Rec>,
+    Vec<CieKey<'link>>,
+    bool,
+    Option<Box<bald_eh_frame_plan::Tracker>>,
+);
+
+// No-header inputs retain only one empty optional pointer beyond the old result.
+const _: () = assert!(std::mem::size_of::<ParsedRecords<'static>>() <= 56);
+const _: () = assert!(std::mem::size_of::<Parsed<'static>>() <= 64);
 
 /// `parse_section` over relocations in offset order, which the record walk
 /// relies on: `None` if they turn out not to be.
-fn parse_records<'link>(
+fn parse_records<'link, const HEADER: bool>(
     files: &[FileRef<'link>],
     resolution: &Resolution<'link>,
     placements: &[&'link mut [Placement]],
     section: InputSectionId,
-    obj: &ObjectFile<'link>,
     relas: &Relocations<'_>,
     policy: bald_eh_frame_policy::Policy,
-) -> Result<Option<(Vec<Rec>, Vec<CieKey<'link>>)>> {
+    unsorted: bool,
+) -> Result<Option<ParsedRecords<'link>>> {
+    let obj = files[section.file().index()];
     let data = obj.section_bytes(section.section().index())?;
+    let context = HEADER.then(|| {
+        bald_eh_frame_plan::Context::new(
+            files, resolution, placements, section, data, policy, unsorted,
+        )
+    });
     // The end of the records walked so far. In offset order, every
     // relocation below it has been consumed.
+    let mut proof = HEADER.then(Box::<bald_eh_frame_plan::Tracker>::default);
     let mut walked_end = 0usize;
     // Records average ~32 bytes; one allocation covers most sections.
     let mut out: Vec<Rec> = Vec::with_capacity(data.len() / 32 + 1);
@@ -488,6 +525,7 @@ fn parse_records<'link>(
     // stream once instead of binary-searching the whole table for every CIE
     // and FDE; a large Rust object can have thousands of each.
     let mut next_rela = 0;
+    let mut live_target = None;
     let file_placements: &[Placement] = &placements[section.file().index()][..];
     for entry in bald_eh_frame_read::records_in(data, obj.big_endian) {
         let record = match entry? {
@@ -570,7 +608,7 @@ fn parse_records<'link>(
                 is_cie: 1 | (u8::from(relative) << 1),
             });
             local_cies.insert(in_off, record_index);
-            let info = (in_off, key_index, pc_enc);
+            let info = (in_off, key_index, pc_enc, relative);
             first_cie.get_or_insert(info);
             last_cie = Some(info);
         } else {
@@ -585,15 +623,16 @@ fn parse_records<'link>(
             let cached = first_cie
                 .filter(|c| c.0 == cie_off_u32)
                 .or_else(|| last_cie.filter(|c| c.0 == cie_off_u32));
-            let (cie_index, pc_enc) = if let Some((_, index, encoding)) = cached {
-                (index, encoding)
-            } else {
-                let &record = local_cies
-                    .get(&cie_off_u32)
-                    .with_context(|| format!("FDE at {pos}: CIE not found at offset {cie_off}"))?;
-                let cie = &out[record as usize];
-                (cie.payload, cie.pc_enc)
-            };
+            let (cie_index, pc_enc, converted) =
+                if let Some((_, index, encoding, relative)) = cached {
+                    (index, encoding, relative)
+                } else {
+                    let &record = local_cies.get(&cie_off_u32).with_context(|| {
+                        format!("FDE at {pos}: CIE not found at offset {cie_off}")
+                    })?;
+                    let cie = &out[record as usize];
+                    (cie.payload, cie.pc_enc, cie.is_cie & 2 != 0)
+                };
 
             // Drop FDEs whose function landed in a discarded section.
             let pc_start = pos
@@ -603,46 +642,71 @@ fn parse_records<'link>(
                 .iter()
                 .find(|rela| rela.r_offset as usize == pc_start);
             if let Some(r) = pc_rela {
-                // Partial links neutralize discarded copies with symbol zero,
-                // including real PC-relative relocation types on RISC-V/LoongArch.
-                let symbol = r.sym() as usize;
-                if symbol < obj.first_global {
-                    if let Some(target) = obj.sym_real_section(symbol) {
-                        if file_placements
-                            .get(target.index())
-                            .is_some_and(|p| p.out_sec == DROPPED)
-                        {
-                            continue;
-                        }
-                    } else if policy.lld
-                        || symbol == 0
-                        || obj.symbols.get(symbol).is_some_and(|s| s.is_abs())
-                    {
-                        continue;
-                    }
+                let keep = if let Some((symbol, keep)) = live_target
+                    && symbol == r.sym()
+                {
+                    keep
                 } else {
-                    if symbol == 0 || obj.symbols.get(symbol).is_some_and(|s| s.is_abs()) {
-                        continue;
-                    }
-                    if let Some((target, _)) = bald_eh_frame_policy::section_target(
-                        files,
-                        resolution,
-                        section.file(),
-                        r.sym(),
-                    ) {
-                        if placements[target.file().index()][target.section().index()].out_sec
-                            == DROPPED
-                        {
-                            continue;
+                    let keep = (|| {
+                        // Partial links neutralize discarded copies with symbol zero,
+                        // including real PC-relative relocation types on RISC-V/LoongArch.
+                        let symbol = r.sym() as usize;
+                        if symbol < obj.first_global {
+                            if let Some(target) = obj.sym_real_section(symbol) {
+                                if file_placements
+                                    .get(target.index())
+                                    .is_some_and(|p| p.out_sec == DROPPED)
+                                {
+                                    return false;
+                                }
+                            } else if policy.lld
+                                || symbol == 0
+                                || obj.symbols.get(symbol).is_some_and(|s| s.is_abs())
+                            {
+                                return false;
+                            }
+                        } else {
+                            if symbol == 0 || obj.symbols.get(symbol).is_some_and(|s| s.is_abs()) {
+                                return false;
+                            }
+                            if let Some((target, _)) = bald_eh_frame_policy::section_target(
+                                files,
+                                resolution,
+                                section.file(),
+                                r.sym(),
+                            ) {
+                                if placements[target.file().index()][target.section().index()]
+                                    .out_sec
+                                    == DROPPED
+                                {
+                                    return false;
+                                }
+                            } else if policy.lld {
+                                return false;
+                            }
                         }
-                    } else if policy.lld {
-                        continue;
-                    }
+                        true
+                    })();
+                    live_target = Some((r.sym(), keep));
+                    keep
+                };
+                if !keep {
+                    continue;
                 }
             } else if policy.lld {
                 continue;
             }
 
+            if let Some(proof) = &mut proof {
+                proof.observe(
+                    context.as_ref().unwrap(),
+                    pc_start as u64,
+                    pc_enc,
+                    converted,
+                    pc_rela,
+                    *record_relas,
+                );
+            }
             out.push(Rec {
                 in_off,
                 len: record_len,
@@ -662,7 +726,7 @@ fn parse_records<'link>(
     {
         return Ok(None);
     }
-    Ok(Some((out, keys)))
+    Ok(Some((out, keys, proof)))
 }
 
 pub fn frag_bytes<'link>(files: &[FileRef<'link>], frag: &Frag) -> Result<&'link [u8]> {

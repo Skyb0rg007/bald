@@ -1235,6 +1235,7 @@ dependencies = [
  "bald-input-types",
  "bald-layout-placement",
  "bald-layout-script-types",
+ "bald-reloc-records",
  "bald-resolve-types",
 ]
 
