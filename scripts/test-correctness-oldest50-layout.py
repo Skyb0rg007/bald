@@ -278,12 +278,36 @@ class Layout(Audit):
                 self.assertEqual('.e'in expected,flavor=='ld.lld'and expr in ['ADDR','LOADADDR'],(flavor,expr))
                 if not REFERENCE_ONLY:
                     self.assertEqual(self.facts(self.good(flavor,[obj],['-T',script]),['.e','.k']),expected);self.replay(flavor,[obj],['-T',script])
-        script=self.script('SECTIONS { . = 0x10000; .text : { *(.text) } .data : { *(.data) } .e : AT(ADDR(.e)+4096) {} . = ALIGN(4096); .k : { *(.k) } }')
-        for flavor in ['bald','ld.lld']:
-            ref=elf(self.good(flavor,[obj],['-T',script],True,output='ref'))
-            if not REFERENCE_ONLY:
-                own=elf(self.good(flavor,[obj],['-T',script]));self.assertEqual(self.facts(self.root/'out',['.e','.k']),self.facts(self.root/'ref',['.e','.k']))
-                self.assertEqual([(p[3],p[4])for p in own['programs']if p[0]==1],[(p[3],p[4])for p in ref['programs']if p[0]==1]);self.replay(flavor,[obj],['-T',script])
+        def mapping(image):
+            result={}
+            for name in ['.text','.data','.k']:
+                section=image['sections'][name][0];address,size=section[3],section[5]
+                load=next(p for p in image['programs']if p[0]==1 and p[3]<=address and address+size<=p[3]+p[5])
+                required=4|(2 if section[2]&1 else 0)|(1 if section[2]&4 else 0)
+                self.assertEqual(load[1]&required,required)
+                at=load[2]+address-load[3]
+                result[name]=(address,load[4]+address-load[3],image['data'][at:at+size],load[1])
+            return result
+        permissions={}
+        for declared in [False,True]:
+            for literal in [False,True]:
+                phdrs='PHDRS { code PT_LOAD FLAGS(5); data PT_LOAD FLAGS(6); tail PT_LOAD FLAGS(6); } 'if declared else''
+                body=('.e : AT(ADDR(.e)+4096) {} '+(':NONE 'if declared else'')if not literal else'')+'. = ALIGN(4096); .k : '+('AT(ADDR(.k)+4096) 'if literal else'')+'{ *(.k) } '+(':tail 'if declared else'')
+                script=self.script(phdrs+'SECTIONS { . = 0x10000; .text : { *(.text) } '+(':code 'if declared else'')+'.data : { *(.data) } '+(':data 'if declared else'')+body+' }')
+                for flavor in ['bald','ld.lld']:
+                    ref=elf(self.good(flavor,[obj],['-T',script],True,output='ref'));expected=mapping(ref)
+                    self.assertEqual(expected['.k'][1],0x12000 if literal or flavor=='ld.lld'else 0x11000)
+                    if not REFERENCE_ONLY:
+                        own=elf(self.good(flavor,[obj],['-T',script]));actual=mapping(own)
+                        self.assertEqual({n:v[:3]for n,v in actual.items()},{n:v[:3]for n,v in expected.items()})
+                        if declared:self.assertEqual([p for p in own['programs']if p[0]==1],[p for p in ref['programs']if p[0]==1])
+                        else:
+                            # Keep the inherited same-page segment policy; literal
+                            # AT has the same permissions as empty-section carry.
+                            values={n:v[3]for n,v in actual.items()}
+                            if flavor in permissions:self.assertEqual(values,permissions[flavor])
+                            permissions[flavor]=values
+                        self.replay(flavor,[obj],['-T',script])
 
     def test_f622_replacing_gnu_script_roots_only_kept_constructors(self):
         obj=self.obj('roots','.globl _start\n_start: ret\n.section .text.f,"ax"\nf: ret\n.section .ctors,"aw"\n.quad f\n.section .init,"ax"\ncall f\n.section .myinit,"aw",@init_array\n.quad f\n.section .fini_array,"aw",@fini_array\n.quad f\n.section .preinit_array,"aw",@preinit_array\n.quad f\n')
