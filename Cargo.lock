@@ -1031,6 +1031,7 @@ dependencies = [
  "bald-args-diagnostics",
  "bald-args-types",
  "bald-error",
+ "bald-input-file-name",
  "bald-output-io",
  "bald-reproduce",
  "bald-timing",
@@ -12052,6 +12053,7 @@ name = "bald-reproduce"
 version = "1.0.0"
 dependencies = [
  "anyhow",
+ "bald-args-macho",
  "bald-chroot",
  "bald-input-file-name",
  "bald-native-argv",
@@ -12989,6 +12991,9 @@ dependencies = [
 [[package]]
 name = "bald-script-text"
 version = "1.0.0"
+dependencies = [
+ "bald-chroot",
+]
 
 [[package]]
 name = "bald-script-types"

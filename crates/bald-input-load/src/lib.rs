@@ -236,7 +236,7 @@ impl<'a> InputContext<'a> {
     pub fn with_sysroot(mut self, root: Option<&Path>) -> Self {
         self.sysroot = root
             .filter(|root| !root.as_os_str().is_empty())
-            .map(|root| std::path::absolute(root).unwrap_or_else(|_| root.to_path_buf()));
+            .map(Path::to_path_buf);
         self
     }
     /// GNU defaults are chosen after the existing library-target probe.
@@ -291,25 +291,12 @@ impl<'a> InputContext<'a> {
     /// Absolute INPUT/GROUP names in scripts inside the sysroot are rooted there.
     /// Explicit `=` and `$SYSROOT` names request this even in outside scripts.
     pub fn script_input_path(&self, script: &Path, input: &Path) -> PathBuf {
-        let forced = bald_script_text::sysroot_tail(input);
-        if let Some(tail) = forced {
-            return self.sysroot.as_deref().unwrap_or(Path::new("/")).join(tail);
-        }
-        if input.is_absolute()
-            && let Some(root) = &self.sysroot
-        {
-            let inside = script
-                .canonicalize()
-                .ok()
-                .zip(root.canonicalize().ok())
-                .is_some_and(|(script, root)| script.starts_with(root));
-            if inside {
-                // Retain the configured path (including symlinks) so cache
-                // dependency checks observe a changed sysroot target.
-                return root.join(input.strip_prefix("/").unwrap_or(input));
-            }
-        }
-        input.to_path_buf()
+        bald_script_text::sysroot_input_path(
+            self.sysroot.as_deref(),
+            self.chroot.as_deref(),
+            script,
+            input,
+        )
     }
 
     /// Retain a completed link's executor so input cleanup can reuse its workers.
@@ -676,6 +663,12 @@ pub fn mmap_input<'link>(context: &InputContext<'link>, path: &Path) -> Result<&
     let path = &*remapped(context, path);
     let file = File::open(context.resolve(path))
         .with_context(|| format!("cannot open {}", path.display()))?;
+    mmap_opened(context, path, &file, None, None)
+}
+
+/// Linker-owned compiler output uses host paths and is not an input dependency.
+pub fn mmap_host_input<'link>(context: &InputContext<'link>, path: &Path) -> Result<&'link [u8]> {
+    let file = File::open(path).with_context(|| format!("cannot open {}", path.display()))?;
     mmap_opened(context, path, &file, None, None)
 }
 

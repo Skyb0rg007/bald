@@ -37,6 +37,7 @@ impl State {
             depth: 0,
             work: 0,
             error: false,
+            unqualified: EMPTY,
         };
         let name = p.symbol()?;
         if p.error || name.len() > 65536 || input[..p.pos].iter().any(|c| *c < 32 || *c == 127) {
@@ -58,6 +59,7 @@ struct Reader<'a, 's> {
     depth: usize,
     work: usize,
     error: bool,
+    unqualified: Name,
 }
 impl Reader<'_, '_> {
     fn peek(&self) -> u8 {
@@ -106,38 +108,16 @@ impl Reader<'_, '_> {
         Some(0)
     }
     fn strict_number(&mut self) -> Result<i64> {
-        let negative = self.eat(b"?");
-        let b = self.take()?;
-        let mut n = 0i64;
-        if b.is_ascii_digit() {
-            n = i64::from(b - b'0') + 1;
-        } else if b != b'@' {
-            if !(b'A'..=b'P').contains(&b) {
-                return None;
-            }
-            n = i64::from(b - b'A');
-            while !self.eat(b"@") {
-                let b = self.take()?;
-                if !(b'A'..=b'P').contains(&b) {
-                    return None;
-                }
-                n = n.checked_mul(16)?.checked_add(i64::from(b - b'A'))?;
-            }
-        }
-        Some(if negative { -n } else { n })
+        bald_msvc_syntax::encoded_number(self.input, &mut self.pos)
     }
     fn raw(&mut self) -> Result<Name> {
         let start = self.pos;
-        while self.peek() != b'@' {
-            self.take()?;
-        }
-        if start == self.pos {
+        let len = self.input.as_bytes().get(start..)?.iter().position(|&byte| byte == b'@')?;
+        if len == 0 {
             return None;
         }
-        self.input.get(start..self.pos)?;
-        let n = Name::Input(Span::new(start, self.pos - start));
-        self.pos += 1;
-        Some(n)
+        self.pos += len + 1;
+        Some(Name::Input(Span::new(start, len)))
     }
     fn memo_name(&mut self, name: Name) {
         if self.name_len < 10
@@ -170,7 +150,7 @@ impl Reader<'_, '_> {
             let base = self.fragment(true, false)?;
             let mark = self.state.parts.len();
             while !self.eat(b"@") {
-                if self.eat(b"$$V") || self.eat(b"$$Z") || self.eat(b"$S") {
+                if self.eat(b"$$V") || self.eat(b"$$$V") || self.eat(b"$$Z") || self.eat(b"$S") {
                     continue;
                 }
                 let arg = self.template_arg()?;
@@ -211,7 +191,7 @@ impl Reader<'_, '_> {
                 .input
                 .as_bytes()
                 .get(self.pos + 1)
-                .is_some_and(|b| b.is_ascii_digit() || (b'A'..=b'P').contains(b))
+                .is_some_and(|b| *b == b'@' || b.is_ascii_digit() || (b'B'..=b'P').contains(b))
         {
             let saved = self.pos;
             let error = self.error;
@@ -270,11 +250,12 @@ impl Reader<'_, '_> {
         while !self.eat(b"@") {
             let n = self.fragment(false, true)?;
             self.state.parts.push(n);
-            if self.state.parts.len() - mark > 256 {
+            if self.state.parts.len() - mark > 4096 {
                 return None;
             }
         }
         let n = self.state.parts[mark];
+        self.unqualified = n;
         let text = self.text(n);
         if text.starts_with("{ctor}") || text.starts_with("{dtor}") {
             let class = *self.state.parts.get(mark + 1)?;
@@ -307,6 +288,9 @@ impl Reader<'_, '_> {
         self.charge(n)
     }
     fn template_arg(&mut self) -> Result<Name> {
+        if self.eat(b"$$Y") {
+            return self.qname(false);
+        }
         let auto = self.eat(b"$M");
         if auto {
             self.ty()?;
@@ -330,6 +314,7 @@ impl Reader<'_, '_> {
             let mut used = 1;
             if !matches!(marker, b'F' | b'G') && self.peek() == b'?' {
                 parts[used] = self.symbol()?;
+                self.memo_name(self.unqualified);
                 used += 1;
                 if count != 0 {
                     parts[used] = Name::Static(", ");
@@ -415,8 +400,13 @@ impl Reader<'_, '_> {
     }
     fn type_inner(&mut self) -> Result<Id> {
         if self.eat(b"$$A") {
-            self.expect(b"6")?;
-            return self.function(Suffix::default());
+            let suffix = if self.eat(b"8@@") {
+                self.this_suffix()?
+            } else {
+                self.expect(b"6")?;
+                Suffix::default()
+            };
+            return self.function(suffix);
         }
         if self.eat(b"$$B") {
             return self.ty();
@@ -427,7 +417,7 @@ impl Reader<'_, '_> {
             return Some(self.state.arena.qualify(t, cv));
         }
         if self.eat(b"?") {
-            let n = self.raw()?;
+            let n = self.fragment(false, false)?;
             self.memo_name(n);
             self.expect(b"@")?;
             return Some(self.state.arena.atom(n));
@@ -547,20 +537,7 @@ impl Reader<'_, '_> {
         Some(self.state.arena.atom(Name::Static(label)))
     }
     fn call(&mut self) -> Result<&'static str> {
-        Some(match self.take()? {
-            b'A' | b'B' => "__cdecl",
-            b'C' | b'D' => "__pascal",
-            b'E' | b'F' => "__thiscall",
-            b'G' | b'H' => "__stdcall",
-            b'I' | b'J' => "__fastcall",
-            b'K' | b'L' => "",
-            b'M' | b'N' => "__clrcall",
-            b'O' | b'P' => "__eabi",
-            b'S' => "__attribute__((__swiftcall__))",
-            b'W' => "__attribute__((__swiftasynccall__))",
-            b'Q' => "__vectorcall",
-            _ => "",
-        })
+        Some(bald_msvc_syntax::calling_convention(self.take()?))
     }
     fn function(&mut self, mut suffix: Suffix) -> Result<Id> {
         let call = self.call()?;
@@ -651,7 +628,7 @@ impl Reader<'_, '_> {
             while !self.eat(b"@") {
                 self.take()?;
             }
-            self.input.get(start..self.pos)?;
+            self.eat(b"??_R4@");
             return Some(Name::Input(Span::new(start, self.pos - start)));
         }
         if self.eat(b"?_C@_") {
@@ -700,6 +677,8 @@ impl Reader<'_, '_> {
         };
         let dynamic_template = self.input.as_bytes()[self.pos..].starts_with(b"?$");
         let mut nested_dynamic = !dynamic.is_empty() && self.peek() == b'?' && !dynamic_template;
+        let guard_symbol = self.input.as_bytes()[self.pos..].starts_with(b"?_B")
+            || self.input.as_bytes()[self.pos..].starts_with(b"?__J");
         let table_symbol = rtti_kind == b'4'
             || [b"?_7".as_slice(), b"?_8", b"?_S"]
                 .iter()
@@ -713,6 +692,8 @@ impl Reader<'_, '_> {
         } else {
             self.qname(rtti_kind == 0 && dynamic.is_empty())?
         };
+        let identifier = self.unqualified;
+        let conversion = self.text(identifier).starts_with("{conversion}");
         if rtti_kind != 0 {
             name = if name.is_empty() {
                 rtti
@@ -753,6 +734,20 @@ impl Reader<'_, '_> {
         if table_symbol && !matches!(self.peek(), b'6' | b'7') {
             return None;
         }
+        if guard_symbol {
+            if !self.eat(b"4IA") {
+                self.expect(b"5")?;
+            }
+            if self.pos < self.input.len() {
+                let index = self.number()?;
+                if index > 0 {
+                    let index = self.numeric(index);
+                    name = self.concat(&[name, Name::Static("{"), index, Name::Static("}")])?;
+                }
+            }
+            return Some(name);
+        }
+        let extern_c = self.eat(b"$$J0");
         let mut k = self.take()?;
         if k == b'8' && rtti_kind != 0 {
             return Some(name);
@@ -770,14 +765,23 @@ impl Reader<'_, '_> {
             };
             let mut n = self.concat(&[Name::Static(prefix), name])?;
             if !self.eat(b"@") {
-                let target = self.qname(false)?;
-                n = self.concat(&[n, Name::Static("{for `"), target, Name::Static("'}")])?;
-                self.expect(b"@")?;
+                n = self.concat(&[n, Name::Static("{for `")])?;
+                loop {
+                    let target = self.qname(false)?;
+                    n = self.concat(&[n, target, Name::Static("'")])?;
+                    if self.eat(b"@") {
+                        break;
+                    }
+                    n = self.concat(&[n, Name::Static("s `")])?;
+                }
+                n = self.concat(&[n, Name::Static("}")])?;
             }
             return Some(n);
         }
         if (b'0'..=b'4').contains(&k) {
-            return self.variable(k, name);
+            let result = self.variable(k, name);
+            self.unqualified = identifier;
+            return result;
         }
         let mut vtordisp = false;
         if k == b'$' {
@@ -796,7 +800,13 @@ impl Reader<'_, '_> {
                     Name::Static(", {flat}}"),
                 ]);
             }
+            let extended = self.eat(b"R");
             let access = self.take()?;
+            let vb = if extended {
+                Some((self.number()?, self.number()?))
+            } else {
+                None
+            };
             k = match access {
                 b'0' | b'1' => b'E',
                 b'2' | b'3' => b'M',
@@ -819,6 +829,21 @@ impl Reader<'_, '_> {
                     b,
                     Name::Static("}'"),
                 ])?;
+                if let Some((vbp, vbo)) = vb {
+                    let vbp = self.numeric(vbp);
+                    let vbo = self.numeric(vbo);
+                    let prefix = self.concat(&[
+                        Name::Static("`vtordispex{"),
+                        vbp,
+                        Name::Static(", "),
+                        vbo,
+                        Name::Static(", "),
+                    ])?;
+                    name = self
+                        .state
+                        .arena
+                        .replace(self.input, name, "`vtordisp{", prefix)?;
+                }
                 vtordisp = true;
             }
         }
@@ -838,7 +863,7 @@ impl Reader<'_, '_> {
             0
         };
         let is_static = !access.is_empty() && matches!(group, 2 | 3);
-        let virtual_fn = !access.is_empty() && group >= 4;
+        let virtual_fn = !access.is_empty() && group >= 4 && !matches!(k, b'G' | b'H');
         let adjust = if !access.is_empty() && group >= 6 {
             Some(self.number()?)
         } else {
@@ -854,16 +879,33 @@ impl Reader<'_, '_> {
             let n = self.numeric(n);
             name = self.concat(&[name, Name::Static("`adjustor{"), n, Name::Static("}'")])?;
         }
-        if self.text(name).contains("{conversion}")
+        if conversion
             && let Kind::Function { ret: Some(ret), .. } = self.state.arena.nodes[t].kind
         {
             let ret = self.render(ret, EMPTY)?;
-            let replacement = self.concat(&[Name::Static("operator "), ret])?;
-            name = self.replace(name, "{conversion}", replacement)?;
+            name = if self.text(name).contains("{conversion}<") {
+                let name = self.state.arena.replace(
+                    self.input,
+                    name,
+                    "{conversion}",
+                    Name::Static("operator"),
+                )?;
+                self.concat(&[name, Name::Static(" "), ret])?
+            } else {
+                let replacement = self.concat(&[Name::Static("operator "), ret])?;
+                self.state
+                    .arena
+                    .replace(self.input, name, "{conversion}", replacement)?
+            };
         }
         let rendered = self.render(t, name)?;
+        self.unqualified = identifier;
         if access.is_empty() {
-            return Some(rendered);
+            return if extern_c {
+                self.concat(&[Name::Static("extern \"C\" "), rendered])
+            } else {
+                Some(rendered)
+            };
         }
         self.concat(&[
             if adjust.is_some() || vtordisp {
@@ -881,29 +923,6 @@ impl Reader<'_, '_> {
             }),
             rendered,
         ])
-    }
-    fn replace(&mut self, name: Name, needle: &str, replacement: Name) -> Result<Name> {
-        fn part(name: Name, start: usize, len: usize) -> Name {
-            match name {
-                Name::Input(s) => Name::Input(Span::new(s.start as usize + start, len)),
-                Name::Text(s) => Name::Text(Span::new(s.start as usize + start, len)),
-                Name::Static(s) => Name::Static(&s[start..start + len]),
-            }
-        }
-        let start = self.state.arena.text.len();
-        let mut cursor = 0;
-        while let Some(i) = self.text(name)[cursor..].find(needle) {
-            let i = cursor + i;
-            self.state
-                .arena
-                .push(self.input, part(name, cursor, i - cursor))?;
-            self.state.arena.push(self.input, replacement)?;
-            cursor = i + needle.len();
-        }
-        self.state
-            .arena
-            .push(self.input, part(name, cursor, name.len() - cursor))?;
-        self.state.arena.finish(start)
     }
     fn variable(&mut self, k: u8, name: Name) -> Result<Name> {
         let mut t = self.ty()?;
@@ -958,39 +977,11 @@ impl Reader<'_, '_> {
         self.concat(&[Name::Static(prefix), rendered])
     }
     fn string_literal(&mut self) -> Result<Name> {
-        let wide = match self.take()? {
-            b'0' => false,
-            b'1' => true,
-            _ => return None,
-        };
-        let size = self.number()?;
-        if size <= 0 || (wide && size % 2 != 0) {
-            return None;
-        }
-        while !self.eat(b"@") {
-            self.take()?;
-        }
-        self.state.bytes.clear();
-        while !self.eat(b"@") {
-            let mut b = self.take()?;
-            if b == b'?' {
-                b = self.take()?;
-                b = match b {
-                    b'$' => {
-                        let a = self.take()?;
-                        let b = self.take()?;
-                        if !(b'A'..=b'P').contains(&a) || !(b'A'..=b'P').contains(&b) {
-                            return None;
-                        }
-                        (a - b'A') * 16 + (b - b'A')
-                    }
-                    b'0'..=b'9' => b",/\\:. \n\t'-"[usize::from(b - b'0')],
-                    b'a'..=b'z' | b'A'..=b'Z' => b.wrapping_add(128),
-                    _ => return None,
-                };
-            }
-            self.state.bytes.push(b);
-        }
-        bald_msvc_syntax::literal(&mut self.state.bytes, size, wide, &mut self.state.arena)
+        bald_msvc_syntax::encoded_literal(
+            self.input,
+            &mut self.pos,
+            &mut self.state.bytes,
+            &mut self.state.arena,
+        )
     }
 }
