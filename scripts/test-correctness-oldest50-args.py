@@ -273,6 +273,11 @@ class Arguments(unittest.TestCase):
         for flavor in ['ld','ld.lld']:
             for reference in [True,False]:
                 for remap in variants:
+                    if flavor=='ld.lld' and remap[0]=='--remap-inputs-file':
+                        result,_=self.link(flavor,[original],remap,reference=reference)
+                        self.assertNotEqual(result.returncode,0)
+                        self.assertIn(b'unknown argument',result.stderr)
+                        continue
                     for before in [False,True]:
                         flags=[*remap,original] if before else [original,*remap]
                         out=self.good(flavor,[],flags,reference=reference)
@@ -623,7 +628,7 @@ class Arguments(unittest.TestCase):
         start=self.obj('native_start','.globl _start\n_start:call a;mov %eax,%edi;mov $60,%eax;syscall\n.section .note.GNU-stack,"",@progbits\n')
         for thin in [False,True]:
             for reference in [True,False]:
-                for alias in ['--plugin-opt=emit-asm','-plugin-opt=emit-asm']:
+                for alias in [['--plugin-opt=emit-asm'],['-plugin-opt=emit-asm'],['--plugin-opt','emit-asm'],['-plugin-opt','emit-asm']]:
                     folder=self.root/f'asm-{thin}-{reference}-{len(REPORT["cases"])}';folder.mkdir()
                     objects=[]
                     for name,code in [('a','extern int b(void);int a(void){return b()+1;}'),('b','int b(void){return 6;}')]:
@@ -631,7 +636,7 @@ class Arguments(unittest.TestCase):
                         obj=source.with_suffix('.o')
                         result=self.tool(['clang','-O2','-flto=thin' if thin else '-flto','-c',source,'-o',obj])
                         self.assertEqual(result.returncode,0,result.stderr);objects.append(obj)
-                    result,out=self.link('ld.lld',objects,['-e','a',alias],reference=reference,label=str(folder/'out'))
+                    result,out=self.link('ld.lld',objects,['-e','a',*alias],reference=reference,label=str(folder/'out'))
                     self.assertEqual(result.returncode,0,result.stderr)
                     self.assertFalse(out.exists())
                     assembly=sorted(folder.glob('out.lto*.s'))

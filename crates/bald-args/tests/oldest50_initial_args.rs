@@ -64,6 +64,7 @@ fn lld_plugin_aliases_select_linker_owned_artifacts_in_every_accepted_spelling()
             vec![format!("--plugin-opt={name}")],
             vec![format!("-plugin-opt={name}")],
             vec!["--plugin-opt".into(), name.into()],
+            vec!["-plugin-opt".into(), name.into()],
         ] {
             let parsed = parse_with_diagnostics_and_program(
                 &Diagnostics::default(),
@@ -76,6 +77,16 @@ fn lld_plugin_aliases_select_linker_owned_artifacts_in_every_accepted_spelling()
             };
             assert_eq!(args.elf.linking.plugin_opts, [expected]);
         }
+    }
+    for option in ["--plugin-opt", "-plugin-opt"] {
+        assert!(
+            parse_with_diagnostics_and_program(
+                &Diagnostics::default(),
+                [option].into_iter(),
+                Some(OsStr::new("ld.lld"))
+            )
+            .is_err()
+        );
     }
     let parsed = parse_with_diagnostics_and_program(
         &Diagnostics::default(),

@@ -248,6 +248,7 @@
 0 --pic-veneer
 0 --pie
 1 --plugin
+1 --plugin-opt
 2 --plugin-opt=
 2 --plugin-opt=-
 2 --plugin-opt=-fresolution=
@@ -550,6 +551,7 @@
 0 -pic-veneer
 0 -pie
 1 -plugin
+1 -plugin-opt
 2 -plugin-opt=
 2 -plugin-opt=-
 2 -plugin-opt=-fresolution=
