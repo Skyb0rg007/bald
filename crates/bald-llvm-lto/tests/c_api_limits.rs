@@ -4,7 +4,7 @@ use bald_llvm_lto::Session;
 use bald_llvm_wasm_metadata::wasm_metadata::Reader;
 use bald_test_support_lto::audit::Toolchain;
 use std::{
-    ffi::{CStr, c_char, c_int, c_void},
+    ffi::{c_char, c_int, c_void, CStr},
     process::Command,
 };
 

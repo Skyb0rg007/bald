@@ -1,6 +1,6 @@
 //! Parallel classify/fold/scatter implementation.
+use crate::{BinOptions, MergePreparation};
 use anyhow::{Context, Result};
-use rayon::prelude::*;
 use bald_arithmetic::checked_align_up_pow2 as align_up;
 use bald_elf_types::SHT_NOBITS;
 use bald_input_storage::{LinkStorage, par_collect_ok};
@@ -17,7 +17,7 @@ use bald_layout_bin_types::BinCore;
 use bald_layout_merge_types::OutputSectionId;
 use bald_layout_placement::{DROPPED, Deletions, EH_FRAME_SEC, MERGE_SEC, Placement};
 use bald_layout_script_types::OutSecs;
-use crate::{BinOptions, MergePreparation};
+use rayon::prelude::*;
 const SEC_CACHE_BITS: u32 = 6;
 const SEC_CACHE_SLOTS: usize = 1 << SEC_CACHE_BITS;
 #[expect(

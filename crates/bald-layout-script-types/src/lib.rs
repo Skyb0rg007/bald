@@ -5,7 +5,7 @@ use bald_elf_types::{
 use bald_gnu_section_policy::array_type;
 use bald_input_types::InputSectionId;
 use bald_layout_merge_types::{OutputSection, OutputSectionId};
-use bald_layout_section_init::{compatibility, compatible, empty_section};
+use bald_layout_section_init::{compatible, empty_section, same_class};
 use bald_script_expr::{AssignId, DataCommandId};
 use rustc_hash::FxHashMap;
 bald_id::define_u32_id! {

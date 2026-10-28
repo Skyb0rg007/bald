@@ -239,7 +239,10 @@ pub fn assign(
     let dots = dot_offsets(script_dots);
     let bounds = linker_bounds(sc, outsecs, base, &objsyms);
     objsyms.extend(bounds);
-    let ReplayGeometry { linker_made, injected_tails } = prepare_replay(arch, sc, outsecs, plans, placements)?;
+    let ReplayGeometry {
+        linker_made,
+        injected_tails,
+    } = prepare_replay(arch, sc, outsecs, plans, placements)?;
     // A script that declares PHDRS decides the count outright, so the header
     // size is known before the first pass instead of converging on it.
     // Script replay can change an attribute host to PROGBITS or NOBITS.
@@ -564,7 +567,10 @@ pub fn prepare_replay(
         let section = plan.out_sec.index();
         injected_tails[section] = outsecs[section].size.saturating_sub(provisional);
     }
-    Ok(ReplayGeometry { linker_made, injected_tails })
+    Ok(ReplayGeometry {
+        linker_made,
+        injected_tails,
+    })
 }
 pub struct SymbolReplay<'a> {
     pub reuse: Option<&'a bald_relink_reuse::Session>,
@@ -581,16 +587,23 @@ pub fn symbols(
     plans: &[ScriptSecPlan],
     replay: SymbolReplay<'_>,
 ) -> Result<InsertSymbols> {
-    let SymbolReplay { reuse, defer_assertions, geometry } = replay;
+    let SymbolReplay {
+        reuse,
+        defer_assertions,
+        geometry,
+    } = replay;
     let dots = dot_offsets(inputs.script_dots);
     let relayout = inputs.sections.has_output_addresses() || !inputs.sections.regions().is_empty();
     // Address-sensitive INSERT bodies also replay during geometry convergence.
-    let replay_nonallocated = relayout || plans
-        .iter()
-        .any(|plan| outsecs[plan.out_sec].flags & SHF_ALLOC == 0);
+    let replay_nonallocated = relayout
+        || plans
+            .iter()
+            .any(|plan| outsecs[plan.out_sec].flags & SHF_ALLOC == 0);
     let replayed_sections: FxHashSet<_> = plans
         .iter()
-        .filter(|plan| plan.address_sensitive && (relayout || outsecs[plan.out_sec].flags & SHF_ALLOC == 0))
+        .filter(|plan| {
+            plan.address_sensitive && (relayout || outsecs[plan.out_sec].flags & SHF_ALLOC == 0)
+        })
         .map(|plan| plan.out_sec)
         .collect();
     let bounds = linker_bounds(inputs.sections, outsecs, inputs.base, inputs.object_symbols);
@@ -653,7 +666,9 @@ pub fn symbols(
                 && next.as_ref().is_none_or(|next| *next == placed)
         });
         if repeated {
-            if !defer_assertions { check_assertions(&pass.assertion_failures)?; }
+            if !defer_assertions {
+                check_assertions(&pass.assertion_failures)?;
+            }
             let mut pass = pass;
             if arch.is_32bit() {
                 pass.symbols
