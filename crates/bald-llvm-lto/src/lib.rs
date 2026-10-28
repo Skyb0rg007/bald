@@ -140,6 +140,7 @@ impl Session {
             emit_asm: tuning.emit_asm || adapter_options.emit_asm,
             dwo_dir: tuning.dwo_dir.or(adapter_options.dwo_dir.clone()),
             save_temps: tuning.save_temps.is_some() || adapter_options.save_temps,
+            save_macho_objects: tuning.save_macho_objects || adapter_options.save_macho_objects,
             save_temps_stages: tuning
                 .save_temps
                 .as_ref()
@@ -152,7 +153,7 @@ impl Session {
             adapter::Request {
                 options: &settings,
                 modules: &modules,
-                skipped: &[],
+                skipped: &settings.skipped,
                 output: tuning
                     .save_temps
                     .as_ref()

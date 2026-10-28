@@ -10023,6 +10023,7 @@ dependencies = [
  "bald-pe-comdat",
  "bald-pe-command-symbols",
  "bald-pe-export-request",
+ "bald-pe-lto-support",
  "bald-pe-write-types",
  "bald-rayon",
  "bstr",
@@ -11407,6 +11408,15 @@ dependencies = [
  "bald-pe-write-reloc",
  "bald-pe-write-types",
  "rustc-hash",
+]
+
+[[package]]
+name = "bald-pe-lto-support"
+version = "1.0.0"
+dependencies = [
+ "anyhow",
+ "bald-llvm-lto-adapter",
+ "bald-llvm-lto-types",
 ]
 
 [[package]]

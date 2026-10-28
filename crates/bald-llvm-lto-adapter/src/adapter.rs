@@ -123,11 +123,14 @@ pub struct Options {
     pub codegen_level: Option<u8>,
     pub partitions: Option<usize>,
     pub save_temps: bool,
+    pub save_macho_objects: bool,
     pub save_temps_stages: Option<String>,
     pub cache_policy: Option<String>,
     pub emit_indexes: bool,
     pub emit_imports: bool,
     pub index_only: bool,
+    /// Lazy IR inputs excluded by the native archive resolver.
+    pub skipped: Vec<String>,
     pub linked_objects: Option<PathBuf>,
     pub prefix_replace: Option<String>,
     pub suffix_replace: Option<String>,
@@ -414,6 +417,7 @@ fn compile_request<'a>(
         (opts.emit_llvm, request_data::EMIT_LLVM),
         (opts.emit_asm, request_data::EMIT_ASM),
         (opts.force_multiple, request_data::FORCE_MULTIPLE),
+        (opts.save_macho_objects, request_data::SAVE_MACHO_OBJECTS),
     ] {
         if enabled {
             flags |= bit;

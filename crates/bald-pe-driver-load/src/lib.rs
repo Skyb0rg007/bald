@@ -929,7 +929,7 @@ pub fn load<'link>(
         .into_iter()
         .filter(|object| !lto.is_summary(object.data))
         .collect();
-    let lto_emitted = lto.take_emitted();
+    let lto_emitted = lto.take_emitted()?;
     let mut comdats = lto.take_comdats();
     if pe_args.force_multiple {
         warnings.append(&mut comdats.duplicates);
