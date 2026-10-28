@@ -34,7 +34,7 @@ def prepare(root, env):
         visibility=['',f'.hidden data{i}\n',f'.protected data{i}\n'][i%3]
         ext=(f'adrp x4,:gottprel:ext_tls\nldr x4,[x4,:gottprel_lo12:ext_tls]\nldr x4,[x3,x4]\nadd x0,x0,x4\n' if i%2 else
              'str x0,[sp,#16]\nadrp x0,:tlsdesc:ext_tls\nldr x1,[x0,:tlsdesc_lo12:ext_tls]\nadd x0,x0,:tlsdesc_lo12:ext_tls\n.tlsdesccall ext_tls\nblr x1\nmrs x2,tpidr_el0\nldr x3,[x2,x0]\nldr x0,[sp,#16]\nadd x0,x0,x3\n')
-        source=(f'.text\n.p2align 2\n.globl fn{i}\n.type fn{i},@function\nfn{i}:\nstp x29,x30,[sp,#-32]!\nmov x29,sp\nbl provider\n'
+        source=(f'.text\n.p2align 2\n.globl fn{i}\n.type fn{i},@function\nfn{i}:\nstp x29,x30,[sp,#-32]!\nmov x29,sp\nbl '+('ordinary_ifunc' if i==0 else 'provider')+'\n'
                 f'adrp x1,:got:data{i}\nldr x1,[x1,:got_lo12:data{i}]\nldr x1,[x1]\nadd x0,x0,x1\n'
                 f'adrp x2,:gottprel:tls{i}\nldr x2,[x2,:gottprel_lo12:tls{i}]\nmrs x3,tpidr_el0\nldr x5,[x3,x2]\nadd x0,x0,x5\n'+ext+
                 f'ldp x29,x30,[sp],#32\nret\n.size fn{i},.-fn{i}\n.globl alias{i}\n.set alias{i},fn{i}\n'
@@ -42,6 +42,8 @@ def prepare(root, env):
                 f'.data\n.p2align 3\n.globl data{i}\n'+visibility+f'.type data{i},@object\ndata{i}: .quad {i+1}\n.size data{i},8\n'
                 f'.quad fn{i}\n.weak missing{i}\n.quad missing{i}\n.quad weak{i}\n'
                 f'.section .tdata,"awT",@progbits\n.p2align 3\n.globl tls{i}\n.type tls{i},@tls_object\ntls{i}: .quad 2\n.size tls{i},8\n.comm common{i},8,8\n')
+        if i==0:
+            source+='.text\n.globl ordinary_ifunc\n.hidden ordinary_ifunc\n.type ordinary_ifunc,@gnu_indirect_function\nordinary_ifunc: adr x0,ordinary_impl\nret\nordinary_impl: mov x0,#3\nret\n'
         asm=corpus/f'object{i:03}.s';obj=asm.with_suffix('.o');objects.append(obj)
         if not asm.exists() or asm.read_text()!=source or not obj.exists():
             asm.write_text(source);checked(['clang','--target=aarch64-linux-gnu','-c',asm,'-o',obj],env)
@@ -86,9 +88,10 @@ def facts(path):
             types += [r[1]&0xffffffff for r in struct.iter_unpack('<QQq',data)]
     assert not any(t==580 or 1041<=t<=1044 for t in types)
     assert 1030 in types,'ordinary initial-exec TLS must remain represented'
+    assert 1032 in types,'ordinary IFUNC must retain its unsigned resolver record'
     return {'functions':128,'tls_objects':128,'weak_definitions':128,'aliases':128,
             'relocation_types':{str(t):types.count(t) for t in sorted(set(types))},
-            'authenticated_records':0}
+            'authenticated_records':0,'ordinary_ifunc':True}
 
 
 def runtime(path, case, entry, corpus, env):
@@ -129,7 +132,7 @@ def main():
         references[case]={'facts':facts(output),'runtime':runtime(output,case,entry,corpus,environment)}
     report={'created_utc':time.strftime('%Y-%m-%dT%H:%M:%SZ',time.gmtime()),'cpu':options.cpu,
             'counter':'instructions:u','samples':options.samples,'warmups':options.warmups,'gate':options.gate,
-            'objects':128,'inputs':corpus_facts,'reference':str(reference_lld('ld.lld')),
+            'objects':128,'harness_sha256':sha(Path(__file__)),'inputs':corpus_facts,'reference':str(reference_lld('ld.lld')),
             'reference_proofs':references,'environment':{k:environment.get(k) for k in ['LANG','LC_ALL','TZ','LD_PRELOAD','MALLOC_CONF']},'cells':[]}
     (root/'prepared.json').write_text(json.dumps(report,indent=2)+'\n')
     if options.prepare_only:
