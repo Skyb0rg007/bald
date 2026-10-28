@@ -1,12 +1,14 @@
 //! Exact load ranks only for native ownership shapes crossing eager inputs.
 use bald_input_types::{FileRef, LazySym};
 use bald_resolve_extract_types::{ExtractionInput, ExtractionView};
-use bald_resolve_scan_order::Visit;
+use bald_resolve_scan_order::{ScanOrder, Visit};
+
+mod eligibility;
 
 /// Standard object-then-library links retain speculative extraction. A lazy
 /// input preceding an eager weak/common/COMDAT/linkonce definition can change
 /// equal-rank ownership across that eager input and needs its exact frontier.
-pub fn needed<'link>(files: &[impl ExtractionInput<'link>], gnu: bool) -> bool {
+pub fn needed<'link>(files: &[impl ExtractionInput<'link>], gnu: bool, order: &ScanOrder) -> bool {
     let mut archive = false;
     for file in files {
         match file.extraction_view() {
@@ -34,7 +36,9 @@ pub fn needed<'link>(files: &[impl ExtractionInput<'link>], gnu: bool) -> bool {
             }
             // A later DSO can change regular binding at its load moment, even
             // when the participating COMMON or weak definition is still lazy.
-            ExtractionView::Dso(_) if gnu && archive => return true,
+            ExtractionView::Dso(_) if gnu && archive => {
+                return !eligibility::plain_native_inputs(files, order);
+            }
             ExtractionView::Object(_) | ExtractionView::Summary { .. } | ExtractionView::Dso(_) => {
             }
         }

@@ -302,7 +302,7 @@ pub(super) fn select_live_inputs<'link, T: ExtractionInput<'link>>(
             }
         })
     });
-    let load_order = bald_resolve_load_order::needed(files, !ld_lld);
+    let load_order = bald_resolve_load_order::needed(files, !ld_lld, lazy.order());
     let link = Link {
         load_order,
         storage,

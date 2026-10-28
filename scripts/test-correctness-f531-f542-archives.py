@@ -71,6 +71,46 @@ class ArchiveCases(unittest.TestCase):
             for reference in [False,True]:
                 options=[main,*([] if lld else ['--start-group']),a,b,*([] if lld else ['--end-group'])]
                 self.execute(self.link(options,reference=reference,lld=lld),42)
+    def test_f534_plain_strong_archive_dso_orders_and_cache(self):
+        main=self.obj('plain-main','.text\n.globl _start\n_start:call local_value\nmov %eax,%r12d\ncall shared_value@PLT\nadd %r12d,%eax\nmov %eax,%edi\nmov $60,%eax\nsyscall\n')
+        member_source='.text\n.globl local_value\n.type local_value,@function\nlocal_value:mov ${},%eax\nret\n'
+        flags=['--as-needed','-pie','--dynamic-linker=/lib64/ld-linux-x86-64.so.2','-rpath',self.root]
+        for shadow in [False,True]:
+            member=self.obj('plain-member',member_source.format(20))
+            archive=self.archive('plain',[member])
+            provider=self.obj('plain-dso','.text\n.globl shared_value\n.type shared_value,@function\nshared_value:mov $22,%eax\nret\n'+('.globl local_value\nlocal_value:mov $99,%eax\nret\n' if shadow else ''))
+            dso=self.root/'libplain.so';self.command(['/usr/bin/ld.bfd','-shared','-soname','libplain.so',provider,'-o',dso])
+            for lld in [False,True]:
+                for inputs in [[main,archive,dso],[main,dso,archive],[main,'--start-group',archive,dso,'--end-group']]:
+                    reference=self.link(inputs,flags,True,lld)
+                    expected=subprocess.run([reference],cwd=self.root,env=self.env).returncode
+                    output=self.link(inputs,flags,False,lld)
+                    self.execute(output,expected)
+                    self.assertIn('libplain.so',self.command(['readelf','-dW',output]).stdout)
+            self.env['BALD_CACHE']=str(self.root/'plain-cache')
+            self.execute(self.link([main,archive,dso],flags),42)
+            self.execute(self.link([main,archive,dso],flags),42)
+            self.obj('plain-member',member_source.format(21));self.archive('plain',[member])
+            self.execute(self.link([main,archive,dso],flags),43)
+            self.env['BALD_CACHE']='0'
+
+    def test_f534_plain_backward_archive_demands_keep_ordered_path(self):
+        flags=['--as-needed','-pie','--dynamic-linker=/lib64/ld-linux-x86-64.so.2','-rpath',self.root]
+        for shape in ['later-archive','later-object']:
+            main=self.obj('back-main','.text\n.globl _start\n_start:call helper\nmov %eax,%edi\nmov $60,%eax\nsyscall\n')
+            leaf=self.obj('back-leaf','.text\n.globl leaf\nleaf:call get@PLT\nret\n')
+            first=self.archive('back-first',[leaf])
+            provider=self.obj('back-dso','.text\n.globl get\nget:mov $42,%eax\nret\n')
+            dso=self.root/'libback.so';self.command(['/usr/bin/ld.bfd','-shared','-soname','libback.so',provider,'-o',dso])
+            helper=self.obj('back-helper','.text\n.globl helper\nhelper:jmp leaf\n')
+            tail=[self.archive('back-tail',[helper]) if shape=='later-archive' else helper]
+            for grouped in [False,True]:
+                inputs=[main,*(['--start-group'] if grouped else []),first,dso,*tail,*(['--end-group'] if grouped else [])]
+                reference=self.command(['/usr/bin/ld.bfd',*flags,*inputs,'-o',self.root/'back-ref'],grouped)
+                self.assertEqual(reference.returncode==0,grouped)
+                self.command([self.root/'ld',*flags,*inputs,'-o',self.root/'back-out'],grouped)
+                if grouped:self.execute(self.root/'back-out',42)
+
     def test_f542_insert_scripts_apply_to_combined_explicit_layout(self):
         obj=self.obj('sections','.text\n.globl _start\n_start:ret\n.data\n.byte 2\n')
         full=self.root/'full.ld';full.write_text('SECTIONS { . = 0x100000; .text : { *(.text) } .data : { *(.data) } }')
