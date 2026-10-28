@@ -815,7 +815,11 @@ fn resolve_mid_exclusions<'link, const EXCLUDE: bool>(
                             obj.name
                         );
                         if let Some(diagnostics) = duplicate_warnings {
-                            diagnostics.warn(format_args!("{report}"));
+                            let _ = bald_elf_error_policy::report(
+                                Some(diagnostics),
+                                lld_duplicates,
+                                anyhow::Error::msg(report),
+                            );
                         } else { errors.push(report); }
                         continue;
                     }

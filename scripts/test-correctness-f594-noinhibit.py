@@ -45,6 +45,42 @@ class ForceCases(unittest.TestCase):
                 partial,stderr=self.link([first,second],['-r','--noinhibit-exec'],reference,lld)
                 image=elf(partial);address=self.symbol(image,'foo');section=image['sections']['.text']
                 self.assertEqual(section[1][address-section[0][3]:][:5],b'\xb8\x2a\0\0\0')
+    def test_fatal_warnings_preserve_only_gnu_forced_duplicates(self):
+        main=self.obj('fatal-main','.text\n.globl _start\n_start:call foo\nmov %eax,%edi\nmov $60,%eax\nsyscall\n.section .note.GNU-stack,"",@progbits\n')
+        first=self.obj('fatal-first','.text\n.globl foo\nfoo:mov $42,%eax\nret\n.section .note.GNU-stack,"",@progbits\n')
+        second=self.obj('fatal-second','.text\n.globl foo\nfoo:mov $7,%eax\nret\n.section .note.GNU-stack,"",@progbits\n')
+        for lld in [False,True]:
+            for reference in [False,True]:
+                for partial in [False,True]:
+                    objects=[first,second] if partial else [main,first,second]
+                    mode=['-r'] if partial else []
+                    # Fatal duplicate errors still refuse ordinary final/partial links.
+                    for path in [self.root/'ref',self.root/'out']:path.unlink(missing_ok=True)
+                    path,stderr=self.link(objects,[*mode,'--fatal-warnings'],reference,lld,success=False)
+                    self.assertRegex(stderr,'duplicate|multiple definition');self.assertFalse(path.exists())
+                    for flags in [['--noinhibit-exec','--fatal-warnings'],['--fatal-warnings','--noinhibit-exec']]:
+                        for path in [self.root/'ref',self.root/'out']:path.unlink(missing_ok=True)
+                        path,stderr=self.link(objects,[*mode,*flags],reference,lld,success=not lld)
+                        self.assertRegex(stderr,'duplicate|multiple definition')
+                        if lld:
+                            self.assertFalse(path.exists());continue
+                        if partial:
+                            image=elf(path);address=self.symbol(image,'foo');section=image['sections']['.text']
+                            self.assertEqual(section[1][address-section[0][3]:][:5],b'\xb8\x2a\0\0\0')
+                            retained=self.root/'retained.o';retained.write_bytes(path.read_bytes())
+                            path,_=self.link([main,retained],reference=reference,lld=lld)
+                        self.execute42(path)
+
+    def test_ordinary_common_warnings_still_become_fatal(self):
+        main=self.obj('warn-main','.globl _start\n_start:mov $42,%edi\nmov $60,%eax\nsyscall\n.section .note.GNU-stack,"",@progbits\n')
+        first=self.obj('warn-first','.comm common,4,4\n.section .note.GNU-stack,"",@progbits\n')
+        second=self.obj('warn-second','.comm common,8,8\n.section .note.GNU-stack,"",@progbits\n')
+        for lld in [False,True]:
+            for reference in [False,True]:
+                for path in [self.root/'ref',self.root/'out']:path.unlink(missing_ok=True)
+                path,stderr=self.link([main,first,second],['--warn-common','--fatal-warnings'],reference,lld,success=False)
+                self.assertIn('common',stderr);self.assertFalse(path.exists())
+
     def test_discarded_comdat_local_warns_and_uses_zero(self):
         main=self.obj('main','.text\n.globl _start\n_start:call bar\nmov ptr(%rip),%rax\nmov $42,%edi\nmov $60,%eax\nsyscall\n.section .note.GNU-stack,"",@progbits\n')
         first=self.obj('first','.section .text.bar1,"axG",@progbits,bar,comdat\n.globl bar\nbar:ret\n.section .note.GNU-stack,"",@progbits\n')

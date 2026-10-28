@@ -128,8 +128,9 @@ class NoInhibit(Audit):
     def test_gnu_preemptible_pc32_remains_a_fatal_reference_refusal(self):
         obj = self.obj('relative', '.text\n.globl f\nf:mov g(%rip),%eax\nret\n.data\n.globl g\ng:.quad 7\n')
         for reference in [True, False]:
-            result, _ = self.link('bald', [obj], ['-shared', '--noinhibit-exec'], reference=reference)
-            self.assertNotEqual(result.returncode, 0)
+            for flags in [[], ['--fatal-warnings']]:
+                result, _ = self.link('bald', [obj], ['-shared', '--noinhibit-exec', *flags], reference=reference)
+                self.assertNotEqual(result.returncode, 0)
 
     def test_malformed_object_bounds_remain_fatal(self):
         obj = self.obj('bad', '.globl _start\n_start:movabs $_start,%rax\nret\n.data\n.quad _start\n')
@@ -145,8 +146,9 @@ class NoInhibit(Audit):
         obj.write_bytes(data)
         for flavor in ['bald', 'ld.lld']:
             for reference in [True, False]:
-                result, _ = self.link(flavor, [obj], ['--noinhibit-exec'], reference=reference)
-                self.assertNotEqual(result.returncode, 0)
+                for flags in [[], ['--fatal-warnings']]:
+                    result, _ = self.link(flavor, [obj], ['--noinhibit-exec', *flags], reference=reference)
+                    self.assertNotEqual(result.returncode, 0)
 
 
 if __name__ == '__main__':
