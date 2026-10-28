@@ -13,6 +13,7 @@ bald-layout-types = { path = "../bald-layout-types" }
 bald-elf-abi = { path = "../bald-elf-abi" }
 bald-aarch64-pauth = { path = "../bald-aarch64-pauth" }
 bald-pauth-data = { path = "../bald-pauth-data" }
+bald-output-apply-aarch64-auth = { path = "../bald-output-apply-aarch64-auth" }
 bald-got-types = { path = "../bald-got-types" }
 bald-reloc-records = { path = "../bald-reloc-records" }
 bald-aarch64-got-relax = { path = "../bald-aarch64-got-relax" }

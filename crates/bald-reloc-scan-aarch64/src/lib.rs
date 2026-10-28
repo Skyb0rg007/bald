@@ -187,6 +187,24 @@ impl RelocScan for Aarch64<'_> {
         let shared = s.shared();
         let dso = s.dso();
         match rtype {
+            581..=594 => out.slot(
+                GotEntry::AuthAddr(s.got_target()),
+                s.interposable(),
+                ImportKind::Got,
+            ),
+            595..=598 => {
+                let weak = s.interposable().is_none()
+                    && s.gidx().is_some_and(|id| {
+                        s.cx.common.resolution.globals[id.index()].is_undefined_weak()
+                    });
+                if !weak {
+                    out.slot(
+                        GotEntry::AuthTlsDesc(s.got_target()),
+                        s.interposable(),
+                        ImportKind::Tls,
+                    );
+                }
+            }
             bald_aarch64_pauth::R_AARCH64_AUTH_ABS64 => {
                 out.has_auth_data = true;
                 out.absolute

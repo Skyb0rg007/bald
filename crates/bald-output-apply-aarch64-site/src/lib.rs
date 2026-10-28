@@ -37,6 +37,9 @@ pub fn apply_site<const BE: bool>(
     routes: impl bald_veneer_routes::calls::Lookup,
     (relas, index): (&bald_reloc_records::Relocations<'_>, usize),
 ) -> Result<bool> {
+    if (581..=598).contains(&site.rela.rtype()) {
+        return bald_output_apply_aarch64_auth::apply_site::<BE>(dst, &site, err);
+    }
     let Site {
         job,
         obj,
