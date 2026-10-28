@@ -679,7 +679,7 @@ impl ParseState<'_> {
         {
             self.optimization.oformat = raw;
         }
-        if self.optimization.oformat.is_none() {
+        if self.optimization.oformat.is_none() || self.common.lld {
             return Ok(());
         }
         for sections in self.script.script_sections.iter_mut() {

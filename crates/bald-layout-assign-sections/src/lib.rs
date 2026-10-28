@@ -682,6 +682,22 @@ pub fn prepare<'link>(
         user_placement::apply_physical_image_base(physical, page, &mut segments, &mut outsecs);
     }
     validate_section_addresses(&mut outsecs, &order, opts.check_sections, arch, opts.script)?;
+    if arch.is_32bit()
+        && let Some(sections) = opts.script
+    {
+        for segment in &mut segments {
+            segment.paddr &= u64::from(u32::MAX);
+            if !sections.lld {
+                segment.vaddr &= u64::from(u32::MAX);
+            }
+        }
+        for header in script.script_phdrs.iter_mut().flatten() {
+            header.p_paddr &= u64::from(u32::MAX);
+            if !sections.lld {
+                header.p_vaddr &= u64::from(u32::MAX);
+            }
+        }
+    }
     if !opts.lld && script.script_phdrs.is_none() {
         bald_layout_segments::validate_tls_adjacent_in(&outsecs, &order, opts.script.is_some())?;
     }

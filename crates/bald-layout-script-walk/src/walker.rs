@@ -792,6 +792,7 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
             return Ok(());
         }
         if self.inputs.layout.headerless
+            && !self.inputs.lld
             && (output.is_some_and(|output| output.noload || output.nonalloc)
                 || self.inputs.empty_backend_orphan(&self.outsecs[section]))
         {
