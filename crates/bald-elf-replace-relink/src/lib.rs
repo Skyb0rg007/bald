@@ -100,6 +100,7 @@ pub fn prepare(
     if !matches!(elf.output_kind, OutputKind::Executable | OutputKind::Pie)
         || elf.script.script_sections.is_some()
         || elf.optimization.emit_relocs
+        || elf.layout.content.zero_to_bss
         || args.common.map_file.is_some()
         || args.common.icf != bald_args_common::IcfArg::None
     {

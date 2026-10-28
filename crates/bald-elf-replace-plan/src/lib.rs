@@ -8,7 +8,8 @@ use bald_elf_replace_image::Image;
 use bald_elf_replace_object::Object;
 use bald_elf_replace_reloc::Target;
 use bald_elf_types::{
-    SHF_ALLOC, SHF_EXECINSTR, SHF_TLS, SHF_WRITE, SHT_GROUP, SHT_NOTE, STB_WEAK, STT_FUNC,
+    SHF_ALLOC, SHF_EXECINSTR, SHF_TLS, SHF_WRITE, SHT_GROUP, SHT_NOBITS, SHT_NOTE, STB_WEAK,
+    STT_FUNC,
 };
 use rustc_hash::{FxHashMap, FxHashSet};
 
@@ -580,10 +581,15 @@ fn lay_out(
                 String::from_utf8_lossy(object.section_name(i))
             ));
         }
-        // The image may hold data of an unchanged object the cache has no
-        // place for: a second copy would be another variable.
-        if old.present.is_some() && section.flags & SHF_WRITE != 0 {
-            return Err("an unchanged object's writable data would be added".into());
+        // The cache places every input section the full link copied, but
+        // not zero-filled data: there a second copy would be another
+        // variable. Copied data the image lacks, the full link dropped.
+        let zeroed = section.kind == SHT_NOBITS || object.section_name(i).starts_with(b".bss");
+        if old.present.is_some() && section.flags & SHF_WRITE != 0 && zeroed {
+            return Err(format!(
+                "an unchanged object's writable data would be added: {}",
+                String::from_utf8_lossy(object.section_name(i))
+            ));
         }
         let executable = section.flags & SHF_EXECINSTR != 0;
         // Back where it was, if its pinned names keep their addresses.
