@@ -4,6 +4,7 @@
 //! than any regular definition) and a DT_NEEDED entry; nothing of its
 //! contents is copied into the output.
 
+mod security;
 use anyhow::{Context, Result, bail};
 use rustc_hash::FxHashMap;
 
@@ -304,6 +305,8 @@ impl<'link> SharedObject<'link> {
             );
             cast_slice(data, ehdr.e_phoff, ehdr.e_phnum as usize, "program headers")?
         };
+        security::validate(data, phdrs, ehdr, lld)
+            .with_context(|| format!("{name}: invalid AArch64 PAuth property"))?;
         let readonly = |sym: &Sym| {
             sections
                 .get(sym.st_shndx as usize)

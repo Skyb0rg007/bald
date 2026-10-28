@@ -23,6 +23,7 @@ pub const LINKER_MADE: &[(&[u8], u64)] = &[
     (b".rela.dyn", SHF_ALLOC),
     (b".rel.dyn", SHF_ALLOC),
     (b".relr.dyn", SHF_ALLOC),
+    (b".relr.auth.dyn", SHF_ALLOC),
     (b".rela.plt", SHF_ALLOC),
     (b".rel.plt", SHF_ALLOC),
     // A static image's IRELATIVE records, which ld's scripts place inside

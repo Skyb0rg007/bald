@@ -247,6 +247,7 @@ mod tests {
 
     fn section(name: &str, addr: u64, size: u64, align: u64, flags: u64) -> OutputSection {
         OutputSection {
+            mbind_node: 0,
             name: name.as_bytes().into(),
             flags,
             sh_type: bald_elf_types::SHT_PROGBITS,

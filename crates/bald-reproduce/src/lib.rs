@@ -121,6 +121,14 @@ pub fn write(
     files.extend(dependencies);
     files.extend(binary_inputs.iter().map(|(_, source)| source.clone()));
     let mut filelists = rustc_hash::FxHashMap::default();
+    let cs_generate = argv.iter().any(|arg| {
+        matches!(
+            *arg,
+            "--lto-cs-profile-generate"
+                | "--plugin-opt=cs-profile-generate"
+                | "-plugin-opt=cs-profile-generate"
+        )
+    });
     for (i, arg) in argv.iter().enumerate() {
         if *arg == "-filelist"
             && let Some(spec) = argv.get(i + 1)
@@ -145,7 +153,11 @@ pub fn write(
                     .then(|| argv.get(i + 1).copied())
                     .flatten()
             });
-        if let Some(value) = value {
+        if let Some(value) = value
+            && !(cs_generate
+                && (arg.starts_with("--lto-cs-profile-file")
+                    || arg.starts_with("--plugin-opt=cs-profile-path=")))
+        {
             files.push(bald_input_file_name::path(value).into_owned());
         }
         if pe
@@ -563,9 +575,18 @@ fn names_a_report(flag: &str) -> bool {
 
 fn names_a_pe_report(flag: &str) -> bool {
     let flag = flag.strip_prefix(['/', '-']).unwrap_or(flag);
-    ["out", "pdb", "implib", "map", "lldmap", "manifestfile"]
-        .iter()
-        .any(|name| flag.eq_ignore_ascii_case(name))
+    [
+        "out",
+        "pdb",
+        "implib",
+        "map",
+        "lldmap",
+        "manifestfile",
+        "thinlto-index-only",
+        "lto-obj-path",
+    ]
+    .iter()
+    .any(|name| flag.eq_ignore_ascii_case(name))
 }
 
 /// `path` without its directories, as LLVM's `path::filename` gives it.

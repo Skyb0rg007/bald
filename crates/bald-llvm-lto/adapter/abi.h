@@ -7,14 +7,14 @@
 #define BALD_EXPORT extern "C" __attribute__((visibility("default")))
 #endif
 // Bumped when a request's meaning changes, so Rust refuses an older helper
-// that would ignore what it asks (version 4: selected saved LTO stages).
-#define BALD_LTO_ABI_VERSION 4
+// that would ignore what it asks (version 5: sample/CS profiles and index-only native objects).
+#define BALD_LTO_ABI_VERSION 5
 struct RunInputBytes { const char *data; size_t size; };
 template <typename T> struct Array { const T *data; size_t size; };
 struct ModuleInput { RunInputBytes identifier, bytes; };
 struct RunRequest {
   uint32_t settings[5];
-  RunInputBytes strings[10];
+  RunInputBytes strings[13];
   Array<RunInputBytes> resolutions;
 };
 // Emission kinds: 0=serialized index, 1=error, 2=emitted module index,

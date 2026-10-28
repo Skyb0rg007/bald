@@ -31,7 +31,7 @@ const SCRIPT_NOTES: [&[u8]; 7] = [
 ];
 
 /// Rank of the hand-placed sections (`--section-start`), which stay put.
-const HAND_PLACED: u32 = 99;
+const HAND_PLACED: u16 = 99;
 
 /// Where a run of notes goes, in address order.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]

@@ -151,6 +151,7 @@ mod tests {
 
     fn section(size: u64) -> OutputSection {
         OutputSection {
+            mbind_node: 0,
             name: Box::default(),
             flags: SHF_ALLOC | SHF_WRITE,
             sh_type: SHT_PROGBITS,

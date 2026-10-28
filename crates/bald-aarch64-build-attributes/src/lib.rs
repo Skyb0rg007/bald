@@ -1,4 +1,6 @@
 //! AArch64 feature attributes and the required pointer-authentication schema.
+pub mod elf;
+pub mod notes;
 use anyhow::{Result, bail, ensure};
 use bald_binary_read::Cursor;
 use bald_layout_records::GnuProperty;
@@ -199,7 +201,7 @@ pub fn merge(
             chosen = Some((index, value));
         }
     }
-    if report != bald_args_elf::CetReport::None {
+    if chosen.is_some() && report != bald_args_elf::CetReport::None {
         let mut present = inputs.iter().map(|&(index, _)| index).peekable();
         for (index, &(name, code)) in names.iter().enumerate() {
             while present.peek().is_some_and(|&old| old < index) {

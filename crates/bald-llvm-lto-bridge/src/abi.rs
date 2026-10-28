@@ -44,7 +44,7 @@ pub struct ModuleInput {
 #[repr(C)]
 pub struct RunRequest {
     settings: [u32; 5],
-    strings: [Bytes; 10],
+    strings: [Bytes; bald_lto_request::STRING_COUNT],
     resolutions: Array<Bytes>,
 }
 /// Owns descriptor arrays while borrowing the decoded request and resolutions.

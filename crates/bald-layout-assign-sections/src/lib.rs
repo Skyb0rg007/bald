@@ -42,6 +42,7 @@ pub struct SectionOptions<'a> {
     pub relro: bool,
     pub shared: bool,
     pub page_size: u64,
+    pub common_page_size: u64,
     pub image_base: Option<u64>,
     pub emit_relocs: bool,
     pub script: Option<&'a Sections>,
@@ -74,7 +75,8 @@ fn order_sections(
     let text_start = script.is_none() && section_start.iter().any(|(name, _)| name == ".text");
     for osec in &mut *outsecs {
         osec.rank = user_placement::large_data_rank(control, &osec.name, text_start)
-            .unwrap_or_else(|| section_rank(&osec.name, osec.flags, osec.sh_type));
+            .unwrap_or_else(|| section_rank(&osec.name, osec.flags, osec.sh_type))
+            as u16;
         if script.is_none()
             && osec.flags & SHF_ALLOC != 0
             && bald_layout_builtin_segments::orphan_placement(&osec.name, section_start)
@@ -348,6 +350,13 @@ pub fn prepare<'link>(
     };
     let (mut order, script_anchors) =
         order_sections(diagnostics, &mut outsecs, &placements, &opts, &input_types)?;
+    let mbind_phdrs = bald_layout_mbind::prepare(
+        &mut outsecs,
+        !opts.lld
+            && opts.magic == bald_args_elf::Magic::Normal
+            && opts.script.is_none_or(|script| script.phdrs().is_empty()),
+        opts.common_page_size,
+    );
     let has_tls = has_tls_sections(&outsecs);
     let replacing_script = opts
         .script
@@ -372,7 +381,8 @@ pub fn prepare<'link>(
     );
     let phdr = has_phdr_header(interp_phdr.is_some(), opts.lld, opts.magic, opts.headerless);
     let attribute_phdrs = script::attribute_phdrs(&outsecs, arch);
-    let fixed_extra_phdrs = opts.gnu_stack as u64
+    let fixed_extra_phdrs = mbind_phdrs
+        + opts.gnu_stack as u64
         + attribute_phdrs
         + has_tls as u64
         + eh_hdr_sec.is_some() as u64

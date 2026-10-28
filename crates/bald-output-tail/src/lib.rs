@@ -664,7 +664,7 @@ pub fn write_tail(
                 // only). sh_entsize MUST be set — bfd (gdb/objdump/strip)
                 // rejects the whole file as "not recognized" if a SHT_RELR
                 // section has entsize 0, even though the kernel loads it fine.
-                SHT_RELR | SHT_ANDROID_RELR => (0, 0, word),
+                SHT_RELR | SHT_ANDROID_RELR | 0x7000_0004 => (0, 0, word),
                 bald_android_relocs::SHT_REL | bald_android_relocs::SHT_RELA => {
                     (dynsym_shndx, 0, 1)
                 }
@@ -679,7 +679,7 @@ pub fn write_tail(
                 // The arrays are tables of pointers, and ld says so:
                 // an entry size of one word is what a reader uses to walk one.
                 SHT_INIT_ARRAY | SHT_FINI_ARRAY | SHT_PREINIT_ARRAY => (0, 0, word),
-                _ => (0, 0, osec.entsize),
+                _ => (0, u32::from(osec.mbind_node), osec.entsize),
             };
             // SHF_LINK_ORDER survives into the output, pointing at the
             // output section this one describes — the header a reader
@@ -687,6 +687,11 @@ pub fn write_tail(
             let (sh_flags, sh_link) = match links.order_target {
                 Some(target) => (osec.flags | SHF_LINK_ORDER, target),
                 None => (osec.flags, sh_link),
+            };
+            let sh_info = if osec.flags & 0x0100_0000 != 0 {
+                u32::from(osec.mbind_node)
+            } else {
+                sh_info
             };
             let sh_flags = match osec.sh_type {
                 SHT_RELA | SHT_REL if sh_info != 0 => sh_flags | SHF_INFO_LINK,

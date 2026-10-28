@@ -118,7 +118,10 @@ pub struct OutputSection {
     pub lma: Lma,
     /// Assigned file offset (for NOBITS: position where it would start).
     pub offset: FileOffset,
-    pub rank: u32,
+    /// Built-in ordering ranks (currently 0 through 100).
+    pub rank: u16,
+    /// GNU NUMA node; meaningful only with SHF_GNU_MBIND.
+    pub mbind_node: u16,
     pub inputs: HostedInputs,
     /// The first live description of this name, used by named script expressions.
     pub script_name_primary: bool,

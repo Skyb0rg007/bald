@@ -1,0 +1,19 @@
+[package]
+name = "bald-layout-mbind"
+version = "1.0.0"
+include.workspace = true
+license.workspace = true
+license-file.workspace = true
+description.workspace = true
+edition.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+rustc-hash.workspace = true
+bald-elf-types = { path = "../bald-elf-types" }
+bald-elf-abi = { path = "../bald-elf-abi" }
+bald-layout-merge-types = { path = "../bald-layout-merge-types" }
+bald-layout-script-types = { path = "../bald-layout-script-types" }
+
+[lints]
+workspace = true

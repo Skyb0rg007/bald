@@ -135,12 +135,16 @@ fn probe_request<'a>(request: &'a Request<'a>, module: usize) -> Request<'a> {
         | request_data::EMIT_IMPORTS
         | request_data::EMIT_LLVM
         | request_data::EMIT_ASM
-        | request_data::SAVE_MACHO_OBJECTS);
+        | request_data::SAVE_MACHO_OBJECTS
+        | request_data::CS_PROFILE_GENERATE);
     settings[4] = 1;
     let mut strings = request.strings;
     strings[0] = &[];
     strings[1] = &[];
     strings[8] = &[];
+    strings[10] = &[];
+    strings[11] = &[];
+    strings[12] = &[];
     Request {
         discarded_comdats: vec![],
         settings,

@@ -69,6 +69,7 @@ fn main() {
     }
     let size = shape.table_size(names.len() as u32, word as u64) as usize;
     let sections = [OutputSection {
+        mbind_node: 0,
         name: Box::default(),
         flags: 0,
         sh_type: 0,

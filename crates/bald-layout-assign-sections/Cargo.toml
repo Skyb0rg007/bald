@@ -8,6 +8,7 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-layout-mbind = { path = "../bald-layout-mbind" }
 bald-elf-section-contracts = { path = "../bald-elf-section-contracts" }
 bald-script-object-values = { path = "../bald-script-object-values" }
 bald-layout-script-flags = { path = "../bald-layout-script-flags" }

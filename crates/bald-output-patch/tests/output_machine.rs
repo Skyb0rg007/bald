@@ -7,6 +7,7 @@ fn generic_machine_header_preserves_relocation_architecture_shape() {
         for output_machine in [0, arch.e_machine()] {
             let mut bytes = vec![0; 256];
             let layout = ElfHeaderLayout {
+                paged: true,
                 arch,
                 output_machine,
                 osabi: 0,

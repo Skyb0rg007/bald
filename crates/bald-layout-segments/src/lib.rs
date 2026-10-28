@@ -838,6 +838,7 @@ mod tests {
         use bald_elf_types::{SHF_ALLOC, SHF_TLS, SHF_WRITE, SHT_NOBITS, SHT_PROGBITS};
         use bald_layout_merge_types::{OutputSection, OutputSectionId};
         let section = |name: &[u8], tls: bool, sh_type: u32, addr: u64| OutputSection {
+            mbind_node: 0,
             name: name.into(),
             flags: SHF_ALLOC | SHF_WRITE | if tls { SHF_TLS } else { 0 },
             sh_type,
@@ -879,6 +880,7 @@ mod tests {
         use bald_layout_merge_types::OutputSection;
         // `.section .tdbg,"T"`: GNU ld and lld put PT_TLS at 0.
         let outsecs = [OutputSection {
+            mbind_node: 0,
             name: b".tdbg".as_slice().into(),
             flags: SHF_TLS,
             sh_type: SHT_PROGBITS,
@@ -906,6 +908,7 @@ mod tests {
         use bald_elf_types::{Arch, SHF_ALLOC, SHF_EXECINSTR, SHT_PROGBITS};
         use bald_layout_merge_types::{OutputSection, OutputSectionId};
         let section = |name: &[u8], addr: u64, size: u64| OutputSection {
+            mbind_node: 0,
             name: name.into(),
             flags: SHF_ALLOC | SHF_EXECINSTR,
             sh_type: SHT_PROGBITS,

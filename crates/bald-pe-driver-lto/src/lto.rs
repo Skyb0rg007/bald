@@ -254,6 +254,8 @@ impl<'ctx, 'link> Lto<'ctx, 'link> {
                 producers.add(bytes);
                 self.find_library(producers).context("LLVM bitcode requires libLTO; pass --lto-library with the compiler's LTO library")?
             };
+            // Profile inputs affect code and recorded cache dependencies.
+            bald_pe_lto_support::profiles(self.context, &mut self.tuning)?;
             // The compiler library affects generated code and is a real cache dependency.
             mmap_input(self.context, &library)?;
             let session = Session::open_with_options(&library, &self.backend)?;

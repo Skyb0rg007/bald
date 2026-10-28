@@ -500,7 +500,7 @@ fn primary_section_headers(
             sh_offset: offset,
             sh_size: section.size,
             sh_link: 0,
-            sh_info: 0,
+            sh_info: u32::from(section.mbind_node),
             sh_addralign: (section.align.max(1) | address).isolate_lowest_one(),
             sh_entsize: section.entsize,
         });

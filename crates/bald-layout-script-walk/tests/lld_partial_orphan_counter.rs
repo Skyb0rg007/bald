@@ -27,6 +27,7 @@ fn lld_partial_orphans_do_not_replace_the_script_location_counter() {
                 |command| matches!(command, Command::Output(section) if section.name == name),
             );
             OutputSection {
+                mbind_node: 0,
                 name: name.to_vec().into_boxed_slice(),
                 flags,
                 sh_type: 1,

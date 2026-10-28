@@ -132,3 +132,15 @@ pub fn save_macho_objects(
     }
     Ok(())
 }
+
+/// COFF /lto-obj-path retains the regular native task during an index-only stage.
+pub fn save_index_object(
+    request: &Request<'_>,
+    tasks: &std::collections::BTreeMap<u32, Vec<u8>>,
+) -> Result<()> {
+    if request.settings[0] & bald_lto_request::INDEX_ONLY != 0 && !request.strings[12].is_empty() {
+        let object = tasks.get(&0).context("missing regular LTO native object")?;
+        write(&path(request.strings[12])?, object)?;
+    }
+    Ok(())
+}

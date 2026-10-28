@@ -74,7 +74,7 @@ pub fn default_anchor(arch: Arch, name: &[u8]) -> bool {
                 | b"sup"
         );
     }
-    if name == b".relr.dyn" {
+    if matches!(name, b".relr.dyn" | b".relr.auth.dyn") {
         return true;
     }
     if let Some(rel) = name.strip_prefix(if arch.uses_rela() {
@@ -233,6 +233,7 @@ pub fn default_order(name: &[u8], flags: u64, sh_type: u32) -> u16 {
         b".rela.plt",
         b".rel.plt",
         b".relr.dyn",
+        b".relr.auth.dyn",
         b".init",
         b".plt",
         b".iplt",

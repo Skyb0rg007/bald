@@ -8,6 +8,7 @@ use bald_output_dyn_tables::plt::{PltLayout, write};
 
 fn section(name: &[u8], at: u64, address: u64, size: u64) -> OutputSection {
     OutputSection {
+        mbind_node: 0,
         name: name.into(),
         flags: SHF_ALLOC | SHF_EXECINSTR,
         sh_type: SHT_PROGBITS,

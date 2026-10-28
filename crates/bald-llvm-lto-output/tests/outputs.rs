@@ -8,7 +8,7 @@ fn request(flags: u32) -> Request<'static> {
     Request {
         discarded_comdats: vec![],
         settings: [flags, 2, 2, 0, 1],
-        strings: [&[]; 10],
+        strings: [&[]; bald_lto_request::STRING_COUNT],
         lists: std::array::from_fn(|_| vec![]),
         modules: vec![],
     }

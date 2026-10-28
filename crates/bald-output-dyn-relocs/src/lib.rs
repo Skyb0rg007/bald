@@ -211,6 +211,14 @@ fn write_imports_and_ifuncs(
         )
     };
     for &global_index in dynamic.glob_dat {
+        if layout
+            .got
+            .auth
+            .as_ref()
+            .is_some_and(|auth| auth.addresses.contains(&GotTarget::Global(global_index)))
+        {
+            continue;
+        }
         let entry = GotEntry::Addr(GotTarget::global(global_index));
         match layout.got.offsets.get(&entry) {
             Some(&slot) => emit(global_index, slot, 0)?,
@@ -415,6 +423,14 @@ fn write_tls(
                 },
             )?,
             GotEntry::TlsDesc(target) => {
+                if layout
+                    .got
+                    .auth
+                    .as_ref()
+                    .is_some_and(|auth| auth.descriptors.contains(&target))
+                {
+                    continue;
+                }
                 let (symbol, addend) = match bald_reloc::got_target_dynsym(
                     target,
                     layout.global_flags,
@@ -753,6 +769,14 @@ fn write_pie_relative<C: Capture>(
         let Some((target, addend)) = layout.got.address_entry(entry) else {
             continue;
         };
+        if layout
+            .got
+            .auth
+            .as_ref()
+            .is_some_and(|auth| auth.addresses.contains(&target))
+        {
+            continue;
+        }
         let address = layout.got_addr + got_offset;
         let value = match target {
             GotTarget::Global(global_index) => {

@@ -70,6 +70,7 @@ fn fixture(lld: bool) -> (Sections, Vec<OutputSection>, Vec<ScriptDataSite>) {
     );
     script.lld = lld;
     let output = OutputSection {
+        mbind_node: 0,
         name: b".data".to_vec().into_boxed_slice(),
         flags: 3,
         sh_type: 1,

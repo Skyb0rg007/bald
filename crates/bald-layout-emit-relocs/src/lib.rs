@@ -109,6 +109,7 @@ pub fn plan_sections(
                 .into_boxed_slice();
             let section = OutputSectionId::from_usize_unchecked(outsecs.len());
             outsecs.push(OutputSection {
+                mbind_node: 0,
                 name,
                 // SHF_INFO_LINK: sh_info names the section these relocate.
                 flags: SHF_INFO_LINK,

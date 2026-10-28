@@ -53,6 +53,7 @@ fn partial_data_projects_typed_symbols_after_raw_memory_fields_are_evaluated() {
     );
     sc.lld = true;
     let outputs = [OutputSection {
+        mbind_node: 0,
         name: b".query".to_vec().into_boxed_slice(),
         flags: 3,
         sh_type: 1,

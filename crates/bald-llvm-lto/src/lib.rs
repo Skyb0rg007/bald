@@ -134,6 +134,10 @@ impl Session {
         let tuning = options.tuning.cloned().unwrap_or_default();
         let settings = adapter::Options {
             codegen_level: tuning.codegen_level.or(adapter_options.codegen_level),
+            profiles: tuning
+                .profiles
+                .clone()
+                .or_else(|| adapter_options.profiles.clone()),
             partitions: tuning.partitions.or(adapter_options.partitions),
             cache_policy: tuning.cache_policy.or(adapter_options.cache_policy.clone()),
             emit_llvm: tuning.emit_llvm || adapter_options.emit_llvm,

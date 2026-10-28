@@ -775,6 +775,7 @@ mod tests {
     #[test]
     fn veneers_ignore_debug_ranges_and_write_the_entire_stub() {
         let section = |name: &[u8], flags, addr, offset, size| OutputSection {
+            mbind_node: 0,
             name: name.into(),
             flags,
             sh_type: bald_elf_types::SHT_PROGBITS,
@@ -835,6 +836,7 @@ mod tests {
     fn veneer_and_patch_lengths_cover_what_is_written() {
         use bald_aarch64_errata_types::Patch;
         let sections = [OutputSection {
+            mbind_node: 0,
             name: b".text".as_slice().into(),
             flags: SHF_ALLOC | SHF_EXECINSTR,
             sh_type: bald_elf_types::SHT_PROGBITS,

@@ -14,6 +14,7 @@ use std::{
 
 fn section(offset: u64) -> OutputSection {
     OutputSection {
+        mbind_node: 0,
         name: b".rel.fixture".as_slice().into(),
         flags: 0,
         sh_type: SHT_PROGBITS,

@@ -291,10 +291,7 @@ pub fn ignored(name: &str, value: Option<&str>) -> bool {
 pub fn unsupported(name: &str) -> bool {
     matches!(
         name,
-        "lto-cs-profile-file"
-            | "lto-cs-profile-generate"
-            | "lto-sample-profile"
-            | "thinlto-distributor"
+        "thinlto-distributor"
             | "thinlto-distributor-arg"
             | "thinlto-remote-compiler"
             | "thinlto-remote-compiler-arg"
@@ -305,6 +302,33 @@ pub fn unsupported(name: &str) -> bool {
 /// Distributed ThinLTO controls already implemented by the shared helper.
 pub fn lto_option(name: &str, value: Option<&str>, pe: &mut PeArgs) -> Result<bool> {
     match name {
+        "lto-sample-profile" | "lto-cs-profile-file" => {
+            let value = value
+                .filter(|value| !value.is_empty())
+                .ok_or_else(|| anyhow::anyhow!("/{name} requires a value"))?;
+            let profile = pe.lto_tuning.profiles.get_or_insert_with(Default::default);
+            if name == "lto-sample-profile" {
+                profile.sample = Some(value.into());
+            } else {
+                profile.cs_profile = Some(value.into());
+            }
+        }
+        "lto-cs-profile-generate" => {
+            ensure!(value.is_none(), "unexpected value for /{name}");
+            pe.lto_tuning
+                .profiles
+                .get_or_insert_with(Default::default)
+                .generate_cs = true;
+        }
+        "lto-obj-path" => {
+            let value = value
+                .filter(|value| !value.is_empty())
+                .ok_or_else(|| anyhow::anyhow!("/{name} requires a value"))?;
+            pe.lto_tuning
+                .thin_lto
+                .get_or_insert_with(Default::default)
+                .native_object = Some(value.into());
+        }
         "thinlto-index-only" => {
             let thin = pe.lto_tuning.thin_lto.get_or_insert_with(Default::default);
             thin.index_only = true;

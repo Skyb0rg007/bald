@@ -20,6 +20,7 @@ fn partial_data_loadaddr_observes_zeroed_lld_sections_but_gnu_and_final_use_lma(
         ..Default::default()
     };
     let output = OutputSection {
+        mbind_node: 0,
         name: b".data".to_vec().into_boxed_slice(),
         flags: 3,
         sh_type: 1,

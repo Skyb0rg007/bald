@@ -5,7 +5,10 @@ use bald_elf_types::{Arch, SHN_UNDEF, STT_GNU_IFUNC};
 pub fn sort(bytes: &mut [u8], arch: Arch, symbols: &[Sym], lld: bool, combine: bool) {
     let relative = bald_elf_arch_dynamic::r_relative(arch);
     let irelative = bald_elf_arch_dynamic::r_irelative(arch);
-    let big = arch.big_endian();
+    let auth_irelative = matches!(arch, Arch::Aarch64 | Arch::Aarch64Be).then_some(1044);
+    // All dynamic records are staged little-endian; their owner swaps the
+    // complete table only after this ordering pass.
+    let big = false;
     let key = |record: &[u8]| {
         let word = |at: usize, width: usize| {
             let mut value = 0u64;
@@ -22,7 +25,7 @@ pub fn sort(bytes: &mut [u8], arch: Arch, symbols: &[Sym], lld: bool, combine: b
         } else {
             (info >> 32, info as u32)
         };
-        let category = if kind == irelative {
+        let category = if kind == irelative || auth_irelative == Some(kind) {
             3
         } else if !lld
             && symbols

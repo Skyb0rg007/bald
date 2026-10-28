@@ -640,8 +640,11 @@ fn scan_merge_sections<'link, const SHARDS: usize, const OFFSETS: usize>(
     } else {
         0
     };
-    let whole_enabled =
-        bald_performance_policy::merge::PRODUCTION.whole_dedup(merge_inputs.len(), total_bytes);
+    let whole_enabled = bald_performance_policy::merge::PRODUCTION
+        .whole_dedup(merge_inputs.len(), total_bytes)
+        && !files
+            .iter()
+            .any(|file| file.section_features.has_gnu_mbind());
     if !whole_enabled {
         let sections = par_collect_ok(merge_inputs.par_iter().map(|&section| {
             scan_merge_section_obj::<SHARDS, OFFSETS>(

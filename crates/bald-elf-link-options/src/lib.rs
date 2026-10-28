@@ -74,10 +74,7 @@ pub fn apply_dynamic_relocs(args: &LinkArgs<'_, '_>, arch: Arch) -> bool {
         ))
 }
 
-/// The PT_INTERP path: `-dynamic-linker`'s, none after `--no-dynamic-linker`,
-/// and otherwise the target's glibc loader, as its GCC driver would name it
-/// (GNU ld's own built-in defaults, such as x86-64's `/lib/ld64.so.1`, name
-/// loaders no Linux system has).
+/// Explicit PT_INTERP, none after --no-dynamic-linker, else the GCC glibc path.
 fn dynamic_linker<'a>(args: &'a LinkArgs<'_, '_>, arch: Arch, e_flags: u32) -> &'a str {
     let given = &args.elf.layout.dynamic_linker;
     if args.elf.layout.dynamic_linker_given || given.is_empty() {
@@ -452,9 +449,7 @@ pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
     } else {
         object_flags.chain(dso_flags).next().unwrap_or(0)
     };
-    // The GNU ABI claim travels from the inputs the way bfd merges it: one
-    // object using a GNU extension makes the output claim it, so a reader can
-    // decode the STB_/STT_ values that extension uses.
+    // Like BFD, one GNU input extension marks the output's GNU symbol ABI.
     let osabi = args.elf.optimization.osabi.unwrap_or_else(|| {
         if files.iter().any(|f| f.gnu_osabi) {
             bald_elf_types::ELFOSABI_GNU
@@ -462,6 +457,16 @@ pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
             0
         }
     });
+    let common = args.elf.linking.z_flags.common_page_size;
+    let page_size = args
+        .elf
+        .layout
+        .max_page_size
+        .unwrap_or_else(|| {
+            let maximum = arch.default_max_page_size();
+            if args.elf.linking.ld_lld { maximum } else { maximum.max(common.unwrap_or(0)) }
+        });
+    let common_page_size = common.unwrap_or(4096.min(page_size));
     let target = TargetOptions {
         aarch64_branch_range: tuning.aarch64_branch_range,
         ppc64_power10_stubs: arch.is_ppc64()
@@ -482,14 +487,8 @@ pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
         x86_call_nop: args.elf.linking.z_flags.call_nop,
         x86_no_reloc_overflow: args.elf.linking.z_flags.no_reloc_overflow,
         arm: args.elf.optimization.arm,
-        page_size: args.elf.layout.max_page_size.unwrap_or_else(|| {
-            let maximum = arch.default_max_page_size();
-            if args.elf.linking.ld_lld {
-                maximum
-            } else {
-                maximum.max(args.elf.linking.z_flags.common_page_size.unwrap_or(0))
-            }
-        }),
+        page_size,
+        common_page_size,
         relax: args.elf.optimization.relax,
         relax_gp: args.elf.optimization.relax_gp,
         branch_to_branch: args.elf.optimization.branch_to_branch,

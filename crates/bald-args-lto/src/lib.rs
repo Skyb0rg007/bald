@@ -115,6 +115,34 @@ pub fn handle<'a>(
     }
     let mut next = || bald_args_values::required_value(argv, arg).map(str::to_owned);
     if let Some(options) = bald_lld_lto_options::plugin_options(arg, &mut next)? {
+        if pe_gnu {
+            for option in &options {
+                let (key, value) = option.split_once('=').unwrap_or((option, ""));
+                match key {
+                    "sample-profile" | "cs-profile-path" => {
+                        let profile = state
+                            .pe
+                            .lto_tuning
+                            .profiles
+                            .get_or_insert_with(Default::default);
+                        if key == "sample-profile" {
+                            profile.sample = Some(value.into());
+                        } else {
+                            profile.cs_profile = Some(value.into());
+                        }
+                    }
+                    "cs-profile-generate" => {
+                        state
+                            .pe
+                            .lto_tuning
+                            .profiles
+                            .get_or_insert_with(Default::default)
+                            .generate_cs = true;
+                    }
+                    _ => {}
+                }
+            }
+        }
         // Mach-O LTO reads them here, and refuses what it cannot do.
         (state.macho.lld_lto).push((arg.to_owned(), options.clone()));
         state.elf_link.plugin_opts.extend(options);

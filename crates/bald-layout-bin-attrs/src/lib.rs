@@ -674,6 +674,7 @@ pub fn stack_size(
                 value: size as u32,
                 upper: (size >> 32) as u32,
                 size: if elf32 { 4 } else { 8 },
+                extra: 0,
             },
         );
     }

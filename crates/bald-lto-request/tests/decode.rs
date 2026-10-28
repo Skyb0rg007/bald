@@ -47,15 +47,17 @@ fn rejects_every_truncation_and_trailing_data() {
 #[test]
 fn rejects_invalid_settings_counts_tags_and_bits() {
     let wire = request(&Resolutions::Ordered(vec![7]));
+    // The fixed header, empty strings, and four empty name lists precede modules.
+    let modules = 28 + 4 * bald_lto_request::STRING_COUNT + 16;
     // Flags, opt, cgo, zero partitions, impossible module count, tag, bits.
     for (offset, value) in [
         (8, 1),
         (12, 4),
         (16, 4),
         (24, 0),
-        (84, 255),
-        (98, 2),
-        (103, 32),
+        (modules, 255),
+        (modules + 14, 2),
+        (modules + 19, 32),
     ] {
         let mut bad = wire.clone();
         bad[offset] = value;
@@ -68,8 +70,9 @@ fn rejects_duplicate_names_and_native_names_without_flag() {
         ("a".into(), 7),
         ("b".into(), 7),
     ])));
-    // Module header ends at 103; two records are each length + name + bits.
-    wire[113] = b'a';
+    // Two named records follow the module header; corrupt the second name.
+    let modules = 28 + 4 * bald_lto_request::STRING_COUNT + 16;
+    wire[modules + 29] = b'a';
     assert!(
         decode(&wire)
             .err()
@@ -104,7 +107,9 @@ fn maps_skipped_paths_in_prefix_then_suffix_order() {
         &Config {
             partitions: 1,
             skipped: &skipped,
-            strings: ["", "", "", "", "old/", "out/", "", ".o;.bc", "", ""],
+            strings: [
+                "", "", "", "", "old/", "out/", "", ".o;.bc", "", "", "", "", "",
+            ],
             ..Default::default()
         },
         &[],

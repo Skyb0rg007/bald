@@ -40,6 +40,10 @@ pub fn merge(
     target: Target,
 ) -> Result<Vec<GnuProperty>> {
     let Target { x86, aarch64, lld } = target;
+    anyhow::ensure!(
+        aarch64 || cet.pauth_report == CetReport::None,
+        "-z pauth-report only supported on AArch64"
+    );
     let riscv = files
         .iter()
         .any(|file| file.e_machine == bald_elf_types::EM_RISCV);
@@ -84,7 +88,7 @@ pub fn merge(
     // `--just-symbols` files are inputs too: GNU ld merges each one's notes
     // as an object's (and reports it), ld.lld reads none and counts each as
     // lacking every feature.
-    let just_symbols = just_symbols::read(just_symbols, lld, four_byte, diagnostics);
+    let just_symbols = just_symbols::read(just_symbols, lld, aarch64, four_byte, diagnostics)?;
     let code_files = code_files + just_symbols.len();
     let parsed = property_inputs
         .par_iter()
@@ -174,7 +178,11 @@ pub fn merge(
             }
         }
     }
-    for (index, (_, properties)) in just_symbols.iter().enumerate() {
+    for (index, donor) in just_symbols.iter().enumerate() {
+        if let Some(core) = donor.pauth {
+            pauth.lock().unwrap().push((files.len() + index, core));
+        }
+        let properties = &donor.properties;
         let fi = std::num::NonZeroU32::new(u32::try_from(files.len() + index + 1)?)
             .expect("one more than an index");
         let (mut aarch64_value, mut feature_value) = (None, 0);
@@ -260,7 +268,7 @@ pub fn merge(
     }
     if report {
         let names = files.iter().map(|file| (file.name, has_code(file)));
-        let names = names.chain(just_symbols.iter().map(|(name, _)| (*name, true)));
+        let names = names.chain(just_symbols.iter().map(|donor| (donor.name, true)));
         let inputs = (names.zip(feature_bits))
             .filter_map(|((name, code), bits)| code.then_some((name, bits)));
         report_missing(diagnostics, inputs, &reports)?;
@@ -283,6 +291,7 @@ pub fn merge(
             let names: Vec<_> = files
                 .iter()
                 .map(|file| (file.name, has_code(file)))
+                .chain(just_symbols.iter().map(|donor| (donor.name, true)))
                 .collect();
             if let Some(core) =
                 bald_aarch64_build_attributes::merge(inputs, &names, cet.pauth_report, diagnostics)?

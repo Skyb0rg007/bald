@@ -427,6 +427,7 @@ mod tests {
         let mut offset = 0x1000;
         for size in [40_000u64, 3, 900_000, 64] {
             outsecs.push(OutputSection {
+                mbind_node: 0,
                 name: Box::default(),
                 flags: 0,
                 sh_type: 0,

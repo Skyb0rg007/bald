@@ -360,6 +360,7 @@ mod tests {
 
     fn section(offset: u64, size: u64) -> OutputSection {
         OutputSection {
+            mbind_node: 0,
             name: Box::default(),
             flags: 0,
             sh_type: 0,

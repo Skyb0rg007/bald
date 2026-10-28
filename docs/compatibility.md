@@ -1178,8 +1178,10 @@ their own sections below.
   `-fuse-ld=lld`) loads LLVMgold itself, from an LLVM at least as new as
   the bitcode's (see [LTO](#lto)). `--lto-CGO`, `--lto-newpm-passes`,
   `--lto-aa-pipeline`, the vtable checks, `--thinlto-single-module`,
-  `--load-pass-plugin` and `--lto=` have no plugin counterpart and are
-  refused. `--lto-partitions` is read as ld.lld and wasm-ld 23 read it, a
+  and `--load-pass-plugin` have no plugin counterpart and are refused.
+  `--lto=full` and `--lto=thin` select unified LTO with an LLVM 20 or newer
+  gold plugin (see [LTO](#lto)). `--lto-partitions` is read as ld.lld and
+  wasm-ld 23 read it, a
   signed decimal kept in 32 bits (`4294967296` is 0 and refused, `-1` is
   4294967295), but at most 1024 partitions are asked of LLVM, where LLD
   allocates per partition and runs out of memory.
@@ -1545,6 +1547,19 @@ apt.llvm.org), `/usr/lib64/llvm<major>` (Fedora), and Homebrew's `llvm` and
 and `--verbose` reports the choice. So `clang-23 -flto -fuse-ld=lld` links
 with LLVM 23's plugin even where the system `clang` is LLVM 18; GNU-style
 drivers pass their own plugin anyway.
+
+`--lto=full` and `--lto=thin` select the corresponding unified pipeline for
+`-funified-lto` bitcode. The last mode wins, independently of whether clang
+wrote the input with `-flto=full` or `-flto=thin`. Automatic plugin discovery
+requires LLVM 20 or newer for these modes, including for older bitcode; an
+explicit older plugin reports the required version.
+
+`--lto-basic-block-sections=labels` and `--lto-basic-block-address-map` emit
+`.llvm_bb_addr_map`. Bald selects the code-generation spelling from the
+loaded LLVM runtime. LLVM 19 supports both spellings; LLVM 20 removed
+`labels`. LLVM 18 and older provide maps and basic-block sections through a
+single setting, so requesting both independent features requires LLVM 19 or
+newer.
 
 - IR and native definitions compete as in GNU ld and lld: strong beats
   common beats weak, so a native weak or common definition no longer
@@ -2766,6 +2781,25 @@ and data exports, rebasing).
   `/thinlto-index-only`, writes nothing). ThinLTO
   caches are namespaced by backend arguments. ELF uses `--plugin-opt`
   instead.
+- PE `/thinlto-index-only[:FILE]` writes the selected modules' `.thinlto.bc`
+  files instead of linking an image. FILE receives the corresponding native
+  module names. `/thinlto-emit-imports-files` adds `.imports` dependency
+  lists during this stage; without index-only it has no output effect, as in
+  lld-link. `/thinlto-prefix-replace:OLD;NEW[;NATIVE]` and
+  `/thinlto-object-suffix-replace:OLD;NEW` map the index and module paths.
+  Full-LTO inputs get empty index companions; unselected lazy inputs get
+  none. `/lto-obj-path:FILE` retains the regular LTO native object during
+  index-only. Index-only stages validate the configured cache directory and
+  bypass the native-object cache.
+- PE `/lto-sample-profile:FILE` and `/lto-cs-profile-file:FILE` apply sample
+  and indexed context-sensitive profiles to full and ThinLTO.
+  `/lto-cs-profile-generate` inserts context-sensitive instrumentation;
+  combined with `/lto-cs-profile-file`, FILE names the runtime profile output
+  and need not exist. Instrumented images need the profiling runtime, as in
+  lld-link. Profile inputs are recorded as dependencies and included in
+  reproduction archives. Their contents and generation mode contribute to
+  the code-generation cache identity, so changing a profile at the same path
+  forces recompilation.
 - PE `/lldsavetemps` saves LTO's resolution report, intermediate bitcode,
   combined ThinLTO index and native objects, using lld-link's output and
   input-module filenames. `/lldsavetemps:STAGE` selects one stage per
@@ -2844,7 +2878,10 @@ and data exports, rebasing).
 - The helper runs in process and shares the LLVM runtime with libLTO. Wasm
   uses the same helper. Native and Wasm ThinLTO caches fingerprint the helper,
   the loaded LLVM runtime (by address, not version string), backend arguments
-  and codegen settings.
+  and codegen settings. PE profile paths and contents also participate in
+  the identity. Profile and index-only native-object controls require helper
+  request ABI 5; automatic discovery skips older helpers and can build a
+  matching replacement as described above.
 - Sessions sharing an LLVM runtime must use the same process-global backend
   arguments; conflicts are errors. Optimization level and thread count are
   per link. Entry into LLVM is serialized across sessions; LLVM parallelizes
@@ -2953,9 +2990,10 @@ none is written over another.
   defaults to `warning` under `-z gcs=always`, otherwise `none`. The output
   (and a `-r` output) gets merged build attributes, as GNU ld 2.46 writes
   them: an `aeabi_feature_and_bits` subsection matching the merged
-  property; other subsections (`aeabi_pauthabi`) are dropped. A corrupt
-  property note (running past its section, or a feature word of another
-  size) draws GNU ld's warning, and the object's properties are ignored.
+  property, plus the required `aeabi_pauthabi` signing contract when present.
+  Malformed PAuth contract records are errors. Other corrupt property notes
+  (running past their section, or a feature word of another size) draw GNU
+  ld's warning, and the object's properties are ignored.
 
 ## RISC-V ELF
 
@@ -3885,6 +3923,25 @@ and archive/LTO roots. GNU's exact lowercase `-export` spelling uses the GNU
 DEF grammar and is processed after archive extraction. Producer syntax is
 retained while parsing, including when one object mixes both spellings.
 
-AArch64 PAuth ABI relocations and the `GNU_PROPERTY_AARCH64_FEATURE_PAUTH`
-core-info property (0xc0000001) are unsupported. Bald rejects those inputs
-instead of publishing an image without their authentication contract.
+AArch64 PAuth ABI core information is accepted in the 16-byte
+`GNU_PROPERTY_AARCH64_FEATURE_PAUTH` property (0xc0000001), in required
+`aeabi_pauthabi` build attributes, or in both. The platform and signing-schema
+values must agree across participating regular objects and between both
+encodings within an object. Final and relocatable outputs retain this contract.
+`-z pauth-report=none|warning|error` reports regular inputs lacking core
+information only when another input selects a signing contract; it does not
+require PAuth metadata in an entirely unmarked link. This option requires an
+AArch64 target. GNU symbol donors participate in property and required-attribute
+merging; LLD `--just-symbols` skips donor sections, so a donor counts as unmarked
+for reporting. Shared-library `PT_GNU_PROPERTY` notes are checked for malformed
+or duplicate core information. Their signing contracts remain independent:
+they neither select nor conflict with the regular-object contract and do not
+join `pauth-report`, matching LLD 23 and the ABI's dynamic-loader boundary.
+
+Authenticated AArch64 pointers, GOT accesses and TLS descriptors retain their
+signing schemas and produce PAuth ABI signing relocations, including IFUNC
+resolver records. With relative relocation packing enabled, eligible signed
+32-bit addends use `.relr.auth.dyn` and the `DT_AARCH64_AUTH_RELR` tags;
+unaligned sites and overflowing addends remain in RELA. Big-endian images
+retain their data byte order. Runtime signing belongs to a compatible loader
+or static startup routine; linking does not sign pointers with the linker's keys.

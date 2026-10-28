@@ -95,3 +95,61 @@ fn required_unknown_attributes_and_truncated_ulebs_are_diagnosed() {
             .contains("integer")
     );
 }
+
+#[test]
+fn missing_contracts_are_reported_only_when_an_input_selects_one() {
+    let diagnostics = Diagnostics::default();
+    let names = [("ordinary.o", true), ("donor", true)];
+    for report in [CetReport::None, CetReport::Warning, CetReport::Error] {
+        assert_eq!(merge(vec![], &names, report, &diagnostics).unwrap(), None);
+    }
+    assert_eq!(diagnostics.warnings(), 0);
+}
+
+#[test]
+fn loader_notes_validate_core_info_without_merging_other_properties() {
+    let core = CoreInfo {
+        platform: 0x10000002,
+        schema: 1,
+    };
+    for big in [false, true] {
+        let mut property = vec![0; core.property().encoded_size(false) as usize];
+        core.property().encode_into(&mut property, big);
+        let word = |value: u32| {
+            if big {
+                value.to_be_bytes()
+            } else {
+                value.to_le_bytes()
+            }
+        };
+        let note = |payload: &[u8]| {
+            let mut out = Vec::new();
+            for value in [4, payload.len() as u32, 5] {
+                out.extend_from_slice(&word(value));
+            }
+            out.extend_from_slice(b"GNU\0");
+            out.extend_from_slice(payload);
+            out
+        };
+        let bytes = note(&property);
+        assert_eq!(
+            bald_aarch64_build_attributes::notes::core(&bytes, big, false, 8, true).unwrap(),
+            Some(core)
+        );
+        assert!(
+            bald_aarch64_build_attributes::notes::core(
+                &note(&[property.clone(), property.clone()].concat()),
+                big,
+                false,
+                8,
+                true
+            )
+            .is_err()
+        );
+        property[4..8].copy_from_slice(&word(8));
+        assert!(
+            bald_aarch64_build_attributes::notes::core(&note(&property), big, false, 8, true)
+                .is_err()
+        );
+    }
+}

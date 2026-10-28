@@ -10,6 +10,7 @@ use std::cell::Cell;
 #[test]
 fn only_lld_partial_loadaddr_reads_vma_across_expression_phases() {
     let output = OutputSection {
+        mbind_node: 0,
         name: b".data".to_vec().into_boxed_slice(),
         flags: 3,
         sh_type: 1,

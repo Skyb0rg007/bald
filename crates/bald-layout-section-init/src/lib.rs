@@ -8,6 +8,7 @@ use bald_layout_merge_types::OutputSection;
 #[inline]
 pub fn empty_section(name: &[u8], flags: u64, sh_type: u32) -> OutputSection {
     OutputSection {
+        mbind_node: 0,
         name: name.into(),
         flags,
         sh_type,
@@ -30,7 +31,8 @@ pub fn empty_section(name: &[u8], flags: u64, sh_type: u32) -> OutputSection {
 #[inline(always)]
 pub fn compatibility(flags: u64, sh_type: u32) -> u8 {
     use bald_elf_types::{SHF_ALLOC, SHF_EXCLUDE, SHT_NOBITS, SHT_NOTE};
-    u8::from(sh_type == SHT_NOTE)
+    (u8::from(flags & 0x0100_0000 != 0) << 4)
+        | u8::from(sh_type == SHT_NOTE)
         | (u8::from(sh_type == SHT_NOBITS) << 1)
         | (u8::from(flags & SHF_ALLOC != 0) << 2)
         | (u8::from(flags & SHF_EXCLUDE != 0) << 3)
@@ -41,7 +43,7 @@ pub fn compatibility(flags: u64, sh_type: u32) -> u8 {
 #[inline(always)]
 pub fn compatible(left_flags: u64, left_type: u32, right_flags: u64, right_type: u32) -> bool {
     use bald_elf_types::{SHF_ALLOC, SHF_EXCLUDE, SHT_NOBITS, SHT_NOTE};
-    (left_flags ^ right_flags) & (SHF_ALLOC | SHF_EXCLUDE) == 0
+    (left_flags ^ right_flags) & (SHF_ALLOC | SHF_EXCLUDE | 0x0100_0000) == 0
         && (left_type == right_type
             || (left_type == SHT_NOTE) == (right_type == SHT_NOTE)
                 && (left_type == SHT_NOBITS) == (right_type == SHT_NOBITS))
@@ -50,7 +52,10 @@ pub fn compatible(left_flags: u64, left_type: u32, right_flags: u64, right_type:
 /// The common identical-type case needs only a masked flag comparison.
 #[inline(always)]
 pub fn same_class(a_flags: u64, a_type: u32, b_flags: u64, b_type: u32, lld: bool) -> bool {
-    if !lld && (a_flags ^ b_flags) & (bald_elf_types::SHF_ALLOC | bald_elf_types::SHF_EXCLUDE) != 0
+    if !lld
+        && (a_flags ^ b_flags)
+            & (bald_elf_types::SHF_ALLOC | bald_elf_types::SHF_EXCLUDE | 0x0100_0000)
+            != 0
     {
         return false;
     }
