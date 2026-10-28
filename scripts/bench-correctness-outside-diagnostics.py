@@ -59,7 +59,7 @@ def main():
                 order = list(arms); rng.shuffle(order)
                 for arm in order:
                     image = root / 'output'; counters = root / 'counters'
-                    command = ['perf', 'stat', '-x,', '-e', 'instructions:u', '-o', counters, '--', arms[arm], '--no-fork', '--threads=1', *flags, *inputs, '-o', image]
+                    command = ['perf', 'stat', '-x,', '-e', 'instructions:u', '-o', counters, '--', arms[arm], '--no-fork', '--threads=1', '--strip-all', *flags, *inputs, '-o', image]
                     result = checked(command)
                     instructions = sum(int(line.split(',')[0]) for line in counters.read_text().splitlines() if ',instructions:u,' in line)
                     assert instructions > 0
