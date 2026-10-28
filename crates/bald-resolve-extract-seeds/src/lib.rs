@@ -36,10 +36,10 @@ impl<'table> DefinitionSeed<'table> {
 
     /// A shared library's definition, which only default-visibility
     /// references bind to.
-    fn shared(lazy: &'table LazyTable, target: EntryRef<'table>) -> Self {
+    fn shared(lazy: &'table LazyTable, target: EntryRef<'table>, state: u8) -> Self {
         Self {
             target: target.shared_state(lazy),
-            state: REAL_DEF,
+            state,
         }
     }
 
@@ -65,8 +65,8 @@ pub struct FileSeed<'link, 'table> {
     /// Entries this input defines after their first archive provider: a
     /// reference read after the input binds to it rather than extracting.
     pub shadows: Vec<EntryRef<'table>>,
-    /// Names this regular input defines strongly: GNU ld finds the name
-    /// defined from then on, so no later scan upgrades a common.
+    /// Names this input defines strongly enough to stop COMMON upgrades:
+    /// regular definitions and initialized, strong data from a GNU DSO.
     pub strong_shadows: Vec<EntryRef<'table>>,
     /// The same from an --as-needed shared library: a reference read before
     /// it binds to it, needing the library, where GNU ld's scan reaches it
@@ -724,7 +724,7 @@ fn collect_dso_definitions<'link, 'table>(
     lld: bool,
     seed: &mut FileSeed<'link, 'table>,
 ) {
-    let mut record = |target: EntryRef<'table>| {
+    let mut record = |target: EntryRef<'table>, displaces_common: bool| {
         // A later DSO does not suppress an earlier archive's provider, only
         // the references that follow it. GNU ld drops an --as-needed
         // library's definitions until something before it needs one, so
@@ -733,9 +733,21 @@ fn collect_dso_definitions<'link, 'table>(
         // ld's scan reaches it first. A library call LTO code generation
         // adds is read after every input and binds to either, as in lld.
         if (!dso.as_needed || lld) && file_index < target.as_match(lazy).member.index() {
-            seed.definitions.push(DefinitionSeed::shared(lazy, target));
+            seed.definitions.push(DefinitionSeed::shared(
+                lazy,
+                target,
+                if lld || displaces_common {
+                    REAL_DEF
+                } else {
+                    WEAK_DEF
+                },
+            ));
         } else if !dso.as_needed || lld {
-            seed.shadows.push(target);
+            if !lld && displaces_common {
+                seed.strong_shadows.push(target);
+            } else {
+                seed.shadows.push(target);
+            }
         } else {
             seed.codegen_shadows.push(target);
         }
@@ -749,15 +761,18 @@ fn collect_dso_definitions<'link, 'table>(
         let targets: Vec<_> = names
             .par_iter()
             .with_min_len(1024)
-            .filter_map(|name| lazy.entry_by_name(name_hash_keys, name))
+            .filter_map(|name| {
+                lazy.entry_by_name(name_hash_keys, name)
+                    .map(|entry| (entry, lld || dso.displaces_common(dso.defs[name])))
+            })
             .collect();
-        for target in targets {
-            record(target);
+        for (target, displaces) in targets {
+            record(target, displaces);
         }
     } else {
         for name in dso.defs.keys() {
             if let Some(target) = lazy.entry_by_name(name_hash_keys, name) {
-                record(target);
+                record(target, lld || dso.displaces_common(dso.defs[name]));
             }
         }
     }

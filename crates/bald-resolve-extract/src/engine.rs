@@ -457,7 +457,7 @@ where
     chosen.map_walk.strong_roots(&worklist.queue);
     let mut scan = (*scan).clone();
     for (file, seed) in file_seeds.iter().enumerate() {
-        for &entry in &seed.strong_shadows {
+        for &entry in seed.strong_shadows.iter().filter(|_| !seed.dso) {
             chosen.note_strong_definer(entry, file);
         }
         if chosen.lld_watch {

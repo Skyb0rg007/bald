@@ -181,7 +181,11 @@ where
 {
     let mut shadows = DsoShadows::default();
     for (file_index, file) in file_seeds.iter().enumerate() {
-        for entry in &file.shadows {
+        for entry in file
+            .shadows
+            .iter()
+            .chain(file.strong_shadows.iter().filter(|_| file.dso))
+        {
             shadows.first.entry(entry.key()).or_insert(file_index);
             if !file.dso {
                 shadows.regular.entry(entry.key()).or_insert(file_index);
