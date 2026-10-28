@@ -1,4 +1,4 @@
-use bald_elf_replace_plan::Spans;
+use bald_elf_replace_spans::Spans;
 
 #[test]
 fn empty_input_sections_never_own_a_neighbours_first_byte() {

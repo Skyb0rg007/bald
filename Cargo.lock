@@ -2193,6 +2193,7 @@ dependencies = [
  "bald-elf-replace-image",
  "bald-elf-replace-object",
  "bald-elf-replace-reloc",
+ "bald-elf-replace-spans",
  "bald-elf-types",
  "rustc-hash",
 ]
@@ -2245,6 +2246,10 @@ dependencies = [
  "bald-reloc-scan",
  "bald-x86-got-relax",
 ]
+
+[[package]]
+name = "bald-elf-replace-spans"
+version = "1.0.0"
 
 [[package]]
 name = "bald-elf-replace-state"
