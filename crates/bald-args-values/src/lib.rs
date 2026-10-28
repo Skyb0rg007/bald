@@ -471,7 +471,7 @@ pub fn parse_macho_platform(platform: &str) -> Result<u32> {
     if let Ok(number @ 1..=12) = platform.parse::<u32>() {
         return Ok(number);
     }
-    Ok(match platform.to_ascii_lowercase().as_str() {
+    Ok(match platform.to_ascii_lowercase().replace(' ', "-").as_str() {
         "macos" => 1,
         "ios" => 2,
         "tvos" => 3,

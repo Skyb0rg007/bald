@@ -170,6 +170,9 @@ impl<'a> LibrarySearch<'a> {
     /// Whether a library found for `-l<name>` suits the output; GNU ld
     /// says so when it does not, and searches on.
     fn compatible(&self, input_context: &InputContext<'_>, path: &Path, name: &str) -> bool {
+        if input_context.lld() {
+            return true;
+        }
         let Some(target) = self.target else {
             return true;
         };

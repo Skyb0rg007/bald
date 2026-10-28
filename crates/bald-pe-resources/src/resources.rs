@@ -17,7 +17,7 @@ pub fn build(
     objects: &mut [CoffObject<'_>],
     opts: &PeArgs,
     machine: u16,
-    dll: bool,
+    (dll, lld_mingw): (bool, bool),
     cache: bald_input_cache_state::CacheRecorder<'_>,
     warnings: &mut Vec<String>,
 ) -> Result<Option<Vec<u8>>> {
@@ -106,6 +106,7 @@ pub fn build(
         precompiled,
         machine,
         opts.timestamp,
+        lld_mingw || opts.lld_mingw,
         &mut duplicates,
     );
     // lld-link's diagnostic; `/FORCE:MULTIPLERES` keeps the first and warns.

@@ -110,6 +110,11 @@ impl<'ctx, 'link> Lto<'ctx, 'link> {
             emitted: None,
         }
     }
+    /// Set the COMDAT policy before consuming native and IR definitions.
+    pub fn with_gnu_comdats(mut self, gnu: bool) -> Self {
+        self.comdats.gnu_ld = gnu;
+        self
+    }
     /// The link's `--wrap` names; `i386` decorates them.
     pub fn with_wrap(mut self, wrap: &[String], i386: bool) -> Self {
         let prefix = if i386 { "_" } else { "" };
@@ -322,6 +327,36 @@ impl<'ctx, 'link> Lto<'ctx, 'link> {
         let previous_visible = self.visible.len();
         self.visible.extend(roots.collect(objects)?);
         self.visible.extend(self.wrap.visible.iter().cloned());
+        // A dllimport declaration in IR is represented by __imp_X in the
+        // summary. Preserve X so optimization can resolve the local IR body.
+        let ir_definitions: rustc_hash::FxHashSet<&[u8]> = objects
+            .iter()
+            .filter(|object| {
+                self.summaries
+                    .contains_key(&(object.data.as_ptr() as usize))
+            })
+            .flat_map(|object| {
+                object.symbols.iter().filter_map(move |symbol| {
+                    (symbol.storage_class == IMAGE_SYM_CLASS_EXTERNAL
+                        && (symbol.section_number != 0 || symbol.value != 0))
+                        .then_some(object.symbol_name(symbol))
+                })
+            })
+            .collect();
+        for object in objects.iter().filter(|object| {
+            self.summaries
+                .contains_key(&(object.data.as_ptr() as usize))
+        }) {
+            for symbol in &object.symbols {
+                if symbol.section_number == 0
+                    && symbol.value == 0
+                    && let Some(name) = object.symbol_name(symbol).strip_prefix(b"__imp_")
+                    && ir_definitions.contains(name)
+                {
+                    self.visible.insert(std::str::from_utf8(name)?.to_owned());
+                }
+            }
+        }
         for object in objects {
             let address = object.data.as_ptr() as usize;
             if self.summaries.contains_key(&address) {

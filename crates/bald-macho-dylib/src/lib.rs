@@ -1,7 +1,6 @@
 //! Parsing of the dylibs a Mach-O link binds against: binary dylibs (and a
 //! `-bundle_loader` executable) through their export trie or symbol table,
 //! and TAPI text stubs (`.tbd`).
-
 use anyhow::{Context, Result, bail};
 use bald_error::{ErrorKind, ResultExt as _};
 use bald_macho_tbd_syntax::schema::SymbolKey as Key;
@@ -16,7 +15,8 @@ use bald_macho_read::{array_bounds, command_iter, filetype, read_at, validate_st
 use bald_macho_types::{
     DyldInfoCommand, DylibCommand, LC_DYLD_EXPORTS_TRIE, LC_DYLD_INFO, LC_DYLD_INFO_ONLY,
     LC_ID_DYLIB, LC_REEXPORT_DYLIB, LC_RPATH, LC_SUB_CLIENT, LC_SYMTAB, LinkeditDataCommand,
-    MH_DYLIB, MH_DYLIB_STUB, MH_EXECUTE, MH_MAGIC_64, MachHeader64, Nlist64, SymtabCommand,
+    MH_BUNDLE, MH_DYLIB, MH_DYLIB_STUB, MH_EXECUTE, MH_MAGIC_64, MachHeader64, Nlist64,
+    SymtabCommand,
 };
 
 /// A shared library on the link line: its install name (recorded as an
@@ -125,7 +125,7 @@ fn parse_dylib_bytes_impl(
         whole
     };
     if !matches!(filetype(data), MH_DYLIB | MH_DYLIB_STUB)
-        && !(executable && filetype(data) == MH_EXECUTE)
+        && !(executable && matches!(filetype(data), MH_EXECUTE | MH_BUNDLE))
     {
         bail!(
             "{name}: not a Mach-O {}",

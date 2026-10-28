@@ -88,7 +88,7 @@ pub fn merge(
                 let align = file.sections.get(index).map_or(0, |shdr| shdr.sh_addralign);
                 // As GNU ld does, warn and ignore the file's properties.
                 Ok(
-                    metadata::read(data, file.big_endian, file.elf32, align, four_byte)
+                    metadata::read(data, file.big_endian, file.elf32, align, lld, four_byte)
                         .unwrap_or_else(|corrupt| {
                             diagnostics.warn(format_args!("{}: {corrupt}", file.name));
                             Default::default()
@@ -170,6 +170,7 @@ pub fn merge(
     } = merged;
     let mut props: FxHashMap<u32, u32> = and_props
         .into_iter()
+        .map(|(kind, (all, count, file, current))| (kind, (all & current, count, file)))
         .chain(or_and_props)
         // An object without the property contributes all-zeroes; only
         // properties present in every input object survive the AND. An
@@ -275,7 +276,7 @@ impl Target {
 /// count, last file counted) for the first two.
 #[derive(Default)]
 struct Merged {
-    and_props: FxHashMap<u32, (u32, usize, Option<std::num::NonZeroU32>)>,
+    and_props: FxHashMap<u32, (u32, usize, Option<std::num::NonZeroU32>, u32)>,
     or_and_props: FxHashMap<u32, (u32, usize, Option<std::num::NonZeroU32>)>,
     or_props: FxHashMap<u32, u32>,
 }
@@ -301,9 +302,17 @@ impl Merged {
             return Contribution::Aarch64(value);
         }
         if is_and_property(kind) {
-            let e = self.and_props.entry(kind).or_insert((u32::MAX, 0, None));
-            e.0 &= value;
-            count_file(e, fi);
+            let e = self.and_props.entry(kind).or_insert((u32::MAX, 0, None, 0));
+            if e.2 == Some(fi) {
+                e.3 |= value;
+            } else {
+                if e.2.is_some() {
+                    e.0 &= e.3;
+                }
+                e.1 += 1;
+                e.2 = Some(fi);
+                e.3 = value;
+            }
             return Contribution::And(kind, value);
         }
         if is_or_and_property(kind) {
@@ -665,5 +674,23 @@ mod tests {
         assert_eq!(attribute_features(&mixed, false), Some(0));
         let both = [&pauth[..], &blob(3)[1..]].concat();
         assert_eq!(attribute_features(&both, false), Some(3));
+    }
+}
+
+#[cfg(test)]
+mod repeated_properties {
+    use super::Merged;
+    use bald_elf_types::GNU_PROPERTY_X86_FEATURE_1_AND;
+    #[test]
+    fn repeated_notes_or_within_each_file_then_and_across_files() {
+        let mut merged = Merged::default();
+        let one = std::num::NonZeroU32::new(1).unwrap();
+        let two = std::num::NonZeroU32::new(2).unwrap();
+        merged.add(one, GNU_PROPERTY_X86_FEATURE_1_AND, 1, false);
+        merged.add(one, GNU_PROPERTY_X86_FEATURE_1_AND, 2, false);
+        merged.add(two, GNU_PROPERTY_X86_FEATURE_1_AND, 3, false);
+        merged.add(two, GNU_PROPERTY_X86_FEATURE_1_AND, 1, false);
+        let (previous, count, _, current) = merged.and_props[&GNU_PROPERTY_X86_FEATURE_1_AND];
+        assert_eq!((previous & current, count), (3, 2));
     }
 }

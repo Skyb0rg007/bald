@@ -96,7 +96,13 @@ pub fn bind(
             .push(PositionalHistory::CommonDefinition { global: index });
         global.def = Definition::Dynamic {
             source: DynamicSource::provider(DsoId::from_usize_unchecked(provider)),
-            sym_type: symbol.import_type(),
+            // A sized NOTYPE provider displaced an OBJECT common. Preserve
+            // the consumer's data type so its copy remains a data reference.
+            sym_type: if symbol.sym_type == bald_elf_types::STT_NOTYPE {
+                bald_elf_types::STT_OBJECT
+            } else {
+                symbol.import_type()
+            },
             size: symbol.size,
             weak: false,
         };

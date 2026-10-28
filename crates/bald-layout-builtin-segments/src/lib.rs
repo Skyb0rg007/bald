@@ -21,6 +21,9 @@ pub fn is_relro(name: &[u8], flags: u64, now: bool) -> bool {
             b".preinit_array"
                 | b".init_array"
                 | b".fini_array"
+                | b".ctors"
+                | b".dtors"
+                | b".jcr"
                 | b".dynamic"
                 | b".got"
                 | b".toc"
@@ -37,9 +40,21 @@ pub fn is_relro(name: &[u8], flags: u64, now: bool) -> bool {
 /// (`-z rodynamic`'s `.dynamic`) is protected already, and a `.tbss` takes
 /// no room, so neither does.
 pub fn in_relro(section: &OutputSection, now: bool) -> bool {
+    in_relro_for(section, now, false)
+}
+
+/// LLD also protects writable array sections regardless of their names.
+pub fn in_relro_for(section: &OutputSection, now: bool, lld: bool) -> bool {
     section.flags & SHF_WRITE != 0
         && !(section.flags & SHF_TLS != 0 && section.is_nobits())
-        && is_relro(&section.name, section.flags, now)
+        && (is_relro(&section.name, section.flags, now)
+            || lld
+                && (matches!(
+                    section.sh_type,
+                    bald_elf_types::SHT_INIT_ARRAY
+                        | bald_elf_types::SHT_FINI_ARRAY
+                        | bald_elf_types::SHT_PREINIT_ARRAY
+                ) || section.name.as_ref() == b".eh_frame"))
 }
 
 pub struct BuiltinLayout<'a, 'opts> {
@@ -309,7 +324,7 @@ pub fn layout_reusing(
             let mut tbss_cursor = None;
             for &sec in &order[seg.first..=seg.last] {
                 let section = &mut outsecs[sec];
-                let relro = relro_enabled && in_relro(section, now);
+                let relro = relro_enabled && in_relro_for(section, now, control.ld_lld);
                 bald_layout_builtin_step::place(
                     bald_layout_builtin_step::Step {
                         section: &mut *section,

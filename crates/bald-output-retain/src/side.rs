@@ -129,11 +129,8 @@ pub fn save_with(
     path: &Path,
     write: impl FnOnce(&mut std::fs::File) -> std::io::Result<()>,
 ) -> Option<()> {
-    let parent = path
-        .parent()
-        .filter(|p| !p.as_os_str().is_empty())
-        .unwrap_or(Path::new("."));
-    std::fs::create_dir_all(parent).ok()?;
+    // Side caches must never make an invalid output path valid. Atomic
+    // replacement already fails harmlessly when its parent does not exist.
     bald_atomic_write::replace_with(path, write).ok()
 }
 

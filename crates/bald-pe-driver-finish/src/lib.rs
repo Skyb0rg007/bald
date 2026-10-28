@@ -68,6 +68,13 @@ pub fn finish<'link>(
         ld_lld,
         ..
     } = request;
+    let dll = dll
+        || (!pe_args.lld_link
+            && !ld_lld
+            && loaded
+                .module_definition
+                .as_ref()
+                .is_some_and(|definition| definition.library));
     // lld-link (not under /lldmingw) gives an executable that exports
     // something an import library beside it, as it does a DLL.
     let default_implib = (pe_args.lld_link && !pe_args.lld_mingw && !dll)
@@ -82,6 +89,7 @@ pub fn finish<'link>(
         datas,
         thin_paths: _,
         resource_paths,
+        type_server_inputs,
         module_definition,
         explicit_exports,
         auto_import_names,
@@ -93,6 +101,27 @@ pub fn finish<'link>(
     directives::validate(&objects, !pe_args.lld_link && !ld_lld, diagnostics)?;
     let mut excluded_symbols = pe_args.excluded_symbols.clone();
     directives::excluded_symbols(&objects, &mut excluded_symbols);
+    if !pe_args.lld_link && !ld_lld {
+        if let Some(definition) = &module_definition {
+            excluded_symbols.extend(
+                definition
+                    .excluded_symbols
+                    .iter()
+                    .map(|name| bald_input_file_name::encode(name).into_owned()),
+            );
+        }
+    }
+    if pe_args.lld_link || ld_lld {
+        for object in &mut objects {
+            for section in 0..object.sections.len() {
+                if object.sections[section].characteristics & bald_coff_types::IMAGE_SCN_LNK_INFO
+                    != 0
+                {
+                    object.discard_section(section);
+                }
+            }
+        }
+    }
     // The import library's DLL name: a `LIBRARY` or `NAME`'s, or the
     // output's. lld-link's export directory names the output regardless.
     let output_name = name.file_name().map_or_else(
@@ -101,9 +130,9 @@ pub fn finish<'link>(
     );
     let import_name = module_definition
         .as_ref()
-        .and_then(|definition| definition.image_name(!pe_args.lld_link, dll))
+        .and_then(|definition| definition.image_name(!pe_args.lld_link && !ld_lld, dll))
         .unwrap_or_else(|| output_name.clone());
-    let dll_name = if pe_args.lld_link {
+    let dll_name = if pe_args.lld_link || ld_lld {
         output_name
     } else {
         import_name.clone()
@@ -113,6 +142,7 @@ pub fn finish<'link>(
         Some(name) => subsystem_id(name).unwrap_or(SUBSYSTEM_CONSOLE),
         // lld-link infers it from main, wmain, WinMain or wWinMain.
         None if pe_args.lld_link => inferred_subsystem.context("subsystem must be defined")?,
+        None if ld_lld && dll => bald_pe_write_plan::SUBSYSTEM_GUI,
         None => SUBSYSTEM_CONSOLE,
     };
     // GNU ld keeps DWARF unless stripping; lld-link with /DEBUG.
@@ -126,7 +156,7 @@ pub fn finish<'link>(
         }
     }
     lld_options::discard_sections(&mut objects, &pe_args.discard_sections);
-    if !pe_args.lld_link {
+    if !pe_args.lld_link && !ld_lld {
         for object in &mut objects {
             let machine = object.header.machine;
             for section in &mut object.sections {
@@ -168,7 +198,7 @@ pub fn finish<'link>(
         &mut objects,
         pe_args,
         machine,
-        dll,
+        (dll, ld_lld),
         input_context.cache_recorder(),
         &mut warnings,
     )?;
@@ -291,7 +321,7 @@ pub fn finish<'link>(
             Vec::new()
         },
         entry,
-        entry_fallback: (!pe_args.lld_link)
+        entry_fallback: (!pe_args.lld_link && !ld_lld)
             .then_some(request.entry_explicit || requested_entry != "_start"),
         dll,
         dll_name,
@@ -307,12 +337,13 @@ pub fn finish<'link>(
         image_version,
         subsystem_version: header.subsystem_version,
         type_server_dir: output.parent().map(std::path::Path::to_path_buf),
+        type_server_inputs,
         pdb_path: pe_args.pdb.as_ref().map(|path| {
-            lld_options::pdb_record_path(
+            bald_pe_write_types::pdb::pdb_record_path(
                 path,
                 pe_args.pdb_alt_path.as_deref(),
                 output,
-                pe_args.lld_link,
+                pe_args.lld_link || ld_lld,
             )
         }),
         pdb_page_size: pe_args.pdb_page_size,
@@ -339,8 +370,12 @@ pub fn finish<'link>(
         cet_compat: pe_args.cet_compat,
         ex_dll_characteristics: pe_args.ex_dll_characteristics,
         // GNU ld's --disable-reloc-section leaves a DLL's relocations.
-        fixed: pe_args.fixed && (pe_args.lld_link || !dll),
-        dynamic_base: pe_args.dynamic_base.unwrap_or(!pe_args.fixed),
+        fixed: pe_args.fixed && (pe_args.lld_link || ld_lld || !dll),
+        dynamic_base: if ld_lld && machine == bald_coff_types::IMAGE_FILE_MACHINE_ARM64 {
+            true
+        } else {
+            pe_args.dynamic_base.unwrap_or(!pe_args.fixed)
+        },
         nx_compat: pe_args.nx_compat,
         // A 32-bit image has no 64-bit address space to randomize in.
         high_entropy_va: pe_args.high_entropy_va && !i386,
@@ -357,13 +392,15 @@ pub fn finish<'link>(
         .then_some(pe_args.force_multiple),
         order: pe_args.order.clone(),
         separate_debug_directory: pe_args.no_dbg_dir_merge,
-        build_id: pe_args.build_id || (!pe_args.lld_link && !ld_lld && gnu_build_id.is_some()),
+        build_id: pe_args.build_id || (!pe_args.lld_link && gnu_build_id.is_some()),
         build_id_guid: gnu_build_id
             .flatten()
             .filter(|_| !pe_args.lld_link && !ld_lld),
         gnu_debug_directory: !pe_args.lld_link && !ld_lld,
-        debug_record: ld_lld || (pe_args.lld_link && pe_args.debug_directory),
-        require_entry: pe_args.lld_link && !pe_args.no_entry,
+        debug_record: (ld_lld
+            && (!strip_all && !strip_debug || pe_args.pdb.is_some() || gnu_build_id.is_some()))
+            || (pe_args.lld_link && pe_args.debug_directory),
+        require_entry: (pe_args.lld_link || ld_lld) && !pe_args.no_entry,
         call_graph_profile_sort: pe_args.call_graph_profile_sort,
         call_graph_order: pe_args.call_graph_order.clone(),
         guard_cf: pe_args.guard_cf,
@@ -380,7 +417,11 @@ pub fn finish<'link>(
         // lld-link's unless some /DEBUG value is DWARF.
         warn_long_section_names: pe_args.lld_link && !pe_args.debug_dwarf_given,
         mingw_section_names: ld_lld || pe_args.lld_mingw,
-        short_section_names: pe_args.short_section_names,
+        short_section_names: pe_args.short_section_names
+            || (!pe_args.section_names_explicit
+                && !pe_args.lld_link
+                && !ld_lld
+                && !bald_pe_gnu_defaults::has_debug_sections(&objects)),
         dos_stub: pe_args
             .stub
             .as_deref()
@@ -561,7 +602,7 @@ pub fn finish<'link>(
                 link_with_pdb_output_timed(&objects, &imports, &opts, timer, &mut write_pdb)?
             }
         } else {
-            let image: &bald_pe_write_link::ImageWriter<'_> = &write_image;
+            let image: &bald_pe_write_plan::ImageWriter<'_> = &write_image;
             let image = overlap_image.then_some((image, MAX_PARALLEL_IMAGE_BYTES));
             link_with_pdb_timed(&objects, &imports, &opts, timer, image)?
         })
@@ -616,7 +657,6 @@ pub fn finish<'link>(
             &if pe_args.lld_output_def {
                 lld_link_definition_file(&linked.exports)
             } else {
-                // ld.lld's MinGW driver and lld-link write no internal names.
                 definition_file(
                     dll.then_some(opts.dll_name.as_slice()),
                     &linked.exports,
@@ -627,8 +667,6 @@ pub fn finish<'link>(
         )
         .with_context(|| format!("cannot create definition file {}", path.display()))?;
     }
-    // CMake supplies /IMPLIB for executables too. Like link.exe/lld-link,
-    // leave that path untouched when the executable has no exports.
     if let Some(path) = out_implib
         && (dll || !linked.exports.is_empty())
     {
@@ -660,7 +698,6 @@ pub fn finish<'link>(
             bald_output_io::OutputMode::Executable,
         )?;
     }
-    // The image is final: where the cache needs its digest, hash it here.
     if let Some(digests) = bald_input_cache_state::output_digests(input_context.cache_read()) {
         digests.note_written(output, &[&linked.image]);
     }
@@ -669,7 +706,6 @@ pub fn finish<'link>(
             .cache_recorder()
             .record_code_root(opts.incremental_generation);
     }
-    // The next patch's state is written once the build is released.
     let (state, uses, patch) = (
         linked.incremental_state,
         linked.incremental_uses,
@@ -685,7 +721,6 @@ pub fn finish<'link>(
         }
     });
     if retain {
-        // Once committed, keep the outputs for a relink after rustc deletes them.
         if let Some(cache) = input_context.cache_read().cache_path() {
             let (output, pdb, cache) = (
                 output.to_path_buf(),
@@ -719,7 +754,6 @@ fn spare_initializers(machine: u16) -> Vec<u8> {
         out.extend_from_slice(&value.to_le_bytes());
     }
     out.extend_from_slice(&0u32.to_le_bytes());
-    // Initialized read-only pointer cells, aligned to their word size.
     out.extend_from_slice(&(if i386 { 0x4030_0040u32 } else { 0x4040_0040 }).to_le_bytes());
     out.resize(out.len() + raw as usize, 0);
     if i386 {

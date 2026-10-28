@@ -24,12 +24,21 @@ pub fn host() -> Arch {
 
 /// Configured cross drivers select a default before explicit -m options.
 pub fn program_emulation(program: Option<&OsStr>) -> Option<String> {
-    let name = Path::new(program?).file_name()?.to_str()?;
+    let path = Path::new(program?);
+    let name = path.file_name()?.to_str()?;
     let name = name.strip_suffix(".exe").unwrap_or(name);
     let triple = name
         .strip_suffix("-ld.lld")
         .or_else(|| name.strip_suffix("-ld.bfd"))
-        .or_else(|| name.strip_suffix("-ld"))?;
+        .or_else(|| name.strip_suffix("-ld"))
+        .or_else(|| {
+            if !matches!(name, "ld" | "ld.bfd" | "ld.lld" | "ld.gold" | "ld.mold") {
+                return None;
+            }
+            let bin = path.parent()?;
+            (bin.file_name()? == "bin").then_some(())?;
+            bin.parent()?.file_name()?.to_str()
+        })?;
     let arch = triple.split('-').next()?;
     let emulation = match arch {
         "x86_64" | "amd64" => "elf_x86_64",
@@ -152,4 +161,10 @@ pub fn verbose(format: &str, base: u64, dirs: &[PathBuf]) -> String {
     text.push_str(&include_str!("default.ld").replace("@BASE@", &format!("{base:#x}")));
     text.push_str("\n==================================================\n");
     text
+}
+
+/// An implicit emulation follows an explicit byte-order selection.
+pub fn implicit_byte_order(arch: Arch, big: Option<bool>) -> Arch {
+    big.and_then(|big| Arch::from_ident(arch.e_machine(), arch.is_32bit(), big))
+        .unwrap_or(arch)
 }

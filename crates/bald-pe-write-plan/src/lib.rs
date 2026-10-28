@@ -337,6 +337,7 @@ pub struct PeOptions {
     pub pdb_path: Option<String>,
     /// Image output directory used to locate compiler type-server PDBs.
     pub type_server_dir: Option<std::path::PathBuf>,
+    pub type_server_inputs: Vec<([u8; 16], std::path::PathBuf)>,
     /// Populate `LinkOutput::exports` for import-library/definition writers.
     /// The PE image export directory is emitted regardless of this setting.
     pub collect_export_metadata: bool,
@@ -457,6 +458,7 @@ impl Default for PeOptions {
             subsystem_version: (6, 0),
             pdb_path: None,
             type_server_dir: None,
+            type_server_inputs: Vec::new(),
             collect_export_metadata: true,
             base_file: false,
             export_all_symbols: false,
@@ -874,3 +876,6 @@ pub fn aligned_size(value: u64, alignment: u64) -> Result<u64> {
     bald_arithmetic::checked_align_up(value, alignment)
         .context("PE section size overflows while aligning")
 }
+
+/// Caller-owned destination for an immutable, completed PE image.
+pub type ImageWriter<'a> = dyn Fn(&[u8]) -> anyhow::Result<()> + Sync + 'a;

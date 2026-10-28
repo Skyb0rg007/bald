@@ -1,6 +1,7 @@
 use anyhow::Result;
 use bald_wasm_archive::archive::Lazy;
 use bald_wasm_archive::archive::pending::{Pending, scoped};
+use bald_wasm_archive_lto::order::{extract_as_wasm_ld, replay_definitions};
 use bald_wasm_definitions::definitions::Definitions;
 use bald_wasm_inputs::inputs::{ArchivePool, PARSE_MIN_BYTES};
 use bald_wasm_load_order::load_order;
@@ -106,14 +107,12 @@ pub fn run<'ctx, 'a>(input: ResolvedInputs<'ctx, 'a>) -> Result<Option<Resolved<
     if let Some(entry) = &opts.entry {
         roots.push(entry.clone());
     }
-    // Absent conditional exports must not become required roots.
     let optional_roots: Vec<_> = opts
         .export_if_defined
         .iter()
         .map(|name| names.intern(name))
         .filter(|id| extraction.first_unselected_provider(id).is_some())
         .collect();
-    // Track append-only definitions; full diagnostics run at closure and before LTO.
     let mut processed = 0;
     let mut comdats = HashSet::new();
     let mut native = bald_archive_extract::IdState::new(0)?;
@@ -197,6 +196,7 @@ pub fn run<'ctx, 'a>(input: ResolvedInputs<'ctx, 'a>) -> Result<Option<Resolved<
                 .skip(processed)
                 .filter(|(i, _)| active[*i])
             {
+                bald_wasm_archive_lto::stubs::inherit(&mut stubs, o);
                 let preinterned = preinterned_object == Some(i);
                 let mut provider_ids = preinterned_member
                     .filter(|_| preinterned)
@@ -220,14 +220,16 @@ pub fn run<'ctx, 'a>(input: ResolvedInputs<'ctx, 'a>) -> Result<Option<Resolved<
                                 .unwrap()
                                 .next()
                                 .expect("validated provider definition");
-                            symbol_ids.push(i, load_order::Symbol::new(id, si, true));
+                            symbol_ids
+                                .push(i, load_order::Symbol::new(id, si, true).with_weak(s.weak()));
                             if retained_definitions.is_none() {
                                 continue;
                             }
                             id
                         } else {
                             let id = names.intern_input(s.name);
-                            symbol_ids.push(i, load_order::Symbol::new(id, si, true));
+                            symbol_ids
+                                .push(i, load_order::Symbol::new(id, si, true).with_weak(s.weak()));
                             native.add_definitions([id])?;
                             needed.remove(&id);
                             id
@@ -408,6 +410,9 @@ pub fn run<'ctx, 'a>(input: ResolvedInputs<'ctx, 'a>) -> Result<Option<Resolved<
                     queue.push(&extraction, id);
                 }
             } else if lto.dirty {
+                if bald_wasm_archive_lto::stubs::preserve_runtime(&lto, &mut stubs, &mut roots)? {
+                    continue;
+                }
                 use bald_wasm_archive_lto::{Action, Round};
                 let (first_met, order) = first_met(Sources {
                     opts,
@@ -499,7 +504,8 @@ pub fn run<'ctx, 'a>(input: ResolvedInputs<'ctx, 'a>) -> Result<Option<Resolved<
                                 && extraction.first_unselected_provider(&id).is_some()
                         })
                 };
-                if (member_objects.iter().any(Option::is_some)
+                if (!shared_definitions.is_empty()
+                    || member_objects.iter().any(Option::is_some)
                     || contested()
                     || !opts.trace_symbols.is_empty())
                     && let Some(order) = wasm_ld_order(Reorder {
@@ -579,9 +585,10 @@ pub fn run<'ctx, 'a>(input: ResolvedInputs<'ctx, 'a>) -> Result<Option<Resolved<
             &mut extraction_rows,
         )
     })?;
-    let Some((defs, variants, duplicate_warnings)) = resolved else {
+    let Some((mut defs, variants, duplicate_warnings)) = resolved else {
         return Ok(None);
     };
+    bald_wasm_archive_lto::shared::resolve(&mut objects, &mut active, &mut defs)?;
     reports::archives(
         opts,
         &report_order,
@@ -783,7 +790,7 @@ fn first_met(sources: Sources<'_, '_>) -> (HashMap<String, Option<usize>>, load_
     let mut order = replay(&sources, &[], Some(&mut spelled));
     let objects = sources.active.len();
     let interned = sources.names.symbol_count();
-    let first = (std::mem::take(&mut order.contested).into_iter())
+    let mut first = (std::mem::take(&mut order.contested).into_iter())
         .filter(|&(_, first)| first < objects + sources.lto.input_count())
         .map(|(id, first)| {
             let name = match id.checked_sub(interned) {
@@ -793,19 +800,8 @@ fn first_met(sources: Sources<'_, '_>) -> (HashMap<String, Option<usize>>, load_
             (name, first.checked_sub(objects))
         })
         .collect();
+    bald_wasm_archive_lto::stubs::comdat_order(sources.lto, &order.bitcode_parse, &mut first);
     (first, order)
-}
-/// Activate the selected members' objects wasm-ld extracts and deactivate
-/// the others.
-fn extract_as_wasm_ld(active: &mut [bool], members: &[Option<usize>], unreached: &[usize]) {
-    for &object in members.iter().flatten() {
-        active[object] = true;
-    }
-    for &member in unreached {
-        if let Some(object) = members[member] {
-            active[object] = false;
-        }
-    }
 }
 /// Put the objects in the order wasm-ld lists them, with COMDATs selected in
 /// its parse order. Returns the old index of each object when the order
@@ -858,6 +854,14 @@ fn wasm_ld_order(input: Reorder<'_, '_>) -> Option<Vec<usize>> {
     if !order.unselected.is_empty() {
         *unselected = order.unselected;
         return None;
+    }
+    for object in objects.iter_mut() {
+        object.shared_weak.clear();
+    }
+    for &(oi, si) in &order.shared_weak {
+        if oi < objects.len() {
+            objects[oi].shared_weak.push(si);
+        }
     }
     bald_wasm_reports::trace::replay(opts, &order.trace, objects, &lto.named_inputs(), lazy);
     *report_order = order.extractions;
@@ -938,59 +942,4 @@ fn wasm_ld_order(input: Reorder<'_, '_>) -> Option<Vec<usize>> {
         );
     }
     Some(order.list)
-}
-/// Move the recorded definitions to the new object indices. When a name was
-/// defined twice, record them again in the new order instead, where equally
-/// strong ones keep the first; the recorded IDs make that a cheap replay.
-#[allow(clippy::too_many_arguments)]
-fn replay_definitions<'a>(
-    slots: &mut Vec<Option<(&'a str, (usize, usize))>>,
-    order: &[usize],
-    duplicates: bool,
-    symbols: &load_order::Symbols,
-    objects: &[Object<'a>],
-    active: &[bool],
-    opts: &Options,
-    lto: &bald_wasm_lto::lto::Lto,
-) -> Option<()> {
-    if !duplicates {
-        // Each name has one definition: follow the moved objects' own.
-        for (index, &old) in order
-            .iter()
-            .enumerate()
-            .filter(|(index, old)| index != *old)
-        {
-            for symbol in symbols.get(old).iter() {
-                if symbol.definition
-                    && let Some((_, definition)) = &mut slots[symbol.id as usize]
-                    && *definition == (old, symbol.index as usize)
-                {
-                    definition.0 = index;
-                }
-            }
-        }
-        return Some(());
-    }
-    // Clear only the recorded names, then record them again.
-    for symbol in symbols.all().iter().filter(|symbol| symbol.definition) {
-        slots[symbol.id as usize] = None;
-    }
-    for (index, &old) in order.iter().enumerate() {
-        if !active[index] {
-            continue;
-        }
-        for symbol in symbols.get(old).iter() {
-            if symbol.definition {
-                record_definition(
-                    slots,
-                    symbol.id as usize,
-                    objects,
-                    opts,
-                    lto,
-                    (index, symbol.index as usize),
-                )?;
-            }
-        }
-    }
-    Some(())
 }

@@ -1,13 +1,15 @@
 //! LLVM-matched reader for the Wasm driver's resolution fields.
 //! No LLVM handles cross this boundary; reader and session remain thread-local.
-use anyhow::{ensure, Result};
+use anyhow::{Result, ensure};
 use bald_dynamic_library::library::DynamicLibrary;
 use bald_llvm_lto_types::ModuleMetadata;
 use std::{
     borrow::Cow,
-    ffi::{c_char, c_void, CStr},
+    ffi::{CStr, c_char, c_void},
     path::Path,
 };
+
+pub const COMDAT: u32 = 1 << 31;
 
 pub type Metadata<'a> = ModuleMetadata<Cow<'a, [u8]>>;
 
@@ -56,6 +58,10 @@ impl Reader {
     pub fn runtime_libcalls(&self, triple: &[u8], inputs: &[&[u8]]) -> Result<Vec<String>> {
         let _operation = bald_llvm_lto_core::runtime::operation()?;
         self.runtime.symbols(triple, inputs, &self.producer)
+    }
+
+    pub fn comdats(&self, bytes: &[u8]) -> Result<Vec<Vec<u8>>> {
+        self.runtime.comdats(bytes)
     }
 
     /// Absent or mismatched LLVM symbol tables require libLTO metadata parsing.

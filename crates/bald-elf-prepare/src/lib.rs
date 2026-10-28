@@ -374,7 +374,8 @@ pub fn prepare_link_expanded<'link>(
         return secure_gateway_veneers(input_context, args, PreparedLink { needed, ..prepared })
             .and_then(|prepared| resume_output_preparation(prepared, args));
     }
-    let loaded = input_materialize::materialize_raw(input_context.storage(), raw)?;
+    let loaded =
+        input_materialize::materialize_raw(input_context.storage(), raw, args.elf.linking.ld_lld)?;
     timer.phase("parse");
 
     let mut prepared = bald_elf_archive_prepare::prepare_loaded(

@@ -57,6 +57,7 @@ pub fn from_state(state: &State, key: &str) -> Option<Old> {
                 address: name.address,
                 room: name.room,
                 function: name.function,
+                size: 0,
             },
         );
     }
@@ -185,6 +186,7 @@ pub fn from_cache(
                 address: symbol.value,
                 room,
                 function: symbol.kind() == STT_FUNC,
+                size: symbol.size,
             },
         );
     }

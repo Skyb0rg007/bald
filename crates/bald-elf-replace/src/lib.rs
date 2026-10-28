@@ -3,7 +3,7 @@
 //! bring the image's tables up to date.
 
 mod apply;
-mod headers;
+use bald_elf_replace_headers as headers;
 mod layout;
 mod symtab;
 mod tables;

@@ -1,15 +1,13 @@
 //! The lld-link front end's place in the unified parser: which arguments it
 //! takes, how it tells an lld-link invocation from a GNU one, and the
 //! settings only the whole command line decides.
+use crate::lld::{self, Pending};
+use crate::pe;
 use anyhow::{Result, bail};
 use bald_args_common::{Input, InputKind};
 use bald_args_diagnostics::Diagnostics;
 use bald_args_state::ParseState;
 use std::path::PathBuf;
-
-use crate::lld::{self, Pending};
-use crate::pe;
-
 /// What the slash options have seen so far.
 #[derive(Default)]
 pub struct Flags {
@@ -22,7 +20,6 @@ pub struct Flags {
     gnu: bool,
     pending: Pending,
 }
-
 impl Flags {
     /// Decide executable-name defaults from the original, already-loaded argv[0].
     pub fn for_program(program: Option<&std::ffi::OsStr>) -> Self {
@@ -37,7 +34,6 @@ impl Flags {
             ..Self::default()
         }
     }
-
     /// Note the GNU spellings that also decide lld-link's late defaults.
     pub fn gnu_option(&mut self, arg: &str) {
         // Bald's own process and LTO controls say nothing about the driver.
@@ -56,13 +52,17 @@ impl Flags {
         });
         self.explicit_os_version |= matches!(
             arg.split('=').next(),
-            Some("--major-os-version" | "--minor-os-version")
+            Some(
+                "--major-os-version"
+                    | "--minor-os-version"
+                    | "--major-subsystem-version"
+                    | "--minor-subsystem-version"
+            )
         );
         self.explicit_ref |= matches!(arg, "--gc-sections" | "--no-gc-sections");
         self.explicit_icf |= arg.starts_with("--icf");
     }
 }
-
 /// Take an lld-link option. A recognised `/option` marks the command line
 /// as an lld-link invocation.
 pub fn handle<'arg>(
@@ -94,7 +94,6 @@ pub fn handle<'arg>(
     }
     Ok(taken)
 }
-
 fn other<'arg>(arg: &'arg str, state: &mut ParseState<'arg>, flags: &mut Flags) -> Result<bool> {
     if let Some(options) =
         strip_prefix_ignore_case(arg, "/opt:").or_else(|| strip_prefix_ignore_case(arg, "-opt:"))
@@ -145,7 +144,6 @@ fn other<'arg>(arg: &'arg str, state: &mut ParseState<'arg>, flags: &mut Flags) 
     }
     Ok(false)
 }
-
 /// A slash before the first colon rules out a PE option name.
 /// Slashes in option values, such as `/out:/tmp/app.exe`, do not.
 pub fn is_nested_absolute_path(arg: &str) -> bool {
@@ -155,7 +153,6 @@ pub fn is_nested_absolute_path(arg: &str) -> bool {
             .any(|byte| byte == b'/')
     })
 }
-
 /// Refuse a `/name` or `/name:value` that is no lld-link option and names
 /// no file: lld-link would report it as a missing input, which hides the
 /// typo. Absolute paths that exist stay inputs.
@@ -212,7 +209,7 @@ pub fn finish(state: &mut ParseState<'_>, flags: Flags) -> Result<()> {
     let unnamed = (state.pe.pdb.as_ref()).is_some_and(|pdb| pdb.as_os_str().is_empty());
     if state.pe.lld_link && !state.pe.debug {
         state.pe.pdb = None;
-    } else if unnamed && !state.pe.lld_link {
+    } else if unnamed && !state.pe.lld_link && !state.common.lld {
         // GNU ld's `--pdb=`: the output's base name, in the working
         // directory.
         let mut name = state

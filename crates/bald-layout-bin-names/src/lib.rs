@@ -1,5 +1,4 @@
 //! Input-section naming, filtering, and warning policy.
-
 use anyhow::Result;
 use bald_elf_abi::Shdr;
 use bald_elf_types::{
@@ -9,7 +8,6 @@ use bald_elf_types::{
 use bald_input_storage::LinkStorage;
 use bald_input_types::{ObjectFile, SectionId, incremental_slot_of};
 use bald_layout_types::LinkWarning;
-
 /// Suffix of decompressed `.zdebug_*` data. Callers retain the reconstructed
 /// `.debug_*` name in the link arena; this hot-loop predicate allocates nothing.
 #[inline(always)]
@@ -29,7 +27,6 @@ pub fn decompressed_debug_suffix<'link>(
 pub fn is_gnu_property_section(name: &[u8]) -> bool {
     name == b".note.gnu.property"
 }
-
 /// Build attributes merged for RISC-V, ARM, AArch64 and PowerPC.
 #[inline(always)]
 pub fn is_riscv_attributes_section(name: &[u8], machine: u16) -> bool {
@@ -39,19 +36,16 @@ pub fn is_riscv_attributes_section(name: &[u8], machine: u16) -> bool {
         || (name == b".gnu.attributes"
             && matches!(machine, bald_elf_types::EM_PPC | bald_elf_types::EM_PPC64))
 }
-
 #[inline(always)]
 pub fn is_eh_frame_section(name: &[u8]) -> bool {
     name == b".eh_frame" || (name.starts_with(b".eh_frame") && name.get(9) == Some(&b'.'))
 }
-
 /// --incremental: the padded slot a section of `size` bytes occupies, so a
 /// size-drifting edit can be patched in place (the rule and why it is
 /// quantized are `incremental_slot_of`'s).
 pub fn incremental_slot(size: u64) -> u64 {
     incremental_slot_of(size)
 }
-
 /// Which sections get incremental slack: executable PROGBITS whose OUTPUT
 /// name is .text (i.e. .text and .text.*). The name rule is load-bearing:
 /// it excludes .init/.fini (concatenated code fragments that FALL THROUGH
@@ -61,14 +55,12 @@ pub fn incremental_slot(size: u64) -> u64 {
 pub fn incremental_pad_eligible(sh_type: u32, sh_flags: u64, out_name: &[u8]) -> bool {
     sh_type == SHT_PROGBITS && sh_flags & SHF_EXECINSTR != 0 && out_name.starts_with(b".text")
 }
-
 /// `name` is `prefix` or `prefix.<suffix>`.
 #[inline(always)]
 fn section_prefix(name: &[u8], prefix: &[u8]) -> bool {
     name == prefix
         || (name.len() > prefix.len() && name.starts_with(prefix) && name[prefix.len()] == b'.')
 }
-
 /// Where a section goes, given the file it came from.
 ///
 /// Only `.ctors`/`.dtors` need to know: they fold into `.init_array` and
@@ -78,8 +70,6 @@ fn section_prefix(name: &[u8], prefix: &[u8]) -> bool {
 /// list, and folding those in would put a 0 and a -1 among the function
 /// pointers.
 pub fn output_name_from<'link>(obj_name: &str, name: &'link [u8]) -> &'link [u8] {
-    // Almost every section starts with '.', so route the two legacy names on their distinguishing second byte instead of comparing both prefixes on
-    // every ordinary input section.
     let legacy = match name.get(1) {
         Some(b'c') => section_prefix(name, b".ctors"),
         Some(b'd') => section_prefix(name, b".dtors"),
@@ -94,7 +84,6 @@ pub fn output_name_from<'link>(obj_name: &str, name: &'link [u8]) -> &'link [u8]
     }
     output_name(name)
 }
-
 /// crtbegin/crtend, whose `.ctors`/`.dtors` are list terminators rather than
 /// constructor pointers (ld's default script excludes exactly these). The
 /// relink probe asks too: renaming a file into or out of this set reroutes
@@ -102,9 +91,17 @@ pub fn output_name_from<'link>(obj_name: &str, name: &'link [u8]) -> &'link [u8]
 pub fn is_crt_list_file(obj_name: &str) -> bool {
     let base = obj_name.rsplit('/').next().unwrap_or(obj_name);
     let base = base.rsplit('(').next().unwrap_or(base);
-    base.starts_with("crtbegin") || base.starts_with("crtend")
+    let base = base.strip_suffix(')').unwrap_or(base);
+    let Some(stem) = base.strip_suffix(".o") else {
+        return false;
+    };
+    ["crtbegin", "crtend"].iter().any(|name| {
+        stem.ends_with(name)
+            || stem
+                .get(..stem.len().saturating_sub(1))
+                .is_some_and(|prefix| prefix.ends_with(name))
+    })
 }
-
 /// The section names GNU ld's built-in linker script places by name, taken
 /// from `ld --verbose`. Everything else is an ORPHAN — a section the script
 /// never mentions, which ld places by guessing from its flags.
@@ -113,7 +110,6 @@ pub fn is_crt_list_file(obj_name: &str) -> bool {
 /// input section gets an output section of its own". Without a script of its
 /// own a link still has ld's, and this is it.
 pub fn named_by_default_script(name: &[u8]) -> bool {
-    // Names the script matches exactly, or with a `.suffix` after them.
     const PREFIXES: &[&[u8]] = &[
         b".bss",
         b".comment",
@@ -205,6 +201,12 @@ pub fn orphan_output_name<'link>(
     keep_text_prefix: bool,
     lld: bool,
 ) -> &'link [u8] {
+    if lld && name.get(1) == Some(&b'c') && section_prefix(name, b".ctors") {
+        return b".ctors";
+    }
+    if lld && name.get(1) == Some(&b'd') && section_prefix(name, b".dtors") {
+        return b".dtors";
+    }
     if lld && name.get(1) == Some(&b'b') && section_prefix(name, b".bss.rel.ro") {
         return b".bss.rel.ro";
     }
@@ -262,7 +264,6 @@ pub fn scripted_orphan_name<'link>(
 
 /// Map an input section name to its output section name (mold-style binning).
 pub fn output_name<'link>(name: &'link [u8]) -> &'link [u8] {
-    // Dispatch on the first byte after '.'. Within a bucket order matters: `.data.rel.ro` must precede `.data` because both match `.data.rel.ro.*`.
     let canonical: Option<&'link [u8]> = match name.get(1) {
         Some(b't') => {
             if section_prefix(name, b".text") {
@@ -291,8 +292,6 @@ pub fn output_name<'link>(name: &'link [u8]) -> &'link [u8] {
         Some(b'f') if section_prefix(name, b".fini_array") => Some(b".fini_array"),
         Some(b'g') if section_prefix(name, b".gcc_except_table") => Some(b".gcc_except_table"),
         Some(b'p') if section_prefix(name, b".preinit_array") => Some(b".preinit_array"),
-        // 32-bit ARM's unwind tables, one index and one table per function, even with no dot after the prefix: clang names a function's in
-        // `section("farcode")` `.ARM.exidxfarcode`, and the unwinder only searches the one table (GNU ld's `*(.ARM.exidx*)`, lld's type).
         Some(b'A') => {
             if name.starts_with(b".ARM.exidx") {
                 Some(b".ARM.exidx")
@@ -318,9 +317,6 @@ pub fn output_name<'link>(name: &'link [u8]) -> &'link [u8] {
     if let Some(name) = canonical {
         return name;
     }
-    // `.gnu.linkonce.t.foo` is a vague-linkage definition from before section groups, and the letter after the prefix says what kind it is. ld's
-    // default script collects each into the ordinary section for its kind, and a `.gnu.linkonce.t.*` left standing on its own would be a separate
-    // one-function output section per definition.
     if let Some(rest) = name.strip_prefix(b".gnu.linkonce.".as_slice())
         && let Some(kind) = rest.split(|&b| b == b'.').next()
     {
@@ -358,9 +354,23 @@ impl InitPriority {
 /// -> 101 (leading zeros are fine). The unsuffixed `.init_array` is default
 /// priority, which runs after everything numbered.
 pub fn init_priority(in_name: &[u8], out_name: &[u8], lld: bool) -> InitPriority {
+    if lld && matches!(out_name, b".ctors" | b".dtors") {
+        return InitPriority(if in_name == out_name {
+            0
+        } else {
+            in_name
+                .get(out_name.len() + 1..)
+                .and_then(|suffix| std::str::from_utf8(suffix).ok())
+                .and_then(|suffix| suffix.parse().ok())
+                .unwrap_or(65536)
+        });
+    }
     let default = InitPriority(if lld { 65536 } else { u32::MAX });
-    // `.ctors.NNNNN` counts the other way: the number is 65535 minus the priority, because the old list ran backwards. ld's
-    // SORT_BY_INIT_PRIORITY knows the same exception.
+    let suffixed = if lld {
+        default
+    } else {
+        InitPriority(u32::MAX - 1)
+    };
     if let Some(rest) = in_name
         .strip_prefix(b".ctors.".as_slice())
         .or_else(|| in_name.strip_prefix(b".dtors.".as_slice()))
@@ -368,7 +378,7 @@ pub fn init_priority(in_name: &[u8], out_name: &[u8], lld: bool) -> InitPriority
         return std::str::from_utf8(rest)
             .ok()
             .and_then(|s| s.parse::<u32>().ok())
-            .map_or(default, |n| {
+            .map_or(suffixed, |n| {
                 InitPriority::numbered(65535u32.saturating_sub(n))
             });
     }
@@ -376,7 +386,7 @@ pub fn init_priority(in_name: &[u8], out_name: &[u8], lld: bool) -> InitPriority
         std::str::from_utf8(&in_name[out_name.len() + 1..])
             .ok()
             .and_then(|s| s.parse().ok())
-            .map_or(default, InitPriority::numbered)
+            .map_or(suffixed, InitPriority::numbered)
     } else {
         default
     }
@@ -483,24 +493,16 @@ pub fn section_disposition<'link>(
     name: &'link [u8],
     debug: DebugOutput,
 ) -> SectionDisposition<'link> {
-    // All three callers reject name-irrelevant types before fetching `name`.
     debug_assert!(!name_irrelevant_type(shdr.sh_type));
-    // An allocated SHF_EXCLUDE section is dropped too, as GNU ld and lld drop it: it goes on to the test below.
     if shdr.sh_flags & (SHF_ALLOC | SHF_EXCLUDE) == SHF_ALLOC {
         return SectionDisposition::Placed;
     }
-    // Non-alloc: marker and intermediate-representation sections carry linker-input metadata, not output content. `.llvmbc`/`.llvmcmd` are
-    // LLVM's embedded bitcode and command line (rustc emits them into every rlib for potential LTO); a final link drops them, as lld/mold/wild do.
     if name == b".note.GNU-stack" || is_linker_ir_section(name) {
         return SectionDisposition::Dropped;
     }
-    // SHF_EXCLUDE says so in as many words: not in the final link. (A relocatable output keeps them — see the -r walk, which is where such
-    // a section still has a reader.)
     if shdr.sh_flags & SHF_EXCLUDE != 0 {
         return SectionDisposition::Dropped;
     }
-    // `.gnu.warning.SYM` is a message for the linker to deliver, not output content. Classification retains the record while it already has this
-    // name and section header in hand.
     if let Some(symbol) = name.strip_prefix(b".gnu.warning.".as_slice()) {
         return SectionDisposition::LinkWarning(symbol);
     }
@@ -532,14 +534,11 @@ pub fn is_placed(shdr: &Shdr, name: &[u8], debug: DebugOutput) -> bool {
 pub fn name_irrelevant_type(sh_type: u32) -> bool {
     matches!(
         sh_type,
-        // SHT_SYMTAB_SHNDX belongs to the symbol table it extends; the writer regenerates its own.
         SHT_NULL
             | SHT_SYMTAB
             | SHT_STRTAB
             | SHT_RELA
             | SHT_CREL
-            // SHT_REL: bald's architectures all use RELA, so the only REL tables in their objects belong to something else, such as
-            // LLVM's call-graph profile.
             | SHT_REL
             | SHT_GROUP
             | SHT_SYMTAB_SHNDX
@@ -562,8 +561,6 @@ pub fn script_place<'a, const COMMON: bool>(
     }
 }
 
-// Synthetic COMMON objects are rare and have only one content section. Keep
-// their selector scans out of the ordinary section-classification loop.
 #[cold]
 #[inline(never)]
 fn common_place<'a>(

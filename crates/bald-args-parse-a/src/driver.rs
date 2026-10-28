@@ -124,7 +124,12 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
         // Positional library-search toggles (GNU ld / Solaris ld spellings):
         // they steer the inputs after them between lib<name>.a and
         // lib<name>.so, and refuse a shared library named under -Bstatic.
-        "-Bstatic" | "-dn" | "-non_shared" => state.input.link_static = true,
+        "-Bstatic" | "-dn" | "-non_shared" => {
+            if !state.common.lld {
+                state.elf_layout.static_mode |= state.input.inputs.is_empty();
+            }
+            state.input.link_static = true;
+        }
         "-Bdynamic" | "-dy" | "-call_shared" => state.input.link_static = false,
         // Also undoes ld64's -no_pie. -pie, -no-pie and -shared each undo
         // the others: GNU ld takes the last, so `-shared -no-pie` links a

@@ -727,6 +727,7 @@ fn link_order_edges(files: &[FileRef]) -> Vec<ArmedFdeGroup> {
 
 /// Inputs used to apply final-resolution roots and sweep the compact mark.
 pub struct GcInputs<'a, 'link> {
+    pub lld: bool,
     pub files: &'a [FileRef<'link>],
     pub resolution: &'a Resolution<'link>,
     pub discarded: &'a mut [Option<Vec<bool>>],
@@ -780,6 +781,7 @@ pub fn gc_finish<'link>(
     inputs: GcInputs<'_, 'link>,
 ) -> Option<Vec<MergeRoot>> {
     let GcInputs {
+        lld,
         files,
         resolution,
         discarded,
@@ -797,8 +799,8 @@ pub fn gc_finish<'link>(
     // the references a live section makes (ld's `-z nostart-stop-gc`), or,
     // where they are exported, outright, as GNU ld keeps an export's section.
     // Disabling implicit marker edges does not disable explicit -u roots.
-    let start_stop =
-        (!start_stop_gc || !undefined.is_empty()).then(|| StartStop::new(files, resolution));
+    let start_stop = (!start_stop_gc || !undefined.is_empty())
+        .then(|| StartStop::with_script(files, resolution, if lld { None } else { script }));
     let start_stop = start_stop.filter(|markers| !markers.is_empty());
     let mut late_roots: Vec<InputSectionId> = if keep_exported {
         exported_section_roots(files, resolution, version_script)
@@ -811,6 +813,21 @@ pub fn gc_finish<'link>(
     };
     if let Some(sc) = script {
         late_roots.extend(script_keep_roots(files, sc));
+    }
+    if lld {
+        // The parser's identifier summary rules out ordinary objects without
+        // another section walk. LLD preserves glibc's pre-2.34 exit hooks even
+        // under -z start-stop-gc, where weak marker references root nothing.
+        for (fi, file) in files.iter().enumerate().filter(|(_, file)| {
+            file.section_features
+                .may_have_root_identifier(b"__libc_atexit")
+        }) {
+            for (si, section) in file.sections.iter().enumerate() {
+                if file.sec_class[si].alloc() && file.section_name(section) == b"__libc_atexit" {
+                    late_roots.push(InputSectionId::from_usize_unchecked(fi, si));
+                }
+            }
+        }
     }
     let mut start_stop_edges = None;
     if let Some(markers) = &start_stop

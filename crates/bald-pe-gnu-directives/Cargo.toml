@@ -8,6 +8,7 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-pe-definition-types = { path = "../bald-pe-definition-types" }
 memchr.workspace = true
 anyhow.workspace = true
 bald-coff = { path = "../bald-coff" }

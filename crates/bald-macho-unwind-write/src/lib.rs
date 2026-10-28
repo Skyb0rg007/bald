@@ -313,12 +313,6 @@ pub fn object_entries(inputs: &UnwindInfoInputs<'_>, oi: usize) -> Result<(Vec<U
             relocations: &reloc_at,
             base,
         };
-        if !sec.size.is_multiple_of(32) {
-            bail!(
-                "Mach-O __compact_unwind section has a trailing {}-byte partial record",
-                sec.size % 32
-            );
-        }
         let n = usize::try_from(sec.size / 32)
             .context("Mach-O compact-unwind record count exceeds usize")?;
         for e in 0..n {

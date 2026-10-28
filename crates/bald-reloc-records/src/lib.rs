@@ -76,6 +76,20 @@ impl<'a> Relocations<'a> {
         self.get(index).expect("relocation index out of bounds")
     }
 
+    /// Preserve the borrowed representation for ordered input. Only shuffled
+    /// tables need allocation; stable sorting keeps same-offset RELAX pairs.
+    pub fn in_offset_order<'s>(self, scratch: &'s mut Vec<Rela>) -> Relocations<'s>
+    where
+        'a: 's,
+    {
+        if self.iter().map(|record| record.r_offset).is_sorted() {
+            return self;
+        }
+        scratch.extend(self);
+        scratch.sort_by_key(|record| record.r_offset);
+        Relocations::Full(scratch)
+    }
+
     /// Borrow native RELA directly; decode compact records into `scratch`.
     /// The returned reference cannot outlive either the input or scratch borrow.
     /// ```compile_fail,E0499

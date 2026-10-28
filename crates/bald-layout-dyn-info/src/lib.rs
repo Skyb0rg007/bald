@@ -180,6 +180,7 @@ pub fn build_dyn_info(request: DynInfoRequest<'_>) -> Result<DynamicMetadata> {
         resolution,
         &effective_dynamic,
         aliases::AliasPolicy {
+            lld: options.lld,
             hash_style: options.hash_style,
             cache_hashes: symbols.cached_hashes,
             retained_dsos: &retained_dsos,
@@ -220,6 +221,7 @@ pub fn build_dyn_info(request: DynInfoRequest<'_>) -> Result<DynamicMetadata> {
         resolution,
         &effective_dynamic,
         versions::RequirementInputs {
+            lld: options.lld,
             needed_names: if options.lld { &loader.needed } else { &[] },
             dynsyms: &symbols.dynsyms,
             verdefs: &definitions.records,

@@ -113,6 +113,9 @@ pub fn additional_target(
     }
     let original = *object.sym_sect.get(symbol_index)?;
     let section = object.sections.get(original.index())?;
+    if section.sect_type() != S_CSTRING_LITERALS {
+        return None;
+    }
     let target = symbol.n_value.wrapping_add_signed(offset);
     if within_own_atom(section, target) {
         return None;
@@ -120,8 +123,7 @@ pub fn additional_target(
     let contains = |atom: &MachoSection| target >= atom.addr && target - atom.addr < atom.size;
     // This exceptional path can reach an earlier or a later literal. Do
     // not interpret a negative displacement as an unsigned forward offset.
-    let same_section =
-        |atom: &&MachoSection| atom.segname == section.segname && atom.sectname == section.sectname;
+    let same_section = |atom: &&MachoSection| atom.input_section == section.input_section;
     let index = if target < section.addr {
         object.sections[..original.index()]
             .iter()

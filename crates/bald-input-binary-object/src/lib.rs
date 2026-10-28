@@ -9,6 +9,7 @@ pub fn binary_object<'link>(
     storage: &'link LinkStorage,
     path: &std::path::Path,
     data: &[u8],
+    lld: bool,
 ) -> &'link [u8] {
     // ld's name mangling: the path as written, with everything that is not
     // alphanumeric turned into an underscore.
@@ -142,7 +143,7 @@ pub fn binary_object<'link>(
             sh_flags: SHF_ALLOC | SHF_WRITE,
             sh_offset: data_off,
             sh_size: size,
-            sh_addralign: 1,
+            sh_addralign: if lld { 8 } else { 1 },
             ..empty
         },
         Shdr {

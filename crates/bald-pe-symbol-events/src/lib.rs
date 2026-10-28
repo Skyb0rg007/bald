@@ -59,7 +59,12 @@ fn fresh<'a, const EMPTY: bool>(
         if EMPTY && prepared.outsecs[placement.out.index()].size == 0 {
             continue;
         }
-        let rva = prepared.outsecs[placement.out.index()].rva + placement.off + symbol.value as u64;
+        let value = if symbol.storage_class == bald_coff_types::IMAGE_SYM_CLASS_SECTION {
+            0
+        } else {
+            symbol.value as u64
+        };
+        let rva = prepared.outsecs[placement.out.index()].rva + placement.off + value;
         local[symbol_index] = rva;
         if symbol.storage_class == IMAGE_SYM_CLASS_EXTERNAL {
             events.push(Definition::Input(

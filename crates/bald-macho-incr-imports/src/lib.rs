@@ -143,7 +143,7 @@ fn locate(context: &InputContext<'_>, search: &DylibSearch<'_>, install: &str) -
         .find(|(name, _)| name == install)
         .map(|(_, path)| path.clone())
         .or_else(|| {
-            bald_macho_driver_dylibs::tbd_for_install_name(search.syslibroot, install, |path| {
+            bald_macho_dylib_search::tbd_for_install_name(search.syslibroot, install, |path| {
                 bald_input_probe::exists(context.cache_recorder(), path)
             })
         })
@@ -242,7 +242,7 @@ fn exports(
             }
         } else if search.implicit_dylibs
             && !library.allowable_clients
-            && bald_macho_driver_dylibs::is_public_location(&library.install_name)
+            && bald_macho_dylib_search::is_public_location(&library.install_name)
         {
             excluded_weak.push(library.weak_exports.clone());
             for index in library.exports.clone() {
@@ -282,7 +282,7 @@ fn exports(
         if let Some(nested) = parse((arch, subtype), context, search, &name, Some(needed)) {
             let public_here = search.implicit_dylibs
                 && (under_public
-                    || (bald_macho_driver_dylibs::is_public_location(&name)
+                    || (bald_macho_dylib_search::is_public_location(&name)
                         && nested.install_name == name));
             let into = if public_here {
                 &mut public

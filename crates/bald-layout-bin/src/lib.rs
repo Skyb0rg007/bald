@@ -152,13 +152,14 @@ pub fn bin_finish<'link>(inputs: BinInputs<'_, 'link>, core: BinCore<'link>) -> 
         resolution,
         relocatable,
         scripted,
+        if opts.lld { &mut script_plans } else { &mut [] },
         opts.symbol_order,
         opts.warn_symbol_ordering,
         deletions,
         &mut outsecs,
         &mut placements,
         incremental,
-    );
+    )?;
     // Data compression must not suppress profile-guided code locality.
     if !opts.balanced_order.orders_code() {
         ordering::apply_call_graph_order(
@@ -168,6 +169,7 @@ pub fn bin_finish<'link>(inputs: BinInputs<'_, 'link>, core: BinCore<'link>) -> 
             resolution,
             relocatable,
             scripted,
+            if opts.lld { &mut script_plans } else { &mut [] },
             opts.call_graph_profile_sort,
             opts.call_graph_order,
             opts.print_symbol_order
@@ -219,7 +221,14 @@ pub fn bin_finish<'link>(inputs: BinInputs<'_, 'link>, core: BinCore<'link>) -> 
         diagnostics,
         files,
         relocatable,
-        scripted,
+        scripted
+            && (!matches!(
+                opts.section_order,
+                bald_args_elf::SectionOrder::SortByName
+                    | bald_args_elf::SectionOrder::SortByAlignment
+            ) || opts
+                .script
+                .is_some_and(|sc| sc.only_assignments().is_none())),
         opts.section_order,
         deletions,
         &mut outsecs,

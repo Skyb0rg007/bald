@@ -405,8 +405,8 @@ impl<'a> ExprParser for Parser<'a> {
                     return Err("INPUT_SECTION_FLAGS must precede the file selector".into());
                 }
                 _ => {
-                    spec.add_section(
-                        &w,
+                    spec.add_pattern(
+                        bald_symbol_pattern::Pattern::parse_bytes(w.as_bytes(), self.st.lld)?,
                         bald_script_parse_selectors::take_exclusions(&mut exclusions, self.st.lld),
                     );
                     pending_exclusion = false;

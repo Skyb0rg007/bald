@@ -723,11 +723,12 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
             None if at.is_none() && !in_overlay && output.is_none_or(|o| o.addr.is_none()) => self
                 .loads
                 .previous
-                .filter(|&(previous, _)| previous == declared)
+                .filter(|&(previous, _)| !self.inputs.lld && previous == declared)
                 .and_then(|(_, load)| load),
             None => None,
         };
-        let last = self.loads.last[region_slot(vma_region)];
+        let inherits = !self.inputs.lld || self.loads.previous == Some((declared, None));
+        let last = self.loads.last[region_slot(vma_region)].filter(|_| inherits);
         let named_address = output.is_some_and(|output| output.addr.is_some());
         let (padding, align) = if named_address {
             (0, 1)

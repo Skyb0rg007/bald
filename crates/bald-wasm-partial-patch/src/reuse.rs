@@ -13,7 +13,7 @@ impl Patcher<'_, '_> {
         edits: &[(Reloc, usize)],
     ) -> [u8; 16] {
         let mut key = Key::default();
-        key.bytes(b"wasm-partial-transform-v3");
+        key.bytes(b"wasm-partial-transform-v4");
         key.bytes(chunk.bytes);
         key.word(u64::from(debug));
         for (rel, width) in edits {
@@ -47,6 +47,14 @@ impl Patcher<'_, '_> {
                         .copied()
                         .map(u64::from),
                 ),
+                1 | 2 | 12 | 18 | 19 | 24 => {
+                    key.optional(
+                        self.values
+                            .get(&target)
+                            .and_then(|&value| self.table_indices.get(u64::from(value)))
+                            .copied(),
+                    );
+                }
                 0 | 10 | 20 | 26 => key.optional(self.values.get(&target).copied().map(u64::from)),
                 3 | 4 | 5 | 11 | 14 | 15 | 16 | 17 | 21 | 23 | 25 | 27 => {
                     let symbol = &self.objects[target.0].symbols[target.1];
@@ -79,7 +87,12 @@ impl Patcher<'_, '_> {
                         }
                     }
                 }
-                8 | 22 if rel.addend >= 0 => {
+                8 | 22 => {
+                    let symbol = &self.objects[target.0].symbols[target.1];
+                    key.word(u64::from(symbol.undefined()));
+                    if symbol.undefined() {
+                        continue;
+                    }
                     let object = &self.objects[target.0];
                     let location = object.symbols[target.1]
                         .index
@@ -89,7 +102,20 @@ impl Patcher<'_, '_> {
                     // with an invalid address must still produce an error.
                     key.word(u64::from(location.is_some()));
                     if let Some(location) = location {
-                        key.optional(location.address(rel.addend).ok());
+                        key.word(
+                            self.code_starts
+                                .get(&(
+                                    target.0,
+                                    (symbol.index as usize).saturating_sub(object.imports.len()),
+                                ))
+                                .copied()
+                                .unwrap_or(0),
+                        );
+                        key.optional(if rel.addend < 0 {
+                            Some(rel.addend as u64)
+                        } else {
+                            location.address(rel.addend).ok()
+                        });
                     }
                 }
                 // Remaining partial forms preserve the original field; only

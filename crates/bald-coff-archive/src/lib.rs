@@ -190,8 +190,9 @@ impl<'a> Archive<'a> {
             members.push((off as u64, member));
             off = bald_ar::next_member(body_off, stored_size)
                 .context("archive member alignment overflow")?;
-            if off > data.len() {
-                bail!("archive member at {body_off:#x} is missing its alignment byte");
+            // The final odd-sized member may end at EOF without a pad.
+            if body_off + stored_size == data.len() {
+                break;
             }
         }
         let mut member_offsets =

@@ -29,9 +29,22 @@ pub struct LinkOptionsInputs<'a> {
     pub rpath: Option<&'a str>,
 }
 
-/// Native x86 has no big-endian output target; both frontends retain its order.
+/// Ignore byte-order switches where the frontend has no alternate target.
 pub fn ignores_byte_order(elf: &bald_args_elf::ElfArgs, arch: Arch) -> bool {
-    elf.optimization.big_endian == Some(true) && matches!(arch, Arch::X86 | Arch::X86_64)
+    elf.optimization
+        .big_endian
+        .is_some_and(|big| big != arch.big_endian())
+        && (elf.linking.ld_lld
+            || matches!(
+                arch,
+                Arch::X86
+                    | Arch::X86_64
+                    | Arch::LoongArch64
+                    | Arch::LoongArch32
+                    | Arch::Sparc64
+                    | Arch::M68k
+                    | Arch::S390x
+            ))
 }
 
 /// An in-place `--gdb-index` on a RELA target reads GNU pubnames/pubtypes
@@ -83,6 +96,9 @@ fn dynamic_linker<'a>(args: &'a LinkArgs<'_, '_>, arch: Arch, e_flags: u32) -> &
     let given = &args.elf.layout.dynamic_linker;
     if args.elf.layout.dynamic_linker_given || given.is_empty() {
         return given;
+    }
+    if args.elf.linking.ld_lld {
+        return "";
     }
     // EF_RISCV_FLOAT_ABI: soft, single, double (quad has no glibc port).
     let riscv = e_flags & 0x6;
@@ -231,6 +247,7 @@ pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
         }
     }
     match (arch, args.elf.optimization.arm_be8) {
+        (Arch::Arm, Some(true)) if args.elf.linking.ld_lld => {}
         (Arch::ArmBe, Some(true)) => {}
         (Arch::ArmBe, _) if relocatable => {}
         (Arch::ArmBe, _) => {
@@ -353,6 +370,8 @@ pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
         && !args.common.entry_explicit
         && !args.common.entry_from_script
         && args.elf.dynamic.undefined.is_empty()
+        && args.common.init.is_none()
+        && args.elf.linking.fini.is_none()
         && !args.elf.linking.gc_keep_exported
     {
         anyhow::bail!("--gc-sections with -r requires a root specified by -e or -u");
@@ -748,14 +767,25 @@ fn validate_merge_strings(files: &[FileRef<'_>]) -> Result<()> {
     use bald_elf_types::{SHF_MERGE, SHF_STRINGS, SHT_NOBITS};
     for file in files {
         for (index, section) in file.sections.iter().enumerate() {
-            if section.sh_flags & (SHF_MERGE | SHF_STRINGS) != SHF_MERGE | SHF_STRINGS
+            if section.sh_flags & SHF_MERGE == 0
                 || section.sh_size == 0
                 || section.sh_type == SHT_NOBITS
+                || section.sh_entsize == 0
             {
                 continue;
             }
             let data = file.section_bytes(index)?;
             let width = usize::try_from(section.sh_entsize).unwrap_or(usize::MAX);
+            if section.sh_flags & SHF_STRINGS == 0 {
+                anyhow::ensure!(
+                    width != 0 && data.len().is_multiple_of(width),
+                    "{}: SHF_MERGE section size ({}) must be a multiple of sh_entsize ({})",
+                    file.name,
+                    data.len(),
+                    { section.sh_entsize }
+                );
+                continue;
+            }
             if width == 0
                 || data.len() % width != 0
                 || data

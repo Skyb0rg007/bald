@@ -24,6 +24,9 @@ pub fn load<'link>(
     diagnostics: &bald_args_diagnostics::Diagnostics,
     phase: &mut dyn FnMut(&str),
 ) -> Result<LoadedInputs<'link>> {
+    if !request.options.explicit_platform_version {
+        anyhow::bail!("must specify -platform_version");
+    }
     let paths = resolve_input_paths(input_context, &request)?;
     let target = macho_target_cputype(request.options.arch.as_deref(), &paths);
     let target_cputype = target.0;
@@ -38,7 +41,7 @@ pub fn load<'link>(
     if request.options.warn_duplicate_libraries {
         let mut seen = FxHashSet::default();
         let mut warned = FxHashSet::default();
-        for ((path, _, _), input) in paths.iter().zip(&loaded) {
+        for ((path, _, _, _), input) in paths.iter().zip(&loaded) {
             if matches!(
                 input,
                 LoadedInput::Object(_) | LoadedInput::Bitcode(..) | LoadedInput::Dylib(..)
@@ -71,9 +74,6 @@ pub fn load<'link>(
         target,
         diagnostics,
     )?;
-    // Apple ld orders auto-linked dylibs by path, after the explicit ones;
-    // imports bind to the first that exports them.
-    state.dylibs[explicit_dylibs..].sort_by(|a, b| a.0.cmp(&b.0));
     phase("parse");
     let entries = if request.shared || request.options.bundle || request.relocatable {
         Vec::new()
@@ -129,6 +129,7 @@ pub fn load<'link>(
     }
     for object in &state.objects {
         object.validate_platform(request.options.platform_version.0)?;
+        bald_macho_eh_prune::validate_personalities(object)?;
     }
     // -arch_errors_fatal: what ld64 would skip is an error instead.
     if request.options.arch_errors_fatal
@@ -143,7 +144,7 @@ pub fn load<'link>(
 
     attach_copy_hashes(input_context, &mut state.objects);
     Ok(LoadedInputs {
-        paths: paths.into_iter().map(|(path, _, _)| path).collect(),
+        paths: paths.into_iter().map(|(path, _, _, _)| path).collect(),
         duplicate_archives,
         objects: state.objects,
         dylib_paths: state.dylibs,
@@ -223,6 +224,8 @@ fn dylib_first_exporters<'link>(
         no_default_search: options.no_default_search,
         syslibroot: &options.syslibroot,
         executable: None,
+        runtime_paths: &[],
+        flat_namespace: options.flat_namespace,
         implicit_dylibs: !options.no_implicit_dylibs && !options.flat_namespace,
         roots: &roots,
     })?;
@@ -302,7 +305,7 @@ pub fn hidden_archives(
                 },
             )?
             .into_iter()
-            .map(|(path, _, _)| path),
+            .map(|(path, _, _, _)| path),
         );
     }
     Ok(paths)
@@ -311,8 +314,9 @@ pub fn hidden_archives(
 fn resolve_input_paths(
     input_context: &InputContext<'_>,
     request: &LoadRequest<'_, '_>,
-) -> Result<Vec<(PathBuf, bool, bool)>> {
+) -> Result<Vec<(PathBuf, bool, bool, bool)>> {
     let mut paths = Vec::with_capacity(request.inputs.len());
+    let mut frameworks = FxHashSet::default();
     for input in request.inputs {
         let path = match &input.kind {
             InputKind::File(path) => PathBuf::from(path.as_ref()),
@@ -330,22 +334,25 @@ fn resolve_input_paths(
             )
             .ok_or_else(|| anyhow::anyhow!("framework {name} not found"))?,
         };
+        if matches!(input.kind, InputKind::Framework(_)) && !frameworks.insert(path.clone()) {
+            continue;
+        }
         let whole = input.whole_archive || request.options.all_load;
-        paths.push((path, whole, input.weak));
+        paths.push((path, whole, input.weak, input.lazy));
     }
     Ok(paths)
 }
 
 fn load_resolved_inputs<'link>(
     input_context: &InputContext<'link>,
-    paths: &[(PathBuf, bool, bool)],
+    paths: &[(PathBuf, bool, bool, bool)],
     target: (i32, Option<i32>),
     objc_load: bool,
     diagnostics: &bald_args_diagnostics::Diagnostics,
 ) -> Result<Vec<LoadedInput<'link>>> {
     // Collection remains ordered: first definition wins and section layout
     // follows command-line order even though parsing happens in parallel.
-    let mut loaded = par_collect_ok(paths.par_iter().map(|(path, whole, weak)| {
+    let mut loaded = par_collect_ok(paths.par_iter().map(|(path, whole, weak, _)| {
         load_resolved_input(
             input_context,
             path,
@@ -356,10 +363,33 @@ fn load_resolved_inputs<'link>(
             diagnostics,
         )
     }))?;
+    // --start-lib contributes lazy providers without loading the object body.
+    for (index, input) in loaded.iter_mut().enumerate() {
+        if !paths[index].3 {
+            continue;
+        }
+        let value = std::mem::replace(input, LoadedInput::Archive(Vec::new()));
+        *input = match value {
+            LoadedInput::Object(object) => {
+                LoadedInput::Archive(vec![ArchiveMember::Parsed(object)])
+            }
+            LoadedInput::Bitcode(name, data) => LoadedInput::ArchiveBitcode {
+                forced: Vec::new(),
+                members: Vec::new(),
+                bitcode: vec![(name, data)],
+                whole: false,
+            },
+            other @ (LoadedInput::Dylib(..)
+            | LoadedInput::Archive(_)
+            | LoadedInput::WholeArchive(_)
+            | LoadedInput::ObjcArchive(..)
+            | LoadedInput::ArchiveBitcode { .. }) => other,
+        };
+    }
     // A repeated archive denotes the same member inventory. In particular,
     // -ObjC and force-load must not inject its strong definitions twice.
     // Ordinary lazy archives retain their existing ordered resolution route.
-    if objc_load || paths.iter().any(|(_, whole, _)| *whole) {
+    if objc_load || paths.iter().any(|(_, whole, _, _)| *whole) {
         let mut seen = FxHashMap::default();
         for index in 0..loaded.len() {
             if matches!(
@@ -507,14 +537,14 @@ fn add_autolinked_libraries<'link>(
     input_context: &InputContext<'link>,
     state: &mut LoadedState<'link>,
     request: &LoadRequest<'_, '_>,
-    paths: &[(PathBuf, bool, bool)],
+    paths: &[(PathBuf, bool, bool, bool)],
     target: (i32, Option<i32>),
     diagnostics: &bald_args_diagnostics::Diagnostics,
 ) -> Result<Vec<String>> {
     // Every command-line input, archives too: as in ld64, a library already
     // loaded is not loaded again, which for one loaded whole (as
     // `-force_load_swift_libs` loads `-lswift*`) would define it all twice.
-    let mut seen: FxHashSet<PathBuf> = (paths.iter()).map(|(path, _, _)| path.clone()).collect();
+    let mut seen: FxHashSet<PathBuf> = (paths.iter()).map(|(path, _, _, _)| path.clone()).collect();
     let options = |objects: &[macho_input::MachoObject<'link>],
                    members: &[ArchiveMember<'link>]| {
         objects
@@ -527,6 +557,8 @@ fn add_autolinked_libraries<'link>(
     let mut wanted = options(&state.objects, &state.archive_members);
     let skip = |name: &str| (request.options.ignore_auto_link_options.iter()).any(|n| n == name);
     let mut missing = Vec::new();
+    let first_dylib = state.dylibs.len();
+    let mut dylib_options = FxHashMap::default();
     while !wanted.is_empty() && !request.options.ignore_auto_link {
         let (objects, members) = (state.objects.len(), state.archive_members.len());
         for option in std::mem::take(&mut wanted) {
@@ -572,10 +604,16 @@ fn add_autolinked_libraries<'link>(
                 request.options.objc_load,
                 diagnostics,
             )?;
+            if matches!(&loaded, LoadedInput::Dylib(..)) {
+                dylib_options.insert(path, (!framework, name.to_owned()));
+            }
             add_loaded_input(state, loaded);
         }
         wanted = options(&state.objects[objects..], &state.archive_members[members..]);
     }
+    // LLD sorts the original option names, frameworks before libraries;
+    // the directory chosen by library search cannot change binding order.
+    state.dylibs[first_dylib..].sort_by(|a, b| dylib_options[&a.0].cmp(&dylib_options[&b.0]));
     Ok(missing)
 }
 

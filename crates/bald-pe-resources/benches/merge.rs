@@ -50,7 +50,7 @@ fn main() {
             objects,
             &opts,
             0x8664,
-            false,
+            (false, false),
             CacheRecorder::default(),
             &mut warnings,
         )

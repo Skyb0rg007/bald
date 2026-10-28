@@ -59,8 +59,27 @@ pub fn read(bytes: Vec<u8>, gnu: bool, infer_quoting: bool) -> Result<Content> {
     }
 }
 
-fn nul_len(bytes: &[u8]) -> usize {
-    bytes.iter().position(|&b| b == 0).unwrap_or(bytes.len())
+#[inline]
+pub fn nul_len(bytes: &[u8]) -> usize {
+    // SAFETY: memchr reads only the supplied slice, and its result is within it.
+    let nul = unsafe { libc::memchr(bytes.as_ptr().cast(), 0, bytes.len()) };
+    if nul.is_null() {
+        bytes.len()
+    } else {
+        nul as usize - bytes.as_ptr() as usize
+    }
+}
+
+#[inline]
+pub fn windows_response_whitespace(byte: u8) -> bool {
+    matches!(byte, 0 | b' ' | b'\t' | b'\r' | b'\n')
+}
+
+#[inline]
+pub fn response_whitespace(byte: u8) -> bool {
+    // GNU/libiberty uses C `isspace`: horizontal/vertical tab, LF, FF, CR and
+    // space. Rust's `is_ascii_whitespace` deliberately omits vertical tab.
+    byte == b' ' || byte.wrapping_sub(b'\t') <= b'\r' - b'\t'
 }
 
 /// Native tokens use the same POSIX or Windows quotation rules as UTF-8
@@ -69,9 +88,9 @@ pub fn tokens(bytes: &[u8], windows: bool, gnu: bool) -> Result<Vec<String>> {
     let bytes = if gnu { &bytes[..nul_len(bytes)] } else { bytes };
     let whitespace = |b: u8| {
         if windows {
-            matches!(b, b' ' | b'\t' | b'\r' | b'\n' | 0)
+            windows_response_whitespace(b)
         } else {
-            b == b' ' || b.wrapping_sub(b'\t') <= b'\r' - b'\t'
+            response_whitespace(b)
         }
     };
     let mut tokens = Vec::new();

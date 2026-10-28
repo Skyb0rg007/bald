@@ -12,7 +12,7 @@ use bald_pe_section_plan::attributes as section_attributes;
 use bald_pe_security as security;
 use bald_pe_write_exports::ExportOptions;
 use bald_pe_write_headers::{HeaderInputs, write_headers};
-use bald_pe_write_plan::{LinkOutput, PeOptions};
+use bald_pe_write_plan::{ImageWriter, LinkOutput, PeOptions};
 use bald_pe_write_prepare::{PrepareOptions, SyntheticOptions, prepare_timed};
 
 /// Link without a PDB writer, writing images up to the given size, if a
@@ -37,9 +37,6 @@ pub fn link_with_pdb_output_timed<'a>(
 ) -> Result<LinkOutput> {
     link_output(objects, imports, opts, Some(timer), Some(writer), None)
 }
-
-/// Caller-owned destination for an immutable, completed PE image.
-pub type ImageWriter<'a> = dyn Fn(&[u8]) -> Result<()> + Sync + 'a;
 
 /// Write images up to `max_image_bytes` alongside PDB generation in this pool.
 /// Larger images are returned without writing; the caller writes them later.
@@ -100,8 +97,9 @@ fn link_output<'a>(
     );
     let prepare_options = PrepareOptions {
         reuse: opts.replan.as_deref(),
-        one_hop_alternates: opts.stdcall.msvc,
+        one_hop_alternates: !opts.gnu_ld,
         gnu_ld: opts.gnu_ld,
+        safe_seh: opts.safe_seh,
         duplicate_weak: opts.duplicate_weak,
         entry: &opts.entry,
         slotted: opts
@@ -117,6 +115,7 @@ fn link_output<'a>(
             print_symbol_order: opts.print_symbol_order.as_deref(),
         },
         discovery: bald_pe_section_discovery::DiscoveryOptions {
+            gnu_ld: opts.gnu_ld,
             guard_cf: opts.guard_cf,
             lld_link: opts.stdcall.msvc,
             mingw: !opts.stdcall.msvc || opts.stdcall.mingw,
@@ -190,7 +189,13 @@ fn link_output<'a>(
         >= 32 * 1024 * 1024;
     let (mut prepared, prepared_types) = if parallel_types {
         let (types, sections) = rayon::join(
-            || bald_pe_pdb::prepare_types(&type_sources, opts.type_server_dir.as_deref()),
+            || {
+                bald_pe_pdb::prepare_types_with_servers(
+                    &type_sources,
+                    opts.type_server_dir.as_deref(),
+                    &opts.type_server_inputs,
+                )
+            },
             || prepare_timed(objects, imports, prepare_options, &mut phase),
         );
         (sections?, Some(types?))

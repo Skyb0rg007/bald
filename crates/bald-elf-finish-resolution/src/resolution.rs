@@ -12,6 +12,7 @@ use rayon::prelude::*;
 #[derive(Clone, Copy)]
 pub struct ResolveOptions<'a> {
     pub shared: bool,
+    pub pic: bool,
     pub relocatable: bool,
     pub allocate_common: bool,
     pub archive_visibility: Option<&'a bald_elf_common_policy::ArchiveVisibility<'a>>,
@@ -35,6 +36,7 @@ pub struct ResolveOptions<'a> {
 
 #[derive(Clone, Copy)]
 pub struct GcOptions<'a> {
+    pub lld: bool,
     pub enabled: bool,
     pub entry: &'a [u8],
     pub keep_exported: bool,
@@ -153,7 +155,18 @@ pub fn run<'link>(
             .order_symbols()
             .map(|name| (name.as_bytes(), false, false)),
     );
-    let script_reads = resolve.script.map(script_reads).unwrap_or_default();
+    let mut script_reads = resolve.script.map(script_reads).unwrap_or_default();
+    if !script_reads.provides.is_empty() {
+        script_reads
+            .always
+            .extend(undefined.iter().map(|name| name.as_bytes()));
+        script_reads
+            .always
+            .extend(resolve.require_defined.iter().map(String::as_bytes));
+        if !resolve.symbols.ld_lld && !gc.entry.is_empty() {
+            script_reads.always.push(gc.entry);
+        }
+    }
     let finish =
         |mid: bald_resolve_shards::ResolveMid<'link>| -> Result<resolve_types::Resolution<'link>> {
             let rejected = resolve
@@ -170,6 +183,7 @@ pub fn run<'link>(
                     dsos,
                     shared: resolve.shared,
                     dynamic: resolve.synthetic.is_dynamic(),
+                    pic: resolve.pic,
                     relocatable: resolve.relocatable,
                     allocate_common: resolve.allocate_common,
                     defsyms: resolve.defsyms,
@@ -223,6 +237,7 @@ pub fn run<'link>(
                 &discarded,
                 phase1,
                 bald_resolve_shards::ResolvePolicy {
+                    relocatable: resolve.relocatable,
                     allow_multiple_def: resolve.allow_multiple_definitions,
                     lld_duplicates: resolve.lld_duplicates,
                     demangle: diagnostics.demangles(),
@@ -392,6 +407,17 @@ pub fn run<'link>(
             files,
             &discarded,
             &mut resolution,
+            resolve.symbols.ld_lld && resolve.shared && !resolve.relocatable,
+            resolve.no_undefined,
+            resolve.unresolved,
+        );
+    }
+    if let Some(script) = resolve.script {
+        bald_gc_start_stop::unbracket_script(
+            files,
+            &discarded,
+            &mut resolution,
+            script,
             resolve.symbols.ld_lld && resolve.shared && !resolve.relocatable,
             resolve.no_undefined,
             resolve.unresolved,
@@ -580,6 +606,7 @@ fn gc_inputs<'a, 'link>(
     dynamic_globals: &'a [Option<bald_input_types::GlobalId>],
 ) -> bald_gc_mark::GcInputs<'a, 'link> {
     bald_gc_mark::GcInputs {
+        lld: options.lld,
         files,
         resolution,
         discarded,

@@ -214,7 +214,7 @@ fn search_dirs(syslibroot: &[PathBuf], dirs: &[PathBuf]) -> Vec<PathBuf> {
 /// cputype, and the link's target still comes from the objects.
 pub fn macho_target_cputype(
     requested_arch: Option<&str>,
-    paths: &[(PathBuf, bool, bool)],
+    paths: &[(PathBuf, bool, bool, bool)],
 ) -> (i32, Option<i32>) {
     const HOST: i32 = if cfg!(target_arch = "aarch64") {
         macho::CPU_TYPE_ARM64
@@ -229,7 +229,7 @@ pub fn macho_target_cputype(
         // An -arch we do not model says nothing useful; keep looking.
         _ => {}
     }
-    for (p, _, _) in paths {
+    for (p, _, _, _) in paths {
         // 32 bytes: enough for a Mach-O header, and read only until the first
         // thin object answers — normally the very first input.
         let Ok(mut f) = std::fs::File::open(p) else {

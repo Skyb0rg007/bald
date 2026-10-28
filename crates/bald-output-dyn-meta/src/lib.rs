@@ -277,7 +277,7 @@ pub fn write_version_tables(out: &mut [u8], layout: VersionLayout<'_>) -> Result
                 let alast = ai + 1 == vn.auxes.len();
                 let aux = Vernaux {
                     vna_hash: requirement.hash,
-                    vna_flags: 0,
+                    vna_flags: requirement.flags,
                     vna_other: requirement.index,
                     vna_name: requirement.name.get(),
                     vna_next: if alast { 0 } else { 16 },

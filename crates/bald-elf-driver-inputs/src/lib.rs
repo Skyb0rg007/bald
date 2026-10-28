@@ -74,11 +74,13 @@ fn parse_just_symbols(path: &str, data: &[u8]) -> Result<Vec<JustSymbol>> {
         .map_err(|_| anyhow::anyhow!("--just-symbols {path}: bad section headers"))?;
     // A stripped executable still names its exports through .dynsym,
     // which is the only table it has left to offer.
-    let table = sections
+    let Some(table) = sections
         .iter()
         .find(|s| s.sh_type == SHT_SYMTAB)
         .or_else(|| sections.iter().find(|s| s.sh_type == SHT_DYNSYM))
-        .with_context(|| format!("--just-symbols {path}: no symbol table"))?;
+    else {
+        return Ok(Vec::new());
+    };
     if table.sh_entsize as usize != std::mem::size_of::<Sym>() {
         anyhow::bail!("--just-symbols {path}: bad symbol-table entry size");
     }

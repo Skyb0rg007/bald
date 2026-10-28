@@ -453,7 +453,7 @@ pub fn declared_phdrs(inputs: &DeclaredPhdrInputs<'_>) -> Result<(Vec<Phdr>, Vec
                 .map_or((0, 0), |(_, header)| {
                     (
                         header.p_vaddr.saturating_sub(header.p_offset) + start,
-                        header.p_paddr.saturating_sub(header.p_offset) + start,
+                        header.p_vaddr.saturating_sub(header.p_offset) + start,
                     )
                 })
         } else {

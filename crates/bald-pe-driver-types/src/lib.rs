@@ -1,6 +1,6 @@
 use bald_coff::CoffObject;
 use bald_coff_archive::ShortImport;
-use bald_pe_definition::ModuleDefinition;
+use bald_pe_definition_types::ModuleDefinition;
 use std::path::PathBuf;
 
 pub struct LoadedInputs<'link> {
@@ -12,6 +12,7 @@ pub struct LoadedInputs<'link> {
     pub datas: Vec<&'link [u8]>,
     pub thin_paths: Vec<PathBuf>,
     pub resource_paths: Vec<PathBuf>,
+    pub type_server_inputs: Vec<([u8; 16], PathBuf)>,
     pub module_definition: Option<ModuleDefinition>,
     pub explicit_exports: Vec<bald_pe_export_request::ExportRequest>,
     pub auto_import_names: Vec<Vec<u8>>,

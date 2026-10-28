@@ -41,7 +41,7 @@ fn emit(files: &[PathBuf], machine: u16) -> (Vec<u8>, Vec<String>) {
         &mut [],
         &opts,
         machine,
-        false,
+        (false, false),
         CacheRecorder::default(),
         &mut warnings,
     )
@@ -211,7 +211,7 @@ fn precompiled_resources_round_trip_and_leave_the_original_image() {
         &mut objects,
         &opts,
         0x8664,
-        false,
+        (false, false),
         CacheRecorder::default(),
         &mut Vec::new(),
     )

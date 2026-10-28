@@ -554,6 +554,9 @@ fn expand_shared_object<'link>(
         data,
         as_needed,
     )?;
+    if !context.lld() && dso.is_pie {
+        bail!("cannot use executable file '{path}' as input to a link");
+    }
     dso.copy_needed = copy_needed;
     (dso.rank, dso.grouped) = (rank, grouped);
     if let Some(native) = native {

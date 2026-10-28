@@ -172,9 +172,9 @@ impl<'a> RelocContext<'a> {
             .filter(|name| self.imports.names.contains(name))
     }
 
-    /// A nonzero symbol displacement may address a different split atom.
-    /// One within the symbol's own atom, its end included (see
-    /// `within_own_atom`), resolves through that atom.
+    /// Only content-split C strings resolve an offset through another piece.
+    /// A normal symbol displacement remains relative to its selected atom,
+    /// even when it points outside that atom or its original input section.
     #[inline]
     fn symbol_plus(&self, oi: ObjectId, symbol: Option<SymbolId>, addend: i64) -> Option<u64> {
         if addend == 0 {
@@ -190,11 +190,18 @@ impl<'a> RelocContext<'a> {
         }
         let value = sym.n_value.wrapping_add_signed(addend);
         let section = &object.sections[object.sym_sect[symbol_id.index()].index()];
-        if bald_macho_reloc_target::liveness::within_own_atom(section, value) {
+        if section.sect_type() != bald_macho_types::S_CSTRING_LITERALS
+            || bald_macho_reloc_target::liveness::within_own_atom(section, value)
+        {
             return None;
         }
-        self.sections
-            .addr_in_object(self.out_secs, self.placements, oi, value)
+        self.sections.addr_in_input_section(
+            self.out_secs,
+            self.placements,
+            oi,
+            value,
+            section.input_section,
+        )
     }
 }
 
@@ -278,6 +285,19 @@ pub fn apply_relocs_arm64(
             continue;
         }
 
+        if r.is_extern()
+            && dtrace(
+                out,
+                (out_base as i64 + r.r_address as i64) as usize,
+                obj,
+                r,
+                true,
+            )?
+        {
+            pending_addend = 0;
+            idx += 1;
+            continue;
+        }
         // ARM64_RELOC_SUBTRACTOR is a pair: (SUBTRACTOR from, UNSIGNED to).
         if rtype == ARM64_RELOC_SUBTRACTOR {
             let r2 = *relocs
@@ -306,7 +326,7 @@ pub fn apply_relocs_arm64(
         let external_symbol_id = r.is_extern().then(|| SymbolId::from_raw(r.symbolnum()));
         let import_name = external_symbol_id.and_then(|symbol| context.import_name(oi, symbol));
         let import_target = match (import_name, rtype) {
-            (Some(n), ARM64_RELOC_BRANCH26) => Some(imports.stub[&n]),
+            (Some(n), ARM64_RELOC_BRANCH26) if pending_addend == 0 => Some(imports.stub[&n]),
             (
                 Some(n),
                 ARM64_RELOC_GOT_LOAD_PAGE21
@@ -335,6 +355,7 @@ pub fn apply_relocs_arm64(
         // so it reaches whichever image's copy wins.
         let weak_stub_target = if !imports.weak_stub.is_empty()
             && rtype == ARM64_RELOC_BRANCH26
+            && pending_addend == 0
             && import_target.is_none()
             && let Some(symbol_id) = external_symbol_id
         {
@@ -559,6 +580,10 @@ pub fn apply_relocs_x86_64(
         let rtype = r.r_type();
         let field = (out_base as i64 + r.r_address as i64) as usize;
 
+        if r.is_extern() && dtrace(out, field, obj, r, false)? {
+            idx += 1;
+            continue;
+        }
         // SUBTRACTOR pair (SUBTRACTOR from, then UNSIGNED to): to - from.
         if rtype == X86_64_RELOC_SUBTRACTOR {
             let r2 = *relocs
@@ -576,8 +601,10 @@ pub fn apply_relocs_x86_64(
         got_extern(Arch::X86_64, obj, sec, r)?;
         let external_symbol_id = r.is_extern().then(|| SymbolId::from_raw(r.symbolnum()));
         let import_name = external_symbol_id.and_then(|symbol| context.import_name(oi, symbol));
+        let zero_branch_addend =
+            rtype != X86_64_RELOC_BRANCH || bald_binary_read::read_i32_le(out, field) == Some(0);
         let mut import_target = match (import_name, rtype) {
-            (Some(n), X86_64_RELOC_BRANCH) => Some(imports.stub[&n]),
+            (Some(n), X86_64_RELOC_BRANCH) if zero_branch_addend => Some(imports.stub[&n]),
             (Some(n), X86_64_RELOC_GOT_LOAD | X86_64_RELOC_GOT) => Some(imports.got[&n]),
             (Some(_), X86_64_RELOC_UNSIGNED) => {
                 idx += 1;
@@ -590,6 +617,7 @@ pub fn apply_relocs_x86_64(
         if import_target.is_none()
             && !imports.weak_stub.is_empty()
             && rtype == X86_64_RELOC_BRANCH
+            && zero_branch_addend
             && let Some(symbol_id) = external_symbol_id
         {
             import_target = imports
@@ -616,6 +644,11 @@ pub fn apply_relocs_x86_64(
             && matches!(rtype, X86_64_RELOC_GOT | X86_64_RELOC_GOT_LOAD)
         {
             import_target = context.slot(oi, symbol_id, false);
+        }
+        if rtype == X86_64_RELOC_TLV
+            && field.checked_sub(2).and_then(|opcode| out.get(opcode)) != Some(&0x8b)
+        {
+            bail!("{}: TLV reloc requires MOVQ instruction", obj.name);
         }
         // TLV reference resolves to the descriptor's __thread_ptrs slot.
         if rtype == X86_64_RELOC_TLV
@@ -761,6 +794,47 @@ fn subtractor_value(span: i128, addend: i128, width: usize, object: &str) -> Res
     i32::try_from(value)
         .map(i64::from)
         .map_err(|_| anyhow::anyhow!("{object}: SUBTRACTOR difference out of range"))
+}
+
+fn dtrace(
+    out: &mut [u8],
+    field: usize,
+    object: &MachoObject<'_>,
+    r: RelocationInfo,
+    arm: bool,
+) -> Result<bool> {
+    let name = object.sym_name(&object.symbols[r.symbolnum() as usize]);
+    if !name.starts_with(b"___dtrace_") {
+        return Ok(false);
+    }
+    let enabled = name.starts_with(b"___dtrace_isenabled$");
+    if (!enabled && !name.starts_with(b"___dtrace_probe$"))
+        || (arm && r.r_type() != ARM64_RELOC_BRANCH26)
+        || (!arm && r.r_type() != X86_64_RELOC_BRANCH)
+    {
+        bail!("{}: unsupported DTrace relocation", object.name);
+    }
+    if arm {
+        relocation_field32(out, field, &object.name)?.write_le(if enabled {
+            0xd2800000
+        } else {
+            0xd503201f
+        });
+    } else {
+        let start = field.checked_sub(1).context("DTrace call has no opcode")?;
+        let bytes = out
+            .get_mut(start..field + 4)
+            .context("DTrace call exceeds section")?;
+        if bytes[0] != 0xe8 {
+            bail!("{}: DTrace branch requires CALL", object.name);
+        }
+        bytes.copy_from_slice(if enabled {
+            &[0x33, 0xc0, 0x90, 0x90, 0x90]
+        } else {
+            &[0x90, 0x0f, 0x1f, 0x40, 0x00]
+        });
+    }
+    Ok(true)
 }
 
 #[cfg(test)]

@@ -84,6 +84,7 @@ pub struct Layout<'a> {
     pub emit_ctors: bool,
     pub wrappers: Vec<(u32, Vec<u8>)>,
     pub wrapper_ids: HashMap<Ref, u32>,
+    pub synthetic_wrapper_ids: HashMap<&'static str, u32>,
     pub emit_memory_init: bool,
     pub init_memory_id: u32,
     pub emit_data_relocs: bool,
@@ -124,6 +125,9 @@ pub fn prepare<'ctx, 'a>(mut input: Image<'ctx, 'a>) -> Result<(Image<'ctx, 'a>,
         table64,
         ref mut timer,
         tls_id,
+        tls_type,
+        void_type,
+        ref runtime_exports,
         ref type_maps,
         ref mut values,
         want_ctors,
@@ -136,6 +140,37 @@ pub fn prepare<'ctx, 'a>(mut input: Image<'ctx, 'a>) -> Result<(Image<'ctx, 'a>,
     // wasm-ld always defines __wasm_call_ctors, and keeps it without
     // garbage collection.
     let emit_ctors = want_ctors || !constructors.is_empty() || (!opts.gc && !opts.relocatable);
+    let initialize_imported_bss = opts.import_memory.is_some()
+        && !opts.emit_relocs
+        && features.contains_key("bulk-memory")
+        && (!commons.is_empty()
+            || data.iter().any(|&(oi, di)| {
+                let d = &objects[oi].data[di];
+                objects[oi].data_names[di].starts_with(".bss") && d.bytes.iter().all(|&b| b == 0)
+            }));
+    // As in wasm-ld, shared memory initializes its data once, when there is
+    // any; imported memory clears its BSS.
+    // With cooperative threading, it initializes the main thread's TLS.
+    let emit_memory_init = (opts.shared_memory && !(data.is_empty() && commons.is_empty()))
+        || initialize_imported_bss
+        || (opts.cooperative_threading && data.iter().any(|&(oi, di)| objects[oi].data[di].tls));
+    // As in current wasm-ld, __wasm_apply_data_relocs exists only when it
+    // applies a relocation: to PIC data (but TLS data under shared memory,
+    // which __wasm_init_tls relocates), or a dynamic data import stored in
+    // non-PIC data.
+    let emit_data_relocs = opts.apply_data_relocs()
+        && data.iter().any(|&(oi, di)| {
+            let d = &objects[oi].data[di];
+            objects[oi].relocs(d).iter().any(|rel| {
+                if opts.pic() {
+                    !(opts.multithreaded() && d.tls) && matches!(rel.kind, 2 | 5 | 16 | 19)
+                } else {
+                    !d.tls
+                        && matches!(rel.kind, 2 | 5 | 16 | 19)
+                        && dynamic_got.contains_key(&resolve((oi, rel.index())))
+                }
+            })
+        });
     let mut wrappers = Vec::new();
     let mut wrapper_ids = HashMap::new();
     if !want_ctors && (!constructors.is_empty() || dtors.is_some()) {
@@ -166,39 +201,51 @@ pub fn prepare<'ctx, 'a>(mut input: Image<'ctx, 'a>) -> Result<(Image<'ctx, 'a>,
             wrappers.push((ty, body));
         }
     }
-    let initialize_imported_bss = opts.import_memory.is_some()
-        && !opts.emit_relocs
-        && features.contains_key("bulk-memory")
-        && (!commons.is_empty()
-            || data.iter().any(|&(oi, di)| {
-                let d = &objects[oi].data[di];
-                objects[oi].data_names[di].starts_with(".bss") && d.bytes.iter().all(|&b| b == 0)
-            }));
-    // As in wasm-ld, shared memory initializes its data once, when there is
-    // any; imported memory clears its BSS.
-    // With cooperative threading, it initializes the main thread's TLS.
-    let emit_memory_init = (opts.shared_memory && !(data.is_empty() && commons.is_empty()))
-        || initialize_imported_bss
-        || (opts.cooperative_threading && data.iter().any(|&(oi, di)| objects[oi].data[di].tls));
-    let init_memory_id = ctors_id + u32::from(emit_ctors) + wrappers.len() as u32;
-    // As in current wasm-ld, __wasm_apply_data_relocs exists only when it
-    // applies a relocation: to PIC data (but TLS data under shared memory,
-    // which __wasm_init_tls relocates), or a dynamic data import stored in
-    // non-PIC data.
-    let emit_data_relocs = opts.apply_data_relocs()
-        && data.iter().any(|&(oi, di)| {
-            let d = &objects[oi].data[di];
-            objects[oi].relocs(d).iter().any(|rel| {
-                if opts.pic() {
-                    !(opts.multithreaded() && d.tls) && matches!(rel.kind, 2 | 5 | 16 | 19)
-                } else {
-                    !d.tls
-                        && matches!(rel.kind, 2 | 5 | 16 | 19)
-                        && dynamic_got.contains_key(&resolve((oi, rel.index())))
-                }
-            })
-        });
+    let command = !want_ctors && (!constructors.is_empty() || dtors.is_some());
+    let synthetic_tls = command && tls_id.is_some() && runtime_exports.contains("__wasm_init_tls");
+    let synthetic_data = command && emit_data_relocs;
+    let init_memory_id = ctors_id
+        + u32::from(emit_ctors)
+        + wrappers.len() as u32
+        + u32::from(synthetic_tls)
+        + u32::from(synthetic_data);
     let data_relocs_id = init_memory_id + u32::from(emit_memory_init);
+    let mut synthetic_wrapper_ids = HashMap::new();
+    for (name, target, ty, params) in [
+        (
+            "__wasm_init_tls",
+            tls_id.filter(|_| synthetic_tls),
+            tls_type,
+            1,
+        ),
+        (
+            "__wasm_apply_data_relocs",
+            synthetic_data.then_some(data_relocs_id),
+            void_type,
+            0,
+        ),
+    ] {
+        if let Some(target) = target {
+            let mut body = vec![0, 0x10];
+            uint(&mut body, ctors_id);
+            for parameter in 0..params {
+                body.push(0x20);
+                uint(&mut body, parameter);
+            }
+            body.push(0x10);
+            uint(&mut body, target);
+            if let Some(dtor) = dtors {
+                body.push(0x10);
+                uint(&mut body, values[&dtor].try_into()?);
+            }
+            body.push(0x0b);
+            synthetic_wrapper_ids.insert(
+                name,
+                ctors_id + u32::from(emit_ctors) + wrappers.len() as u32,
+            );
+            wrappers.push((ty, body));
+        }
+    }
     let global_relocs_id = data_relocs_id + u32::from(emit_data_relocs);
     // As in wasm-ld, table slots and GOT entries follow the first reference,
     // walking each object's functions and then its data segments.
@@ -357,9 +404,7 @@ pub fn prepare<'ctx, 'a>(mut input: Image<'ctx, 'a>) -> Result<(Image<'ctx, 'a>,
                         .tables
                         .iter()
                         .any(|t| t.name == bald_wasm_types::table_type::INDIRECT)
-                    || o.features
-                        .iter()
-                        .any(|(prefix, feature)| *prefix == b'+' && feature == "reference-types"),
+                    || o.symbols.iter().any(|s| s.kind == 5),
                 "object without reference-types conflicts with imported table: {}",
                 member(&o.name)
             );
@@ -447,6 +492,11 @@ pub fn prepare<'ctx, 'a>(mut input: Image<'ctx, 'a>) -> Result<(Image<'ctx, 'a>,
                 continue;
             }
             let size = custom_sizes.entry(custom.name.clone()).or_default();
+            if custom.name == "__llvm_covfun" {
+                *size = size
+                    .checked_next_multiple_of(8)
+                    .context("custom section overflow")?;
+            }
             custom_offsets.insert((oi, custom.section), *size);
             *size = size
                 .checked_add(custom.chunk.bytes.len().try_into()?)
@@ -468,6 +518,7 @@ pub fn prepare<'ctx, 'a>(mut input: Image<'ctx, 'a>) -> Result<(Image<'ctx, 'a>,
             emit_ctors,
             wrappers,
             wrapper_ids,
+            synthetic_wrapper_ids,
             emit_memory_init,
             init_memory_id,
             emit_data_relocs,

@@ -18,6 +18,7 @@ fn find_pe_default_library(
     dirs: &[PathBuf],
     recorder: bald_input_cache_state::CacheRecorder<'_>,
     overlay: Option<&bald_vfs_overlay::Overlay>,
+    mingw: bool,
 ) -> Result<(PathBuf, bool)> {
     let name = bald_input_file_name::restore(name);
     let name = name.as_ref();
@@ -51,7 +52,7 @@ fn find_pe_default_library(
             return Ok((candidate, true));
         }
     }
-    if !filename.contains(&b'/') && !filename.contains(&b'\\') {
+    if mingw && !filename.contains(&b'/') && !filename.contains(&b'\\') {
         let stem = path
             .file_stem()
             .unwrap_or(path.as_os_str())
@@ -170,6 +171,7 @@ struct ResolvedLibrary {
 
 #[derive(Default)]
 pub struct DefaultLibraryCache {
+    pub mingw: bool,
     overlay: Option<bald_vfs_overlay::Overlay>,
     loaded: FxHashSet<PathBuf>,
     loaded_names: FxHashSet<Vec<u8>>,
@@ -200,7 +202,7 @@ impl DefaultLibraryCache {
     ) -> Result<&ResolvedLibrary> {
         if !self.resolved.contains_key(name) {
             let (path, found) =
-                find_pe_default_library(name, dirs, recorder, self.overlay.as_ref())?;
+                find_pe_default_library(name, dirs, recorder, self.overlay.as_ref(), self.mingw)?;
             let key = pe_library_key(&path);
             let spelling = path.as_os_str().as_encoded_bytes().to_ascii_lowercase();
             self.resolved.insert(
@@ -362,5 +364,26 @@ impl Request<'_> {
             );
         }
         Ok(Some((library.path, self.source.to_owned())))
+    }
+}
+
+/// Retarget SDK paths once a regular command-line input supplies the machine.
+/// Only paths added by the SDK policy participate; user /LIBPATHs stay exact.
+pub fn retarget_sysroot(dirs: &mut [PathBuf], provisional: &[PathBuf], machine: u16) {
+    let (arch, legacy) = match machine {
+        0x14c => ("x86", ""),
+        0xaa64 => ("arm64", "arm64"),
+        _ => return,
+    };
+    for dir in dirs.iter_mut().filter(|dir| provisional.contains(dir)) {
+        let replacement = match dir.file_name().and_then(|name| name.to_str()) {
+            Some("x64") => arch,
+            Some("amd64") => legacy,
+            _ => continue,
+        };
+        dir.pop();
+        if !replacement.is_empty() {
+            dir.push(replacement);
+        }
     }
 }

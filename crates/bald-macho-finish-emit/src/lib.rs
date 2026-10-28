@@ -15,7 +15,7 @@ use bald_macho_linkedit::{LinkeditLayout, LinkeditPayload};
 use bald_macho_map::{MapInputs, render_map};
 use bald_macho_names::{NameId, NameTable, ObjectNames};
 use bald_macho_read::uuid_field;
-use bald_macho_types::{INDIRECT_SYMBOL_LOCAL, N_EXT, N_WEAK_DEF};
+use bald_macho_types::{INDIRECT_SYMBOL_LOCAL, N_EXT};
 use bald_macho_write::{BuiltSymtab, SymtabInputs, build_symtab};
 use bald_symbol_pattern::bytes::BytePattern;
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -544,7 +544,7 @@ fn emit_parts(
             FxHashMap::default()
         } else {
             (nlocal as usize..(nlocal + ndef) as usize)
-                .filter(|&at| nlists[at].n_type & N_EXT != 0 && nlists[at].n_desc & N_WEAK_DEF != 0)
+                .filter(|&at| nlists[at].n_type & N_EXT != 0)
                 .filter_map(|at| {
                     let start = nlists[at].n_strx as usize;
                     let length = strtab.get(start..)?.iter().position(|&byte| byte == 0)?;
@@ -920,6 +920,7 @@ pub fn data_in_code(
         }
     }
     entries.sort_unstable();
+    entries.dedup();
     (entries.iter())
         .flat_map(|&(offset, length, kind)| {
             let mut entry = [0u8; 8];

@@ -84,7 +84,13 @@ fn parse_with_diagnostics_inner<'arg, I: Iterator<Item = &'arg str>>(
                     .flatten()
                     .or_else(|| bald_args_gnu_defaults::program_emulation(program));
                 if let Some(name) = name {
-                    state.optimization.emulation = bald_args_values::check_emulation(&name)?;
+                    state.optimization.emulation =
+                        bald_args_values::check_emulation(&name)?.map(|arch| {
+                            bald_args_gnu_defaults::implicit_byte_order(
+                                arch,
+                                state.optimization.big_endian,
+                            )
+                        });
                     state.optimization.osabi = name.ends_with("_fbsd").then_some(9);
                     state.optimization.arm.bare_metal =
                         matches!(name.as_str(), "armelf" | "armelfb");
@@ -192,6 +198,21 @@ fn parse_options<'arg, I: Iterator<Item = &'arg str> + Clone>(
             state.macho.demangle = on;
             continue;
         }
+        if matches!(arg, "-soname" | "--soname" | "-h")
+            || arg.starts_with("-soname=")
+            || arg.starts_with("--soname=")
+        {
+            let name = match arg.split_once('=') {
+                Some((_, name)) => name,
+                None => bald_args_values::required_value(argv, arg)?,
+            };
+            if name.is_empty() && !lld {
+                diagnostics.warn(format_args!("SONAME must not be empty string; ignored"));
+            } else {
+                state.common.soname = (!name.is_empty()).then(|| name.to_owned());
+            }
+            continue;
+        }
         if bald_args_lto::handle(arg, argv, &mut state, pe_gnu)? {
             state.pe.lld_link |= arg.starts_with('/');
             continue;
@@ -213,11 +234,13 @@ fn parse_options<'arg, I: Iterator<Item = &'arg str> + Clone>(
             }
             continue;
         }
-        if slash::handle(original_arg, &mut state, diagnostics, &mut pe_flags)? {
+        if !lld && slash::handle(original_arg, &mut state, diagnostics, &mut pe_flags)? {
             continue;
         }
         if !arg.starts_with('-') {
-            slash::check_input(arg)?;
+            if !lld {
+                slash::check_input(arg)?;
+            }
             state.input.push_file(original_arg);
             continue;
         }
@@ -235,6 +258,34 @@ fn parse_options<'arg, I: Iterator<Item = &'arg str> + Clone>(
         let long = pe_gnu.then(|| bald_args_pe_gnu::long_option(arg)).flatten();
         let arg = long.as_deref().unwrap_or(arg);
         pe_flags.gnu_option(arg);
+        if lld
+            && !pe_gnu
+            && matches!(
+                arg.split('=').next().unwrap_or(arg),
+                "--dynamic-list-data"
+                    | "--dynamic-list-cpp-new"
+                    | "--copy-dt-needed-entries"
+                    | "--add-needed"
+                    | "--enable-linker-version"
+                    | "--ld-generated-unwind-info"
+                    | "--no-ld-generated-unwind-info"
+                    | "--reduce-memory-overheads"
+                    | "--no-warn-rwx-segments"
+                    | "--warn-rwx-segments"
+                    | "--no-error-rwx-segments"
+                    | "--error-execstack"
+                    | "--no-warn-execstack"
+                    | "--no-print-map-discarded"
+                    | "-Bgroup"
+                    | "--accept-unknown-input-arch"
+                    | "--warn-constructors"
+                    | "--require-defined"
+                    | "--fix-cortex-a53-835769"
+                    | "-Ur"
+            )
+        {
+            bail!("unknown argument: {original_arg}");
+        }
         match bald_args_parse_a::handle(
             diagnostics,
             arg,
@@ -397,6 +448,12 @@ fn finalize_state(diagnostics: &Diagnostics, state: &mut ParseState<'_>) -> Resu
         bail!("unknown --orphan-handling mode: discard");
     }
     state.finish_output_format()?;
+    if state.common.relocatable {
+        // A partial link cannot consume a shared library, even after -Bdynamic.
+        for input in &mut state.input.inputs {
+            input.link_static = true;
+        }
+    }
     // A replacing script controls .eh_frame_hdr placement, as in GNU ld.
     if !state.elf_layout.eh_frame_hdr_explicit
         && (state.optimization.oformat.is_some()
@@ -427,7 +484,10 @@ fn finalize_state(diagnostics: &Diagnostics, state: &mut ParseState<'_>) -> Resu
         let script = state.elf_dynamic.version_script.take().unwrap_or_default();
         state.elf_dynamic.version_script = Some(script.with_default_version(&name));
     }
-    if state.input.inputs.is_empty() && !(state.macho.filelist_given && state.macho.ld64_syntax) {
+    if state.input.inputs.is_empty()
+        && state.elf_link.just_symbols.is_empty()
+        && !(state.macho.filelist_given && state.macho.ld64_syntax)
+    {
         bail!("no input files");
     }
     if state.elf_link.inhibit_common && !state.common.shared {

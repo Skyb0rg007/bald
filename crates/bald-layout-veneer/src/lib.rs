@@ -445,7 +445,18 @@ fn plan_spaced(
         let section_index = sections.len();
         let stubs = stub_ends.iter().filter(|&&(o, _)| o == output);
         let end = (stubs.map(|&(_, end)| end)).fold(layout.inputs_end(files, output), u64::max);
-        let boundaries = BoundarySearch::new(layout, output, end, range);
+        let mut boundaries = BoundarySearch::new(layout, output, end, range);
+        if layout.outsecs[output].script_command.is_some() {
+            boundaries = boundaries.with_ends(layout.placements.iter().zip(files).flat_map(
+                |(placed, file)| {
+                    placed.iter().enumerate().filter_map(move |(i, p)| {
+                        (p.out_sec.output_section() == Some(output))
+                            .then(|| p.offset.checked_add(file.section_geometry(i).0))
+                            .flatten()
+                    })
+                },
+            ));
+        }
         // Calls below this offset belong to groups already placed.
         let mut lower = 0u64;
 

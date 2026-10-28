@@ -26,11 +26,12 @@ fn with_archive_origin<'link>(
 pub fn materialize_raw<'link>(
     storage: &'link LinkStorage,
     raw: Vec<RawInput<'link>>,
+    lld: bool,
 ) -> Result<Vec<LoadedFile<'link>>> {
     if raw.iter().any(|u| matches!(u, RawInput::Lto(_))) {
         return raw
             .into_par_iter()
-            .map(|unit| materialize_one(storage, unit))
+            .map(|unit| materialize_one(storage, unit, lld))
             .collect();
     }
     // Reserve up front: collecting into `Result<Vec<_>>` discards the size
@@ -38,7 +39,7 @@ pub fn materialize_raw<'link>(
     // up on the profile.
     let mut out = Vec::with_capacity(raw.len());
     for u in raw {
-        out.push(materialize_one(storage, u)?);
+        out.push(materialize_one(storage, u, lld)?);
     }
     Ok(out)
 }
@@ -46,6 +47,7 @@ pub fn materialize_raw<'link>(
 fn materialize_one<'link>(
     storage: &'link LinkStorage,
     raw: RawInput<'link>,
+    lld: bool,
 ) -> Result<LoadedFile<'link>> {
     match raw {
         RawInput::Object(obj) => Ok(LoadedFile::Eager(obj)),
@@ -58,6 +60,22 @@ fn materialize_one<'link>(
             let (name, data) = (u.name, u.data);
             if u.lazy {
                 if is_bitcode(data) {
+                    if !lld {
+                        // An unclaimed lazy member contributes no definitions,
+                        // exactly as GNU's plugin archive scan treats it.
+                        return Ok(LoadedFile::Lazy(storage.with_arena(|arena| unsafe {
+                            arena.boxed_borrowed(MemberUnit {
+                                has_deplibs: false,
+                                name,
+                                data,
+                                archive_name_len: u.archive_name_len,
+                                rank: u.rank,
+                                read_until: u.rank.into(),
+                                syms: &[],
+                                meta: &[],
+                            })
+                        })));
+                    }
                     bail!(
                         "{name}: LLVM bitcode (LTO) archive member, but no linker plugin \
                          claimed it. Pass -plugin <LLVMgold.so|liblto_plugin.so>, or \

@@ -27,7 +27,7 @@ pub fn value(
     if let Some(twin) = crate::kept_twin(obj, layout, job, symbol) {
         return Ok(twin.wrapping_add_signed(addend));
     }
-    Ok(tombstone(obj, section, layout.dead_reloc))
+    Ok(tombstone(obj, section, layout.dead_reloc, layout.lld))
 }
 
 /// The value ld writes for a non-allocated section's reference to a
@@ -37,11 +37,16 @@ pub fn value(
 /// instead, the last rule matching the section's name. A legacy
 /// `.zdebug_X` section is matched as the `.debug_X` it decompresses to.
 #[cold]
-pub fn tombstone(obj: &ObjectFile<'_>, section: usize, dead_reloc: &[(String, u64)]) -> u64 {
-    named_tombstone(obj.section_name(&obj.sections[section]), dead_reloc)
+pub fn tombstone(
+    obj: &ObjectFile<'_>,
+    section: usize,
+    dead_reloc: &[(String, u64)],
+    lld: bool,
+) -> u64 {
+    named_tombstone(obj.section_name(&obj.sections[section]), dead_reloc, lld)
 }
 
-fn named_tombstone(raw: &[u8], dead_reloc: &[(String, u64)]) -> u64 {
+fn named_tombstone(raw: &[u8], dead_reloc: &[(String, u64)], lld: bool) -> u64 {
     let renamed;
     let name = match raw.strip_prefix(b".zdebug_") {
         Some(suffix) => {
@@ -55,7 +60,13 @@ fn named_tombstone(raw: &[u8], dead_reloc: &[(String, u64)]) -> u64 {
         .rev()
         .find(|(pattern, _)| bald_symbol_pattern::matches_glob(pattern, name))
         .map_or_else(
-            || u64::from(matches!(name, b".debug_ranges" | b".debug_loc")),
+            || {
+                if lld && name == b".debug_names" {
+                    u64::MAX
+                } else {
+                    u64::from(matches!(name, b".debug_ranges" | b".debug_loc"))
+                }
+            },
             |&(_, value)| value,
         )
 }
@@ -96,13 +107,16 @@ mod tests {
 
     #[test]
     fn zdebug_sections_take_their_debug_tombstones() {
-        assert_eq!(named_tombstone(b".zdebug_ranges", &[]), 1);
-        assert_eq!(named_tombstone(b".zdebug_loc", &[]), 1);
-        assert_eq!(named_tombstone(b".zdebug_info", &[]), 0);
-        assert_eq!(named_tombstone(b".debug_ranges", &[]), 1);
+        assert_eq!(named_tombstone(b".zdebug_ranges", &[], true), 1);
+        assert_eq!(named_tombstone(b".zdebug_loc", &[], true), 1);
+        assert_eq!(named_tombstone(b".zdebug_info", &[], true), 0);
+        assert_eq!(named_tombstone(b".debug_ranges", &[], true), 1);
+        assert_eq!(named_tombstone(b".debug_names", &[], true), u64::MAX);
+        assert_eq!(named_tombstone(b".zdebug_names", &[], true), u64::MAX);
+        assert_eq!(named_tombstone(b".debug_names", &[], false), 0);
         let rules = [(".debug_*".to_owned(), 42)];
-        assert_eq!(named_tombstone(b".zdebug_info", &rules), 42);
-        assert_eq!(named_tombstone(b".zdebug_ranges", &rules), 42);
-        assert_eq!(named_tombstone(b".foo", &rules), 0);
+        assert_eq!(named_tombstone(b".zdebug_info", &rules, true), 42);
+        assert_eq!(named_tombstone(b".zdebug_ranges", &rules, true), 42);
+        assert_eq!(named_tombstone(b".foo", &rules, true), 0);
     }
 }

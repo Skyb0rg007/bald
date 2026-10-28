@@ -195,7 +195,7 @@ pub fn positional_snapshot(
     order: &[bald_layout_merge_types::OutputSectionId],
     options: SnapshotOptions<'_>,
 ) -> anyhow::Result<AddressSnapshot> {
-    use bald_layout_builtin_segments::{headers_apart, in_relro, is_ld_relro};
+    use bald_layout_builtin_segments::{headers_apart, is_ld_relro};
     use bald_layout_control::SeparateCode;
     use bald_layout_placement::{ehdr_size, phdr_size};
     let SnapshotOptions {
@@ -241,7 +241,7 @@ pub fn positional_snapshot(
             let section = &outsecs[*id];
             section.flags & bald_elf_types::SHF_ALLOC != 0
                 && section.size != 0
-                && in_relro(section, now)
+                && bald_layout_builtin_segments::in_relro_for(section, now, control.ld_lld)
         });
     let count = segments.len() as u64 + extra_phdrs - u64::from(relro_phdr)
         + u64::from(ordinary_relro)

@@ -30,13 +30,9 @@ pub(crate) fn collect(
         .par_iter()
         .enumerate()
         .map(|(object_index, object)| {
-            let mut roots: Vec<AtomId> = object
-                .sections
-                .iter()
-                .enumerate()
-                .filter(|(_, section)| is_root(section))
-                .map(|(section, _)| AtomId::from_indices_unchecked(object_index, section))
-                .collect();
+            let mut roots = Vec::new();
+            // 0: unnamed, 1: only losing weak definitions, 2: another definition.
+            let mut ownership = vec![0u8; object.sections.len()];
             let mut commons = Vec::new();
             let mut private_common = false;
             for (symbol_index, symbol) in object.symbols.iter().enumerate() {
@@ -59,6 +55,24 @@ pub(crate) fn collect(
                         )));
                     }
                     continue;
+                }
+                let section = object.sym_sect[symbol_index];
+                let atom = AtomId::from_indices_unchecked(object_index, section.index());
+                if let Some(owner) = ownership.get_mut(section.index()) {
+                    let name = object_names.get(InputSymbolId::from_indices_unchecked(
+                        object_index,
+                        symbol_index,
+                    ));
+                    let losing = symbol.is_ext()
+                        && symbol.is_weak_def()
+                        && definitions
+                            .get(name.index())
+                            .is_some_and(|selected| !selected.contains(&atom));
+                    if losing {
+                        *owner = (*owner).max(1);
+                    } else if symbol.is_ext() || !object.sym_name(symbol).starts_with(b"l") {
+                        *owner = 2;
+                    }
                 }
                 // ld64 and ld64.lld keep a global marked referenced
                 // dynamically as they keep a no_dead_strip one.
@@ -93,6 +107,14 @@ pub(crate) fn collect(
                     ));
                 }
             }
+            roots.extend(
+                object
+                    .sections
+                    .iter()
+                    .enumerate()
+                    .filter(|(index, section)| ownership[*index] != 1 && is_root(section))
+                    .map(|(section, _)| AtomId::from_indices_unchecked(object_index, section)),
+            );
             (roots, commons, private_common)
         })
         .collect();

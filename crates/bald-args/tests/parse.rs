@@ -396,8 +396,8 @@ fn bstatic_bdynamic_is_positional() {
     assert!(a.common.inputs[0].link_static); // -lfoo inside -Bstatic
     assert!(!a.common.inputs[1].link_static); // -lc after -Bdynamic
     assert!(!a.common.inputs[2].link_static); // -ldl still dynamic
-    // -Bstatic is positional, NOT the global -static: a .so must still link.
-    assert!(!a.elf.linking.static_mode);
+    // Before the first input GNU also chooses static output, like -static.
+    assert!(a.elf.linking.static_mode);
     // -dn/-dy are the classic aliases.
     let b = ok(&["-dn", "-lx", "-dy", "-ly"]);
     assert!(b.common.inputs[0].link_static);
@@ -1646,12 +1646,12 @@ fn empty_macho_filelists_still_count_as_explicit_inputs() {
 fn late_libraries_inherit_final_search_mode_separately_from_static_output() {
     for (flags, explicit_static, late_static) in [
         (vec!["a.o", "-Bstatic"], false, true),
-        (vec!["-Bstatic", "a.o", "-Bdynamic"], false, false),
+        (vec!["-Bstatic", "a.o", "-Bdynamic"], true, false),
         (vec!["-static", "a.o", "-Bdynamic"], true, false),
         (vec!["-static", "-Bdynamic", "a.o", "-Bstatic"], true, true),
         (
             vec!["--push-state", "-Bstatic", "a.o", "--pop-state"],
-            false,
+            true,
             false,
         ),
     ] {

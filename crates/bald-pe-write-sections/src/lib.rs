@@ -28,12 +28,23 @@ pub fn plan_with_security_timed<'a>(
         };
     phase("pe-comdat-info");
     let mut warnings = Vec::new();
-    let mut comdat_kept = select_comdats(
-        objects,
-        &comdat_info,
-        discovery.mingw,
-        discovery.force_multiple.then_some(&mut warnings),
-    )?;
+    let mut gnu_warnings = Vec::new();
+    let mut comdat_kept = if discovery.gnu_ld {
+        bald_pe_comdat::select_comdats_gnu(
+            objects,
+            &comdat_info,
+            discovery.force_multiple.then_some(&mut warnings),
+            &mut gnu_warnings,
+        )?
+    } else {
+        select_comdats(
+            objects,
+            &comdat_info,
+            discovery.mingw,
+            discovery.force_multiple.then_some(&mut warnings),
+        )?
+    };
+    warnings.extend(gnu_warnings);
     phase("pe-comdat-select");
     // What selection kept, to tell collected COMDATs from rejected ones.
     let selected = gc.is_some().then(|| comdat_kept.clone());

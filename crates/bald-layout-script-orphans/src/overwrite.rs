@@ -294,6 +294,12 @@ fn rank(section: &OutputSection, z: ZRelro) -> u32 {
         let name = section.name.as_ref();
         let relro = !z.norelro
             && (section.flags & SHF_TLS != 0
+                || matches!(
+                    section.sh_type,
+                    bald_elf_types::SHT_INIT_ARRAY
+                        | bald_elf_types::SHT_FINI_ARRAY
+                        | bald_elf_types::SHT_PREINIT_ARRAY
+                )
                 || z.now && name == b".got.plt"
                 || matches!(
                     name,
@@ -308,9 +314,9 @@ fn rank(section: &OutputSection, z: ZRelro) -> u32 {
                         | b".fini_array"
                         | b".init_array"
                         | b".preinit_array"
-                )
-                || name.starts_with(b".data.rel.ro")
-                || name.starts_with(b".bss.rel.ro"));
+                        | b".data.rel.ro"
+                        | b".bss.rel.ro"
+                ));
         if !relro {
             rank |= 1 << 8;
         }

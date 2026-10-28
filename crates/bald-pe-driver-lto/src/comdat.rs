@@ -11,6 +11,7 @@ pub struct Selection {
     pub native: FxHashMap<usize, VecDeque<Vec<Option<bool>>>>,
     /// A GNU-style (MinGW) link: see `select_comdats`.
     pub mingw: bool,
+    pub gnu_ld: bool,
     /// `/FORCE:MULTIPLE` or `--allow-multiple-definition`: a duplicate
     /// COMDAT keeps its first copy.
     pub force_multiple: bool,
@@ -41,7 +42,13 @@ impl Selection {
             .collect::<Result<Vec<_>>>()?;
         self.duplicates.clear();
         let force = self.force_multiple.then_some(&mut self.duplicates);
-        let kept = select_comdats(&objects, &roles, self.mingw, force)?;
+        let mut warnings = Vec::new();
+        let kept = if self.gnu_ld {
+            bald_pe_comdat::select_comdats_gnu(&objects, &roles, force, &mut warnings)?
+        } else {
+            select_comdats(&objects, &roles, self.mingw, force)?
+        };
+        self.duplicates.extend(warnings);
         self.native.clear();
         for (i, object) in native.iter().enumerate() {
             self.native

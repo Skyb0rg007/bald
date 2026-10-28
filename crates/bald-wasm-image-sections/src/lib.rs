@@ -21,6 +21,7 @@ pub struct Input<'ctx, 'a> {
     pub live_globals: &'ctx [(usize, usize)],
     pub code_offsets: &'ctx bald_wasm_compress::compress::locations::Locations,
     pub exports: BTreeMap<String, (usize, usize)>,
+    pub synthetic_wrapper_ids: &'ctx hashbrown::HashMap<&'static str, u32>,
     pub wrapper_ids: &'ctx hashbrown::HashMap<Ref, u32>,
     pub global_imports: &'ctx Vec<bald_wasm_object::object::Import<'a>>,
     pub want_ctors: bool,
@@ -60,6 +61,7 @@ pub fn emit(input: Input<'_, '_>) -> Result<usize> {
         code_offsets,
         exports,
         wrapper_ids,
+        synthetic_wrapper_ids,
         global_imports,
         want_ctors,
         ctors_id,
@@ -261,6 +263,10 @@ pub fn emit(input: Input<'_, '_>) -> Result<usize> {
                 } else {
                     value
                 };
+                ensure!(
+                    memory64 || u32::try_from(value).is_ok(),
+                    "export {name} address does not fit wasm32"
+                );
                 pointer(&mut init, value, memory64);
                 globals.push((u32::from(pointer_type), init));
                 export_rows.push((name, 3, id));
@@ -277,6 +283,11 @@ pub fn emit(input: Input<'_, '_>) -> Result<usize> {
                 !export_ranks.contains_key(name) && opts.export_memory.as_deref() != Some(name),
                 "conflicting export name: {name}"
             );
+            let index = if kind == 0 {
+                synthetic_wrapper_ids.get(name).copied().unwrap_or(index)
+            } else {
+                index
+            };
             rows.push((name.into(), kind, index));
             Ok(())
         };
@@ -354,6 +365,14 @@ pub fn emit(input: Input<'_, '_>) -> Result<usize> {
                 continue;
             }
             (3, global_imports.len() as u32 + id)
+        };
+        let index = if kind == 0 {
+            synthetic_wrapper_ids
+                .get(name.as_str())
+                .copied()
+                .unwrap_or(index)
+        } else {
+            index
         };
         export_rows.push((name, kind, index));
     }

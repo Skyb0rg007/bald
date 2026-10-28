@@ -240,13 +240,6 @@ pub fn run<'ctx, 'a>(input: ImportsInputs<'ctx, 'a>) -> Result<Imports<'a>> {
             });
         }
     }
-    if opts.pic() && memory64 && !table64 {
-        global_imports.push(Import {
-            module: "env",
-            name: "__table_base32",
-            ty: 0x7f,
-        });
-    }
     // Shared and PIE links import what the loader can provide, but like
     // wasm-ld 19+ they only accept an undefined symbol under the same
     // policies as any other link, or under --unresolved-symbols=import-dynamic.
@@ -781,44 +774,50 @@ pub fn run<'ctx, 'a>(input: ImportsInputs<'ctx, 'a>) -> Result<Imports<'a>> {
                     r,
                 )?;
             }
-            let index = global_imports.len() as u32;
-            global_imports.push(Import {
-                module: if s.kind == 0 { "GOT.func" } else { "GOT.mem" },
-                name: s.name,
-                ty: 0x100 | u32::from(pointer_type),
-            });
+            let module = if s.kind == 0 { "GOT.func" } else { "GOT.mem" };
+            let index = *global_import_ids
+                .entry((module, s.name))
+                .or_insert_with(|| {
+                    global_imports.push(Import {
+                        module,
+                        name: s.name,
+                        ty: 0x100 | u32::from(pointer_type),
+                    });
+                    global_imports.len() as u32 - 1
+                });
             dynamic_got.insert(r, index);
         }
     }
-    // As in wasm-ld, non-PIC output takes a dynamically imported function's
-    // address from a GOT.func import, which __wasm_apply_data_relocs stores
-    // in data; code cannot take it without -fPIC (checked above).
+    // Static import-dynamic output uses the loader's table indices in code
+    // and every initializer, including per-thread TLS initializers.
     if opts.import_dynamic && !opts.pic() {
-        let imported = |r: (usize, usize)| {
-            let s = &objects[r.0].symbols[r.1];
-            s.kind == 0 && s.undefined() && values.get(&r).is_some()
-        };
-        let mut imported_addresses = BTreeSet::new();
-        for (oi, di) in live_data.iter() {
-            let d = &objects[oi].data[di];
-            for rel in objects[oi].relocs(d) {
+        for (oi, chunk) in live_code
+            .iter()
+            .map(|(oi, ci)| (oi, &objects[oi].code[ci]))
+            .chain(live_data.iter().map(|(oi, di)| (oi, &objects[oi].data[di])))
+        {
+            for rel in objects[oi].relocs(chunk) {
                 let r = resolve((oi, rel.index()));
-                if !d.tls
-                    && matches!(rel.kind, 2 | 19)
-                    && imported(r)
-                    && !dynamic_got.contains_key(&r)
+                let s = &objects[r.0].symbols[r.1];
+                if s.kind != 0
+                    || !s.undefined()
+                    || values.get(&r).is_none()
+                    || !matches!(rel.kind, 2 | 7 | 13 | 19)
                 {
-                    imported_addresses.insert(r);
+                    continue;
                 }
+                let index = *global_import_ids
+                    .entry(("GOT.func", s.name))
+                    .or_insert_with(|| {
+                        global_imports.push(Import {
+                            module: "GOT.func",
+                            name: s.name,
+                            ty: 0x100 | u32::from(pointer_type),
+                        });
+                        global_imports.len() as u32 - 1
+                    });
+                dynamic_got.insert(r, index);
             }
-        }
-        for r in imported_addresses {
-            dynamic_got.insert(r, global_imports.len() as u32);
-            global_imports.push(Import {
-                module: "GOT.func",
-                name: objects[r.0].symbols[r.1].name,
-                ty: 0x100 | u32::from(pointer_type),
-            });
         }
     }
     // An export can name the non-PIC stack pointer even when no code uses

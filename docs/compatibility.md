@@ -2033,7 +2033,8 @@ ones, from COFF objects, import libraries and static archives.
   shapes only GNU ld's long-format import members; Bald's short ones leave
   the lookup and address lists to the client's linker, so it changes
   nothing.
-  `--enable-long-section-names` is GNU ld's default for images, and
+  GNU ld defaults to long section names only when debug sections survive.
+  `--enable-long-section-names` forces them, and
   `--disable-long-section-names` leaves each section header the first 8
   bytes of its name and writes no long name, debug sections' included, as
   GNU ld does. `--warn-duplicate-exports` warns of each export merged with

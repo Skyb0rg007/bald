@@ -164,6 +164,7 @@ pub struct Requirements {
 }
 
 pub struct RequirementInputs<'a, 'link> {
+    pub lld: bool,
     pub needed_names: &'a [DynStringOffset],
     pub dynsyms: &'a [GlobalId],
     pub verdefs: &'a [VerDef],
@@ -267,7 +268,7 @@ pub fn build_requirements<'link>(
     // Verdef and verneed share one index space. Named definitions occupy the
     // first indices after the base version.
     let mut next_version = 2 + named_definition_count as u16;
-    for &provided in &provided {
+    for (&provided, &global) in provided.iter().zip(inputs.dynsyms) {
         let version = match provided {
             Ok((dso, name)) => intern_requirement(
                 dynstr,
@@ -276,6 +277,7 @@ pub fn build_requirements<'link>(
                 &mut next_version,
                 dso,
                 name,
+                inputs.lld && resolution.globals[global.index()].strong_ref.is_none(),
             ),
             Err(version) => version,
         };
@@ -290,6 +292,7 @@ pub fn build_requirements<'link>(
                 &mut next_version,
                 dso,
                 name,
+                false,
             ),
             None => VER_NDX_GLOBAL,
         });
@@ -304,6 +307,7 @@ pub fn build_requirements<'link>(
             &mut next_version,
             dso,
             RELR_VERSION,
+            false,
         );
     }
     // Like RELR's, the mark-plt requirement has no versym entry.
@@ -315,6 +319,7 @@ pub fn build_requirements<'link>(
             &mut next_version,
             libc,
             b"GLIBC_2.36",
+            false,
         );
     }
     let mut verneeds = Vec::new();
@@ -415,22 +420,30 @@ fn validate_version_count(next_index: usize) -> Result<()> {
 fn intern_requirement<'link>(
     dynstr: &mut Vec<u8>,
     per_dso: &mut FxHashMap<DsoId, Vec<VersionRequirement>>,
-    seen: &mut FxHashMap<(DsoId, &'link [u8]), u16>,
+    seen: &mut FxHashMap<(DsoId, &'link [u8]), (u16, usize)>,
     next_version: &mut u16,
     dso: DsoId,
     name: &'link [u8],
+    weak: bool,
 ) -> u16 {
-    *seen.entry((dso, name)).or_insert_with(|| {
-        let index = *next_version;
-        *next_version += 1;
-        let name_off = append_string(dynstr, name);
-        per_dso.entry(dso).or_default().push(VersionRequirement {
-            hash: elf_hash(name),
-            index,
-            name: name_off,
-        });
-        index
-    })
+    if let Some(&(index, offset)) = seen.get(&(dso, name)) {
+        if !weak {
+            per_dso.get_mut(&dso).unwrap()[offset].flags = 0;
+        }
+        return index;
+    }
+    let index = *next_version;
+    *next_version += 1;
+    let name_off = append_string(dynstr, name);
+    let auxes = per_dso.entry(dso).or_default();
+    seen.insert((dso, name), (index, auxes.len()));
+    auxes.push(VersionRequirement {
+        hash: elf_hash(name),
+        index,
+        flags: if weak { 2 } else { 0 },
+        name: name_off,
+    });
+    index
 }
 
 #[cfg(test)]

@@ -1,9 +1,8 @@
-//! Process argument loading and GNU response-file expansion.
-
 use anyhow::{Context, Result, bail};
 use bald_error::{ErrorKind, ResultExt as _};
 #[cfg(test)]
 use bald_response_bytes::decode as decode_response;
+use bald_response_bytes::{nul_len, response_whitespace, windows_response_whitespace};
 
 /// Enough nesting for generated build-system response trees while keeping a
 /// self-reference or mutual cycle far from exhausting the process stack.
@@ -63,6 +62,8 @@ enum Program {
     Environment(std::ffi::OsString),
 }
 
+type PrefixHook = fn(Option<&str>) -> Result<()>;
+
 /// Owned command-line and response-file storage.
 ///
 /// Arguments are represented as ranges into a handful of whole-file buffers,
@@ -108,10 +109,14 @@ impl Arguments {
     /// Read the process command line and recursively expand GNU `@file`
     /// arguments. All I/O and syntax failures are returned to the caller.
     pub fn load() -> bald_error::Result<Self> {
-        Self::load_inner().with_kind(ErrorKind::InvalidInvocation)
+        Self::load_inner(None).with_kind(ErrorKind::InvalidInvocation)
     }
 
-    fn load_inner() -> Result<Self> {
+    /// Run a prefix mode before any response-file I/O, reusing raw argv storage.
+    pub fn load_with_prefix(hook: PrefixHook) -> bald_error::Result<Self> {
+        Self::load_inner(Some(hook)).with_kind(ErrorKind::InvalidInvocation)
+    }
+    fn load_inner(hook: Option<PrefixHook>) -> Result<Self> {
         let mut arguments = Self::default();
         #[cfg(target_os = "linux")]
         let mut unexpanded = match std::fs::read("/proc/self/cmdline") {
@@ -120,11 +125,17 @@ impl Arguments {
         };
         #[cfg(not(target_os = "linux"))]
         let mut unexpanded = arguments.push_environment_args()?;
+        if let Some(hook) = hook {
+            hook(unexpanded.first().map(|&span| arguments.text(span)))?;
+        }
+        if unexpanded
+            .first()
+            .is_some_and(|&span| matches!(arguments.text(span), "-run" | "--run"))
+        {
+            arguments.expanded = unexpanded;
+            return Ok(arguments);
+        }
         let explicit_flavor = arguments.take_flavor(&mut unexpanded);
-        // lld-link's flavour reads response files with Windows quoting, as
-        // lld does: chosen by the program name (`lld-link`, `link.exe`), or
-        // by an lld-link output option on the command line or, failing
-        // those, in a response file (see `expand_response`).
         let program_is_link = arguments
             .program()
             .and_then(|program| std::path::Path::new(program).file_stem())
@@ -606,16 +617,6 @@ pub fn names_lld_link_output(text: &[u8]) -> bool {
         && (text[..5].eq_ignore_ascii_case(b"/out:") || text[..5].eq_ignore_ascii_case(b"-out:"))
 }
 
-fn nul_len(bytes: &[u8]) -> usize {
-    // SAFETY: memchr reads only the supplied slice, and its result is within it.
-    let nul = unsafe { libc::memchr(bytes.as_ptr().cast(), 0, bytes.len()) };
-    if nul.is_null() {
-        bytes.len()
-    } else {
-        nul as usize - bytes.as_ptr() as usize
-    }
-}
-
 fn nul_separated_spans(buffer: usize, bytes: &[u8]) -> Vec<Span> {
     // A compiler-driver invocation nearly always crosses Vec's first
     // four-element growth boundary (argv[0], inputs/response, and `-o out`).
@@ -634,18 +635,6 @@ fn nul_separated_spans(buffer: usize, bytes: &[u8]) -> Vec<Span> {
         spans.push(Span::buffer(buffer, start, bytes.len()));
     }
     spans
-}
-
-#[inline]
-fn windows_response_whitespace(byte: u8) -> bool {
-    matches!(byte, 0 | b' ' | b'\t' | b'\r' | b'\n')
-}
-
-#[inline]
-fn response_whitespace(byte: u8) -> bool {
-    // GNU/libiberty uses C `isspace`: horizontal/vertical tab, LF, FF, CR and
-    // space. Rust's `is_ascii_whitespace` deliberately omits vertical tab.
-    byte == b' ' || byte.wrapping_sub(b'\t') <= b'\r' - b'\t'
 }
 
 #[cfg(test)]

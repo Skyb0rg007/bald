@@ -25,6 +25,7 @@ pub(super) struct AliasTables<'a> {
 
 #[derive(Clone, Copy)]
 pub(super) struct AliasPolicy<'a> {
+    pub lld: bool,
     pub hash_style: HashStyle,
     pub cache_hashes: bool,
     pub retained_dsos: &'a [DsoId],
@@ -60,7 +61,7 @@ pub(super) fn build_copy_aliases<'link>(
     // discovery needs neither a second address index nor copies of DsoSym.
     #[derive(Default)]
     struct AddressAliases<'link> {
-        copied_names: Vec<&'link [u8]>,
+        copied_names: Vec<(&'link [u8], Option<&'link [u8]>)>,
         records: Vec<AliasRecord<'link>>,
         led: bool,
     }
@@ -94,7 +95,9 @@ pub(super) fn build_copy_aliases<'link>(
             .entry(original.value)
             .or_default();
         // A displaced COMMON's name is still copied, so no group exports it.
-        address.copied_names.push(split_symver(global.name).0);
+        address
+            .copied_names
+            .push((split_symver(global.name).0, original.version));
         if !address.led && !policy.displaced.contains(&copy.global) {
             address.led = true;
             sources.push((copy_index, dso, global.name, original.value));
@@ -114,7 +117,8 @@ pub(super) fn build_copy_aliases<'link>(
                 && !symbol.protected
                 && let Some(aliases) = addresses.get_mut(&symbol.value)
                 && !is_version_lookup_key(name, symbol.version)
-                && !aliases.copied_names.contains(&name)
+                && !aliases.copied_names.iter().any(|&(copied, version)|
+                    copied == name && (!policy.lld || version == symbol.version))
                 {
                     aliases.records.push((
                         name,

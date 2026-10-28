@@ -1,5 +1,5 @@
 use anyhow::{Context, Result, ensure};
-use bald_wasm_binary::binary::{blob, name, pointer, section, uint};
+use bald_wasm_binary::binary::{blob, name, pointer, section, uint, uint_len};
 use bald_wasm_object::object::{Object, Reloc};
 use bald_wasm_partial_patch::Patcher;
 use bald_wasm_partial_types::Plan;
@@ -47,7 +47,7 @@ pub fn emit(
     opts: &bald_wasm_options::Options,
     objects: &[Object<'_>],
     active: &[bool],
-    roots: &[String],
+    _roots: &[String],
     plan: Plan<'_, '_>,
 ) -> Result<Vec<u8>> {
     let Plan {
@@ -86,7 +86,54 @@ pub fn emit(
         "relocatable output data exceeds 4 GiB"
     );
     let section_offsets = common::section_offsets(opts, &live);
+    let mut code_starts = HashMap::new();
+    let mut code_cursor = uint_len(functions.len() as u32) as u64;
+    for &(oi, ci) in &functions {
+        let size = code_locations[&(oi, ci)].address(objects[oi].code[ci].bytes.len() as i64)?;
+        code_cursor += uint_len(size.try_into()?) as u64;
+        code_starts.insert((oi, ci), code_cursor);
+        code_cursor += size;
+    }
+    let mut table_functions = Vec::new();
+    let mut table_seen = vec![
+        false;
+        if need_table {
+            counts[0] as usize + functions.len()
+        } else {
+            0
+        }
+    ];
+    if need_table {
+        for &(oi, object) in &live {
+            for chunk in object.code.iter().chain(&object.data) {
+                if chunk.discarded {
+                    continue;
+                }
+                for rel in object.relocs(chunk) {
+                    if matches!(rel.kind, 1 | 2 | 12 | 18 | 19 | 24)
+                        && let Some(&value) = values.get(&resolve((oi, rel.index())))
+                        && !std::mem::replace(
+                            table_seen
+                                .get_mut(value as usize)
+                                .context("invalid partial table target")?,
+                            true,
+                        )
+                    {
+                        table_functions.push(u64::from(value));
+                    }
+                }
+            }
+        }
+        for value in 0..counts[0] + functions.len() as u32 {
+            if !std::mem::replace(&mut table_seen[value as usize], true) {
+                table_functions.push(u64::from(value));
+            }
+        }
+    }
+    let table_indices = bald_wasm_values::values::TableIndices::new(&table_functions, 1);
     let patcher = Patcher {
+        table_indices: &table_indices,
+        code_starts: &code_starts,
         section_offsets: &section_offsets,
         replan: opts.replan.as_deref(),
         objects,
@@ -248,7 +295,10 @@ pub fn emit(
                     .position(|s| s.kind == 0 && s.index == *index)
             }
             .context("export missing symbol")?;
-            let value = values[&resolve((oi, si))];
+            if resolve((oi, si)) != (oi, si) {
+                continue;
+            }
+            let value = values[&(oi, si)];
             let label = if opts.wrap.is_empty() {
                 Cow::Borrowed(label.as_str())
             } else {
@@ -288,14 +338,20 @@ pub fn emit(
         if declaration {
             if need_table {
                 uint(&mut p, 0);
-                pointer(&mut p, 0, table64);
+                pointer(&mut p, 1, table64);
             } else {
                 uint(&mut p, 3);
                 p.push(0);
             }
             uint(&mut p, counts[0] + functions.len() as u32);
-            for i in 0..counts[0] + functions.len() as u32 {
-                uint(&mut p, i);
+            if need_table {
+                for &value in &table_functions {
+                    uint(&mut p, value.try_into()?);
+                }
+            } else {
+                for i in 0..counts[0] + functions.len() as u32 {
+                    uint(&mut p, i);
+                }
             }
         }
         out.section(9, &p);
@@ -491,15 +547,6 @@ pub fn emit(
     for &r in &refs {
         let s = &objects[r.0].symbols[r.1];
         let mut flags = s.flags | extra_flags[&r];
-        if roots
-            .iter()
-            .chain(&opts.export_if_defined)
-            .any(|n| export_name(opts, n) == output_name(opts, s.name))
-            || opts.export_all
-            || (opts.export_dynamic && flags & 4 == 0)
-        {
-            flags |= 0x20;
-        }
         if opts.undefined.iter().any(|name| name == s.name) {
             flags |= 0x80;
         }

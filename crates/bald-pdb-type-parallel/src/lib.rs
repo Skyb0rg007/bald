@@ -503,6 +503,14 @@ pub fn merge(
     output_dir: Option<&Path>,
     phase: &mut dyn FnMut(&str),
 ) -> Result<Option<Merged>> {
+    merge_with_servers(modules, output_dir, &[], phase)
+}
+pub fn merge_with_servers(
+    modules: &[crate::TypeSource<'_>],
+    output_dir: Option<&Path>,
+    inputs: &[([u8; 16], PathBuf)],
+    phase: &mut dyn FnMut(&str),
+) -> Result<Option<Merged>> {
     let mut sources = Vec::new();
     let mut module_sources = Vec::with_capacity(modules.len());
     let mut servers: FxHashMap<PathBuf, usize> = FxHashMap::default();
@@ -514,7 +522,7 @@ pub fn merge(
         }
         let source = if let Some(dependency) = Dependency::parse(module.types)? {
             let source = (|| -> Result<usize> {
-                let path = dependency.resolve(module.name, output_dir)?;
+                let path = dependency.resolve_with_inputs(module.name, output_dir, inputs)?;
                 if let Some(&index) = servers.get(&path) {
                     let Source {
                         input: Input::Server(server),

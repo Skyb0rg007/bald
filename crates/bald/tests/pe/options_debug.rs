@@ -606,7 +606,7 @@ fn pdb_and_codeview_identity_match() {
 
     let debug = readobj(&["--coff-debug-directory"], &exe);
     assert!(debug.contains("Type: CodeView"), "{debug}");
-    assert!(debug.contains(&pdb.display().to_string()), "{debug}");
+    assert!(debug.contains("PDBFileName: debug.pdb"), "{debug}");
 
     // Compare raw GUID bytes so textual GUID endianness cannot hide a mismatch.
     let image = fs::read(&exe).unwrap();

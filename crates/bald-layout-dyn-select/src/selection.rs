@@ -16,8 +16,6 @@ struct Demand {
     regular: bool,
     regular_diagnostic: bool,
     dso: bool,
-    // A tentative COMMON definition prefers a later real DSO definition,
-    // but remains a valid fallback if none appears.
     common: bool,
 }
 #[derive(Clone, Copy)]
@@ -155,8 +153,6 @@ fn collect_history_events<'link>(
     order: InputOrder<'_>,
     schedule: &mut RegularSchedule<'link>,
 ) {
-    // Final resolution forgets definitions and references displaced by a
-    // later winner. --as-needed still needs their original input positions.
     let mut historical_globals = FxHashSet::default();
     let mut prior_common_globals = FxHashSet::default();
     let mut after_reference = Vec::new();
@@ -653,7 +649,6 @@ fn forgive_naked_dso_demands(
         }
     }
 }
-
 fn check_unresolved(
     dsos: &[SharedObject],
     policy: UnresolvedPolicy,
@@ -682,7 +677,12 @@ fn check_unresolved(
                     && bound_indirectly(name)
                     && report_dso)
                 || (demand.common
-                    && bound_indirectly(name)
+                    && state.available_dsos.iter().any(|id| {
+                        let dso = &dsos[id.index()];
+                        dso.defs
+                            .get(*name)
+                            .is_some_and(|symbol| dso.displaces_common(symbol))
+                    })
                     && !defined_by(dsos, &state.used_dsos, name)
                     && report_dso))
                 .then_some(*name)

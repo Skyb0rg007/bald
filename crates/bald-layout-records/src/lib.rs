@@ -22,6 +22,31 @@ impl GnuProperty {
         }
     }
 
+    /// Encode the record into its class-aligned, zero-padded output slice.
+    pub fn encode_into(&self, out: &mut [u8], big: bool) {
+        out.fill(0);
+        let word = |value: u32| {
+            if big {
+                value.to_be_bytes()
+            } else {
+                value.to_le_bytes()
+            }
+        };
+        out[..4].copy_from_slice(&word(self.kind));
+        out[4..8].copy_from_slice(&word(self.size));
+        if self.size == 8 {
+            let (first, second) = if big {
+                (self.upper, self.value)
+            } else {
+                (self.value, self.upper)
+            };
+            out[8..12].copy_from_slice(&word(first));
+            out[12..16].copy_from_slice(&word(second));
+        } else if self.size != 0 {
+            out[8..12].copy_from_slice(&word(self.value));
+        }
+    }
+
     pub fn encoded_size(&self, elf32: bool) -> u64 {
         8 + u64::from(self.size).next_multiple_of(if elf32 { 4 } else { 8 })
     }
