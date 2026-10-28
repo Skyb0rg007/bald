@@ -89,8 +89,27 @@ impl HeaderPlanBuilder {
 
     #[inline(always)]
     pub fn push_known(&mut self, section: usize, offset: u64, exact: bool) {
-        self.count += 1;
+        self.push_span(
+            1,
+            Span {
+                section,
+                low: offset,
+                high: offset,
+            },
+            exact,
+            false,
+        );
+    }
+
+    /// Add a nonempty run for one output. Low/high are its first/last
+    /// coordinates; flag any non-increasing step within the run as unordered.
+    #[inline(always)]
+    pub fn push_span(&mut self, count: usize, incoming: Span, exact: bool, unordered: bool) {
+        debug_assert_ne!(count, 0);
+        self.count += count;
         self.exact |= exact;
+        self.unordered |= unordered;
+        let section = incoming.section;
         if self.spans.len() <= section {
             self.spans.resize_with(section + 1, || Span {
                 section: usize::MAX,
@@ -100,14 +119,10 @@ impl HeaderPlanBuilder {
         }
         let span = &mut self.spans[section];
         if span.section == usize::MAX {
-            *span = Span {
-                section,
-                low: offset,
-                high: offset,
-            };
+            *span = incoming;
         } else {
-            self.unordered |= offset <= span.high;
-            span.high = offset;
+            self.unordered |= incoming.low <= span.high;
+            span.high = incoming.high;
         }
     }
 
@@ -306,7 +321,7 @@ pub const fn input(records: usize, lld: bool) -> Input {
 
 #[cfg(test)]
 mod tests {
-    use super::{HeaderPlanBuilder, Location, Table, header_plan};
+    use super::{HeaderPlanBuilder, Location, Span, Table, header_plan};
 
     #[test]
     fn monotonic_sparse_stream_never_replays() {
@@ -450,6 +465,69 @@ mod tests {
             .finish_with(|_| panic!("omitted append replayed"))
             .unwrap();
         assert!(plan.table == Table::Omit);
+    }
+
+    #[test]
+    fn batched_runs_preserve_boundary_collisions_and_raw_counts() {
+        let mut plan = HeaderPlanBuilder::new();
+        plan.push_span(
+            3,
+            Span {
+                section: 2,
+                low: 1,
+                high: 5,
+            },
+            false,
+            false,
+        );
+        plan.push_span(
+            2,
+            Span {
+                section: 2,
+                low: 5,
+                high: 7,
+            },
+            true,
+            false,
+        );
+        let plan = plan
+            .finish_with(|replay| {
+                for offset in [1, 3, 5, 5, 7] {
+                    replay.push_known(2, offset);
+                }
+                Ok(())
+            })
+            .unwrap();
+        assert!(plan.table == Table::Unique);
+        assert_eq!(plan.count, 4);
+        assert!(plan.exact);
+        assert_eq!((plan.spans[2].low, plan.spans[2].high), (1, 7));
+    }
+
+    #[test]
+    fn internally_reordered_run_replays_its_actual_extrema() {
+        let mut plan = HeaderPlanBuilder::new();
+        plan.push_span(
+            3,
+            Span {
+                section: 1,
+                low: 4,
+                high: 6,
+            },
+            false,
+            true,
+        );
+        let plan = plan
+            .finish_with(|replay| {
+                for offset in [4, 9, 6] {
+                    replay.push_known(1, offset);
+                }
+                Ok(())
+            })
+            .unwrap();
+        assert!(plan.table == Table::All);
+        assert_eq!(plan.count, 3);
+        assert_eq!((plan.spans[1].low, plan.spans[1].high), (4, 9));
     }
 
     #[test]
