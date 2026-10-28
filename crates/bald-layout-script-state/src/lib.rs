@@ -18,11 +18,8 @@ use rustc_hash::FxHashMap;
 #[derive(Default)]
 pub struct EmptySections {
     pub next_section: Option<usize>,
-    /// Final raw traversal cursor, distinct from a data command's own address.
     pub memory_cursor: Option<u64>,
-    /// Always-made backend sections and their alignments, listed or absent.
     pub made: &'static [(&'static [u8], u64)],
-    /// Unemitted listed sections by name: measured (address, alignment).
     pub listed: FxHashMap<Vec<u8>, (u64, u64)>,
     pub load_addresses: FxHashMap<Vec<u8>, u64>,
 }
@@ -33,7 +30,6 @@ impl EmptySections {
             ..Self::default()
         }
     }
-    /// The always-made backend sections for the target.
     pub fn made(arch: bald_elf_types::Arch) -> &'static [(&'static [u8], u64)] {
         bald_script_symbol_types::snapshots::made_sections(arch)
     }
@@ -73,16 +69,13 @@ pub struct LayoutEnv<'a> {
     pub page: u64,
     pub empty: &'a EmptySections,
 }
-/// The symbols a script assigned: their values, and each one's section.
 #[derive(Clone, Copy)]
 pub struct ScriptSymbols<'a> {
     pub values: &'a FxHashMap<Vec<u8>, u64>,
     pub sections: &'a FxHashMap<Vec<u8>, SymbolSection>,
 }
-/// A symbol defined by the link, as the script sees it.
 #[derive(Clone, Copy)]
 pub enum ObjSym {
-    /// Absolute value.
     Abs(u64),
     Undefined(u64),
     /// Backend storage at an offset in a linker-created output section.
@@ -447,6 +440,14 @@ impl BaseEnv for LayoutEnv<'_> {
             // Always-made backend sections exist even when no optional section was retained.
             || self.empty.made_align(name).is_some()
     }
+    fn section_has_at(&self, name: &[u8]) -> bool {
+        self.sc
+            .output(name)
+            .is_some_and(|output| output.at.is_some())
+    }
+    fn section_vma_processed(&self, name: &[u8]) -> bool {
+        self.placed_section(name).is_some() || self.empty.listed.contains_key(name)
+    }
     fn section_lma(&self, name: &[u8]) -> Option<u64> {
         if self.relocatable && self.sc.lld {
             return self.section(name).map(|(address, _)| address);
@@ -539,7 +540,6 @@ pub struct ScriptLayoutInputs<'a> {
     pub headerless: bool,
     /// Interpreter/PT_PHDR or SIZEOF_HEADERS requests loaded headers when they fit.
     pub load_headers: bool,
-    /// [`EmptySections::made`] for the target.
     pub always_made: &'static [(&'static [u8], u64)],
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

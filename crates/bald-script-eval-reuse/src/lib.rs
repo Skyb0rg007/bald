@@ -130,6 +130,22 @@ impl Env for Trace<'_> {
             self.env.section_exists(name),
         )
     }
+    fn section_has_at(&self, name: &[u8]) -> bool {
+        self.read(
+            Query::SectionHasAt,
+            Some(name),
+            None,
+            self.env.section_has_at(name),
+        )
+    }
+    fn section_vma_processed(&self, name: &[u8]) -> bool {
+        self.read(
+            Query::SectionVmaProcessed,
+            Some(name),
+            None,
+            self.env.section_vma_processed(name),
+        )
+    }
     fn section_lma(&self, name: &[u8]) -> Option<u64> {
         self.read(
             Query::SectionLma,
@@ -325,3 +341,20 @@ fn validate(record: &Record, env: &dyn Env) -> bool {
 }
 #[cfg(test)]
 mod tests;
+
+/// GNU dot assignments have a distinct VMA-processing phase. Other values
+/// retain the ordinary dependency-traced expression reuse path.
+#[inline]
+pub fn eval_assignment(
+    e: &Expr,
+    env: &dyn Env,
+    section: Option<&SectionRef>,
+    reuse: Option<&bald_relink_reuse::Session>,
+    dot: bool,
+) -> bald_error::Result<(u64, SymbolSection)> {
+    if dot && !env.lld() {
+        bald_script_expr::eval::eval_dot(e, env, section)
+    } else {
+        eval_in_section(e, env, section, reuse)
+    }
+}

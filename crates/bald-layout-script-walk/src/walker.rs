@@ -9,14 +9,14 @@ use bald_layout_script_body_index::BodyAssignment;
 use bald_layout_script_defaults::provide;
 use bald_layout_script_order::events::events;
 use bald_layout_script_output::{is_tbss, pass};
-use bald_layout_script_regions::RegionChecks;
+use bald_layout_script_regions::{RegionChecks, needs_region};
 use bald_layout_script_state::{
     EmptySections, Event, LayoutEnv, PassInputs, PassResult, Replayed, declared_region,
     layout_regions, region_index,
 };
 use bald_layout_script_types::{LoadTracking, ReplayOut, ScriptItem, ScriptSecPlan, region_slot};
 use bald_script_env::SectionRef;
-use bald_script_eval_reuse::eval_in_section;
+use bald_script_eval_reuse::eval_assignment;
 use bald_script_expr::{AssignId, Expr, eval::SymbolSection};
 use bald_script_sections::{Command, SecCommand};
 use bald_script_symbol_types::offsets::{DotSections, capture, dot_in};
@@ -534,15 +534,7 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
         Ok((declared_align, vma_region, self.dot.wrapping_sub(unaligned)))
     }
     fn needs_region(&self, section: usize) -> bool {
-        let output = &self.outsecs[section];
-        let kept = output.size != 0
-            || bald_layout_script_types::output_description(self.inputs.layout.sections, output)
-                .is_some_and(|d| d.body.iter().any(|c| !matches!(c, SecCommand::Input(_))));
-        !self.inputs.relocatable
-            && !self.regions.is_empty()
-            && output.flags & SHF_ALLOC != 0
-            && !is_tbss(output)
-            && kept
+        needs_region(self.inputs, &self.regions, &self.outsecs[section])
     }
     fn orphan_region(&self, section: usize, implicit: Option<usize>) -> Result<Option<usize>> {
         bald_layout_script_regions::orphan_region(
@@ -597,14 +589,16 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
                     page: inputs.layout.page,
                     empty: &self.empty,
                 };
-                let result = match eval_in_section(
+                let result = eval_assignment(
                     expression,
                     &environment,
                     Some(&SectionRef::Output(section as u32)),
                     inputs.reuse,
-                )
-                .or_else(|error| bald_layout_script_early::defer(expression, &environment, error))
-                {
+                    name.is_none(),
+                );
+                let result = match result.or_else(|error| {
+                    bald_layout_script_early::defer(expression, &environment, error)
+                }) {
                     Ok(result) => result,
                     Err(message) => {
                         eval_error = Some(message);
@@ -872,7 +866,14 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
             page: self.inputs.layout.page,
             empty: &self.empty,
         };
-        eval_in_section(expression, &environment, section, self.inputs.reuse)
+        let result = eval_assignment(
+            expression,
+            &environment,
+            section,
+            self.inputs.reuse,
+            assignment == Some(b".".as_slice()),
+        );
+        result
             .or_else(|error| bald_layout_script_early::defer(expression, &environment, error))
             .map_err(|message| anyhow::anyhow!("linker script: {message}"))
     }

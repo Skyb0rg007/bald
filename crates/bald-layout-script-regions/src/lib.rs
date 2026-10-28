@@ -151,3 +151,21 @@ pub fn spent(regions: &[Region]) -> Vec<bald_layout_script_types::MemoryRegionUs
         })
         .collect()
 }
+
+/// Nonempty allocated outputs other than TLS zero-fill need a MEMORY region.
+pub fn needs_region(
+    inputs: &bald_layout_script_state::PassInputs<'_>,
+    regions: &[Region],
+    output: &bald_layout_merge_types::OutputSection,
+) -> bool {
+    use bald_elf_types::{SHF_ALLOC, SHF_TLS, SHT_NOBITS};
+    use bald_script_sections::SecCommand;
+    let kept = output.size != 0
+        || bald_layout_script_types::output_description(inputs.layout.sections, output)
+            .is_some_and(|d| d.body.iter().any(|c| !matches!(c, SecCommand::Input(_))));
+    !inputs.relocatable
+        && !regions.is_empty()
+        && output.flags & SHF_ALLOC != 0
+        && !(output.flags & SHF_TLS != 0 && output.sh_type == SHT_NOBITS)
+        && kept
+}
