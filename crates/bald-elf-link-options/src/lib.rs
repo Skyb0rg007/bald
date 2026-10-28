@@ -767,7 +767,7 @@ fn validate_merge_strings(files: &[FileRef<'_>]) -> Result<()> {
     use bald_elf_types::{SHF_MERGE, SHF_STRINGS, SHT_NOBITS};
     for file in files {
         for (index, section) in file.sections.iter().enumerate() {
-            if section.sh_flags & (SHF_MERGE | SHF_STRINGS) != SHF_MERGE | SHF_STRINGS
+            if section.sh_flags & SHF_MERGE == 0
                 || section.sh_size == 0
                 || section.sh_type == SHT_NOBITS
                 || section.sh_entsize == 0
@@ -776,7 +776,18 @@ fn validate_merge_strings(files: &[FileRef<'_>]) -> Result<()> {
             }
             let data = file.section_bytes(index)?;
             let width = usize::try_from(section.sh_entsize).unwrap_or(usize::MAX);
-            if data.len() % width != 0
+            if section.sh_flags & SHF_STRINGS == 0 {
+                anyhow::ensure!(
+                    width != 0 && data.len().is_multiple_of(width),
+                    "{}: SHF_MERGE section size ({}) must be a multiple of sh_entsize ({})",
+                    file.name,
+                    data.len(),
+                    { section.sh_entsize }
+                );
+                continue;
+            }
+            if width == 0
+                || data.len() % width != 0
                 || data
                     .get(data.len().saturating_sub(width)..)
                     .is_none_or(|tail| tail.len() != width || tail.iter().any(|&b| b != 0))

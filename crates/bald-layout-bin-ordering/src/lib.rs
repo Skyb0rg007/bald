@@ -42,7 +42,8 @@ pub fn sort_init_priority(
             // own routing never filled.
             !relocatable
                 && !scripted
-                && (n.as_ref() == b".init_array" || n.as_ref() == b".fini_array")
+                && (matches!(n.as_ref(), b".init_array" | b".fini_array")
+                    || lld && matches!(n.as_ref(), b".ctors" | b".dtors"))
         })
         .collect();
     if !targets.is_empty() {
@@ -50,14 +51,6 @@ pub fn sort_init_priority(
         // section (get_sec interns by name).
         let mut per_target: Vec<Vec<(InputSectionId, InitPriority)>> =
             vec![Vec::new(); targets.len()];
-        // With one target both slots hold it.
-        let t0 = targets[0];
-        let t1 = targets.get(1).copied().unwrap_or(t0);
-        debug_assert!(
-            targets.len() <= 2,
-            "priority-sorted output sections: {}",
-            targets.len()
-        );
         for &section in priority_inputs {
             let Some(os) = placements[section.file().index()][section.section().index()]
                 .out_sec
@@ -65,10 +58,9 @@ pub fn sort_init_priority(
             else {
                 continue;
             };
-            if os != t0 && os != t1 {
+            let Some(t) = targets.iter().position(|&target| target == os) else {
                 continue;
-            }
-            let t = if os == t0 { 0 } else { 1 };
+            };
             let obj = &files[section.file().index()];
             let inm = obj.section_name(&obj.sections[section.section().index()]);
             let oname = &outsecs.secs[os].name;
@@ -164,17 +156,18 @@ pub fn apply_symbol_order(
     resolution: &Resolution,
     relocatable: bool,
     scripted: bool,
+    plans: &mut [ScriptSecPlan],
     symbol_order: &[Vec<u8>],
     warn_missing: bool,
     deletions: &Deletions,
     outsecs: &mut OutSecs,
     placements: &mut [&mut [Placement]],
     incremental: bool,
-) {
+) -> Result<()> {
     // `--symbol-ordering-file`: the sections defining the named symbols go
     // first in their output section, in the order the file lists them;
     // everything else keeps the order it had, behind them.
-    if !symbol_order.is_empty() && !relocatable && !scripted {
+    if !symbol_order.is_empty() && !relocatable && (!scripted || !plans.is_empty()) {
         // Each listed name's sections, globals and every object's locals
         // alike, as lld matches them; a section ranks by its first name.
         let rank: FxHashMap<&[u8], usize> = (symbol_order.iter().enumerate().rev())
@@ -220,15 +213,17 @@ pub fn apply_symbol_order(
                 ));
             }
         }
-        place_first(
+        place_ranked(
             &wanted,
+            plans,
             files,
             deletions,
             &mut placements[..],
             &mut outsecs.secs,
             incremental,
-        );
+        )?;
     }
+    Ok(())
 }
 
 #[expect(
@@ -242,6 +237,7 @@ pub fn apply_call_graph_order(
     resolution: &Resolution,
     relocatable: bool,
     scripted: bool,
+    plans: &mut [ScriptSecPlan],
     profile_sort: CallGraphProfileSort,
     text_edges: &[NamedCallGraphEdge],
     print_order: Option<&std::path::Path>,
@@ -257,7 +253,7 @@ pub fn apply_call_graph_order(
     // file uses.
     let any_profile =
         profile_sort.enabled() && files.iter().any(|f| f.section_features.has_cg_profile());
-    if (any_profile || !text_edges.is_empty()) && !relocatable && !scripted {
+    if (any_profile || !text_edges.is_empty()) && !relocatable && (!scripted || !plans.is_empty()) {
         let edges = collect_call_graph(
             diagnostics,
             files,
@@ -312,14 +308,15 @@ pub fn apply_call_graph_order(
             if let Some(path) = print_order {
                 write_symbol_order(path, output_transaction, &order, files, resolution)?;
             }
-            place_first(
+            place_ranked(
                 &order,
+                plans,
                 files,
                 deletions,
                 &mut placements[..],
                 &mut outsecs.secs,
                 incremental,
-            );
+            )?;
         }
     }
     Ok(())
@@ -634,4 +631,57 @@ fn shuffle<T>(list: &mut [T], seed: u64, output_section: OutputSectionId) {
         ) % (i as u64 + 1)) as usize;
         list.swap(i, j);
     }
+}
+
+#[expect(clippy::too_many_arguments)]
+fn place_ranked(
+    wanted: &[InputSectionId],
+    plans: &mut [ScriptSecPlan],
+    files: &[FileRef],
+    deletions: &Deletions,
+    placements: &mut [&mut [Placement]],
+    outsecs: &mut [bald_layout_merge_types::OutputSection],
+    incremental: bool,
+) -> Result<()> {
+    if plans.is_empty() {
+        place_first(wanted, files, deletions, placements, outsecs, incremental);
+        return Ok(());
+    }
+    let ranks = wanted
+        .iter()
+        .copied()
+        .enumerate()
+        .map(|(rank, id)| (id, rank))
+        .collect();
+    let link_order_inputs: Vec<_> = files
+        .iter()
+        .enumerate()
+        .flat_map(|(fi, file)| {
+            file.sections
+                .iter()
+                .enumerate()
+                .filter(|(_, header)| header.sh_flags & bald_elf_types::SHF_LINK_ORDER != 0)
+                .map(move |(si, _)| InputSectionId::from_usize_unchecked(fi, si))
+        })
+        .collect();
+    bald_layout_bin_script::order_profile_inputs(files, &link_order_inputs, plans, &ranks, |id| {
+        let file = files[id.file().index()];
+        !matches!(
+            file.section_name(&file.sections[id.section().index()]),
+            b".init" | b".fini"
+        )
+    })?;
+    let planned: FxHashSet<_> = plans.iter().map(|plan| plan.out_sec).collect();
+    let orphans: Vec<_> = wanted
+        .iter()
+        .copied()
+        .filter(|id| {
+            placements[id.file().index()][id.section().index()]
+                .out_sec
+                .output_section()
+                .is_some_and(|output| !planned.contains(&output))
+        })
+        .collect();
+    place_first(&orphans, files, deletions, placements, outsecs, incremental);
+    Ok(())
 }

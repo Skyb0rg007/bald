@@ -27,6 +27,7 @@ pub struct ResolveInputs<'a, 'link> {
     pub dsos: &'a [bald_dynamic::SharedObject<'link>],
     pub shared: bool,
     pub dynamic: bool,
+    pub pic: bool,
     pub relocatable: bool,
     /// Commons get their slots in this link (`-d` under `-r`).
     pub allocate_common: bool,
@@ -76,6 +77,7 @@ struct UndefinedBindingInputs<'a, 'link> {
     dsos: &'a [bald_dynamic::SharedObject<'link>],
     shared: bool,
     dynamic: bool,
+    pic: bool,
     relocatable: bool,
     no_undefined: bool,
     unresolved: Unresolved,
@@ -456,6 +458,27 @@ fn classify_undefined<'link>(
         if defines_reserved(global.name, rela, inputs.standard_symbols)
             && !(inputs.symbols.ld_lld && global.name == b"__etext")
             && (global.name != b"_DYNAMIC" || inputs.dynamic)
+            && (!inputs.shared || global.name != b"__global_pointer$")
+            && (!(inputs.shared || inputs.pic)
+                || !matches!(
+                    global.name,
+                    b"__rela_iplt_start"
+                        | b"__rela_iplt_end"
+                        | b"__rel_iplt_start"
+                        | b"__rel_iplt_end"
+                ))
+            && (!(inputs.shared && !inputs.symbols.ld_lld)
+                || !matches!(
+                    global.name,
+                    b"__executable_start"
+                        | b"__dso_handle"
+                        | b"__preinit_array_start"
+                        | b"__preinit_array_end"
+                        | b"__init_array_start"
+                        | b"__init_array_end"
+                        | b"__fini_array_start"
+                        | b"__fini_array_end"
+                ))
         {
             global.def = Definition::LinkerDefined;
         } else if start_stop_target(global.name).is_some_and(&mut have_section) {
@@ -697,6 +720,7 @@ pub fn resolve_finish<'link>(
         dsos,
         shared,
         dynamic,
+        pic,
         relocatable,
         allocate_common,
         defsyms,
@@ -755,6 +779,13 @@ pub fn resolve_finish<'link>(
         mut undefined,
         mut tls_candidates,
     } = merge_mid(mid, spare)?;
+    if standard_symbols && !relocatable && !shared && !symbols.ld_lld {
+        for name in [b"_edata".as_slice(), b"__bss_start", b"_end"] {
+            if let Some(index) = lookup_gidx(&shards, name_hash_keys, name) {
+                globals[index.index()].def = Definition::LinkerDefined;
+            }
+        }
+    }
     let merged_len = globals.len();
     // Explicit definitions and versioned input names need version folding.
     let may_version = !defsyms.is_empty()
@@ -847,6 +878,7 @@ pub fn resolve_finish<'link>(
             dsos,
             shared,
             dynamic,
+            pic,
             relocatable,
             no_undefined,
             unresolved,

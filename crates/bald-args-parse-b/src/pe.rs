@@ -25,6 +25,26 @@ fn handle_option<'arg, I: Iterator<Item = &'arg str>>(
     lld: bool,
     pe: &mut PeArgs,
 ) -> Result<bool> {
+    if lld {
+        match arg {
+            "--enable-auto-image-base" | "--disable-auto-image-base" => return Ok(true),
+            _ if arg.starts_with("--enable-auto-image-base=") => bail!("unknown argument: {arg}"),
+            "--high-entropy-va" => {
+                pe.high_entropy_va = true;
+                return Ok(true);
+            }
+            "--disable-dynamicbase" | "--no-dynamicbase" => {
+                pe.dynamic_base = Some(false);
+                return Ok(true);
+            }
+            "--disable-reloc-section" => {
+                pe.fixed = true;
+                pe.dynamic_base = Some(false);
+                return Ok(true);
+            }
+            _ => {}
+        }
+    }
     if bald_args_pe_gnu::header_switch(arg, pe) {
         return Ok(true);
     }

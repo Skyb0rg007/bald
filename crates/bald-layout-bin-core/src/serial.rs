@@ -12,7 +12,7 @@ use bald_layout_bin_names::{
     OrphanNaming, SectionDisposition, decompressed_debug_suffix, incremental_pad_eligible,
     incremental_slot, is_eh_frame_section, is_gnu_property_section, is_linker_ir_section,
     is_riscv_attributes_section, merge_class_name, name_irrelevant_type, named_by_default_script,
-    output_name_from, scripted_orphan_name, section_disposition,
+    scripted_orphan_name, section_disposition,
 };
 use bald_layout_bin_script::{Contrib, ContribRank, apply_script_order};
 use bald_layout_bin_types::BinCore;
@@ -201,7 +201,7 @@ pub(super) fn bin<'link, const COMMON: bool>(
                     shdr.sh_addralign,
                 )
             } else {
-                output_name_from(obj.name, in_name)
+                bald_layout_bin_names::orphan_output_name(obj.name, in_name, false, opts.mode.lld())
             };
             // Claimed inputs follow the script; orphans and ld -r group members keep theirs.
             let mut rank = ContribRank::ORPHAN;
@@ -214,8 +214,15 @@ pub(super) fn bin<'link, const COMMON: bool>(
                 name = into;
                 rank = ContribRank::named(r)?;
             }
-            let init_name = output_name_from(obj.name, in_name);
-            if init_name == b".init_array" || init_name == b".fini_array" {
+            let init_name = bald_layout_bin_names::orphan_output_name(
+                obj.name,
+                in_name,
+                false,
+                opts.mode.lld(),
+            );
+            if matches!(init_name, b".init_array" | b".fini_array")
+                || opts.mode.lld() && matches!(init_name, b".ctors" | b".dtors")
+            {
                 // The number in `.init_array.00101` is a later link's sort
                 // key, so `-r` keeps each priority section distinct, as GNU
                 // ld does. Only the final link collapses them, or a `-r`
@@ -227,8 +234,6 @@ pub(super) fn bin<'link, const COMMON: bool>(
             if shdr.sh_flags & SHF_LINK_ORDER != 0 {
                 link_order_inputs.push(InputSectionId::from_usize_unchecked(file_idx, shndx));
             }
-            // Bare --unique keeps each orphan distinct. Check lazily because
-            // without a script this walks the default script's name table.
             let orphan = || {
                 if script.is_some() {
                     script_place.is_none()
@@ -236,8 +241,6 @@ pub(super) fn bin<'link, const COMMON: bool>(
                     !named_by_default_script(in_name)
                 }
             };
-            // Explicit script outputs merge even group members, as in LLD.
-            // Their placements must name the section whose body replays them.
             let idx = if (group_member[shndx] && rank.spec().is_none())
                 || (opts.unique_orphans && orphan())
                 || opts.unique.as_ref().is_some_and(|p| p.matches(in_name))
@@ -281,8 +284,6 @@ pub(super) fn bin<'link, const COMMON: bool>(
                 osec.flags |= shdr.sh_flags & 0x1000_0000;
             }
             if relocatable || shdr.sh_flags & SHF_MERGE != 0 || osec.entsize != 0 {
-                // Retain contributor flags and entsize for the final link,
-                // As in ld, SHF_MERGE and SHF_STRINGS stay only while every
                 let merge = SHF_MERGE | bald_elf_types::SHF_STRINGS;
                 let differs = osec.flags & merge != shdr.sh_flags & merge
                     || (shdr.sh_flags & SHF_MERGE != 0 && osec.entsize != shdr.sh_entsize);
@@ -304,7 +305,6 @@ pub(super) fn bin<'link, const COMMON: bool>(
                 osec.sh_type = shdr.sh_type;
             }
             let (sec_size, align) = obj.section_geometry(shndx);
-            // Bytes relaxation deleted (zero for non-relaxed sections).
             let sec_size =
                 sec_size - deletions.total(InputSectionId::from_usize_unchecked(file_idx, shndx));
             if !align.is_power_of_two() {
@@ -321,7 +321,6 @@ pub(super) fn bin<'link, const COMMON: bool>(
                 out_sec: idx.into(),
                 offset: osec.size,
             };
-            // Its output section's name (under `--unique`, not `name`).
             let advance = if opts.incremental
                 && incremental_pad_eligible(shdr.sh_type, shdr.sh_flags, &osec.name)
             {
@@ -346,7 +345,6 @@ pub(super) fn bin<'link, const COMMON: bool>(
         }
         placements.push(file_placements);
     }
-    // Replay script bodies over contributions packed in input order.
     let script_plans = match script {
         Some(sc) => apply_script_order(
             sc,

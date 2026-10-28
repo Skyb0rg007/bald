@@ -136,7 +136,7 @@ pub struct VersionScript {
     /// Exact local name to its first version node.
     exact_local: FxHashMap<Vec<u8>, usize>,
     exact_cpp_global: FxHashMap<Vec<u8>, usize>,
-    exact_cpp_local: FxHashSet<Vec<u8>>,
+    exact_cpp_local: FxHashMap<Vec<u8>, usize>,
     exact_global_max: usize,
     exact_local_max: usize,
     has_cpp: bool,
@@ -324,7 +324,7 @@ impl VersionScript {
         let mut exact_global: FxHashMap<Vec<u8>, usize> = FxHashMap::default();
         let mut exact_local: FxHashMap<Vec<u8>, usize> = FxHashMap::default();
         let mut exact_cpp_global = FxHashMap::default();
-        let mut exact_cpp_local = FxHashSet::default();
+        let mut exact_cpp_local = FxHashMap::default();
         let mut has_cpp = false;
         let mut needs_locale = false;
         for (i, n) in nodes.iter().enumerate() {
@@ -338,7 +338,7 @@ impl VersionScript {
             for pattern in &n.cpp_locals {
                 needs_locale |= pattern.needs_locale();
                 if let Some(name) = pattern.exact_name() {
-                    exact_cpp_local.insert(name.to_vec());
+                    exact_cpp_local.entry(name.to_vec()).or_insert(i);
                 }
             }
             for p in &n.globals {
@@ -460,13 +460,31 @@ impl VersionScript {
         self.classify_with(name, false)
     }
     fn classify_with(&self, name: &[u8], accelerate: bool) -> Option<ExportVersion> {
-        // Exact matches first, across all nodes, global beating local.
-        if name.len() <= self.exact_global_max
-            && let Some(&i) = self.exact_global.get(name)
+        let demangled = self.demangle(name);
+        let raw_global = (name.len() <= self.exact_global_max)
+            .then(|| self.exact_global.get(name))
+            .flatten()
+            .copied();
+        let raw_local = self.exact_local_node(name);
+        let cpp_global = demangled
+            .as_deref()
+            .and_then(|name| self.exact_cpp_global.get(name))
+            .copied();
+        let cpp_local = demangled
+            .as_deref()
+            .and_then(|name| self.exact_cpp_local.get(name))
+            .copied();
+        if let Some((node, local)) = [
+            raw_global.map(|node| (node, false)),
+            raw_local.map(|node| (node, true)),
+            cpp_global.map(|node| (node, false)),
+            cpp_local.map(|node| (node, true)),
+        ]
+        .into_iter()
+        .flatten()
+        .min()
         {
-            // LLD assigns exact names in node order: an earlier `local:` wins.
-            let local_first = self.lld && self.exact_local_node(name).is_some_and(|l| l < i);
-            return (!local_first).then_some(ExportVersion::Node(i));
+            return (!local).then_some(ExportVersion::Node(node));
         }
         if let Some(at) = bald_byte_search::find(b'@', name) {
             let version = name[at + 1..].strip_prefix(b"@");
@@ -475,21 +493,6 @@ impl VersionScript {
             return self
                 .classify_versioned(&name[..at], version, default)
                 .unwrap_or(Some(ExportVersion::Base));
-        }
-        let demangled = self.demangle(name);
-        if let Some(demangled) = demangled.as_deref()
-            && let Some(&node) = self.exact_cpp_global.get(demangled)
-        {
-            return Some(ExportVersion::Node(node));
-        }
-        if self.exact_local_node(name).is_some() {
-            return None;
-        }
-        if demangled
-            .as_deref()
-            .is_some_and(|name| self.exact_cpp_local.contains(name))
-        {
-            return None;
         }
         // GNU treats bare `*` as a deferred catch-all. Any other matching
         // global wildcard beats any matching local wildcard; if only the two
@@ -603,8 +606,6 @@ impl VersionScript {
             return Some(node_version.filter(|_| !hidden));
         }
         if self.lld {
-            // `base@version` is `version`'s alone: exact names, then other
-            // wildcards, then `*`, with `global:` first at each step.
             let steps: [&dyn Fn(&Pattern) -> bool; 3] = [
                 &|p| !p.is_wildcard(),
                 &|p| p.is_wildcard() && !matches!(p, Pattern::Any),
@@ -717,14 +718,10 @@ impl Parser<'_> {
     }
     #[inline]
     fn word_pattern(&self, word: &[u8]) -> Result<Pattern, ParseError> {
-        // The lexer emits ASCII word runs or one isolated high byte. GNU
-        // collating normalization preserves that invariant. Quoted byte names
-        // take the separate literal path and are never decoded unchecked.
         if matches!(word, [byte] if !byte.is_ascii()) {
             return Pattern::parse_bytes(word, self.lld).map_err(Into::into);
         }
         debug_assert!(word.is_ascii());
-        // SAFETY: only ASCII word runs reach this branch, as established above.
         let text = unsafe { std::str::from_utf8_unchecked(word) };
         if self.lld {
             Pattern::parse_lld(text).map_err(Into::into)
@@ -771,8 +768,6 @@ impl Parser<'_> {
                 }
                 Some(Tok::Word(word)) => self.word_pattern(word)?,
                 Some(Tok::Literal(word)) => Pattern::exact_bytes(word),
-                // LLD treats punctuation in an extern list as a symbol
-                // pattern, rather than an ignorable empty declaration.
                 Some(Tok::Semi) if self.lld => Pattern::exact_bytes(b";"),
                 _ => return Err("unexpected token in extern version-script block".into()),
             };

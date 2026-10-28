@@ -204,15 +204,19 @@ pub fn load<'link>(
                 // only `libNAME.a`, and `-l:FILE` names the file.
                 let candidates: Vec<String> = match name.strip_prefix(':') {
                     Some(file) => vec![file.to_string()],
-                    None if input.link_static => vec![format!("lib{name}.a")],
+                    None if input.link_static => {
+                        vec![format!("lib{name}.a"), format!("{name}.lib")]
+                    }
                     None => {
                         let mut candidates = vec![
                             format!("lib{name}.dll.a"),
                             format!("{name}.dll.a"),
                             format!("lib{name}.a"),
                             format!("{name}.lib"),
-                            format!("lib{name}.lib"),
                         ];
+                        if !pe_args.lld_link && !request.ld_lld {
+                            candidates.push(format!("lib{name}.lib"));
+                        }
                         // Then the DLL itself, which GNU ld links directly.
                         if !pe_args.lld_link {
                             if let Some(prefix) = &pe_args.dll_search_prefix {
@@ -399,7 +403,14 @@ pub fn load<'link>(
                 && library_data_machine(data) == Some(bald_coff_types::IMAGE_FILE_MACHINE_I386)
         });
     if i386 && !pe_args.no_entry {
-        entry = i386_entry(&entry, defaulted_entry, dll, msvc_entries, pe_args.lld_link);
+        entry = i386_entry(
+            &entry,
+            defaulted_entry,
+            dll,
+            msvc_entries,
+            pe_args.lld_link,
+            request.ld_lld,
+        );
     }
     let (mut lazy, mut whole_imports) =
         inputs::expand_whole_archives(&mut paths, &mut datas, object_modes, |path| {
@@ -602,7 +613,7 @@ pub fn load<'link>(
     let mut auto_imports = auto_import::Aliases::default();
     let mut stdcall_fixups = stdcall::Fixups {
         dll_cdecl,
-        undecorated_only: pe_args.lld_link,
+        undecorated_only: pe_args.lld_link || request.ld_lld,
         ..stdcall::Fixups::default()
     };
     let mut default_libraries = DefaultLibraryCache::with_overlay(overlay);
@@ -640,7 +651,6 @@ pub fn load<'link>(
                 object.name
             );
         }
-        // Each frontend reads its own directive grammar.
         settings = if pe_args.lld_link {
             directives::image_settings(objects.iter().map(|object| &**object))?
         } else if !request.ld_lld {
@@ -648,16 +658,20 @@ pub fn load<'link>(
         } else {
             directives::ImageSettings::default()
         };
-        // lld-link: the last `.drectve` /ENTRY, unless the command line
-        // named one. Each is tried once, so an entry whose root drops the
-        // object naming another cannot cycle.
         if !pe_args.no_entry
             && (defaulted_entry || directive_entries.contains(&requested_entry))
             && let Some(name) = settings.entry.clone()
             && directive_entries.insert(name.clone())
         {
             entry = if i386 {
-                i386_entry(&name, false, dll, msvc_entries, pe_args.lld_link)
+                i386_entry(
+                    &name,
+                    false,
+                    dll,
+                    msvc_entries,
+                    pe_args.lld_link,
+                    request.ld_lld,
+                )
             } else {
                 name.clone()
             };
@@ -667,7 +681,6 @@ pub fn load<'link>(
         }
         let subsystem = settings.subsystem(pe_args.subsystem.as_deref());
         let lld_link_inference = msvc_entries && subsystem.is_none();
-        // Only LLVM bitcode named no machine before: its objects do now.
         if !i386
             && objects
                 .iter()
@@ -675,11 +688,17 @@ pub fn load<'link>(
         {
             i386 = true;
             if !pe_args.no_entry {
-                entry = i386_entry(&entry, defaulted_entry, dll, msvc_entries, pe_args.lld_link);
+                entry = i386_entry(
+                    &entry,
+                    defaulted_entry,
+                    dll,
+                    msvc_entries,
+                    pe_args.lld_link,
+                    request.ld_lld,
+                );
                 continue;
             }
         }
-        // lld-link's /entry:name, with no `_name`, may be a decorated one.
         if pe_args.lld_link
             && !pe_args.no_entry
             && !defaulted_entry
@@ -689,13 +708,8 @@ pub fn load<'link>(
             continue;
         }
         if !dll && defaulted_entry && !wdm {
-            // Infer the CRT startup from application definitions, including
-            // lazy archive symbols. Do this before discovering more CRT
-            // libraries: pulling mainCRTStartup for a wmain application
-            // otherwise creates an unresolved reference to main.
             let mains =
                 inputs::main_definitions(&mut eager_entry_definitions, &extraction_cache, i386);
-            // GNU ld's entries for `--subsystem native`, `posix` and `wince`.
             let gnu = subsystem
                 .filter(|_| !pe_args.lld_link)
                 .and_then(subsystem_id);
@@ -708,8 +722,6 @@ pub fn load<'link>(
             } else if is_gui_subsystem(subsystem)
                 || (lld_link_inference && infer_subsystem(dll, mains) == Some(SUBSYSTEM_GUI))
             {
-                // GNU ld takes its entry from the subsystem alone: mingw's
-                // startup code calls `wmain` or `wWinMain` itself.
                 if msvc_entries && !mains[2] && mains[3] {
                     "wWinMainCRTStartup"
                 } else {
@@ -727,8 +739,6 @@ pub fn load<'link>(
             };
             if entry != startup {
                 entry = startup;
-                // Rebuild liveness so the previously guessed CRT member does
-                // not survive solely because it was the old entry root.
                 continue;
             }
         }
@@ -800,8 +810,6 @@ pub fn load<'link>(
                     },
                 },
             )? {
-                // A new extraction round can change the number of generated
-                // objects as full or ThinLTO archive members become needed.
                 let empty = directives::object(objects[0].header.machine, &[])?;
                 let empty = input_context.storage().retain(empty).as_slice();
                 for &slot in &generated_slots {
@@ -816,9 +824,6 @@ pub fn load<'link>(
                         datas.push(object);
                     }
                 }
-                // Replace every selected IR view with an empty symbol table;
-                // definitions now belong to the generated object. Resolve any
-                // runtime calls introduced by code generation on the next pass.
                 extraction_cache = ExtractionCache {
                     rewrite_member,
                     eager_imports: whole_imports.clone(),
@@ -830,9 +835,6 @@ pub fn load<'link>(
             }
             break (objects, imports);
         };
-        // Retain the exact ordered result while appending the requested input.
-        // Extraction reuses it only if the new index cannot change any prior
-        // lookup; otherwise it rebuilds, including primary/fallback selection.
         extraction_cache.completed = Some(CompletedExtraction {
             entry: entry.clone(),
             eager_count: extraction_cache.object_slots.len(),
@@ -845,14 +847,10 @@ pub fn load<'link>(
                 path.display()
             )
         })?;
-        // A default-library path can also contain an eager COFF object.
-        // Remember it after loading so discovery does not append it forever.
         default_libraries.mark_loaded(&path);
         paths.push(path);
         datas.push(data);
     };
-    // lld-link infers a missing /SUBSYSTEM from the entry functions defined,
-    // lazily or not; under -lldmingw, a DLL's is GUI and a program's console.
     let subsystem = if pe_args.lld_mingw
         && settings.subsystem(pe_args.subsystem.as_deref()).is_none()
     {
@@ -870,13 +868,10 @@ pub fn load<'link>(
     drop(extraction_cache);
     let lto_emitted = lto.take_emitted();
     let mut comdats = lto.take_comdats();
-    // The final selection sees these as decided: warn of them as it would.
     if pe_args.force_multiple {
         warnings.append(&mut comdats.duplicates);
     }
     let thin_paths = lto.into_thin_paths();
-    // Each live input is selected once. Releasing the metadata cache leaves
-    // sole ownership in graph order, so no COFF headers/symbols need copying.
     let objects: Vec<_> = objects
         .into_iter()
         .map(|object| {
@@ -892,7 +887,6 @@ pub fn load<'link>(
             object
         })
         .collect();
-    // GNU ld and lld-link warn of each fixup unless asked for them.
     if pe_args.stdcall.fixup_warnings && !stdcall_fixups.made.is_empty() {
         for (name, target) in &stdcall_fixups.made {
             let resolving = if pe_args.lld_link {
@@ -902,7 +896,6 @@ pub fn load<'link>(
             };
             warnings.push(format!("{resolving} {name} by linking to {target}"));
         }
-        // lld-link gives no hint.
         if !pe_args.lld_link {
             warnings.push(
                 "use --enable-stdcall-fixup to disable these warnings, \
@@ -979,8 +972,20 @@ fn infer_subsystem(dll: bool, [main, wmain, win_main, w_win_main]: [bool; 4]) ->
 /// `@12` for a DLL's stdcall entry; lld-link's MSVC CRT names its DLL entry
 /// `__DllMainCRTStartup@12` (MinGW's under -lldmingw). A named entry is
 /// GNU ld's verbatim and lld-link's decorated.
-fn i386_entry(entry: &str, defaulted: bool, dll: bool, msvc: bool, lld_link: bool) -> String {
-    match (defaulted, dll, lld_link) {
+fn i386_entry(
+    entry: &str,
+    defaulted: bool,
+    dll: bool,
+    msvc: bool,
+    lld_link: bool,
+    ld_lld: bool,
+) -> String {
+    let entry = if ld_lld && !defaulted {
+        entry.strip_prefix('_').unwrap_or(entry)
+    } else {
+        entry
+    };
+    match (defaulted, dll, lld_link || ld_lld) {
         (true, true, _) if msvc => "__DllMainCRTStartup@12".to_owned(),
         (true, true, _) => "_DllMainCRTStartup@12".to_owned(),
         (false, _, false) => entry.to_owned(),

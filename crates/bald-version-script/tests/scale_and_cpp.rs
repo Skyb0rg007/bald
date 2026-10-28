@@ -9,7 +9,7 @@ fn cpp_exact_precedence_survives_default_nodes_and_appends() {
     let mut script = script.with_default_version("D");
     assert_eq!(script.classify(b"_Z1fv"), Some(ExportVersion::Node(1)));
     script.append_text("C { global: _Z1fv; };").unwrap();
-    assert_eq!(script.classify(b"_Z1fv"), Some(ExportVersion::Node(3)));
+    assert_eq!(script.classify(b"_Z1fv"), Some(ExportVersion::Node(1)));
     let local = VersionScript::parse(r#"A { local: extern "C++" { "f()"; }; }; B { global: *; };"#)
         .unwrap();
     assert_eq!(local.classify(b"_Z1fv"), None);
@@ -36,4 +36,29 @@ fn many_chained_nodes_validate_quickly() {
         error.contains("unable to find version dependency `B'"),
         "{error}"
     );
+}
+
+#[test]
+fn first_exact_node_wins_across_raw_cpp_and_both_scopes() {
+    for lld in [false, true] {
+        for first_cpp in [false, true] {
+            for local in [false, true] {
+                let cpp = r#"extern "C++" { "f()"; }"#;
+                let (first, second) = if first_cpp {
+                    (cpp, "_Z1fv")
+                } else {
+                    ("_Z1fv", cpp)
+                };
+                let script = format!(
+                    "A {{ {}: {first}; }}; B {{ global: {second}; }};",
+                    if local { "local" } else { "global" }
+                );
+                let script = VersionScript::parse_with(&script, lld).unwrap();
+                assert_eq!(
+                    script.classify(b"_Z1fv"),
+                    (!local).then_some(ExportVersion::Node(0))
+                );
+            }
+        }
+    }
 }

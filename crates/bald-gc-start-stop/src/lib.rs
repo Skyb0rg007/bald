@@ -79,6 +79,27 @@ pub fn unbracket_collected(
         return;
     }
     let live = surviving_names(files, discarded, &names);
+    restore_markers(
+        files,
+        resolution,
+        markers,
+        &live,
+        lld_shared,
+        no_undefined,
+        unresolved,
+    );
+}
+
+#[expect(clippy::too_many_arguments)]
+fn restore_markers(
+    files: &[FileRef],
+    resolution: &mut Resolution,
+    markers: Vec<(GlobalId, u32)>,
+    live: &[bool],
+    lld_shared: bool,
+    no_undefined: bool,
+    unresolved: Unresolved,
+) {
     let allow_dynamic = (!no_undefined
         || matches!(
             unresolved,
@@ -139,6 +160,57 @@ pub fn unbracket_collected(
             }
         }
     }
+}
+
+/// Weak markers name output sections, even when a script renames their inputs.
+#[expect(clippy::too_many_arguments)]
+pub fn unbracket_script(
+    files: &[FileRef],
+    discarded: &[Option<Vec<bool>>],
+    resolution: &mut Resolution,
+    script: &bald_script_sections::Sections,
+    lld_shared: bool,
+    no_undefined: bool,
+    unresolved: Unresolved,
+) {
+    let (mut markers, names) = defined_markers(resolution, true);
+    markers.retain(|(id, _)| resolution.globals[id.index()].strong_ref.is_none());
+    if markers.is_empty() {
+        return;
+    }
+    let mut live = vec![false; names.len()];
+    for (fi, file) in files.iter().enumerate() {
+        for (si, header) in file.sections.iter().enumerate().skip(1) {
+            if header.sh_flags & SHF_ALLOC == 0
+                || discarded[fi].as_ref().is_some_and(|mask| mask[si])
+            {
+                continue;
+            }
+            let input = file.section_name(header);
+            let output = match bald_layout_bin_names::script_place::<true>(
+                script,
+                file,
+                input,
+                header.sh_flags,
+            ) {
+                Some(bald_script_sections::Place::Discard) => continue,
+                Some(bald_script_sections::Place::Into { name, .. }) => name,
+                None => input,
+            };
+            if let Some(index) = names.iter().position(|name| *name == output) {
+                live[index] = true;
+            }
+        }
+    }
+    restore_markers(
+        files,
+        resolution,
+        markers,
+        &live,
+        lld_shared,
+        no_undefined,
+        unresolved,
+    );
 }
 
 impl<'a> StartStop<'a> {

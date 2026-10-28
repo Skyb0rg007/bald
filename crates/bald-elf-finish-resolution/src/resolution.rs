@@ -12,6 +12,7 @@ use rayon::prelude::*;
 #[derive(Clone, Copy)]
 pub struct ResolveOptions<'a> {
     pub shared: bool,
+    pub pic: bool,
     pub relocatable: bool,
     pub allocate_common: bool,
     pub archive_visibility: Option<&'a bald_elf_common_policy::ArchiveVisibility<'a>>,
@@ -171,6 +172,7 @@ pub fn run<'link>(
                     dsos,
                     shared: resolve.shared,
                     dynamic: resolve.synthetic.is_dynamic(),
+                    pic: resolve.pic,
                     relocatable: resolve.relocatable,
                     allocate_common: resolve.allocate_common,
                     defsyms: resolve.defsyms,
@@ -394,6 +396,17 @@ pub fn run<'link>(
             files,
             &discarded,
             &mut resolution,
+            resolve.symbols.ld_lld && resolve.shared && !resolve.relocatable,
+            resolve.no_undefined,
+            resolve.unresolved,
+        );
+    }
+    if let Some(script) = resolve.script {
+        bald_gc_start_stop::unbracket_script(
+            files,
+            &discarded,
+            &mut resolution,
+            script,
             resolve.symbols.ld_lld && resolve.shared && !resolve.relocatable,
             resolve.no_undefined,
             resolve.unresolved,

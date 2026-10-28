@@ -140,6 +140,16 @@ pub fn check(
                 continue;
             }
             if strict && !assigned_cpp[index].contains(name) {
+                if script.lld && all_cpp.contains(name) {
+                    if let Some(diagnostics) = diagnostics {
+                        diagnostics.warn(format_args!(
+                            "attempt to reassign symbol '{}' to version '{}'",
+                            String::from_utf8_lossy(name),
+                            label(node.name())
+                        ));
+                    }
+                    continue;
+                }
                 return Err(missing(name));
             }
         }

@@ -10,8 +10,6 @@ pub fn one_pass(
     let queries = cursor
         .as_ref()
         .map_or_else(Default::default, |cursor| cursor.queries);
-    Ok((
-        walker::Walker::new(outsecs, placements, inputs, cursor)?.run()?,
-        queries,
-    ))
+    let pass = walker::Walker::new(outsecs, placements, inputs, cursor)?.run()?;
+    Ok((pass, queries))
 }
