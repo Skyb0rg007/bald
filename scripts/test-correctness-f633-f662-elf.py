@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Focused architectural and personality differential regressions F633–F662."""
 from pathlib import Path
+import shutil
 import struct
 import sys
 import unittest
@@ -29,6 +30,25 @@ class ArchitectureRepairs(Audit):
             for reference in [True,False]:
                 result=self.good('ld.lld',[obj],['-shared'],reference)
                 self.assertEqual(result['sections']['.debug_info'][1],bytes(8),(arch,reference))
+
+    def test_f642_gnu_function_pcala64_uses_plt(self):
+        obj=self.obj('pcala64','.text\n.globl f\nf: pcalau12i $a0,%pc_hi20(ext)\naddi.d $a0,$a0,%pc_lo12(ext)\nlu32i.d $a0,0\n.reloc .-4,R_LARCH_PCALA64_LO20,ext\nlu52i.d $a0,$a0,0\n.reloc .-4,R_LARCH_PCALA64_HI12,ext\njirl $ra,$a0,0\n','loongarch64-linux-gnu')
+        provider=self.obj('pcala64-provider','.text\n.globl ext\n.type ext,@function\next: ret\n','loongarch64-linux-gnu')
+        result,dso=self.link('ld.lld',[provider],['-shared'],output='libpcala64.so',reference=True)
+        self.assertEqual(result.returncode,0,result.stderr)
+        output=self.good('bald',[obj,dso],['-shared'])
+        hi,lo,upper,highest=struct.unpack_from('<IIII',output['sections']['.text'][1])
+        # A nearby PLT entry has zero upper address fields. Resolving the
+        # imported symbol as zero would instead produce a negative PC delta.
+        self.assertEqual((upper>>5)&0xfffff,0)
+        self.assertEqual((highest>>10)&0xfff,0)
+        high=(hi>>5)&0xfffff
+        high=high-(1<<20) if high&(1<<19) else high
+        low=(lo>>10)&0xfff
+        low=low-4096 if low&2048 else low
+        target=(output['sections']['.text'][0][3]&~4095)+(high<<12)+low
+        plt=output['sections']['.plt'][0]
+        self.assertTrue(plt[3]<=target<plt[3]+plt[5])
 
     def test_f643_pie_does_not_gp_relax(self):
         obj=self.obj('gp','''.option norelax
@@ -68,6 +88,20 @@ value: .word 7
             obj=self.obj('branch','.globl _start\n_start: '+instruction+'\n','aarch64-linux-gnu')
             outputs=[self.good('ld.lld',[obj],['--defsym','T=0x10000006','-Ttext=0x10000000'],r) for r in [True,False]]
             self.assertEqual(outputs[0]['sections']['.text'][1],outputs[1]['sections']['.text'][1])
+
+    def test_f647_ppc64_rel24_misalignment_diagnostic_and_aligned_control(self):
+        # The pinned LLD rejects PPC64 misalignment, unlike AArch64 B/BL/TBZ.
+        for arch in ['powerpc64le', 'powerpc64']:
+            for instruction, opcode in [('b T', 0x48000004), ('bl T', 0x48000005)]:
+                obj=self.obj('ppc-branch','.abiversion 2\n.globl _start\n_start: '+instruction+'\n',arch+'-linux-gnu')
+                for reference in [True,False]:
+                    result,_=self.link('ld.lld',[obj],['--defsym','T=0x10000006','-Ttext=0x10000000'],reference=reference)
+                    self.assertNotEqual(result.returncode,0)
+                    self.assertIn(b'align',result.stderr)
+                    self.assertNotIn(b'out of range',result.stderr)
+                aligned=[self.good('ld.lld',[obj],['--defsym','T=0x10000004','-Ttext=0x10000000'],r) for r in [True,False]]
+                self.assertEqual(aligned[0]['sections']['.text'][1],aligned[1]['sections']['.text'][1])
+                self.assertEqual(struct.unpack_from(aligned[1]['endian']+'I',aligned[1]['sections']['.text'][1])[0],opcode)
 
     def test_f648_zero_pages_are_gnu_defaults_only(self):
         obj=self.obj('page','.globl _start\n_start: ret\n')
@@ -113,6 +147,20 @@ value: .word 7
                 self.assertEqual(int.from_bytes(output['sections']['.data'][1][:size],byteorder),0)
                 self.assertEqual(int.from_bytes(output['sections']['.data'][1][size:2*size],byteorder),8)
                 self.assertFalse(any(name in output['sections'] for name in ['.rela.dyn','.rel.dyn']))
+
+    def test_f653_gnu_aarch64_nonpie_undefined_weak_words(self):
+        reference=shutil.which('aarch64-linux-gnu-ld')
+        if reference is None:
+            self.skipTest('GNU AArch64 linker unavailable')
+        obj=self.obj('gnu-weak','.text\n.globl _start\n_start: ret\n.data\n.quad wk\n.quad wk+8\n.weak wk\n','aarch64-linux-gnu')
+        provider=self.obj('gnu-provider','.text\n.globl other\nother: ret\n','aarch64-linux-gnu')
+        r,dso=self.link('ld.lld',[provider],['-shared'],output='libgnu-other.so',reference=True)
+        self.assertEqual(r.returncode,0,r.stderr)
+        oracle=self.root/'gnu-weak-reference'
+        self.checked([reference,'-no-pie',obj,dso,'-o',oracle])
+        for output in [elf(oracle),self.good('bald',[obj,dso],['-no-pie'])]:
+            self.assertEqual(output['sections']['.data'][1],struct.pack('<QQ',0,8))
+            self.assertFalse(any(name in output['sections'] for name in ['.rela.dyn','.rel.dyn']))
 
     def test_f654_tls_initial_exec_relaxes_despite_no_relax(self):
         obj=self.obj('ie','.globl _start\n_start: adrp x2,:gottprel:tv+16\nldr x2,[x2,:gottprel_lo12:tv+16]\n.section .tbss,"awT",@nobits\n.space 32\ntv: .space 32\n','aarch64-linux-gnu')
