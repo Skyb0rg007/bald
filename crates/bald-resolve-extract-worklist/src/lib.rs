@@ -24,6 +24,18 @@ pub struct Worklist<'link, 'table> {
     pub order: Vec<usize>,
 }
 
+/// Choose speculative restart policy once for the process topology.
+#[inline]
+pub fn restart_on_conflict() -> bool {
+    let topology = bald_pool_topology::TopologySnapshot::current();
+    EXTRACTION.restart_on_conflict(
+        topology
+            .logical_cpus()
+            .max(bald_pool_topology::inherited_cpus().map_or(0, <[usize]>::len)),
+        topology.logical_per_core(),
+        topology.performance_cores(),
+    ) && !bald_pool_topology::linux_hybrid_host()
+}
 // Ordered LLD drains finish as-needed activation even if COMMON tracking contests them.
 pub fn initial_choice<'link>(ld_lld: bool, compact: bool) -> Chosen<'link> {
     let mut chosen = Chosen::default();

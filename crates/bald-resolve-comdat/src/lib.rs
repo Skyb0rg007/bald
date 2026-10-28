@@ -38,6 +38,13 @@ pub fn dedup_comdats<'link>(
     // Parse already built each file's stable shard partition while its group
     // descriptors were hot; this phase only streams the selected ranges.
     // losers keep their content slice for the mask fill.
+    let read_order = bald_resolve_load_order::group_files(files);
+    let prefetch = prefetch_ahead();
+    let reordered_prefetch: Option<Vec<FileRef<'link>>> = read_order
+        .as_ref()
+        .filter(|_| prefetch)
+        .map(|order| order.iter().map(|&file| files[file]).collect());
+    let prefetch_files = reordered_prefetch.as_deref().unwrap_or(files);
     let losers: Vec<Vec<LostGroup<'link>>> = (0..NSHARDS)
         .into_par_iter()
         .map(|sh| {
@@ -52,8 +59,10 @@ pub fn dedup_comdats<'link>(
             let mut table: hashbrown::HashTable<(u64, u32), ArenaAlloc> =
                 hashbrown::HashTable::with_capacity_in(cap, ArenaAlloc::new(storage));
             let mut lost = Vec::new();
-            let mut ahead = prefetch_ahead().then(|| Lookahead::new(files, sh));
-            for (fi, obj) in files.iter().enumerate() {
+            let mut ahead = prefetch.then(|| Lookahead::new(prefetch_files, sh));
+            for ordinal in 0..files.len() {
+                let fi = read_order.as_ref().map_or(ordinal, |order| order[ordinal]);
+                let obj = files[fi];
                 let file = FileId::from_usize_unchecked(fi);
                 let (order, offsets) = (obj.comdat_order, obj.comdat_offsets);
                 for &gi in &order[offsets[sh] as usize..offsets[sh + 1] as usize] {
@@ -80,6 +89,9 @@ pub fn dedup_comdats<'link>(
                         }
                     }
                 }
+            }
+            if read_order.is_some() {
+                lost.sort_unstable_by_key(|group| group.file);
             }
             lost
         })
@@ -281,7 +293,7 @@ fn dedup_linkonce<'link>(
     if files.iter().all(|obj| !obj.section_features.has_linkonce()) {
         return masks;
     }
-    let found: Vec<FileLinkonceSections<'link>> = files
+    let mut found: Vec<FileLinkonceSections<'link>> = files
         .par_iter()
         .enumerate()
         .filter(|(_, obj)| obj.section_features.has_linkonce())
@@ -314,8 +326,18 @@ fn dedup_linkonce<'link>(
     // is a linkonce section (true) or a group (false).
     let mut seen: FxHashSet<&'link [u8]> = FxHashSet::default();
     let mut owners: FxHashMap<(u64, u32), bool> = FxHashMap::default();
+    let read_order = bald_resolve_load_order::group_files(files);
+    if let Some(order) = &read_order {
+        let mut ranks = vec![0; files.len()];
+        for (rank, &file) in order.iter().enumerate() {
+            ranks[file] = rank;
+        }
+        found.sort_unstable_by_key(|found| ranks[found.file.index()]);
+    }
     let mut found = found.into_iter().peekable();
-    for (fi, obj) in files.iter().enumerate() {
+    for ordinal in 0..files.len() {
+        let fi = read_order.as_ref().map_or(ordinal, |order| order[ordinal]);
+        let obj = files[fi];
         let lose = |masks: &mut [Option<Vec<bool>>], shndx: usize| {
             masks[fi].get_or_insert_with(|| vec![false; obj.sections.len()])[shndx] = true;
         };

@@ -27,6 +27,50 @@ class ArchiveCases(unittest.TestCase):
         path=self.root/('ref' if reference else 'out');self.command([tool,*flags,*objects,'-o',path]);return path
     def execute(self,path,value):
         result=subprocess.run([path],cwd=self.root,env=self.env,capture_output=True,timeout=10);self.assertEqual(result.returncode,value,result.stderr)
+    def test_f531_weak_winner_uses_native_load_time(self):
+        main=self.obj('main','.text\n.globl _start\n.weak s2\n_start:mov s2(%rip),%rdi\nmov $60,%eax\nsyscall\n')
+        x=self.obj('x','.data\n.weak s2\ns2:.quad 42\n.quad s1\n')
+        y=self.obj('y','.data\n.globl s1\ns1:.quad 11\n.weak s2\ns2:.quad 12\n');archive=self.archive('y',[y])
+        for lld in [False,True]:
+            for reference in [False,True]:
+                options=[main,*([] if lld else ['--start-group']),archive,x,*([] if lld else ['--end-group'])]
+                self.execute(self.link(options,reference=reference,lld=lld),42)
+                self.execute(self.link([main,x,archive],reference=reference,lld=lld),42)
+                early=self.obj('early','.data\n.quad s1\n')
+                self.execute(self.link([main,early,archive,x],reference=reference,lld=lld),12)
+        for reference in [False,True]:
+            self.execute(self.link([main,'--start-lib',y,'--end-lib',x],reference=reference,lld=True),42)
+        self.env['BALD_CACHE']=str(self.root/'cache')
+        options=[main,'--start-group',archive,x,'--end-group']
+        self.execute(self.link(options),42);self.execute(self.link(options),42)
+        self.obj('x','.data\n.weak s2\ns2:.quad 43\n.quad s1\n')
+        self.execute(self.link(options),43)
+    def test_f531_comdat_ownership_follows_delayed_extraction(self):
+        main=self.obj('main','.text\n.globl _start\n.weak g,gd\n_start:call g\nimul $10,%eax,%edi\nadd gd(%rip),%edi\nmov $60,%eax\nsyscall\n')
+        def member(name,value):
+            code='.section .text.g,"axG",@progbits,grp,comdat\n.globl g\ng:'
+            if value==2:code+='call need1\n'
+            code+='mov $'+str(value)+',%eax\nret\n.section .data.gd,"awG",@progbits,grp,comdat\n.globl gd\ngd:.long '+str(value*11)+'\n'
+            if value==1:code+='.text\n.globl need1\nneed1:ret\n'
+            return self.obj(name,code)
+        first=member('first',1);second=member('second',2);archive=self.archive('first',[first])
+        for lld in [False,True]:
+            for reference in [False,True]:
+                options=[main,*([] if lld else ['--start-group']),archive,second,*([] if lld else ['--end-group'])]
+                self.execute(self.link(options,reference=reference,lld=lld),42)
+        self.env['BALD_CACHE']=str(self.root/'comdat-cache')
+        options=[main,'--start-group',archive,second,'--end-group']
+        self.execute(self.link(options),42);self.execute(self.link(options),42)
+    def test_f531_archive_only_comdat_winner_uses_extraction_order(self):
+        main=self.obj('main','.text\n.globl _start\n.weak g,gd\n_start:call needB\ncall g\nimul $10,%eax,%edi\nadd gd(%rip),%edi\nmov $60,%eax\nsyscall\n')
+        def body(value,helper):
+            return '.section .text.g,"axG",@progbits,grp,comdat\n.globl g\ng:'+('call needA\n' if value==2 else '')+'mov $'+str(value)+',%eax\nret\n.section .data.gd,"awG",@progbits,grp,comdat\n.globl gd\ngd:.long '+str(value*11)+'\n.text\n.globl '+helper+'\n'+helper+':ret\n'
+        first=self.obj('first',body(1,'needA'));second=self.obj('second',body(2,'needB'))
+        a=self.archive('first',[first]);b=self.archive('second',[second])
+        for lld in [False,True]:
+            for reference in [False,True]:
+                options=[main,*([] if lld else ['--start-group']),a,b,*([] if lld else ['--end-group'])]
+                self.execute(self.link(options,reference=reference,lld=lld),42)
     def test_f534_nobits_and_weak_dsos_allow_common_archive_upgrade(self):
         main=self.obj('main','.text\n.globl _start\n.weak s1\n_start:mov s1(%rip),%rdi\nmov $60,%eax\nsyscall\n')
         common=self.obj('common','.comm s1,8,8\n')

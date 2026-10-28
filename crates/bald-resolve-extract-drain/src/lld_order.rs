@@ -121,8 +121,11 @@ where
             on_extract,
             None,
         )?;
-        if extracted.is_none() {
+        let Some(member) = extracted else {
             continue;
+        };
+        if let Some(frontiers) = &mut chosen.lld_frontiers {
+            frontiers[member] = now;
         }
         // The member's references, in symbol order, come first.
         let first = stack.len();

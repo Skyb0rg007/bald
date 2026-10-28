@@ -1,19 +1,15 @@
 //! Archive-member reachability and extraction.
-
 mod engine;
 pub mod globs;
-
 use anyhow::Result;
 use bald_input_materialize::PreParsed;
 use bald_input_types::{LoadedFile, ObjectFile, RawInput};
-
 use bald_resolve_extract_types::WhyExtract;
-
 pub struct Selection {
     pub live: Vec<bool>,
     pub order: Vec<usize>,
+    pub load_order: Option<Vec<u32>>,
 }
-
 /// The names extraction starts from besides the inputs' own references.
 #[derive(Clone, Copy, Default)]
 pub struct Roots<'a> {
@@ -34,7 +30,6 @@ pub struct Roots<'a> {
     pub skip_backward: bool,
     pub skip_backward_from_dsos: bool,
 }
-
 /// The objects an LTO plugin compiled, among the inputs.
 #[derive(Clone, Copy, Default)]
 pub struct LtoObjects<'a> {
@@ -46,7 +41,6 @@ pub struct LtoObjects<'a> {
     /// Strong undefined IR references extract from the first generated object.
     pub undefined: &'a [bald_script_name::Name],
 }
-
 /// Select archive members before the linker plugin is loaded. IR without a
 /// readable symbol summary retains the conservative fallback.
 pub fn select_live_raw<'link>(
@@ -56,7 +50,6 @@ pub fn select_live_raw<'link>(
 ) -> Result<Option<Vec<bool>>> {
     Ok(select_raw(storage, files, roots)?.map(|selection| selection.live))
 }
-
 /// [`select_live_raw`], with the order the members are extracted in.
 pub fn select_raw<'link>(
     storage: &'link bald_input_storage::LinkStorage,
@@ -77,7 +70,6 @@ pub fn select_raw<'link>(
         storage, files, roots, None, None, None,
     )?))
 }
-
 /// Select ordinary archive members directly from the expansion table while
 /// pipelining parses into the materializer's indexed slots.
 pub fn select_live_raw_pipelined<'link>(
@@ -91,7 +83,6 @@ pub fn select_live_raw_pipelined<'link>(
     debug_assert!(!files.iter().any(|file| matches!(file, RawInput::Lto(_))));
     engine::select_live_inputs(storage, files, roots, pre, on_parsed, why)
 }
-
 /// Select materialized members while optionally pipelining their full parses.
 pub fn select_live_pipelined<'link>(
     storage: &'link bald_input_storage::LinkStorage,

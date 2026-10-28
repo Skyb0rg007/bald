@@ -67,6 +67,7 @@ pub(super) fn select_live_inputs<'link, T: ExtractionInput<'link>>(
         return Ok(Selection {
             live,
             order: Vec::new(),
+            load_order: None,
         });
     }
     let Roots {
@@ -323,14 +324,7 @@ pub(super) fn select_live_inputs<'link, T: ExtractionInput<'link>>(
     };
     let mut why = why;
     let recorded = why.as_ref().map_or(0, |records| records.len());
-    let topology = bald_pool_topology::TopologySnapshot::current();
-    let compact = EXTRACTION.restart_on_conflict(
-        topology
-            .logical_cpus()
-            .max(bald_pool_topology::inherited_cpus().map_or(0, <[usize]>::len)),
-        topology.logical_per_core(),
-        topology.performance_cores(),
-    ) && !bald_pool_topology::linux_hybrid_host();
+    let compact = bald_resolve_extract_worklist::restart_on_conflict();
     // Conditional providers make speculative definitions provisional; settle them once in order.
     let conditional = ld_lld
         && file_seeds
@@ -346,20 +340,25 @@ pub(super) fn select_live_inputs<'link, T: ExtractionInput<'link>>(
             &file_seeds,
         )
     };
+    let load_order = bald_resolve_load_order::needed(files);
     let direct_gnu = !ld_lld
-        && lazy.is_partitioned()
-        && EXTRACTION.ordered_gnu(
-            live.iter().filter(|&&is_live| !is_live).count(),
-            files.len(),
-        );
+        && (load_order
+            || lazy.is_partitioned()
+                && EXTRACTION.ordered_gnu(
+                    live.iter().filter(|&&is_live| !is_live).count(),
+                    files.len(),
+                ));
     let mut chosen = if direct_gnu {
         ordered_gnu()
     } else {
         initial_choice(
             ld_lld,
-            compact || lazy.is_partitioned() || !forced.is_empty() || conditional,
+            compact || lazy.is_partitioned() || !forced.is_empty() || conditional || load_order,
         )
     };
+    if ld_lld && load_order {
+        chosen.lld_frontiers = Some((0..files.len()).collect());
+    }
     let selected = extract(&link, &lazy, live, &mut chosen, why.as_deref_mut())?;
     // lld extracts in its own order, whatever GNU ld's scan would: depth
     // first, as it reads the inputs. That differs from the breadth-first
@@ -372,6 +371,9 @@ pub(super) fn select_live_inputs<'link, T: ExtractionInput<'link>>(
         }
         let mut chosen = Chosen::default();
         chosen.lld_order = true;
+        if load_order {
+            chosen.lld_frontiers = Some((0..files.len()).collect());
+        }
         return extract(&link, &lazy, eager_inputs(files), &mut chosen, why);
     }
     if ld_lld || chosen.in_order() || !chosen.contested() {
@@ -581,8 +583,19 @@ where
         }
         if chosen.needs_restart() || !released {
             chosen.reorder_weaks(lazy.order(), &mut worklist.order);
+            let load_order = if bald_resolve_load_order::needed(files) {
+                Some(bald_resolve_load_order::ranks(
+                    &worklist.live,
+                    &worklist.order,
+                    chosen.visits.as_deref(),
+                    chosen.lld_frontiers.as_deref(),
+                )?)
+            } else {
+                None
+            };
             return Ok(Selection {
                 live: worklist.live,
+                load_order,
                 order: worklist.order,
             });
         }
@@ -677,7 +690,6 @@ fn collect_lazy_metadata<'link, T: ExtractionInput<'link>>(
         })
         .collect()
 }
-
 fn drain_with_pipeline<'link, 'table, T, R>(
     storage: &'link bald_input_storage::LinkStorage,
     files: &[T],
@@ -768,7 +780,6 @@ where
         ),
     }
 }
-
 #[expect(
     clippy::too_many_arguments,
     reason = "the drain keeps its tables, reporting and pool choice explicit"
@@ -833,6 +844,5 @@ where
         },
     )
 }
-
 #[cfg(test)]
 mod tests;

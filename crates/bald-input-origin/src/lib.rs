@@ -12,16 +12,41 @@ pub struct Origin {
 }
 
 impl Origin {
+    #[inline]
     pub fn extraction_order(self) -> u32 {
-        self.extraction_order
+        if self.extraction_order & 0x8000_0000 != 0 {
+            self.load_order()
+        } else {
+            0
+        }
     }
     pub fn with_extraction_order(self, extraction_order: u32) -> Self {
         Self {
-            extraction_order,
+            extraction_order: extraction_order
+                | if extraction_order != 0 {
+                    0x8000_0000
+                } else {
+                    0
+                },
             ..self
         }
     }
 
+    /// Exact native load rank when the extraction shape needs it.
+    #[inline]
+    pub fn load_order(self) -> u32 {
+        self.extraction_order & 0x7fff_ffff
+    }
+    pub fn with_load_order(self, order: u32, extracted: bool) -> Self {
+        debug_assert!(order < 0x8000_0000);
+        Self {
+            extraction_order: order | if extracted { 0x8000_0000 } else { 0 },
+            ..self
+        }
+    }
+    pub fn loaded_before(self, other: Self) -> bool {
+        self.load_order() != 0 && other.load_order() != 0 && self.load_order() < other.load_order()
+    }
     #[inline]
     pub fn archive_name_len(self) -> u32 {
         self.archive_name_len & 0x7fff_ffff
@@ -193,6 +218,16 @@ const _: [(); 12] = [(); std::mem::size_of::<Origin>()];
 mod tests {
     use super::archive_member_is_excluded;
 
+    #[test]
+    fn load_ranks_preserve_extracted_identity_and_record_size() {
+        let eager = super::Origin::default().with_load_order(1, false);
+        let extracted = super::Origin::default().with_load_order(2, true);
+        assert_eq!(eager.extraction_order(), 0);
+        assert_eq!(extracted.extraction_order(), 2);
+        assert!(eager.loaded_before(extracted));
+        assert!(!extracted.loaded_before(eager));
+        assert_eq!(std::mem::size_of::<super::Origin>(), 12);
+    }
     #[test]
     fn excluded_library_matches_basename_or_its_stem() {
         let name = "dir/libfoo.a(foo.o)";

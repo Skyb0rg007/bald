@@ -304,11 +304,16 @@ fn prepare_population<'link, P: ArchivePopulation<'link>>(
     // Eager objects are already parsed. Their edge scan shares the extraction
     // window, whose serial reachability drain would otherwise leave workers
     // idle. Both population adapters expose only their eager object variant.
-    let resolve::Selection { live, order } = if let Some(retained) = retained {
+    let resolve::Selection {
+        live,
+        order,
+        load_order,
+    } = if let Some(retained) = retained {
         why_records = retained.why;
         resolve::Selection {
             live: retained.live,
             order: retained.order,
+            load_order: retained.load_order,
         }
     } else if let Some(pipeline) = gc_pipeline.as_ref() {
         rayon::join(select, || {
@@ -327,7 +332,13 @@ fn prepare_population<'link, P: ArchivePopulation<'link>>(
         select()?
     };
     if let Some(closure) = closure {
-        closure.finish(&live, &order, &why_records, timer.prints_stats());
+        closure.finish(
+            &live,
+            &order,
+            load_order.as_deref(),
+            &why_records,
+            timer.prints_stats(),
+        );
     }
     let name_of =
         |index: bald_input_types::FileId| P::unit_name(&population.units()[index.index()]);
@@ -416,16 +427,22 @@ fn prepare_population<'link, P: ArchivePopulation<'link>>(
         dso_indices,
     } = population.materialize(storage, &live, pre.as_ref())?;
     bald_elf_archive_patch::record_members(storage, cache, &mut files);
+    anyhow::ensure!(order.len() < 0x8000_0000, "too many archive extractions");
     let mut extracted = vec![0u32; live.len()];
     for (position, member) in order.into_iter().enumerate() {
         extracted[member] = position as u32 + 1;
     }
     for (object, &input) in files.iter_mut().zip(&file_indices) {
-        if extracted[input] != 0 {
+        if extracted[input] != 0 || load_order.is_some() {
             // SAFETY: metadata teardown drops owned containers without reading borrowed input.
             *object = unsafe {
                 storage.retain_borrowed(bald_input_types::ObjectFile {
-                    origin: object.origin.with_extraction_order(extracted[input]),
+                    origin: match &load_order {
+                        Some(ranks) => object
+                            .origin
+                            .with_load_order(ranks[input], extracted[input] != 0),
+                        None => object.origin.with_extraction_order(extracted[input]),
+                    },
                     ..(**object).clone()
                 })
             };

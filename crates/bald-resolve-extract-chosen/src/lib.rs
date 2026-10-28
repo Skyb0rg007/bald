@@ -49,6 +49,8 @@ pub struct Chosen<'link> {
     pub visits: Option<Vec<Visit>>,
     /// Draining in lld's order instead (run as ld.lld): depth first.
     pub lld_order: bool,
+    /// Native equal-rank ownership needs the eager input frontier of a load.
+    pub lld_frontiers: Option<Vec<usize>>,
     /// Initial roots still need referrers for LLD ordering. Recursive
     /// references need causes only when the owner will report extraction.
     pub lld_omit_member_causes: bool,

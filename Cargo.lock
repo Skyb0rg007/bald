@@ -12773,6 +12773,7 @@ dependencies = [
  "bald-input-types",
  "bald-parallel-write",
  "bald-rayon",
+ "bald-resolve-load-order",
  "bald-resolve-types",
  "hashbrown 0.15.5",
  "rustc-hash",
@@ -12815,7 +12816,6 @@ dependencies = [
  "bald-input-storage",
  "bald-input-types",
  "bald-performance-policy",
- "bald-pool-topology",
  "bald-rayon",
  "bald-resolve-extract-chosen",
  "bald-resolve-extract-demand",
@@ -12827,6 +12827,7 @@ dependencies = [
  "bald-resolve-extract-types",
  "bald-resolve-extract-worklist",
  "bald-resolve-lazy-table",
+ "bald-resolve-load-order",
  "bald-resolve-map-walk",
  "bald-resolve-queries",
  "bald-resolve-types",
@@ -12984,6 +12985,7 @@ dependencies = [
  "bald-input-types",
  "bald-parallel-write",
  "bald-performance-policy",
+ "bald-pool-topology",
  "bald-rayon",
  "bald-resolve-extract-chosen",
  "bald-resolve-extract-demand",
@@ -13078,6 +13080,17 @@ dependencies = [
  "bald-resolve-types",
  "hashbrown 0.15.5",
  "rustc-hash",
+]
+
+[[package]]
+name = "bald-resolve-load-order"
+version = "1.0.0"
+dependencies = [
+ "anyhow",
+ "bald-elf-types",
+ "bald-input-types",
+ "bald-resolve-extract-types",
+ "bald-resolve-scan-order",
 ]
 
 [[package]]

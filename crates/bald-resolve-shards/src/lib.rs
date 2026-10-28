@@ -753,6 +753,7 @@ fn resolve_mid_exclusions<'link, const EXCLUDE: bool>(
                         && g.rank == RANK_WEAK
                         && g.unique != UniqueState::SELECTED
                         && obj.origin.extraction_order() == 0
+                        && !matches!(g.def, Definition::Section(previous) if obj.origin.loaded_before(files[previous.file.index()].origin))
                     {
                         if g.unique == UniqueState::NONE {
                             g.unique = UniqueState::lost(file_idx);
@@ -822,10 +823,7 @@ fn resolve_mid_exclusions<'link, const EXCLUDE: bool>(
                         && g.rank == RANK_WEAK
                         && matches!(g.def, Definition::Section(previous) if {
                             let previous = files[previous.file.index()];
-                            let current_order = obj.origin.extraction_order();
-                            let previous_order = previous.origin.extraction_order();
-                            current_order != 0 && previous_order != 0
-                                && current_order < previous_order
+                            obj.origin.loaded_before(previous.origin)
                         });
                     if unique
                         && g.rank == RANK_WEAK
