@@ -14073,6 +14073,7 @@ dependencies = [
  "bald-input-origin",
  "bald-script-append",
  "bald-script-early",
+ "bald-script-env",
  "bald-script-expr",
  "bald-script-fill-eval",
  "bald-script-parse-expr",
