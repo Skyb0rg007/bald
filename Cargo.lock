@@ -4541,6 +4541,7 @@ name = "bald-layout-dyn-inputs"
 version = "1.0.0"
 dependencies = [
  "anyhow",
+ "bald-args-elf",
  "bald-dynamic",
  "bald-elf-reloc-names",
  "bald-elf-types",

@@ -769,6 +769,13 @@ fn prepare<'link>(
     scan_options.prepare.diagnostics = Some(diagnostics);
     let mut dynamic_options = options.dynamic;
     let eh_frame_hdr = options.eh_frame_hdr;
+    bald_layout_dyn_inputs::weak::settle_dropped(
+        files,
+        dsos,
+        resolution,
+        dynamic_options.selection,
+        scan_options.prepare.dynamic_undefined_weak,
+    )?;
     let bin_inputs = bald_layout_bin::BinInputs {
         storage,
         output_transaction,
@@ -782,15 +789,10 @@ fn prepare<'link>(
         merge_roots,
     };
     // The relocation scan reads only each placement's `out_sec` and the
-    // output sections' flags — binning's serial tail (ctor re-sort, merge
-    // dedup, common allocation) mutates offsets/sizes and APPENDS sections,
+    // output flags; binning's tail changes offsets/sizes and appends sections,
     // never those fields of existing ones. Snapshot the flags, hand the scan
-    // raw views of the placement slices (arena-backed, so the addresses are
-    // stable across the move into the other arm), and run both concurrently.
-    // Dynamic symbol preparation needs final resolution but no section
-    // placement. Run it with bin_core so the later scan arm contains only
-    // the live-section relocation walk, shortening the placement-dependent
-    // critical path.
+    // arena-stable placement views to run both concurrently.
+    // Prepare dynamic symbols with binning; only the relocation walk waits for placements.
     let serial = rayon::current_num_threads() == 1;
     let (core, scan_prepare) = bald_join::join(
         serial,

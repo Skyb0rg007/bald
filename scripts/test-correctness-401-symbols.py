@@ -78,6 +78,43 @@ class Symbols(Audit):
                 symbols=self.checked(['readelf','-sW',image]).decode()
                 self.assertNotIn('libfn',symbols)
 
+    def test_f1025_dropped_weak_provider_matches_no_provider(self):
+        for target in ['x86_64-linux-gnu','i386-linux-gnu']:
+            target_flags=['-m','elf_i386'] if target.startswith('i386') else []
+            keep=self.obj('keep','.globl other\n.type other,@function\nother: ret\n',target=target)
+            drop=self.obj('drop','.globl baz\n.type baz,@function\nbaz: ret\n',target=target)
+            libraries=[]
+            for name,obj in [('keep',keep),('drop',drop)]:
+                result,so=self.link('bald',[obj],target_flags+['-shared','-soname',name+'.so'],output=name+'.so',reference=True)
+                self.assertEqual(result.returncode,0,result.stderr)
+                libraries.append(so)
+            word='.quad' if target.startswith('x86_64') else '.long'
+            got='mov baz@GOTPCREL(%rip),%eax' if target.startswith('x86_64') else 'mov baz@GOT(%ebx),%eax'
+            for body in ['call baz','.data\n'+word+' baz',got]:
+                obj=self.obj('weak','.globl _start\n_start: call other\n.weak baz\n'+body+'\n',target=target)
+                for mode in [[],['-pie'],['-shared']]:
+                    expected=None
+                    for reference in [True,False]:
+                        outputs=[]
+                        for supplied in [False,True]:
+                            args=[obj,libraries[0]]+(['--as-needed',libraries[1]] if supplied else [])
+                            result,image=self.link('bald',args,target_flags+mode,reference=reference)
+                            if reference and result.returncode:
+                                outputs.append(None)
+                                continue
+                            if expected==[None,None]:
+                                self.assertNotEqual(result.returncode,0)
+                                outputs.append(None)
+                                continue
+                            self.assertEqual(result.returncode,0,result.stderr)
+                            relocs=self.checked(['readelf','-rW',image]).decode()
+                            # Compare loader binding policy, independent of image addresses.
+                            outputs.append(sorted(tuple(line.split()[2:3]+line.split()[4:]) for line in relocs.splitlines() if ' baz ' in line))
+                        self.assertEqual(outputs[0],outputs[1],(target,body,mode,reference,outputs))
+                        if reference: expected=outputs
+                        elif not (mode == ['-pie'] and body.startswith('.data')):
+                            self.assertEqual(outputs,expected,(target,body,mode))
+
 if __name__ == '__main__':
     Symbols.binary=Path(sys.argv.pop(1)).resolve()
     unittest.main()
