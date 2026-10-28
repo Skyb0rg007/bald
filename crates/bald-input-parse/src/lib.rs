@@ -792,7 +792,9 @@ fn object_parse_impl<'link>(
         .zip(sec_name_lens)
     {
         *class = SectionClass::of(shdr);
-        name_flags.observe(shdr, headers.shstrtab, length.get());
+        if shdr.sh_flags & bald_elf_types::SHF_EXECINSTR != 0 {
+            name_flags.observe(shdr, headers.shstrtab, length.get());
+        }
         may_have_link_order |= shdr.sh_flags & bald_elf_types::SHF_LINK_ORDER != 0;
         if options.lld
             && shdr.sh_flags & bald_elf_types::SHF_LINK_ORDER != 0
