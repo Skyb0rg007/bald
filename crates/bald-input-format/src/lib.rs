@@ -389,7 +389,13 @@ fn read_remapped_header(
 }
 
 fn read_header(root: Option<&Path>, path: &Path) -> std::io::Result<Header> {
-    let mut file = std::fs::File::open(bald_chroot::resolve(root, path))?;
+    let path = bald_chroot::resolve(root, path);
+    // Opening a FIFO to sniff it can consume its writer before the actual
+    // loader opens it. Leave nonregular streams to the ELF fallback loader.
+    if !std::fs::metadata(&path)?.is_file() {
+        return Ok(([0; 64], 0));
+    }
+    let mut file = std::fs::File::open(path)?;
     let mut header = [0u8; 64];
     let n = file.read(&mut header)?;
     Ok((header, n))

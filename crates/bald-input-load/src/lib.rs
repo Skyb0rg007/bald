@@ -601,10 +601,16 @@ fn mmap_input_meta_impl<'link, const REMAP: bool>(
             false,
         ),
     };
-    let known_len = meta.as_ref().and_then(|m| usize::try_from(m.len()).ok());
+    let known_len = meta
+        .as_ref()
+        .filter(|m| m.is_file())
+        .and_then(|m| usize::try_from(m.len()).ok());
     let (data, content_hash, stable) =
         mmap_opened_hinted(context, path, &file, known_len, meta.as_ref(), size_hint)?;
-    let source_size = meta.as_ref().map_or(data.len() as u64, |m| m.len());
+    let source_size = meta
+        .as_ref()
+        .filter(|m| m.is_file())
+        .map_or(data.len() as u64, |m| m.len());
     let content_hash = content_hash.or_else(|| {
         (racy && source_size > context.racy_hash_limit.load(Ordering::Relaxed) as u64)
             .then_some(bald_input_fingerprint::UNKNOWN_CONTENT_HASH)
@@ -690,12 +696,7 @@ fn mmap_opened<'link>(
     mmap_opened_hinted(context, path, file, known_len, metadata, None).map(|(data, _, _)| data)
 }
 
-/// A big-endian 64-bit object read into the link's own buffer — the latest
-/// allocation of this thread's arena — is transcoded right there, sparing
-/// the copy of the whole file `bald_input_elf32` otherwise makes; a ppc64
-/// object grows into the block's free tail when it has the room. The
-/// null-link ledger re-verifies an input by hashing the file, so when it is
-/// recording, it is handed the hash of the bytes as they were read.
+/// Transcode a staged BE object in the arena, preserving its original digest.
 fn transcode_staged<'link>(
     context: &InputContext<'link>,
     arena: &mut bald_input_storage::LinkArena<'_, 'link>,
@@ -803,6 +804,11 @@ fn mmap_opened_hinted<'link>(
     match staged {
         Ok(Some(staged)) => return Ok((staged.0, staged.1, true)),
         Ok(None) => {}
+        Err(e) if context.lld && e.kind() == std::io::ErrorKind::NotSeekable => {
+            let bytes = bald_input_io::read_stream(file)
+                .with_context(|| format!("cannot read {}", path.display()))?;
+            return Ok((context.storage().retain(bytes), None, true));
+        }
         Err(e) => return Err(e).with_context(|| format!("cannot read {}", path.display())),
     }
     #[cfg(target_os = "linux")]

@@ -11,6 +11,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import unittest
 from correctness_elf_support import Elf
 from correctness_completion_support import macho
@@ -122,6 +123,36 @@ class Arguments(unittest.TestCase):
             self.assertIsNotNone(name,line)
             result.setdefault(name,[]).append(Path(line[50:].strip()).name)
         return result
+
+    def test_f1050_lld_positional_streams_and_gnu_rejection(self):
+        obj=self.obj('stream_start','.globl _start\n_start:mov $60,%eax;mov $7,%edi;syscall\n.section .note.GNU-stack,"",@progbits\n')
+        large=self.obj('large_stream','.globl _start\n_start:mov $60,%eax;mov $9,%edi;syscall\n.space 200000\n.section .note.GNU-stack,"",@progbits\n')
+        fifo=self.root/'input.fifo';os.mkfifo(fifo)
+        def feed(data):
+            def write():
+                try:
+                    with fifo.open('wb') as stream:stream.write(data)
+                except BrokenPipeError:pass
+            writer=threading.Thread(target=write,daemon=True);writer.start()
+            return writer
+        for reference in [True,False]:
+            for flavor in ['ld.lld','ld']:
+                for objects,payload,expected in [([fifo],obj.read_bytes(),7),([fifo],large.read_bytes(),9),
+                        ([obj,fifo],b'SECTIONS { .text 0x300000 : { *(.text) } }',7)]:
+                    writer=feed(payload)
+                    result,out=self.link(flavor,objects,reference=reference)
+                    writer.join(2);self.assertFalse(writer.is_alive())
+                    self.assertEqual(result.returncode==0,flavor=='ld.lld',result.stderr)
+                    if flavor=='ld.lld':self.assertEqual(self.tool([out]).returncode,expected)
+        # Reusing the same FIFO must consume its new generation, never a null
+        # result based on stable path timestamps or the FIFO's nominal zero size.
+        for payload,expected in [(obj.read_bytes(),7),(obj.read_bytes(),7),(large.read_bytes(),9)]:
+            writer=feed(payload)
+            result,out=self.link('ld.lld',[fifo],label='retained',cache=True)
+            writer.join(2);self.assertFalse(writer.is_alive())
+            self.assertEqual(result.returncode,0,result.stderr)
+            self.assertNotIn(b'null-link:',result.stderr)
+            self.assertEqual(self.tool([out]).returncode,expected)
 
     def test_f612_objc_extracts_bitcode_classes_and_categories_only(self):
         library='/usr/lib/llvm-18/lib/libLTO.so'
