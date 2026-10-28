@@ -48,6 +48,9 @@ pub fn apply_site<const BE: bool>(
         mut addend,
     } = site;
     let mut rtype = rela.rtype();
+    if rtype == bald_aarch64_pauth::R_AARCH64_AUTH_ABS64 {
+        return apply_authenticated(dst, job, obj, resolution, layout, rela, err);
+    }
     let off = rela.r_offset as usize;
     let place = (job.addr + rela.r_offset) as i64;
     let mut thread_pointer = layout.tp_addr as i64;
@@ -373,4 +376,46 @@ fn rare_form(
         got_addr: layout.got_addr,
     };
     rare::apply(dst, input, err).map(|()| false)
+}
+
+/// RELA must leave the complete signing schema untouched. Only a statically
+/// unbound weak pointer is zero, irrespective of its addend or schema.
+#[cold]
+fn apply_authenticated<'link>(
+    dst: &mut [u8],
+    job: &bald_output_apply_types::Job,
+    obj: &bald_input_types::ObjectFile<'link>,
+    resolution: &bald_resolve_types::Resolution<'link>,
+    layout: &bald_output_apply_types::RelocationLayout<'_, 'link>,
+    rela: &bald_elf_abi::Rela,
+    err: &dyn Fn(&str) -> Error,
+) -> Result<bool> {
+    let off = rela.r_offset as usize;
+    let target = InputSymbolId::new(job.section.file(), SymbolId::from_u32(rela.sym()));
+    let empty = bald_layout_types::GlobalSet::default();
+    let binding = bald_pauth_data::Binding {
+        files: layout.files,
+        resolution,
+        global_flags: layout.global_flags,
+        preemptible: layout
+            .dynamic
+            .as_ref()
+            .map_or(&empty, |dynamic| dynamic.preemptible),
+    };
+    let field = dst
+        .get_mut(
+            off..off
+                .checked_add(8)
+                .ok_or_else(|| err("has out-of-bounds offset"))?,
+        )
+        .ok_or_else(|| err("has out-of-bounds offset"))?;
+    if binding.classify(target) == bald_pauth_data::Kind::Null {
+        field.fill(0);
+    } else if obj.sections[job.section.section().index()].sh_flags & bald_elf_types::SHF_ALLOC == 0
+    {
+        return Err(err(
+            "authenticated data pointer requires an allocated section",
+        ));
+    }
+    Ok(false)
 }

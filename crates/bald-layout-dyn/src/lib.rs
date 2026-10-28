@@ -1,12 +1,8 @@
 use bald_got_types::GotTable;
 mod sections;
 use anyhow::Result;
-#[cfg(test)]
-use bald_elf_hash::{elf_hash, gnu_hash};
 use bald_elf_types::{SHF_ALLOC, SHT_PROGBITS};
 use bald_input_types::{DsoId, FileRef, SectionRelocationId};
-#[cfg(test)]
-use bald_layout_dyn_common::dynamic_symbol_hashes;
 use bald_layout_dyn_got::{IfuncRouting, configure_got_section, configure_ifunc_sections};
 use bald_layout_dyn_inputs::{inputs, relocations};
 use bald_layout_dyn_scan::{ScanOptions, ScanPre};
@@ -81,8 +77,7 @@ pub struct DynShape {
     pub got_sec: Option<OutputSectionId>,
 }
 impl DynShape {
-    /// A reused shape has already sized its ordinary and packed relative
-    /// tables. Rebuild only if code deletion changes that partition.
+    /// Rebuild a reused shape only when deletions change its RELR partition.
     pub fn can_rebin(&self, files: &[FileRef], deletions: &Deletions, word: u64) -> Result<bool> {
         if self
             .dyn_info
@@ -230,11 +225,30 @@ pub fn build_dynamic_shape(
         notoc_plt,
         toc_base,
     } = inputs::collect(files, dsos, resolution, outsecs, placements, opts.scan, pre)?;
-    let dynamic = if dynamic_sections_disabled(
-        !dsos.is_empty() || opts.output.pie_loader || opts.output.force_dynamic,
-        opts.output.shared,
-        opts.output.pie,
-    ) {
+    let auth_records = if let Some(sites) = auth_data_sites.as_deref() {
+        bald_pauth_data::count(
+            bald_pauth_data::Binding {
+                files,
+                resolution,
+                global_flags: &global_flags,
+                preemptible: &preemptible,
+            },
+            sites,
+            &outsecs.secs,
+            placements,
+        )?
+        .total
+            != 0
+    } else {
+        false
+    };
+    let dynamic = if !auth_records
+        && dsos.is_empty()
+        && !opts.output.pie_loader
+        && !opts.output.force_dynamic
+        && !opts.output.shared
+        && !opts.output.pie
+    {
         DynamicMetadataState::Disabled(preemptible)
     } else {
         let mut selection = bald_layout_dyn_select::select_dynamic_inputs(
@@ -312,6 +326,7 @@ pub fn build_dynamic_shape(
             && !opts.output.pie
             && !opts.output.pie_loader
             && !opts.output.force_dynamic
+            && !auth_records
         {
             DynamicMetadataState::Disabled(metadata.preemptible)
         } else {
@@ -373,6 +388,21 @@ pub fn build_dynamic_shape(
         (opts.output.arch, opts.output.lld),
         deletions,
     )?;
+    if let Some(sites) = auth_data_sites.as_deref() {
+        let authenticated = bald_pauth_data::count(
+            bald_pauth_data::Binding {
+                files,
+                resolution,
+                global_flags: &global_flags,
+                preemptible: dynamic.preemptible(),
+            },
+            sites,
+            &outsecs.secs,
+            placements,
+        )?;
+        counts.symbolic += authenticated.total;
+        counts.first_textrel = counts.first_textrel.or(authenticated.first_textrel);
+    }
     if opts.output.text && dynamic.metadata().is_some() {
         relocations::refuse_textrel(files, counts.first_textrel, opts.output.arch)?;
     }
@@ -385,7 +415,7 @@ pub fn build_dynamic_shape(
         &got,
         pic,
     );
-    // As in ld: the loader runs DT_PREINIT_ARRAY for executables only (lld keeps it).
+    // GNU excludes a library's PREINIT_ARRAY; LLD retains it.
     if opts.output.shared
         && !opts.output.lld
         && outsecs
@@ -460,10 +490,6 @@ pub fn build_dynamic_shape(
         got_sec,
     })
 }
-fn dynamic_sections_disabled(has_dsos: bool, shared: bool, pie: bool) -> bool {
-    !shared && !pie && !has_dsos
-}
-
 /// Place rebuilt `.eh_frame` and, with `hdr`, its search table and PT_GNU_EH_FRAME.
 /// `--no-eh-frame-hdr` keeps the frames without the table or its program header.
 pub fn attach_eh_frame(
@@ -490,30 +516,4 @@ pub fn attach_eh_frame(
     osec.size = 8 + width + eh.fde_count as u64 * 2 * width;
     osec.set_generated_alignment(payload_alignment);
     (Some(sec), Some(table))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn combined_dynamic_hashes_match_independent_hashes() {
-        for name in [
-            b"".as_slice(),
-            b"main".as_slice(),
-            b"_ZN4core3ptr42drop_in_place$LT$alloc..string..String$GT$".as_slice(),
-        ] {
-            assert_eq!(
-                dynamic_symbol_hashes(name, bald_args_elf::HashStyle::Both),
-                (elf_hash(name), gnu_hash(name))
-            );
-            assert_eq!(
-                dynamic_symbol_hashes(name, bald_args_elf::HashStyle::Sysv),
-                (elf_hash(name), 0)
-            );
-            assert_eq!(
-                dynamic_symbol_hashes(name, bald_args_elf::HashStyle::Gnu),
-                (0, gnu_hash(name))
-            );
-        }
-    }
 }

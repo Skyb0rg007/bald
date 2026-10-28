@@ -9,6 +9,7 @@ edition.workspace = true
 
 [dependencies]
 bald-aarch64-pauth-got = { path = "../bald-aarch64-pauth-got" }
+bald-pauth-data = { path = "../bald-pauth-data" }
 bald-layout-dynamic-discard = { path = "../bald-layout-dynamic-discard" }
 bald-got-types = { path = "../bald-got-types" }
 bald-android-relocs = { path = "../bald-android-relocs" }

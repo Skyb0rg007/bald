@@ -34,6 +34,9 @@ pub fn rtype_name(arch: Arch, rtype: u32) -> String {
 
 /// The AArch64 relocations bald knows by name.
 fn aarch64_name(rtype: u32) -> Option<&'static str> {
+    if let Some(name) = bald_aarch64_pauth::relocation_name(rtype) {
+        return Some(name);
+    }
     macro_rules! names {
         ($($name:ident),* $(,)?) => {
             match rtype {

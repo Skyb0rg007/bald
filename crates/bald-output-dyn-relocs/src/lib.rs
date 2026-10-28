@@ -39,6 +39,7 @@ pub struct RelocationLayout<'view, 'link> {
     pub iplt: &'view IpltTable,
     pub ifunc_sections: Option<IfuncSections>,
     pub abs64_sites: &'view [Vec<SectionRelocationId>],
+    pub auth_data_sites: Option<&'view bald_layout_types::AuthDataSites>,
     pub global_flags: &'view [u8],
     pub merge: &'view [FragMap<'link>],
     pub values: &'view [&'link [SymbolValue]],
@@ -106,11 +107,11 @@ pub fn write_iplt(
     Ok(())
 }
 
-pub fn write_dynamic(
+pub fn write_dynamic<'link>(
     out: &mut [u8],
-    files: &[FileRef],
-    resolution: &Resolution,
-    layout: RelocationLayout<'_, '_>,
+    files: &[FileRef<'link>],
+    resolution: &Resolution<'link>,
+    layout: RelocationLayout<'_, 'link>,
     dynamic: RelocationInfo<'_>,
 ) -> Result<()> {
     let Some(rela_dyn_sec) = dynamic.rela_dyn_sec else {
@@ -203,6 +204,17 @@ pub fn write_dynamic(
     bald_aarch64_pauth_got::write_dynamic(resolution, auth, dynamic.dynsym_map, true, |r| {
         layout.put(out, &mut symbolic_offset, r)
     })?;
+    if let Some(sites) = layout.auth_data_sites {
+        write_auth_data(
+            out,
+            files,
+            resolution,
+            layout,
+            dynamic,
+            sites,
+            &mut symbolic_offset,
+        )?;
+    }
     Ok(())
 }
 
@@ -911,4 +923,36 @@ pub fn write_relr(
         offset += size;
     }
     Ok(())
+}
+
+/// Authentication records are outside the ordinary RELACOUNT prefix.
+#[cold]
+fn write_auth_data<'link>(
+    out: &mut [u8],
+    files: &[FileRef<'link>],
+    resolution: &Resolution<'link>,
+    layout: RelocationLayout<'_, 'link>,
+    dynamic: RelocationInfo<'_>,
+    sites: &bald_layout_types::AuthDataSites,
+    offset: &mut usize,
+) -> Result<()> {
+    bald_pauth_data::View {
+        binding: bald_pauth_data::Binding {
+            files,
+            resolution,
+            global_flags: layout.global_flags,
+            preemptible: dynamic.preemptible,
+        },
+        outsecs: layout.outsecs,
+        placements: layout.placements,
+        values: layout.values,
+        merge: layout.merge,
+        deletions: layout.deletions,
+    }
+    .visit(sites, |record| {
+        if let Some(relocation) = record.relocation(dynamic.dynsym_map)? {
+            layout.put(out, offset, relocation)?;
+        }
+        Ok(())
+    })
 }

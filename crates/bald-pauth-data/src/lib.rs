@@ -140,9 +140,14 @@ impl View<'_, '_> {
             .deletions
             .remap(InputSectionId::new(file, site.section()), rela.r_offset);
         let offset = legacy::offset(obj, section, &output.name, offset)?;
+        let input_offset = usize::try_from(rela.r_offset)
+            .context("authenticated data offset exceeds host address space")?;
+        let input_end = input_offset
+            .checked_add(8)
+            .context("authenticated data offset overflows")?;
         let encoded = obj
             .section_bytes(section)?
-            .get(rela.r_offset as usize..rela.r_offset as usize + 8)
+            .get(input_offset..input_end)
             .context("authenticated data relocation exceeds its input section")?;
         let encoded = if obj.big_endian {
             u64::from_be_bytes(encoded.try_into()?)
@@ -152,20 +157,14 @@ impl View<'_, '_> {
         let addend = match kind {
             Kind::Null => 0,
             Kind::Symbolic(_) => rela.r_addend as u64,
-            Kind::Ifunc(origin) => {
-                let source = &self.binding.files[origin.file.index()];
-                let symbol = &source.symbols[origin.sym.index()];
-                let resolver = if let Some(section) = source.sym_real_section(origin.sym.index()) {
-                    let placement = &self.placements[origin.file.index()][section.index()];
-                    let offset = self
-                        .deletions
-                        .remap(InputSectionId::new(origin.file, section), symbol.st_value);
-                    self.outsecs[placement.out_sec.output_index()].addr + placement.offset + offset
-                } else {
-                    symbol.st_value
-                };
-                resolver.wrapping_add_signed(rela.r_addend)
-            }
+            Kind::Ifunc(origin) => ifunc_resolver(
+                self.binding.files,
+                origin,
+                self.outsecs,
+                self.placements,
+                self.deletions,
+            )?
+            .wrapping_add_signed(rela.r_addend),
             Kind::Relative | Kind::Absolute => {
                 let symbol = &obj.symbols[target.sym.index()];
                 if let Some(section) = obj.sym_real_section(target.sym.index())
@@ -206,6 +205,29 @@ impl View<'_, '_> {
             }
         }
         Ok(())
+    }
+}
+
+/// Read a resolver's original code address, independent of canonical IPLT values.
+pub fn ifunc_resolver(
+    files: &[FileRef],
+    origin: InputSymbolId,
+    outsecs: &[OutputSection],
+    placements: &[&mut [Placement]],
+    deletions: &Deletions,
+) -> Result<u64> {
+    let source = &files[origin.file.index()];
+    let symbol = &source.symbols[origin.sym.index()];
+    if let Some(section) = source.sym_real_section(origin.sym.index()) {
+        let placement = &placements[origin.file.index()][section.index()];
+        let output = placement
+            .out_sec
+            .output_section()
+            .context("authenticated IFUNC resolver has no live output placement")?;
+        let offset = deletions.remap(InputSectionId::new(origin.file, section), symbol.st_value);
+        Ok(outsecs[output].addr + placement.offset + offset)
+    } else {
+        Ok(symbol.st_value)
     }
 }
 

@@ -230,6 +230,7 @@ fn write_parallel(request: ParallelWriteRequest<'_, '_>) -> Result<ParallelWrite
                 ifuncs: (&layout.synthetic.iplt, &layout.synthetic.iplt_resolvers),
                 ifunc_sections: layout.synthetic.ifunc_sections,
                 abs64_sites: &layout.relocations.abs64_sites,
+                auth_data_sites: layout.relocations.auth_data_sites.as_deref(),
                 global_flags: &layout.relocations.global_flags,
                 values: &layout.symbols.values,
                 tls_vaddr: layout.synthetic.tls.map(|tls| tls.vaddr).unwrap_or(0),
