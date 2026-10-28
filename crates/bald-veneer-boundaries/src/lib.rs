@@ -424,6 +424,10 @@ mod gap_tests {
         ];
         let placements = [pieces.as_mut_slice()];
         let layout = VeneerLayout {
+            ppc64_thunks: bald_elf_ppc64::ThunkPolicy {
+                toc: 0,
+                power10: true,
+            },
             outsecs: &[],
             placements: &placements,
             values: &[],
