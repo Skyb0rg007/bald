@@ -45,12 +45,20 @@ pub fn compile<'a>(
             let selector = select
                 .as_mut()
                 .context("native COMDAT selection requires the object-format selector")?;
+            let weak: BTreeSet<_> = groups
+                .iter()
+                .filter_map(|name| name.strip_prefix(b"\0"))
+                .collect();
             let mut objects = Vec::new();
             for (i, file) in inputs.files.iter().enumerate() {
                 if !file
                     .groups
                     .iter()
                     .any(|group| groups.contains(group.name.as_ref()))
+                    && !file
+                        .symbols
+                        .iter()
+                        .any(|symbol| weak.contains(symbol.name.as_ref()))
                 {
                     continue;
                 }

@@ -172,6 +172,20 @@ class LtoCases(unittest.TestCase):
             bodies = [self.pe_export_body(self.plink(inputs, reference), b'?f@@YAHXZ') for reference in [False, True]]
             self.assertEqual(*bodies)
 
+    def test_f517_pe_weak_native_ir_ties(self):
+        ir = self.obj('pe-weak-ir', '__attribute__((weak)) int wf(void){return 1;} int g1(void){return wf();}', 'x86_64-windows-msvc', ['-flto'])
+        native = self.obj('pe-weak-native', '__attribute__((weak)) int wf(void){return 2;} int g2(void){return wf();}', 'x86_64-windows-msvc')
+        for inputs in [[ir, native], [native, ir]]:
+            bodies = [self.pe_export_body(self.plink(['/export:wf', *inputs], reference), b'wf') for reference in [False, True]]
+            self.assertEqual(*bodies, inputs)
+
+    def test_f517_pe_two_ir_weak_definitions_choose_last(self):
+        first = self.obj('first-weak-ir', '__attribute__((weak)) int wf(void){return 1;} int g1(void){return wf();}', 'x86_64-windows-msvc', ['-flto'])
+        second = self.obj('last-weak-ir', '__attribute__((weak)) int wf(void){return 2;} int g2(void){return wf();}', 'x86_64-windows-msvc', ['-flto'])
+        for inputs in [[first, second], [second, first]]:
+            bodies = [self.pe_export_body(self.plink(['/export:wf', *inputs], reference), b'wf') for reference in [False, True]]
+            self.assertEqual(*bodies)
+
     def test_f515_pe_strong_ir_collisions_do_not_weaken_definitions(self):
         ir = self.obj('pe-ir', '__declspec(dllexport) int sf(void){return 1;}', 'x86_64-windows-msvc', ['-flto'])
         weak = self.obj('pe-weak', '__attribute__((weak)) int sf(void){return 2;}', 'x86_64-windows-msvc')

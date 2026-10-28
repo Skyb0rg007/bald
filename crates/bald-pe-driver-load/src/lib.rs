@@ -467,11 +467,14 @@ pub fn load<'link>(
     });
     // lld-link's `/fat-lto-objects`: a fat object (clang's
     let rewrite_member = if pe_args.fat_lto_objects {
-        let rewrite: &'link MemberRewrite<'link> =
-            unsafe { input_context.storage().retain_borrowed(move |data: &'link [u8]| {
-                bald_pe_driver_lto::fat_lto_bitcode(data)
-                    .or_else(|| wrapping.and_then(|wrap| wrap(data)))
-            }) };
+        let rewrite: &'link MemberRewrite<'link> = unsafe {
+            input_context
+                .storage()
+                .retain_borrowed(move |data: &'link [u8]| {
+                    bald_pe_driver_lto::fat_lto_bitcode(data)
+                        .or_else(|| wrapping.and_then(|wrap| wrap(data)))
+                })
+        };
         Some(rewrite)
     } else {
         wrapping
@@ -925,6 +928,7 @@ pub fn load<'link>(
             {
                 object.selected_comdats = selected;
             }
+            comdats.weak.apply(&mut object);
             object
         })
         .collect();

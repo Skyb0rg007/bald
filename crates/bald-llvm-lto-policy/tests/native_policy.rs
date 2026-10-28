@@ -220,3 +220,22 @@ fn missing_named_resolution_is_reported_before_compilation() {
         "missing resolution for missing"
     );
 }
+
+#[test]
+fn coff_weak_any_keeps_last_ir_definition() {
+    for flags in [2, 18] {
+        let files = [
+            file(vec![symbol(b"wf", flags, 0, -1)]),
+            file(vec![symbol(b"wf", flags, 0, -1)]),
+        ];
+        let bits = resolutions(&files, false, &[], &[], &[]).unwrap();
+        assert_eq!(
+            bits,
+            if flags == 18 {
+                [vec![4], vec![5]]
+            } else {
+                [vec![5], vec![4]]
+            }
+        );
+    }
+}

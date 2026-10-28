@@ -8,6 +8,7 @@ use std::collections::VecDeque;
 
 #[derive(Default)]
 pub struct Selection {
+    pub weak: crate::weak::Selection,
     pub native: FxHashMap<usize, VecDeque<Vec<Option<bool>>>>,
     /// A GNU-style (MinGW) link: see `select_comdats`.
     pub mingw: bool,
@@ -24,6 +25,7 @@ impl Selection {
         native: &[&CoffObject<'_>],
         probes: &[Probe<'_>],
         positions: (&[usize], &[usize]),
+        weak: &[rustc_hash::FxHashSet<Vec<u8>>],
     ) -> Result<Vec<(usize, Vec<u8>)>> {
         // Reparse original views: prior extraction rounds may carry decisions
         // that must be reconsidered when another archive member is selected.
@@ -81,7 +83,7 @@ impl Selection {
                         .collect(),
                 );
         }
-        let mut rejected = Vec::new();
+        let mut rejected = self.weak.select(native, weak)?;
         for (i, probe) in probes.iter().enumerate() {
             let index = inverse[native.len() + i];
             for (role, keep) in roles[index].iter().zip(&kept[index]) {

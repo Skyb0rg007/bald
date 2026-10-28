@@ -458,6 +458,19 @@ impl<'ctx, 'link> Lto<'ctx, 'link> {
             .iter()
             .map(|key| module_positions.get(key).copied().unwrap_or(usize::MAX))
             .collect();
+        let weak: Vec<rustc_hash::FxHashSet<Vec<u8>>> = modules
+            .iter()
+            .map(|input| {
+                Ok(input
+                    .metadata(session)?
+                    .symbols
+                    .iter()
+                    .filter_map(|(name, flags)| {
+                        (flags & 0x700 == 0x300 && flags & 0x4000 == 0).then_some(name.clone())
+                    })
+                    .collect())
+            })
+            .collect::<Result<_>>()?;
         let generated = {
             let mut native = std::collections::BTreeSet::new();
             for object in objects {
@@ -466,8 +479,9 @@ impl<'ctx, 'link> Lto<'ctx, 'link> {
                     continue;
                 }
                 for symbol in &object.symbols {
-                    if symbol.storage_class == IMAGE_SYM_CLASS_EXTERNAL
-                        && (symbol.section_number != 0 || symbol.value != 0)
+                    if (symbol.storage_class == IMAGE_SYM_CLASS_EXTERNAL
+                        && (symbol.section_number != 0 || symbol.value != 0))
+                        || symbol.storage_class == IMAGE_SYM_CLASS_WEAK_EXTERNAL
                     {
                         native.insert(std::str::from_utf8(object.symbol_name(symbol))?.to_owned());
                     }
@@ -478,6 +492,7 @@ impl<'ctx, 'link> Lto<'ctx, 'link> {
                     &native_objects,
                     probes,
                     (&native_positions, &module_positions),
+                    &weak,
                 )
             };
             compilation.compile_selected(

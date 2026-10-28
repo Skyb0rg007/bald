@@ -8,6 +8,7 @@ pub mod comdat;
 pub mod emit;
 pub mod lto;
 pub mod roots;
+pub mod weak;
 
 /// The bitcode in a fat LTO object's `.llvm.lto` section, as LLVM's
 /// IRObjectFile::findBitcodeInMemBuffer finds it.
