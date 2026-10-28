@@ -8,6 +8,7 @@ pub fn sort(bytes: &mut [u8], arch: Arch, symbols: &[Sym], lld: bool, combine: b
     // Keep the architecture query outside the repeatedly evaluated sort key.
     let auth_irelative = if arch.is_aarch64() { 1044 } else { irelative };
     let big = arch.big_endian();
+    let width = arch.word_size() as usize;
     let key = |record: &[u8]| {
         let word = |at: usize, width: usize| {
             let mut value = 0u64;
@@ -16,7 +17,6 @@ pub fn sort(bytes: &mut [u8], arch: Arch, symbols: &[Sym], lld: bool, combine: b
             }
             value
         };
-        let width = arch.word_size() as usize;
         let offset = word(0, width);
         let info = word(width, width);
         let (symbol, kind) = if width == 4 {
