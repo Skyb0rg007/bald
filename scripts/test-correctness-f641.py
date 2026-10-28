@@ -47,5 +47,19 @@ class PartialAlignment(Audit):
                     symbols=self.checked(['llvm-nm',image]).decode()
                     self.assertEqual(int(re.search(r'(?m)^([0-9a-f]+) T fc$',symbols)[1],16)%64,0)
 
+    def test_nonrelaxable_inputs_keep_ordinary_alignment_without_extra_records(self):
+        for target in ['riscv32','riscv64','loongarch64']:
+            a=self.assemble(target,'fixed-a','.globl _start\n_start: nop\n',False)
+            b=self.assemble(target,'fixed-b','.p2align 6\n.globl fc\nfc: ret\n',False)
+            addresses=[]
+            for reference in [False,True]:
+                result,image=self.link('ld.lld',[a,b],['-r'],reference=reference)
+                self.assertEqual(result.returncode,0,result.stderr)
+                records=self.checked(['llvm-readelf','-r',image]).decode()
+                self.assertNotIn('R_RISCV_ALIGN' if target.startswith('riscv') else 'R_LARCH_ALIGN',records)
+                symbols=self.checked(['llvm-nm',image]).decode()
+                addresses.append(int(re.search(r'(?m)^([0-9a-f]+) T fc$',symbols)[1],16))
+            self.assertEqual(addresses,[64,64])
+
 
 if __name__=='__main__':unittest.main()
