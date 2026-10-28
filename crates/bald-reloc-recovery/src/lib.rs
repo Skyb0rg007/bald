@@ -33,8 +33,12 @@ pub fn capture(
                 return None;
             }
             let name = resolution.globals[global.index()].name;
+            let base = &name[..name
+                .iter()
+                .position(|&byte| byte == b'@')
+                .unwrap_or(name.len())];
             dsos.iter()
-                .filter_map(|dso| dso.defs.get(name))
+                .filter_map(|dso| dso.defs.get(name).or_else(|| dso.defs.get(base)))
                 .any(|symbol| {
                     symbol.sym_type == STT_NOTYPE
                         || symbol.protected && matches!(symbol.sym_type, STT_FUNC | STT_GNU_IFUNC)

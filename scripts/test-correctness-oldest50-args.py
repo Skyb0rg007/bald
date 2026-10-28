@@ -197,6 +197,14 @@ class Arguments(unittest.TestCase):
                             inspect(out)
                             self.assertEqual(b'bar' in result.stderr,warning,result.stderr)
                             self.assertEqual(b'zed' in result.stderr,warning,result.stderr)
+        version=self.root/'recover.versions';version.write_text('V { global: bar; zed; };')
+        versioned=self.root/'libversioned.so'
+        result=self.tool(['/usr/bin/ld','-shared',dso,'--version-script='+str(version),'-soname',versioned.name,'-o',versioned]);self.assertEqual(result.returncode,0,result.stderr)
+        version_main=self.obj('recover_versioned',main_source+'\n.symver bar,bar@V\n.symver zed,zed@V\n')
+        for reference in [True,False]:
+            with self.subTest(reference=reference,versioned=True):
+                result,out=self.link('ld.lld',[version_main,versioned],[*flags,'--noinhibit-exec'],reference=reference)
+                self.assertEqual(result.returncode,0,result.stderr);inspect(out)
         flags+=['--noinhibit-exec']
         out=self.good('ld.lld',[main,library],flags,label='retained',cache=True);inspect(out)
         result,_=self.link('ld.lld',[main,library],flags,label='retained',cache=True)
