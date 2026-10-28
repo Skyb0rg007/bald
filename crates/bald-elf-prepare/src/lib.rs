@@ -363,7 +363,9 @@ pub fn prepare_link_expanded<'link>(
     // is cheap, while LTO units need the plugin/fallback materialization path.
     // LLD's exact version-name checks consider lazy definitions present,
     // without extracting their members or exporting the definitions.
-    let lazy_definitions = if args.elf.linking.ld_lld && args.elf.dynamic.version_script.is_some() {
+    let mut lazy_definitions: Vec<_> = if args.elf.linking.ld_lld
+        && args.elf.dynamic.version_script.is_some()
+    {
         raw.iter()
             .filter_map(|unit| match unit {
                 input_types::RawInput::Member(member) => Some(member.syms),
@@ -383,6 +385,7 @@ pub fn prepare_link_expanded<'link>(
     } else {
         Vec::new()
     };
+    lazy_definitions.extend(lto_objects.version_definitions);
     let raw_members = raw
         .iter()
         .filter(|unit| matches!(unit, input_types::RawInput::Member(_)))

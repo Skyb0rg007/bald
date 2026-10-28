@@ -21,6 +21,8 @@ use bald_lto_resolution::{
 };
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::ffi::c_int;
+use std::path::PathBuf;
+
 pub type ExcludedLtoSymbols = FxHashSet<Vec<u8>>;
 #[derive(Clone, Copy)]
 pub struct SymbolOptions<'a> {
@@ -365,7 +367,7 @@ pub struct RunOutput<'link> {
     pub raw_inputs: Vec<RawInput<'link>>,
     pub plugin: Option<Plugins<'link>>,
     pub excluded_symbols: ExcludedLtoSymbols,
-    pub lto_objects: GeneratedObjects,
+    pub lto_objects: GeneratedObjects<'link>,
     pub trace: bald_elf_reports::symbol_trace::Deferred,
 }
 impl<'link> RunOutput<'link> {
@@ -385,7 +387,9 @@ impl<'link> RunOutput<'link> {
     }
 }
 #[derive(Default)]
-pub struct GeneratedObjects {
+pub struct GeneratedObjects<'link> {
+    /// Prevailing IR names remain valid version-script definitions after LTO.
+    pub version_definitions: Vec<&'link [u8]>,
     pub start: usize,
     pub count: usize,
     pub references: Vec<String>,
@@ -638,6 +642,17 @@ pub fn run<'link: 'options, 'options>(
         .extraction
         .ld_lld
         .then(|| bald_lto_symbols::order::prevailing(&claimed, &resolutions));
+    let version_definitions = if options.symbols.version_script.is_some() {
+        prevailing
+            .as_ref()
+            .into_iter()
+            .flatten()
+            .map(|name| storage.retain(name.clone()).as_slice())
+            .collect()
+    } else {
+        Vec::new()
+    };
+
     let generated_at = if options.symbols.extraction.ld_lld {
         kept.len()
     } else {
@@ -759,6 +774,7 @@ pub fn run<'link: 'options, 'options>(
         )),
         excluded_symbols,
         lto_objects: GeneratedObjects {
+            version_definitions,
             start: generated_at,
             count: generated_count + held,
             references: lto_references.into_iter().map(text).collect(),

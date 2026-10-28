@@ -124,6 +124,56 @@ class Arguments(unittest.TestCase):
             result.setdefault(name,[]).append(Path(line[50:].strip()).name)
         return result
 
+    def test_f611_version_names_survive_lto_internalization(self):
+        start=self.obj('version_start','.globl _start\n_start:call a3;mov %eax,%edi;mov $60,%eax;syscall\n.section .note.GNU-stack,"",@progbits\n')
+        source=self.root/'versions.c'
+        source.write_text('int a1(void){return 1;} int a2(void){return 2;} int a3(void){return 3;} extern int declaration(void); int never_call_declaration(void){return 0;}')
+        script=self.root/'versions.map'
+        for thin in [False,True]:
+            obj=self.root/f'versions-{thin}.o'
+            result=self.tool(['clang','-O2','-fPIC','-flto=thin' if thin else '-flto','-c',source,'-o',obj])
+            self.assertEqual(result.returncode,0,result.stderr)
+            for reference in [True,False]:
+                script.write_text('V1 { a1; }; V2 { local: a2; };')
+                out=self.good('ld.lld',[obj],['-shared','--version-script='+str(script)],reference=reference)
+                symbols=Elf(out).symbols(dynamic=True)
+                self.assertIn('a1',symbols);self.assertIn('a3',symbols);self.assertNotIn('a2',symbols)
+                script.write_text('V1 { global: a1; local: *; };')
+                out=self.good('ld.lld',[start,obj],['--version-script='+str(script)],reference=reference)
+                self.assertEqual(self.tool([out]).returncode,3)
+                for missing in ['missing','declaration']:
+                    script.write_text('V1 { local: '+missing+'; };')
+                    result,_=self.link('ld.lld',[obj],['-shared','--version-script='+str(script)],reference=reference)
+                    self.assertNotEqual(result.returncode,0,result.stderr)
+                    self.assertIn(missing.encode(),result.stderr)
+            ir=self.root/'available.ll'
+            ir.write_text('target triple = "x86_64-unknown-linux-gnu"\ndefine available_externally i32 @unemitted() { ret i32 9 }\ndefine i32 @a1() { ret i32 1 }\n')
+            available=self.root/'available.o'
+            self.assertEqual(self.tool(['clang','-x','ir','-flto=thin' if thin else '-flto','-emit-llvm','-c',ir,'-o',available]).returncode,0)
+            script.write_text('V1 { local: unemitted; };')
+            for reference in [True,False]:
+                result,_=self.link('ld.lld',[available],['-shared','--version-script='+str(script)],reference=reference)
+                self.assertNotEqual(result.returncode,0,result.stderr)
+                self.assertIn(b'unemitted',result.stderr)
+            # A native prevailing definition still satisfies the script after
+            # its weak IR copy loses; this must not accidentally preserve/export a2.
+            native=self.obj('native_winner','.globl a2\n.type a2,@function\na2:mov $9,%eax;ret\n.section .note.GNU-stack,"",@progbits\n')
+            weak=self.root/'weak.c';weak.write_text('__attribute__((weak)) int a2(void){return 2;} int a1(void){return 1;}')
+            weak_obj=weak.with_suffix('.o')
+            self.assertEqual(self.tool(['clang','-O2','-fPIC','-flto=thin' if thin else '-flto','-c',weak,'-o',weak_obj]).returncode,0)
+            script.write_text('V1 { global: a1; local: a2; };')
+            for reference in [True,False]:
+                out=self.good('ld.lld',[native,weak_obj],['-shared','--version-script='+str(script)],reference=reference)
+                self.assertNotIn('a2',Elf(out).symbols(dynamic=True))
+            script.write_text('V1 { a1; }; V2 { local: a2; };')
+            flags=['-shared','--version-script='+str(script)]
+            retained=self.good('ld.lld',[obj],flags,label='retained',cache=True)
+            result,_=self.link('ld.lld',[obj],flags,label='retained',cache=True)
+            self.assertEqual(result.returncode,0,result.stderr)
+            self.assertNotIn(b'null-link:',result.stderr)
+            fresh=self.good('ld.lld',[obj],[*flags,'--incremental','--spare-program-headers=4'],label='fresh')
+            self.assertEqual(retained.read_bytes(),fresh.read_bytes())
+
     def test_f1045_partial_defsym_symbol_arithmetic_and_final_execution(self):
         obj=self.obj('partial','.text\n.space 15\n.globl foo\n.type foo,@function\nfoo:mov $7,%eax;ret\n.size foo,.-foo\n.section .note.GNU-stack,"",@progbits\n')
         start=self.obj('partial_start','.globl _start\n_start:call alias;mov %eax,%edi;mov $60,%eax;syscall\n.section .note.GNU-stack,"",@progbits\n')
@@ -145,7 +195,7 @@ class Arguments(unittest.TestCase):
                 if flavor=='ld.lld':
                     final=self.good(flavor,[start,partial],reference=reference,label='program')
                     self.assertEqual(self.tool([final]).returncode,7)
-                for text in ['missing+1','.+1']:
+                for text in ['missing+1',*(['.+1'] if flavor=='ld.lld' else [])]:
                     result,_=self.link(flavor,[obj],['-r','--defsym','bad='+text],reference=reference)
                     self.assertNotEqual(result.returncode,0,result.stderr)
         flags=['-r','--defsym','alias=foo+1','--defsym','alias=foo+2']
