@@ -165,13 +165,14 @@ pub fn bridge(
                 continue;
             }
             let id = InputSectionId::from_usize_unchecked(file, section);
-            let size = header.sh_size - deletions.total(id);
+            let (size, align) = object.section_geometry(section);
+            let size = size - deletions.total(id);
             if size != 0 {
                 spans.push((
                     out.index(),
                     bin.placements[file][section].offset,
                     size,
-                    object.section_geometry(section).1,
+                    align,
                     file,
                     section,
                 ));
