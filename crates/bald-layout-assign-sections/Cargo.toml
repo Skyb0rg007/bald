@@ -9,6 +9,7 @@ edition.workspace = true
 
 [dependencies]
 bald-elf-section-contracts = { path = "../bald-elf-section-contracts" }
+bald-script-object-values = { path = "../bald-script-object-values" }
 bald-layout-script-flags = { path = "../bald-layout-script-flags" }
 bald-address-domains = { path = "../bald-address-domains" }
 bald-layout-unloaded = { path = "../bald-layout-unloaded" }

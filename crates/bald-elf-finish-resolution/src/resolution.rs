@@ -325,28 +325,17 @@ pub fn run<'link>(
     let resolve_arm = resolve_arm?;
     let pre_core = pre_core?;
     let before_gc = gc.print_collected_sections.then(|| discarded.clone());
-    // What a script expression or a --defsym alias reads stays, as in lld: its value comes from the section that defines it.
-    let script_refs = gc.script.map(Sections::symbol_refs).unwrap_or_default();
-    let with_roots: Vec<bald_script_name::Name>;
-    let undefined = if script_refs.is_empty() && resolve.defsym_aliases.is_empty() {
-        undefined
-    } else {
-        with_roots = undefined
-            .iter()
-            .map(|name| name.as_bytes())
-            .chain(script_refs)
-            .chain(
-                resolve
-                    .defsym_aliases
-                    .iter()
-                    .map(|(_, target)| target.as_bytes()),
-            )
-            .map(Into::into)
-            .collect();
-        &with_roots
-    };
+    let mut with_roots = None;
     let (mut resolution, merge_roots) = match resolve_arm {
         ResolveArm::GcOverlapped { resolution, early } => {
+            with_roots = bald_script_gc_roots::roots(
+                undefined,
+                gc.script,
+                resolve.defsym_aliases,
+                &resolution,
+                resolve.symbols.ld_lld,
+            );
+            let undefined = with_roots.as_deref().unwrap_or(undefined);
             timer.phase("resolve");
             let dynamic_globals = gc_dynamic_globals(gc, dsos, &resolution);
             let merge_roots = bald_gc_mark::gc_finish(
@@ -366,6 +355,14 @@ pub fn run<'link>(
         }
         ResolveArm::GcAfterResolve(mid, gc_pre) => {
             let mut resolution = finish(mid)?;
+            with_roots = bald_script_gc_roots::roots(
+                undefined,
+                gc.script,
+                resolve.defsym_aliases,
+                &resolution,
+                resolve.symbols.ld_lld,
+            );
+            let undefined = with_roots.as_deref().unwrap_or(undefined);
             timer.phase("resolve");
             let dynamic_globals = gc_dynamic_globals(gc, dsos, &resolution);
             let merge_roots = bald_gc_mark::collect_after_resolve(
@@ -400,6 +397,13 @@ pub fn run<'link>(
             resolve.unresolved,
         );
     }
+    let undefined = with_roots.as_deref().unwrap_or(undefined);
+    bald_script_gc_roots::discarded_alias_values(
+        &mut resolution,
+        files,
+        &discarded,
+        resolve.symbols.ld_lld,
+    );
     if gc.enabled && resolution.has_common {
         bald_elf_common_policy::collect(
             files,

@@ -614,7 +614,7 @@ pub fn prepare<'link>(
         .context("program-header count overflows")?;
     validate_elf_program_header_count(extra_phdrs)?;
     let mut script_objsyms =
-        bald_layout_script_state::object_symbols(opts.script, resolution, files, &placements);
+        bald_script_object_values::object_symbols(opts.script, resolution, files, &placements);
     if let Some(dynamic) = &dyn_info {
         let section = |name: &[u8]| by_name.get(name).copied();
         bald_layout_script_imports::add(

@@ -1,6 +1,5 @@
 //! Shared linker-script layout state and expression environment.
 use anyhow::Result;
-use bald_elf_types::SHN_ABS;
 use bald_input_types::{FileRef, GlobalId, InputSectionId};
 use bald_layout_merge_types::{OutputSection, OutputSectionId};
 use bald_layout_placement::{Placement, Segment};
@@ -733,65 +732,6 @@ pub fn validate(
         }
     }
     Ok(())
-}
-#[expect(clippy::wildcard_enum_match_arm)]
-pub fn object_symbols(
-    sc: Option<&Sections>,
-    resolution: &Resolution,
-    files: &[FileRef],
-    placements: &[&mut [Placement]],
-) -> FxHashMap<Vec<u8>, ObjSym> {
-    let Some(sc) = sc else {
-        return FxHashMap::default();
-    };
-    sc.symbol_refs()
-        .into_iter()
-        .filter_map(|name| {
-            let g = resolution.lookup(name)?;
-            let definition = resolution
-                .lookup_idx(name)
-                .and_then(|id| {
-                    resolution
-                        .original_script_defs
-                        .get(&id)
-                        .copied()
-                        .or_else(|| {
-                            resolution
-                                .rejected_symbols
-                                .get(&id)
-                                .and_then(|original| original.original)
-                        })
-                })
-                .unwrap_or(g.def);
-            let value = match definition {
-                Definition::Absolute { value, .. } => ObjSym::Abs(value),
-                Definition::DiscardedCommon { .. } => ObjSym::Abs(0),
-                Definition::Common { .. } => ObjSym::Abs(0),
-                Definition::Section(reference) => {
-                    let object = &files[reference.file.index()];
-                    let symbol = object.symbols.get(reference.sym.index())?;
-                    if symbol.st_shndx == SHN_ABS {
-                        ObjSym::Abs(symbol.st_value)
-                    } else {
-                        let section = object.sym_real_section(reference.sym.index())?;
-                        let placement = placements[reference.file.index()].get(section.index())?;
-                        let Some(sec) = placement.out_sec.output_section() else {
-                            return matches!(g.def, Definition::LinkerDefined)
-                                .then(|| (name.to_vec(), ObjSym::Undefined(symbol.st_value)));
-                        };
-                        ObjSym::Sec {
-                            sec,
-                            off: placement.offset + symbol.st_value,
-                            input: InputSectionId::new(reference.file, section),
-                            val: symbol.st_value,
-                        }
-                    }
-                }
-                _ => return None,
-            };
-            Some((name.to_vec(), value))
-        })
-        .collect()
 }
 pub fn region_index(sections: &Sections, regions: &[Region], name: &[u8]) -> Result<usize> {
     let resolved = sections.region_of(name);

@@ -1550,6 +1550,7 @@ dependencies = [
  "bald-resolve-comdat",
  "bald-resolve-shards",
  "bald-resolve-types",
+ "bald-script-object-values",
  "bald-script-page-types",
  "bald-timing",
 ]
@@ -1597,6 +1598,7 @@ dependencies = [
  "bald-resolve-shards",
  "bald-resolve-types",
  "bald-script-expr",
+ "bald-script-gc-roots",
  "bald-script-name",
  "bald-script-rejected",
  "bald-script-sections",
@@ -2528,6 +2530,7 @@ dependencies = [
  "bald-rayon",
  "bald-resolve-shards",
  "bald-resolve-types",
+ "bald-script-gc-roots",
  "bald-script-name",
  "bald-script-sections",
  "bald-section-class",
@@ -3859,6 +3862,7 @@ dependencies = [
  "bald-resolve-types",
  "bald-script-early",
  "bald-script-expr",
+ "bald-script-object-values",
  "bald-script-sections",
  "rustc-hash",
 ]
@@ -5062,6 +5066,7 @@ dependencies = [
  "bald-layout-script-defaults",
  "bald-layout-script-order",
  "bald-layout-script-phdr",
+ "bald-layout-script-phdr-members",
  "bald-layout-script-replay",
  "bald-layout-script-state",
  "bald-layout-script-types",
@@ -5157,6 +5162,7 @@ dependencies = [
  "bald-resolve-types",
  "bald-script-early",
  "bald-script-expr",
+ "bald-script-object-values",
  "bald-script-sections",
  "bald-script-symbol-types",
  "rustc-hash",
@@ -12655,6 +12661,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-script-gc-roots"
+version = "1.0.0"
+dependencies = [
+ "bald-input-types",
+ "bald-resolve-types",
+ "bald-script-env",
+ "bald-script-expr",
+ "bald-script-name",
+ "bald-script-sections",
+ "rustc-hash",
+]
+
+[[package]]
 name = "bald-script-linker-made"
 version = "1.0.0"
 dependencies = [
@@ -12689,6 +12708,19 @@ version = "1.0.0"
 [[package]]
 name = "bald-script-number"
 version = "1.0.0"
+
+[[package]]
+name = "bald-script-object-values"
+version = "1.0.0"
+dependencies = [
+ "bald-elf-types",
+ "bald-input-types",
+ "bald-layout-placement",
+ "bald-layout-script-state",
+ "bald-resolve-types",
+ "bald-script-sections",
+ "rustc-hash",
+]
 
 [[package]]
 name = "bald-script-operators"

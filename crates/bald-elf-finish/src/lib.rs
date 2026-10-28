@@ -476,7 +476,7 @@ pub fn finish_link_expanded<'link>(
         let compress = args.elf.layout.compress_debug != bald_args_elf::DebugCompress::None
             || !args.elf.layout.compress_rules.is_empty();
         let script_data = if let Some(sc) = script.filter(|_| !bin.script_data.is_empty()) {
-            let mut objects = bald_layout_script_state::object_symbols(
+            let mut objects = bald_script_object_values::object_symbols(
                 Some(sc),
                 &resolution,
                 &files,

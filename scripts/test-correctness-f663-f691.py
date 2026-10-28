@@ -16,16 +16,16 @@ class Scripts(Audit):
         super().setUp()
         self.input = self.obj('a', '.globl _start,foo\n.text\n_start: ret\nfoo: ret\n.section .rodata,"a"\n.quad 2\n.data\n.quad 1\n')
 
-    def script(self, text, mode='bald', success=True):
+    def script(self, text, mode='bald', success=True, flags=()):
         path = self.root/'layout.ld'
         path.write_text(text)
-        result, reference = self.link(mode, [self.input], ['-T', path], output='reference', reference=True)
+        result, reference = self.link(mode, [self.input], ['-T', path, *flags], output='reference', reference=True)
         self.assertEqual(result.returncode == 0, success, (text, result.stderr.decode()))
         if REFERENCE_ONLY:
             return reference, reference
-        ordinary, image = self.link(mode, [self.input], ['-T', path], output='semantic')
+        ordinary, image = self.link(mode, [self.input], ['-T', path, *flags], output='semantic')
         self.assertEqual(ordinary.returncode == 0, success, ordinary.stderr.decode())
-        self.compare(mode, [self.input], ['-T', path], success=success)
+        self.compare(mode, [self.input], ['-T', path, *flags], success=success)
         return image, reference
 
     def symbols(self, image):
@@ -192,6 +192,65 @@ class Scripts(Audit):
     def test_F690_empty_got_is_orphan_anchor(self):
         self.input=self.obj('got','.globl _start\n.text\n_start: ret\n.section .rodata,"a"\n.quad 1\n.data\n.quad 3\n.section my_hooks,"aw"\n.quad 9\n.bss\n.zero 8\n')
         self.same_sections('SECTIONS { . = 0x10000; .text : { *(.text) } .rodata : { *(.rodata) } . = ALIGN(0x1000); .got : { *(.got) } }',['.data','my_hooks','.bss'])
+
+    def test_F679_orphan_between_overlay_members(self):
+        self.input=self.obj('overlay','.section .rodata,"a"\n.quad 1\n.section .orph,"a"\n.byte 7\n.section .ovl2,"ax"\n.quad 2\n')
+        text='SECTIONS { .text : { *(.text) } OVERLAY 0x2000 : AT(0x5000) { .o1 { *(.rodata) } .o2 { *(.ovl2) } } }'
+        self.same_sections(text,['.o1','.o2','.orph'])
+        self.script(text,'ld.lld',success=False)
+
+    def test_F683_script_roots_and_live_alias_edges(self):
+        for uses in [False,True]:
+            for declaration in ['PROVIDE(alias = f);','PROVIDE_HIDDEN(alias = f);','alias = f;','alias = DEFINED(f);']:
+                self.input=self.obj('gc','.globl _start\n.text\n_start: ret\n'+('.quad alias\n' if uses else '')+'.section .text.f,"ax"\n.globl f\nf: ret\n')
+                for mode in ['bald','ld.lld']:
+                    image,reference=self.script('ENTRY(_start) SECTIONS { . = 0x10000; '+declaration+' .text : { *(.text*) } }',mode,flags=['--gc-sections'])
+                    self.assertEqual(self.symbols(image),self.symbols(reference),(mode,uses,declaration))
+        # A reference in a discarded input must not activate an alias edge.
+        self.input=self.obj('dead','.globl _start\n.text\n_start: ret\n.section .text.dead,"ax"\n.quad alias\n.section .text.f,"ax"\n.globl f\nf: ret\n')
+        image,reference=self.script('ENTRY(_start) PROVIDE(alias = f); SECTIONS { . = 0x10000; .text : { *(.text*) } }',flags=['--gc-sections'])
+        self.assertEqual(self.symbols(image),self.symbols(reference))
+        self.input=self.obj('entry','.section .text.a,"ax"\n.globl startup\nstartup: ret\n.section .text.b,"ax"\n.globl other\nother: ret\n')
+        for mode in ['bald','ld.lld']:
+            image,reference=self.script('ENTRY(phys) phys = ABSOLUTE(startup - 0x1000); SECTIONS { . = 0x10000; .text : { *(.text*) } }',mode,flags=['--gc-sections'])
+            self.assertEqual(self.symbols(image),self.symbols(reference))
+        # Defsym aliases remain roots in LLD; GNU needs an actual use.
+        for mode in ['bald','ld.lld']:
+            image,reference=self.script('ENTRY(startup) SECTIONS { . = 0x10000; .text : { *(.text*) } }',mode,flags=['--gc-sections','--defsym','alias=other'])
+            self.assertEqual(self.symbols(image),self.symbols(reference))
+
+    def test_F687_relro_forward_plt_offset(self):
+        library=self.obj('provider','.globl f\n.text\nf: ret\n.globl v\n.data\nv: .quad 1\n')
+        dso=self.root/'libprovider.so'
+        self.checked(['ld','-shared',library,'-o',dso])
+        self.input=self.obj('calls','.globl _start\n_start: call f@PLT\nmovq v@GOTPCREL(%rip),%rax\nret\n.section .data.rel.ro,"aw"\n.quad 1,2,3\n.data\n.quad 4\n')
+        for shared in [False,True]:
+            flags=['-z','relro',*(['-shared'] if shared else ['-dynamic-linker','/lib64/ld-linux-x86-64.so.2'])]
+            script=self.checked(['ld','--verbose',*(['-shared'] if shared else [])]).decode().split('==================================================')[1]
+            path=self.root/'default.ld';path.write_text(script)
+            for now in [False,True]:
+                options=[*flags,*(['-z','now'] if now else []),'-T',path]
+                ref,expected=self.link('bald',[self.input,dso],options,output='reference',reference=True)
+                self.assertEqual(ref.returncode,0,ref.stderr.decode())
+                if REFERENCE_ONLY:continue
+                actual,image=self.link('bald',[self.input,dso],options,output='semantic')
+                self.assertEqual(actual.returncode,0,actual.stderr.decode())
+                a,b=self.section_addresses(image),self.section_addresses(expected)
+                for name in ['.data.rel.ro','.dynamic','.got','.got.plt','.data']:
+                    self.assertEqual(a[name],b[name],(shared,now,name))
+                self.compare('bald',[self.input,dso],options)
+
+    def test_F689_note_orphan_membership_and_output_types(self):
+        for alignment in [None,4,8]:
+            source='.globl _start\n.text\n_start: ret\n.section .rodata,"a"\n.quad 1\n.section .note.k,"a",@note\n.balign 4\n.long 4,4,1\n.asciz "ABC"\n.long 7\n.section .ro2,"a"\n.quad 2\n'
+            if alignment:source+='\n.section .orph_note,"a",@note\n.balign '+str(alignment)+'\n.long 4,4,1\n.asciz "XYZ"\n.long 8\n'
+            self.input=self.obj('notes',source)
+            text='PHDRS { text PT_LOAD FILEHDR PHDRS; note PT_NOTE; } SECTIONS { . = 0x10000 + SIZEOF_HEADERS; .text : { *(.text) } :text .notes : { KEEP(*(.note.k)) } :text :note .rodata : { *(.rodata) } .ro2 : { *(.ro2) } :text }'
+            image,reference=self.script(text)
+            actual,expected=elf(image),elf(reference)
+            self.assertEqual([p for p in actual['programs'] if p[0]==4],[p for p in expected['programs'] if p[0]==4])
+            for name in ['.notes','.rodata',*(['.orph_note'] if alignment else [])]:
+                self.assertEqual(actual['sections'][name][0][1],expected['sections'][name][0][1])
 
     def version(self, text, mode='bald', dynamic=False, success=True):
         path = self.root/'version.map'; path.write_text(text)

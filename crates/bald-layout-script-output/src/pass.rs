@@ -60,6 +60,7 @@ pub fn absent_overlay_member(
             })
         });
         *overlay = Overlay {
+            interrupted: false,
             group: Some(group),
             vma: address,
             lma,
@@ -150,6 +151,8 @@ pub fn load_address(
         (padding, section.align.max(1))
     };
     if partial && (lld || at.is_none() && lma_region.is_none()) {
+        address
+    } else if in_overlay && !lld && overlay.interrupted {
         address
     } else if in_overlay {
         overlay.continuation_lma(address, partial && !lld)

@@ -410,6 +410,9 @@ pub fn assign(
             } else {
                 None
             };
+            if phdrs.is_some() {
+                bald_layout_script_phdr_members::apply_note_types(sc, outsecs, order, anchors)?;
+            }
             let relro = live_relro.map(|bounds| (bounds.start, bounds.region_end - bounds.start));
             // ld computes in 64 bits and writes an ELF32 value truncated: the
             // vDSO's `vvar_start = . - 4 * PAGE_SIZE` at address 0 is

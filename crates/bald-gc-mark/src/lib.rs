@@ -174,6 +174,7 @@ fn export_root(
 /// fixpoint concurrently with `resolve_finish`, and `gc_finish` applies
 /// the rare final-resolution roots and sweeps.
 pub struct GcEarly<'link> {
+    storage: &'link LinkStorage,
     pre: GcPre<'link>,
     live: Live,
     worklist: Vec<InputSectionId>,
@@ -438,6 +439,7 @@ where
         }
     }
     GcEarly {
+        storage,
         pre,
         live,
         worklist,
@@ -649,6 +651,7 @@ fn fde_fixpoint(
 /// drain's poorly-parallel frontier fills the merge's spare capacity.
 pub fn gc_drain(early: &mut GcEarly<'_>, files: &[FileRef<'_>]) {
     let GcEarly {
+        storage: _,
         pre,
         live,
         worklist,
@@ -871,14 +874,51 @@ pub fn gc_finish<'link>(
         }
     }
     let GcEarly {
+        storage,
         pre,
         live,
         mut worklist,
-        targets,
+        mut targets,
         rings,
         mut fdes,
     } = early;
+    let alias_edges = bald_script_gc_roots::edges(script, resolution, files);
+    for name in std::iter::once(entry)
+        .chain(undefined.iter().map(|name| name.as_bytes()))
+        .chain(header_roots.iter().map(|name| name.as_bytes()))
+    {
+        if let Some(&target) = alias_edges.get(name) {
+            late_roots.push(target);
+        }
+    }
     let mut changed = false;
+    if !alias_edges.is_empty() {
+        for (fi, file) in files.iter().enumerate() {
+            let mut rewritten = None;
+            for (word, &bits) in pre.referenced[fi].iter().enumerate() {
+                let mut bits = bits;
+                while bits != 0 {
+                    let symbol = word * 64 + bits.trailing_zeros() as usize;
+                    bits &= bits - 1;
+                    if let Some(&target) = alias_edges.get(file.sym_name(&file.symbols[symbol])) {
+                        let table = rewritten.get_or_insert_with(|| targets[fi].to_vec());
+                        table[dense_idx(pre.referenced[fi], pre.rank[fi], symbol) as usize] =
+                            GcTarget::resolved(target);
+                    }
+                }
+            }
+            if let Some(table) = rewritten {
+                targets[fi] = storage.with_arena(|arena| &*arena.copy_slice(&table));
+                for si in 0..file.sections.len() {
+                    let section = InputSectionId::from_usize_unchecked(fi, si);
+                    if live.get(section) {
+                        worklist.push(section);
+                        changed = true;
+                    }
+                }
+            }
+        }
+    }
     if let Some(group) = start_stop_edges.filter(|group| !group.fdes.is_empty()) {
         fdes.groups.push(group);
         changed = true;

@@ -9,6 +9,7 @@ edition.workspace = true
 
 [dependencies]
 bald-section-class = { path = "../bald-section-class" }
+bald-script-gc-roots = { path = "../bald-script-gc-roots" }
 bald-script-name = { path = "../bald-script-name" }
 bald-gc-state = { path = "../bald-gc-state" }
 bald-parallel-write = { path = "../bald-parallel-write" }
