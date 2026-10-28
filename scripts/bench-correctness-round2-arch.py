@@ -18,14 +18,15 @@ def main():
     p.add_argument('--out',type=Path,required=True);p.add_argument('--samples',type=int,default=11)
     p.add_argument('--cpu',type=int,default=min(os.sched_getaffinity(0)))
     p.add_argument('--lld',action='store_true')
+    p.add_argument('--fresh',action='store_true',help='unlink each image before linking')
     a=p.parse_args();os.sched_setaffinity(0,{a.cpu});root=a.out.resolve();root.mkdir(parents=True,exist_ok=True)
     env=controlled_environment();env['BALD_CACHE']='off'
     binaries={k:v.resolve() for k,v in [('baseline',a.baseline),('candidate',a.candidate)]}
     if a.lld:
         for label,binary in list(binaries.items()):
-            link=root/label/'ld.lld';link.parent.mkdir(exist_ok=True);link.symlink_to(binary)
+            link=root/label/'ld.lld';link.parent.mkdir(exist_ok=True);link.unlink(missing_ok=True);link.symlink_to(binary)
             binaries[label]=link
-    report={'cpu':a.cpu,'counter':'instructions:u','lld':a.lld,'flags':['--threads=1','-static','--image-base=0x10000'],
+    report={'cpu':a.cpu,'counter':'instructions:u','lld':a.lld,'output_mode':'fresh' if a.fresh else 'reused','flags':['--threads=1','-static','--image-base=0x10000'],
         'artifacts':{k:{'path':str(v),'sha256':hashlib.sha256(v.read_bytes()).hexdigest()} for k,v in binaries.items()},'rows':[]}
     rng=random.Random(848914)
     def run(command):
@@ -50,6 +51,7 @@ def main():
                 order=list(binaries);rng.shuffle(order)
                 for label in order:
                     output=root/(stem+'.image');log=root/f'{stem}-{pair}-{label}.perf'
+                    if a.fresh:output.unlink(missing_ok=True)
                     run(['perf','stat','-x;','-e','instructions:u','-o',log,'--',binaries[label],*report['flags'],obj,'-o',output])
                     match=re.search(r'^(\d+);[^\n]*instructions:u',log.read_text(),re.M);assert match,log.read_text()
                     row['samples'][label].append(int(match[1]));run(([emulator] if emulator else [])+[output])

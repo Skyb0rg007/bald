@@ -241,9 +241,6 @@ pub fn base_relative_site(
     (rtype, addend): (u32, i64),
 ) -> bool {
     let i = target.sym.index();
-    if i < obj.symbols.len() && got_address_site(arch, rtype) {
-        return true;
-    }
     if i >= obj.symbols.len()
         || bald_reloc_scan::tp_word(arch, rtype)
         || matches!(arch, Arch::X86 | Arch::X86_64)
@@ -252,14 +249,15 @@ pub fn base_relative_site(
     {
         return false;
     }
-    if i >= obj.first_global {
+    let relative = if i >= obj.first_global {
         let gidx = resolution.file_globals[target.file.index()][i - obj.first_global];
         let flags = global_flags[gidx.index()];
         flags & GF_BASE_REL != 0 && (flags & GF_DYNAMIC == 0 || !loader_type_site(arch, rtype))
     } else {
         let sym = &obj.symbols[i];
         !sym.is_undef() && !sym.is_abs()
-    }
+    };
+    relative || got_address_site(arch, rtype)
 }
 
 /// An absolute TLS-IE operand addresses a moving GOT slot, whatever its target.

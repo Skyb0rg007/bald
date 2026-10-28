@@ -214,7 +214,7 @@ impl<'a> Image<'a> {
             let Some(bytes) = self.elf.bytes(index) else {
                 continue;
             };
-            for (i, entry) in bytes.chunks_exact(16).enumerate() {
+            for (i, entry) in bytes.as_chunks::<16>().0.iter().enumerate() {
                 let jump = if entry.starts_with(&[0xf3, 0x0f, 0x1e, 0xfa, 0x41, 0xbb]) {
                     10
                 } else if entry.starts_with(&[0xf3, 0x0f, 0x1e, 0xfa, 0xff, 0x25]) {

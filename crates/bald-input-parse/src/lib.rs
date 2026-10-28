@@ -746,7 +746,7 @@ fn object_parse_impl<'link>(
 ) -> Result<ObjectParse<'link>> {
     let name_hash_keys = storage.name_hash().keys();
     let headers = parse_headers(storage, name, data)?;
-    let Some(scan) = scan_sections(name, headers, options)? else {
+    let Some(mut scan) = scan_sections(name, headers, options)? else {
         return Ok(ObjectParse::Lto);
     };
     if options.lld && scan.symtab.is_none() {
@@ -762,6 +762,7 @@ fn object_parse_impl<'link>(
         relas,
         alloc_rela_count,
         lazy: lazy_relas,
+        allocated_ordered,
     } = bald_input_relocations::parse(
         storage,
         name,
@@ -770,6 +771,7 @@ fn object_parse_impl<'link>(
         (symbols.symbols.len(), scan.symtab.map(|(_, table)| table)),
         scan.relocation_tables,
     )?;
+    scan.section_features.note_ordered_relocations(allocated_ordered);
     let decompressed = parse_compressed_sections(storage, name, headers, scan.has_compressed)?;
     let lookup = lookup_cache(options.cache.read(), headers, symbols, options.cache_key);
     let gsym_meta = global_symbol_metadata(

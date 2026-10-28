@@ -633,7 +633,7 @@ fn shuffle<T>(list: &mut [T], seed: u64, output_section: OutputSectionId) {
     }
 }
 
-#[expect(clippy::too_many_arguments)]
+
 fn place_ranked(
     wanted: &[InputSectionId],
     plans: &mut [ScriptSecPlan],
