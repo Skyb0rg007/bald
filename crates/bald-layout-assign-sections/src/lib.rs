@@ -757,6 +757,7 @@ pub fn prepare<'link>(
             opts.section_start,
             opts.execute_only,
             script_plan.is_some(),
+            !opts.lld && opts.script.is_some_and(|script| script.insert().is_some()),
         ),
     };
     // GNU ld's `-z separate-code` (on for x86) keeps the headers off code,

@@ -223,6 +223,7 @@ pub fn positional_snapshot(
         section_start,
         execute_only,
         false,
+        false,
     );
     let apart = magic == bald_args_elf::Magic::Normal
         && !headerless

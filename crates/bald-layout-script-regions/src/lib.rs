@@ -195,3 +195,31 @@ pub fn check_spent(regions: &[bald_layout_script_types::MemoryRegionUsage]) -> R
     }
     Ok(())
 }
+
+/// What GNU ld consults to give a section without `AT` a load address.
+#[derive(Default)]
+pub struct LoadTracking {
+    /// Per run-time region (slot 0 for none): the address and load address
+    /// of the last section placed there without a load region.
+    pub last: Vec<Option<(u64, u64)>>,
+    /// Actual VMA region assignment, independent of address containment.
+    pub assigned: Vec<Option<usize>>,
+    /// The previous output section's run-time and load regions.
+    pub previous: Option<(Option<usize>, Option<usize>)>,
+}
+
+impl LoadTracking {
+    pub fn record(&mut self, section: usize, region: Option<usize>) {
+        if self.last.len() != 1 {
+            self.assigned.resize(self.assigned.len().max(section + 1), None);
+            self.assigned[section] = region;
+        }
+    }
+    pub fn new(regions: usize) -> Self {
+        Self {
+            last: vec![None; regions + 1],
+            previous: None,
+            assigned: Vec::new(),
+        }
+    }
+}

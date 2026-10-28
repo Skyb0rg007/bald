@@ -22,11 +22,13 @@ pub fn build_load_segments(
     section_start: &[(String, u64)],
     execute_only: bool,
     scripted: bool,
+    inherit_inserted: bool,
 ) -> (Vec<Segment>, bool) {
     let one_segment = magic != bald_args_elf::Magic::Normal;
     let mut segments: Vec<Segment> = Vec::new();
     // After an orphan placed by hand, the layout resumes where it was.
     let mut after_orphan = false;
+    let mut anchor_perm = 0;
     if !scripted {
         for (pos, &i) in order.iter().enumerate() {
             // Non-alloc sections (a strict suffix, by rank) join no segment.
@@ -36,6 +38,7 @@ pub fn build_load_segments(
             // Without a read-only segment, read-only sections share code's
             // LOAD; one that merges with no code stays R (GNU ld, lld).
             let perm = outsecs[i].perm();
+            let inserted = inherit_inserted && outsecs[i].script_index().is_some();
             if one_segment {
                 match segments.last_mut() {
                     Some(seg) => {
@@ -65,7 +68,9 @@ pub fn build_load_segments(
             });
             match segments.last_mut() {
                 Some(seg)
-                    if (seg.flags == perm || !rosegment && (seg.flags | perm) & PF_W == 0)
+                    if (inserted
+                        || anchor_perm == perm
+                        || !rosegment && (anchor_perm | perm) & PF_W == 0)
                         && !placed
                         && !resumes
                         && !after_bss =>
@@ -73,7 +78,13 @@ pub fn build_load_segments(
                     seg.last = pos;
                     seg.flags |= perm;
                 }
-                _ => segments.push(empty_segment(perm, pos)),
+                _ => {
+                    segments.push(empty_segment(perm, pos));
+                    anchor_perm = perm;
+                }
+            }
+            if !inserted {
+                anchor_perm = perm;
             }
         }
     }

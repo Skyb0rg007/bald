@@ -9,12 +9,12 @@ use bald_layout_script_body_index::BodyAssignment;
 use bald_layout_script_defaults::provide;
 use bald_layout_script_order::events::events;
 use bald_layout_script_output::{is_tbss, pass};
-use bald_layout_script_regions::{RegionChecks, needs_region};
+use bald_layout_script_regions::{LoadTracking, RegionChecks, needs_region};
 use bald_layout_script_state::{
     EmptySections, Event, LayoutEnv, PassInputs, PassResult, Replayed, declared_region,
     layout_regions, region_index,
 };
-use bald_layout_script_types::{LoadTracking, ReplayOut, ScriptItem, ScriptSecPlan, region_slot};
+use bald_layout_script_types::{ReplayOut, ScriptItem, ScriptSecPlan, region_slot};
 use bald_script_env::SectionRef;
 use bald_script_eval_reuse::eval_assignment;
 use bald_script_expr::{AssignId, Expr, eval::SymbolSection};
@@ -396,6 +396,7 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
         self.replay_body(section)?;
         self.write_body_symbols(section, command)?;
         self.place_lma(section, command, declared_align, vma_region, padding)?;
+        self.loads.record(section, vma_region);
         let plan = self.plan(section);
         if self.inputs.empty_backend_orphan(&self.outsecs[section])
             || self
@@ -781,6 +782,9 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
             self.dot = address;
             return Ok(());
         }
+        if self.inputs.empty_backend_orphan(&self.outsecs[section]) {
+            return Ok(());
+        }
         let tracked = allocated
             && !is_tbss(&self.outsecs[section])
             && (size != 0
@@ -790,9 +794,6 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
             self.loads.last[region_slot(vma_region)] = Some((address, lma));
         }
         self.loads.previous = Some((declared, lma_region));
-        if self.inputs.empty_backend_orphan(&self.outsecs[section]) {
-            return Ok(());
-        }
         if let Some(index) = lma_region
             && !nobits
         {
@@ -952,6 +953,7 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
                     load_headers: self.inputs.layout.load_headers,
                     script: self.inputs.layout.sections,
                     regions: &self.regions,
+                    assigned_regions: &self.loads.assigned,
                     relro_padding: self.relro_end.get().map(|(from, to, _)| (from, to)),
                 },
             )?;
