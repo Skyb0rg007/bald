@@ -497,7 +497,12 @@ fn run(
         let initial_pool = if let Some(route) = pe_route {
             pool::build(worker_environment, Some(route.bootstrap_workers)).map(Some)
         } else if fixed_macho_pool && !defer_pool {
-            pool::build(worker_environment, parsed.common.threads).map(Some)
+            if one_shot && pool::threads(worker_environment, parsed.common.threads) == 1 {
+                pool::build_for_link(rayon::ThreadPoolBuilder::new().num_threads(1), true, None)
+                    .map(Some)
+            } else {
+                pool::build(worker_environment, parsed.common.threads).map(Some)
+            }
         } else if let Some(estimate) = input_estimate.filter(|_| automatic_route.is_none()) {
             let builder = pool::sized_builder(
                 worker_environment,
