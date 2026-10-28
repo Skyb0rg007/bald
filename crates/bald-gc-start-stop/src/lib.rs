@@ -15,7 +15,95 @@ use bald_parallel_write::prefetch_read;
 use bald_resolve_types::{Definition, DynamicSource, Resolution};
 use bald_section_class::names::identifier_prefix;
 use rayon::prelude::*;
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
+
+/// Export nomination and GC retention have different GNU marker policies.
+pub struct DynamicGlobals {
+    pub cache: Vec<Option<GlobalId>>,
+    marker_roots: Option<Vec<Option<GlobalId>>>,
+}
+
+impl DynamicGlobals {
+    pub fn roots(&self) -> &[Option<GlobalId>] {
+        self.marker_roots.as_deref().unwrap_or(&self.cache)
+    }
+}
+
+/// Reuse the complete name lookup list for exports, while GNU automatic
+/// markers nominated only by DSO definitions do not root their sections.
+pub fn dynamic_globals(
+    resolution: &Resolution<'_>,
+    dsos: &[bald_dynamic::SharedObject<'_>],
+    needed: &[bald_dynamic::SharedObject<'_>],
+    (lld, enabled, keep_exported): (bool, bool, bool),
+) -> DynamicGlobals {
+    let mut result = DynamicGlobals {
+        cache: Vec::new(),
+        marker_roots: None,
+    };
+    if !enabled || keep_exported || dsos.is_empty() {
+        return result;
+    }
+    result.cache = bald_dynamic::export_candidate_names(dsos, needed)
+        .par_iter()
+        .map(|name| resolution.lookup_idx(name))
+        .collect();
+    if resolution.start_stop_defined.is_empty() {
+        return result;
+    }
+    let mut marker_ids = None;
+    let mut candidates = Vec::new();
+    let mut position = 0;
+    for dso in dsos.iter().chain(needed) {
+        let references = dso
+            .refs
+            .iter()
+            .filter(|reference| reference.kind != bald_dynamic::DsoRefKind::Needed)
+            .count();
+        // GNU definitions may nominate markers without retaining storage;
+        // actual references use the old root list directly. LLD does neither.
+        let count = dso.defs.len() + if lld { references } else { 0 };
+        for offset in position..position + count {
+            let Some(id) = result.cache[offset] else {
+                continue;
+            };
+            let global = &resolution.globals[id.index()];
+            if !matches!(global.def, Definition::LinkerDefined) {
+                continue;
+            }
+            let markers: &FxHashSet<GlobalId> = marker_ids.get_or_insert_with(|| {
+                resolution
+                    .start_stop_defined
+                    .iter()
+                    .copied()
+                    .filter(|&id| !resolution.is_defsym_alias(id))
+                    .collect()
+            });
+            if markers.contains(&id) {
+                candidates.push((offset, global.name));
+            }
+        }
+        position += dso.defs.len() + references;
+    }
+    if candidates.is_empty() {
+        return result;
+    }
+    let referenced: FxHashSet<_> = dsos
+        .iter()
+        .chain(needed)
+        .flat_map(|dso| &dso.refs)
+        .filter(|reference| !lld && reference.kind != bald_dynamic::DsoRefKind::Needed)
+        .map(|reference| reference.name)
+        .collect();
+    for (position, name) in candidates {
+        if lld || !referenced.contains(name) {
+            result
+                .marker_roots
+                .get_or_insert_with(|| result.cache.clone())[position] = None;
+        }
+    }
+    result
+}
 
 /// The linker-defined markers and what they select.
 pub struct StartStop<'a> {

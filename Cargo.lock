@@ -2742,6 +2742,7 @@ name = "bald-gc-start-stop"
 version = "1.0.0"
 dependencies = [
  "bald-args-elf",
+ "bald-dynamic",
  "bald-elf-types",
  "bald-gc-edges",
  "bald-gc-pre",
@@ -3908,6 +3909,7 @@ dependencies = [
  "bald-layout-dyn",
  "bald-layout-dyn-inputs",
  "bald-layout-dyn-scan",
+ "bald-layout-dyn-version-nodes",
  "bald-layout-errata",
  "bald-layout-merge-types",
  "bald-layout-options",
@@ -4716,6 +4718,7 @@ dependencies = [
  "bald-layout-dyn-refs",
  "bald-layout-dyn-scan",
  "bald-layout-dyn-select",
+ "bald-layout-dyn-version-nodes",
  "bald-layout-dynamic-discard",
  "bald-layout-merge-types",
  "bald-layout-placement",
@@ -4742,6 +4745,7 @@ dependencies = [
  "bald-input-origin",
  "bald-input-types",
  "bald-resolve-types",
+ "bald-script-sections",
  "bald-version-script",
  "rustc-hash",
 ]
@@ -5001,6 +5005,23 @@ dependencies = [
  "bald-rayon",
  "bald-resolve-types",
  "bald-version-script",
+ "rustc-hash",
+]
+
+[[package]]
+name = "bald-layout-dyn-version-nodes"
+version = "1.0.0"
+dependencies = [
+ "anyhow",
+ "bald-dynamic",
+ "bald-elf-types",
+ "bald-input-storage",
+ "bald-input-types",
+ "bald-layout-dyn-select",
+ "bald-layout-types",
+ "bald-reloc-scan",
+ "bald-resolve-defsym",
+ "bald-resolve-types",
  "rustc-hash",
 ]
 
@@ -5702,14 +5723,18 @@ version = "1.0.0"
 dependencies = [
  "anyhow",
  "bald-aarch64-auth-relr",
+ "bald-args-diagnostics",
  "bald-eh-frame",
  "bald-elf-types",
  "bald-error",
  "bald-input-types",
+ "bald-join",
  "bald-layout-merge-types",
+ "bald-layout-placement",
  "bald-layout-script-types",
  "bald-layout-types",
  "bald-pauth-relr",
+ "bald-rayon",
  "bald-reloc",
  "bald-reloc-records",
  "bald-resolve-types",

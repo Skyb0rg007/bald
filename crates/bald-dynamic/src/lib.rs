@@ -103,6 +103,8 @@ pub struct SharedObject<'link> {
     /// Reconsider as-needed definitions when this archive group is rescanned.
     pub grouped: bool,
     pub has_variant_cc: bool,
+    /// No definition can carry a version without a parsed version-definition table.
+    pub has_version_definitions: bool,
     pub name: String,
     pub soname: Vec<u8>,
     /// Plain and versioned names share one link-owned symbol record.
@@ -624,6 +626,7 @@ impl<'link> SharedObject<'link> {
             || refs.iter().any(|symbol| symbol.variant_cc));
         Ok(SharedObject {
             has_variant_cc,
+            has_version_definitions: !verdef_names.is_empty(),
             name,
             soname,
             provides_relr_ver,

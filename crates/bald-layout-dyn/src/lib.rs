@@ -11,7 +11,6 @@ use bald_layout_merge_types::OutputSectionId;
 use bald_layout_placement::{Deletions, Placement};
 use bald_layout_script_types::{EhFrames, OutSecs};
 use bald_layout_types::{DynInfo, DynamicMetadata, GlobalSet, IfuncSections, IpltTable};
-use bald_resolve_types::Resolution;
 use inputs::DynamicInputs;
 use relocations::{
     count_abs64_dynamic_relocations, count_got_relative_relocations, finalize_global_flags,
@@ -196,7 +195,7 @@ fn has_inputs(outsecs: &OutSecs, placements: &[&mut [Placement]], name: &[u8]) -
 pub fn build_dynamic_shape(
     files: &[FileRef],
     dsos: &[bald_dynamic::SharedObject],
-    resolution: &Resolution,
+    mut access: bald_layout_dyn_version_nodes::ResolutionAccess<'_, '_>,
     outsecs: &mut OutSecs,
     placements: &[&mut [Placement]],
     opts: DynamicOptions<'_>,
@@ -213,7 +212,7 @@ pub fn build_dynamic_shape(
         library_exports,
         export_node,
         mut explicit_ver,
-        preemptible,
+        mut preemptible,
         mut global_flags,
         mut got,
         iplt,
@@ -224,12 +223,20 @@ pub fn build_dynamic_shape(
         auth_data_sites,
         notoc_plt,
         toc_base,
-    } = inputs::collect(files, dsos, resolution, outsecs, placements, opts.scan, pre)?;
+    } = inputs::collect(
+        files,
+        dsos,
+        access.get(),
+        outsecs,
+        placements,
+        opts.scan,
+        pre,
+    )?;
     let auth_records = if let Some(sites) = auth_data_sites.as_deref() {
         bald_pauth_data::count(
             bald_pauth_data::Binding {
                 files,
-                resolution,
+                resolution: access.get(),
                 global_flags: &global_flags,
                 preemptible: &preemptible,
             },
@@ -243,7 +250,7 @@ pub fn build_dynamic_shape(
         false
     };
     let auth_got_records =
-        bald_aarch64_pauth_got::requires_dynamic(&got, resolution, files, &global_flags);
+        bald_aarch64_pauth_got::requires_dynamic(&got, access.get(), files, &global_flags);
     let dynamic = if !auth_records
         && !auth_got_records
         && dsos.is_empty()
@@ -257,7 +264,7 @@ pub fn build_dynamic_shape(
         let mut selection = bald_layout_dyn_select::select_dynamic_inputs(
             files,
             dsos,
-            resolution,
+            access.get(),
             opts.selection,
             &import_flags,
             &import_order,
@@ -266,7 +273,7 @@ pub fn build_dynamic_shape(
         bald_layout_dyn_inputs::sizes::settle(
             opts.output.arch,
             files,
-            resolution,
+            access.get(),
             &selection,
             (&import_flags, &mut import_order),
             &mut global_flags,
@@ -274,7 +281,7 @@ pub fn build_dynamic_shape(
         )?;
         if opts.scan.prepare.dynamic_undefined_weak == Some(false) {
             bald_layout_dyn_inputs::weak::localize(
-                resolution,
+                access.get(),
                 &mut selection,
                 &mut import_order,
                 &mut global_flags,
@@ -290,24 +297,35 @@ pub fn build_dynamic_shape(
         bald_layout_dyn_refs::check_excluded_references(
             files,
             dsos,
-            resolution,
+            access.get(),
             &opts.scan.prepare,
             (&selection.used_dsos, placements),
         )?;
         bald_layout_dyn_scan::drop_unneeded_exports(
             files,
             dsos,
-            resolution,
+            access.get(),
             &opts.scan.prepare,
             &selection.used_dsos,
             (&mut exports, library_exports),
             &mut explicit_ver,
         );
+        access.finish(
+            files,
+            bald_layout_dyn_version_nodes::NodeTables {
+                exports: &mut exports,
+                versions: &mut explicit_ver,
+                global_flags: &mut global_flags,
+                preemptible: &mut preemptible,
+                selection: &mut selection,
+                import_order: &mut import_order,
+            },
+        )?;
         let mut metadata =
             bald_layout_dyn_info::build_dyn_info(bald_layout_dyn_info::DynInfoRequest {
                 files,
                 dsos,
-                resolution,
+                resolution: access.get(),
                 dso_name_globals: &dso_name_globals,
                 outsecs,
                 options: opts.info,
@@ -355,7 +373,7 @@ pub fn build_dynamic_shape(
         });
     finalize_global_flags(
         files,
-        resolution,
+        access.get(),
         base_relative_dynamic,
         dynamic.preemptible(),
         &mut global_flags,
@@ -369,7 +387,7 @@ pub fn build_dynamic_shape(
         bald_layout_dyn_inputs::sizes::local_definitions(
             opts.output.arch,
             files,
-            resolution,
+            access.get(),
             &global_flags,
             &mut abs64_sites,
         )?;
@@ -381,7 +399,7 @@ pub fn build_dynamic_shape(
     };
     let mut counts = count_absolute(
         files,
-        resolution,
+        access.get(),
         dynamic.metadata().is_some(),
         dynamic.preemptible(),
         &global_flags,
@@ -396,7 +414,7 @@ pub fn build_dynamic_shape(
         let authenticated = bald_pauth_data::count(
             bald_pauth_data::Binding {
                 files,
-                resolution,
+                resolution: access.get(),
                 global_flags: &global_flags,
                 preemptible: dynamic.preemptible(),
             },
@@ -445,7 +463,7 @@ pub fn build_dynamic_shape(
         configure_dynamic_sections(
             metadata,
             outsecs,
-            resolution,
+            access.get(),
             &got,
             &iplt,
             DynamicSectionPlan {
@@ -486,10 +504,10 @@ pub fn build_dynamic_shape(
         || opts.output.arch == bald_elf_types::Arch::Sparc64
         || opts.output.placed_sections
         || opts.script.is_some_and(|script| script.insert().is_none());
-    let got_sec = configure_got_section(outsecs, &got, resolution, writable, toc_base);
+    let got_sec = configure_got_section(outsecs, &got, access.get(), writable, toc_base);
     if dyn_info.is_none()
         && got_sec.is_some()
-        && (opts.script.is_some() || resolution.lookup(b"_GLOBAL_OFFSET_TABLE_").is_some())
+        && (opts.script.is_some() || access.get().lookup(b"_GLOBAL_OFFSET_TABLE_").is_some())
     {
         bald_layout_dyn_plt::configure_reserved_got_plt(outsecs, opts.output.arch, opts.script);
     }

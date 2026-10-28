@@ -8,6 +8,7 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-layout-dyn-version-nodes = { path = "../bald-layout-dyn-version-nodes" }
 bald-aarch64-auth-relr = { path = "../bald-aarch64-auth-relr" }
 bald-pauth-relr = { path = "../bald-pauth-relr" }
 bald-aarch64-pauth-got = { path = "../bald-aarch64-pauth-got" }

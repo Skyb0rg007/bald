@@ -185,6 +185,21 @@ pub fn check_shlib_undefined<'link>(
     // (unless --gc-sections, where it reports every one). LLD merges the
     // library's reference into the link's weak ones, and checks only a
     // strong undefined symbol.
+    // A collected synthetic marker loses its definition, rather than becoming
+    // an optional ordinary weak declaration. A kept DSO's strong demand still
+    // needs a definition after GC, as LLD's late shared-symbol check requires.
+    let collected_markers: rustc_hash::FxHashSet<_> = if lld && gc_sections {
+        resolution
+            .start_stop_defined
+            .iter()
+            .filter_map(|id| {
+                let global = &resolution.globals[id.index()];
+                matches!(global.def, resolve::Definition::WeakUndef).then_some(global.name)
+            })
+            .collect()
+    } else {
+        rustc_hash::FxHashSet::default()
+    };
     let is_satisfied = |name: &[u8]| {
         resolution.lookup(name).is_some_and(|g| {
             !matches!(
@@ -195,7 +210,7 @@ pub fn check_shlib_undefined<'link>(
                         source: resolve::DynamicSource::UNRESOLVED,
                         ..
                     }
-            ) || (lld && g.strong_reference().is_none())
+            ) || (lld && g.strong_reference().is_none() && !collected_markers.contains(name))
                 || (!gc_sections
                     && (matches!(g.strong_reference(), Some(resolve::StrongReference::Forced))
                         || (!lld && g.strong_reference().is_some())))

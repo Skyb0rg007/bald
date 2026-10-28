@@ -107,6 +107,7 @@ impl Fixture {
             dso_name_globals: vec![],
             rejected_symbols: Default::default(),
             active_script_provides: Default::default(),
+            inherited_version_nodes: None,
             original_script_defs: Default::default(),
             undefined_assigned: vec![],
             script_sections: None,
