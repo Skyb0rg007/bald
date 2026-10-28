@@ -192,9 +192,7 @@ pub fn apply_site(
             symbol,
             addend,
             place: (job.addr + offset as u64) as i64,
-            thread_pointer: if layout.lld
-                && symbol == 0
-                && layout.weak_tls(obj, resolution, target)
+            thread_pointer: if layout.lld && symbol == 0 && layout.weak_tls(obj, resolution, target)
             {
                 0
             } else {

@@ -8332,6 +8332,9 @@ dependencies = [
 name = "bald-output-apply-util"
 version = "1.0.0"
 dependencies = [
+ "anyhow",
+ "bald-binary-read",
+ "bald-binary-write",
  "bald-elf-types",
 ]
 
@@ -9106,10 +9109,12 @@ dependencies = [
  "anyhow",
  "bald-elf-code-fill",
  "bald-elf-types",
+ "bald-icf-relocations",
  "bald-input-cache-state",
  "bald-input-cache-types",
  "bald-input-types",
  "bald-layout-bin-types",
+ "bald-layout-merge-types",
  "bald-layout-placement",
  "bald-output-rel-metadata",
  "memmap2",

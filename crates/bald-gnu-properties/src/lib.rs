@@ -720,4 +720,3 @@ mod repeated_properties {
         assert_eq!((previous & current, count), (3, 2));
     }
 }
-

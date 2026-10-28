@@ -1,4 +1,3 @@
-
 use bald_resolve_shard_state::undefined::{Declaration, UndefinedTypes};
 use bald_resolve_shard_state::{
     LOCAL_MASK, SHARD_SHIFT, ShardGlobalId, ShardOut, ShardedGlobalId, UnrebasedPositionalHistory,

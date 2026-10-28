@@ -5,7 +5,6 @@ pub mod synthetics;
 use anyhow::{Context, Result};
 use bald_coff::CoffObject;
 use bald_coff_archive::ShortImport;
-use rustc_hash::{FxHashMap, FxHashSet};
 use bald_pe_export as export;
 use bald_pe_export_request::AssignedExport;
 use bald_pe_import as import;
@@ -18,6 +17,7 @@ use bald_pe_write_plan::{
 use bald_pe_write_sections::plan_with_security_timed as plan_sections;
 use bald_pe_write_symbols::{imports, symbols};
 use bald_pe_write_types::{OutputSectionId, RelocationSite};
+use rustc_hash::{FxHashMap, FxHashSet};
 
 #[derive(Clone, Copy)]
 pub struct MergedSection {

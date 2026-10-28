@@ -1,5 +1,4 @@
 use anyhow::Result;
-use rustc_hash::FxHashSet;
 use bald_args_elf::{DebugCompress, LinkArgs};
 use bald_dynamic::SharedObject;
 use bald_elf_types::Arch;
@@ -9,6 +8,7 @@ use bald_layout_options::{
     DynamicOptions, ImageOptions, Options, ScriptOptions, SectionOptions, SymbolOptions,
     TargetOptions, Tuning,
 };
+use rustc_hash::FxHashSet;
 
 pub struct LinkOptionsInputs<'a> {
     pub diagnostics: &'a bald_args_diagnostics::Diagnostics,

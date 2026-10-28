@@ -857,7 +857,13 @@ pub fn finish_link_expanded<'link>(
     let collect_pubs = || {
         bald_elf_link_options::omit_gnu_pubnames(args, arch)
             .then(|| {
-                bald_output_gdb_inputs::collect(&files, &discarded, &layout.symbols.values, &layout.symbols.symbol_flags, arch)
+                bald_output_gdb_inputs::collect(
+                    &files,
+                    &discarded,
+                    &layout.symbols.values,
+                    &layout.symbols.symbol_flags,
+                    arch,
+                )
             })
             .transpose()
     };
@@ -949,7 +955,14 @@ fn cmse_import_library(
 ) -> anyhow::Result<()> {
     let veneers = bald_arm_cmse::linked_entries(
         files,
-        |file, index| layout.symbols.values.get(file)?.get(index)?.get(layout.symbols.symbol_flags[file][index]),
+        |file, index| {
+            layout
+                .symbols
+                .values
+                .get(file)?
+                .get(index)?
+                .get(layout.symbols.symbol_flags[file][index])
+        },
         |name| match resolution.lookup(name).map(|global| global.def) {
             Some(bald_resolve_types::Definition::Section(id)) => {
                 files[id.file.index()].symbols[id.sym.index()].st_info >> 4

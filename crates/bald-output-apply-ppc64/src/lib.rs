@@ -204,7 +204,8 @@ impl Section<'_, '_> {
                 .map_err(|e| anyhow::anyhow!("{}: {e}", self.obj.name))?;
             return Ok((base + mapped) as i64);
         }
-        let Some(value) = self.layout.values[file][sym].get(self.layout.symbol_flags[file][sym]) else {
+        let Some(value) = self.layout.values[file][sym].get(self.layout.symbol_flags[file][sym])
+        else {
             bail!(
                 "{}: undefined symbol {}",
                 self.obj.name,
@@ -594,9 +595,8 @@ fn apply_in<'link, A: Abi>(
                 };
                 let u = v as u64;
                 match rtype {
-                    // Unadjusted, full-width halves: the value must fit. An
-                    // address may be either signed or unsigned (`.short sym`),
-                    // as both GNU ld and lld accept.
+                    // Unadjusted halves accept signed or unsigned full-width addresses,
+                    // matching GNU ld and lld (`.short sym`).
                     R_PPC64_ADDR16 => {
                         s.check(rtype, sym, v, -0x8000..=0xffff)?;
                         write16::<A>(dst, off, lo(u));
