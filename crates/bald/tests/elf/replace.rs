@@ -20,8 +20,10 @@ int main(int argc, char **argv) {
 }
 "#;
 
+/// Unoptimized, a function has room at its old address for the jump to
+/// where it moves: 9 bytes when the compiler marks it for IBT.
 const FLAGS: &[&str] = &[
-    "-O1",
+    "-O0",
     "-fPIE",
     "-fasynchronous-unwind-tables",
     "-ffunction-sections",

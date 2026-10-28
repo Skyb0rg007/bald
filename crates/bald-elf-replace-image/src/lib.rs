@@ -2,7 +2,7 @@
 //! globals by name, its imports and their GOT slots, its dynamic entries and
 //! its loaded extent.
 
-use bald_elf_replace_elf::{DYN_SIZE, Dyn, Elf, Rela, STV_DEFAULT, Symbol, string, u64_at};
+use bald_elf_replace_elf::{DYN_SIZE, Dyn, Elf, Rela, STV_DEFAULT, Symbol, string, u32_at, u64_at};
 use bald_elf_types::{
     DT_NULL, DT_RELA, DT_RELACOUNT, DT_RELASZ, DT_RELR, ET_DYN, PT_DYNAMIC, PT_GNU_EH_FRAME,
     PT_LOAD, PT_NULL, PT_TLS, R_X86_64_GLOB_DAT, R_X86_64_JUMP_SLOT, SHN_UNDEF, SHT_DYNSYM,
@@ -303,14 +303,12 @@ impl<'a> Image<'a> {
 
     /// A patch cannot leave stale process properties or stack permissions.
     pub fn check_metadata(&self, object: &Elf<'_>) -> Result<(), String> {
-        let output_note = self
-            .elf
-            .find(b".note.gnu.property")
-            .and_then(|i| self.elf.bytes(i));
-        let input_note = object
-            .find(b".note.gnu.property")
-            .and_then(|i| object.bytes(i));
-        if output_note != input_note {
+        // An object of no loaded sections (one that went) changes neither.
+        if !(object.sections.iter()).any(|s| s.flags & bald_elf_types::SHF_ALLOC != 0) {
+            return Ok(());
+        }
+        let (mine, all) = (properties(object)?, properties(&self.elf)?);
+        if !merges_into(&mine, &all) {
             return Err("changed GNU properties need a full link".into());
         }
         let stack = object.find(b".note.GNU-stack").map(|i| object.sections[i]);
@@ -394,4 +392,44 @@ impl<'a> Image<'a> {
     pub fn has_tls(&self) -> bool {
         self.elf.segments.iter().any(|s| s.kind == PT_TLS)
     }
+}
+
+/// The properties of `elf`'s `.note.gnu.property`: each type and its data.
+fn properties<'a>(elf: &Elf<'a>) -> Result<FxHashMap<u32, &'a [u8]>, String> {
+    let Some(i) = elf.find(b".note.gnu.property") else {
+        return Ok(FxHashMap::default());
+    };
+    let bytes = elf.bytes(i).ok_or("a GNU property note is malformed")?;
+    let align = elf.sections[i].align;
+    Ok(
+        bald_elf_property_read::read(bytes, false, false, align, |_, _| true)?
+            .into_iter()
+            .collect(),
+    )
+}
+
+/// Whether a full link merging an object of properties `object` into an
+/// output of properties `output` leaves the output's as they are. x86
+/// features every input must have (IBT, SHSTK) stay on only if the object
+/// has them; ones any input may need must already be on. A property only
+/// some inputs record may differ; any other must match.
+fn merges_into(object: &FxHashMap<u32, &[u8]>, output: &FxHashMap<u32, &[u8]>) -> bool {
+    let word = |data: Option<&&[u8]>| data.and_then(|d| u32_at(d, 0)).unwrap_or(0);
+    let kinds = object.keys().chain(output.keys());
+    kinds.copied().all(|kind| {
+        let (mine, all) = (word(object.get(&kind)), word(output.get(&kind)));
+        match kind {
+            // GNU_PROPERTY_X86_UINT32_AND
+            0xc000_0002..=0xc000_7fff => {
+                all & !mine == 0 && (output.contains_key(&kind) || mine == 0)
+            }
+            // GNU_PROPERTY_X86_UINT32_OR and GNU_PROPERTY_1_NEEDED
+            0xc000_8000..=0xc000_ffff | 0xb000_8000..=0xb000_ffff => mine & !all == 0,
+            // GNU_PROPERTY_X86_UINT32_OR_AND: recorded when every input has it.
+            0xc001_0000..=0xc001_7fff => {
+                !output.contains_key(&kind) || (object.contains_key(&kind) && mine & !all == 0)
+            }
+            _ => object.get(&kind) == output.get(&kind),
+        }
+    })
 }

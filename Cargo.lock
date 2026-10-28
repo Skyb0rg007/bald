@@ -2122,6 +2122,7 @@ dependencies = [
 name = "bald-elf-replace-image"
 version = "1.0.0"
 dependencies = [
+ "bald-elf-property-read",
  "bald-elf-replace-elf",
  "bald-elf-types",
  "rustc-hash",

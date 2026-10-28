@@ -199,7 +199,15 @@ fn repairs_offsets_and_back_pointers() {
 #[test]
 fn orphan_cie_and_personality_relocation_are_removed() {
     let bytes = [12u32.to_le_bytes().as_slice(), &[0; 12], &[0; 4]].concat();
-    let mut objects = [object(bytes, vec![RelocationInfo { r_address: 8, r_info: 0 }], CPU_TYPE_ARM64, 2)];
+    let mut objects = [object(
+        bytes,
+        vec![RelocationInfo {
+            r_address: 8,
+            r_info: 0,
+        }],
+        CPU_TYPE_ARM64,
+        2,
+    )];
     prune_eh_frame(&mut objects, |_| false);
     let section = &objects[0].sections[0];
     assert_eq!(objects[0].section_bytes(section), &[0; 4]);
