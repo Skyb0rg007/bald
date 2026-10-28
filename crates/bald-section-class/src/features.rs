@@ -19,6 +19,7 @@ const STACK_EXEC: u16 = 1 << 9;
 /// LLVM's `.llvm.call-graph-profile`, which the default call-graph sort
 /// reads; a link with none anywhere skips the pass.
 const CG_PROFILE: u16 = 1 << 10;
+const LIBC_ATEXIT: u16 = 1 << 11;
 
 /// Parse-local facts. Only completion publishes them into SectionFeatures.
 #[derive(Clone, Copy, Default)]
@@ -31,6 +32,7 @@ impl NameFacts {
         self.0 |= group;
         if group != 0 && header.sh_flags & (SHF_ALLOC | SHF_LINK_ORDER) == SHF_ALLOC {
             self.0 |= HAS_ROOT_NAME;
+            if name.starts_with(b"__libc_atexit\0") { self.0 |= 16; }
         }
     }
 }
@@ -71,7 +73,9 @@ impl SectionFeatures {
         // Four high bits encode unknown (0), known empty (8), or one of
         // seven nonempty prefix masks with a root-presence bit. Empty with
         // roots is impossible, leaving its code available for known empty.
-        let facts = if names.0 == 0 { HAS_ROOT_NAME } else { names.0 };
+        let facts = names.0 & 15;
+        if names.0 & 16 != 0 { self.0 |= LIBC_ATEXIT; }
+        let facts = if facts == 0 { HAS_ROOT_NAME } else { facts };
         self.0 = (self.0 & !0xf0) | (u16::from(facts) << 4);
     }
 
@@ -86,6 +90,8 @@ impl SectionFeatures {
     }
 
     #[inline]
+    pub fn has_libc_atexit(self) -> bool { self.0 & LIBC_ATEXIT != 0 }
+
     pub fn has_cg_profile(self) -> bool {
         self.0 & CG_PROFILE != 0
     }

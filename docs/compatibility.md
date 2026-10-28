@@ -3346,6 +3346,10 @@ object claiming ELFv1 is refused.
   IRELATIVE per pointer). `IRELATIVE` stays in `.rela.dyn`.
 - **Power10** (`-mcpu=power10`, `R_PPC64_REL24_NOTOC`): imports and IFUNCs
   are called via PC-relative stubs (`pld r12, slot@pcrel; mtctr r12; bctr`).
+  `--power10-stubs=no` and `--no-power10-stubs` use link-register PC capture
+  instead, including local thunks, so NOTOC calls can run on Power9. GNU
+  `auto` enables Power10 stubs only for inputs with Power10 PC-relative
+  relocations; ld.lld `auto` enables them for NOTOC calls.
   Mixed with TOC code via thunks, as in mold: Power10→TOC enters the global
   entry with r12 set (`pla r12, f@pcrel; mtctr r12; bctr`); TOC→Power10 with
   local entry 1 saves r2 first (`std r2, 24(r1); b f`).
@@ -3353,7 +3357,8 @@ object claiming ELFv1 is refused.
   callers via r2 (`addis`/`addi`/`mtctr`/`bctr`), Power10 via `pla`. r2-saving
   thunks out of `b` range take a second 16-byte slot (as mold's 24-byte
   thunks); `pla` thunks that would straddle a 64-byte boundary get a `nop`.
-  A thunk 1 GiB or more from its target builds the whole 64-bit offset from
+  A thunk 1 GiB or more from its target, or outside the 32-bit TOC-relative
+  range, builds the whole 64-bit offset from
   r2 (`lis`/`ori`/`sldi`/`oris`/`ori`/`add`, two slots, three with the r2
   save) where GNU ld and lld load it from `.branch_lt`; a thunk that cannot
   reach (a `pla` beyond ±8 GiB) is refused.

@@ -230,7 +230,13 @@ impl<'a> StartStop<'a> {
                 let Some(global) = resolution.lookup_idx(name) else {
                     continue;
                 };
-                if markers.iter().any(|&(known, _)| known == global) {
+                if !matches!(
+                    resolution.globals[global.index()].def,
+                    Definition::LinkerDefined
+                        | Definition::Absolute { .. }
+                        | Definition::Section(_)
+                ) || markers.iter().any(|&(known, _)| known == global)
+                {
                     continue;
                 }
                 let Some(suffix) =

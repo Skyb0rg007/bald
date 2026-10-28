@@ -109,12 +109,6 @@ pub fn write_symbols<'link>(
         .into_iter()
         .map(|index| bald_layout_placement::symbol_section(index).0)
         .collect();
-    let bss_shndx = layout
-        .outsecs
-        .iter()
-        .position(|s| s.name.as_ref() == b".bss")
-        .map(|i| sec_shndx[i])
-        .unwrap_or(0);
     let common_shndx = layout
         .common_sec
         .map(|sec| sec_shndx[sec.index()])
@@ -144,7 +138,12 @@ pub fn write_symbols<'link>(
         .copies
         .iter()
         .rev()
-        .map(|copy| (copy.global, copy.address))
+        .map(|copy| {
+            (
+                copy.global,
+                (copy.address, section_of_value(copy.address).unwrap_or(0)),
+            )
+        })
         .collect();
     // Incremental recording: every dynsym entry defined by a regular object
     // symbol gets an (input sym -> dynsym entry) slot.
@@ -216,7 +215,7 @@ pub fn write_symbols<'link>(
                 let copy = copy_addresses.get(&gidx);
                 let plt = dynamic.plt_map.contains_key(&gidx);
                 let (shndx, value, size) = match copy {
-                    Some(&address) => (bss_shndx, address, size),
+                    Some(&(address, shndx)) => (shndx, address, size),
                     // A canonical PLT address is published only for imports
                     // whose address is taken in a dynamic executable.
                     None if plt && !layout.shared && dynamic.canonical_plts.contains(&gidx) => {
@@ -522,7 +521,7 @@ pub fn write_symbols<'link>(
                     .get(alias)
                     .filter(|next| next.index.index() == index)
                 {
-                    *slot = alias_symbol(next, &dynamic, bss_shndx)?;
+                    *slot = alias_symbol(next, &dynamic, &copy_addresses)?;
                     alias += 1;
                     continue;
                 }
@@ -558,7 +557,7 @@ pub fn write_symbols<'link>(
     } else {
         bytemuck::cast_slice(&dynsyms)
     };
-    if bytes.len() != output_ranges.dynsym.len() {
+    if !output_ranges.dynsym.is_empty() && bytes.len() != output_ranges.dynsym.len() {
         return Err(bald_error::internal(
             "internal error: dynamic-symbol table size changed during emission",
         ));
@@ -566,9 +565,13 @@ pub fn write_symbols<'link>(
     if let Some(range) = output_ranges.interp {
         out[range].copy_from_slice(interp_path.as_bytes());
     }
-    par_copy(&mut out[output_ranges.dynstr], dynamic.dynstr);
-    par_copy(&mut out[output_ranges.dynsym], bytes);
-    if recording {
+    if !output_ranges.dynstr.is_empty() {
+        par_copy(&mut out[output_ranges.dynstr], dynamic.dynstr);
+    }
+    if !output_ranges.dynsym.is_empty() {
+        par_copy(&mut out[output_ranges.dynsym.clone()], bytes);
+    }
+    if recording && !output_ranges.dynsym.is_empty() {
         cache::record_dynsym_base(cache_session, output_ranges.dynsym_offset);
         for (i, slots) in dynsym_slots.into_iter().enumerate() {
             if !slots.is_empty() {
@@ -589,18 +592,22 @@ fn par_copy(destination: &mut [u8], source: &[u8]) {
 }
 
 /// A DSO-side alias of a copy-relocated symbol, exported at the copy.
-fn alias_symbol(alias: &CopyAlias, dynamic: &DynamicSymbols<'_>, bss_shndx: u16) -> Result<Sym> {
+fn alias_symbol(
+    alias: &CopyAlias,
+    dynamic: &DynamicSymbols<'_>,
+    copies: &FxHashMap<GlobalId, (u64, u16)>,
+) -> Result<Sym> {
     validate_name_offset(alias.name, dynamic.dynstr.len())?;
-    let copy_value = dynamic
+    let copy = dynamic
         .copies
         .get(alias.copy.index())
-        .internal_context("internal error: dynamic-symbol alias references missing copy")?
-        .address;
+        .internal_context("internal error: dynamic-symbol alias references missing copy")?;
+    let (copy_value, shndx) = copies[&copy.global];
     Ok(Sym {
         st_name: alias.name.get(),
         st_info: (if alias.weak { STB_WEAK } else { STB_GLOBAL } << 4) | alias.sym_type,
         st_other: 0,
-        st_shndx: bss_shndx,
+        st_shndx: shndx,
         st_value: copy_value,
         st_size: alias.size,
     })
@@ -689,6 +696,9 @@ fn validate_payload_range(
     let output_section = outsecs
         .get(section.index())
         .with_internal_context(|| format!("internal error: missing {name} output section"))?;
+    if output_section.is_nobits() {
+        return Ok(0..0);
+    }
     let payload_len_u64 = u64::try_from(payload_len).context("output payload is too large")?;
     if payload_len_u64 > output_section.size {
         return Err(bald_error::internal(format!(

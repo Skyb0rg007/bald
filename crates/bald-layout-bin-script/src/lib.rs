@@ -414,7 +414,7 @@ pub fn apply_script_order(
     for input in &contribs {
         fed[input.out_sec.index()] = true;
     }
-    let mut inherited_flags = SHF_ALLOC;
+    let mut inherited_flags = bald_layout_script_flags::insert_flags(sc, &outsecs.secs);
     for (ci, cmd) in sc.commands().iter().enumerate() {
         let Command::Output(os) = cmd else {
             continue;
@@ -440,6 +440,15 @@ pub fn apply_script_order(
                 name_flags(os.name.as_bytes(), lld, x86_64),
             )
         };
+        let claims = os.body.iter().filter_map(|c| Some(c.input()?.rank));
+        let claimed: Vec<&(&[u8], u64)> = claims
+            .flat_map(|rank| linker_made.iter().filter(move |(_, r)| *r == rank))
+            .filter_map(|(name, _)| {
+                bald_script_linker_made::LINKER_MADE
+                    .iter()
+                    .find(|(n, _)| n == name)
+            })
+            .collect();
         let idx = match outsecs.by_command.get(&ci).copied().or_else(|| {
             outsecs
                 .by_name
@@ -474,7 +483,7 @@ pub fn apply_script_order(
                 outsecs.get_script_sec(os.name.as_bytes(), SHF_ALLOC | SHF_WRITE, SHT_NOBITS, ci)
             }
             // Partial links retain assignment/FILL descriptions and relative symbols.
-            None if (relocatable || lld && own_orphan.is_none())
+            None if (relocatable || lld && own_orphan.is_none() && claimed.is_empty())
                 && os
                     .body
                     .iter()
@@ -486,15 +495,6 @@ pub fn apply_script_order(
             None if relocatable && !os.body.iter().any(|command| matches!(command, SecCommand::Input(spec) if linker_made.iter().any(|(name, rank)| *rank == spec.rank && notes.contains(name)))) => continue,
             // Patterns may claim generated sections without ordinary inputs.
             None => {
-                let claims = os.body.iter().filter_map(|c| Some(c.input()?.rank));
-                let claimed: Vec<&(&[u8], u64)> = claims
-                    .flat_map(|rank| linker_made.iter().filter(move |(_, r)| *r == rank))
-                    .filter_map(|(name, _)| {
-                        bald_script_linker_made::LINKER_MADE
-                            .iter()
-                            .find(|(n, _)| n == name)
-                    })
-                    .collect();
                 // ld's output section takes the type of its first input.
                 let Some(&&(first, _)) = claimed.first().or(own_orphan.as_ref()) else {
                     continue;
@@ -513,6 +513,8 @@ pub fn apply_script_order(
         if fed.get(idx.index()) == Some(&true)
             || output.backend_metadata.produced()
             || output.inputs.merged()
+            || !claimed.is_empty()
+            || own_orphan.is_some()
         {
             inherited_flags = output.flags & (SHF_ALLOC | SHF_WRITE);
         }

@@ -32,11 +32,10 @@ pub struct DeclaredPhdrInputs<'a> {
     pub relro: Option<(u64, u64)>,
 }
 
-/// Cold per-pass LLD LOAD/AT>region bindings. Ordinary/GNU/partial walks allocate nothing.
+/// Cold per-pass LLD declared LOAD bindings. Ordinary/GNU/partial walks allocate nothing.
 pub struct LldLoadLmas {
     groups: Vec<Option<usize>>,
     anchors: Vec<Option<(u64, u64)>>,
-    previous_region: Option<(usize, u64, u64)>,
 }
 impl LldLoadLmas {
     pub fn new(
@@ -49,8 +48,7 @@ impl LldLoadLmas {
             return Ok(None);
         }
         let has_load = sc.phdrs().iter().any(|decl| decl.p_type == PT_LOAD);
-        let has_region = !sc.regions().is_empty();
-        if !has_load && !has_region {
+        if !has_load {
             return Ok(None);
         }
         // PHDR AT changes only segment paddr. Section LMAs stay identical to
@@ -85,20 +83,7 @@ impl LldLoadLmas {
         Ok(Some(Box::new(Self {
             groups,
             anchors: vec![None; sc.phdrs().len()],
-            previous_region: None,
         })))
-    }
-    /// Consecutive AT>region sections retain their VMA/LMA offset in LLD.
-    /// Switching regions or using AT(expr) starts a new offset.
-    pub fn region(&mut self, region: Option<usize>, address: u64, proposed: u64) -> u64 {
-        let lma = match (region, self.previous_region) {
-            (Some(index), Some((previous, vma, lma))) if index == previous => {
-                lma.wrapping_add(address.wrapping_sub(vma))
-            }
-            _ => proposed,
-        };
-        self.previous_region = region.map(|index| (index, address, lma));
-        lma
     }
     pub fn place(&mut self, section: usize, address: u64, proposed: u64) -> u64 {
         let Some(group) = self.groups.get(section).copied().flatten() else {

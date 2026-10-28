@@ -261,6 +261,7 @@ const _: [(); 8] = [(); std::mem::size_of::<DynamicSymbolHash>()];
 /// this phase separate means required section ids do not need placeholder values.
 #[derive(Clone)]
 pub struct DynamicMetadata {
+    pub no_combreloc: bool,
     /// Queried GNU names and earliest retained provider positions, sorted by name.
     pub script_dso_definitions: Vec<(Vec<u8>, usize)>,
     pub lld: bool,
@@ -680,6 +681,7 @@ pub struct TargetLayout {
     /// x86-64 GOT-load relaxation (`--no-relax` turns it off, as in GNU ld
     /// and lld).
     pub x86_relax: bool,
+    pub ppc64_power10_stubs: bool,
     pub lld: bool,
     /// 32-bit ARM's relocation readings and instruction rewrites.
     pub arm: bald_args_elf::ArmOptions,

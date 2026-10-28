@@ -94,7 +94,7 @@ pub fn phdr_members(
             },
             None => bald_layout_script_types::output_description(sc, output),
         };
-        let unassigned_noload = own.is_some_and(|os| os.noload && os.phdrs.is_empty());
+        let unassigned_noload = !sc.lld && own.is_some_and(|os| os.noload && os.phdrs.is_empty());
         match output.script_index() {
             Some(command) => {
                 for c in read.min(command)..=command {

@@ -530,7 +530,8 @@ fn extraction_roots(args: &LinkArgs<'_, '_>) -> (Vec<bald_script_name::Name>, bo
     let script = args.elf.script.script_sections.as_deref();
     // The default entry comes from GNU ld's built-in script.
     let default_script = script.is_none_or(|script| script.insert().is_some());
-    let entry_root = common.entry_explicit
+    let entry_root = args.elf.linking.ld_lld
+        || common.entry_explicit
         || common.entry_from_script
         || (default_script && !args.elf.output_kind.is_shared());
     if entry_root && !common.entry_name().is_empty() {

@@ -189,6 +189,7 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
         // rustc's lld invocations bracket rlib objects this way.
         "--start-lib" => {
             state.input.lld_bracket(true, true);
+            state.input.groups += 1;
             state.input.lazy_objects = true;
         }
         "--end-lib" => {

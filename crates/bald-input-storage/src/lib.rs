@@ -4,6 +4,7 @@ use bald_arena_core::{
     AlignArena, ArenaDrop, DropHead, Mapping, StorageOwner, arena_array_size, checked_arena_add,
     validate_arena_size,
 };
+use bald_input_policy::ParsePolicy;
 use std::mem::{MaybeUninit, align_of, needs_drop, size_of};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -13,13 +14,6 @@ pub struct LinkStorage {
     owner: StorageOwner,
     /// Shared by every clone: the policy is the link's, set once.
     parse: Arc<ParsePolicy>,
-}
-#[derive(Default)]
-struct ParsePolicy {
-    gc_names: AtomicBool,
-    dependent_libraries: AtomicBool,
-    native_names:
-        std::sync::OnceLock<std::sync::Mutex<Vec<bald_input_origin::native::Registration>>>,
 }
 impl LinkStorage {
     pub fn new() -> Self {
@@ -49,6 +43,14 @@ impl LinkStorage {
     #[inline]
     pub fn gc_names_enabled(&self) -> bool {
         self.parse.gc_names.load(Ordering::Relaxed)
+    }
+    /// Set before parsing inputs, including LTO-generated machine objects.
+    pub fn validate_lld_inputs(&self, enabled: bool) {
+        self.parse.lld.store(enabled, Ordering::Relaxed);
+    }
+    #[inline]
+    pub fn lld_input_validation(&self) -> bool {
+        self.parse.lld.load(Ordering::Relaxed)
     }
     pub fn note_dependent_libraries(&self) {
         self.parse

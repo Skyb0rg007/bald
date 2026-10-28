@@ -49,6 +49,8 @@ pub fn bind(
             dsos,
             resolution,
             SelectionOptions {
+                undefined_glob: &[],
+                require_defined: &[],
                 order: InputOrder {
                     positional: true,
                     file_positions,

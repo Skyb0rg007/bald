@@ -22,6 +22,7 @@ pub struct PltLayout<'a> {
     pub got_addr: u64,
     /// `-z mark-plt`: each x86-64 JUMP_SLOT's addend names its PLT entry.
     pub mark_plt: bool,
+    pub ppc64_power10_stubs: bool,
 }
 
 pub fn write(
@@ -59,6 +60,7 @@ pub fn write(
         rela_plt,
         header_size: sections.header_size,
         got_addr: layout.got_addr,
+        power10: layout.ppc64_power10_stubs,
     };
     match arch {
         Arch::Ppc64 => bald_output_plt_ppc64::write_plt::<bald_elf_ppc64::V2>(

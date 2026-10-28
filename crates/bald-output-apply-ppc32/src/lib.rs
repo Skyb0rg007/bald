@@ -81,6 +81,7 @@ pub fn apply_section<'link>(
 ) -> Result<()> {
     let file = job.section.file();
     let shndx = job.section.section().index();
+    let debug_tombstones = bald_output_debug_relocs::Tombstones::new(obj, layout, job);
     let relas = obj.relas_scratch(shndx)?;
     let relas = &relas.view();
     let values = &layout.values[file.index()];
@@ -150,6 +151,12 @@ pub fn apply_section<'link>(
         if sym >= values.len() {
             bail!("{}: relocation references bad symbol index {sym}", obj.name);
         }
+        if let Some(debug) = &debug_tombstones
+            && let Some(value) = debug.value(obj, layout, resolution, job, sym)
+            && debug.write(rtype, dst, rela.r_offset as usize, value)?
+        {
+            continue;
+        }
         let esym = &obj.symbols[sym];
         let err = |what: &str| {
             anyhow::anyhow!(
@@ -181,6 +188,14 @@ pub fn apply_section<'link>(
         // Only locally bound weak TLS has no block. A runtime provider's
         // references must still reach the slots allocated by the scan.
         if esym.sym_type() == STT_TLS
+            && matches!(
+                rtype,
+                R_PPC_TPREL16
+                    | R_PPC_TPREL16_LO
+                    | R_PPC_TPREL16_HI
+                    | R_PPC_TPREL16_HA
+                    | R_PPC_TPREL32
+            )
             && values[sym].get() == Some(0)
             && weak_undef()
             && !layout.tls_loader_bound(
@@ -235,7 +250,11 @@ pub fn apply_section<'link>(
                 R_PPC_GOT_TPREL16 | R_PPC_GOT_TLSGD16 | R_PPC_TLS | R_PPC_TLSGD
             )
         {
-            let v = (s + a - tp) as u64;
+            let v = if weak_undef() {
+                a as u64
+            } else {
+                (s + a - tp) as u64
+            };
             let at = off & !3;
             match rtype {
                 R_PPC_GOT_TLSGD16 => write32_be(dst, at, 0x3c62_0000 | u32::from(ha(v))),

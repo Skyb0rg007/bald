@@ -137,6 +137,7 @@ fn assign_options<'opts>(opts: &Options<'opts>) -> bald_layout_assign::AssignOpt
             osabi: opts.target.osabi,
             x86_call_nop: opts.target.x86_call_nop,
             x86_relax: opts.target.relax,
+            ppc64_power10_stubs: opts.target.ppc64_power10_stubs,
             lld: opts.dynamic.lld_exports,
             arm: opts.target.arm,
             no_section_headers: opts.image.no_section_headers,
@@ -167,6 +168,8 @@ where
     bald_layout_dyn::DynamicOptions {
         scan,
         selection: bald_layout_dyn_select::SelectionOptions {
+            undefined_glob: opts.dynamic.undefined_glob,
+            require_defined: opts.dynamic.require_defined,
             order: bald_layout_dyn_select::InputOrder {
                 positional: opts.dynamic.positional_input_order,
                 file_positions: opts.dynamic.file_input_indices,
@@ -181,6 +184,9 @@ where
             lld: opts.dynamic.lld_exports,
         },
         info: bald_layout_dyn_info::DynInfoOptions {
+            no_combreloc: opts.dynamic.no_combreloc,
+            ignore_data_address_equality: opts.symbols.ignore_data_address_equality,
+            ignore_function_address_equality: opts.symbols.ignore_function_address_equality,
             script: opts.script.sections,
             dso_positions: opts.dynamic.dso_input_indices,
             arch: opts.target.arch,
@@ -202,6 +208,9 @@ where
             replay_warning: None,
         },
         output: bald_layout_dyn::DynamicOutputOptions {
+            force_dynamic: !opts.dynamic.lld_exports
+                && opts.dynamic.interp.is_empty()
+                && (opts.dynamic.export_dynamic || opts.symbols.dynamic_list.is_some()),
             arch: opts.target.arch,
             lld: opts.dynamic.lld_exports,
             shared: opts.image.shared,
@@ -214,6 +223,7 @@ where
             legacy_rpath: opts.dynamic.legacy_rpath,
             mark_plt: opts.dynamic.mark_plt,
             arm_long_plt: opts.target.arm.long_plt,
+            ppc64_power10_stubs: opts.target.ppc64_power10_stubs,
             init: opts.dynamic.init,
             fini: opts.dynamic.fini,
             bind_now: opts.dynamic.now,
@@ -302,6 +312,7 @@ where
             excluded_lto_symbols: opts.symbols.excluded_lto_symbols,
             dynamic_undefined_weak: opts.symbols.dynamic_undefined_weak,
             pie_loader: pie_loader(opts),
+            pie: opts.image.pie,
             script: opts.script.sections,
             gc_sections: opts.sections.gc_sections,
             allow_shlib_undefined: opts.dynamic.allow_shlib_undefined,

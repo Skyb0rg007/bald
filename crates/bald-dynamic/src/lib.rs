@@ -80,6 +80,7 @@ pub enum DsoRefKind {
 #[derive(Clone, Copy)]
 pub struct DsoRef<'link> {
     pub variant_cc: bool,
+    /// Requested identity: `base@version` for versioned symbol references.
     pub name: &'link [u8],
     pub kind: DsoRefKind,
     /// ELF type from an undefined dynsym entry. DT_NEEDED records share this
@@ -246,6 +247,18 @@ impl<'link> SharedObject<'link> {
         data: &'link [u8],
         as_needed: bool,
     ) -> Result<Self> {
+        Self::parse_with_policy(storage, name, fallback_soname, data, as_needed, false)
+    }
+
+    /// Defined version index zero is GNU's unversioned spelling; LLD rejects it.
+    pub fn parse_with_policy(
+        storage: &'link LinkStorage,
+        name: String,
+        fallback_soname: &[u8],
+        data: &'link [u8],
+        as_needed: bool,
+        lld: bool,
+    ) -> Result<Self> {
         let ehdr: &Ehdr = &cast_slice(data, 0, 1, "ELF header")?[0];
         if ehdr.e_ident[..4] != ELF_MAGIC {
             bail!("{name}: not an ELF file");
@@ -316,6 +329,9 @@ impl<'link> SharedObject<'link> {
         let provides_relr_ver = verdef_names.values().any(|v| *v == b"GLIBC_ABI_DT_RELR");
         let mut is_pie = false;
         let versym = parse_versym(&name, data, sections)?;
+        if lld {
+            bald_input_policy::versions::check(&name, data, sections)?;
+        }
 
         for shdr in sections {
             match shdr.sh_type {
@@ -371,7 +387,15 @@ impl<'link> SharedObject<'link> {
                         if ehdr.e_machine == bald_elf_types::EM_SPARCV9 && sym.sym_type() == 13 {
                             continue;
                         }
-                        if sym.binding() == STB_LOCAL || matches!(sym.st_other & 3, 1 | 2) {
+                        if sym.binding() == STB_LOCAL {
+                            if lld && i >= shdr.sh_info as usize {
+                                bail!(
+                                    "{name}: local symbol {i} found in the global part of .dynsym"
+                                );
+                            }
+                            continue;
+                        }
+                        if matches!(sym.st_other & 3, 1 | 2) {
                             continue;
                         }
                         let name_offset = sym.st_name;
@@ -400,7 +424,8 @@ impl<'link> SharedObject<'link> {
                             }
                             refs.push(DsoRef {
                                 variant_cc: sym.st_other & 0x80 != 0,
-                                name: nm,
+                                name: version
+                                    .map_or(nm, |v| storage.retain([nm, b"@", v.name].concat())),
                                 kind: if sym.binding() == STB_WEAK {
                                     DsoRefKind::Weak
                                 } else {
@@ -419,8 +444,11 @@ impl<'link> SharedObject<'link> {
                         let raw = versym.and_then(|v| v.get(i).copied()).unwrap_or(0);
                         let hidden = raw & VERSYM_HIDDEN != 0;
                         let vndx = raw & !VERSYM_HIDDEN;
-                        if vndx == 0 && versym.is_some() {
-                            continue;
+                        if lld && vndx == 0 && versym.is_some() {
+                            bail!(
+                                "{name}: version definition index 0 for symbol {} is out of bounds",
+                                String::from_utf8_lossy(nm)
+                            );
                         }
                         let version = if vndx > VER_NDX_GLOBAL {
                             Some(verdef_names.get(&vndx).copied().with_context(|| {

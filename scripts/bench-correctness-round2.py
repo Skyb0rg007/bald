@@ -20,9 +20,11 @@ def main():
     parser.add_argument('--baseline', type=Path, required=True)
     parser.add_argument('--candidate', type=Path, required=True)
     parser.add_argument('--out', type=Path, required=True)
+    parser.add_argument('--cpu', type=int, default=min(os.sched_getaffinity(0)))
     parser.add_argument('--runs', type=int, default=9)
     parser.add_argument('--workloads', default='w5,w6,w8')
     args = parser.parse_args()
+    os.sched_setaffinity(0, {args.cpu})
     arms = {'baseline': args.baseline.resolve(), 'candidate': args.candidate.resolve()}
     workloads = bench_corpus.workloads(bench_corpus.BENCH, bench_corpus.W6_DIR)
     environment = bench_env.cold_link_environment()
@@ -38,13 +40,13 @@ def main():
                 for label in order:
                     output = root / 'image'
                     counters = root / 'counters'
-                    command = ['perf', 'stat', '-x,', '-e', 'instructions', '-o', str(counters),
+                    command = ['perf', 'stat', '-x,', '-e', 'instructions:u', '-o', str(counters),
                                '--', str(arms[label]), '--no-fork', '--threads=1', *flags, '-o', str(output)]
                     result = subprocess.run(command, cwd=cwd, env=environment, capture_output=True, timeout=120)
                     assert result.returncode == 0, result.stderr.decode(errors='replace')
                     assert bench_exec.verify_output(str(output), expected, environment), (name, label)
                     count = sum(int(line.split(',')[0]) for line in counters.read_text().splitlines()
-                                if ',instructions,' in line)
+                                if ',instructions:u,' in line)
                     assert count > 0, counters.read_text()
                     rows.append({'workload': name, 'pair': pair, 'arm': label, 'instructions': count})
                     output.unlink()
@@ -54,7 +56,7 @@ def main():
         candidate = statistics.median(r['instructions'] for r in rows if r['workload'] == name and r['arm'] == 'candidate')
         summary[name] = {'baseline_median': baseline, 'candidate_median': candidate,
                          'change_percent': (candidate / baseline - 1) * 100}
-    report = {'sha256': {label: hashlib.sha256(path.read_bytes()).hexdigest() for label, path in arms.items()},
+    report = {'cpu': args.cpu, 'counter': 'instructions:u', 'sha256': {label: hashlib.sha256(path.read_bytes()).hexdigest() for label, path in arms.items()},
               'flags': ['--no-fork', '--threads=1'], 'rows': rows, 'summary': summary}
     args.out.parent.mkdir(parents=True, exist_ok=True)
     args.out.write_text(json.dumps(report, indent=2) + '\n')

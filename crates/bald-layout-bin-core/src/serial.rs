@@ -105,6 +105,7 @@ pub(super) fn bin<'link, const COMMON: bool>(
             let comdat_dropped = comdat_mask.is_some_and(|m| m[shndx]);
             if name_irrelevant_type(shdr.sh_type)
                 || comdat_dropped
+                || relocatable && opts.mode.lld() && shdr.sh_type == 0x6fff_4c0c
                 || !relocatable && dropped_final_metadata(obj, shndx, opts.mode.lld())?
             {
                 continue;

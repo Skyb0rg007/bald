@@ -5,6 +5,61 @@ use rustc_hash::FxHashMap;
 use std::collections::hash_map::Entry;
 use std::sync::atomic::Ordering;
 
+/// Duplicate SONAMEs never participate in resolution; preserve the first input.
+pub fn duplicate_dsos(units: &[RawInput<'_>], lld: bool) -> Vec<usize> {
+    let mut seen = rustc_hash::FxHashSet::default();
+    let mut duplicates = Vec::new();
+    for (index, unit) in units.iter().enumerate() {
+        if let RawInput::Dso(dso) = unit {
+            if seen.contains(dso.soname.as_slice()) {
+                duplicates.push(index);
+            } else if lld || !dso.as_needed {
+                seen.insert(dso.soname.as_slice());
+            }
+        }
+    }
+    duplicates
+}
+
+/// Remove input identities while mapping every boundary, even unsorted ones.
+pub fn remove_indices(units: &mut Vec<RawInput<'_>>, positions: &mut [u32], removed: &[usize]) {
+    if removed.is_empty() {
+        return;
+    }
+    for position in positions {
+        *position -= removed.partition_point(|&at| at < *position as usize) as u32;
+    }
+    let mut index = 0;
+    let mut next = 0;
+    units.retain(|_| {
+        let keep = removed.get(next) != Some(&index);
+        next += usize::from(!keep);
+        index += 1;
+        keep
+    });
+}
+
+/// LTO dependency discovery can open a library already present on the line.
+pub fn without_preceding_dsos<'a>(
+    mut units: Vec<RawInput<'a>>,
+    preceding: &[RawInput<'_>],
+    lld: bool,
+) -> Vec<RawInput<'a>> {
+    let seen: rustc_hash::FxHashSet<_> = preceding
+        .iter()
+        .filter_map(|unit| match unit {
+            RawInput::Dso(dso) if lld || !dso.as_needed => Some(dso.soname.as_slice()),
+            RawInput::Object(_) | RawInput::Member(_) | RawInput::Lto(_) | RawInput::Dso(_) => None,
+        })
+        .collect();
+    if !seen.is_empty() {
+        units.retain(
+            |unit| !matches!(unit, RawInput::Dso(dso) if seen.contains(dso.soname.as_slice())),
+        );
+    }
+    units
+}
+
 /// Return the removed object-byte volume for the expansion's routing census.
 /// Small links avoid building a table; zero denotes an unavailable census.
 #[inline]

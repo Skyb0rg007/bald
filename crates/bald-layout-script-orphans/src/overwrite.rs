@@ -176,12 +176,17 @@ fn plan(
         Entry::Command(ci) if !sc.dropped(ci) => by_command.get(ci).copied().flatten(),
         Entry::Command(_) | Entry::Empty(_, _) => None,
     };
+    let common = sc.common_place().and_then(|place| match place {
+        bald_script_sections::Place::Into { name, .. } => Some(name),
+        bald_script_sections::Place::Discard => None,
+    });
     let anchor_rank = |entry: Entry| {
         let oi = output_of(entry)?;
         let output = &outsecs[oi];
         (fed.get(oi).copied().unwrap_or(false)
             || output.backend_metadata.produced()
-            || output.inputs.merged())
+            || output.inputs.merged()
+            || common == Some(output.name.as_ref()))
         .then(|| rank(output, sc.z))
     };
     // LLD leaves the initial image-start assignment ahead of every orphan.
@@ -319,6 +324,11 @@ fn rank(section: &OutputSection, z: ZRelro) -> u32 {
                 ));
         if !relro {
             rank |= 1 << 8;
+        }
+        if name == b".toc" {
+            rank |= 1 << 4;
+        } else if name == b".got" {
+            rank |= 1 << 3;
         }
         if large {
             rank |= 1 << 9;

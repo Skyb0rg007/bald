@@ -27,6 +27,7 @@ enum RegularEvent<'link> {
 #[derive(Default)]
 struct DemandState<'link> {
     used_dsos: FxHashSet<DsoId>,
+    direct_identities: Option<FxHashSet<DsoId>>,
     available_dsos: FxHashSet<DsoId>,
     unresolved: FxHashMap<&'link [u8], Demand>,
     available_regular_defs: FxHashSet<&'link [u8]>,
@@ -48,8 +49,21 @@ pub(super) fn select_needed<'link>(
     naked_dynamic_imports: &[GlobalId],
 ) -> Result<(FxHashSet<DsoId>, Vec<DsoId>)> {
     let identities = bald_layout_dyn_common::groups::identities(dsos);
-    let mut state = DemandState::default();
+    let mut state = DemandState {
+        direct_identities: (!options.lld && identities.iter().enumerate().any(|(i, id)| id.index() != i))
+            .then(FxHashSet::default),
+        ..Default::default()
+    };
     let mut schedule = RegularSchedule::default();
+    if options.lld {
+        bald_dso_selection_policy::force_glob_providers(
+            dsos,
+            resolution,
+            options.undefined_glob,
+            &identities,
+            &mut state.used_dsos,
+        )?;
+    }
     collect_initial_demands(
         resolution,
         options.order,
@@ -78,6 +92,12 @@ pub(super) fn select_needed<'link>(
     finish_regular_events(dsos, resolution, &mut state, &mut schedule);
     forgive_naked_dso_demands(resolution, naked_dynamic_imports, &mut state);
     check_unresolved(dsos, options.unresolved, &state)?;
+    bald_dso_selection_policy::check_required(
+        dsos,
+        resolution,
+        options.require_defined,
+        &state.used_dsos,
+    )?;
     Ok((state.used_dsos, identities))
 }
 fn collect_initial_demands<'link>(
@@ -402,6 +422,9 @@ fn walk_occurrences<'link>(
                 apply_definitions_before(position, dsos, resolution, state, schedule);
             }
             let already_available = state.available_dsos.contains(&identities[index]);
+            if state.direct_identities.as_ref().is_some_and(|seen| seen.contains(&identities[index])) {
+                return state.used_dsos.len();
+            }
             let answers = |d: &Demand, symbol| {
                 d.regular || d.dso && !already_available || d.common && dso.displaces_common(symbol)
             };
@@ -416,7 +439,8 @@ fn walk_occurrences<'link>(
                 (state.unresolved.iter())
                     .any(|(name, demand)| dso.defs.get(*name).is_some_and(|s| answers(demand, s)))
             };
-            if dso.as_needed && !demanded_directly {
+            if dso.as_needed && !demanded_directly && !state.used_dsos.contains(&identities[index])
+            {
                 if already_available {
                     activate_indirect_dependencies(index, dsos, identities, state);
                 }
@@ -536,6 +560,7 @@ fn retain_direct_dso(
     state: &mut DemandState,
 ) {
     state.used_dsos.insert(DsoId::from_usize_unchecked(index));
+    if let Some(seen) = &mut state.direct_identities { seen.insert(identities[index]); }
     drop(mark_available_dsos(
         dsos,
         identities,

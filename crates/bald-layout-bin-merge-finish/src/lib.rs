@@ -300,7 +300,22 @@ fn gc_merge_fragments<'link, const SHARDS: usize, const OFFSETS: usize>(
                     source >= source_obj.sections.len()
                         || source_obj.sections[source].sh_flags & SHF_ALLOC != 0
                 );
-                if source >= source_obj.sections.len() || dropped(root.file.index(), source) {
+                if source >= source_obj.sections.len() {
+                    if root.is_whole()
+                        && !dropped(root.file.index(), root.target_section.index())
+                        && let Some(si) =
+                            merge_index.get(root.file.index(), root.target_section.index())
+                    {
+                        let si = si.index();
+                        if !wholly_live_names[pd.sec_ni[si].index()] {
+                            for fragment in 0..pd.fragments(si).len() {
+                                live.mark(si, fragment);
+                            }
+                        }
+                    }
+                    return Ok(());
+                }
+                if dropped(root.file.index(), source) {
                     return Ok(());
                 }
                 mark_root(

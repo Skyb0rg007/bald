@@ -442,6 +442,26 @@ fn apply_branch<const BE: bool>(
     Ok(())
 }
 
+/// LLD resolves an unbound PC-relative weak reference against its own site.
+#[inline]
+pub fn relative_weak_value(rtype: u32, symbol: i64, place: i64) -> i64 {
+    if matches!(
+        rtype,
+        R_ARM_REL32
+            | R_ARM_MOVW_PREL_NC
+            | R_ARM_MOVT_PREL
+            | R_ARM_THM_MOVW_PREL_NC
+            | R_ARM_THM_MOVT_PREL
+            | R_ARM_THM_PC8
+            | R_ARM_THM_PC12
+            | R_ARM_THM_ALU_PREL_11_0
+    ) {
+        place
+    } else {
+        symbol
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

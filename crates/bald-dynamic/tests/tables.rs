@@ -101,11 +101,12 @@ fn hidden_and_internal_definitions_are_not_exports() {
     }
 }
 #[test]
-fn local_version_definitions_are_not_exports() {
+fn local_version_definitions_follow_frontend_policy() {
     let bytes = image(Some((SHT_GNU_VERSYM, 2, &[0, 0, 0, 0])), 0);
     let storage = LinkStorage::new();
     let dso = SharedObject::parse(&storage, "local.so".into(), "local.so", &bytes, false).unwrap();
-    assert!(!dso.defs.contains_key(b"foo".as_slice()));
+    assert!(dso.defs.contains_key(b"foo".as_slice()));
+    assert!(SharedObject::parse_with_policy(&storage, "local.so".into(), b"local.so", &bytes, false, true).is_err());
 }
 #[test]
 fn dynamic_null_terminates_metadata() {

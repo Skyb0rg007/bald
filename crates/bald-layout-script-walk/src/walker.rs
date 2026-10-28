@@ -396,6 +396,9 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
         self.replay_body(section)?;
         self.write_body_symbols(section, command)?;
         self.place_lma(section, command, declared_align, vma_region, padding)?;
+        if self.inputs.lld && is_tbss(&self.outsecs[section]) {
+            self.loads.tls_bss_end = pass::tls_bss_end(&self.outsecs[section])?;
+        }
         let plan = self.plan(section);
         if self.inputs.empty_backend_orphan(&self.outsecs[section])
             || self
@@ -526,6 +529,9 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
             };
         } else if start.is_some() {
             align = 1;
+        }
+        if self.inputs.lld && is_tbss(&self.outsecs[section]) {
+            self.dot = self.dot.max(self.loads.tls_bss_end);
         }
         let unaligned = self.dot;
         self.dot = align_up(self.dot, align);
@@ -761,13 +767,6 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
         } else {
             address
         };
-        let lma = self.load_lmas.as_mut().map_or(lma, |policy| {
-            if allocated {
-                policy.region(lma_region, address, lma)
-            } else {
-                lma
-            }
-        });
         self.outsecs[section].lma = Lma::new(
             (self.load_lmas.as_mut()).map_or(lma, |groups| groups.place(section, address, lma)),
         );
@@ -800,7 +799,7 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
             return Ok(());
         }
         if let Some(index) = lma_region
-            && !nobits
+            && (!nobits || self.inputs.lld)
         {
             self.regions[index].cursor = lma.saturating_add(size);
             self.region_checks

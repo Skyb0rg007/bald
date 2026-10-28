@@ -492,3 +492,26 @@ fn check_local_references(
     }
     Ok(())
 }
+
+/// Resolution excludes final-link definitions before checking for duplicates.
+/// Keep ordinary object links allocation-free using the parser's cached screen.
+pub fn symbol_discard_masks(
+    files: &[FileRef<'_>],
+    discarded: &[Option<Vec<bool>>],
+    lld: bool,
+) -> Option<Vec<Option<Vec<bool>>>> {
+    let mut result = None;
+    for (fi, file) in files.iter().enumerate() {
+        if !file.section_features.has_excluded(lld) {
+            continue;
+        }
+        for (si, section) in file.sections.iter().enumerate() {
+            if section.sh_flags & SHF_EXCLUDE == 0 {
+                continue;
+            }
+            let masks = result.get_or_insert_with(|| discarded.to_vec());
+            masks[fi].get_or_insert_with(|| vec![false; file.sections.len()])[si] = true;
+        }
+    }
+    result
+}

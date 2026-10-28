@@ -8,6 +8,7 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-output-reloc-order = { path = "../bald-output-reloc-order" }
 bald-got-types = { path = "../bald-got-types" }
 bald-output-dyn-relocs = { path = "../bald-output-dyn-relocs" }
 bald-relink-reuse = { path = "../bald-relink-reuse" }

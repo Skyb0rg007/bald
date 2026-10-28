@@ -70,6 +70,7 @@ pub fn build_global_flags(
     // and `-z nodynamic-undefined-weak` did not say no.
     loader_weak: u8,
     loader_strong_undefs: bool,
+    local_weak_tls: bool,
 ) -> Vec<u8> {
     let ahead_on = bald_parallel_write::prefetch_ahead();
     resolution
@@ -121,6 +122,7 @@ pub fn build_global_flags(
                 // process-wide dynamic scope.
                 Definition::WeakUndef
                     if loader_weak != 0
+                        && !(local_weak_tls && glob.tls & bald_resolve_types::TLS_REFERENCE != 0)
                         && glob.visibility() == 0
                         && (loader_strong_undefs || glob.strong_ref.is_none()) =>
                 {
@@ -239,6 +241,9 @@ pub fn base_relative_site(
     (rtype, addend): (u32, i64),
 ) -> bool {
     let i = target.sym.index();
+    if i < obj.symbols.len() && got_address_site(arch, rtype) {
+        return true;
+    }
     if i >= obj.symbols.len()
         || bald_reloc_scan::tp_word(arch, rtype)
         || matches!(arch, Arch::X86 | Arch::X86_64)
@@ -255,6 +260,12 @@ pub fn base_relative_site(
         let sym = &obj.symbols[i];
         !sym.is_undef() && !sym.is_abs()
     }
+}
+
+/// An absolute TLS-IE operand addresses a moving GOT slot, whatever its target.
+#[inline]
+pub fn got_address_site(arch: Arch, rtype: u32) -> bool {
+    arch == Arch::S390x && matches!(rtype, bald_elf_s390x::R_390_TLS_IE32 | bald_elf_s390x::R_390_TLS_IE64)
 }
 /// This image's own IFUNC: a PIC x86 address word takes the resolver's
 /// answer from an IRELATIVE record, and a GOT reference reuses its `.igot`

@@ -469,13 +469,13 @@ pub fn bin_finish<'link>(inputs: BinInputs<'_, 'link>, core: BinCore<'link>) -> 
             let merged = bald_gnu_properties::aarch64_attributes(&gnu_properties, big);
             (merged, b".ARM.attributes".as_slice())
         } else if machine == bald_elf_types::EM_ARM {
-            let merged = bald_arm_attributes::merge_attributes(files, &riscv_attribute_inputs)?;
+            let merged = bald_arm_attributes::merge_attributes(files, &riscv_attribute_inputs, |name, error| { if opts.lld { diagnostics.warn(format_args!("{name}: invalid .ARM.attributes: {error}")); } })?;
             (merged, b".ARM.attributes".as_slice())
         } else if matches!(machine, bald_elf_types::EM_PPC | bald_elf_types::EM_PPC64) {
-            let merged = bald_ppc32_attributes::merge_attributes(files, &riscv_attribute_inputs)?;
+            let merged = bald_ppc32_attributes::merge_attributes(files, &riscv_attribute_inputs, |name, error| { if opts.lld { diagnostics.warn(format_args!("{name}: invalid .gnu.attributes: {error}")); } })?;
             (merged, b".gnu.attributes".as_slice())
         } else {
-            let merged = merge_riscv_attributes(files, &riscv_attribute_inputs, opts.lld)?;
+            let merged = merge_riscv_attributes(files, &riscv_attribute_inputs, opts.lld, |name, error| { if opts.lld { diagnostics.warn(format_args!("{name}: invalid .riscv.attributes: {error}")); } })?;
             (merged, b".riscv.attributes".as_slice())
         };
         // SHT_GNU_ATTRIBUTES, or the processor-specific type both others use.

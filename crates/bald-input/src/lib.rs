@@ -47,7 +47,7 @@ pub fn expand_inputs<'arg: 'link, 'link>(
         Some(base),
         &[],
     )
-    .map(|expanded| expanded.units)
+    .map(|expanded| bald_input_dedup::without_preceding_dsos(expanded.units, preceding, input_context.lld()))
     .with_kind(ErrorKind::MalformedInput)
 }
 /// Expand inputs and retain their object-like byte volume for routing.
@@ -398,7 +398,7 @@ fn expand_inputs_mode<'arg: 'link, 'link>(
         object_bytes
     };
     let removed =
-        bald_input_expansion_group::deduplicate(&mut out, dedup_bytes, &mut ranks, &mut scripts);
+        bald_input_expansion_group::deduplicate(input_context.lld(), &mut out, dedup_bytes, &mut ranks, &mut scripts);
     if let Some(bindings) = literal_bindings {
         scripts.push(ImplicitScript {
             bindings: Some(bindings),
@@ -547,12 +547,13 @@ fn expand_shared_object<'link>(
     } else {
         data
     };
-    let mut dso = bald_dynamic::SharedObject::parse_with_soname_bytes(
+    let mut dso = bald_dynamic::SharedObject::parse_with_policy(
         storage,
         path.to_string(),
         dso_name.unwrap_or(path.as_bytes()),
         data,
         as_needed,
+        context.lld(),
     )?;
     if !context.lld() && dso.is_pie {
         bail!("cannot use executable file '{path}' as input to a link");

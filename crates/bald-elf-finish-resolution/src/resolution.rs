@@ -188,6 +188,7 @@ pub fn run<'link>(
                     allocate_common: resolve.allocate_common,
                     defsyms: resolve.defsyms,
                     defsym_aliases: resolve.defsym_aliases,
+                    wrap: resolve.wrap,
                     undefined,
                     no_undefined: resolve.no_undefined,
                     unresolved: resolve.unresolved,
@@ -228,13 +229,18 @@ pub fn run<'link>(
             }
             Ok(result)
         };
+    let symbol_discarded = (!resolve.relocatable)
+        .then(|| {
+            bald_elf_section_edits::symbol_discard_masks(files, &discarded, resolve.symbols.ld_lld)
+        })
+        .flatten();
     let (resolve_arm, pre_core) = bald_join::join(
         rayon::current_num_threads() == 1,
         || -> anyhow::Result<ResolveArm<'link>> {
             let mid = bald_resolve_shards::resolve_mid(
                 input_context.storage(),
                 files,
-                &discarded,
+                symbol_discarded.as_deref().unwrap_or(&discarded),
                 phase1,
                 bald_resolve_shards::ResolvePolicy {
                     relocatable: resolve.relocatable,
