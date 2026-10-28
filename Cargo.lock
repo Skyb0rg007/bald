@@ -4541,6 +4541,7 @@ dependencies = [
  "bald-layout-script-types",
  "bald-output-section-bits",
  "bald-script-dot",
+ "bald-script-empty-policy",
  "bald-script-expr",
  "bald-script-linker-made",
  "bald-script-parse",
@@ -5596,6 +5597,7 @@ dependencies = [
  "bald-resolve-types",
  "bald-script-decls",
  "bald-script-early",
+ "bald-script-empty-policy",
  "bald-script-env",
  "bald-script-expr",
  "bald-script-memory",
@@ -5690,6 +5692,7 @@ dependencies = [
  "bald-layout-script-types",
  "bald-layout-types",
  "bald-output-section-bits",
+ "bald-script-empty-policy",
  "bald-script-expr",
  "bald-script-sections",
 ]
@@ -13375,6 +13378,15 @@ dependencies = [
  "bald-script-expr",
  "bald-script-operators",
  "bald-script-sections",
+]
+
+[[package]]
+name = "bald-script-empty-policy"
+version = "1.0.0"
+dependencies = [
+ "bald-script-expr",
+ "bald-script-sections",
+ "rustc-hash",
 ]
 
 [[package]]

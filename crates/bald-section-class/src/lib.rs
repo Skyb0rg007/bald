@@ -140,7 +140,12 @@ pub fn is_pinned(name: &[u8], shdr: &Shdr) -> bool {
 /// Whether a link of this flavour keeps a section GC pinned: one pinned by
 /// its name or type if `is_pinned_for` says so, one a CIE pins (the
 /// personality pointer) always.
-pub fn keeps_pin(name: &[u8], shdr: &Shdr, lld: bool) -> bool {
+pub fn keeps_pin(name: &[u8], shdr: &Shdr, lld: bool, replacing: bool) -> bool {
+    if replacing && !lld && is_pinned(name, shdr) {
+        return shdr.sh_flags & SHF_GNU_RETAIN != 0
+            || shdr.sh_type == bald_elf_types::SHT_NOTE
+                && shdr.sh_flags & bald_elf_types::SHF_GROUP == 0;
+    }
     !is_pinned(name, shdr) || is_pinned_for(name, shdr, lld)
 }
 

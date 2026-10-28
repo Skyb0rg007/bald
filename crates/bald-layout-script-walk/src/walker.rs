@@ -431,6 +431,7 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
             self.dot = before;
         }
         if vma_region.is_none()
+            && !self.inputs.retained_empty_output(&self.outsecs[section])
             && self.outsecs[section].size == 0
             && plan.is_some_and(|p| {
                 p.items

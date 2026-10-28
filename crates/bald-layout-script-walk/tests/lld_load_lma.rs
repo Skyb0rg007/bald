@@ -166,6 +166,7 @@ fn declared_loads_use_first_member_lma_independently_of_phdr_at() {
             &mut outputs,
             &mut [],
             &PassInputs {
+                empty_retention: Default::default(),
                 reuse: None,
                 layout: ScriptLayoutInputs {
                     early_defined: None,

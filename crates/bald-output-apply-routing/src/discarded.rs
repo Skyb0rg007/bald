@@ -21,8 +21,18 @@ pub fn value(
 ) -> Result<u64> {
     let section = job.section.section().index();
     if obj.sections[section].sh_flags & SHF_ALLOC != 0 {
-        crate::discarded_target(obj, section, symbol, offset, layout.lld && layout.noinhibit_exec)?;
-        return Ok(if crate::opd_tombstone(obj, section) { 0 } else { addend as u64 });
+        crate::discarded_target(
+            obj,
+            section,
+            symbol,
+            offset,
+            layout.lld && layout.noinhibit_exec,
+        )?;
+        return Ok(if crate::opd_tombstone(obj, section) {
+            0
+        } else {
+            addend as u64
+        });
     }
     let Some(value) = tombstone(obj, section, layout.dead_reloc, layout.lld) else {
         return Ok(addend as u64);

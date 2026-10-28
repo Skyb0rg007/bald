@@ -218,6 +218,7 @@ pub fn apply_script_order(
         common_page_size: sc.common_page_size(),
     };
     validate_script_specs(sc)?;
+    let empty_retention = bald_script_empty_policy::Retention::default();
     bald_layout_script_flags::orphans::add_backend_tables(
         sc,
         outsecs,
@@ -486,6 +487,9 @@ pub fn apply_script_order(
             {
                 outsecs.get_script_sec(os.name.as_bytes(), SHF_ALLOC | SHF_WRITE, SHT_NOBITS, ci)
             }
+            None if lld && empty_retention.keeps(sc, ci) => outsecs.get_script_sec(
+                os.name.as_bytes(), inherited_flags, bald_elf_types::SHT_PROGBITS, ci,
+            ),
             // Partial links retain assignment/FILL descriptions and relative symbols.
             None if (relocatable || lld && own_orphan.is_none() && claimed.is_empty())
                 && os

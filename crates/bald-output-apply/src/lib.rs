@@ -60,11 +60,9 @@ fn apply_section<'link>(
     layout: &RelocationLayout<'_, 'link>,
     src: &'link [u8],
 ) -> Result<()> {
-    // Empty eager tables need no setup; deferred CREL tables still need decoding.
     if obj.lazy_relas.is_empty() && obj.relas.get(job.section.section().index()).is_empty() {
         return Ok(());
     }
-    // RISC-V pairs PC-relative relocations across the whole section.
     if layout.arch.is_riscv() {
         let merge_layout = merge_layout(layout);
         let state = std::cell::OnceCell::new();
@@ -82,11 +80,9 @@ fn apply_section<'link>(
         }
         return riscv64::apply_section::<false>(job, dst, obj, resolution, layout, src, merged);
     }
-    // PPC64 processes TLS markers and calls together.
     if layout.arch.is_ppc64() {
         return bald_output_apply_ppc64::apply_section(job, dst, obj, resolution, layout, src);
     }
-    // PPC32 and LoongArch have separate relocation streams.
     if layout.arch == Arch::Ppc32 {
         let merge_layout = merge_layout(layout);
         let mut merge_state = MergeState::<false>::new(job, obj, &merge_layout);
@@ -114,7 +110,6 @@ fn apply_section<'link>(
             |sym, addend| unsafe { merge_state.resolve(job, obj, &merge_layout, sym, addend) },
         );
     }
-    // SPARC walks backwards so a relaxed TLS call sees its final delay slot.
     if layout.arch == Arch::Sparc64 {
         let merge_layout = merge_layout(layout);
         let mut merge_state = MergeState::<false>::new(job, obj, &merge_layout);
@@ -128,7 +123,6 @@ fn apply_section<'link>(
             |sym, addend| unsafe { merge_state.resolve(job, obj, &merge_layout, sym, addend) },
         );
     }
-    // S390x/m68k handle byte order internally, so their specialization keeps BE=false.
     macro_rules! apply_arch {
         ($target:ident) => {
             apply_arch!($target, false)
@@ -146,7 +140,6 @@ fn apply_section<'link>(
             >(job, dst, obj, resolution, layout, src, ())
         };
     }
-    // Select architecture and byte order once per section.
     if layout.arch == Arch::Aarch64 {
         layout.veneer_route.visit(Aarch64Section::<false> {
             job,
@@ -166,8 +159,6 @@ fn apply_section<'link>(
             src,
         })
     } else if layout.arch == Arch::Sh4 {
-        // Never the merge-first loop: its shortcuts are x86-64 type numbers,
-        // and R_X86_64_64 is R_SH_DIR32.
         apply_arch!(Sh4)
     } else if layout.arch == Arch::Sh4Be {
         apply_arch!(Sh4Be)
@@ -180,7 +171,6 @@ fn apply_section<'link>(
     } else if layout.arch == Arch::ArmBe {
         apply_arch!(ArmBe)
     } else if layout.arch == Arch::X86 {
-        // i386 shares the prologue and specializes the final arithmetic.
         if layout.many_merge_frags
             && obj.sections[job.section.section().index()].sh_flags & bald_elf_types::SHF_ALLOC == 0
         {
@@ -252,7 +242,6 @@ fn apply_relocations_arch<
     src: &'link [u8],
     backend: impl Backend,
 ) -> Result<()> {
-    // Keep LLD-only checks out of GNU x86-64's hot loop.
     if !A64 && !X86 && !ARM && !SH4 && !S390 && !M68K && !layout.lld {
         apply_relocations_loop::<A64, MERGE_FIRST, X86, ARM, SH4, S390, M68K, BE, false>(
             job, dst, obj, resolution, layout, src, backend,
@@ -294,7 +283,6 @@ fn apply_relocations_loop<
         return Ok(());
     }
     let values = &layout.values[job.section.file().index()];
-    // Equal table lengths let one symbol-index check bound both loads.
     let symbol_flags = &layout.symbol_flags[job.section.file().index()][..values.len()];
     let tp = layout.tp_addr as i64;
     let shared_dyn = layout.dynamic.as_ref().filter(|dynamic| dynamic.shared);
@@ -440,15 +428,23 @@ fn apply_relocations_loop<
                     if let Some(tombstone) = tombstone {
                         match twins.find(sym_idx) {
                             Some(twin) => value = twin,
-                            None if dtp_relocs.write_tombstone(rtype, dst, off, tombstone) => continue,
+                            None if dtp_relocs.write_tombstone(rtype, dst, off, tombstone) => {
+                                continue;
+                            }
                             None => a = narrow_tombstone(layout.arch, rtype, tombstone),
                         }
                     }
                 } else {
                     bald_output_apply_routing::discarded_target(
-                        obj, shndx, sym_idx, rela.r_offset, layout.lld && layout.noinhibit_exec,
+                        obj,
+                        shndx,
+                        sym_idx,
+                        rela.r_offset,
+                        layout.lld && layout.noinhibit_exec,
                     )?;
-                    if bald_output_apply_routing::opd_tombstone(obj, shndx) { a = 0; }
+                    if bald_output_apply_routing::opd_tombstone(obj, shndx) {
+                        a = 0;
+                    }
                 }
             } else if bald_output_apply_routing::forced_import_field(
                 obj, resolution, layout, job, sym_idx, rtype,

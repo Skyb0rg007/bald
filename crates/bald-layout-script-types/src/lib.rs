@@ -927,7 +927,7 @@ pub fn partial_noload_array(plan: &mut ScriptSecPlan, output: &mut OutputSection
     }
 }
 
-/// LLD retains initialized empty descriptions with the preceding input's flags.
+/// LLD gives inputless descriptions the preceding input's allocation/write flags.
 #[cold]
 pub fn lld_empty_header(
     plan: &ScriptSecPlan,
@@ -936,12 +936,9 @@ pub fn lld_empty_header(
     script: &bald_script_sections::Sections,
 ) {
     let output = &outsecs[plan.out_sec];
-    if output.size != 0
-        || !plan
-            .items
-            .iter()
-            .all(|item| item.assignment_only_or_absent(made))
-    {
+    if plan.items.iter().any(|item| {
+        !item.assignment_only_or_absent(made) && !matches!(item, ScriptItem::Data { .. })
+    }) {
         return;
     }
     let Some(command) = output.script_index() else {

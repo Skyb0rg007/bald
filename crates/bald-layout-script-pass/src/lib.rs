@@ -282,6 +282,7 @@ pub fn assign(
             outsecs,
             placements,
             &PassInputs {
+                empty_retention: Default::default(),
                 reuse,
                 layout: ScriptLayoutInputs {
                     sections: sc,
@@ -628,6 +629,7 @@ pub fn symbols(
             outsecs,
             placements,
             &PassInputs {
+                empty_retention: Default::default(),
                 reuse,
                 layout: ScriptLayoutInputs {
                     object_symbols: &objects,

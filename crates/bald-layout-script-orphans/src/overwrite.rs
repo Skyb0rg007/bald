@@ -4,7 +4,6 @@
 use crate::OrphanAnchor;
 use bald_elf_types::{SHF_ALLOC, SHF_EXECINSTR, SHF_TLS, SHF_WRITE, SHT_NOTE, SHT_PROGBITS};
 use bald_layout_merge_types::OutputSection;
-use bald_script_relro_types::ZRelro;
 use bald_script_sections::{Command, SecCommand, Sections};
 
 #[derive(Clone, Copy)]
@@ -135,7 +134,7 @@ fn plan(
         Entry::Orphan(oi) => inherits
             .iter()
             .find_map(|&(at, value)| (at == oi).then_some(value))
-            .unwrap_or_else(|| rank(&outsecs[oi], sc.z)),
+            .unwrap_or_else(|| rank(&outsecs[oi], sc)),
         Entry::Empty(_, value) => value,
         Entry::Command(_) => unreachable!(),
     };
@@ -169,11 +168,19 @@ fn plan(
             }
             Entry::Command(_) | Entry::Orphan(_) | Entry::Empty(..) => 0,
         };
-        (rank_of(entry), ci, synthetic)
+        let address = match entry {
+            Entry::Orphan(oi) => sc.overrides().section(&outsecs[oi].name).unwrap_or(0),
+            Entry::Empty(..) | Entry::Command(_) => 0,
+        };
+        (rank_of(entry), address, ci, synthetic)
     });
     let output_of = |entry: Entry| match entry {
         Entry::Orphan(oi) => Some(oi),
-        Entry::Command(ci) if !sc.dropped(ci) => by_command.get(ci).copied().flatten(),
+        Entry::Command(ci)
+            if !sc.dropped(ci) && matches!(&sc.commands()[ci], Command::Output(_)) =>
+        {
+            by_command.get(ci).copied().flatten()
+        }
         Entry::Command(_) | Entry::Empty(_, _) => None,
     };
     let common = sc.common_place().and_then(|place| match place {
@@ -187,7 +194,7 @@ fn plan(
             || output.backend_metadata.produced()
             || output.inputs.merged()
             || common == Some(output.name.as_ref()))
-        .then(|| rank(output, sc.z))
+        .then(|| rank(output, sc))
     };
     // LLD leaves the initial image-start assignment ahead of every orphan.
     let begin = list.iter().position(|entry| match entry {
@@ -231,8 +238,17 @@ fn plan(
                         at -= 1;
                     }
                 }
-                if !list[at..].iter().any(|&entry| anchor_rank(entry).is_some()) {
-                    at = list.len();
+                if !list[at..].iter().any(|&entry| {
+                    matches!(entry, Entry::Command(_)) && anchor_rank(entry).is_some()
+                }) {
+                    at = list
+                        .iter()
+                        .enumerate()
+                        .skip(at)
+                        .find_map(|(index, entry)| {
+                            matches!(entry, Entry::Orphan(_)).then_some(index)
+                        })
+                        .unwrap_or(list.len());
                 } else {
                     // ld.lld has removed the descriptions that came out
                     // empty with nothing to keep them, so the trailing
@@ -263,8 +279,13 @@ fn plan(
 /// has meaning on x86-64; other supported ELF targets do not use it here.
 /// Under `-z norelro` no section ranks as RELRO; under `-z now` `.got.plt`
 /// does.
-fn rank(section: &OutputSection, z: ZRelro) -> u32 {
-    let mut rank = 1 << 27;
+fn rank(section: &OutputSection, script: &Sections) -> u32 {
+    let z = script.z;
+    let mut rank = if script.overrides().section(&section.name).is_some() {
+        0
+    } else {
+        1 << 27
+    };
     if section.flags & SHF_ALLOC == 0 {
         return rank | (1 << 26);
     }

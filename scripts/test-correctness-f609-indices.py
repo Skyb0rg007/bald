@@ -83,8 +83,12 @@ class Indices(unittest.TestCase):
         (self.root/'caller.c').write_text('int f(void); int call(void){return f();}')
         self.run_tool(['clang-18','--target=x86_64-apple-macos11','-c','caller.c','-o','caller.o'])
         base=['-arch','x86_64','-platform_version','macos','11','11','-dylib']
-        for inputs in [['libb.a','caller.o','a.o'], ['-u','_c','libb.a','caller.o','a.o'],
-                       ['a.o','libb.a','caller.o']]:
-            with self.subTest(inputs=inputs):self.compare('ld64.lld',base+inputs)
+        for thin in [False,True]:
+            if thin:
+                (self.root/'libb.a').unlink()
+                self.run_tool(['llvm-ar','rcsT','libb.a','b.o','c.o'])
+            for inputs in [['libb.a','caller.o','a.o'], ['-u','_c','libb.a','caller.o','a.o'],
+                           ['a.o','libb.a','caller.o']]:
+                with self.subTest(thin=thin,inputs=inputs):self.compare('ld64.lld',base+inputs)
 
 if __name__=='__main__':unittest.main()

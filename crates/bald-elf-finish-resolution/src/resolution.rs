@@ -253,8 +253,10 @@ pub fn run<'link>(
             } else {
                 bald_script_rejected::install(rejected, &mut result);
             }
-            if let Some(policy) = resolve.archive_visibility
-                .filter(|_| !resolve.symbols.ld_lld || !resolve.relocatable) {
+            if let Some(policy) = resolve
+                .archive_visibility
+                .filter(|_| !resolve.symbols.ld_lld || !resolve.relocatable)
+            {
                 bald_elf_common_policy::hide_excluded(
                     files,
                     &mut result,
@@ -297,6 +299,9 @@ pub fn run<'link>(
                         gc_pre,
                         gc.entry,
                         resolve.symbols.ld_lld,
+                        resolve.script.is_some_and(|script| {
+                            script.insert().is_none() && !script.default_precedes
+                        }),
                     );
                     let (resolution, _) =
                         rayon::join(|| finish(mid), || bald_gc_mark::gc_drain(&mut early, files));
