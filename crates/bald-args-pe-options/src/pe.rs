@@ -3,6 +3,7 @@ use anyhow::{Result, bail};
 use bald_args_diagnostics::Diagnostics;
 use bald_args_pe_values::{boolean, number, version_pair};
 use bald_args_state::ParseState;
+use bald_error::implementation::message as msg;
 
 pub fn handle(
     arg: &str,
@@ -50,11 +51,11 @@ pub fn handle(
     let required = || -> Result<&str> {
         value
             .filter(|s| !s.is_empty())
-            .ok_or_else(|| anyhow::anyhow!("{arg} requires a value"))
+            .ok_or_else(|| msg(format!("{arg} requires a value")))
     };
     let no_value = || -> Result<()> {
         if value.is_some() {
-            bail!("unexpected value for {arg}");
+            return Err(msg(format!("unexpected value for {arg}")));
         }
         Ok(())
     };
@@ -77,7 +78,7 @@ pub fn handle(
         "pdb" => {
             state.pe.pdb = Some(
                 value
-                    .ok_or_else(|| anyhow::anyhow!("{arg} requires a value"))?
+                    .ok_or_else(|| msg(format!("{arg} requires a value")))?
                     .into(),
             );
         }
@@ -95,7 +96,7 @@ pub fn handle(
         "pdbpagesize" => {
             let size = number(required()?)?;
             if !matches!(size, 512 | 1024 | 2048 | 4096 | 8192 | 16384 | 32768) {
-                bail!("invalid PDB page size: {size}");
+                return Err(msg(format!("invalid PDB page size: {size}")));
             }
             state.pe.pdb_page_size = Some(size as u32);
         }
@@ -104,7 +105,7 @@ pub fn handle(
                 "x64" | "amd64" => 0x8664,
                 "arm64" => 0xaa64,
                 "x86" | "i386" => 0x14c,
-                other => bail!("unsupported PE machine: {other}"),
+                other => return Err(msg(format!("unsupported PE machine: {other}"))),
             })
         }
         "subsystem" => {
@@ -173,7 +174,7 @@ pub fn handle(
                         state.pe.guard_longjmp = false;
                         state.pe.guard_ehcont = false;
                     }
-                    _ => bail!("unsupported guard mode: {arg}"),
+                    _ => return Err(msg(format!("unsupported guard mode: {arg}"))),
                 }
             }
         }
@@ -199,7 +200,7 @@ pub fn handle(
                 state.pe.manifest_side_by_side = false;
                 state.pe.manifest_id = Some(id);
             }
-            _ => bail!("unsupported manifest output mode: {arg}"),
+            _ => return Err(msg(format!("unsupported manifest output mode: {arg}"))),
         },
         "manifestfile" => state.pe.manifest_file = Some(required()?.into()),
         "manifestdependency" => state.pe.manifest_dependencies.push(required()?.to_owned()),
@@ -207,7 +208,7 @@ pub fn handle(
         "manifestuac" => state
             .pe
             .set_manifest_uac(required()?)
-            .map_err(|option| anyhow::anyhow!("/MANIFESTUAC: invalid option {option}"))?,
+            .map_err(|option| msg(format!("/MANIFESTUAC: invalid option {option}")))?,
         // lld-link takes these and does nothing more with them.
         "delay" | "verbose" => {}
         "lldignoreenv" => {
@@ -222,7 +223,7 @@ pub fn handle(
             state.pe.demangle = match value.map(str::to_ascii_lowercase).as_deref() {
                 None => true,
                 Some("no") => false,
-                Some(other) => bail!("invalid /demangle value: {other}"),
+                Some(other) => return Err(msg(format!("invalid /demangle value: {other}"))),
             };
         }
         "profile" => {

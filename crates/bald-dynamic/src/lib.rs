@@ -16,7 +16,9 @@ use bald_elf_types::{
     SHT_NOBITS, SHT_NOTE, SHT_STRTAB, STB_LOCAL, STB_WEAK, STT_FUNC, STT_GNU_IFUNC, STT_NOTYPE,
     VER_NDX_GLOBAL, VERSYM_HIDDEN, parse_gnu_properties,
 };
-use bald_error::implementation::message as msg;
+use bald_error::implementation::{
+    integer_context_message, message as msg, missing, missing_message,
+};
 use bald_input_storage::LinkStorage;
 use rustc_hash::FxHashMap;
 #[derive(Clone, Copy)]
@@ -223,8 +225,8 @@ fn cast_slice<'link, T: bytemuck::Pod>(
     let start = off as usize;
     let len = count
         .checked_mul(std::mem::size_of::<T>())
-        .context("size overflow")?;
-    let end = start.checked_add(len).context("overflow")?;
+        .ok_or_else(|| missing("size overflow"))?;
+    let end = start.checked_add(len).ok_or_else(|| missing("overflow"))?;
     if end > data.len() {
         return Err(msg(format!("{what} out of bounds")));
     }
@@ -356,8 +358,12 @@ impl<'link> SharedObject<'link> {
                     if !shdr.sh_size.is_multiple_of(entry_size) {
                         return Err(msg(format!("{name}: dynsym contains a partial entry")));
                     }
-                    let count = usize::try_from(shdr.sh_size / entry_size)
-                        .with_context(|| format!("{name}: dynsym has too many entries"))?;
+                    let count = usize::try_from(shdr.sh_size / entry_size).map_err(|error| {
+                        integer_context_message(
+                            error,
+                            format!("{name}: dynsym has too many entries"),
+                        )
+                    })?;
                     if versym.is_some_and(|versions| versions.len() != count) {
                         return Err(msg(format!("{name}: versym count does not match dynsym")));
                     }
@@ -410,11 +416,9 @@ impl<'link> SharedObject<'link> {
                             continue;
                         }
                         let name_offset = sym.st_name;
-                        let nm = c_str(strtab, name_offset as u64).with_context(|| {
-                            format!(
+                        let nm = c_str(strtab, name_offset as u64).ok_or_else(|| missing_message(format!(
                                 "{name}: dynsym name offset {name_offset} is outside its string table"
-                            )
-                        })?;
+                            )))?;
                         if nm.is_empty() {
                             continue;
                         }
@@ -462,12 +466,10 @@ impl<'link> SharedObject<'link> {
                             )));
                         }
                         let version = if vndx > VER_NDX_GLOBAL {
-                            Some(verdef_names.get(&vndx).copied().with_context(|| {
-                                format!(
+                            Some(verdef_names.get(&vndx).copied().ok_or_else(|| missing_message(format!(
                                     "{name}: dynsym definition `{}` uses version index {vndx} with no version definition",
                                     String::from_utf8_lossy(nm)
-                                )
-                            })?)
+                                )))?)
                         } else {
                             None
                         };
@@ -556,28 +558,24 @@ impl<'link> SharedObject<'link> {
                             }
                             DT_SONAME => {
                                 let string_offset = d.d_val;
-                                let value = c_str(strtab, string_offset).with_context(|| {
-                                    format!(
+                                let value = c_str(strtab, string_offset).ok_or_else(|| missing_message(format!(
                                         "{name}: DT_SONAME string offset {string_offset} is outside .dynstr"
-                                    )
-                                })?;
+                                    )))?;
                                 soname = Some(value.to_vec());
                             }
                             bald_elf_types::DT_AUDIT => {
-                                audit.push(c_str(strtab, d.d_val).with_context(|| {
-                                    format!(
+                                audit.push(c_str(strtab, d.d_val).ok_or_else(|| {
+                                    missing_message(format!(
                                         "{name}: DT_AUDIT string offset {} is outside .dynstr",
                                         d.d_val
-                                    )
+                                    ))
                                 })?);
                             }
                             DT_NEEDED => {
                                 let string_offset = d.d_val;
-                                let needed_name = c_str(strtab, string_offset).with_context(|| {
-                                    format!(
+                                let needed_name = c_str(strtab, string_offset).ok_or_else(|| missing_message(format!(
                                         "{name}: DT_NEEDED string offset {string_offset} is outside .dynstr"
-                                    )
-                                })?;
+                                    )))?;
                                 if !needed_name.is_empty() {
                                     needed.push(needed_name);
                                     refs.push(DsoRef {
@@ -593,11 +591,9 @@ impl<'link> SharedObject<'link> {
                             // DT_RUNPATH makes GNU ld ignore DT_RPATH.
                             DT_RUNPATH | DT_RPATH => {
                                 let string_offset = d.d_val;
-                                let value = c_str(strtab, string_offset).with_context(|| {
-                                    format!(
+                                let value = c_str(strtab, string_offset).ok_or_else(|| missing_message(format!(
                                         "{name}: dynamic path string offset {string_offset} is outside .dynstr"
-                                    )
-                                })?;
+                                    )))?;
                                 let list = if d.d_tag == DT_RUNPATH {
                                     &mut runpath
                                 } else {
@@ -700,8 +696,10 @@ fn parse_versym<'link>(
     if !hdr.sh_size.is_multiple_of(2) {
         return Err(msg(format!("{name}: versym contains a partial entry")));
     }
-    let count = usize::try_from(hdr.sh_size / std::mem::size_of::<u16>() as u64)
-        .with_context(|| format!("{name}: versym has too many entries"))?;
+    let count =
+        usize::try_from(hdr.sh_size / std::mem::size_of::<u16>() as u64).map_err(|error| {
+            integer_context_message(error, format!("{name}: versym has too many entries"))
+        })?;
     let entries = cast_slice(data, hdr.sh_offset, count, "versym")
         .with_context(|| format!("{name}: bad versym"))?;
     Ok(Some(entries))
@@ -721,7 +719,7 @@ fn parse_verdef<'link>(
     };
     let strtab_hdr = sections
         .get(vd_hdr.sh_link as usize)
-        .with_context(|| format!("{name}: bad verdef strtab link"))?;
+        .ok_or_else(|| missing_message(format!("{name}: bad verdef strtab link")))?;
     if strtab_hdr.sh_type != SHT_STRTAB {
         return Err(msg(format!("{name}: verdef link is not a string table")));
     }
@@ -729,13 +727,13 @@ fn parse_verdef<'link>(
     let strtab = vstart
         .checked_add(strtab_hdr.sh_size as usize)
         .and_then(|e| data.get(vstart..e))
-        .with_context(|| format!("{name}: verdef strtab out of range"))?;
+        .ok_or_else(|| missing_message(format!("{name}: verdef strtab out of range")))?;
     let strtab = validate_elf_string_table(name, strtab, "verdef string table")?;
     let base = vd_hdr.sh_offset as usize;
     let end = base
         .checked_add(vd_hdr.sh_size as usize)
         .filter(|&e| e <= data.len())
-        .with_context(|| format!("{name}: verdef section out of range"))?;
+        .ok_or_else(|| missing_message(format!("{name}: verdef section out of range")))?;
     if vd_hdr.sh_size != 0 && vd_hdr.sh_size < std::mem::size_of::<Verdef>() as u64 {
         return Err(msg(format!("{name}: truncated version definition")));
     }
@@ -751,7 +749,7 @@ fn parse_verdef<'link>(
         }
         let aux_off = pos
             .checked_add(vd.vd_aux as usize)
-            .with_context(|| format!("{name}: verdef vd_aux overflows"))?;
+            .ok_or_else(|| missing_message(format!("{name}: verdef vd_aux overflows")))?;
         if aux_off
             .checked_add(std::mem::size_of::<Verdaux>())
             .is_none_or(|aux_end| aux_end > end)
@@ -764,8 +762,10 @@ fn parse_verdef<'link>(
         let aux: &Verdaux = &cast_slice(data, aux_off as u64, 1, "verdaux")?[0];
         let version_index = vd.vd_ndx;
         let name_offset = aux.vda_name;
-        let version_name = c_str(strtab, name_offset as u64).with_context(|| {
-            format!("{name}: verdef name offset {name_offset} is outside its string table")
+        let version_name = c_str(strtab, name_offset as u64).ok_or_else(|| {
+            missing_message(format!(
+                "{name}: verdef name offset {name_offset} is outside its string table"
+            ))
         })?;
         names.insert(version_index, version_name);
         if vd.vd_next == 0 {
@@ -773,7 +773,7 @@ fn parse_verdef<'link>(
         }
         let next = pos
             .checked_add(vd.vd_next as usize)
-            .with_context(|| format!("{name}: verdef vd_next overflows"))?;
+            .ok_or_else(|| missing_message(format!("{name}: verdef vd_next overflows")))?;
         if next
             .checked_add(std::mem::size_of::<Verdef>())
             .is_none_or(|next_end| next_end > end)
@@ -850,7 +850,7 @@ fn linked_strtab<'a>(
 ) -> Result<&'a [u8]> {
     let header = sections
         .get(link)
-        .with_context(|| format!("{name}: bad {source} strtab link"))?;
+        .ok_or_else(|| missing_message(format!("{name}: bad {source} strtab link")))?;
     if header.sh_type != SHT_STRTAB {
         let sh_type = header.sh_type;
         return Err(msg(format!(
@@ -861,7 +861,7 @@ fn linked_strtab<'a>(
     start
         .checked_add(header.sh_size as usize)
         .and_then(|end| data.get(start..end))
-        .with_context(|| format!("{name}: {range_name} out of range"))
+        .ok_or_else(|| missing_message(format!("{name}: {range_name} out of range")))
 }
 
 fn c_str(strtab: &[u8], off: u64) -> Option<&[u8]> {

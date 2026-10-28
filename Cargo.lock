@@ -522,6 +522,7 @@ dependencies = [
  "bald-args-common",
  "bald-args-pe",
  "bald-args-state",
+ "bald-error",
  "bald-lld-lto-options",
 ]
 
@@ -568,6 +569,7 @@ dependencies = [
  "bald-args-state",
  "bald-call-graph-types",
  "bald-chroot",
+ "bald-error",
  "bstr",
 ]
 

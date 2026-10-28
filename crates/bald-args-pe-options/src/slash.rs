@@ -3,10 +3,11 @@
 //! settings only the whole command line decides.
 use crate::lld::{self, Pending};
 use crate::pe;
-use anyhow::{Result, bail};
+use anyhow::Result;
 use bald_args_common::{Input, InputKind};
 use bald_args_diagnostics::Diagnostics;
 use bald_args_state::ParseState;
+use bald_error::implementation::{literal, message as msg};
 use std::path::PathBuf;
 /// What the slash options have seen so far.
 #[derive(Default)]
@@ -113,7 +114,7 @@ fn other<'arg>(arg: &'arg str, state: &mut ParseState<'arg>, flags: &mut Flags) 
         .or_else(|| strip_prefix_ignore_case(arg, "-export:"))
     {
         if value.is_empty() || value.starts_with('\0') {
-            bail!("/EXPORT: requires an export specification");
+            return Err(literal("/EXPORT: requires an export specification"));
         }
         state.pe.exports.push(value.to_string());
         return Ok(true);
@@ -122,7 +123,7 @@ fn other<'arg>(arg: &'arg str, state: &mut ParseState<'arg>, flags: &mut Flags) 
         strip_prefix_ignore_case(arg, "/def:").or_else(|| strip_prefix_ignore_case(arg, "-def:"))
     {
         if value.is_empty() {
-            bail!("/DEF: requires a module-definition path");
+            return Err(literal("/DEF: requires a module-definition path"));
         }
         // A later /DEF replaces the earlier file rather than merging fields.
         if !state.pe.definitions.is_empty() {
@@ -170,11 +171,10 @@ pub fn check_input(arg: &str) -> Result<()> {
             .bytes()
             .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-' || byte == b'_');
     if option_like && !std::path::Path::new(arg).exists() {
-        bail!("unknown option /{name}");
+        return Err(msg(format!("unknown option /{name}")));
     }
     Ok(())
 }
-
 /// The settings that depend on the whole command line.
 ///
 /// An lld-link invocation is one whose program is named `lld-link` (or
@@ -243,12 +243,14 @@ pub fn finish(state: &mut ParseState<'_>, flags: Flags) -> Result<()> {
         && let Some(dir) = state.common.reproduce.as_ref().and_then(|tar| tar.parent())
         && !dir.is_dir()
     {
-        bail!("/linkrepro: {} is not a directory", dir.display());
+        return Err(msg(format!(
+            "/linkrepro: {} is not a directory",
+            dir.display()
+        )));
     }
     crate::sysroot::add_search_paths(&pending, state);
     Ok(())
 }
-
 /// `arg` without `prefix`, compared ASCII-case-insensitively.
 fn strip_prefix_ignore_case<'a>(arg: &'a str, prefix: &str) -> Option<&'a str> {
     arg.get(..prefix.len())

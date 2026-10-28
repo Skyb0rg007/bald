@@ -4,7 +4,6 @@
 use crate::lld::Pending;
 use bald_args_state::ParseState;
 use std::path::{Path, PathBuf};
-
 pub fn add_search_paths(pending: &Pending, state: &mut ParseState<'_>) {
     // Without a VC toolchain lld-link adds none of these paths.
     let vc = match (&pending.win_sysroot, &pending.vc_tools_dir) {

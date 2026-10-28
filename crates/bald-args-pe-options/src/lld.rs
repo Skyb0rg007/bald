@@ -9,8 +9,8 @@ use bald_args_common::{Input, InputKind};
 use bald_args_diagnostics::Diagnostics;
 use bald_args_pe_compat::joined_path;
 use bald_args_state::ParseState;
+use bald_error::implementation::{literal, message as msg};
 use std::path::PathBuf;
-
 /// What `handle` learnt that only the end of the command line can apply.
 #[derive(Default)]
 pub struct Pending {
@@ -23,7 +23,6 @@ pub struct Pending {
     pub dia_sdk_dir: Option<String>,
     pub link_repro: bool,
 }
-
 pub fn handle<'arg>(
     arg: &'arg str,
     state: &mut ParseState<'arg>,
@@ -46,11 +45,11 @@ pub fn handle<'arg>(
     let required = || -> Result<&'arg str> {
         value
             .filter(|s| !s.is_empty())
-            .ok_or_else(|| anyhow::anyhow!("{arg} requires a value"))
+            .ok_or_else(|| msg(format!("{arg} requires a value")))
     };
     let no_value = || -> Result<()> {
         if value.is_some() {
-            bail!("unexpected value for {arg}");
+            return Err(msg(format!("unexpected value for {arg}")));
         }
         Ok(())
     };
@@ -59,11 +58,11 @@ pub fn handle<'arg>(
         match value_lower.as_deref() {
             None => Ok(true),
             Some("no") => Ok(false),
-            Some(_) => bail!(
+            Some(_) => Err(msg(format!(
                 "{arg}: expected {} or {}:NO",
                 &arg[..1 + key.len()],
                 &arg[..1 + key.len()]
-            ),
+            ))),
         }
     };
     let pe = &mut state.pe;
@@ -79,8 +78,8 @@ pub fn handle<'arg>(
                 match kind.to_ascii_lowercase().as_str() {
                     "cd" => pe.swaprun_cd = true,
                     "net" => pe.swaprun_net = true,
-                    "" => bail!("/swaprun: missing argument"),
-                    other => bail!("/swaprun: invalid argument: {other}"),
+                    "" => return Err(literal("/swaprun: missing argument")),
+                    other => return Err(msg(format!("/swaprun: invalid argument: {other}"))),
                 }
             }
         }
@@ -115,7 +114,7 @@ pub fn handle<'arg>(
                     .and_then(|n| u32::try_from(n).ok())
                 {
                     Some(n) => n,
-                    None => bail!("/functionpadmin: invalid argument: {text}"),
+                    None => return Err(msg(format!("/functionpadmin: invalid argument: {text}"))),
                 },
             })
         }
@@ -126,7 +125,7 @@ pub fn handle<'arg>(
                 .and_then(|n| u16::try_from(n).ok());
             match parsed {
                 Some(n) => pe.dependent_load_flags = Some(n),
-                None => bail!("/dependentloadflag: invalid argument: {text}"),
+                None => return Err(msg(format!("/dependentloadflag: invalid argument: {text}"))),
             }
         }
         "hotpatchcompatible" => set_ex(pe, 0x80, flag()?),
@@ -152,7 +151,7 @@ pub fn handle<'arg>(
         },
         "wholearchive" => match value {
             None => pe.whole_archive_all = true,
-            Some("") => bail!("{arg} requires a value"),
+            Some("") => return Err(msg(format!("{arg} requires a value"))),
             Some(path) => state.input.inputs.push(Input {
                 kind: InputKind::File(path.into()),
                 direct: true,
@@ -170,12 +169,12 @@ pub fn handle<'arg>(
         "order" => {
             let value = required()?;
             let Some(path) = value.strip_prefix('@') else {
-                bail!("malformed /order option: '@' missing");
+                return Err(literal("malformed /order option: '@' missing"));
             };
             state.common.aux_files.push(path.into());
             let root = state.common.chroot.as_deref();
             let text = std::fs::read(bald_chroot::resolve(root, path.as_ref()))
-                .map_err(|error| anyhow::anyhow!("could not open {path}: {error}"))?;
+                .map_err(|error| msg(format!("could not open {path}: {error}")))?;
             state.common.aux_hash = state.common.aux_hash.rotate_left(5)
                 ^ text.iter().fold(0xcbf2_9ce4_8422_2325u64, |hash, &byte| {
                     (hash ^ u64::from(byte)).wrapping_mul(0x100_0000_01b3)
@@ -196,7 +195,7 @@ pub fn handle<'arg>(
             let Some(limit) = bald_args_spelling::numbers::llvm_signed(text, 10)
                 .and_then(|n| i32::try_from(n).ok())
             else {
-                bail!("/errorlimit: number expected, but got {text}");
+                return Err(msg(format!("/errorlimit: number expected, but got {text}")));
             };
             state.diagnostics.error_limit = limit as usize;
             diagnostics.set_error_limit(limit as usize);
@@ -217,7 +216,7 @@ pub fn handle<'arg>(
         "start-lib" => {
             no_value()?;
             if pending.in_lib {
-                bail!("nested {arg}");
+                return Err(msg(format!("nested {arg}")));
             }
             pending.in_lib = true;
             state.input.lazy_objects = true;
@@ -225,7 +224,7 @@ pub fn handle<'arg>(
         "end-lib" => {
             no_value()?;
             if !pending.in_lib {
-                bail!("stray {arg}");
+                return Err(msg(format!("stray {arg}")));
             }
             pending.in_lib = false;
             state.input.lazy_objects = false;
@@ -236,7 +235,7 @@ pub fn handle<'arg>(
                 !name.is_empty() && bald_args_pe_values::number(align).is_ok()
             });
             if !valid {
-                bail!("/aligncomm: invalid argument: {value}");
+                return Err(msg(format!("/aligncomm: invalid argument: {value}")));
             }
             pe.directives.push(format!("/aligncomm:{value}"));
         }
@@ -288,7 +287,7 @@ pub fn handle<'arg>(
                 "obj" => (false, false),
                 "llvm" => (true, false),
                 "asm" => (false, true),
-                _ => bail!("/lldemit: unknown option: {kind}"),
+                _ => return Err(msg(format!("/lldemit: unknown option: {kind}"))),
             };
         }
         "vfsoverlay" => pe.vfs_overlay = Some(PathBuf::from(required()?)),
@@ -311,7 +310,7 @@ pub fn handle<'arg>(
         }
         "lldltocachepolicy" => {
             let Some(policy) = value else {
-                bail!("{arg} requires a value");
+                return Err(msg(format!("{arg} requires a value")));
             };
             bald_args_pe_compat::cache_policy(policy)?;
             pe.lto_tuning.cache_policy = Some(policy.to_owned());
@@ -323,7 +322,7 @@ pub fn handle<'arg>(
             required()?;
         }
         "arm64xsameaddress" => {
-            value.ok_or_else(|| anyhow::anyhow!("{arg} requires a value"))?;
+            value.ok_or_else(|| msg(format!("{arg} requires a value")))?;
             diagnostics.warn(format_args!("{arg}: is allowed only on EC targets"));
         }
         "inferasanlibs" => {
@@ -341,13 +340,15 @@ pub fn handle<'arg>(
         _ if bald_args_pe_compat::ignored(&lower, value) => {}
         _ if bald_args_pe_compat::lto_option(&lower, value, pe)? => {}
         _ if bald_args_pe_compat::unsupported(lower.as_str()) => {
-            bail!("option {} is not supported by bald", &arg[..1 + key.len()])
+            return Err(msg(format!(
+                "option {} is not supported by bald",
+                &arg[..1 + key.len()]
+            )));
         }
         _ => return Ok(false),
     }
     Ok(true)
 }
-
 fn set_ex(pe: &mut bald_args_pe::PeArgs, bit: u32, on: bool) {
     if on {
         pe.ex_dll_characteristics |= bit;

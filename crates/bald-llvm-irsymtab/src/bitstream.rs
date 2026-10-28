@@ -1,10 +1,9 @@
 //! Extract only top-level LLVM bitcode tables; module bodies remain opaque.
-use anyhow::{Context, Result};
-use bald_error::implementation::literal;
+use anyhow::Result;
+use bald_error::implementation::{integer_context, literal, missing};
 use std::collections::BTreeMap;
 type Abbreviations = Vec<Vec<Op>>;
 type BlockInfo = BTreeMap<u64, Abbreviations>;
-
 pub struct Tables<'a> {
     pub symbols: &'a [u8],
     pub strings: &'a [u8],
@@ -22,7 +21,7 @@ impl<'a> Cursor<'a> {
         let end = self
             .bit
             .checked_add(width)
-            .context("bitstream offset overflow")?;
+            .ok_or_else(|| missing("bitstream offset overflow"))?;
         if !(end <= self.bytes.len() * 8) {
             return Err(literal("truncated bitstream"));
         };
@@ -77,7 +76,7 @@ impl<'a> Cursor<'a> {
         self.bit = self
             .bit
             .checked_add(31)
-            .context("bitstream offset overflow")?
+            .ok_or_else(|| missing("bitstream offset overflow"))?
             & !31;
         if !(self.bit <= self.bytes.len() * 8) {
             return Err(literal("truncated bitstream padding"));
@@ -93,12 +92,16 @@ impl<'a> Cursor<'a> {
         let words = self.bits(32)? as usize;
         let start = self.bit / 8;
         let end = start
-            .checked_add(words.checked_mul(4).context("block size overflow")?)
-            .context("block offset overflow")?;
+            .checked_add(
+                words
+                    .checked_mul(4)
+                    .ok_or_else(|| missing("block size overflow"))?,
+            )
+            .ok_or_else(|| missing("block offset overflow"))?;
         let bytes = self
             .bytes
             .get(start..end)
-            .context("truncated bitcode block")?;
+            .ok_or_else(|| missing("truncated bitcode block"))?;
         self.bit = end * 8;
         Ok((width, bytes))
     }
@@ -177,7 +180,10 @@ fn record<'a>(
     ops: &[Op],
     mut text: Option<&mut Vec<u8>>,
 ) -> Result<(u64, &'a [u8], Option<u64>)> {
-    let code = scalar(cursor, *ops.first().context("empty abbreviation")?)?;
+    let code = scalar(
+        cursor,
+        *ops.first().ok_or_else(|| missing("empty abbreviation"))?,
+    )?;
     let mut blob = &[][..];
     let mut first = None;
     let mut keep = |value: u64, first: &mut Option<u64>| {
@@ -207,14 +213,17 @@ fn record<'a>(
                 if !(i + 1 == ops.len()) {
                     return Err(literal("invalid blob abbreviation"));
                 };
-                let len = usize::try_from(cursor.vbr(6)?).context("blob size overflow")?;
+                let len = usize::try_from(cursor.vbr(6)?)
+                    .map_err(|error| integer_context(error, "blob size overflow"))?;
                 cursor.align()?;
                 let start = cursor.bit / 8;
-                let end = start.checked_add(len).context("blob offset overflow")?;
+                let end = start
+                    .checked_add(len)
+                    .ok_or_else(|| missing("blob offset overflow"))?;
                 blob = cursor
                     .bytes
                     .get(start..end)
-                    .context("truncated bitstream blob")?;
+                    .ok_or_else(|| missing("truncated bitstream blob"))?;
                 cursor.bit = end * 8;
                 cursor.align()?;
             }
@@ -272,7 +281,9 @@ fn blob_block<'a>(width: usize, bytes: &'a [u8], inherited: &[Vec<Op>]) -> Resul
                 let index = (id - 4) as usize;
                 let ops = match index.checked_sub(inherited.len()) {
                     None => &inherited[index],
-                    Some(index) => local.get(index).context("unknown abbreviation")?,
+                    Some(index) => local
+                        .get(index)
+                        .ok_or_else(|| missing("unknown abbreviation"))?,
                 };
                 let (code, data, _) = record(&mut cursor, ops, None)?;
                 if code == 1 {
@@ -282,7 +293,6 @@ fn blob_block<'a>(width: usize, bytes: &'a [u8], inherited: &[Vec<Op>]) -> Resul
         }
     }
 }
-
 // BLOCKINFO definitions belong to the selected block ID, not to this block's
 // local abbreviation list. Each subsequent block starts with that ID's entries.
 fn block_info(width: usize, bytes: &[u8], inherited: &[Vec<Op>]) -> Result<BlockInfo> {
@@ -305,7 +315,8 @@ fn block_info(width: usize, bytes: &[u8], inherited: &[Vec<Op>]) -> Result<Block
                 continue;
             }
             2 => {
-                let block = selected.context("BLOCKINFO abbreviation without SETBID")?;
+                let block =
+                    selected.ok_or_else(|| missing("BLOCKINFO abbreviation without SETBID"))?;
                 info.entry(block)
                     .or_default()
                     .push(abbreviation(&mut cursor)?);
@@ -315,22 +326,22 @@ fn block_info(width: usize, bytes: &[u8], inherited: &[Vec<Op>]) -> Result<Block
             _ => {
                 let ops = inherited
                     .get((id - 4) as usize)
-                    .context("unknown BLOCKINFO abbreviation")?;
+                    .ok_or_else(|| missing("unknown BLOCKINFO abbreviation"))?;
                 let (code, _, first) = record(&mut cursor, ops, None)?;
                 (code, first)
             }
         };
         match code {
-            1 => selected = Some(first.context("BLOCKINFO SETBID without block ID")?),
-            2 | 3
-                if !(selected.is_some()) => {
-                    return Err(literal("BLOCKINFO name without SETBID"));
-                }
+            1 => {
+                selected = Some(first.ok_or_else(|| missing("BLOCKINFO SETBID without block ID"))?)
+            }
+            2 | 3 if !(selected.is_some()) => {
+                return Err(literal("BLOCKINFO name without SETBID"));
+            }
             _ => {}
         }
     }
 }
-
 /// The bitstream inside an optional Darwin wrapper.
 fn unwrap(mut bytes: &[u8]) -> Result<&[u8]> {
     // Darwin bitcode wrapper: magic, version, payload offset, payload size, CPU.
@@ -345,8 +356,13 @@ fn unwrap(mut bytes: &[u8]) -> Result<&[u8]> {
             return Err(literal("invalid bitcode wrapper offset"));
         };
         bytes = bytes
-            .get(start..start.checked_add(word(12)).context("wrapper overflow")?)
-            .context("truncated wrapped bitcode")?;
+            .get(
+                start
+                    ..start
+                        .checked_add(word(12))
+                        .ok_or_else(|| missing("wrapper overflow"))?,
+            )
+            .ok_or_else(|| missing("truncated wrapped bitcode"))?;
     }
     if !(bytes.starts_with(b"BC\xc0\xde")) {
         return Err(literal("invalid bitcode signature"));
@@ -356,7 +372,6 @@ fn unwrap(mut bytes: &[u8]) -> Result<&[u8]> {
     };
     Ok(bytes)
 }
-
 /// The producer string of the IDENTIFICATION block that leads bitcode
 /// written since LLVM 3.8 (`LLVM23.1.4`): one block at the start of the
 /// file, so reading it costs nothing like a walk of the file.
@@ -369,13 +384,11 @@ pub fn identification(bytes: &[u8]) -> Result<Option<Vec<u8>>> {
     let (width, block) = cursor.block()?;
     block_text(width, block, &[], Probe::Record(1))
 }
-
 #[derive(Clone, Copy)]
 enum Probe {
     Record(u64),
     Block(u64),
 }
-
 fn block_text(
     width: usize,
     block: &[u8],
@@ -408,7 +421,7 @@ fn block_text(
             id => {
                 let ops = local
                     .get((id - 4) as usize)
-                    .context("unknown abbreviation")?;
+                    .ok_or_else(|| missing("unknown abbreviation"))?;
                 let parsed = record(&mut cursor, ops, Some(&mut values))?;
                 blob = parsed.1;
                 parsed.0
@@ -423,7 +436,6 @@ fn block_text(
         }
     }
 }
-
 pub fn extract(bytes: &[u8]) -> Result<Tables<'_>> {
     let bytes = unwrap(bytes)?;
     let mut cursor = Cursor { bytes, bit: 32 };
@@ -481,10 +493,8 @@ pub fn extract(bytes: &[u8]) -> Result<Tables<'_>> {
     };
     Ok(tables)
 }
-
 #[cfg(test)]
 pub(crate) mod tests;
-
 /// Hide serialized symbol tables before asking LLVM to reconstruct an opaque
 /// input. LLVM trusts some table fields that the bounded reader has refused.
 /// Preserve module/string blocks and wrapper coordinates; only change the
@@ -525,13 +535,11 @@ pub fn without_symbol_tables(data: &[u8]) -> Result<Option<Vec<u8>>> {
     }
     Ok(output)
 }
-
 /// A module header's target triple when no serialized symbol table is present.
 /// Nested type/function bodies are skipped as opaque length-bounded blocks.
 pub fn module_triple(bytes: &[u8]) -> Result<Option<Vec<u8>>> {
     module_probe(bytes, Probe::Record(2))
 }
-
 /// A ThinLTO summary block, without reading function bodies or IR values.
 pub fn is_thin(bytes: &[u8]) -> Result<bool> {
     Ok(module_probe(bytes, Probe::Block(20))?.is_some())

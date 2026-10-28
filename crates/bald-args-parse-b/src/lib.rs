@@ -17,7 +17,6 @@ use bald_args_values::{
     parse_unresolved, push_defsym,
 };
 use std::path::PathBuf;
-
 pub struct State<'state, 'arg> {
     pub input: &'state mut InputState<'arg>,
     pub input_stack: &'state mut Vec<SavedInputState>,
