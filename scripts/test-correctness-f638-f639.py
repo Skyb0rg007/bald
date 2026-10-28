@@ -36,6 +36,49 @@ class ArmUnwind(Audit):
             m=self.compile('m','#include <cstdio>\nextern "C" int g(int); extern "C" int k(int); extern "C" int h(int x){if(x==7)throw 5;return x;} int main(){int r=0;try{k(7);}catch(int e){r=e;}printf("%d %d %d\\n",g(2),r,k(5));}',thumb)
             self.runtime([e1,e2,m],'7 5 6')
 
+    def test_dynamic_got_binding_policy_and_retained_writes(self):
+        def prove(image, now):
+            parsed=elf(image)
+            protected=[(p[3],p[3]+p[6]) for p in parsed['programs'] if p[0]==0x6474e552]
+            self.assertTrue(protected, 'preserve RELRO for the image')
+            _,records=parsed['sections']['.rel.plt']
+            slots=[address for address,info in struct.iter_unpack(parsed['endian']+'II',records)
+                   if info & 255 == 22]
+            self.assertGreaterEqual(len(slots),2)
+            for address in slots:
+                self.assertEqual(any(lo<=address and address+4<=hi for lo,hi in protected),now,
+                                 (now,hex(address),protected))
+                self.assertTrue(any(p[0]==1 and p[1]&2 and p[3]<=address and address+4<=p[3]+p[6]
+                                    for p in parsed['programs']))
+        for thumb in [False,True]:
+            u=self.compile('binding-u','extern "C" int h(int); extern "C" int g(int x){return h(x)*2+h(x+1);}',thumb)
+            m=self.compile('binding-m','#include <cstdio>\nextern "C" int g(int); extern "C" int h(int x){if(x==7)throw 5;return x;} int main(){int r=0;try{g(6);}catch(int e){r=e;}printf("%d %d\\n",g(2),r);}',thumb)
+            for now in [False,True]:
+                binding='now' if now else 'lazy'
+                for flavor in ['bald','ld.lld']:
+                    for threads in [1,4]:
+                        with self.subTest(thumb=thumb,now=now,flavor=flavor,threads=threads):
+                            flags=['-Wl,--emit-relocs,-z,'+binding+',--threads='+str(threads)+',--incremental,--stats']
+                            prefix=['clang++','--target=arm-linux-gnueabihf','--ld-path='+str(self.root/flavor),'-no-pie',*flags,u,m]
+                            output=self.root/'binding-run'
+                            # Fill and reuse the cache with the same multiwriter layout.
+                            for _ in range(2):
+                                result=self.tool([*prefix,'-o',output],cache=True)
+                                self.assertEqual(result.returncode,0,result.stderr.decode())
+                                prove(output,now)
+                                self.assertEqual(self.checked(['qemu-arm-static','-L','/usr/arm-linux-gnueabihf',output]).decode().strip(),'7 5')
+                            previous=output.read_bytes()
+                            fresh=self.root/'fresh'/'binding-run'
+                            self.checked([*prefix,'-o',fresh])
+                            self.assertEqual(previous,fresh.read_bytes())
+                for linker in [reference_lld('ld.lld'),'/usr/bin/arm-linux-gnueabihf-ld']:
+                    with self.subTest(thumb=thumb,now=now,reference=str(linker)):
+                        output=self.root/'binding-reference'
+                        self.checked(['clang++','--target=arm-linux-gnueabihf','--ld-path='+str(linker),'-no-pie',
+                                      '-Wl,--emit-relocs,-z,'+binding,u,m,'-o',output])
+                        prove(output,now)
+                        self.assertEqual(self.checked(['qemu-arm-static','-L','/usr/arm-linux-gnueabihf',output]).decode().strip(),'7 5')
+
     def test_emitted_relocations_follow_sorted_entries_and_lld_omits_them(self):
         source='.syntax unified\n.arm\n'
         for name,kind in [('_start','cant'),('b1','save'),('nounw','none'),('c1','different'),('d1','save'),('e1','save'),('far','different')]:
