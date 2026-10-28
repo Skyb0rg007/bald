@@ -161,6 +161,7 @@ pub fn link<'link>(
         hidden_weak,
     } = prepare(
         PrepareOptions {
+            sectcreate: opts.sectcreate,
             kind: opts.kind,
             entry: opts.entry,
             demangle: opts.demangle,
@@ -426,7 +427,7 @@ pub fn link<'link>(
                 header: &opts.header,
                 segments: &section_boundaries.segment_names(),
                 bounded: &(section_boundaries.section_ids().into_iter())
-                    .chain(synthetic.sectcreate.iter().copied())
+                    .chain(synthetic.sectcreate.iter().map(|&(section, _)| section))
                     .collect::<Vec<_>>(),
                 platform_version: opts.platform_version,
             },

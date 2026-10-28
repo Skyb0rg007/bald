@@ -1,3 +1,4 @@
+mod created;
 use crate::common::Definition as CommonDefinition;
 use anyhow::{Context, Result};
 use rustc_hash::FxHashMap;
@@ -52,7 +53,7 @@ fn slot_reserve(incremental: bool, count: usize) -> usize {
 
 pub struct SyntheticSections {
     pub tlvp: Option<OutputSectionId>,
-    pub sectcreate: Vec<OutputSectionId>,
+    pub sectcreate: Vec<(OutputSectionId, u64)>,
     pub unwind: Option<OutputSectionId>,
     pub objc_methname: Option<OutputSectionId>,
     pub objc_methname_base: u64,
@@ -178,16 +179,6 @@ pub fn add(request: SyntheticRequest<'_>) -> Result<SyntheticSections> {
             table_size(tlvp_names.len(), 8, "thread-pointer section")?,
         ),
     );
-    let sectcreate = requested_sections
-        .iter()
-        .map(|(segment, sectname, data)| -> Result<OutputSectionId> {
-            let size = u64::try_from(data.len()).context("Mach-O -sectcreate data exceeds u64")?;
-            Ok(push_section(
-                out_secs,
-                section(segment, sectname, S_REGULAR, 0, size),
-            ))
-        })
-        .collect::<Result<_>>()?;
     let unwind_size =
         bald_macho_unwind::section_size(cu_entry_count, cu_lsda_count, personality_count)?;
     let unwind = add_section_if(
@@ -305,6 +296,7 @@ pub fn add(request: SyntheticRequest<'_>) -> Result<SyntheticSections> {
         ),
     );
     let (common, common_layout) = add_common(out_secs, commons, names)?;
+    let sectcreate = created::append(out_secs, requested_sections)?;
     Ok(SyntheticSections {
         tlvp,
         sectcreate,

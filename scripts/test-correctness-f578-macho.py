@@ -175,6 +175,44 @@ class MachoCases(unittest.TestCase):
                             self.assertEqual(cryptsize%16384,0)
                             self.assertEqual((cryptid,pad),(0,0))
                             self.assertGreaterEqual(text[0]-base,cryptoff)
+    def test_f584_created_pieces_append_to_one_output_section(self):
+        source=self.root/'created.s'
+        source.write_text('.text\n.globl _entry\n_entry:ret\n.data\n.globl _d\n_d:.byte 1,2,3,4\n.zerofill __DATA,__bss,_z,4,2\n.section __TEXT,__info_plist\n.asciz "obj"\n')
+        obj=source.with_suffix('.o');self.run_cmd(['clang-18','-target','arm64-apple-macos13','-c',source,'-o',obj])
+        (self.root/'eight').write_bytes(b'ABCDEFGH');(self.root/'two').write_bytes(b'xy')
+        cases=[(['-sectcreate','__TEXT','__info_plist','eight'],('__TEXT','__info_plist'),b'obj\0ABCDEFGH'),(['-sectcreate','__TEXT','__info_plist','eight','-sectcreate','__TEXT','__info_plist','two'],('__TEXT','__info_plist'),b'obj\0ABCDEFGHxy'),(['-sectcreate','__DATA','__data','eight'],('__DATA','__data'),bytes([1,2,3,4])+b'ABCDEFGH'),(['-add_empty_section','__TEXT','__info_plist'],('__TEXT','__info_plist'),b'obj\0')]
+        for flags,key,expected in cases:
+            for reference in [False,True]:
+                output=self.link([obj],['-dylib',*flags],reference)
+                image=macho(output)
+                names=[]
+                for kind,command in image['commands']:
+                    if kind==0x19:
+                        for i in range(struct.unpack_from('<I',command,64)[0]):
+                            at=72+80*i
+                            names.append(tuple(command[at+n:at+n+16].split(b'\0',1)[0].decode() for n in [16,0]))
+                self.assertEqual(names.count(key),1)
+                self.assertEqual(image['sections'][key][3],expected)
+            # Fixed byte pieces remain exact even when ordinary atoms reserve space.
+            output=self.link([obj],['-dylib','--incremental',*flags])
+            self.assertEqual(macho(output)['sections'][key][3],expected)
+        for reference in [False,True]:
+            output=self.link([obj],['-dylib','-sectcreate','__DATA','__bss','eight'],reference)
+            image=macho(output)
+            self.assertEqual(image['sections'][('__DATA','__bss')][1:3],(12,1))
+            self.run_cmd(['llvm-readobj','--file-headers',output])
+        common=self.root/'common.s';common.write_text('.comm _common,4,2\n')
+        common_obj=common.with_suffix('.o')
+        self.run_cmd(['clang-18','-target','arm64-apple-macos13','-c',common,'-o',common_obj])
+        for reference in [False,True]:
+            output=self.link([common_obj],['-dylib','-sectcreate','__DATA','__common','eight'],reference)
+            image=macho(output);self.assertEqual(image['sections'][('__DATA','__common')][1:3],(12,1))
+        flags=sum([['-sectcreate','__DATA',f'__piece{i}','two'] for i in range(16)],[])+['-sectcreate','__DATA','__piece0','eight']
+        for reference in [False,True]:
+            output=self.link([obj],['-dylib',*flags],reference)
+            image=macho(output)
+            self.assertEqual(image['sections'][('__DATA','__piece0')][3],b'xyABCDEFGH')
+            for i in range(1,16):self.assertEqual(image['sections'][('__DATA',f'__piece{i}')][3],b'xy')
     def test_f578_x86_dynamic_executable_sets_lib64(self):
         obj=self.obj('int main(void){return 0;}','x86_64')
         for flags,expected in [([],0x80000003),(['-no_pie'],0x80000003),(['-dylib'],3),(['-platform_version','macos','10.4','10.4'],3)]:

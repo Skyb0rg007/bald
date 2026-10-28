@@ -145,9 +145,23 @@ pub fn build(request: ImageRequest<'_>) -> Result<BuiltImage> {
     u32::try_from(linkedit_fileoff).context("Mach-O __LINKEDIT offset exceeds u32")?;
     let mut output = vec![0u8; align_up(linkedit_fileoff, page) as usize];
     copy_sections(&mut output, objects, &out_secs);
-    for (&section, (_, _, data)) in synthetic.sectcreate.iter().zip(sectcreate) {
-        let offset = out_secs[section.index()].offset as usize;
-        output[offset..offset + data.len()].copy_from_slice(data);
+    for (&(section, relative), (_, _, data)) in synthetic.sectcreate.iter().zip(sectcreate) {
+        let section = &out_secs[section.index()];
+        if section.zerofill {
+            continue;
+        }
+        let offset = usize::try_from(
+            u64::from(section.offset)
+                .checked_add(relative)
+                .context("created-section offset exceeds u64")?,
+        )?;
+        let end = offset
+            .checked_add(data.len())
+            .context("created-section size exceeds usize")?;
+        output
+            .get_mut(offset..end)
+            .context("created-section bytes exceed output")?
+            .copy_from_slice(data);
     }
     let linked = LinkView {
         names,

@@ -41,6 +41,7 @@ pub struct Prepared<'link> {
 
 #[derive(Clone, Copy)]
 pub struct PrepareOptions<'a> {
+    pub sectcreate: &'a [(String, String, Vec<u8>)],
     pub kind: OutputKind,
     pub entry: &'a str,
     pub demangle: bool,
@@ -220,6 +221,11 @@ pub fn prepare<'link>(
     let mut bounded: Vec<(&str, &str)> = (boundary_names.iter())
         .filter_map(|&(_, name)| bald_macho_link_synthetics::boundaries::parse(name))
         .map(|(segment, section, _)| (segment, section))
+        .chain(
+            opts.sectcreate
+                .iter()
+                .map(|(segment, section, _)| (segment.as_str(), section.as_str())),
+        )
         .collect();
     if opts.header.init_offsets {
         bounded.push(("__TEXT", "__init_offsets"));
