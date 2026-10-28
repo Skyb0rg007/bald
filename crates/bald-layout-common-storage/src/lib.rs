@@ -3,7 +3,7 @@
 
 pub mod large;
 
-use anyhow::{Context, Result};
+use anyhow::Result;
 use bald_args_elf::SortCommon;
 use bald_elf_abi::{Shdr, Sym};
 use bald_elf_types::{SHF_ALLOC, SHF_WRITE, SHN_COMMON, SHT_NOBITS, STB_GLOBAL, STT_OBJECT};
@@ -189,9 +189,9 @@ fn materialize_owned<'link>(
     for (index, global) in resolution.globals.iter().enumerate() {
         if matches!(global.def, Definition::Common { .. }) {
             let id = GlobalId::from_usize_unchecked(index);
-            let owner = owners
-                .get(&id)
-                .context("allocated COMMON has no owning input")?;
+            let owner = owners.get(&id).ok_or_else(|| {
+                bald_error::implementation::missing("allocated COMMON has no owning input")
+            })?;
             groups[owner.file.index()].push(id);
         }
     }
@@ -244,13 +244,14 @@ fn materialize_owned<'link>(
             .unwrap_or(1);
         let source = files[owner_index];
         let file_id = FileId::from_usize_unchecked(files.len());
-        anyhow::ensure!(
-            !matches!(
-                script.common_place_for(Some(source.origin.source(source.name))),
-                Some(Place::Discard)
-            ),
-            "discarded COMMON reached allocation"
-        );
+        if matches!(
+            script.common_place_for(Some(source.origin.source(source.name))),
+            Some(Place::Discard)
+        ) {
+            return Err(bald_error::implementation::literal(
+                "discarded COMMON reached allocation",
+            ));
+        }
         let mut symbols = vec![Sym::zeroed()];
         let mut strtab = vec![0];
         let mut block_size = 0u64;
@@ -262,13 +263,19 @@ fn materialize_owned<'link>(
             let align = align.max(1);
             block_size = block_size
                 .checked_add(align - 1)
-                .context("COMMON alignment overflows")?
+                .ok_or_else(|| bald_error::implementation::missing("COMMON alignment overflows"))?
                 & !(align - 1);
-            let name_offset =
-                u32::try_from(strtab.len()).context("COMMON symbol names exceed ELF limits")?;
+            let name_offset = u32::try_from(strtab.len()).map_err(|error| {
+                bald_error::implementation::integer_context(
+                    error,
+                    "COMMON symbol names exceed ELF limits",
+                )
+            })?;
             strtab.extend_from_slice(global.name);
             strtab.push(0);
-            let symbol_index = u32::try_from(symbols.len()).context("too many COMMON symbols")?;
+            let symbol_index = u32::try_from(symbols.len()).map_err(|error| {
+                bald_error::implementation::integer_context(error, "too many COMMON symbols")
+            })?;
             symbols.push(Sym {
                 st_name: name_offset,
                 st_info: (STB_GLOBAL << 4) | STT_OBJECT,
@@ -279,7 +286,7 @@ fn materialize_owned<'link>(
             });
             block_size = block_size
                 .checked_add(size)
-                .context("COMMON storage overflows")?;
+                .ok_or_else(|| bald_error::implementation::missing("COMMON storage overflows"))?;
             global.def = Definition::Section(InputSymbolId::new(
                 file_id,
                 SymbolId::from_u32(symbol_index),
@@ -305,7 +312,12 @@ fn materialize_owned<'link>(
             storage.retain_borrowed(ObjectFile {
                 cache_record: None,
                 common_storage: std::num::NonZeroU32::new(
-                    u32::try_from(owner_index).context("COMMON owner exceeds input limits")? + 1,
+                    u32::try_from(owner_index).map_err(|error| {
+                        bald_error::implementation::integer_context(
+                            error,
+                            "COMMON owner exceeds input limits",
+                        )
+                    })? + 1,
                 ),
                 section_features: Default::default(),
                 has_deplibs: false,

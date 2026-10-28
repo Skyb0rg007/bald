@@ -28,7 +28,9 @@ pub fn relro_bounds(
             })
         }
         (_, Some(_)) if !lld => {
-            anyhow::bail!("linker script: invalid assignment to location counter")
+            return Err(bald_error::implementation::literal(
+                "linker script: invalid assignment to location counter",
+            ));
         }
         _ => None,
     })
@@ -96,14 +98,20 @@ pub fn absent_header(
     }
     let rounded = alignment.checked_next_power_of_two();
     if lld && !alignment.is_power_of_two() {
-        anyhow::bail!("alignment must be power of 2");
+        return Err(bald_error::implementation::literal(
+            "alignment must be power of 2",
+        ));
     }
     let address = match rounded {
-        Some(alignment) => address
-            .checked_next_multiple_of(alignment)
-            .ok_or_else(|| anyhow::anyhow!("section alignment exceeds the address space"))?,
+        Some(alignment) => address.checked_next_multiple_of(alignment).ok_or_else(|| {
+            bald_error::implementation::literal("section alignment exceeds the address space")
+        })?,
         None if !lld => address,
-        None => anyhow::bail!("alignment must be power of 2"),
+        None => {
+            return Err(bald_error::implementation::literal(
+                "alignment must be power of 2",
+            ));
+        }
     };
     if lld && let Some(expression) = &output.at {
         let mut symbols = Vec::new();
@@ -240,10 +248,10 @@ pub fn validate_phdr_names(
         if let Some(description) = bald_layout_script_types::output_description(script, section)
             && let Some(name) = description.phdrs.iter().find(|name| *name != "NONE")
         {
-            anyhow::bail!(
+            return Err(bald_error::implementation::message(format!(
                 "section {} assigned to non-existent phdr {name}",
                 description.name
-            );
+            )));
         }
     }
     Ok(())
@@ -251,9 +259,8 @@ pub fn validate_phdr_names(
 
 /// End of TLS storage, whose NOBITS contribution does not advance image dot.
 pub fn tls_bss_end(section: &OutputSection) -> anyhow::Result<u64> {
-    use anyhow::Context as _;
     section
         .addr
         .checked_add(section.size)
-        .context("TLS bss extent overflows")
+        .ok_or_else(|| bald_error::implementation::missing("TLS bss extent overflows"))
 }

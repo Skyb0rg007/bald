@@ -408,7 +408,7 @@ pub fn insert_order(
             });
         if !sc.lld && anchor == b".got.plt" && sc.z.now
             && !sc.commands().iter().enumerate().any(|(index, command)| !commands.contains(&index) && matches!(command, Command::Output(output) if output.name.as_bytes() == anchor)) {
-            anyhow::bail!(".got.plt not found for insert");
+            return Err(bald_error::implementation::literal(".got.plt not found for insert"));
         }
         let statement_rank = insert::anchor_order(
             anchor,
@@ -453,10 +453,10 @@ pub fn insert_order(
         let Some(at) = order.iter().rposition(is_anchor) else {
             insert::validate(sc, arch, anchor, commands.clone())?;
             if !anchor.is_empty() && !insert::permits_absent(sc, arch, anchor) {
-                anyhow::bail!(
+                return Err(bald_error::implementation::message(format!(
                     "cannot INSERT: section {} not found",
                     String::from_utf8_lossy(anchor)
-                );
+                )));
             }
             continue;
         };

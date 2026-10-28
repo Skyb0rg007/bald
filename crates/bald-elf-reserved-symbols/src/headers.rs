@@ -1,5 +1,5 @@
 //! The ELF-header anchor exists only where the output personality supplies it.
-use anyhow::{Result, ensure};
+use anyhow::Result;
 use bald_elf_abi::Phdr;
 use bald_elf_types::{Arch, PT_LOAD};
 use bald_layout_placement::{Segment, ehdr_size};
@@ -90,7 +90,9 @@ impl Policy {
         if diagnose && global.strong_ref.is_some() && live {
             let message =
                 "undefined symbol: __ehdr_start (ELF headers are not mapped by a PT_LOAD segment)";
-            ensure!(self.noinhibit, "{message}");
+            if !self.noinhibit {
+                return Err(bald_error::implementation::message(message.to_owned()));
+            }
             eprintln!("bald: {message}; writing output anyway (--noinhibit-exec)");
         }
         Ok(true)
@@ -155,5 +157,7 @@ pub fn settle<'link>(
         };
         global.visibility = if missing { 2 } else { visibility };
     }
-    anyhow::bail!("__ehdr_start header mapping did not stabilize")
+    Err(bald_error::implementation::literal(
+        "__ehdr_start header mapping did not stabilize",
+    ))
 }

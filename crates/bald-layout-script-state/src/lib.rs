@@ -770,10 +770,10 @@ pub fn region_index(sections: &Sections, regions: &[Region], name: &[u8]) -> Res
         .iter()
         .position(|region| region.name == resolved)
         .ok_or_else(|| {
-            anyhow::anyhow!(
+            bald_error::implementation::message(format!(
                 "linker script: no memory region `{}`",
                 String::from_utf8_lossy(name)
-            )
+            ))
         })
 }
 /// Explicit >, or AT> supplying VMA without an address/>; excludes attribute picks.

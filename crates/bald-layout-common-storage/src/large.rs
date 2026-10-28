@@ -1,5 +1,5 @@
 //! x86-64 LARGE_COMMON retains common merging but allocates in the large-data area.
-use anyhow::{Context, Result};
+use anyhow::Result;
 use bald_elf_abi::{Shdr, Sym};
 use bald_elf_types::{
     SHF_ALLOC, SHF_WRITE, SHN_ABS, SHT_NOBITS, SHT_SYMTAB, STB_GLOBAL, STT_OBJECT,
@@ -101,13 +101,13 @@ pub fn materialize<'a>(
                 unreachable!()
             };
             let align = align.max(1);
-            size = size
-                .checked_add(align - 1)
-                .context("large COMMON alignment overflows")?
-                & !(align - 1);
+            size = size.checked_add(align - 1).ok_or_else(|| {
+                bald_error::implementation::missing("large COMMON alignment overflows")
+            })? & !(align - 1);
             alignment = alignment.max(align);
             symbols.push(Sym {
-                st_name: u32::try_from(strtab.len())?,
+                st_name: u32::try_from(strtab.len())
+                    .map_err(bald_error::implementation::integer)?,
                 st_info: (STB_GLOBAL << 4) | STT_OBJECT,
                 st_other: global.visibility(),
                 st_shndx: 1,
@@ -120,9 +120,9 @@ pub fn materialize<'a>(
                 file,
                 SymbolId::from_usize_unchecked(symbols.len() - 1),
             ));
-            size = size
-                .checked_add(extent)
-                .context("large COMMON storage overflows")?;
+            size = size.checked_add(extent).ok_or_else(|| {
+                bald_error::implementation::missing("large COMMON storage overflows")
+            })?;
         }
         let sections = storage
             .retain(vec![
@@ -148,7 +148,9 @@ pub fn materialize<'a>(
                 sec_class: storage
                     .retain(sections.iter().map(SectionClass::of).collect::<Vec<_>>())
                     .as_slice(),
-                common_storage: std::num::NonZeroU32::new(u32::try_from(owner)? + 1),
+                common_storage: std::num::NonZeroU32::new(
+                    u32::try_from(owner).map_err(bald_error::implementation::integer)? + 1,
+                ),
                 cache_record: None,
                 relas: bald_input_relocations::RelaTables::empty(),
                 lazy_relas: &[],
