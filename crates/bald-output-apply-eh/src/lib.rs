@@ -251,6 +251,7 @@ fn has_extensions(files: &[FileRef<'_>], placements: &[&mut [Placement]]) -> boo
 /// Copy and relocate one ascending run of records. `run` begins at output
 /// `.eh_frame` offset `base` and contains every byte of those records.
 /// `BE`: the target is big-endian, and so is every field written here.
+#[inline(never)]
 fn write_run<const BE: bool, const CLEAR_GAPS: bool, const EXTENDED: bool>(
     context: &FragContext<'_, '_, '_>,
     frags: &[Frag],
@@ -359,8 +360,8 @@ fn write_run<const BE: bool, const CLEAR_GAPS: bool, const EXTENDED: bool>(
             };
             let field = dst_off + rel;
             let si = bald_input_types::SymbolId::from_u32(rela.sym()).index();
-            let p = frag_addr.wrapping_add(rel as u64);
             if EXTENDED && matches!(kind, EhReloc::GotPc32) {
+                let p = frag_addr.wrapping_add(rel as u64);
                 let symbol = bald_input_types::InputSymbolId::new(
                     frag.section.file(),
                     bald_input_types::SymbolId::from_usize_unchecked(si),
@@ -411,6 +412,7 @@ fn write_run<const BE: bool, const CLEAR_GAPS: bool, const EXTENDED: bool>(
                 )));
             }
             let (s, a) = layout.section_target(obj, frag.section.file(), si, s, rela.r_addend)?;
+            let p = frag_addr.wrapping_add(rel as u64);
             let relocation_error = || range_error(layout.arch, obj, &rela, si);
             let checked_signed32 = |value| signed32(value).ok_or_else(relocation_error);
             let checked_unsigned32 = |value| unsigned32(value).ok_or_else(relocation_error);

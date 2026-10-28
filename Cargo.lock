@@ -12838,6 +12838,7 @@ dependencies = [
  "bald-elf-types",
  "bald-elf-x86-64",
  "bald-layout-placement",
+ "bald-reloc-records",
  "bald-reloc-scan-loop",
 ]
 
