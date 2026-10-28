@@ -4,6 +4,7 @@ use anyhow::{Result, bail};
 use bald_elf_types::{Arch, R_X86_64_32, R_X86_64_64, R_X86_64_NONE};
 use bald_input_types::ObjectFile;
 use bald_output_apply_aarch64 as aarch64;
+use bald_output_apply_errors::reloc_err;
 use bald_output_apply_merge::{self as merge, MergeState};
 use bald_output_apply_riscv64 as riscv64;
 use bald_output_apply_routing::tls;
@@ -12,22 +13,6 @@ use bald_output_apply_util::{pc32_value, write32_at_off, write64_at_off};
 use bald_output_apply_x86_64 as x86_64;
 use bald_resolve_types::Resolution;
 use bald_veneer_routes::calls::{Backend, Visitor};
-/// Build relocation errors out of line, only when the hot loop fails.
-#[cold]
-#[inline(never)]
-pub(crate) fn reloc_err(obj: &ObjectFile, rtype: u32, sym_idx: usize, what: &str) -> anyhow::Error {
-    let name = match Arch::from_machine(obj.e_machine) {
-        Some(arch) => bald_elf_reloc_names::rtype_name(arch, rtype),
-        None => format!("type {rtype}"),
-    };
-    anyhow::anyhow!(
-        "{}: relocation {} against `{}` {}",
-        obj.name,
-        name,
-        obj.sym_display_name(sym_idx),
-        what
-    )
-}
 /// Read relaxation operands from pristine `src`, avoiding repeated section_bytes calls.
 pub fn apply_relocations<'link>(
     job: &Job,
@@ -194,7 +179,6 @@ struct Aarch64Section<'a, 'data, 'link, const BE: bool> {
     layout: &'a RelocationLayout<'data, 'link>,
     src: &'link [u8],
 }
-
 impl<const BE: bool> Visitor for Aarch64Section<'_, '_, '_, BE> {
     type Output = Result<()>;
     fn apply(self, backend: impl Backend) -> Self::Output {
@@ -222,7 +206,6 @@ impl<const BE: bool> Aarch64Section<'_, '_, '_, BE> {
         )
     }
 }
-
 fn apply_relocations_arch<
     'link,
     const A64: bool,
@@ -242,17 +225,36 @@ fn apply_relocations_arch<
     src: &'link [u8],
     backend: impl Backend,
 ) -> Result<()> {
+    // Specialize inspection links so ordinary range errors retain their fatal path.
+    if !A64
+        && !X86
+        && !ARM
+        && !SH4
+        && !S390
+        && !M68K
+        && layout.arch == Arch::X86_64
+        && layout.report_errors.is_some()
+    {
+        return if layout.lld {
+            apply_relocations_loop::<A64, MERGE_FIRST, X86, ARM, SH4, S390, M68K, BE, true, true>(
+                job, dst, obj, resolution, layout, src, backend,
+            )
+        } else {
+            apply_relocations_loop::<A64, MERGE_FIRST, X86, ARM, SH4, S390, M68K, BE, false, true>(
+                job, dst, obj, resolution, layout, src, backend,
+            )
+        };
+    }
     if !A64 && !X86 && !ARM && !SH4 && !S390 && !M68K && !layout.lld {
-        apply_relocations_loop::<A64, MERGE_FIRST, X86, ARM, SH4, S390, M68K, BE, false>(
+        apply_relocations_loop::<A64, MERGE_FIRST, X86, ARM, SH4, S390, M68K, BE, false, false>(
             job, dst, obj, resolution, layout, src, backend,
         )
     } else {
-        apply_relocations_loop::<A64, MERGE_FIRST, X86, ARM, SH4, S390, M68K, BE, true>(
+        apply_relocations_loop::<A64, MERGE_FIRST, X86, ARM, SH4, S390, M68K, BE, true, false>(
             job, dst, obj, resolution, layout, src, backend,
         )
     }
 }
-
 fn apply_relocations_loop<
     'link,
     const A64: bool,
@@ -264,6 +266,7 @@ fn apply_relocations_loop<
     const M68K: bool,
     const BE: bool,
     const LLD_DEBUG: bool,
+    const INSPECT: bool,
 >(
     job: &Job,
     dst: &mut [u8],
@@ -311,7 +314,6 @@ fn apply_relocations_loop<
         .and_then(|routes| routes.lookup());
     let dtp = layout.tls_vaddr as i64;
     let merge_layout = merge_layout(layout);
-
     let mut merge_state = MergeState::<MERGE_FIRST>::new(job, obj, &merge_layout);
     let section_deletions = layout.deletions.section(job.section);
     let jump_flip = layout.x86_jump_flips.get(&job.section);
@@ -475,12 +477,13 @@ fn apply_relocations_loop<
                     return Err(reloc_err(obj, rtype, sym_idx, "has out-of-bounds offset"));
                 }
                 if merged > u32::MAX as u64 {
-                    return Err(reloc_err(
+                    bald_output_apply_x86_64_errors::range_error::<INSPECT>(
+                        layout,
                         obj,
                         rtype,
                         sym_idx,
                         "out of range for R_X86_64_32",
-                    ));
+                    )?;
                 }
                 unsafe {
                     // SAFETY: the relocation dispatch checked the complete written field.
@@ -535,15 +538,20 @@ fn apply_relocations_loop<
                 .get_mut(off..)
                 .and_then(|tail| tail.get_mut(..4))
                 .ok_or_else(|| reloc_err(obj, rtype, sym_idx, "has out-of-bounds offset"))?;
-            let value = match pc32_value(s, a, p) {
-                Ok(value) => value,
-                Err(_) => {
-                    bald_elf_error_policy::report(
-                        layout.report_errors,
-                        layout.lld,
-                        reloc_err(obj, rtype, sym_idx, "out of range (target too far)"),
-                    )?;
-                    s.wrapping_add(a).wrapping_sub(p) as u32
+            let value = if !INSPECT {
+                pc32_value(s, a, p)
+                    .map_err(|_| reloc_err(obj, rtype, sym_idx, "out of range (target too far)"))?
+            } else {
+                match pc32_value(s, a, p) {
+                    Ok(value) => value,
+                    Err(_) => {
+                        bald_elf_error_policy::report(
+                            layout.report_errors,
+                            layout.lld,
+                            reloc_err(obj, rtype, sym_idx, "out of range (target too far)"),
+                        )?;
+                        s.wrapping_add(a).wrapping_sub(p) as u32
+                    }
                 }
             };
             field.copy_from_slice(&value.to_le_bytes());
@@ -625,7 +633,6 @@ fn apply_relocations_loop<
             place: p,
             thread_pointer: tp,
         };
-
         if A64 {
             let site = bald_output_apply_types::site::Site {
                 job,
@@ -648,7 +655,6 @@ fn apply_relocations_loop<
             )?);
             continue;
         }
-
         if S390 {
             bald_output_apply_s390x::site::apply_site(
                 dst,
@@ -669,7 +675,6 @@ fn apply_relocations_loop<
             )?;
             continue;
         }
-
         if M68K {
             let site = bald_output_apply_types::site::Site {
                 job,
@@ -685,7 +690,6 @@ fn apply_relocations_loop<
             bald_output_apply_m68k::site::apply_site(dst, site, &err)?;
             continue;
         }
-
         if SH4 {
             let site = bald_output_apply_types::site::Site {
                 job,
@@ -701,7 +705,6 @@ fn apply_relocations_loop<
             bald_output_apply_sh4::site::apply_site::<BE>(dst, site, &err)?;
             continue;
         }
-
         if ARM {
             // A debug section's words are link-time values nothing loads or
             // relocates again: S + A, with none of the branch, GOT and
@@ -716,7 +719,6 @@ fn apply_relocations_loop<
             arch::apply_arm::<BE>(dst, input)?;
             continue;
         }
-
         if X86
             && (rtype == bald_elf_types::R_386_TLS_GD || rtype == bald_elf_types::R_386_TLS_LDM)
             && !layout.shared
@@ -758,7 +760,7 @@ fn apply_relocations_loop<
             continue;
         }
 
-        if x86_64::apply(
+        if x86_64::apply::<INSPECT>(
             dst,
             x86_64::ApplyInput {
                 job,
@@ -784,7 +786,6 @@ fn apply_relocations_loop<
     }
     Ok(())
 }
-
 /// A `-z dead-reloc-in-nonalloc` value as a 32-bit word holds it: lld
 /// writes the value truncated to the field, which a range check would
 /// otherwise refuse.

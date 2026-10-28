@@ -830,6 +830,11 @@ fn run(
     })();
     if linked.is_ok() {
         failure_cleanup.commit();
+    } else if linked
+        .as_ref()
+        .is_err_and(|failure| bald_cache_path_policy::conflict::is(failure.error()))
+    {
+        failure_cleanup.preserve_cache();
     }
     linked.map_err(|failure| match lld_hint {
         true => failure.with_note(LLD_HINT),

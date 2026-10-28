@@ -999,6 +999,7 @@ dependencies = [
  "bald-special-output",
  "libc",
  "tempfile",
+ "windows-sys",
 ]
 
 [[package]]
@@ -3442,6 +3443,7 @@ dependencies = [
 name = "bald-input-cache-store"
 version = "1.0.0"
 dependencies = [
+ "bald-atomic-write",
  "bald-cache-gc-codec",
  "bald-chroot",
  "bald-elf-archive-patch",
@@ -3463,6 +3465,7 @@ dependencies = [
  "bald-input-snapshots",
  "bald-input-storage",
  "bald-input-types",
+ "bald-output-stage",
  "bytemuck",
  "memmap2",
 ]
@@ -8566,6 +8569,7 @@ dependencies = [
  "bald-output-apply-aarch64",
  "bald-output-apply-aarch64-site",
  "bald-output-apply-arm",
+ "bald-output-apply-errors",
  "bald-output-apply-i386",
  "bald-output-apply-loongarch64",
  "bald-output-apply-m68k",
@@ -8580,6 +8584,7 @@ dependencies = [
  "bald-output-apply-types",
  "bald-output-apply-util",
  "bald-output-apply-x86-64",
+ "bald-output-apply-x86-64-errors",
  "bald-output-debug-relocs",
  "bald-resolve-types",
  "bald-veneer-routes",
@@ -8700,6 +8705,16 @@ dependencies = [
  "bald-resolve-types",
  "memmap2",
  "tempfile",
+]
+
+[[package]]
+name = "bald-output-apply-errors"
+version = "1.0.0"
+dependencies = [
+ "anyhow",
+ "bald-elf-reloc-names",
+ "bald-elf-types",
+ "bald-input-types",
 ]
 
 [[package]]
@@ -11958,7 +11973,9 @@ dependencies = [
  "bald-coff",
  "bald-input-name",
  "bald-script-sections",
+ "libc",
  "rustc-hash",
+ "tempfile",
 ]
 
 [[package]]
@@ -12889,6 +12906,7 @@ dependencies = [
  "bald-args-elf",
  "bald-eh-frame-policy",
  "bald-elf-abi",
+ "bald-elf-error-policy",
  "bald-elf-loongarch",
  "bald-elf-m68k",
  "bald-elf-ppc32",
@@ -12896,6 +12914,7 @@ dependencies = [
  "bald-elf-sh4",
  "bald-elf-sparc64",
  "bald-elf-types",
+ "bald-elf-x86-64",
  "bald-error",
  "bald-got-types",
  "bald-input-types",

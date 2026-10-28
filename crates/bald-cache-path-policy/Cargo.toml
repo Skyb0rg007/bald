@@ -18,6 +18,9 @@ bald-args-common = { path = "../bald-args-common" }
 bald-chroot = { path = "../bald-chroot" }
 bald-special-output = { path = "../bald-special-output" }
 
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61.2", features = ["Win32_Globalization"] }
+
 [dev-dependencies]
 tempfile.workspace = true
 

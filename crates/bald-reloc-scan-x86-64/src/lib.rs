@@ -24,6 +24,9 @@ use bald_layout_placement::MERGE_SEC;
 use bald_layout_placement::Placement;
 use bald_layout_types::ImportKind;
 use bald_reloc_records::Relocations;
+use bald_reloc_scan::x86_errors::{
+    shared_local_exec, symbol_name, unsupported_imported_tls, unsupported_relocation,
+};
 use bald_reloc_scan::{
     GF_BASE_REL, GF_DYNAMIC, GF_INTERPOSABLE, GF_UNDEFINED_WEAK, ScanCommonInputs, ScanResult,
     X86ScanOptions, absolute_global, absolute_pc_error, gotpcrel_relaxable, gottpoff_relaxable,
@@ -210,7 +213,7 @@ impl RelocScan for X86<'_> {
             0
         };
         if class & RC_KNOWN == 0 {
-            return Err(unsupported_relocation(cx, rela));
+            return Err(unsupported_relocation(cx.obj, rela));
         }
         Ok(Some(class))
     }
@@ -387,21 +390,6 @@ fn loader_site(out: &mut Demands, shndx: usize, index: usize, global: GlobalId, 
     out.import(global, kind);
 }
 
-#[cold]
-fn symbol_name<'a>(obj: &'a ObjectFile<'_>, relocation: &Rela) -> std::borrow::Cow<'a, str> {
-    obj.sym_display_name(SymbolId::from_u32(relocation.sym()).index())
-}
-
-#[cold]
-fn unsupported_relocation(cx: &FileCx<'_>, relocation: &Rela) -> anyhow::Error {
-    bald_error::unsupported(format!(
-        "{}: unsupported relocation {} against {}",
-        cx.obj.name,
-        rtype_name(relocation.rtype()),
-        symbol_name(cx.obj, relocation)
-    ))
-}
-
 /// A PIE's weak reference nothing defines but the loader may still bind:
 /// a link-time PC- or GOT-relative offset to it would be wrong if it does,
 /// and a canonical PLT entry would make its address non-null. GNU ld
@@ -435,17 +423,6 @@ fn unresolved_weak(cx: &FileCx<'_>, global: GlobalId) -> bool {
         bald_resolve_types::Definition::Dynamic { source, weak: true, .. } if source.dso().is_none())
 }
 
-#[cold]
-fn unsupported_imported_tls(obj: &ObjectFile<'_>, relocation: &Rela) -> anyhow::Error {
-    bald_error::unsupported(format!(
-        "{}: TLS access form {} against imported `{}` is not supported \
-         (only GD/IE for imported thread-locals); recompile with -fPIC",
-        obj.name,
-        rtype_name(relocation.rtype()),
-        symbol_name(obj, relocation)
-    ))
-}
-
 #[inline(always)]
 fn record_interposable_import(
     s: Full<'_>,
@@ -473,9 +450,7 @@ fn record_interposable_import(
         R_X86_64_PC32 | R_X86_64_PC64 | R_X86_64_PC16 | R_X86_64_PC8 | R_X86_64_GOTOFF64
             if s.shared() || loader_weak(s.cx, s.flags) =>
         {
-            // The full path is selected for every relative relocation when
-            // any object defines an absolute symbol. Keep the fast path's
-            // preemption check even when this particular target is ordinary.
+            // Absolute symbols select this full path; keep the preemption check.
             bald_elf_error_policy::report(
                 s.cx.common.report_errors.filter(|_| s.cx.common.lld),
                 s.cx.common.lld,
@@ -627,11 +602,7 @@ impl Full<'_> {
 }
 
 impl X86<'_> {
-    /// Whether a relaxable GOT load keeps its slot all the same, where
-    /// `options.keep_slots` says one may: under `--no-relax`; for an
-    /// absolute value outside PIC, which `mov $imm32` may not hold; for a
-    /// target an earlier layout found out of reach. The apply pass uses the
-    /// slot wherever the relaxed form does not reach.
+    /// Keep slots for disabled relaxation, non-PIC absolute symbols, or far targets.
     #[cold]
     #[inline(never)]
     fn keeps_slot(&self, s: Full<'_>) -> bool {
@@ -654,7 +625,16 @@ impl X86<'_> {
         out: &mut Demands,
         site: Option<SectionRelocationId>,
     ) -> Result<usize> {
-        self.reject_pie_absolute(s)?;
+        if s.shared() && matches!(s.rtype, R_X86_64_TPOFF32 | R_X86_64_TPOFF64) {
+            shared_local_exec(s.cx.obj, s.rela, s.cx.common.report_errors, s.cx.common.lld)?;
+            return Ok(0);
+        }
+        if self.reject_pie_absolute(s)? {
+            if let Some(global) = s.gidx {
+                out.import(global, ImportKind::AbsRef);
+            }
+            return Ok(0);
+        }
         if self.options.pie
             && matches!(
                 s.rtype,
@@ -671,7 +651,11 @@ impl X86<'_> {
                 None => s.cx.obj.symbols.get(s.si).is_some_and(|sym| sym.is_abs()),
             }
         {
-            return Err(absolute_pc_error(rtype_name, s.cx.obj, s.rtype, s.si));
+            bald_elf_error_policy::report(
+                s.cx.common.report_errors.filter(|_| s.cx.common.lld),
+                s.cx.common.lld,
+                absolute_pc_error(rtype_name, s.cx.obj, s.rtype, s.si),
+            )?;
         }
         if let Some(global) = s.interposable() {
             record_interposable_import(s, section, global, out, site)?;
@@ -680,22 +664,18 @@ impl X86<'_> {
     }
 
     #[inline(always)]
-    fn reject_pie_absolute(&self, s: Full<'_>) -> Result<()> {
+    fn reject_pie_absolute(&self, s: Full<'_>) -> Result<bool> {
         if !self.options.pie
             || !matches!(
                 s.rtype,
                 R_X86_64_32 | R_X86_64_32S | R_X86_64_16 | R_X86_64_8
             )
         {
-            return Ok(());
+            return Ok(false);
         }
         let obj = s.cx.obj;
-        // A shared library's symbol moves too: a copy or canonical PLT entry
-        // lands at a base-relative address (GNU ld refuses it as well). So
-        // may a library's preemptible export, absolute or not: the loader
-        // can bind it elsewhere, and no dynamic record fills the field.
-        // So may an undefined weak reference: GNU ld refuses every one, lld
-        // those the loader may bind.
+        // Copies/PLTs, preemptible exports and loader-bound weak values move;
+        // narrow PIC fields cannot represent these addresses.
         let base_relative = match s.gidx {
             Some(_) => {
                 s.flags & (GF_BASE_REL | GF_DYNAMIC) != 0
@@ -712,15 +692,20 @@ impl X86<'_> {
         };
         // GNU ld refuses even absolute constants in these narrow PIC fields.
         if base_relative || !s.cx.common.lld && matches!(s.rtype, R_X86_64_16 | R_X86_64_8) {
-            bail!(
-                "{}: absolute relocation {} against `{}` cannot be used in a \
+            bald_elf_error_policy::report(
+                s.cx.common.report_errors.filter(|_| s.cx.common.lld),
+                s.cx.common.lld,
+                anyhow::anyhow!(
+                    "{}: absolute relocation {} against `{}` cannot be used in a \
                  position-independent output (recompile with -fPIC or -fPIE)",
-                obj.name,
-                rtype_name(s.rtype),
-                symbol_name(obj, s.rela)
-            );
+                    obj.name,
+                    rtype_name(s.rtype),
+                    symbol_name(obj, s.rela)
+                ),
+            )?;
+            return Ok(true);
         }
-        Ok(())
+        Ok(false)
     }
 
     #[inline(always)]
@@ -888,7 +873,7 @@ impl X86<'_> {
             }
             _ => match self.scan_tls_need(s, section, out)? {
                 Some(consumed) => Ok(consumed),
-                None => Err(unsupported_relocation(s.cx, relocation)),
+                None => Err(unsupported_relocation(s.cx.obj, relocation)),
             },
         }
     }

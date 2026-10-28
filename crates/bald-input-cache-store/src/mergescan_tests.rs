@@ -11,10 +11,13 @@ fn failed_cache_replacement_removes_its_temporary() {
     std::fs::create_dir(&directory).unwrap();
     // Renaming a file over a directory fails on every supported platform.
     std::fs::create_dir(&path).unwrap();
-    let temporary = cache_temporary_path(&path);
+    let temporary = path.with_extension(format!("bald-cache.tmp.{}", std::process::id()));
+    std::fs::write(&temporary, b"unrelated input").unwrap();
 
     assert!(replace_cache_atomically(&path, b"cache").is_err());
-    assert!(!temporary.exists(), "failed rewrite leaked {temporary:?}");
+    assert_eq!(std::fs::read(&temporary).unwrap(), b"unrelated input");
+    assert_eq!(std::fs::read_dir(&directory).unwrap().count(), 2);
+    std::fs::remove_file(&temporary).unwrap();
 
     std::fs::remove_dir(&path).unwrap();
     std::fs::remove_dir(directory).unwrap();

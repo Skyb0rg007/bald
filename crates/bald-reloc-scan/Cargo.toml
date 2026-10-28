@@ -9,6 +9,8 @@ edition.workspace = true
 
 [dependencies]
 bald-eh-frame-policy = { path = "../bald-eh-frame-policy" }
+bald-elf-x86-64 = { path = "../bald-elf-x86-64" }
+bald-elf-error-policy = { path = "../bald-elf-error-policy" }
 bald-args-diagnostics = { path = "../bald-args-diagnostics" }
 bald-x86-got-relax = { path = "../bald-x86-got-relax" }
 bald-got-types = { path = "../bald-got-types" }

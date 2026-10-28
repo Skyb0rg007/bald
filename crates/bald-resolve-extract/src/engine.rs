@@ -105,8 +105,7 @@ pub(super) fn select_live_inputs<'link, T: ExtractionInput<'link>>(
         &wrap_queries
     };
     let lazy_metadata = collect_lazy_metadata(files, pre);
-    // GNU script definitions can query archive presence without a reference.
-    // Otherwise the same all-input query union also bounds GNU extraction.
+    // Script definitions query archive presence; otherwise the query union bounds extraction.
     let filter_queries = ld_lld || (definitions.is_empty() && forced.is_empty() && lto.count == 0);
     let mut lazy = build_lazy_table_query(
         name_hash_keys,
@@ -322,7 +321,7 @@ pub(super) fn select_live_inputs<'link, T: ExtractionInput<'link>>(
     };
     let mut why = why;
     let recorded = why.as_ref().map_or(0, |records| records.len());
-    let compact = bald_resolve_extract_worklist::restart_on_conflict();
+    let compact = bald_resolve_extract_worklist::restart_on_conflict() || (ld_lld && why.is_some());
     // Conditional providers make speculative definitions provisional; settle them once in order.
     let conditional = ld_lld
         && file_seeds
@@ -360,8 +359,7 @@ pub(super) fn select_live_inputs<'link, T: ExtractionInput<'link>>(
     // Replay nonmonotone/backward LLD loads; forward closures already follow read order.
     chosen.restart_on_conflict |= chosen.lld_watch;
     let selected = extract(&link, &lazy, live, &mut chosen, why.as_deref_mut())?;
-    // LLD resolves depth first in read order. Replay where the breadth-first
-    // drain chose different providers from member or later-input definitions.
+    // Observable LLD load/definition conflicts replay depth first.
     if ld_lld && chosen.lld_conflict() {
         lazy.reset_states();
         if let Some(records) = why.as_deref_mut() {
@@ -374,12 +372,10 @@ pub(super) fn select_live_inputs<'link, T: ExtractionInput<'link>>(
         }
         return extract(&link, &lazy, eager_inputs(files), &mut chosen, why);
     }
-    if ld_lld || chosen.in_order() || !chosen.contested() {
+    if ld_lld || chosen.in_order() || !chosen.contested() && selected.order.is_sorted() {
         return Ok(selected);
     }
-    // A name more than one archive provides may have taken another
-    // provider than the one GNU ld's scan reaches first: start over in
-    // that order.
+    // Replay GNU definition conflicts or nonmonotone member loads in scan order.
     lazy.reset_states();
     if let Some(records) = why.as_deref_mut() {
         records.truncate(recorded);

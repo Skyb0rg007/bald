@@ -207,7 +207,12 @@ impl<const RV32: bool, const PIC: bool, const IMPORTS: bool> RelocScan
     #[inline(always)]
     fn classify(&self, cx: &FileCx<'_>, rela: &Rela, alloc: bool) -> Result<Option<u32>> {
         let rtype = rela.rtype();
-        if rela.r_addend != 0 {
+        if rela.r_addend != 0
+            && matches!(
+                rtype,
+                R_RISCV_PCREL_LO12_I | R_RISCV_PCREL_LO12_S | R_RISCV_GOT_HI20
+            )
+        {
             addend_policy(cx, rela, self.diagnostics)?;
         }
         let inert = match rtype {

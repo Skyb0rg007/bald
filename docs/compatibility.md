@@ -392,6 +392,12 @@ their own sections below.
   `%rsp`/`%r12`), with no GOT slot. Local-exec TLS against a thread-local a
   shared library defines is refused on every target, as by lld ("relocation
   ... cannot be used against symbol"): its offset is the loader's to choose.
+  Run as ld.lld, `--noinhibit-exec` can retain x86-64 shared-library
+  `TPOFF32/64` fields for inspection: it warns, preserves their original
+  bytes, and adds no dynamic relocation for them. GNU mode keeps these
+  local-exec forms fatal. GNU ld 2.42 can write the `TPOFF64` form under
+  `--noinhibit-exec` after an internal BFD assertion; bald does not reproduce
+  that assertion path.
 - Shared libraries use real dynamic TLS (DTPMOD64/DTPOFF64 `tls_index`,
   `__tls_get_addr` preserved) and are dlopen-safe; IE in a library uses
   TPOFF64 with DF_STATIC_TLS.

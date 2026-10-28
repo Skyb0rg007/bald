@@ -103,8 +103,8 @@ impl<'link> JobWriter<'_, 'link> {
                 &self.layout,
                 source,
             )?;
-            if self.layout.suppress_textrel && self.layout.lld {
-                bald_output_apply_inspection::restore_text_fields(
+            if self.layout.report_errors.is_some() && self.layout.lld {
+                bald_output_apply_inspection::restore_fields(
                     destination,
                     source,
                     job,

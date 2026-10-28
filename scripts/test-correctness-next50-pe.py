@@ -113,11 +113,14 @@ class PE(Audit):
         obj = self.cobj('main', 'int mainCRTStartup(void){return 42;}')
         alias = self.root/'symlink.obj'; alias.symlink_to(obj)
         hard = self.root/'hard.obj'; os.link(obj, hard)
+        long_dir=self.root
+        for i in range(6): long_dir=long_dir/(str(i)+'x'*90)
+        long_dir.mkdir(parents=True); long_alias=long_dir/'long.obj'; os.link(obj,long_alias)
         res = self.root/'a.res'; rc = self.write('a.rc', '1 VERSIONINFO\nFILEVERSION 1,2,3,4\nBEGIN\nEND\n')
         self.checked(['llvm-rc', '/FO', res, rc])
         lib = self.root/'main.lib'; self.checked(['llvm-lib', obj, '/out:' + str(lib)])
         for reference in [False, True]:
-            for extra in [alias, hard, self.root/'..'/self.root.name/obj.name]:
+            for extra in [alias, hard, long_alias, self.root/'..'/self.root.name/obj.name]:
                 _, out = self.link_ok([obj, extra, res, res], reference=reference)
                 self.assertEqual(self.image_return(out), 42)
             _, out = self.link_ok([lib, lib], ['/include:mainCRTStartup'], reference=reference)
