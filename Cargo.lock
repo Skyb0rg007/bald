@@ -4660,6 +4660,7 @@ name = "bald-layout-build-options"
 version = "1.0.0"
 dependencies = [
  "bald-args-elf",
+ "bald-dso-selection-policy",
  "bald-elf-types",
  "bald-layout-assign",
  "bald-layout-assign-finish",
@@ -13054,11 +13055,13 @@ version = "1.0.0"
 dependencies = [
  "anyhow",
  "bald-args-elf",
+ "bald-dso-selection-policy",
  "bald-dynamic",
  "bald-elf-types",
  "bald-input-types",
  "bald-layout-dyn-select",
  "bald-resolve-types",
+ "rustc-hash",
 ]
 
 [[package]]

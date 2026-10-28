@@ -553,6 +553,7 @@ fn prepare_population<'link, P: ArchivePopulation<'link>>(
         excluded_lto_symbols,
         files,
         file_indices,
+        native_arrivals: arrival_positions,
         dsos,
         dso_indices,
         needed: Default::default(),

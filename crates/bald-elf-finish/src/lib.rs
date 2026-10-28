@@ -40,6 +40,7 @@ pub fn finish_link_expanded<'link>(
         mut files,
         excluded_lto_symbols,
         mut file_indices,
+        native_arrivals,
         dsos,
         dso_indices,
         needed,
@@ -186,6 +187,7 @@ pub fn finish_link_expanded<'link>(
         needed: &needed,
         file_indices: &file_indices,
         dso_indices: &dso_indices,
+        native_arrivals: native_arrivals.as_deref(),
         excluded_lto_symbols: &excluded_lto_symbols,
         has_lto: lto.is_some(),
         rpath: rpath_joined.as_deref(),
@@ -309,6 +311,7 @@ pub fn finish_link_expanded<'link>(
             force_undefined: force_undefined.as_deref().unwrap_or(&undefined),
             file_indices: &file_indices,
             dso_indices: &dso_indices,
+            native_arrivals: native_arrivals.as_deref(),
             merge_pipeline: merge_pipeline.as_ref(),
             bin_options: bald_layout_build_options::bin_options(&opts),
             phase1,
@@ -403,6 +406,7 @@ pub fn finish_link_expanded<'link>(
             needed: &needed,
             file_indices: &file_indices,
             dso_indices: &dso_indices,
+            native_arrivals: native_arrivals.as_deref(),
             excluded_lto_symbols: &excluded_lto_symbols,
             has_lto: lto.is_some(),
             rpath: rpath_joined.as_deref(),
@@ -719,9 +723,8 @@ pub fn finish_link_expanded<'link>(
                 },
                 warn_textrel: args.elf.diagnostics.warn_textrel,
                 rwx_segments: bald_elf_diagnostics::RwxSegmentOptions {
-                    // SPARC's PLT is code the loader rewrites, so its segment
-                    // is RWX by design; binutils builds its SPARC ld without
-                    // the warning, and only an error is asked for there.
+                    // SPARC's loader rewrites its RWX PLT; binutils omits this
+                    // warning for SPARC, so only an explicit error applies.
                     warn: args.elf.diagnostics.warn_rwx_segments
                         && (args.elf.script.script_sections.is_none()
                             || args.elf.script.defsyms_only
@@ -852,9 +855,8 @@ pub fn finish_link_expanded<'link>(
                 tail_follows: bald_elf_link_options::omit_gnu_pubnames(args, arch),
                 retained_build_id: Some(&retained_build_id),
                 final_bytes: bald_elf_link_options::output_final_at_write(args),
-                // Closing a large mapped output on macOS writes it back first;
-                // a fork parent need not wait for that. Without one, exit would
-                // pay it later and slower.
+                // Closing a large macOS mapping writes it back; a fork parent
+                // need not wait. Otherwise exit pays this cost later and slower.
                 defer_close: cfg!(target_os = "macos")
                     && args.common.fork
                     && input_context.storage().is_one_shot(),

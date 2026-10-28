@@ -29,6 +29,7 @@ pub struct PreparedLink<'link> {
     pub archive_members: Option<Vec<u8>>,
     pub files: Vec<input::FileRef<'link>>,
     pub file_indices: Vec<usize>,
+    pub native_arrivals: Option<Vec<u32>>,
     pub dsos: Vec<bald_dynamic::SharedObject<'link>>,
     pub dso_indices: Vec<usize>,
     /// What GNU ld loads for the DT_NEEDED of `dsos`.

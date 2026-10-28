@@ -1,7 +1,8 @@
 //! Loader-scope policy for exceptional command-line requests and weak bindings.
+pub mod order;
 use bald_dynamic::{DsoRefKind, SharedObject};
 use bald_elf_types::STT_NOTYPE;
-use bald_input_types::DsoId;
+use bald_input_types::{DsoId, FileRef, GlobalId};
 use bald_resolve_types::{Definition, DynamicSource, Global, Resolution};
 use rustc_hash::FxHashSet;
 
@@ -114,4 +115,27 @@ pub fn check_required(
         anyhow::ensure!(satisfied, "required symbol `{name}' not defined");
     }
     Ok(())
+}
+
+/// Retain each COMMON arrival: a later declaration can replace a regular weak
+/// definition after an earlier declaration was displaced by a DSO provider.
+pub fn common_positions(
+    files: &[FileRef<'_>],
+    resolution: &Resolution<'_>,
+    positions: &[usize],
+    relevant: &FxHashSet<GlobalId>,
+) -> Vec<(usize, GlobalId)> {
+    let mut events = Vec::new();
+    if !relevant.is_empty() {
+        for (file, globals) in resolution.file_globals.iter().enumerate() {
+            for (local, &global) in globals.iter().enumerate() {
+                if relevant.contains(&global)
+                    && files[file].symbols[files[file].first_global + local].is_common()
+                {
+                    events.push((positions.get(file).copied().unwrap_or(0), global));
+                }
+            }
+        }
+    }
+    events
 }

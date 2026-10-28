@@ -191,8 +191,9 @@ where
             undefined_glob: opts.dynamic.undefined_glob,
             require_defined: opts.dynamic.require_defined,
             gc_sections: opts.sections.gc_sections,
-            order: bald_layout_dyn_select::InputOrder {
+            order: bald_dso_selection_policy::order::InputOrder {
                 positional: opts.dynamic.positional_input_order,
+                arrivals: opts.dynamic.input_arrivals,
                 file_positions: opts.dynamic.file_input_indices,
                 dso_positions: opts.dynamic.dso_input_indices,
             },

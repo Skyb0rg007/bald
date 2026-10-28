@@ -1,3 +1,4 @@
+use bald_dso_selection_policy::order::InputOrder;
 mod metadata;
 mod selection;
 use anyhow::Result;
@@ -120,13 +121,6 @@ pub struct DynamicSelection {
 }
 
 #[derive(Clone, Copy)]
-pub struct InputOrder<'a> {
-    pub positional: bool,
-    pub file_positions: &'a [usize],
-    pub dso_positions: &'a [usize],
-}
-
-#[derive(Clone, Copy)]
 pub struct UnresolvedPolicy {
     pub shared: bool,
     pub no_undefined: bool,
@@ -155,6 +149,11 @@ pub fn select_dynamic_inputs<'link>(
     import_order: &[GlobalId],
     naked_dynamic_imports: &[GlobalId],
 ) -> Result<DynamicSelection> {
+    let materialized = options.order.materialize();
+    let options = SelectionOptions {
+        order: options.order.materialized(&materialized),
+        ..options
+    };
     let (used_dsos, dso_identities) = selection::select_needed(
         files,
         dsos,

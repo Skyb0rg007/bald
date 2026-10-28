@@ -133,6 +133,7 @@ pub struct DynamicOptions<'a> {
     pub mark_plt: bool,
     pub hash_style: bald_args_elf::HashStyle,
     pub file_input_indices: &'a [usize],
+    pub input_arrivals: Option<&'a [u32]>,
     pub dso_input_indices: &'a [usize],
     pub positional_input_order: bool,
     pub unresolved: bald_args_elf::Unresolved,

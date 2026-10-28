@@ -278,6 +278,62 @@ class Architecture(Audit):
                     self.assertEqual(result.returncode,0,result.stderr)
                     self.assertEqual(self.tool([path]).returncode,expected,(inputs,reference))
 
+    def test_f534_contextual_providers_as_needed_and_late_archive_events(self):
+        common=self.obj('context-common','.comm s1,8,8\n')
+        weak=self.obj('context-weak','.data\n.weak s1\n.type s1,@object\n.size s1,8\ns1:.quad 42\n.globl X\nX:.quad 0\n')
+        start=self.obj('context-start','.text\n.globl _start\n.weak s1\n_start:mov s1(%rip),%edi\nmov $60,%eax\nsyscall\n')
+        libs={}
+        for name,value in [('bss',0),('weak',11),('init',1),('second',2)]:
+            source=('.weak s1\n' if name=='weak' else '.globl s1\n')+'.type s1,@object\n.size s1,8\n'
+            source+=('.bss\ns1:.zero 8\n' if name=='bss' else '.data\ns1:.quad '+str(value)+'\n')
+            obj=self.obj('context-provider-'+name,source)
+            lib=self.root/('libcontext-'+name+'.so')
+            self.checked(['ld','-shared',obj,'-soname',lib.name,'-o',lib]);libs[name]=lib
+        flags=['-pie','--dynamic-linker=/lib64/ld-linux-x86-64.so.2','-rpath',str(self.root)]
+        def needed(path):
+            image=elf(path);sections=image['sections']
+            if '.dynamic' not in sections:return []
+            names=sections['.dynstr'][1];data=sections['.dynamic'][1]
+            return [names[value:].split(b'\0',1)[0] for tag,value in struct.iter_unpack('<QQ',data) if tag==1]
+        # The first runtime provider differs from the later provider that can
+        # change COMMON's binding. Do not collapse their identities or sort
+        # archive members after all regular files.
+        cases=[]
+        for first,last in [('weak','init'),('bss','init'),('init','weak'),('init','bss'),('init','second')]:
+            for inputs in [[common,libs[first],libs[last]], [libs[first],common,libs[last]],
+                           [libs[first],libs[last],common], [common,libs[first],libs[last],weak],
+                           [libs[first],libs[last],common,weak], [libs[first],weak,libs[last],common]]:
+                cases.append((inputs,[]))
+        cases += [([libs['weak'],common],[]),([common,libs['weak']],[]),
+                  ([libs['init'],common,weak],['--as-needed']),
+                  ([common,libs['init'],weak],['--as-needed']),
+                  ([weak,libs['init'],common],['--as-needed']),
+                  ([common,libs['weak'],libs['bss']],['--as-needed'])]
+        archive=self.root/'context-weak.a';self.checked(['ar','rcs',archive,weak])
+        demand=self.obj('context-demand','.data\n.quad X\n')
+        late=[libs['init'],'--start-group',archive,common,demand,'--end-group']
+        cases += [(late,[]),(late,['--as-needed']),(late,['-u','X']),
+                  ([libs['init'],'--whole-archive',archive,'--no-whole-archive',common],[])]
+        for inputs,options in cases:
+            objects=[*inputs,start]
+            oracle,reference=self.link('bald',objects,[*flags,*options],reference=True,output='context-reference')
+            self.assertEqual(oracle.returncode,0,(inputs,options,oracle.stderr))
+            expected=self.tool([reference]).returncode;providers=needed(reference)
+            result,path=self.link('bald',objects,[*flags,*options],warm=True)
+            self.assertEqual(result.returncode,0,(inputs,options,result.stderr))
+            self.assertEqual((self.tool([path]).returncode,needed(path)),(expected,providers),(inputs,options))
+            retained,path=self.link('bald',objects,[*flags,*options],warm=True)
+            self.assertEqual(retained.returncode,0,retained.stderr)
+            self.assertEqual((self.tool([path]).returncode,needed(path)),(expected,providers))
+            fresh,cold=self.link('bald',objects,[*flags,*options,'--incremental'],output='context-fresh')
+            self.assertEqual(fresh.returncode,0,fresh.stderr)
+            self.assertEqual(path.read_bytes(),cold.read_bytes())
+        # LLD deliberately keeps the regular COMMON despite initialized DSOs.
+        for reference in [False,True]:
+            result,path=self.link('ld.lld',[libs['init'],common,weak,start],flags,reference=reference)
+            self.assertEqual(result.returncode,0,result.stderr)
+            self.assertEqual(self.tool([path]).returncode,0)
+
     def test_f526_only_debug_or_explicit_sections_use_lld_tombstones(self):
         source=('.text\n.globl _start\n_start:call one\ncall two\nret\n'
                 '.section .text.one,"ax",@progbits\none:ret\n'

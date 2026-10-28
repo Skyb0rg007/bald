@@ -72,6 +72,7 @@ pub struct ResolutionRequest<'a, 'link> {
     pub force_undefined: &'a [bald_script_name::Name],
     pub file_indices: &'a [usize],
     pub dso_indices: &'a [usize],
+    pub native_arrivals: Option<&'a [u32]>,
     pub merge_pipeline: Option<&'a bald_layout_bin_merge_scan::MergePipeline<'link>>,
     pub bin_options: bald_layout_bin_core::BinOptions<'a>,
     pub phase1: bald_resolve_shards::Phase1<'link>,
@@ -117,6 +118,7 @@ pub fn run<'link>(
         force_undefined,
         file_indices,
         dso_indices,
+        native_arrivals,
         merge_pipeline,
         bin_options,
         phase1,
@@ -212,7 +214,7 @@ pub fn run<'link>(
                     &mut result,
                     dsos,
                     files,
-                    (file_indices, dso_indices),
+                    (file_indices, dso_indices, native_arrivals),
                     resolve.symbols.ld_lld,
                 )?;
             }
