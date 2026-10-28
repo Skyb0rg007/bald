@@ -25,3 +25,13 @@ pub fn empty_section(name: &[u8], flags: u64, sh_type: u32) -> OutputSection {
         script_input_policy: bald_output_section_bits::ScriptInputPolicy::NONE,
     }
 }
+
+/// GNU orphan outputs retain allocation, exclusion and payload-kind identity.
+#[inline(always)]
+pub fn compatibility(flags: u64, sh_type: u32) -> u8 {
+    use bald_elf_types::{SHF_ALLOC, SHF_EXCLUDE, SHT_NOBITS, SHT_NOTE};
+    u8::from(sh_type == SHT_NOTE)
+        | (u8::from(sh_type == SHT_NOBITS) << 1)
+        | (u8::from(flags & SHF_ALLOC != 0) << 2)
+        | (u8::from(flags & SHF_EXCLUDE != 0) << 3)
+}

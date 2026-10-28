@@ -23,10 +23,7 @@ use bald_script_sections::Place;
 use rayon::prelude::*;
 use rustc_hash::FxHashMap;
 
-/// Files almost always contribute to fewer than this many output names, where
-/// pointer-first linear lookup is cheaper than allocating a table. Exotic
-/// objects with thousands of orphan/custom sections must not turn the two
-/// per-file classification passes into quadratic name walks, however.
+/// Bound linear name searches before switching to hashed lookup.
 const HASHED_NAME_LOOKUP_THRESHOLD: usize = 32;
 /// A zero-length ARM code section contributes no EHABI coverage.
 #[inline(always)]
@@ -423,6 +420,7 @@ fn prepass_file_impl<'link, const COMMON: bool>(
         if placed == Some(Place::Discard) {
             continue;
         }
+        check_mbind(obj, shndx, naming.lld)?;
         let claimed = matches!(placed, Some(bald_script_sections::Place::Into { .. }));
         // Under a replacing script, an orphan keeps its own name, which the
         // merge pipeline's built-in names would not: it is placed whole, as
@@ -557,7 +555,7 @@ pub fn pack_file<'link>(
     });
     let mut merge_n = 0usize;
     let mut special_n = 0usize;
-    let mut chunk_lookup = ChunkLookup::default();
+    let mut chunk_lookup = ChunkLookup::new(naming.lld);
     let ahead_on = prefetch_ahead();
     for (position, (shndx, p)) in active.iter().enumerate() {
         if ahead_on && let Some(ahead) = active.section_at(position + 8) {
@@ -743,7 +741,7 @@ fn classify_file_impl<'link, const COMMON: bool>(
     let mut priority_secs: Vec<SectionId> = Vec::new();
     let mut link_order_secs: Vec<SectionId> = Vec::new();
     let mut warning_secs: Vec<(SectionId, LinkWarning<'link>)> = Vec::new();
-    let mut chunk_lookup = ChunkLookup::default();
+    let mut chunk_lookup = ChunkLookup::new(naming.lld);
     for (shndx, shdr) in obj.sections.iter().enumerate() {
         if name_irrelevant_type(shdr.sh_type) || empty_arm_exidx(obj, shndx) {
             continue;
@@ -773,6 +771,7 @@ fn classify_file_impl<'link, const COMMON: bool>(
         if placed == Some(Place::Discard) {
             continue;
         }
+        check_mbind(obj, shndx, naming.lld)?;
         let claimed = matches!(placed, Some(bald_script_sections::Place::Into { .. }));
         if !claimed
             && !naming.replacing_script
@@ -867,7 +866,7 @@ fn pack_section<'link>(
             align
         );
     }
-    let ci = match lookup.find(chunks, name, rank, shdr.sh_type) {
+    let ci = match lookup.find(chunks, name, rank, shdr.sh_type, shdr.sh_flags) {
         Some(ci) => ci,
         None => {
             let ci = chunks.push(Chunk {
@@ -920,6 +919,19 @@ fn pack_section<'link>(
         .checked_add(advance)
         .context("input section size overflows u64")?;
     Ok(class)
+}
+
+/// Do not silently erase NUMA placement requirements from GNU inputs.
+#[inline]
+pub fn check_mbind(obj: &ObjectFile<'_>, index: usize, lld: bool) -> Result<()> {
+    if !lld && obj.sections[index].sh_flags & 0x0100_0000 != 0 {
+        anyhow::bail!(
+            "{}: section {}: SHF_GNU_MBIND NUMA placement is not implemented",
+            obj.name,
+            String::from_utf8_lossy(obj.section_name(&obj.sections[index]))
+        );
+    }
+    Ok(())
 }
 
 #[cfg(test)]

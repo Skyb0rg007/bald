@@ -140,7 +140,7 @@ pub(super) fn bin<'link>(
             let places = storage
                 .with_arena(|arena| arena.slice_zeroed::<(OutputSectionId, u64)>(chunks.len()));
             for (ci, c) in chunks.iter().enumerate() {
-                let key = c.name_type_key();
+                let key = c.name_type_key(opts.mode.lld());
                 let slot =
                     key.0.wrapping_mul(0x9E37_79B9_7F4A_7C15) >> (usize::BITS - SEC_CACHE_BITS);
                 let e = &mut sec_cache[slot];

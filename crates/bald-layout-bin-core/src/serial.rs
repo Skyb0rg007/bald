@@ -140,6 +140,7 @@ pub(super) fn bin<'link, const COMMON: bool>(
             if script_place == Some(bald_script_sections::Place::Discard) {
                 continue;
             }
+            bald_layout_bin_classify::check_mbind(obj, shndx, opts.mode.lld())?;
             // A section a script explicitly routed is placed where the
             // script put it, whole: the dedup machinery names output
             // sections for itself, deep inside a parallel scan that never

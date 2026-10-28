@@ -96,10 +96,15 @@ pub struct Chunk<'link> {
 
 impl Chunk<'_> {
     /// Pointer cache identity distinguishes NOTE records from ordinary bytes.
-    pub fn name_type_key(&self) -> (usize, usize) {
+    pub fn name_type_key(&self, lld: bool) -> (usize, usize) {
+        let class = if lld {
+            u8::from(self.sh_type == bald_elf_types::SHT_NOTE)
+        } else {
+            bald_layout_section_init::compatibility(self.first_flags, self.sh_type)
+        };
         (
             self.name.as_ptr() as usize,
-            (self.name.len() << 1) | usize::from(self.sh_type == bald_elf_types::SHT_NOTE),
+            (self.name.len() << 4) | usize::from(class),
         )
     }
 }

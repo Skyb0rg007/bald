@@ -3991,6 +3991,7 @@ dependencies = [
  "bald-elf-types",
  "bald-id",
  "bald-layout-bin-script",
+ "bald-layout-section-init",
  "bald-parallel-write",
  "bald-script-sections",
  "bytemuck",
@@ -5273,6 +5274,7 @@ name = "bald-layout-section-init"
 version = "1.0.0"
 dependencies = [
  "bald-address-domains",
+ "bald-elf-types",
  "bald-layout-merge-types",
  "bald-output-section-bits",
 ]

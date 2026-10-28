@@ -1,12 +1,12 @@
 //! Linker-script replay and rebuilt EH-frame data structures.
 
 use bald_elf_types::{
-    SHF_ALLOC, SHF_EXECINSTR, SHF_GROUP, SHF_TLS, SHF_WRITE, SHT_FINI_ARRAY, SHT_INIT_ARRAY,
-    SHT_NOTE, SHT_PREINIT_ARRAY, SHT_PROGBITS,
+    SHF_ALLOC, SHF_EXCLUDE, SHF_EXECINSTR, SHF_GROUP, SHF_TLS, SHF_WRITE, SHT_FINI_ARRAY,
+    SHT_INIT_ARRAY, SHT_NOTE, SHT_PREINIT_ARRAY, SHT_PROGBITS,
 };
 use bald_input_types::InputSectionId;
 use bald_layout_merge_types::{OutputSection, OutputSectionId};
-use bald_layout_section_init::empty_section;
+use bald_layout_section_init::{compatibility, empty_section};
 use bald_script_expr::{AssignId, DataCommandId};
 use rustc_hash::FxHashMap;
 
@@ -452,7 +452,7 @@ impl OutSecs {
     pub fn add_unique(&mut self, name: &[u8], flags: u64, sh_type: u32) -> OutputSectionId {
         self.secs.push(empty_section(
             name,
-            flags & (SHF_ALLOC | SHF_WRITE | SHF_EXECINSTR | SHF_TLS | SHF_GROUP),
+            flags & (SHF_ALLOC | SHF_WRITE | SHF_EXECINSTR | SHF_TLS | SHF_EXCLUDE | SHF_GROUP),
             sh_type,
         ));
         OutputSectionId::from_usize_unchecked(self.secs.len() - 1)
@@ -481,15 +481,15 @@ impl OutSecs {
         sh_type: u32,
         lld: bool,
     ) -> OutputSectionId {
-        // The three arrays are typed by their name, not by what fell into
-        // them: a legacy `.ctors` folded into `.init_array` is PROGBITS, and
-        // leaving the output section that way would misdescribe a table the
-        // runtime walks. bfd does the same.
+        // Legacy .ctors folded into .init_array inherit its array type.
         let sh_type = array_type(name, sh_type);
         // Ordinary tables favor read-only hits; wide tables amortize entries.
         if self.by_name.len() < 256
             && let Some(&index) = self.by_name.get(name)
             && (self.secs[index].sh_type == SHT_NOTE) == (sh_type == SHT_NOTE)
+            && (lld
+                || compatibility(self.secs[index].flags, self.secs[index].sh_type)
+                    == compatibility(flags, sh_type))
         {
             return index;
         }
@@ -499,29 +499,31 @@ impl OutSecs {
                 let index = OutputSectionId::from_usize_unchecked(self.secs.len());
                 self.secs.push(empty_section(
                     name,
-                    flags & (SHF_ALLOC | SHF_WRITE | SHF_EXECINSTR | SHF_TLS),
+                    flags & (SHF_ALLOC | SHF_WRITE | SHF_EXECINSTR | SHF_TLS | SHF_EXCLUDE),
                     sh_type,
                 ));
                 entry.insert(index);
                 return index;
             }
         };
+        if !lld
+            && compatibility(self.secs[index].flags, self.secs[index].sh_type)
+                != compatibility(flags, sh_type)
+        {
+            return self.orphan_class(name, flags, sh_type);
+        }
         if (self.secs[index].sh_type == SHT_NOTE) != (sh_type == SHT_NOTE) {
-            if !lld {
-                return self.note_class(name, flags, sh_type);
-            }
             self.secs[index].sh_type = SHT_PROGBITS;
         }
         index
     }
 
-    /// GNU keeps orphan note payloads apart from ordinary bytes of the same
-    /// name. Preserve the first name binding used by script expressions.
+    /// Keep the primary name binding for script expressions when classes differ.
     #[cold]
-    fn note_class(&mut self, name: &[u8], flags: u64, sh_type: u32) -> OutputSectionId {
+    fn orphan_class(&mut self, name: &[u8], flags: u64, sh_type: u32) -> OutputSectionId {
         if let Some(index) = self.secs.iter().position(|section| {
             section.name.as_ref() == name
-                && (section.sh_type == SHT_NOTE) == (sh_type == SHT_NOTE)
+                && compatibility(section.flags, section.sh_type) == compatibility(flags, sh_type)
                 && section.script_command.is_none()
         }) {
             return OutputSectionId::from_usize_unchecked(index);
