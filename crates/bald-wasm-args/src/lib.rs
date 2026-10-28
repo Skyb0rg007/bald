@@ -1,5 +1,6 @@
 #![forbid(unsafe_code)]
 use anyhow::{Context, Result, bail, ensure};
+use bald_error::implementation::message;
 use bald_wasm_binary::build_id;
 use bald_wasm_options::Options;
 use std::path::PathBuf;
@@ -324,7 +325,9 @@ pub fn parse(
                     | "--why-extract"
                     | "--thinlto-jobs"
             );
-            ensure!(!joined_only || inline.is_some(), "unknown argument: {arg}");
+            if joined_only && inline.is_none() {
+                return Err(message(format!("unknown argument: {arg}")));
+            }
             inline
                 .or_else(|| args.next())
                 .with_context(|| format!("missing value for {key}"))

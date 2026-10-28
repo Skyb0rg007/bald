@@ -1,5 +1,6 @@
 //! Per-pass facts the script walker derives without per-section state.
 use bald_elf_types::SHF_ALLOC;
+use bald_error::implementation::literal;
 use bald_layout_merge_types::OutputSection;
 use bald_layout_script_state::RelroBounds;
 use bald_script_symbol_types::snapshots::Overlay;
@@ -96,14 +97,14 @@ pub fn absent_header(
     }
     let rounded = alignment.checked_next_power_of_two();
     if lld && !alignment.is_power_of_two() {
-        anyhow::bail!("alignment must be power of 2");
+        return Err(literal("alignment must be power of 2"));
     }
     let address = match rounded {
         Some(alignment) => address
             .checked_next_multiple_of(alignment)
-            .ok_or_else(|| anyhow::anyhow!("section alignment exceeds the address space"))?,
+            .ok_or_else(|| literal("section alignment exceeds the address space"))?,
         None if !lld => address,
-        None => anyhow::bail!("alignment must be power of 2"),
+        None => return Err(literal("alignment must be power of 2")),
     };
     if lld && let Some(expression) = &output.at {
         let mut symbols = Vec::new();

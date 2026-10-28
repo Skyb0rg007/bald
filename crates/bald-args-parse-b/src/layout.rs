@@ -3,6 +3,7 @@ use super::{
     OptimizationState, Result, bail, parse_hash_style, parse_section_address, parse_section_start,
     parse_unresolved, read_remap_file,
 };
+use bald_error::implementation::literal;
 pub(super) struct State<'state> {
     pub common: &'state mut CommonState,
     pub diagnostics: &'state mut DiagnosticsState,
@@ -57,7 +58,7 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
                     .0
                     .is_some_and(|n| n != 0)
             {
-                bail!("--hash-size needs a numeric argument");
+                return Err(literal("--hash-size needs a numeric argument"));
             }
         }
         "--max-cache-size" => {

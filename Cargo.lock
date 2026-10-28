@@ -436,6 +436,7 @@ dependencies = [
  "bald-args-values",
  "bald-driver-options",
  "bald-elf-types",
+ "bald-error",
  "bald-layout-control",
 ]
 
@@ -461,6 +462,7 @@ dependencies = [
  "bald-call-graph-types",
  "bald-chroot",
  "bald-driver-options",
+ "bald-error",
  "bald-temporal-profile",
 ]
 
@@ -14622,6 +14624,7 @@ dependencies = [
  "bald-args-diagnostics",
  "bald-args-gnu-defaults",
  "bald-args-spelling",
+ "bald-error",
  "bald-lld-lto-options",
  "bald-native-argv",
  "bald-wasm-binary",

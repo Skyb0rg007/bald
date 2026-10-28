@@ -4,6 +4,7 @@ use super::{
 };
 use anyhow::Context as _;
 use bald_call_graph_types::CallGraphProfileSort;
+use bald_error::implementation::literal;
 pub(super) struct State<'state> {
     pub common: &'state mut CommonState,
     pub diagnostics: &'state mut DiagnosticsState,
@@ -140,7 +141,7 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
                     .0
                     .is_some_and(|n| n != 0)
             {
-                bail!("--hash-size needs a numeric argument");
+                return Err(literal("--hash-size needs a numeric argument"));
             }
         }
         "--oformat" => {
