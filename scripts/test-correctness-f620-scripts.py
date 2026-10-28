@@ -3,7 +3,7 @@
 from pathlib import Path
 import sys
 import unittest
-from correctness_completion_support import Audit, elf
+from correctness_completion_support import Audit, elf, elf_object, elf_symbols
 
 class Scripts(Audit):
     def script(self, text):
@@ -29,6 +29,27 @@ class Scripts(Audit):
             for body in ['. += 0x10;', '. = ALIGN(0x1000);', 'marker = .; . += 8;']:
                 script=self.script('SECTIONS { . = 0x400000; '+previous+' : { *('+previous+') } .gap : { '+body+' } /DISCARD/ : { *(.text .data .bss .rodata .k .foo .data.rel.ro) } }')
                 self.facts(obj,script,names=[previous,'.gap'])
+    def test_F620_inputless_info_does_not_change_following_body_flags_or_owner(self):
+        obj=self.root/'flags.o'
+        elf_object(obj,[{'name':name,'data':b'\x01','flags':flags,'type':1,'align':1}
+                        for name,flags in [('.text',6),('.rw',3),('.nonalloc',0)]])
+        for previous,expected in [('.text',2),('.rw',3),('.nonalloc',0)]:
+            for info_inputs in [False,True]:
+                for body in ['BYTE(7);','. += 1;']:
+                    for partial in [False,True]:
+                        script=self.script('SECTIONS { . = 0x400000; .previous : { *('+previous+') } '
+                              '.info (INFO) : { '+('*(.rw)' if info_inputs else 'BYTE(1);')+' } '
+                              '.tail 0x402000 : { '+body+' } tail_end = .; '
+                              '/DISCARD/ : { *(.text .rw .nonalloc) } }')
+                        facts=[]
+                        for reference in [True,False]:
+                            p,out=self.link('ld.lld',[obj],['-T',script,*(['-r'] if partial else [])],reference=reference)
+                            self.assertEqual(p.returncode,0,p.stderr)
+                            image=elf(out);section=image['sections']['.tail'][0]
+                            self.assertEqual(section[2],1 if info_inputs and previous!='.rw' else expected)
+                            facts.append((tuple(section[n] for n in [1,2,3,5]),elf_symbols(image)['tail_end'][:2]))
+                        self.assertEqual(*facts,(previous,info_inputs,body,partial))
+
     def test_F621_empty_expression_sections_remain_effective(self):
         obj=self.obj_sections()
         for expression in ['', 'ADDR(.e)', 'LOADADDR(.e)', 'SIZEOF(.e)', 'ALIGNOF(.e)']:

@@ -952,7 +952,7 @@ pub fn lld_empty_header(
         .iter()
         .filter(|section| {
             section.script_index().is_some_and(|index| index < command)
-                && (section.inputs.any() || section.size != 0)
+                && (section.inputs.any() || section.backend_metadata.produced())
         })
         .max_by_key(|section| section.script_index())
         .map_or(SHF_ALLOC, |section| section.flags & (SHF_ALLOC | SHF_WRITE));
