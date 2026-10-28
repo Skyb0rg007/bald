@@ -16,7 +16,7 @@ use bald_layout_types::OutputRelocationPlan;
 /// by a local symbol: those keep their headers (and section symbols) even
 /// when empty, as GNU ld keeps an empty `.tm_clone_table`.
 pub fn plan_sections(
-    enabled: bool,
+    (enabled, lld): (bool, bool),
     arch: Arch,
     files: &[FileRef],
     placements: &[&mut [Placement]],
@@ -56,6 +56,9 @@ pub fn plan_sections(
             // representative's bytes a second time; lld drops them.
             let input = InputSectionId::from_usize_unchecked(fi, shndx);
             if noload.contains(&output_section) || folded.contains(&input) {
+                continue;
+            }
+            if lld && arch.is_arm() && obj.sections[shndx].sh_type == 0x7000_0001 {
                 continue;
             }
             let relas = obj.relas_for(shndx)?;

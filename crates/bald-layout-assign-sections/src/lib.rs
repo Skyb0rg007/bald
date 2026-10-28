@@ -513,7 +513,7 @@ pub fn prepare<'link>(
         got_sec,
     } = shape;
     let (emit_reloc_secs, named) = bald_layout_emit_relocs::plan_sections(
-        opts.emit_relocs,
+        (opts.emit_relocs, opts.lld),
         arch,
         files,
         &placements,
