@@ -5,7 +5,7 @@ use bald_env::CacheMode;
 use bald_input_cache_format::Key;
 use bald_input_cache_notes::DecodedCacheNotes;
 use bald_input_cache_state::{
-    CacheHandles, finish_recording, note_input, open_for_output, veto_null,
+    CacheHandles, args_identity, finish_recording, note_input, open_for_output, veto_null,
 };
 use bald_input_cache_store::{
     ParsedFileRecord, disown_output_best_effort, finalize_output_best_effort, persist_best_effort,
@@ -55,6 +55,16 @@ impl Links {
         run(CacheHandles::new(session.as_ref()))
     }
 
+    fn argument_hash(&self) -> u64 {
+        self.link(|handles| {
+            let hash = args_identity(handles.recorder().read())
+                .unwrap()
+                .args_hash();
+            assert_ne!(hash, 0);
+            hash
+        })
+    }
+
     /// A full link that read `lib.a` at `mtime_ns` and parsed `object`.
     fn full(&self, mtime_ns: u64, object: Option<ParsedFileRecord<'static>>, veto: bool) {
         self.link(|handles| {
@@ -95,26 +105,26 @@ impl Drop for Links {
 fn a_cache_never_vouches_for_inputs_a_full_link_read_differently() {
     let links = Links::new("cache-notes");
     links.full(10, Some(parsed(3, false)), false);
-    assert_eq!(links.stored(), (7, 10));
+    assert_eq!(links.stored(), (links.argument_hash(), 10));
     // Only the archive moved: the object's parse tables hit. Kept, the
     // old note would prove a later link reading the old archive again
     // reusable, though the output is built from the new one.
     links.full(20, Some(parsed(3, true)), false);
-    assert_eq!(links.stored(), (7, 20));
+    assert_eq!(links.stored(), (links.argument_hash(), 20));
     // A vetoed link with nothing worth storing.
     links.full(30, None, true);
     assert_eq!(links.stored().0, 0);
     // The former predictable temporary name may be an unrelated directory.
     // Exclusive scratch creation must leave it alone and record fresh notes.
     links.full(20, Some(parsed(3, true)), false);
-    assert_eq!(links.stored(), (7, 20));
+    assert_eq!(links.stored(), (links.argument_hash(), 20));
     let temporary = links
         .0
         .join(format!("cache/out.bald-cache.tmp.{}", std::process::id()));
     std::fs::create_dir(&temporary).unwrap();
     links.full(40, Some(parsed(3, true)), false);
     std::fs::remove_dir(&temporary).unwrap();
-    assert_eq!(links.stored(), (7, 40));
+    assert_eq!(links.stored(), (links.argument_hash(), 40));
 }
 
 /// A link whose recording cannot be finished stores no rewrite either: the
@@ -124,7 +134,7 @@ fn a_cache_never_vouches_for_inputs_a_full_link_read_differently() {
 fn a_cache_never_vouches_for_an_output_whose_recording_failed() {
     let links = Links::new("cache-unfinished");
     links.full(10, Some(parsed(3, false)), false);
-    assert_eq!(links.stored(), (7, 10));
+    assert_eq!(links.stored(), (links.argument_hash(), 10));
     links.link(|handles| {
         let time = NoteTime {
             mtime_ns: 20,
@@ -506,5 +516,5 @@ fn explicit_disown_requires_the_loaded_file_and_clears_both_keys() {
         std::fs::remove_file(path).unwrap();
         std::fs::rename(moved, path).unwrap();
     });
-    assert_eq!(links.stored().0, 7);
+    assert_eq!(links.stored().0, links.argument_hash());
 }
