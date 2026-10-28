@@ -1,6 +1,6 @@
 //! Cold validation and explicit symbol retention for relocatable ELF output.
 #![forbid(clippy::pub_use)]
-use anyhow::{Context, Result, bail};
+use anyhow::{Result, bail};
 use bald_input_types::{FileRef, InputSectionId};
 use bald_layout_bin_types::Bin;
 use bald_layout_placement::{DROPPED, Deletions};
