@@ -45,7 +45,18 @@ pub fn configure(
             "AUTH RELR exceeds the RELA source table"
         );
         outputs.secs[rela].size -= removed;
+        if outputs.secs[rela].size == 0 {
+            dynamic.layout.rela_dyn_sec = None;
+        }
+        if dynamic.layout.android_reloc_count != 0 {
+            dynamic.layout.android_reloc_count = dynamic
+                .layout
+                .android_reloc_count
+                .checked_sub(hints.packed)
+                .context("AUTH RELR exceeds packed relocation count")?;
+        }
         let section = outputs.get_sec(NAME, SHF_ALLOC, SHT_AARCH64_AUTH_RELR);
+        outputs.secs[section].sh_type = SHT_AARCH64_AUTH_RELR;
         outputs.secs[section].size = hints.bytes;
         outputs.secs[section].set_generated_alignment(8);
         state.section = Some(section);

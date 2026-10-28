@@ -4413,6 +4413,7 @@ name = "bald-layout-bin-names"
 version = "1.0.0"
 dependencies = [
  "anyhow",
+ "bald-aarch64-pauth",
  "bald-elf-abi",
  "bald-elf-types",
  "bald-input-origin",
