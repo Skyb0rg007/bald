@@ -334,12 +334,28 @@ fn materialize_owned<'link>(
 /// COMMON remains a writable input for ONLY_IF tests even when its symbols
 /// lose to strong definitions. Each input's file selector still applies;
 /// section flag filters see GNU's zero COMMON flags.
-pub fn constrained_inputs(script: &Sections, files: &[FileRef]) -> Vec<(bool, Vec<u32>)> {
+pub fn constrained_inputs(
+    script: &Sections,
+    files: &[FileRef],
+    live: Option<&Resolution>,
+) -> Vec<(bool, Vec<u32>)> {
+    if live.is_some_and(|resolution| !resolution.has_common) {
+        return Vec::new();
+    }
+    let live_files = live.map(|resolution| {
+        let mut mask = vec![false; files.len()];
+        for owner in owners(files, resolution).into_values() {
+            mask[owner.file.index()] = true;
+        }
+        mask
+    });
     let mut met = Vec::new();
-    for file in files
-        .iter()
-        .filter(|file| file.symbols.iter().any(|symbol| symbol.is_common()))
-    {
+    for (_, file) in files.iter().enumerate().filter(|(index, file)| {
+        live_files.as_ref().map_or_else(
+            || file.symbols.iter().any(|symbol| symbol.is_common()),
+            |mask| mask[*index],
+        )
+    }) {
         let mut descriptions = Vec::new();
         for (index, command) in script.commands().iter().enumerate() {
             match command {

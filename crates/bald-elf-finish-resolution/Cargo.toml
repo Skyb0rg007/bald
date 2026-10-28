@@ -9,6 +9,8 @@ edition.workspace = true
 
 [dependencies]
 bald-elf-reserved-symbols = { path = "../bald-elf-reserved-symbols" }
+bald-gc-state = { path = "../bald-gc-state" }
+bald-elf-script-constraints = { path = "../bald-elf-script-constraints" }
 bald-script-gc-roots = { path = "../bald-script-gc-roots" }
 bald-script-name = { path = "../bald-script-name" }
 bald-resolve-dso-commons = { path = "../bald-resolve-dso-commons" }

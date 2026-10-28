@@ -286,16 +286,8 @@ impl ResolveMid<'_> {
     /// Phase-2 lookup by name (shard-local probe). Section definitions are
     /// final; anything else may still be refined by the finish tail.
     pub fn lookup_def(&self, name: &[u8]) -> Option<&Definition> {
-        let h = name_hash(name);
-        let c = name_confirm(self.name_hash_keys, name);
-        let s = shard_of_hash(h);
-        self.shard_out[s]
-            .map
-            .find(c, |entry| entry.matches(c, name.len()))
-            .map(|entry| {
-                &self.shard_out[s].globals[ShardGlobalId::from_u32(entry.global_index()).index()]
-                    .def
-            })
+        bald_resolve_shard_state::lookup_global(self.name_hash_keys, &self.shard_out, name)
+            .map(|g| &g.def)
     }
 }
 

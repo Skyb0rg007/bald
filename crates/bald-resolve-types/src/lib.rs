@@ -373,11 +373,14 @@ pub fn visibility_name(visibility: u8) -> &'static str {
 }
 
 /// Original binding and visibility of a symbol assigned in a rejected body.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Default)]
 pub struct RejectedSymbol {
     pub original: Option<Definition>,
     pub hidden: bool,
+    pub original_rank: u8,
+    pub original_visibility: u8,
 }
+const _: [(); 32] = [(); std::mem::size_of::<RejectedSymbol>()];
 
 /// Zero or one boxed table, carried in a Vec to preserve the resolution record width.
 /// Ordinary links allocate nothing; populated scripts retain constant-time lookup.

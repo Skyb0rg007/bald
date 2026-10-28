@@ -388,8 +388,7 @@ pub struct Sections {
     file_sensitive: bool,
     /// `-Ttext=`, `-Ttext-segment=` and the like.
     overrides: AddressOverrides,
-    #[expect(clippy::box_collection)]
-    dropped: std::sync::OnceLock<Box<Vec<bool>>>,
+    dropped: std::sync::OnceLock<Box<bald_script_clause_policy::constraints::Decision>>,
     linker_file: std::sync::OnceLock<Box<bald_input_origin::OwnedSource>>,
     pub lazy_warnings: bald_script_decls::LazyWarnings,
 }
@@ -567,7 +566,7 @@ impl Sections {
             // section answers for itself.
             if let Some(os) = os
                 && match dropped {
-                    Some(dropped) => dropped[at.cmd_index],
+                    Some(dropped) => dropped.dropped[at.cmd_index],
                     None => os.only_if_write.is_some_and(|w| w != writable),
                 }
             {
@@ -653,33 +652,29 @@ impl Sections {
     /// constrained description, whether it is writable and the answer of
     /// [`Self::constrained_matches`].
     pub fn decide_constraints(&self, met: &[(bool, Vec<u32>)]) {
-        let mut dropped = vec![false; self.commands.len()];
-        for (index, command) in self.commands.iter().enumerate() {
-            let Command::Output(os) = command else {
-                continue;
-            };
-            let Some(want_write) = os.only_if_write else {
-                continue;
-            };
-            // An input counts if every constrained description before this
-            // one that could have taken it was dropped.
-            let any_writable = met.iter().any(|(writable, descriptions)| {
-                *writable
-                    && descriptions
-                        .iter()
-                        .take_while(|&&d| d as usize != index)
-                        .all(|&d| dropped[d as usize])
-                    && descriptions.contains(&(index as u32))
-            });
-            dropped[index] = any_writable != want_write;
-        }
-        let _ = self.dropped.set(Box::new(dropped));
+        self.decide_in(met, false);
+    }
+    pub fn decide_live_constraints(&self, met: &[(bool, Vec<u32>)]) {
+        self.decide_in(met, true);
+    }
+    fn decide_in(&self, met: &[(bool, Vec<u32>)], after_gc: bool) {
+        let wanted = self.commands.iter().map(|command| match command {
+            Command::Output(output) => output.only_if_write,
+            Command::Assign(_) | Command::Discard(_) | Command::Assert(..) => None,
+        });
+        let decision = bald_script_clause_policy::constraints::decide(wanted, met, after_gc);
+        let _ = self.dropped.set(Box::new(decision));
+    }
+    pub fn constraints_after_gc(&self) -> bool {
+        self.dropped.get().is_some_and(|d| d.after_gc)
     }
     /// Whether the link dropped this command, an `ONLY_IF_RO`/`ONLY_IF_RW`
     /// description whose inputs did not qualify: ld then acts as though
     /// the script never had it.
     pub fn dropped(&self, command: usize) -> bool {
-        self.dropped.get().is_some_and(|dropped| dropped[command])
+        self.dropped
+            .get()
+            .is_some_and(|decision| decision.dropped[command])
     }
     /// The addresses the command line imposes on the layout.
     pub fn overrides(&self) -> &AddressOverrides {
@@ -766,7 +761,7 @@ impl Sections {
     pub fn has_dropped(&self) -> bool {
         self.dropped
             .get()
-            .is_some_and(|commands| commands.iter().any(|&dropped| dropped))
+            .is_some_and(|commands| commands.dropped.iter().any(|&dropped| dropped))
     }
     /// Nondot assignments at every level in document order.
     fn symbol_assignments(&self) -> impl Iterator<Item = &Assign> + Clone {

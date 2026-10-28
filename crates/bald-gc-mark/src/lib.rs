@@ -3,7 +3,6 @@ use bald_elf_types::{SHF_ALLOC, SHF_LINK_ORDER, STT_OBJECT};
 use bald_gc_edges::{GcEdge, GcEdgeTarget, GcFileEdges};
 use bald_gc_pre::{GcPre, dense_idx, script_keep_roots};
 use bald_gc_start_stop::StartStop;
-use bald_gc_state::{Live, merge_roots_from_pre, sweep_pre};
 use bald_input_storage::LinkStorage;
 use bald_input_types::{FileId, FileRef, GlobalId, InputSectionId, SectionId, SymbolId};
 use bald_layout_merge_types::MergeRoot;
@@ -11,6 +10,8 @@ use bald_parallel_write::prefetch_read;
 use bald_resolve_types::{Definition, Resolution};
 use rayon::prelude::*;
 use std::sync::atomic::{AtomicU64, Ordering};
+
+use bald_gc_state::{Live, definition_section, group_ring, merge_roots_from_pre, sweep_pre};
 /// One .eh_frame FDE's conditional edge: a live function keeps its LSDA
 /// (and what the LSDA references) alive, but never the reverse.
 struct Fde {
@@ -437,34 +438,6 @@ where
     }
 }
 
-/// A COMDAT group lives or dies as a unit, as in GNU ld and lld: each
-/// member's slot names the next member, round the group, so marking one
-/// marks them all. Empty for a file without groups; `u32::MAX` outside one.
-fn group_ring(obj: &FileRef) -> Vec<u32> {
-    if obj.comdat_groups.is_empty() {
-        return Vec::new();
-    }
-    let mut next = vec![u32::MAX; obj.sections.len()];
-    for group in obj.comdat_groups {
-        let members = group.members;
-        for (index, member) in members.iter().enumerate() {
-            if let Some(slot) = next.get_mut(member.index()) {
-                *slot = members[(index + 1) % members.len()].get();
-            }
-        }
-    }
-    next
-}
-
-fn definition_section(files: &[FileRef], def: Definition) -> Option<InputSectionId> {
-    let Definition::Section(r) = def else {
-        return None;
-    };
-    files[r.file.index()]
-        .sym_real_section(r.sym.index())
-        .map(|section| InputSectionId::new(r.file, section))
-}
-
 /// Stage 1 of the staged gc, between resolve's phase 2 and its merge:
 /// build the packed symbol->section target table from the phase-2 view
 /// (object-file section definitions are final there), then mark the entry.
@@ -756,6 +729,19 @@ pub fn collect_after_resolve<'link>(
     inputs: GcInputs<'_, 'link>,
     lld: bool,
 ) -> Option<Vec<MergeRoot>> {
+    if lld && !inputs.resolution.rejected_symbols.is_empty() {
+        collect_resolved::<true>(storage, pre, inputs, lld)
+    } else {
+        collect_resolved::<false>(storage, pre, inputs, lld)
+    }
+}
+
+fn collect_resolved<'link, const CONDITIONAL: bool>(
+    storage: &'link LinkStorage,
+    pre: GcPre<'link>,
+    inputs: GcInputs<'_, 'link>,
+    lld: bool,
+) -> Option<Vec<MergeRoot>> {
     let files = inputs.files;
     let resolution = inputs.resolution;
     let keys = resolution.globals.len();
@@ -763,7 +749,16 @@ pub fn collect_after_resolve<'link>(
         let obj = &files[file.index()];
         let global = symbol.index().checked_sub(obj.first_global)?;
         let global_index = *resolution.file_globals.get(file.index())?.get(global)?;
-        let def = &resolution.globals.get(global_index.index())?.def;
+        let global = resolution.globals.get(global_index.index())?;
+        let def = if CONDITIONAL && matches!(global.def, Definition::LinkerDefined) {
+            resolution
+                .rejected_symbols
+                .get(&global_index)
+                .and_then(|s| s.original.as_ref())
+                .unwrap_or(&global.def)
+        } else {
+            &global.def
+        };
         Some((global_index.index(), def))
     });
     gc_drain(&mut early, files);

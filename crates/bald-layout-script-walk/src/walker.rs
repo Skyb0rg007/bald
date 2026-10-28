@@ -234,6 +234,9 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
     fn handle_command(&mut self, index: usize) -> Result<()> {
         if self.inputs.layout.sections.dropped(index) {
             let inputs = self.inputs;
+            if inputs.layout.sections.lld && inputs.layout.sections.constraints_after_gc() {
+                return Ok(());
+            }
             if let Command::Output(output) = &inputs.layout.sections.commands()[index] {
                 let before = self.dot;
                 self.dot = bald_script_rejected::walk(

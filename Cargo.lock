@@ -1694,11 +1694,13 @@ dependencies = [
  "bald-elf-driver-inputs",
  "bald-elf-reports",
  "bald-elf-reserved-symbols",
+ "bald-elf-script-constraints",
  "bald-elf-section-edits",
  "bald-elf-types",
  "bald-gc-mark",
  "bald-gc-pre",
  "bald-gc-start-stop",
+ "bald-gc-state",
  "bald-gc-why-live",
  "bald-icf",
  "bald-icf-types",
@@ -2499,6 +2501,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-elf-script-constraints"
+version = "1.0.0"
+dependencies = [
+ "bald-elf-types",
+ "bald-input-types",
+ "bald-layout-bin-names",
+ "bald-layout-common-storage",
+ "bald-rayon",
+ "bald-resolve-types",
+ "bald-script-sections",
+]
+
+[[package]]
 name = "bald-elf-section-contracts"
 version = "1.0.0"
 dependencies = [
@@ -2769,12 +2784,14 @@ dependencies = [
 name = "bald-gc-state"
 version = "1.0.0"
 dependencies = [
+ "anyhow",
  "bald-elf-types",
  "bald-gc-pre",
  "bald-input-types",
  "bald-layout-merge-types",
  "bald-parallel-write",
  "bald-rayon",
+ "bald-resolve-types",
 ]
 
 [[package]]
@@ -13673,8 +13690,10 @@ name = "bald-script-rejected"
 version = "1.0.0"
 dependencies = [
  "anyhow",
+ "bald-dynamic",
  "bald-elf-types",
  "bald-input-types",
+ "bald-resolve-shard-state",
  "bald-resolve-shards",
  "bald-resolve-types",
  "bald-script-expr",
@@ -13697,6 +13716,7 @@ dependencies = [
  "bald-input-origin",
  "bald-script-aliases",
  "bald-script-assignments",
+ "bald-script-clause-policy",
  "bald-script-decls",
  "bald-script-expr",
  "bald-script-file-match",

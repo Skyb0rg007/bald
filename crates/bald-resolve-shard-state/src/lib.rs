@@ -23,6 +23,22 @@ pub struct ShardOut<'link> {
     pub tls_candidates: Vec<u32>,
 }
 
+/// Look up the complete phase-2 symbol before script overrides.
+#[inline]
+pub fn lookup_global<'a, 'link>(
+    keys: &NameHashKeys,
+    shards: &'a [ShardOut<'link>],
+    name: &[u8],
+) -> Option<&'a Global<'link>> {
+    let hash = bald_resolve_types::name_hash(name);
+    let confirm = bald_resolve_types::name_confirm(keys, name);
+    let shard = &shards[bald_resolve_types::shard_of_hash(hash)];
+    shard
+        .map
+        .find(confirm, |entry| entry.matches(confirm, name.len()))
+        .map(|entry| &shard.globals[ShardGlobalId::from_u32(entry.global_index()).index()])
+}
+
 /// Shard-local `PositionalHistory`, recorded before global-table
 /// concatenation so an unrebased index cannot escape as a `GlobalId`.
 #[derive(Clone, Copy)]
