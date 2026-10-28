@@ -368,21 +368,30 @@ fn scan_member_impl<'link>(
             );
         }
         let rest = &shstr[name_off..];
-        let llvm_fat = rest.get(1) == Some(&b'l')
-            && (rest.starts_with(b".llvm.lto\0") || rest.starts_with(b".llvmbc\0"));
-        plain &= sh.section_type() != bald_elf_types::SHT_GROUP
-            && sh.flags() & SHF_GROUP == 0
-            && !rest.starts_with(b".gnu.linkonce.")
-            && !llvm_fat;
-        if let Some(lto_name) = rest.strip_prefix(b".gnu.lto_") {
-            lto = true;
-            // `ld -r` of several LTO objects keeps a table for each.
-            if prefer_lto_symbols
-                && (lto_name.starts_with(b".symtab\0") || lto_name.starts_with(b".symtab."))
-                && let Some(range) = sh.file_range(data.len())
-            {
-                lto_symtabs.push(&data[range]);
+        plain &= sh.section_type() != bald_elf_types::SHT_GROUP && sh.flags() & SHF_GROUP == 0;
+        // Most section names cannot name either special container. Share their
+        // discriminator with the preexisting GNU LTO check.
+        match rest.get(1) {
+            Some(b'g') => {
+                if let Some(gnu_name) = rest.strip_prefix(b".gnu.") {
+                    plain &= !gnu_name.starts_with(b"linkonce.");
+                    if let Some(lto_name) = gnu_name.strip_prefix(b"lto_") {
+                        lto = true;
+                        // `ld -r` can retain a symbol table for each LTO input.
+                        if prefer_lto_symbols
+                            && (lto_name.starts_with(b".symtab\0")
+                                || lto_name.starts_with(b".symtab."))
+                            && let Some(range) = sh.file_range(data.len())
+                        {
+                            lto_symtabs.push(&data[range]);
+                        }
+                    }
+                }
             }
+            Some(b'l') => {
+                plain &= !(rest.starts_with(b".llvm.lto\0") || rest.starts_with(b".llvmbc\0"));
+            }
+            _ => {}
         }
         if sh.section_type() == SHT_SYMTAB {
             plain &= symtab_section.is_none();
@@ -490,7 +499,7 @@ fn scan_member_impl<'link>(
                 globals[gi].flags |= GsymMeta::REGISTER_REFERENCE;
             }
             let binding = st_info >> 4;
-            plain &= binding == bald_elf_types::STB_GLOBAL && st_info & 15 <= 2;
+            plain &= st_info.wrapping_sub(bald_elf_types::STB_GLOBAL << 4) <= 2;
             let section = match st_shndx {
                 SHN_XINDEX => {
                     let at = (sh.info() as usize + gi) * 4;
