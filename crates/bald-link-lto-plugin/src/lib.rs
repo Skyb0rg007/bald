@@ -163,23 +163,12 @@ pub fn load_plugin<'link>(
             ));
             resolution_file = Some(file);
         }
-        let has_regular = raw
-            .iter()
-            .any(|unit| matches!(unit, RawInput::Object(_) | RawInput::Member(_)));
         if config.kind.is_relocatable()
-            && let Some(wrapper) = &mut gcc_wrapper
-            && let Some(current) = wrapper.collect_gcc_options()
-            && let Some(routed) = route_gcc_relocatable_options(current, has_regular)
-        {
-            if !options
+            && !options
                 .iter()
                 .any(|option| option == "-linker-output-known")
-            {
-                options.push("-linker-output-known".to_string());
-            }
-            wrapper
-                .set_collect_gcc_options(routed)
-                .context("cannot configure GCC relocatable LTO wrapper")?;
+        {
+            options.push("-linker-output-known".to_owned());
         }
     }
     if config.save_temps && !gcc {
@@ -232,21 +221,32 @@ pub fn load_plugin<'link>(
 pub struct BackendShape {
     pub claimed_units: usize,
     pub claimed_bytes: usize,
+    pub has_regular: bool,
 }
 
 pub fn finish_plugin(
     plugin: &mut LtoPlugin<'_>,
     resolutions: Vec<(usize, Vec<c_int>)>,
-    final_executable: bool,
+    output_kind: OutputKind,
     shape: BackendShape,
     gcc_wrapper: Option<&mut GccLtoWrapper>,
 ) -> Result<GeneratedInputs> {
     let BackendShape {
         claimed_units,
         claimed_bytes,
+        has_regular,
     } = shape;
+    let final_executable = output_kind.is_final_executable();
     let mut options_routed = false;
     if let Some(wrapper) = gcc_wrapper {
+        if output_kind.is_relocatable()
+            && let Some(current) = wrapper.collect_gcc_options()
+            && let Some(routed) = route_gcc_relocatable_options(current, has_regular)
+        {
+            wrapper
+                .set_collect_gcc_options(routed)
+                .context("cannot configure GCC relocatable LTO wrapper")?;
+        }
         if final_executable && let Some(options) = wrapper.collect_gcc_options() {
             let cpus = std::thread::available_parallelism().map_or(1, usize::from);
             if let Some(routed) = route_gcc_lto_options(options, cpus, claimed_units, claimed_bytes)
@@ -334,4 +334,25 @@ pub fn load_plugins<'link>(
         plugins.push(plugin);
     }
     Ok(plugins)
+}
+
+/// Backend files must never acquire a directory inside the member parentheses.
+/// Original names remain on the units for provenance and archive exclusions.
+pub fn module_name(name: &str, archive_name_len: u32) -> std::borrow::Cow<'_, str> {
+    let prefix = archive_name_len as usize;
+    if prefix == 0 {
+        return std::borrow::Cow::Borrowed(name);
+    }
+    let Some(member) = name
+        .get(prefix..)
+        .and_then(|tail| tail.strip_prefix('('))
+        .and_then(|tail| tail.strip_suffix(')'))
+    else {
+        return std::borrow::Cow::Borrowed(name);
+    };
+    let basename = member.rsplit(['/', '\\']).next().unwrap_or(member);
+    if basename == member {
+        return std::borrow::Cow::Borrowed(name);
+    }
+    std::borrow::Cow::Owned(format!("{}({basename})", &name[..prefix]))
 }

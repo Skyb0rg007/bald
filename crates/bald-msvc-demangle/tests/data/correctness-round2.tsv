@@ -1,0 +1,31 @@
+?h3@@3QEIAHEIA	int *const __restrict h3
+??$?BH@TemplateOps@@QAEHXZ	public: int __thiscall TemplateOps::operator<int> int(void)
+?foo@A@PR19361@@QIGAEXXZ	public: void __thiscall PR19361::A::foo(void) __restrict &
+??0?$Class@$$BY04QAH@@QAE@XZ	public: __thiscall Class<int *const[5]>::Class<int *const[5]>(void)
+??_EBase@@G3AEPAXI@Z	[thunk]: private: void * __thiscall Base::`vector deleting dtor'`adjustor{4}'(unsigned int)
+??_EBase@@O3AEPAXI@Z	[thunk]: protected: virtual void * __thiscall Base::`vector deleting dtor'`adjustor{4}'(unsigned int)
+?M@?@??L@@YAHXZ@4HA	int `int __cdecl L(void)'::`0'::M
+??@aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa@??_R4@	??@aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa@??_R4@
+??$foo@$$$V@@YAXXZ	void __cdecl foo<>(void)
+??$foo@$$YAlias@N@@@@YAXXZ	void __cdecl foo<N::Alias>(void)
+??_7A@@6BB@@C@@@	const A::`vftable'{for `B's `C'}
+??_B?1??getS@@YAAAUS@@XZ@51	`struct S & __cdecl getS(void)'::`2'::`local static guard'{2}
+??__J?1??getS@@YAAAUS@@XZ@51	`struct S & __cdecl getS(void)'::`2'::`local static thread guard'{2}
+??0?$LongLongTemplate@$0?IAAAAAAAAAAAAAAA@@@QAE@XZ	public: __thiscall LongLongTemplate<-9223372036854775808>::LongLongTemplate<-9223372036854775808>(void)
+?f@A@simple@@$R477PPPPPPPM@7AEXXZ	[thunk]: public: virtual void __thiscall simple::A::f`vtordispex{8, 8, -4, 8}'(void)
+?foo@@$$J0YAHH@Z	extern "C" int __cdecl foo(int)
+?Zoo@@3U?$Foo@$1??$x@H@@3HA$1?1@3HA@@A	struct Foo<&int x<int>, &int x<int>> Zoo
+?FunctionWithLocalType@@YA?A?<auto>@@XZ	<auto> __cdecl FunctionWithLocalType(void)
+?ValueFromTemplateFuncionWithLocalLambda@@3ULocalType@?2???R<lambda_1>@?0???$TemplateFuncionWithLocalLambda@H@@YA?A?<auto>@@H@Z@QBE?A?3@XZ@A	struct `public: <auto> __thiscall `<auto> __cdecl TemplateFuncionWithLocalLambda<int>(int)'::`1'::<lambda_1>::operator()(void) const'::`3'::LocalType ValueFromTemplateFuncionWithLocalLambda
+?a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@a@@3HA	int a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a::a
+??$foo@$$A8@@AAHXZ@@YAXXZ	void __cdecl foo<int __cdecl(void)>(void)
+??$foo@$$A8@@BAHXZ@@YAXXZ	void __cdecl foo<int __cdecl(void) const>(void)
+??$foo@$$A8@@CAHXZ@@YAXXZ	void __cdecl foo<int __cdecl(void) volatile>(void)
+??$foo@$$A8@@DAHXZ@@YAXXZ	void __cdecl foo<int __cdecl(void) const volatile>(void)
+??$foo@$$A8@@GAAHXZ@@YAXXZ	void __cdecl foo<int __cdecl(void) &>(void)
+??$foo@$$A8@@GBAHXZ@@YAXXZ	void __cdecl foo<int __cdecl(void) const &>(void)
+??$foo@$$A8@@GCAHXZ@@YAXXZ	void __cdecl foo<int __cdecl(void) volatile &>(void)
+??$foo@$$A8@@GDAHXZ@@YAXXZ	void __cdecl foo<int __cdecl(void) const volatile &>(void)
+??$foo@$$A8@@HAAHXZ@@YAXXZ	void __cdecl foo<int __cdecl(void) &&>(void)
+??$foo@$$A8@@HBAHXZ@@YAXXZ	void __cdecl foo<int __cdecl(void) const &&>(void)
+??$foo@$$A8@@HDAHXZ@@YAXXZ	void __cdecl foo<int __cdecl(void) const volatile &&>(void)
