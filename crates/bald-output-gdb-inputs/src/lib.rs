@@ -112,10 +112,10 @@ fn file_units<'link>(
         };
         // Exactly the sections that the omission policy dropped from layout.
         if !matches!(
-            section_disposition(shdr, name, DebugOutput::Keep),
+            section_disposition(shdr, name, DebugOutput::Keep, false),
             SectionDisposition::Placed
         ) || !matches!(
-            section_disposition(shdr, name, DebugOutput::OmitGnuPubnames),
+            section_disposition(shdr, name, DebugOutput::OmitGnuPubnames, false),
             SectionDisposition::Dropped
         ) {
             continue;

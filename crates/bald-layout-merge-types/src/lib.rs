@@ -197,6 +197,16 @@ impl OutputSection {
     pub fn perm(&self) -> u32 {
         segment_perm(self.flags)
     }
+    /// LLD honors ARM/AArch64's execute-only contributor guarantee, including
+    /// when a script places the section. GNU retains readable LOAD segments.
+    #[inline]
+    pub fn perm_for(&self, lld: bool) -> u32 {
+        if lld && self.flags & 0x2000_0000 != 0 {
+            self.perm() & !PF_R
+        } else {
+            self.perm()
+        }
+    }
 }
 
 #[cfg(target_pointer_width = "64")]
