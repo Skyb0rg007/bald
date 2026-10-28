@@ -57,9 +57,14 @@ class Output(Audit):
     def test_f1109_page_size_policies(self):
         obj = self.obj('pages', '.globl _start\n_start: ret\n.data\n.quad 1\n')
         for flavor in ['bald', 'ld.lld']:
-            p = self.linked(flavor, [obj], ['-z', 'common-page-size=0x10000'])
-            image = Elf(p)
-            self.assertTrue(all(seg[7] == 0x1000 for seg in image.segments if seg[0] == 1))
+            alignments = []
+            for reference in [True, False]:
+                p = self.linked(flavor, [obj], ['-z', 'common-page-size=0x10000'], reference)
+                image = Elf(p)
+                alignments.append([seg[7] for seg in image.segments if seg[0] == 1])
+                self.assertTrue(all(value == (0x10000 if flavor == 'bald' else 0x1000)
+                                    for value in alignments[-1]), (flavor, reference, alignments[-1]))
+            self.assertEqual(*alignments)
             if flavor == 'ld.lld':
                 q = self.linked(flavor, [obj], output='plain')
                 self.assertEqual([(s[2], s[3], s[7]) for s in image.segments], [(s[2], s[3], s[7]) for s in Elf(q).segments])
