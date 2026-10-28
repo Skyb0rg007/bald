@@ -137,6 +137,13 @@ pub fn is_pinned(name: &[u8], shdr: &Shdr) -> bool {
     }
 }
 
+/// Whether a link of this flavour keeps a section GC pinned: one pinned by
+/// its name or type if `is_pinned_for` says so, one a CIE pins (the
+/// personality pointer) always.
+pub fn keeps_pin(name: &[u8], shdr: &Shdr, lld: bool) -> bool {
+    !is_pinned(name, shdr) || is_pinned_for(name, shdr, lld)
+}
+
 /// The cached classifier is a personality-independent candidate set. Apply
 /// the selected linker's KEEP rules only to those few candidates at marking.
 pub fn is_pinned_for(name: &[u8], shdr: &Shdr, lld: bool) -> bool {

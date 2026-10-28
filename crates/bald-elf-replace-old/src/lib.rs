@@ -180,12 +180,18 @@ pub fn from_cache(
                 .is_some_and(|s| s.kind == SHT_NOBITS && s.flags & SHF_TLS == 0),
         };
         if zeroed && symbol.binding() == STB_GLOBAL {
-            old.ranges.push((symbol.value, symbol.size.max(1), false));
+            // Thread-local zero-filled data's addresses are the template's,
+            // which the sections after it in memory share.
+            match tls {
+                Some(_) => old.tls.push((symbol.value, symbol.size.max(1))),
+                None => old.ranges.push((symbol.value, symbol.size.max(1), false)),
+            }
         }
         // A slot names the definition the name resolved to, which can be
         // another object's (a weak copy that lost): only its own count.
-        let Some(&(start, size, _)) = (old.ranges.iter())
-            .find(|&&(start, size, _)| start <= symbol.value && symbol.value < start + size)
+        let Some((start, size)) = (old.ranges.iter().map(|&(start, size, _)| (start, size)))
+            .chain(old.tls.iter().copied())
+            .find(|&(start, size)| start <= symbol.value && symbol.value < start + size)
         else {
             continue;
         };

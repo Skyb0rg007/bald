@@ -1,16 +1,16 @@
 //! Staged ELF section-liveness marking and sweeping.
-use rayon::prelude::*;
-use std::sync::atomic::{AtomicU64, Ordering};
 use bald_elf_types::{SHF_ALLOC, SHF_LINK_ORDER, STT_OBJECT};
 use bald_gc_edges::{GcEdge, GcEdgeTarget, GcFileEdges};
 use bald_gc_pre::{GcPre, dense_idx, script_keep_roots};
 use bald_gc_start_stop::StartStop;
+use bald_gc_state::{Live, merge_roots_from_pre, sweep_pre};
 use bald_input_storage::LinkStorage;
 use bald_input_types::{FileId, FileRef, GlobalId, InputSectionId, SectionId, SymbolId};
 use bald_layout_merge_types::MergeRoot;
 use bald_parallel_write::prefetch_read;
 use bald_resolve_types::{Definition, Resolution};
-use bald_gc_state::{Live, merge_roots_from_pre, sweep_pre};
+use rayon::prelude::*;
+use std::sync::atomic::{AtomicU64, Ordering};
 /// One .eh_frame FDE's conditional edge: a live function keeps its LSDA
 /// (and what the LSDA references) alive, but never the reverse.
 struct Fde {
@@ -72,7 +72,6 @@ where
         .collect();
     ArmedFdes { groups }
 }
-
 /// Exported default/protected definitions are shared-library roots, even without
 /// input references. Hidden/internal and version-localized names use reachability.
 pub fn exported_section_roots(
@@ -105,7 +104,6 @@ pub fn exported_section_roots(
         })
         .collect()
 }
-
 /// Executables export default/protected names referenced or defined by input DSOs,
 /// as GNU ld, lld and mold do, even without input relocations to their sections.
 fn dynamic_reference_roots(
@@ -421,12 +419,7 @@ where
     for &section in &pre.pinned {
         let object = &files[section.file().index()];
         let header = &object.sections[section.section().index()];
-        // A section pinned by its name or type is pinned for this link's
-        // flavour; one a CIE pins (the personality pointer) always is.
-        let name = object.section_name(header);
-        if bald_section_class::is_pinned(name, header)
-            && !bald_section_class::is_pinned_for(name, header, lld)
-        {
+        if !bald_section_class::keeps_pin(object.section_name(header), header, lld) {
             continue;
         }
         if live.mark(section) {

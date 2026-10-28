@@ -111,7 +111,12 @@ pub fn load_plugin<'link>(
                 RawInput::Lto(unit) => Some(unit.data),
                 RawInput::Object(_) | RawInput::Member(_) | RawInput::Dso(_) => None,
             });
-            default_llvm_plugin(bitcode, input_context.verbose())
+            let minimum = config
+                .arguments
+                .iter()
+                .any(|option| option.starts_with("bald-unified-lto="))
+                .then_some(20);
+            default_llvm_plugin(bitcode, input_context.verbose(), minimum)
         } else {
             Ok(default_plugin())
         }
