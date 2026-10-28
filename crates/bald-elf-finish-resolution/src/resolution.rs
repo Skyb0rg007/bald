@@ -504,6 +504,7 @@ pub fn run<'link>(
         diagnostics,
         &mut resolution,
         resolve_run::UndefinedDiagnosticInputs {
+            relocatable: resolve.relocatable,
             script: resolve.script,
             files,
             discarded: &discarded,

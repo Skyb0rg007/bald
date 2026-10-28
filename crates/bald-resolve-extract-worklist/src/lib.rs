@@ -7,7 +7,7 @@ use bald_resolve_extract_chosen::Chosen;
 use bald_resolve_extract_drain::ReadDefinition;
 use bald_resolve_extract_queue::{Cause, NO_DEF, QueueEntry, REAL_DEF, WEAK_DEF};
 use bald_resolve_extract_seeds::FileSeed;
-use bald_resolve_extract_seeds::shadows::DsoShadows;
+use bald_resolve_extract_shadows::DsoShadows;
 use bald_resolve_extract_types::WhyReferrer;
 use bald_resolve_lazy_table::LazyTable;
 use bald_resolve_types::{name_confirm, name_hash};
@@ -48,8 +48,10 @@ pub fn read_definitions<'table>(
                 (input, entry.state(lazy), WEAK_DEF)
             });
         }
-        for &entry in &seed.strong_shadows {
-            definitions.push((input, entry.state(lazy), REAL_DEF));
+        if !seed.dso {
+            for &entry in &seed.strong_shadows {
+                definitions.push((input, entry.state(lazy), REAL_DEF));
+            }
         }
     }
     definitions
@@ -147,7 +149,9 @@ pub fn drop_defined_command_line_seeds(
     let keep: Vec<bool> = roots
         .iter()
         .map(|entry| {
-            entry.entry.definition_state(lazy) == NO_DEF && !needed.contains(&entry.entry.key())
+            entry.entry.definition_state(lazy) == NO_DEF
+                && !needed.contains(&entry.entry.key())
+                && !shadows.hides(entry, 0, lazy.order())
         })
         .collect();
     if keep.iter().all(|&kept| kept) {

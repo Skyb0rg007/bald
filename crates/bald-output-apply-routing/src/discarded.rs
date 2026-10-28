@@ -107,6 +107,24 @@ pub fn folded_target(
     section.is_some_and(|section| layout.icf_folded.contains(&section))
 }
 
+/// GNU's ignored metadata references may follow a kept COMDAT twin or tombstone.
+pub fn gnu_ignored(name: &[u8]) -> bool {
+    bald_layout_bin_names::gnu_debugging_section(name)
+        || matches!(name, b".eh_frame" | b".gcc_except_table")
+}
+
+/// GNU ignores discarded references in its designated metadata sections.
+pub fn check(
+    obj: &ObjectFile<'_>,
+    (section, symbol, offset): (usize, usize, u64),
+    lld: bool,
+) -> Result<()> {
+    if lld || !gnu_ignored(obj.section_name(&obj.sections[section])) {
+        crate::discarded_target(obj, section, symbol, offset)?;
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::named_tombstone;
@@ -125,24 +143,4 @@ mod tests {
         assert_eq!(named_tombstone(b".zdebug_ranges", &rules, true), 42);
         assert_eq!(named_tombstone(b".foo", &rules, true), 0);
     }
-}
-
-/// GNU's ignored metadata references may follow a kept COMDAT twin or tombstone.
-pub fn gnu_ignored(name: &[u8]) -> bool {
-    name.starts_with(b".debug")
-        || name.starts_with(b".zdebug")
-        || name.starts_with(b".stab")
-        || matches!(name, b".eh_frame" | b".gcc_except_table")
-}
-
-/// GNU ignores discarded references in its designated metadata sections.
-pub fn check(
-    obj: &ObjectFile<'_>,
-    (section, symbol, offset): (usize, usize, u64),
-    lld: bool,
-) -> Result<()> {
-    if lld || !gnu_ignored(obj.section_name(&obj.sections[section])) {
-        crate::discarded_target(obj, section, symbol, offset)?;
-    }
-    Ok(())
 }

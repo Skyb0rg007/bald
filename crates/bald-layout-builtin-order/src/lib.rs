@@ -1,6 +1,6 @@
 //! The order of output sections when no script places them.
 
-use bald_elf_types::{SHF_ALLOC, SHF_TLS, SHF_WRITE, SHT_NOBITS};
+use bald_elf_types::{SHF_ALLOC, SHF_EXECINSTR, SHF_TLS, SHF_WRITE, SHT_NOBITS};
 use bald_layout_merge_types::{OutputSection, OutputSectionId};
 
 /// INSERT augments the GNU default statement order, including writable
@@ -107,6 +107,36 @@ pub fn key_for(section: &OutputSection, lld: bool, machine: u16) -> (u32, bool, 
         nobits,
         tie,
     )
+}
+
+/// LLD places explicitly addressed alloc sections before its ordinary ranks.
+pub fn address_first(
+    outsecs: &[OutputSection],
+    order: &mut [OutputSectionId],
+    starts: &[(String, u64)],
+) {
+    if !order.iter().any(|&id| {
+        outsecs[id].flags & SHF_ALLOC != 0
+            && starts
+                .iter()
+                .any(|(name, _)| name.as_bytes() == outsecs[id].name.as_ref())
+    }) {
+        return;
+    }
+    order.sort_by_key(|&id| {
+        let section = &outsecs[id];
+        let address = starts.iter().find_map(|(name, addr)| {
+            (section.flags & SHF_ALLOC != 0 && name.as_bytes() == section.name.as_ref())
+                .then_some(*addr)
+        });
+        (
+            section.flags & SHF_ALLOC == 0,
+            address.is_none(),
+            address.unwrap_or(0),
+            section.flags & SHF_WRITE != 0,
+            section.flags & SHF_EXECINSTR != 0,
+        )
+    });
 }
 
 #[cfg(test)]

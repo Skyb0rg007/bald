@@ -457,9 +457,9 @@ fn scan_member_impl<'link>(
             // Resolution and any later full parse consume these exact bits.
             let (nm, h, c) = c_str_hash2(name_hash_keys, strtab, st_name);
             let undefined = st_shndx == SHN_UNDEF;
-            // A non-default-visibility reference needs a definition in the
-            // output: no shared library satisfies it.
-            let local = undefined && symbol.other() & 3 != 0;
+            // Local visibility also prevents a shared definition from
+            // displacing a tentative definition in a selected member.
+            let local = symbol.other() & 3 != 0;
             globals[gi] = GsymMeta {
                 len: nm.len() as u32,
                 flags: if local { GsymMeta::LOCAL_REFERENCE } else { 0 },

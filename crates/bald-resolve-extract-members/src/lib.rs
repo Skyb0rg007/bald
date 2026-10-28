@@ -1,10 +1,11 @@
 //! Immutable archive-member lookup keys, reusable after definition-state reset.
 
+pub mod metadata;
 use bald_input_name::NameHashKeys;
 use bald_input_types::{GsymMeta, LazySym};
 use bald_performance_policy::extraction::PRODUCTION as EXTRACTION;
 use bald_resolve_extract_queue::QueueEntry;
-use bald_resolve_extract_seeds::shadows::DsoShadows;
+use bald_resolve_extract_shadows::DsoShadows;
 use bald_resolve_extract_types::{ExtractionInput, ExtractionView};
 use bald_resolve_lazy_table::{EntryRef, LazyTable};
 use bald_resolve_types::{name_confirm, name_hash};

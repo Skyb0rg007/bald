@@ -193,11 +193,13 @@ impl<'link> GrowingPasses<'link> {
                 LazySym::WeakUndef(_) | LazySym::Def(_) | LazySym::StrongDef(_) => continue,
             };
             let hash = hash(index, name, renamed);
-            if lazy.may_query(hash)
-                && (common || entry.is_none_or(|entry| entry.definition_state(lazy) == 0))
-            {
+            if lazy.may_query(hash) {
                 let flags = self.state(hash, Cow::Borrowed(name));
-                if note_reference(flags, u8::from(common)) {
+                if (common
+                    || *flags & WEAK_ONLY != 0
+                    || entry.is_none_or(|entry| entry.definition_state(lazy) == 0))
+                    && note_reference(flags, u8::from(common))
+                {
                     self.changed.insert(visit.group_pass());
                 }
             }

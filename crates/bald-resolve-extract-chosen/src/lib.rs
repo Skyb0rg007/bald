@@ -33,6 +33,7 @@ pub struct OrderedClaim(Claim);
 /// table entry, and how; kept across the drain's rounds.
 #[derive(Default)]
 pub struct Chosen<'link> {
+    pub shared_commons: bald_resolve_extract_shadows::commons::Commons,
     /// Allocated only for requested/retained extraction reports.
     pub reasons: Option<Box<reasons::Index>>,
     pub read_at: usize,
@@ -219,6 +220,28 @@ impl<'tracking> Chosen<'tracking> {
         chosen
     }
 
+    pub fn seed_definitions(
+        &mut self,
+        file_seeds: &[bald_resolve_extract_seeds::FileSeed<'_, '_>],
+        shadows: &bald_resolve_extract_shadows::DsoShadows,
+    ) {
+        for (file, seed) in file_seeds.iter().enumerate() {
+            for &entry in &seed.strong_shadows {
+                if seed.dso {
+                    self.shared_commons.define(
+                        entry.key(),
+                        file,
+                        seed.as_needed && !shadows.is_active(file),
+                    );
+                } else {
+                    self.note_strong_definer(entry, file);
+                }
+            }
+            if self.lld_watch {
+                (self.lld_shadowed).extend(seed.shadows.iter().map(|entry| entry.key()));
+            }
+        }
+    }
     /// Note that the regular input at `file` defines `entry`'s name
     /// strongly, including before the first archive's COMMON provider.
     pub fn note_strong_definer(&mut self, entry: EntryRef<'_>, file: usize) {
@@ -238,14 +261,14 @@ impl<'tracking> Chosen<'tracking> {
         member: usize,
         upgrade: usize,
     ) -> bool {
-        if self.strong_definers.is_empty() {
-            return false;
-        }
         self.strong_definers
             .get(&entry.key())
             .is_some_and(|&definer| {
                 definer < member || order.key(definer, member) < order.key(upgrade, member)
             })
+            || self
+                .shared_commons
+                .blocks(order, entry.key(), member, upgrade)
     }
 
     /// The archive map finds a regular strong definition already read.
@@ -253,6 +276,7 @@ impl<'tracking> Chosen<'tracking> {
         self.strong_definers
             .get(&entry.key())
             .is_some_and(|&file| order.read(file) <= visit)
+            || self.shared_commons.before(order, entry.key(), visit)
     }
 
     /// Note that `input`, inside a group, defines the name with table key

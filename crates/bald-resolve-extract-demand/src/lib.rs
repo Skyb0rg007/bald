@@ -8,7 +8,7 @@
 //! only members extracted since are read again.
 
 use rayon::prelude::*;
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 
 use bald_dynamic::{DsoRef, DsoRefKind, SharedObject};
 use bald_elf_types::STB_WEAK;
@@ -39,6 +39,7 @@ pub fn as_needed_libraries_demanded<'link, T: ExtractionInput<'link>>(
             .as_ref()
             .map(|scan| scan.kept.iter().map(|&library| (library, true)).collect())
             .unwrap_or_default(),
+        group_definitions: FxHashMap::default(),
         shared: (0..files.len())
             .filter(|&index| matches!(files[index].extraction_view(), ExtractionView::Dso(_)))
             .collect(),
@@ -282,6 +283,7 @@ struct Demand<'a, T> {
     known: FxHashMap<usize, bool>,
     /// The shared libraries' input indices, ascending.
     shared: Vec<usize>,
+    group_definitions: FxHashMap<usize, FxHashSet<&'a [u8]>>,
 }
 
 impl<'a, 'link: 'a, T: ExtractionInput<'link>> Demand<'a, T> {
@@ -424,9 +426,54 @@ impl<'a, 'link: 'a, T: ExtractionInput<'link>> Demand<'a, T> {
         let regular = names.zip(slots).any(|(name, &slot)| {
             seen.reference[slot] < boundary
                 && seen.definition[slot] >= library
+                && (seen.reference[slot] < library
+                    || seen.definition[slot] >= boundary
+                    || !self.settled_at_group_end(boundary, name, dso))
                 && !self.shared_definition_before(library, name)
         });
         regular || self.demanded_by_shared(interest, seen, library, dso)
+    }
+
+    #[cold]
+    fn settled_at_group_end(
+        &mut self,
+        boundary: usize,
+        name: &[u8],
+        dso: &SharedObject<'_>,
+    ) -> bool {
+        let files = self.files;
+        let live = self.live;
+        let definitions = self.group_definitions.entry(boundary).or_insert_with(|| {
+            let mut definitions = FxHashSet::default();
+            for (file, &live) in files[..boundary].iter().zip(live) {
+                if !live {
+                    continue;
+                }
+                match file.extraction_view() {
+                    ExtractionView::Object(object) => {
+                        for symbol in &object.symbols[object.first_global..] {
+                            if !symbol.is_undef() && !symbol.is_common() {
+                                definitions.insert(object.sym_name(symbol));
+                            }
+                        }
+                    }
+                    ExtractionView::Summary { syms, .. } => {
+                        for symbol in syms {
+                            if let LazySym::Def(name) | LazySym::StrongDef(name) = symbol {
+                                definitions.insert(*name);
+                            }
+                        }
+                    }
+                    ExtractionView::Dso(_) => {}
+                }
+            }
+            definitions
+        });
+        definitions.contains(name)
+            || dso
+                .defs
+                .get(name)
+                .is_none_or(|symbol| !dso.displaces_common(symbol))
     }
 
     /// Whether a kept shared library before `library` strongly references a

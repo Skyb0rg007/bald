@@ -480,9 +480,15 @@ fn defsym_parsing() {
     assert!(chained.elf.dynamic.defsym_aliases.is_empty());
     let chained = chained.elf.script.script_sections.as_deref().unwrap();
     assert_eq!(chained.symbols().len(), 2);
-    for bad in ["x=other+", "x=.+4", "x=1;y=2"] {
+    for bad in ["x=other+", "x=1;y=2"] {
         assert!(p(&["--defsym", bad, "o.o"]).is_err(), "{bad}");
     }
+    let dot = ok(&["--defsym=x=.+4", "o.o"]);
+    let script = dot.elf.script.script_sections.as_deref().unwrap();
+    assert!(dot.elf.script.defsyms_only && script.insert().is_some());
+    assert_eq!(script.symbols(), vec![(b"x".as_slice(), false, false)]);
+    assert!(script.symbol_refs().is_empty());
+    // Immutable baseline also rejects nontrivial expressions under -r.
     assert!(p(&["-r", "--defsym=x=other+4", "o.o"]).is_err());
 }
 

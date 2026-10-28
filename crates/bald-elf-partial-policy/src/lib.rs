@@ -1,5 +1,6 @@
 //! Compression policies applied before publishing a relocatable ELF output.
 #![forbid(clippy::pub_use)]
+mod format;
 
 /// Select compression without adding allocation to ordinary partial links.
 pub fn compression(
@@ -100,3 +101,17 @@ pub fn symbols<'a>(
     }
 }
 
+/// Validate the target and GNU root requirements before writing a partial ELF.
+#[inline]
+pub fn validate(
+    args: &bald_args_elf::LinkArgs<'_, '_>,
+    resolution: &bald_resolve_types::Resolution<'_>,
+    undefined: &[bald_script_name::Name],
+    arch: bald_elf_types::Arch,
+) -> anyhow::Result<()> {
+    if args.elf.output_kind.is_relocatable() {
+        format::validate(args, arch)?;
+        validate_gc_roots(args, resolution, undefined)?;
+    }
+    Ok(())
+}

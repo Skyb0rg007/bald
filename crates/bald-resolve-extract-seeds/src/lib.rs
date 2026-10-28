@@ -2,6 +2,7 @@
 //! settle archive names before the drain, the references that queue
 //! lookups, and the definitions that follow an archive's provider.
 
+pub mod activation;
 pub mod shadows;
 
 use bald_resolve_lazy_providers::MemberIndex;
@@ -308,15 +309,12 @@ fn settle_late_commons<'link, 'table, T: ExtractionInput<'link>>(
     }
     drop_overridden_upgrades(files, seeds, &mut late);
     for (file, _, target, name, upgrade) in late {
+        // The COMMON settles plain references even when a later strong member upgrades it.
+        seeds[file].shadows.push(target);
         if let Some((_, member)) = upgrade {
             // The archive's first member to define the name strongly.
             let member = lazy.pick_strong(target, member);
             upgrade_common(lazy, target, member, name, want_why, &mut seeds[file]);
-        } else {
-            // A member GNU ld's next pass over the common's group extracts
-            // finds the name defined: the drain takes the common as a
-            // definition in the group (`Chosen::group_shadow`).
-            seeds[file].shadows.push(target);
         }
     }
 }
@@ -724,7 +722,15 @@ fn collect_dso_definitions<'link, 'table>(
     lld: bool,
     seed: &mut FileSeed<'link, 'table>,
 ) {
-    let mut record = |target: EntryRef<'table>| {
+    let mut record = |target: EntryRef<'table>, name: &[u8]| {
+        if !lld
+            && dso
+                .defs
+                .get(name)
+                .is_some_and(|symbol| dso.displaces_common(symbol))
+        {
+            seed.strong_shadows.push(target);
+        }
         // A later DSO does not suppress an earlier archive's provider, only
         // the references that follow it. GNU ld drops an --as-needed
         // library's definitions until something before it needs one, so
@@ -749,15 +755,18 @@ fn collect_dso_definitions<'link, 'table>(
         let targets: Vec<_> = names
             .par_iter()
             .with_min_len(1024)
-            .filter_map(|name| lazy.entry_by_name(name_hash_keys, name))
+            .filter_map(|name| {
+                lazy.entry_by_name(name_hash_keys, name)
+                    .map(|target| (target, *name))
+            })
             .collect();
-        for target in targets {
-            record(target);
+        for (target, name) in targets {
+            record(target, name);
         }
     } else {
         for name in dso.defs.keys() {
             if let Some(target) = lazy.entry_by_name(name_hash_keys, name) {
-                record(target);
+                record(target, name);
             }
         }
     }

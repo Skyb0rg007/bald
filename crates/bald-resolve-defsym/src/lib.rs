@@ -356,3 +356,32 @@ pub fn version_nodes<'link>(
         }
     }
 }
+
+/// A dropped shared provider is not a genuine weak-zero expression operand.
+#[cold]
+pub fn check_undefined_alias_target(
+    files: &[bald_input_types::FileRef<'_>],
+    resolution: &bald_resolve_types::Resolution<'_>,
+    id: GlobalId,
+) -> anyhow::Result<()> {
+    let global = &resolution.globals[id.index()];
+    if !matches!(global.def, Definition::WeakUndef) {
+        return Ok(());
+    }
+    let weak_input = files.iter().enumerate().any(|(file, object)| {
+        resolution.file_globals[file]
+            .iter()
+            .enumerate()
+            .any(|(local, &index)| {
+                let symbol = &object.symbols[object.first_global + local];
+                index == id && symbol.is_undef() && symbol.st_info >> 4 == bald_elf_types::STB_WEAK
+            })
+    });
+    if !weak_input {
+        anyhow::bail!(
+            "--defsym target `{}` is undefined",
+            String::from_utf8_lossy(global.name)
+        );
+    }
+    Ok(())
+}

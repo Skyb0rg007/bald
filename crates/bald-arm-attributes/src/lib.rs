@@ -471,6 +471,84 @@ pub fn output_eflags(e_flags: u32, merged: &[u8], big: bool) -> Result<u32> {
     Ok((e_flags & !(EF_ARM_ABI_FLOAT_HARD | EF_ARM_ABI_FLOAT_SOFT)) | float)
 }
 
+fn merge_lld(
+    out: &mut BTreeMap<u64, Value>,
+    input: BTreeMap<u64, Value>,
+    name: &str,
+) -> Result<()> {
+    if let (Some(a), Some(b)) = (out.get(&TAG_ABI_VFP_ARGS), input.get(&TAG_ABI_VFP_ARGS))
+        && a != b
+        && *a != Value::Int(VFP_ARGS_COMPATIBLE)
+        && *b != Value::Int(VFP_ARGS_COMPATIBLE)
+    {
+        bail!("{name} has incompatible VFP register arguments");
+    }
+    let was = int(out, TAG_CPU_ARCH);
+    let theirs = int(&input, TAG_CPU_ARCH);
+    let mut arch = merge_arch(was, theirs).unwrap_or(was.max(theirs));
+    let (a, b) = (
+        int(out, TAG_CPU_ARCH_PROFILE),
+        int(&input, TAG_CPU_ARCH_PROFILE),
+    );
+    let profile = if a == 0 {
+        b
+    } else if b == 0 || a == b {
+        a
+    } else if a == 0x4d {
+        b
+    } else {
+        a
+    };
+    if a != 0 && b != 0 && a != b && (a == 0x4d || b == 0x4d) {
+        // ARM-state inputs need dual-state thunks even alongside M-profile code.
+        arch = 14;
+    }
+    out.insert(TAG_CPU_ARCH, Value::Int(arch));
+    if profile != 0 {
+        out.insert(TAG_CPU_ARCH_PROFILE, Value::Int(profile));
+    }
+    for (tag, value) in input {
+        out.entry(tag).or_insert(value);
+    }
+    Ok(())
+}
+
+/// Merged ARM requirements used by code generation independently of output bytes.
+#[derive(Clone, Copy, Default)]
+pub struct Summary {
+    pub cpu_arch: u64,
+    pub v7a: bool,
+    pub m_profile: bool,
+    pub thumb_only: bool,
+}
+
+/// LLD validates and merges requirements, but emits the first attributes verbatim.
+pub fn merge_output(
+    files: &[FileRef],
+    inputs: &[InputSectionId],
+    lld: bool,
+    warn: impl Fn(&str, &anyhow::Error),
+) -> Result<(Vec<u8>, Summary)> {
+    let merged = merge_attributes_for(files, inputs, lld, warn)?;
+    let big = inputs
+        .first()
+        .is_some_and(|s| files[s.file().index()].big_endian);
+    let summary = Summary {
+        cpu_arch: cpu_arch(&merged, big),
+        v7a: is_v7a(&merged, big),
+        m_profile: is_m_profile(&merged, big),
+        thumb_only: thumb_only(&merged, big),
+    };
+    let bytes = if lld && let Some(first) = inputs.first() {
+        files[first.file().index()]
+            .section_bytes(first.section().index())?
+            .to_vec()
+    } else {
+        merged
+    };
+    Ok((bytes, summary))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -670,82 +748,4 @@ mod merge_regressions {
             assert!(!out.contains_key(&65));
         }
     }
-}
-
-fn merge_lld(
-    out: &mut BTreeMap<u64, Value>,
-    input: BTreeMap<u64, Value>,
-    name: &str,
-) -> Result<()> {
-    if let (Some(a), Some(b)) = (out.get(&TAG_ABI_VFP_ARGS), input.get(&TAG_ABI_VFP_ARGS))
-        && a != b
-        && *a != Value::Int(VFP_ARGS_COMPATIBLE)
-        && *b != Value::Int(VFP_ARGS_COMPATIBLE)
-    {
-        bail!("{name} has incompatible VFP register arguments");
-    }
-    let was = int(out, TAG_CPU_ARCH);
-    let theirs = int(&input, TAG_CPU_ARCH);
-    let mut arch = merge_arch(was, theirs).unwrap_or(was.max(theirs));
-    let (a, b) = (
-        int(out, TAG_CPU_ARCH_PROFILE),
-        int(&input, TAG_CPU_ARCH_PROFILE),
-    );
-    let profile = if a == 0 {
-        b
-    } else if b == 0 || a == b {
-        a
-    } else if a == 0x4d {
-        b
-    } else {
-        a
-    };
-    if a != 0 && b != 0 && a != b && (a == 0x4d || b == 0x4d) {
-        // ARM-state inputs need dual-state thunks even alongside M-profile code.
-        arch = 14;
-    }
-    out.insert(TAG_CPU_ARCH, Value::Int(arch));
-    if profile != 0 {
-        out.insert(TAG_CPU_ARCH_PROFILE, Value::Int(profile));
-    }
-    for (tag, value) in input {
-        out.entry(tag).or_insert(value);
-    }
-    Ok(())
-}
-
-/// Merged ARM requirements used by code generation independently of output bytes.
-#[derive(Clone, Copy, Default)]
-pub struct Summary {
-    pub cpu_arch: u64,
-    pub v7a: bool,
-    pub m_profile: bool,
-    pub thumb_only: bool,
-}
-
-/// LLD validates and merges requirements, but emits the first attributes verbatim.
-pub fn merge_output(
-    files: &[FileRef],
-    inputs: &[InputSectionId],
-    lld: bool,
-    warn: impl Fn(&str, &anyhow::Error),
-) -> Result<(Vec<u8>, Summary)> {
-    let merged = merge_attributes_for(files, inputs, lld, warn)?;
-    let big = inputs
-        .first()
-        .is_some_and(|s| files[s.file().index()].big_endian);
-    let summary = Summary {
-        cpu_arch: cpu_arch(&merged, big),
-        v7a: is_v7a(&merged, big),
-        m_profile: is_m_profile(&merged, big),
-        thumb_only: thumb_only(&merged, big),
-    };
-    let bytes = if lld && let Some(first) = inputs.first() {
-        files[first.file().index()]
-            .section_bytes(first.section().index())?
-            .to_vec()
-    } else {
-        merged
-    };
-    Ok((bytes, summary))
 }

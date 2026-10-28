@@ -932,3 +932,26 @@ pub fn got_target_value(
         GotTarget::Local(file, symbol) => values[file.index()][symbol.index()].resolved_value(),
     }
 }
+
+/// GNU imports ignored strong undefineds on x86 and RISC-V when a loader runs.
+pub fn imports_ignored_strong(
+    files: &[FileRef<'_>],
+    shared: bool,
+    lld: bool,
+    loader: bool,
+) -> bool {
+    shared
+        || lld
+        || loader
+            && files
+                .iter()
+                .find(|file| file.e_machine != 0)
+                .is_some_and(|file| {
+                    matches!(
+                        file.e_machine,
+                        bald_elf_types::EM_386
+                            | bald_elf_types::EM_X86_64
+                            | bald_elf_types::EM_RISCV
+                    )
+                })
+}

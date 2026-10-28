@@ -168,6 +168,9 @@ pub fn plan<'link>(
         });
     }
 
+    let retained_names = options
+        .retain
+        .map(|names| names.iter().map(Vec::as_slice).collect::<FxHashSet<_>>());
     let mut survivors = bald_comdat_twins::placed::Survivors::default();
     // Named locals, with a per-file map from input symbol index to output
     // symtab index (section symbols map separately via placements).
@@ -178,6 +181,14 @@ pub fn plan<'link>(
             (options.discard_locals || options.discard_temps || options.retain.is_some())
                 .then(|| bald_output_rel_metadata::referenced_locals(obj, placements[fi]))
                 .transpose()?;
+        if let Some(bits) = referenced.as_mut() {
+            for group in &surviving_group[fi] {
+                let signature = obj.sections[group.index()].sh_info as usize;
+                if signature < obj.first_global {
+                    bits[signature / 64] |= 1u64 << (signature % 64);
+                }
+            }
+        }
         let mut map = vec![0u32; obj.first_global];
         for (i, sym) in obj.symbols.iter().take(obj.first_global).enumerate() {
             let ty = sym.sym_type();
@@ -212,9 +223,9 @@ pub fn plan<'link>(
                 .and_then(|section| obj.sections.get(section.index()))
                 .is_some_and(|section| section.sh_type == SHT_GROUP);
             if !in_group
-                && options
-                    .retain
-                    .is_some_and(|names| !names.iter().any(|n| n == obj.sym_name(sym)))
+                && retained_names
+                    .as_ref()
+                    .is_some_and(|names| !names.contains(obj.sym_name(sym)))
                 && bald_output_rel_metadata::unreferenced(referenced.as_deref(), i)
             {
                 continue;
@@ -335,7 +346,8 @@ pub fn plan<'link>(
         resolution,
         bin,
         deletions,
-        options.retain,
+        retained_names.as_ref(),
+        &surviving_group,
     )?;
     let mut script_locals = false;
     for (index, g) in resolution.globals.iter().enumerate() {

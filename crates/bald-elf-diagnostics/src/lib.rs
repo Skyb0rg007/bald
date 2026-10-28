@@ -1,3 +1,4 @@
+mod weak_objects;
 use anyhow::{Context, Result};
 use bald_address_domains::FileOffset;
 use bald_args_diagnostics::Diagnostics;
@@ -82,6 +83,27 @@ pub struct SharedObjectOptions<'a> {
     pub warn: bool,
     /// Run as ld.lld, which loads no library for DT_NEEDED.
     pub ld_lld: bool,
+    pub regular_weak: Option<&'a bald_args_elf::ElfArgs>,
+}
+impl<'a> SharedObjectOptions<'a> {
+    pub fn from_args(elf: &'a bald_args_elf::ElfArgs, interp: &'a str) -> Self {
+        Self {
+            check_undefined: elf.checks_shlib_undefined(),
+            dynamic_linker: interp,
+            gc_sections: elf.layout.gc_sections,
+            warn: elf.linking.undef_action != bald_args_elf::UndefAction::Fail,
+            ld_lld: elf.linking.ld_lld,
+            regular_weak: (!elf.linking.ld_lld
+                && !elf.output_kind.is_shared()
+                && !elf.output_kind.is_relocatable()
+                && !matches!(
+                    elf.linking.unresolved,
+                    bald_args_elf::Unresolved::IgnoreAll
+                        | bald_args_elf::Unresolved::IgnoreInObjectFiles
+                ))
+            .then_some(elf),
+        }
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -210,7 +232,7 @@ pub fn check<'link>(
         post_layout.shared_objects,
         (files, dsos, needed),
         resolution,
-        layout.dynamic,
+        (layout.dynamic, layout.map),
     )?;
     check_cross_references(
         files,
@@ -586,9 +608,16 @@ fn check_shared_objects<'link>(
         &NeededLibraries<'link>,
     ),
     resolution: &Resolution<'link>,
-    dynamic: Option<&DynInfo>,
+    (dynamic, map): (Option<&DynInfo>, MapLayout<'_, 'link>),
 ) -> Result<()> {
-    if !options.check_undefined || dsos.is_empty() {
+    if dsos.is_empty() {
+        return Ok(());
+    }
+    let weak = options
+        .regular_weak
+        .map(|elf| weak_objects::candidates(resolution, elf))
+        .unwrap_or_default();
+    if !options.check_undefined && weak.is_empty() {
         return Ok(());
     }
     // GNU ld keeps those and, transitively, what it loaded for them (layout
@@ -635,6 +664,12 @@ fn check_shared_objects<'link>(
         );
         kept.libraries(dsos, needed)
     };
+    if let Some(elf) = options.regular_weak {
+        weak_objects::check(diagnostics, elf, files, resolution, &kept, map, &weak)?;
+    }
+    if !options.check_undefined {
+        return Ok(());
+    }
     check_shlib_undefined(
         diagnostics,
         options.dynamic_linker,

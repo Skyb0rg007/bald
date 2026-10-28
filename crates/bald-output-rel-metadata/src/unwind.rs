@@ -165,7 +165,7 @@ pub fn bridge(
                 continue;
             }
             let id = InputSectionId::from_usize_unchecked(file, section);
-            let size = header.sh_size - deletions.total(id);
+            let size = object.section_geometry(section).0 - deletions.total(id);
             if size != 0 {
                 spans.push((
                     out.index(),
@@ -183,7 +183,6 @@ pub fn bridge(
         let &(section, start, size, _, file, input) = &pair[0];
         let &(next_section, next, _, align, _, _) = &pair[1];
         if section != next_section
-            || next == start + size
             || next
                 != bald_arithmetic::checked_align_up_pow2(start + size, align)
                     .context("unwind input alignment overflow")?
@@ -206,6 +205,9 @@ pub fn bridge(
             record.format(),
             object.big_endian,
         );
+        if start + end == next {
+            continue;
+        }
         let at = usize::try_from(offsets[section] + start + last)?;
         let padding = usize::try_from(offsets[section] + start + end)?
             ..usize::try_from(offsets[section] + next)?;
