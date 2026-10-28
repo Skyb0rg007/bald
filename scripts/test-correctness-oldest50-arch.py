@@ -369,7 +369,9 @@ void trace(void){_Unwind_Backtrace(visit,0);}
                 for reference in [False,True]:
                     result,path=self.link(flavor,[obj,target],['--eh-frame-hdr','--gc-sections',*roots],reference=reference)
                     self.assertEqual(result.returncode,0,result.stderr)
-                    self.assertEqual(self.frame_records(path),int(bool(roots)),(flavor,roots,reference))
+                    self.assertEqual(self.frame_records(path),int(flavor=='bald' or bool(roots)),(flavor,roots,reference))
+                    if flavor=='bald':
+                        self.assertEqual(elf(path)['sections']['.eh_frame_hdr'][1][2:4],b'\xff\xff')
         for machine,bits,rtype in [(62,64,2),(243,32,57),(258,64,99)]:
             obj=self.fde_object('null-fde','null',machine,bits,rtype)
             for flavor in ['bald','ld.lld']:
@@ -545,6 +547,11 @@ void trace(void){_Unwind_Backtrace(visit,0);}
                             image=elf(output);h,pcrel=image['sections']['.rodata'];_,word=image['sections']['.data']
                             canonical=h[3]+struct.unpack_from('<i',pcrel)[0]
                             pointer=struct.unpack_from('<Q' if bits==64 else '<I',word)[0]
+                            # A RELA image may leave the word zero and carry
+                            # the effective pointer in its RELATIVE addend.
+                            if '.rela.dyn' in image['sections']:
+                                for at,info,addend in struct.iter_unpack('<QQq',image['sections']['.rela.dyn'][1]):
+                                    if at==image['sections']['.data'][0][3] and info==8:pointer=addend&0xffffffffffffffff
                             if flavor=='ld.lld':
                                 self.assertEqual(pointer,canonical,(bits,global_symbol,packed))
                                 _,records=image['sections']['.symtab'];_,names=image['sections']['.strtab']

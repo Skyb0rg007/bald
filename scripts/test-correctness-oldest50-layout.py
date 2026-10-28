@@ -28,6 +28,18 @@ class Layout(Audit):
         return {name:(image['sections'][name][0][1:4],image['sections'][name][0][5],image['sections'][name][0][8],image['sections'][name][1])
                 for name in names if name in image['sections']}
 
+    def pointer(self,image,address,bits):
+        value=int.from_bytes(image.bytes_at(address,bits//8),'little')
+        for name in ['.rela.dyn','.rel.dyn']:
+            section=image.sections.get(name)
+            if section is None:continue
+            for at in range(section[4],section[4]+section[5],section[9]):
+                offset,info=struct.unpack_from('<QQ' if bits==64 else '<II',image.data,at)
+                if offset!=address or info& (0xffffffff if bits==64 else 0xff)!=8:continue
+                if name=='.rela.dyn':value=struct.unpack_from('<q' if bits==64 else '<i',image.data,at+bits//4)[0]
+                return value,True
+        return value,False
+
     def replay(self,flavor,objects,flags):
         if REFERENCE_ONLY:return
         self.compare(flavor,objects,flags)
@@ -144,7 +156,8 @@ class Layout(Audit):
                         self.compare(flavor,[weak],flags)
                         actual=Elf(self.root/'out')
                         self.assertEqual(actual.symbols().get('__ehdr_start'),reference.symbols().get('__ehdr_start'))
-                        self.assertEqual(actual.bytes_at(actual.symbols()['ptr'][0],bits//8),reference.bytes_at(reference.symbols()['ptr'][0],bits//8))
+                        # RELA's stored word is ignored; compare the relocated value and bias.
+                        self.assertEqual(self.pointer(actual,actual.symbols()['ptr'][0],bits),self.pointer(reference,reference.symbols()['ptr'][0],bits))
                         self.replay(flavor,[weak],flags)
 
     def test_f541_lld_raw_default_layout_and_format_script(self):

@@ -43,7 +43,9 @@ class Repairs(Audit):
         output=self.linked([obj],['-mwasm64','--export=run'])
         # V8's memory64 validator checks call_indirect's table index type.
         program='const fs=require("fs");const m=new WebAssembly.Module(fs.readFileSync(process.argv[1]));console.log(new WebAssembly.Instance(m,{}).exports.run());'
-        result=self.tool(['node','--experimental-wasm-memory64','-e',program,output])
+        options=self.checked(['node','--v8-options'])
+        memory64=['--experimental-wasm-memory64'] if b'--experimental-wasm-memory64' in options else []
+        result=self.tool(['node',*memory64,'-e',program,output])
         self.assertEqual(result.returncode,0,result.stderr)
         self.assertEqual(result.stdout.strip(),b'42')
 

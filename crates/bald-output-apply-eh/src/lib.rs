@@ -722,6 +722,15 @@ pub fn write_eh_frame<'link>(
     let Some(hdr_sec) = layout.eh_hdr_sec else {
         return Ok(());
     };
+    if layout.eh.omit_hdr {
+        return bald_eh_frame_policy::header::write_omitted(
+            out,
+            &layout.outsecs[hdr_sec],
+            osec.addr + layout.eh.base,
+            layout.eh.wide_hdr,
+            layout.arch.big_endian(),
+        );
+    }
     bald_bucket_sort::sort_by_position(&mut fde_table, |&(pc, _)| pc);
     if let Some(expected) = layout.eh.header_count {
         fde_table.dedup_by_key(|entry| entry.0);

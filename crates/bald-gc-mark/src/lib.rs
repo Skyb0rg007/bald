@@ -3,7 +3,7 @@ use bald_elf_types::{SHF_ALLOC, SHF_LINK_ORDER, STT_OBJECT};
 use bald_gc_edges::{GcEdge, GcEdgeTarget, GcFileEdges};
 use bald_gc_pre::{GcPre, dense_idx, script_keep_roots};
 use bald_gc_start_stop::StartStop;
-use bald_gc_state::{Live, merge_roots_from_pre, sweep_pre};
+use bald_gc_state::{Live, definition_section, merge_roots_from_pre, sweep_pre};
 use bald_input_storage::LinkStorage;
 use bald_input_types::{FileId, FileRef, GlobalId, InputSectionId, SectionId, SymbolId};
 use bald_layout_merge_types::MergeRoot;
@@ -406,6 +406,11 @@ where
             &*t
         })
         .collect();
+    if !lld {
+        bald_gc_state::gnu_frame_roots(&pre, files, &live, &mut worklist, |file, index| {
+            targets[file].get(index).and_then(|target| target.section())
+        });
+    }
     rayon::spawn(move || drop(cache));
     let rings = files.par_iter().map(|obj| group_ring(obj)).collect();
     for &section in &pre.pinned {
@@ -451,15 +456,6 @@ fn group_ring(obj: &FileRef) -> Vec<u32> {
         }
     }
     next
-}
-
-fn definition_section(files: &[FileRef], def: Definition) -> Option<InputSectionId> {
-    let Definition::Section(r) = def else {
-        return None;
-    };
-    files[r.file.index()]
-        .sym_real_section(r.sym.index())
-        .map(|section| InputSectionId::new(r.file, section))
 }
 
 /// Stage 1 of the staged gc, between resolve's phase 2 and its merge:

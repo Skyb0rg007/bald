@@ -497,16 +497,6 @@ fn prepare_population<'link, P: ArchivePopulation<'link>>(
     for (position, member) in order.into_iter().enumerate() {
         extracted[member] = position as u32 + 1;
     }
-    let load_key = |input: usize| (loaded_at[input], extracted[input]);
-    if !loaded_at.is_empty()
-        && file_indices
-            .windows(2)
-            .any(|pair| load_key(pair[0]) > load_key(pair[1]))
-    {
-        let mut indexed: Vec<_> = files.into_iter().zip(file_indices).collect();
-        indexed.sort_by_key(|&(_, input)| load_key(input));
-        (files, file_indices) = indexed.into_iter().unzip();
-    }
     let arrival_positions = arrivals.map(|order| {
         let mut positions = vec![0u32; live.len()];
         for (ordinal, input) in order.into_iter().enumerate() {
@@ -520,6 +510,21 @@ fn prepare_population<'link, P: ArchivePopulation<'link>>(
             .is_none_or(|positions| positions.len() < 0x8000_0000),
         "native input arrival count exceeds 31 bits"
     );
+    let load_key = |input: usize| {
+        arrival_positions.as_ref().map_or_else(
+            || (loaded_at[input], extracted[input]),
+            |positions| (positions[input] as usize, 0),
+        )
+    };
+    if (arrival_positions.is_some() || !loaded_at.is_empty())
+        && file_indices
+            .windows(2)
+            .any(|pair| load_key(pair[0]) > load_key(pair[1]))
+    {
+        let mut indexed: Vec<_> = files.into_iter().zip(file_indices).collect();
+        indexed.sort_by_key(|&(_, input)| load_key(input));
+        (files, file_indices) = indexed.into_iter().unzip();
+    }
     for (position, (object, &input)) in files.iter_mut().zip(&file_indices).enumerate() {
         if extracted[input] != 0 || arrival_positions.is_some() {
             // SAFETY: metadata teardown drops owned containers without reading borrowed input.

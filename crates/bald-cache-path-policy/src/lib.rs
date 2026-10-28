@@ -38,6 +38,9 @@ impl CachePaths {
         // Cache basenames are prepared once. Ordinary inputs need only a tail
         // scan, with no component iterator, allocation, or filesystem lookup.
         let name = tail_name(path);
+        if name.first() != self.base_name.first() && name.first() != self.temporary_name.first() {
+            return Ok(());
+        }
         if name == self.base_name
             || name
                 .strip_prefix(self.base_name.as_slice())

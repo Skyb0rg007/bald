@@ -9,7 +9,7 @@ pub fn count<'link>(
     resolution: &Resolution<'link>,
     layout: &Layout<'link>,
 ) -> Result<Option<usize>> {
-    if layout.synthetic.eh_hdr_sec.is_none() {
+    if layout.synthetic.eh_hdr_sec.is_none() || layout.synthetic.eh.omit_hdr {
         return Ok(None);
     }
     let mut high = 0;

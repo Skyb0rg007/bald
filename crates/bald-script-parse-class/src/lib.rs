@@ -2,7 +2,7 @@
 use bald_script_parse_expr::ExprParser;
 use bald_script_parse_state::{Parser, Result};
 use bald_script_sections::SecCommand;
-pub fn parse(parser: &mut Parser<'_, '_>) -> Result<()> {
+pub fn parse(parser: &mut Parser<'_>) -> Result<()> {
     parser.expect("(")?;
     let name = parser.symbol_name()?;
     parser.expect(")")?;

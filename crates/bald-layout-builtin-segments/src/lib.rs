@@ -179,16 +179,17 @@ pub fn layout_reusing(
     // `restore` says whether what precedes it resumes at the base.
     let mut rotation = named_low.map(|first| (first, true));
     let (initial_base, initial_relro) = (*base, (*relro_start, *relro_end));
-    // Under -N/-n lld loads no headers ahead of a static image's code: its
-    // LOAD starts at the code. (GNU ld does too, but refuses the link when
-    // `__ehdr_start` is referenced, as static glibc does; bald maps the
-    // headers instead.) A dynamic image's loader must find them.
+    // Unpaged GNU images leave the headers outside their LOAD segments.
+    // LLD does likewise for static images; dynamic images retain a mapping.
     let raw_lld = headerless && control.ld_lld;
-    let compact = control.ld_lld
-        && (raw_lld
+    let compact = if control.ld_lld {
+        raw_lld
             || magic == Magic::NMagic
             || magic == Magic::OMagic
-                && !(outsecs.iter()).any(|s| matches!(&s.name[..], b".interp" | b".dynamic")));
+                && !(outsecs.iter()).any(|s| matches!(&s.name[..], b".interp" | b".dynamic"))
+    } else {
+        magic != Magic::Normal
+    };
     let headers_taken = 'attempt: loop {
         let visits: Vec<usize> = match rotation {
             Some((first, _)) => (first..segments.len()).chain(0..first).collect(),

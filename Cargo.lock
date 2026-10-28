@@ -1264,6 +1264,7 @@ dependencies = [
  "bald-error",
  "bald-got-types",
  "bald-input-types",
+ "bald-layout-merge-types",
  "bald-layout-placement",
  "bald-resolve-types",
  "rustc-hash",
@@ -2879,6 +2880,7 @@ dependencies = [
  "bald-layout-merge-types",
  "bald-parallel-write",
  "bald-rayon",
+ "bald-resolve-types",
 ]
 
 [[package]]
@@ -3529,6 +3531,7 @@ dependencies = [
  "bald-ar",
  "bald-binary-read",
  "bald-elf-types",
+ "bald-input-archive",
  "bald-input-binary-object",
  "bald-input-cache-format",
  "bald-input-cache-state",
@@ -3538,6 +3541,8 @@ dependencies = [
  "bald-input-scan",
  "bald-input-storage",
  "bald-input-types",
+ "bald-performance-policy",
+ "bald-rayon",
 ]
 
 [[package]]
@@ -4663,6 +4668,7 @@ dependencies = [
  "bald-layout-script-input-order",
  "bald-layout-script-replay",
  "bald-layout-script-types",
+ "bald-layout-section-init",
  "bald-output-section-bits",
  "bald-script-dot",
  "bald-script-expr",
@@ -5847,9 +5853,11 @@ dependencies = [
  "bald-address-domains",
  "bald-arithmetic",
  "bald-elf-types",
+ "bald-input-types",
  "bald-layout-merge-types",
  "bald-layout-placement",
  "bald-output-section-bits",
+ "bald-script-class-state",
  "bald-script-sections",
 ]
 
@@ -13781,6 +13789,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-script-class-state"
+version = "1.0.0"
+dependencies = [
+ "bald-elf-types",
+ "bald-script-name",
+]
+
+[[package]]
 name = "bald-script-clause-policy"
 version = "1.0.0"
 
@@ -14013,6 +14029,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-script-parse-class"
+version = "1.0.0"
+dependencies = [
+ "bald-script-class-state",
+ "bald-script-parse-expr",
+ "bald-script-parse-state",
+ "bald-script-sections",
+]
+
+[[package]]
 name = "bald-script-parse-directives"
 version = "1.0.0"
 dependencies = [
@@ -14111,6 +14137,7 @@ dependencies = [
  "bald-script-fill-eval",
  "bald-script-name",
  "bald-script-name-lex",
+ "bald-script-parse-class",
  "bald-script-parse-directives",
  "bald-script-parse-expr",
  "bald-script-parse-overlay",
@@ -14160,6 +14187,7 @@ dependencies = [
  "bald-input-origin",
  "bald-script-aliases",
  "bald-script-assignments",
+ "bald-script-class-state",
  "bald-script-decls",
  "bald-script-expr",
  "bald-script-file-match",
@@ -14306,6 +14334,7 @@ dependencies = [
  "anyhow",
  "bald-error",
  "bald-output-stage",
+ "tempfile",
 ]
 
 [[package]]

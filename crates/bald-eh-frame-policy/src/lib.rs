@@ -68,6 +68,9 @@ impl Policy<'_, '_> {
         };
         match target {
             Some((file, section, value)) => {
+                if !self.lld && obj.symbols[symbol].is_undef() {
+                    self.omit_header.store(true, Ordering::Relaxed);
+                }
                 if self.header && self.placements[file.index()][section.index()].out_sec != DROPPED
                 {
                     let range = header::range(
@@ -89,6 +92,9 @@ impl Policy<'_, '_> {
                 Ok(self.placements[file.index()][section.index()].out_sec != DROPPED)
             }
             None => {
+                if !self.lld && obj.symbols[symbol].is_undef() {
+                    self.omit_header.store(true, Ordering::Relaxed);
+                }
                 if self.header {
                     self.header_check.store(true, Ordering::Relaxed);
                 }

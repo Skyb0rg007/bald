@@ -52,7 +52,7 @@ class Names(Audit):
             objects.append(output)
         for flavor in ['bald', 'ld.lld']:
             for demangle in [True, False]:
-                flags = ['-shared', '--demangle' if demangle else '--no-demangle']
+                flags = ['-m', 'elf_x86_64', '-shared', '--demangle' if demangle else '--no-demangle']
                 # Pinned LLD consumes real LLVM bitcode without a BFD plugin.
                 reference, _ = self.link('ld.lld', objects, flags, reference=True)
                 own, _ = self.link(flavor, objects, flags)

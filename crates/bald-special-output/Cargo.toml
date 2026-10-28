@@ -12,5 +12,8 @@ bald-error = { path = "../bald-error" }
 bald-output-stage = { path = "../bald-output-stage" }
 anyhow.workspace = true
 
+[dev-dependencies]
+tempfile.workspace = true
+
 [lints]
 workspace = true
