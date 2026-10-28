@@ -6692,6 +6692,7 @@ dependencies = [
  "bald-arithmetic",
  "bald-binary-read",
  "bald-execution",
+ "bald-macho-atoms",
  "bald-macho-commands",
  "bald-macho-core",
  "bald-macho-dylib",
@@ -7894,6 +7895,7 @@ dependencies = [
 name = "bald-macho-write-inputs"
 version = "1.0.0"
 dependencies = [
+ "bald-macho-atoms",
  "bald-macho-core",
  "bald-macho-ids",
  "bald-macho-input",

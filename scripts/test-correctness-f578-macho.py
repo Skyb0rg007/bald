@@ -113,6 +113,16 @@ class MachoCases(unittest.TestCase):
                         offset=struct.unpack_from('<I',command,8)[0]
                         loads.append(command[offset:].split(b'\0',1)[0].decode())
                 self.assertEqual('/usr/lib/libdead.dylib' in loads,used or needed)
+    def test_f603_folded_functions_have_no_duplicate_debug_map_by_default(self):
+        obj=self.obj('__attribute__((noinline)) int f1(int x){return x*3+1;} __attribute__((noinline)) int f2(int x){return x*3+1;} static int f3(int x){return x*3+1;} int(*p3)(int)=f3; int main(int x){return f1(x)+f2(x+1)+p3(x+2);}',debug=True)
+        for keep in [False,True]:
+            for reference in [False,True]:
+                image=self.link([obj],['--icf=all',*(['--keep-icf-stabs'] if keep else [])],reference)
+                symbols=macho(image)['symbols']
+                self.assertEqual(symbols['_f1'][3],symbols['_f2'][3])
+                self.assertEqual(symbols['_f1'][3],symbols['_f3'][3])
+                functions=[name for name in self.stabs(image) if name in ['_f1','_f2','_f3']]
+                self.assertEqual(len(functions),3 if keep else 1,functions)
     def test_f578_x86_dynamic_executable_sets_lib64(self):
         obj=self.obj('int main(void){return 0;}','x86_64')
         for flags,expected in [([],0x80000003),(['-no_pie'],0x80000003),(['-dylib'],3),(['-platform_version','macos','10.4','10.4'],3)]:

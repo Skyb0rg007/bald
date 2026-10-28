@@ -8,6 +8,7 @@ use bald_symbol_pattern::bytes::BytePattern;
 use rustc_hash::{FxHashMap, FxHashSet};
 
 pub struct SymtabInputs<'a> {
+    pub folded: Option<&'a bald_macho_atoms::Folds>,
     pub out_secs: &'a [OutSec],
     pub sec_order: &'a [OutputSectionId],
     pub placements: &'a MachoPlacements,

@@ -161,7 +161,6 @@ fn already(arg: &str) -> bool {
             | "-no_dtrace_dof"
             | "--no-tail-merge-strings"
             | "--separate-cstring-literal-sections"
-            | "--keep-icf-stabs"
             | "--no-warn-thin-archive-missing-members"
             | "-ld_classic"
             | "-ld_new"
@@ -225,6 +224,7 @@ pub(crate) fn handle<'arg, I: Iterator<Item = &'arg str>>(
     match name {
         // ld64 ignores -no_pie for arm64, warning; see the Mach-O driver.
         "-no_pie" => macho.no_pie = true,
+        "--keep-icf-stabs" => macho.keep_icf_stabs = true,
         "-data_const" => macho.data_const = Some(true),
         "-no_data_const" => macho.data_const = Some(false),
         "-function_starts" => macho.no_function_starts = false,

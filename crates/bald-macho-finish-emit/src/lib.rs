@@ -39,6 +39,7 @@ pub struct EmitOptions<'a> {
 }
 #[derive(Clone, Copy)]
 pub struct EmitSymbolOptions<'a> {
+    pub folded: Option<&'a bald_macho_atoms::Folds>,
     pub discard_locals: bool,
     pub debug_map: bool,
     pub ast_paths: &'a [String],
@@ -459,6 +460,7 @@ fn emit_parts(
             })
         });
         let symtab = build_symtab(&SymtabInputs {
+            folded: options.symbols.folded,
             out_secs: &sections,
             sec_order: &section_order,
             placements,

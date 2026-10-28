@@ -571,6 +571,8 @@ pub fn link<'link>(
                 demangle: opts.demangle,
                 emit: EmitOptions {
                     symbols: EmitSymbolOptions {
+                        folded: (!opts.header.keep_icf_stabs && !folds.is_empty())
+                            .then_some(&folds),
                         discard_locals: opts.discard_locals,
                         debug_map: !opts.strip_debug,
                         ast_paths: opts.ast_paths,
