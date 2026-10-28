@@ -160,10 +160,13 @@ impl<'a> BindingPolicy<'a> {
                 return false;
             }
         }
-        !self.version_script.is_some_and(|script| {
-            script
-                .classify_global(&resolution.globals, id, global.name, false)
-                .is_none()
-        })
+        self.lld
+            && matches!(global.def, Definition::LinkerDefined)
+            && bald_resolve_types::start_stop_suffix(global.name).is_some()
+            || !self.version_script.is_some_and(|script| {
+                script
+                    .classify_global(&resolution.globals, id, global.name, false)
+                    .is_none()
+            })
     }
 }

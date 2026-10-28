@@ -47,6 +47,9 @@ pub fn finish_link_expanded<'link>(
         mut layout_prepopulate,
         write_workers: link_write_workers,
     } = prepared;
+    if args.elf.linking.ld_lld {
+        bald_layout_common_storage::large::lld_symbols(input_context.storage(), &mut files);
+    }
     let typed = bald_script_page_types::resolve(args.elf, &files, &dsos)?;
     let args = &LinkArgs {
         common: args.common,
@@ -367,16 +370,13 @@ pub fn finish_link_expanded<'link>(
     let opts = if (!args.elf.output_kind.is_relocatable() || args.elf.linking.force_common)
         && !args.elf.linking.no_define_common
         && resolution.has_common
-        && args
-            .elf
-            .script
-            .script_sections
-            .as_deref()
-            .is_some_and(|script| {
-                bald_layout_common_storage::requires_storage(script, &files, &resolution)
-            }) {
+        && bald_layout_common_storage::requires_all_storage(
+            args.elf.script.script_sections.as_deref(),
+            &files,
+            &resolution,
+        ) {
         drop(opts);
-        let added = bald_layout_common_storage::materialize(
+        let added = bald_layout_common_storage::materialize_all(
             input_context.storage(),
             args.elf.script.script_sections.as_deref(),
             &mut files,
@@ -413,7 +413,11 @@ pub fn finish_link_expanded<'link>(
                 "shared libraries cannot appear in a relocatable (-r) link",
             ));
         }
-        let deletions = Default::default();
+        let deletions = if args.elf.layout.gc_sections {
+            bald_output_rel_metadata::unwind::deletions(&files, &resolution, &discarded)?
+        } else {
+            Default::default()
+        };
         let mut bin = bald_layout_bin::bin_sections(
             bald_layout_bin::BinInputs {
                 storage: input_context.storage(),
@@ -479,8 +483,7 @@ pub fn finish_link_expanded<'link>(
         );
         let compress = args.elf.layout.compress_debug != bald_args_elf::DebugCompress::None
             || !args.elf.layout.compress_rules.is_empty();
-        // Data expressions can emit lazy warnings. Resolve them before opening
-        // an existing output so --fatal-warnings preserves its bytes.
+        // Data expressions can emit lazy warnings. Resolve them before opening an existing output so --fatal-warnings preserves its bytes.
         let script_data = if let Some(sc) = script.filter(|_| !bin.script_data.is_empty()) {
             let mut objects = bald_layout_script_state::object_symbols(
                 Some(sc),
@@ -539,7 +542,9 @@ pub fn finish_link_expanded<'link>(
                 compress: compress.then_some(&scheme as &bald_output_rel_compress::Scheme<'_>),
                 transaction: output_transaction,
                 stack_note: args.elf.linking.ld_lld || opts.image.gnu_stack.is_some(),
+                deletions: &deletions,
                 symbols: bald_output_rel_metadata::SymbolOptions {
+                    gc_sections: args.elf.layout.gc_sections,
                     elf32: arch.is_32bit(),
                     lld: args.elf.linking.ld_lld,
                     common_type: args.elf.linking.z_flags.common_type,
@@ -614,8 +619,7 @@ pub fn finish_link_expanded<'link>(
         return Ok(());
     }
     // GC has fixed the live input: prepare as far as the copied bytes predict, and no further. A held reservation continues; one priced from
-    // all input stops early (libmergedlo reserves 768 MiB for a 190 MiB
-    // image, and truncating the excess ran alone for 17 ms).
+    // All-input reservations stop early (libmergedlo reserves 768 MiB for a 190 MiB image).
     if let Some(prepared) = &layout_prepopulate {
         // A giant image outgrows its first reservation (TensorFlow's debug
         // link prepared all 2 GiB of a 10 GiB output 300 ms before the
@@ -853,7 +857,8 @@ pub fn finish_link_expanded<'link>(
                 files: &files,
                 resolution: &resolution,
                 layout: &layout,
-                strip_all: args.common.strip_all,
+                strip_all: args.common.strip_all
+                    && !(args.elf.optimization.emit_relocs && !args.elf.linking.ld_lld),
                 dynamic_linker: opts.dynamic.interp,
                 debug_blobs: &debug_blobs,
                 prepared_output: layout_prepopulate,
@@ -874,7 +879,7 @@ pub fn finish_link_expanded<'link>(
     let collect_pubs = || {
         bald_elf_link_options::omit_gnu_pubnames(args, arch)
             .then(|| {
-                bald_output_gdb_inputs::collect(&files, &discarded, &layout.symbols.values, arch)
+                bald_output_gdb_inputs::collect(&files, &discarded, &layout.symbols.values, &layout.symbols.symbol_flags, arch)
             })
             .transpose()
     };
@@ -964,21 +969,16 @@ fn cmse_import_library(
     resolution: &bald_resolve_types::Resolution<'_>,
     layout: &bald_layout_types::Layout<'_>,
 ) -> anyhow::Result<()> {
-    let veneers = files
-        .iter()
-        .position(|file| file.name == bald_arm_cmse::OBJECT_NAME)
-        .map(|file| {
-            let values = &layout.symbols.values[file];
-            let value = |index: usize| values.get(index)?.get();
-            let binding = |name: &[u8]| match resolution.lookup(name).map(|global| global.def) {
-                Some(bald_resolve_types::Definition::Section(id)) => {
-                    files[id.file.index()].symbols[id.sym.index()].st_info >> 4
-                }
-                _ => bald_elf_types::STB_GLOBAL,
-            };
-            bald_arm_cmse::veneers(files[file], value, binding)
-        })
-        .unwrap_or_default();
+    let veneers = bald_arm_cmse::linked_entries(
+        files,
+        |file, index| layout.symbols.values.get(file)?.get(index)?.get(layout.symbols.symbol_flags[file][index]),
+        |name| match resolution.lookup(name).map(|global| global.def) {
+            Some(bald_resolve_types::Definition::Section(id)) => {
+                files[id.file.index()].symbols[id.sym.index()].st_info >> 4
+            }
+            _ => bald_elf_types::STB_GLOBAL,
+        },
+    )?;
     let linked = bald_arm_cmse::Linked {
         veneers,
         section: (layout.sections.outsecs.iter())

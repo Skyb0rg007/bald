@@ -565,6 +565,14 @@ fn program_name(program: &std::ffi::OsStr) -> Option<&str> {
 
 /// Resolve only unknown GNU long names; ordinary exact options keep their fast path.
 pub fn gnu_abbreviation(arg: &str) -> Result<Option<String>, String> {
+    gnu_abbreviation_with(arg, &[])
+}
+
+/// Include the selected emulation's long-only options in GNU prefix matching.
+pub fn gnu_abbreviation_with<'a>(
+    arg: &str,
+    extras: &'a [&'a str],
+) -> Result<Option<String>, String> {
     let Some(rest) = arg.strip_prefix("--").or_else(|| arg.strip_prefix('-')) else {
         return Ok(None);
     };
@@ -572,7 +580,8 @@ pub fn gnu_abbreviation(arg: &str) -> Result<Option<String>, String> {
         .split_once('=')
         .map_or((rest, None), |(n, v)| (n, Some(v)));
     if name.len() < 2
-        || parsed_long_option(name)
+        || (parsed_long_option(name) && !extras.iter().any(|option| option.starts_with(name)))
+        || extras.contains(&name)
         || parsed_single_option(name)
         || short_with_one_dash(name) && !arg.starts_with("--")
     {
@@ -587,8 +596,26 @@ pub fn gnu_abbreviation(arg: &str) -> Result<Option<String>, String> {
                 }
                 let start = usize::from(start);
                 let full = &GNU_OPTION_NAMES[start..start + usize::from(len)];
-                full.starts_with(name).then_some((full, identity))
-            });
+                full.starts_with(name)
+                    .then_some((full, usize::from(identity)))
+            })
+            .chain(extras.iter().enumerate().filter_map(|(index, &full)| {
+                if second || !full.starts_with(name) {
+                    return None;
+                }
+                let identity = GNU_LONG_OPTIONS
+                    .iter()
+                    .find_map(|&(start, len, identity)| {
+                        let start = usize::from(start);
+                        (&GNU_OPTION_NAMES[start..start + usize::from(len)] == full)
+                            .then_some(usize::from(identity))
+                    })
+                    .unwrap_or(0x10000 + index);
+                Some((full, identity))
+            }));
+        if matches.clone().any(|(full, _)| full == name) {
+            return Ok(None);
+        }
         let Some((full, identity)) = matches.next() else {
             return Ok(None);
         };

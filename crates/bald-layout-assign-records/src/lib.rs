@@ -169,6 +169,9 @@ pub fn localize_script_records(
     use rayon::prelude::*;
     let localize = |index: usize, symbol: &mut Sym, name: &[u8]| {
         if !symbol.is_undef()
+            && !(script.lld
+                && matches!(globals[index].def, Definition::LinkerDefined)
+                && bald_resolve_types::start_stop_suffix(name).is_some())
             && !matches!(
                 globals[index].def,
                 Definition::Absolute {

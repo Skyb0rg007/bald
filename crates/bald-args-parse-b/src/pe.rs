@@ -178,10 +178,9 @@ fn handle_option<'arg, I: Iterator<Item = &'arg str>>(
         "--warn-duplicate-exports" => pe.stdcall.warn_duplicates = true,
         "--leading-underscore" => pe.leading_underscore = Some(true),
         "--no-leading-underscore" => pe.leading_underscore = Some(false),
-        // An explicit switch overrides GNU's debug-section-dependent default.
+        // GNU's automatic default depends on whether debug sections survive.
         "--enable-long-section-names" | "--disable-long-section-names" => {
-            pe.short_section_names = arg == "--disable-long-section-names";
-            pe.section_names_explicit = true;
+            pe.short_section_names = Some(arg == "--disable-long-section-names");
         }
         "--add-stdcall-alias" => pe.stdcall.add_alias = true,
         "--enable-stdcall-fixup" => {

@@ -10,11 +10,12 @@
 //! layout this walk finds the targets some relaxed site cannot reach either
 //! way, and the layout runs again with slots for them, until no new one
 //! turns up. The x86-64 apply pass decides each site again with the final
-//! addresses ([`bald_reloc_scan::gotpcrel_reach`]) and finds the slot
+//! addresses ([`bald_x86_got_relax::gotpcrel_reach`]) and finds the slot
 //! wherever it needs one; the AArch64 one relaxes exactly the loads whose
 //! target has no slot.
 #![forbid(unsafe_code)]
 use bald_got_types::{GotEntry, GotTarget};
+use bald_x86_got_relax::{GotReach, GotUse, classify_gotpcrel, gotpcrel_reach};
 
 use anyhow::Result;
 use bald_elf_types::{
@@ -24,10 +25,7 @@ use bald_elf_types::{
 use bald_input_types::{FileId, FileRef, InputSymbolId, SymbolId};
 use bald_layout_placement::{DROPPED, EH_FRAME_SEC, MERGE_SEC};
 use bald_layout_types::Layout;
-use bald_reloc_scan::{
-    GotReach, GotUse, absolute_global, classify_gotpcrel, gotpcrel_reach, gotpcrel_relaxable,
-    target_of,
-};
+use bald_reloc_scan::{absolute_global, gotpcrel_relaxable, target_of};
 use bald_resolve_types::Resolution;
 use rayon::prelude::*;
 use rustc_hash::FxHashSet;
@@ -84,6 +82,10 @@ fn long_image(layout: &Layout, reach: i64) -> bool {
             )
         });
     high.saturating_sub(low) >= (reach - MARGIN) as u64
+        || layout.target.arch == Arch::X86_64
+            && [low, high]
+                .iter()
+                .any(|&address| i32::try_from(address as i64).is_err())
 }
 
 fn file_far_targets(
@@ -151,7 +153,7 @@ fn file_far_targets(
             let value = (merge
                 .get(sym)
                 .is_some_and(|flags| flags & bald_input_types::symbol_flags::MERGE == 0))
-            .then(|| values.get(sym).and_then(|value| value.get()))
+            .then(|| values.get(sym).and_then(|value| value.get(merge[sym])))
             .flatten();
             let place = base.wrapping_add(rela.r_offset) as i64;
             let in_reach = if aarch64 {
@@ -166,9 +168,7 @@ fn file_far_targets(
                 })
             } else {
                 let flags = gidx.map(|g| layout.relocations.global_flags[g.index()]);
-                if !gotpcrel_relaxable(flags, symbol, pic, !layout.synthetic.iplt.keys.is_empty())
-                    || flags.map_or_else(|| symbol.is_abs(), absolute_global)
-                {
+                if !gotpcrel_relaxable(flags, symbol, pic, !layout.synthetic.iplt.keys.is_empty()) {
                     continue;
                 }
                 let kind = classify_gotpcrel(
@@ -178,12 +178,13 @@ fn file_far_targets(
                     rela.r_addend,
                     executable,
                 );
-                if kind == GotUse::Slot {
+                let absolute = flags.map_or_else(|| symbol.is_abs(), absolute_global);
+                if kind == GotUse::Slot || absolute && kind != GotUse::RelaxAluToImmediate {
                     continue;
                 }
                 value.is_some_and(|value| {
                     let site = (value as i64, rela.r_addend, place);
-                    gotpcrel_reach(kind, pic, false, site, MARGIN) != GotReach::Slot
+                    gotpcrel_reach(kind, pic, absolute, site, MARGIN) != GotReach::Slot
                 })
             };
             if !in_reach {

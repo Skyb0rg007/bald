@@ -8,6 +8,7 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-x86-got-relax = { path = "../bald-x86-got-relax" }
 bald-icf-unwind = { path = "../bald-icf-unwind" }
 bald-reloc-records = { path = "../bald-reloc-records" }
 bald-icf-prefilter = { path = "../bald-icf-prefilter" }

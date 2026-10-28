@@ -400,7 +400,7 @@ pub fn apply_section<'link>(
         // Only locally bound weak TLS has no block. Loader-bound accesses
         // still need both halves patched to their allocated GOT slot.
         if esym.sym_type() == STT_TLS
-            && values[sym].get() == Some(0)
+            && values[sym].get(layout.symbol_flags[file.index()][sym]) == Some(0)
             && weak_undef()
             && !layout.tls_loader_bound(
                 obj,
@@ -428,7 +428,7 @@ pub fn apply_section<'link>(
         {
             (merged(sym, rela.r_addend)?, 0i64)
         } else {
-            let Some(value) = values[sym].get() else {
+            let Some(value) = values[sym].get(layout.symbol_flags[file.index()][sym]) else {
                 return Err(err("is undefined"));
             };
             let mut a = rela.r_addend;

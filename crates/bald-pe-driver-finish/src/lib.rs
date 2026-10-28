@@ -14,23 +14,7 @@ use bald_pe_write_link::{
 use bald_pe_write_plan::{PeOptions, SUBSYSTEM_CONSOLE};
 use bstr::BString;
 mod lld_options;
-/// Apply DEF sizes, preserving GNU explicit zero commits.
-fn override_sizes(
-    sizes: Option<(u64, Option<u64>)>,
-    reserve: &mut u64,
-    commit: &mut u64,
-    zero_commit: bool,
-) {
-    let Some((new_reserve, new_commit)) = sizes else {
-        return;
-    };
-    if new_reserve != 0 {
-        *reserve = new_reserve;
-    }
-    if let Some(new_commit) = new_commit.filter(|&value| zero_commit || value != 0) {
-        *commit = new_commit;
-    }
-}
+use bald_pe_definition_types::override_sizes;
 /// The most loose objects an incremental link records in detail.
 const MAX_DETAILED_LOOSE_OBJECTS: usize = 4096;
 pub fn finish<'link>(
@@ -68,15 +52,15 @@ pub fn finish<'link>(
         ld_lld,
         ..
     } = request;
+    let command_dll = dll;
     let dll = dll
-        || (!pe_args.lld_link
+        || !pe_args.lld_link
             && !ld_lld
             && loaded
                 .module_definition
                 .as_ref()
-                .is_some_and(|definition| definition.library));
-    // lld-link (not under /lldmingw) gives an executable that exports
-    // something an import library beside it, as it does a DLL.
+                .is_some_and(|definition| definition.library);
+    // lld-link writes an import library for an exporting executable too.
     let default_implib = (pe_args.lld_link && !pe_args.lld_mingw && !dll)
         .then(|| output.with_extension("lib"))
         .filter(|path| path != output && !pe_args.no_implib && pe_args.out_implib.is_none());
@@ -93,23 +77,29 @@ pub fn finish<'link>(
         module_definition,
         explicit_exports,
         auto_import_names,
+        auto_export_exclusions,
         subsystem: inferred_subsystem,
         settings,
         warnings: load_warnings,
         lto_emitted: _,
     } = loaded;
+    ensure!(
+        !ld_lld
+            || module_definition
+                .as_ref()
+                .is_none_or(|definition| definition.excluded_symbols.is_empty()),
+        "unknown module-definition directive EXCLUDE_SYMBOLS"
+    );
     directives::validate(&objects, !pe_args.lld_link && !ld_lld, diagnostics)?;
     let mut excluded_symbols = pe_args.excluded_symbols.clone();
     directives::excluded_symbols(&objects, &mut excluded_symbols);
-    if !pe_args.lld_link && !ld_lld {
-        if let Some(definition) = &module_definition {
-            excluded_symbols.extend(
-                definition
-                    .excluded_symbols
-                    .iter()
-                    .map(|name| bald_input_file_name::encode(name).into_owned()),
-            );
-        }
+    if !pe_args.lld_link && !ld_lld && let Some(definition) = &module_definition {
+        excluded_symbols.extend(
+            definition
+                .excluded_symbols
+                .iter()
+                .map(|name| bald_input_file_name::encode(name).into_owned()),
+        );
     }
     if pe_args.lld_link || ld_lld {
         for object in &mut objects {
@@ -417,11 +407,7 @@ pub fn finish<'link>(
         // lld-link's unless some /DEBUG value is DWARF.
         warn_long_section_names: pe_args.lld_link && !pe_args.debug_dwarf_given,
         mingw_section_names: ld_lld || pe_args.lld_mingw,
-        short_section_names: pe_args.short_section_names
-            || (!pe_args.section_names_explicit
-                && !pe_args.lld_link
-                && !ld_lld
-                && !bald_pe_gnu_defaults::has_debug_sections(&objects)),
+        short_section_names: pe_args.short_section_names,
         dos_stub: pe_args
             .stub
             .as_deref()
@@ -468,6 +454,10 @@ pub fn finish<'link>(
             ..pe_args.stdcall
         },
         excluded_symbols,
+        excluded_bytes: module_definition
+            .as_ref()
+            .map_or_else(Vec::new, |definition| definition.excluded_symbols.clone()),
+        excluded_raw_symbols: auto_export_exclusions,
         excluded_libraries: pe_args.excluded_libraries.clone(),
         excluded_modules: pe_args.excluded_modules.clone(),
         version_script: request.version_script.cloned(),
@@ -500,13 +490,13 @@ pub fn finish<'link>(
             "image base {image_base:#x} does not fit a 32-bit image"
         );
         opts.image_base = image_base;
-    } else if dll && pe_args.auto_image_base && !pe_args.lld_link {
+    } else if command_dll && pe_args.auto_image_base && !pe_args.lld_link {
         opts.image_base = bald_pe_write_plan::image_base::auto_image_base(
             &name.to_string_lossy(),
             i386,
             pe_args.auto_image_base_start,
         );
-    } else if dll {
+    } else if command_dll {
         // The DLL defaults of lld-link and GNU ld; EXEs keep 0x140000000,
         // or 0x400000 for i386.
         opts.image_base = if i386 { 0x1000_0000 } else { 0x1_8000_0000 };
@@ -720,17 +710,15 @@ pub fn finish<'link>(
             relink_files::save_patch(context, bytes);
         }
     });
-    if retain {
-        if let Some(cache) = input_context.cache_read().cache_path() {
-            let (output, pdb, cache) = (
-                output.to_path_buf(),
-                pe_args.pdb.clone(),
-                cache.to_path_buf(),
-            );
-            input_context.defer(move |_| {
-                bald_pe_driver_relink_commit::retain_outputs(&output, pdb.as_deref(), &cache)
-            });
-        }
+    if retain && let Some(cache) = input_context.cache_read().cache_path() {
+        let (output, pdb, cache) = (
+            output.to_path_buf(),
+            pe_args.pdb.clone(),
+            cache.to_path_buf(),
+        );
+        input_context.defer(move |_| {
+            bald_pe_driver_relink_commit::retain_outputs(&output, pdb.as_deref(), &cache)
+        });
     }
     timer.phase("pe-write");
     Ok(())

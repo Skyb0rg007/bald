@@ -46,6 +46,31 @@ pub struct Visibility<'a> {
     pub unexported: Option<&'a [BytePattern]>,
 }
 
+pub struct IndexedVisibility<'a> {
+    exported: Option<bald_symbol_pattern::bytes::PatternSet<'a>>,
+    unexported: Option<bald_symbol_pattern::bytes::PatternSet<'a>>,
+    pub local: Option<(bool, bald_symbol_pattern::bytes::PatternSet<'a>)>,
+}
+impl<'a> IndexedVisibility<'a> {
+    pub fn new(
+        exported: Option<&'a [BytePattern]>,
+        unexported: Option<&'a [BytePattern]>,
+        local: Option<(bool, &'a [BytePattern])>,
+    ) -> Self {
+        use bald_symbol_pattern::bytes::PatternSet;
+        Self {
+            exported: exported.map(PatternSet::new),
+            unexported: unexported.map(PatternSet::new),
+            local: local.map(|(keep, p)| (keep, PatternSet::new(p))),
+        }
+    }
+    #[inline]
+    pub fn is_exported(&self, name: &[u8]) -> bool {
+        self.exported.as_ref().is_none_or(|p| p.matches(name))
+            && self.unexported.as_ref().is_none_or(|p| !p.matches(name))
+    }
+}
+
 #[inline]
 pub fn is_exported(
     name: &[u8],
@@ -63,17 +88,20 @@ pub fn records<'a>(
     names: &'a NameTable<'_>,
     options: Visibility<'a>,
 ) -> impl Iterator<Item = (&'a Symbol, bool)> + 'a {
+    let policy =
+        IndexedVisibility::new(options.exported, options.unexported, options.local_symbols);
     symbols.iter().filter_map(move |symbol| {
         let name = &names[symbol.name];
-        let hidden = symbol.private || !is_exported(name, options.exported, options.unexported);
+        let hidden = symbol.private || !policy.is_exported(name);
         if hidden != options.local {
             return None;
         }
         let emit = !hidden
             || (!options.discard_locals
-                && options.local_symbols.is_none_or(|(keep, patterns)| {
-                    matches_compiled_pattern(name, patterns) == keep
-                }));
+                && policy
+                    .local
+                    .as_ref()
+                    .is_none_or(|(keep, patterns)| patterns.matches(name) == *keep));
         Some((symbol, emit))
     })
 }

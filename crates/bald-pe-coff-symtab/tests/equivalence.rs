@@ -138,7 +138,7 @@ fn compare(count: usize, seed: usize, retain_every: usize, flags: impl IntoItera
             referenced_only: flags & 2 != 0,
             discardable_long_names: flags & 4 != 0,
             warn_long_names: flags & 8 != 0,
-            short_names: flags & 16 != 0,
+            short_names: Some(flags & 16 != 0),
             discard_locals: flags & 32 != 0,
             retain: (flags & 64 != 0).then_some(retain.as_slice()),
         };

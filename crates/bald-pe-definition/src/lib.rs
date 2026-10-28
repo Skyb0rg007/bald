@@ -707,7 +707,7 @@ pub fn parse_module_definition(source: &str, data: &[u8], gnu: bool) -> Result<M
             result
                 .exports
                 .extend(export_specs(source, &block[1..], gnu)?);
-            (in_exports, in_sections, in_imports) = (true, false, false);
+            (in_exports, in_sections, in_imports, in_excludes) = (true, false, false, false);
             continue;
         }
         let tokens: Vec<Token> = block.iter().map(|&(_, token)| token).collect();
@@ -715,20 +715,23 @@ pub fn parse_module_definition(source: &str, data: &[u8], gnu: bool) -> Result<M
         // DATA is an attribute.
         let statement = STATEMENTS.iter().any(|&k| is_keyword(&tokens[0], k))
             && !(in_exports && is_keyword(&tokens[0], "DATA"));
-        if in_exports && !statement {
-            exports.extend(block);
+        if gnu && (is_keyword(&tokens[0], "EXCLUDE_SYMBOLS") || in_excludes && !statement) {
+            let skip = usize::from(is_keyword(&tokens[0], "EXCLUDE_SYMBOLS"));
+            for token in tokens.iter().skip(skip) {
+                if matches!(token, Token::Comma) {
+                    continue;
+                }
+                let (name, _) = token
+                    .word()
+                    .with_context(|| format!("{source}:{line_number}: excluded symbol expected"))?;
+                result.excluded_symbols.push(name.to_vec());
+            }
+            (in_exports, in_sections, in_imports, in_excludes) = (false, false, false, true);
             continue;
         }
-        if gnu && (in_excludes && !statement || is_keyword(&tokens[0], "EXCLUDE_SYMBOLS")) {
-            let skip = usize::from(is_keyword(&tokens[0], "EXCLUDE_SYMBOLS"));
-            for token in &tokens[skip..] {
-                if let Some((name, _)) = token.word() {
-                    result.excluded_symbols.push(name.to_owned());
-                } else if !matches!(token, Token::Comma) {
-                    bail!("{source}:{line_number}: exclusion name expected");
-                }
-            }
-            in_excludes = true;
+        in_excludes = false;
+        if in_exports && !statement {
+            exports.extend(block);
             continue;
         }
         in_excludes = false;

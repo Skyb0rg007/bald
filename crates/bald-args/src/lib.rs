@@ -1,4 +1,5 @@
 //! Command-line argument parsing.
+mod pe_lld;
 use anyhow::{Context, Result, bail};
 use bald_args_build_elf::{ElfBuildStates, build_elf_args};
 use bald_args_common::{CommonArgs, Input, InputKind};
@@ -173,6 +174,9 @@ fn parse_options<'arg, I: Iterator<Item = &'arg str> + Clone>(
         let original_arg = arg;
         let canonical = canonical_option(arg, lld);
         let arg = canonical.as_deref().unwrap_or(arg);
+        if pe_gnu && lld && pe_lld::handle(arg, original_arg)? {
+            continue;
+        }
         if let Some((name, _)) = bald_args_spelling::targets::option(arg) {
             state.elf_link.target_options.push(name);
         }
@@ -245,12 +249,18 @@ fn parse_options<'arg, I: Iterator<Item = &'arg str> + Clone>(
             continue;
         }
         if !lld
-            && !pe_gnu
             && !state.macho.ld64_syntax
-            && !original_arg.starts_with("--")
+            && (!original_arg.starts_with("--") || pe_gnu)
             && original_arg.len() > 2
-            && let Some(expanded) =
-                bald_args_spelling::gnu_abbreviation(original_arg).map_err(anyhow::Error::msg)?
+            && let Some(expanded) = bald_args_spelling::gnu_abbreviation_with(
+                original_arg,
+                if pe_gnu {
+                    bald_args_pe_gnu::LONG_OPTIONS
+                } else {
+                    &[]
+                },
+            )
+            .map_err(anyhow::Error::msg)?
         {
             argv.prepend(Box::leak(expanded.into_boxed_str()));
             continue;
@@ -658,7 +668,11 @@ fn finish_parse<'arg>(
         bail!("balanced section ordering is incompatible with --call-graph-ordering-file");
     }
     // The kept records would name symbols the stripped table no longer has.
-    if state.optimization.emit_relocs && state.common.strip_all && !state.common.relocatable {
+    if state.common.lld
+        && state.optimization.emit_relocs
+        && state.common.strip_all
+        && !state.common.relocatable
+    {
         bail!("--strip-all and --emit-relocs may not be used together");
     }
     state.elf_link.keep_shared_unresolved(&state.common);
@@ -743,6 +757,9 @@ fn finish_parse<'arg>(
     let mut elf = elf;
     elf.linking.lld_bracket_error = lld_bracket_error;
     elf.linking.lld_options = lld_options;
+    if elf.linking.in_implib.is_some() && !elf.linking.cmse_implib {
+        bail!("--in-implib may not be used without --cmse-implib");
+    }
     if elf.linking.cmse_implib {
         elf.linking.out_implib = pe.out_implib.clone();
     }

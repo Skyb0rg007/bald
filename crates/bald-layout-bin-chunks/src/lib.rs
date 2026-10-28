@@ -94,16 +94,6 @@ pub struct Chunk<'link> {
     pub align: u64,
 }
 
-impl Chunk<'_> {
-    /// Pointer cache identity distinguishes NOTE records from ordinary bytes.
-    pub fn name_type_key(&self) -> (usize, usize) {
-        (
-            self.name.as_ptr() as usize,
-            (self.name.len() << 1) | usize::from(self.sh_type == bald_elf_types::SHT_NOTE),
-        )
-    }
-}
-
 /// Files contribute to a handful of output names, so an inline array covers
 /// virtually every object without a heap Vec per file; the rare exotic file
 /// spills to a Vec. The inline slots are `MaybeUninit` so constructing and

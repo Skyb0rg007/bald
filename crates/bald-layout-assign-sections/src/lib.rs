@@ -2,8 +2,8 @@
 use anyhow::{Context, Result};
 use bald_address_domains::FileOffset;
 use bald_args_diagnostics::Diagnostics;
+use bald_args_elf::Magic;
 use bald_args_elf::Magic::{NMagic, OMagic};
-use bald_args_elf::{Magic, OrphanHandling};
 use bald_arithmetic::align_up_pow2 as align_up;
 use bald_elf_types::{Arch, SHF_ALLOC, SHF_TLS};
 use bald_input_types::FileRef;
@@ -21,9 +21,7 @@ use bald_layout_placement::{
     header_segment, phdr_size,
 };
 use bald_layout_script_order::rank::section_rank;
-use bald_layout_script_order::{
-    Plan, anchors, fed_sections, insert_order, order_keys, report_orphans,
-};
+use bald_layout_script_order::{Plan, anchors, fed_sections, insert_order, order_keys};
 use bald_layout_script_output::data_writes;
 use bald_layout_script_pass as script;
 use bald_layout_script_state::{ObjSym, ScriptLayoutInputs, ScriptSymbols};
@@ -43,6 +41,8 @@ pub struct SectionOptions<'a> {
     pub no_cross_refs: bool,
     pub early_defined: Option<&'a Vec<bald_script_early::Defined>>,
     pub arch: Arch,
+    pub arm_merge_exidx: bool,
+    pub gc_sections: bool,
     pub lld: bool,
     pub pie: bool,
     pub relro: bool,
@@ -51,7 +51,7 @@ pub struct SectionOptions<'a> {
     pub image_base: Option<u64>,
     pub emit_relocs: bool,
     pub script: Option<&'a Sections>,
-    pub orphan_handling: OrphanHandling,
+    pub orphan_diagnostics: bald_layout_orphan_diagnostics::Options,
     pub magic: Magic,
     pub rosegment: bool,
     pub section_start: &'a [(String, u64)],
@@ -74,7 +74,6 @@ fn order_sections(
 ) -> Result<(Vec<OutputSectionId>, Vec<i64>)> {
     let SectionOptions {
         script,
-        orphan_handling,
         control,
         section_start,
         ..
@@ -98,7 +97,13 @@ fn order_sections(
     match script {
         Some(sc) if sc.insert().is_none() => {
             let fed = fed_sections(outsecs, placements);
-            report_orphans(diagnostics, sc, outsecs, &fed, orphan_handling)?;
+            bald_layout_orphan_diagnostics::report(
+                diagnostics,
+                sc,
+                outsecs,
+                &fed,
+                opts.orphan_diagnostics,
+            )?;
             let keys = order_keys(sc, outsecs, &fed, opts.lld, input_types);
             script_anchors = anchors(&keys);
             order.sort_by_key(|section| keys[section.index()]);
@@ -683,7 +688,7 @@ pub fn prepare<'link>(
             } else {
                 None
             };
-            let assigned = script::assign(
+            let assigned = script::assign_refined(
                 script::AssignInputs {
                     early_defined,
                     reuse,
@@ -706,19 +711,19 @@ pub fn prepare<'link>(
                     relro_phdr,
                 },
                 &mut outsecs,
-                &script_plans,
+                &mut script_plans,
                 &script_anchors,
                 &mut placements,
                 extra_phdrs,
                 arch,
+                (files, opts.arm_merge_exidx),
             )?;
             for message in &assigned.warnings {
                 diagnostics.warn(format_args!("{message}"));
             }
             extra_phdrs = extra_phdrs - attribute_phdrs + script::attribute_phdrs(&outsecs, arch)
                 - u64::from(relro_phdr && assigned.plan.relro.is_none());
-            // GNU ld and lld give headers the script left out of every LOAD
-            // no PT_PHDR, nor a slot for one (an interpreter needs them).
+            // GNU ld and lld give headers the script left out of every LOAD no PT_PHDR, nor a slot for one (an interpreter needs them).
             let mut plan = assigned.plan;
             let slot = phdr && interp_phdr.is_none() && plan.phdrs.is_none();
             let headers = (ehdr_size(arch), plan.headers_size);
@@ -752,10 +757,10 @@ pub fn prepare<'link>(
             opts.section_start,
             opts.execute_only,
             script_plan.is_some(),
+            !opts.lld && opts.script.is_some_and(|script| script.insert().is_some()),
         ),
     };
-    // GNU ld's `-z separate-code` (on for x86) keeps the headers off code,
-    // as lld's read-only segment does.
+    // GNU ld's `-z separate-code` (on for x86) keeps the headers off code, as lld's read-only segment does.
     let headers_apart = script_plan.is_none()
         && ordered.is_none()
         && opts.magic == Magic::Normal
@@ -790,7 +795,7 @@ pub fn prepare<'link>(
         vaddr,
         file_data_end,
         block_bases,
-        script,
+        mut script,
         script_syms,
         script_sym_sections,
         relro_addr,
@@ -817,8 +822,7 @@ pub fn prepare<'link>(
                 headers_size,
                 headerless: opts.headerless,
                 arch,
-                // A raw image follows GNU ld's default script: code apart
-                // on x86, nothing apart elsewhere.
+                // A raw image follows GNU ld's default script: code apart on x86, nothing apart elsewhere.
                 separate: match (opts.headerless, opts.control.separate_code) {
                     (true, None) if matches!(arch, Arch::X86_64 | Arch::X86) => SeparateCode::Code,
                     (true, None) => SeparateCode::Off,
@@ -854,6 +858,12 @@ pub fn prepare<'link>(
     };
     let slack = opts.incremental && opts.script.is_none();
     let file_data_end = bald_layout_unloaded::add_room(slack, &mut outsecs, &order, file_data_end);
+    bald_layout_script_phdr::refresh_nonallocated(
+        opts.script,
+        &outsecs,
+        &order,
+        script.script_phdrs.as_mut(),
+    )?;
     let base = headers_addr.unwrap_or(base);
     if let Some(physical) = opts.control.physical_image_base {
         user_placement::apply_physical_image_base(physical, page, &mut segments, &mut outsecs);

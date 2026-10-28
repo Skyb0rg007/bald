@@ -79,6 +79,10 @@ pub fn handle<'arg>(
     // After `-lldmingw`, as lld's MinGW driver writes the rest of its
     // lld-link command line, a dash also starts an lld-link option.
     let lld_link = flags.program_is_lld_link || state.pe.lld_mingw;
+    if lld_link && arg.eq_ignore_ascii_case("-add-stdcall-alias") {
+        diagnostics.warn(format_args!("ignoring unknown argument '{arg}'"));
+        return Ok(true);
+    }
     let taken = if pe::handle(arg, state, diagnostics, lld_link)? {
         let key = arg[1..].split(':').next().unwrap_or("");
         flags.native_subsystem |= key.eq_ignore_ascii_case("subsystem");

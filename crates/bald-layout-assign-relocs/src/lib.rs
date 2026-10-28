@@ -1,6 +1,7 @@
 //! Retained-relocation table construction for final ELF layouts.
 
 use anyhow::Result;
+use bald_x86_got_relax::{GotReach, GotUse, classify_gotpcrel, gotpcrel_reach};
 use rayon::prelude::*;
 use rustc_hash::FxHashMap;
 
@@ -40,6 +41,7 @@ pub struct EmitRelocInputs<'a, 'link> {
     pub icf_folded: &'a bald_folded_sections::FoldedSections,
     pub merge: &'a [FragMap<'link>],
     pub values: &'a [&'link [bald_input_types::SymbolValue]],
+    pub symbol_flags: &'a [&'link [u8]],
     pub global_flags: &'a [u8],
     pub x86_relax: bool,
     pub pic: bool,
@@ -73,6 +75,7 @@ pub fn build<'link>(inputs: EmitRelocInputs<'_, 'link>) -> Result<EmitRelocOutpu
         icf_folded,
         merge,
         values,
+        symbol_flags,
         global_flags,
         x86_relax,
         pic,
@@ -251,7 +254,7 @@ pub fn build<'link>(inputs: EmitRelocInputs<'_, 'link>) -> Result<EmitRelocOutpu
                                 .is_some_and(|tp| tp.out_sec == DROPPED)
                             && (si < obj.first_global || {
                                 let gidx = resolution.file_globals[fi][si - obj.first_global];
-                                resolution.globals[gidx.index()].value.get() == Some(0)
+                                resolution.globals[gidx.index()].value() == Some(0)
                             }));
                     if discarded {
                         buckets[slot].push(Rela {
@@ -305,10 +308,7 @@ pub fn build<'link>(inputs: EmitRelocInputs<'_, 'link>) -> Result<EmitRelocOutpu
                     }
                     let mut addend = rela.r_addend;
                     if obj.e_machine == EM_X86_64 && x86_relax {
-                        use bald_reloc_scan::{
-                            GotReach, GotUse, absolute_global, classify_gotpcrel, gotpcrel_reach,
-                            gotpcrel_relaxable,
-                        };
+                        use bald_reloc_scan::{absolute_global, gotpcrel_relaxable};
                         let global = si
                             .checked_sub(obj.first_global)
                             .map(|index| global_flags[resolution.file_globals[fi][index].index()]);
@@ -323,7 +323,8 @@ pub fn build<'link>(inputs: EmitRelocInputs<'_, 'link>) -> Result<EmitRelocOutpu
                             if kind != GotUse::Slot {
                                 let absolute = global
                                     .map_or_else(|| obj.symbols[si].is_abs(), absolute_global);
-                                let symbol = values[fi][si].get().unwrap_or(0) as i64;
+                                let symbol =
+                                    values[fi][si].get(symbol_flags[fi][si]).unwrap_or(0) as i64;
                                 match gotpcrel_reach(
                                     kind,
                                     pic,
@@ -340,7 +341,11 @@ pub fn build<'link>(inputs: EmitRelocInputs<'_, 'link>) -> Result<EmitRelocOutpu
                                         }
                                     }
                                     GotReach::Immediate => {
-                                        rtype = bald_elf_types::R_X86_64_32S;
+                                        rtype = if kind == GotUse::RelaxMov32ToLea {
+                                            bald_elf_types::R_X86_64_32
+                                        } else {
+                                            bald_elf_types::R_X86_64_32S
+                                        };
                                         addend = 0;
                                     }
                                     GotReach::Slot => {}

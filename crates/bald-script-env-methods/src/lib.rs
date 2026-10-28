@@ -51,10 +51,12 @@ pub enum Query {
     SymbolFromDot = 24,
     SymbolProvenance = 25,
     DotProvenance = 26,
+    SectionHasAt = 27,
+    SectionVmaProcessed = 28,
 }
 
 impl Query {
-    pub const ALL: [Self; 27] = [
+    pub const ALL: [Self; 29] = [
         Self::Dot,
         Self::Symbol,
         Self::SymbolSection,
@@ -82,6 +84,8 @@ impl Query {
         Self::SymbolFromDot,
         Self::SymbolProvenance,
         Self::DotProvenance,
+        Self::SectionHasAt,
+        Self::SectionVmaProcessed,
     ];
 
     pub const fn id(self) -> u8 {
@@ -105,6 +109,8 @@ impl Query {
             Self::SectionRef => "section_ref",
             Self::SectionExists => "section_exists",
             Self::SectionLma => "section_lma",
+            Self::SectionHasAt => "section_has_at",
+            Self::SectionVmaProcessed => "section_vma_processed",
             Self::Region => "region",
             Self::DataSegmentPageSize => "data_segment_page_size",
             Self::RelroAdjustment => "relro_adjustment",
@@ -146,6 +152,8 @@ impl Query {
             | Self::SectionIdentity
             | Self::SectionExists
             | Self::SectionLma
+            | Self::SectionHasAt
+            | Self::SectionVmaProcessed
             | Self::Region
             | Self::Defers
             | Self::SegmentStart
@@ -204,6 +212,8 @@ pub fn observe(
         Query::SectionRef => serde_json::to_value(env.section_ref(section?)),
         Query::SectionExists => serde_json::to_value(env.section_exists(name?)),
         Query::SectionLma => serde_json::to_value(env.section_lma(name?)),
+        Query::SectionHasAt => serde_json::to_value(env.section_has_at(name?)),
+        Query::SectionVmaProcessed => serde_json::to_value(env.section_vma_processed(name?)),
         Query::Region => serde_json::to_value(env.region(name?)),
         Query::DataSegmentPageSize => serde_json::to_value(env.data_segment_page_size()),
         Query::RelroAdjustment => serde_json::to_value(env.relro_adjustment()),

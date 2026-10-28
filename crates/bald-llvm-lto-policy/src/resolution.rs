@@ -24,14 +24,15 @@ pub fn ordered(modules: &[DecodedModule<'_>], files: &[File<'_>]) -> Result<Vec<
                 .map(|(i, symbol)| {
                     let bits = match &module.symbols {
                         Symbols::Ordered(bits) => bits[i],
-                        Symbols::Named(names) => {
-                            *names.get(symbol.name.as_ref()).ok_or_else(|| {
+                        Symbols::Named(names) => *names
+                            .get(symbol.name.as_ref())
+                            .or_else(|| symbol.name.starts_with(b"__bald_discarded_").then_some(&0))
+                            .ok_or_else(|| {
                                 anyhow::anyhow!(
                                     "missing resolution for {}",
                                     String::from_utf8_lossy(&symbol.name)
                                 )
-                            })?
-                        }
+                            })?,
                     };
                     // Undefined symbols must never be marked prevailing.
                     Ok(if symbol.flags & 1 != 0 {

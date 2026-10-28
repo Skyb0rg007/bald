@@ -168,7 +168,9 @@ pub fn resolved_target(
     mut addend: i64,
 ) -> Option<(u64, i64)> {
     let file = &files[fi];
-    let mut target = layout.values[fi].get(sym)?.get()?;
+    let mut target = layout.values[fi]
+        .get(sym)?
+        .get(layout.symbol_flags[fi][sym])?;
     if layout.arch == Arch::X86_64
         && file.symbols[sym].sym_type() == STT_SECTION
         && let Some(section) = file.sym_real_section(sym)

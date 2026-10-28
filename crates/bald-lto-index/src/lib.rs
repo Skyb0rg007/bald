@@ -2,6 +2,7 @@
 //!
 //! LLVMgold's index-only backend exits its host. Isolating that backend lets
 //! the normal link also emit indexes, using exactly the same resolutions.
+pub mod skipped;
 use anyhow::{Context, Result, bail, ensure};
 use bald_lto::{InputFdPolicy, LtoPlugin};
 use std::ffi::c_int;

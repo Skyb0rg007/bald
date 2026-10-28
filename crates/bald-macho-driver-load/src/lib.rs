@@ -515,6 +515,15 @@ fn load_resolved_input<'link>(
 
 fn partition_loaded_inputs<'link>(loaded: Vec<LoadedInput<'link>>) -> LoadedState<'link> {
     let mut state = LoadedState {
+        input_order: loaded
+            .iter()
+            .any(|input| {
+                matches!(
+                    input,
+                    LoadedInput::Bitcode(..) | LoadedInput::ArchiveBitcode { .. }
+                )
+            })
+            .then(Default::default),
         objects: Vec::with_capacity(loaded.len()),
         ..LoadedState::default()
     };
@@ -525,6 +534,72 @@ fn partition_loaded_inputs<'link>(loaded: Vec<LoadedInput<'link>>) -> LoadedStat
 }
 
 fn add_loaded_input<'link>(state: &mut LoadedState<'link>, input: LoadedInput<'link>) {
+    let position = state.next_input;
+    state.next_input += 1;
+    if state.input_order.is_none()
+        && matches!(
+            input,
+            LoadedInput::Bitcode(..) | LoadedInput::ArchiveBitcode { .. }
+        )
+    {
+        state.input_order = Some(Box::new(
+            state
+                .objects
+                .iter()
+                .enumerate()
+                .map(|(index, object)| (object.data.as_ptr() as usize, (0, index)))
+                .collect(),
+        ));
+    }
+    if let Some(order) = &mut state.input_order {
+        let mut note = |data: &[u8]| {
+            let address = data.as_ptr() as usize;
+            order.entry(address).or_insert((position, address));
+        };
+        let member_data = |member: &ArchiveMember<'link>| match member {
+            ArchiveMember::Lazy { data, .. } => *data,
+            ArchiveMember::Parsed(object) => object.data,
+        };
+        match &input {
+            LoadedInput::Object(object) => note(object.data),
+            LoadedInput::Bitcode(_, data) => note(data),
+            LoadedInput::ArchiveBitcode {
+                forced,
+                members,
+                bitcode,
+                ..
+            } => {
+                for object in forced {
+                    note(object.data);
+                }
+                for member in members {
+                    note(member_data(member));
+                }
+                for (_, data) in bitcode {
+                    note(data);
+                }
+            }
+            LoadedInput::Archive(members) => {
+                for member in members {
+                    note(member_data(member));
+                }
+            }
+            LoadedInput::WholeArchive(objects) => {
+                for object in objects {
+                    note(object.data);
+                }
+            }
+            LoadedInput::ObjcArchive(objects, members) => {
+                for object in objects {
+                    note(object.data);
+                }
+                for member in members {
+                    note(member_data(member));
+                }
+            }
+            LoadedInput::Dylib(..) => {}
+        }
+    }
     match input {
         LoadedInput::Object(object) => state.objects.push(object),
         LoadedInput::Dylib(path, kind, weak, data) => {

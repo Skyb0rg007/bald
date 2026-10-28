@@ -487,8 +487,14 @@ pub fn run<'link>(
         writer.flush()?;
     }
     if let Some(script) = resolve.script {
-        resolution.absolute_assigned =
-            bald_elf_absolute_assignments::absolute_assignments(script, files, &resolution);
+        let kinds = bald_elf_absolute_assignments::absolute_assignments(
+            script,
+            files,
+            &resolution,
+            resolve.symbols.ld_lld,
+        );
+        resolution.absolute_assigned = kinds.absolute;
+        resolution.fixed_assigned = kinds.fixed;
         resolution.script_symbols = bald_script_symbol_types::script_symbols(
             script,
             files,

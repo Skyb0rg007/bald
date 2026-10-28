@@ -88,17 +88,17 @@ fn main() {
         .build()
         .unwrap();
     pool.install(|| {
-        let result = collect(&files, &[], &values, Arch::X86_64).unwrap();
+        let result = collect(&files, &[], &values, &[&[0]], Arch::X86_64).unwrap();
         assert_eq!(result.names.len(), units);
         assert!(result.types.is_empty());
         for (i, unit) in result.names.iter().enumerate() {
             assert_eq!(unit.unit_offset, i as u64 * 128);
             assert_eq!(unit.bytes.len(), 18);
         }
-        black_box(collect(&files, &[], &values, Arch::X86_64).unwrap());
+        black_box(collect(&files, &[], &values, &[&[0]], Arch::X86_64).unwrap());
         let start = Instant::now();
         for _ in 0..iterations {
-            black_box(collect(black_box(&files), &[], &values, Arch::X86_64).unwrap());
+            black_box(collect(black_box(&files), &[], &values, &[&[0]], Arch::X86_64).unwrap());
         }
         println!("{{\"case\":\"{case}\",\"iterations\":{iterations},\"ns\":{},\"units\":{units},\"last_offset\":{}}}", start.elapsed().as_nanos(), result.names.last().unwrap().unit_offset);
     });

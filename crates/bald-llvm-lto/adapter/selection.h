@@ -39,6 +39,11 @@ static Error discardComdats(size_t input,
     auto group = names.find(value.getComdat());
     if (group != names.end())
       values.push_back({&value, group->second, value.getName().str(), value.hasLocalLinkage()});
+    else if (value.hasWeakLinkage() && !value.isDeclaration()) {
+      SmallString<128> name;
+      mangler.getNameWithPrefix(name, &value, false);
+      values.push_back({&value, std::string("\0", 1) + name.str().str(), value.getName().str(), false});
+    }
   }
   for (auto &value : values)
     if (rewrite(policy, input, {value.group.data(), value.group.size()},

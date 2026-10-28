@@ -181,7 +181,7 @@ pub fn apply_section<'link>(
         // Only locally bound weak TLS has no block. A runtime provider's
         // references must still reach the slots allocated by the scan.
         if esym.sym_type() == STT_TLS
-            && values[sym].get() == Some(0)
+            && values[sym].get(layout.symbol_flags[file.index()][sym]) == Some(0)
             && weak_undef()
             && !layout.tls_loader_bound(
                 obj,
@@ -202,7 +202,7 @@ pub fn apply_section<'link>(
         {
             merged(sym, a)? as i64 - a
         } else {
-            let Some(value) = values[sym].get() else {
+            let Some(value) = values[sym].get(layout.symbol_flags[file.index()][sym]) else {
                 return Err(err("is undefined"));
             };
             value as i64

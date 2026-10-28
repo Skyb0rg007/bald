@@ -469,7 +469,7 @@ fn scan_member_impl<'link>(
             if matches!(
                 st_info & 15,
                 bald_elf_types::STT_FUNC | bald_elf_types::STT_GNU_IFUNC
-            ) || (0xff00..=0xff1f).contains(&st_shndx)
+            ) || ((0xff00..=0xff1f).contains(&st_shndx) && st_shndx != 0xff02)
             {
                 globals[gi].flags |= GsymMeta::NON_DATA_DEFINITION;
             }
@@ -500,7 +500,9 @@ fn scan_member_impl<'link>(
                 } else {
                     LazySym::StrongUndef(nm)
                 }
-            } else if st_shndx == SHN_COMMON {
+            } else if st_shndx == SHN_COMMON
+                || st_shndx == 0xff02 && view.machine() == bald_elf_types::EM_X86_64
+            {
                 LazySym::Common(nm)
             } else if binding == STB_WEAK {
                 LazySym::Def(nm)
@@ -531,6 +533,24 @@ fn scan_member_impl<'link>(
         is_lto: lto,
         summary_known: !lto || !prefer_lto_symbols,
     })
+}
+
+/// Normalize x86-64 large commons only after the caller found one in validation.
+pub fn normalize_large_commons<'a>(storage: &'a LinkStorage, symbols: &[Sym]) -> &'a [Sym] {
+    storage
+        .retain(
+            symbols
+                .iter()
+                .map(|symbol| {
+                    let mut symbol = *symbol;
+                    if symbol.st_shndx == 0xff02 {
+                        symbol.st_shndx = SHN_COMMON;
+                    }
+                    symbol
+                })
+                .collect::<Vec<_>>(),
+        )
+        .as_slice()
 }
 
 #[cfg(test)]

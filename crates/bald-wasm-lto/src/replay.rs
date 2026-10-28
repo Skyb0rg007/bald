@@ -6,6 +6,8 @@ use std::collections::{BTreeMap, BTreeSet};
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Round {
     pub inputs: Vec<String>,
+    #[serde(default)]
+    pub native_comdats: BTreeMap<String, usize>,
     pub native: BTreeMap<String, NativeDefinition>,
     pub input_order: BTreeMap<String, usize>,
     pub first_met: BTreeMap<String, Option<usize>>,
@@ -36,6 +38,11 @@ impl Round {
             opts,
             width,
             Resolution {
+                native_comdats: &self
+                    .native_comdats
+                    .iter()
+                    .map(|(n, &v)| (n.clone(), v))
+                    .collect(),
                 native: &self
                     .native
                     .iter()

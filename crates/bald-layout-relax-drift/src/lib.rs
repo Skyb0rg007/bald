@@ -69,6 +69,7 @@ pub struct Drift {
     across: u64,
     /// A script or an address option fixes where some sections go.
     pinned: bool,
+    before: Vec<u64>,
 }
 
 impl Drift {
@@ -116,13 +117,28 @@ impl Drift {
             .filter(|s| s.flags & SHF_ALLOC != 0)
             .map(|s| s.align)
             .fold(page.max(1), u64::max);
+        let mut before = vec![0; outsecs.len()];
+        let mut code = 0u64;
+        for &id in order {
+            before[id.index()] = code;
+            let section = &outsecs[id];
+            if section.flags & bald_elf_types::SHF_EXECINSTR != 0 {
+                code = code.saturating_add(section.size);
+            }
+        }
         Self {
             spans,
             segment,
             segment_align,
             across,
             pinned,
+            before,
         }
+    }
+
+    /// A fixed target stays put: only deletion before the call can change its distance.
+    pub fn fixed_margin(&self, outsecs: &[OutputSection], from: usize, place: u64) -> u64 {
+        self.before[from].saturating_add(place.saturating_sub(outsecs[from].addr))
     }
 
     /// The output section holding `addr`, if any.
@@ -174,6 +190,34 @@ impl Drift {
 pub fn reaches(d: i64, margin: u64, lo: i64, hi: i64) -> bool {
     let m = margin as i64;
     d.checked_sub(m).is_some_and(|low| low >= lo) && d.checked_add(m).is_some_and(|high| high < hi)
+}
+
+/// True address constants, including scripts whose numeric value is invariant.
+pub fn fixed_target(
+    files: &[bald_input_types::FileRef<'_>],
+    resolution: &bald_resolve_types::Resolution<'_>,
+    file: usize,
+    sym: usize,
+) -> bool {
+    use bald_resolve_types::Definition;
+    if sym == 0 {
+        return true;
+    }
+    let obj = files[file];
+    let Some(index) = sym.checked_sub(obj.first_global) else {
+        return obj.symbols.get(sym).is_some_and(|s| s.is_abs());
+    };
+    let global = resolution.file_globals[file][index];
+    match resolution.globals[global.index()].def {
+        Definition::Absolute { .. } => true,
+        Definition::Section(r) => files[r.file.index()].symbols[r.sym.index()].is_abs(),
+        Definition::LinkerDefined => resolution.fixed_assigned.binary_search(&global).is_ok(),
+        Definition::Common { .. }
+        | Definition::Dynamic { .. }
+        | Definition::WeakUndef
+        | Definition::DeferredUndef
+        | Definition::DiscardedCommon { .. } => false,
+    }
 }
 
 #[cfg(test)]

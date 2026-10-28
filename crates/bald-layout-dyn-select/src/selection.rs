@@ -47,6 +47,12 @@ pub(super) fn select_needed<'link>(
     import_order: &[GlobalId],
     naked_dynamic_imports: &[GlobalId],
 ) -> Result<(FxHashSet<DsoId>, Vec<DsoId>)> {
+    // GNU as-needed decisions precede GC, but these names do not join dynsym.
+    let naked_dynamic_imports = if options.gc_sections && !options.lld {
+        resolution.strong_dynamic_references.as_slice()
+    } else {
+        naked_dynamic_imports
+    };
     let identities = bald_layout_dyn_common::groups::identities(dsos);
     let mut state = DemandState::default();
     let mut schedule = RegularSchedule::default();
@@ -287,8 +293,7 @@ fn mark_referenced_dso_definitions(
     let after_reference = unproven.as_slice();
     let definition_count: usize = dsos.iter().map(|dso| dso.defs.len()).sum();
     if after_reference.len().saturating_mul(dsos.len()) <= definition_count {
-        // Independent probes of cold names and tables; this runs while the
-        // rest of the pool is idle, and the set does not depend on order.
+        // Independent cold probes can fill the set in any order.
         let defined: Vec<GlobalId> = after_reference
             .par_iter()
             .filter_map(|&(global_index, _)| {
@@ -306,8 +311,7 @@ fn mark_referenced_dso_definitions(
             referenced[global_index.index()] = true;
             filter.insert(resolution.globals[global_index.index()].name);
         }
-        // Every DSO definition is a cold probe: check them in parallel; the
-        // set does not depend on order.
+        // DSO definitions are independent cold probes.
         let defined: Vec<GlobalId> = dsos
             .par_iter()
             .flat_map(|dso| {

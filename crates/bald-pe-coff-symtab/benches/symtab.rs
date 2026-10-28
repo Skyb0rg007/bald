@@ -101,7 +101,7 @@ fn main() {
         referenced_only: shape == "referenced",
         discardable_long_names: false,
         warn_long_names: false,
-        short_names: false,
+        short_names: Some(false),
         discard_locals: false,
         retain: (shape == "retained" || retained.is_some()).then_some(retain.as_slice()),
     };

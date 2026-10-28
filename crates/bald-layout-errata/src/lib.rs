@@ -32,6 +32,7 @@ pub struct ErrataLayout<'view, 'link> {
     placements: &'view [&'link mut [Placement]],
     /// Symbol values and thunk routes, for the Cortex-A8 scan's targets.
     values: &'view [&'link [bald_input_types::SymbolValue]],
+    symbol_flags: &'view [&'link [u8]],
     veneer_route: &'view bald_veneer_routes::calls::CallRoutes,
     /// ICF-folded sections share their representative's bytes and address.
     icf_folded: &'view bald_folded_sections::FoldedSections,
@@ -54,6 +55,7 @@ impl<'view, 'link> ErrataLayout<'view, 'link> {
             outsecs: &layout.sections.outsecs,
             placements: &layout.sections.placements,
             values: &layout.symbols.values,
+            symbol_flags: &layout.symbols.symbol_flags,
             veneer_route: &layout.relocations.veneer_route,
             icf_folded: &layout.sections.icf_folded,
             big_endian: layout.target.arch.big_endian(),
@@ -710,7 +712,10 @@ fn scan_file_a8(file: usize, obj: FileRef, layout: ErrataLayout<'_, '_>) -> Resu
                         return;
                     }
                     let sym = rela.sym() as usize;
-                    let Some(mut value) = layout.values[file].get(sym).and_then(|v| v.get()) else {
+                    let Some(mut value) = layout.values[file]
+                        .get(sym)
+                        .and_then(|v| v.get(layout.symbol_flags[file][sym]))
+                    else {
                         return;
                     };
                     if let Some(plt) = layout.shared_plt

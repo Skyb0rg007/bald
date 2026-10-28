@@ -8,6 +8,7 @@ use bald_args_elf::{ArmOptions, CallNop};
 pub struct RelocationOptions<'a> {
     pub lld: bool,
     pub arm: ArmOptions,
+    pub arm_cpu_arch: u64,
     pub x86_relax: bool,
     pub x86_call_nop: CallNop,
     pub pie: bool,
@@ -49,6 +50,7 @@ impl<'a> RelocationOptions<'a> {
             x86_relax,
             lld,
             arm,
+            arm_cpu_arch,
             unapplied: _,
             iplt: _,
             iplt_resolvers: _,
@@ -58,6 +60,7 @@ impl<'a> RelocationOptions<'a> {
         Self {
             lld,
             arm,
+            arm_cpu_arch,
             x86_relax,
             x86_call_nop,
             pie,
@@ -71,6 +74,7 @@ impl<'a> RelocationOptions<'a> {
         let Self {
             lld,
             arm,
+            arm_cpu_arch,
             x86_relax,
             x86_call_nop,
             pie,
@@ -106,7 +110,8 @@ impl<'a> RelocationOptions<'a> {
                 | u64::from(fix_arm1176) << 8
                 | fix_cortex_a8.map_or(0, |v| u64::from(v) + 1) << 9
                 | (vfp11 as u64) << 11
-                | (stm32l4xx as u64) << 13,
+                | (stm32l4xx as u64) << 13
+                | arm_cpu_arch.min(23) << 16,
         ]
     }
 }

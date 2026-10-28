@@ -57,6 +57,18 @@ pub fn plan(
         for &name in &selected {
             emit(0, 0, name);
         }
+        for file in files {
+            for symbol in &file.symbols {
+                if symbol.flags & 16 != 0
+                    && symbol.weak()
+                    && !symbol.undefined()
+                    && symbol.comdat < 0
+                    && native.contains(symbol.name.as_ref())
+                {
+                    emit(0, 0, &[b"\0".as_slice(), symbol.name.as_ref()].concat());
+                }
+            }
+        }
         // Ordinary ANY groups have one whole-group winner. Remove losers before
         // LLVM can inline a non-ODR body from a discarded group.
         let mut chosen = BTreeSet::new();
@@ -101,7 +113,8 @@ pub fn plan(
                 );
                 emit(3, i, symbol.name.as_ref());
             }
-            if (old.weak() && !symbol.weak() && !symbol.common())
+            if (old.weak() && symbol.weak() && symbol.flags & 16 != 0)
+                || (old.weak() && !symbol.weak() && !symbol.common())
                 || (old.common() && !symbol.common())
                 || (old.common() && symbol.common() && symbol.common_size > old.common_size)
             {
@@ -128,8 +141,11 @@ pub fn plan(
                     && (probe
                         || symbol.comdat < 0
                         || !native.contains(file.groups[symbol.comdat as usize].name.as_ref()));
-                let redefined = probe || collision || interposable.contains(symbol.name.as_ref());
-                let final_definition = !redefined && winner.is_some();
+                let redefined = probe;
+                let final_definition = !probe
+                    && !collision
+                    && !interposable.contains(symbol.name.as_ref())
+                    && winner.is_some();
                 u8::from(prevailing)
                     | (u8::from(visible) << 1)
                     | (u8::from(final_definition) << 2)

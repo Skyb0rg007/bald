@@ -507,9 +507,10 @@ fn keep_imported_exports(
         }
     }
     if !patterns.is_empty() {
+        let patterns = bald_symbol_pattern::bytes::PatternSet::new(patterns);
         for &(hash, d, e) in &table {
             let name = &dylibs[d].exports[e];
-            if bald_macho_core::matches_compiled_pattern(name, patterns)
+            if patterns.matches(name)
                 && let Some(id) = find(name, hash)
             {
                 marks[id].fetch_or(IMPORTED, Ordering::Relaxed);

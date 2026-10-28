@@ -242,6 +242,7 @@ pub struct EhLayout<'a, 'link> {
     pub eh: &'a EhFrames,
     pub deletions: &'a bald_layout_placement::Deletions,
     pub values: &'a [&'link [SymbolValue]],
+    pub symbol_flags: &'a [&'link [u8]],
     pub placements: &'a [&'link mut [Placement]],
     pub merge: &'a [FragMap<'link>],
     /// Which globals a shared library defines (`GF_DYNAMIC`), to tell an
@@ -264,6 +265,7 @@ impl<'a, 'link> EhLayout<'a, 'link> {
             eh_hdr_sec: layout.synthetic.eh_hdr_sec,
             eh: &layout.synthetic.eh,
             values: &layout.symbols.values,
+            symbol_flags: &layout.symbols.symbol_flags,
             placements: &layout.sections.placements,
             merge: &layout.sections.merge,
             global_flags: &layout.relocations.global_flags,
@@ -494,9 +496,11 @@ fn write_run<const BE: bool, const CLEAR_GAPS: bool>(
             };
             let field = dst_off + rel;
             let si = bald_input_types::SymbolId::from_u32(rela.sym()).index();
-            let s = values[si].get().with_context(|| {
-                format!("{}: undefined symbol in .eh_frame relocation", obj.name)
-            })?;
+            let s = values[si]
+                .get(layout.symbol_flags[frag.section.file().index()][si])
+                .with_context(|| {
+                    format!("{}: undefined symbol in .eh_frame relocation", obj.name)
+                })?;
             // An import has an address in the image only if the scan asked
             // for one (a canonical PLT entry, a copy); without it the field
             // would point at zero.

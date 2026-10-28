@@ -293,7 +293,7 @@ pub fn write_content(request: ContentRequest<'_, '_>, output: &mut [u8]) -> Resu
                 let outsecs = layout.relocation.outsecs;
                 let section = &outsecs[sframe.section];
                 let (files, values) = (copy.inputs.files, layout.relocation.values);
-                bald_sframe::write(output, &sframe.value, section, outsecs, files, values)?;
+                bald_sframe::write(output, &sframe.value, section, outsecs, files, values, layout.relocation.symbol_flags)?;
             }
             Ok(())
         },

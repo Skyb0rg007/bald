@@ -178,7 +178,6 @@ impl DynamicMetadataState {
         }
     }
 }
-
 /// Whether an output has input sections, including deferred hosted contents
 /// (`bald_layout_bin::hosted`).
 fn has_inputs(outsecs: &OutSecs, placements: &[&mut [Placement]], name: &[u8]) -> bool {
@@ -338,6 +337,20 @@ pub fn build_dynamic_shape(
         dynamic.preemptible(),
         &mut global_flags,
     );
+    if !opts.output.lld
+        && import_order.iter().any(|g| import_flags[g].size())
+        && dynamic
+            .metadata()
+            .is_some_and(|m| !m.copies.is_empty() || m.canonical_plts.iter().next().is_some())
+    {
+        bald_layout_dyn_inputs::sizes::local_definitions(
+            opts.output.arch,
+            files,
+            resolution,
+            &global_flags,
+            &mut abs64_sites,
+        )?;
+    }
     let count_absolute = if opts.script.is_some() {
         count_abs64_dynamic_relocations::<true>
     } else {

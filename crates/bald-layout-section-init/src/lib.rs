@@ -25,3 +25,28 @@ pub fn empty_section(name: &[u8], flags: u64, sh_type: u32) -> OutputSection {
         script_input_policy: bald_output_section_bits::ScriptInputPolicy::NONE,
     }
 }
+
+/// GNU orphan outputs retain allocation, exclusion and payload-kind identity.
+#[inline(always)]
+pub fn compatibility(flags: u64, sh_type: u32) -> u8 {
+    use bald_elf_types::{SHF_ALLOC, SHF_EXCLUDE, SHT_NOBITS, SHT_NOTE};
+    u8::from(sh_type == SHT_NOTE)
+        | (u8::from(sh_type == SHT_NOBITS) << 1)
+        | (u8::from(flags & SHF_ALLOC != 0) << 2)
+        | (u8::from(flags & SHF_EXCLUDE != 0) << 3)
+}
+
+/// The common identical-type case needs only a masked flag comparison.
+#[inline(always)]
+pub fn same_class(a_flags: u64, a_type: u32, b_flags: u64, b_type: u32, lld: bool) -> bool {
+    if !lld && (a_flags ^ b_flags) & (bald_elf_types::SHF_ALLOC | bald_elf_types::SHF_EXCLUDE) != 0
+    {
+        return false;
+    }
+    a_type == b_type || same_payload_class(a_type, b_type, lld)
+}
+#[cold]
+fn same_payload_class(a: u32, b: u32, lld: bool) -> bool {
+    use bald_elf_types::{SHT_NOBITS, SHT_NOTE};
+    (a == SHT_NOTE) == (b == SHT_NOTE) && (lld || (a == SHT_NOBITS) == (b == SHT_NOBITS))
+}

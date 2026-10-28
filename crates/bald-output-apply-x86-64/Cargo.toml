@@ -8,6 +8,7 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-x86-got-relax = { path = "../bald-x86-got-relax" }
 bald-got-types = { path = "../bald-got-types" }
 bald-binary-write = { path = "../bald-binary-write" }
 bald-elf-x86-64 = { path = "../bald-elf-x86-64" }

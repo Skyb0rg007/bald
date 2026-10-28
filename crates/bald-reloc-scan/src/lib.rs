@@ -1,16 +1,14 @@
 //! Architecture-specific relocation classification and demand scanning.
 
 use anyhow::Result;
-use bald_elf_types::{
-    Arch, R_X86_64_CODE_4_GOTPCRELX, R_X86_64_CODE_4_GOTTPOFF, R_X86_64_GOTPCREL,
-    R_X86_64_GOTPCRELX, R_X86_64_REX_GOTPCRELX, STT_FUNC, STT_GNU_IFUNC,
-};
+use bald_elf_types::{Arch, R_X86_64_CODE_4_GOTTPOFF, STT_FUNC, STT_GNU_IFUNC};
 use bald_got_types::{GotEntry, GotTarget};
 use bald_input_types::{
     FileId, FileRef, GlobalId, InputSymbolId, ObjectFile, SectionRelocationId, SymbolId,
 };
 use bald_layout_types::ImportKind;
 use bald_resolve_types::{Definition, Resolution};
+use bald_x86_got_relax::rex2_reg_to_rm;
 use rustc_hash::FxHashSet;
 
 /// Build a `GotTarget` from a resolved global index or a local symbol.
@@ -26,6 +24,7 @@ pub fn target_of(gidx: Option<GlobalId>, target: InputSymbolId) -> GotTarget {
 pub struct ScanResult {
     pub got: Vec<GotEntry>,
     pub ifunc_targets: Vec<GotTarget>,
+    pub canonical_ifuncs: Option<Box<Vec<GotTarget>>>,
     pub imports: Vec<(GlobalId, ImportKind)>,
     /// Every absolute data relocation in this file's scanned sections.
     /// Collecting these here lets layout and both emission passes walk this
@@ -51,10 +50,14 @@ impl ScanResult {
     /// that calls one import ten times offers ten identical ones (a debug
     /// Rust link: 64,748 GOT keys for 12,766 entries). Folding them here, in
     /// the parallel per-file scan, keeps that work off the serial merge.
+    #[inline(always)]
     pub fn deduped(mut self) -> Self {
         dedup(&mut self.got);
         dedup(&mut self.imports);
         dedup(&mut self.ifunc_targets);
+        if let Some(targets) = &mut self.canonical_ifuncs {
+            dedup(targets);
+        }
         dedup(&mut self.relaxed_imports);
         self
     }
@@ -430,20 +433,6 @@ pub struct X86ScanOptions<'a> {
     pub far_got: Option<&'a FxHashSet<GotTarget>>,
 }
 
-/// Instruction-relaxation decision for GOT-relative relocations.
-/// Must be a pure function of the input bytes so the scan pass (deciding GOT
-/// slot allocation) and the apply pass agree.
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub enum GotUse {
-    /// `mov sym@GOTPCREL(%rip), %reg` → `lea sym(%rip), %reg`
-    RelaxMovToLea,
-    /// `call *sym@GOTPCREL(%rip)` → `addr32 call sym`
-    RelaxCallToDirect,
-    RelaxJumpToDirect,
-    /// Keep a real GOT slot.
-    Slot,
-}
-
 /// Whether a GOT-relative load of this target may become a PC-relative
 /// address: a defined target the loader cannot preempt, whose value moves
 /// with a position-independent image. `global` holds a global target's
@@ -466,107 +455,6 @@ pub fn gotpcrel_relaxable(
                     && (local.is_abs()
                         || (ifuncs && local.sym_type() == bald_elf_types::STT_GNU_IFUNC)))
         }
-    }
-}
-
-/// How a relaxable GOT load ends up once addresses are known, as GNU ld and
-/// lld choose it: PC-relative while the target is within ±2 GiB, else (no
-/// PIC) an absolute `mov $imm32`, else the GOT slot after all. A non-PIC
-/// `mov` of an absolute symbol takes the immediate first, as in GNU ld.
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub enum GotReach {
-    /// `lea sym(%rip), %reg` or `addr32 call sym`.
-    PcRelative,
-    /// `mov $sym, %reg` (sign-extended 32-bit immediate).
-    Immediate,
-    /// Out of reach: load the address from the GOT slot.
-    Slot,
-}
-
-/// Decide [`GotReach`] for a relaxable site of kind `kind` (not
-/// [`GotUse::Slot`]) at `place`, its target at `symbol`, the field's addend
-/// `addend`. Each distance must stay `margin` inside the 32-bit range: the
-/// layout's check passes a margin, so slots it adds absorb the drift of the
-/// layout they cause, and the apply pass none.
-#[inline]
-pub fn gotpcrel_reach(
-    kind: GotUse,
-    pic: bool,
-    absolute: bool,
-    (symbol, addend, place): (i64, i64, i64),
-    margin: i64,
-) -> GotReach {
-    let fits = |value: i64| -(1i64 << 31) + margin <= value && value < (1i64 << 31) - margin;
-    let pc = fits(symbol.wrapping_add(addend).wrapping_sub(place));
-    let imm = kind == GotUse::RelaxMovToLea && !pic && fits(symbol);
-    if imm && (absolute || !pc) {
-        GotReach::Immediate
-    } else if pc {
-        GotReach::PcRelative
-    } else {
-        GotReach::Slot
-    }
-}
-
-/// Rewrite a relaxable `mov sym@GOTPCREL(%rip), %reg` (legacy REX or APX
-/// REX2, whose field is at `off`) to `mov $imm32, %reg`.
-pub fn rewrite_mov_to_immediate(dst: &mut [u8], off: usize, apx: bool) {
-    let (prefix, modrm) = (dst[off - 3], dst[off - 1]);
-    dst[off - 3] = if apx {
-        rex2_reg_to_rm(prefix)
-    } else {
-        // REX.R moves to REX.B: the register is ModRM.rm in the new form.
-        0x48 | ((prefix >> 2) & 1)
-    };
-    dst[off - 2] = 0xc7;
-    dst[off - 1] = 0xc0 | ((modrm >> 3) & 7);
-}
-
-pub fn classify_gotpcrel(
-    rtype: u32,
-    sec: &[u8],
-    r_offset: u64,
-    addend: i64,
-    executable: bool,
-) -> GotUse {
-    // Relaxation requires the standard -4 addend (value points at the end of
-    // the 4-byte field, i.e. the next instruction).
-    if addend != -4 {
-        return GotUse::Slot;
-    }
-    let Ok(off) = usize::try_from(r_offset) else {
-        return GotUse::Slot;
-    };
-    let Some(prefix) = sec.get(..off) else {
-        return GotUse::Slot;
-    };
-    if sec.len() - off < 4 {
-        return GotUse::Slot;
-    }
-    // Match suffixes of one checked prefix. This proves every instruction
-    // byte is in bounds without repeating bounds checks for individual bytes.
-    match (rtype, prefix) {
-        (R_X86_64_REX_GOTPCRELX, [.., 0x48..=0x4f, 0x8b, modrm]) if modrm & 0xc7 == 0x05 => {
-            GotUse::RelaxMovToLea
-        }
-        // APX REX2 carries W in its payload and needs the complete prefix.
-        (R_X86_64_CODE_4_GOTPCRELX, [.., 0xd5, payload, 0x8b, modrm])
-            if payload & 0x08 != 0 && modrm & 0xc7 == 0x05 =>
-        {
-            GotUse::RelaxMovToLea
-        }
-        (R_X86_64_GOTPCRELX, [.., 0xff, 0x15]) => GotUse::RelaxCallToDirect,
-        (R_X86_64_GOTPCRELX, [.., 0xff, 0x25]) => GotUse::RelaxJumpToDirect,
-        // Legacy GOTPCREL has no assembler relaxation promise. Only accept
-        // the same complete instruction forms in executable sections; callers
-        // separately prove local binding and a concrete symbol address.
-        (R_X86_64_GOTPCREL, [.., 0xff, 0x15]) if executable => GotUse::RelaxCallToDirect,
-        (R_X86_64_GOTPCREL, [.., 0x48..=0x4f, 0x8b, modrm])
-            if executable && modrm & 0xc7 == 0x05 =>
-        {
-            GotUse::RelaxMovToLea
-        }
-        _ => GotUse::Slot,
     }
 }
 
@@ -730,12 +618,6 @@ pub fn rewrite_gottpoff(
     dst[off - 1] = modrm;
 }
 
-/// Move a REX2 payload's ModRM.reg extension bits (R4, R3) to the ModRM.rm
-/// ones (B4, B3), keeping W: what `lea m, %reg` → `mov $imm, %reg` needs.
-pub fn rex2_reg_to_rm(payload: u8) -> u8 {
-    (payload & 0x08) | ((payload >> 2) & 0x10) | ((payload >> 2) & 0x01)
-}
-
 /// Validate a TLSLD code sequence (psABI local-dynamic):
 ///   48 8d 3d xx xx xx xx    lea x@tlsld(%rip), %rdi
 ///   e8 xx xx xx xx          call __tls_get_addr        (Direct)
@@ -836,4 +718,26 @@ pub fn dynamic_pc32(resolution: &Resolution, global: GlobalId) -> bool {
             ..
         }
     )
+}
+
+/// Direct addresses of locally bound x86-64 IFUNCs use a canonical IPLT in LLD.
+pub fn canonical_ifunc_address(machine: u16, kind: u32) -> bool {
+    use bald_elf_types::{
+        EM_X86_64, R_X86_64_8, R_X86_64_16, R_X86_64_32, R_X86_64_32S, R_X86_64_64,
+        R_X86_64_GOTOFF64, R_X86_64_PC8, R_X86_64_PC16, R_X86_64_PC32, R_X86_64_PC64,
+    };
+    machine == EM_X86_64
+        && matches!(
+            kind,
+            R_X86_64_64
+                | R_X86_64_PC32
+                | R_X86_64_PC64
+                | R_X86_64_GOTOFF64
+                | R_X86_64_32
+                | R_X86_64_32S
+                | R_X86_64_16
+                | R_X86_64_8
+                | R_X86_64_PC16
+                | R_X86_64_PC8
+        )
 }

@@ -31,6 +31,9 @@ fn constant(expr: &Expr) -> bool {
 #[expect(clippy::wildcard_enum_match_arm)]
 pub fn dot_step(assignment: &Assign, env: &dyn Env) -> Option<DotStep> {
     debug_assert!(assignment.is_dot());
+    if !env.lld() && assignment.expr.any(&|e| matches!(e, Expr::Absolute(_))) {
+        return None;
+    }
     let value = |expr: &Expr| constant(expr).then(|| eval(expr, env).ok()).flatten();
     match &assignment.expr {
         Expr::Align(None, a) => Some(DotStep::Align(value(a)?)),

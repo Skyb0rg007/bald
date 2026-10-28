@@ -83,6 +83,8 @@ pub fn hide_unexported(
             );
         }
     }
+    let exported = exported.map(bald_symbol_pattern::bytes::PatternSet::new);
+    let unexported = unexported.map(bald_symbol_pattern::bytes::PatternSet::new);
     for object in objects {
         let hidden: Vec<usize> = (object.symbols.iter().enumerate())
             .filter(|(_, symbol)| {
@@ -92,9 +94,8 @@ pub fn hide_unexported(
             })
             .filter(|(_, symbol)| {
                 let name = object.sym_name(symbol);
-                !(exported.is_none_or(|p| bald_macho_core::matches_compiled_pattern(name, p))
-                    && unexported
-                        .is_none_or(|p| !bald_macho_core::matches_compiled_pattern(name, p)))
+                !(exported.as_ref().is_none_or(|p| p.matches(name))
+                    && unexported.as_ref().is_none_or(|p| !p.matches(name)))
             })
             .map(|(index, _)| index)
             .collect();
@@ -124,7 +125,6 @@ pub fn build_reusing(
         bald_macho_rel_symbols::commons::allocate(objects, demangle)?;
     }
     bald_macho_atoms::split_atoms(objects);
-    // An x86-64 FDE's pc_begin and LSDA hold resolved in-object distances
     // with no relocation; give them explicit pairs before the sections move,
     // as a final link does.
     bald_macho_eh_prune::implicit::explicit_frame_pointers(objects);

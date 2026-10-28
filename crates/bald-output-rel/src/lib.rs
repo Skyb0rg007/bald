@@ -355,6 +355,7 @@ pub struct RelocatableOutput<'a, 'cache> {
     pub script_symbols: Option<ScriptSymbols<'a>>,
     pub note_offsets: &'a [(bald_layout_merge_types::OutputSectionId, u64, u64)],
     pub symbols: bald_output_rel_metadata::SymbolOptions,
+    pub deletions: &'a bald_layout_placement::Deletions,
     /// Whether to write `.note.GNU-stack` (GNU ld: when an input had one).
     pub stack_note: bool,
 }
@@ -823,7 +824,8 @@ pub fn write<'link>(
     let reuse = bald_relink_reuse::Session::open_derived(output.cache.read(), "elf-partial");
     let (stats, output_machine, osabi) = (output.stats, output.output_machine, output.osabi);
     let compression_cache = (output.cache.read(), output.stats, output.compression_reuse);
-    let (symbols, mut options) = (output.script_symbols, output.symbols);
+    let (symbols, mut options, deletions) =
+        (output.script_symbols, output.symbols, output.deletions);
     options.elf32 = arch.is_32bit();
     let mut plan = plan_relocatable(
         storage,
@@ -831,7 +833,7 @@ pub fn write<'link>(
         resolution,
         bin,
         symbols,
-        options,
+        (options, deletions),
         reuse.as_deref(),
     )?;
     let layout = layout_output(&bin.outsecs.secs, &mut plan, arch, output.stack_note)?;
@@ -844,7 +846,7 @@ pub fn write<'link>(
         bin,
         &layout.sections,
         recorder,
-        (arch, options.lld),
+        (arch, options.lld, deletions),
         &mut output,
     )?;
     plan.write_tombstones(arch, &bin.outsecs.secs, &layout.sections, &mut output)?;

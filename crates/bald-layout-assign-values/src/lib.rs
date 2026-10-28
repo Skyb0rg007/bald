@@ -81,6 +81,7 @@ pub struct GlobalResolveContext<'a, 'link> {
     rejected: &'a rustc_hash::FxHashMap<GlobalId, bald_resolve_types::RejectedSymbol>,
     shared: bool,
     lld: bool,
+    gc_sections: bool,
     gnu_arrays: bool,
     relocation_needed: &'a [bool],
     linker_aliases: &'a [(&'a [u8], &'a [u8])],
@@ -95,6 +96,7 @@ pub struct GlobalResolvePolicy<'a> {
     pub rejected: &'a rustc_hash::FxHashMap<GlobalId, bald_resolve_types::RejectedSymbol>,
     pub shared: bool,
     pub lld: bool,
+    pub gc_sections: bool,
     pub relocation_needed: &'a [bool],
     pub script: Option<&'a bald_script_sections::Sections>,
     pub gnu_unique: bool,
@@ -142,6 +144,7 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
             rejected: policy.rejected,
             shared: policy.shared,
             lld: policy.lld,
+            gc_sections: policy.gc_sections,
             gnu_arrays: !policy.lld && policy.script.is_none(),
             relocation_needed: policy.relocation_needed,
             linker_aliases: policy.linker_aliases,
@@ -361,8 +364,8 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
     }
 
     fn unused_discarded_copy(&self, index: usize, global: &Global<'_>) -> bool {
-        global.lost_copy != bald_resolve_types::LostCopy::None
-            && global.strong_ref != Some(StrongReference::Forced)
+        (self.gc_sections || global.lost_copy != bald_resolve_types::LostCopy::None)
+            && (global.strong_ref != Some(StrongReference::Forced) || self.gc_sections && self.lld)
             && self.relocation_needed.get(index).copied() != Some(true)
     }
 
@@ -491,7 +494,6 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
                             )
                         })?
                 };
-                reserved_check(global.name, value)?;
                 global.value = SymbolValue::resolved(value);
                 // Referenced IFUNCs get a canonical .iplt stub address; the
                 // raw resolver address feeds the IRELATIVE record instead.
@@ -603,7 +605,6 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
                 sym_type,
                 ..
             } => {
-                reserved_check(global.name, value)?;
                 global.value = SymbolValue::resolved(value);
                 self.prep.emit_symtab.then_some(GlobalOut {
                     symbol: Sym {
@@ -627,8 +628,6 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
                 if self.unused_discarded_copy(global_index, global) {
                     return Ok(None);
                 }
-                // Listed undefined, as lld and Mold list it: local when
-                // hidden (`is_local_record`).
                 self.prep.emit_symtab.then_some(GlobalOut {
                     symbol: Sym {
                         st_name: 0,
@@ -643,9 +642,10 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
                 })
             }
             Definition::DeferredUndef => {
-                global.value = SymbolValue::deferred_undefined();
-                // Undefined still, whether or not relaxation took every
-                // reference, as lld and Mold list `__tls_get_addr`.
+                global.value = SymbolValue::ZERO;
+                if self.unused_discarded_copy(global_index, global) {
+                    return Ok(None);
+                }
                 self.prep.emit_symtab.then_some(GlobalOut {
                     symbol: Sym {
                         st_name: 0,
@@ -763,7 +763,6 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
                     && global.visibility() == 2
                     && self.symbols.script_syms.contains_key(global.name);
                 let value = self.linker_value(global.name);
-                reserved_check(global.name, value)?;
                 let stub = iplt
                     .slots
                     .get(&GotTarget::global(GlobalId::from_usize_unchecked(
@@ -966,25 +965,6 @@ pub fn defined_in_folded(
     folded: &bald_folded_sections::FoldedSections,
 ) -> bool {
     defining_section(files, global).is_some_and(|section| folded.contains(&section))
-}
-
-/// A symbol defined to the value bald marks deferred-undefined symbols with
-/// would read as undefined; say so instead.
-#[inline(always)]
-fn reserved_check(name: &[u8], value: u64) -> Result<()> {
-    if SymbolValue::is_reserved(value) {
-        return Err(reserved_value(name, value));
-    }
-    Ok(())
-}
-
-#[cold]
-#[inline(never)]
-fn reserved_value(name: &[u8], value: u64) -> anyhow::Error {
-    anyhow::anyhow!(
-        "symbol `{}` is defined as {value:#x}, a value bald reserves internally",
-        String::from_utf8_lossy(name)
-    )
 }
 
 /// Final-output localization of hidden/internal, GOT and marked script records.

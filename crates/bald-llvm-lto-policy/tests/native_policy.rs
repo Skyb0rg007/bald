@@ -117,7 +117,7 @@ fn visibility_interposition_and_probes() {
     ])];
     assert_eq!(
         resolutions(&files, false, &[b"native"], &[b"export"], &[b"dynamic"]).unwrap(),
-        [vec![11, 7, 9, 7]]
+        [vec![3, 7, 1, 7]]
     );
     assert_eq!(
         resolutions(&files, true, &[], &[], &[]).unwrap(),
@@ -163,7 +163,7 @@ fn rejected_groups_and_unrelated_native_associates() {
     );
     assert_eq!(
         resolutions(&files, false, &[b"associate"], &[], &[]).unwrap(),
-        [vec![4, 10], vec![5, 11]]
+        [vec![4, 2], vec![5, 3]]
     );
 }
 
@@ -219,4 +219,23 @@ fn missing_named_resolution_is_reported_before_compilation() {
             .to_string(),
         "missing resolution for missing"
     );
+}
+
+#[test]
+fn coff_weak_any_keeps_last_ir_definition() {
+    for flags in [2, 18] {
+        let files = [
+            file(vec![symbol(b"wf", flags, 0, -1)]),
+            file(vec![symbol(b"wf", flags, 0, -1)]),
+        ];
+        let bits = resolutions(&files, false, &[], &[], &[]).unwrap();
+        assert_eq!(
+            bits,
+            if flags == 18 {
+                [vec![4], vec![5]]
+            } else {
+                [vec![5], vec![4]]
+            }
+        );
+    }
 }

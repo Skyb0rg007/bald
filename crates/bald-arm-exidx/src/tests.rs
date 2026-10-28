@@ -72,3 +72,18 @@ fn unwind_reference_scaling() {
         }
     }
 }
+
+#[test]
+fn prel31_range_checks_signed_bounds_and_32_bit_wrap() {
+    use super::in_prel31;
+    for (target, place, fits) in [
+        (0x3fff_ffff, 0, true),
+        (0x4000_0000, 0, false),
+        (0, 0x4000_0000, true),
+        (0, 0x4000_0001, false),
+        (0xffff_fff0, 0x10, true),
+        (0xffff_0000, 0x8000_0000, false),
+    ] {
+        assert_eq!(in_prel31(target, place), fits);
+    }
+}

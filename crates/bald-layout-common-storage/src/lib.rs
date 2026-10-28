@@ -1,6 +1,8 @@
 //! Allocate file-selected COMMON through ordinary section placement. The
 //! unqualified COMMON fast path continues to allocate one replayed block.
 
+pub mod large;
+
 use anyhow::{Context, Result};
 use bald_args_elf::SortCommon;
 use bald_elf_abi::{Shdr, Sym};
@@ -354,4 +356,70 @@ pub fn constrained_inputs(script: &Sections, files: &[FileRef]) -> Vec<(bool, Ve
         }
     }
     met
+}
+
+/// Allocate the default COMMON block; LLD puts it before ordinary BSS inputs.
+pub fn allocate_block(
+    commons: &[(GlobalId, u64, u64)],
+    output: (
+        &mut bald_layout_merge_types::OutputSection,
+        bald_layout_merge_types::OutputSectionId,
+    ),
+    placements: &mut [&mut [bald_layout_placement::Placement]],
+    offsets: &mut Vec<(GlobalId, u64)>,
+    first: bool,
+) {
+    use bald_arithmetic::align_up_pow2 as align_up;
+    let (output, section) = output;
+    let input_align = output.align;
+    let input_size = if first {
+        std::mem::take(&mut output.size)
+    } else {
+        0
+    };
+    for &(global, size, align) in commons {
+        output.align = output.align.max(align);
+        output.size = align_up(output.size, align);
+        offsets.push((global, output.size));
+        output.size += size;
+    }
+    if input_size != 0 {
+        let shift = align_up(output.size, input_align);
+        output.size = shift + input_size;
+        for table in placements {
+            for placement in table
+                .iter_mut()
+                .filter(|p| p.out_sec.output_section() == Some(section))
+            {
+                placement.offset += shift;
+            }
+        }
+    }
+}
+
+/// Allocate large commons and any file-selected ordinary COMMON blocks.
+pub fn materialize_all<'a>(
+    storage: &'a LinkStorage,
+    script: Option<&Sections>,
+    files: &mut Vec<FileRef<'a>>,
+    resolution: &mut Resolution<'a>,
+    discarded: &mut Vec<Option<Vec<bool>>>,
+    sort: SortCommon,
+) -> Result<Vec<usize>> {
+    let mut added = large::materialize(storage, files, resolution, discarded)?;
+    added.extend(materialize(
+        storage, script, files, resolution, discarded, sort,
+    )?);
+    Ok(added)
+}
+
+pub fn requires_all_storage(
+    script: Option<&Sections>,
+    files: &[FileRef<'_>],
+    resolution: &Resolution<'_>,
+) -> bool {
+    files
+        .iter()
+        .any(|file| file.section_features.has_large_common())
+        || script.is_some_and(|script| requires_storage(script, files, resolution))
 }

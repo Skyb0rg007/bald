@@ -46,10 +46,12 @@ fn preserves_module_order_flags_and_borrowed_names() {
             (Cow::Borrowed(b"d".as_slice()), 0x2200)
         ]
     );
-    assert!(metadata
-        .symbols
-        .iter()
-        .all(|(name, _)| matches!(name, Cow::Borrowed(_))));
+    assert!(
+        metadata
+            .symbols
+            .iter()
+            .all(|(name, _)| matches!(name, Cow::Borrowed(_)))
+    );
 }
 #[test]
 fn incompatible_tables_fall_back() {

@@ -9,6 +9,7 @@ pub(super) fn read<'a>(source: &str, text: &'a [u8], gnu: bool) -> Result<Vec<Ve
     let mut statements = Vec::new();
     let mut current = Vec::new();
     let (mut exports, mut sections) = (false, false);
+    let mut excludes = false;
     let mut remaining = text;
     let mut line_number = 1;
     while !remaining.is_empty() {
@@ -31,6 +32,21 @@ pub(super) fn read<'a>(source: &str, text: &'a [u8], gnu: bool) -> Result<Vec<Ve
             continue;
         }
         if gnu {
+            if excludes || is_keyword(&tokens[0].1, "EXCLUDE_SYMBOLS") {
+                for located in tokens {
+                    if STATEMENTS.iter().any(|&k| is_keyword(&located.1, k))
+                        && !(exports && is_keyword(&located.1, "DATA"))
+                    {
+                        if !current.is_empty() {
+                            statements.push(std::mem::take(&mut current));
+                        }
+                        excludes = is_keyword(&located.1, "EXCLUDE_SYMBOLS");
+                        exports = is_keyword(&located.1, "EXPORTS");
+                    }
+                    current.push(located);
+                }
+                continue;
+            }
             // Preserve GNU's statement boundaries, but gather its complete
             // EXPORTS block directly instead of allocating a row per export.
             let statement = STATEMENTS.iter().any(|&k| is_keyword(&tokens[0].1, k))

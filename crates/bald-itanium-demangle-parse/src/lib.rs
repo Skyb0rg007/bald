@@ -31,7 +31,7 @@ pub struct Parser<'a> {
     /// 1 to try `sr`'s current spelling, -1 once tried, 0 for the old one.
     pub unresolved_state: i8,
     hooks: Hooks,
-    depth: u32,
+    pub budget: bald_stack_work::Budget,
 }
 /// The parse failed; the name is not demangled.
 pub type R<T> = Option<T>;
@@ -49,7 +49,7 @@ impl<'a> Parser<'a> {
             tagging: false,
             is_conversion: false,
             unresolved_state,
-            depth: 0,
+            budget: bald_stack_work::Budget::new(MAX_DEPTH),
             hooks,
         }
     }
@@ -103,11 +103,10 @@ impl<'a> Parser<'a> {
         self.subs.push(id);
     }
     pub fn enter(&mut self) -> R<()> {
-        self.depth += 1;
-        (self.depth <= MAX_DEPTH).then_some(())
+        self.budget.enter().then_some(())
     }
     pub fn leave<T>(&mut self, value: R<T>) -> R<T> {
-        self.depth -= 1;
+        self.budget.leave();
         value
     }
     pub fn encoding(&mut self, top_level: bool) -> R<Id> {

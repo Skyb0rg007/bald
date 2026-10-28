@@ -13,7 +13,7 @@ fn hashed_chunks_preserve_name_equality_and_note_payload_class() {
             Box::leak(format!(".custom.{index}").into_bytes().into_boxed_slice());
         for sh_type in [SHT_NOTE, SHT_PROGBITS] {
             assert_eq!(
-                lookup.find(&chunks, name, ContribRank::ORPHAN, sh_type),
+                lookup.find(&chunks, name, ContribRank::ORPHAN, sh_type, 0),
                 None
             );
             let inserted = chunks.push(Chunk {
@@ -27,18 +27,18 @@ fn hashed_chunks_preserve_name_equality_and_note_payload_class() {
             });
             lookup.inserted(&chunks, inserted, (index + 1) * 2, 4096);
             assert_eq!(
-                lookup.find(&chunks, name, ContribRank::ORPHAN, sh_type),
+                lookup.find(&chunks, name, ContribRank::ORPHAN, sh_type, 0),
                 Some(inserted)
             );
         }
     }
     let distinct: &'static [u8] = Box::leak(b".custom.7".to_vec().into_boxed_slice());
     assert_eq!(
-        lookup.find(&chunks, distinct, ContribRank::ORPHAN, SHT_NOTE),
+        lookup.find(&chunks, distinct, ContribRank::ORPHAN, SHT_NOTE, 0),
         Some(14)
     );
     assert_eq!(
-        lookup.find(&chunks, distinct, ContribRank::ORPHAN, SHT_PROGBITS),
+        lookup.find(&chunks, distinct, ContribRank::ORPHAN, SHT_PROGBITS, 0),
         Some(15)
     );
 }
@@ -50,7 +50,7 @@ fn hashed_chunks_keep_script_ranks_distinct_from_note_classes() {
     for spec in 0..40 {
         let rank = ContribRank::named(InputSpecId::from_u32(spec)).unwrap();
         for sh_type in [SHT_NOTE, SHT_PROGBITS] {
-            assert_eq!(lookup.find(&chunks, b"same", rank, sh_type), None);
+            assert_eq!(lookup.find(&chunks, b"same", rank, sh_type, 0), None);
             let index = chunks.push(Chunk {
                 name: b"same",
                 rank,
@@ -61,14 +61,17 @@ fn hashed_chunks_keep_script_ranks_distinct_from_note_classes() {
                 align: 1,
             });
             lookup.inserted(&chunks, index, (spec as usize + 1) * 2, 4096);
-            assert_eq!(lookup.find(&chunks, b"same", rank, sh_type), Some(index));
+            assert_eq!(lookup.find(&chunks, b"same", rank, sh_type, 0), Some(index));
         }
     }
     let rank = ContribRank::named(InputSpecId::from_u32(7)).unwrap();
-    assert_eq!(lookup.find(&chunks, b"same", rank, SHT_NOTE), Some(14));
-    assert_eq!(lookup.find(&chunks, b"same", rank, SHT_PROGBITS), Some(15));
+    assert_eq!(lookup.find(&chunks, b"same", rank, SHT_NOTE, 0), Some(14));
     assert_eq!(
-        lookup.find(&chunks, b"same", ContribRank::ORPHAN, SHT_NOTE),
+        lookup.find(&chunks, b"same", rank, SHT_PROGBITS, 0),
+        Some(15)
+    );
+    assert_eq!(
+        lookup.find(&chunks, b"same", ContribRank::ORPHAN, SHT_NOTE, 0),
         None
     );
 }
@@ -106,8 +109,58 @@ fn capacity_hints_preserve_chunks_after_growth_and_sparse_observations() {
                 SHT_PROGBITS
             };
             assert_eq!(
-                lookup.find(&chunks, name, ContribRank::ORPHAN, kind),
+                lookup.find(&chunks, name, ContribRank::ORPHAN, kind, 0),
                 Some(index)
+            );
+        }
+    }
+}
+
+#[test]
+fn compatibility_classes_survive_hash_promotion_and_lld_keeps_merging() {
+    use bald_elf_types::{SHF_ALLOC, SHF_EXCLUDE, SHT_NOBITS};
+    let classes = [
+        (SHF_ALLOC, SHT_NOBITS),
+        (SHF_ALLOC, SHT_PROGBITS),
+        (0, SHT_PROGBITS),
+        (SHF_ALLOC | SHF_EXCLUDE, SHT_PROGBITS),
+    ];
+    for lld in [false, true] {
+        let mut chunks = Chunks::new();
+        let mut lookup = ChunkLookup::new(lld);
+        for n in 0..40 {
+            let name: &'static [u8] =
+                Box::leak(format!(".classes.{n}").into_bytes().into_boxed_slice());
+            for (flags, sh_type) in classes {
+                if let Some(index) = lookup.find(&chunks, name, ContribRank::ORPHAN, sh_type, flags)
+                {
+                    assert!(lld);
+                    assert_eq!(index, n);
+                    continue;
+                }
+                let index = chunks.push(Chunk {
+                    name,
+                    rank: ContribRank::ORPHAN,
+                    first_flags: flags,
+                    wx: 0,
+                    sh_type,
+                    size: 1,
+                    align: 1,
+                });
+                lookup.inserted(&chunks, index, n + 1, 4096);
+            }
+        }
+        assert_eq!(chunks.as_slice().len(), if lld { 40 } else { 160 });
+        for (n, chunk) in chunks.as_slice().iter().enumerate() {
+            assert_eq!(
+                lookup.find(
+                    &chunks,
+                    chunk.name,
+                    chunk.rank,
+                    chunk.sh_type,
+                    chunk.first_flags
+                ),
+                Some(n)
             );
         }
     }

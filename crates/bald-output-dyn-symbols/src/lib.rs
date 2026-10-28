@@ -286,6 +286,7 @@ pub fn write_symbols<'link>(
                 // slot. Export its resolver too, so aliases and other modules
                 // obtain the same function address.
                 let pic_ifunc = resolver.is_some()
+                    && (!layout.lld || !dynamic.iplt.canonical.contains(&GotTarget::global(gidx)))
                     && layout.pic
                     && matches!(layout.arch, Arch::X86 | Arch::X86_64);
                 let value = if let Some(resolver) = resolver.filter(|_| pic_ifunc) {

@@ -20,8 +20,10 @@ pub const EMIT_LLVM: u32 = 512;
 pub const EMIT_ASM: u32 = 1024;
 /// Keep the first strong native IR definition when duplicates are permitted.
 pub const FORCE_MULTIPLE: u32 = 2048;
+const DISCARDED_COMDATS: u32 = 4096;
 #[derive(Default)]
 pub struct Config<'a> {
+    pub discarded_comdats: &'a [(usize, Vec<u8>)],
     pub flags: u32,
     pub opt: u32,
     pub cgo: u32,
@@ -67,7 +69,13 @@ pub fn encode(config: &Config<'_>, modules: &[Module<'_>]) -> Result<Vec<u8>> {
     let mut out = Vec::new();
     out.extend_from_slice(MAGIC);
     for n in [
-        config.flags | if config.native.is_some() { NATIVE } else { 0 },
+        config.flags
+            | if config.native.is_some() { NATIVE } else { 0 }
+            | if config.discarded_comdats.is_empty() {
+                0
+            } else {
+                DISCARDED_COMDATS
+            },
         config.opt,
         config.cgo,
         config.threads,
@@ -111,6 +119,14 @@ pub fn encode(config: &Config<'_>, modules: &[Module<'_>]) -> Result<Vec<u8>> {
                 bytes(&mut out, values)?;
             }
         }
+    }
+    if !config.discarded_comdats.is_empty() {
+        count(&mut out, config.discarded_comdats.len())?;
+    }
+    for (module, name) in config.discarded_comdats {
+        ensure!(*module < modules.len(), "invalid discarded COMDAT module");
+        count(&mut out, *module)?;
+        bytes(&mut out, name)?;
     }
     Ok(out)
 }

@@ -135,6 +135,10 @@ pub fn prepare(elf: &mut ElfArgs, scripts: &[ImplicitScript]) -> Result<Option<O
     if !scripts
         .iter()
         .any(|s| !s.assignments.is_empty() || s.sections.is_some() || s.command_fragment.is_some())
+        && !order
+            .events
+            .iter()
+            .any(|(_, event)| matches!(event, CliScriptEvent::Frozen(_)))
     {
         return Ok(None);
     }
