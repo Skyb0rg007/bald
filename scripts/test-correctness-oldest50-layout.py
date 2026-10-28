@@ -201,4 +201,35 @@ class Layout(Audit):
         self.assertEqual(expected['.text'][0][2],0x8008)
         if not REFERENCE_ONLY:self.assertEqual(self.facts(self.good('ld.lld',[obj],flags),list(expected)),expected);self.replay('ld.lld',[obj],flags)
 
+    def test_f1071_tls_aliases_keep_their_tls_output_identity(self):
+        obj=self.obj('tls','.globl _start,tv\n.text\n_start: ret\nfn: ret\n.section .tdata,"awT",@progbits\n.type tv,@object\ntv: .long 1\n.size tv,4\n.data\n.quad 2\n.bss\n.zero 8\n')
+        for before in [False,True]:
+            script=self.script('SECTIONS { .text 0x1000 : { *(.text) } '+('.data : { *(.data) } .bss : { *(.bss) }'if before else'')+' .tdata : { *(.tdata) } '+(''if before else'.data : { *(.data) } .bss : { *(.bss) }')+' a4 = tv; a5 = tv + 2; }')
+            for flavor in ['bald','ld.lld']:
+                for dynamic in [False,True]:
+                    flags=['-T',script]+(['-shared']if dynamic else[])
+                    path=self.good(flavor,[obj],flags,True,output='ref');ref=Elf(path)
+                    def facts(path):
+                        image=Elf(path);return {name:(value[0],value[2],next((n for n,h in image.sections.items()if image.headers.index(h)==value[4]),value[4]))for name,value in image.symbols(dynamic).items()if name in ['a4','a5','tv']}
+                    expected=facts(path)
+                    if flavor=='ld.lld':self.assertEqual(expected['a4'][2],'.tdata');self.assertEqual(expected['a5'][2],'.tdata')
+                    if not REFERENCE_ONLY:self.assertEqual(facts(self.good(flavor,[obj],flags)),expected);self.replay(flavor,[obj],flags)
+
+    def test_f1074_lld_pie_body_relocations_follow_expression_provenance(self):
+        expressions=['_start+4','ADDR(.text)','_start&~15','ALIGN(_start,16)','.','.-1','1?.:0','SIZEOF(.text)','CONSTANT(MAXPAGESIZE)','LOADADDR(.text)','MIN(_start,16)','-_start','_start*1','_start>>0','_start-ADDR(.text)','ABSOLUTE(.)','ABSOLUTE(_start)','ABSOLUTE(.+4)','MAX(_start,16)','!_start','_start==1','_start / 1','_start % 16','_start|3','_start^3','16+_start','_start - 4']
+        obj=self.obj('provenance','.globl _start\n_start: ret\n.data\n'+''.join(f'.quad s{i}\n'for i in range(len(expressions))))
+        assignments=' '.join(f's{i} = {expr};'for i,expr in enumerate(expressions))
+        script=self.script('SECTIONS { . = SIZEOF_HEADERS; .dynsym : { *(.dynsym) } .dynstr : { *(.dynstr) } .rela.dyn : { *(.rela*) } .text : { *(.text) '+assignments+' } . = ALIGN(4096); .dynamic : { *(.dynamic) } .data : { *(.data) } .got : { *(.got) } }')
+        def facts(path):
+            image=Elf(path);data=image.sections['.data'];rel=image.sections.get('.rela.dyn');records=[]
+            if rel:
+                for at in range(rel[4],rel[4]+rel[5],24):
+                    offset,info,addend=struct.unpack_from('<QQq',image.data,at)
+                    if data[3]<=offset<data[3]+data[5]:records.append(((offset-data[3])//8,info&0xffffffff))
+            return records,{n:v[4]==0xfff1 for n,v in image.symbols().items()if n.startswith('s')and n[1:].isdigit()}
+        for flavor in ['bald','ld.lld']:
+            flags=['-pie','-T',script];ref=self.good(flavor,[obj],flags,True,output='ref');expected=facts(ref)
+            if flavor=='ld.lld':self.assertNotIn((7,8),expected[0]);self.assertIn((0,8),expected[0])
+            if not REFERENCE_ONLY:self.assertEqual(facts(self.good(flavor,[obj],flags)),expected);self.replay(flavor,[obj],flags)
+
 if __name__=='__main__':unittest.main()

@@ -428,10 +428,17 @@ pub fn write_symbols<'link>(
                         && script.section != ScriptSection::Evaluated =>
                     {
                         match script.section {
-                            ScriptSection::RelativeTo(base) => section_of_value(
-                                resolution.globals[base.index()].value.resolved_value(),
-                            )
-                            .unwrap_or(SHN_ABS),
+                            ScriptSection::RelativeTo(base) => resolution
+                                .script_sections
+                                .as_deref()
+                                .and_then(|sections| sections.get(&gidx))
+                                .and_then(|&index| sec_shndx.get(index as usize).copied())
+                                .or_else(|| {
+                                    section_of_value(
+                                        resolution.globals[base.index()].value.resolved_value(),
+                                    )
+                                })
+                                .unwrap_or(SHN_ABS),
                             ScriptSection::Evaluated | ScriptSection::Absolute => SHN_ABS,
                         }
                     }

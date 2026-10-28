@@ -96,6 +96,11 @@ pub fn script_symbol_records(
             // records are written (see `symbol_section`).
             ScriptSection::Absolute => (record.st_shndx, record.st_name) = (SHN_ABS, 0),
             ScriptSection::RelativeTo(global) => {
+                // The evaluated record already names the TLS output. Its base's
+                // numeric value is a TLS offset, outside the VMA interval index.
+                if resolution.globals[global.index()].tls {
+                    continue;
+                }
                 let value = resolution.globals[global.index()].value.resolved_value();
                 if let Some(shndx) = context.section_of_value(value) {
                     (record.st_shndx, record.st_name) = symbol_section(shndx);
