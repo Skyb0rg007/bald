@@ -42,7 +42,7 @@ fn rel_addends_are_read_from_inflated_debug_contents() {
             if section.sh_type == 4 {
                 let data = &output
                     [section.sh_offset as usize..(section.sh_offset + section.sh_size) as usize];
-                for raw in data.chunks_exact(24) {
+                for raw in data.as_chunks::<24>().0 {
                     let relocation: Rela = bytemuck::pod_read_unaligned(raw);
                     addends.push(relocation.r_addend);
                 }

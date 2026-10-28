@@ -90,7 +90,6 @@ pub fn unbracket_collected(
     );
 }
 
-#[expect(clippy::too_many_arguments)]
 fn restore_markers(
     files: &[FileRef],
     resolution: &mut Resolution,
@@ -163,7 +162,6 @@ fn restore_markers(
 }
 
 /// Weak markers name output sections, even when a script renames their inputs.
-#[expect(clippy::too_many_arguments)]
 pub fn unbracket_script(
     files: &[FileRef],
     discarded: &[Option<Vec<bool>>],

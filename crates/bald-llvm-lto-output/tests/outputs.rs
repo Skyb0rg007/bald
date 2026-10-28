@@ -6,6 +6,7 @@ use bald_lto_request::{
 use std::{collections::BTreeSet, fs};
 fn request(flags: u32) -> Request<'static> {
     Request {
+        discarded_comdats: vec![],
         settings: [flags, 2, 2, 0, 1],
         strings: [&[]; 10],
         lists: std::array::from_fn(|_| vec![]),

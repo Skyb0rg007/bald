@@ -175,7 +175,6 @@ pub fn named_by_default_script(name: &[u8]) -> bool {
         || name.starts_with(b".gnu.linkonce.")
         || name.starts_with(b".gnu.lto_")
 }
-
 /// Under `-z keep-text-section-prefix`, the output section a `.text.hot`,
 /// `.text.unknown`, `.text.unlikely`, `.text.startup`, `.text.exit` or
 /// `.text.split` (LLVM's machine function splitter's cold parts) input

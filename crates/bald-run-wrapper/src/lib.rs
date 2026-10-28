@@ -169,7 +169,7 @@ fn preload_directory(dir: &Path) -> bool {
             return false;
         }
         // SAFETY: the successful statvfs call initialized this value.
-        return unsafe { stat.assume_init() }.f_flag & libc::ST_NOEXEC == 0;
+        unsafe { stat.assume_init() }.f_flag & libc::ST_NOEXEC == 0
     }
     #[cfg(not(target_os = "linux"))]
     true
