@@ -20,7 +20,6 @@ bald-fast-relink-plan = { path = "../bald-fast-relink-plan" }
 bald-input-cache-format = { path = "../bald-input-cache-format" }
 bald-input-cache-notes = { path = "../bald-input-cache-notes" }
 bald-input-name = { path = "../bald-input-name" }
-aho-corasick.workspace = true
 memmap2.workspace = true
 rayon.workspace = true
 rustc-hash.workspace = true
