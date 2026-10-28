@@ -214,7 +214,7 @@ pub fn configure_reserved_got_plt(
     Some(id)
 }
 
-/// GNU emits PLT CFI only when live input exception frames create an EH block.
+/// GNU emits PLT CFI when input records supply a CIE, even after FDE GC.
 pub fn attach_unwind(
     files: &[bald_input_types::FileRef<'_>],
     outsecs: &[bald_layout_merge_types::OutputSection],
@@ -229,7 +229,7 @@ pub fn attach_unwind(
                 info.metadata.arch,
                 bald_elf_types::Arch::X86_64 | bald_elf_types::Arch::X86
             )
-            && eh.fde_count != 0
+            && !eh.frags.is_empty()
     }) else {
         return Ok(());
     };
