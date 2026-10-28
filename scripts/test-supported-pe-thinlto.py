@@ -159,7 +159,8 @@ class PeThinLto(unittest.TestCase):
     def test_bad_mapping_and_unwritable_module_list_are_rejected(self):
         for flags in [['/thinlto-prefix-replace:bad'],
                       ['/thinlto-object-suffix-replace:a;b;c'],
-                      ['/thinlto-index-only:' + str(self.root)]]:
+                      ['/thinlto-index-only:' + str(self.root)],
+                      ['/thinlto-index-only', '/lldltocache:' + str(self.a)]]:
             result, _ = self.link([self.a, self.b], flags, success=False)
             self.assertEqual(result.returncode, 1, result.stderr)
 

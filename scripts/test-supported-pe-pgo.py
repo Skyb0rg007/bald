@@ -178,6 +178,19 @@ class PePgo(unittest.TestCase):
         self.profile.unlink()
         self.checked([self.linker, '@' + response.name], response.parent)
 
+    def test_cache_enabled_links_require_profile_inputs(self):
+        obj = self.obj('thin', True)
+        self.env['BALD_CACHE'] = str(self.root / 'input-cache')
+        flags = ['/lto-sample-profile:' + str(self.profile)]
+        self.link(obj, flags, emit=False)
+        self.link(obj, flags, emit=False)
+        self.profile.unlink()
+        result = self.run_tool([self.linker, '/entry:mainCRTStartup', '/subsystem:console',
+                               '/nodefaultlib', '/out:' + str(self.root / 'result.exe'), *flags, obj,
+                               '--lto-library=' + str(ARGS.library)])
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn(b'samples.prof', result.stderr)
+
     def test_missing_and_malformed_profiles_fail_without_crashing(self):
         obj = self.obj('thin', True)
         for name in ['samples.prof', 'missing.prof']:
