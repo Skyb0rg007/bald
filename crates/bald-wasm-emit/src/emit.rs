@@ -344,6 +344,12 @@ impl Final<'_, '_> {
             } else if !s.local() && !s.undefined() && self.opts.entry.as_deref() == Some(s.name) {
                 flags &= !4;
             }
+            let weak_stub =
+                (s.kind == 0 && s.undefined() && s.weak() && value >= self.imported[0] as u64)
+                    .then(|| format!("undefined_weak:{}", s.name));
+            if weak_stub.is_some() {
+                flags = 6;
+            }
             // As in wasm-ld, an import's name is its symbol's unless the
             // symbol names it explicitly.
             let named = flags & 0x10 == 0 || flags & 0x40 != 0;
@@ -365,7 +371,12 @@ impl Final<'_, '_> {
                 0 | 2 | 4 | 5 => {
                     uint(&mut symtab, value.try_into()?);
                     if named {
-                        name(&mut symtab, wrap::output_name(self.opts, s.name));
+                        name(
+                            &mut symtab,
+                            weak_stub
+                                .as_deref()
+                                .unwrap_or_else(|| wrap::output_name(self.opts, s.name)),
+                        );
                     }
                 }
                 1 => {

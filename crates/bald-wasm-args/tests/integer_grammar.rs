@@ -17,7 +17,7 @@ fn wasm_integer_options_reject_signs_and_whitespace() {
         ("-O", "1"),
     ] {
         assert!(
-            parse(&[option, value, "input.o"], false).is_ok(),
+            parse(&["-o", "test.wasm", option, value, "input.o"], false).is_ok(),
             "{option}"
         );
         for malformed in [
@@ -29,14 +29,24 @@ fn wasm_integer_options_reject_signs_and_whitespace() {
             String::new(),
             format!("{value}junk"),
         ] {
-            let negative_error_limit = option == "--error-limit" && malformed.starts_with('-');
+            let negative_error_limit =
+                matches!(option, "--error-limit" | "-O") && malformed.starts_with('-');
             assert_eq!(
-                parse(&[option, &malformed, "input.o"], false).is_ok(),
+                parse(&["-o", "test.wasm", option, &malformed, "input.o"], false).is_ok(),
                 negative_error_limit,
                 "{option} {malformed:?}"
             );
             assert_eq!(
-                parse(&[&format!("{option}={malformed}"), "input.o"], false).is_ok(),
+                parse(
+                    &[
+                        "-o",
+                        "test.wasm",
+                        &format!("{option}={malformed}"),
+                        "input.o"
+                    ],
+                    false
+                )
+                .is_ok(),
                 negative_error_limit,
                 "{option}={malformed:?}"
             );

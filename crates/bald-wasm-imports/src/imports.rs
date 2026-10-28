@@ -821,10 +821,11 @@ pub fn run<'ctx, 'a>(input: ImportsInputs<'ctx, 'a>) -> Result<Imports<'a>> {
         }
     }
     // An export can name the non-PIC stack pointer even when no code uses
-    // it, and --export-all and --export-dynamic export it, as in wasm-ld
-    // (see bald-wasm-gc-roots). Without garbage collection wasm-ld keeps it
-    // anyway.
-    let named = |name| (opts.exports.iter().chain(&opts.export_if_defined)).any(|n| n == name);
+    // it. Without garbage collection wasm-ld keeps it anyway.
+    let named = |name| {
+        opts.entry.as_deref() == Some(name)
+            || (opts.exports.iter().chain(&opts.export_if_defined)).any(|n| n == name)
+    };
     let stack_pointer = opts.stack_pointer_name();
     if !opts.pic()
         && !opts.relocatable
