@@ -7068,7 +7068,6 @@ dependencies = [
  "bald-macho-incr-state",
  "bald-macho-input",
  "bald-macho-names",
- "bald-macho-patch-snapshot",
  "bald-macho-reloc-target",
  "bald-macho-types",
  "bald-rayon",
@@ -7088,6 +7087,21 @@ dependencies = [
  "bald-macho-input",
  "bald-rayon",
  "memmap2",
+ "rustc-hash",
+]
+
+[[package]]
+name = "bald-macho-incr-record"
+version = "1.0.0"
+dependencies = [
+ "bald-macho-core",
+ "bald-macho-ids",
+ "bald-macho-incr-live",
+ "bald-macho-incr-refs",
+ "bald-macho-incr-state",
+ "bald-macho-names",
+ "bald-macho-patch-snapshot",
+ "bald-macho-types",
  "rustc-hash",
 ]
 
@@ -7459,7 +7473,7 @@ dependencies = [
  "bald-input-note",
  "bald-input-storage",
  "bald-macho-core",
- "bald-macho-incr-place",
+ "bald-macho-incr-record",
  "bald-macho-incr-state",
  "bald-macho-input",
  "bald-macho-patch-proof",

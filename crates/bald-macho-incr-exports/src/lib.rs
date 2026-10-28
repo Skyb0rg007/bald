@@ -97,6 +97,16 @@ pub fn rewrite(request: &Request<'_>) -> Result<Option<Vec<u8>>, String> {
                     String::from_utf8_lossy(name)
                 ));
             }
+            (Some((old_flags, _)), Some((new_flags, _)))
+                if old_flags & WEAK_DEFINITION != 0
+                    && new_flags & WEAK_DEFINITION == 0
+                    && request
+                        .state
+                        .local_got()
+                        .any(|(used, _)| used.as_bytes() == name) =>
+            {
+                return Err("a former weak export needs fresh dyld coalescing bindings".into());
+            }
             _ => same &= old == new,
         }
     }
@@ -126,6 +136,13 @@ pub fn rewrite(request: &Request<'_>) -> Result<Option<Vec<u8>>, String> {
                 ..*export
             }),
     );
+    if kept
+        .iter()
+        .any(|(_, (flags, _))| flags & WEAK_DEFINITION != 0)
+        && !exports.iter().any(|export| export.weak)
+    {
+        return Err("the image loses its last weak export; header flags need a fresh link".into());
+    }
     Ok(Some(bald_macho_dyld::encode_exports(exports)))
 }
 

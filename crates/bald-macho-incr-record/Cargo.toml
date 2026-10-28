@@ -1,0 +1,22 @@
+[package]
+name = "bald-macho-incr-record"
+include.workspace = true
+license.workspace = true
+license-file.workspace = true
+description.workspace = true
+version = "1.0.0"
+edition.workspace = true
+
+[dependencies]
+rustc-hash.workspace = true
+bald-macho-core = { path = "../bald-macho-core" }
+bald-macho-ids = { path = "../bald-macho-ids" }
+bald-macho-incr-live = { path = "../bald-macho-incr-live" }
+bald-macho-incr-refs = { path = "../bald-macho-incr-refs" }
+bald-macho-incr-state = { path = "../bald-macho-incr-state" }
+bald-macho-names = { path = "../bald-macho-names" }
+bald-macho-patch-snapshot = { path = "../bald-macho-patch-snapshot" }
+bald-macho-types = { path = "../bald-macho-types" }
+
+[lints]
+workspace = true

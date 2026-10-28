@@ -634,6 +634,7 @@ pub fn link<'link>(
         },
     })?;
     let incremental = incremental.map(|(sections, imports)| IncrementalSource {
+        dead_strip: opts.dead_strip,
         optional_dylibs,
         has_weak_dylib_exports,
         names: std::mem::take(&mut names),
