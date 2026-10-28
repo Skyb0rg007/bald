@@ -2750,6 +2750,7 @@ name = "bald-gc-start-stop"
 version = "1.0.0"
 dependencies = [
  "bald-args-elf",
+ "bald-dynamic",
  "bald-elf-types",
  "bald-gc-edges",
  "bald-gc-pre",
