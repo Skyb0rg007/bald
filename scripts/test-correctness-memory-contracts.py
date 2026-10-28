@@ -89,15 +89,19 @@ def names():
     for suffix in [b'\xff', b'\xfe', b'\xc3', b'ascii', 'é'.encode(), '�'.encode()]:
         name = b'"id_' + suffix + b'"'
         decoy = b'"decoy_\xef\xbf\xbd"' if suffix == '�'.encode() else b'"id_\xef\xbf\xbd"'
-        for kind in ['region', 'alias', 'load', 'redeclare']:
+        for kind in ['region', 'alias', 'alias-separated', 'load', 'redeclare']:
             if kind in ['region', 'redeclare']:
                 decl = (b'MEMORY { ' + decoy + b' : ORIGIN = 0x600000, LENGTH = 0x20000 '
                         + name + b' : ORIGIN = 0x400000, LENGTH = 0x10000 } ')
                 if kind == 'redeclare':
                     decl = b'MEMORY { ' + name + b' : ORIGIN = 0x700000, LENGTH = 0x1000 } ' + decl
                 target, trailer = name, b''
-            elif kind == 'alias':
-                decl = (b'MEMORY { good : ORIGIN = 0x400000, LENGTH = 0x10000 bad : ORIGIN = 0x600000, LENGTH = 0x20000 } '
+            elif kind.startswith('alias'):
+                # Without the comma GNU's expression lookahead reads `bad` as
+                # a decimal-suffix integer. Keep that rejection control and
+                # also exercise actual byte-preserving alias resolution.
+                separator = b', ' if kind == 'alias-separated' else b' '
+                decl = (b'MEMORY { good : ORIGIN = 0x400000, LENGTH = 0x10000' + separator + b'bad : ORIGIN = 0x600000, LENGTH = 0x20000 } '
                         b'REGION_ALIAS(' + decoy + b', bad) REGION_ALIAS(' + name + b', good) REGION_ALIAS("chain", ' + name + b') ')
                 target, trailer = b'chain', b''
             else:
@@ -108,6 +112,17 @@ def names():
             for route in ['direct', 'include']:
                 for partial in [False, True]:
                     yield case('names', kind + '-' + suffix.hex(), script, route=route, partial=partial)
+    for mode in ['gnu', 'lld']:
+        for name in [b'bad', b'BAD', b'faceh', b'abcO', b'abDX', b'$bad',
+                     b'bad-ram', b'bad.ram', b'bad/ram', b'badram', b'abc', b'badK', b'$badx',
+                     b'fffffffffffffffffhRAM', b'$fffffffffffffffff_name']:
+            for separator in [b' ', b', ']:
+                for quoted in [False, True]:
+                    token = b'"' + name + b'"' if quoted else name
+                    script = (b'MEMORY { first : ORIGIN = 0x400000, LENGTH = 0x10000' + separator + token +
+                              b' : ORIGIN = 0x600000, LENGTH = 0x10000 } SECTIONS { .text : { *(.text) } >first }')
+                    for route in ['direct', 'include']:
+                        yield case('names', 'numeric-lookahead-' + name.hex() + '-' + separator.hex() + '-' + str(quoted), script, mode, route)
     for mode in ['gnu', 'lld']:
         for route in ['direct', 'include']:
             for declaration in [b'ram', b'"ram"', b'"ram\xc3\xa9"', b'"ram\xef\xbf\xbd"', b'"INCLUDE"']:

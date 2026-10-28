@@ -9,7 +9,7 @@ use bald_layout_script_body_index::BodyAssignment;
 use bald_layout_script_defaults::provide;
 use bald_layout_script_order::events::events;
 use bald_layout_script_output::{is_tbss, pass};
-use bald_layout_script_regions::{RegionChecks, needs_region};
+use bald_layout_script_regions::{RegionChecks, insert_dot, needs_insert_placement, needs_region};
 use bald_layout_script_state::{
     EmptySections, Event, LayoutEnv, PassInputs, PassResult, Replayed, declared_region,
     layout_regions, region_index,
@@ -74,7 +74,7 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
                 inputs.layout.order,
                 inputs.relocatable,
             )?,
-            loads: LoadTracking::new(regions.len()),
+            loads: LoadTracking::new(regions.len(), inputs.lld && sections.insert().is_some()),
             regions,
             region_checks: RegionChecks::default(),
             body_assignments: body,
@@ -377,24 +377,15 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
         Ok(())
     }
     fn read_placed_section(&mut self, section: usize) -> Result<()> {
-        let commands = &self.inputs.layout.sections.commands();
-        if let Some(Command::Output(output)) = self.outsecs[section]
-            .script_index()
-            .and_then(|command| commands.get(command))
-            && (output.has_fixed_addr()
-                || output.region.is_some()
-                || output.lma_region.is_some()
-                || output.at.is_some())
-        {
-            return Err(bald_error::invalid_invocation(format!(
-                "linker script: {} asks for an address of its own, which an INSERT script cannot give it — the sections around it are placed by the ordinary layout",
-                output.name
-            )));
+        if needs_insert_placement(self.inputs, &self.loads, &self.outsecs[section]) {
+            return self.place_section(section, self.outsecs[section].script_index());
         }
         let (address, size) = (self.outsecs[section].addr, self.outsecs[section].size);
         self.dot = address;
         self.placed[section] = true;
         self.write_body_symbols(section, self.outsecs[section].script_index())?;
+        self.place_lma(section, None, self.outsecs[section].align.max(1), None, 0)?;
+        self.loads.record(section, None, &self.outsecs[section]);
         if !is_tbss(&self.outsecs[section]) {
             self.dot = address + size;
         }
@@ -406,7 +397,8 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
         self.replay_body(section)?;
         self.write_body_symbols(section, command)?;
         self.place_lma(section, command, declared_align, vma_region, padding)?;
-        self.loads.record(section, vma_region);
+        self.loads
+            .record(section, vma_region, &self.outsecs[section]);
         let plan = self.plan(section);
         if self.inputs.empty_backend_orphan(&self.outsecs[section])
             || self
@@ -538,6 +530,13 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
         } else if start.is_some() {
             align = 1;
         }
+        self.dot = insert_dot(
+            self.inputs,
+            &self.loads,
+            &self.outsecs[section],
+            vma_region,
+            self.dot,
+        )?;
         let unaligned = self.dot;
         self.dot = align_up(self.dot, align);
         self.outsecs[section].addr = self.dot;
@@ -981,6 +980,7 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
             relro,
             replayed,
             regions: bald_layout_script_regions::spent(&self.regions),
+            assigned_regions: self.loads.assigned,
             assertion_failures: self.assertion_failures.into_inner(),
         })
     }

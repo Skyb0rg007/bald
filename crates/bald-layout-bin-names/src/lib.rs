@@ -175,7 +175,6 @@ pub fn named_by_default_script(name: &[u8]) -> bool {
         || name.starts_with(b".gnu.linkonce.")
         || name.starts_with(b".gnu.lto_")
 }
-
 /// Under `-z keep-text-section-prefix`, the output section a `.text.hot`,
 /// `.text.unknown`, `.text.unlikely`, `.text.startup`, `.text.exit` or
 /// `.text.split` (LLVM's machine function splitter's cold parts) input
@@ -195,6 +194,7 @@ fn kept_text_prefix(name: &[u8]) -> Option<&'static [u8]> {
 
 /// The output section of an input section no script places: its built-in
 /// name, or with `keep_text_prefix` the kept `.text.hot`-style prefix.
+#[inline(always)]
 pub fn orphan_output_name<'link>(
     obj_name: &str,
     name: &'link [u8],
@@ -245,6 +245,7 @@ impl OrphanNaming {
 /// relocations join `.rel(a).dyn` and ARM's unwind tables `.ARM.exidx`, the
 /// one table the unwinder searches, as in lld; otherwise
 /// `orphan_output_name`'s.
+#[inline(always)]
 pub fn scripted_orphan_name<'link>(
     obj_name: &str,
     name: &'link [u8],

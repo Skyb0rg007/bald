@@ -1,0 +1,193 @@
+//! Pre-codegen runtime extraction, using exact target membership rather than prefixes.
+use anyhow::Result;
+use bald_dynamic_library::library::DynamicLibrary;
+use bald_input_load::{InputContext, mmap_input};
+use bald_input_types::{LazySym, RawInput};
+use bald_resolve_extract::{Roots, Selection, select_raw};
+use bald_script_name::Name;
+use rustc_hash::FxHashSet;
+use std::{
+    ffi::{CStr, c_char},
+    path::Path,
+};
+
+fn query(
+    context: &InputContext<'_>,
+    plugin: Option<&str>,
+) -> Option<(FxHashSet<Vec<u8>>, DynamicLibrary)> {
+    let parent = Path::new(plugin?).parent()?;
+    let path = parent.join(if cfg!(windows) {
+        "LTO.dll"
+    } else {
+        "libLTO.so"
+    });
+    let library = DynamicLibrary::loaded(&path)?;
+    mmap_input(context, &path).ok()?;
+    type Query = unsafe extern "C" fn(*mut usize) -> *const *const c_char;
+    // SAFETY: the stable libLTO C API returns a borrowed array while loaded.
+    let pointer = unsafe { library.symbol(c"lto_runtime_lib_symbols_list".as_ptr()) };
+    if pointer.is_null() {
+        return None;
+    }
+    let function: Query = unsafe { std::mem::transmute(pointer) };
+    let mut count = 0;
+    let names = unsafe { function(&mut count) };
+    if names.is_null() || count > 1_000_000 {
+        return None;
+    }
+    let symbols = unsafe { std::slice::from_raw_parts(names, count) }
+        .iter()
+        .filter(|&&name| !name.is_null())
+        .map(|&name| unsafe { CStr::from_ptr(name) }.to_bytes().to_vec())
+        .collect();
+    Some((symbols, library))
+}
+
+fn membership(
+    context: &InputContext<'_>,
+    raw: &[RawInput<'_>],
+    live: &[bool],
+    plugin: Option<&str>,
+) -> (FxHashSet<Vec<u8>>, Option<DynamicLibrary>) {
+    let triple = raw.iter().zip(live).find_map(|(unit, live)| match unit {
+        RawInput::Lto(input) if *live => bald_llvm_irsymtab::target_triple(input.data)
+            .map(<[u8]>::to_vec)
+            .or_else(|| {
+                bald_llvm_irsymtab::bitstream::module_triple(input.data)
+                    .ok()
+                    .flatten()
+            }),
+        RawInput::Object(_) | RawInput::Lto(_) | RawInput::Member(_) | RawInput::Dso(_) => None,
+    });
+    let (symbols, library) = query(context, plugin).map_or_else(
+        || (None, None),
+        |(symbols, library)| (Some(symbols.into_iter().collect()), Some(library)),
+    );
+    let symbols =
+        bald_lto_runtime_symbols::runtime_names(triple.as_deref().unwrap_or_default(), symbols);
+    (symbols, library)
+}
+fn defined<'a>(symbol: &LazySym<'a>) -> Option<&'a [u8]> {
+    match symbol {
+        LazySym::Def(name) | LazySym::StrongDef(name) | LazySym::Common(name) => Some(name),
+        LazySym::StrongUndef(_) | LazySym::WeakUndef(_) => None,
+    }
+}
+
+#[derive(Default)]
+pub struct Runtime {
+    pub names: Vec<Name>,
+    pub _library: Option<DynamicLibrary>,
+}
+pub struct Selected {
+    pub selection: Selection,
+    pub runtime: Runtime,
+}
+pub fn select(
+    context: &InputContext<'_>,
+    raw: &[RawInput<'_>],
+    roots: Roots<'_>,
+    plugin: Option<&str>,
+) -> Result<Option<Selected>> {
+    let Some(mut selection) = select_raw(context.storage(), raw, roots)? else {
+        return Ok(None);
+    };
+    if !roots.ld_lld
+        || !raw
+            .iter()
+            .zip(&selection.live)
+            .any(|(unit, live)| *live && matches!(unit, RawInput::Lto(_)))
+    {
+        return Ok(Some(Selected {
+            selection,
+            runtime: Runtime::default(),
+        }));
+    }
+    let (calls, library) = membership(context, raw, &selection.live, plugin);
+    let mut defined_names = FxHashSet::default();
+    for (unit, live) in raw.iter().zip(&selection.live) {
+        match unit {
+            RawInput::Object(object) => defined_names.extend(
+                object.symbols[object.first_global..]
+                    .iter()
+                    .filter(|symbol| !symbol.is_undef())
+                    .map(|symbol| object.sym_name(symbol))
+                    .filter(|name| calls.contains(*name)),
+            ),
+            RawInput::Dso(dso) => defined_names.extend(
+                dso.defs
+                    .keys()
+                    .copied()
+                    .filter(|name| calls.contains(*name)),
+            ),
+            RawInput::Lto(input) if *live => defined_names.extend(
+                input
+                    .syms
+                    .iter()
+                    .flat_map(|symbols| symbols.iter())
+                    .filter_map(defined)
+                    .filter(|name| calls.contains(*name)),
+            ),
+            RawInput::Lto(_) | RawInput::Member(_) => {}
+        }
+    }
+    let mut forced = roots.forced.to_vec();
+    for unit in raw {
+        let (symbols, ir) = match unit {
+            RawInput::Lto(input) if input.lazy => (input.syms.unwrap_or_default(), true),
+            RawInput::Member(input) => (input.syms, false),
+            RawInput::Object(_) | RawInput::Lto(_) | RawInput::Dso(_) => continue,
+        };
+        for name in symbols
+            .iter()
+            .filter_map(defined)
+            .filter(|name| calls.contains(*name))
+        {
+            if defined_names.insert(name) && ir {
+                forced.push(Name::from(name));
+            }
+        }
+    }
+    if forced.len() != roots.forced.len() {
+        let mut undefined = roots.undefined.to_vec();
+        undefined.extend_from_slice(&forced[roots.forced.len()..]);
+        selection = select_raw(
+            context.storage(),
+            raw,
+            Roots {
+                forced: &forced,
+                undefined: &undefined,
+                ..roots
+            },
+        )?
+        .unwrap();
+    }
+    let mut retained = FxHashSet::default();
+    let runtime = raw
+        .iter()
+        .zip(&selection.live)
+        .filter_map(|(unit, live)| match unit {
+            RawInput::Lto(input) if *live => Some(input.syms.unwrap_or_default()),
+            RawInput::Object(_) | RawInput::Lto(_) | RawInput::Member(_) | RawInput::Dso(_) => None,
+        })
+        .flat_map(|symbols| symbols.iter())
+        .filter_map(defined)
+        .filter(|name| calls.contains(*name) && retained.insert(*name))
+        .map(Name::from)
+        .collect();
+    Ok(Some(Selected {
+        selection,
+        runtime: Runtime {
+            names: runtime,
+            _library: library,
+        },
+    }))
+}
+
+/// The archive members selected before the plugin runs, by retained input.
+pub struct ArchiveSelection {
+    pub runtime: Runtime,
+    pub live: Vec<bool>,
+    /// When each member is extracted (from 1), as `Place::extracted`.
+    pub extracted: Vec<u32>,
+}

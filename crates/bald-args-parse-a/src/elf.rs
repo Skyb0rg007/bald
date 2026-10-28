@@ -6,6 +6,7 @@ use super::{
 
 pub(super) struct State<'state> {
     pub common: &'state mut CommonState,
+    pub input_position: usize,
     /// The `-L` directories so far, which ld searches for named scripts.
     pub lib_dirs: &'state [std::path::PathBuf],
     pub diagnostics: &'state mut DiagnosticsState,
@@ -59,15 +60,31 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
                 && bald_args_script::r_is_just_symbols(root, &v, &mut state.common.aux_hash)
             {
                 state.elf_link.just_symbols.push(v);
+                state
+                    .elf_link
+                    .just_symbol_positions
+                    .push(state.input_position);
             } else {
                 state.common.rpath.push(v);
             }
         }
-        "--just-symbols" => state.elf_link.just_symbols.push(next(arg)?.to_string()),
-        s if s.starts_with("--just-symbols=") => state
-            .elf_link
-            .just_symbols
-            .push(s["--just-symbols=".len()..].to_string()),
+        "--just-symbols" => {
+            state.elf_link.just_symbols.push(next(arg)?.to_string());
+            state
+                .elf_link
+                .just_symbol_positions
+                .push(state.input_position);
+        }
+        s if s.starts_with("--just-symbols=") => {
+            state
+                .elf_link
+                .just_symbols
+                .push(s["--just-symbols=".len()..].to_string());
+            state
+                .elf_link
+                .just_symbol_positions
+                .push(state.input_position);
+        }
         "--version-script" => load_version_script(
             &mut state.common.aux_files,
             (state.common.chroot.as_deref(), state.lib_dirs),

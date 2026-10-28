@@ -22,6 +22,7 @@ pub struct ChunkLookup<'link> {
 }
 
 impl<'link> ChunkLookup<'link> {
+    #[inline(always)]
     pub fn new(lld: bool) -> Self {
         Self { lld, hashed: None }
     }

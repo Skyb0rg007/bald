@@ -12,6 +12,7 @@ use bald_pe_extract_types::{
 };
 mod command_line;
 mod export_roots;
+mod runtime;
 pub struct Input<'ctx, 'lto, 'a> {
     pub paths: &'ctx [std::path::PathBuf],
     pub entry: &'ctx str,
@@ -129,7 +130,16 @@ pub fn extract<'a>(
     );
     // Members already considered for speculative parsing.
     let mut speculated: rustc_hash::FxHashSet<(usize, u64)> = Default::default();
+    let mut runtime_checked = exports.gnu;
+    let mut runtime_roots = Vec::new();
     loop {
+        if !runtime_checked
+            && lto.has_ir()
+            && let Some(roots) = runtime::roots(paths, archives, names, ar_index, lto, &objects)?
+        {
+            runtime_checked = true;
+            runtime_roots = roots;
+        }
         let mut eager = bald_archive_providers::Symbols::default();
         // A selected short-import member defines both its public spelling and
         // the `__imp_` IAT spelling for subsequent fixpoint rounds.
@@ -151,6 +161,7 @@ pub fn extract<'a>(
             .extend(export_roots.iter().map(|&(id, _)| id));
         eager.undefined.extend(decorated_roots.iter().copied());
         eager.undefined.extend(alternate_roots.iter().cloned());
+        eager.undefined.extend(runtime_roots.iter().copied());
 
         // Snapshot shared summaries so the loader can append newly selected
         // members without copying millions of IDs on every fixpoint restart.
@@ -332,6 +343,19 @@ pub fn extract<'a>(
         // queue's definition set immediately, just like ordinary COFF symbols.
         // Decorated exports and directive aliases can require another pass.
 
+        // A normal archive walk may have selected the first IR input. Run
+        // its speculative roots before any LTO/code generation is allowed.
+        if !runtime_checked
+            && lto.has_ir()
+            && let Some(roots) = runtime::roots(paths, archives, names, ar_index, lto, &objects)?
+        {
+            runtime_checked = true;
+            runtime_roots = roots;
+            if !runtime_roots.is_empty() {
+                previous_state = Some(live_state);
+                continue;
+            }
+        }
         let alternate_names = coff::alternate_names(
             objects
                 .iter()

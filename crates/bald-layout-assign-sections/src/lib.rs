@@ -1,30 +1,26 @@
 use anyhow::{Context, Result};
-use bald_address_domains::FileOffset;
 use bald_args_diagnostics::Diagnostics;
 use bald_args_elf::Magic;
 use bald_args_elf::Magic::{NMagic, OMagic};
-use bald_arithmetic::align_up_pow2 as align_up;
 use bald_elf_types::{Arch, SHF_ALLOC, SHF_TLS};
 use bald_input_types::FileRef;
+use bald_layout_assign_addresses::{AddressInputs, AssignedAddresses, assign_addresses};
 use bald_layout_assign_state::{
     Prepared, PreparedImage, PreparedLayout, PreparedScript, PreparedSections, PreparedSymbols,
     PreparedSynthetic,
 };
 use bald_layout_bin_types::Bin;
-use bald_layout_builtin_segments::BuiltinLayout;
 use bald_layout_control::{LayoutControl, SeparateCode};
 use bald_layout_dyn::DynShape;
 use bald_layout_merge_types::{OutputSection, OutputSectionId};
 use bald_layout_placement::{
-    BASE_ADDR, Deletions, LldSegments, Paging, Placement, Segment, SegmentRules, ehdr_size,
-    header_segment, phdr_size,
+    BASE_ADDR, Deletions, LldSegments, Paging, Placement, SegmentRules, ehdr_size, header_segment,
+    phdr_size,
 };
 use bald_layout_script_order::rank::section_rank;
-use bald_layout_script_order::{Plan, anchors, fed_sections, insert_order, order_keys};
-use bald_layout_script_output::data_writes;
+use bald_layout_script_order::{anchors, fed_sections, insert_order, order_keys};
 use bald_layout_script_pass as script;
-use bald_layout_script_state::{ObjSym, ScriptLayoutInputs, ScriptSymbols};
-use bald_layout_script_types::{EhFrames, OutSecs, ScriptDataSite, ScriptDot, ScriptWrite};
+use bald_layout_script_types::{EhFrames, OutSecs};
 use bald_layout_segments::{
     build_load_segments, has_phdr_header, has_property_header, has_tls_sections, note_groups,
     validate_elf_program_header_count, validate_section_addresses, validate_tls_adjacent,
@@ -32,7 +28,6 @@ use bald_layout_segments::{
 use bald_layout_user_placement as user_placement;
 use bald_resolve_types::Resolution;
 use bald_script_early::with_dso_definitions;
-use bald_script_expr::eval::SymbolSection;
 use bald_script_sections::Sections;
 use rustc_hash::FxHashMap;
 #[derive(Clone, Copy)]
@@ -135,230 +130,6 @@ fn order_sections(
     }
     Ok((order, script_anchors))
 }
-struct AddressInputs<'a, 'opts, 'link> {
-    reuse: Option<&'a bald_relink_reuse::Session>,
-    script: Option<&'opts Sections>,
-    early_defined: Option<&'opts Vec<bald_script_early::Defined>>,
-    section_start: &'opts [(String, u64)],
-    control: &'opts LayoutControl,
-    magic: Magic,
-    now: bool,
-    resolution: &'a Resolution<'link>,
-    order: &'a [OutputSectionId],
-    script_dots: &'a [ScriptDot],
-    script_plans: &'a [bald_layout_script_types::ScriptSecPlan],
-    script_objsyms: &'a FxHashMap<Vec<u8>, ObjSym>,
-    base: u64,
-    page: u64,
-    headers_size: u64,
-    headerless: bool,
-    arch: Arch,
-    separate: SeparateCode,
-    headers_apart: bool,
-    ld_relro: bool,
-    relro_enabled: bool,
-}
-struct AssignedAddresses {
-    headers_addr: Option<u64>,
-    segments: Vec<Segment>,
-    vaddr: u64,
-    file_data_end: u64,
-    block_bases: bald_layout_script_types::BlockBases,
-    script: PreparedScript,
-    script_syms: FxHashMap<Vec<u8>, u64>,
-    script_sym_sections: FxHashMap<Vec<u8>, SymbolSection>,
-    relro_addr: u64,
-    relro_offset: u64,
-    relro_size: u64,
-}
-fn assign_addresses(
-    inputs: AddressInputs<'_, '_, '_>,
-    outsecs: &mut [OutputSection],
-    placements: &mut [&mut [Placement]],
-    mut segments: Vec<Segment>,
-    script_plan: Option<Plan>,
-    mut script_data: Vec<ScriptDataSite>,
-    mut script_fills: Vec<ScriptWrite>,
-) -> Result<AssignedAddresses> {
-    let AddressInputs {
-        reuse,
-        script,
-        early_defined,
-        section_start,
-        control,
-        magic,
-        now,
-        resolution,
-        order,
-        script_dots,
-        script_plans,
-        script_objsyms,
-        base,
-        page,
-        headers_size,
-        headerless,
-        arch,
-        separate,
-        headers_apart,
-        ld_relro,
-        relro_enabled,
-    } = inputs;
-    let big_endian = arch.big_endian();
-    let (inputs_base, mut base) = (base, base);
-    let (mut vaddr, mut off) = if headerless {
-        (base, align_up(headers_size, page))
-    } else {
-        (
-            base.checked_add(headers_size).ok_or_else(|| {
-                bald_error::invalid_invocation(
-                    "image base plus ELF headers overflows the address space",
-                )
-            })?,
-            headers_size,
-        )
-    };
-    let mut relro_start = None;
-    let mut relro_end = 0;
-    let mut prepared_script = PreparedScript::default();
-    let mut script_relro = None;
-    let mut block_bases = Default::default();
-    let mut replay_objects = None;
-    let mut empty = bald_layout_script_state::EmptySections::default();
-    let (script_syms, script_sym_sections) = if let Some(plan) = script_plan {
-        empty = plan.replayed.empty;
-        segments = plan.segments;
-        let headers = |s: &&Segment| s.offset == 0 && s.filesz >= headers_size;
-        base = (segments.iter().find(headers).filter(|_| !headerless)).map_or(base, |s| s.vaddr);
-        off = plan.file_off;
-        vaddr = plan.image_end;
-        prepared_script.script_phdrs = plan.phdrs;
-        prepared_script.script_regions = plan.regions;
-        prepared_script.assertion_failure = plan.assertion_failure;
-        script_relro = plan.relro;
-        script_data = plan.replayed.data;
-        script_fills = plan.replayed.fills;
-        block_bases = plan.replayed.bases;
-        (plan.symbols, plan.symbol_sections)
-    } else {
-        bald_layout_builtin_reuse::layout(
-            BuiltinLayout {
-                outsecs,
-                order,
-                segments: &mut segments,
-                section_start,
-                control,
-                magic,
-                now,
-                base: &mut base,
-                page,
-                relro_enabled,
-                headerless,
-                separate,
-                headers_apart,
-                ld_relro,
-                gnu_insert: script.filter(|script| !script.lld && script.insert().is_some()),
-                vaddr: &mut vaddr,
-                off: &mut off,
-                relro_start: &mut relro_start,
-                relro_end: &mut relro_end,
-            },
-            reuse,
-        )?;
-        match script {
-            Some(sc) => {
-                let settled = script::symbols(
-                    arch,
-                    ScriptLayoutInputs {
-                        sections: sc,
-                        early_defined,
-                        order,
-                        script_dots,
-                        object_symbols: script_objsyms,
-                        provided_symbols: &bald_layout_script_imports::provided(sc, resolution),
-                        base,
-                        page,
-                        segments: SegmentRules::gnu(control.script_separate_code(arch)),
-                        headerless,
-                        load_headers: false,
-                        always_made: &[],
-                    },
-                    outsecs,
-                    placements,
-                    headers_size,
-                    script_plans,
-                    reuse,
-                )?;
-                let replayed = settled.replayed;
-                empty = replayed.empty;
-                replay_objects = settled.objects;
-                script_data.retain(|site| !settled.replayed_sections.contains(&site.section));
-                script_fills.retain(|fill| !settled.replayed_sections.contains(&fill.out_sec));
-                script_data.extend(replayed.data);
-                script_fills.extend(replayed.fills);
-                block_bases.commons = replayed.bases.commons;
-                block_bases.merged.extend(replayed.bases.merged);
-                settled.symbols
-            }
-            None => Default::default(),
-        }
-    };
-    if let Some(sc) = script {
-        let data = script_fills.len();
-        script_fills.extend(data_writes(
-            sc,
-            outsecs,
-            ScriptSymbols {
-                values: &script_syms,
-                sections: &script_sym_sections,
-            },
-            replay_objects.as_ref().unwrap_or(script_objsyms),
-            &script_data,
-            (page, if headerless { 0 } else { headers_size }, &empty),
-        )?);
-        for write in script_fills[data..].iter_mut().filter(|_| big_endian) {
-            write.pattern.reverse();
-        }
-    }
-    let (relro_addr, relro_size) = match (script_relro, relro_start) {
-        (Some(region), _) if relro_enabled => region,
-        (Some(_), _) => (0, 0),
-        (None, Some(start)) => (start, align_up(relro_end, page) - start),
-        (None, None) => (0, 0),
-    };
-    let relro_offset = outsecs
-        .iter()
-        .find(|section| {
-            section.flags & SHF_ALLOC != 0
-                && !section.is_nobits()
-                && section.addr <= relro_addr
-                && relro_addr < section.addr + section.size
-        })
-        .map(|section| section.offset + (relro_addr - section.addr))
-        .unwrap_or(FileOffset::new(relro_addr.saturating_sub(base)));
-    bald_layout_unloaded::lay_out(outsecs, order, &mut off);
-    if script_plans
-        .first()
-        .is_some_and(|plan| plan.metadata_input_available())
-    {
-        bald_layout_bin_names::refresh_metadata_offsets(script_plans, outsecs);
-    }
-    Ok(AssignedAddresses {
-        headers_addr: (base != inputs_base).then_some(base),
-        segments,
-        vaddr,
-        file_data_end: off,
-        block_bases,
-        script: PreparedScript {
-            script_writes: script_fills,
-            ..prepared_script
-        },
-        script_syms,
-        script_sym_sections,
-        relro_addr,
-        relro_offset: relro_offset.get(),
-        relro_size,
-    })
-}
 fn ordered_layout(
     opts: &SectionOptions<'_>,
     order: &[OutputSectionId],
@@ -401,6 +172,7 @@ fn ordered_addresses(
         .map_or(0, |s| s.offset.get());
     AssignedAddresses {
         headers_addr: ordered.headers_addr,
+        adjusted_phnum: None,
         segments: ordered.segments,
         vaddr: ordered.vaddr,
         file_data_end: off,
@@ -802,6 +574,7 @@ pub fn prepare<'link>(
     };
     let AssignedAddresses {
         headers_addr,
+        adjusted_phnum,
         mut segments,
         vaddr,
         file_data_end,
@@ -816,6 +589,9 @@ pub fn prepare<'link>(
         Some(ordered) => ordered_addresses(ordered, &mut outsecs, &order),
         None => assign_addresses(
             AddressInputs {
+                diagnostics,
+                rosegment: opts.rosegment,
+                execute_only: opts.execute_only,
                 reuse,
                 script: opts.script,
                 early_defined,
@@ -853,6 +629,8 @@ pub fn prepare<'link>(
             script_fills,
         )?,
     };
+    let phnum = adjusted_phnum.unwrap_or(phnum);
+    validate_elf_program_header_count(phnum)?;
     let slack = opts.incremental && opts.script.is_none();
     let file_data_end = bald_layout_unloaded::add_room(slack, &mut outsecs, &order, file_data_end);
     bald_layout_script_phdr::refresh_nonallocated(

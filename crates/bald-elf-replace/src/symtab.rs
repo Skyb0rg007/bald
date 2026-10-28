@@ -5,7 +5,7 @@ use bald_elf_replace_elf::{STV_DEFAULT, Symbol, string};
 use bald_elf_replace_headers::{self as headers, Symbols, Tables};
 use bald_elf_replace_image::Image;
 use bald_elf_replace_object::Object;
-use bald_elf_replace_plan::{Old, Plan, Spans};
+use bald_elf_replace_plan::{Old, Plan, replaced};
 use bald_elf_replace_state::State;
 use bald_elf_types::{STB_LOCAL, STT_FILE, STT_SECTION};
 
@@ -28,7 +28,7 @@ pub fn rewrite(
         .ok_or("the image's .strtab is malformed")?
         .to_vec();
     let first_global = usize::try_from(section.info).map_err(|_| "bad .symtab")?;
-    let replaced_spans = Spans::replaced(objects, false);
+    let replaced_spans = replaced(objects, false);
     let in_old = |address: u64| replaced_spans.contains(address);
     let replaced = |symbol: &Symbol| {
         symbol.in_section()

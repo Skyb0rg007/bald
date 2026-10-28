@@ -8,12 +8,10 @@ use bald_layout_merge_types::{OutputSection, OutputSectionId};
 use bald_layout_section_init::{compatibility, compatible, empty_section};
 use bald_script_expr::{AssignId, DataCommandId};
 use rustc_hash::FxHashMap;
-
 bald_id::define_u32_id! {
     /// Index of one rebuilt CIE/FDE record in `EhFrames::frags`.
     pub struct EhFrameFragmentId;
 }
-
 /// A run of bytes a linker script contributes to an output section: the
 /// value of a `BYTE`/`LONG`/`QUAD` command, or the fill pattern padding is
 /// made of. Everything else in an output section comes from an input file.
@@ -545,7 +543,7 @@ impl OutSecs {
     fn orphan_class(&mut self, name: &[u8], flags: u64, sh_type: u32) -> OutputSectionId {
         if let Some(index) = self.secs.iter().position(|section| {
             section.name.as_ref() == name
-                && compatibility(section.flags, section.sh_type) == compatibility(flags, sh_type)
+                && same_class(section.flags, section.sh_type, flags, sh_type, false)
                 && section.script_command.is_none()
         }) {
             return OutputSectionId::from_usize_unchecked(index);

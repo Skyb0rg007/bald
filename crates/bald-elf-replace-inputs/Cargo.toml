@@ -8,6 +8,7 @@ description.workspace = true
 edition.workspace = true
 
 [dependencies]
+bald-input-types = { path = "../bald-input-types" }
 bald-elf-archive-units = { path = "../bald-elf-archive-units" }
 bald-elf-archive-patch = { path = "../bald-elf-archive-patch" }
 bald-elf-replace = { path = "../bald-elf-replace" }
@@ -19,7 +20,6 @@ bald-fast-relink-plan = { path = "../bald-fast-relink-plan" }
 bald-input-cache-format = { path = "../bald-input-cache-format" }
 bald-input-cache-notes = { path = "../bald-input-cache-notes" }
 bald-input-name = { path = "../bald-input-name" }
-aho-corasick.workspace = true
 memmap2.workspace = true
 rayon.workspace = true
 rustc-hash.workspace = true

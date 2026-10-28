@@ -1,29 +1,25 @@
-use bald_resolve_shard_state::undefined::{Declaration, UndefinedTypes};
-use bald_resolve_shard_state::{
-    LOCAL_MASK, SHARD_SHIFT, ShardGlobalId, ShardOut, ShardedGlobalId, UnrebasedPositionalHistory,
-};
-use std::sync::atomic::{AtomicU8, Ordering};
-
+//! Parallel final ELF symbol resolution.
 use anyhow::{Context, Result, bail};
-use rayon::prelude::*;
-
 use bald_cardinality::Cardinality;
-
 use bald_elf_types::{SHF_TLS, STB_WEAK, STT_NOTYPE, STT_TLS};
 use bald_input_name::NameHashKeys;
 use bald_input_storage::{ArenaAlloc, LinkStorage};
 use bald_input_types::{FileId, FileRef, InputSymbolId};
 use bald_parallel_write::{SharedMut, assume_init_prefix, prefetch_ahead, prefetch_read};
+use bald_resolve_shard_state::undefined::{Declaration, UndefinedTypes};
+use bald_resolve_shard_state::{
+    LOCAL_MASK, SHARD_SHIFT, ShardGlobalId, ShardOut, ShardedGlobalId, UnrebasedPositionalHistory,
+};
 use bald_resolve_types::{
     Definition, FileOccurrences, Global, NSHARDS, Occ, OccName, RANK_COMMON, RANK_STRONG,
     RANK_UNDEF, RANK_WEAK, Shard, ShardEntry, StrongReference, TLS_PLAIN_REFERENCE, TLS_REFERENCE,
     UniqueState, WrappedOccurrence, build_wrap_rename, merge_visibility, name_confirm, name_hash,
     shard_of_hash,
 };
+use rayon::prelude::*;
+use std::sync::atomic::{AtomicU8, Ordering};
 
-/// Phase 1 of resolution, split out so the caller can run it CONCURRENTLY
-/// with COMDAT dedup: phase 1 reads only the symbol tables (never the
-/// discard masks, which only phase 2 consults).
+/// Phase 1 reads symbols only, allowing concurrent COMDAT dedup; phase 2 reads discard masks.
 pub struct Phase1<'link> {
     per_file: Vec<FileOccurrences<'link>>,
     /// Per file: (symbol index, renamed name, route, identity) for
@@ -492,11 +488,8 @@ fn resolve_mid_exclusions<'link, const EXCLUDE: bool>(
 
     // Each name belongs to one parallel shard. Walking occurrences in
     // (file, symbol) order preserves serial ELF precedence and duplicate errors.
-    // Dense per-file symbol -> global-index tables, written DIRECTLY by the
-    // shards below (a (file, sym) pair's name belongs to exactly one shard,
-    // so the writes are disjoint). Each entry is written shard-encoded —
-    // (shard << 28) | shard-local index — and rebased in place after the
-    // prefix sum, which is cheaper than building and replaying a scatter list.
+    // Shards write disjoint (file, symbol) entries as (shard << 28) | local
+    // index, then rebase after the prefix sum, avoiding a scatter replay.
     let mut file_globals: Vec<&'link mut [ShardedGlobalId]> = files
         .par_iter()
         .map(|o| {
@@ -803,6 +796,7 @@ fn resolve_mid_exclusions<'link, const EXCLUDE: bool>(
                             && (rank > g.rank || (unique && g.rank == RANK_COMMON)))
                     {
                         if allow_multiple_def
+                            || (!lld_duplicates && (just_section(obj, sym_idx) || matches!(g.def, Definition::Section(previous) if just_section(files[previous.file.index()], previous.sym.index()))))
                             || same_absolute(files, g.def, obj, sym_idx, lld_duplicates)
                             || lld_duplicates
                                 && bald_resolve_shard_state::glibc_thunk_duplicate(
@@ -996,4 +990,11 @@ fn record_tls_definition(
     } else {
         global.tls |= TLS_PLAIN_REFERENCE;
     }
+}
+
+fn just_section(file: FileRef<'_>, symbol: usize) -> bool {
+    symbol
+        .checked_sub(file.first_global)
+        .and_then(|global| file.gsym_meta_all().get(global))
+        .is_some_and(|meta| meta.flags & bald_input_types::GsymMeta::JUST_SYMBOLS_SECTION != 0)
 }

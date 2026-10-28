@@ -73,23 +73,40 @@ pub struct LoadTracking {
     /// of the last section placed there without a load region.
     pub last: Vec<Option<(u64, u64)>>,
     pub assigned: Vec<Option<usize>>,
+    /// Last allocated INSERT output permissions and whether its LMA resets.
+    pub recent: Vec<Option<(u32, bool)>>,
+    lld_insert: bool,
     /// The previous output section's run-time and load regions.
     pub previous: Option<(Option<usize>, Option<usize>)>,
 }
 
 impl LoadTracking {
-    pub fn record(&mut self, section: usize, region: Option<usize>) {
+    pub fn record(
+        &mut self,
+        section: usize,
+        region: Option<usize>,
+        output: &bald_layout_merge_types::OutputSection,
+    ) {
         if self.last.len() != 1 {
             self.assigned
                 .resize(self.assigned.len().max(section + 1), None);
             self.assigned[section] = region;
         }
+        if self.lld_insert && output.size != 0 && output.flags & bald_elf_types::SHF_ALLOC != 0 {
+            self.recent.resize(self.last.len(), None);
+            self.recent[region.map_or(0, |index| index + 1)] = Some((
+                output.perm(),
+                self.previous.is_some_and(|(_, load)| load.is_some()),
+            ));
+        }
     }
-    pub fn new(regions: usize) -> Self {
+    pub fn new(regions: usize, lld_insert: bool) -> Self {
         Self {
             last: vec![None; regions + 1],
             previous: None,
             assigned: Vec::new(),
+            recent: Vec::new(),
+            lld_insert,
         }
     }
 }

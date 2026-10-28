@@ -46,3 +46,18 @@ pub fn compatible(left_flags: u64, left_type: u32, right_flags: u64, right_type:
             || (left_type == SHT_NOTE) == (right_type == SHT_NOTE)
                 && (left_type == SHT_NOBITS) == (right_type == SHT_NOBITS))
 }
+
+/// The common identical-type case needs only a masked flag comparison.
+#[inline(always)]
+pub fn same_class(a_flags: u64, a_type: u32, b_flags: u64, b_type: u32, lld: bool) -> bool {
+    if !lld && (a_flags ^ b_flags) & (bald_elf_types::SHF_ALLOC | bald_elf_types::SHF_EXCLUDE) != 0
+    {
+        return false;
+    }
+    a_type == b_type || same_payload_class(a_type, b_type, lld)
+}
+#[cold]
+fn same_payload_class(a: u32, b: u32, lld: bool) -> bool {
+    use bald_elf_types::{SHT_NOBITS, SHT_NOTE};
+    (a == SHT_NOTE) == (b == SHT_NOTE) && (lld || (a == SHT_NOBITS) == (b == SHT_NOBITS))
+}

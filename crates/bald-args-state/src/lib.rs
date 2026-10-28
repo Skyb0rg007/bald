@@ -78,11 +78,9 @@ impl<'state, 'arg> InputScope<'state, 'arg> {
         self.input.lazy_objects = saved.lazy_objects;
         true
     }
-
     pub fn set_as_needed(&mut self, enabled: bool) {
         self.input.as_needed = enabled;
     }
-
     pub fn set_whole_archive(&mut self, enabled: bool) {
         self.input.whole_archive = enabled;
     }
@@ -310,6 +308,7 @@ pub struct ElfLinkState {
     /// them to be reported, which a shared output then does too.
     pub report_shlib_undefined: bool,
     pub just_symbols: Vec<String>,
+    pub just_symbol_positions: Vec<usize>,
     pub z: ZOptions,
     pub print_gc_sections: bool,
     pub print_gc_sections_file: Option<std::path::PathBuf>,
@@ -826,6 +825,7 @@ impl Default for ElfLinkState {
             allow_shlib_undefined: false,
             report_shlib_undefined: false,
             just_symbols: Vec::new(),
+            just_symbol_positions: Vec::new(),
             z: ZOptions::default(),
             print_gc_sections: false,
             print_gc_sections_file: None,

@@ -5,7 +5,7 @@
 
 use bald_elf_replace::Changed;
 use bald_elf_replace_image::Image;
-use bald_elf_replace_inputs::Shelf;
+use bald_elf_replace_inputs::{Shelf, Tables};
 use bald_elf_replace_object::Object;
 use bald_elf_replace_old::{from_cache, from_state, stable};
 use bald_elf_replace_plan::Old;
@@ -141,10 +141,10 @@ pub fn complete<'a>(
     mut changed: Vec<Changed<'a>>,
     shelf: &'a Shelf<'_, '_>,
 ) -> Result<(Vec<Changed<'a>>, FxHashSet<Vec<u8>>), String> {
-    shelf.archive_transitions(&changed)?;
-    transitions(image, &changed, shelf)?;
-    // The unchanged objects' symbols, read when a name first needs them.
-    let mut tables = None;
+    // The unchanged objects' symbols, read once, when first needed.
+    let tables = std::cell::OnceCell::new();
+    shelf.archive_transitions(&changed, &tables)?;
+    transitions(image, &changed, shelf, &tables)?;
     let mut unused = FxHashSet::default();
     let mut asked: FxHashSet<Vec<u8>> = FxHashSet::default();
     loop {
@@ -165,7 +165,7 @@ pub fn complete<'a>(
         let skip: FxHashSet<usize> = (changed.iter())
             .map(|c| c.object.elf.data.as_ptr() as usize)
             .collect();
-        let tables = tables.get_or_insert_with(|| shelf.tables());
+        let tables = tables.get_or_init(|| shelf.tables());
         let (seen, held) = shelf.scan(tables, &fresh, &skip);
         let mut pulled: Vec<usize> = Vec::new();
         for name in dropped.iter().filter(|name| fresh.contains(*name)) {
@@ -240,10 +240,11 @@ pub fn complete<'a>(
 }
 
 /// Changes to bindings outside the rewritten objects require a full link.
-fn transitions(
+fn transitions<'s>(
     image: &Image<'_>,
     changed: &[Changed<'_>],
-    shelf: &Shelf<'_, '_>,
+    shelf: &'s Shelf<'_, '_>,
+    tables: &std::cell::OnceCell<Tables<'s>>,
 ) -> Result<(), String> {
     let mut new = FxHashSet::default();
     let mut visible = FxHashSet::default();
@@ -287,36 +288,47 @@ fn transitions(
     .into_iter()
     .collect();
     let bounds = image.globals(&bounds);
-    let mut queried = new.clone();
-    queried.extend(bounds.keys().cloned());
+    // Unchanged code bound a name the changed objects newly define to a
+    // shared library, or left it undefined; any other use of it is in code
+    // the full link dropped.
+    let imported = image.imports(&new.iter().map(Vec::as_slice).collect());
+    if let Some(name) = imported.keys().next() {
+        return Err(format!("{} is bound in unchanged code", lossy(name)));
+    }
+    let queried: FxHashSet<Vec<u8>> = bounds.keys().cloned().collect();
     if !queried.is_empty() {
-        let tables = shelf.tables();
+        let tables = tables.get_or_init(|| shelf.tables());
         let skip = changed
             .iter()
             .map(|c| c.object.elf.data.as_ptr() as usize)
             .collect();
-        let (seen, _) = shelf.scan(&tables, &queried, &skip);
+        let (seen, _) = shelf.scan(tables, &queried, &skip);
         if seen.incomplete.is_some() {
             return Err("an unchanged binding input is unreadable".into());
         }
         if let Some(name) = seen.used.iter().find(|n| queried.contains(*n)) {
             return Err(format!("{} is bound in unchanged code", lossy(name)));
         }
-        if let Some(table) = image.symtab {
-            for symbol in image
-                .elf
-                .symbols(table)
-                .ok_or("the image symbols are unreadable")?
+    }
+    if !new.is_empty()
+        && let Some(table) = image.symtab
+    {
+        for symbol in image
+            .elf
+            .symbols(table)
+            .ok_or("the image symbols are unreadable")?
+        {
+            if symbol.shndx == u32::from(SHN_UNDEF)
+                && let Some(name) = image.elf.symbol_name(table, symbol)
+                && new.contains(name)
             {
-                if symbol.shndx == u32::from(SHN_UNDEF)
-                    && let Some(name) = image.elf.symbol_name(table, symbol)
-                    && new.contains(name)
-                {
-                    return Err(format!("{} previously resolved to undefined", lossy(name)));
-                }
+                return Err(format!("{} previously resolved to undefined", lossy(name)));
             }
         }
     }
+    // A name the image defines needs no import.
+    let defined = image.globals(&undefined.iter().map(Vec::as_slice).collect());
+    undefined.retain(|name| !defined.contains_key(name));
     let imports = image.imports(&undefined.iter().map(Vec::as_slice).collect());
     let mut queried = undefined;
     queried.extend(visible.iter().cloned());

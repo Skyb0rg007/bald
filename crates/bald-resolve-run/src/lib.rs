@@ -242,14 +242,7 @@ fn inject_explicit_definitions<'link>(
             let name = arena.aligned_copy(name.as_slice());
             let index = intern_extra(shards, globals, name_hash_keys, name);
             let global = &mut globals[index.index()];
-            let borrowed = bald_resolve_defsym::JustSymbol {
-                name: Vec::new(),
-                value: 0,
-                absolute: true,
-                size: 0,
-                sym_type: bald_elf_types::STT_OBJECT,
-                visibility: 0,
-            };
+            let borrowed = bald_resolve_defsym::JustSymbol::version_node();
             if let Some(error) =
                 bald_resolve_defsym::bind_just_symbol(global, &borrowed, inputs.files, true)
             {
@@ -840,7 +833,6 @@ pub fn resolve_finish<'link>(
             &mut errors,
         );
     }
-
     let UndefinedClassification {
         mut start_stop_defined,
         strong_dynamic_references,
@@ -890,7 +882,6 @@ pub fn resolve_finish<'link>(
             &mut errors,
         );
     }
-
     if !errors.is_empty() {
         // Shards resolve in parallel, so duplicate-symbol diagnostics can be
         // produced in any order; sort for a stable, reproducible message.

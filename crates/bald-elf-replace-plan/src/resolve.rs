@@ -1,6 +1,5 @@
 //! What each symbol a changed object's live relocations use resolves to,
 //! with the stubs and GOT slots imports and unrelaxable loads need.
-
 use crate::{Areas, Options, Plan, Slot};
 use bald_elf_replace_elf::Symbol;
 use bald_elf_replace_image::{Image, Import};
@@ -11,7 +10,6 @@ use bald_elf_types::{
     STB_WEAK, STT_GNU_IFUNC, STT_SECTION,
 };
 use rustc_hash::FxHashMap;
-
 pub fn resolve(
     _image: &Image<'_>,
     objects: &[(&Object<'_>, &crate::Old)],
@@ -134,7 +132,6 @@ pub fn resolve(
     }
     Ok(())
 }
-
 fn slot_for(
     slots: &mut FxHashMap<Vec<u8>, u64>,
     key: &[u8],
@@ -150,7 +147,6 @@ fn slot_for(
     slots.insert(key.to_vec(), at);
     Ok(at)
 }
-
 fn symbol_target(
     k: usize,
     index: usize,

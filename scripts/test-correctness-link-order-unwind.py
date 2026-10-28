@@ -40,6 +40,25 @@ class Ordering(unittest.TestCase):
                         data = elf.section_bytes(elf.sections['.linkorder'])
                         self.assertEqual(list(struct.unpack('<5I',data)),expected)
 
+    def test_script_patterns_keep_separate_ordering_domains(self):
+        source = ('.section .text0,"ax"\ntext0:ret\n.section .text1,"ax"\ntext1:ret\n'
+                  '.section .rodata.0,"ao",@progbits,text0\n.long 0\n'
+                  '.section .rodata.1,"ao",@progbits,text1\n.long 1\n'
+                  '.section .rodata,"a"\n.long 3\n')
+        (self.root/'a.s').write_text(source)
+        self.run_cmd(['as','a.s','-o','a.o'])
+        for separate in [False,True]:
+            body = '*(.rodata.*) *(.rodata)' if separate else '*(.rodata .rodata.*)'
+            (self.root/'s.lds').write_text('SECTIONS { .text : { *(.text1) *(.text0) } .rodata : { '+body+' } }')
+            for lld in [False,True]:
+                expected = [1,0,3] if lld or separate else [3,1,0]
+                for driver in [[BINARY,*(['-flavor','gnu'] if lld else [])],
+                               [reference_lld('ld.lld') if lld else 'ld']]:
+                    with self.subTest(separate=separate,driver=str(driver)):
+                        self.run_cmd([*driver,'-e','0','-T','s.lds','a.o','-o','out'])
+                        elf=Elf(self.root/'out')
+                        self.assertEqual(list(struct.unpack('<3I',elf.section_bytes(elf.sections['.rodata']))),expected)
+
     def arm(self, source):
         (self.root/'a.s').write_text('.syntax unified\n.cpu cortex-a9\n.arm\n'+source)
         self.run_cmd(['clang','-target','armv7-linux-gnueabihf','-c','a.s','-o','a.o'])

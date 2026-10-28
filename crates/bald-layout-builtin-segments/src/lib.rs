@@ -65,6 +65,8 @@ pub struct BuiltinLayout<'a, 'opts> {
     pub control: &'opts LayoutControl,
     pub magic: Magic,
     pub now: bool,
+    /// INSERT address replay keeps GNU's default-script segment boundaries.
+    pub script_addresses: Option<&'opts [Option<u64>]>,
     /// The image base, lowered when the headers' segment has to move below
     /// a `-Ttext` (or other `--section-start`) address on its page.
     pub base: &'a mut u64,
@@ -98,6 +100,7 @@ pub fn layout_reusing(
         control,
         magic,
         now,
+        script_addresses,
         base,
         page,
         relro_enabled,
@@ -118,9 +121,18 @@ pub fn layout_reusing(
     let placed: Vec<Option<u64>> = (0..segments.len())
         .map(|seg_idx| {
             let first_name = &outsecs[order[segments[seg_idx].first].index()].name;
-            section_start
-                .iter()
-                .find_map(|(name, addr)| (name.as_bytes() == first_name.as_ref()).then_some(*addr))
+            script_addresses
+                .and_then(|addresses| {
+                    addresses
+                        .get(order[segments[seg_idx].first].index())
+                        .copied()
+                        .flatten()
+                })
+                .or_else(|| {
+                    section_start.iter().find_map(|(name, addr)| {
+                        (name.as_bytes() == first_name.as_ref()).then_some(*addr)
+                    })
+                })
                 .or_else(|| {
                     let &(_, addr, _) = requested.iter().find(|(i, _, _)| *i == seg_idx)?;
                     Some(addr)
@@ -133,6 +145,10 @@ pub fn layout_reusing(
     let detached: Vec<bool> = (0..segments.len())
         .map(|seg_idx| {
             seg_idx > 0
+                && !(script_addresses.is_some()
+                    && outsecs[order[segments[seg_idx].first]]
+                        .script_index()
+                        .is_some())
                 && placed[seg_idx].is_some()
                 && orphan_placement(
                     &outsecs[order[segments[seg_idx].first].index()].name,
@@ -182,9 +198,16 @@ pub fn layout_reusing(
         let mut headers_taken = false;
         let mut resume = false;
         let mut prev_flags = 0;
+        let mut previous_inserted = false;
         let mut data_placed = false;
         for (visit, &seg_idx) in visits.iter().enumerate() {
             let before = (*vaddr, prev_flags);
+            let inserted_before = previous_inserted;
+            let script_segment = script_addresses.is_some()
+                && !control.ld_lld
+                && order[segments[seg_idx].first..=segments[seg_idx].last]
+                    .iter()
+                    .all(|id| outsecs[*id].script_index().is_some());
             let flags = segments[seg_idx].flags;
             if visit == 0 && headers_apart && placed[seg_idx].is_none() {
                 headers_taken = true;
@@ -200,12 +223,15 @@ pub fn layout_reusing(
                 // Back from the headers' orphan, the image goes on right after
                 // the headers in memory.
                 *off += vaddr.wrapping_sub(*off) & (page - 1);
-            } else if visit > 0 {
+            } else if visit > 0 && !(script_segment || previous_inserted && prev_flags == flags) {
                 (*vaddr, *off) = user_placement::next_segment_start(
                     separate, prev_flags, flags, *vaddr, *off, page,
                 );
             }
-            prev_flags = flags;
+            if !script_segment {
+                prev_flags = flags;
+            }
+            previous_inserted = script_segment;
             let seg = &segments[seg_idx];
             if ld_relro && gnu_insert.is_none() && seg.flags & PF_W != 0 && !data_placed {
                 data_placed = true;
@@ -396,6 +422,7 @@ pub fn layout_reusing(
             seg.memsz = *vaddr - seg_vaddr;
             if detached {
                 (*vaddr, prev_flags) = before;
+                previous_inserted = inserted_before;
             }
         }
         break headers_taken;
@@ -432,7 +459,7 @@ pub fn layout_reusing(
     // The loader wants the LOADs in ascending address order, which an
     // orphan placed below the image breaks in layout order.
     segments.sort_by_key(|seg| seg.vaddr);
-    if magic == Magic::Normal {
+    if magic == Magic::Normal && script_addresses.is_none() {
         check_pages(outsecs, order, segments, page)?;
     }
     Ok(())

@@ -50,6 +50,7 @@ impl ScanResult {
     /// that calls one import ten times offers ten identical ones (a debug
     /// Rust link: 64,748 GOT keys for 12,766 entries). Folding them here, in
     /// the parallel per-file scan, keeps that work off the serial merge.
+    #[inline(always)]
     pub fn deduped(mut self) -> Self {
         dedup(&mut self.got);
         dedup(&mut self.imports);

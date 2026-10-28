@@ -3,6 +3,7 @@
 //! that goes, and which defines a name the image dropped.
 
 pub mod dso;
+mod selection;
 
 use bald_elf_archive_units::AllRecordedKeys;
 use bald_elf_replace_elf::{SYMBOL_SIZE, Symbol, string};
@@ -50,6 +51,62 @@ pub struct Shelf<'l, 'c> {
 pub struct Tables<'a> {
     tables: Vec<Table<'a>>,
     incomplete: Option<String>,
+    /// Each table's globals, and all of them by name: the name's hash, the
+    /// table, and the global's place in its table's, sorted. Tables whose
+    /// symbols cannot all be read are in `unreadable`.
+    globals: Vec<Vec<Global>>,
+    index: Vec<(u64, u32, u32)>,
+    unreadable: Vec<usize>,
+}
+
+/// A global symbol of a table: its name's hash, its index, and whether it
+/// is defined, and weak.
+#[derive(Clone, Copy)]
+struct Global {
+    hash: u64,
+    symbol: u32,
+    defined: bool,
+    weak: bool,
+}
+
+impl Tables<'_> {
+    /// The globals named by `hash`: each table, and the global.
+    fn named(&self, hash: u64) -> impl Iterator<Item = (usize, Global)> + '_ {
+        let at = self.index.partition_point(|&(h, _, _)| h < hash);
+        (self.index[at..].iter())
+            .take_while(move |&&(h, _, _)| h == hash)
+            .map(|&(_, k, at)| (k as usize, self.globals[k as usize][at as usize]))
+    }
+}
+
+/// A name's hash in the index.
+fn name_hash(name: &[u8]) -> u64 {
+    use std::hash::{BuildHasher as _, Hasher as _};
+    let mut hasher = rustc_hash::FxBuildHasher.build_hasher();
+    hasher.write(name);
+    hasher.finish()
+}
+
+/// `table`'s globals, or `None` if one cannot be read.
+fn indexed(table: &Table<'_>) -> Option<Vec<Global>> {
+    let count = table.symtab.len() / SYMBOL_SIZE;
+    let mut found = Vec::new();
+    for index in table.first_global.min(count)..count {
+        let symbol = Symbol::read(table.symtab, index * SYMBOL_SIZE)?;
+        if symbol.binding() == STB_LOCAL {
+            continue;
+        }
+        let Some(name) = string(table.strtab, symbol.name) else {
+            continue;
+        };
+        found.push(Global {
+            hash: name_hash(name),
+            symbol: index as u32,
+            defined: symbol.shndx != u32::from(SHN_UNDEF),
+            weak: symbol.binding() == bald_elf_types::STB_WEAK,
+        });
+    }
+    Some(found)
 }
 
 /// An object's symbols: the object, its symbol and string tables, and the
@@ -235,7 +292,28 @@ impl<'l, 'c> Shelf<'l, 'c> {
                 Err(member) => incomplete = incomplete.or_else(|| Some(self.key(&member))),
             }
         }
-        Tables { tables, incomplete }
+        let read: Vec<Option<Vec<Global>>> = tables.par_iter().map(indexed).collect();
+        let mut unreadable = Vec::new();
+        let mut globals = Vec::with_capacity(read.len());
+        for (k, found) in read.into_iter().enumerate() {
+            if found.is_none() {
+                unreadable.push(k);
+            }
+            globals.push(found.unwrap_or_default());
+        }
+        let mut index: Vec<(u64, u32, u32)> = (globals.iter().enumerate())
+            .flat_map(|(k, found)| {
+                (found.iter().enumerate()).map(move |(at, g)| (g.hash, k as u32, at as u32))
+            })
+            .collect();
+        index.par_sort_unstable();
+        Tables {
+            tables,
+            incomplete,
+            globals,
+            index,
+            unreadable,
+        }
     }
 
     /// What the objects other than `skip` (by their bytes' address) say
@@ -247,45 +325,34 @@ impl<'l, 'c> Shelf<'l, 'c> {
         skip: &FxHashSet<usize>,
     ) -> (Seen, Vec<Held<'t>>) {
         let incomplete = tables.incomplete.clone();
+        let (tables_, unreadable) = (tables, &tables.unreadable);
         let tables = &tables.tables;
-        // One pass over each object's strings finds whether it names any.
-        let Ok(finder) = aho_corasick::AhoCorasick::new(names.iter()) else {
-            let seen = Seen {
-                incomplete: Some("the names to look for".into()),
-                ..Seen::default()
-            };
-            return (seen, Vec::new());
-        };
-        let found: Vec<Found> = (tables.par_iter())
-            .map(|table| {
-                let (mut used, mut defined) = (Vec::new(), Vec::new());
-                if skip.contains(&(table.member.data.as_ptr() as usize))
-                    || !finder.is_match(table.strtab)
-                {
-                    return (used, defined, false);
+        // Each name's symbols, by the index.
+        let mut found: Vec<Found> = vec![(Vec::new(), Vec::new(), false); tables.len()];
+        for name in names {
+            for (k, global) in tables_.named(name_hash(name)) {
+                let table = &tables[k];
+                if skip.contains(&(table.member.data.as_ptr() as usize)) {
+                    continue;
                 }
-                let count = table.symtab.len() / SYMBOL_SIZE;
-                for index in table.first_global.min(count)..count {
-                    let Some(symbol) = Symbol::read(table.symtab, index * SYMBOL_SIZE) else {
-                        return (used, defined, true);
-                    };
-                    if symbol.binding() == STB_LOCAL {
-                        continue;
-                    }
-                    let Some(name) =
-                        string(table.strtab, symbol.name).filter(|n| names.contains(*n))
-                    else {
-                        continue;
-                    };
-                    if symbol.shndx == u32::from(SHN_UNDEF) {
-                        used.push(name.to_vec());
-                    } else {
-                        defined.push(name.to_vec());
-                    }
+                let Some(symbol) = Symbol::read(table.symtab, global.symbol as usize * SYMBOL_SIZE)
+                else {
+                    continue;
+                };
+                if string(table.strtab, symbol.name) != Some(name.as_slice()) {
+                    continue;
                 }
-                (used, defined, false)
-            })
-            .collect();
+                let found = &mut found[k];
+                if global.defined {
+                    found.1.push(name.clone());
+                } else {
+                    found.0.push(name.clone());
+                }
+            }
+        }
+        for &k in unreadable {
+            found[k].2 = !skip.contains(&(tables[k].member.data.as_ptr() as usize));
+        }
         let objects: Vec<&Member<'_>> = tables.iter().map(|t| &t.member).collect();
         let mut seen = Seen {
             incomplete,
@@ -370,9 +437,10 @@ impl Shelf<'_, '_> {
     /// Removing an old archive demand (or defining it in the edit) can unselect
     /// a member. Cached keyed name identities let ordinary body edits avoid
     /// reconstructing whole archive selection graphs.
-    pub fn archive_transitions(
-        &self,
+    pub fn archive_transitions<'s>(
+        &'s self,
         changed: &[bald_elf_replace::Changed<'_>],
+        tables: &std::cell::OnceCell<Tables<'s>>,
     ) -> Result<(), String> {
         let mut risky = FxHashSet::default();
         let entries: FxHashMap<String, _> = (self.loaded.index.iter())
@@ -423,10 +491,17 @@ impl Shelf<'_, '_> {
                         .filter(|hash| !unchanged.contains(hash)),
                 );
             } else if let Some(entry) = entry {
+                // A group's signature, or a weak definition in a group (an
+                // archive member records which), names a definition, not a
+                // demand, whether the object still defines it or not.
+                let grouped: FxHashSet<u64> = entry.sig.iter().map(|m| m.c).collect();
+                let demand = |m: &&bald_input_types::GsymMeta| {
+                    m.flags & bald_input_types::GsymMeta::GROUPED_DEFINITION == 0
+                        && !grouped.contains(&m.c)
+                };
                 risky.extend(
-                    entry
-                        .meta
-                        .iter()
+                    (entry.meta.iter())
+                        .filter(demand)
                         .filter(|m| !unchanged.contains(&m.c))
                         .map(|m| m.c),
                 );
@@ -435,11 +510,14 @@ impl Shelf<'_, '_> {
         if risky.is_empty() {
             return Ok(());
         }
-        let tables = self.tables();
+        let tables = tables.get_or_init(|| self.tables());
         if tables.incomplete.is_some() {
             return Err("an archive selection input is unreadable".into());
         }
-        for table in &tables.tables {
+        // A member a name the edit stops demanding selected stays when a
+        // full link would still select it for something else.
+        let mut selected = None;
+        for (k, table) in tables.tables.iter().enumerate() {
             if table.member.name.is_none() || table.member.recorded.is_none() {
                 continue;
             }
@@ -451,12 +529,19 @@ impl Shelf<'_, '_> {
                 }
                 let name = string(table.strtab, symbol.name)
                     .ok_or("an archive symbol name is unreadable")?;
-                if risky.contains(&bald_input_name::name_confirm(self.keys, name)) {
+                if !risky.contains(&bald_input_name::name_confirm(self.keys, name)) {
+                    continue;
+                }
+                if selected.is_none() {
+                    selected = Some(selection::selected(tables, changed)?);
+                }
+                if selected.as_ref().is_some_and(|s| !s.contains(&k)) {
                     return Err(format!(
                         "{} no longer demands its selected archive member",
                         String::from_utf8_lossy(name)
                     ));
                 }
+                break;
             }
         }
         Ok(())

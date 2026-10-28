@@ -62,6 +62,23 @@ impl Runtime {
             .into_iter()
             .map(String::from_utf8)
             .collect::<Result<Vec<_>, _>>()?;
+        // Older LLVM helpers return target-independent default ABI names.
+        // Correct all known names, retaining future compiler entries, before
+        // deciding which runtime definitions participate in Wasm LTO.
+        let symbols = if matches!(
+            triple.split(|&byte| byte == b'-').next(),
+            Some(b"wasm32" | b"wasm64")
+        ) {
+            bald_lto_runtime_symbols::runtime_names(
+                triple,
+                Some(symbols.into_iter().map(String::into_bytes).collect()),
+            )
+            .into_iter()
+            .map(|name| String::from_utf8(name).expect("runtime names are UTF-8"))
+            .collect()
+        } else {
+            symbols
+        };
         let mut used = Names {
             intrinsics_only: true,
             ..Default::default()

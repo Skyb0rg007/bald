@@ -363,6 +363,7 @@ impl GsymMeta {
     pub const NON_DATA_DEFINITION: u32 = 8;
     /// Addressless SPARC reservation; not an archive extraction demand.
     pub const REGISTER_REFERENCE: u32 = 16;
+    pub const JUST_SYMBOLS_SECTION: u32 = 32;
 }
 
 /// Shared width of the name-route partitions used by resolution and COMDAT.

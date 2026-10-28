@@ -1,5 +1,6 @@
 //! Collect MEMORY exhaustion diagnostics through the whole layout walk.
 use anyhow::Result;
+use bald_script_symbol_types::snapshots::LoadTracking;
 use bald_script_symbol_types::snapshots::Region;
 
 #[derive(Default)]
@@ -128,7 +129,11 @@ pub fn orphan_region(
     (current, implicit): (Option<usize>, Option<usize>),
 ) -> Result<Option<usize>> {
     let Some(anchor) = anchor else {
-        return Ok(implicit.or(current));
+        return Ok(if script.lld && script.insert().is_some() {
+            current.or(implicit)
+        } else {
+            implicit.or(current)
+        });
     };
     let Ok(anchor) = usize::try_from(anchor) else {
         return Ok(implicit);
@@ -203,4 +208,69 @@ pub fn check_spent(regions: &[bald_layout_script_types::MemoryRegionUsage]) -> R
         )));
     }
     Ok(())
+}
+
+/// INSERT's LLD default layout resets an inherited LMA at the next orphan.
+pub fn needs_insert_placement(
+    inputs: &bald_layout_script_state::PassInputs<'_>,
+    loads: &LoadTracking,
+    output: &bald_layout_merge_types::OutputSection,
+) -> bool {
+    let script = inputs.layout.sections;
+    !script.regions().is_empty()
+        || output
+            .script_index()
+            .is_some_and(|command| script.command_owns_address(command))
+        || inputs.lld
+            && loads
+                .recent
+                .first()
+                .copied()
+                .flatten()
+                .is_some_and(|(_, reset)| reset)
+}
+/// LLD starts a new virtual page at a default permission/LMA transition,
+/// keeping the within-page cursor before applying the section's alignment.
+pub fn insert_dot(
+    inputs: &bald_layout_script_state::PassInputs<'_>,
+    loads: &LoadTracking,
+    output: &bald_layout_merge_types::OutputSection,
+    region: Option<usize>,
+    dot: u64,
+) -> Result<u64> {
+    let script = inputs.layout.sections;
+    if !inputs.lld || script.insert().is_none() {
+        return Ok(dot);
+    }
+    let description = bald_layout_script_types::output_description(script, output);
+    if description.is_some_and(|output| output.has_fixed_addr()) {
+        return Ok(dot);
+    }
+    let previous = loads
+        .recent
+        .get(bald_layout_script_types::region_slot(region))
+        .copied()
+        .flatten();
+    let at = description.is_some_and(|output| output.at.is_some() || output.lma_region.is_some());
+    let same_load = description
+        .and_then(|output| output.lma_region.as_ref())
+        .and_then(|name| {
+            script
+                .regions()
+                .iter()
+                .position(|region| region.name.as_bytes() == script.region_of(name.as_bytes()))
+        })
+        .is_some_and(|index| {
+            loads
+                .previous
+                .is_some_and(|(_, previous)| previous == Some(index))
+        });
+    if previous.is_some_and(|(perm, reset)| perm != output.perm() || !same_load && (at || reset))
+        && !dot.is_multiple_of(inputs.layout.page)
+    {
+        return dot.checked_add(inputs.layout.page).ok_or_else(|| {
+            bald_error::invalid_invocation("INSERT page alignment overflows the address space")
+        });
+    }
+    Ok(dot)
 }

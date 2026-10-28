@@ -1,0 +1,72 @@
+//! Which archive members a full link of the relink's objects would select.
+
+use crate::{Tables, name_hash};
+use bald_elf_replace::Changed;
+use bald_elf_types::{SHN_UNDEF, STB_LOCAL, STB_WEAK};
+use rustc_hash::FxHashSet;
+
+/// The indices into `tables` of the archive members a full link would
+/// select now: those defining a name the objects (unchanged ones, and the
+/// changed objects as they are now) leave undefined, and what those
+/// members leave undefined in turn. A shared library's definitions count;
+/// its references select nothing.
+pub fn selected(tables: &Tables<'_>, changed: &[Changed<'_>]) -> Result<FxHashSet<usize>, String> {
+    if !tables.unreadable.is_empty() {
+        return Err("an archive symbol table is unreadable".into());
+    }
+    let mut defined: FxHashSet<u64> = FxHashSet::default();
+    let mut wanted: Vec<u64> = Vec::new();
+    for (k, table) in tables.tables.iter().enumerate() {
+        if table.member.name.is_some() {
+            continue;
+        }
+        let shared = table.member.data.get(16) == Some(&3);
+        for global in &tables.globals[k] {
+            if global.defined {
+                defined.insert(global.hash);
+            } else if !global.weak && !shared && table.member.recorded.is_some() {
+                wanted.push(global.hash);
+            }
+        }
+    }
+    // The changed objects that are no archive's members are in no table.
+    for c in changed.iter().filter(|c| !c.key.ends_with(')')) {
+        for (i, symbol) in c.object.symbols.iter().enumerate() {
+            if symbol.binding() == STB_LOCAL {
+                continue;
+            }
+            let hash = name_hash(c.object.symbol_name(i));
+            if symbol.shndx != u32::from(SHN_UNDEF) {
+                defined.insert(hash);
+            } else if symbol.binding() != STB_WEAK {
+                wanted.push(hash);
+            }
+        }
+    }
+    // A hash two names share can only make a member look unneeded: the
+    // caller then links in full.
+    let mut selected = FxHashSet::default();
+    while let Some(hash) = wanted.pop() {
+        if defined.contains(&hash) {
+            continue;
+        }
+        // The first member that defines it, in the tables' order.
+        let Some(k) = (tables.named(hash))
+            .find(|&(k, global)| global.defined && tables.tables[k].member.name.is_some())
+            .map(|(k, _)| k)
+        else {
+            continue;
+        };
+        if !selected.insert(k) {
+            continue;
+        }
+        for global in &tables.globals[k] {
+            if global.defined {
+                defined.insert(global.hash);
+            } else if !global.weak {
+                wanted.push(global.hash);
+            }
+        }
+    }
+    Ok(selected)
+}

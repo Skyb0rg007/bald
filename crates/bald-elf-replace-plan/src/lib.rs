@@ -1,21 +1,18 @@
 //! Where a re-placing patch puts each changed object's live sections, and
 //! what each of their symbols resolves to (`docs/elf-incremental.md`).
-
 mod resolve;
-
 use bald_elf_replace_eh::Selected;
 use bald_elf_replace_image::Image;
 use bald_elf_replace_object::Object;
 use bald_elf_replace_reloc::Target;
+use bald_elf_replace_spans::Spans;
 use bald_elf_types::{
     SHF_ALLOC, SHF_EXECINSTR, SHF_TLS, SHF_WRITE, SHT_GROUP, SHT_NOBITS, SHT_NOTE, STB_WEAK,
     STT_FUNC,
 };
 use rustc_hash::{FxHashMap, FxHashSet};
-
 /// `SHF_GNU_RETAIN`: kept by `--gc-sections` without a reference.
 const SHF_GNU_RETAIN: u64 = 0x20_0000;
-
 /// A name a changed object defines in the image now.
 #[derive(Clone, Copy, Debug)]
 pub struct Pinned {
@@ -26,7 +23,6 @@ pub struct Pinned {
     pub function: bool,
     pub size: u64,
 }
-
 /// Where a changed object is in the image now.
 #[derive(Default)]
 pub struct Old {
@@ -52,41 +48,14 @@ impl Old {
     }
 }
 
-/// Address ranges, for quick lookups.
-pub struct Spans(Vec<(u64, u64)>);
-
-impl Spans {
-    /// Nonempty half-open ranges (start, size).
-    pub fn new(ranges: impl IntoIterator<Item = (u64, u64)>) -> Self {
-        let mut spans: Vec<(u64, u64)> = (ranges.into_iter())
-            .filter(|&(_, size)| size != 0)
-            .map(|(start, size)| (start, start.saturating_add(size)))
-            .collect();
-        spans.sort_unstable();
-        let mut merged: Vec<(u64, u64)> = Vec::with_capacity(spans.len());
-        for (start, end) in spans {
-            match merged.last_mut() {
-                Some(last) if start <= last.1 => last.1 = last.1.max(end),
-                _ => merged.push((start, end)),
-            }
-        }
-        Self(merged)
-    }
-
-    /// The ranges a patch rewrites of `objects`; with `code`, only code.
-    pub fn replaced(objects: &[(&Object<'_>, &Old)], code: bool) -> Self {
-        Self::new(
-            (objects.iter())
-                .flat_map(|(_, old)| old.replaced())
-                .filter(|&&(_, _, executable)| executable || !code)
-                .map(|&(start, size, _)| (start, size)),
-        )
-    }
-
-    pub fn contains(&self, address: u64) -> bool {
-        let after = self.0.partition_point(|&(start, _)| start <= address);
-        after > 0 && address < self.0[after - 1].1
-    }
+/// The ranges a patch rewrites of `objects`; with `code`, only code.
+pub fn replaced(objects: &[(&Object<'_>, &Old)], code: bool) -> Spans {
+    Spans::new(
+        (objects.iter())
+            .flat_map(|(_, old)| old.replaced())
+            .filter(|&&(_, _, executable)| executable || !code)
+            .map(|&(start, size, _)| (start, size)),
+    )
 }
 
 /// The unused part of a patch segment.
@@ -319,7 +288,7 @@ pub fn plan(
             &pinned,
             &elsewhere,
             &mut claimed,
-            (&image_globals, &imports),
+            (&image_globals, &imports, &image.elf),
             &in_old,
         )?);
     }
@@ -397,6 +366,7 @@ struct Definitions {
 type ImageNames<'m> = (
     &'m FxHashMap<Vec<u8>, bald_elf_replace_elf::Symbol>,
     &'m FxHashMap<Vec<u8>, bald_elf_replace_image::Import>,
+    &'m bald_elf_replace_elf::Elf<'m>,
 );
 
 fn definitions_of<'o>(
@@ -405,7 +375,7 @@ fn definitions_of<'o>(
     pinned: &FxHashMap<Vec<u8>, Pinned>,
     elsewhere: &dyn Fn(&[u8]) -> bool,
     claimed: &mut FxHashSet<&'o [u8]>,
-    (image_globals, imports): ImageNames<'_>,
+    (image_globals, imports, output): ImageNames<'_>,
     in_old: &dyn Fn(u64) -> bool,
 ) -> Result<Definitions, String> {
     // The globals each section defines that something may already use.
@@ -461,8 +431,28 @@ fn definitions_of<'o>(
                         other.value
                     ));
                 }
-                if other.binding() == STB_WEAK {
-                    return Err("a new weak definition may change input-order resolution".into());
+                // Input order picks between weak copies, but a COMDAT group's
+                // copies are one definition, whichever the link keeps.
+                let grouped = (object.groups.iter())
+                    .any(|group| group.comdat && group.members.contains(&section));
+                // So are identical copies, as rustc gives each codegen unit.
+                let identical = || {
+                    let mine = object.elf.bytes(section).and_then(|bytes| {
+                        let at = usize::try_from(symbol.value).ok()?;
+                        bytes.get(at..at.checked_add(usize::try_from(symbol.size).ok()?)?)
+                    });
+                    let theirs = (output.offset_of(other.value))
+                        .and_then(|at| bald_elf_replace_elf::span(output.data, at, other.size));
+                    symbol.size == other.size
+                        && mine.is_some()
+                        && mine == theirs
+                        && object.relocations_of(section).is_empty()
+                };
+                if other.binding() == STB_WEAK && !grouped && !identical() {
+                    return Err(format!(
+                        "a new weak definition of {} may change input-order resolution",
+                        String::from_utf8_lossy(name)
+                    ));
                 }
                 // A weak copy loses to the image's strong definition.
                 continue;

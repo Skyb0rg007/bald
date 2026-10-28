@@ -552,7 +552,6 @@ pub struct RelroBounds {
     /// The largest alignment of a section in the region.
     pub align: u64,
 }
-/// Everything one iteration of the linker-script layout walk decided.
 pub struct PassResult {
     pub address_diagnostics: Vec<(bool, String)>,
     pub segments: Vec<Segment>,
@@ -564,6 +563,7 @@ pub struct PassResult {
     /// What replaying the script's section bodies produced this pass.
     pub replayed: Replayed,
     pub regions: Vec<MemoryRegionUsage>,
+    pub assigned_regions: Vec<Option<usize>>,
     /// False ASSERTs; only the settled pass decides (e.g. kernel SRSO alias checks).
     pub assertion_failures: Vec<Vec<u8>>,
 }

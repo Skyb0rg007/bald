@@ -54,6 +54,13 @@ fn name_group(name: &[u8]) -> u8 {
 pub struct SectionFeatures(u16);
 
 impl SectionFeatures {
+    pub fn with_just_symbols(mut self) -> Self {
+        self.0 |= 1 << 12;
+        self
+    }
+    pub fn just_symbols(self) -> bool {
+        self.0 & (1 << 12) != 0
+    }
     pub fn with_large_common(mut self, present: bool) -> Self {
         self.0 |= u16::from(present) << 11;
         self
