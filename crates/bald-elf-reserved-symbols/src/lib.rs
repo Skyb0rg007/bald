@@ -15,6 +15,13 @@ impl Policy {
         self.defines(name)
             && (name != b"_DYNAMIC" || dynamic)
             && (!shared || name != b"__global_pointer$")
+            && !(shared
+                && !self.lld
+                && self.arch == Some(Arch::Ppc32)
+                && matches!(
+                    name,
+                    b"__sbss_start" | b"___sbss_start" | b"__sbss_end" | b"___sbss_end"
+                ))
             && (!(shared || pic)
                 || !matches!(
                     name,

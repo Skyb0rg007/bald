@@ -458,14 +458,14 @@ pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
         }
     });
     let common = args.elf.linking.z_flags.common_page_size;
-    let page_size = args
-        .elf
-        .layout
-        .max_page_size
-        .unwrap_or_else(|| {
-            let maximum = arch.default_max_page_size();
-            if args.elf.linking.ld_lld { maximum } else { maximum.max(common.unwrap_or(0)) }
-        });
+    let page_size = args.elf.layout.max_page_size.unwrap_or_else(|| {
+        let maximum = arch.default_max_page_size();
+        if args.elf.linking.ld_lld {
+            maximum
+        } else {
+            maximum.max(common.unwrap_or(0))
+        }
+    });
     let common_page_size = common.unwrap_or(4096.min(page_size));
     let target = TargetOptions {
         aarch64_branch_range: tuning.aarch64_branch_range,
