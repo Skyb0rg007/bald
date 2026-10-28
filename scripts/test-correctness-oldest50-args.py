@@ -124,6 +124,37 @@ class Arguments(unittest.TestCase):
             result.setdefault(name,[]).append(Path(line[50:].strip()).name)
         return result
 
+    def test_f1045_partial_defsym_symbol_arithmetic_and_final_execution(self):
+        obj=self.obj('partial','.text\n.space 15\n.globl foo\n.type foo,@function\nfoo:mov $7,%eax;ret\n.size foo,.-foo\n.section .note.GNU-stack,"",@progbits\n')
+        start=self.obj('partial_start','.globl _start\n_start:call alias;mov %eax,%edi;mov $60,%eax;syscall\n.section .note.GNU-stack,"",@progbits\n')
+        for flavor in ['ld','ld.lld']:
+            for expression,expected in [('foo+1',16),('foo-1',14),('1+foo',16),('(foo+4)-3',16)]:
+                facts=[]
+                for reference in [True,False]:
+                    out=self.good(flavor,[obj],['-r','--defsym','alias='+expression],reference=reference)
+                    value,size,kind,binding,section,other=Elf(out).symbols()['alias']
+                    self.assertEqual(value,expected)
+                    self.assertEqual(section==0xfff1,flavor=='ld')
+                    self.assertEqual(kind,2 if flavor=='ld' else 0)
+                    facts.append((value,size,kind,binding,section==0xfff1,other))
+                self.assertEqual(*facts)
+            for reference in [True,False]:
+                # Arithmetic cancels to foo, so both personalities' -r outputs
+                # must remain linkable and execute through the derived alias.
+                partial=self.good(flavor,[obj],['-r','--defsym','alias=(foo+1)-1'],reference=reference,label='partial.o')
+                if flavor=='ld.lld':
+                    final=self.good(flavor,[start,partial],reference=reference,label='program')
+                    self.assertEqual(self.tool([final]).returncode,7)
+                for text in ['missing+1','.+1']:
+                    result,_=self.link(flavor,[obj],['-r','--defsym','bad='+text],reference=reference)
+                    self.assertNotEqual(result.returncode,0,result.stderr)
+        flags=['-r','--defsym','alias=foo+1','--defsym','alias=foo+2']
+        warm=self.good('ld.lld',[obj],flags,label='retained.o',cache=True)
+        result,_=self.link('ld.lld',[obj],flags,label='retained.o',cache=True)
+        self.assertEqual(result.returncode,0,result.stderr);self.assertIn(b'null-link:',result.stderr)
+        fresh=self.good('ld.lld',[obj],[*flags,'--incremental','--spare-program-headers=4'],label='fresh.o')
+        self.assertEqual(warm.read_bytes(),fresh.read_bytes())
+
     def test_f1047_numeric_defsym_follows_explicit_script_order(self):
         obj=self.obj('start','.globl _start\n_start:mov $60,%eax;xor %edi,%edi;syscall\n.section .note.GNU-stack,"",@progbits\n')
         script=self.root/'values.t'

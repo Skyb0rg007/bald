@@ -567,7 +567,7 @@ pub fn add_defsym_assignments(
     exprs: &[(String, String)],
     defsyms: &mut Vec<(String, u64)>,
     aliases: &mut Vec<(String, String)>,
-    relocatable: bool,
+    _relocatable: bool,
     lld: bool,
 ) -> Result<bool> {
     let mut assigns = Vec::new();
@@ -576,11 +576,6 @@ pub fn add_defsym_assignments(
             .map_err(|error| boundary_context_message(error, format!("--defsym {name}={text}")))?;
         if let Expr::Num(value) = expr {
             defsyms.push((name.clone(), value));
-        } else if relocatable {
-            // Keep nonconstant expressions outside the supported -r defsym syntax.
-            return Err(message(format!(
-                "--defsym {name}={text}: a -r link takes only an integer or a symbol name"
-            )));
         } else {
             assigns.push((name.clone(), bald_args_defsym_lex::command_line(expr, lld)));
         }

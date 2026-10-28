@@ -1,5 +1,5 @@
 use super::append_assignments;
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result};
 use bald_script_expr::{Assign, AssignId, Expr};
 use bald_script_sections::Sections;
 
@@ -47,11 +47,6 @@ pub fn ordered_defsym_assignments(
                 let (name, text) = &state.defsym_exprs[index];
                 let expr = bald_script::parse_expression_for(text, lld)
                     .with_context(|| format!("--defsym {name}={text}"))?;
-                if relocatable && !matches!(expr, Expr::Num(_)) {
-                    bail!(
-                        "--defsym {name}={text}: a -r link takes only an integer or a symbol name"
-                    );
-                }
                 let expr = bald_args_defsym_lex::command_line(expr, lld);
                 (name, expr)
             }
