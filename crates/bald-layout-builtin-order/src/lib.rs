@@ -1,7 +1,29 @@
 //! The order of output sections when no script places them.
 
 use bald_elf_types::{SHF_ALLOC, SHF_TLS, SHF_WRITE, SHT_NOBITS};
-use bald_layout_merge_types::OutputSection;
+use bald_layout_merge_types::{OutputSection, OutputSectionId};
+
+/// INSERT augments the GNU default statement order, including writable
+/// unwind descriptions after DATA_SEGMENT_ALIGN. Ordinary links retain the
+/// built-in rank path without looking up virtual statements.
+pub fn sort(outsecs: &[OutputSection], order: &mut [OutputSectionId], lld: bool, insert: bool) {
+    if !lld && insert {
+        order.sort_by_key(|&id| {
+            let section = &outsecs[id];
+            (
+                section.flags & SHF_ALLOC == 0,
+                bald_layout_insert_contract::default_order(
+                    &section.name,
+                    section.flags,
+                    section.sh_type,
+                ),
+                key(section, lld),
+            )
+        });
+    } else {
+        order.sort_by_key(|&id| key(&outsecs[id], lld));
+    }
+}
 
 /// Rank of `.eh_frame` and its neighbours in the read-only data.
 const UNWIND: u32 = 29;

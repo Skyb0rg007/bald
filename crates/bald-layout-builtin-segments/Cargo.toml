@@ -8,6 +8,8 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-layout-insert-contract = { path = "../bald-layout-insert-contract" }
+bald-script-sections = { path = "../bald-script-sections" }
 bald-layout-builtin-step = { path = "../bald-layout-builtin-step" }
 bald-relink-reuse = { path = "../bald-relink-reuse" }
 anyhow.workspace = true

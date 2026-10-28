@@ -436,16 +436,35 @@ pub fn insert_order(
                     .iter()
                     .any(|section| outsecs[*section].script_index() == Some(ci))
             });
+        if !sc.lld && anchor == b".got.plt" && sc.z.now
+            && !sc.commands().iter().enumerate().any(|(index, command)| !commands.contains(&index) && matches!(command, Command::Output(output) if output.name.as_bytes() == anchor)) {
+            anyhow::bail!(".got.plt not found for insert");
+        }
+        let statement_rank = insert::anchor_order(
+            anchor,
+            after,
+            order
+                .iter()
+                .find(|id| outsecs[**id].name.as_ref() == anchor)
+                .map_or_else(|| flags_from_name(anchor), |id| outsecs[*id].flags),
+            SHT_PROGBITS,
+        );
         let (anchor, after) = if !sc.lld
             && insert::default_anchor(arch, anchor)
-            && !order.iter().any(|id| outsecs[*id].name.as_ref() == anchor)
-        {
-            let rank = section_rank(anchor, flags_from_name(anchor), SHT_PROGBITS);
+            && !order.iter().any(|id| {
+                let output = &outsecs[*id];
+                output.name.as_ref() == anchor
+                    && (!insert::duplicate_unwind(anchor)
+                        || insert::default_order(&output.name, output.flags, output.sh_type)
+                            == statement_rank)
+            }) {
+            let rank = statement_rank;
             order
                 .iter()
                 .find_map(|id| {
                     let output = &outsecs[*id];
-                    (output.script_index().is_none() && output.rank > rank)
+                    (output.script_index().is_none()
+                        && insert::default_order(&output.name, output.flags, output.sh_type) > rank)
                         .then_some((output.name.as_ref(), false))
                 })
                 .unwrap_or((b"", true))

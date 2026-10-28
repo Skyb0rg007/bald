@@ -21,13 +21,17 @@ pub fn build_load_segments(
     rosegment: bool,
     section_start: &[(String, u64)],
     (execute_only, lld): (bool, bool),
-    scripted: bool,
+    (scripted, gnu_insert): (bool, Option<&bald_script_sections::Sections>),
 ) -> (Vec<Segment>, bool) {
     let one_segment = magic != bald_args_elf::Magic::Normal;
     let mut segments: Vec<Segment> = Vec::new();
     // After an orphan placed by hand, the layout resumes where it was.
     let mut after_orphan = false;
     if !scripted {
+        // GNU's INSERT augments the default script inside its existing LOAD
+        // region. Section permissions widen that LOAD without creating a new
+        // permission boundary in the surrounding default-script statements.
+        let mut segment_perm = PF_R;
         for (pos, &i) in order.iter().enumerate() {
             // Non-alloc sections (a strict suffix, by rank) join no segment.
             if outsecs[i].flags & SHF_ALLOC == 0 {
@@ -40,13 +44,26 @@ pub fn build_load_segments(
             } else {
                 outsecs[i].perm()
             };
+            let grouping_perm = gnu_insert
+                .filter(|_| outsecs[i].script_index().is_some())
+                .map_or(perm, |script| {
+                    let rank =
+                        bald_layout_builtin_segments::insert_rank(script, &outsecs[i], outsecs);
+                    bald_layout_builtin_segments::insert_perm(rank)
+                });
             if one_segment {
+                let after_bss = gnu_insert.is_some()
+                    && !outsecs[i].is_nobits()
+                    && segments.last().is_some_and(|segment| {
+                        let previous = &outsecs[order[segment.last]];
+                        previous.is_nobits() && previous.flags & SHF_TLS == 0
+                    });
                 match segments.last_mut() {
-                    Some(seg) => {
+                    Some(seg) if !after_bss => {
                         seg.last = pos;
                         seg.flags |= perm;
                     }
-                    None => segments.push(empty_segment(perm, pos)),
+                    _ => segments.push(empty_segment(perm, pos)),
                 }
                 continue;
             }
@@ -65,19 +82,28 @@ pub fn build_load_segments(
             // zero-filled tail (`.ldata` after `.bss`).
             let after_bss = segments.last().is_some_and(|seg| {
                 let prev = &outsecs[order[seg.last].index()];
-                prev.is_nobits() && prev.flags & SHF_TLS == 0 && !outsecs[i].is_nobits()
+                prev.is_nobits()
+                    && prev.flags & SHF_TLS == 0
+                    && !outsecs[i].is_nobits()
+                    && !(gnu_insert.is_some() && outsecs[i].script_index().is_some())
             });
             match segments.last_mut() {
                 Some(seg)
-                    if (seg.flags == perm || !rosegment && (seg.flags | perm) & PF_W == 0)
+                    if (seg.flags == perm
+                        || gnu_insert.is_some() && segment_perm == grouping_perm
+                        || !rosegment && (segment_perm | grouping_perm) & PF_W == 0)
                         && !placed
                         && !resumes
                         && !after_bss =>
                 {
                     seg.last = pos;
                     seg.flags |= perm;
+                    segment_perm = grouping_perm;
                 }
-                _ => segments.push(empty_segment(perm, pos)),
+                _ => {
+                    segments.push(empty_segment(perm, pos));
+                    segment_perm = grouping_perm;
+                }
             }
         }
     }

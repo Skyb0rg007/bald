@@ -4379,6 +4379,7 @@ name = "bald-layout-builtin-order"
 version = "1.0.0"
 dependencies = [
  "bald-elf-types",
+ "bald-layout-insert-contract",
  "bald-layout-merge-types",
 ]
 
@@ -4413,11 +4414,13 @@ dependencies = [
  "bald-error",
  "bald-layout-builtin-step",
  "bald-layout-control",
+ "bald-layout-insert-contract",
  "bald-layout-merge-types",
  "bald-layout-placement",
  "bald-layout-user-placement",
  "bald-relink-reuse",
  "bald-script-decls",
+ "bald-script-sections",
 ]
 
 [[package]]

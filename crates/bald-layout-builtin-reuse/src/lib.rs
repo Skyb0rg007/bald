@@ -45,6 +45,14 @@ fn proof(i: &BuiltinLayout<'_, '_>) -> [u8; 16] {
         k.word(n);
     }
     k.optional(*i.relro_start);
+    if let Some(script) = i.gnu_insert {
+        k.bytes(b"gnu-insert-statements-v1");
+        for section in i.outsecs.iter() {
+            k.word(u64::from(bald_layout_builtin_segments::insert_rank(
+                script, section, i.outsecs,
+            )));
+        }
+    }
     k.word(i.order.len() as u64);
     for id in i.order {
         k.word(id.index() as u64);
@@ -148,6 +156,7 @@ pub fn layout(mut input: BuiltinLayout<'_, '_>, session: Option<&Session>) -> an
             separate: input.separate,
             headers_apart: input.headers_apart,
             ld_relro: input.ld_relro,
+            gnu_insert: input.gnu_insert,
             vaddr: input.vaddr,
             off: input.off,
             relro_start: input.relro_start,
@@ -224,7 +233,7 @@ pub fn positional_snapshot(
         rosegment,
         section_start,
         (execute_only, lld),
-        false,
+        (false, None),
     );
     let apart = magic == bald_args_elf::Magic::Normal
         && !headerless
@@ -300,6 +309,7 @@ pub fn positional_snapshot(
             separate,
             headers_apart: apart,
             ld_relro,
+            gnu_insert: None,
             vaddr: &mut vaddr,
             off: &mut off,
             relro_start: &mut relro_start,

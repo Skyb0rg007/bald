@@ -103,7 +103,7 @@ fn order_sections(
             bald_layout_script_order::drop_absorbed(sc, outsecs, &fed, &mut order);
         }
         script => {
-            order.sort_by_key(|id| bald_layout_builtin_order::key(&outsecs[*id], opts.lld));
+            bald_layout_builtin_order::sort(outsecs, &mut order, opts.lld, script.is_some());
             if !opts.lld {
                 bald_layout_gnu_notes::place(outsecs, &mut order, opts.shared);
             }
@@ -252,6 +252,7 @@ fn assign_addresses(
                 separate,
                 headers_apart,
                 ld_relro,
+                gnu_insert: script.filter(|script| !script.lld && script.insert().is_some()),
                 vaddr: &mut vaddr,
                 off: &mut off,
                 relro_start: &mut relro_start,
@@ -748,6 +749,9 @@ pub fn prepare<'link>(
             dyn_info.is_some(),
         )?)
     };
+    let gnu_insert = opts
+        .script
+        .filter(|script| !opts.lld && script.insert().is_some());
     let (segments, one_segment) = match ordered {
         Some(_) => (Vec::new(), false),
         None => build_load_segments(
@@ -758,9 +762,17 @@ pub fn prepare<'link>(
             opts.rosegment,
             opts.section_start,
             (opts.execute_only, opts.lld),
-            script_plan.is_some(),
+            (script_plan.is_some(), gnu_insert),
         ),
     };
+    if relro_phdr
+        && opts.magic == Magic::Normal
+        && gnu_insert.is_some_and(|script| {
+            bald_layout_builtin_segments::insert_data_prefix(script, &outsecs, &order, &segments)
+        })
+    {
+        extra_phdrs -= 1;
+    }
     // GNU ld's `-z separate-code` (on for x86) keeps the headers off code,
     // as lld's read-only segment does.
     let headers_apart = script_plan.is_none()
@@ -832,23 +844,9 @@ pub fn prepare<'link>(
                     _ => opts.control.builtin_separate_code(arch, opts.execute_only),
                 },
                 headers_apart,
-                // ld keeps RELRO when its RELRO statements match anything,
-                // and the ONLY_IF_RW `.eh_frame` one matches every unwind
-                // table, even one placed read-only.
                 ld_relro: opts.headerless
                     && opts.relro
-                    && outsecs.iter().any(|section| {
-                        section.flags & SHF_ALLOC != 0
-                            && section.size > 0
-                            && (bald_layout_builtin_segments::is_ld_relro(
-                                &section.name,
-                                section.flags,
-                                opts.now,
-                            ) || matches!(
-                                &section.name[..],
-                                b".eh_frame" | b".gcc_except_table" | b".exception_ranges"
-                            ))
-                    }),
+                    && bald_layout_builtin_segments::has_ld_relro(&outsecs, opts.now),
                 relro_enabled,
             },
             &mut outsecs,

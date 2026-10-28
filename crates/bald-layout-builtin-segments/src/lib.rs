@@ -79,6 +79,7 @@ pub struct BuiltinLayout<'a, 'opts> {
     /// GNU ld's RELRO placement for a raw image: the data segment starts on
     /// a page, moved up so its RELRO sections end on one.
     pub ld_relro: bool,
+    pub gnu_insert: Option<&'opts bald_script_sections::Sections>,
     pub vaddr: &'a mut u64,
     pub off: &'a mut u64,
     pub relro_start: &'a mut Option<u64>,
@@ -104,11 +105,15 @@ pub fn layout_reusing(
         separate,
         headers_apart,
         ld_relro,
+        gnu_insert,
         vaddr,
         off,
         relro_start,
         relro_end,
     } = inputs;
+    let data_start = gnu_insert
+        .filter(|_| magic == Magic::Normal)
+        .and_then(|script| insert_data_position(script, outsecs, order));
     let requested = user_placement::segment_addresses(control, segments, outsecs, order);
     let placed: Vec<Option<u64>> = (0..segments.len())
         .map(|seg_idx| {
@@ -202,7 +207,7 @@ pub fn layout_reusing(
             }
             prev_flags = flags;
             let seg = &segments[seg_idx];
-            if ld_relro && seg.flags & PF_W != 0 && !data_placed {
+            if ld_relro && gnu_insert.is_none() && seg.flags & PF_W != 0 && !data_placed {
                 data_placed = true;
                 *vaddr = relro_base(
                     outsecs,
@@ -210,6 +215,19 @@ pub fn layout_reusing(
                     align_up(before.0, page),
                     page,
                     now,
+                    None,
+                );
+                *off += vaddr.wrapping_sub(*off) & (page - 1);
+            }
+            if data_start == Some(seg.first) {
+                *vaddr = insert_data_base(
+                    outsecs,
+                    &order[seg.first..],
+                    before.0,
+                    page,
+                    now,
+                    relro_enabled,
+                    gnu_insert.unwrap(),
                 );
                 *off += vaddr.wrapping_sub(*off) & (page - 1);
             }
@@ -322,9 +340,26 @@ pub fn layout_reusing(
             let mut prev_relro = false;
             let mut wrote_writable = false;
             let mut tbss_cursor = None;
-            for &sec in &order[seg.first..=seg.last] {
+            for (position, &sec) in order.iter().enumerate().take(seg.last + 1).skip(seg.first) {
+                if data_start == Some(position) && position > seg.first {
+                    *vaddr = insert_data_base(
+                        outsecs,
+                        &order[position..],
+                        *vaddr,
+                        page,
+                        now,
+                        relro_enabled,
+                        gnu_insert.unwrap(),
+                    );
+                    *off = seg_off + (*vaddr - seg_vaddr);
+                }
+                let section = &outsecs[sec];
+                let relro = relro_enabled
+                    && gnu_insert.map_or_else(
+                        || in_relro_for(section, now, control.ld_lld),
+                        |script| insert_relro(script, section, now, outsecs),
+                    );
                 let section = &mut outsecs[sec];
-                let relro = relro_enabled && in_relro_for(section, now, control.ld_lld);
                 bald_layout_builtin_step::place(
                     bald_layout_builtin_step::Step {
                         section: &mut *section,
@@ -365,6 +400,16 @@ pub fn layout_reusing(
         }
         break headers_taken;
     };
+    // BFD cannot protect the later data statements when an earlier writable
+    // insertion made their LOAD start in the read-only statement region.
+    if data_start.is_some_and(|position| {
+        segments
+            .iter()
+            .any(|segment| segment.first < position && position <= segment.last)
+    }) {
+        *relro_start = None;
+        *relro_end = 0;
+    }
     if headers_apart {
         if !headers_taken {
             return Err(bald_error::internal(
@@ -550,11 +595,17 @@ fn relro_base(
     base: u64,
     page: u64,
     now: bool,
+    insert: Option<&bald_script_sections::Sections>,
 ) -> u64 {
     let relro: Vec<&OutputSection> = sections
         .iter()
         .map(|section| &outsecs[*section])
-        .take_while(|section| is_ld_relro(&section.name, section.flags, now))
+        .take_while(|section| {
+            insert.map_or_else(
+                || is_ld_relro(&section.name, section.flags, now),
+                |script| insert_relro(script, section, now, outsecs),
+            )
+        })
         .collect();
     // A `.tbss` takes no address space in the segment.
     let size = |section: &OutputSection| {
@@ -576,4 +627,120 @@ fn relro_base(
         .fold(align_up(end, page), |desired, section| {
             (desired - size(section)) & !(section.align.max(1) - 1)
         })
+}
+
+pub fn insert_data_position(
+    script: &bald_script_sections::Sections,
+    outsecs: &[OutputSection],
+    order: &[OutputSectionId],
+) -> Option<usize> {
+    order.iter().position(|&id| {
+        let section = &outsecs[id];
+        section.flags & bald_elf_types::SHF_ALLOC != 0
+            && insert_rank(script, section, outsecs) >= data_rank()
+    })
+}
+pub fn insert_data_prefix(
+    script: &bald_script_sections::Sections,
+    outsecs: &[OutputSection],
+    order: &[OutputSectionId],
+    segments: &[Segment],
+) -> bool {
+    insert_data_position(script, outsecs, order).is_some_and(|position| {
+        segments
+            .iter()
+            .any(|segment| segment.first < position && position <= segment.last)
+    })
+}
+
+/// A virtual default statement gives INSERT its permission and data-alignment
+/// context even when the target statement has no emitted output section.
+pub fn insert_rank(
+    script: &bald_script_sections::Sections,
+    section: &OutputSection,
+    outsecs: &[OutputSection],
+) -> u16 {
+    section
+        .script_index()
+        .and_then(|ci| {
+            bald_layout_insert_contract::inserted_order(script, ci, |name| {
+                outsecs
+                    .iter()
+                    .find(|output| output.script_index().is_none() && output.name.as_ref() == name)
+                    .map(|output| {
+                        bald_layout_insert_contract::default_order(
+                            &output.name,
+                            output.flags,
+                            output.sh_type,
+                        )
+                    })
+            })
+        })
+        .unwrap_or_else(|| {
+            bald_layout_insert_contract::default_order(
+                &section.name,
+                section.flags,
+                section.sh_type,
+            )
+        })
+}
+fn data_rank() -> u16 {
+    bald_layout_insert_contract::default_order(b".eh_frame.rw", 0, 0)
+}
+fn insert_relro(
+    script: &bald_script_sections::Sections,
+    section: &OutputSection,
+    now: bool,
+    outsecs: &[OutputSection],
+) -> bool {
+    let rank = insert_rank(script, section, outsecs);
+    rank >= data_rank()
+        && rank
+            <= bald_layout_insert_contract::default_order(
+                if now { b".got.plt" } else { b".got" },
+                0,
+                0,
+            )
+}
+fn insert_data_base(
+    outsecs: &[OutputSection],
+    order: &[OutputSectionId],
+    previous: u64,
+    page: u64,
+    now: bool,
+    relro: bool,
+    script: &bald_script_sections::Sections,
+) -> u64 {
+    let base = align_up(previous, page);
+    if relro {
+        relro_base(outsecs, order, base, page, now, Some(script))
+    } else {
+        base + (previous & (page - 1))
+    }
+}
+
+pub fn insert_perm(rank: u16) -> u32 {
+    if rank >= data_rank() {
+        PF_R | PF_W
+    } else if rank >= bald_layout_insert_contract::default_order(b".rodata", 0, 0) {
+        PF_R
+    } else if rank >= bald_layout_insert_contract::default_order(b".init", 0, 0) {
+        PF_R | PF_X
+    } else {
+        PF_R
+    }
+}
+
+/// GNU keeps RELRO when any RELRO statement matches input. Its ONLY_IF_RW
+/// unwind descriptions also count, even when their input is read-only.
+pub fn has_ld_relro(outsecs: &[OutputSection], now: bool) -> bool {
+    outsecs.iter().any(|section| {
+        section.flags & bald_elf_types::SHF_ALLOC != 0
+            && section.size > 0
+            && (is_ld_relro(&section.name, section.flags, now)
+                || matches!(
+                    &section.name[..],
+                    b".eh_frame" | b".gcc_except_table" | b".exception_ranges"
+                ))
+    })
 }

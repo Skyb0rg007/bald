@@ -252,6 +252,82 @@ class Scripts(Audit):
             for name in ['.notes','.rodata',*(['.orph_note'] if alignment else [])]:
                 self.assertEqual(actual['sections'][name][0][1],expected['sections'][name][0][1])
 
+    def insert_facts(self, image):
+        parsed=elf(image)
+        allocated={name:row for name,(row,_) in parsed['sections'].items() if row[2]&2 and row[5]}
+        loads=[(program[1],[name for name,row in allocated.items() if program[3]<=row[3]<program[3]+program[6]]) for program in parsed['programs'] if program[0]==1]
+        return list(allocated),loads
+
+    def test_F688_virtual_default_statements_and_loads(self):
+        modes=[[],['-z','norelro'],['-pie','-dynamic-linker','/lib64/ld-linux-x86-64.so.2'],['-shared'],['-z','relro','-z','now']]
+        for tls in [False,True]:
+            self.input=self.obj('insert','.globl _start\n.text\n_start: ret\n.section .rodata,"a"\n.balign 8\n.quad 11\n.section .oro,"a"\n.balign 8\n.quad 21\n.section .orw,"aw"\n.balign 8\n.quad 22\n'+('.section .tdata,"awT"\n.balign 8\n.quad 31\n' if tls else '')+'.section .data.rel.ro,"aw"\n.balign 8\n.quad 41\n.data\n.balign 8\n.quad 51\n.bss\n.balign 8\n.zero 16\n')
+            for flags in modes:
+                for anchor in ['.eh_frame_hdr','.rodata1','.tbss','.jcr','.data1','.lbss','.bss']:
+                    for direction in ['BEFORE','AFTER']:
+                        for source in ['.oro','.orw']:
+                            with self.subTest(tls=tls,flags=flags,anchor=anchor,direction=direction,source=source):
+                                text='SECTIONS { .ins : { *('+source+') } } INSERT '+direction+' '+anchor+';'
+                                image,reference=self.script(text,flags=flags)
+                                self.assertEqual(self.insert_facts(image),self.insert_facts(reference))
+                                a,b=elf(image),elf(reference)
+                                for name in ['.ins','.text','.rodata','.tdata','.data.rel.ro','.data','.orw','.oro','.bss']:
+                                    if name in b['sections']:
+                                        self.assertEqual(a['sections'][name][0][1:4],b['sections'][name][0][1:4],name)
+                                        self.assertEqual(a['sections'][name][0][5],b['sections'][name][0][5],name)
+                                self.assertEqual(a['sections']['.ins'][1],b['sections']['.ins'][1])
+                                self.assertEqual([(p[3],p[6]) for p in a['programs'] if p[0]==0x6474e552],[(p[3],p[6]) for p in b['programs'] if p[0]==0x6474e552])
+                                if anchor=='.bss' and direction=='AFTER':
+                                    start=a['sections']['.bss'][0][4];end=a['sections']['.ins'][0][4]
+                                    self.assertEqual(a['data'][start:end],bytes(end-start))
+        # The omitted GOT-PLT statement remains unavailable with immediate
+        # binding, including when RELRO protection was disabled separately.
+        for flags in [['-z','now'],['-z','now','-z','norelro'],['-z','relro','-z','now']]:
+            for direction in ['BEFORE','AFTER']:
+                self.script('SECTIONS { .ins : { *(.oro) } } INSERT '+direction+' .got.plt;',flags=flags,success=False)
+        for direction in ['BEFORE','AFTER']:
+            self.script('SECTIONS { .ins : { *(.oro) } } INSERT '+direction+' .got.plt;',flags=['-z','norelro'])
+
+    def test_F688_writable_unwind_context(self):
+        for writable in [False,True]:
+            self.input=self.obj('rw_unwind','.globl _start\n.text\n_start: ret\n.section .rodata,"a"\n.quad 1\n.section .oro,"a"\n.quad 2\n.section .orw,"aw"\n.quad 3\n.section .rw_exception,"'+('aw' if writable else 'a')+'"\n.quad 4\n.section .tdata,"awT"\n.quad 5\n.section .data.rel.ro,"aw"\n.quad 6\n.data\n.quad 7\n')
+            self.checked(['objcopy','--rename-section','.rw_exception=.gcc_except_table',self.input])
+            for flags in [[],['-z','norelro'],['-shared']]:
+                for direction in ['BEFORE','AFTER']:
+                    for source in ['.oro','.orw']:
+                        with self.subTest(writable=writable,flags=flags,direction=direction,source=source):
+                            image,reference=self.script('SECTIONS { .ins : { *('+source+') } } INSERT '+direction+' .gcc_except_table;',flags=flags)
+                            self.assertEqual(self.insert_facts(image),self.insert_facts(reference))
+                            a,b=self.section_addresses(image),self.section_addresses(reference)
+                            for name in ['.ins','.gcc_except_table','.tdata','.data.rel.ro','.data']:
+                                self.assertEqual(a[name],b[name],name)
+
+    def test_F688_unpaged_controls(self):
+        self.input=self.obj('unpaged','.globl _start\n.text\n_start: ret\n.section .rodata,"a"\n.quad 1\n.section .oro,"a"\n.quad 2\n.section .orw,"aw"\n.quad 3\n.section .tdata,"awT"\n.quad 4\n.section .data.rel.ro,"aw"\n.quad 5\n.data\n.quad 6\n.bss\n.zero 16\n')
+        for flags in [['-n'],['-N']]:
+            for anchor in ['.tbss','.bss']:
+                for direction in ['BEFORE','AFTER']:
+                    for source in ['.oro','.orw']:
+                        with self.subTest(flags=flags,anchor=anchor,direction=direction,source=source):
+                            image,reference=self.script('SECTIONS { .ins : { *('+source+') } } INSERT '+direction+' '+anchor+';',flags=flags)
+                            self.assertEqual(self.insert_facts(image),self.insert_facts(reference))
+
+    def test_F688_unwind_and_frontend_controls(self):
+        self.input=self.obj('unwind','.globl _start\n.text\n_start: .cfi_startproc\nret\n.cfi_endproc\n.section .rodata,"a"\n.quad 1\n.section .oro,"a"\n.quad 2\n.section .orw,"aw"\n.quad 3\n.section .tdata,"awT"\n.quad 4\n.section .data.rel.ro,"aw"\n.quad 5\n.data\n.quad 6\n.bss\n.zero 16\n')
+        for mode in ['bald','ld.lld']:
+            for flags in [[],['-z','norelro'],['-pie','-dynamic-linker','/lib64/ld-linux-x86-64.so.2'],['-shared']]:
+                for anchor,direction in [('.eh_frame_hdr','BEFORE'),('.rodata1','AFTER'),('.tbss','BEFORE'),('.jcr','AFTER'),('.data1','AFTER'),('.lbss','BEFORE'),('.bss','AFTER')]:
+                    for source in ['.oro','.orw']:
+                        # LLD anchors emitted sections, unlike GNU's default
+                        # statements. The absent-target controls must fail.
+                        exists=mode=='bald' or anchor=='.bss'
+                        image,reference=self.script('SECTIONS { .ins : { *('+source+') } } INSERT '+direction+' '+anchor+';',mode,success=exists,flags=flags)
+                        if exists:
+                            if mode=='bald':self.assertEqual(self.insert_facts(image),self.insert_facts(reference))
+                            else:
+                                actual=elf(image)['sections'];self.assertGreaterEqual(actual['.ins'][0][3],actual['.bss'][0][3]+actual['.bss'][0][5])
+                                self.assertEqual(actual['.ins'][1],elf(reference)['sections']['.ins'][1])
+
     def version(self, text, mode='bald', dynamic=False, success=True):
         path = self.root/'version.map'; path.write_text(text)
         flags = ['-shared', '--dynamic-list' if dynamic else '--version-script', path]
