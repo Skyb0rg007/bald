@@ -26,7 +26,6 @@ use rayon::prelude::*;
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::ffi::c_int;
 use std::path::PathBuf;
-
 /// Symbol names an --exclude-libs archive defined in IR.
 ///
 /// The ordinary check matches the defining file's `archive.a(member.o)` name,
@@ -35,7 +34,6 @@ use std::path::PathBuf;
 /// stops applying. Recording the names while the members are still
 /// identifiable is what keeps it working across LTO.
 pub type ExcludedLtoSymbols = FxHashSet<Vec<u8>>;
-
 #[derive(Clone, Copy)]
 pub struct SymbolOptions<'a> {
     pub trace_symbols: &'a [String],
@@ -61,7 +59,6 @@ pub struct SymbolOptions<'a> {
     /// How archive members are chosen, as for the final extraction.
     pub extraction: bald_resolve_extract::Roots<'a>,
 }
-
 #[derive(Clone, Copy)]
 pub struct LibraryOptions<'a> {
     pub directories: &'a [PathBuf],
@@ -70,7 +67,6 @@ pub struct LibraryOptions<'a> {
     /// A static output rejects a DSO even when positional search selects it.
     pub static_output: bool,
 }
-
 #[derive(Clone, Copy)]
 pub struct RunOptions<'a> {
     /// Reject IR ineligible for compilation after lazy-input selection.
@@ -79,14 +75,12 @@ pub struct RunOptions<'a> {
     pub symbols: SymbolOptions<'a>,
     pub libraries: LibraryOptions<'a>,
 }
-
 /// The archive members selected before the plugin runs, by kept input.
 struct ArchiveSelection {
     live: Vec<bool>,
     /// When each member is extracted (from 1), as `Place::extracted`.
     extracted: Vec<u32>,
 }
-
 /// Drop only unreachable lazy IR archive members before the plugin handshake.
 /// Regular lazy members stay available for references introduced by codegen.
 fn select_archive_ir<'link>(
@@ -151,7 +145,6 @@ fn select_archive_ir<'link>(
     }
     Ok((kept, Some(kept_selection)))
 }
-
 /// Parse code-generated objects into the final raw input stream at
 /// `generated_at`, and materialize non-relocatable pass-through libraries
 /// after it.
@@ -237,7 +230,6 @@ fn integrate_generated<'link>(
     }
     Ok(kept)
 }
-
 struct ClaimedInputs<'link, 'names> {
     kept: Vec<RawInput<'link>>,
     /// The link-order position of each `kept` input.
@@ -251,7 +243,6 @@ struct ClaimedInputs<'link, 'names> {
     comdats: Option<Selection>,
     temporary_directory: Option<tempfile::TempDir>,
 }
-
 /// Offer IR to the plugin while collecting the regular and dynamic symbol
 /// context needed for the resolution callback.
 fn claim_inputs<'link: 'names, 'names>(
@@ -285,7 +276,6 @@ fn claim_inputs<'link: 'names, 'names>(
             .with_context(|| format!("cannot write LTO temporary {}", path.display()))?;
         Ok(bald_input_file_name::of_path(&path).into_owned())
     };
-
     let raw_count = raw.len();
     let mut claimed = Vec::with_capacity(lto_count);
     let mut claimed_member = false;
@@ -446,7 +436,6 @@ fn claim_inputs<'link: 'names, 'names>(
         temporary_directory,
     })
 }
-
 /// A library's undefined dynsym entries, weak ones too: references the IR
 /// definition must stay exported for, as GNU ld and lld export a definition
 /// any shared library uses.
