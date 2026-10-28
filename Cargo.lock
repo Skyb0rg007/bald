@@ -4089,6 +4089,7 @@ dependencies = [
  "bald-layout-relax",
  "bald-layout-relax-loongarch64",
  "bald-layout-retain",
+ "bald-layout-script-merge",
  "bald-layout-script-regions",
  "bald-layout-settle",
  "bald-layout-types",
@@ -5551,6 +5552,7 @@ dependencies = [
  "bald-error",
  "bald-input-storage",
  "bald-input-types",
+ "bald-join",
  "bald-layout-merge-types",
  "bald-layout-placement",
  "bald-layout-script-types",
@@ -12938,6 +12940,7 @@ dependencies = [
  "bald-error",
  "bald-got-types",
  "bald-input-types",
+ "bald-layout-placement",
  "bald-layout-types",
  "bald-resolve-types",
  "bald-x86-got-relax",
@@ -14580,11 +14583,13 @@ name = "bald-undefined-references"
 version = "1.0.0"
 dependencies = [
  "bald-eh-frame-live",
+ "bald-eh-frame-policy",
  "bald-elf-types",
  "bald-input-types",
  "bald-layout-bin-names",
  "bald-layout-script-flags",
  "bald-rayon",
+ "bald-resolve-types",
  "bald-script-sections",
  "rustc-hash",
 ]

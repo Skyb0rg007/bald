@@ -37,19 +37,26 @@ pub fn scan(
             let rela = relas.at(index);
             if rela.rtype() == R_X86_64_GOTPCREL {
                 let dead = dead.get_or_insert_with(|| {
-                    if !placements
-                        .iter()
-                        .any(|placement| placement.out_sec == bald_layout_placement::DROPPED)
+                    if cx.common.eh.is_none()
+                        && !placements
+                            .iter()
+                            .any(|placement| placement.out_sec == bald_layout_placement::DROPPED)
                     {
                         return false;
                     }
                     let ranges = bald_eh_frame_live::dead_ranges(cx.obj, shndx, relas, |symbol| {
-                        cx.obj
-                            .sym_real_section(symbol)
-                            .and_then(|section| placements.get(section.index()))
-                            .is_some_and(|placement| {
-                                placement.out_sec == bald_layout_placement::DROPPED
-                            })
+                        if let Some(eh) = cx.common.eh {
+                            return eh.dead_target(cx.common.resolution, cx.file, symbol as u32);
+                        }
+                        // Without link-wide context only a local target can be proven dead.
+                        symbol < cx.obj.first_global
+                            && cx
+                                .obj
+                                .sym_real_section(symbol)
+                                .and_then(|section| placements.get(section.index()))
+                                .is_some_and(|placement| {
+                                    placement.out_sec == bald_layout_placement::DROPPED
+                                })
                     });
                     cx.obj
                         .section_bytes(shndx)

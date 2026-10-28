@@ -120,6 +120,126 @@ class UnwindPointers(Audit):
                         self.assertEqual(fdes[0]['pc'], pc + (65536 if encoding == 0x12 and delta < 0 else 0))
                         check_header(elf, [dict(record, pc=pc) for record in fdes])
 
+    def test_global_comdat_pc_resolves_winner_before_personality_pruning(self):
+        for personality in [False, True, 'weak']:
+            start = '.section .text.start,"ax"\n.globl _start\n_start:call probe\n'
+            if personality is True:
+                start += 'call personality\n'
+            start += 'mov $60,%eax;xor %edi,%edi;syscall\n'
+            winner = start + '.section .text.probe,"axG",@progbits,probe,comdat\n.globl probe\n.type probe,@function\nprobe:ret\n'
+            if personality is True:
+                winner += '.text\n.globl personality\n.type personality,@function\npersonality:ret\n'
+            winner += '.section .note.GNU-stack,"",@progbits\n'
+            first = self.obj('global-winner', winner)
+            assembly = source(personality=bool(personality), define=False,
+                              binding='weak-undefined' if personality == 'weak' else 'global')
+            assembly = assembly.replace('.section .text.probe,"ax",@progbits',
+                                        '.section .text.probe,"axG",@progbits,probe,comdat')
+            assembly = assembly.replace('.long .Lbegin-.', '.long probe-.')
+            second = self.obj('global-loser', assembly)
+            for pie in [False, True]:
+                options = ['--gc-sections', '--eh-frame-hdr', '-e', '_start']
+                if pie:options += ['-pie', '--dynamic-linker=/lib64/ld-linux-x86-64.so.2']
+                for reference in self.arms():
+                    path = linked(self, [first, second], options, reference)
+                    elf, cies, fdes = frames(path)
+                    self.assertEqual(len(fdes), 1)
+                    self.assertEqual(fdes[0]['pc'], elf.symbols()['probe'][0])
+                    self.assertEqual(elf.sections['.eh_frame_hdr'][5], 8)
+                    if personality:
+                        got = elf.sections['.got'];self.assertEqual(got[5], 8)
+                        self.assertEqual(cies[fdes[0]['cie']]['personality'][1], got[3])
+                        expected = elf.symbols()['personality'][0] if personality is True else 0
+                        self.assertEqual(int.from_bytes(elf.bytes_at(got[3], 8), 'little'), expected)
+                    self.assertEqual(self.tool([path]).returncode, 0)
+
+    def test_live_global_comdat_undefined_personality_is_not_suppressed(self):
+        live = self.obj('global-live', '.text\n.globl _start\n_start:call probe;mov $60,%eax;xor %edi,%edi;syscall\n.section .text.probe,"axG",@progbits,probe,comdat\n.globl probe\nprobe:ret\n.section .note.GNU-stack,"",@progbits\n')
+        loser = self.obj('global-live-loser', source(define=False).replace(
+            '.section .text.probe,"ax",@progbits', '.section .text.probe,"axG",@progbits,probe,comdat').replace('.long .Lbegin-.', '.long probe-.'))
+        for pie in [False, True]:
+            options = ['--gc-sections', '--eh-frame-hdr', '-e', '_start']
+            if pie:options += ['-pie', '--dynamic-linker=/lib64/ld-linux-x86-64.so.2']
+            for reference in self.arms():
+                result, _ = self.link('bald', [live, loser], options, reference=reference)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn('personality', result.stderr.decode())
+                self.assertNotIn('no GOT entry', result.stderr.decode())
+
+
+    def test_neutral_pc_without_collection_retains_personality_diagnostic(self):
+        start = self.obj('neutral-start', '.globl _start\n_start:mov $60,%eax;xor %edi,%edi;syscall\n')
+        for binding in ['.globl missing', '.weak missing']:
+            assembly = source(define=False).replace('.long .Lbegin-.',
+                '.long 0\n.reloc .-4,R_X86_64_NONE,missing') + '\n' + binding + '\n'
+            obj = self.obj('neutral-frame', assembly)
+            for reference in self.arms():
+                result, _ = self.link('bald', [start, obj], ['--eh-frame-hdr', '-e', '_start'], reference=reference)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn('personality', result.stderr.decode())
+
+    def test_scripted_merge_scan_order_preserves_got_and_runtime(self):
+        script = self.root / 'merge-order.ld'
+        script.write_text('ENTRY(_start) SECTIONS { . = 0x400000; .text : { *(.text.start) *(.text.personality) } .merged : { KEEP(*(.text.merged)) } .eh_frame_hdr : { *(.eh_frame_hdr) } .eh_frame : { KEEP(*(.eh_frame)) } .got : { *(.got) } .got.plt : { *(.got.plt) } .data : { *(.data*) } .bss : { *(.bss*) } }')
+        start = self.obj('merge-entry', '.section .text.start,"ax"\n.globl _start\n_start:call probe;call personality;mov $60,%eax;xor %edi,%edi;syscall\n.section .note.GNU-stack,"",@progbits\n')
+        for merge in [False, True]:
+            declaration = '.section .text.merged,"axM",@progbits,1' if merge else '.section .text.merged,"ax",@progbits'
+            assembly = source().replace('.section .text.probe,"ax",@progbits', declaration).replace('.long .Lbegin-.', '.long probe-.')
+            frame = self.obj('merge-frame', assembly)
+            duplicate = self.obj('merge-duplicate', declaration+'\n.byte 0xc3\n.section .note.GNU-stack,"",@progbits\n')
+            for threads in [1, 8]:
+                options = ['--gc-sections', '--eh-frame-hdr', '-T', str(script), '--threads='+str(threads)]
+                for reference in self.arms():
+                    # GNU does not implement the worker flag.
+                    flags = options[:-1] if reference else options
+                    path = linked(self, [start, frame, duplicate], flags, reference)
+                    elf, cies, fdes = frames(path)
+                    self.assertEqual(elf.sections['.merged'][5], 1 if merge else 2)
+                    self.assertEqual(len(fdes), 1)
+                    self.assertEqual(fdes[0]['pc'], elf.symbols()['probe'][0])
+                    got = elf.sections['.got'];self.assertEqual(got[5], 8)
+                    self.assertEqual(cies[fdes[0]['cie']]['personality'][1], got[3])
+                    self.assertEqual(int.from_bytes(elf.bytes_at(got[3], 8), 'little'), elf.symbols()['personality'][0])
+                    self.assertEqual(self.tool([path]).returncode, 0)
+
+    def test_sframe_scan_order_keeps_local_hidden_and_preemptible_rules(self):
+        if not shutil.which('as'):self.skipTest('GNU assembler unavailable')
+        for binding in ['local-relocation', 'hidden', 'preemptible']:
+            assembly = '.text\n.globl exported\n.type exported,@function\n'
+            if binding == 'hidden':assembly += '.hidden exported\n'
+            assembly += 'exported:\n.cfi_startproc\nmov $7,%eax;ret\n.cfi_endproc\n.size exported,.-exported\n'
+            entry = 'exported'
+            if binding == 'hidden':
+                assembly += '.globl entry\n.type entry,@function\nentry:jmp exported\n';entry = 'entry'
+            assembly += '.section .note.GNU-stack,"",@progbits\n'
+            path = self.root / 'sframe.s';path.write_text(assembly);obj = self.root / 'sframe.o'
+            result = self.tool(['as', '--gsframe', path, '-o', obj])
+            if result.returncode:self.skipTest('assembler lacks --gsframe')
+            if binding != 'local-relocation':
+                elf = Elf(obj);data = bytearray(elf.data);table = elf.sections['.symtab']
+                strings = elf.section_bytes(elf.headers[table[6]])
+                index = next(i for i, at in enumerate(range(table[4], table[4]+table[5], 24))
+                             if elf.string(strings, struct.unpack_from('<I', data, at)[0]) == 'exported')
+                relocation = elf.sections['.rela.sframe'][4]
+                info = struct.unpack_from('<Q', data, relocation+8)[0]
+                struct.pack_into('<Q', data, relocation+8, (index << 32) | (info & 0xffffffff))
+                obj.write_bytes(data)
+            for threads in [1, 8]:
+                for reference in self.arms():
+                    options = ['-shared', '--eh-frame-hdr']
+                    if not reference:options += ['--threads='+str(threads)]
+                    result, image = self.link('bald', [obj], options, reference=reference)
+                    if binding == 'preemptible':
+                        self.assertNotEqual(result.returncode, 0)
+                        self.assertIn('PC32', result.stderr.decode())
+                        continue
+                    self.assertEqual(result.returncode, 0, result.stderr.decode())
+                    elf = Elf(image);section = elf.sections['.sframe'];data = elf.section_bytes(section)
+                    start = 28 + data[7] + struct.unpack_from('<I', data, 20)[0]
+                    address = section[3] + struct.unpack_from('<i', data, start)[0]
+                    self.assertEqual(address, elf.symbols()['exported'][0])
+                    self.checked([sys.executable, '-c', 'import ctypes,sys;assert getattr(ctypes.CDLL(sys.argv[1]),sys.argv[2])()==7', image, entry])
+
     def test_dead_fde_does_not_demand_undefined_personality(self):
         dead = self.obj('dead', source(define=False))
         live = self.obj('live', '.globl _start\n_start:mov $60,%eax;xor %edi,%edi;syscall\n')

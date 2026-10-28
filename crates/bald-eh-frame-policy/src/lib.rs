@@ -1,7 +1,7 @@
 //! Personality rules for FDE targets and unwind search tables.
 use anyhow::Result;
-use bald_input_types::{FileId, FileRef, InputSectionId};
-use bald_resolve_types::{Definition, Resolution};
+use bald_input_types::{FileId, FileRef, GlobalId, InputSectionId};
+use bald_resolve_types::{Definition, Global, Resolution};
 use rustc_hash::{FxHashMap, FxHashSet};
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
@@ -27,12 +27,32 @@ pub fn section_target(
     file: FileId,
     symbol: u32,
 ) -> Option<(InputSectionId, u64)> {
+    section_target_from(
+        files,
+        &resolution.globals,
+        &resolution.file_globals,
+        file,
+        symbol,
+    )
+}
+
+/// The same target resolution before the final Resolution aggregate exists.
+#[inline]
+pub fn section_target_from(
+    files: &[FileRef<'_>],
+    globals: &[Global<'_>],
+    file_globals: &[&mut [GlobalId]],
+    file: FileId,
+    symbol: u32,
+) -> Option<(InputSectionId, u64)> {
     let object = &files[file.index()];
     let index = symbol as usize;
     object.symbols.get(index)?;
     let (file, index) = if index >= object.first_global {
-        let id = *resolution.file_globals[file.index()].get(index - object.first_global)?;
-        let Definition::Section(definition) = resolution.globals[id.index()].def else {
+        let id = *file_globals
+            .get(file.index())?
+            .get(index - object.first_global)?;
+        let Definition::Section(definition) = globals.get(id.index())?.def else {
             return None;
         };
         (definition.file, definition.sym.index())
@@ -45,6 +65,31 @@ pub fn section_target(
         InputSectionId::new(file, section),
         object.symbols[index].st_value,
     ))
+}
+
+/// Mirror the parser's known-dead target decisions; missing evidence stays live.
+pub fn dead_target(
+    files: &[FileRef<'_>],
+    globals: &[Global<'_>],
+    file_globals: &[&mut [GlobalId]],
+    file: FileId,
+    symbol: u32,
+    lld: bool,
+    dropped: impl Fn(InputSectionId) -> bool,
+) -> bool {
+    let Some(object) = files.get(file.index()) else {
+        return false;
+    };
+    let Some(sym) = object.symbols.get(symbol as usize) else {
+        return false;
+    };
+    if symbol == 0 || sym.is_abs() {
+        return true;
+    }
+    match section_target_from(files, globals, file_globals, file, symbol) {
+        Some((section, _)) => dropped(section),
+        None => lld,
+    }
 }
 
 /// Conservative function-PC coordinates, one entry per output section.

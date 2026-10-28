@@ -164,9 +164,7 @@ fn compute_impl<'link>(
         && retry.loongarch.is_none()
         && !(retry.arch == Arch::X86_64 && retry.optimize_bb_jumps)
     {
-        // Single-pass targets: only `.relr.dyn`'s size differs between the
-        // passes, and nothing before address assignment reads it, so pass 2
-        // reuses pass 1's binning and shape (it re-binned from scratch).
+        // Only RELR size changes before assignment; reuse pass one's binning and shape.
         let (b, o, d) = (&plan.build_inputs, &plan.build_options, Deletions::default);
         let mut prepared = prepare(diagnostics, cache, b, o, resolution, &d(), pre, Hints::NONE)?;
         let relr = (prepared.shape.dyn_info.as_ref()).and_then(|d| d.layout.relr_dyn_sec);
@@ -221,8 +219,7 @@ fn compute_inner<'link>(
 ) -> Result<Layout<'link>> {
     let files = plan.build_inputs.files;
     let retry = plan.retry;
-    // Only this first, usually final pass can consume precomputed layout work;
-    // relaxation and thunk retries change those inputs.
+    // Only the first pass can consume precomputed work; retries change its inputs.
     let prepared = prepare(
         diagnostics,
         cache,
@@ -233,8 +230,7 @@ fn compute_inner<'link>(
         pre,
         hints,
     )?;
-    // Thunk retries reuse binning and shape. Only an image at least half a
-    // branch range long can contain an out-of-range call.
+    // Reuse binning for thunks; images shorter than half a branch range need none.
     let long = retry.arch.calls_need_thunks()
         && prepared
             .bin
@@ -246,8 +242,7 @@ fn compute_inner<'link>(
             .sum::<u64>()
             .saturating_mul(2)
             >= retry.aarch64_branch_range.unsigned_abs();
-    // Long erratum retries clone binning; short links re-bin only on finding
-    // a site, avoiding an otherwise unnecessary clone.
+    // Clone long erratum layouts; short links re-bin only when a site is found.
     let errata = errata::selected(retry.arch, retry.errata, retry.cortex_a8);
     // The relaxed layout re-bins only code, into a copy of this binning.
     let rebin = ((retry.arch.is_riscv() && retry.relax) || retry.loongarch.is_some())
@@ -282,8 +277,7 @@ fn compute_inner<'link>(
     if retry.arch == Arch::X86_64 && retry.optimize_bb_jumps {
         return relax_basic_blocks(diagnostics, cache, plan, resolution, layout, hints);
     }
-    // R_RISCV_ALIGN padding shrinks even under --no-relax, as in GNU ld and
-    // lld; only the optional relaxations are off then.
+    // R_RISCV_ALIGN still shrinks under --no-relax, matching GNU ld and lld.
     if retry.arch.is_riscv() {
         return relax_layout(
             diagnostics,
@@ -336,8 +330,7 @@ fn compute_inner<'link>(
     if !retry.arch.calls_need_thunks() {
         return Ok(layout);
     }
-    // Island builds start from the retained binning: size `.relr.dyn` there
-    // from this layout. `settle_relr` grows it if the islands' shift needs.
+    // Seed retained island binning with this RELR size; settle_relr handles growth.
     let relr = layout
         .dynamic
         .info
@@ -368,8 +361,7 @@ fn compute_inner<'link>(
         );
         return Ok(layout);
     }
-    // Stubs move the code after them, which can make new erratum 843419
-    // sequences: lay out again until a scan finds no new site.
+    // Stub shifts can expose erratum 843419; repeat until no new site appears.
     while patches.scan(files, ErrataLayout::of(&layout, resolution), errata)? {
         let prepared = match retained.take(&mut layout, plan.build_inputs.storage) {
             Some(prepared) => prepared,
@@ -443,8 +435,7 @@ fn thunk_layout<'link>(
     } else {
         plan.retry.aarch64_branch_range
     };
-    // Reserve unresolved calls pessimistically during the forward section scan.
-    // Omit safely in-range branches; if one escapes, routing retries all branches.
+    // Reserve unknown calls, omit proven in-range calls, and retry any escape.
     let mut skip_near = true;
     let (veneer_plan, mut islands, mut layout, mut route) = loop {
         let stub_ends = patches.stub_ends(files, &planning.sections.placements);
@@ -499,8 +490,7 @@ fn thunk_layout<'link>(
         skip_near = false;
     };
     drop(planning);
-    // Now that every address is known, discard pessimistic entries and
-    // recompute layout once. Shrinking cannot make any displacement longer.
+    // Known addresses discard pessimistic entries; shrinkage cannot lengthen displacements.
     if let Some(shrunk) = islands.shrink_to(&route)?
         && !islands.slack_is_negligible(&route, &layout.sections.outsecs)
     {
@@ -768,9 +758,7 @@ fn prepare<'link>(
         deletions,
         merge_roots,
     };
-    // Binning preserves existing placement targets and section flags. Snapshot
-    // flags and arena-stable placement views for the concurrent relocation scan.
-    // Prepare dynamic symbols with binning; only the relocation walk waits for placements.
+    // Prepare symbols with binning; ordered finish steps below protect placement-kind readers.
     let serial = rayon::current_num_threads() == 1;
     let (core, scan_prepare) = bald_join::join(
         serial,
@@ -815,8 +803,26 @@ fn prepare<'link>(
         .iter()
         .map(|p| (p.as_ptr() as usize, p.len()))
         .collect();
-    let (bin_res, scan_res) = bald_join::join(
+    let scan_order = bald_layout_script_merge::scan_order(
+        bin_finish.script.is_some(),
+        bin_finish.sframe_relocation.is_some()
+            && core.outsecs.by_name.contains_key(&b".sframe"[..]),
+        files
+            .iter()
+            .zip(&core.placements)
+            .flat_map(|(object, places)| {
+                object
+                    .sections
+                    .iter()
+                    .zip(places.iter())
+                    .map(|(header, place)| {
+                        (header.sh_flags, place.out_sec.output_section().is_some())
+                    })
+            }),
+    );
+    let (bin_res, scan_res) = bald_join::ordered(
         serial,
+        scan_order,
         || bald_layout_bin::bin_finish(bin_inputs, core),
         || {
             bald_layout_dyn_scan::scan_pre(
@@ -835,8 +841,7 @@ fn prepare<'link>(
     dynamic_options.output.arm_thumb = bin.metadata.arm_thumb(dynamic_options.output.arch);
     dynamic_options.info.diagnostics = Some(diagnostics);
     let shape_pre = Some(scan_res?);
-    // Imported version nodes need exclusive access before read-only scans.
-    // Otherwise dynamic sizing and unwind/jump scans run in parallel.
+    // Bind version nodes exclusively, then overlap sizing and read-only unwind scans.
     let scans = |state: &Resolution| {
         bald_layout_settle::scans::collect(
             diagnostics,
@@ -972,9 +977,7 @@ fn finish<'link>(
         bald_arm_exidx::reserve_thunks(inputs.files, &mut bin, &groups);
         stubs.islands.apply(&mut bin);
     }
-    // Folded inputs were discarded through binning and dynamic scans. Their
-    // symbols now point into representatives, which are never folded themselves;
-    // install those placements before address and symbol assignment.
+    // Install folded inputs' representative placements before address/symbol assignment.
     bald_layout_placement::apply_folds(&mut bin.placements, inputs.folds);
     let mut layout = assign_addresses(
         bald_layout_assign::AssignInputs {

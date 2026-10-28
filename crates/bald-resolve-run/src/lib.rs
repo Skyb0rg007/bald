@@ -198,6 +198,7 @@ fn diagnose_undefined<'link>(
         bald_undefined_references::collect(bald_undefined_references::Inputs {
             files: inputs.files,
             file_globals,
+            globals,
             discarded: inputs.discarded,
             candidate: &candidate,
             script: inputs.script,

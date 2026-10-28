@@ -93,7 +93,14 @@ fn classify(
     let object = files[input_section.file().index()];
     let symbol = relocation.sym() as usize;
     let input = &object.symbols[symbol];
-    if !policy.lld && input.is_undef() {
+    if !policy.lld
+        && (input.is_undef()
+            || symbol >= object.first_global
+                && object.sym_real_section(symbol).is_some_and(|own| {
+                    placements[input_section.file().index()][own.index()].out_sec
+                        == bald_layout_placement::DROPPED
+                }))
+    {
         return Target::Omit;
     }
     let target = if symbol < object.first_global {

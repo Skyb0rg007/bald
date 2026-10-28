@@ -7,6 +7,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 pub struct Inputs<'a, 'link> {
     pub files: &'a [FileRef<'link>],
     pub file_globals: &'a [&'link mut [GlobalId]],
+    pub globals: &'a [bald_resolve_types::Global<'link>],
     pub discarded: &'a [Option<Vec<bool>>],
     pub candidate: &'a [u8],
     pub script: Option<&'a bald_script_sections::Sections>,
@@ -20,6 +21,7 @@ pub fn collect(inputs: Inputs<'_, '_>) -> (FxHashMap<GlobalId, usize>, FxHashSet
     // only non-allocated sections (debug information above all) hold most
     // relocations of a debug link. Skip those unless one can matter.
     let need_dead = inputs.need_dead;
+    let has_discarded = inputs.discarded.iter().any(Option::is_some);
     let noload = inputs
         .script
         .filter(|script| bald_layout_script_flags::may_discard_relocations(script));
@@ -74,25 +76,41 @@ pub fn collect(inputs: Inputs<'_, '_>) -> (FxHashMap<GlobalId, usize>, FxHashSet
                     continue;
                 };
                 let dead = dead
-                    || inputs.discarded[file_index].as_ref().is_some_and(|mask| {
+                    || has_discarded && {
                         let name = object.section_name(sh);
                         if name != b".eh_frame" && !name.starts_with(b".eh_frame.") {
-                            return false;
+                            false
+                        } else {
+                            let ranges = bald_eh_frame_live::collected_ranges(
+                                object,
+                                section,
+                                relocations,
+                                |symbol| {
+                                    bald_eh_frame_policy::section_target_from(
+                                        inputs.files,
+                                        inputs.globals,
+                                        inputs.file_globals,
+                                        bald_input_types::FileId::from_usize_unchecked(file_index),
+                                        symbol as u32,
+                                    )
+                                    .is_some_and(
+                                        |(target, _)| {
+                                            inputs
+                                                .discarded
+                                                .get(target.file().index())
+                                                .and_then(Option::as_ref)
+                                                .and_then(|mask| mask.get(target.section().index()))
+                                                .copied()
+                                                .unwrap_or(false)
+                                        },
+                                    )
+                                },
+                            );
+                            object.section_bytes(section).is_ok_and(|bytes| {
+                                bald_eh_frame_live::all_records_dead(bytes, &ranges)
+                            })
                         }
-                        let ranges = bald_eh_frame_live::dead_ranges(
-                            object,
-                            section,
-                            relocations,
-                            |symbol| {
-                                object
-                                    .sym_real_section(symbol)
-                                    .is_some_and(|target| mask[target.index()])
-                            },
-                        );
-                        object
-                            .section_bytes(section)
-                            .is_ok_and(|bytes| bald_eh_frame_live::all_records_dead(bytes, &ranges))
-                    });
+                    };
                 for relocation in relocations {
                     let symbol = bald_input_types::SymbolId::from_u32(relocation.sym()).index();
                     if symbol >= object.first_global

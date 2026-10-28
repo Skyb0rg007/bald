@@ -15,6 +15,26 @@ pub fn dead_ranges(
     relas: &Relocations<'_>,
     discarded: impl Fn(usize) -> bool,
 ) -> Vec<Range<u64>> {
+    target_ranges(object, section, relas, true, discarded)
+}
+
+/// Diagnostic pruning is justified by current collection, not a neutral pointer alone.
+pub fn collected_ranges(
+    object: &ObjectFile<'_>,
+    section: usize,
+    relas: &Relocations<'_>,
+    discarded: impl Fn(usize) -> bool,
+) -> Vec<Range<u64>> {
+    target_ranges(object, section, relas, false, discarded)
+}
+
+fn target_ranges(
+    object: &ObjectFile<'_>,
+    section: usize,
+    relas: &Relocations<'_>,
+    neutral: bool,
+    discarded: impl Fn(usize) -> bool,
+) -> Vec<Range<u64>> {
     let Ok(bytes) = object.section_bytes(section) else {
         return Vec::new();
     };
@@ -22,7 +42,7 @@ pub fn dead_ranges(
         object
             .symbols
             .get(symbol)
-            .is_some_and(|sym| (none && sym.is_undef()) || discarded(symbol))
+            .is_some_and(|sym| (neutral && none && sym.is_undef()) || discarded(symbol))
     })
 }
 

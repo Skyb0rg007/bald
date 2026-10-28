@@ -234,9 +234,47 @@ pub struct ScanInputs<'a> {
     pub common: ScanCommonInputs<'a>,
 }
 
+/// Borrowed link-wide placement view, used only for unwind liveness queries.
+pub struct EhInputs<'a> {
+    files: &'a [FileRef<'a>],
+    placements: &'a [(usize, usize)],
+}
+impl<'a> EhInputs<'a> {
+    /// # Safety
+    /// Placement pointers must remain valid; concurrent writes may only change offset.
+    pub unsafe fn new(files: &'a [FileRef<'a>], placements: &'a [(usize, usize)]) -> Self {
+        Self { files, placements }
+    }
+    pub fn dead_target(&self, resolution: &Resolution<'_>, file: FileId, symbol: u32) -> bool {
+        bald_eh_frame_policy::dead_target(
+            self.files,
+            &resolution.globals,
+            &resolution.file_globals,
+            file,
+            symbol,
+            false,
+            |section| {
+                let Some(&(address, len)) = self.placements.get(section.file().index()) else {
+                    return false;
+                };
+                let index = section.section().index();
+                if index >= len {
+                    return false;
+                }
+                let row = (address as *const bald_layout_placement::Placement).wrapping_add(index);
+                // SAFETY: constructor guarantees validity and an immutable out_sec field.
+                unsafe {
+                    std::ptr::addr_of!((*row).out_sec).read() == bald_layout_placement::DROPPED
+                }
+            },
+        )
+    }
+}
+
 /// Inputs every architecture-specific relocation scanner consumes.
 #[derive(Clone, Copy)]
 pub struct ScanCommonInputs<'a> {
+    pub eh: Option<&'a EhInputs<'a>>,
     pub report_errors: Option<&'a bald_args_diagnostics::Diagnostics>,
     pub resolution: &'a Resolution<'a>,
     pub section_flags: &'a [u64],
