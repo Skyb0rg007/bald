@@ -701,9 +701,8 @@ pub struct Segment {
     pub offset: u64,
     pub filesz: u64,
     pub memsz: u64,
-    /// The widest section alignment above the page size that the segment's
-    /// placement keeps (its offset congruent to its address modulo it), for
-    /// p_align; 0 when the page size is enough.
+    /// Natural alignment kept by placement; final assembly applies the page
+    /// policy separately. Zero uses the final advertised page alignment.
     pub align: u64,
 }
 

@@ -110,12 +110,51 @@ class Elf(Audit):
                 loads=[p for p in elf(out)['programs'] if p[0]==1]
                 self.assertTrue(any(p[3]>=0x10000 for p in loads[1:]),loads)
                 self.assertEqual(elf(out)['sections']['.text'][0][3]%0x10000,0)
+                self.assertTrue(all(p[7]==0x1000 for p in loads))
                 self.assertEqual(self.tool([out]).returncode,0)
             for order in [["common-page-size=0x10000","max-page-size=0x1000"],["max-page-size=0x1000","common-page-size=0x10000"]]:
                 for _,result in self.both([obj],[*flags,'-z',order[0],'-z',order[1]],success=False):
                     self.assertIn(b'common page size',result.stderr)
         for out,_ in self.both([obj],['-z','common-page-size=0x1000','-z','max-page-size=0x10000']):
             self.assertTrue(all(p[7]==0x10000 for p in elf(out)['programs'] if p[0]==1))
+
+    def test_f571_implicit_alignment_is_separate_from_placement(self):
+        obj=self.obj('load-pages','.globl _start\n_start: ret\n.data\n.long 7\n')
+        script=self.root/'load-pages.ld'
+        for mode in ['builtin','script','phdr','phdr-nobits','noseparate']:
+            if mode=='script':
+                script.write_text('SECTIONS { . = 0x10000; .text : {*(.text)} .data : {*(.data)} }')
+            elif mode=='phdr-nobits':
+                script.write_text('PHDRS { t PT_LOAD FLAGS(5); d PT_LOAD FLAGS(6); } '
+                                  'SECTIONS { .text 0x10000 : {*(.text)} :t '
+                                  '.bss 0x28000 (NOLOAD) : { . += 32; } :d /DISCARD/ : {*(.data)} }')
+            elif mode=='phdr':
+                script.write_text('PHDRS { t PT_LOAD FLAGS(5); d PT_LOAD FLAGS(6); } '
+                                  'SECTIONS { .text 0x10000 : {*(.text)} :t .data : {*(.data)} :d }')
+            flags=['-T',script] if mode in ['script','phdr','phdr-nobits'] else ['-z','noseparate-code'] if mode=='noseparate' else []
+            for maximum in [[],['-z','max-page-size=0x10000']]:
+                facts=[]
+                for out,_ in self.both([obj],[*flags,'-z','common-page-size=0x10000',*maximum]):
+                    facts.append([(p[2],p[3],p[7]) for p in elf(out)['programs'] if p[0]==1])
+                self.assertEqual(facts[0],facts[1],(mode,maximum,facts))
+
+    def test_f571_natural_alignment_keeps_the_runtime_load_promise(self):
+        for power in [13,15,17]:
+            align=1<<power
+            obj=self.obj('natural-pages','.globl _start\n_start: lea marker(%rip),%rax\n'
+                         f'and ${align-1},%eax\nsetne %dil\nmovzbl %dil,%edi\nmov $60,%eax\nsyscall\n'
+                         f'.data\n.p2align {power}\nmarker: .long 7\n.section .note.GNU-stack,"",@progbits\n')
+            for maximum in [[],['-z','max-page-size=0x10000']]:
+                facts=[]
+                for out,_ in self.both([obj],['-pie','--no-dynamic-linker','-z','common-page-size=0x10000',*maximum]):
+                    image=elf(out);loads=[p for p in image['programs'] if p[0]==1]
+                    data_addr=image['sections']['.data'][0][3]
+                    facts.append((sorted({p[7] for p in loads}),data_addr))
+                    data_load=next(p for p in loads if p[3]<=data_addr<p[3]+p[6])
+                    self.assertEqual(data_load[7],max(0x10000,align))
+                    self.assertEqual(max(p[7] for p in loads),max(0x10000,align))
+                    for repeat in range(8): self.assertEqual(self.tool([out]).returncode,0,(power,maximum,repeat))
+                self.assertEqual(facts[0],facts[1],(power,maximum,facts))
 
     def test_f571_explicit_valid_maximum_preserves_both_option_orders(self):
         obj=self.obj('ordered-pages','.globl _start\n_start: ret\n.data\n.long 7\n')

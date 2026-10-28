@@ -161,6 +161,7 @@ fn assign_options<'opts>(opts: &Options<'opts>) -> bald_layout_assign::AssignOpt
             arm: opts.target.arm,
             no_section_headers: opts.image.no_section_headers,
             paged: opts.image.magic == bald_args_elf::Magic::Normal,
+            max_page_size_explicit: opts.target.max_page_size_explicit,
             noinhibit_exec: opts.image.noinhibit_exec,
             gnu_stack: opts.image.gnu_stack,
             dead_reloc: opts.image.dead_reloc,

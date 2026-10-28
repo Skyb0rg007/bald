@@ -39,6 +39,7 @@ pub struct FinishOptions<'a> {
     pub arm: bald_args_elf::ArmOptions,
     pub no_section_headers: bool,
     pub paged: bool,
+    pub max_page_size_explicit: bool,
     pub noinhibit_exec: bool,
     pub gnu_stack: Option<u64>,
     pub dead_reloc: &'a [(String, u64)],
@@ -46,6 +47,9 @@ pub struct FinishOptions<'a> {
     pub mark_plt: bool,
     pub gnu_unique: bool,
 }
+
+#[cfg(target_pointer_width = "64")]
+const _: () = assert!(std::mem::size_of::<FinishOptions<'static>>() == 88);
 
 pub struct FinishInputs<'a, 'link> {
     pub diagnostics: &'a bald_args_diagnostics::Diagnostics,
@@ -136,7 +140,7 @@ pub fn finish<'link>(inputs: FinishInputs<'_, 'link>) -> Result<Layout<'link>> {
                 phdr,
                 phnum,
                 spare_program_headers,
-                segments,
+                mut segments,
                 file_data_end,
                 relro_addr,
                 relro_offset,
@@ -148,7 +152,7 @@ pub fn finish<'link>(inputs: FinishInputs<'_, 'link>) -> Result<Layout<'link>> {
         script:
             PreparedScript {
                 script_writes,
-                script_phdrs,
+                mut script_phdrs,
                 script_regions,
                 assertion_failure,
             },
@@ -244,6 +248,36 @@ pub fn finish<'link>(inputs: FinishInputs<'_, 'link>) -> Result<Layout<'link>> {
             )
         })
         .collect();
+    // Common-page adjustment affects placement, not the backend's default
+    // advertised alignment. Larger naturally aligned segments still promote it.
+    let load_align = if one_segment {
+        1
+    } else if opts.max_page_size_explicit || opts.lld {
+        page
+    } else {
+        arch.default_max_page_size()
+    };
+    if load_align < page && !one_segment {
+        for segment in &mut segments {
+            if segment.align > load_align {
+                segment.align = page.max(segment.align);
+            }
+        }
+    }
+    // NOBITS-only file offsets keep placement-page congruence, too.
+    if let Some(headers) = &mut script_phdrs {
+        for header in headers
+            .iter_mut()
+            .filter(|header| header.p_type == bald_elf_types::PT_LOAD)
+        {
+            header.p_align = if one_segment || header.p_align > load_align {
+                page.max(header.p_align)
+            } else {
+                load_align
+            };
+        }
+    }
+
     Ok(Layout {
         target: TargetLayout {
             arch,
@@ -372,7 +406,7 @@ pub fn finish<'link>(inputs: FinishInputs<'_, 'link>) -> Result<Layout<'link>> {
             noinhibit_exec: opts.noinhibit_exec,
             gnu_stack: opts.gnu_stack,
             dead_reloc: opts.dead_reloc.to_vec(),
-            load_align: if one_segment { 1 } else { page },
+            load_align,
             phdr,
             filler,
             incremental,

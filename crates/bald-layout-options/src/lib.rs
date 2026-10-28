@@ -26,6 +26,9 @@ pub struct TargetOptions {
     pub x86_call_nop: bald_args_elf::CallNop,
     pub x86_no_reloc_overflow: bool,
     pub arm: bald_args_elf::ArmOptions,
+    /// Placement uses the effective maximum; only an explicit maximum raises
+    /// the advertised LOAD alignment independently of natural section alignment.
+    pub max_page_size_explicit: bool,
     pub page_size: u64,
     pub common_page_size: u64,
     pub relax: bool,
@@ -36,6 +39,9 @@ pub struct TargetOptions {
     /// AArch64 Cortex-A53 errata to work around.
     pub errata: bald_aarch64_errata_types::Errata,
 }
+
+#[cfg(target_pointer_width = "64")]
+const _: () = assert!(std::mem::size_of::<TargetOptions>() == 64);
 
 /// Whole-image and program-header policy.
 pub struct ImageOptions<'a> {
