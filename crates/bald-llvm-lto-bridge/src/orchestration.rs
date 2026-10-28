@@ -21,6 +21,9 @@ pub fn compile<'a>(
             .zip(modules)
             .map(|(m, data)| (m.identifier, data.bytes)),
     )?;
+    if !request.discarded_comdats.is_empty() {
+        inputs.discard(&request.discarded_comdats)?;
+    }
     let resolutions = if request.settings[0] & request_data::NATIVE == 0 {
         resolution::ordered(&request.modules, &inputs.files)?
     } else {
@@ -138,6 +141,7 @@ fn probe_request<'a>(request: &'a Request<'a>, module: usize) -> Request<'a> {
     strings[1] = &[];
     strings[8] = &[];
     Request {
+        discarded_comdats: vec![],
         settings,
         strings,
         lists: [

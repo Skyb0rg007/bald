@@ -1,4 +1,5 @@
 #![forbid(unsafe_code)]
+mod comdat;
 pub mod lto;
 
 use bald_wasm_options::Options;

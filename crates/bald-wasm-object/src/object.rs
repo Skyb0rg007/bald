@@ -215,6 +215,7 @@ pub struct Object<'a> {
     pub symbols: Vec<Symbol<'a>>,
     pub constructors: Vec<(u32, usize)>,
     pub comdats: Vec<Comdat<'a>>,
+    pub rejected_comdats: hashbrown::HashSet<String>,
     pub features: Vec<(u8, String)>,
     pub exports: Vec<(String, u32)>,
     pub custom: Vec<Custom<'a>>,

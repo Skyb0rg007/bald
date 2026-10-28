@@ -28,6 +28,7 @@ fn fixture() -> (Vec<u8>, Vec<u8>) {
     {
         put(&mut table, 100 + i * 24, 10 + i as u32);
         put(&mut table, 104 + i * 24, 1);
+        put(&mut table, 116 + i * 24, u32::MAX);
         put(&mut table, 120 + i * 24, flags);
     }
     (table, b"LLVMwasm32abcde".to_vec())
@@ -45,10 +46,12 @@ fn preserves_module_order_flags_and_borrowed_names() {
             (Cow::Borrowed(b"d".as_slice()), 0x2200)
         ]
     );
-    assert!(metadata
-        .symbols
-        .iter()
-        .all(|(name, _)| matches!(name, Cow::Borrowed(_))));
+    assert!(
+        metadata
+            .symbols
+            .iter()
+            .all(|(name, _)| matches!(name, Cow::Borrowed(_)))
+    );
 }
 #[test]
 fn incompatible_tables_fall_back() {
@@ -92,4 +95,13 @@ fn malformed_ranges_and_truncation_never_panic() {
         put(&mut corrupt, at, u32::MAX);
         assert!(read(&corrupt, &strings, b"LLVM", 2).is_err(), "offset {at}");
     }
+}
+
+#[test]
+fn preserves_comdat_membership_hint() {
+    let (mut table, strings) = fixture();
+    put(&mut table, 116, 0);
+    let metadata = read(&table, &strings, b"LLVM", 2).unwrap().unwrap();
+    assert_eq!(metadata.symbols[0].1 & 0x4000, 0x4000);
+    assert_eq!(metadata.symbols[2].1 & 0x4000, 0);
 }

@@ -42,12 +42,15 @@ fn worker_threads(opts: &crate::Options, pool_width: usize) -> usize {
 
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub struct NativeDefinition {
+    #[serde(default)]
+    pub comdat: Option<String>,
     pub rank: u8,
     pub order: usize,
 }
 
 pub struct Resolution<'a> {
     pub native: &'a hashbrown::HashMap<String, NativeDefinition>,
+    pub native_comdats: &'a hashbrown::HashMap<String, usize>,
     pub input_order: &'a hashbrown::HashMap<String, usize>,
     /// For a name defined more than once, a bitcode file taking part, the
     /// input wasm-ld meets defining it first: Some LTO input, or None for a
@@ -74,6 +77,7 @@ pub struct Lto<'a> {
     pub dirty: bool,
     pub generated: Vec<usize>,
     pub winning_bitcode: HashSet<String>,
+    pub winning_comdats: HashSet<String>,
     /// The bitcode releases of the link's inputs, for choosing libLTO.
     producers: bald_llvm_lto_adapter::discovery::Producers,
 }
@@ -393,6 +397,11 @@ impl<'a> Lto<'a> {
             .as_ref()
             .map(|_| crate::replay::Round {
                 inputs: self.names.clone(),
+                native_comdats: resolution
+                    .native_comdats
+                    .iter()
+                    .map(|(n, &v)| (n.clone(), v))
+                    .collect(),
                 native: resolution
                     .native
                     .iter()
@@ -413,6 +422,30 @@ impl<'a> Lto<'a> {
                 generated: Vec::new(),
             });
         self.winning_bitcode.clear();
+        let groups = if self.inputs.iter().any(|(_, metadata)| {
+            metadata
+                .symbols
+                .iter()
+                .any(|(_, flags)| flags & 0x4000 != 0)
+        }) {
+            crate::comdat::select(
+                self.compiler.as_ref().unwrap(),
+                &self
+                    .names
+                    .iter()
+                    .zip(&self.inputs)
+                    .map(|(name, (bytes, _))| (name.as_str(), *bytes))
+                    .collect::<Vec<_>>(),
+                &resolution,
+            )?
+        } else {
+            crate::comdat::Selection::empty(self.inputs.len())
+        };
+        self.winning_comdats = groups.won.clone();
+        let mut adapter = opts.lto_adapter.clone();
+        adapter
+            .discarded_comdats
+            .extend(groups.discarded.iter().cloned());
         let output = {
             // Lookup-only tables: symbol/input traversal, not hash iteration,
             // determines winners and the worker's resolution order.
@@ -420,7 +453,7 @@ impl<'a> Lto<'a> {
             for (i, (_, metadata)) in self.inputs.iter().enumerate() {
                 for (name, flags) in &metadata.symbols {
                     let kind = flags & 0x700;
-                    if matches!(kind, 0x400 | 0x500) {
+                    if matches!(kind, 0x400 | 0x500) || groups.lost(i, name) {
                         continue;
                     }
                     let weak = kind != 0x100;
@@ -467,11 +500,12 @@ impl<'a> Lto<'a> {
             let mut worker_modules = Vec::new();
             for (i, (bytes, metadata)) in self.inputs.iter().enumerate() {
                 use bald_llvm_lto_types::Resolutions;
-                let mut resolutions = if metadata.adapter_symbols_ordered {
-                    Resolutions::Ordered(Vec::with_capacity(metadata.symbols.len()))
-                } else {
-                    Resolutions::Named(std::collections::BTreeMap::new())
-                };
+                let mut resolutions =
+                    if metadata.adapter_symbols_ordered && groups.discarded.is_empty() {
+                        Resolutions::Ordered(Vec::with_capacity(metadata.symbols.len()))
+                    } else {
+                        Resolutions::Named(std::collections::BTreeMap::new())
+                    };
                 for (name, flags) in &metadata.symbols {
                     let name = std::str::from_utf8(name)?;
                     let kind = flags & 0x700;
@@ -480,7 +514,20 @@ impl<'a> Lto<'a> {
                         && selected
                             .get(name.as_bytes())
                             .is_some_and(|&(index, _)| index == i);
-                    if prevailing && let Some(native) = resolution.native.get(name) {
+                    let coalesced = groups.symbols[i].get(name.as_bytes()).is_some_and(|group| {
+                        resolution
+                            .native
+                            .get(name)
+                            .and_then(|native| native.comdat.as_deref())
+                            .is_some_and(|native| native.as_bytes() == group)
+                    });
+                    if prevailing && coalesced {
+                        self.winning_bitcode.insert(name.to_owned());
+                    }
+                    if prevailing
+                        && !coalesced
+                        && let Some(native) = resolution.native.get(name)
+                    {
                         let rank = match kind {
                             0x100 => 2,
                             0x200 => 1,
@@ -544,7 +591,7 @@ impl<'a> Lto<'a> {
             bald_llvm_lto_adapter::adapter::compile(
                 self.compiler.as_ref().unwrap(),
                 bald_llvm_lto_adapter::adapter::Request {
-                    options: &opts.lto_adapter,
+                    options: &adapter,
                     modules: &worker_modules,
                     skipped,
                     output: &opts.output,
