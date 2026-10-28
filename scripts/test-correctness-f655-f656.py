@@ -40,7 +40,7 @@ class WrapMetadata(Audit):
             original=self.obj('weak-original','.weak s2\n'+definition+'\n')
             main=self.obj('strong-original-reference','.globl _start\n_start: ret\n.data\n.quad s2\n')
             direct=self.obj('direct-wrapper-reference','.data\n.quad __wrap_s2\n')
-            for forced in [[],['-u','__wrap_s2']]:
+            for forced in [[],['-u','s2'],['-u','__wrap_s2']]:
                 for direct_reference in [False,True]:
                     objects=[original,main]+([direct] if direct_reference else [])
                     for order in [objects,list(reversed(objects))]:
@@ -51,6 +51,18 @@ class WrapMetadata(Audit):
                             if result.returncode:
                                 self.assertIn(b'__wrap_s2',result.stderr)
                         self.assertEqual(statuses[1],statuses[0],(absolute,forced,direct_reference))
+
+    def test_f655_explicit_wrapper_roots_keep_their_independent_demand(self):
+        original=self.obj('extern-weak-original','.weak s2\ns2: ret\n')
+        main=self.obj('extern-main','.globl _start\n_start: ret\n.data\n.quad s2\n')
+        script=self.root/'extern-wrapper.ld'
+        script.write_text('EXTERN(__wrap_s2)\n')
+        for flavor,flags in [('ld.lld',['-T',script]),('bald',['--require-defined=__wrap_s2'])]:
+            for order in [[original,main],[main,original]]:
+                for reference in [True,False]:
+                    result,_=self.link(flavor,order,['--wrap=s2',*flags],reference=reference)
+                    self.assertNotEqual(result.returncode,0)
+                    self.assertIn(b'__wrap_s2',result.stderr)
 
     def test_f655_same_file_strong_definition_still_demands_wrapper(self):
         original=self.obj('same-file-original','.globl s2,_start\ns2: ret\n_start: call s2\nret\n')
