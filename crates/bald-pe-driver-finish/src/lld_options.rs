@@ -2,21 +2,6 @@
 use anyhow::{Result, bail};
 use bald_args_pe::PeArgs;
 use bald_coff::CoffObject;
-/// `/DISCARD-SECTION`: drop every input section with one of these names.
-pub fn discard_sections(objects: &mut [CoffObject<'_>], names: &[String]) {
-    if names.is_empty() {
-        return;
-    }
-    for object in objects {
-        for index in 0..object.sections.len() {
-            let name = object.section_name_at(index);
-            if names.iter().any(|discard| discard.as_bytes() == name) {
-                object.discard_section(index);
-            }
-        }
-    }
-}
-
 /// `/FUNCTIONPADMIN`: the padding, given to every object compiled for hot
 /// patching (an S_COMPILE3 record with the HotPatch flag), as lld-link pads.
 pub fn function_padding(

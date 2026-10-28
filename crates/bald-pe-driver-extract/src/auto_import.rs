@@ -142,3 +142,57 @@ pub fn object(machine: u16, aliases: &[Alias]) -> Result<Vec<u8>> {
     out.extend_from_slice(&strings);
     Ok(out)
 }
+
+/// Replace a MinGW reference pointer with its imported data's IAT slot.
+pub fn refptr_aliases(objects: &mut [coff::CoffObject<'_>], names: &[Vec<u8>]) -> Vec<Alias> {
+    let imported: FxHashSet<_> = names.iter().map(Vec::as_slice).collect();
+    let mut aliases = Vec::new();
+    for object in objects {
+        let word = if object.header.machine == bald_coff_types::IMAGE_FILE_MACHINE_I386 {
+            4
+        } else {
+            8
+        };
+        for section in 0..object.sections.len() {
+            if object.sections[section].size_of_raw_data != word {
+                continue;
+            }
+            let mut relocs = object.relocs(section);
+            let Some(reloc) = relocs.next() else { continue };
+            if relocs.next().is_some() || reloc.virtual_address != 0 {
+                continue;
+            }
+            let Some(symbol) = object.symbols.get(reloc.symbol.index()) else {
+                continue;
+            };
+            let target = object.symbol_name(symbol);
+            if !imported.contains(target) {
+                continue;
+            }
+            let alias = [b".refptr.".as_slice(), target].concat();
+            let indirect = [b"__imp_".as_slice(), target].concat();
+            let matching: Vec<_> = object
+                .symbols
+                .iter()
+                .enumerate()
+                .filter(|(_, symbol)| {
+                    symbol.section_number == section as i32 + 1
+                        && symbol.storage_class == IMAGE_SYM_CLASS_EXTERNAL
+                        && object.symbol_name(symbol) == alias
+                })
+                .map(|(index, _)| index)
+                .collect();
+            if matching.is_empty() {
+                continue;
+            }
+            drop(relocs);
+            object.discard_section(section);
+            for index in matching {
+                object.symbols[index].section_number = 0;
+                object.symbols[index].value = 0;
+            }
+            aliases.push((alias, indirect));
+        }
+    }
+    aliases
+}

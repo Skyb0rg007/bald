@@ -29,11 +29,11 @@ class Policies(unittest.TestCase):
         self.assertNotIn(b'panicked at', r.stderr)
         return r
 
-    def obj(self, name, source, triple='x86_64-w64-windows-gnu'):
+    def obj(self, name, source, triple='x86_64-w64-windows-gnu', extra=()):
         path = self.root / (name + '.c')
         path.write_text(source)
         output = path.with_suffix('.o')
-        self.tool(['clang-18', '-target', triple, '-O1', '-c', path, '-o', output])
+        self.tool(['clang-18', '-target', triple, '-O1', *extra, '-c', path, '-o', output])
         return output
 
     def link(self, inputs, flags=(), reference=False, mode='i386pep', entry='mainCRTStartup', ok=True):
@@ -169,6 +169,82 @@ class Policies(unittest.TestCase):
         output=self.root/'msvc.exe'
         self.tool([tool,'/nodefaultlib','/entry:mainCRTStartup','/subsystem:console',*objects,*flags,'/out:'+str(output)],ok)
         return output
+
+    def test_f554_reference_pointers_use_import_slots(self):
+        for triple, mode in [('x86_64-w64-windows-gnu','i386pep'),('aarch64-w64-windows-gnu','arm64pe')]:
+            provider=self.obj('provider', '__declspec(dllexport) int fooD=7;__declspec(dllexport) int fooArr[8]={1,2,3};int DllMainCRTStartup(void){return 1;}',triple)
+            lib=self.root/'foo.lib'
+            self.link([provider],['--shared','--out-implib='+str(lib)],reference=True,mode=mode,entry='DllMainCRTStartup')
+            caller=self.obj('caller','extern int fooD;extern int fooArr[];int mainCRTStartup(void){return fooD+fooArr[2];}',triple)
+            for reference in [False,True]:
+                for msvc in [False,True]:
+                    output=self.mlink([caller,lib],['-lldmingw'],reference=reference) if msvc else self.link([caller,lib],mode=mode,reference=reference)
+                    image=Pe(output)
+                    self.assertEqual({name for _,name in image.imports().values()},{'fooD','fooArr'})
+                    self.assertEqual(image.directory(5)[1],0,'refptr needs no base relocation')
+
+    def test_f554_ineligible_reference_pointer_requires_runtime_relocator(self):
+        provider=self.obj('provider','__declspec(dllexport) int fooD=7;int DllMainCRTStartup(void){return 1;}')
+        lib=self.root/'foo.lib'
+        self.link([provider],['--shared','--out-implib='+str(lib)],reference=True,entry='DllMainCRTStartup')
+        asm=self.root/'bad.s'
+        asm.write_text('.text\n.globl mainCRTStartup\nmainCRTStartup: movq .refptr.fooD(%rip),%rax\nmovl (%rax),%eax\nret\n.section .rdata$.refptr.fooD,"dr"\n.globl .refptr.fooD\n.refptr.fooD: .quad fooD\n.quad 0\n')
+        self.tool(['clang-18','-target','x86_64-w64-windows-gnu','-c',asm,'-o',self.root/'bad.o'])
+        for reference in [False,True]:
+            self.link([self.root/'bad.o',lib],reference=reference,ok=False)
+
+    def test_f573_discarded_definitions_resolve_before_archive_extraction(self):
+        first=self.obj('discard', '#pragma section(".abc",read)\n__declspec(allocate(".abc")) const int ab=4;const int *volatile p=&ab;int mainCRTStartup(void){return *p;}','x86_64-windows-msvc')
+        replacement=self.obj('replacement','const int ab=77;','x86_64-windows-msvc')
+        lib=self.root/'replacement.lib'
+        self.tool(['llvm-ar-18','rcs',lib,replacement])
+        for reference in [False,True]:
+            output=self.mlink([first,lib],['/discard-section:.abc'],reference=reference)
+            self.assertIn(b'77',self.run_image(output))
+            self.assertNotIn(b'.abc',Pe(output).sections)
+            self.mlink([first],['/discard-section:.abc'],reference=reference,ok=False)
+        unused=self.obj('unused','#pragma section(".abc",read)\n__declspec(allocate(".abc")) const int unused=4;int mainCRTStartup(void){return 3;}','x86_64-windows-msvc')
+        for reference in [False,True]:
+            self.mlink([unused],['/discard-section:.abc'],reference=reference,ok=False)
+        # Archive members are rewritten by the same early input policy.
+        archive=self.root/'discard.lib'
+        self.tool(['llvm-ar-18','rcs',archive,first])
+        for reference in [False,True]:
+            self.mlink([archive,lib],['/discard-section:.abc'],reference=reference,ok=False)
+
+    def test_f574_dllimport_calls_use_native_wrapper(self):
+        definition=self.root/'msvcrt.def'
+        definition.write_text('LIBRARY msvcrt.dll\nEXPORTS\nabs\n')
+        lib=self.root/'msvcrt.lib'
+        self.tool([reference_lld('lld-link'),'/dll','/noentry','/nodefaultlib','/machine:x64','/def:'+str(definition),'/out:'+str(self.root/'msvcrt.dll'),'/implib:'+str(lib)])
+        for triple in ['x86_64-windows-msvc','x86_64-w64-windows-gnu']:
+            obj=self.obj('wrapped','__declspec(dllimport) int abs(int);int __real_abs(int);int __wrap_abs(int x){return __real_abs(x)+100;}int mainCRTStartup(void){return abs(-1);}',triple,extra=['-fno-builtin'])
+            for reference in [False,True]:
+                output=self.mlink([obj,lib],['/wrap:abs','/WX'],reference=reference)
+                self.assertIn(b'101',self.run_image(output))
+                self.assertEqual({name for _,name in Pe(output).imports().values()},{'abs'})
+                if triple.endswith('gnu'):
+                    output=self.link([obj,lib],['--wrap=abs'],reference=reference)
+                    self.assertIn(b'101',self.run_image(output))
+        plain=self.obj('plain','__declspec(dllimport) int abs(int);int mainCRTStartup(void){return abs(-1);}',extra=['-fno-builtin'])
+        for reference in [False,True]:
+            output=self.mlink([plain,lib],['/wrap:abs','/WX'],reference=reference)
+            self.assertIn(b'1',self.run_image(output))
+            self.assertEqual(Pe(output).directory(5)[1],0)
+
+    def test_f574_imported_wrapper_uses_its_import_slot(self):
+        definition=self.root/'wrapped.def'
+        definition.write_text('LIBRARY wrapped.dll\nEXPORTS\nabs\n__wrap_abs\n')
+        lib=self.root/'wrapped.lib'
+        self.tool([reference_lld('lld-link'),'/dll','/noentry','/nodefaultlib','/machine:x64','/def:'+str(definition),'/out:'+str(self.root/'wrapped.dll'),'/implib:'+str(lib)])
+        obj=self.obj('caller','__declspec(dllimport) int abs(int);int mainCRTStartup(void){return abs(-1);}',extra=['-fno-builtin'])
+        names=[]
+        for reference in [False,True]:
+            image=Pe(self.mlink([obj,lib],['/wrap:abs','/include:__wrap_abs','/WX'],reference=reference))
+            names.append({name for _,name in image.imports().values()})
+            self.assertEqual(image.directory(5)[1],0)
+        self.assertEqual(names[0],names[1])
+        self.assertEqual(names[0],{'__wrap_abs'})
 
     def test_f559_gnu_noinhibit_preserves_bfd_undefined_relocations(self):
         obj=self.obj('undefined','extern int missing;int *p=&missing;int mainCRTStartup(void){return 0;}')

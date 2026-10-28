@@ -439,10 +439,6 @@ pub fn load<'link>(
         })?;
     let eager_exports =
         bald_pe_auto_export::filter::eager_members(&paths, pe_args.lld_link || request.ld_lld);
-    // `--wrap`: every object's references are renamed before it is read:
-    // the inputs' here, archive members' as their archive is indexed.
-    // lld-link's `-wrap` also redirects references to an object's own
-    // definition, as lld redirects every reference at the symbol table.
     let wrapping: Option<&'link MemberRewrite<'link>> = (!wrap.is_empty()).then(|| {
         let renames = bald_pe_command_symbols::wrap_renames(wrap, i386);
         let definitions = (pe_args.lld_link || request.ld_lld)
@@ -463,15 +459,21 @@ pub fn load<'link>(
         };
         rewrite
     });
-    // lld-link's `/fat-lto-objects`: a fat object (clang's
-    let rewrite_member = if pe_args.fat_lto_objects {
+    let rewrite_member = if pe_args.fat_lto_objects || !pe_args.discard_sections.is_empty() {
+        let storage = input_context.storage();
+        let discard_sections = pe_args.discard_sections.clone();
+        let fat_lto = pe_args.fat_lto_objects;
         let rewrite: &'link MemberRewrite<'link> = unsafe {
-            input_context
-                .storage()
-                .retain_borrowed(move |data: &'link [u8]| {
-                    bald_pe_driver_lto::fat_lto_bitcode(data)
-                        .or_else(|| wrapping.and_then(|wrap| wrap(data)))
-                })
+            storage.retain_borrowed(move |data: &'link [u8]| {
+                let wrapped = wrapping.and_then(|wrap| wrap(data));
+                let data = wrapped.unwrap_or(data);
+                if fat_lto && let Some(bitcode) = bald_pe_driver_lto::fat_lto_bitcode(data) {
+                    return Some(bitcode);
+                }
+                bald_pe_command_symbols::discard::rewrite(data, &discard_sections)
+                    .map(|bytes| storage.retain(bytes).as_slice())
+                    .or(wrapped)
+            })
         };
         Some(rewrite)
     } else {
