@@ -1,4 +1,3 @@
-//! Output-section ordering, segment construction, and address placement.
 use anyhow::{Context, Result};
 use bald_address_domains::FileOffset;
 use bald_args_diagnostics::Diagnostics;
