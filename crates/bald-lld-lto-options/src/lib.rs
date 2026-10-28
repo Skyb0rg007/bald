@@ -91,7 +91,7 @@ pairs!(
     [
         ("--disable-verify", "disable-verify"),
         ("--lto-basic-block-address-map", "-basic-block-address-map"),
-        ("--lto-emit-asm", "emit-asm"),
+        ("--lto-emit-asm", "bald-lld-emit-asm"),
         ("--lto-emit-llvm", "emit-llvm"),
         ("--lto-cs-profile-generate", "cs-profile-generate"),
         ("--lto-debug-pass-manager", "debug-pass-manager"),

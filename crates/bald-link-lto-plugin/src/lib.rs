@@ -60,6 +60,19 @@ pub struct PluginSetup<'link> {
     pub gcc_wrapper: Option<GccLtoWrapper>,
 }
 
+/// Assembly-only links stop before the native linker even when no IR survived
+/// archive selection. This path never registers a compiler exit callback.
+pub fn finish_empty_assembly(arguments: &[String]) -> Result<()> {
+    if arguments.iter().any(|option| option == "bald-lld-emit-asm") {
+        anyhow::ensure!(
+            !bald_execution::embedded(),
+            "LTO assembly output requires LinkOptions::with_isolated_linker for embedded linking"
+        );
+        std::process::exit(0);
+    }
+    Ok(())
+}
+
 /// Configure and load the selected linker plugin, including the GCC wrapper
 /// environment that compiler drivers normally supply on our behalf. `None`
 /// when no plugin was named and every IR input also has machine code, or
@@ -179,7 +192,8 @@ pub fn load_plugin<'link>(
     if config.lld && !gcc {
         options.extend(["-function-sections".to_owned(), "-data-sections".to_owned()]);
     }
-    let index = if !gcc {
+    let output = direct_assembly_output(&mut options, raw, config.output, config.save_temps);
+    let mut index = if !gcc {
         bald_lto_index::Plan::take(
             &plugin_path,
             &mut options,
@@ -191,6 +205,12 @@ pub fn load_plugin<'link>(
         options.retain(|s| !s.starts_with("bald-thinlto-"));
         None
     };
+    let assembly_output = index
+        .as_mut()
+        .map(|plan| plan.prepare_assembly())
+        .transpose()?
+        .flatten();
+    let output = assembly_output.as_deref().unwrap_or(output.as_ref());
     let fd_policy = if gcc {
         InputFdPolicy::ReleaseAfterClaim
     } else {
@@ -199,7 +219,7 @@ pub fn load_plugin<'link>(
     let mut plugin = match LtoPlugin::load(
         &plugin_path,
         &options,
-        &config.output.display().to_string(),
+        &output.display().to_string(),
         config.kind.plugin_type(),
         fd_policy,
         wrap,
@@ -221,6 +241,39 @@ pub fn load_plugin<'link>(
         resolution_file,
         gcc_wrapper,
     }))
+}
+
+/// A regular single-task assembly link can retain LLVMgold's direct exit path.
+/// Other tasks need a host that can publish each module's distinct name.
+fn direct_assembly_output<'a>(
+    options: &mut Vec<String>,
+    raw: &[RawInput<'_>],
+    output: &'a Path,
+    save_temps: bool,
+) -> std::borrow::Cow<'a, Path> {
+    if options.iter().any(|option| option == "bald-lld-emit-asm")
+        && !save_temps
+        && !options.iter().any(|option| {
+            option.starts_with("thinlto-index-only")
+                || option == "bald-thinlto-emit-index-files"
+                || option
+                    .strip_prefix("lto-partitions=")
+                    .is_some_and(|count| count != "1")
+        })
+        && raw.iter().all(|input| match input {
+            RawInput::Lto(unit) => {
+                bald_llvm_irsymtab::bitstream::is_thin(unit.data).is_ok_and(|thin| !thin)
+            }
+            RawInput::Object(_) | RawInput::Member(_) | RawInput::Dso(_) => true,
+        })
+    {
+        options.retain(|option| option != "bald-lld-emit-asm" && !option.starts_with("obj-path="));
+        options.push("emit-asm".to_owned());
+        let mut assembly = output.as_os_str().to_owned();
+        assembly.push(".lto.s");
+        return std::borrow::Cow::Owned(assembly.into());
+    }
+    std::borrow::Cow::Borrowed(output)
 }
 
 pub struct BackendShape {

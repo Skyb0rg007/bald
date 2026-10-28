@@ -588,12 +588,14 @@ pub fn run<'link: 'options, 'options>(
         for setup in &mut plugins {
             setup.plugin.cleanup()?;
         }
+        bald_link_lto_plugin::finish_empty_assembly(options.plugin.arguments)?;
         return Ok(RunOutput::unchanged(raw, trace));
     }
     if reconstructed.is_none() {
         plugins = load_plugins(input_context, &raw, options.plugin, &plugin_wrap)?;
     }
     if plugins.is_empty() {
+        bald_link_lto_plugin::finish_empty_assembly(options.plugin.arguments)?;
         return Ok(RunOutput::unchanged(raw, trace));
     }
     if !options.symbols.extraction.ld_lld {
@@ -646,6 +648,7 @@ pub fn run<'link: 'options, 'options>(
         for setup in &mut plugins {
             setup.plugin.cleanup()?;
         }
+        bald_link_lto_plugin::finish_empty_assembly(options.plugin.arguments)?;
         return Ok(RunOutput::unchanged(kept, trace));
     }
 
@@ -714,11 +717,11 @@ pub fn run<'link: 'options, 'options>(
         if values.is_empty() {
             continue;
         }
-        if let Some(index) = &setup.index {
-            index.emit(&values)?;
-            if index.only {
-                std::process::exit(0);
-            }
+        if let Some(index) = &setup.index
+            && index.emit(&values)?
+            && index.only
+        {
+            std::process::exit(0);
         }
         let shape = BackendShape {
             claimed_units: values.len(),
@@ -732,6 +735,13 @@ pub fn run<'link: 'options, 'options>(
             shape,
             setup.gcc_wrapper.as_mut(),
         )?;
+        anyhow::ensure!(
+            !setup
+                .index
+                .as_ref()
+                .is_some_and(|index| index.direct_assembly_pending()),
+            "LLVM assembly backend returned without completing its assembly-only run"
+        );
         if setup.gcc {
             gcc_objects.extend(output.objects.iter().cloned());
         }

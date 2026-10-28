@@ -1,7 +1,9 @@
-//! Emit distributed ThinLTO indexes using LLVMgold in a separate process.
+//! Coordinate LLVMgold backends that end their hosting process.
 //!
 //! LLVMgold's index-only backend exits its host. Isolating that backend lets
 //! the normal link also emit indexes, using exactly the same resolutions.
+//! Assembly tasks use a status-aware completion hook on glibc; other hosts
+//! retain the isolated worker so each module gets its LLD output name.
 pub mod skipped;
 use anyhow::{Context, Result, bail, ensure};
 use bald_lto::{InputFdPolicy, LtoPlugin};
@@ -19,6 +21,9 @@ pub struct Plan<'link> {
     kind: c_int,
     wrap: Vec<String>,
     pub only: bool,
+    assembly: bool,
+    completion: std::cell::RefCell<Option<bald_lto_assembly::Registration>>,
+    staging: Option<tempfile::TempDir>,
     native: Option<(String, String)>,
     list: Option<PathBuf>,
     pub inputs: Vec<(usize, String, &'link [u8])>,
@@ -37,6 +42,7 @@ impl<'link> Plan<'link> {
         let only = options
             .iter()
             .any(|s| s == "thinlto-index-only" || s.starts_with("thinlto-index-only="));
+        let assembly = !only && options.iter().any(|s| s == "bald-lld-emit-asm");
         let list = options
             .iter()
             .rev()
@@ -54,18 +60,24 @@ impl<'link> Plan<'link> {
                 let (new, native) = rest.split_once(';')?;
                 (!native.is_empty()).then(|| (new.to_owned(), native.to_owned()))
             });
-        options.retain(|s| !s.starts_with("bald-thinlto-"));
-        if !emit && !only {
+        options.retain(|s| !s.starts_with("bald-thinlto-") && s != "bald-lld-emit-asm");
+        if !emit && !only && !assembly {
             return None;
         }
         // Keep existing index-only links on the plugin's direct exit path.
         // A separate host is needed only to rewrite a native-prefix file list
         // or to continue linking after the index backend exits.
-        if only && (native.is_none() || list.is_none()) {
+        if only && !assembly && (native.is_none() || list.is_none()) {
             return None;
         }
         let mut worker_options = options.clone();
-        if !only {
+        if assembly {
+            worker_options
+                .retain(|s| !s.starts_with("obj-path=") && !s.starts_with("thinlto-index-only"));
+            worker_options.push("emit-asm".to_owned());
+            options.retain(|s| !s.starts_with("obj-path="));
+            options.push("emit-asm".to_owned());
+        } else if !only {
             worker_options.push("thinlto-index-only".to_owned());
         }
         options.retain(|s| s != "thinlto-index-only" && !s.starts_with("thinlto-index-only="));
@@ -75,22 +87,53 @@ impl<'link> Plan<'link> {
             output: output.display().to_string(),
             kind,
             wrap: wrap.to_vec(),
-            only,
+            only: only || assembly,
+            assembly,
+            completion: Default::default(),
+            staging: None,
             native,
             list,
             inputs: Vec::new(),
         })
     }
 
-    pub fn emit(&self, resolutions: &[(usize, Vec<c_int>)]) -> Result<()> {
+    pub fn prepare_assembly(&mut self) -> Result<Option<PathBuf>> {
+        if !self.assembly || !bald_lto_assembly::STATUS_HOOK {
+            return Ok(None);
+        }
+        let directory = tempfile::Builder::new()
+            .prefix("bald-lto-assembly-")
+            .tempdir()?;
+        let output = directory.path().join("assembly");
+        self.staging = Some(directory);
+        Ok(Some(output))
+    }
+
+    /// False means a direct plugin finish now owns assembly publication.
+    pub fn emit(&self, resolutions: &[(usize, Vec<c_int>)]) -> Result<bool> {
+        if let Some(directory) = self.staging.as_ref().filter(|_| self.assembly) {
+            let publication = bald_lto_assembly::Publication {
+                directory: directory.path().to_owned(),
+                files: self.assembly_files(&directory.path().join("assembly"))?,
+            };
+            if let Some(completion) = bald_lto_assembly::register(publication)? {
+                *self.completion.borrow_mut() = Some(completion);
+                return Ok(false);
+            }
+        }
         let directory = tempfile::Builder::new()
             .prefix("bald-thin-index-")
             .tempdir()?;
         let path = directory.path().join("request");
+        let output = if self.assembly {
+            directory.path().join("assembly").display().to_string()
+        } else {
+            self.output.clone()
+        };
         let mut file = std::io::BufWriter::new(std::fs::File::create(&path)?);
         file.write_all(MAGIC)?;
         blob(&mut file, self.plugin.as_bytes())?;
-        blob(&mut file, self.output.as_bytes())?;
+        blob(&mut file, output.as_bytes())?;
         number(&mut file, self.kind as u64)?;
         strings(&mut file, &self.options)?;
         strings(&mut file, &self.wrap)?;
@@ -117,6 +160,9 @@ impl<'link> Plan<'link> {
             .status()
             .context("starting ThinLTO index backend")?;
         ensure!(status.success(), "ThinLTO index backend failed: {status}");
+        if self.assembly {
+            self.finish_assembly(&output)?;
+        }
         if let (Some((prefix, native)), Some(list)) = (&self.native, &self.list) {
             let text = std::fs::read_to_string(list)?;
             let mut out = String::new();
@@ -131,7 +177,49 @@ impl<'link> Plan<'link> {
             }
             std::fs::write(list, out)?;
         }
-        Ok(())
+        Ok(true)
+    }
+
+    pub fn direct_assembly_pending(&self) -> bool {
+        self.completion.borrow().is_some()
+    }
+
+    fn finish_assembly(&self, prefix: &str) -> Result<()> {
+        bald_lto_assembly::Publication {
+            directory: PathBuf::new(),
+            files: self.assembly_files(Path::new(prefix))?,
+        }
+        .publish()
+    }
+
+    fn assembly_files(&self, prefix: &Path) -> Result<Vec<(PathBuf, PathBuf)>> {
+        let partitions = self
+            .options
+            .iter()
+            .rev()
+            .find_map(|option| option.strip_prefix("lto-partitions="))
+            .map_or(Ok(1), str::parse::<u32>)?;
+        let mut files = Vec::new();
+        let mut task_file = |task: u32, module: &Path| {
+            let mut source = prefix.as_os_str().to_owned();
+            if task != 0 {
+                source.push(task.to_string());
+            }
+            let target =
+                bald_llvm_lto_types::temporary_path(Path::new(&self.output), module, task, "s");
+            files.push((PathBuf::from(source), target));
+        };
+        for task in 0..partitions {
+            task_file(task, Path::new("ld-temp.o"));
+        }
+        let mut task = partitions;
+        for (_, name, bytes) in &self.inputs {
+            if bald_llvm_irsymtab::bitstream::is_thin(bytes)? {
+                task_file(task, Path::new(name));
+                task += 1;
+            }
+        }
+        Ok(files)
     }
 }
 

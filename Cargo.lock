@@ -6057,6 +6057,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-lto-assembly"
+version = "1.0.0"
+dependencies = [
+ "anyhow",
+ "libc",
+ "tempfile",
+]
+
+[[package]]
 name = "bald-lto-build"
 version = "1.0.0"
 dependencies = [
@@ -6112,7 +6121,10 @@ name = "bald-lto-index"
 version = "1.0.0"
 dependencies = [
  "anyhow",
+ "bald-llvm-irsymtab",
+ "bald-llvm-lto-types",
  "bald-lto",
+ "bald-lto-assembly",
  "tempfile",
 ]
 
