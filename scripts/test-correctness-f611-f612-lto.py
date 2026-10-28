@@ -131,6 +131,5 @@ class Macho(Audit):
                 list(self.both(arch,[entry,native,classes],['-ObjC'],success=False))
 
 if __name__=='__main__':
-    Elf.binary=Path(sys.argv.pop(1)).resolve()
-    Macho.binary=Path(sys.argv.pop(1)).resolve()
+    Elf.binary=Macho.binary=Path(sys.argv.pop(1)).resolve()
     unittest.main()
