@@ -30,8 +30,11 @@ pub fn prime(
         .type_observations
         .get_or_init(|| {
             let mut observations = rustc_hash::FxHashSet::default();
+            let mut names = FxHashMap::default();
             for assign in script.effective_assignments() {
-                if needed(&assign.expr) && potential(&assign.expr, script, files, resolution) {
+                if needed(&assign.expr)
+                    && potential(&assign.expr, script, files, resolution, &mut names)
+                {
                     observations.insert(assign.id);
                 }
             }
@@ -41,15 +44,16 @@ pub fn prime(
 }
 
 #[expect(clippy::wildcard_enum_match_arm)]
-fn potential(
-    expression: &Expr,
+fn potential<'e>(
+    expression: &'e Expr,
     script: &bald_script_sections::Sections,
     files: &[bald_input_types::FileRef<'_>],
     resolution: &bald_resolve_types::Resolution<'_>,
+    names: &mut FxHashMap<&'e [u8], bool>,
 ) -> bool {
     use bald_resolve_types::Definition;
     match expression {
-        Expr::Sym(name) => {
+        Expr::Sym(name) => *names.entry(name.as_bytes()).or_insert_with(|| {
             resolution
                 .lookup(name.as_bytes())
                 .is_some_and(|global| match global.def {
@@ -66,16 +70,17 @@ fn potential(
                     | Definition::DeferredUndef
                     | Definition::DiscardedCommon { .. } => false,
                 })
-        }
+        }),
         Expr::Cond(_, yes, no) => {
-            potential(yes, script, files, resolution) || potential(no, script, files, resolution)
+            potential(yes, script, files, resolution, names)
+                || potential(no, script, files, resolution, names)
         }
         Expr::SegmentStart(name, fallback) => {
             script.overrides().segment(name).is_none()
-                && potential(fallback, script, files, resolution)
+                && potential(fallback, script, files, resolution, names)
         }
         Expr::Absolute(inner) | Expr::Align(Some(inner), _) => {
-            potential(inner, script, files, resolution)
+            potential(inner, script, files, resolution, names)
         }
         _ => false,
     }
