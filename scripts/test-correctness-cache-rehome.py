@@ -1,6 +1,11 @@
 #!/usr/bin/env python3
 """A retained cache must revalidate its current namespace after being moved."""
 import argparse
+import hashlib
+import json
+import struct
+import sys
+import time
 from pathlib import Path
 import shutil
 import subprocess
@@ -10,8 +15,10 @@ from bench_env import controlled_environment
 
 parser=argparse.ArgumentParser(description=__doc__)
 parser.add_argument('--bin-dir',type=Path,required=True)
+parser.add_argument('--report',type=Path)
 options,remaining=parser.parse_known_args()
 BIN=options.bin_dir.resolve()
+WITNESSES=[]
 
 
 class RehomedNamespace(unittest.TestCase):
@@ -36,7 +43,8 @@ class RehomedNamespace(unittest.TestCase):
             alias=inputs/'alias.o';alias.symlink_to(victim.name)
             input_arguments=[alias]
             # Exercise the >=64 input-snapshot shortcut as well as full opens.
-            padding=root/('padding.c' if backend=='wasm' else 'padding.s');padding.write_text('')
+            padding=root/('padding.c' if backend=='wasm' else 'padding.s')
+            padding.write_text('' if backend=='wasm' else '.weak __cache_padding\n.data\n__cache_padding:\n.space 8192\n')
             empty=inputs/'empty.o'
             result=subprocess.run(list(map(str,['clang',*(['--target=wasm32-unknown-unknown'] if backend=='wasm' else []),'-c',padding,'-o',empty])),capture_output=True,timeout=30)
             self.assertEqual(result.returncode,0,result.stderr)
@@ -55,15 +63,27 @@ class RehomedNamespace(unittest.TestCase):
                  *(['--no-entry','--export=entry'] if backend=='wasm' else []),
                  *(['--chroot='+str(root)] if chroot else []),
                  *input_arguments,'-o','out']
+        witness={'backend':backend,'universal':universal,'storage':storage,'chroot':chroot,'valid_rehome':valid_rehome,'command':list(map(str,command)),'complete':False}
+        WITNESSES.append(witness)
         previous=inputs/'state'
         if storage=='parent':
             safe=root/'safe';safe.mkdir()
             location=root/'cache-location';location.symlink_to(safe,target_is_directory=True)
             previous=Path('cache-location/state')
+        if storage in ['alias','parent']:time.sleep(.05) # Expire the 25ms racy-file interval before recording snapshots.
         for phase in ['prime','null']:
             result=self.run_link(command,previous,root)
             self.assertEqual(result.returncode,0,result.stderr)
             if phase=='null':self.assertIn(b'null-link:',result.stderr)
+        if storage in ['alias','parent'] and backend=='elf':
+            cache_file=previous if previous.is_absolute() else root/previous
+            header=cache_file.read_bytes();self.assertEqual(header[:8],b'BALDHCE\0')
+            entries=struct.unpack_from('<Q',header,16)[0]
+            self.assertGreaterEqual(entries,64,'fixture must reach the cache INDEX threshold')
+            snapshot=Path(str(cache_file)+'.inputs');self.assertTrue(snapshot.is_file(),'fixture must publish a snapshot pool')
+            image=snapshot.read_bytes();self.assertEqual(image[:8],b'BISNAP\0\x02')
+            self.assertIn(victim.read_bytes(),image,'the guarded symlink target must be a snapshot candidate')
+            witness.update(index_entries=entries,snapshot_bytes=len(image),snapshot_sha256=hashlib.sha256(image).hexdigest(),snapshot_eligible=True)
         frozen_output=(root/'out').read_bytes()
         # Fresh and retained output use the same incremental geometry.
         (root/'fresh').mkdir()
@@ -110,6 +130,7 @@ class RehomedNamespace(unittest.TestCase):
         recovered=self.run_link(command,previous,root)
         self.assertEqual(recovered.returncode,0,recovered.stderr)
         self.assertEqual((root/'out').read_bytes(),frozen_output)
+        witness['complete']=True
 
     def test_rehomed_caches_recheck_unchanged_elf_and_wasm_inputs(self):
         with tempfile.TemporaryDirectory(prefix='bald-cache-rehome-') as directory:
@@ -147,4 +168,8 @@ class RehomedNamespace(unittest.TestCase):
                     self.check_case(Path(directory)/str(universal),'elf',universal,True)
 
 
-if __name__=='__main__':unittest.main(argv=[__file__,*remaining])
+if __name__=='__main__':
+    result=unittest.main(argv=[__file__,*remaining],exit=False).result
+    if options.report:
+        options.report.write_text(json.dumps({'methods':result.testsRun,'subcases':len(WITNESSES),'successful':result.wasSuccessful(),'witnesses':WITNESSES},indent=2)+'\n')
+    sys.exit(not result.wasSuccessful())
