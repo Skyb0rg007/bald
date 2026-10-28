@@ -108,6 +108,35 @@ impl DynamicLibrary {
         })
     }
 
+    /// Retain an already loaded image without loading a new compiler runtime.
+    pub fn loaded(path: &Path) -> Option<Self> {
+        #[cfg(unix)]
+        let handle = {
+            let path = CString::new(path.as_os_str().as_encoded_bytes()).ok()?;
+            // SAFETY: RTLD_NOLOAD acquires a reference only to an existing image.
+            unsafe { libc::dlopen(path.as_ptr(), libc::RTLD_NOW | libc::RTLD_NOLOAD) }
+        };
+        #[cfg(windows)]
+        let handle = {
+            use std::os::windows::ffi::OsStrExt;
+            let path: Vec<u16> = path.as_os_str().encode_wide().chain(Some(0)).collect();
+            let mut handle = std::ptr::null_mut();
+            // SAFETY: a terminated name is live; flags 0 retains the found image.
+            if unsafe {
+                windows_sys::Win32::System::LibraryLoader::GetModuleHandleExW(
+                    0,
+                    path.as_ptr(),
+                    &mut handle,
+                )
+            } == 0
+            {
+                return None;
+            }
+            handle
+        };
+        NonNull::new(handle).map(Self)
+    }
+
     /// Caller must use the exported function's exact C ABI and retain this owner.
     /// # Safety
     /// name must point to a valid NUL-terminated symbol name. The returned

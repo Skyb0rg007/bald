@@ -114,6 +114,57 @@ class LtoCases(unittest.TestCase):
             if native.stat().st_size:
                 self.assertNotIn(b' unused', self.tool(['nm', native]).stdout)
 
+    def test_f513_runtime_libcalls_extract_only_ir_providers(self):
+        main = self.obj('loop', 'char buf[1000]; __attribute__((noinline)) void clear(char*p,int n){for(int i=0;i<n;i++)p[i]=0;} int unrelated(void){return 3;} void _start(void){clear(buf,1000); long code=buf[0]||buf[999]||unrelated()!=3; __asm__ volatile("syscall"::"a"(60L),"D"(code):"rcx","r11","memory"); __builtin_unreachable();}', 'x86_64-linux-gnu', ['-flto'])
+        provider = self.obj('memset', 'typedef __SIZE_TYPE__ size_t; void *memset(void*d,int c,size_t n){char*p=d;for(size_t i=0;i<n;i++)p[i]=c;return d;}', 'x86_64-linux-gnu', ['-flto', '-fno-builtin'])
+        unused = self.obj('unrelated', 'int unrelated(void){return 9;} void __gnu_f2h_ieee(void){}', 'x86_64-linux-gnu', ['-flto'])
+        library = self.root / 'runtime.a'
+        self.tool(['ar', 'rcs', library, provider, unused])
+        copied = self.root / 'llvm-18/lib/LLVMgold.so'
+        copied.parent.mkdir(parents=True)
+        copied.write_bytes(Path(PLUGIN).read_bytes())
+        binary = self.root / 'bin'
+        binary.mkdir()
+        wrapper = binary / 'clang'
+        wrapper.write_text('#!/bin/sh\nif [ "$1" = "-print-file-name=LLVMgold.so" ]; then echo ' + str(copied) + '; else exec clang-18 "$@"; fi\n')
+        wrapper.chmod(0o755)
+        base_path = self.env['PATH']
+        for plugin in [PLUGIN, copied]:
+            self.env['PATH'] = str(binary) + os.pathsep + base_path if plugin == copied else base_path
+            for lazy in [[library], ['--start-lib', provider, unused, '--end-lib']]:
+                for reference in [False, True]:
+                    tool = reference_lld('ld.lld') if reference else self.root / 'ld.lld'
+                    output = self.root / 'runtime.out'
+                    self.tool([tool, *([] if reference else ['-plugin', plugin]), main, *lazy, '-o', output])
+                    self.assertEqual(self.tool([output], success=None).returncode, 0)
+        self.tool(['llvm-dis-18', main, '-o', self.root / 'opaque.ll'])
+        self.tool(['llvm-as-18', self.root / 'opaque.ll', '-o', self.root / 'opaque.bc'])
+        for reference in [False, True]:
+            tool = reference_lld('ld.lld') if reference else self.root / 'ld.lld'
+            output = self.root / 'opaque.out'
+            self.tool([tool, self.root / 'opaque.bc', library, '-o', output])
+            self.assertEqual(self.tool([output], success=None).returncode, 0)
+        divide = self.obj('divide', 'typedef unsigned __int128 U; volatile U a=100,b=7; U q(void){return a/b;} void _start(void){long code=q()!=14; __asm__ volatile("syscall"::"a"(60L),"D"(code):"rcx","r11","memory");__builtin_unreachable();}', 'x86_64-linux-gnu', ['-flto'])
+        implementation = self.obj('udiv', 'typedef unsigned __int128 U; U __udivti3(U a,U b){U q=0; while(a>=b){a-=b;q++;}return q;}', 'x86_64-linux-gnu', ['-flto', '-fno-builtin'])
+        for reference in [False, True]:
+            tool = reference_lld('ld.lld') if reference else self.root / 'ld.lld'
+            output = self.root / 'divide.out'
+            self.tool([tool, *([] if reference else ['-plugin', copied]), divide, '--start-lib', implementation, '--end-lib', '-o', output])
+            self.assertEqual(self.tool([output], success=None).returncode, 0)
+
+    def test_f513_unused_runtime_ir_is_selected_before_codegen(self):
+        main = self.obj('runtime-root', 'void _start(void){} int duplicate(void){return 1;}', 'x86_64-linux-gnu', ['-flto'])
+        provider = self.obj('runtime-provider', 'void *memset(void*p,int c,__SIZE_TYPE__ n){return p;} int duplicate(void){return 2;}', 'x86_64-linux-gnu', ['-flto', '-fno-builtin'])
+        unrelated = self.obj('runtime-control', 'int duplicate(void){return 3;} void foreign_abi(void){}', 'x86_64-linux-gnu', ['-flto'])
+        native = self.obj('runtime-native', 'void *memset(void*p,int c,__SIZE_TYPE__ n){return p;} int duplicate(void){return 2;}', 'x86_64-linux-gnu', ['-fno-builtin'])
+        for reference in [False, True]:
+            tool = reference_lld('ld.lld') if reference else self.root / 'ld.lld'
+            common = [tool, *([] if reference else ['-plugin', PLUGIN]), main, '--start-lib']
+            # No IR call can trigger post-codegen extraction; the runtime root
+            # itself must expose the duplicate before compiling either module.
+            self.tool([*common, provider, '--end-lib', '-o', self.root / 'unused-runtime'], success=False)
+            self.tool([*common, unrelated, native, '--end-lib', '-o', self.root / 'unused-control'])
+
     def test_f514_pie_absolute_references_are_not_dso_local(self):
         ir = self.obj('address', 'extern char foo[]; void _start(void){ long code=(unsigned long)foo==0x1000?0:1; __asm__ volatile("syscall"::"a"(60L),"D"(code):"rcx","r11","memory"); __builtin_unreachable(); }', 'x86_64-linux-gnu', ['-flto', '-fPIE', '-ffreestanding'])
         absolute = self.root / 'absolute.s'

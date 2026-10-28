@@ -5603,9 +5603,14 @@ dependencies = [
  "bald-input-load",
  "bald-input-scan",
  "bald-input-types",
+ "bald-llvm-irsymtab",
  "bald-lto",
  "bald-lto-abi",
  "bald-lto-index",
+ "bald-lto-runtime-symbols",
+ "bald-resolve-extract",
+ "bald-script-name",
+ "rustc-hash",
  "tempfile",
 ]
 
