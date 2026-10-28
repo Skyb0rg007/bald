@@ -242,7 +242,6 @@ pub struct EhLayout<'a, 'link> {
     /// A PIE or a shared library.
     pub pic: bool,
 }
-
 impl<'a, 'link> EhLayout<'a, 'link> {
     pub fn new(layout: &'a Layout<'link>, resolution: &'a Resolution<'link>) -> Self {
         Self {
@@ -399,6 +398,7 @@ fn write_run<const BE: bool, const CLEAR_GAPS: bool, const REPLAY: bool>(
     // A section's records are consecutive: sort its relocations (rarely
     // needed) once for all of them.
     let mut section_relas: Option<(InputSectionId, SectionRelocations<'_>)> = None;
+    let mut input_bytes = &[][..];
     let mut next_rela = 0;
     let mut previous_rela_end = None;
     let mut last_kind = (0, None);
@@ -417,13 +417,14 @@ fn write_run<const BE: bool, const CLEAR_GAPS: bool, const REPLAY: bool>(
             } else {
                 SectionRelocations::Borrowed(obj.relas_for(shndx)?)
             };
+            input_bytes = obj.section_bytes(shndx)?;
             section_relas = Some((frag.section, relas));
             previous_rela_end = None;
         }
         let relas = section_relas
             .as_ref()
             .map_or_else(Relocations::default, |(_, relas)| relas.view());
-        let bytes = bald_eh_frame::frag_bytes(files, frag)?;
+        let bytes = &input_bytes[frag.in_off as usize..(frag.in_off + frag.len) as usize];
         let dst_off = if REPLAY {
             0
         } else {
@@ -973,7 +974,6 @@ pub fn write_eh_frame<'link>(
     }
     Ok(())
 }
-
 #[cfg(test)]
 mod tests {
     use super::*;
