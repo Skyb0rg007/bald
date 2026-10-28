@@ -56,7 +56,6 @@ enum EhReloc {
     /// riscv read-modify-write of `w` bytes (Set6/Sub6 use the low 6 bits of 1).
     Rv(RvKind, usize),
 }
-
 impl EhReloc {
     /// An absolute address, which a PIC image would have to relocate.
     fn absolute(self) -> bool {
@@ -286,9 +285,8 @@ impl<'a, 'link> EhLayout<'a, 'link> {
         value: u64,
         addend: i64,
     ) -> Result<(u64, i64)> {
-        // The assigned value already answers S+0. This is the usual FDE
-        // label reference, and needs no further symbol or placement loads.
-        if addend == 0 {
+        // Assigned values answer S+0 and every linear S+A without further input loads.
+        if addend == 0 || (self.deletions.is_empty() && self.merge.is_empty()) {
             return Ok((value, addend));
         }
         let symbol = &obj.symbols[si];
@@ -321,7 +319,6 @@ struct FragContext<'a, 'b, 'link> {
     osec: &'a OutputSection,
     recording: bool,
 }
-
 #[derive(Default)]
 struct WrittenRun {
     fdes: Vec<(u64, u64)>,
@@ -404,6 +401,7 @@ fn write_run<const BE: bool, const CLEAR_GAPS: bool, const REPLAY: bool>(
     let mut section_relas: Option<(InputSectionId, SectionRelocations<'_>)> = None;
     let mut next_rela = 0;
     let mut previous_rela_end = None;
+    let mut last_kind = (0, None);
     for frag in frags {
         if REPLAY && !matches!(frag.kind, FragKind::Fde { .. }) {
             continue;
@@ -471,13 +469,15 @@ fn write_run<const BE: bool, const CLEAR_GAPS: bool, const REPLAY: bool>(
             // A relocatable link neutralizes references from discarded
             // COMDAT copies with type zero, NONE on every supported ELF
             // architecture; skip it before classification and symbol indexing.
-            if rela.rtype() == 0 {
+            let rtype = rela.rtype();
+            if rtype == 0 {
                 continue;
             }
-            // .eh_frame carries the same handful of pointer relocations on every
-            // target, but with per-arch type numbers (and the same number means
-            // different things across arches), so classify by (arch, type).
-            let Some(mut kind) = eh_reloc_kind(layout.arch, rela.rtype()) else {
+            // Cache raw classification only: later GNU PIC conversion is fragment-specific.
+            if last_kind.0 != rtype {
+                last_kind = (rtype, eh_reloc_kind(layout.arch, rtype));
+            }
+            let Some(mut kind) = last_kind.1 else {
                 return Err(bald_error::unsupported(format!(
                     "{}: unsupported relocation {} in .eh_frame",
                     obj.name,
