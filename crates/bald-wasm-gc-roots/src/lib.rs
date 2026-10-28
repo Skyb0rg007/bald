@@ -82,9 +82,18 @@ pub fn prepare<'ctx, 'a>(input: LiveInputs<'ctx, 'a>) -> Result<Prepared<'ctx, '
     .map(str::to_owned)
     .collect();
     if opts.pic() {
-        for name in ["__heap_base", "__heap_end", "__stack_low", "__stack_high"] {
+        for name in [
+            "__heap_base",
+            "__heap_end",
+            "__stack_low",
+            "__stack_high",
+            "__global_base",
+        ] {
             linker_names.remove(name);
         }
+    }
+    if opts.shared {
+        linker_names.remove("__data_end");
     }
     // Current wasm-ld bounds the read-only data outside shared libraries.
     if !opts.shared {

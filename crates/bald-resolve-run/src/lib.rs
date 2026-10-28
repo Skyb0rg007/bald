@@ -496,6 +496,7 @@ fn classify_undefined<'link>(
             && (matches!(global.name, b"__tls_get_addr" | b"___tls_get_addr")
                 || (global.name == b"__tls_get_offset" && arch == Some(Arch::S390x)))
             && !inputs.shared
+            && !weak_ref
             // LLD settles it to zero, as any other, when undefined symbols are waived.
             && !(inputs.symbols.ld_lld && (inputs.undef_action != UndefAction::Fail
                 || matches!(inputs.unresolved, Unresolved::IgnoreAll | Unresolved::IgnoreInObjectFiles)))

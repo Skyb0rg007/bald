@@ -1,10 +1,8 @@
 //! Parallel input-section classification and packing.
-
 use anyhow::{Context, Result, bail};
 use bald_layout_bin_chunks::ChunkId;
 use rayon::prelude::*;
 use rustc_hash::FxHashMap;
-
 use bald_arithmetic::checked_align_up_pow2 as align_up;
 use bald_elf_types::{
     SHF_ALLOC, SHF_EXECINSTR, SHF_LINK_ORDER, SHF_MERGE, SHF_TLS, SHF_WRITE, SHT_NOBITS,
@@ -22,7 +20,6 @@ use bald_layout_types::LinkWarning;
 use bald_merge_eligibility::is_mergeable;
 use bald_parallel_write::{assume_init_prefix, prefetch_ahead, prefetch_read};
 use bald_script_sections::Place;
-
 use bald_layout_bin_chunks::lookup::ChunkLookup;
 use bald_layout_bin_chunks::{Chunk, Chunks, PackedClass, SecClass};
 
@@ -899,6 +896,9 @@ fn pack_section<'link>(
     };
     let c = &mut chunks.as_mut_slice()[ci];
     c.wx |= shdr.sh_flags & (SHF_ALLOC | SHF_WRITE | SHF_EXECINSTR | SHF_TLS);
+    if obj.e_machine == bald_elf_types::EM_X86_64 {
+        c.wx |= shdr.sh_flags & 0x1000_0000;
+    }
     if c.sh_type == SHT_NOBITS && shdr.sh_type != SHT_NOBITS {
         c.sh_type = shdr.sh_type;
     }
