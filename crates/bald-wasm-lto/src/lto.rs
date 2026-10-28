@@ -505,6 +505,15 @@ impl<'a> Lto<'a> {
                     }
                 }
             }
+            let identifiers: Vec<_> = self
+                .names
+                .iter()
+                .map(|name| bald_input_archive::lto_module_name(name, false))
+                .collect();
+            let skipped: Vec<_> = skipped
+                .iter()
+                .map(|name| bald_input_archive::lto_module_name(name, false).into_owned())
+                .collect();
             let mut worker_modules = Vec::new();
             for (i, (bytes, metadata)) in self.inputs.iter().enumerate() {
                 use bald_llvm_lto_types::Resolutions;
@@ -592,7 +601,7 @@ impl<'a> Lto<'a> {
                     resolutions.insert(name, bits);
                 }
                 worker_modules.push(bald_llvm_lto_types::Module {
-                    identifier: &self.names[i],
+                    identifier: &identifiers[i],
                     bytes,
                     resolutions,
                 });
@@ -602,7 +611,7 @@ impl<'a> Lto<'a> {
                 bald_llvm_lto_adapter::adapter::Request {
                     options: &adapter,
                     modules: &worker_modules,
-                    skipped,
+                    skipped: &skipped,
                     output: &opts.output,
                     optimize: opts.lto_optimization.unwrap_or(2),
                     threads: worker_threads(opts, pool_width),

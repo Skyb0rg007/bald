@@ -402,6 +402,10 @@ pub fn load_plugins<'link>(
 /// Backend files must never acquire a directory inside the member parentheses.
 /// Original names remain on the units for provenance and archive exclusions.
 pub fn module_name(name: &str, archive_name_len: u32) -> std::borrow::Cow<'_, str> {
+    let public = bald_input_archive::lto_module_name(name, false);
+    if matches!(public, std::borrow::Cow::Owned(_)) {
+        return public;
+    }
     let prefix = archive_name_len as usize;
     if prefix == 0 {
         return std::borrow::Cow::Borrowed(name);

@@ -143,7 +143,8 @@ fn select_archive_ir<'link>(
         } else if bald_lto_index::skipped::enabled(index_options)
             && let RawInput::Lto(unit) = unit
         {
-            bald_lto_index::skipped::emit(unit.name, index_options)?;
+            let name = module_name(unit.name, unit.archive_name_len);
+            bald_lto_index::skipped::emit(&name, index_options)?;
         }
     }
     Ok((kept, Some(kept_selection)))

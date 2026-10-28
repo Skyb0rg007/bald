@@ -72,7 +72,7 @@ class Arguments(unittest.TestCase):
 
     def link(self,flavor,objects,flags=(),*,reference=False,label='out',cache=False):
         binary=(getattr(self,'gnu','/usr/bin/ld') if flavor=='ld' else ARGS.reference_dir/flavor) if reference else self.drivers/flavor
-        control=(getattr(self,'gnu_flags',[]) if flavor=='ld' else []) if reference else ['--no-fork','--threads=1','--stats']
+        control=(getattr(self,'gnu_flags',[]) if flavor=='ld' else []) if reference else [*([] if flavor=='wasm-ld' else ['--no-fork']),'--threads=1','--stats']
         if cache and not reference:control+=['--incremental','--spare-program-headers=4']
         output=self.root/label
         result=self.tool([binary,*control,*flags,*objects,'-o',output],cache=cache)
@@ -123,6 +123,72 @@ class Arguments(unittest.TestCase):
             self.assertIsNotNone(name,line)
             result.setdefault(name,[]).append(Path(line[50:].strip()).name)
         return result
+
+    def archive_member_offsets(self,archive):
+        data=archive.read_bytes();self.assertEqual(data[:8],b'!<arch>\n')
+        at=8;long_names=b'';rows=[]
+        while at<len(data):
+            header=data[at:at+60];self.assertEqual(header[58:60],b'`\n')
+            size=int(header[48:58]);name=header[:16].rstrip();body=data[at+60:at+60+size]
+            if name==b'//':long_names=body
+            elif name.startswith(b'#1/'):
+                length=int(name[3:]);label=body[:length].rstrip(b'\0')
+                if not label.startswith(b'__.SYMDEF'):rows.append((label.decode(),at))
+            elif name.startswith(b'/') and name[1:].isdigit():
+                offset=int(name[1:]);label=long_names[offset:].split(b'/\n',1)[0]
+                rows.append((label.decode(),at))
+            elif name not in [b'/',b'/SYM64/']:
+                rows.append((name.rstrip(b'/').decode(),at))
+            at=(at+60+size+1)&~1
+        self.assertEqual(at,len(data));return rows
+
+    def test_f609_thinlto_archive_identifiers_and_skipped_companions(self):
+        for port,target in [('ld.lld','x86_64-linux-gnu'),('ld64.lld','arm64-apple-macos11'),('wasm-ld','wasm32-unknown-unknown')]:
+            with self.subTest(port=port):
+                folder=self.root/port;folder.mkdir()
+                objects=[]
+                for name,source in [('a','extern int b(void);int a(void){return b()+1;}'),('b','int b(void){return 6;}'),('unused','int unused(void){return 99;}')]:
+                    path=folder/(name+'.c');path.write_text(source)
+                    obj=path.with_suffix('.o')
+                    result=self.tool(['clang','--target='+target,'-O2','-flto=thin','-c',path,'-o',obj])
+                    self.assertEqual(result.returncode,0,result.stderr);objects.append(obj)
+                archive=folder/'libmembers.a'
+                self.assertEqual(self.tool(['llvm-ar','rcs',archive,*objects[1:]]).returncode,0)
+                offsets=dict(self.archive_member_offsets(archive))
+                def identifier(member):
+                    return str(archive)+('('+member+')'+str(offsets[member]) if port=='ld64.lld' else '('+member+' at '+str(offsets[member])+')')
+                if port=='ld64.lld':
+                    stub=folder/'system.tbd'
+                    stub.write_text('--- !tapi-tbd\ntbd-version: 4\ntargets: [ arm64-macos ]\ninstall-name: /usr/lib/libSystem.B.dylib\n...\n')
+                    base=['-arch','arm64','-platform_version','macos','11','11','-dylib','-u','_b',stub]
+                elif port=='wasm-ld':base=['--no-entry','--export=a']
+                else:base=['-e','a']
+                for archive_first in [False,True]:
+                    inputs=[archive,objects[0]] if archive_first else [objects[0],archive]
+                    expected=None
+                    for reference in [True,False]:
+                        for path in [*folder.glob('*.thinlto.bc'),*folder.glob('*.imports')]:path.unlink()
+                        index=folder/'index.txt'
+                        if index.exists():index.unlink()
+                        flags=[*base,'--thinlto-index-only='+str(index),'--thinlto-emit-imports-files']
+                        if not reference and port!='ld.lld':flags+=['--lto-library=/usr/lib/llvm-18/lib/libLTO.so']
+                        out=self.good(port,inputs,flags,reference=reference,label=str(folder/'out'))
+                        self.assertFalse(out.exists())
+                        lines=index.read_text().splitlines()
+                        self.assertEqual(set(lines),{str(objects[0]),identifier('b.o')})
+                        if port=='ld64.lld' and archive_first:self.assertEqual(lines[0],identifier('b.o'))
+                        files=sorted(path.name for path in [*folder.glob('*.thinlto.bc'),*folder.glob('*.imports')])
+                        self.assertIn(Path(identifier('b.o')+'.thinlto.bc').name,files)
+                        if port=='ld.lld':
+                            skipped=Path(identifier('unused.o')+'.thinlto.bc')
+                            self.assertTrue(skipped.exists())
+                            self.assertEqual(Path(identifier('unused.o')+'.imports').read_bytes(),b'')
+                            dump=self.tool(['llvm-bcanalyzer','-dump',skipped])
+                            self.assertEqual(dump.returncode,0,dump.stderr)
+                            self.assertRegex(dump.stdout.decode(),r'FLAGS[^\n]*op0=2')
+                        facts=(lines,files)
+                        if reference:expected=facts
+                        else:self.assertEqual(facts,expected)
 
     def test_f611_version_names_survive_lto_internalization(self):
         start=self.obj('version_start','.globl _start\n_start:call a3;mov %eax,%edi;mov $60,%eax;syscall\n.section .note.GNU-stack,"",@progbits\n')

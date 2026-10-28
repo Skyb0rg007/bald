@@ -9,6 +9,7 @@ edition.workspace = true
 
 [dependencies]
 bald-resolve-extract-types = { path = "../bald-resolve-extract-types" }
+bald-input-archive = { path = "../bald-input-archive" }
 bald-lto-runtime-symbols = { path = "../bald-lto-runtime-symbols" }
 rustc-hash.workspace = true
 bald-script-name = { path = "../bald-script-name" }

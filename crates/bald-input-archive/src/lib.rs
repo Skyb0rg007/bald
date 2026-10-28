@@ -293,6 +293,13 @@ fn parse_archive_impl<'link, const UNIQUE_NAMES: bool>(
                 .storage()
                 .note_native_name(name, bytes, archive_bytes.len());
         }
+        if !UNIQUE_NAMES
+            && (data.starts_with(b"BC\xc0\xde") || data.starts_with(&[0xde, 0xc0, 0x17, 0x0b]))
+        {
+            context
+                .storage()
+                .note_lto_archive_member(name, archive_name.len(), pos);
+        }
         Ok(Member { name, data })
     };
 
@@ -426,6 +433,35 @@ pub fn display_name(name: &str) -> Cow<'_, str> {
         Cow::Borrowed(prefix)
     } else {
         Cow::Owned([prefix, suffix].concat())
+    }
+}
+
+/// A port's public ThinLTO identifier, separate from the unique internal name.
+pub fn lto_module_name(name: &str, macho: bool) -> Cow<'_, str> {
+    let (prefix, suffix) = display_name_parts(name);
+    if suffix.is_empty() {
+        if name.ends_with(')')
+            && let Some(value) = bald_input_origin::native::get(name)
+            && let Some(offset) = value.lto_offset
+        {
+            let (archive, member) = name.split_at(value.archive_len);
+            let member = &member[1..member.len() - 1];
+            return Cow::Owned(if macho {
+                format!("{archive}({member}){offset}")
+            } else {
+                format!("{archive}({member} at {offset})")
+            });
+        }
+        return Cow::Borrowed(name);
+    }
+    let offset = &name[prefix.len() + 3..];
+    let offset = offset.split_once(':').unwrap().0;
+    let archive = prefix.strip_suffix('(').unwrap();
+    let member = suffix.strip_suffix(')').unwrap();
+    if macho {
+        Cow::Owned(format!("{archive}({member}){offset}"))
+    } else {
+        Cow::Owned(format!("{archive}({member} at {offset})"))
     }
 }
 

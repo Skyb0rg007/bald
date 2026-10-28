@@ -116,6 +116,13 @@ pub fn run_lto<'link>(
             }
             continue;
         }
+        if index_only && let Some(order) = &state.input_order {
+            state.bitcode.sort_by_key(|input| {
+                order
+                    .get(&(input.bytes().as_ptr() as usize))
+                    .map(|&(position, _)| position)
+            });
+        }
         weak::select(state, &lto)?;
         let hidden = hidden_definitions(state, &lto)?;
         let bitcode_count = state.bitcode.len();
