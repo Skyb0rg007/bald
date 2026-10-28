@@ -429,6 +429,9 @@ pub fn prepare_link_expanded<'link>(
             lto,
             layout_prepopulate,
         )?;
+        if !args.elf.output_kind.is_relocatable() {
+            prepared.lto_undefined = lto_objects.metadata.map_or_else(Vec::new, |m| m.undefined);
+        }
         early::record(
             input_context.storage(),
             args,
@@ -463,7 +466,7 @@ pub fn prepare_link_expanded<'link>(
         layout_prepopulate,
     )?;
     if !args.elf.output_kind.is_relocatable() {
-        prepared.lto_undefined = lto_objects.undefined;
+        prepared.lto_undefined = lto_objects.metadata.map_or_else(Vec::new, |m| m.undefined);
     }
     early::record(
         input_context.storage(),
