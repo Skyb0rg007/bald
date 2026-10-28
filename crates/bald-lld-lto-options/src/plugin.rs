@@ -1,18 +1,19 @@
-//! LLVMgold options whose meaning changed between LLVM releases.
+//! LLVMgold options whose spelling changed between LLVM releases.
 use anyhow::{Result, bail};
+use std::borrow::Cow;
 use std::ffi::{c_char, c_uint, c_void};
 
-/// LLVM 20 removed `labels` from `-basic-block-sections`: it interprets
-/// it as a function-list filename and crashes if opening that file fails.
-/// LLVMgold exposes no replacement for the LTO API's `Options.BBAddrMap`.
-/// Query the loaded runtime, not a version guessed from its installation path.
+/// Adapt basic-block address maps to the loaded LLVM runtime. LLVM 20 moved
+/// the feature from `-basic-block-sections=labels` to its own boolean flag.
+/// Ordinary LTO options borrow their original slice without probing the loader.
 ///
 /// # Safety
 /// `handle` must be a live `dlopen` handle for the plugin. Any exported
 /// `LLVMGetVersion` must implement the LLVM C API's exact signature.
-pub unsafe fn check(handle: *mut c_void, options: &[String]) -> Result<()> {
-    if !labels_requested(options) {
-        return Ok(());
+pub unsafe fn prepare<'a>(handle: *mut c_void, options: &'a [String]) -> Result<Cow<'a, [String]>> {
+    let selection = Selection::read(options)?;
+    if selection.sections != Some("labels") && selection.map.is_none() {
+        return Ok(Cow::Borrowed(options));
     }
     // SAFETY: the caller retains the dlopen handle through this function.
     let symbol = unsafe { libc::dlsym(handle, c"LLVMGetVersion".as_ptr()) };
@@ -26,7 +27,13 @@ pub unsafe fn check(handle: *mut c_void, options: &[String]) -> Result<()> {
         unsafe { version(&mut major, &mut minor, &mut patch) };
         (major != 0).then_some(major)
     };
-    check_major(major)
+    let Some(major) = major else {
+        bail!(
+            "basic-block address maps require an identifiable LLVM gold plugin through \
+             LLVMGetVersion or the LLVM 14/15 shared ABI; cannot safely choose this plugin's spelling"
+        );
+    };
+    selection.adapt(options, major)
 }
 
 /// LLVMGetVersion first appeared in LLVM 16. Older shared LLVM runtimes
@@ -38,7 +45,7 @@ unsafe fn legacy_major(handle: *mut c_void) -> Option<c_uint> {
         return None;
     }
     type Versioned = unsafe extern "C" fn(*mut c_void, *const c_char, *const c_char) -> *mut c_void;
-    // SAFETY: dlvsym has this POSIX/GNU extension signature where exported.
+    // SAFETY: dlvsym has this GNU extension signature where exported.
     let versioned: Versioned = unsafe { std::mem::transmute(symbol) };
     let name = c"LLVMGetGlobalContext".as_ptr();
     // glibc also returns unversioned symbols for arbitrary version strings.
@@ -55,105 +62,201 @@ unsafe fn legacy_major(handle: *mut c_void) -> Option<c_uint> {
     }
 }
 
-fn labels_requested(options: &[String]) -> bool {
-    // LLVM's scalar cl::opt accepts repeated occurrences; the last wins.
-    // Raw -plugin-opt arguments may use two dashes or a separate value.
-    options
-        .iter()
-        .enumerate()
-        .rev()
-        .find_map(|(index, option)| {
-            let option = option
-                .strip_prefix("--")
-                .or_else(|| option.strip_prefix('-'))?;
-            option.strip_prefix("basic-block-sections=").or_else(|| {
-                (option == "basic-block-sections")
-                    .then(|| options.get(index + 1).map(String::as_str))
-                    .flatten()
-            })
-        })
-        == Some("labels")
+#[derive(Default)]
+struct Selection<'a> {
+    sections: Option<&'a str>,
+    map: Option<bool>,
 }
 
-fn check_major(major: Option<c_uint>) -> Result<()> {
-    match major {
-        Some(1..=19) => Ok(()),
-        Some(major) => bail!(
-            "--lto-basic-block-sections=labels is not supported by LLVM {major}'s gold plugin: \
-             LLVM 20 removed labels and the plugin exposes no basic-block address-map option; \
-             use ld.lld or an LLVM 19 or older gold plugin"
-        ),
-        None => bail!(
-            "--lto-basic-block-sections=labels requires a gold plugin reporting LLVM 19 or older \
-             through LLVMGetVersion or the LLVM 14/15 shared ABI; cannot safely use labels with this plugin"
-        ),
+fn backend_name(option: &str) -> &str {
+    option
+        .strip_prefix("--")
+        .or_else(|| option.strip_prefix('-'))
+        .unwrap_or("")
+}
+
+impl<'a> Selection<'a> {
+    fn read(options: &'a [String]) -> Result<Self> {
+        let mut selection = Self::default();
+        let mut options = options.iter();
+        while let Some(option) = options.next() {
+            let option = backend_name(option);
+            if let Some(value) = option.strip_prefix("basic-block-sections=") {
+                selection.sections = Some(value);
+            } else if option == "basic-block-sections" {
+                selection.sections = options.next().map(String::as_str);
+            } else if option == "basic-block-address-map" {
+                selection.map = Some(true);
+            } else if let Some(value) = option.strip_prefix("basic-block-address-map=") {
+                selection.map = Some(match value {
+                    "true" | "1" => true,
+                    "false" | "0" => false,
+                    _ => bail!("invalid boolean value '{value}' for -basic-block-address-map"),
+                });
+            }
+        }
+        Ok(selection)
+    }
+
+    fn adapt(&self, options: &'a [String], major: c_uint) -> Result<Cow<'a, [String]>> {
+        if major <= 19 && self.map.is_none() {
+            return Ok(Cow::Borrowed(options));
+        }
+        let labels = self.sections == Some("labels");
+        let emit_map = labels || self.map == Some(true);
+        let sections = self.sections.filter(|_| !labels);
+        if major <= 19 && emit_map && sections.is_some_and(|value| value != "none") {
+            bail!(
+                "LLVM {major}'s gold plugin cannot combine basic-block address maps with \
+                 basic-block sections; use an LLVM 20 or newer gold plugin"
+            );
+        }
+        let mut adapted = Vec::with_capacity(options.len() + 1);
+        let mut options = options.iter();
+        while let Some(option) = options.next() {
+            let name = backend_name(option);
+            if name == "basic-block-sections" {
+                options.next();
+            } else if name != "basic-block-address-map"
+                && !name.starts_with("basic-block-sections=")
+                && !name.starts_with("basic-block-address-map=")
+            {
+                adapted.push(option.clone());
+            }
+        }
+        if major <= 19 && emit_map {
+            adapted.push("-basic-block-sections=labels".into());
+        } else {
+            if let Some(sections) = sections {
+                adapted.push(format!("-basic-block-sections={sections}"));
+            }
+            if emit_map {
+                adapted.push("-basic-block-address-map".into());
+            }
+        }
+        Ok(Cow::Owned(adapted))
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::check_major;
+    use super::Selection;
+    use std::borrow::Cow;
 
-    #[test]
-    fn old_plugins_keep_labels_and_new_or_unknown_plugins_are_refused() {
-        for major in [17, 18, 19] {
-            check_major(Some(major)).unwrap();
-        }
-        for major in [20, 21, 23, u32::MAX] {
-            let error = check_major(Some(major)).unwrap_err().to_string();
-            assert!(error.contains(&format!("LLVM {major}'s gold plugin")));
-            assert!(error.contains("basic-block address-map"));
-        }
-        assert!(
-            check_major(None)
-                .unwrap_err()
-                .to_string()
-                .contains("cannot safely")
-        );
+    fn map(major: u32, options: &[&str]) -> Vec<String> {
+        let options: Vec<_> = options.iter().map(|value| (*value).to_owned()).collect();
+        Selection::read(&options)
+            .unwrap()
+            .adapt(&options, major)
+            .unwrap()
+            .into_owned()
     }
 
     #[test]
-    fn effective_value_matches_llvm_option_precedence() {
+    fn both_spellings_enable_maps_on_old_and_new_plugins() {
         for options in [
             vec!["-basic-block-sections=labels"],
             vec!["--basic-block-sections=labels"],
             vec!["-basic-block-sections", "labels"],
             vec!["--basic-block-sections", "labels"],
-            vec!["-basic-block-sections=all", "-basic-block-sections=labels"],
+            vec!["-basic-block-address-map"],
         ] {
-            assert!(super::labels_requested(
-                &options.into_iter().map(str::to_owned).collect::<Vec<_>>()
-            ));
+            for major in [20, 23] {
+                assert_eq!(map(major, &options), ["-basic-block-address-map"]);
+            }
         }
+        for major in [15, 18, 19] {
+            assert_eq!(
+                map(major, &["-basic-block-address-map"]),
+                ["-basic-block-sections=labels"]
+            );
+        }
+    }
+
+    #[test]
+    fn final_scalar_and_independent_boolean_keep_their_meanings() {
+        assert_eq!(
+            map(
+                23,
+                &["-basic-block-sections=all", "-basic-block-sections=labels"]
+            ),
+            ["-basic-block-address-map"]
+        );
+        for major in [18, 23] {
+            let expected = if major == 18 {
+                vec!["-basic-block-sections=labels"]
+            } else {
+                vec!["-basic-block-sections=none", "-basic-block-address-map"]
+            };
+            assert_eq!(
+                map(
+                    major,
+                    &["-basic-block-address-map", "-basic-block-sections=none"]
+                ),
+                expected
+            );
+            assert!(
+                map(
+                    major,
+                    &["-basic-block-address-map", "-basic-block-address-map=false"]
+                )
+                .is_empty()
+            );
+            assert_eq!(
+                map(
+                    major,
+                    &[
+                        "-basic-block-address-map=false",
+                        "-basic-block-sections=labels"
+                    ]
+                ),
+                [if major == 18 {
+                    "-basic-block-sections=labels"
+                } else {
+                    "-basic-block-address-map"
+                }]
+            );
+        }
+        assert_eq!(
+            map(
+                23,
+                &["-basic-block-address-map", "-basic-block-sections=all"]
+            ),
+            ["-basic-block-sections=all", "-basic-block-address-map"]
+        );
+    }
+
+    #[test]
+    fn ordinary_or_overridden_labels_do_not_query_the_plugin() {
         for options in [
-            vec!["-basic-block-sections=labels", "-basic-block-sections=all"],
+            vec![],
             vec![
-                "-basic-block-sections=labels",
-                "--basic-block-sections",
-                "none",
+                "-basic-block-sections=all",
+                "-basic-block-sections=labels.txt",
             ],
-            vec!["-basic-block-sections=labels.txt"],
+            vec!["-basic-block-sections=labels", "-basic-block-sections=none"],
         ] {
-            assert!(!super::labels_requested(
-                &options.into_iter().map(str::to_owned).collect::<Vec<_>>()
+            let options: Vec<_> = options.into_iter().map(str::to_owned).collect();
+            // The handle is never accessed on these paths.
+            assert!(matches!(
+                unsafe { super::prepare(std::ptr::null_mut(), &options) }.unwrap(),
+                Cow::Borrowed(_)
             ));
         }
     }
 
     #[test]
-    fn unrelated_options_do_not_query_the_plugin() {
-        // An invalid handle is safe here only because this option set must
-        // return before accessing it. The option is not a substring match.
-        unsafe {
-            super::check(std::ptr::null_mut(), &[]).unwrap();
-            super::check(
-                std::ptr::null_mut(),
-                &[
-                    "-basic-block-sections=all".into(),
-                    "-basic-block-sections=labels.txt".into(),
-                ],
-            )
-            .unwrap();
-        }
+    fn old_plugins_reject_unrepresentable_independent_features() {
+        let options = [
+            "-basic-block-address-map".into(),
+            "-basic-block-sections=all".into(),
+        ];
+        assert!(
+            Selection::read(&options)
+                .unwrap()
+                .adapt(&options, 18)
+                .is_err()
+        );
+        assert!(Selection::read(&["-basic-block-address-map=maybe".into()]).is_err());
     }
 }
