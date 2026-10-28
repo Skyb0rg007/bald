@@ -116,26 +116,6 @@ pub fn folded_target(
     section.is_some_and(|section| layout.icf_folded.contains(&section))
 }
 
-#[cfg(test)]
-mod tests {
-    use super::named_tombstone;
-
-    #[test]
-    fn zdebug_sections_take_their_debug_tombstones() {
-        assert_eq!(named_tombstone(b".zdebug_ranges", &[], true), Some(1));
-        assert_eq!(named_tombstone(b".zdebug_loc", &[], true), Some(1));
-        assert_eq!(named_tombstone(b".zdebug_info", &[], true), Some(0));
-        assert_eq!(named_tombstone(b".debug_ranges", &[], true), Some(1));
-        assert_eq!(named_tombstone(b".debug_names", &[], true), Some(u64::MAX));
-        assert_eq!(named_tombstone(b".zdebug_names", &[], true), Some(u64::MAX));
-        assert_eq!(named_tombstone(b".debug_names", &[], false), Some(0));
-        let rules = [(".debug_*".to_owned(), 42)];
-        assert_eq!(named_tombstone(b".zdebug_info", &rules, true), Some(42));
-        assert_eq!(named_tombstone(b".zdebug_ranges", &rules, true), Some(42));
-        assert_eq!(named_tombstone(b".foo", &rules, true), None);
-    }
-}
-
 /// GNU's ignored metadata references may follow a kept COMDAT twin or tombstone.
 pub fn gnu_ignored(name: &[u8]) -> bool {
     name.starts_with(b".debug")
@@ -155,4 +135,24 @@ pub fn check(
         crate::discarded_target(obj, section, symbol, offset, report_only)?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::named_tombstone;
+
+    #[test]
+    fn zdebug_sections_take_their_debug_tombstones() {
+        assert_eq!(named_tombstone(b".zdebug_ranges", &[], true), Some(1));
+        assert_eq!(named_tombstone(b".zdebug_loc", &[], true), Some(1));
+        assert_eq!(named_tombstone(b".zdebug_info", &[], true), Some(0));
+        assert_eq!(named_tombstone(b".debug_ranges", &[], true), Some(1));
+        assert_eq!(named_tombstone(b".debug_names", &[], true), Some(u64::MAX));
+        assert_eq!(named_tombstone(b".zdebug_names", &[], true), Some(u64::MAX));
+        assert_eq!(named_tombstone(b".debug_names", &[], false), Some(0));
+        let rules = [(".debug_*".to_owned(), 42)];
+        assert_eq!(named_tombstone(b".zdebug_info", &rules, true), Some(42));
+        assert_eq!(named_tombstone(b".zdebug_ranges", &rules, true), Some(42));
+        assert_eq!(named_tombstone(b".foo", &rules, true), None);
+    }
 }
