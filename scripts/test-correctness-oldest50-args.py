@@ -167,6 +167,85 @@ class Arguments(unittest.TestCase):
             self.assertNotEqual(result.returncode,0);self.assertNotIn(b'null-link:',result.stderr)
             self.obj('first','.globl dupe\n.type dupe,@function\ndupe:mov $7,%eax;ret\n.section .note.GNU-stack,"",@progbits\n')
 
+    def test_f594_protected_and_untyped_recovery_preserves_other_sites(self):
+        dso=self.obj('recover_dso','.globl bar,zed\n.protected bar\n.type bar,@function\nbar:mov $7,%eax;ret\n.size bar,.-bar\n.data\nzed:.quad 123\n.size zed,.-zed\n.section .note.GNU-stack,"",@progbits\n')
+        library=self.root/'librecover.so'
+        result=self.tool(['/usr/bin/ld','-shared',dso,'-soname',library.name,'-o',library]);self.assertEqual(result.returncode,0,result.stderr)
+        main_source='.globl _start,badslots,sizes\n_start:call bar@PLT;mov bar@GOTPCREL(%rip),%rax;test %rax,%rax;jz bad;mov zed@GOTPCREL(%rip),%rax;cmpq $123,(%rax);jne bad;cmpl $6,sizes(%rip);jne bad;cmpl $8,sizes+4(%rip);jne bad;xor %edi,%edi;jmp done\nbad:mov $1,%edi\ndone:mov $60,%eax;syscall\n.section .rodata,"a",@progbits\nbadslots:.long bar-.,zed-.\n.data\nsizes:.long bar@SIZE,zed@SIZE\n.section .note.GNU-stack,"",@progbits\n'
+        main=self.obj('recover_main',main_source)
+        valid=self.obj('recover_valid',main_source.replace('badslots:.long bar-.,zed-.','badslots:.long 0,0'))
+        flags=['--dynamic-linker','/lib64/ld-linux-x86-64.so.2','-rpath',str(self.root)]
+        def inspect(out):
+            image=Elf(out);symbols=image.symbols();dynamic=image.symbols(dynamic=True)
+            self.assertEqual(image.bytes_at(symbols['badslots'][0],8),bytes(8))
+            self.assertEqual(image.bytes_at(symbols['sizes'][0],8),bytes(8))
+            self.assertEqual(dynamic['bar'][0],0);self.assertEqual(dynamic['zed'][0],0)
+            self.assertEqual(self.tool([out]).returncode,0)
+        for reference in [True,False]:
+            for flavor in ['ld.lld','ld']:
+                for policy in [[],['--noinhibit-exec']]:
+                    valid_out=self.good(flavor,[valid,library],[*flags,*policy],reference=reference)
+                    inspect(valid_out)
+                for policy,success,warning in [([],False,False),(['--warn-unresolved-symbols'],False,False),
+                        (['--noinhibit-exec'],flavor=='ld.lld',True),
+                        (['--noinhibit-exec','--fatal-warnings'],False,True),
+                        (['--noinhibit-exec','--no-warnings'],flavor=='ld.lld',False)]:
+                    with self.subTest(reference=reference,flavor=flavor,policy=policy):
+                        result,out=self.link(flavor,[main,library],[*flags,*policy],reference=reference)
+                        self.assertEqual(result.returncode==0,success,result.stderr)
+                        if success:
+                            inspect(out)
+                            self.assertEqual(b'bar' in result.stderr,warning,result.stderr)
+                            self.assertEqual(b'zed' in result.stderr,warning,result.stderr)
+        flags+=['--noinhibit-exec']
+        out=self.good('ld.lld',[main,library],flags,label='retained',cache=True);inspect(out)
+        result,_=self.link('ld.lld',[main,library],flags,label='retained',cache=True)
+        self.assertEqual(result.returncode,0,result.stderr);self.assertIn(b'null-link:',result.stderr)
+        self.assertIn(b'bar',result.stderr);self.assertIn(b'zed',result.stderr)
+        self.obj('recover_main',main_source.replace('_start:','_start:nop;nop;'))
+        result,out=self.link('ld.lld',[main,library],flags,label='retained',cache=True)
+        self.assertEqual(result.returncode,0,result.stderr);self.assertNotIn(b'null-link:',result.stderr);inspect(out)
+        fresh=self.good('ld.lld',[main,library],[*flags,'--incremental','--spare-program-headers=4'],label='fresh')
+        self.assertEqual(out.read_bytes(),fresh.read_bytes())
+        for policy,success in [(['--fatal-warnings'],False),(['--no-warnings'],True)]:
+            result,_=self.link('ld.lld',[main,library],[*flags,*policy],label='retained',cache=True)
+            self.assertEqual(result.returncode==0,success,result.stderr)
+            if success:self.assertNotIn(b'bar',result.stderr);self.assertNotIn(b'zed',result.stderr)
+        result,_=self.link('ld.lld',[main,library],flags[:-1],label='retained',cache=True)
+        self.assertNotEqual(result.returncode,0);self.assertNotIn(b'null-link:',result.stderr)
+
+    def test_f594_discarded_local_recovery_keeps_addend_and_warning_replay(self):
+        first=self.obj('comdat_first','.section .text.bar,"axG",@progbits,bar,comdat\n.globl bar\nbar:ret\n.section .note.GNU-stack,"",@progbits\n')
+        def second(addend):
+            return self.obj('comdat_second','.section .text.bar,"axG",@progbits,bar,comdat\n.globl bar\nbar:ret\n.local discarded\ndiscarded:ret\n.section .data.slot,"aw",@progbits\n.globl slot\nslot:.quad discarded+'+str(addend)+'\n.section .note.GNU-stack,"",@progbits\n')
+        other=second(7)
+        start=self.obj('comdat_start','.globl _start\n_start:mov slot(%rip),%rdi;mov $60,%eax;syscall\n.section .note.GNU-stack,"",@progbits\n')
+        flags=['--gc-sections']
+        for reference in [True,False]:
+            for policy,success,warning in [([],False,True),(['--warn-unresolved-symbols'],False,True),
+                    (['--noinhibit-exec'],True,True),(['--noinhibit-exec','--fatal-warnings'],False,True),
+                    (['--noinhibit-exec','--no-warnings'],True,False)]:
+                with self.subTest(reference=reference,policy=policy):
+                    result,out=self.link('ld.lld',[start,first,other],[*flags,*policy],reference=reference)
+                    self.assertEqual(result.returncode==0,success,result.stderr)
+                    self.assertEqual(b'discarded section' in result.stderr,warning,result.stderr)
+                    if success:
+                        image=Elf(out);self.assertEqual(image.bytes_at(image.symbols()['slot'][0],8),(8).to_bytes(8,'little'))
+                        self.assertEqual(self.tool([out]).returncode,8)
+        flags+=['--noinhibit-exec']
+        out=self.good('ld.lld',[start,first,other],flags,label='retained',cache=True)
+        result,_=self.link('ld.lld',[start,first,other],flags,label='retained',cache=True)
+        self.assertEqual(result.returncode,0,result.stderr);self.assertIn(b'null-link:',result.stderr);self.assertIn(b'discarded section',result.stderr)
+        second(11)
+        out=self.good('ld.lld',[start,first,other],flags,label='retained',cache=True)
+        self.assertEqual(self.tool([out]).returncode,12)
+        fresh=self.good('ld.lld',[start,first,other],[*flags,'--incremental','--spare-program-headers=4'],label='fresh')
+        self.assertEqual(out.read_bytes(),fresh.read_bytes())
+        result,_=self.link('ld.lld',[start,first,other],flags+['--fatal-warnings'],label='retained',cache=True)
+        self.assertNotEqual(result.returncode,0)
+        result,_=self.link('ld.lld',[start,first,other],flags[:-1],label='retained',cache=True)
+        self.assertNotEqual(result.returncode,0);self.assertNotIn(b'null-link:',result.stderr)
+
     def test_f1067_gnu_remap_rules_follow_input_positions(self):
         def start(value):return '.globl _start\n_start:mov $60,%eax;mov $'+str(value)+',%edi;syscall\n.section .note.GNU-stack,"",@progbits\n'
         original=self.obj('original',start(1));replacement=self.obj('replacement',start(2))
