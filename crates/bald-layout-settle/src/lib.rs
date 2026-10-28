@@ -11,6 +11,7 @@ use bald_layout_script_types::FragKind;
 use bald_layout_types::Layout;
 use bald_reloc_records::Relocations;
 use bald_resolve_types::Resolution;
+pub mod scans;
 
 /// What a layout pass sizes from the pass before.
 #[derive(Clone, Copy)]

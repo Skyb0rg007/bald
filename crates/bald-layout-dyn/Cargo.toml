@@ -8,6 +8,7 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-layout-dyn-version-nodes = { path = "../bald-layout-dyn-version-nodes" }
 bald-aarch64-pauth-records = { path = "../bald-aarch64-pauth-records" }
 bald-layout-dynamic-discard = { path = "../bald-layout-dynamic-discard" }
 bald-got-types = { path = "../bald-got-types" }

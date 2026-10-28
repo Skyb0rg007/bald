@@ -10,7 +10,7 @@ use bald_input_types::GlobalId;
 use bald_layout_assign_values::{GlobalRecords, GlobalResolveContext};
 use bald_layout_placement::symbol_section;
 use bald_layout_types::CopyRelocation;
-use bald_resolve_types::{Definition, Global, Resolution, ScriptSection};
+use bald_resolve_types::{Definition, Resolution, ScriptSection};
 use rustc_hash::FxHashSet;
 
 /// Global `index`'s record, if it has one.
@@ -163,12 +163,22 @@ pub fn alias_records(records: &mut GlobalRecords<'_>, aliases: &[GlobalId]) {
 /// Mark the definitions the version script localizes `STB_LOCAL`.
 pub fn localize_script_records(
     records: &mut GlobalRecords<'_>,
-    globals: &[Global<'_>],
+    resolution: &bald_resolve_types::Resolution<'_>,
     script: &bald_version_script::VersionScript,
 ) {
     use rayon::prelude::*;
+    let globals = &resolution.globals;
     let localize = |index: usize, symbol: &mut Sym, name: &[u8]| {
         if !symbol.is_undef()
+            && !resolution
+                .inherited_version_nodes
+                .as_ref()
+                .is_some_and(|nodes| {
+                    nodes
+                        .nodes
+                        .binary_search(&GlobalId::from_usize_unchecked(index))
+                        .is_ok()
+                })
             && !(script.lld
                 && matches!(globals[index].def, Definition::LinkerDefined)
                 && bald_resolve_types::start_stop_suffix(name).is_some())

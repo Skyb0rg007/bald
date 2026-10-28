@@ -23,7 +23,6 @@ use bald_layout_settle::SizeHints as Hints;
 use bald_layout_types::Layout;
 use bald_layout_veneer as veneer;
 use bald_resolve_types::Resolution;
-use rayon::prelude::*;
 #[derive(Clone, Copy)]
 pub struct LayoutInputs<'a, 'opts, 'link> {
     pub storage: &'link LinkStorage,
@@ -752,6 +751,7 @@ fn prepare<'link>(
     pre: Option<PreLayout<'link>>,
     hints: Hints<'_>,
 ) -> Result<Prepared<'link>> {
+    bald_layout_dyn_version_nodes::reset(resolution);
     let BuildInputs {
         storage,
         output_transaction,
@@ -857,54 +857,54 @@ fn prepare<'link>(
     let shape_pre = Some(scan_res?);
     // Dynamic sizing and read-only unwind/jump scans run in parallel.
     // Publish local weak bindings only after those readers join.
-    let has_eh_frame = bin.has_eh_frame;
-    let (shape, (eh, jump_sites)) = bald_join::join(
-        serial,
-        || {
-            bald_layout_dyn::build_dynamic_shape(
-                files,
-                dsos,
-                resolution,
-                &mut bin.outsecs,
-                &bin.placements,
-                dynamic_options,
-                hints.relr,
-                hints.auth,
-                shape_pre,
-                deletions,
-            )
-        },
-        || {
-            bald_join::join(
+    let scans = |state: &Resolution| {
+        bald_layout_settle::scans::collect(
+            diagnostics,
+            files,
+            state,
+            &bin.placements,
+            (
+                options.scan.arch,
+                options.branch_sites,
+                bin.has_eh_frame,
                 serial,
-                || {
-                    if has_eh_frame {
-                        bald_eh_frame::collect(diagnostics, files, resolution, &bin.placements)
-                    } else {
-                        Ok(Default::default())
-                    }
-                },
-                || -> Result<Vec<_>> {
-                    let arch = options.scan.arch;
-                    let targets = || {
-                        (files.par_iter().zip(&bin.placements))
-                            .map(|(obj, placements)| {
-                                bald_reloc::has_jump_target(arch, obj, placements)
-                            })
-                            .try_reduce(|| false, |a, b| Ok(a || b))
-                    };
-                    if !options.branch_sites || !targets()? {
-                        return Ok(Vec::new());
-                    }
-                    (files.par_iter().zip(&bin.placements))
-                        .map(|(obj, placements)| {
-                            bald_reloc::jump_sites(options.scan.arch, obj, placements)
-                        })
-                        .collect()
-                },
-            )
-        },
-    );
+            ),
+        )
+    };
+    let shape_for = |access| {
+        bald_layout_dyn::build_dynamic_shape(
+            files,
+            dsos,
+            access,
+            &mut bin.outsecs,
+            &bin.placements,
+            dynamic_options,
+            hints.relr,
+            hints.auth,
+            shape_pre,
+            deletions,
+        )
+    };
+    let needed = &scan_options.prepare.needed.libraries;
+    let inherited_nodes = !dynamic_options.output.lld
+        && !dynamic_options.output.shared
+        && bald_layout_dyn_version_nodes::needed(dsos, needed, resolution);
+    let (shape, (eh, jump_sites)) = if inherited_nodes {
+        let shape = shape_for(bald_layout_dyn_version_nodes::ResolutionAccess::Mutable(
+            storage, resolution,
+        ));
+        (shape, scans(resolution))
+    } else {
+        bald_join::join(
+            serial,
+            || {
+                shape_for(bald_layout_dyn_version_nodes::ResolutionAccess::ReadOnly(
+                    resolution,
+                ))
+            },
+            || scans(resolution),
+        )
+    };
     let mut shape = shape?;
     if !dynamic_options.output.lld
         && let (Some(note), Some(info)) = (&mut bin.metadata.gnu_property, &shape.dyn_info)
