@@ -106,6 +106,7 @@ impl Fixture {
             script_symbols: vec![],
             dso_name_globals: vec![],
             rejected_symbols: Default::default(),
+            active_script_provides: Default::default(),
             original_script_defs: Default::default(),
             undefined_assigned: vec![],
             script_sections: None,

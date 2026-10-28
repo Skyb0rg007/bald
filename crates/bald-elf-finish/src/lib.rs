@@ -519,16 +519,13 @@ pub fn finish_link_expanded<'link>(
             Vec::new()
         };
         script_warnings.flush();
-        if args.common.fatal_warnings && diagnostics.warnings() > 0 {
-            return Err(bald_error::message(
-                bald_error::ErrorKind::MalformedInput,
-                format!(
-                    "{} warning(s) treated as errors (--fatal-warnings)",
-                    diagnostics.warnings()
-                ),
-            )
-            .into());
-        }
+        bald_elf_diagnostics::partial_warnings(
+            args,
+            &files,
+            &bin.link_warnings,
+            &resolution,
+            diagnostics,
+        )?;
         bald_output_rel::write(
             input_context.storage(),
             bald_output_rel::RelocatableOutput {
@@ -704,6 +701,11 @@ pub fn finish_link_expanded<'link>(
                     cross_reference: args.elf.diagnostics.cref,
                 },
                 print_memory_usage: args.elf.optimization.print_memory_usage,
+                warning_entry: if opts.image.entry_warning {
+                    opts.image.entry
+                } else {
+                    &[]
+                },
                 exec_stack: bald_elf_diagnostics::ExecStackOptions {
                     requested: args.elf.layout.execstack,
                     missing: opts.image.missing_stack_note,

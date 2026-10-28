@@ -310,7 +310,7 @@ pub fn finish(elf: &mut ElfArgs, ordered: Option<OrderedCommands>) {
     elf.dynamic.defsym_aliases.clear();
     let sections = elf.script.script_sections.get_or_insert_with(|| {
         elf.script.defsyms_only = true;
-        std::sync::Arc::new(Sections::from_parsed(
+        let mut sections = Sections::from_parsed(
             Vec::new(),
             Vec::new(),
             vec![bald_script_decls::Insert {
@@ -321,7 +321,10 @@ pub fn finish(elf: &mut ElfArgs, ordered: Option<OrderedCommands>) {
             Vec::new(),
             Vec::new(),
             Vec::new(),
-        ))
+        );
+        sections.default_precedes = !elf.linking.ld_lld;
+        sections.default_bounds_provided = elf.output_kind.is_shared();
+        std::sync::Arc::new(sections)
     });
     let sections = std::sync::Arc::make_mut(sections);
     for insert in &mut sections.inserts {

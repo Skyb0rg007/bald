@@ -103,6 +103,7 @@ pub struct PostLayoutOptions<'a> {
     pub shared_objects: SharedObjectOptions<'a>,
     pub no_cross_refs: &'a [(bool, Vec<Vec<u8>>)],
     pub map: MapOptions<'a>,
+    pub warning_entry: &'a [u8],
 }
 
 pub struct PostLayoutChecks<'a, 'link> {
@@ -187,7 +188,14 @@ pub fn check<'link>(
     }
     // ld.lld delivers no `.gnu.warning.SYM` messages.
     if !post_layout.shared_objects.ld_lld {
-        report_link_warnings(files, layout.link_warnings, diagnostics);
+        report_link_warnings(
+            files,
+            layout.link_warnings,
+            resolution,
+            post_layout.warning_entry,
+            post_layout.shared_objects.gc_sections,
+            diagnostics,
+        )?;
         report_dso_link_warnings(dsos, resolution, diagnostics);
     }
     check_shared_objects(
@@ -408,31 +416,107 @@ fn warn_unloaded_sections(
     }
 }
 
+/// Partial output has no post-layout checks, but still delivers GNU input
+/// warnings and applies the same fatal-warning policy before publication.
+pub fn partial_warnings(
+    args: &bald_args_elf::LinkArgs<'_, '_>,
+    files: &[FileRef<'_>],
+    warnings: &[LinkWarning<'_>],
+    resolution: &Resolution<'_>,
+    diagnostics: &Diagnostics,
+) -> Result<()> {
+    if !args.elf.linking.ld_lld {
+        let entry = if args.common.entry_explicit || args.common.entry_from_script {
+            args.common.entry_name()
+        } else {
+            &[]
+        };
+        report_link_warnings(
+            files,
+            warnings,
+            resolution,
+            entry,
+            args.elf.layout.gc_sections,
+            diagnostics,
+        )?;
+    }
+    if args.common.fatal_warnings && diagnostics.warnings() > 0 {
+        return Err(bald_error::message(
+            bald_error::ErrorKind::MalformedInput,
+            format!(
+                "{} warning(s) treated as errors (--fatal-warnings)",
+                diagnostics.warnings()
+            ),
+        )
+        .into());
+    }
+    Ok(())
+}
+
 fn report_link_warnings(
     files: &[FileRef<'_>],
     warnings: &[LinkWarning<'_>],
+    resolution: &Resolution<'_>,
+    entry: &[u8],
+    gc: bool,
     diagnostics: &Diagnostics,
-) {
+) -> Result<()> {
+    let all_warnings;
+    let warnings = if gc {
+        // GNU diagnostics belong to the input's warning contract even when
+        // GC collects the allocated message section. No ordinary link scans
+        // extra section names; the GC route first screens each string table.
+        all_warnings = collect_link_warnings(files)?;
+        &all_warnings
+    } else {
+        warnings
+    };
     // `.gnu.warning.SYM`: report a warning only when some other input
     // references the symbol, not merely because its defining object exists.
     for warning in warnings {
         let symbol = warning.symbol;
-        let referenced = files.par_iter().any(|object| {
-            object.symbols[object.first_global.min(object.symbols.len())..]
-                .iter()
-                .any(|candidate| {
-                    let tail = object.sym_name_tail(candidate);
-                    candidate.is_undef()
-                        && tail.starts_with(symbol)
-                        && tail.get(symbol.len()) == Some(&0)
-                })
-        });
+        let referenced = symbol == entry
+            || resolution.lookup(symbol).is_some_and(|global| {
+                global.strong_reference() == Some(bald_resolve_types::StrongReference::Forced)
+            })
+            || files.par_iter().any(|object| {
+                object.symbols[object.first_global.min(object.symbols.len())..]
+                    .iter()
+                    .any(|candidate| {
+                        let tail = object.sym_name_tail(candidate);
+                        candidate.is_undef()
+                            && candidate.binding() != bald_elf_types::STB_WEAK
+                            && tail.starts_with(symbol)
+                            && tail.get(symbol.len()) == Some(&0)
+                    })
+            });
         if referenced {
             let text = String::from_utf8_lossy(warning.text);
             let text = text.trim_end_matches('\0');
             diagnostics.warn(format_args!("{text}"));
         }
     }
+    Ok(())
+}
+
+fn collect_link_warnings<'link>(files: &[FileRef<'link>]) -> Result<Vec<LinkWarning<'link>>> {
+    let mut warnings = Vec::new();
+    for object in files {
+        if memchr::memmem::find(object.shstrtab, b".gnu.warning.").is_none() {
+            continue;
+        }
+        for (index, header) in object.sections.iter().enumerate() {
+            if !bald_layout_bin_names::name_irrelevant_type(header.sh_type)
+                && let Some(symbol) = object.section_name(header).strip_prefix(b".gnu.warning.")
+            {
+                warnings.push(LinkWarning {
+                    symbol,
+                    text: object.section_bytes(index)?,
+                });
+            }
+        }
+    }
+    Ok(warnings)
 }
 
 fn report_dso_link_warnings(

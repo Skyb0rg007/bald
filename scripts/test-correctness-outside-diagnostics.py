@@ -16,7 +16,8 @@ class Diagnostics(Audit):
         escaped = ''.join('\\%03o' % b for b in message + b'\0')
         return self.obj('provider-' + flags, '.text\n.globl foo\n.type foo,@function\n'
                         'foo: mov $42,%eax; ret\n.section .gnu.warning.foo,"' + flags +
-                        '",@progbits\n.ascii "' + escaped + '"\n' + STACK)
+                        '",@progbits' + (',1' if 'M' in flags else '') +
+                        '\n.ascii "' + escaped + '"\n' + STACK)
 
     def user(self, kind='strong'):
         decl = '.weak foo\n' if kind == 'weak' else ''
@@ -125,6 +126,26 @@ class Diagnostics(Audit):
         self.assertIn(replacement.decode(), stderr)
         self.assertNotIn(MESSAGE.decode(), stderr)
         self.compare('bald', [user, lib], ['--fatal-warnings'], success=False)
+
+    def test_F1043_GC_collects_message_without_suppressing_diagnostic(self):
+        user = self.user()
+        for section_flags in ['', 'a', 'aMS']:
+            provider = self.provider(section_flags)
+            for shared in [False, True]:
+                flags = ['--gc-sections', *(['-shared'] if shared else [])]
+                for fatal in [False, True]:
+                    self.check('bald', [user, provider], flags, fatal=fatal)
+
+    def test_F1043_partial_entry_and_forced_object_warning_contracts(self):
+        provider = self.provider('a')
+        for request in [['-u', 'foo'], ['-e', 'foo']]:
+            for partial in [False, True]:
+                for fatal in [False, True]:
+                    self.check('bald', [self.user('unused'), provider],
+                               [*request, *(['-r'] if partial else [])], fatal=fatal)
+        for fatal in [False, True]:
+            self.check('bald', [self.user(), provider], ['-r'], fatal=fatal)
+        self.check('bald', [self.user('weak'), provider], warning=False, fatal=True)
 
     def test_F1043_glibc_mktemp_warning_and_fatal_policy(self):
         source = self.root / 'mktemp.c'

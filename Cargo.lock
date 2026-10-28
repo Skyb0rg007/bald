@@ -1458,7 +1458,9 @@ dependencies = [
  "bald-elf-driver-inputs",
  "bald-elf-reports",
  "bald-elf-types",
+ "bald-error",
  "bald-input-types",
+ "bald-layout-bin-names",
  "bald-layout-dyn-common",
  "bald-layout-merge-types",
  "bald-layout-placement",
@@ -1468,6 +1470,7 @@ dependencies = [
  "bald-rayon",
  "bald-resolve-types",
  "bald-script-decls",
+ "memchr",
  "rustc-hash",
 ]
 
@@ -12808,11 +12811,13 @@ dependencies = [
 name = "bald-resolve-defsym"
 version = "1.0.0"
 dependencies = [
+ "bald-dynamic",
  "bald-elf-types",
  "bald-input-name",
  "bald-input-storage",
  "bald-input-types",
  "bald-resolve-types",
+ "bald-script-gc-roots",
  "bald-script-name",
  "bald-version-script",
  "rustc-hash",
