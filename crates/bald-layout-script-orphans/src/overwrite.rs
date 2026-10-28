@@ -329,6 +329,8 @@ fn rank(section: &OutputSection, z: ZRelro) -> u32 {
             rank |= 1 << 4;
         } else if name == b".got" {
             rank |= 1 << 3;
+        } else if name == b".got.plt" {
+            rank |= 1 << 5;
         }
         if large {
             rank |= 1 << 9;
