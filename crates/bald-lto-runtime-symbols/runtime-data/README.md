@@ -10,7 +10,10 @@ under Apache-2.0 WITH LLVM-exception. Actual membership was measured with the
 repository's pinned LLD 23.1.1: one lazy bitcode input per candidate, no references,
 then `--trace --lto-emit-llvm --lto-O0 -r`. Only selected lazy inputs enter the set. COFF profiles use real target data
 layouts and lld-link `/lldemit:llvm /verbose` with one archive member per
-candidate. Microsoft and MinGW profiles remain separate. z/OS names starting
+candidate. Microsoft and MinGW profiles remain separate. Wasm profiles use
+wasm-ld `--trace --lto-O0` with real target data layouts and one archive
+member per candidate; wasm32/64 and Emscripten/WASI/unknown are measured
+separately. z/OS names starting
 with `@@` are excluded from these profiles: ELF version parsing aliases their
 empty base names and cannot measure them with the ELF probe.
 LLVM <=21's two ARM half-conversion ABI names are added only to ARM profiles.
@@ -24,5 +27,5 @@ python3 scripts/generate-lto-runtime-membership.py --libllvm /usr/lib/llvm-18/li
 
 At link time, Bald uses the stable `lto_runtime_lib_symbols_list` only when that
 compiler library is already loaded. These profiles supply target exclusions and
-additions, and the fallback when no such library is present. Native links never
+additions, and the fallback when no such library is present. Links without selected IR never
 read or query this data.

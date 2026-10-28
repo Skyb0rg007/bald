@@ -85,7 +85,11 @@ fn rust_names_combine_inputs_and_preserve_conservative_errors() {
     let sin = runtime_input(b"llvm.sin.f64", producer);
     let cos = runtime_input(b"llvm.cos.f32", producer);
     let ordinary = runtime_input(b"ordinary", producer);
-    let run = |inputs: &[&[u8]]| runtime.symbols(b"wasm32", inputs, producer).unwrap();
+    let run = |inputs: &[&[u8]]| {
+        runtime
+            .symbols(b"unknown-unknown-unknown", inputs, producer)
+            .unwrap()
+    };
     RECONSTRUCTIONS.with(|count| count.set(0));
     assert_eq!(run(&[]), names());
     assert_eq!(run(&[&sin, &cos]), names());
@@ -120,7 +124,7 @@ fn failed_llvm_reconstruction_keeps_all_runtime_candidates() {
     let sin = runtime_input(b"llvm.sin.f64", b"LLVM");
     assert_eq!(
         runtime
-            .symbols(b"wasm32", &[&sin, b"BC\xc0\xde"], b"LLVM")
+            .symbols(b"unknown-unknown-unknown", &[&sin, b"BC\xc0\xde"], b"LLVM")
             .unwrap(),
         names()
     );
@@ -138,12 +142,14 @@ fn version_four_intrinsic_hints_avoid_reconstruction() {
     let input = versioned_runtime_input(b"llvm.cos.f32", producer, 4);
     RECONSTRUCTIONS.with(|count| count.set(0));
     assert_eq!(
-        runtime.symbols(b"wasm32", &[&input], producer).unwrap(),
+        runtime
+            .symbols(b"unknown-unknown-unknown", &[&input], producer)
+            .unwrap(),
         select(names(), Some(&[b"llvm.cos.f32".to_vec()]), id)
     );
     RECONSTRUCTIONS.with(|count| assert_eq!(count.get(), 0));
     runtime
-        .symbols(b"wasm32", &[&input], b"different LLVM")
+        .symbols(b"unknown-unknown-unknown", &[&input], b"different LLVM")
         .unwrap();
     RECONSTRUCTIONS.with(|count| assert_eq!(count.get(), 1));
 }
