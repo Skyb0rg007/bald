@@ -808,6 +808,7 @@ fn mmap_opened_hinted<'link>(
         Ok(Some(staged)) => return Ok((staged.0, staged.1, true)),
         Ok(None) => {}
         Err(e) if context.lld && e.kind() == std::io::ErrorKind::NotSeekable => {
+            cache::veto_null(context.cache_recorder());
             let bytes = bald_input_io::read_stream(file)
                 .with_context(|| format!("cannot read {}", path.display()))?;
             return Ok((context.storage().retain(bytes), None, true));

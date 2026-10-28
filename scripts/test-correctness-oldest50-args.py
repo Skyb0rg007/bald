@@ -521,6 +521,18 @@ class Arguments(unittest.TestCase):
             self.assertNotIn(b'null-link:',result.stderr)
             self.assertEqual(self.tool([out]).returncode,expected)
 
+        # A formerly regular cached pathname can become a FIFO. Cache proof
+        # must decline from stat metadata without consuming its only writer.
+        fifo.unlink();fifo.write_bytes(obj.read_bytes())
+        out=self.good('ld.lld',[fifo],label='swapped',cache=True)
+        self.assertEqual(self.tool([out]).returncode,7)
+        fifo.unlink();os.mkfifo(fifo)
+        writer=feed(large.read_bytes())
+        result,out=self.link('ld.lld',[fifo],label='swapped',cache=True)
+        writer.join(2);self.assertFalse(writer.is_alive())
+        self.assertEqual(result.returncode,0,result.stderr)
+        self.assertNotIn(b'null-link:',result.stderr)
+        self.assertEqual(self.tool([out]).returncode,9)
         # The universal frontend's initial format probe must leave the stream
         # untouched: reopening after a short probe can consume a generation.
         dispatcher=self.root/'universal';dispatcher.mkdir()
