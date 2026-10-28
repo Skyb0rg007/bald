@@ -10,6 +10,13 @@ use bald_test_support_base::fs::make_file_link;
 /// The target triple these tests compile for unless they say otherwise.
 pub const ARM64: &str = "arm64-apple-macos11";
 
+/// An ordinary macOS link declares its platform explicitly, as ld64 requires.
+pub fn link_command() -> Command {
+    let mut command = Command::new(bald_executable());
+    command.args(["-platform_version", "macos", "11", "11"]);
+    command
+}
+
 pub fn llvm_tool(name: &str) -> Command {
     if cfg!(target_os = "macos") {
         let mut command = Command::new("xcrun");
@@ -176,7 +183,7 @@ impl Md {
     /// Link a named output (e.g. a .dylib) with extra flags.
     pub fn link_to(&self, out_name: &str, objs: &[&Path], extra: &[&str]) -> (PathBuf, Output) {
         let out_path = self.path(out_name);
-        let out = Command::new(bald_executable())
+        let out = link_command()
             .arg("-o")
             .arg(&out_path)
             .args(extra)

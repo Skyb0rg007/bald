@@ -44,7 +44,7 @@ fn plain_edits_then_general_placement_keep_state_and_coordinates_current() {
             }
         };
         let link = |cold: bool, input: &std::path::Path| {
-            let mut cmd = Command::new(env!("CARGO_BIN_EXE_bald"));
+            let mut cmd = bald_test_support_macho::macho::link_command();
             cmd.args([
                 "--no-fork",
                 "--threads=1",

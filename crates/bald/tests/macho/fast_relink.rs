@@ -84,7 +84,7 @@ impl Project {
         std::fs::create_dir_all(&dir).unwrap();
         let out = dir.join("app");
         let cache_path = self.t.path("relink-cache");
-        let result = Command::new(env!("CARGO_BIN_EXE_bald"))
+        let result = bald_test_support_macho::macho::link_command()
             .args(["--no-fork", "--stats", "-arch", "arm64", "-syslibroot"])
             .arg(&self.sdk.path)
             .args(["-lSystem", "-o"])
@@ -149,7 +149,7 @@ fn incremental_local_personalities_keep_their_unwind_indices() {
             let dir = t.path(if cached { "cached" } else { "scratch" });
             std::fs::create_dir_all(&dir).unwrap();
             let output = dir.join("personality.dylib");
-            let result = Command::new(env!("CARGO_BIN_EXE_bald"))
+            let result = Command::new(bald_test_support_base::bald_executable())
                 .args([
                     "--incremental",
                     "--no-fork",
@@ -373,7 +373,7 @@ fn incremental_images_keep_room_and_run() {
     let scale_o = p.object("scale.c", &scale(1));
     let offset_o = p.object("offset.c", &offset(2));
     let out = p.t.path("app");
-    let link = Command::new(env!("CARGO_BIN_EXE_bald"))
+    let link = bald_test_support_macho::macho::link_command()
         .args(["--incremental", "-arch", "arm64", "-syslibroot"])
         .arg(&p.sdk.path)
         .args(["-lSystem", "-o"])
@@ -406,7 +406,7 @@ fn incremental_links_record_where_every_name_is() {
     let offset_o = p.object("offset.c", &offset(2));
     let out = p.t.path("app");
     let cache = p.t.path("cache");
-    let link = Command::new(env!("CARGO_BIN_EXE_bald"))
+    let link = bald_test_support_macho::macho::link_command()
         .args([
             "--incremental",
             "--no-fork",
@@ -477,7 +477,7 @@ fn link_incremental_with(
 ) -> (PathBuf, String) {
     let out = p.t.path("inc/app");
     std::fs::create_dir_all(p.t.path("inc")).unwrap();
-    let mut command = Command::new(env!("CARGO_BIN_EXE_bald"));
+    let mut command = bald_test_support_macho::macho::link_command();
     command.args(["--incremental", "--no-fork", "--stats", "-arch", "arm64"]);
     if chained {
         command.args(["-platform_version", "macos", "14.0", "14.0"]);
@@ -512,7 +512,7 @@ fn ld64_statistics_options_keep_a_null_relink() {
     let scale_o = p.object("scale.c", &scale(1));
     let offset_o = p.object("offset.c", &offset(2));
     let link = |extra: &[&str]| {
-        let result = Command::new(env!("CARGO_BIN_EXE_bald"))
+        let result = bald_test_support_macho::macho::link_command()
             .args(["--no-fork", "-arch", "arm64", "-syslibroot"])
             .arg(&p.sdk.path)
             .args(["-lSystem", "-o"])
@@ -556,7 +556,7 @@ fn incremental_state_survives_inputs_deleted_after_the_link() {
         ".section __DATA,__data\n.globl _bulk\n_bulk: .fill 33554432,1,7\n",
     );
     let link = |inputs: &[&Path], fork: bool| {
-        let mut command = Command::new(env!("CARGO_BIN_EXE_bald"));
+        let mut command = bald_test_support_macho::macho::link_command();
         command.args(["--incremental", "--stats", "-arch", "arm64"]);
         if !fork {
             command.arg("--no-fork");
@@ -1179,7 +1179,7 @@ fn incremental_patch_keeps_absolute_symbols_absolute() {
         let out = t.path(dir).join("libabs.dylib");
         std::fs::create_dir_all(t.path(dir)).unwrap();
         let cache_path = t.path("cache");
-        let result = Command::new(env!("CARGO_BIN_EXE_bald"))
+        let result = Command::new(bald_test_support_base::bald_executable())
             .args(["--incremental", "--no-fork", "--stats", "-dylib"])
             .args(["-install_name", "/usr/lib/libabs.dylib"])
             .args(["-platform_version", "macos", "14.0", "14.0", "-o"])
@@ -1585,7 +1585,7 @@ fn incremental_patch_changes_absolute_values_as_a_full_link() {
     );
     let link = |inputs: &[&Path]| {
         let out = t.path("libabs.dylib");
-        let result = Command::new(env!("CARGO_BIN_EXE_bald"))
+        let result = Command::new(bald_test_support_base::bald_executable())
             .args(["--incremental", "--no-fork", "--stats", "-dylib"])
             .args(["-install_name", "/usr/lib/libabs.dylib"])
             .args(["-platform_version", "macos", "14.0", "14.0", "-o"])
@@ -1825,7 +1825,7 @@ fn null_links_keep_load_reports() {
     let dep_arg = format!("--dependency-file={}", dep.display());
     // Both streams, and the verdict.
     let link = |extra: &str| {
-        let result = Command::new(env!("CARGO_BIN_EXE_bald"))
+        let result = bald_test_support_macho::macho::link_command()
             .args(["--no-fork", "--stats", "-arch", "arm64", "-syslibroot"])
             .arg(&p.sdk.path)
             .args(["-lSystem", "-o"])
@@ -2072,7 +2072,7 @@ fn changed_alias_targets_relink_with_complete_metadata() {
             let dir = t.path(if cached { "cached" } else { "scratch" });
             std::fs::create_dir_all(&dir).unwrap();
             let output = dir.join("attributes.dylib");
-            let result = Command::new(env!("CARGO_BIN_EXE_bald"))
+            let result = bald_test_support_macho::macho::link_command()
                 .args(&flags)
                 .arg(object)
                 .arg("-o")
@@ -2336,7 +2336,7 @@ fn incremental_import_strength_changes_patch_binding_policy() {
             let directory = p.t.path(if cached { "cached" } else { "scratch" });
             std::fs::create_dir_all(&directory).unwrap();
             let output = directory.join("app");
-            let mut command = Command::new(env!("CARGO_BIN_EXE_bald"));
+            let mut command = bald_test_support_macho::macho::link_command();
             command.args(["--incremental", "--no-fork", "--stats", "-arch", "arm64"]);
             if chained {
                 command.args(["-platform_version", "macos", "14", "14"]);
@@ -2688,7 +2688,7 @@ fn incremental_classic_strong_overrides_refresh_weak_notifications() {
         let dir = t.path(if cached { "cached" } else { "scratch" });
         std::fs::create_dir_all(&dir).unwrap();
         let output = dir.join("override.dylib");
-        let result = Command::new(env!("CARGO_BIN_EXE_bald"))
+        let result = Command::new(bald_test_support_base::bald_executable())
             .args([
                 "--incremental",
                 "--no-fork",
@@ -2776,7 +2776,7 @@ fn incremental_linkedit_tables_stay_ordered_after_relinks() {
             p.settle();
             let object = p.t.cc_for(target, "ordered.c", source);
             let version = if chained { "13" } else { "11" };
-            let result = Command::new(env!("CARGO_BIN_EXE_bald"))
+            let result = Command::new(bald_test_support_base::bald_executable())
                 .args(["--incremental", "--no-fork", "--stats", "-dylib", "-arch", arch,
                     "-platform_version", "macos", version, version,
                     if chained { "-fixup_chains" } else { "-no_fixup_chains" },
@@ -3027,7 +3027,7 @@ fn incremental_executable_weak_references_check_dependency_identity() {
                 std::fs::create_dir_all(&dir).unwrap();
                 let out = dir.join("app");
                 let version = if chained { "13" } else { "11" };
-                let result = Command::new(env!("CARGO_BIN_EXE_bald"))
+                let result = Command::new(bald_test_support_base::bald_executable())
                     .args([
                         "--incremental",
                         "--no-fork",
@@ -3122,7 +3122,7 @@ fn check_x86_64_self_addresses(tail: bool) {
             let folder = t.path(if scratch { "scratch" } else { "cached" });
             std::fs::create_dir_all(&folder).unwrap();
             let out = folder.join("self.dylib");
-            let mut command = Command::new(env!("CARGO_BIN_EXE_bald"));
+            let mut command = bald_test_support_macho::macho::link_command();
             command
                 .args([
                     "--incremental",
@@ -3253,7 +3253,7 @@ fn crashed_relink(p: &Project, inputs: &[&Path], incremental: bool) {
     } else {
         ("cached", "relink-cache")
     };
-    let mut command = Command::new(env!("CARGO_BIN_EXE_bald"));
+    let mut command = bald_test_support_macho::macho::link_command();
     if incremental {
         command.arg("--incremental");
     }

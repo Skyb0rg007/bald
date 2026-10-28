@@ -102,6 +102,7 @@ fn mixed_native_resolution_keeps_winners_and_restores_optimization() {
             c.env("BALD_CACHE", path("link-cache"));
             c.args(["--no-fork", "--stats", "-o"]).arg(output);
             if macho {
+                c.args(["-platform_version", "macos", "13", "13"]);
                 c.arg("-lto_library");
             } else {
                 c.args([

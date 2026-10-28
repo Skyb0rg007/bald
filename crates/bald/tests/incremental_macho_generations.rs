@@ -1,6 +1,5 @@
 //! Patch inputs must belong to the current image and filesystem namespace.
 #![cfg(unix)]
-use bald_test_support_base::bald_executable;
 use bald_test_support_macho::image::{read_at_vmaddr, symbol_table};
 use bald_test_support_macho::macho::have_arm64_clang;
 use std::path::Path;
@@ -25,7 +24,7 @@ fn compile(dir: &Path, output: &Path, source: &str) {
     );
 }
 fn link(dir: &Path, objects: &[&Path], flags: &[String], fresh: bool) -> String {
-    let mut command = Command::new(bald_executable());
+    let mut command = bald_test_support_macho::macho::link_command();
     command
         .current_dir(dir)
         .args([

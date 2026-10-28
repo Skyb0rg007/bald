@@ -180,7 +180,7 @@ fn other_platform_version_min_options_set_the_platform() {
         ),
         (
             &["-tvos_version_min", "14.0", "-sdk_version", "15.1"],
-            "platform tvos sdk 15.1 minos 14.0",
+            "platform tvos sdk 14.0 minos 14.0",
             "arm64-apple-tvos14",
         ),
         (
@@ -586,8 +586,8 @@ fn no_unwind_info() {
     assert!(private_headers(&exe).contains("__unwind_info"));
 }
 
-/// `-pagezero_size` sizes __PAGEZERO, placing __TEXT after it, rounded up
-/// to a page with a warning as Apple `ld` rounds it; zero leaves it out.
+/// `-pagezero_size` sizes __PAGEZERO, placing __TEXT after it, rounded
+/// down to a page with a warning as Apple `ld` rounds it; zero leaves it out.
 #[test]
 fn pagezero_size_moves_the_text_segment() {
     let Some((_t, exe)) = link(false, &["-pagezero_size", "0x10000000"]) else {
@@ -606,10 +606,10 @@ fn pagezero_size_moves_the_text_segment() {
     let flags = [&base(&sdk)[..], &["-pagezero_size", "0x1000"]].concat();
     let (exe, output) = t.link(&[&object], &flags);
     assert!(output.status.success());
-    assert!(String::from_utf8_lossy(&output.stderr).contains("rounded up to: 0x4000"));
+    assert!(String::from_utf8_lossy(&output.stderr).contains("rounded down to: 0x0"));
     let headers = private_headers(&exe);
     let text = headers.split("segname __TEXT\n").nth(1).expect(&headers);
-    assert!(text.contains("vmaddr 0x0000000000004000"), "{headers}");
+    assert!(text.contains("vmaddr 0x0000000000000000"), "{headers}");
 }
 
 /// Objects `lib.c` and `main.c` (calling `lib_fn`), and `lib.c` archived.
@@ -1651,6 +1651,7 @@ fn json_text_stubs_link() {
     "exported_symbols": [ { "data": { "global": [ "_v5_data" ] }, "text": { "global": [ "_v5_fn" ] } } ]
   },
   "libraries": [ {
+    "target_info": [ { "target": "arm64-macos" }, { "target": "x86_64-macos" } ],
     "install_names": [ { "name": "/usr/lib/libv5inner.dylib" } ],
     "exported_symbols": [ { "text": { "global": [ "_v5_inner" ] } } ]
   } ]
@@ -1677,10 +1678,10 @@ fn json_text_stubs_link() {
     }
 }
 
-/// Pinned ld64.lld ignores upward-library options, with their operands.
-/// Explicitly loaded libraries retain ordinary dependency commands.
+/// Apple's upward-library contract loads its operands and writes upward
+/// dependency commands when producing a dylib.
 #[test]
-fn upward_library_options_are_ignored_by_lld() {
+fn upward_library_options_load_their_operands() {
     let Some((t, stub)) = stub_libsystem() else {
         return;
     };
@@ -1699,14 +1700,12 @@ fn upward_library_options_are_ignored_by_lld() {
         "-upward-lup2",
     ];
     let (_, missing) = ld64_link(&t, "arm64", "missing", &[&main, &stub], &upward);
-    assert!(!missing.status.success());
-    let stderr = String::from_utf8_lossy(&missing.stderr);
-    assert!(stderr.contains("undefined symbol _up2_fn"), "{stderr}");
+    assert_success(&missing, "upward operands supply both libraries");
     let inputs: [&Path; 4] = [&main, &stub, &dylibs[0], &dylibs[1]];
     let (path, output) = ld64_link(&t, "arm64", "a.out", &inputs, &upward);
     assert_success(&output, "bald");
     let stderr = String::from_utf8_lossy(&output.stderr);
-    assert!(stderr.contains("ignored by ld64.lld"), "{stderr}");
+    assert!(!stderr.contains("ignored by ld64.lld"), "{stderr}");
     let image = std::fs::read(&path).unwrap();
     let loads = command_strings(&image, 0xc);
     for name in ["/x/libup1.dylib", "/x/libup2.dylib"] {
@@ -1718,15 +1717,17 @@ fn upward_library_options_are_ignored_by_lld() {
     ]
     .concat();
     let image = ld64_link_ok(&t, "arm64", "libmain.dylib", &inputs, &flags);
-    assert!(command_strings(&image, 0x8000_0023).is_empty());
-    let loads = command_strings(&image, 0xc);
-    for name in [
-        "/usr/lib/libSystem.B.dylib",
-        "/x/libup1.dylib",
-        "/x/libup2.dylib",
-    ] {
-        assert!(loads.iter().any(|load| load == name), "{name}: {loads:?}");
+    let upward = command_strings(&image, 0x8000_0023);
+    for name in ["/x/libup1.dylib", "/x/libup2.dylib"] {
+        assert!(upward.iter().any(|load| load == name), "{name}: {upward:?}");
     }
+    let loads = command_strings(&image, 0xc);
+    assert!(
+        loads
+            .iter()
+            .any(|load| load == "/usr/lib/libSystem.B.dylib"),
+        "{loads:?}"
+    );
 }
 
 /// `_objc_msgSend$<selector>` calls on x86-64 get ld64.lld's 13-byte

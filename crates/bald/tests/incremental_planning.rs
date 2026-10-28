@@ -1282,6 +1282,10 @@ fn macho_live_support_rebuilds_current_why_live_parents() {
         cached_link(
             dir,
             &[
+                "-platform_version",
+                "macos",
+                "11",
+                "11",
                 "-arch",
                 "arm64",
                 "-static",

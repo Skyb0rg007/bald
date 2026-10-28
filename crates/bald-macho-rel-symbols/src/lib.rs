@@ -27,7 +27,7 @@ struct Global {
     /// hidden. A public copy makes the merged weak definition visible.
     hidden_weak: bool,
     no_dead_strip: bool,
-    /// Size, alignment, whether every common is private, and whether any
+    /// Size, alignment, visibility of the largest/latest common, and whether any
     /// common is pinned against dead stripping in a later final link.
     common: Option<(u64, u32, bool, bool)>,
     weak_ref: bool,
@@ -156,7 +156,11 @@ pub fn merge<'a>(objects: &'a [MachoObject], demangle: bool) -> Result<MergedGlo
                     Some((sz, al, private, pinned)) => (
                         sz.max(sym.n_value),
                         al.max(align),
-                        private && sym.is_private_ext(),
+                        if sym.n_value >= sz {
+                            sym.is_private_ext()
+                        } else {
+                            private
+                        },
                         pinned || sym.n_desc & N_NO_DEAD_STRIP != 0,
                     ),
                     None => (

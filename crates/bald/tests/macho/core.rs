@@ -925,7 +925,7 @@ fn macho_malformed_objects_are_rejected_without_crashing() {
         let p = m.path(&format!("mm{i}.o"));
         std::fs::write(&p, v).unwrap();
         for mode in [&["-arch", "arm64", "-dylib"][..], &["-arch", "arm64"][..]] {
-            let out = Command::new(env!("CARGO_BIN_EXE_bald"))
+            let out = bald_test_support_macho::macho::link_command()
                 .arg("--no-fork")
                 .arg("-o")
                 .arg(m.path(&format!("mm{i}.out")))
