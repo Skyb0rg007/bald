@@ -124,6 +124,31 @@ class Arguments(unittest.TestCase):
             result.setdefault(name,[]).append(Path(line[50:].strip()).name)
         return result
 
+    def test_f1047_numeric_defsym_follows_explicit_script_order(self):
+        obj=self.obj('start','.globl _start\n_start:mov $60,%eax;xor %edi,%edi;syscall\n.section .note.GNU-stack,"",@progbits\n')
+        script=self.root/'values.t'
+        for body in ['a = 5;','SECTIONS { a = 5; .text 0x300000 : { *(.text) } }',
+                     'SECTIONS { .text 0x300000 : { *(.text) } } a = 5;']:
+            script.write_text(body)
+            for flavor in ['ld','ld.lld']:
+                for reference in [True,False]:
+                    for before in [False,True]:
+                        flags=['--defsym','a=0x100','-T',script] if before else ['-T',script,'--defsym','a=0x100']
+                        out=self.good(flavor,[],[obj,*flags],reference=reference)
+                        self.assertEqual(Elf(out).symbols()['a'][0],5 if before else 256)
+                    out=self.good(flavor,[],[obj,'--defsym','a=0x100','-T',script,'--defsym','a=0x200'],reference=reference)
+                    self.assertEqual(Elf(out).symbols()['a'][0],512)
+        script.write_text('SECTIONS { .text 0x300000 : { *(.text) } } a = 5;')
+        flags=[obj,'-T',script,'--defsym','a=0x100']
+        warm=self.good('ld',[],flags,label='retained',cache=True)
+        result,_=self.link('ld',[],flags,label='retained',cache=True)
+        self.assertEqual(result.returncode,0,result.stderr);self.assertIn(b'null-link:',result.stderr)
+        script.write_text(script.read_text().replace('a = 5','a = 9'))
+        warm=self.good('ld',[],flags,label='retained',cache=True)
+        self.assertEqual(Elf(warm).symbols()['a'][0],256)
+        fresh=self.good('ld',[],[*flags,'--incremental','--spare-program-headers=4'],label='fresh')
+        self.assertEqual(warm.read_bytes(),fresh.read_bytes())
+
     def test_f1050_lld_positional_streams_and_gnu_rejection(self):
         obj=self.obj('stream_start','.globl _start\n_start:mov $60,%eax;mov $7,%edi;syscall\n.section .note.GNU-stack,"",@progbits\n')
         large=self.obj('large_stream','.globl _start\n_start:mov $60,%eax;mov $9,%edi;syscall\n.space 200000\n.section .note.GNU-stack,"",@progbits\n')

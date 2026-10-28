@@ -335,16 +335,14 @@ fn load_linker_script(path: &str, state: &mut LinkerScriptState<'_, '_>) -> Resu
         *state.insert_text = bald_script_text::replay::InsertScripts { text, includes };
         *state.sections = Some(new);
     }
-    if state.lld {
-        bald_input_script::record_explicit(
-            state.cli_script_order,
-            state.inputs.len(),
-            state.sections.as_ref(),
-            &script.input_command_ends,
-            script.output.is_some(),
-            replay_memory.as_ref(),
-        );
-    }
+    bald_input_script::record_explicit(
+        state.cli_script_order,
+        state.inputs.len(),
+        state.sections.as_ref(),
+        &script.input_command_ends,
+        script.output.is_some(),
+        replay_memory.as_ref(),
+    );
     if let Some(e) = script.entry {
         let keep = bald_script_clause_policy::Repeated::Entry.keep(state.lld);
         let _discarded = keep.offer(state.entry, e);
