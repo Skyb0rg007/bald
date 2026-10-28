@@ -476,12 +476,13 @@ fn apply_relocations_loop<
                     return Err(reloc_err(obj, rtype, sym_idx, "has out-of-bounds offset"));
                 }
                 if merged > u32::MAX as u64 {
-                    return Err(reloc_err(
+                    bald_output_apply_x86_64_errors::range_error::<INSPECT>(
+                        layout,
                         obj,
                         rtype,
                         sym_idx,
                         "out of range for R_X86_64_32",
-                    ));
+                    )?;
                 }
                 unsafe {
                     // SAFETY: the relocation dispatch checked the complete written field.
@@ -717,7 +718,6 @@ fn apply_relocations_loop<
             arch::apply_arm::<BE>(dst, input)?;
             continue;
         }
-
         if X86
             && (rtype == bald_elf_types::R_386_TLS_GD || rtype == bald_elf_types::R_386_TLS_LDM)
             && !layout.shared

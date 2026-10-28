@@ -123,6 +123,19 @@ class NoInhibit(Audit):
                 image, _ = self.kept(flavor, [obj, absolute], [], reference)
                 self.assertEqual(elf(image)['sections']['.data'][1], b'\x01\x01\x00\x01\x00\x00\x00')
 
+    def test_merge_first_debug_overflow_keeps_low_word(self):
+        text = '.text\n.globl _start\n_start:ret\n.section .rodata.str1.1,"aMS",@progbits,1\nmerge_label:\n'
+        text += ''.join(f'.asciz "string{index:05}"\n' for index in range(65536))
+        text += '.section .debug_probe,"",@progbits\n.long merge_label\n'
+        obj = self.obj('merged', text)
+        for flavor, flags in [('ld.lld', ['--image-base=0x100000000']), ('bald', ['-Ttext=0x100001000'])]:
+            for reference in [True, False]:
+                image, _ = self.kept(flavor, [obj], flags, reference)
+                value = self.symbols(image)['merge_label'][0]
+                self.assertGreater(value, 0xffffffff)
+                field = elf(image)['sections']['.debug_probe'][1]
+                self.assertEqual(int.from_bytes(field, 'little'), value & 0xffffffff)
+
     def test_lld_image_base_check_is_recoverable(self):
         obj = self.obj('entry', '.globl _start\n_start:ret\n')
         for reference in [True, False]:

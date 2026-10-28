@@ -8453,6 +8453,7 @@ dependencies = [
  "bald-output-apply-types",
  "bald-output-apply-util",
  "bald-output-apply-x86-64",
+ "bald-output-apply-x86-64-errors",
  "bald-output-debug-relocs",
  "bald-resolve-types",
  "bald-veneer-routes",

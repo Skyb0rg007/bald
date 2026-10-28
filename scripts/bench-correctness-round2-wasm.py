@@ -19,6 +19,8 @@ def main():
     p.add_argument('candidate', type=Path)
     p.add_argument('--out', type=Path, required=True)
     p.add_argument('--samples', type=int, default=11)
+    p.add_argument('--balanced', action='store_true',
+                   help='alternate baseline/candidate order in successive matched pairs')
     p.add_argument('--cpu', type=int, default=min(os.sched_getaffinity(0)))
     a = p.parse_args()
     os.sched_setaffinity(0, {a.cpu})
@@ -28,6 +30,7 @@ def main():
     env['BALD_CACHE'] = 'off'
     binaries = {'baseline': a.baseline.resolve(), 'candidate': a.candidate.resolve()}
     report = {'cpu': a.cpu, 'counter': 'instructions:u', 'flags': ['--wasm', '--threads=1'],
+              'pair_order': 'alternating' if a.balanced else 'seeded-random',
               'artifacts': {k: {'path': str(v), 'sha256': hashlib.sha256(v.read_bytes()).hexdigest()}
                             for k, v in binaries.items()}, 'rows': []}
     rng = random.Random(741835)
@@ -56,7 +59,11 @@ def main():
         row = {'case': case, 'functions': n, 'expected': expected, 'samples': {k: [] for k in binaries}}
         for pair in range(a.samples):
             order = list(binaries)
-            rng.shuffle(order)
+            if a.balanced:
+                if pair % 2:
+                    order.reverse()
+            else:
+                rng.shuffle(order)
             for label in order:
                 output = root / 'image.wasm'
                 log = root / f'{case}-{pair}-{label}.perf'
