@@ -368,9 +368,12 @@ fn scan_member_impl<'link>(
             );
         }
         let rest = &shstr[name_off..];
+        let llvm_fat = rest.get(1) == Some(&b'l')
+            && (rest.starts_with(b".llvm.lto\0") || rest.starts_with(b".llvmbc\0"));
         plain &= sh.section_type() != bald_elf_types::SHT_GROUP
             && sh.flags() & SHF_GROUP == 0
-            && !rest.starts_with(b".gnu.linkonce.");
+            && !rest.starts_with(b".gnu.linkonce.")
+            && !llvm_fat;
         if let Some(lto_name) = rest.strip_prefix(b".gnu.lto_") {
             lto = true;
             // `ld -r` of several LTO objects keeps a table for each.

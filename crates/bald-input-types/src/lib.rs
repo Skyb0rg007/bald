@@ -366,7 +366,7 @@ impl GsymMeta {
     pub const JUST_SYMBOLS_SECTION: u32 = 32;
     /// First archive-summary row certifies an ordinary, all-strong native member.
     /// Optimization only; consumers must not interpret it as a symbol property.
-    pub const PLAIN_NATIVE_MEMBER: u32 = 64;
+    pub const PLAIN_NATIVE_MEMBER: u32 = 128;
 }
 
 /// Shared width of the name-route partitions used by resolution and COMDAT.

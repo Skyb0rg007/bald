@@ -106,6 +106,16 @@ fn only_the_first_of_multiple_global_rows_carries_the_certificate() {
 }
 
 #[test]
+fn llvm_fat_exclusion_uses_exact_section_names() {
+    for section in [b".llvm.lto.extra".as_slice(), b".llvmbc.extra"] {
+        let bytes = object(b"f", 0x12, 1, section, 1, 6);
+        let storage = LinkStorage::new();
+        let scan = scan_member_retained(&storage, "ordinary.o", &bytes).unwrap();
+        assert_ne!(scan.metadata[0].flags & GsymMeta::PLAIN_NATIVE_MEMBER, 0);
+    }
+}
+
+#[test]
 fn uncertain_symbol_and_container_facts_never_set_the_marker() {
     for (name, info, shndx, section, kind, flags) in [
         (b"f".as_slice(), 0x22, 1, b".text".as_slice(), 1, 6),
@@ -119,6 +129,8 @@ fn uncertain_symbol_and_container_facts_never_set_the_marker() {
         (b"f", 0x12, 1, b".group", 17, 0),
         (b"f", 0x12, 1, b".gnu.linkonce.t.f", 1, 6),
         (b"f", 0x12, 1, b".gnu.lto_.opts", 1, 0),
+        (b"f", 0x12, 1, b".llvm.lto", 1, 0),
+        (b"f", 0x12, 1, b".llvmbc", 1, 0),
         (b"f", 0x12, 1, b".deplibs", 0x6fff_4c04, 0),
     ] {
         let bytes = object(name, info, shndx, section, kind, flags);
@@ -206,7 +218,7 @@ fn inspect(bytes: &[u8], check: impl FnOnce(&bald_input_cache_format::Loaded<'_>
 
 #[test]
 fn marked_and_older_unmarked_rows_round_trip_and_all_bits_are_sealed() {
-    for flag in [0, GsymMeta::PLAIN_NATIVE_MEMBER] {
+    for flag in [0, 64, GsymMeta::PLAIN_NATIVE_MEMBER] {
         let row = GsymMeta {
             len: 1,
             flags: flag | GsymMeta::NON_DATA_DEFINITION,

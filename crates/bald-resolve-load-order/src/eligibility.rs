@@ -33,6 +33,7 @@ pub(super) fn plain_native_inputs<'link>(
                         matches!(header.sh_type, SHT_GROUP | SHT_LLVM_DEPENDENT_LIBRARIES)
                             || header.sh_flags & SHF_GROUP != 0
                             || object.section_name(header).starts_with(b".gnu.lto_")
+                            || matches!(object.section_name(header), b".llvm.lto" | b".llvmbc")
                     })
                     || object.symbols[object.first_global..].iter().any(|symbol| {
                         symbol.binding() != STB_GLOBAL
@@ -118,7 +119,11 @@ fn plain_member(data: &[u8], syms: &[LazySym<'_>], meta: &[GsymMeta]) -> bool {
         let Some(name) = names.get(header.name_offset() as usize..) else {
             return false;
         };
-        if name.starts_with(b".gnu.linkonce.") || name.starts_with(b".gnu.lto_") {
+        if name.starts_with(b".gnu.linkonce.")
+            || name.starts_with(b".gnu.lto_")
+            || name.starts_with(b".llvm.lto\0")
+            || name.starts_with(b".llvmbc\0")
+        {
             return false;
         }
         if header.section_type() == SHT_SYMTAB && symbol_table.replace(header).is_some() {
@@ -235,6 +240,8 @@ mod tests {
             (b".text", 1, 0x200, 1),
             (b".gnu.linkonce.t.f", 1, 6, 1),
             (b".gnu.lto_.symtab", 1, 0, 1),
+            (b".llvm.lto", 1, 0, 1),
+            (b".llvmbc", 1, 0, 1),
             (b".deplibs", 0x6fff_4c04, 0, 1),
             (b".text", 1, 6, 10),
         ] {
@@ -320,6 +327,13 @@ mod tests {
             data[offset] = old;
         }
         assert!(!plain_member(b"BC\xc0\xde", &[], &[]));
+        let mut retired = metadata();
+        retired.flags = 64;
+        assert!(!plain_member(
+            &elf(b".llvm.lto", 1, 0, 1),
+            &[LazySym::StrongDef(b"f")],
+            &[retired]
+        ));
         struct Unknown;
         impl ExtractionInput<'static> for Unknown {
             fn extraction_queries_complete(&self) -> bool {
