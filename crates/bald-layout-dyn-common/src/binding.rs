@@ -92,6 +92,17 @@ impl<'a> BindingPolicy<'a> {
                 .then(|| resolution.script_symbol(id).map(|symbol| symbol.sym_type))
                 .flatten()
         });
+        if self.lld && self.dynamic_list_symbolic {
+            let is_data = sym_type.is_some_and(|kind| matches!(kind, STT_OBJECT | STT_TLS))
+                || matches!(
+                    global.def,
+                    Definition::Common { .. } | Definition::DiscardedCommon { .. }
+                );
+            return (self.dynamic_data && is_data)
+                || self
+                    .dynamic_list
+                    .is_some_and(|list| list.matches(global.name, is_data));
+        }
         // Function-only binding leaves TLS interposable even when an
         // explicit list replaces its ordinary data exemption. IFUNCs also
         // retain their established implicit exemption.

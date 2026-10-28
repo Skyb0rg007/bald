@@ -4146,6 +4146,7 @@ dependencies = [
  "bald-args-diagnostics",
  "bald-args-elf",
  "bald-args-elf-formats",
+ "bald-args-package-metadata",
  "bald-arithmetic",
  "bald-arm-attributes",
  "bald-arm-exidx",

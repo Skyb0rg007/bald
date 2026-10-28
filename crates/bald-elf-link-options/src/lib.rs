@@ -508,6 +508,18 @@ pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
             stm32l4xx: args.elf.optimization.arm.stm32l4xx,
         },
     };
+    if args.elf.linking.ld_lld
+        && !relocatable
+        && args.elf.layout.execstack != Some(true)
+        && let Some(file) = files
+            .iter()
+            .find(|file| file.section_features.stack_note() == Some(true))
+    {
+        anyhow::bail!(
+            "{}: requires an executable stack, but -z execstack is not specified",
+            file.name
+        );
+    }
     // GNU ld reduces the inputs' stack notes itself, with a missing note
     // counting on most targets; ld.lld ignores them by default.
     let gnu_stack = (!args.elf.linking.ld_lld && args.elf.layout.execstack.is_none()).then(|| {

@@ -3,7 +3,6 @@ use super::{
     OptimizationState, Result, bail, parse_hash_style, parse_section_address, parse_section_start,
     parse_unresolved, read_remap_file,
 };
-
 pub(super) struct State<'state> {
     pub common: &'state mut CommonState,
     pub diagnostics: &'state mut DiagnosticsState,
@@ -24,6 +23,9 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
         // --unique=PATTERN: every input section matching the pattern
         // gets an output section of its own.
         s if s.starts_with("--unique=") => {
+            if state.common.lld {
+                bail!("unknown argument: {s}");
+            }
             state.elf_layout.unique = Some(s["--unique=".len()..].to_string())
         }
         // Mold's layout controls. Their `=` spellings reach these arms split

@@ -26,3 +26,12 @@ struct SplitMetadataLayout {
 fn paired_metadata_does_not_expand_phase_state() {
     assert!(std::mem::size_of::<MetadataLayout>() <= std::mem::size_of::<SplitMetadataLayout>());
 }
+
+#[test]
+fn byte_preserving_package_metadata_keeps_the_string_record_size() {
+    use bald_layout_types::MetadataSection;
+    assert_eq!(
+        std::mem::size_of::<MetadataSection<String>>(),
+        std::mem::size_of::<MetadataSection<Vec<u8>>>()
+    );
+}

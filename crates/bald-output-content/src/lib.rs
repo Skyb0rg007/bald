@@ -121,7 +121,7 @@ impl<'a, 'link> ContentLayout<'a, 'link> {
                     .metadata
                     .package
                     .as_ref()
-                    .map(|metadata| SectionValue::new(metadata.section, metadata.value.as_str())),
+                    .map(|metadata| SectionValue::new(metadata.section, metadata.value.as_slice())),
                 memtag: layout
                     .metadata
                     .memtag
