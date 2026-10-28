@@ -652,14 +652,10 @@ fn nul_separated_spans(buffer: usize, bytes: &[u8]) -> Vec<Span> {
     // normally.
     let mut spans = Vec::with_capacity(8);
     let mut start = 0;
-    for (index, &byte) in bytes.iter().enumerate() {
-        if byte == 0 {
-            spans.push(Span::buffer(buffer, start, index));
-            start = index + 1;
-        }
-    }
-    if start < bytes.len() {
-        spans.push(Span::buffer(buffer, start, bytes.len()));
+    while start < bytes.len() {
+        let end = start + nul_len(&bytes[start..]);
+        spans.push(Span::buffer(buffer, start, end));
+        start = end + 1;
     }
     spans
 }
