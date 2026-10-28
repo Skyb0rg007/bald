@@ -781,6 +781,20 @@ pub fn push_defsym(
     diagnostics: &Diagnostics,
 ) -> Result<()> {
     use bald_args_state::DefsymKind;
+    if let Some(assign) = bald_args_defsym_lex::wrapper(text, lld)? {
+        state.extraction_definitions.push((
+            assign.name.as_bytes().to_vec(),
+            position,
+            assign.provide,
+            group,
+        ));
+        bald_input_script::cli::start(&mut state.cli_script_order, state.defsyms.len());
+        state.cli_script_order.as_mut().unwrap().events.push((
+            position,
+            bald_input_script::CliScriptEvent::Frozen(Box::new(assign)),
+        ));
+        return Ok(());
+    }
     let (name, rhs) = parse_defsym_for(text, lld, Some(diagnostics))?;
     {
         let number = (state.defsyms.len(), matches!(&rhs, DefsymRhs::Abs(_)));

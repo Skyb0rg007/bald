@@ -284,11 +284,10 @@ impl<'a> Evaluator<'a> {
         if self.dot_assignment
             && !self.lld
             && let Expr::Addr(name) | Expr::LoadAddr(name) = e
+            && (!env.section_vma_processed(name)
+                || self.section == Some(&env.section_identity(name)))
         {
-            if !env.section_vma_processed(name) || self.section == Some(&env.section_identity(name))
-            {
-                return Err("invalid assignment to location counter".into());
-            }
+            return Err("invalid assignment to location counter".into());
         }
         Ok(match e {
             Expr::Num(n) => self.number(*n),

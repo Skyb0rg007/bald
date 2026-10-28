@@ -54,7 +54,6 @@ struct IslandSection {
     counts: Vec<usize>,
     phase: u64,
 }
-
 impl IslandSection {
     /// Each group's position and the bytes it takes (see `group_bytes`).
     fn spans(&self, stride: u64) -> impl Iterator<Item = (u64, u64)> + '_ {
@@ -62,7 +61,6 @@ impl IslandSection {
         groups.map(move |(&at, &count)| (at, group_bytes(at + self.phase, count, stride)))
     }
 }
-
 /// The injectable thunk groups for one layout pass.
 #[derive(Clone, Default)]
 pub struct Islands {
@@ -76,7 +74,6 @@ pub struct Islands {
     /// BTI landing pads; at an input boundary they follow any thunk group.
     pads: Pads,
 }
-
 impl Islands {
     /// Each group that holds thunks: its output section and island-free
     /// position.
@@ -559,6 +556,15 @@ fn plan_spaced(
                 let midpoint = first_offset + (group_position - first_offset) / 2;
                 let Some(position) = boundaries.below(midpoint + 1).filter(|&p| p > first_offset)
                 else {
+                    // With no split point, the reservation is only a heuristic:
+                    // bound the furthest slot from the earliest call instead.
+                    if group_position
+                        .saturating_sub(first_offset)
+                        .saturating_add(bytes)
+                        < range
+                    {
+                        break (needed_calls, count);
+                    }
                     return Err(anyhow::anyhow!(
                         "{arch} thunk group at {:#x} needs {bytes} bytes, exceeding its \
                          {margin}-byte reserved margin with no earlier input boundary",

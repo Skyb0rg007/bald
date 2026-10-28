@@ -405,7 +405,9 @@ fn insert_position(commands: &[Command], insert: &bald_script_decls::Insert) -> 
     let output = |command: &Command| matches!(command, Command::Output(_) | Command::Discard(_));
     let named =
         |command: &Command| matches!(command, Command::Output(os) if os.name == insert.section);
-    if insert.section.is_empty() { return Ok(commands.len()); }
+    if insert.section.is_empty() {
+        return Ok(commands.len());
+    }
     let Some(found) = commands.iter().position(named) else {
         bail!("{} not found for insert", insert.section);
     };
@@ -531,13 +533,11 @@ pub fn load_dynamic_list(
     let bytes = std::fs::read(chroot(root, path))
         .with_context(|| format!("cannot read dynamic list {path}"))?;
     *aux_hash = aux_hash.rotate_left(9) ^ fnv1a(&bytes);
-
     list.get_or_insert_with(Default::default)
         .add_bytes_for(&bytes, lld)
         .with_context(|| path.to_string())?;
     Ok(())
 }
-
 /// Preserve sequential assignments when one name has multiple --defsym values.
 /// Ordinary unique definitions keep the direct numeric and alias routes.
 pub fn ordered_defsym_assignments(
@@ -548,7 +548,6 @@ pub fn ordered_defsym_assignments(
 ) -> Result<bool> {
     bald_args_defsym_order::ordered::ordered_defsym_assignments(sections, state, relocatable, lld)
 }
-
 /// The `--defsym name=expr` values that are neither an integer nor a name.
 /// GNU ld reads each as the script assignment `name = expr;` outside
 /// SECTIONS, so they join the `-T` script's assignments, or, without one,
@@ -604,7 +603,6 @@ pub fn add_defsym_assignments(
         .collect();
     Ok(append_assignments(sections, assigns))
 }
-
 /// The options once what linker scripts read as inputs asked of the link
 /// is applied, if one asked anything: an ENTRY, an EXTERN, an assignment.
 /// A plain GROUP script, libc.so's, asks nothing and costs no copy.
@@ -619,7 +617,6 @@ pub fn implicit_script_args<'view, 'arg>(
 > {
     implicit_script_args_for(args.common, args.elf, scripts)
 }
-
 /// Bind invocation-owned layouts without copying immutable argument groups.
 /// Other directives retain the complete owned replay and its validation.
 pub fn implicit_script_args_mut<'view, 'arg>(
@@ -644,7 +641,6 @@ pub fn implicit_script_args_mut<'view, 'arg>(
     }
     implicit_script_args_for(common, elf, scripts)
 }
-
 fn bind_implicit_inputs(
     elf: &mut bald_args_elf::ElfArgs,
     scripts: &mut Vec<bald_input_script::ImplicitScript>,
@@ -661,7 +657,6 @@ fn bind_implicit_inputs(
         );
     }
 }
-
 fn implicit_script_args_for<'view, 'arg>(
     common: &'view bald_args_common::CommonArgs<'arg>,
     elf: &bald_args_elf::ElfArgs,
@@ -673,7 +668,14 @@ fn implicit_script_args_for<'view, 'arg>(
     )>,
 > {
     scripts.retain(bald_input_script::ImplicitScript::has_directives);
-    if scripts.is_empty() {
+    if scripts.is_empty()
+        && !elf.script.cli_script_order.as_ref().is_some_and(|order| {
+            order
+                .events
+                .iter()
+                .any(|(_, event)| matches!(event, bald_input_script::CliScriptEvent::Frozen(_)))
+        })
+    {
         return Ok(None);
     }
     match bald_args_implicit_directives::replay(common, elf, scripts)? {
@@ -693,7 +695,6 @@ fn implicit_script_args_for<'view, 'arg>(
     apply_implicit_scripts(&mut common, &mut elf, std::mem::take(scripts))?;
     Ok(Some((std::borrow::Cow::Owned(common), elf)))
 }
-
 /// Apply what linker scripts read as input files asked of the link, in
 /// link order, as ld applies an implicit script when it loads it: ENTRY
 /// (unless `-e` named the entry), EXTERN as `-u`, and the assignments as
@@ -815,7 +816,6 @@ pub fn apply_implicit_scripts(
     }
     Ok(())
 }
-
 /// An input script's SECTIONS command. GNU ld warns that `-T` was likely
 /// meant and appends it after its default script, retaining its tail cursor.
 /// LLD applies the positional layout as `-T`. Assignments `--defsym` made
