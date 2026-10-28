@@ -297,6 +297,7 @@ pub fn prepare<'ctx, 'a>(mut input: Image<'ctx, 'a>) -> Result<(Image<'ctx, 'a>,
     // Both tables depend on the same live relocations. Preserve their input
     // order in one walk, without materializing a temporary list of chunks.
     let mut tabled = HashSet::new();
+    let mut imported_slots = HashMap::new();
     for (i, chunk) in chunks.filter(|(_, chunk)| chunk.needs_table_or_got()) {
         for r in objects[i].relocs(chunk) {
             let got_function = matches!(r.kind, 7 | 13) && objects[i].symbols[r.index()].kind == 0;
@@ -312,7 +313,18 @@ pub fn prepare<'ctx, 'a>(mut input: Image<'ctx, 'a>) -> Result<(Image<'ctx, 'a>,
                 if let Some(&value) = values.get(&target)
                     && !is_stub(value)
                     && !(served && dynamic_got.contains_key(&target))
-                    && tabled.insert(value)
+                    && if objects[target.0].symbols[target.1].undefined() {
+                        let slot = opts.table_base + table_functions.len() as u64;
+                        match imported_slots.entry(target) {
+                            hashbrown::hash_map::Entry::Vacant(entry) => {
+                                entry.insert(slot);
+                                true
+                            }
+                            hashbrown::hash_map::Entry::Occupied(_) => false,
+                        }
+                    } else {
+                        tabled.insert(value)
+                    }
                 {
                     table_functions.push(value);
                 }
@@ -413,7 +425,8 @@ pub fn prepare<'ctx, 'a>(mut input: Image<'ctx, 'a>) -> Result<(Image<'ctx, 'a>,
     for (&r, &index) in &tables.values {
         values.insert(r, u64::from(index));
     }
-    let table_ids = crate::values::TableIndices::new(&table_functions, opts.table_base);
+    let table_ids = crate::values::TableIndices::new(&table_functions, opts.table_base)
+        .with_symbols(imported_slots);
     let emit_global_relocs =
         opts.pic() && (local_got_count != 0 || opts.startup_tls_base(synthetic_globals));
     // __wasm_start, after __wasm_apply_global_relocs, calls it and

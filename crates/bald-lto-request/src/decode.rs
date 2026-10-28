@@ -1,7 +1,7 @@
 //! Validated, borrowed decoding shared by all helper callers.
 use crate::{
     CS_PROFILE_GENERATE, DISCARDED_COMDATS, EMIT_ASM, EMIT_LLVM, FORCE_MULTIPLE, MAGIC, NATIVE,
-    SAVE_MACHO_OBJECTS, STRING_COUNT,
+    PRESERVE_RELOCATION_MODEL, SAVE_MACHO_OBJECTS, STRING_COUNT,
 };
 use anyhow::{Context, Result, ensure};
 use std::collections::BTreeMap;
@@ -66,7 +66,8 @@ pub fn decode(bytes: &[u8]) -> Result<Request<'_>> {
                 | FORCE_MULTIPLE
                 | DISCARDED_COMDATS
                 | SAVE_MACHO_OBJECTS
-                | CS_PROFILE_GENERATE)
+                | CS_PROFILE_GENERATE
+                | PRESERVE_RELOCATION_MODEL)
             == 0
             && settings[1] <= 3
             && settings[2] <= 3

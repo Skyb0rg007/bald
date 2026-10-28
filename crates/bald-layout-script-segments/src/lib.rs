@@ -275,7 +275,11 @@ pub fn layout(
                 first: 0,
                 last: 0,
                 vaddr: o.addr.wrapping_sub(headers_size) & !(page - 1),
-                paddr: header_lma,
+                paddr: if policy.rules.lld.is_some() {
+                    o.addr.wrapping_sub(headers_size) & !(page - 1)
+                } else {
+                    header_lma
+                },
                 offset: 0,
                 filesz: headers_size,
                 memsz: headers_size,

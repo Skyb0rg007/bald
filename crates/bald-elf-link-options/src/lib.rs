@@ -16,7 +16,6 @@ pub struct LinkOptionsInputs<'a> {
     pub args: &'a LinkArgs<'a, 'a>,
     pub files: &'a [FileRef<'a>],
     pub dsos: &'a [SharedObject<'a>],
-    /// The libraries loaded for the DT_NEEDED of `dsos` (GNU ld).
     pub needed: &'a bald_layout_dyn_common::needed::NeededLibraries<'a>,
     pub file_indices: &'a [usize],
     pub dso_indices: &'a [usize],
@@ -24,7 +23,6 @@ pub struct LinkOptionsInputs<'a> {
     pub has_lto: bool,
     pub rpath: Option<&'a str>,
 }
-/// Ignore byte-order switches where the frontend has no alternate target.
 pub fn ignores_byte_order(elf: &bald_args_elf::ElfArgs, arch: Arch) -> bool {
     elf.optimization
         .big_endian
@@ -41,7 +39,6 @@ pub fn ignores_byte_order(elf: &bald_args_elf::ElfArgs, arch: Arch) -> bool {
                     | Arch::S390x
             ))
 }
-/// In-place RELA `--gdb-index` reads GNU pubnames/pubtypes from the inputs.
 pub fn omit_gnu_pubnames(args: &LinkArgs<'_, '_>, arch: Arch) -> bool {
     args.elf.diagnostics.gdb_index
         && args.elf.diagnostics.separate_debug_file.is_none()
@@ -53,16 +50,12 @@ pub fn omit_gnu_pubnames(args: &LinkArgs<'_, '_>, arch: Arch) -> bool {
             Arch::X86_64 | Arch::Aarch64 | Arch::Riscv64 | Arch::LoongArch64 | Arch::LoongArch32
         )
 }
-/// Whether the mapped image needs no later format or debug rewrite.
 pub fn output_final_at_write(args: &LinkArgs<'_, '_>) -> bool {
     args.elf.optimization.oformat.is_none()
         && !args.elf.diagnostics.gdb_index
         && !args.elf.diagnostics.debug_names
         && args.elf.diagnostics.separate_debug_file.is_none()
 }
-/// Whether RELA places hold their link-time values. RISC-V static PIEs
-/// require zero places; SPARC's loader adds the place to its RELA addend.
-/// `--[no-]apply-dynamic-relocs` explicitly overrides those defaults.
 pub fn apply_dynamic_relocs(args: &LinkArgs<'_, '_>, arch: Arch) -> bool {
     args.elf
         .layout
@@ -446,22 +439,32 @@ pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
     };
     // One input using GNU STB_/STT_ extensions makes the output claim GNU ABI.
     let osabi = args.elf.optimization.osabi.unwrap_or_else(|| {
-        if files.iter().any(|f| f.gnu_osabi) {
+        if files.iter().any(|f| f.name_flags.gnu()) {
             bald_elf_types::ELFOSABI_GNU
         } else {
             0
         }
     });
     let common = args.elf.linking.z_flags.common_page_size;
-    let page_size = args.elf.layout.max_page_size.unwrap_or_else(|| {
-        let maximum = arch.default_max_page_size();
-        if args.elf.linking.ld_lld {
-            maximum
-        } else {
-            maximum.max(common.unwrap_or(0))
-        }
-    });
+    let page_size = args
+        .elf
+        .layout
+        .max_page_size
+        .unwrap_or_else(|| arch.default_max_page_size());
+    if !args.elf.linking.ld_lld
+        && args.elf.layout.max_page_size.is_some()
+        && let Some(common) = common.filter(|&common| common > page_size)
+    {
+        return Err(bald_error::invalid_invocation(format!(
+            "common page size ({common:#x}) > maximum page size ({page_size:#x})"
+        )));
+    }
     let common_page_size = common.unwrap_or(4096.min(page_size));
+    let common_page_size = if args.elf.linking.ld_lld {
+        common_page_size.min(page_size)
+    } else {
+        common_page_size
+    };
     let target = TargetOptions {
         aarch64_branch_range: tuning.aarch64_branch_range,
         ppc64_power10_stubs: arch.is_ppc64()
@@ -546,7 +549,12 @@ pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
         execstack: (args.elf.layout.execstack).or(gnu_stack.map(|stack| stack.exec)),
         missing_stack_note: gnu_stack.and_then(|stack| stack.missing),
         just_symbols: &args.elf.linking.just_symbols,
-        build_id: args.elf.layout.build_id.as_ref(),
+        build_id: args
+            .elf
+            .layout
+            .build_id
+            .as_ref()
+            .filter(|_| args.elf.linking.ld_lld || args.elf.optimization.oformat.is_none()),
         package_metadata: args.elf.layout.package_metadata.as_deref(),
         no_section_headers: args.elf.layout.no_section_headers,
         magic: args.elf.layout.magic,
@@ -800,20 +808,6 @@ fn validate_merge_strings(files: &[FileRef<'_>]) -> Result<()> {
         }
     }
     Ok(())
-}
-
-#[cfg(test)]
-mod tests {
-    use bald_script_targets::select_format as script_target;
-
-    #[test]
-    fn three_name_output_format_picks_by_endianness() {
-        let arm64 = "elf64-littleaarch64,elf64-bigaarch64,elf64-littleaarch64";
-        assert_eq!(script_target("default,big,little", None), "default");
-        assert_eq!(script_target(arm64, Some(true)), "elf64-bigaarch64");
-        assert_eq!(script_target(arm64, Some(false)), "elf64-littleaarch64");
-        assert_eq!(script_target("elf64-x86-64", None), "elf64-x86-64");
-    }
 }
 
 #[cfg(test)]

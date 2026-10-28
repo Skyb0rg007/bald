@@ -608,6 +608,7 @@ pub fn link<'link>(
                         rpaths: opts.rpaths,
                     },
                     map: opts.emit_map,
+                    dead_strip: opts.dead_strip,
                 },
             },
         },

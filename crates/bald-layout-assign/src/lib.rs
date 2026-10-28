@@ -260,6 +260,11 @@ pub fn assign_addresses<'link>(
         &symbols,
         &prep,
         GlobalResolvePolicy {
+            script_metadata: bald_script_rejected::metadata::redefined(
+                files,
+                resolution,
+                options.sections.lld,
+            ),
             rejected: &resolution.rejected_symbols,
             shared: options.sections.shared,
             lld: options.sections.lld,

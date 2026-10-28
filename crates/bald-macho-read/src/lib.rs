@@ -1,6 +1,7 @@
 //! Bounds-checked reads shared by the Mach-O input parsers.
 
 use anyhow::{Context, Result, bail};
+pub mod relocations;
 
 use bald_macho_types::{LoadCommand, MH_MAGIC_64, MachHeader64};
 

@@ -112,16 +112,22 @@ pub fn wrapper(text: &str, lld: bool) -> Result<Option<bald_script_expr::Assign>
         include_eof: false,
         output_address: false,
     };
-    let assign = parser.provide_call(kind)?;
+    let mut assign = parser.provide_call(kind)?;
     parser.eat(";");
     parser.skip_ws();
     anyhow::ensure!(
         parser.pos == parser.src.len(),
         "--defsym expects one assignment"
     );
-    anyhow::ensure!(
-        !assign.expr.reads_dot(),
-        "--defsym: the location counter has no value outside SECTIONS"
-    );
+    assign.expr = command_line(assign.expr, lld);
     Ok(Some(assign))
+}
+
+/// GNU defsym evaluation has a separate zero-based location counter.
+pub fn command_line(expression: bald_script_expr::Expr, lld: bool) -> bald_script_expr::Expr {
+    if !lld && expression.reads_dot() {
+        bald_script_expr::Expr::CommandLine(Box::new(expression))
+    } else {
+        expression
+    }
 }

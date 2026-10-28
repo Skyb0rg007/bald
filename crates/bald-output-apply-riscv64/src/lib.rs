@@ -690,32 +690,48 @@ pub fn apply_section<'link, const BE: bool>(
                 }
             }
             R_RISCV_BRANCH => {
-                let v =
-                    relative_branch(rela.sym(), rela.r_addend, sa(rela.sym(), rela.r_addend)?, p)?;
+                let v = relative_branch(
+                    rela.sym(),
+                    rela.r_addend,
+                    call_target(rela.sym(), rela.r_addend)?.wrapping_add(rela.r_addend),
+                    p,
+                )?;
                 if !fits_branch(v, 12) {
                     return Err(err("branch out of ±4KB range or not 2-byte aligned"));
                 }
                 write32(dst, off, set_branch(read32(dst, off), v));
             }
             R_RISCV_JAL => {
-                let v =
-                    relative_branch(rela.sym(), rela.r_addend, sa(rela.sym(), rela.r_addend)?, p)?;
+                let v = relative_branch(
+                    rela.sym(),
+                    rela.r_addend,
+                    call_target(rela.sym(), rela.r_addend)?.wrapping_add(rela.r_addend),
+                    p,
+                )?;
                 if !fits_branch(v, 20) {
                     return Err(err("jump out of ±1MB range or not 2-byte aligned"));
                 }
                 write32(dst, off, set_jal(read32(dst, off), v));
             }
             R_RISCV_RVC_BRANCH => {
-                let v =
-                    relative_branch(rela.sym(), rela.r_addend, sa(rela.sym(), rela.r_addend)?, p)?;
+                let v = relative_branch(
+                    rela.sym(),
+                    rela.r_addend,
+                    call_target(rela.sym(), rela.r_addend)?.wrapping_add(rela.r_addend),
+                    p,
+                )?;
                 if !fits_branch(v, 8) {
                     return Err(err("compressed branch out of range or not 2-byte aligned"));
                 }
                 write16(dst, off, set_rvc_branch(read16(dst, off), v));
             }
             R_RISCV_RVC_JUMP => {
-                let v =
-                    relative_branch(rela.sym(), rela.r_addend, sa(rela.sym(), rela.r_addend)?, p)?;
+                let v = relative_branch(
+                    rela.sym(),
+                    rela.r_addend,
+                    call_target(rela.sym(), rela.r_addend)?.wrapping_add(rela.r_addend),
+                    p,
+                )?;
                 if !fits_branch(v, 11) {
                     return Err(err("compressed jump out of range or not 2-byte aligned"));
                 }

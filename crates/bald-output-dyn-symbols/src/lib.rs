@@ -101,6 +101,7 @@ pub fn write_symbols<'link>(
     dynamic: DynamicSymbols<'_>,
     interp_path: &str,
 ) -> Result<Vec<Sym>> {
+    let script_metadata = bald_script_rejected::metadata::redefined(files, resolution, layout.lld);
     let output_ranges = validate_output_ranges(out.len(), &layout, &dynamic, interp_path.len())?;
 
     // Output section index (in the section header table) per outsec;
@@ -371,7 +372,9 @@ pub fn write_symbols<'link>(
                     })
                     << 4)
                     // Deferred aliases keep their target's type, as in .symtab.
-                    | if let Some(target) = resolution.aliased_layout_target(g.name)
+                    | if let Some(&(kind, _)) = script_metadata.as_deref().and_then(|metadata| metadata.get(&gidx)) {
+                        kind
+                    } else if let Some(target) = resolution.aliased_layout_target(g.name)
                     {
                         match resolution.globals[target.index()].def {
                             Definition::Dynamic { sym_type, .. } => sym_type,
@@ -445,7 +448,10 @@ pub fn write_symbols<'link>(
                         .or_else(|| section_of_value(g.value.resolved_value()))
                         .unwrap_or(SHN_ABS),
                 },
-                0,
+                script_metadata
+                    .as_deref()
+                    .and_then(|metadata| metadata.get(&gidx))
+                    .map_or(0, |&(_, size)| size),
                 // A thread-local's value is its offset in the TLS segment.
                 match resolution.script_symbol(gidx) {
                     Some(script) if script.sym_type == STT_TLS => {

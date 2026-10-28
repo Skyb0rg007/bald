@@ -52,11 +52,7 @@ pub fn ordered_defsym_assignments(
                         "--defsym {name}={text}: a -r link takes only an integer or a symbol name"
                     );
                 }
-                if expr.reads_dot() {
-                    bail!(
-                        "--defsym {name}={text}: the location counter has no value outside SECTIONS"
-                    );
-                }
+                let expr = bald_args_defsym_lex::command_line(expr, lld);
                 (name, expr)
             }
         };

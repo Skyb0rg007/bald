@@ -9,6 +9,7 @@ use std::{borrow::Cow, path::Path};
 pub(crate) const MAGIC: &[u8; 8] = b"BLDLTO\0\0";
 pub const PROCESS_LIFETIME: u32 = 2;
 pub const PIC: u32 = 4;
+pub const PRESERVE_RELOCATION_MODEL: u32 = 32768;
 pub const DISABLE_VERIFY: u32 = 8;
 pub const DEBUG_PASS_MANAGER: u32 = 16;
 pub const INDEX_ONLY: u32 = 32;
@@ -69,7 +70,8 @@ pub fn encode(config: &Config<'_>, modules: &[Module<'_>]) -> Result<Vec<u8>> {
                 | EMIT_ASM
                 | FORCE_MULTIPLE
                 | SAVE_MACHO_OBJECTS
-                | CS_PROFILE_GENERATE)
+                | CS_PROFILE_GENERATE
+                | PRESERVE_RELOCATION_MODEL)
             == 0,
         "invalid LTO flags"
     );

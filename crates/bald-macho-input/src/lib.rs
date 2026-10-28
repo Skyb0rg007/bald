@@ -11,18 +11,12 @@ use bald_error::{ErrorKind, ResultExt as _};
 use bald_macho_ids::{InputSectionId, SymbolId};
 use bald_macho_read::{array_bounds, command_iter, is_macho, read_at, validate_string_table};
 use bald_macho_types::{
-    ARM64_RELOC_ADDEND, ARM64_RELOC_AUTHENTICATED_POINTER, ARM64_RELOC_BRANCH26,
-    ARM64_RELOC_GOT_LOAD_PAGE21, ARM64_RELOC_GOT_LOAD_PAGEOFF12, ARM64_RELOC_PAGE21,
-    ARM64_RELOC_PAGEOFF12, ARM64_RELOC_POINTER_TO_GOT, ARM64_RELOC_SUBTRACTOR,
-    ARM64_RELOC_TLVP_LOAD_PAGE21, ARM64_RELOC_TLVP_LOAD_PAGEOFF12, ARM64_RELOC_UNSIGNED,
-    CPU_TYPE_ARM64, LC_LINKER_OPTIMIZATION_HINT, LC_LINKER_OPTION, LC_SEGMENT_64, LC_SYMTAB,
-    LOH_ARM64_ADRP_ADD, LOH_ARM64_ADRP_ADD_LDR, LOH_ARM64_ADRP_ADD_STR, LOH_ARM64_ADRP_ADRP,
-    LOH_ARM64_ADRP_LDR, LOH_ARM64_ADRP_LDR_GOT, LOH_ARM64_ADRP_LDR_GOT_LDR,
+    ARM64_RELOC_ADDEND, CPU_TYPE_ARM64, LC_LINKER_OPTIMIZATION_HINT, LC_LINKER_OPTION,
+    LC_SEGMENT_64, LC_SYMTAB, LOH_ARM64_ADRP_ADD, LOH_ARM64_ADRP_ADD_LDR, LOH_ARM64_ADRP_ADD_STR,
+    LOH_ARM64_ADRP_ADRP, LOH_ARM64_ADRP_LDR, LOH_ARM64_ADRP_LDR_GOT, LOH_ARM64_ADRP_LDR_GOT_LDR,
     LOH_ARM64_ADRP_LDR_GOT_STR, LinkeditDataCommand, MH_OBJECT, MachHeader64, N_INDR, Nlist64,
     RelocationInfo, S_ATTR_PURE_INSTRUCTIONS, S_THREAD_LOCAL_ZEROFILL, S_ZEROFILL, SECTION_TYPE,
-    Section64, SegmentCommand64, SymtabCommand, X86_64_RELOC_BRANCH, X86_64_RELOC_GOT,
-    X86_64_RELOC_GOT_LOAD, X86_64_RELOC_SIGNED, X86_64_RELOC_SIGNED_1, X86_64_RELOC_SIGNED_2,
-    X86_64_RELOC_SIGNED_4, X86_64_RELOC_TLV, name16,
+    Section64, SegmentCommand64, SymtabCommand, name16,
 };
 
 #[cfg(test)]
@@ -30,91 +24,7 @@ use bald_macho_types::MH_MAGIC_64;
 
 pub mod archive;
 
-fn relocation_write_width(is_arm64: bool, relocation: RelocationInfo) -> Result<u64> {
-    // The two-bit Mach-O length field encodes exactly 1, 2, 4, or 8 bytes.
-    let declared = relocation.field_width() as u64;
-    let required = if is_arm64 {
-        match relocation.r_type() {
-            ARM64_RELOC_ADDEND => return Ok(0),
-            ARM64_RELOC_AUTHENTICATED_POINTER => 8,
-            ARM64_RELOC_BRANCH26
-            | ARM64_RELOC_PAGE21
-            | ARM64_RELOC_PAGEOFF12
-            | ARM64_RELOC_GOT_LOAD_PAGE21
-            | ARM64_RELOC_GOT_LOAD_PAGEOFF12
-            | ARM64_RELOC_TLVP_LOAD_PAGE21
-            | ARM64_RELOC_TLVP_LOAD_PAGEOFF12 => 4,
-            ARM64_RELOC_POINTER_TO_GOT => {
-                if relocation.pcrel() {
-                    4
-                } else {
-                    8
-                }
-            }
-            ARM64_RELOC_SUBTRACTOR if matches!(declared, 4 | 8) => declared,
-            ARM64_RELOC_SUBTRACTOR => {
-                return Err(bald_error::unsupported(format!(
-                    "ARM64 SUBTRACTOR width {declared} is unsupported"
-                )));
-            }
-            _ => declared,
-        }
-    } else {
-        match relocation.r_type() {
-            X86_64_RELOC_BRANCH
-            | X86_64_RELOC_SIGNED
-            | X86_64_RELOC_SIGNED_1
-            | X86_64_RELOC_SIGNED_2
-            | X86_64_RELOC_SIGNED_4
-            | X86_64_RELOC_GOT
-            | X86_64_RELOC_GOT_LOAD
-            | X86_64_RELOC_TLV => 4,
-            _ => declared,
-        }
-    };
-    if declared != required {
-        bail!(
-            "relocation type {} declares a {declared}-byte field but requires {required} bytes",
-            relocation.r_type()
-        );
-    }
-    Ok(required)
-}
-
-fn validate_relocation_pair(
-    name: &str,
-    is_arm64: bool,
-    relocs: &[RelocationInfo],
-    index: usize,
-) -> Result<()> {
-    let relocation = relocs[index];
-    let addend = is_arm64 && relocation.r_type() == ARM64_RELOC_ADDEND;
-    let subtractor = if is_arm64 {
-        relocation.r_type() == ARM64_RELOC_SUBTRACTOR
-    } else {
-        relocation.r_type() == bald_macho_types::X86_64_RELOC_SUBTRACTOR
-    };
-    if !addend && !subtractor {
-        return Ok(());
-    }
-    let Some(next) = relocs.get(index + 1) else {
-        bail!("{name}: paired relocation at index {index} has no following relocation");
-    };
-    let valid_type = if addend {
-        next.r_type() != ARM64_RELOC_ADDEND
-    } else if is_arm64 {
-        next.r_type() == ARM64_RELOC_UNSIGNED
-    } else {
-        next.r_type() == bald_macho_types::X86_64_RELOC_UNSIGNED
-    };
-    if !valid_type
-        || next.r_address != relocation.r_address
-        || (subtractor && next.field_width() != relocation.field_width())
-    {
-        bail!("{name}: invalid paired relocation at index {index}");
-    }
-    Ok(())
-}
+use bald_macho_read::relocations::{relocation_write_width, validate_relocation_pair};
 
 pub struct MachoSection {
     pub segname: String,

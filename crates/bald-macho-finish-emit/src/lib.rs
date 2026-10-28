@@ -36,6 +36,7 @@ pub struct EmitOptions<'a> {
     pub symbols: EmitSymbolOptions<'a>,
     pub commands: EmitCommandOptions<'a>,
     pub map: bool,
+    pub dead_strip: bool,
 }
 #[derive(Clone, Copy)]
 pub struct EmitSymbolOptions<'a> {
@@ -443,7 +444,13 @@ fn emit_parts(
         strtab: &[],
     };
     let signed = !options.commands.header.no_code_signature;
-    let before_layout = LinkeditLayout::new(linkedit_fileoff, &before_symtab, output, signed)?;
+    let signature_path = if mode == OutputMode::Dylib {
+        Path::new(&install_name)
+    } else {
+        output
+    };
+    let before_layout =
+        LinkeditLayout::new(linkedit_fileoff, &before_symtab, signature_path, signed)?;
     let before_pieces = before_layout.pieces(&before_symtab);
     let symtab_at = before_layout.symtab as usize;
     let symtab_page = symtab_at / page_size * page_size;
@@ -503,6 +510,11 @@ fn emit_parts(
                 placements,
                 names,
                 common_syms: common,
+                dead_strip: options.dead_strip,
+                stub_names,
+                got_names,
+                local_got_names,
+                tlvp_names,
             })
         });
         phase("macho-symtab");
@@ -572,7 +584,7 @@ fn emit_parts(
             indirect: indirect_bytes,
             strtab: &strtab,
         };
-        let layout = LinkeditLayout::new(linkedit_fileoff, &payload, output, signed)?;
+        let layout = LinkeditLayout::new(linkedit_fileoff, &payload, signature_path, signed)?;
         let file_end =
             usize::try_from(layout.file_end).context("Mach-O output size exceeds usize")?;
         let code_signature = usize::try_from(layout.code_signature)

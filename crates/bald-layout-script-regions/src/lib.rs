@@ -52,6 +52,21 @@ impl RegionChecks {
         self.check(region, index, section);
         Ok(())
     }
+    /// GNU noinhibit-exec preserves an overflowing image for inspection.
+    pub fn finish_in(
+        self,
+        regions: &[Region],
+        defer: bool,
+        script: &bald_script_sections::Sections,
+    ) -> Result<()> {
+        match self.finish(regions, defer) {
+            Err(error) if script.noinhibit_exec && !script.lld => {
+                script.lazy_warnings.push_once(error.to_string());
+                Ok(())
+            }
+            result => result,
+        }
+    }
     pub fn finish(mut self, regions: &[Region], defer: bool) -> Result<()> {
         if defer {
             return Ok(());

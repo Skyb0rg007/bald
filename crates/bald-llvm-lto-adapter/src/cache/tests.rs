@@ -48,6 +48,11 @@ fn cache_tracks_codegen_but_not_output_location_or_worker_count() {
     assert_ne!(initial, key(&request(&partitioned)));
     other.llvm_args = &[];
     assert_ne!(initial, key(&other));
+    let module_model = Options {
+        preserve_relocation_model: true,
+        ..Default::default()
+    };
+    assert_ne!(initial, key(&request(&module_model)));
     let codegen = Options {
         codegen_level: Some(0),
         ..Default::default()

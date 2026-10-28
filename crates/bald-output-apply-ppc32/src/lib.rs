@@ -314,16 +314,15 @@ pub fn apply_section<'link>(
                 branch14(dst, off, rtype, v, s + a - p < 0);
             }
             R_PPC_REL14 | R_PPC_REL14_BRTAKEN | R_PPC_REL14_BRNTAKEN => {
-                let target = if s == 0 && weak_undef() {
-                    if calls.plt.is_none() {
-                        None
-                    } else {
-                        calls.callee(file.index(), obj, rela, sym, s as u64)
-                    }
-                } else {
-                    Some(s as u64)
-                };
-                let distance = target.map_or(s, |target| target as i64) + a - p;
+                let target = calls.callee(file.index(), obj, rela, sym, s as u64);
+                let mut distance = target.map_or(s, |target| target as i64) + a - p;
+                if target.is_some()
+                    && !fits16(i64::from(distance as i32))
+                    && let Some(thunk) =
+                        (layout.veneer_route).get_at(p as u64, || (job.output.start() + off) as u64)
+                {
+                    distance = thunk as i64 - p;
+                }
                 let v = i64::from(distance as i32);
                 if target.is_some() && (v as u64).wrapping_add(0x8000) & !0xfffc != 0 {
                     return Err(err(&format!("branch is out of range: {v:#x}")));

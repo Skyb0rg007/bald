@@ -12,13 +12,42 @@ pub fn resolve(objects: &[Object], defs: &Definitions<'_>, r: Ref) -> Ref {
     }
 }
 pub fn check_data_tls(objects: &[Object<'_>], a: Ref, b: Ref) -> Result<()> {
-    let (a, b) = (&objects[a.0].symbols[a.1], &objects[b.0].symbols[b.1]);
+    let object = &objects[a.0];
+    let index = a.1;
+    let (a, b) = (&object.symbols[index], &objects[b.0].symbols[b.1]);
     ensure!(
-        a.kind != 1 || (a.flags ^ b.flags) & 0x100 == 0,
+        a.kind != 1
+            || (a.flags ^ b.flags) & 0x100 == 0
+            || (a.undefined()
+                && a.flags & 0x100 == 0
+                && b.flags & 0x100 != 0
+                && got_only(object, index)),
         "TLS attribute mismatch for {}",
         a.name
     );
     Ok(())
+}
+/// A plain GOT declaration can bind TLS; it carries no non-TLS address use.
+#[cold]
+fn got_only(object: &Object<'_>, symbol: usize) -> bool {
+    let mut seen = false;
+    for chunk in object
+        .code
+        .iter()
+        .chain(&object.data)
+        .chain(&object.defined_globals)
+        .chain(object.custom.iter().map(|custom| &custom.chunk))
+    {
+        for relocation in object.relocs(chunk).iter() {
+            if relocation.kind != 6 && relocation.index() == symbol {
+                if !matches!(relocation.kind, 7 | 13) {
+                    return false;
+                }
+                seen = true;
+            }
+        }
+    }
+    seen
 }
 pub fn function_type_index(objects: &[Object<'_>], r: Ref) -> Result<u32> {
     let o = &objects[r.0];

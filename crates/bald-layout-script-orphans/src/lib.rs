@@ -260,8 +260,6 @@ pub fn positions(
     let mut list: Vec<Entry> = (0..commands.len()).map(Entry::Command).collect();
     let mut class_anchor: [Option<Entry>; 7] = [None; 7];
     let mut class_last: [Option<Entry>; 7] = [None; 7];
-    let mut note_group_seen = false;
-    let mut note_class = None;
     for (index, class) in CLASSES.iter().enumerate() {
         if let Some((name, _)) = class.anchor() {
             class_anchor[index] = (commands.iter().enumerate())
@@ -274,24 +272,7 @@ pub fn positions(
     }
     for (oi, o) in orphans {
         let flags = flags_of(o);
-        let mut class = Class::of(o, flags);
-        if class == Class::Interp {
-            let exists = |name: &[u8]| {
-                list.iter().any(|entry| match *entry {
-                Entry::Command(index) => matches!(&commands[index], Command::Output(output) if output.name.as_bytes() == name),
-                Entry::Orphan(index) => outsecs[index].name.as_ref() == name,
-            })
-            };
-            class = *note_class.get_or_insert_with(|| {
-                if exists(b".interp") {
-                    Class::Interp
-                } else if exists(b".rodata") {
-                    Class::Rodata
-                } else {
-                    Class::Text
-                }
-            });
-        }
+        let class = Class::of(o, flags);
         let ci = CLASSES.iter().position(|c| *c == class).unwrap_or(0);
         let entry = Entry::Orphan(oi);
         let mut after = class_last[ci].or(class_anchor[ci]).or_else(|| {
@@ -300,26 +281,19 @@ pub fn positions(
             Some(found)
         });
         if o.sh_type == SHT_NOTE && flags & LOAD != 0 {
-            let grouped = note_anchor(&list, &statement_of, outsecs, command_sections, o.align);
-            note_group_seen = grouped.is_some();
-            if let Some(anchor) = grouped {
+            if o.name.as_ref() == b".note.gnu.build-id" && class_last[ci].is_none() {
+                after = class_anchor[ci]
+                    .or_else(|| find_by_flags(&list, &statement_of, flags, o.sh_type, true));
+            }
+            if let Some(anchor) =
+                note_anchor(&list, &statement_of, outsecs, command_sections, o.align)
+            {
                 after = anchor;
             }
-        } else if note_group_seen {
-            after = keep_after_notes(&list, &statement_of, after).unwrap_or(after);
         }
         let at = insert_after(&list, commands, after, &statement_of);
         list.insert(at, entry);
         class_last[ci] = Some(entry);
-        // Membership only grows: update a cached fallback when an orphan
-        // creates a preferred anchor, without searching every note again.
-        if note_class.is_some() {
-            if o.name.as_ref() == b".interp" {
-                note_class = Some(Class::Interp);
-            } else if o.name.as_ref() == b".rodata" && note_class != Some(Class::Interp) {
-                note_class = Some(Class::Rodata);
-            }
-        }
     }
 
     let mut out = vec![None; outsecs.len()];
@@ -375,33 +349,6 @@ fn note_anchor(
         previous = Some(entry);
     }
     first.map(|_| after.or(before_first))
-}
-
-fn keep_after_notes(
-    list: &[Entry],
-    statement_of: &impl Fn(Entry) -> Option<Statement>,
-    after: Option<Entry>,
-) -> Option<Option<Entry>> {
-    let start = after
-        .and_then(|entry| list.iter().position(|candidate| *candidate == entry))
-        .map_or(0, |index| index + 1);
-    let mut sections = list[start..].iter().filter_map(|entry| {
-        let statement = statement_of(*entry)?;
-        statement.sh_type.is_some().then_some((*entry, statement))
-    });
-    let (first, statement) = sections.next()?;
-    if statement.sh_type != Some(SHT_NOTE) || statement.flags & LOAD == 0 {
-        return None;
-    }
-    Some(Some(
-        sections
-            .filter(|(_, statement)| {
-                statement.sh_type == Some(SHT_NOTE) && statement.flags & LOAD != 0
-            })
-            .map(|(entry, _)| entry)
-            .last()
-            .unwrap_or(first),
-    ))
 }
 
 /// ld's `lang_output_section_find_by_flags`: the last statement of the

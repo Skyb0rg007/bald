@@ -137,7 +137,8 @@ fn order_sections(
         .filter(|s| s.flags & SHF_TLS != 0)
         .map(|s| s.align)
         .max();
-    if let Some(align) = tls_align
+    if !(opts.lld && script.is_some())
+        && let Some(align) = tls_align
         && let Some(&first) = order
             .iter()
             .find(|section| outsecs[**section].flags & SHF_TLS != 0)
@@ -362,6 +363,20 @@ pub fn prepare<'link>(
     };
     let (mut order, script_anchors) =
         order_sections(diagnostics, &mut outsecs, &placements, &opts, &input_types)?;
+    if opts.lld
+        && opts.headerless
+        && opts.script.is_none()
+        && opts.section_start.iter().any(|(name, _)| name == ".text")
+        && let Some(note) = metadata.build_id.as_ref()
+        && let Some(text) = order
+            .iter()
+            .position(|id| outsecs[*id].name.as_ref() == b".text")
+        && let Some(at) = order.iter().position(|id| *id == note.section)
+    {
+        let section = order.remove(at);
+        let text = if at < text { text - 1 } else { text };
+        order.insert(text + 1, section);
+    }
     let mbind_phdrs = bald_layout_mbind::prepare(
         &mut outsecs,
         !opts.lld
@@ -681,7 +696,17 @@ pub fn prepare<'link>(
     if let Some(physical) = opts.control.physical_image_base {
         user_placement::apply_physical_image_base(physical, page, &mut segments, &mut outsecs);
     }
-    validate_section_addresses(&mut outsecs, &order, opts.check_sections, arch, opts.script)?;
+    if opts.script.is_some_and(|script| script.noinhibit_exec) {
+        validate_section_addresses(&mut outsecs, &order, false, arch, opts.script)?;
+        if opts.check_sections
+            && let Err(error) =
+                validate_section_addresses(&mut outsecs, &order, true, arch, opts.script)
+        {
+            diagnostics.warn(format_args!("{error}"));
+        }
+    } else {
+        validate_section_addresses(&mut outsecs, &order, opts.check_sections, arch, opts.script)?;
+    }
     if arch.is_32bit()
         && let Some(sections) = opts.script
     {

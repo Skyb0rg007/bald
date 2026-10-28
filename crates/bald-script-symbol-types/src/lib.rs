@@ -224,9 +224,28 @@ fn assignment_types(
                     .as_ref()
                     .and_then(|previous| previous.get(name))
                     .copied()
-                    .map_or(TypeSource::Value((STT_NOTYPE, 0)), |index| {
-                        TypeSource::Assignment(index, 0)
-                    }),
+                    .map_or_else(
+                        || {
+                            let original = resolution
+                                .lookup_idx(name)
+                                .and_then(|id| resolution.original_script_defs.get(&id));
+                            let kind = match original {
+                                Some(Definition::Section(r)) => {
+                                    files[r.file.index()].symbols[r.sym.index()].sym_type()
+                                }
+                                Some(
+                                    Definition::Common { .. } | Definition::DiscardedCommon { .. },
+                                ) => STT_OBJECT,
+                                Some(
+                                    Definition::Absolute { sym_type, .. }
+                                    | Definition::Dynamic { sym_type, .. },
+                                ) => *sym_type,
+                                _ => STT_NOTYPE,
+                            };
+                            TypeSource::Value((kind, 0))
+                        },
+                        |index| TypeSource::Assignment(index, 0),
+                    ),
             }
         };
         sources.push(kind);

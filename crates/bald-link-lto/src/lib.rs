@@ -27,27 +27,19 @@ use rayon::prelude::*;
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::ffi::c_int;
 use std::path::PathBuf;
-/// Symbol names an --exclude-libs archive defined in IR.
-///
-/// The ordinary check matches the defining file's `archive.a(member.o)` name,
-/// but the plugin replaces those members with its own objects, so by export
-/// time the provenance is a temporary file in /tmp and the exclusion silently
-/// stops applying. Recording the names while the members are still
-/// identifiable is what keeps it working across LTO.
 pub type ExcludedLtoSymbols = FxHashSet<Vec<u8>>;
 #[derive(Clone, Copy)]
 pub struct SymbolOptions<'a> {
+    pub extraction_reports: bool,
+    pub backrefs: Option<&'a bald_args_diagnostics::Diagnostics>,
     pub trace_symbols: &'a [String],
     pub entry: &'a [u8],
-    /// `-init` and `-fini`: DT_INIT and DT_FINI read them after codegen.
     pub init_fini: [Option<&'a str>; 2],
-    /// Extraction roots: -u, expanded globs, entry and linker-expression reads.
     pub undefined: &'a [bald_script_name::Name],
     pub undefined_globs: &'a [String],
     pub wrap: &'a [String],
     pub defsyms: &'a [(String, u64)],
     pub defsym_aliases: &'a [(String, String)],
-    /// The link's script, `--defsym` expressions included: what it reads.
     pub script: Option<&'a bald_script_sections::Sections>,
     pub exclude_libs: &'a [String],
     pub exports_all: bool,
@@ -55,22 +47,17 @@ pub struct SymbolOptions<'a> {
     pub demangle: bool,
     pub version_script: Option<&'a bald_version_script::VersionScript>,
     pub dynamic_list: Option<&'a bald_version_script::DynamicList>,
-    /// Indirectly needed DSOs: their references also require IR exports.
     pub needed: &'a [bald_dynamic::SharedObject<'a>],
-    /// How archive members are chosen, as for the final extraction.
     pub extraction: bald_resolve_extract::Roots<'a>,
 }
 #[derive(Clone, Copy)]
 pub struct LibraryOptions<'a> {
     pub directories: &'a [PathBuf],
-    /// Positional search state inherited by each plugin-added library.
     pub link_static: bool,
-    /// A static output rejects a DSO even when positional search selects it.
     pub static_output: bool,
 }
 #[derive(Clone, Copy)]
 pub struct RunOptions<'a> {
-    /// Reject IR ineligible for compilation after lazy-input selection.
     pub check_targets: fn(&[RawInput<'_>], Option<&[bool]>) -> Result<()>,
     pub plugin: PluginOptions<'a>,
     pub symbols: SymbolOptions<'a>,
@@ -82,9 +69,17 @@ fn select_archive_ir<'link>(
     roots: bald_resolve_extract::Roots<'_>,
     index_options: &[String],
     plugin_path: Option<&str>,
-    trace: &[String],
-    trace_output: Option<&mut bald_elf_reports::symbol_trace::Deferred>,
+    tracing: (
+        &[String],
+        Option<&mut bald_elf_reports::symbol_trace::Deferred>,
+    ),
+    report: (
+        bool,
+        Option<&bald_args_diagnostics::Diagnostics>,
+        &mut Option<bald_lto_extraction_history::History<'link>>,
+    ),
 ) -> Result<(Vec<RawInput<'link>>, Option<ArchiveSelection>)> {
+    let (trace, trace_output) = tracing;
     if !raw.iter().any(|unit| matches!(unit, RawInput::Lto(_)))
         || !raw.iter().any(|unit| {
             matches!(unit, RawInput::Member(_)) || matches!(unit, RawInput::Lto(lto) if lto.lazy)
@@ -101,14 +96,34 @@ fn select_archive_ir<'link>(
                 trace_output,
             );
         }
+        if report.0 {
+            *report.2 = Some(bald_lto_extraction_history::History::capture(
+                input_context.storage(),
+                &raw,
+                vec![true; raw.len()],
+                Vec::new(),
+            ));
+        }
         return Ok((raw, None));
     }
     let Some(selected) =
-        bald_link_lto_plugin::runtime::select(input_context, &raw, roots, plugin_path)?
+        bald_link_lto_plugin::runtime::select(input_context, &raw, roots, plugin_path, report.0)?
     else {
         return Ok((raw, None));
     };
     let selection = selected.selection;
+    if report.0 {
+        let history = bald_lto_extraction_history::History::capture(
+            input_context.storage(),
+            &raw,
+            selection.live.clone(),
+            selected.why,
+        );
+        if let Some(diagnostics) = report.1 {
+            history.warn(&raw, diagnostics);
+        }
+        *report.2 = Some(history);
+    }
     if !trace.is_empty() {
         let ir: Vec<_> = raw.iter().map(|u| matches!(u, RawInput::Lto(_))).collect();
         bald_elf_reports::symbol_trace::observe(
@@ -143,13 +158,6 @@ fn select_archive_ir<'link>(
     }
     Ok((kept, Some(kept_selection)))
 }
-/// Parse code-generated objects into the final raw input stream at
-/// `generated_at`, and materialize non-relocatable pass-through libraries
-/// after it.
-///
-/// `redirect_wrap` names the `--wrap` symbols whose same-object references
-/// LLVM left in place for the linker to redirect, and `strong` the names the
-/// IR referenced strongly, whose weak references are made strong again.
 fn integrate_generated<'link>(
     input_context: &InputContext<'link>,
     mut kept: Vec<RawInput<'link>>,
@@ -239,8 +247,6 @@ struct ClaimedInputs<'link, 'names> {
     comdats: Option<Selection>,
     temporary_directory: Option<tempfile::TempDir>,
 }
-/// Offer IR to the plugin while collecting the regular and dynamic symbol
-/// context needed for the resolution callback.
 fn claim_inputs<'link: 'names, 'names>(
     storage: &'link LinkStorage,
     raw: Vec<RawInput<'link>>,
@@ -438,15 +444,13 @@ fn claim_inputs<'link: 'names, 'names>(
         temporary_directory,
     })
 }
-/// A library's undefined dynsym entries, weak ones too: references the IR
-/// definition must stay exported for, as GNU ld and lld export a definition
-/// any shared library uses.
 fn dso_references<'a>(dso: &bald_dynamic::SharedObject<'a>) -> impl Iterator<Item = &'a [u8]> {
     (dso.refs.iter())
         .filter(|reference| reference.kind != DsoRefKind::Needed)
         .map(|reference| reference.name)
 }
 pub struct RunOutput<'link> {
+    pub history: Option<bald_lto_extraction_history::History<'link>>,
     pub raw_inputs: Vec<RawInput<'link>>,
     pub plugin: Option<Plugins<'link>>,
     pub excluded_symbols: ExcludedLtoSymbols,
@@ -454,12 +458,13 @@ pub struct RunOutput<'link> {
     pub trace: bald_elf_reports::symbol_trace::Deferred,
 }
 impl<'link> RunOutput<'link> {
-    /// The inputs as they were, with no plugin run.
     fn unchanged(
         raw_inputs: Vec<RawInput<'link>>,
         trace: bald_elf_reports::symbol_trace::Deferred,
+        history: Option<bald_lto_extraction_history::History<'link>>,
     ) -> Self {
         Self {
+            history,
             raw_inputs,
             trace,
             plugin: None,
@@ -468,14 +473,11 @@ impl<'link> RunOutput<'link> {
         }
     }
 }
-/// Where the plugin's objects joined the inputs, for the extraction pass.
 #[derive(Default)]
 pub struct GeneratedObjects {
     pub start: usize,
     pub count: usize,
-    /// The names the claimed IR referenced strongly.
     pub references: Vec<String>,
-    /// Those of them no claimed IR defines.
     pub undefined: Vec<bald_script_name::Name>,
 }
 
@@ -483,14 +485,10 @@ fn text(name: &[u8]) -> String {
     String::from_utf8_lossy(name).into_owned()
 }
 
-/// LLVM's serialized view is missing or incomplete for at least one input.
 pub fn needs_summary_reconstruction(raw: &[RawInput<'_>]) -> bool {
     summaries::needed(raw)
 }
 
-/// Run LTO over the expanded inputs. Returns the rewritten input list and,
-/// when the plugin ran, the live plugin handle (kept so its temp files
-/// survive until the output is written, then cleaned up by the caller).
 pub fn run<'link: 'options, 'options>(
     input_context: &InputContext<'link>,
     raw: Vec<RawInput<'link>>,
@@ -570,14 +568,19 @@ pub fn run<'link: 'options, 'options>(
         ..options
     };
     let mut trace = bald_elf_reports::symbol_trace::Deferred::default();
+    let mut history = None;
     let (mut raw, selection) = select_archive_ir(
         input_context,
         raw,
         options.symbols.extraction,
         options.plugin.arguments,
         options.plugin.path,
-        options.symbols.trace_symbols,
-        opaque.then_some(&mut trace),
+        (options.symbols.trace_symbols, opaque.then_some(&mut trace)),
+        (
+            options.symbols.extraction_reports,
+            options.symbols.backrefs,
+            &mut history,
+        ),
     )?;
     let archive_live = selection
         .as_ref()
@@ -589,14 +592,14 @@ pub fn run<'link: 'options, 'options>(
             setup.plugin.cleanup()?;
         }
         bald_link_lto_plugin::finish_empty_assembly(options.plugin.arguments)?;
-        return Ok(RunOutput::unchanged(raw, trace));
+        return Ok(RunOutput::unchanged(raw, trace, history));
     }
     if reconstructed.is_none() {
         plugins = load_plugins(input_context, &raw, options.plugin, &plugin_wrap)?;
     }
     if plugins.is_empty() {
         bald_link_lto_plugin::finish_empty_assembly(options.plugin.arguments)?;
-        return Ok(RunOutput::unchanged(raw, trace));
+        return Ok(RunOutput::unchanged(raw, trace, history));
     }
     if !options.symbols.extraction.ld_lld {
         let libraries: Vec<usize> = raw
@@ -625,6 +628,16 @@ pub fn run<'link: 'options, 'options>(
             }
         }
     }
+    if options.symbols.extraction.ld_lld
+        && let Some(selection) = &selection
+    {
+        bald_lto_symbols::order::retain_members(
+            storage,
+            &mut raw,
+            &selection.live,
+            &selection.extracted,
+        )?;
+    }
     let ClaimedInputs {
         kept,
         kept_positions,
@@ -649,7 +662,7 @@ pub fn run<'link: 'options, 'options>(
             setup.plugin.cleanup()?;
         }
         bald_link_lto_plugin::finish_empty_assembly(options.plugin.arguments)?;
-        return Ok(RunOutput::unchanged(kept, trace));
+        return Ok(RunOutput::unchanged(kept, trace, history));
     }
 
     if plugins.len() > 1 {
@@ -690,6 +703,11 @@ pub fn run<'link: 'options, 'options>(
             dynamic_list: options.symbols.dynamic_list,
         },
     )?;
+    let prevailing = options
+        .symbols
+        .extraction
+        .ld_lld
+        .then(|| bald_lto_symbols::order::prevailing(&claimed, &resolutions));
     let generated_at = if options.symbols.extraction.ld_lld {
         kept.len()
     } else {
@@ -787,9 +805,18 @@ pub fn run<'link: 'options, 'options>(
                 .comdat_keys(file.handle / plugin_count)
         },
     )?;
+    if let Some(prevailing) = prevailing {
+        bald_lto_symbols::order::suppress_native(
+            storage,
+            &mut out,
+            generated_at..generated_at + generated_count + held,
+            &prevailing,
+        )?;
+    }
     bald_lto_symbols::apply_visibility(storage, &mut out, &resolutions.visibility)?;
     drop(temporary_directory);
     Ok(RunOutput {
+        history,
         trace,
         raw_inputs: out,
         plugin: Some(Plugins(

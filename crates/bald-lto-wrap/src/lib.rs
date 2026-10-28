@@ -165,6 +165,34 @@ pub fn strengthen_references(data: &[u8], strong: impl Fn(&[u8]) -> bool) -> Opt
     out
 }
 
+/// A prevailing IR definition has already beaten these native copies at the
+/// original inputs' resolution positions. Generated sections can stay last.
+pub fn suppress_definitions(data: &[u8], losing: impl Fn(&[u8]) -> bool) -> Option<Vec<u8>> {
+    let Table {
+        layout, sections, ..
+    } = read_sections(data)?;
+    let symtab = sections.iter().find(|s| s.kind == SHT_SYMTAB)?;
+    let strtab = sections.get(symtab.link)?;
+    let strings = data.get(strtab.offset..strtab.offset.checked_add(strtab.size)?)?;
+    let (size, shndx_at, value_at) = if layout.wide { (24, 6, 8) } else { (16, 14, 4) };
+    let mut out: Option<Vec<u8>> = None;
+    for index in symtab.info..symtab.size / size {
+        let symbol = symtab.offset.checked_add(index * size)?;
+        if layout.get(data, symbol + shndx_at, 2)? == 0 {
+            continue;
+        }
+        let name = strings.get(layout.get(data, symbol, 4)? as usize..)?;
+        let name = &name[..name.iter().position(|&byte| byte == 0)?];
+        if losing(name) {
+            let bytes = out.get_or_insert_with(|| data.to_vec());
+            layout.put(bytes, symbol + shndx_at, 2, 0);
+            layout.put(bytes, symbol + value_at, layout.word(), 0);
+            layout.put(bytes, symbol + value_at + layout.word(), layout.word(), 0);
+        }
+    }
+    out
+}
+
 /// Preserve visibility constraints from eliminated IR symbols. Copies bytes
 /// only when a global's visibility actually changes, retaining ABI-specific
 /// bits in st_other and supporting both ELF classes and byte orders.

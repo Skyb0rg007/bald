@@ -134,7 +134,15 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
                      tables cannot address more, and none of bald's can"
             )
         }
-        s if s.starts_with("--hash-size=") => {}
+        s if s.starts_with("--hash-size=") => {
+            if !state.common.lld
+                && !bald_args_spelling::numbers::strtoul(&s["--hash-size=".len()..])
+                    .0
+                    .is_some_and(|n| n != 0)
+            {
+                bail!("--hash-size needs a numeric argument");
+            }
+        }
         "--oformat" => {
             let name = next("--oformat")?;
             state.optimization.oformat = check_oformat(if state.common.lld && name == "elf" {

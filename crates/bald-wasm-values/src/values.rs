@@ -73,6 +73,7 @@ impl Index<&Ref> for SymbolValues {
 pub enum TableIndices {
     Dense(DenseRange<u64>),
     Sparse(hashbrown::HashMap<u64, u64>),
+    Symbols(Box<Self>, hashbrown::HashMap<Ref, u64>),
 }
 impl TableIndices {
     pub fn new(functions: &[u64], table_base: u64) -> Self {
@@ -95,10 +96,28 @@ impl TableIndices {
             )
         }
     }
+    /// Distinct undefined symbols may share one import, but not a table slot.
+    pub fn with_symbols(self, symbols: hashbrown::HashMap<Ref, u64>) -> Self {
+        if symbols.is_empty() {
+            self
+        } else {
+            Self::Symbols(Box::new(self), symbols)
+        }
+    }
+    pub fn for_symbol(&self, symbol: Option<Ref>, function: u64) -> Option<&u64> {
+        if let Self::Symbols(functions, symbols) = self {
+            symbol
+                .and_then(|r| symbols.get(&r))
+                .or_else(|| functions.get(function))
+        } else {
+            self.get(function)
+        }
+    }
     pub fn get(&self, function: u64) -> Option<&u64> {
         match self {
             Self::Dense(entries) => entries.get(function),
             Self::Sparse(entries) => entries.get(&function),
+            Self::Symbols(functions, _) => functions.get(function),
         }
     }
 }

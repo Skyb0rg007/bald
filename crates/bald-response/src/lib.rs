@@ -525,6 +525,8 @@ impl Arguments {
                     if index < bytes.len() {
                         self.decoded.push(bytes[index]);
                         index += 1;
+                    } else if !self.gnu_response {
+                        self.decoded.push(b'\\');
                     }
                 } else if quote == Some(byte) {
                     quote = None;

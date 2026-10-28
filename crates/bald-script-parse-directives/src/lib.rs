@@ -155,7 +155,8 @@ fn phdr_constant(expression: &mut Expr, pages: (Option<u64>, Option<u64>)) -> Re
         | Expr::DataSegmentAlign(_, _)
         | Expr::DataSegmentRelroEnd(_, _)
         | Expr::DataSegmentEnd(_) => *expression = Expr::Sym("nonconstant PHDR type".into()),
-        Expr::Neg(a)
+        Expr::CommandLine(a)
+        | Expr::Neg(a)
         | Expr::Not(a)
         | Expr::LogicalNot(a)
         | Expr::Absolute(a)

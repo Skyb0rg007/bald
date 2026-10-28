@@ -1,9 +1,3 @@
-//! Apply script sections, assignments and orphan placement to ELF layout.
-//!
-//! The address walk converges section positions, symbol values and header
-//! counts. The segment pass assigns file offsets and LOAD segments with
-//! offsets congruent to virtual addresses modulo the page size.
-
 mod relro;
 
 use anyhow::{Context, Result};
@@ -54,9 +48,7 @@ pub struct AssignInputs<'a> {
     pub headerless: bool,
     pub load_headers: bool,
     pub lld: bool,
-    /// `extras` reserves PT_GNU_RELRO; it stays only if a region has contents.
     pub relro_phdr: bool,
-    /// Existing builtin RELRO prefix retained by positional augmentation.
     pub default_relro: Option<(u64, u64)>,
 }
 
@@ -80,7 +72,6 @@ fn snapshots(outsecs: &[OutputSection]) -> FxHashMap<Vec<u8>, SectionSnapshot> {
         .collect()
 }
 
-/// Reassign only when ARM's PREL31 coverage filter removes synthetic slots.
 #[expect(clippy::too_many_arguments)]
 pub fn assign_refined(
     mut inputs: AssignInputs<'_>,
@@ -114,7 +105,6 @@ pub fn assign_refined(
     assign(inputs, outsecs, plans, anchors, placements, extras, arch)
 }
 
-/// The names the linker defines at the image's bounds that the script's
 /// expressions read and that neither the script nor an object defines.
 fn linker_bounds(
     sc: &Sections,
@@ -370,7 +360,10 @@ pub fn assign(
                 || segment_count as u64 == nseg
                 || segment_floor != 0 && segment_count as u64 <= nseg);
         if settled {
-            if check_sections && pass.address_diagnostics.iter().any(|(error, _)| *error) {
+            if check_sections
+                && !sc.noinhibit_exec
+                && pass.address_diagnostics.iter().any(|(error, _)| *error)
+            {
                 anyhow::bail!(
                     "{}",
                     pass.address_diagnostics
@@ -384,7 +377,17 @@ pub fn assign(
             // The addresses are final for these sizes, so an ASSERT that is
             // false now is false about the image unless a later layout grows
             // `.relr.dyn` or `.eh_frame_hdr`; that layout's pass decides.
-            let assertion_failure = pass.assertion_failures.first().cloned();
+            let assertion_failure = if sc.noinhibit_exec {
+                for message in &pass.assertion_failures {
+                    sc.lazy_warnings.push_once(format!(
+                        "linker script assertion failed: {}",
+                        String::from_utf8_lossy(message)
+                    ));
+                }
+                None
+            } else {
+                pass.assertion_failures.first().cloned()
+            };
             // A script that packs sections of different permissions into one
             // page leaves one LOAD segment carrying both — GNU ld warns
             // rather than spreading the sections out, and so does this
@@ -394,7 +397,7 @@ pub fn assign(
             let mut warnings: Vec<String> = pass
                 .address_diagnostics
                 .iter()
-                .filter(|(error, _)| !error)
+                .filter(|(error, _)| !error || sc.noinhibit_exec)
                 .map(|(_, message)| message.clone())
                 .collect();
             let mut phdrs = if declared.is_some() {
@@ -666,10 +669,18 @@ pub fn symbols(
                 && next.as_ref().is_none_or(|next| *next == placed)
         });
         if repeated {
-            if !defer_assertions {
+            if !defer_assertions && !inputs.sections.noinhibit_exec {
                 check_assertions(&pass.assertion_failures)?;
             }
             let mut pass = pass;
+            if inputs.sections.noinhibit_exec {
+                for message in pass.assertion_failures.drain(..) {
+                    inputs.sections.lazy_warnings.push_once(format!(
+                        "linker script assertion failed: {}",
+                        String::from_utf8_lossy(&message)
+                    ));
+                }
+            }
             if arch.is_32bit() {
                 pass.symbols
                     .values_mut()

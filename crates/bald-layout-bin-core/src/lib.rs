@@ -15,15 +15,11 @@ pub struct BinOptions<'a> {
     pub mode: bald_layout_default_names::LinkMode,
     pub script: Option<&'a bald_script_sections::Sections>,
     pub unique: Option<&'a bald_symbol_pattern::Pattern>,
-    pub unique_orphans: bool,
+    pub orphan_policy: bald_layout_orphan_diagnostics::CorePolicy,
     pub incremental: bool,
     pub page_size: u64,
-    /// `--zero-to-bss` converted some input sections to NOBITS.
     pub zero_to_bss: bool,
-    /// `--relocatable-merge-sections`: `-r` bins by output-section name.
     pub relocatable_merge_sections: bool,
-    /// `-z keep-text-section-prefix`: `.text.hot.*` and its siblings name
-    /// output sections of their own.
     pub keep_text_section_prefix: bool,
 }
 #[cfg(target_pointer_width = "64")]
@@ -40,13 +36,11 @@ impl BinOptions<'_> {
         .with_relocatable(self.mode.relocatable())
     }
 }
-/// Prepared merge work; pipeline scans retain scan/fold overlap and archive reuse.
 #[expect(
     clippy::large_enum_variant,
     reason = "single-use phase handoff preserves inline ownership; this enum is never collected"
 )]
 pub enum MergePreparation<'a, 'link> {
-    /// With `MergeGc`, fragment liveness is computed beside packing.
     Deduplicated(Prescanned<'link>, Option<MergeGc<'a, 'link>>),
     /// Deduplicated work the caller attaches after binning.
     Deferred,
@@ -79,6 +73,14 @@ pub fn bin_core<'link>(
     pre: Option<PreClass<'link>>,
     prescanned: Option<MergePreparation<'_, 'link>>,
 ) -> Result<BinCore<'link>> {
+    let orphan_discard;
+    let (discarded, pre, prescanned) =
+        if opts.orphan_policy.discard() && !opts.mode.lld() && opts.script.is_none() {
+            orphan_discard = bald_layout_orphan_diagnostics::default_discard(files, discarded);
+            (orphan_discard.as_slice(), None, None)
+        } else {
+            (discarded, pre, prescanned)
+        };
     if opts.mode.lld() {
         bald_elf_section_contracts::validate_lld(
             files,
@@ -91,7 +93,7 @@ pub fn bin_core<'link>(
     let total_sections: usize = files.iter().map(|object| object.sections.len()).sum();
     let parallel = bald_performance_policy::merge::PRODUCTION.parallel_bin(total_sections);
     // `--unique`, with a pattern or bare, is a serial-walk policy: the parallel packer names chunks by output name alone.
-    let unique = opts.unique.is_some() || opts.unique_orphans;
+    let unique = opts.unique.is_some() || opts.orphan_policy.unique();
     let mbind = !opts.mode.lld()
         && files
             .iter()

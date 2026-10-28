@@ -123,7 +123,8 @@ fn rename_expr<'a>(wrapped: &FxHashSet<&str>, expr: &'a mut Expr, pending: &mut 
     loop {
         match expr {
             Expr::Sym(name) | Expr::Defined(name) => rename_name(wrapped, name),
-            Expr::Neg(a)
+            Expr::CommandLine(a)
+            | Expr::Neg(a)
             | Expr::Not(a)
             | Expr::LogicalNot(a)
             | Expr::Absolute(a)

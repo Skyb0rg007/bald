@@ -11,7 +11,6 @@ pub(super) struct State<'state> {
     pub elf_link: &'state mut ElfLinkState,
     pub optimization: &'state mut OptimizationState,
 }
-
 pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
     diagnostics: &bald_args_diagnostics::Diagnostics,
     arg: &str,
@@ -20,16 +19,12 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
 ) -> Result<bool> {
     let mut next = |flag: &str| bald_args_values::required_value(argv, flag);
     match arg {
-        // --unique=PATTERN: every input section matching the pattern
-        // gets an output section of its own.
         s if s.starts_with("--unique=") => {
             if state.common.lld {
                 bail!("unknown argument: {s}");
             }
             state.elf_layout.unique = Some(s["--unique=".len()..].to_string())
         }
-        // Mold's layout controls. Their `=` spellings reach these arms split
-        // by the joined-value adapter.
         "--section-order" => {
             state.elf_layout.control.section_order =
                 bald_layout_control::parse_section_order(next(arg)?)?
@@ -55,7 +50,17 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
         "--plugin-opt" | "-plugin-opt" => state
             .elf_link
             .push_plugin_option(next(arg)?.to_string(), state.common.lld),
-        "--hash-size" | "--max-cache-size" => {
+        "--hash-size" => {
+            let text = next(arg)?;
+            if !state.common.lld
+                && !bald_args_spelling::numbers::strtoul(text)
+                    .0
+                    .is_some_and(|n| n != 0)
+            {
+                bail!("--hash-size needs a numeric argument");
+            }
+        }
+        "--max-cache-size" => {
             next(arg)?;
         }
         s if s.starts_with("--max-cache-size=") => {}
@@ -103,7 +108,6 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
             state.diagnostics,
             diagnostics,
         )?,
-        // ---- semantics bald can carry out
         "--no-allow-multiple-definition" => state.elf_link.z.allow_multiple_def = false,
         "--no-nmagic" => state.elf_layout.magic = Magic::Normal,
         "--dependent-libraries" => state.elf_link.dependent_libraries = true,

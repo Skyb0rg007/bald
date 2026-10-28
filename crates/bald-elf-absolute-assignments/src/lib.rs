@@ -87,7 +87,12 @@ pub fn absolute_assignments(
             nodes.push((expr, None));
         }
     }
+    let identities = RefCell::new(FxHashMap::default());
+    let native_sections = RefCell::new(FxHashMap::default());
     let probe = |base| Probe {
+        identities: &identities,
+        native_sections: &native_sections,
+        lld,
         script,
         files,
         resolution,
@@ -123,15 +128,11 @@ pub fn absolute_assignments(
             })
             .filter(|name| {
                 let index = *history[*name].last().unwrap();
-                // Inside an output section ld keeps a number section-relative,
-                // so only a top-level expression is judged by its form.
-                if !fixed && !lld {
-                    return matches!(low.section(index), Some(SymbolSection::Absolute));
+                if !fixed {
+                    return low.absolute(index).unwrap_or(false);
                 }
-                (!fixed && nodes[index].1.is_none() && absolute_result(nodes[index].0))
-                    || low
-                        .value(index)
-                        .is_some_and(|v| Some(v) == high.value(index))
+                low.value(index)
+                    .is_some_and(|v| Some(v) == high.value(index))
             })
             .filter_map(|name| resolution.lookup_idx(name))
             .filter(|g| matches!(resolution.globals[g.index()].def, Definition::LinkerDefined))
@@ -164,51 +165,13 @@ pub fn absolute_assignments(
     }
 }
 
-/// Is the expression's result absolute whatever its operands are, as both
-/// ld and lld make it: `ABSOLUTE(_start)`, `LOADADDR(.data)`,
-/// `MAX(_start, 1)`, `_start * 2`, `0 - _start`. Such a value is no address
-/// in the image even when it changes with one, so nothing relocates it.
-/// False means "not known": `dv + 8` and `dv - dv` are left to the probes.
-#[expect(clippy::wildcard_enum_match_arm)]
-fn absolute_result(expr: &Expr) -> bool {
-    use bald_script_operators::BinOp;
-    // ld and lld keep the left operand's section through `+`, `-` (from an
-    // absolute left operand nothing), `&`, `|` and `^`; the rest compute a
-    // plain number.
-    let apply = |left: bool, op: BinOp, right: &Expr| match op {
-        BinOp::Add | BinOp::And | BinOp::Or | BinOp::Xor => left && absolute_result(right),
-        BinOp::Sub => left,
-        _ => true,
-    };
-    match expr {
-        Expr::Num(_)
-        | Expr::Absolute(_)
-        | Expr::LoadAddr(_)
-        | Expr::SizeOf(_)
-        | Expr::AlignOf(_)
-        | Expr::Length(_)
-        | Expr::SizeOfHeaders
-        | Expr::Defined(_)
-        | Expr::Constant(_)
-        | Expr::Max(..)
-        | Expr::Min(..)
-        | Expr::Log2Ceil(_)
-        | Expr::Neg(_)
-        | Expr::Not(_)
-        | Expr::LogicalNot(_) => true,
-        Expr::Bin(op, left, right) => apply(absolute_result(left), *op, right),
-        Expr::Chain(first, rest) => (rest.iter())
-            .fold(absolute_result(first), |left, (op, right)| {
-                apply(left, *op, right)
-            }),
-        _ => false,
-    }
-}
-
 type ProbeValue = Option<Option<(u64, SymbolSection)>>;
 /// The link with every address at `base`.
 struct Probe<'a, 'link> {
+    identities: &'a RefCell<FxHashMap<Vec<u8>, u32>>,
+    native_sections: &'a RefCell<FxHashMap<bald_input_types::GlobalId, Option<SectionRef>>>,
     script: &'a Sections,
+    lld: bool,
     files: &'a [FileRef<'link>],
     resolution: &'a Resolution<'link>,
     nodes: &'a [(&'a Expr, Option<&'a [u8]>)],
@@ -221,12 +184,21 @@ struct Probe<'a, 'link> {
 }
 
 impl Probe<'_, '_> {
-    fn section(&self, index: usize) -> Option<SymbolSection> {
+    fn absolute(&self, index: usize) -> Option<bool> {
         self.value(index)?;
-        self.values.borrow()[index]
-            .as_ref()?
-            .as_ref()
-            .map(|value| value.1.clone())
+        Some(matches!(
+            self.values.borrow()[index].as_ref()?.as_ref()?.1,
+            SymbolSection::Absolute
+        ))
+    }
+    fn identity(&self, name: &[u8]) -> SectionRef {
+        let mut identities = self.identities.borrow_mut();
+        if let Some(&id) = identities.get(name) {
+            return SectionRef::Output(id);
+        }
+        let next = identities.len() as u32;
+        identities.insert(name.to_vec(), next);
+        SectionRef::Output(next)
     }
     fn symbol_index(&self, name: &[u8], current: usize) -> Option<usize> {
         let indices = self.history.get(name)?;
@@ -282,7 +254,7 @@ impl Probe<'_, '_> {
             let value = bald_script_expr::eval::eval_in_section(
                 expr,
                 &At { probe: self, index },
-                section.map(bald_script_env::SectionRef::from).as_ref(),
+                section.map(|name| self.identity(name)).as_ref(),
             )
             .ok();
             if let Some(dependency) = self.pending.take() {
@@ -307,6 +279,9 @@ struct At<'a, 'script, 'link> {
 }
 
 impl BaseEnv for At<'_, '_, '_> {
+    fn lld(&self) -> bool {
+        self.probe.lld
+    }
     fn dot(&self) -> u64 {
         self.probe.base
     }
@@ -350,29 +325,55 @@ impl BaseEnv for At<'_, '_, '_> {
                 .clone()
             {
                 SymbolSection::Absolute => None,
-                SymbolSection::Dot => Some(SectionRef::from(b".probe".as_slice())),
+                SymbolSection::Dot => Some(SectionRef::Output(u32::MAX)),
                 SymbolSection::DotIn(section)
                 | SymbolSection::Section(section)
                 | SymbolSection::Input(section)
                 | SymbolSection::BodyDot(section) => Some(section),
             };
         }
-        let global = self.probe.resolution.lookup(name)?;
-        match global.def {
+        let id = self.probe.resolution.lookup_idx(name)?;
+        if let Some(section) = self.probe.native_sections.borrow().get(&id) {
+            return section.clone();
+        }
+        let global = &self.probe.resolution.globals[id.index()];
+        let section = match global.def {
             Definition::Section(reference) => {
                 let object = self.probe.files[reference.file.index()];
-                let symbol = object.symbols[reference.sym.index()];
-                (!symbol.is_abs()).then(|| SectionRef::from(b".probe".as_slice()))
+                object.sym_real_section(reference.sym.index()).map(|index| {
+                    let section = &object.sections[index.index()];
+                    let name = object.section_name(section);
+                    let name = match self.probe.script.place(
+                        object.origin.source(object.name),
+                        name,
+                        section.sh_flags,
+                    ) {
+                        Some(bald_script_sections::Place::Into { name, .. }) => name,
+                        _ => name,
+                    };
+                    self.probe.identity(name)
+                })
             }
             Definition::LinkerDefined | Definition::Common { .. } => {
-                Some(SectionRef::from(b".probe".as_slice()))
+                Some(SectionRef::Output(u32::MAX))
             }
             Definition::Absolute { .. }
             | Definition::WeakUndef
             | Definition::DeferredUndef
             | Definition::Dynamic { .. }
             | Definition::DiscardedCommon { .. } => None,
-        }
+        };
+        self.probe
+            .native_sections
+            .borrow_mut()
+            .insert(id, section.clone());
+        section
+    }
+    fn section_identity(&self, name: &[u8]) -> SectionRef {
+        self.probe.identity(name)
+    }
+    fn section_ref(&self, section: &SectionRef) -> Option<(u64, u64)> {
+        (!matches!(section, SectionRef::Undefined)).then_some((self.probe.base, PROBE))
     }
     fn sane_expr(&self) -> bool {
         self.probe.script.sane_expr()

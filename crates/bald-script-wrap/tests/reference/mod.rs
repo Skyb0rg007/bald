@@ -106,7 +106,8 @@ fn rename_expr(wrapped: &FxHashSet<&str>, expr: &mut Expr) {
     while let Some(expr) = pending.pop() {
         match expr {
             Expr::Sym(name) | Expr::Defined(name) => rename_name(wrapped, name),
-            Expr::Neg(a)
+            Expr::CommandLine(a)
+            | Expr::Neg(a)
             | Expr::Not(a)
             | Expr::LogicalNot(a)
             | Expr::Absolute(a)

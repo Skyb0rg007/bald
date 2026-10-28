@@ -22,11 +22,15 @@ pub struct Fixups {
     /// lld-link's MinGW mode, which resolves only a decorated reference to
     /// its undecorated definition, never a cdecl one to a stdcall symbol.
     pub undecorated_only: bool,
+    pub x64: bool,
 }
 
 /// `name` without its stdcall or fastcall decoration, as a cdecl symbol:
 /// `_name@N` and `@name@N` are `_name`.
-fn cdecl(name: &[u8]) -> Option<Vec<u8>> {
+fn cdecl(name: &[u8], x64: bool) -> Option<Vec<u8>> {
+    if x64 && name.starts_with(b"@") {
+        return None;
+    }
     let body = name.strip_prefix(b"@").unwrap_or(name);
     let at = body.iter().position(|&c| c == b'@')?;
     let mut out = if body.len() < name.len() {
@@ -35,19 +39,47 @@ fn cdecl(name: &[u8]) -> Option<Vec<u8>> {
         Vec::new()
     };
     out.extend_from_slice(&body[..at]);
-    (out.len() > 1).then_some(out)
+    (!out.is_empty()).then_some(out)
 }
 
 impl Fixups {
     /// The `/alternatename:` directives for undefined symbols a fixup newly
     /// resolves, or `None` when there is none.
-    pub fn discover(
+    pub fn discover<'a>(
         &mut self,
         objects: &[ParsedCoff<'_>],
         imports: &[coff_archive::ShortImport],
         entry: &str,
+        exports: impl Iterator<Item = &'a [u8]> + Clone,
         cache: &bald_pe_extract_types::ExtractionCache<'_>,
     ) -> Result<Option<Vec<String>>> {
+        // Plain definitions alone cannot request a fixup. Avoid reading every
+        // symbol name in the ordinary x64 path, including import-slot users.
+        if self.x64
+            && exports.clone().next().is_none()
+            && !objects.iter().any(|object| {
+                object.symbols.iter().any(|symbol| {
+                    symbol.storage_class == IMAGE_SYM_CLASS_EXTERNAL
+                        && symbol.section_number == 0
+                        && symbol.value == 0
+                        && !object.symbol_name(symbol).starts_with(b"__imp_")
+                })
+            })
+        {
+            return Ok(None);
+        }
+        if self.x64
+            && !exports.clone().any(|name| name.contains(&b'@'))
+            && !imports.iter().any(|import| import.name.contains(&b'@'))
+            && !objects.iter().any(|object| {
+                object.symbols.iter().any(|symbol| {
+                    symbol.storage_class == IMAGE_SYM_CLASS_EXTERNAL
+                        && object.symbol_name(symbol).contains(&b'@')
+                })
+            })
+        {
+            return Ok(None);
+        }
         let externals = |undefined: bool| {
             objects.iter().flat_map(move |o| {
                 o.symbols.iter().filter_map(move |s| {
@@ -76,7 +108,7 @@ impl Fixups {
         // order where several share one.
         let mut decorated: FxHashMap<Vec<u8>, &[u8]> = FxHashMap::default();
         for &symbol in &defined {
-            if let Some(plain) = cdecl(symbol) {
+            if let Some(plain) = cdecl(symbol, self.x64) {
                 decorated.entry(plain).or_insert(symbol);
             }
         }
@@ -90,7 +122,17 @@ impl Fixups {
         } else {
             Vec::new()
         };
+        let exports: Vec<Vec<u8>> = exports
+            .map(|name| {
+                if !self.x64 && !name.starts_with(b"_") && !name.starts_with(b"@") {
+                    [b"_".as_slice(), name].concat()
+                } else {
+                    name.to_vec()
+                }
+            })
+            .collect();
         for name in externals(true)
+            .chain(exports.iter().map(Vec::as_slice))
             .chain(roots)
             .chain(self.undecorated_only.then_some(entry.as_bytes()))
         {
@@ -109,7 +151,7 @@ impl Fixups {
                 let body = body.split(|&byte| byte == b'@').next().unwrap_or_default();
                 Some([b"_".as_slice(), body].concat())
             } else {
-                cdecl(name)
+                cdecl(name, self.x64)
             };
             let target = match plain {
                 Some(plain) => (defined.binary_search(&plain.as_slice()).is_ok()
@@ -143,9 +185,9 @@ mod tests {
 
     #[test]
     fn cdecl_names_drop_stdcall_and_fastcall_decoration() {
-        assert_eq!(cdecl(b"_loc2@4").as_deref(), Some(&b"_loc2"[..]));
-        assert_eq!(cdecl(b"@fm@8").as_deref(), Some(&b"_fm"[..]));
-        assert_eq!(cdecl(b"_plain"), None);
-        assert_eq!(cdecl(b"@"), None);
+        assert_eq!(cdecl(b"_loc2@4", false).as_deref(), Some(&b"_loc2"[..]));
+        assert_eq!(cdecl(b"@fm@8", false).as_deref(), Some(&b"_fm"[..]));
+        assert_eq!(cdecl(b"_plain", false), None);
+        assert_eq!(cdecl(b"@", false), None);
     }
 }
