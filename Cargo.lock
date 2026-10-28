@@ -15071,6 +15071,7 @@ dependencies = [
  "bald-llvm-lto",
  "bald-output-io",
  "bald-output-stage",
+ "bald-relink-args",
  "bald-relink-artifact",
  "bald-relink-reuse",
  "bald-reproduce",
