@@ -73,7 +73,9 @@ rather than written with zeros.
   changed objects reach, and what they reach in turn. A name an archive
   member the link did not select defines selects it, laid out whole, as a
   full link would; a weak reference selects nothing. A new import links in
-  full, as does adding writable data to an unchanged object.
+  full, as does adding zero-filled data to an unchanged object: the cache
+  records where the full link copied each input section, but not where it
+  put zero-filled ones.
 * rustc hands a crate's items to codegen units as it sees fit, so an rlib's
   members come and go between builds. A member that went is a changed
   object that now defines nothing; one that came is an unselected member.

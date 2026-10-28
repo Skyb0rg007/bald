@@ -103,6 +103,7 @@ pub fn prepare(
         || elf.dynamic.dynamic_list.is_some()
         || elf.linking.export_dynamic
         || elf.optimization.emit_relocs
+        || elf.layout.content.zero_to_bss
         || args.common.map_file.is_some()
         || args.common.icf != bald_args_common::IcfArg::None
     {
