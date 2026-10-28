@@ -414,8 +414,7 @@ pub struct OutSecs {
 }
 
 impl OutSecs {
-    /// Keep live descriptions distinct, retaining the first name binding for
-    /// ADDR/SIZEOF and ordinary output-section lookups.
+    /// Retain distinct descriptions and the primary name binding for expressions.
     pub fn get_script_sec(
         &mut self,
         name: &[u8],
@@ -445,12 +444,18 @@ impl OutSecs {
         index
     }
 
-    /// A section that must stay its own output section (COMDAT group members
-    /// under -r): never merged by name, SHF_GROUP retained.
+    /// Keep COMDAT output members distinct under -r, retaining SHF_GROUP.
     pub fn add_unique(&mut self, name: &[u8], flags: u64, sh_type: u32) -> OutputSectionId {
         self.secs.push(empty_section(
             name,
-            flags & (SHF_ALLOC | SHF_WRITE | SHF_EXECINSTR | SHF_TLS | SHF_EXCLUDE | 0x1000_0000 | SHF_GROUP),
+            flags
+                & (SHF_ALLOC
+                    | SHF_WRITE
+                    | SHF_EXECINSTR
+                    | SHF_TLS
+                    | SHF_EXCLUDE
+                    | 0x1000_0000
+                    | SHF_GROUP),
             sh_type,
         ));
         OutputSectionId::from_usize_unchecked(self.secs.len() - 1)
@@ -484,13 +489,14 @@ impl OutSecs {
         // Ordinary tables favor read-only hits; wide tables amortize entries.
         if self.by_name.len() < 256
             && let Some(&index) = self.by_name.get(name)
-            && same_class(
-                self.secs[index].flags,
-                self.secs[index].sh_type,
-                flags,
-                sh_type,
-                lld,
-            )
+            && (self.secs[index].script_command.is_some()
+                || same_class(
+                    self.secs[index].flags,
+                    self.secs[index].sh_type,
+                    flags,
+                    sh_type,
+                    lld,
+                ))
         {
             return index;
         }
@@ -500,7 +506,13 @@ impl OutSecs {
                 let index = OutputSectionId::from_usize_unchecked(self.secs.len());
                 self.secs.push(empty_section(
                     name,
-                    flags & (SHF_ALLOC | SHF_WRITE | SHF_EXECINSTR | SHF_TLS | SHF_EXCLUDE | 0x1000_0000),
+                    flags
+                        & (SHF_ALLOC
+                            | SHF_WRITE
+                            | SHF_EXECINSTR
+                            | SHF_TLS
+                            | SHF_EXCLUDE
+                            | 0x1000_0000),
                     sh_type,
                 ));
                 entry.insert(index);
@@ -508,6 +520,7 @@ impl OutSecs {
             }
         };
         if !lld
+            && self.secs[index].script_command.is_none()
             && !same_class(
                 self.secs[index].flags,
                 self.secs[index].sh_type,
