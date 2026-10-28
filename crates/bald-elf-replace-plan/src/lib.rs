@@ -33,6 +33,9 @@ pub struct Old {
     pub debug: Vec<(Vec<u8>, u64, u64)>,
     /// Unchanged objects' existing sections; patches only add sections to them.
     pub present: Option<FxHashMap<usize, u64>>,
+    /// Its thread-local zero-filled data: address, size. These addresses
+    /// are the template's, which other sections' addresses can share.
+    pub tls: Vec<(u64, u64)>,
 }
 
 impl Old {
@@ -626,12 +629,11 @@ fn lay_out(
             let pins: Vec<(u64, u64, u64)> = (pinned_in[i].iter())
                 .map(|&(v, p)| (v, p.address, p.room))
                 .collect();
+            let owned: Vec<(u64, u64, bool)> = (old.ranges.iter().copied())
+                .chain(old.tls.iter().map(|&(at, size)| (at, size, false)))
+                .collect();
             address[i] = Some(bald_elf_replace_tls::place(
-                object,
-                i,
-                &old.ranges,
-                &pins,
-                image,
+                object, i, &owned, &pins, image,
             )?);
             continue;
         }
