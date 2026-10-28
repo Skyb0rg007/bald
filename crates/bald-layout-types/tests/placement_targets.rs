@@ -65,7 +65,13 @@ fn grouping_adds_at_most_two_words_to_the_flat_layout() {
         + std::mem::size_of::<Option<[bool; 3]>>() // dynamic.memtag
         // debug_twins became a per-file lazy COMDAT twin index
         + std::mem::size_of::<std::sync::OnceLock<TwinIndex<'static>>>()
-        - std::mem::size_of::<std::sync::OnceLock<FxHashMap<InputSectionId, InputSectionId>>>();
+        - std::mem::size_of::<std::sync::OnceLock<FxHashMap<InputSectionId, InputSectionId>>>()
+        // Subsequent per-link state; per-input and per-relocation records remain unchanged.
+        + std::mem::size_of::<rustc_hash::FxHashSet<GotTarget>>() // canonical IFUNC targets
+        + 4 * std::mem::size_of::<Option<Box<()>>>() // authenticated GOT/data, AUTH_RELR, recovered sites
+        + std::mem::size_of::<Option<usize>>() // deduplicated EH header count
+        + 2 * std::mem::size_of::<Option<Box<()>>>() // synthetic PLT CFI and rewritten CIE plans
+        + 7 * std::mem::size_of::<bool>(); // EH check/omit, PLT Thumb/PAC, no-combreloc, Power10, paged
     assert!(
         std::mem::size_of::<Layout<'static>>()
             <= FLAT_LAYOUT_SIZE + 2 * std::mem::size_of::<usize>(),

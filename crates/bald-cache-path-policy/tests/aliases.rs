@@ -69,3 +69,21 @@ fn directory_aliases_are_resolved_only_when_the_basename_matches() {
     assert!(guard.check(&real.join("record.elf-render-reuse")).is_err());
     guard.check(&real.join("ordinary.o")).unwrap();
 }
+
+#[test]
+fn short_and_shared_prefix_names_keep_full_namespace_checks() {
+    let dir = tempfile::tempdir().unwrap();
+    for name in ["c", "abc", "abcd", ".cache", "💾cache", "cache.db"] {
+        let base = dir.path().join(name);
+        let guard = CachePaths::explicit(&CacheMode::Path(base.clone())).unwrap();
+        assert!(guard.check(&base).is_err(), "{name}");
+        assert!(
+            guard
+                .check(&dir.path().join(format!("{name}.render")))
+                .is_err(),
+            "{name}"
+        );
+        guard.check(&dir.path().join(format!("{name}d.o"))).unwrap();
+        guard.check(&dir.path().join("c00000.o")).unwrap();
+    }
+}

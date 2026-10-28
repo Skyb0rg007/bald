@@ -39,8 +39,13 @@ pub struct Frames {
 }
 
 fn uleb(data: &[u8], at: &mut usize) -> Option<u64> {
-    let mut value = 0u64;
-    let mut shift = 0;
+    let first = *data.get(*at)?;
+    *at += 1;
+    if first < 0x80 {
+        return Some(u64::from(first));
+    }
+    let mut value = u64::from(first & 0x7f);
+    let mut shift = 7;
     loop {
         let byte = *data.get(*at)?;
         *at += 1;
@@ -147,6 +152,8 @@ fn parse_cie(data: &[u8], body: usize, end: usize) -> Option<Cie> {
 /// The records of `data`, an `.eh_frame` section.
 pub fn parse(data: &[u8]) -> Result<Frames, String> {
     let mut cies = FxHashMap::default();
+    let mut last_cie_at = usize::MAX;
+    let mut last_cie = Cie::default();
     let mut fdes = Vec::new();
     let mut at = 0;
     while at + 4 <= data.len() {
@@ -175,9 +182,14 @@ pub fn parse(data: &[u8]) -> Result<Frames, String> {
         if id == 0 {
             let cie = parse_cie(data, id_at + 4, end).ok_or("an unsupported CIE")?;
             cies.insert(at, (end, cie));
+            (last_cie_at, last_cie) = (at, cie);
         } else {
             let cie_at = id_at.checked_sub(id).ok_or("an FDE names no CIE")?;
-            let (_, cie) = *cies.get(&cie_at).ok_or("an FDE precedes its CIE")?;
+            if cie_at != last_cie_at {
+                last_cie = cies.get(&cie_at).ok_or("an FDE precedes its CIE")?.1;
+                last_cie_at = cie_at;
+            }
+            let cie = last_cie;
             let begin = id_at + 4;
             let w = width(cie.fde).ok_or("an FDE address encoding is not fixed-width")?;
             if length < 4 + 2 * w {

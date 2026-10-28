@@ -7,9 +7,10 @@ use std::path::{Component, Path, PathBuf};
 pub struct CachePaths {
     base: PathBuf,
     temporary: PathBuf,
-    base_name: Vec<u8>,
-    temporary_name: Vec<u8>,
-    identities: Vec<(u64, u64)>,
+    base_name_at: usize,
+    temporary_name_at: usize,
+    name_heads: [Option<u32>; 2],
+    identities: [Option<(u64, u64)>; 2],
 }
 impl CachePaths {
     /// Explicit cache paths reserve their basename and every derived side-file.
@@ -19,33 +20,51 @@ impl CachePaths {
         };
         let base = absolute(path);
         let temporary = base.with_extension(format!("bald-cache.tmp.{}", std::process::id()));
-        let name = |path: &Path| tail_name(path).to_vec();
-        let identities = [&base, &temporary]
-            .into_iter()
-            .filter_map(|path| bald_input_cache_io::stat_path(path))
-            .map(|(_, identity)| (identity.device, identity.inode))
-            .collect();
+        let base_name = tail_name(&base);
+        let temporary_name = tail_name(&temporary);
+        let head = |name: &[u8]| {
+            name.get(..4)
+                .map(|head| u32::from_ne_bytes(head.try_into().unwrap()))
+        };
+        let name_heads = [head(base_name), head(temporary_name)];
+        let base_name_at = base.as_os_str().as_encoded_bytes().len() - base_name.len();
+        let temporary_name_at =
+            temporary.as_os_str().as_encoded_bytes().len() - temporary_name.len();
+        let identities = [&base, &temporary].map(|path| {
+            bald_input_cache_io::stat_path(path)
+                .map(|(_, identity)| (identity.device, identity.inode))
+        });
         Some(Self {
             identities,
-            base_name: name(&base),
-            temporary_name: name(&temporary),
+            base_name_at,
+            temporary_name_at,
+            name_heads,
             base,
             temporary,
         })
     }
-    #[inline]
+    #[inline(always)]
     pub fn check(&self, path: &Path) -> Result<()> {
-        // Cache basenames are prepared once. Ordinary inputs need only a tail
-        // scan, with no component iterator, allocation, or filesystem lookup.
         let name = tail_name(path);
-        if name.first() != self.base_name.first() && name.first() != self.temporary_name.first() {
-            return Ok(());
+        // Ordinary inputs need no full prefix comparison, allocation, or stat.
+        // Short cache names retain the complete comparison below.
+        if let [Some(base), Some(temporary)] = self.name_heads {
+            let Some(head) = name.get(..4) else {
+                return Ok(());
+            };
+            let head = u32::from_ne_bytes(head.try_into().unwrap());
+            if head != base && head != temporary {
+                return Ok(());
+            }
         }
-        if name == self.base_name
+        let base_name = &self.base.as_os_str().as_encoded_bytes()[self.base_name_at..];
+        let temporary_name =
+            &self.temporary.as_os_str().as_encoded_bytes()[self.temporary_name_at..];
+        if name == base_name
             || name
-                .strip_prefix(self.base_name.as_slice())
+                .strip_prefix(base_name)
                 .is_some_and(|tail| tail.starts_with(b"."))
-            || name == self.temporary_name
+            || name == temporary_name
         {
             return self.check_namespace(path);
         }
@@ -68,9 +87,10 @@ impl CachePaths {
             (Some(file), Some(metadata)) => bald_input_name::file_identity(file, metadata),
             _ => bald_input_cache_io::stat_path(path).map(|(_, identity)| identity),
         };
-        if identity
-            .is_some_and(|identity| self.identities.contains(&(identity.device, identity.inode)))
-        {
+        if identity.is_some_and(|identity| {
+            self.identities
+                .contains(&Some((identity.device, identity.inode)))
+        }) {
             bail!(
                 "BALD_CACHE namespace conflicts with input file {}",
                 path.display()
@@ -193,7 +213,9 @@ pub fn native(args: &bald_args_types::Args<'_>, mode: &CacheMode) -> Result<Opti
         return Ok(None);
     };
     paths.check_declared(&args.common.output)?;
-    if args.common.output_name != args.common.output {
+    if args.common.output_name.as_os_str() != args.common.output.as_os_str()
+        && args.common.output_name != args.common.output
+    {
         paths.check_declared(&args.common.output_name)?;
     }
     for path in args

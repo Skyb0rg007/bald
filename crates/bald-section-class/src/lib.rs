@@ -202,11 +202,16 @@ mod tests {
 
     #[test]
     fn replacing_gnu_script_retains_intrinsic_roots_only() {
-        for name in [b".ctors".as_slice(), b".init", b".fini_array"] {
+        for (name, lld_keeps) in [
+            (b".ctors".as_slice(), true),
+            (b".init".as_slice(), true),
+            // LLD retains constructor arrays by type; this PROGBITS name alone is not a root.
+            (b".fini_array".as_slice(), false),
+        ] {
             let header = shdr(bald_elf_types::SHF_ALLOC);
             assert!(!keeps_pin_with_script(name, &header, false, false));
             assert!(keeps_pin_with_script(name, &header, false, true));
-            assert!(keeps_pin_with_script(name, &header, true, false));
+            assert_eq!(keeps_pin_with_script(name, &header, true, false), lld_keeps);
             assert!(keeps_pin_with_script(
                 name,
                 &shdr(SHF_GNU_RETAIN),

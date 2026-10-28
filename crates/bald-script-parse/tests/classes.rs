@@ -34,7 +34,14 @@ fn invalid_classes_diagnose_without_becoming_output_section_names() {
     ] {
         let source = format!("SECTIONS {{ {body} }}");
         assert!(bald_script_parse::parse_linking_for(&source, None, false, true).is_err());
-        assert!(bald_script_parse::parse_linking_for(&source, None, false, false).is_err());
+        // GNU parses CLASS inside an output body as an ordinary file selector;
+        // its eventual missing-file error belongs to input loading, not parsing.
+        if let Ok(parsed) = bald_script_parse::parse_linking_for(&source, None, false, false) {
+            assert_eq!(body, ".x : { CLASS(c) }");
+            let sections = parsed.sections.unwrap();
+            assert!(sections.classes.is_none());
+            assert!(!sections.output(b".x").unwrap().class_reference);
+        }
     }
 }
 

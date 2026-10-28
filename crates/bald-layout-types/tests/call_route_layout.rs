@@ -33,7 +33,7 @@ struct LegacyLayout<'a> {
     sections: SectionLayout<'a>,
     synthetic: SyntheticLayout,
     dynamic: DynamicState,
-    relocations: LegacyRelocations,
+    relocations: RelocationLayout,
     image: ImageLayout,
     symbols: SymbolLayout<'a>,
     metadata: MetadataLayout,
@@ -47,8 +47,10 @@ macro_rules! same_offsets {
 
 #[test]
 fn specialized_calls_preserve_legacy_hot_field_offsets() {
+    // Authenticated data gained one cold per-link pointer after this legacy
+    // declaration; it must not move any ordinary relocation field.
     assert_eq!(
-        size_of::<LegacyRelocations>(),
+        size_of::<LegacyRelocations>() + size_of::<Option<Box<bald_layout_types::AuthDataSites>>>(),
         size_of::<RelocationLayout>()
     );
     assert_eq!(
