@@ -20,7 +20,7 @@ use std::collections::hash_map::Entry;
 
 use bald_args_diagnostics::Diagnostics;
 use bald_binary_read::leb128::Leb128Error;
-use bald_input_types::{FileId, FileRef, InputSectionId, ObjectFile, SymbolId};
+use bald_input_types::{FileId, FileRef, InputSectionId, ObjectFile};
 use bald_layout_placement::{DROPPED, EH_FRAME_SEC, Placement};
 use bald_layout_script_types::{EhFrameFragmentId, EhFrames, Frag, FragKind};
 use bald_parallel_write::prefetch_read;
@@ -199,6 +199,8 @@ pub fn collect<'link>(
         resolution,
         placements,
         lld,
+        header,
+        header_check: Default::default(),
         omit_header: Default::default(),
     };
     let sections: Vec<InputSectionId> = bald_parallel_write::par_flatten(
@@ -253,6 +255,10 @@ pub fn collect<'link>(
     if header && eh.omit_hdr {
         diagnostics.warn(format_args!(".eh_frame has an FDE without a section-relative initial location; no .eh_frame_hdr table will be created"));
     }
+    eh.header_check = policy
+        .header_check
+        .load(std::sync::atomic::Ordering::Relaxed)
+        || sections.windows(2).any(|s| s[0].file() == s[1].file());
     eh.unsorted = unsorted;
     Ok(eh)
 }
@@ -565,6 +571,7 @@ fn parse_records<'link>(
     // The end of the records walked so far. In offset order, every
     // relocation below it has been consumed.
     let mut walked_end = 0usize;
+    let mut header_probe = bald_eh_frame_policy::header::Probe::default();
     // Records average ~32 bytes; one allocation covers most sections.
     let mut out: Vec<Rec> = Vec::with_capacity(data.len() / 32 + 1);
     let mut keys: Vec<CieKey<'link>> = Vec::new();
@@ -632,7 +639,8 @@ fn parse_records<'link>(
             // CIE: dedup by content + resolved relocation targets.
             let mut relocs = Vec::new();
             for r in record_relas {
-                let target = resolve_target(section.file(), obj, resolution, r.sym())?;
+                let target =
+                    bald_eh_frame_policy::resolve_target(section.file(), obj, resolution, r.sym())?;
                 let record_offset = r
                     .r_offset
                     .checked_sub(u64::try_from(pos).context(".eh_frame offset exceeds u64")?)
@@ -685,8 +693,20 @@ fn parse_records<'link>(
             let pc_rela = record_relas
                 .iter()
                 .find(|rela| rela.r_offset as usize == pc_start);
-            if !policy.keep(section, obj, pc_rela)? {
+            if !policy.keep(section, obj, pc_rela, (&mut header_probe, bytes, pc_enc))? {
                 continue;
+            }
+            if policy.header
+                && bald_eh_frame_policy::header::width(pc_enc, if obj.elf32 { 4 } else { 8 })
+                    .is_some_and(|w| {
+                        record_relas
+                            .iter()
+                            .any(|r| r.r_offset == (pc_start + w) as u64)
+                    })
+            {
+                policy
+                    .header_check
+                    .store(true, std::sync::atomic::Ordering::Relaxed);
             }
 
             out.push(Rec {
@@ -733,25 +753,6 @@ pub fn relas_for_frag<'r>(relas: &Relocations<'r>, frag: &Frag) -> Relocations<'
     let lo = relas.partition_point(|r| (r.r_offset as usize) < start);
     let hi = relas.partition_point(|r| (r.r_offset as usize) < end);
     relas.slice(lo..hi)
-}
-
-fn resolve_target<'link>(
-    file: FileId,
-    obj: &ObjectFile<'link>,
-    resolution: &Resolution<'link>,
-    sym_idx: u32,
-) -> Result<GotTarget> {
-    let i = sym_idx as usize;
-    if i >= obj.symbols.len() {
-        bail!("relocation references bad symbol index {i}");
-    }
-    if i >= obj.first_global {
-        Ok(GotTarget::global(
-            resolution.file_globals[file.index()][i - obj.first_global],
-        ))
-    } else {
-        Ok(GotTarget::local(file, SymbolId::from_u32(sym_idx)))
-    }
 }
 
 /// Decode an FDE's pc_begin field (already relocated) at absolute address

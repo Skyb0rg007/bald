@@ -84,24 +84,6 @@ impl EhReloc {
     }
 }
 
-/// Refuse an absolute field naming local symbol `si` of a section, which
-/// moves with a PIC image, as lld does.
-#[cold]
-#[inline(never)]
-fn absolute_in_pic(arch: Arch, obj: &ObjectFile<'_>, rtype: u32, si: usize) -> Result<()> {
-    let symbol = &obj.symbols[si];
-    if symbol.is_abs() || symbol.is_undef() {
-        return Ok(());
-    }
-    Err(bald_error::unsupported(format!(
-        "{}: {} against `{}` cannot be used in a position-independent output; recompile \
-         with -fPIC",
-        obj.name,
-        bald_elf_reloc_names::rtype_name(arch, rtype),
-        obj.sym_display_name(si),
-    )))
-}
-
 #[inline]
 fn signed32(value: i64) -> Option<u32> {
     i32::try_from(value).ok().map(|value| value as u32)
@@ -533,7 +515,7 @@ fn write_run<const BE: bool, const CLEAR_GAPS: bool>(
             // PIC image, where nothing relocates .eh_frame; locals are left
             // to here, where every field is classified anyway.
             if kind.absolute() && layout.pic && si < obj.first_global {
-                absolute_in_pic(layout.arch, obj, rela.rtype(), si)?;
+                bald_eh_frame_policy::absolute_in_pic(layout.arch, obj, rela.rtype(), si)?;
             }
             match kind {
                 EhReloc::Abs64 => write64(
@@ -670,6 +652,63 @@ fn write_run<const BE: bool, const CLEAR_GAPS: bool>(
     Ok(written)
 }
 
+/// Render only the EH payload for a suspect header plan. No cache records,
+/// diagnostics, output transaction, or image-sized scratch mapping are used.
+#[cold]
+pub fn header_ranges<'link>(
+    files: &[FileRef<'link>],
+    layout: EhLayout<'_, 'link>,
+) -> Result<Vec<(u64, u64, u64)>> {
+    let Some(section) = layout.eh_sec else {
+        return Ok(Vec::new());
+    };
+    let osec = &layout.outsecs[section];
+    let mut bytes =
+        vec![0; usize::try_from(layout.eh.size).context(".eh_frame scratch exceeds usize")?];
+    let context = FragContext {
+        files,
+        layout: &layout,
+        osec,
+        recording: false,
+    };
+    let result = if layout.arch.big_endian() {
+        write_run::<true, false>(&context, &layout.eh.frags, 0, &mut bytes)?
+    } else {
+        write_run::<false, false>(&context, &layout.eh.frags, 0, &mut bytes)?
+    };
+    let base = osec.addr + layout.eh.base;
+    result
+        .fdes
+        .into_iter()
+        .map(|(pc, fde)| {
+            let offset = fde - base;
+            let index = layout
+                .eh
+                .frags
+                .partition_point(|frag| frag.out_off < offset);
+            let frag = layout
+                .eh
+                .frags
+                .get(index)
+                .context("header FDE has no fragment")?;
+            let bald_layout_script_types::FragKind::Fde { pc_enc, .. } = frag.kind else {
+                bail!("header entry names a CIE");
+            };
+            let record = bytes
+                .get(offset as usize..offset as usize + frag.len as usize)
+                .context("header FDE exceeds EH payload")?;
+            let range = bald_eh_frame_policy::header::range(
+                record,
+                pc_enc,
+                layout.arch.word_size() as usize,
+                layout.arch.big_endian(),
+            )
+            .context("eh_frame: truncated or unsupported FDE range")?;
+            Ok((pc, fde, range))
+        })
+        .collect()
+}
+
 fn clear_gap(bytes: &mut [u8]) {
     if bytes.iter().any(|&byte| byte != 0) {
         bytes.fill(0);
@@ -695,8 +734,7 @@ pub fn write_eh_frame<'link>(
             osec.size
         );
     }
-    // The records' bytes only: a script can put input sections ahead of
-    // them, which the content writer fills at the same time.
+    // Only record bytes: the content writer fills any script prefix concurrently.
     let eh_start =
         usize::try_from(osec.offset + layout.eh.base).context(".eh_frame offset exceeds usize")?;
     let eh_size = usize::try_from(layout.eh.size).context(".eh_frame size exceeds usize")?;
@@ -708,9 +746,8 @@ pub fn write_eh_frame<'link>(
     (osec.addr + layout.eh.base)
         .checked_add(layout.eh.size)
         .context(".eh_frame address range overflows u64")?;
-    // Incremental recording: remember where each FDE record landed in the
-    // output so a later relink can copy a drifted FDE body (pc_range, CFI
-    // deltas) in place.
+    // Record each output FDE location so retained links can copy edited
+    // pc_range and CFI bodies in place.
     let recording = cache::incremental_enabled(cache_session.read());
     let frags = &layout.eh.frags;
     let eh_out = &mut out[eh_start..eh_end];
@@ -817,6 +854,14 @@ pub fn write_eh_frame<'link>(
     let Some(hdr_sec) = layout.eh_hdr_sec else {
         return Ok(());
     };
+    bald_bucket_sort::sort_by_position(&mut fde_table, |&(pc, _)| pc);
+    if let Some(expected) = layout.eh.header_count {
+        fde_table.dedup_by_key(|entry| entry.0);
+        anyhow::ensure!(
+            fde_table.len() == expected,
+            "settled .eh_frame_hdr entry count changed during output"
+        );
+    }
     let hdr = &layout.outsecs[hdr_sec];
     let width = if layout.eh.wide_hdr { 8 } else { 4 };
     let header_size = fde_table
@@ -837,7 +882,6 @@ pub fn write_eh_frame<'link>(
     let eh_pointer = eh_addr.wrapping_sub(hdr.addr.wrapping_add(4));
     let fde_count =
         u32::try_from(fde_table.len()).context(".eh_frame_hdr contains more than u32::MAX FDEs")?;
-    bald_bucket_sort::sort_by_position(&mut fde_table, |&(pc, _)| pc);
     let big = layout.arch.big_endian();
     if layout.eh.wide_hdr {
         header[1] = 0x1c; // DW_EH_PE_pcrel | sdata8

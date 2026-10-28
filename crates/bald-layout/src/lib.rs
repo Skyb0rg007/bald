@@ -921,6 +921,7 @@ fn prepare<'link>(
     }
     let mut eh = eh?;
     eh.wide_hdr = hints.wide_eh_frame_hdr;
+    eh.header_count = hints.eh_header_count;
     let jump_sites = jump_sites?;
     (shape.eh_sec, shape.eh_hdr_sec) =
         bald_layout_dyn::attach_eh_frame(&mut bin.outsecs, &eh, eh_frame_hdr);

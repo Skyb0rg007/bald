@@ -112,6 +112,8 @@ impl DynShape {
                 frags,
                 size: self.eh.size,
                 fde_count: self.eh.fde_count,
+                header_count: self.eh.header_count,
+                header_check: self.eh.header_check,
                 base: self.eh.base,
                 unsorted: self.eh.unsorted.clone(),
                 wide_hdr: self.eh.wide_hdr,
@@ -576,7 +578,7 @@ pub fn attach_eh_frame(
     let payload_alignment = 4;
     // version/enc bytes (4) + eh_frame_ptr + fde_count (4) + table pairs.
     let width = if eh.wide_hdr { 8 } else { 4 };
-    osec.size = 8 + width + eh.fde_count as u64 * 2 * width;
+    osec.size = 8 + width + eh.header_count.unwrap_or(eh.fde_count) as u64 * 2 * width;
     osec.set_generated_alignment(payload_alignment);
     (Some(sec), Some(table))
 }
