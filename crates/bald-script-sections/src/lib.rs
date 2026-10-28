@@ -360,8 +360,10 @@ fn command_bloom(cmd: &Command) -> u64 {
         .flat_map(|spec| spec.sections.iter())
         .fold(0, |bits, pattern| bits | pattern_bits(pattern))
 }
+pub type Classes = rustc_hash::FxHashMap<Name, (Vec<InputSpec>, bool)>;
 #[derive(Clone, Debug, Default)]
 pub struct Sections {
+    pub classes: Option<Box<Classes>>,
     pub check_assignment_arithmetic: bool,
     pub lld: bool,
     pub noinhibit_exec: bool,
@@ -408,6 +410,7 @@ impl Sections {
         phdrs: Vec<PhdrDecl>,
     ) -> Self {
         let mut sections = Self {
+            classes: None,
             has_output_addresses: false,
             has_deferred_types: false,
             default_precedes: false,
@@ -898,7 +901,6 @@ impl Sections {
             .map_or(self.commands.len(), |insert| insert.end)..self.commands.len()
     }
 
-    /// The `MEMORY` regions the script declares.
     pub fn regions(&self) -> &[MemoryRegion] {
         &self.regions
     }
@@ -948,12 +950,10 @@ impl Sections {
         })
     }
 
-    /// The region a name refers to, following `REGION_ALIAS`.
     #[inline]
     pub fn region_of<'a>(&'a self, name: &'a [u8]) -> &'a [u8] {
         self.aliases.region_of(name)
     }
-    /// Script-declared program headers.
     pub fn phdrs(&self) -> &[PhdrDecl] {
         &self.phdrs
     }

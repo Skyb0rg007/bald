@@ -401,6 +401,29 @@ class Layout(Audit):
             self.compare('ld.lld',[obj],flags)
             ref=self.good('ld.lld',[obj],flags,True,output='ref');self.assertEqual(self.facts(self.root/'out',list(expected)),self.facts(ref,list(expected)))
 
+    def test_f1049_classes_across_explicit_scripts_and_global_validation(self):
+        for bits in [32,64]:
+            obj=self.basic(bits);machine=['-m','elf_i386']if bits==32 else[]
+            first=self.script('SECTIONS { CLASS(c) { KEEP(*(.text.a)) *(.rodata) } }','class-first.ld')
+            second=self.script('SECTIONS { CLASS(d) { *(.rodata) *(.data) } }','class-second.ld')
+            last=self.script('SECTIONS { .text 0x10000 : { *(.text) } .d : { CLASS(d) } .c : { CLASS(c) } .again : { CLASS(c) } .data : { *(.data) } }','class-last.ld')
+            for gc in [[],['--gc-sections','-e','_start']]:
+                flags=machine+['-T',first,'-T',second,'-T',last]+gc
+                reference=self.good('ld.lld',[obj],flags,True,output='ref')
+                expected=self.facts(reference,['.text','.c','.d','.again','.data'])
+                self.assertIn('.c',expected);self.assertIn('.again',expected)
+                if not REFERENCE_ONLY:self.assertEqual(self.facts(self.good('ld.lld',[obj],flags),list(expected)),expected);self.replay('ld.lld',[obj],flags)
+            # Editing a class definition changes the retained selector and invalidates reuse.
+            first.write_text('SECTIONS { CLASS(c) { *(.text.a) } }')
+            flags=machine+['-T',first,'-T',second,'-T',last]
+            expected=self.facts(self.good('ld.lld',[obj],flags,True,output='ref'),['.c','.d','.again'])
+            if not REFERENCE_ONLY:self.compare('ld.lld',[obj],flags);self.assertEqual(self.facts(self.root/'out',list(expected)),expected);self.replay('ld.lld',[obj],flags)
+            for scripts in [[first],[last,first],[first,first,last]]:
+                flags=machine+[item for script in scripts for item in ['-T',script]]
+                for reference in self.both():
+                    result,_=self.link('ld.lld',[obj],flags,reference=reference)
+                    self.assertNotEqual(result.returncode,0);self.assertIn(b'class',result.stderr.lower())
+
     def test_f1072_selected_types_use_real_conditions_and_assignment_history(self):
         cases=[('x86_64-linux-gnu',[],'.text\n.globl _start,fn,obj,same\n_start: ret\n.type fn,@function\n.type same,@object\nsame:\nfn: ret\n.data\n.type obj,@object\nobj: .quad 1\n'),
                ('i386-linux-gnu',['-m','elf_i386'],'.text\n.globl _start,fn,obj,same\n_start: ret\n.type fn,@function\n.type same,@object\nsame:\nfn: ret\n.data\n.type obj,@object\nobj: .long 1\n'),

@@ -37,3 +37,50 @@ fn invalid_classes_diagnose_without_becoming_output_section_names() {
         assert!(bald_script_parse::parse_linking_for(&source, None, false, false).is_err());
     }
 }
+
+#[test]
+fn deferred_explicit_scripts_share_class_namespace_without_losing_selection() {
+    let parse = |text: &[u8], classes| {
+        bald_script_parse::parse_linking_bytes_with_context(
+            text,
+            None,
+            false,
+            true,
+            (None, None),
+            0x1000,
+            bald_script_parse::Context {
+                memory: None,
+                classes,
+                defer_classes: true,
+            },
+        )
+        .unwrap()
+        .sections
+        .unwrap()
+    };
+    let definitions = parse(b"SECTIONS { CLASS(c) { KEEP(*(.text.a)) } }", None);
+    assert!(!definitions.classes.as_ref().unwrap()[b"c".as_slice()].1);
+    let references = parse(
+        b"SECTIONS { .text : { CLASS(c) } .again : { CLASS(c) } }",
+        definitions.classes.as_deref(),
+    );
+    assert!(references.classes.as_ref().unwrap()[b"c".as_slice()].1);
+    assert!(references.output(b".again").unwrap().body.is_empty());
+    assert!(
+        matches!(references.place("a.o", b".text.a", 6), Some(Place::Into { name, .. }) if name == b".text")
+    );
+    let duplicate = bald_script_parse::parse_linking_bytes_with_context(
+        b"SECTIONS { CLASS(c) { *(.data) } }",
+        None,
+        false,
+        true,
+        (None, None),
+        0x1000,
+        bald_script_parse::Context {
+            memory: None,
+            classes: definitions.classes.as_deref(),
+            defer_classes: true,
+        },
+    );
+    assert!(duplicate.is_err());
+}

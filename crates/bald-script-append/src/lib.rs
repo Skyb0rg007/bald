@@ -122,6 +122,13 @@ pub fn append(mut before: Sections, mut after: Sections) -> Sections {
         }];
     }
     let mut combined = Sections::from_parsed(commands, flags, inserts, regions, aliases, phdrs);
+    combined.classes = match (before.classes.take(), after.classes.take()) {
+        (Some(mut before), Some(after)) => {
+            before.extend(*after);
+            Some(before)
+        }
+        (before, after) => before.or(after),
+    };
     combined.seed_assignments(selection);
     combined.default_precedes = before.default_precedes;
     combined.common_before_default = before.common_before_default;

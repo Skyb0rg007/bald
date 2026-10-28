@@ -144,7 +144,7 @@ impl Acc {
 
     pub fn finish(mut self, mut st: State) -> Result<Script> {
         for (name, (_, used)) in &st.classes {
-            if !used {
+            if !used && !st.defer_classes {
                 return Err(format!("section class '{name}' is unreferenced").into());
             }
         }
@@ -231,6 +231,8 @@ impl Acc {
             if st.lld && self.replacing_sections {
                 bald_script_inserts::apply(&mut sections)?;
             }
+            sections.classes =
+                (!st.classes.is_empty()).then(|| Box::new(std::mem::take(&mut st.classes)));
             sections.lld = st.lld;
             sections.check_assignment_arithmetic = st.check_assignment_arithmetic;
             if self.sane_expr {
@@ -393,6 +395,7 @@ pub struct State {
     pub rank: u32,
     pub classes: FxHashMap<bald_script_name::Name, (Vec<InputSpec>, bool)>,
     pub class_references: usize,
+    pub defer_classes: bool,
     pub next_assign_id: u32,
     pub overlay_selection: bald_script_assignments::parsed::Parsed,
     pub next_data_id: u32,

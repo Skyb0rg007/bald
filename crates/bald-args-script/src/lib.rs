@@ -218,14 +218,18 @@ fn load_linker_script(path: &str, state: &mut LinkerScriptState<'_, '_>) -> Resu
         Ok(text)
     };
     let mut memory = bald_script_types::memory::Memory::capture(state.sections.as_ref());
-    let mut parsed = bald_script_parse::parse_linking_bytes_with_memory(
+    let mut parsed = bald_script_parse::parse_linking_bytes_with_context(
         &text,
         Some(&load),
         state.linker_version,
         state.lld,
         state.pages,
         state.default_max_page_size,
-        memory.as_ref(),
+        bald_script_parse::Context {
+            memory: memory.as_ref(),
+            classes: state.sections.as_ref().and_then(|s| s.classes.as_deref()),
+            defer_classes: true,
+        },
     );
     if parsed.is_err() && state.lld {
         let (prior, files) = bald_args_script_files::memory::before(
@@ -241,14 +245,18 @@ fn load_linker_script(path: &str, state: &mut LinkerScriptState<'_, '_>) -> Resu
                 state.aux_files.push(file);
                 include_hash.set(include_hash.get().rotate_left(9) ^ fnv1a(&bytes));
             }
-            parsed = bald_script_parse::parse_linking_bytes_with_memory(
+            parsed = bald_script_parse::parse_linking_bytes_with_context(
                 &text,
                 Some(&load),
                 state.linker_version,
                 true,
                 state.pages,
                 state.default_max_page_size,
-                memory.as_ref(),
+                bald_script_parse::Context {
+                    memory: memory.as_ref(),
+                    classes: state.sections.as_ref().and_then(|s| s.classes.as_deref()),
+                    defer_classes: true,
+                },
             );
         }
     }
@@ -300,14 +308,18 @@ fn load_linker_script(path: &str, state: &mut LinkerScriptState<'_, '_>) -> Resu
         text = [earlier.text, vec![b'\n'], text].concat();
         includes = [earlier.includes, includes].concat();
         *replay.borrow_mut() = includes.clone().into_iter();
-        let joined = bald_script_parse::parse_linking_bytes_with_memory(
+        let joined = bald_script_parse::parse_linking_bytes_with_context(
             &text,
             Some(&load),
             state.linker_version,
             state.lld,
             state.pages,
             state.default_max_page_size,
-            replay_memory.as_ref(),
+            bald_script_parse::Context {
+                memory: replay_memory.as_ref(),
+                classes: None,
+                defer_classes: true,
+            },
         )
         .map_err(|error| {
             boundary_context_message(error, format!("failed to parse linker script {path}"))
@@ -940,4 +952,14 @@ pub fn expand_sysroot_inputs(inputs: &mut [Input<'_>], sysroot: Option<&Path>) {
             *path = value.to_string_lossy().into_owned().into();
         }
     }
+}
+
+/// Class definitions may be referenced by a later explicit script.
+pub fn validate_classes(sections: Option<&Sections>) -> Result<()> {
+    if let Some(classes) = sections.and_then(|s| s.classes.as_deref())
+        && let Some((name, _)) = classes.iter().find(|(_, (_, used))| !used)
+    {
+        return Err(message(format!("section class '{name}' is unreferenced")));
+    }
+    Ok(())
 }

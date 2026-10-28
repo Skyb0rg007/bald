@@ -67,6 +67,38 @@ pub fn parse_linking_bytes_with_memory(
     default_max_page_size: u64,
     memory: Option<&bald_script_types::memory::Memory>,
 ) -> bald_error::Result<Script> {
+    parse_linking_bytes_with_context(
+        text,
+        load,
+        linker_version,
+        lld,
+        pages,
+        default_max_page_size,
+        Context {
+            memory,
+            classes: None,
+            defer_classes: false,
+        },
+    )
+}
+
+/// Explicit scripts share a class namespace across the whole command line.
+#[derive(Default)]
+pub struct Context<'a> {
+    pub memory: Option<&'a bald_script_types::memory::Memory>,
+    pub classes: Option<&'a bald_script_sections::Classes>,
+    pub defer_classes: bool,
+}
+
+pub fn parse_linking_bytes_with_context(
+    text: &[u8],
+    load: Option<&IncludeLoader<'_>>,
+    linker_version: bool,
+    lld: bool,
+    pages: (Option<u64>, Option<u64>),
+    default_max_page_size: u64,
+    context: Context<'_>,
+) -> bald_error::Result<Script> {
     parse_with_inner(
         text,
         load,
@@ -74,7 +106,7 @@ pub fn parse_linking_bytes_with_memory(
         lld,
         pages,
         default_max_page_size,
-        memory,
+        context,
     )
     .map_err(|diagnostic| bald_error::categorize(bald_error::ErrorKind::MalformedInput, diagnostic))
 }
@@ -117,9 +149,16 @@ fn parse_with_inner(
     lld: bool,
     pages: (Option<u64>, Option<u64>),
     default_max_page_size: u64,
-    memory: Option<&bald_script_types::memory::Memory>,
+    context: Context<'_>,
 ) -> std::result::Result<Script, bald_error::Diagnostic> {
+    let Context {
+        memory,
+        classes,
+        defer_classes,
+    } = context;
     let mut state = State {
+        classes: classes.cloned().unwrap_or_default(),
+        defer_classes,
         pages,
         validate_memory_regions: lld,
         default_max_page_size,
@@ -127,6 +166,21 @@ fn parse_with_inner(
         lld,
         ..State::default()
     };
+    if classes.is_some() {
+        let mut specs: Vec<_> = state
+            .classes
+            .values_mut()
+            .flat_map(|(specs, _)| specs.iter_mut())
+            .collect();
+        specs.sort_unstable_by_key(|spec| spec.rank);
+        for spec in specs {
+            spec.rank =
+                bald_script_sections::InputSpecId::from_usize_unchecked(state.spec_flags.len());
+            state
+                .spec_flags
+                .push((spec.keep, spec.sort, spec.file_sort));
+        }
+    }
     let mut acc = Acc::default();
     if let Some(memory) = memory {
         acc.regions = memory.regions.clone();
