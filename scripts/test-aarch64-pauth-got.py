@@ -209,6 +209,33 @@ class AuthGot(Audit):
             if not mixed:self.assertNotIn('.iplt',Elf(path).sections)
             self.compare('ld.lld',[obj],['-shared','--no-relax'])
 
+    def test_all_auth_got_generating_forms_share_one_authenticated_entry(self):
+        self.only_candidate()
+        names = ['G0','G0_NC','G1','G1_NC','G2','G2_NC','G3']
+        source = CODE
+        for index, name in enumerate(names):
+            shift = (index // 2)*16
+            opcode = (0xf2800000 if name.endswith('_NC') else 0xd2800000) | ((shift // 16) << 21) | 2
+            source += f'.inst {opcode:#x}\n.reloc .-4,R_AARCH64_MOVW_GOTOFF_{name},v\n'
+        source += '.inst 0xf940010c\n.reloc .-4,R_AARCH64_LD64_GOTOFF_LO15,v\n'
+        source += '.inst 0xf940010c\n.reloc .-4,R_AARCH64_LD64_GOTPAGE_LO15,v\n'
+        source += '.data\n.globl v\n.hidden v\nv: .quad 42\n'
+        obj = self.obj('all-forms',source)
+        mapping = {**ADDRESS, **{300+i:581+i for i in range(7)}, 310:589, 313:592}
+        authenticate(obj,mapping)
+        path = self.good(obj,['-shared','--no-relax'])
+        rows = [r for r in relocs(path) if r[1] & 0xffffffff == 1041]
+        self.assertEqual(len(rows),1)
+        slot = rows[0][0]; image = Elf(path)
+        got = image.sections['.got'][3]; offset = slot-got
+        words = struct.unpack('<9I',image.bytes_at(image.symbols()['_start'][0]+24,36))
+        for index,word in enumerate(words[:7]):
+            self.assertEqual((word>>5)&0xffff,(offset>>((index//2)*16))&0xffff)
+            self.assertEqual((word>>29)&3,3 if names[index].endswith('_NC') else 2)
+        self.assertEqual(((words[7]>>10)&0xfff)<<3,offset)
+        self.assertEqual(((words[8]>>10)&0xfff)<<3,slot-(got&~4095))
+        self.compare('ld.lld',[obj],['-shared','--no-relax'])
+
     def test_partial_relocations_survive_and_dead_auth_inputs_allocate_no_slot(self):
         self.only_candidate()
         obj = self.obj('partial',CODE+'.data\n.globl v\n.hidden v\nv: .quad 42\n.section .text.dead,"ax"\nadrp x8,:got:dead\nldr x9,[x8,:got_lo12:dead]\nret\n.data\n.hidden dead\ndead: .quad 9\n')
