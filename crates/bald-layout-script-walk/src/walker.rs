@@ -457,9 +457,8 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
             .script_name_primary
             .then(|| script.overrides().section(&self.outsecs[section].name))
             .flatten();
-        if self.inputs.lld
-            && (self.inputs.relocatable || self.outsecs[section].flags & SHF_ALLOC == 0)
-        {
+        // Partial wire VMAs are zeroed later; expressions still need nominal addresses.
+        if self.inputs.lld && self.outsecs[section].flags & SHF_ALLOC == 0 {
             self.dot = 0;
             vma_region = None;
         } else if let Some(Command::Output(output)) =
@@ -510,7 +509,9 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
             self.dot = start;
             vma_region = None;
         } else if self.inputs.relocatable {
-            self.dot = 0;
+            if !self.inputs.lld {
+                self.dot = 0;
+            }
             vma_region = None;
         } else if script.default_precedes && self.regions.is_empty() {
             self.dot = self.outsecs[section].addr;
@@ -710,10 +711,6 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
         vma_region: Option<usize>,
         padding: u64,
     ) -> Result<()> {
-        if self.inputs.lld && self.inputs.relocatable {
-            self.outsecs[section].lma = Lma::new(self.outsecs[section].addr);
-            return Ok(());
-        }
         let script = self.inputs.layout.sections;
         let output = command
             .and_then(|index| script.commands().get(index))

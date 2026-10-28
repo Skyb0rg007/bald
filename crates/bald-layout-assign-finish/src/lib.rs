@@ -40,6 +40,8 @@ pub struct FinishOptions<'a> {
     pub no_section_headers: bool,
     pub paged: bool,
     pub max_page_size_explicit: bool,
+    /// Bare ARM GNU emulations advertise their effective ABI page size.
+    pub bare_arm_default: bool,
     pub noinhibit_exec: bool,
     pub gnu_stack: Option<u64>,
     pub dead_reloc: &'a [(String, u64)],
@@ -252,7 +254,7 @@ pub fn finish<'link>(inputs: FinishInputs<'_, 'link>) -> Result<Layout<'link>> {
     // advertised alignment. Larger naturally aligned segments still promote it.
     let load_align = if one_segment {
         1
-    } else if opts.max_page_size_explicit || opts.lld {
+    } else if opts.max_page_size_explicit || opts.lld || opts.bare_arm_default {
         page
     } else {
         arch.default_max_page_size()
