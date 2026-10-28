@@ -65,7 +65,12 @@ impl<'a> Reader<'a> {
     }
 }
 
-type DecodedSelection<'link> = (Vec<bool>, Vec<usize>, Option<Vec<u32>>, Vec<WhyExtract<'link>>);
+type DecodedSelection<'link> = (
+    Vec<bool>,
+    Vec<usize>,
+    Option<Vec<u32>>,
+    Vec<WhyExtract<'link>>,
+);
 
 /// Decode a selection over `count` units, rejecting any malformed or
 /// out-of-range record; `copy` moves each symbol name into link storage.

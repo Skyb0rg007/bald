@@ -117,7 +117,11 @@ pub fn layout_reusing(
     } = inputs;
     // LLD raw images pack segments at each section's natural alignment.
     // Keep the real page size outside this placement loop for script constants.
-    let page = if headerless && control.ld_lld { 1 } else { page };
+    let page = if headerless && control.ld_lld {
+        1
+    } else {
+        page
+    };
     let data_start = gnu_insert
         .filter(|_| magic == Magic::Normal)
         .and_then(|script| insert_data_position(script, outsecs, order));
