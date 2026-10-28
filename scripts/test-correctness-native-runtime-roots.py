@@ -62,6 +62,15 @@ class RuntimeRoots(unittest.TestCase):
                         with self.subTest(reference=reference, thin=thin):
                             self.assertIn('runtime_marker', self.pe_link(reference, [entry, library], machine))
 
+    def test_pe_codegen_runtime_call_retains_the_preselected_definition(self):
+        for triple, machine in [('x86_64-pc-windows-msvc', 'x64'), ('i686-pc-windows-msvc', 'x86'), ('aarch64-pc-windows-msvc', 'arm64')]:
+            with self.subTest(triple=triple):
+                entry = self.compile('entry', '__declspec(dllexport) void entry(void*d,const void*s,__SIZE_TYPE__ n){__builtin_memcpy(d,s,n);}', triple)
+                provider = self.compile('runtime', 'void *memcpy(void*d,const void*s,__SIZE_TYPE__ n){return d;} __declspec(dllexport) int runtime_marker(void){return 123;}', triple)
+                library = self.archive(provider)
+                for reference in [False, True]:
+                    self.assertIn('runtime_marker', self.pe_link(reference, [entry, library], machine))
+
     def test_pe_native_and_unrelated_ir_providers_stay_lazy(self):
         triple = 'x86_64-pc-windows-msvc'
         entry = self.compile('entry', '__declspec(dllexport) int entry(void){return 7;}', triple)
