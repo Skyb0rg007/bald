@@ -495,6 +495,10 @@ fn link_inner(
     let parsed_dylibs = parse_dylibs(DylibRequest {
         input_context,
         record_paths: macho_args.dependency_info.is_some(),
+        missing: macho_args
+            .dependency_info
+            .as_ref()
+            .map(|_| &macho_args.dependency_misses),
         overrides: &macho_args.dylib_files,
         inputs: &dylib_paths,
         objects: &objects,

@@ -164,7 +164,7 @@ pub fn strip(
         .map(|index| {
             let dylib_use = uses.get(index).copied().unwrap_or_default();
             unused.contains(&index)
-                && (all || dylib_use.autolinked)
+                && (all || dylib_use.autolinked || dylibs[index].dead_strippable)
                 && !dylib_use.needed
                 && !dylib_use.reexport
                 && dylibs[index].install_name != "/usr/lib/libSystem.B.dylib"
@@ -232,6 +232,7 @@ mod tests {
     #[test]
     fn options_on_a_repeated_library_apply_to_its_one_load_command() {
         let dylib = || MachoDylib {
+            dead_strippable: false,
             thread_local_exports: Vec::new(),
             install_name: "/S/L/F/Foo.framework/Foo".into(),
             exports: Vec::new(),
@@ -260,6 +261,7 @@ mod tests {
     #[test]
     fn duplicate_requests_accumulate_policy_in_every_order_and_keep_distinct_installs() {
         let dylib = |install: &str| MachoDylib {
+            dead_strippable: false,
             thread_local_exports: Vec::new(),
             install_name: install.into(),
             exports: vec![b"_value".to_vec()],

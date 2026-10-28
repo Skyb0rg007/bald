@@ -183,6 +183,7 @@ fn previous(
         Some(index) => &mut moved[index],
         None => {
             moved.push(MachoDylib {
+                dead_strippable: dylib.dead_strippable,
                 thread_local_exports: Vec::new(),
                 install_name: install.into(),
                 exports: Vec::new(),
@@ -216,6 +217,7 @@ mod tests {
 
     fn stub(exports: &[&str]) -> MachoDylib {
         MachoDylib {
+            dead_strippable: false,
             thread_local_exports: Vec::new(),
             install_name: "/usr/lib/libldm.dylib".into(),
             exports: exports

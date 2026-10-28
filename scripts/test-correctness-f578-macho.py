@@ -80,6 +80,39 @@ class MachoCases(unittest.TestCase):
                 command=next(data for kind,data in image['commands'] if kind==0xd)
                 offset=struct.unpack_from('<I',command,8)[0]
                 self.assertEqual(command[offset:].split(b'\0',1)[0].decode(),expected)
+    def test_f579_dependency_info_records_library_and_framework_search_misses(self):
+        obj=self.obj('int main(void){return 0;}')
+        (self.root/'missing').mkdir();(self.root/'real').mkdir()
+        stub=(self.root/'libSystem.tbd').read_text().replace('/usr/lib/libSystem.B.dylib','/usr/lib/libf.dylib')
+        (self.root/'real/libf.tbd').write_text(stub)
+        framework=self.root/'real/Good.framework';framework.mkdir()
+        (framework/'Good.tbd').write_text(stub.replace('libf.dylib','Good.framework/Good'))
+        for reference in [False,True]:
+            self.link([obj],['-Lmissing','-Lreal','-lf','-Fmissing','-Freal','-framework','Good','-dependency_info','dep'],reference)
+            data=(self.root/'dep').read_bytes();at=0;records=[]
+            while at<len(data):
+                opcode=data[at];end=data.index(0,at+1)
+                records.append((opcode,data[at+1:end].decode()));at=end+1
+            misses=[path for kind,path in records if kind==0x11]
+            self.assertIn('missing/libf.tbd',misses)
+            self.assertIn('missing/Good.framework/Good.tbd',misses)
+            self.assertTrue(any(kind==0x10 for kind,_ in records))
+            self.assertTrue(any(kind==0x40 for kind,_ in records))
+    def test_f601_unused_dead_strippable_library_drops_unless_needed(self):
+        provider=self.obj('int provided(void){return 7;}','arm64','provider')
+        library=self.root/'libdead.dylib'
+        shutil.copyfile(self.link([provider],['-dylib','-install_name','/usr/lib/libdead.dylib','-mark_dead_strippable_dylib'],True),library)
+        for used,needed in [(False,False),(True,False),(False,True)]:
+            main=self.obj('int provided(void); int main(void){return '+('provided()' if used else '0')+';}','arm64','main')
+            for reference in [False,True]:
+                output=self.link([main,*([] if needed else [library])],['-needed_library',library] if needed else [],reference)
+                image=macho(output)
+                loads=[]
+                for kind,command in image['commands']:
+                    if kind in [0xc,0x80000018,0x8000001f,0x80000023]:
+                        offset=struct.unpack_from('<I',command,8)[0]
+                        loads.append(command[offset:].split(b'\0',1)[0].decode())
+                self.assertEqual('/usr/lib/libdead.dylib' in loads,used or needed)
     def test_f578_x86_dynamic_executable_sets_lib64(self):
         obj=self.obj('int main(void){return 0;}','x86_64')
         for flags,expected in [([],0x80000003),(['-no_pie'],0x80000003),(['-dylib'],3),(['-platform_version','macos','10.4','10.4'],3)]:

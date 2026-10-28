@@ -85,6 +85,7 @@ pub(crate) fn parse_value<const EXPORTS: bool, const JSON: bool>(
     let mut child_edges = Vec::<String>::new();
     let mut child_ranges = Vec::<std::ops::Range<usize>>::new();
     let mut dylib = MachoDylib {
+        dead_strippable: false,
         thread_local_exports: Vec::new(),
         install_name: bald_macho_tbd_json_schema::install_name(main)
             .context("invalid install_names/name section")?

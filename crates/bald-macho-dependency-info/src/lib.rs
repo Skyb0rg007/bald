@@ -40,6 +40,9 @@ pub fn write(
         };
         record(0x10, absolute.as_os_str().as_encoded_bytes());
     }
+    for path in options.dependency_misses.lock().unwrap().iter() {
+        record(0x11, path.as_os_str().as_encoded_bytes());
+    }
     record(0x40, output.as_os_str().as_encoded_bytes());
     write_artifact(path, &bytes, output_transaction)
         .with_context(|| format!("cannot write -dependency_info {}", path.display()))

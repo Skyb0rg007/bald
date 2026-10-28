@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 #[test]
 fn basename_search_keeps_directory_order_and_framework_versions() {
     let search = Search {
+        missing: None,
         syslibroot: &[],
         dylibs_first: true,
         no_defaults: true,
@@ -50,6 +51,7 @@ fn stub_rpaths_filter_targets_and_expand_loader_path() {
 fn sdk_roots_and_default_frameworks_keep_driver_order() {
     let roots = [PathBuf::from("first"), PathBuf::from("second")];
     let search = Search {
+        missing: None,
         syslibroot: &roots,
         dylibs_first: false,
         no_defaults: false,
