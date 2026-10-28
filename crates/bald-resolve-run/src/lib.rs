@@ -345,6 +345,16 @@ pub fn resolve_finish<'link>(
         && !symbols.ld_lld
         && (standard_symbols
             || script_layout.is_some_and(|script| script.default_overrides(b"_end")));
+    let dynamic_spare = if standard_symbols && !relocatable && !dsos.is_empty() {
+        bald_resolve_types::STANDARD_LINKER_SYMBOLS
+            .iter()
+            .filter(|&&name| {
+                mid.lookup_def(name).is_none() && dsos.iter().any(|dso| dso.defs.contains_key(name))
+            })
+            .count()
+    } else {
+        0
+    };
     // Bound pending insertions before filling the final global table.
     let spare = [
         defsyms.len(),
@@ -360,18 +370,7 @@ pub fn resolve_finish<'link>(
             .count(),
     ]
     .into_iter()
-    .fold(
-        bald_resolve_types::STANDARD_LINKER_SYMBOLS
-            .iter()
-            .filter(|&&name| {
-                standard_symbols
-                    && !relocatable
-                    && mid.lookup_def(name).is_none()
-                    && dsos.iter().any(|dso| dso.defs.contains_key(name))
-            })
-            .count(),
-        usize::saturating_add,
-    );
+    .fold(dynamic_spare, usize::saturating_add);
     let MergedResolution {
         name_hash_keys,
         mut globals,
