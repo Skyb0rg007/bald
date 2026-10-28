@@ -72,6 +72,8 @@ pub struct BuiltinLayout<'a, 'opts> {
     /// a `-Ttext` (or other `--section-start`) address on its page.
     pub base: &'a mut u64,
     pub page: u64,
+    /// GNU default-script BSS end alignment; zero for replacing/INSERT scripts and LLD.
+    pub bss_word: u64,
     pub relro_enabled: bool,
     /// No headers lead the first segment (a raw image).
     pub headerless: bool,
@@ -104,6 +106,7 @@ pub fn layout_reusing(
         script_addresses,
         base,
         page,
+        bss_word,
         relro_enabled,
         headerless,
         separate,
@@ -115,6 +118,14 @@ pub fn layout_reusing(
         relro_start,
         relro_end,
     } = inputs;
+    let bss = (bss_word != 0)
+        .then(|| {
+            outsecs
+                .iter()
+                .position(|s| s.name.as_ref() == b".bss" && s.size != 0)
+        })
+        .flatten();
+    let bss_size = bss.map_or(0, |id| outsecs[id].size);
     let data_start = gnu_insert
         .filter(|_| magic == Magic::Normal)
         .and_then(|script| insert_data_position(script, outsecs, order));
@@ -408,6 +419,10 @@ pub fn layout_reusing(
                         |script| insert_relro(script, section, now, outsecs),
                     );
                 let section = &mut outsecs[sec];
+                if bss == Some(sec.index()) {
+                    let start = align_up(*vaddr, section.align);
+                    section.size = align_up(start + bss_size, bss_word) - start;
+                }
                 bald_layout_builtin_step::place(
                     bald_layout_builtin_step::Step {
                         section: &mut *section,

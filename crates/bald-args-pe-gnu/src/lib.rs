@@ -5,18 +5,8 @@ use bald_args_pe::PeArgs;
 
 /// The configured PE target retained in a MinGW driver's program name.
 pub fn program_machine(program: Option<&std::ffi::OsStr>) -> Option<u16> {
-    let program = std::path::Path::new(program?);
-    let name = program.file_name()?.to_str()?;
-    let name = if matches!(name, "ld" | "ld.bfd" | "ld.lld") {
-        let bin = program.parent()?;
-        if bin.file_name()? != "bin" {
-            return None;
-        }
-        bin.parent()?.file_name()?.to_str()?
-    } else {
-        name
-    };
-    if !name.contains("mingw32") {
+    let name = bald_args_spelling::program::target(program)?;
+    if !name.contains("mingw32") && !name.contains("cygwin") {
         return None;
     }
     Some(match name.split('-').next()? {
@@ -50,18 +40,25 @@ fn long_option_name(name: &str) -> bool {
 /// `arm64pe`) anywhere, or a
 /// MinGW linker's name (`x86_64-w64-mingw32-ld`), whose default it is.
 pub fn emulation(program: Option<&std::ffi::OsStr>, argv: &[&str]) -> bool {
-    let pe = |name: &str| matches!(name, "i386pep" | "i386pe" | "arm64pe");
-    program
-        .and_then(|program| std::path::Path::new(program).file_name())
-        .is_some_and(|name| name.to_string_lossy().contains("mingw32"))
-        || argv
-            .iter()
-            .take_while(|arg| **arg != "--")
-            .enumerate()
-            .any(|(index, arg)| {
-                arg.strip_prefix("-m").is_some_and(pe)
-                    || (*arg == "-m" && argv.get(index + 1).is_some_and(|name| pe(name)))
-            })
+    let pe = |name: &str| matches!(name, "i386pep" | "i386pe" | "arm64pe" | "thumb2pe");
+    let mut selected = None;
+    let lld = program.is_some_and(bald_args_spelling::names_ld_lld);
+    for (index, arg) in argv
+        .iter()
+        .copied()
+        .take_while(|arg| *arg != "--")
+        .enumerate()
+    {
+        if arg == "-m" {
+            selected = argv.get(index + 1).copied();
+            if lld {
+                break;
+            }
+        } else if !lld && let Some(name) = arg.strip_prefix("-m") {
+            selected = Some(name);
+        }
+    }
+    selected.map_or_else(|| program_machine(program).is_some(), pe)
 }
 
 /// `--name[=value]` for a one-dash `-name[=value]` naming one of the PE

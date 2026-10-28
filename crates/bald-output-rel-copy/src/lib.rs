@@ -135,7 +135,7 @@ pub fn copy(
             }
         }
     }
-    bald_output_rel_metadata::unwind::bridge(files, bin, offsets, deletions, out)?;
+    bald_output_rel_metadata::unwind::bridge(files, bin, offsets, deletions, out, lld)?;
     bald_elf_code_fill::fill_gaps_for(arch, lld, out, code, offsets)
         .context("executable alignment fill exceeds the relocatable output")
 }

@@ -69,7 +69,7 @@ fn check(dwarf: u8, mixed: bool) {
         false,
         false,
         false,
-        false,
+        (false, 15),
         None,
     )
     .unwrap();
@@ -167,7 +167,7 @@ fn check(dwarf: u8, mixed: bool) {
         false,
         false,
         false,
-        false,
+        (false, 15),
         None,
     )
     .unwrap();
@@ -263,7 +263,7 @@ fn hidden_inline_static_has_one_storage_and_debug_location_after_repeated_partia
             false,
             false,
             false,
-            false,
+            (false, 15),
             None,
         )
         .unwrap()

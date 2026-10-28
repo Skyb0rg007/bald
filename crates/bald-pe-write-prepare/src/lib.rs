@@ -23,7 +23,6 @@ pub struct MergedSection {
     pub target: OutputSectionId,
     pub offset: u64,
 }
-
 pub struct Prepared<'a> {
     pub deferred_merges: Vec<(&'a [u8], &'a [u8])>,
     pub merged: Vec<Option<MergedSection>>,
@@ -76,7 +75,6 @@ pub struct Prepared<'a> {
     /// re-placing patch: (offset in the section, length). Empty elsewhere.
     pub reserves: Vec<(u64, u64)>,
 }
-
 impl Prepared<'_> {
     /// Eligibility for native metadata reservations before final output merges.
     #[inline]
@@ -231,6 +229,7 @@ pub fn prepare_timed<'a>(
     let mut sections = plan_sections(
         objects,
         opts.gc_entry.map(|entry| GcOptions {
+            gnu_ld: opts.gnu_ld,
             i386,
             prefer_nonzero_weak: !opts.gnu_ld && opts.duplicate_weak.is_none(),
             retain_mingw_personalities: !opts.gnu_ld && opts.discovery.mingw,

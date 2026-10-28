@@ -5,6 +5,7 @@ use bald_input_storage::LinkStorage;
 
 #[derive(Clone, Copy)]
 pub(super) struct Sections<'link> {
+    pub osabi: u8,
     pub headers: &'link [Shdr],
     pub warnings: &'link [(&'link [u8], &'link [u8])],
 }
@@ -51,6 +52,13 @@ pub(super) fn sections<'link>(
     }
     Ok(storage.with_arena(|arena| {
         let warnings = arena.copy_slice(&warnings);
-        &arena.slice(1, Sections { headers, warnings })[0]
+        &arena.slice(
+            1,
+            Sections {
+                headers,
+                warnings,
+                osabi: ehdr.e_ident[7],
+            },
+        )[0]
     }))
 }

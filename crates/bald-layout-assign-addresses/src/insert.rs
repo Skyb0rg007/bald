@@ -109,6 +109,7 @@ pub(super) fn assign(
                 gnu_insert: (!script.lld).then_some(script),
                 base: &mut base,
                 page: input.page,
+                bss_word: 0,
                 relro_enabled: input.relro_enabled,
                 headerless: input.headerless,
                 separate: input.separate,

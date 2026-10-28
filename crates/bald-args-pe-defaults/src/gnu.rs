@@ -1,0 +1,62 @@
+//! Late and positional policies belonging to GNU-style PE command lines.
+use anyhow::{Result, bail};
+use bald_args_state::ParseState;
+
+/// Take the PE spellings whose behavior differs from the format-neutral arm.
+pub fn option<'a>(
+    state: &mut ParseState<'a>,
+    arg: &str,
+    mut next: impl FnMut() -> Option<&'a str>,
+) -> Result<bool> {
+    if arg == "--dll" {
+        if !state.common.lld && state.common.relocatable {
+            bail!("-r and --dll may not be used together");
+        }
+        state.common.shared = true;
+        state.pe.gnu_dll_only = !state.common.lld;
+        if !state.common.lld {
+            state.elf_layout.pie = false;
+        }
+        return Ok(true);
+    }
+    if state.common.lld && (arg == "-e" || arg == "--entry" || arg.starts_with("--entry=")) {
+        let entry = arg
+            .strip_prefix("--entry=")
+            .map(str::to_owned)
+            .or_else(|| next().map(str::to_owned))
+            .ok_or_else(|| anyhow::anyhow!("{arg}: missing argument"))?;
+        state.pe.no_entry = entry.is_empty();
+        state.common.entry = entry;
+        state.common.entry_explicit = true;
+        return Ok(true);
+    }
+    Ok(false)
+}
+
+pub fn finish(state: &mut ParseState<'_>) {
+    if !state.common.output_explicit {
+        state.common.output = "a.exe".into();
+    }
+    state.pe.gnu_dll_only &= !state.common.shared_seen;
+    if state.common.lld && state.pe.mingw_numeric_subsystem {
+        state.pe.subsystem_version = state.pe.mingw_subsystem_version;
+    }
+    if state.common.lld && state.common.strip_debug {
+        state.common.strip_all = false;
+    }
+}
+
+/// SEARCH_DIR from the configured MinGW tooldir follows all user -L options.
+pub fn search_paths(state: &mut ParseState<'_>, program: Option<&std::ffi::OsStr>) {
+    if state.common.lld || state.common.information.no_standard_libraries {
+        return;
+    }
+    if let Some(triple) =
+        bald_args_spelling::program::target(program).filter(|triple| triple.contains("mingw32"))
+    {
+        state
+            .input
+            .lib_dirs
+            .push(format!("=/usr/{triple}/lib").into());
+    }
+}

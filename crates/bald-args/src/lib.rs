@@ -45,6 +45,14 @@ fn parse_with_diagnostics_inner<'arg, I: Iterator<Item = &'arg str>>(
     let chroot = bald_chroot::prescan(argv.iter().copied());
     let pe_gnu = bald_args_pe_gnu::emulation(program, &argv);
     let lld = program.is_some_and(names_ld_lld);
+    let driver = bald_driver_options::Driver::for_program(program, pe_gnu, lld);
+    let driver = if driver == bald_driver_options::Driver::Gnu
+        && bald_args_spelling::program::macho_options(&argv)
+    {
+        bald_driver_options::Driver::Macho
+    } else {
+        driver
+    };
     // All LLD-named frontends expose their compatibility level to build tools.
     let lld_version = lld || program.is_some_and(names_lld_link_or_ld64);
     let mut argv = argv.into_iter();
@@ -55,7 +63,7 @@ fn parse_with_diagnostics_inner<'arg, I: Iterator<Item = &'arg str>>(
             pe_gnu,
             slash::Flags::for_program(program),
             lld,
-            bald_driver_options::Driver::for_program(program, pe_gnu, lld),
+            driver,
         ),
         native_argv,
         &mut bald_args_spelling::JoinedValues::new(&mut argv, lld),
@@ -99,7 +107,7 @@ fn parse_with_diagnostics_inner<'arg, I: Iterator<Item = &'arg str>>(
                         });
                     state.optimization.osabi = name.ends_with("_fbsd").then_some(9);
                     state.optimization.arm.bare_metal =
-                        matches!(name.as_str(), "armelf" | "armelfb");
+                        bald_args_spelling::program::bare_metal_emulation(name.as_str());
                 }
             }
             if pe_gnu && state.pe.machine.is_none() {
@@ -110,6 +118,9 @@ fn parse_with_diagnostics_inner<'arg, I: Iterator<Item = &'arg str>>(
             }
             if state.input.default_dirlist.is_some() {
                 state.common.information.no_standard_libraries = true;
+            }
+            if pe_gnu {
+                bald_args_pe_defaults::gnu::search_paths(&mut state, program);
             }
             state.finish_options().map_err(anyhow::Error::msg)?;
             if let Some(arch) = state.optimization.emulation {

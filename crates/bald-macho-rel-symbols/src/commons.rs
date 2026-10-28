@@ -6,11 +6,11 @@ use bald_macho_input::{MachoObject, MachoSection};
 use bald_macho_types::{N_EXT, N_NO_DEAD_STRIP, N_PEXT, N_SECT, S_ZEROFILL};
 use rustc_hash::{FxHashMap, FxHashSet};
 
-pub fn allocate(objects: &mut [MachoObject], demangle: bool) -> Result<()> {
+pub fn allocate(objects: &mut [MachoObject], demangle: bool, max_default_align: u8) -> Result<()> {
     // Merge before allocating: strong definitions win, and duplicate commons
     // require their maximum size/alignment and combined visibility.
     let assignments = {
-        let merged = crate::merge(objects, demangle)?;
+        let merged = crate::merge(objects, demangle, max_default_align)?;
         let mut seen = FxHashSet::default();
         let mut assignments = Vec::new();
         for (oi, object) in objects.iter().enumerate() {

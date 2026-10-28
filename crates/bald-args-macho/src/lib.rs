@@ -58,6 +58,8 @@ pub struct MachoArgs {
     pub sdk_version: Option<u32>,
     /// `-platform_version` was given; ld64 then ignores `-sdk_version`.
     pub explicit_platform_version: bool,
+    /// A legacy deployment option accepts a later -sdk_version.
+    pub legacy_platform_version: bool,
     /// `-fixup_chains` / `-no_fixup_chains`, when given; otherwise the
     /// deployment target decides.
     pub fixup_chains: Option<bool>,
@@ -242,6 +244,7 @@ impl Default for MachoArgs {
             platform_variant: None,
             sdk_version: None,
             explicit_platform_version: false,
+            legacy_platform_version: false,
             fixup_chains: None,
             preload: false,
             optimize: 0,
@@ -619,6 +622,7 @@ impl MachoArgs {
             anyhow::bail!("zippered outputs are supported only for macos and mac-catalyst");
         }
         self.explicit_platform_version = true;
+        self.legacy_platform_version = false;
         Ok(())
     }
 }

@@ -8,6 +8,8 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+anyhow.workspace = true
+bald-args-spelling = { path = "../bald-args-spelling" }
 bald-args-common = { path = "../bald-args-common" }
 bald-args-state = { path = "../bald-args-state" }
 bald-chroot = { path = "../bald-chroot" }

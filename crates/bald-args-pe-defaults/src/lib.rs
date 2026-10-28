@@ -1,8 +1,9 @@
 //! lld-link's defaults that follow from the rest of the command line.
+pub mod gnu;
 
 use bald_args_common::{IcfArg, InputKind};
 use bald_args_state::ParseState;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 /// For an lld-link-style link, before side-output paths are derived from the
 /// output's: without `/OUT`, the output is named after a `/DEF` file's
@@ -11,9 +12,11 @@ use std::path::{Path, PathBuf};
 /// `main.sys` with `/DRIVER`), and a DLL gets an import library beside it
 /// unless `/NOIMPLIB` is given.
 pub fn apply(state: &mut ParseState<'_>) {
-    if state.common.output == Path::new("a.out")
-        && let Some(name) = definition_output(state)
-    {
+    let definition = (!state.common.output_explicit)
+        .then(|| definition_output(state))
+        .flatten();
+    let derive_input_name = !state.common.output_explicit && definition.is_none();
+    if let Some(name) = definition {
         state.common.output = name;
     }
     let extension = if state.common.shared {
@@ -23,7 +26,7 @@ pub fn apply(state: &mut ParseState<'_>) {
     } else {
         "exe"
     };
-    if state.common.output == Path::new("a.out")
+    if derive_input_name
         && let Some(first) = state.input.inputs.iter().find_map(|input| {
             match &input.kind {
                 InputKind::File(path) => Some(PathBuf::from(path.as_ref())),
@@ -91,6 +94,7 @@ pub fn optimization(state: &mut ParseState<'_>, explicit_ref: bool, explicit_icf
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::path::Path;
 
     #[test]
     fn output_and_import_library_follow_lld_link() {
@@ -123,6 +127,7 @@ mod tests {
         let mut state = ParseState::default();
         state.input.push_file("main.obj");
         state.common.output = PathBuf::from("named.exe");
+        state.common.output_explicit = true;
         apply(&mut state);
         assert_eq!(state.common.output, Path::new("named.exe"));
         assert_eq!(

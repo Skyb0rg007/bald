@@ -313,3 +313,34 @@ pub fn insert_dot(
     }
     Ok(dot)
 }
+
+/// Resolve an orphan using its pass anchor and current region cursor.
+pub fn orphan_in(
+    inputs: &bald_layout_script_state::PassInputs<'_>,
+    regions: &[Region],
+    (section, current, implicit): (usize, Option<usize>, Option<usize>),
+) -> Result<Option<usize>> {
+    orphan_region(
+        inputs.layout.sections,
+        regions,
+        inputs.anchors.get(section).copied(),
+        (current, implicit),
+    )
+}
+
+/// Bind a script dot using the same empty-output policy as region placement.
+pub fn bind_dot(
+    dots: &mut bald_script_symbol_types::offsets::DotSections,
+    inputs: &bald_layout_script_state::PassInputs<'_>,
+    outputs: &[bald_layout_merge_types::OutputSection],
+    name: &[u8],
+    context: Option<&bald_script_env::SectionRef>,
+) -> bald_script_expr::eval::SymbolSection {
+    dots.bind(
+        name,
+        context,
+        outputs,
+        |index| inputs.stripped_empty_section(index, &outputs[index]),
+        |index, previous| inputs.empty_predecessor(index, outputs, previous),
+    )
+}

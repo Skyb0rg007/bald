@@ -71,7 +71,8 @@ fn grouping_adds_at_most_two_words_to_the_flat_layout() {
         + 4 * std::mem::size_of::<Option<Box<()>>>() // authenticated GOT/data, AUTH_RELR, recovered sites
         + std::mem::size_of::<Option<usize>>() // deduplicated EH header count
         + 2 * std::mem::size_of::<Option<Box<()>>>() // synthetic PLT CFI and rewritten CIE plans
-        + 7 * std::mem::size_of::<bool>(); // EH check/omit, PLT Thumb/PAC, no-combreloc, Power10, paged
+        + 7 * std::mem::size_of::<bool>() // EH check/omit, PLT Thumb/PAC, no-combreloc, Power10, paged
+        + std::mem::size_of::<Option<bald_arm_attributes::Summary>>();
     assert!(
         std::mem::size_of::<Layout<'static>>()
             <= FLAT_LAYOUT_SIZE + 2 * std::mem::size_of::<usize>(),

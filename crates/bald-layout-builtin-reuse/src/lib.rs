@@ -4,7 +4,7 @@ use bald_address_domains::Lma;
 use bald_layout_builtin_segments::BuiltinLayout;
 use bald_layout_placement::Segment;
 use bald_relink_reuse::{Key, Session};
-type State = (Vec<[u64; 3]>, Vec<[u64; 10]>, [u64; 4], Option<u64>);
+type State = (Vec<[u64; 4]>, Vec<[u64; 10]>, [u64; 4], Option<u64>);
 fn segment(s: &Segment) -> [u64; 10] {
     [
         s.flags as u64,
@@ -21,7 +21,7 @@ fn segment(s: &Segment) -> [u64; 10] {
 }
 fn proof(i: &BuiltinLayout<'_, '_>) -> [u8; 16] {
     let mut k = Key::default();
-    k.bytes(b"elf-builtin-addresses-v1");
+    k.bytes(b"elf-builtin-addresses-v2");
     if let Some(addresses) = i.script_addresses {
         k.bytes(b"insert-address-reflow");
         for address in addresses {
@@ -40,6 +40,7 @@ fn proof(i: &BuiltinLayout<'_, '_>) -> [u8; 16] {
         i.now as u64,
         *i.base,
         i.page,
+        i.bss_word,
         i.relro_enabled as u64,
         i.headerless as u64,
         i.headers_apart as u64,
@@ -90,7 +91,7 @@ fn snapshot(i: &BuiltinLayout<'_, '_>) -> State {
     (
         i.outsecs
             .iter()
-            .map(|s| [s.addr, s.lma.get(), s.offset.get()])
+            .map(|s| [s.addr, s.lma.get(), s.offset.get(), s.size])
             .collect(),
         i.segments.iter().map(segment).collect(),
         [*i.base, *i.vaddr, *i.off, *i.relro_end],
@@ -127,6 +128,7 @@ fn restore(bytes: &[u8], i: &mut BuiltinLayout<'_, '_>) -> Option<()> {
         s.addr = values[0];
         s.lma = Lma::new(values[1]);
         s.offset = FileOffset::new(values[2]);
+        s.size = values[3];
     }
     *i.segments = segments;
     *i.base = state[0];
@@ -158,6 +160,7 @@ pub fn layout(mut input: BuiltinLayout<'_, '_>, session: Option<&Session>) -> an
             script_addresses: input.script_addresses,
             base: input.base,
             page: input.page,
+            bss_word: input.bss_word,
             relro_enabled: input.relro_enabled,
             headerless: input.headerless,
             separate: input.separate,
@@ -312,6 +315,13 @@ pub fn positional_snapshot(
             script_addresses: None,
             base: &mut base,
             page,
+            bss_word: if control.ld_lld {
+                0
+            } else if arch.is_32bit() {
+                4
+            } else {
+                8
+            },
             relro_enabled,
             headerless,
             separate,

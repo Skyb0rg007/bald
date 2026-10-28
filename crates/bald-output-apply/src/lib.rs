@@ -442,7 +442,7 @@ fn apply_relocations_loop<
             && symbol_flags[sym_idx] & bald_input_types::symbol_flags::DISCARDED != 0
         {
             if use_tombstone {
-                match twins.find(sym_idx) {
+                match twins.find(sym_idx, rela.r_offset)? {
                     Some(twin) => value = twin,
                     None if dtp_relocs.write_tombstone(rtype, dst, off, tombstone) => continue,
                     None => {
@@ -450,13 +450,7 @@ fn apply_relocations_loop<
                     }
                 }
             } else if !unallocated {
-                bald_output_apply_routing::discarded_target(
-                    obj,
-                    shndx,
-                    sym_idx,
-                    rela.r_offset,
-                    symbol_flags[sym_idx] & bald_input_types::symbol_flags::RECOVER_DISCARDED != 0,
-                )?;
+                discarded::check(obj, job, layout, sym_idx, rela.r_offset)?;
                 if bald_output_apply_routing::opd_tombstone(obj, shndx) {
                     a = 0;
                 }

@@ -37,7 +37,7 @@ impl Proof {
     /// Non-map edits invalidate reuse; missing artifacts and changed maps
     /// require a sealed payload bound to the current image, inputs and paths.
     pub fn read(cache: CacheRead<'_>, request: &LinkRequest<'_, '_>) -> Option<Self> {
-        let requested = request.side_outputs();
+        let requested = request.cache_side_outputs();
         if requested.is_empty() {
             return Some(Self {
                 empty: true,

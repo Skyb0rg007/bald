@@ -133,12 +133,8 @@ pub struct SharedObject<'link> {
     /// Read under `--copy-dt-needed-entries`: the libraries it needs join
     /// the link, binding its references as GNU ld's do.
     pub copy_needed: bool,
-    /// Whether this DSO defines the GLIBC_ABI_DT_RELR version in its
-    /// .gnu.version_d — a bare version no imported symbol references, but
-    /// which a dynamic output using DT_RELR must depend on so an old loader
-    /// refuses to map it rather than mis-relocating. A single bool (not the
-    /// full version-name list) keeps `SharedObject`'s layout minimal:
-    /// growing this hot struct perturbs ThinLTO's whole-program codegen.
+    /// Defines GLIBC_ABI_DT_RELR: RELR outputs must depend on this version.
+    /// Store one bit here to keep the hot DSO record compact.
     pub provides_relr_ver: bool,
     /// DF_1_PIE distinguishes an executable from a shared-library input.
     pub is_pie: bool,
@@ -179,6 +175,10 @@ pub fn export_candidate_names<'link>(
 }
 
 impl<'link> SharedObject<'link> {
+    /// Original input ABI, retained outside the hot DSO record.
+    pub fn osabi(&self) -> u8 {
+        self.sections.osabi
+    }
     pub fn link_warnings(&self) -> &[(&'link [u8], &'link [u8])] {
         self.sections.warnings
     }
@@ -188,10 +188,7 @@ impl<'link> SharedObject<'link> {
         self.sections.headers.as_ptr() as usize
     }
 
-    /// lld's `getAlignment`: the alignment an executable's copy of `symbol`
-    /// keeps, the trailing zeros of its address capped by its section's
-    /// `sh_addralign`; beyond 2^31 (a zero address in no section) nothing
-    /// is known and the copy is byte-aligned.
+    /// LLD copy alignment: trailing address zeros capped by section alignment.
     pub fn copy_alignment(&self, symbol: &DsoSym<'_>) -> u64 {
         let mut log2 = if symbol.value == 0 {
             u32::MAX

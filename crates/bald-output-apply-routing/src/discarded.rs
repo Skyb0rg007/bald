@@ -20,16 +20,10 @@ pub fn value(
     addend: i64,
 ) -> Result<u64> {
     let section = job.section.section().index();
-    if obj.sections[section].sh_flags & SHF_ALLOC != 0 {
-        crate::discarded_target(
-            obj,
-            section,
-            symbol,
-            offset,
-            layout.symbol_flags[job.section.file().index()][symbol]
-                & bald_input_types::symbol_flags::RECOVER_DISCARDED
-                != 0,
-        )?;
+    if obj.sections[section].sh_flags & SHF_ALLOC != 0
+        || !layout.lld && !gnu_ignored(obj.section_name(&obj.sections[section]))
+    {
+        check(obj, job, layout, symbol, offset)?;
         return Ok(if crate::opd_tombstone(obj, section) {
             0
         } else {
@@ -130,6 +124,37 @@ pub fn folded_target(
         }
     };
     section.is_some_and(|section| layout.icf_folded.contains(&section))
+}
+
+/// GNU's ignored metadata references may follow a kept COMDAT twin or tombstone.
+pub fn gnu_ignored(name: &[u8]) -> bool {
+    name.starts_with(b".debug")
+        || name.starts_with(b".zdebug")
+        || name.starts_with(b".stab")
+        || matches!(name, b".eh_frame" | b".gcc_except_table")
+}
+
+/// GNU ignores discarded references in its designated metadata sections.
+pub fn check(
+    obj: &ObjectFile<'_>,
+    job: &Job,
+    layout: &RelocationLayout<'_, '_>,
+    symbol: usize,
+    offset: u64,
+) -> Result<()> {
+    let section = job.section.section().index();
+    if layout.lld || !gnu_ignored(obj.section_name(&obj.sections[section])) {
+        crate::discarded_target(
+            obj,
+            section,
+            symbol,
+            offset,
+            layout.symbol_flags[job.section.file().index()][symbol]
+                & bald_input_types::symbol_flags::RECOVER_DISCARDED
+                != 0,
+        )?;
+    }
+    Ok(())
 }
 
 #[cfg(test)]

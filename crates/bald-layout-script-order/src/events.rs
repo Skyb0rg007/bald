@@ -198,3 +198,14 @@ pub fn events(
     bald_layout_script_body_index::forward::order(sections, &mut result);
     result
 }
+
+/// Section events with their position in the interleaved command stream.
+pub fn section_events(events: &[Event]) -> impl Iterator<Item = (usize, usize)> + '_ {
+    events
+        .iter()
+        .enumerate()
+        .filter_map(|(at, event)| match event {
+            Event::Section(index, _) => Some((at, *index)),
+            Event::Command(_) => None,
+        })
+}

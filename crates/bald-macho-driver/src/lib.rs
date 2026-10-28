@@ -473,7 +473,10 @@ fn link_inner(
             macho_args.demangle,
             discard_locals,
             macho_args.keep_private_externs,
-            force_common,
+            (
+                force_common,
+                macho_args.max_default_common_align.unwrap_or(15),
+            ),
             reuse.as_deref(),
         )?;
         write_file(output, &image, output_transaction, OutputMode::Regular)?;

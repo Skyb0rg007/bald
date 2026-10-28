@@ -14,6 +14,8 @@ pub struct PeArgs {
     /// lld-link's `-lldmingw`, which lld's MinGW driver passes: MinGW
     /// semantics (auto-import, and a DLL without exports exports all).
     pub lld_mingw: bool,
+    /// GNU --dll alone selects the image kind without --shared auto-export.
+    pub gnu_dll_only: bool,
     /// Packed warning-policy state; use the named accessors below.
     pub warning_flags: u8,
     /// GNU ld's i386 stdcall export options (`--kill-at`,
@@ -83,6 +85,8 @@ pub struct PeArgs {
     /// `/MANIFEST`: write the manifest beside the image, to `manifest_file`
     /// or `<output>.manifest`, for a later `mt.exe` step.
     pub manifest_side_by_side: bool,
+    /// An explicit /manifest[:...] overrides dependency-derived defaults.
+    pub manifest_explicit: bool,
     pub manifest_file: Option<PathBuf>,
     /// `/MANIFESTDEPENDENCY` values from the command line.
     pub manifest_dependencies: Vec<String>,
@@ -109,6 +113,10 @@ pub struct PeArgs {
     pub gnu_explicit: u8,
     pub image_version: (u16, u16),
     pub subsystem_version: (u16, u16),
+    /// Counterfactual version with bare --subsystem options ignored: numeric
+    /// major/minor switches anywhere make MinGW retain that positional history.
+    pub mingw_subsystem_version: (u16, u16),
+    pub mingw_numeric_subsystem: bool,
     pub file_alignment: u32,
     pub section_alignment: u32,
     /// `--pdb FILE`: emit a PE CodeView record and the matching PDB file.
@@ -305,6 +313,7 @@ impl Default for PeArgs {
             auto_import: false,
             auto_import_disabled: false,
             lld_mingw: false,
+            gnu_dll_only: false,
             warning_flags: 0,
             stdcall: bald_pe_write_types::StdcallExports::default(),
             auto_image_base: false,
@@ -360,6 +369,7 @@ impl Default for PeArgs {
             manifest_ui_access: "\"false\"".to_owned(),
             manifest_inputs: Vec::new(),
             manifest_side_by_side: false,
+            manifest_explicit: false,
             manifest_file: None,
             manifest_dependencies: Vec::new(),
             directives: Vec::new(),
@@ -377,6 +387,8 @@ impl Default for PeArgs {
             gnu_explicit: 0,
             image_version: (0, 0),
             subsystem_version: (6, 0),
+            mingw_subsystem_version: (6, 0),
+            mingw_numeric_subsystem: false,
             file_alignment: 0x200,
             section_alignment: 0x1000,
             pdb: None,

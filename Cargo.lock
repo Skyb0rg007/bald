@@ -237,6 +237,7 @@ dependencies = [
  "bald-args-parse-c",
  "bald-args-parser",
  "bald-args-pe-compat",
+ "bald-args-pe-defaults",
  "bald-args-pe-gnu",
  "bald-args-pe-options",
  "bald-args-script",
@@ -344,6 +345,7 @@ dependencies = [
 name = "bald-args-gnu-defaults"
 version = "1.0.0"
 dependencies = [
+ "bald-args-spelling",
  "bald-elf-types",
 ]
 
@@ -493,6 +495,7 @@ dependencies = [
  "bald-args-parse-b",
  "bald-args-parse-c",
  "bald-args-pe-compat",
+ "bald-args-pe-defaults",
  "bald-args-pe-gnu",
  "bald-args-pe-options",
  "bald-args-script-command",
@@ -528,7 +531,9 @@ dependencies = [
 name = "bald-args-pe-defaults"
 version = "1.0.0"
 dependencies = [
+ "anyhow",
  "bald-args-common",
+ "bald-args-spelling",
  "bald-args-state",
  "bald-chroot",
  "bald-pe-definition",
@@ -2019,6 +2024,7 @@ dependencies = [
  "bald-elf-sh4",
  "bald-elf-sparc64",
  "bald-elf-stack-policy",
+ "bald-elf-target-defaults",
  "bald-elf-types",
  "bald-error",
  "bald-input-types",
@@ -2670,6 +2676,19 @@ version = "1.0.0"
 name = "bald-elf-stack-policy"
 version = "1.0.0"
 dependencies = [
+ "bald-elf-types",
+ "bald-input-types",
+]
+
+[[package]]
+name = "bald-elf-target-defaults"
+version = "1.0.0"
+dependencies = [
+ "bald-args",
+ "bald-args-elf",
+ "bald-dynamic",
+ "bald-elf-arm",
+ "bald-elf-loongarch",
  "bald-elf-types",
  "bald-input-types",
 ]
@@ -5713,6 +5732,8 @@ dependencies = [
  "bald-layout-merge-types",
  "bald-layout-script-state",
  "bald-layout-script-types",
+ "bald-script-env",
+ "bald-script-expr",
  "bald-script-sections",
  "bald-script-symbol-types",
 ]
@@ -8409,6 +8430,7 @@ dependencies = [
 name = "bald-native-dispatch"
 version = "1.0.0"
 dependencies = [
+ "bald-args-spelling",
  "bald-elf-frontend",
  "bald-error",
  "bald-input-format",
@@ -8424,6 +8446,7 @@ version = "1.0.0"
 dependencies = [
  "anyhow",
  "bald-alloc-pages",
+ "bald-args-spelling",
  "bald-bumpalloc",
  "bald-dynamic-library",
  "bald-env",
@@ -9874,10 +9897,25 @@ dependencies = [
  "bald-layout-merge-types",
  "bald-layout-placement",
  "bald-layout-script-state",
+ "bald-output-apply-routing",
  "bald-output-rel-metadata",
+ "bald-output-rel-policy",
  "bald-relink-reuse",
  "bald-resolve-types",
  "bytemuck",
+ "rustc-hash",
+]
+
+[[package]]
+name = "bald-output-rel-policy"
+version = "1.0.0"
+dependencies = [
+ "anyhow",
+ "bald-input-types",
+ "bald-layout-bin-types",
+ "bald-layout-placement",
+ "bald-output-rel-metadata",
+ "bald-resolve-types",
  "rustc-hash",
 ]
 

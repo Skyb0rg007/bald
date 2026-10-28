@@ -111,9 +111,9 @@ reference keeps its address:
   the recently changed ones as hot: recording every one in detail would
   cost gigabytes of state and a third more image, and a first edit
   rebuilds an object's detail from its runs anyway.
-* Sections `/OPT:REF` would drop are kept, so an edit may call anything a
-  linked member defines. (`link.exe` makes the other choice and ignores
-  `/INCREMENTAL` when `/OPT:REF` is given.)
+* Incremental links keep sections that default REF would otherwise drop, so
+  an edit may call anything a linked member defines. An explicit `/OPT:REF`
+  disables `/INCREMENTAL`, with lld-link's warning, and uses ordinary GC/layout.
 * `.text`, `.rdata`, `.data`, `.xdata`, `.pdata`, `.bss` and `.idata`
   each get a **tail reserve** after their input contributions, sized from
   the hot objects' contributions to them plus room for other objects'
