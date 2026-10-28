@@ -1,6 +1,7 @@
 //! LLD keeps original fields of forbidden text relocations in inspection images.
-use anyhow::{Context as _, Result};
+use anyhow::Result;
 use bald_elf_types::{Arch, R_X86_64_64, SHF_ALLOC, SHF_WRITE};
+use bald_error::implementation::{integer_context, missing};
 use bald_input_types::ObjectFile;
 use bald_output_apply_types::{Job, RelocationLayout};
 use bald_reloc_scan::{GF_BASE_REL, GF_DYNAMIC, GF_INTERPOSABLE};
@@ -43,15 +44,16 @@ pub fn restore_text_fields(
             continue;
         }
         let offset = layout.deletions.remap(job.section, rela.r_offset);
-        let offset =
-            usize::try_from(offset).context("inspection relocation offset exceeds usize")?;
+        let offset = usize::try_from(offset).map_err(|error| {
+            integer_context(error, "inspection relocation offset exceeds usize")
+        })?;
         let original = src
             .get(rela.r_offset as usize..)
             .and_then(|tail| tail.get(..8))
-            .context("inspection source field is out of bounds")?;
+            .ok_or_else(|| missing("inspection source field is out of bounds"))?;
         dst.get_mut(offset..)
             .and_then(|tail| tail.get_mut(..8))
-            .context("inspection destination field is out of bounds")?
+            .ok_or_else(|| missing("inspection destination field is out of bounds"))?
             .copy_from_slice(original);
     }
     Ok(())

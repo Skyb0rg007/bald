@@ -1,10 +1,11 @@
+use bald_error::implementation::{integer_context, missing};
 mod aliases;
 mod dynsym;
 mod registers;
 
 use bald_layout_dyn_strings::{base, strings, versions};
 
-use anyhow::{Context, Result};
+use anyhow::Result;
 use rustc_hash::FxHashMap;
 
 use bald_input_types::{DsoId, DynamicSymbolId, FileRef, GlobalId};
@@ -144,7 +145,8 @@ pub fn build_dyn_info(request: DynInfoRequest<'_>) -> Result<DynamicMetadata> {
             direct_sites = None;
         }
     }
-    u32::try_from(imports.copies.len()).context("COPY relocation count exceeds u32")?;
+    u32::try_from(imports.copies.len())
+        .map_err(|error| integer_context(error, "COPY relocation count exceeds u32"))?;
     let mut dynstr = vec![0];
     let definitions = versions::build_definitions(
         &mut dynstr,
@@ -211,28 +213,30 @@ pub fn build_dyn_info(request: DynInfoRequest<'_>) -> Result<DynamicMetadata> {
         .len()
         .checked_add(definitions.exports.len())
         .and_then(|count| count.checked_add(symbols.canonical_dynsyms as usize))
-        .context("defined dynamic-symbol count overflows usize")?;
+        .ok_or_else(|| missing("defined dynamic-symbol count overflows usize"))?;
     let gnu_hash_nexports = defined
         .checked_add(aliases.records.len())
-        .context("GNU hash export count overflows usize")?;
+        .ok_or_else(|| missing("GNU hash export count overflows usize"))?;
     let total_dynamic_symbols = symbols
         .dynsyms
         .len()
         .checked_add(aliases.records.len())
         .and_then(|count| count.checked_add(1))
-        .context("dynamic-symbol count overflows usize")?;
-    u32::try_from(total_dynamic_symbols).context("dynamic-symbol count exceeds u32")?;
+        .ok_or_else(|| missing("dynamic-symbol count overflows usize"))?;
+    u32::try_from(total_dynamic_symbols)
+        .map_err(|error| integer_context(error, "dynamic-symbol count exceeds u32"))?;
     let gnu_hash_symoffset = symbols
         .dynsyms
         .len()
         .checked_sub(defined)
         .and_then(|count| count.checked_add(1))
-        .context("defined dynamic-symbol count exceeds the dynamic table")?;
+        .ok_or_else(|| missing("defined dynamic-symbol count exceeds the dynamic table"))?;
     let gnu_hash_symoffset = DynamicSymbolId::from_u32(
-        u32::try_from(gnu_hash_symoffset).context("dynamic-symbol offset exceeds u32")?,
+        u32::try_from(gnu_hash_symoffset)
+            .map_err(|error| integer_context(error, "dynamic-symbol offset exceeds u32"))?,
     );
-    let gnu_hash_nexports =
-        u32::try_from(gnu_hash_nexports).context("GNU hash export count exceeds u32")?;
+    let gnu_hash_nexports = u32::try_from(gnu_hash_nexports)
+        .map_err(|error| integer_context(error, "GNU hash export count exceeds u32"))?;
     let mut requirements = versions::build_requirements(
         &mut symbols.dynstr,
         dsos,
