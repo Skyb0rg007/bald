@@ -46,11 +46,7 @@ pub fn open<'link>(
 /// linker never reuses an older one's output.
 fn args_hash(argv: &[&str], aux_hash: u64) -> u64 {
     let mut hash = 0xCBF2_9CE4_8422_2325u64;
-    let mut mix = |bytes: &[u8]| {
-        for &byte in bytes {
-            hash = (hash ^ u64::from(byte)).wrapping_mul(0x0000_0100_0000_01B3);
-        }
-    };
+    let mut mix = |bytes: &[u8]| bald_relink_args::hash_bytes(&mut hash, bytes);
     mix(b"wasm\0");
     #[cfg(unix)]
     mix(&bald_output_stage::umask().to_le_bytes());
