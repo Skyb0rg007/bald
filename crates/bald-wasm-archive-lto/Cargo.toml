@@ -8,6 +8,10 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-wasm-load-order = { path = "../bald-wasm-load-order" }
+bald-llvm-wasm-metadata = { path = "../bald-llvm-wasm-metadata" }
+bald-wasm-definitions = { path = "../bald-wasm-definitions" }
+bald-wasm-resolution = { path = "../bald-wasm-resolution" }
 bald-archive-extract = { path = "../bald-archive-extract" }
 bald-archive-providers = { path = "../bald-archive-providers" }
 bald-args-diagnostics = { path = "../bald-args-diagnostics" }

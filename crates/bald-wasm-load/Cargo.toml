@@ -8,6 +8,7 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-input-cache-state = { path = "../bald-input-cache-state" }
 bald-input-file-name = { path = "../bald-input-file-name" }
 bald-alloc-pages = { path = "../bald-alloc-pages" }
 bald-wasm-incr-snapshot = { path = "../bald-wasm-incr-snapshot" }

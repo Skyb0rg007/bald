@@ -40,6 +40,7 @@ pub struct Finish<'ctx, 'a> {
     pub values: bald_wasm_values::values::SymbolValues,
     pub weak_functions: Vec<bald_wasm_object::object::Stub>,
     pub weak_start: u32,
+    pub synthetic_wrapper_ids: hashbrown::HashMap<&'static str, u32>,
     pub wrapper_ids: hashbrown::HashMap<(usize, usize), u32>,
 }
 
@@ -79,6 +80,7 @@ pub fn finish(input: Finish<'_, '_>) -> Result<Linked> {
         weak_functions,
         weak_start,
         wrapper_ids,
+        synthetic_wrapper_ids,
     } = input;
     if opts.keep_metadata("name") {
         let (maps, literal) = {
@@ -191,6 +193,9 @@ pub fn finish(input: Finish<'_, '_>) -> Result<Linked> {
                 names[index as usize] =
                     Some(format!("{}.command_export", objects[r.0].symbols[r.1].name).into());
             }
+            for (name, &index) in &synthetic_wrapper_ids {
+                names[index as usize] = Some(format!("{name}.command_export").into());
+            }
             let mut global_names = vec![None; output_global_count];
             for (i, g) in global_imports.iter().enumerate() {
                 global_names[i] = Some(g.name.into());
@@ -208,7 +213,7 @@ pub fn finish(input: Finish<'_, '_>) -> Result<Linked> {
                             literal.insert((7, values[&r] as u32));
                         }
                     } else {
-                        slot.get_or_insert_with(|| sym.name.into());
+                        *slot = Some(sym.name.into());
                     }
                 }
             }

@@ -68,3 +68,19 @@ BALD_EXPORT const char *bald_wasm_metadata_producer() {
 #endif
       ;
 }
+
+// COMDAT selection follows module loading, before symbol-triggered extraction.
+BALD_EXPORT uint32_t bald_wasm_bitcode_comdats(const char *bytes, size_t size,
+                                              void *context, Emit emit) {
+  auto contents = llvm::getBitcodeFileContents(
+      llvm::MemoryBufferRef(llvm::StringRef(bytes, size), ""));
+  if (!contents) { llvm::consumeError(contents.takeError()); return 0; }
+  auto file = llvm::irsymtab::readBitcode(*contents);
+  if (!file) { llvm::consumeError(file.takeError()); return 0; }
+  for (const auto &symbol : file->TheReader.symbols()) {
+    if (symbol.getComdatIndex() < 0) continue;
+    auto name = symbol.getName();
+    emit(context, 1, name.data(), name.size(), 0);
+  }
+  return 1;
+}

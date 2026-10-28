@@ -138,7 +138,11 @@ pub fn plan<'view, 'a>(
             // copies and declarations must not hide a public winner. Explicit
             // import names propagate only while the selected symbol is undefined.
             *extra_flags.entry(r).or_default() |=
-                s.flags & (0x20 | 0x80) | if other.undefined() { s.flags & 0x40 } else { 0 };
+                if r == (oi, si) {
+                    s.flags & (0x20 | 0x80)
+                } else {
+                    0
+                } | if other.undefined() { s.flags & 0x40 } else { 0 };
         }
     }
     let refs: Vec<_> = refs
