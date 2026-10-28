@@ -104,7 +104,7 @@ class Policies(unittest.TestCase):
                         linker = reference_lld('ld64.lld') if reference else self.root / 'ld64.lld'
                         output = self.root / 'out.dylib'
                         self.tool([linker, '-arch', arch, '-platform_version', 'macos', '11', '11', '-dylib',
-                                   '-L' + str(self.root), '-lSystem', *([] if reference else ['-lto_library', LIBRARY]),
+                                   '-L' + str(self.root), '-lSystem', *([] if reference else ['--lto-library', LIBRARY]),
                                    obj, *([native] if with_native else []), '-o', output])
                         symbols = macho(output)['symbols']
                         self.assertIn('__Z3pubi', symbols)
