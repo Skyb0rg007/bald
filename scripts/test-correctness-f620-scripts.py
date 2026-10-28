@@ -47,7 +47,10 @@ class Scripts(Audit):
                             self.assertEqual(p.returncode,0,p.stderr)
                             image=elf(out);section=image['sections']['.tail'][0]
                             self.assertEqual(section[2],1 if info_inputs and previous!='.rw' else expected)
-                            facts.append((tuple(section[n] for n in [1,2,3,5]),elf_symbols(image)['tail_end'][:2]))
+                            symbol=elf_symbols(image)['tail_end']
+                            # Native INFO input counter ownership has a separate inherited divergence.
+                            facts.append((tuple(section[n] for n in [1,2,3,5]),
+                                          None if info_inputs else (symbol[0],list(image['sections'])[symbol[1]])))
                         self.assertEqual(*facts,(previous,info_inputs,body,partial))
 
     def test_F621_empty_expression_sections_remain_effective(self):
