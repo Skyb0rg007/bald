@@ -192,7 +192,17 @@ fn visit_local<'a, 'link, const CURSOR: bool, const IFUNCS: bool>(
     // references use the canonical stub.
     let mut record_value = None;
     if !undefined && !dropped {
-        let value = if CURSOR
+        let value = if !CURSOR
+            && context.deletions.is_empty()
+            && !symbol.is_abs()
+            && let Some((_, placement)) = placed
+            && placement.out_sec.output_section().is_some()
+        {
+            outsecs[placement.out_sec.output_index()]
+                .addr
+                .wrapping_add(placement.offset)
+                .wrapping_add(symbol.st_value)
+        } else if CURSOR
             && !symbol.is_abs()
             && let Some((section, placement)) = placed
             && placement.out_sec.output_section().is_some()
