@@ -309,12 +309,14 @@ fn prepare_population<'link, P: ArchivePopulation<'link>>(
         live,
         order,
         load_order,
+        load_at,
     } = if let Some(retained) = retained {
         why_records = retained.why;
         resolve::Selection {
             live: retained.live,
             order: retained.order,
             load_order: retained.load_order,
+            load_at: retained.load_at,
         }
     } else if let Some(pipeline) = gc_pipeline.as_ref() {
         rayon::join(select, || {
@@ -337,6 +339,7 @@ fn prepare_population<'link, P: ArchivePopulation<'link>>(
             &live,
             &order,
             load_order.as_deref(),
+            &load_at,
             &why_records,
             timer.prints_stats(),
         );
@@ -444,20 +447,65 @@ fn prepare_population<'link, P: ArchivePopulation<'link>>(
         options.roots.ld_lld,
         None,
     );
+    let mut loaded_at: Vec<usize> = Vec::new();
+    // A monotone forward closure already has population order. Only actual
+    // reordering or backward loads need archive identities and placement keys.
+    if !load_at.is_empty() || !order.is_sorted() {
+        loaded_at.reserve(live.len());
+        let mut previous = None;
+        for (input, unit) in population.units().iter().enumerate() {
+            let archive = match unit.extraction_view() {
+                ExtractionView::Summary {
+                    name, lazy: true, ..
+                } => name
+                    .get(..unit.archive_name_len() as usize)
+                    .filter(|name| !name.is_empty()),
+                ExtractionView::Object(_)
+                | ExtractionView::Summary { .. }
+                | ExtractionView::Dso(_) => None,
+            };
+            let start = match (archive, previous) {
+                (Some(name), Some((old, rank, start))) if name == old && rank == unit.rank() => {
+                    start
+                }
+                _ => input,
+            };
+            loaded_at.push(start);
+            previous = archive.map(|name| (name, unit.rank(), start));
+        }
+    }
     let MaterializedInputs {
         mut files,
         dsos,
-        file_indices,
+        mut file_indices,
         dso_indices,
     } = population.materialize(storage, &live, pre.as_ref())?;
     bald_elf_archive_patch::record_members(storage, cache, &mut files);
     anyhow::ensure!(order.len() < 0x8000_0000, "too many archive extractions");
     let mut extracted = vec![0u32; live.len()];
+    for (member, at) in load_at {
+        loaded_at[member] = loaded_at[member].max(at);
+    }
     for (position, member) in order.into_iter().enumerate() {
         extracted[member] = position as u32 + 1;
     }
-    for (object, &input) in files.iter_mut().zip(&file_indices) {
+    let load_key = |input: usize| (loaded_at[input], extracted[input]);
+    if !loaded_at.is_empty()
+        && file_indices
+            .windows(2)
+            .any(|pair| load_key(pair[0]) > load_key(pair[1]))
+    {
+        let mut indexed: Vec<_> = files.into_iter().zip(file_indices).collect();
+        indexed.sort_by_key(|&(_, input)| load_key(input));
+        (files, file_indices) = indexed.into_iter().unzip();
+    }
+    for (position, (object, &input)) in files.iter_mut().zip(&file_indices).enumerate() {
         if extracted[input] != 0 || load_order.is_some() {
+            let extraction_order = if options.roots.ld_lld {
+                position as u32 + 1
+            } else {
+                extracted[input]
+            };
             // SAFETY: metadata teardown drops owned containers without reading borrowed input.
             *object = unsafe {
                 storage.retain_borrowed(bald_input_types::ObjectFile {
@@ -465,7 +513,7 @@ fn prepare_population<'link, P: ArchivePopulation<'link>>(
                         Some(ranks) => object
                             .origin
                             .with_load_order(ranks[input], extracted[input] != 0),
-                        None => object.origin.with_extraction_order(extracted[input]),
+                        None => object.origin.with_extraction_order(extraction_order),
                     },
                     ..(**object).clone()
                 })
@@ -473,6 +521,7 @@ fn prepare_population<'link, P: ArchivePopulation<'link>>(
         }
     }
     Ok(PreparedLink {
+        lto_undefined: Vec::new(),
         lazy_definitions: Vec::new(),
         early_defined: None,
         archive_members,

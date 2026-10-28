@@ -110,6 +110,7 @@ fn assign_options<'opts>(opts: &Options<'opts>) -> bald_layout_assign::AssignOpt
         no_cross_refs: opts.script.no_cross_refs,
         stats: opts.stats,
         sections: bald_layout_assign_sections::SectionOptions {
+            noinhibit_exec: opts.image.noinhibit_exec,
             gc_sections: opts.sections.gc_sections,
             arm_merge_exidx: opts.target.arm.merge_exidx,
             no_cross_refs: opts.script.no_cross_refs,
@@ -230,6 +231,7 @@ where
             replay_warning: None,
         },
         output: bald_layout_dyn::DynamicOutputOptions {
+            noinhibit_exec: opts.image.noinhibit_exec,
             force_dynamic: !opts.dynamic.lld_exports
                 && opts.dynamic.interp.is_empty()
                 && (opts.dynamic.export_dynamic || opts.symbols.dynamic_list.is_some()),
@@ -307,6 +309,7 @@ where
         pic,
     );
     let scan = bald_layout_dyn_scan::ScanOptions {
+        noinhibit_exec: opts.image.noinhibit_exec,
         arch: opts.target.arch,
         pie: opts.image.pie,
         pack_relative_relocs: opts.dynamic.pack_relative_relocs,

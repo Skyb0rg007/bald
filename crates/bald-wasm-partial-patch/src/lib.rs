@@ -156,10 +156,17 @@ impl Patcher<'_, '_> {
                         value
                     })
                 }
-                1 | 2 | 12 | 18 | 19 | 24 => Some(
-                    self.table_indices[&u64::from(values[&r.unwrap()])]
-                        .wrapping_add_signed(rel.addend),
-                ),
+                1 | 2 | 12 | 18 | 19 | 24 => {
+                    let function = values
+                        .get(&r.unwrap())
+                        .context("missing function relocation value")?;
+                    Some(
+                        self.table_indices
+                            .get(u64::from(*function))
+                            .context("missing function table index")?
+                            .wrapping_add_signed(rel.addend),
+                    )
+                }
                 7 | 13 => Some(u64::from(
                     *got.get(&r.unwrap())
                         .or_else(|| values.get(&r.unwrap()))

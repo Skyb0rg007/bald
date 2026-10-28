@@ -32,6 +32,7 @@ fn load_shard(key: &impl std::hash::Hash) -> usize {
 /// Per-invocation state needed specifically while opening inputs.
 pub struct InputContext<'a> {
     lld: bool,
+    cache_paths: Option<Box<bald_cache_path_policy::CachePaths>>,
     script_pages: Option<Box<(Option<u64>, Option<u64>)>>,
     script_memory: Option<Box<bald_script_types::memory::Order>>,
     pub script_format: bald_script_targets::InputFormatPolicy,
@@ -78,6 +79,7 @@ impl<'a> InputContext<'a> {
     ) -> Self {
         Self {
             lld: false,
+            cache_paths: None,
             script_pages: None,
             script_memory: None,
             script_format: bald_script_targets::InputFormatPolicy::default(),
@@ -106,6 +108,10 @@ impl<'a> InputContext<'a> {
             racy_hash_limit: AtomicUsize::new(usize::MAX),
             deferred: Mutex::new(Vec::new()),
         }
+    }
+    pub fn with_cache_paths(mut self, paths: Option<bald_cache_path_policy::CachePaths>) -> Self {
+        self.cache_paths = paths.map(Box::new);
+        self
     }
     pub fn native_sources(&self) -> &bald_input_cache_notes::native_paths::Registry {
         &self.native_sources
@@ -465,20 +471,6 @@ impl<'a> InputContext<'a> {
     }
 }
 
-/// Record both present candidates and failed probes during tool discovery.
-/// Rejected tools are dependencies too: replacing one may make it compatible.
-pub fn record_file_probe(context: &InputContext<'_>, path: &Path) -> Result<()> {
-    // A full link may change only its compiler, leaving parsed-object records
-    // unchanged. Refresh the ledger rather than retaining the old tool proof.
-    cache::mark_cache_stale(context.cache_recorder());
-    if path.is_file() {
-        mmap_input(context, path)?;
-    } else {
-        cache::note_miss(context.cache_recorder(), path);
-    }
-    Ok(())
-}
-
 /// Parse-cache identity, including whether timestamps can prove the read.
 #[derive(Clone, Copy)]
 pub struct InputTime {
@@ -532,12 +524,18 @@ fn mmap_input_meta_impl<'link, const REMAP: bool>(
         Cow::Borrowed(path)
     };
     let path = &*mapped;
+    if let Some(paths) = &context.cache_paths {
+        paths.check(&context.resolve(path))?;
+    }
     if let Some(name) = path.to_str()
         && let Some(hit) = context
             .cache_read()
             .input_snapshots()
             .and_then(|p| p.read(name, &context.resolve(path)))
     {
+        if let Some(paths) = &context.cache_paths {
+            paths.check_opened(&context.resolve(path), None, Some(&hit.metadata))?;
+        }
         if named
             && context
                 .output
@@ -568,12 +566,22 @@ fn mmap_input_meta_impl<'link, const REMAP: bool>(
         );
         return Ok((data, InputTime { time, racy: false }));
     }
-    let file = File::open(context.resolve(path))
-        .with_context(|| format!("cannot open {}", path.display()))?;
-    // Reuse cache/large-file metadata; tiny uncached inputs stay stat-free.
-    let meta = (context.cache_recorder().is_enabled() || prefer_known_len)
-        .then(|| file.metadata().ok())
-        .flatten();
+    let (file, guarded_meta) = match &context.cache_paths {
+        Some(paths) => paths.open_input(&context.resolve(path))?,
+        None => (
+            File::open(context.resolve(path))
+                .with_context(|| format!("cannot open {}", path.display()))?,
+            None,
+        ),
+    };
+    let meta = guarded_meta.or_else(|| {
+        (context.cache_recorder().is_enabled() || prefer_known_len)
+            .then(|| file.metadata().ok())
+            .flatten()
+    });
+    if let Some(paths) = &context.cache_paths {
+        paths.check_opened(&context.resolve(path), Some(&file), meta.as_ref())?;
+    }
     if let Some(output) = context.output.as_ref().filter(|_| named)
         && output.is_opened(&context.resolve(path), &file, meta.as_ref())
     {

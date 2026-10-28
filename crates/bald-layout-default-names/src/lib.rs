@@ -36,7 +36,7 @@ pub fn output_name<'link>(name: &'link [u8]) -> &'link [u8] {
         Some(b'i') if section_prefix(name, b".init_array") => Some(b".init_array"),
         Some(b'f') if section_prefix(name, b".fini_array") => Some(b".fini_array"),
         Some(b'g') if section_prefix(name, b".gcc_except_table") => Some(b".gcc_except_table"),
-        Some(b'p') if section_prefix(name, b".preinit_array") => Some(b".preinit_array"),
+        Some(b'p') if name == b".preinit_array" => Some(b".preinit_array"),
         // 32-bit ARM's unwind tables, one index and one table per function, even with no dot after the prefix: clang names a function's in
         // `section("farcode")` `.ARM.exidxfarcode`, and the unwinder only searches the one table (GNU ld's `*(.ARM.exidx*)`, lld's type).
         Some(b'A') => {

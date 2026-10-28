@@ -96,6 +96,15 @@ pub fn output_name<'a>(opts: &Options, name: &'a str) -> &'a str {
         .filter(|n| opts.wrap.contains(*n))
         .unwrap_or(name)
 }
+/// Preserve explicit import fields while undoing internal wrap aliases.
+pub fn import_spelling<'a>(
+    opts: &Options,
+    mut import: bald_wasm_object::object::Import<'a>,
+) -> bald_wasm_object::object::Import<'a> {
+    import.name = output_name(opts, import.name);
+    import
+}
+
 pub fn export_name(opts: &Options, name: &str) -> String {
     if opts.wrap.contains(name) {
         format!("__wrap_{name}")

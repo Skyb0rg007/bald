@@ -173,8 +173,13 @@ pub fn named_by_default_script(name: &[u8]) -> bool {
         b".tdata",
         b".text",
     ];
-    PREFIXES.iter().any(|p| section_prefix(name, p))
-        || name.starts_with(b".debug_")
+    PREFIXES.iter().any(|p| {
+        if *p == b".preinit_array" {
+            name == *p
+        } else {
+            section_prefix(name, p)
+        }
+    }) || name.starts_with(b".debug_")
         || name.starts_with(b".gnu.linkonce.")
         || name.starts_with(b".gnu.lto_")
 }

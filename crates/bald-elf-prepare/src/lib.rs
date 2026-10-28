@@ -233,7 +233,7 @@ pub fn prepare_link_expanded<'link>(
                             skip_backward_from_dsos,
                         },
                     },
-                    libraries: lto::LibraryOptions {
+                    libraries: bald_link_lto_generated::LibraryOptions {
                         directories: &args.common.lib_dirs,
                         // GNU ld adds the plugin's libraries under the flags in
                         // effect at the end of the line: a positional -Bstatic
@@ -462,6 +462,9 @@ pub fn prepare_link_expanded<'link>(
         excluded_lto_symbols,
         layout_prepopulate,
     )?;
+    if !args.elf.output_kind.is_relocatable() {
+        prepared.lto_undefined = lto_objects.undefined;
+    }
     early::record(
         input_context.storage(),
         args,
@@ -500,7 +503,10 @@ fn resume_output_preparation<'link>(
     // and then overrun a small stack segment. Check selected archive members
     // too, including -r so a partial link cannot erase the requirement.
     for object in &prepared.files {
-        if object.section_features.has_split_stack() {
+        if args.elf.linking.ld_lld
+            && !args.elf.output_kind.is_relocatable()
+            && object.section_features.has_split_stack()
+        {
             return Err(bald_error::unsupported(format!(
                 "{}: split-stack objects are not supported; recompile without -fsplit-stack",
                 object.name

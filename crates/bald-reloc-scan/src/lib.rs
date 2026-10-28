@@ -217,6 +217,7 @@ pub fn scan_eh_frame_absolute(
 /// Link-wide state shared by every per-file relocation scan.
 #[derive(Clone, Copy)]
 pub struct ScanContext<'a> {
+    pub diagnostics: Option<&'a bald_args_diagnostics::Diagnostics>,
     pub arch: Arch,
     pub inputs: ScanInputs<'a>,
     pub x86: X86ScanOptions<'a>,
@@ -235,6 +236,7 @@ pub struct ScanInputs<'a> {
 /// Inputs every architecture-specific relocation scanner consumes.
 #[derive(Clone, Copy)]
 pub struct ScanCommonInputs<'a> {
+    pub report_errors: Option<&'a bald_args_diagnostics::Diagnostics>,
     pub resolution: &'a Resolution<'a>,
     pub section_flags: &'a [u64],
     pub global_flags: &'a [u8],

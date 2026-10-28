@@ -392,7 +392,7 @@ fn prepass_file_impl<'link, const COMMON: bool>(
                 ),
                 _ => (
                     scripted_orphan_name(obj, in_name, shdr, naming),
-                    gnu_text::rank(script.is_none(), naming.lld, obj, in_name)?,
+                    gnu_text::rank(script.is_none(), naming.lld, in_name)?,
                 ),
             };
             // Under a script the priority sort does not run: the script's
@@ -551,7 +551,7 @@ pub fn pack_file<'link>(
                         ),
                         _ => (
                             scripted_orphan_name(obj, in_name, &obj.sections[shndx], naming),
-                            gnu_text::rank(script.is_none(), naming.lld, obj, in_name)?,
+                            gnu_text::rank(script.is_none(), naming.lld, in_name)?,
                         ),
                     }
                 } else {
@@ -761,7 +761,7 @@ fn classify_file_impl<'link, const COMMON: bool>(
             ),
             _ => (
                 scripted_orphan_name(obj, in_name, shdr, naming),
-                gnu_text::rank(script.is_none(), naming.lld, obj, in_name)?,
+                gnu_text::rank(script.is_none(), naming.lld, in_name)?,
             ),
         };
         if script.is_none()

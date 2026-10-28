@@ -249,6 +249,8 @@ impl<'a> UnappliedPlaces<'a> {
 /// on the much larger final `Layout` phase bag.
 #[derive(Clone, Copy)]
 pub struct RelocationLayout<'a, 'link> {
+    pub suppress_textrel: bool,
+    pub report_errors: Option<&'a bald_args_diagnostics::Diagnostics>,
     pub icf_folded: &'a bald_folded_sections::FoldedSections,
     pub arch: Arch,
     pub outsecs: &'a [OutputSection],
@@ -309,6 +311,8 @@ impl<'a, 'link> RelocationLayout<'a, 'link> {
     /// Snapshot the exact immutable state relocation application consumes.
     pub fn from_layout(layout: &'a Layout<'link>, files: &'a [FileRef<'link>]) -> Self {
         Self {
+            suppress_textrel: false,
+            report_errors: None,
             arch: layout.target.arch,
             outsecs: &layout.sections.outsecs,
             placements: &layout.sections.placements,
@@ -530,6 +534,17 @@ impl<'a, 'link> RelocationLayout<'a, 'link> {
                 && flags & bald_reloc_scan::GF_BASE_REL != 0
                 && (!self.lld || obj.sections[section].sh_flags & bald_elf_types::SHF_WRITE == 0);
             if copied {
+                if self.lld
+                    && matches!(
+                        resolution.globals[global.index()].def,
+                        bald_resolve_types::Definition::Dynamic {
+                            sym_type: bald_elf_types::STT_FUNC | bald_elf_types::STT_GNU_IFUNC,
+                            ..
+                        }
+                    )
+                {
+                    return Some(0);
+                }
                 return Some(bald_reloc::symbol_size(
                     self.files,
                     obj,

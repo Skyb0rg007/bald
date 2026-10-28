@@ -30,6 +30,7 @@ pub struct DynamicOptions<'a> {
 }
 #[derive(Clone, Copy)]
 pub struct DynamicOutputOptions<'a> {
+    pub noinhibit_exec: bool,
     pub force_dynamic: bool,
     pub arch: bald_elf_types::Arch,
     pub lld: bool,
@@ -193,7 +194,6 @@ fn has_inputs(outsecs: &OutSecs, placements: &[&mut [Placement]], name: &[u8]) -
                 .any(|p| p.out_sec.output_section() == Some(section))
         })
 }
-
 #[expect(
     clippy::too_many_arguments,
     reason = "dynamic layout consumes independent narrow phase inputs"
@@ -430,8 +430,32 @@ pub fn build_dynamic_shape(
         counts.symbolic += authenticated.total;
         counts.first_textrel = counts.first_textrel.or(authenticated.first_textrel);
     }
-    if opts.output.text && dynamic.metadata().is_some() {
-        relocations::refuse_textrel(files, counts.first_textrel, opts.output.arch)?;
+    if opts.output.text
+        && dynamic.metadata().is_some()
+        && let Err(error) =
+            relocations::refuse_textrel(files, counts.first_textrel, opts.output.arch)
+    {
+        bald_elf_error_policy::report(
+            opts.info.diagnostics.filter(|_| opts.output.noinhibit_exec),
+            opts.output.lld,
+            error,
+        )?;
+        if opts.output.lld && opts.output.arch == bald_elf_types::Arch::X86_64 {
+            counts = relocations::without_textrel(
+                files,
+                access.get(),
+                true,
+                dynamic.preemptible(),
+                &global_flags,
+                &mut abs64_sites,
+                pic,
+                relr.enabled.then(|| opts.output.arch.word_size()),
+                (&outsecs.secs, placements),
+                opts.output.arch,
+                deletions,
+                opts.script.is_some(),
+            )?;
+        }
     }
     counts.relative += count_got_relative_relocations(
         files,
@@ -501,10 +525,9 @@ pub fn build_dynamic_shape(
         ifunc_routing,
         opts.output.arch,
         opts.output.retpoline_plt,
+        opts.output.pac_plt,
     );
-    // SPARC's zero-extended PC-relative GOT loads need the table above code.
-    // Moved sections and GNU replacing scripts also put static GOTs with
-    // writable orphans, preserving reach and the script's storage class.
+    // SPARC needs GOT above code; moved sections/replacing scripts use writable orphan policy.
     let writable = dyn_info.is_some()
         || opts.output.arch == bald_elf_types::Arch::Sparc64
         || opts.output.placed_sections
@@ -533,7 +556,6 @@ pub fn build_dynamic_shape(
 fn dynamic_sections_disabled(has_dsos: bool, shared: bool, pie: bool) -> bool {
     !shared && !pie && !has_dsos
 }
-
 #[cfg(test)]
 mod tests {
     use super::*;

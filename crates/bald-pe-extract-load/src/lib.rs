@@ -1,3 +1,4 @@
+mod equal;
 use anyhow::Result;
 use bald_coff as coff;
 use bald_coff_archive as coff_archive;
@@ -33,6 +34,7 @@ pub fn prepare<'a>(
         pending_export_mangles,
         completed,
         rewrite_member,
+        same_bytes,
         ..
     } = cache;
     // Every existing definer stays first in the append-only archive index.
@@ -163,6 +165,9 @@ pub fn prepare<'a>(
                 datas[i],
             )?);
         }
+    }
+    if !same_bytes.is_empty() {
+        equal::reuse(paths, datas, object_slots, same_bytes, cached_objects)?;
     }
     // Indexed parallel collection preserves command-line order, which keeps
     // first-definition and section-layout semantics deterministic.

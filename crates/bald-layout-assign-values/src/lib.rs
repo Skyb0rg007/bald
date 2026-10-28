@@ -359,9 +359,7 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
     pub fn section_of_value(&self, value: u64) -> Option<u32> {
         bald_layout_symbol_range::section_of_value(&self.by_addr, value)
     }
-    /// A script symbol's evaluated section, else the
-    /// section its value falls in, absolute only when nothing contains it
-    /// or the script says so.
+    /// Use the evaluated script section, else the containing section; honor explicit ABSOLUTE.
     fn section_index(&self, section: &bald_script_env::SectionRef) -> Option<usize> {
         match section {
             SectionRef::Undefined => None,
@@ -664,9 +662,7 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
                 // Canonical PLT entry for functions, .bss copy for data with
                 // direct references, 0 (GLOB_DAT slot) otherwise.
                 global.value = SymbolValue::ZERO;
-                // As .dynsym has it (and GNU ld, lld and Mold in .symtab): a
-                // copy is defined where it sits, a canonical PLT entry's
-                // address is the import's value, every other import is 0.
+                // Copies and canonical PLT entries define imported addresses.
                 let (mut copied, mut canonical, mut sym_type, mut size) =
                     (false, false, sym_type, size);
                 // Only an import live code names: one --gc-sections left
@@ -677,11 +673,7 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
                     let global_id = GlobalId::from_usize_unchecked(global_index);
                     listed = dynamic.metadata.dynsym_map.get(global_id).is_some()
                         || self.relocation_needed.get(global_index).copied() == Some(true);
-                    // A weak import's plain x86 PLT entry in an executable
-                    // is only for its calls (which route there as an undefined weak one's
-                    // do); its address is the loader's answer, so 0 here,
-                    // as when the --as-needed library defining it is left
-                    // out.
+                    // A weak call-only x86 import keeps the loader's address, zero.
                     let calls_only = weak
                         && !dynamic.metadata.shared
                         && matches!(dynamic.metadata.arch, Arch::X86_64 | Arch::X86)
@@ -691,7 +683,14 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
                     {
                         canonical = !dynamic.metadata.shared
                             && dynamic.metadata.canonical_plts.contains(&global_id);
-                        if canonical || (!self.lld && dynamic.metadata.arch == Arch::X86_64) {
+                        if canonical
+                            || (!self.lld
+                                && !dynamic.metadata.shared
+                                && (dynamic.metadata.arch == Arch::X86_64
+                                    || dynamic.metadata.arch == Arch::X86
+                                        && dynamic.layout.dt_flags_1 & bald_elf_types::DF_1_PIE
+                                            == 0))
+                        {
                             let address = if canonical
                                 && matches!(dynamic.metadata.arch, Arch::Ppc64 | Arch::Ppc64Be)
                             {

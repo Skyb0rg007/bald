@@ -219,7 +219,12 @@ fn symbol_target(
             ..Target::default()
         });
     }
-    if symbol.binding() == STB_WEAK && symbol.shndx == u32::from(SHN_UNDEF) {
+    if symbol.binding() == STB_WEAK
+        && symbol.shndx == u32::from(SHN_UNDEF)
+        && !bald_elf_reserved_symbols::is_linker_defined(name)
+        && !name.starts_with(b"__start_")
+        && !name.starts_with(b"__stop_")
+    {
         return Ok(Target {
             weak_undefined: true,
             ..Target::default()

@@ -489,7 +489,7 @@ pub struct ObjectFile<'link> {
     pub e_flags: u32,
     /// Archive source identity independent of display-name punctuation.
     pub origin: bald_input_origin::Origin,
-    /// GNU ABI, text-name grouping and warning facts packed into one byte.
+    /// GNU ABI and warning facts packed into one byte.
     pub name_flags: bald_section_class::features::NameFlags,
     /// Parse-time summary of legacy COMDAT, split-stack, exclusion,
     /// call-graph-profile and GNU stack markers; final-link checks skip

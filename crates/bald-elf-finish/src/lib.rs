@@ -31,6 +31,7 @@ pub fn finish_link_expanded<'link>(
     prepared: PreparedLink<'link>,
 ) -> Result<()> {
     let PreparedLink {
+        lto_undefined,
         lazy_definitions,
         early_defined,
         undefined,
@@ -233,6 +234,7 @@ pub fn finish_link_expanded<'link>(
         diagnostics,
         resolution::ResolutionRequest {
             resolve: resolution::ResolveOptions {
+                lto_undefined: &lto_undefined,
                 synthetic: bald_layout_bin_names::SyntheticPolicy::new(
                     arch,
                     args.elf.output_kind.is_shared()
@@ -716,16 +718,13 @@ pub fn finish_link_expanded<'link>(
                     requested: args.elf.layout.execstack,
                     missing: opts.image.missing_stack_note,
                     explicit: args.elf.diagnostics.warn_execstack_explicit,
-                    // `-z execstack-if-needed` asked for exactly this.
                     warn: args.elf.diagnostics.warn_execstack
                         && !args.elf.linking.z_flags.execstack_if_needed,
                     error: args.elf.diagnostics.error_execstack,
                 },
                 warn_textrel: args.elf.diagnostics.warn_textrel,
                 rwx_segments: bald_elf_diagnostics::RwxSegmentOptions {
-                    // SPARC's PLT is code the loader rewrites, so its segment
-                    // is RWX by design; binutils builds its SPARC ld without
-                    // the warning, and only an error is asked for there.
+                    // SPARC loader rewrites its RWX PLT; binutils only diagnoses an explicit error.
                     warn: args.elf.diagnostics.warn_rwx_segments
                         && (args.elf.script.script_sections.is_none()
                             || args.elf.script.defsyms_only
@@ -829,11 +828,15 @@ pub fn finish_link_expanded<'link>(
     let write = || {
         bald_elf_replan::write(
             output::WriteRequest {
+                report_errors: args
+                    .elf
+                    .linking
+                    .noinhibit_exec
+                    .then_some((diagnostics, opts.dynamic.text)),
                 image_edits: bald_output_image_edits::ImageEdits {
                     record_a53: opts.target.errata.a53_843419 || opts.target.errata.a53_835769,
                     rewrite_endbr: args.elf.linking.z_flags.cet.rewrite_endbr,
                     arm_exidx: arch.is_arm(),
-                    // Link options allow a big-endian ARM image only as BE8.
                     arm_be8: arch == bald_elf_types::Arch::ArmBe,
                 },
                 apply_dynamic_relocs: bald_elf_link_options::apply_dynamic_relocs(args, arch),
@@ -852,9 +855,7 @@ pub fn finish_link_expanded<'link>(
                 tail_follows: bald_elf_link_options::omit_gnu_pubnames(args, arch),
                 retained_build_id: Some(&retained_build_id),
                 final_bytes: bald_elf_link_options::output_final_at_write(args),
-                // Closing a large mapped output on macOS writes it back first;
-                // a fork parent need not wait for that. Without one, exit would
-                // pay it later and slower.
+                // Close large macOS mappings now; otherwise exit pays a slower writeback.
                 defer_close: cfg!(target_os = "macos")
                     && args.common.fork
                     && input_context.storage().is_one_shot(),
@@ -948,8 +949,7 @@ pub fn finish_link_expanded<'link>(
         plugin.cleanup()?;
         timer.phase("lto-cleanup");
     }
-    // One-shot processes reclaim at exit; embedded callers destroy these
-    // structures here. Per-file heap teardown delays fork-parent notification.
+    // Embedded callers need teardown; one-shot links defer it to avoid delaying the fork parent.
     if input_context.storage().is_one_shot() {
         let _retained_link = ProcessLifetime::new((files, dsos, resolution, discarded, layout));
     }

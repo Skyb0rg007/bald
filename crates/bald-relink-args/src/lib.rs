@@ -76,6 +76,7 @@ pub fn native_relink_hashes(
         Some(std::ffi::OsString::from(format)),
         std::env::var_os("PATH"),
         std::env::var_os("BALD_LTO_ADAPTER"),
+        (!coff).then(|| std::env::var_os("ZERO_AR_DATE")).flatten(),
         std::env::current_exe().ok().map(|p| p.into_os_string()),
         (coff && lib_env).then(|| std::env::var_os("LIB")).flatten(),
     ] {

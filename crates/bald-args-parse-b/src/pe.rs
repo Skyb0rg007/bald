@@ -107,9 +107,11 @@ fn handle_option<'arg, I: Iterator<Item = &'arg str>>(
                 alignment(&s["--file-alignment=".len()..], "--file-alignment", lld)?;
         }
         "--section-alignment" => {
+            pe.note_section_alignment();
             pe.section_alignment = alignment(next(arg)?, "--section-alignment", lld)?;
         }
         s if s.starts_with("--section-alignment=") => {
+            pe.note_section_alignment();
             pe.section_alignment = alignment(
                 &s["--section-alignment=".len()..],
                 "--section-alignment",

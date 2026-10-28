@@ -130,6 +130,8 @@ pub struct IfuncSections {
     pub rela_iplt: Option<OutputSectionId>,
     /// x86 stubs jump to a retpoline thunk after them (`-z retpolineplt`).
     pub retpoline: bool,
+    /// AArch64 IFUNC stubs authenticate their resolver-filled target.
+    pub pac: bool,
 }
 
 impl IpltTable {

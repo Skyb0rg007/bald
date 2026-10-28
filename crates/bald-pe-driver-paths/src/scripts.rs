@@ -27,6 +27,7 @@ pub fn expand<'a>(
         context,
         dirs: dirs.to_vec(),
         stack: Vec::new(),
+        targets: Vec::new(),
         paths: Vec::new(),
         datas: Vec::new(),
         modes: Vec::new(),
@@ -44,6 +45,7 @@ struct Expansion<'c, 'a> {
     context: &'c InputContext<'a>,
     dirs: Vec<PathBuf>,
     stack: Vec<PathBuf>,
+    targets: Vec<u16>,
     paths: Vec<PathBuf>,
     datas: Vec<&'a [u8]>,
     modes: Vec<InputMode>,
@@ -87,6 +89,16 @@ impl<'a> Expansion<'_, 'a> {
 
     fn file(&mut self, path: PathBuf, data: &'a [u8], mode: InputMode) -> Result<()> {
         if binary(data) {
+            if bald_coff::is_coff(data) {
+                let machine = bald_coff::CoffObject::parse("<script target>", data)?
+                    .header
+                    .machine;
+                ensure!(
+                    self.targets.iter().all(|target| *target == machine),
+                    "{}: PE linker-script target does not match the input machine",
+                    path.display()
+                );
+            }
             self.paths.push(path);
             self.datas.push(data);
             self.modes.push(mode);
@@ -107,6 +119,16 @@ impl<'a> Expansion<'_, 'a> {
         let mut script = bald_input_script::parse(data, Some(&load))
             .with_context(|| format!("{}: invalid linker script", path.display()))?
             .with_context(|| format!("{}: unrecognized file type", path.display()))?;
+        for target in &script.target_constraints {
+            self.targets
+                .push(bald_pe_input_policy::target_machine(target)?);
+        }
+        if let Some(arch) = &script.output_arch {
+            self.targets
+                .push(bald_pe_input_policy::target_machine(arch)?);
+        }
+        script.target_constraints.clear();
+        script.output_formats.clear();
         let directives = bald_input_script::directives(&path.display().to_string(), &mut script)?;
         ensure!(
             !directives.has_directives(),

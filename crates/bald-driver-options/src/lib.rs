@@ -208,6 +208,7 @@ pub fn validate(driver: Driver, arg: &str) -> Option<Matched> {
         // a foreign exact spelling from falling through to the Mach-O table.
         let foreign = accepted & 6 != 0 || matched(Driver::Coff, arg).is_some();
         if foreign
+            && !bald_args_spelling::known_gnu_long_option(arg)
             && bald_args_spelling::gnu_abbreviation(arg)
                 .ok()
                 .flatten()

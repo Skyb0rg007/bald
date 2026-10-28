@@ -1,10 +1,11 @@
-use crate::{ApplyInput, internal_reloc_err, reloc_err};
+use crate::ApplyInput;
 use anyhow::Result;
 use bald_binary_write::write_u32_le as write32;
 use bald_got_types::tls::Addend;
 use bald_got_types::{GotEntry, GotTarget};
 use bald_input_types::{InputSymbolId, SymbolId};
 use bald_output_apply_util::{check_i32, write32_at_off, write64_at_off};
+use bald_output_apply_x86_64_errors::{internal_reloc_err, range_error, reloc_err};
 use bald_reloc::got_target;
 use bald_reloc_scan::{GdForm, LdForm, tlsdesc_relaxable, tlsgd_form, tlsld_form};
 #[derive(Clone, Copy)]
@@ -88,8 +89,9 @@ fn tls_symbol(input: ApplyInput<'_, '_>) -> i64 {
 }
 #[inline(always)]
 fn put_i32(dst: &mut [u8], input: ApplyInput<'_, '_>, value: i64, what: &str) -> Result<()> {
-    check_i32(value).map_err(|_| reloc_err(input.obj, input.rtype, input.sym_idx, what))?;
-    // SAFETY: apply validated this four-byte relocation field.
+    if check_i32(value).is_err() {
+        range_error(input.layout, input.obj, input.rtype, input.sym_idx, what)?;
+    }
     unsafe { write32_at_off(dst, input.off, value as u32) };
     Ok(())
 }
@@ -239,16 +241,18 @@ fn apply_general_dynamic(dst: &mut [u8], input: ApplyInput<'_, '_>) -> Result<bo
                 },
                 Addend::Address,
             )? - (place + 12);
-            check_i32(value)
-                .map_err(|_| reloc_err(obj, rtype, sym_idx, "GOT TP offset out of range"))?;
+            if check_i32(value).is_err() {
+                range_error(layout, obj, rtype, sym_idx, "GOT TP offset out of range")?;
+            }
             write32(dst, off + 8, value as u32);
         }
         (GdForm::Small, false) => {
             const LE: [u8; 12] = [0x64, 0x48, 0x8b, 0x04, 0x25, 0, 0, 0, 0, 0x48, 0x81, 0xc0];
             dst[off - 4..off + 8].copy_from_slice(&LE);
             let value = local_offset(input);
-            check_i32(value)
-                .map_err(|_| reloc_err(obj, rtype, sym_idx, "TP offset out of range"))?;
+            if check_i32(value).is_err() {
+                range_error(layout, obj, rtype, sym_idx, "TP offset out of range")?;
+            }
             write32(dst, off + 8, value as u32);
         }
         // Large model: MOV FS, ADD/LEA TP offset, then a six-byte NOP.
@@ -273,8 +277,9 @@ fn apply_general_dynamic(dst: &mut [u8], input: ApplyInput<'_, '_>) -> Result<bo
                 dst[off + 6..off + 9].copy_from_slice(&[0x48, 0x8d, 0x80]);
                 local_offset(input)
             };
-            check_i32(value)
-                .map_err(|_| reloc_err(obj, rtype, sym_idx, "TP offset out of range"))?;
+            if check_i32(value).is_err() {
+                range_error(layout, obj, rtype, sym_idx, "TP offset out of range")?;
+            }
             write32(dst, off + 9, value as u32);
         }
     }
@@ -318,7 +323,6 @@ fn apply_local_dynamic(dst: &mut [u8], input: ApplyInput<'_, '_>) -> Result<bool
             dst[off - 3..off + 6].copy_from_slice(&LE);
             write32(dst, off + 6, tls_size);
         }
-        // Large model: MOV FS, SUB TLS size, then a seven-byte NOP.
         Some(LdForm::Large) => {
             const LE: [u8; 11] = [0x64, 0x48, 0x8b, 0x04, 0x25, 0, 0, 0, 0, 0x48, 0x2d];
             const NOPL: [u8; 7] = [0x0f, 0x1f, 0x80, 0, 0, 0, 0];

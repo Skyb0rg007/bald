@@ -37,6 +37,7 @@ pub struct Finish<'ctx, 'a> {
     pub synthetic_global_ids: hashbrown::HashMap<String, u32>,
     pub timer: &'ctx mut bald_timing::Timer,
     pub tls_id: Option<u32>,
+    pub tls_base: u64,
     pub values: bald_wasm_values::values::SymbolValues,
     pub weak_functions: Vec<bald_wasm_object::object::Stub>,
     pub weak_start: u32,
@@ -76,6 +77,7 @@ pub fn finish(input: Finish<'_, '_>) -> Result<Linked> {
         synthetic_global_ids,
         timer,
         tls_id,
+        tls_base,
         values,
         weak_functions,
         weak_start,
@@ -289,9 +291,12 @@ pub fn finish(input: Finish<'_, '_>) -> Result<Linked> {
             .flat_map(|(oi, object)| (0..object.symbols.len()).map(move |si| (oi, si)))
             .filter_map(|r| {
                 let s = &objects[r.0].symbols[r.1];
-                // A weak undefined function taken only by address has no
-                // index, and no address in wasm-ld's map either.
-                if !matches!(s.kind, 0..=2) || objects[r.0].name.starts_with("<linker-") {
+                // Undefined data has no input storage, including weak zero
+                // values. Only its defining object's map row owns storage.
+                if !matches!(s.kind, 0..=2)
+                    || (s.kind == 1 && s.undefined())
+                    || objects[r.0].name.starts_with("<linker-")
+                {
                     return None;
                 }
                 let value = values.get(&r).copied().or_else(|| {
@@ -333,7 +338,11 @@ pub fn finish(input: Finish<'_, '_>) -> Result<Linked> {
                     crate::reports::Location::Data {
                         segment: index,
                         offset,
-                        address: value,
+                        address: if s.flags & 0x100 != 0 {
+                            value.wrapping_sub(tls_base)
+                        } else {
+                            value
+                        },
                     }
                 } else {
                     crate::reports::Location::Index(value)

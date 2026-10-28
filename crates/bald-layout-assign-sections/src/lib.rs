@@ -2,7 +2,7 @@ use anyhow::{Context, Result};
 use bald_args_diagnostics::Diagnostics;
 use bald_args_elf::Magic;
 use bald_args_elf::Magic::{NMagic, OMagic};
-use bald_elf_types::{Arch, SHF_ALLOC, SHF_TLS};
+use bald_elf_types::{Arch, SHF_ALLOC, SHF_EXECINSTR, SHF_TLS, SHF_WRITE};
 use bald_input_types::FileRef;
 use bald_layout_assign_addresses::{AddressInputs, AssignedAddresses, assign_addresses};
 use bald_layout_assign_state::{
@@ -32,6 +32,7 @@ use bald_script_sections::Sections;
 use rustc_hash::FxHashMap;
 #[derive(Clone, Copy)]
 pub struct SectionOptions<'a> {
+    pub noinhibit_exec: bool,
     pub no_cross_refs: bool,
     pub early_defined: Option<&'a Vec<bald_script_early::Defined>>,
     pub arch: Arch,
@@ -111,6 +112,16 @@ fn order_sections(
                 script.is_some(),
                 opts.arch.e_machine(),
             );
+            if opts.lld && opts.headerless {
+                order.sort_by_key(|&id| {
+                    let flags = outsecs[id].flags;
+                    (
+                        flags & SHF_ALLOC == 0,
+                        flags & SHF_WRITE != 0,
+                        flags & SHF_EXECINSTR != 0,
+                    )
+                });
+            }
             if !opts.lld {
                 bald_layout_gnu_notes::place(outsecs, &mut order, opts.shared);
             }
@@ -222,6 +233,7 @@ pub fn prepare<'link>(
         Arch::X86_64 | Arch::Aarch64 | Arch::Aarch64Be if opts.lld && opts.headerless => 0x20_0000,
         Arch::LoongArch64 if opts.lld && opts.headerless => 0x1_0000,
         Arch::X86 if opts.lld => BASE_ADDR,
+        Arch::X86_64 | Arch::Aarch64 | Arch::Aarch64Be if opts.lld => 0x20_0000,
         Arch::Riscv64 | Arch::Riscv64Be | Arch::Riscv32 | Arch::Riscv32Be => 0x1_0000,
         Arch::X86
         | Arch::Arm
@@ -698,11 +710,31 @@ pub fn prepare<'link>(
     } else {
         validate_section_addresses(&mut outsecs, &order, opts.check_sections, arch, opts.script)?;
     }
+    if arch.is_32bit()
+        && let Some(sections) = opts.script
+    {
+        for segment in &mut segments {
+            segment.paddr &= u64::from(u32::MAX);
+            if !sections.lld {
+                segment.vaddr &= u64::from(u32::MAX);
+            }
+        }
+        for header in script.script_phdrs.iter_mut().flatten() {
+            header.p_paddr &= u64::from(u32::MAX);
+            if !sections.lld {
+                header.p_vaddr &= u64::from(u32::MAX);
+            }
+        }
+    }
     if !opts.lld && script.script_phdrs.is_none() {
         bald_layout_segments::validate_tls_adjacent_in(&outsecs, &order, opts.script.is_some())?;
     }
-    if opts.lld && opts.script.is_none_or(|script| script.insert().is_some()) {
-        bald_elf_section_contracts::validate_image_base(&outsecs, &order, requested_image_base)?;
+    if opts.lld
+        && opts.script.is_none_or(|script| script.insert().is_some())
+        && let Err(error) =
+            bald_elf_section_contracts::validate_image_base(&outsecs, &order, requested_image_base)
+    {
+        bald_elf_error_policy::report(opts.noinhibit_exec.then_some(diagnostics), true, error)?;
     }
     let got_addr = got_sec.map(|section| outsecs[section].addr).unwrap_or(0);
     let got_base = if matches!(arch, Arch::X86 | Arch::X86_64) || arch.is_sh4() {

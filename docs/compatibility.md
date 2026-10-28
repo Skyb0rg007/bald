@@ -151,6 +151,9 @@ their own sections below.
   strong one, or one from the file holding a weak one, is an error, as in
   GNU ld, never a silent zero. Another file's weak reference to a name
   only a weak discarded copy defined binds to zero, as in GNU ld and lld.
+- GNU mode accepts split-stack objects without call/prologue rewriting,
+  as GNU ld does; programs must supply the split-stack runtime. Partial
+  links retain their notes. Final ld.lld-mode links reject these objects.
 - Weak, common, duplicate and undefined symbol semantics with batched
   diagnostics. A second strong definition of an absolute symbol with the
   same value is not a duplicate and the first is kept: GNU ld allows any
@@ -172,6 +175,10 @@ their own sections below.
   pointer to anything that moves, and a shared library a PC-relative one to
   a preemptible symbol ("recompile with -fPIC"); GNU ld instead writes
   dynamic relocations into the read-only section (DT_TEXTREL in a library).
+  On x86-64, the supported `.eh_frame` pointer relocations are 64,
+  PC64, PC32, PLT32, 32, 32S and 16. GOTPCREL personalities and PC16
+  two-byte PC-relative FDE pointers receive an explicit unsupported-relocation
+  error in both personalities; GNU ld accepts these uncommon encodings.
   A reference to an input `.eh_frame`'s section symbol (crtbeginT's
   `mov $.eh_frame`) names the first record laid out at or after it.
 - Section checks are ld's: overlapping load addresses of loaded sections
@@ -2552,6 +2559,14 @@ run time keeps the first 8 bytes of its name, as link.exe and lld-link
 write it, so a program that looks its sections up finds them. Each long
 name warns, as in lld-link, unless some `/DEBUG` value was `DWARF`. The
 string table is written only when there is a long name or a symbol table.
+
+GNU-style PE scripts accept exact `OUTPUT_FORMAT(pei-*)` and
+`OUTPUT_ARCH` target constraints and check them against the input machine.
+`INPUT`/`GROUP` scripts can carry these constraints. An `INSERT`-style
+`SECTIONS` fragment is accepted when it only selects absent input sections,
+including Go's `.debug_gdb_scripts` NOLOAD fragment. A fragment matching real
+input sections, generating bytes, defining symbols, or declaring memory or
+program headers is refused; general PE linker-script placement is unsupported.
 
 GNU-style links define the symbols GNU ld's PE script and emulation do:
 `__data_start__`/`__data_end__`, `__bss_start__`/`__bss_end__`,

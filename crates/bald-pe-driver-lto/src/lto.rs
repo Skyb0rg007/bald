@@ -16,7 +16,6 @@ struct Input<'a> {
     summary: &'a [u8],
     empty: &'a [u8],
     machine: u16,
-    has_strong_definitions: bool,
     compiled: bool,
 }
 pub struct Lto<'ctx, 'link> {
@@ -27,7 +26,6 @@ pub struct Lto<'ctx, 'link> {
     tuning: bald_llvm_lto_types::Tuning,
     worker: Option<PathBuf>,
     generated_data: rustc_hash::FxHashSet<usize>,
-    selected_native: Vec<usize>,
     visible: std::collections::BTreeSet<String>,
     comdats: crate::comdat::Selection,
     session: Option<Session>,
@@ -150,7 +148,6 @@ impl<'ctx, 'link> Lto<'ctx, 'link> {
             tuning,
             worker,
             generated_data: Default::default(),
-            selected_native: Vec::new(),
             visible: Default::default(),
             comdats: crate::comdat::Selection {
                 mingw,
@@ -299,11 +296,6 @@ impl<'ctx, 'link> Lto<'ctx, 'link> {
             if let Some(renamed) = bald_pe_command_symbols::rewrite(&summary, &self.wrap.renames) {
                 summary = renamed;
             }
-            let has_strong_definitions = metadata.symbols.iter().any(|(_, attributes)| {
-                attributes & 0x3800 != 0x800
-                    && attributes & 0x700 == 0x100
-                    && attributes & 0x4000 == 0
-            });
             let summary = self.context.storage().retain(summary).as_slice();
             // Retain directives even after compilation so default-library and
             // weak-alias discovery see the same input contracts on every pass.
@@ -319,7 +311,6 @@ impl<'ctx, 'link> Lto<'ctx, 'link> {
                     summary,
                     empty,
                     machine,
-                    has_strong_definitions,
                     compiled: false,
                 },
             );
@@ -341,6 +332,7 @@ impl<'ctx, 'link> Lto<'ctx, 'link> {
         &mut self,
         objects: &[ParsedCoff<'link>],
         roots: crate::roots::Roots<'_>,
+        unresolved: (&[bald_coff_archive::ShortImport], bool),
     ) -> Result<Option<Vec<&'link [u8]>>> {
         if self.session.is_none() {
             return Ok(None);
@@ -352,11 +344,9 @@ impl<'ctx, 'link> Lto<'ctx, 'link> {
                 continue;
             };
             let input = self.inputs.get_mut(key).unwrap();
-            ensure!(
-                seen.insert(*key) || !input.has_strong_definitions,
-                "{}: duplicate LLVM bitcode input",
-                object.name
-            );
+            if !seen.insert(*key) {
+                continue;
+            }
             if !input.compiled {
                 input.compiled = true;
                 self.selected.push(*key);
@@ -376,14 +366,16 @@ impl<'ctx, 'link> Lto<'ctx, 'link> {
             })
             .map(|o| o.as_ref())
             .collect();
-        let native_addresses: Vec<_> = native_objects
-            .iter()
-            .map(|o| o.data.as_ptr() as usize)
-            .collect();
-        if self.selected.is_empty() {
+        if !added {
             return Ok(None);
         }
-        let previous_visible = self.visible.len();
+        if roots.filter.lld && !unresolved.1 {
+            bald_pe_lto_policy::undefined(
+                &objects.iter().map(Arc::as_ref).collect::<Vec<_>>(),
+                &self.summaries.keys().copied().collect(),
+                unresolved.0,
+            )?;
+        }
         self.visible.extend(roots.collect(objects)?);
         self.visible.extend(self.wrap.visible.iter().cloned());
         // A dllimport declaration in IR is represented by __imp_X in the
@@ -467,13 +459,6 @@ impl<'ctx, 'link> Lto<'ctx, 'link> {
                 }
             }
         }
-        if !added
-            && self.selected_native == native_addresses
-            && previous_visible == self.visible.len()
-        {
-            return Ok(None);
-        }
-        self.selected_native = native_addresses;
         self.comdats.native.clear();
         let machine = self.inputs[&self.selected[0]].machine;
         ensure!(
@@ -492,14 +477,38 @@ impl<'ctx, 'link> Lto<'ctx, 'link> {
             backend: &self.backend,
             tuning: Some(&self.tuning),
         };
-        let mut compilation = session.native_link(&modules, options).with_adapter_options(
-            bald_pe_lto_support::adapter(&self.tuning, self.comdats.force_multiple),
-        );
+        let mut adapter = bald_pe_lto_support::adapter(&self.tuning, self.comdats.force_multiple);
+        if self.comdats.force_multiple {
+            let mut modules = FxHashMap::default();
+            for (module, key) in self.selected.iter().enumerate() {
+                let input = &self.inputs[key];
+                let strong = input
+                    .bitcode
+                    .metadata(session)?
+                    .symbols
+                    .iter()
+                    .filter_map(|(name, flags)| {
+                        (flags & 0x700 == 0x100 && flags & 0x4000 == 0).then_some(name.clone())
+                    })
+                    .collect();
+                modules.insert(input.summary.as_ptr() as usize, (module, strong));
+            }
+            self.comdats.strong = bald_pe_lto_policy::select(
+                &objects.iter().map(Arc::as_ref).collect::<Vec<_>>(),
+                &modules,
+            )?;
+            adapter
+                .discarded_comdats
+                .clone_from(&self.comdats.strong.rejected);
+        }
+        let mut compilation = session
+            .native_link(&modules, options)
+            .with_adapter_options(adapter);
         let worker = compilation.adapter(
             self.worker.as_deref(),
             true,
             self.context.verbose(),
-            |path| bald_input_load::record_file_probe(self.context, path),
+            |path| bald_input_probe::record_file_probe(self.context, path),
         )?;
         let mut native_positions = FxHashMap::default();
         let mut module_positions = FxHashMap::default();
@@ -544,7 +553,10 @@ impl<'ctx, 'link> Lto<'ctx, 'link> {
                         && (symbol.section_number != 0 || symbol.value != 0))
                         || symbol.storage_class == IMAGE_SYM_CLASS_WEAK_EXTERNAL
                     {
-                        native.insert(std::str::from_utf8(object.symbol_name(symbol))?.to_owned());
+                        let name = object.symbol_name(symbol);
+                        if !self.comdats.strong.ir_winners.contains(name) {
+                            native.insert(std::str::from_utf8(name)?.to_owned());
+                        }
                     }
                 }
             }

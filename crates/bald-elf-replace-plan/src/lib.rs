@@ -11,7 +11,6 @@ use bald_elf_types::{
     STT_FUNC,
 };
 use rustc_hash::{FxHashMap, FxHashSet};
-/// `SHF_GNU_RETAIN`: kept by `--gc-sections` without a reference.
 const SHF_GNU_RETAIN: u64 = 0x20_0000;
 /// A name a changed object defines in the image now.
 #[derive(Clone, Copy, Debug)]
@@ -609,6 +608,17 @@ fn lay_out(
     let sections = object.elf.sections.len();
     let eh_section = (0..sections).find(|&i| object.section_name(i) == b".eh_frame");
     let Definitions { pinned_in, defined } = definitions;
+    for pins in &pinned_in {
+        let mut prior = FxHashMap::default();
+        for &(value, pin) in pins {
+            if prior
+                .insert(value, pin.address)
+                .is_some_and(|at| at != pin.address)
+            {
+                return Err("new aliases had distinct addresses in the image".into());
+            }
+        }
+    }
     let mut address = vec![None; sections];
     for i in 0..sections {
         // What an unchanged object has in the image stays as it is.
@@ -647,7 +657,6 @@ fn lay_out(
                 String::from_utf8_lossy(object.section_name(i))
             ));
         }
-        // Cache copied input sections, excluding zero-filled duplicates and dropped data.
         let zeroed = section.kind == SHT_NOBITS || object.section_name(i).starts_with(b".bss");
         if old.present.is_some() && section.flags & SHF_WRITE != 0 && zeroed {
             return Err(format!(
@@ -659,7 +668,6 @@ fn lay_out(
         if executable && section.flags & SHF_WRITE != 0 {
             return Err("writable executable sections need a full link".into());
         }
-        // Back where it was, if its pinned names keep their addresses.
         if let Some(&(value, pinned)) = pinned_in[i].first() {
             let base = pinned.address.wrapping_sub(value);
             let consistent = pinned_in[i]
@@ -686,7 +694,6 @@ fn lay_out(
                 && pinned_in[i]
                     .iter()
                     .all(|&(v, p)| v <= section.size && section.size - v <= p.room);
-            // Where another section of the patch is not.
             let free =
                 !(reused.iter()).any(|&(at, len)| base < at + len && at < base + section.size);
             if fits && free {
@@ -708,6 +715,12 @@ fn lay_out(
             let thunk_size = if image.ibt { 9 } else { 5 };
             if !(pinned.function || executable) || pinned.room < thunk_size {
                 return Err("a changed object's data moved, and something may refer to it".into());
+            }
+            if reused.iter().any(|&(start, size)| {
+                pinned.address < start.saturating_add(size)
+                    && start < pinned.address.saturating_add(thunk_size)
+            }) {
+                return Err("a pinned function has no room for a disjoint thunk".into());
             }
             plan.thunks.push((pinned.address, at + value));
             reused.push((pinned.address, thunk_size));

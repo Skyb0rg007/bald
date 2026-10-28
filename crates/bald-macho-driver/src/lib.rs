@@ -151,7 +151,8 @@ fn link_inner(
         !relocatable && !incremental && icf == IcfArg::None && !index_only && !emit_llvm,
     );
     // Null-link proofs cover the image, not LTO side files or full-link diagnostics.
-    if macho_args.object_path_lto.is_none()
+    if bald_env::macho_zero_ar_date()
+        && macho_args.object_path_lto.is_none()
         && !index_only
         && !emit_llvm
         && !lto.save_temps

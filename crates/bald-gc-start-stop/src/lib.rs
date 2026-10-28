@@ -335,6 +335,15 @@ impl<'a> StartStop<'a> {
         resolution: &Resolution<'a>,
         script: Option<&bald_script_sections::Sections>,
     ) -> Self {
+        Self::with_policy(files, resolution, script, false)
+    }
+
+    pub fn with_policy(
+        files: &[FileRef],
+        resolution: &Resolution<'a>,
+        script: Option<&bald_script_sections::Sections>,
+        include_link_order: bool,
+    ) -> Self {
         let (mut markers, mut names) = defined_markers(resolution, false);
         if let Some(script) = script {
             for (name, _, _) in script.symbols() {
@@ -368,7 +377,7 @@ impl<'a> StartStop<'a> {
         markers.sort_unstable_by_key(|&(gi, _)| gi.index());
         let filter = (markers.iter()).fold(0, |bits, (gi, _)| bits | 1u64 << (gi.index() % 64));
         let mut targets = vec![Vec::new(); names.len()];
-        for (index, section) in selected(files, &names, false) {
+        for (index, section) in selected(files, &names, include_link_order) {
             targets[index].push(section);
         }
         Self {

@@ -290,6 +290,7 @@ fn main() {
             tls,
             script_gp: (mode == "riscv").then_some(0x1234),
             incremental_recording: true,
+            pac_iplt: false,
             lld: mode == "lld" || mode == "tls",
         })
     };

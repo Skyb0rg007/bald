@@ -1,0 +1,18 @@
+[package]
+name = "bald-elf-cross-reference"
+include.workspace = true
+license.workspace = true
+license-file.workspace = true
+description.workspace = true
+version = "1.0.0"
+edition.workspace = true
+
+[dependencies]
+bald-dynamic = { path = "../bald-dynamic" }
+bald-elf-types = { path = "../bald-elf-types" }
+bald-input-types = { path = "../bald-input-types" }
+bald-input-file-name = { path = "../bald-input-file-name" }
+rustc-hash.workspace = true
+
+[lints]
+workspace = true

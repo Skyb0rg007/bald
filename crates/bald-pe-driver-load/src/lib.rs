@@ -111,8 +111,7 @@ pub fn load<'link>(
     } else {
         "mainCRTStartup"
     };
-    // `.drectve` may name the entry (unless the command line did) and the
-    // subsystem; it is read again as the live objects change.
+    // Re-read live `.drectve` entry/subsystem settings unless the CLI overrode them.
     let mut defaulted_entry = !request.entry_explicit && requested_entry == "_start";
     let mut requested_entry = requested_entry.to_owned();
     let mut directive_entries = rustc_hash::FxHashSet::default();
@@ -125,8 +124,7 @@ pub fn load<'link>(
         requested_entry.to_string()
     };
 
-    // Resolve inputs to concrete file paths: plain object/library files, and
-    // `-l<name>` searched as `<name>.lib` / `lib<name>.a` in the -L dirs.
+    // Resolve inputs and search `-l<name>` as `<name>.lib` / `lib<name>.a`.
     let mut paths: Vec<std::path::PathBuf> = Vec::new();
     let mut modes = Vec::new();
     let mut module_definition: Option<ModuleDefinition> = None;
@@ -309,9 +307,11 @@ pub fn load<'link>(
     }
     let staged = load_unique_inputs(&paths, |path| mmap_input(input_context, path))?;
     let mut datas = staged.data;
-    if pe_args.lld_link || request.ld_lld {
-        inputs::deduplicate_objects(&mut paths, &mut datas, &mut modes, &staged.duplicates);
-    }
+    let same_bytes = if pe_args.lld_link || request.ld_lld {
+        inputs::deduplicate_objects(&mut paths, &mut datas, &mut modes, &staged.duplicates)
+    } else {
+        Default::default()
+    };
     if !pe_args.lld_link && !request.ld_lld {
         bald_pe_driver_paths::scripts::expand(
             &mut paths,
@@ -615,6 +615,7 @@ pub fn load<'link>(
             .context("whole import archive disappeared from inputs")?;
     }
     let mut extraction_cache = ExtractionCache {
+        same_bytes: same_bytes.clone(),
         rewrite_member,
         eager_imports: whole_imports.clone(),
         ..ExtractionCache::default()
@@ -793,6 +794,7 @@ pub fn load<'link>(
                 paths.push("<stdcall-fixup>".into());
                 datas.push(input_context.storage().retain(bytes).as_slice());
                 extraction_cache = ExtractionCache {
+                    same_bytes: same_bytes.clone(),
                     rewrite_member,
                     eager_imports: whole_imports.clone(),
                     ..ExtractionCache::default()
@@ -813,6 +815,7 @@ pub fn load<'link>(
                 paths.push("<auto-import>".into());
                 datas.push(input_context.storage().retain(bytes).as_slice());
                 extraction_cache = ExtractionCache {
+                    same_bytes: same_bytes.clone(),
                     rewrite_member,
                     eager_imports: whole_imports.clone(),
                     ..ExtractionCache::default()
@@ -850,6 +853,12 @@ pub fn load<'link>(
                         no_default_excludes: pe_args.no_default_excludes,
                     },
                 },
+                (
+                    &imports,
+                    pe_args.force_unresolved
+                        || request.noinhibit_exec
+                        || request.ignore_ir_undefined,
+                ),
             )? {
                 let empty = directives::object(objects[0].header.machine, &[])?;
                 let empty = input_context.storage().retain(empty).as_slice();
@@ -870,6 +879,7 @@ pub fn load<'link>(
                     }
                 }
                 extraction_cache = ExtractionCache {
+                    same_bytes: same_bytes.clone(),
                     rewrite_member,
                     eager_imports: whole_imports.clone(),
                     ..ExtractionCache::default()
@@ -932,8 +942,9 @@ pub fn load<'link>(
         .collect();
     let lto_emitted = lto.take_emitted();
     let mut comdats = lto.take_comdats();
-    if pe_args.force_multiple {
+    if pe_args.force_multiple || request.allow_multiple_definition {
         warnings.append(&mut comdats.duplicates);
+        warnings.append(&mut comdats.strong.warnings);
     }
     let thin_paths = lto.into_thin_paths();
     let objects: Vec<_> = objects
@@ -948,27 +959,22 @@ pub fn load<'link>(
             {
                 object.selected_comdats = selected;
             }
+            comdats.strong.apply(&mut object);
             comdats.weak.apply(&mut object);
             object
         })
         .collect();
-    if pe_args.stdcall.fixup_warnings && !stdcall_fixups.made.is_empty() {
-        for (name, target) in &stdcall_fixups.made {
-            let resolving = if pe_args.lld_link {
-                "Resolving"
-            } else {
-                "resolving"
-            };
-            warnings.push(format!("{resolving} {name} by linking to {target}"));
-        }
-        if !pe_args.lld_link {
-            warnings.push(
-                "use --enable-stdcall-fixup to disable these warnings, \
-                 --disable-stdcall-fixup to disable these fixups"
-                    .to_owned(),
-            );
-        }
-    }
+    stdcall_fixups.append_warnings(
+        pe_args.stdcall.fixup_warnings,
+        pe_args.lld_link,
+        &mut warnings,
+    );
+    bald_pe_input_policy::script(
+        request.script_targets,
+        request.script_arch,
+        request.script_sections,
+        &objects,
+    )?;
     timer.phase("pe-parse");
     Ok((
         LoadedInputs {

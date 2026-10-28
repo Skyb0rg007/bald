@@ -782,7 +782,7 @@ fn object_parse_impl<'link>(
     // COMDAT also drops link-order dependents without GC. Record all section
     // types here, including non-allocated metadata such as .stack_sizes.
     let mut may_have_link_order = false;
-    let mut name_flags = bald_section_class::features::NameFlags::new(
+    let name_flags = bald_section_class::features::NameFlags::new(
         headers.ehdr.e_ident[EI_OSABI] == ELFOSABI_GNU,
     )
     .with_gnu_warnings(scan.may_have_gnu_warning);
@@ -792,9 +792,6 @@ fn object_parse_impl<'link>(
         .zip(sec_name_lens)
     {
         *class = SectionClass::of(shdr);
-        if shdr.sh_flags & bald_elf_types::SHF_EXECINSTR != 0 {
-            name_flags.observe(shdr, headers.shstrtab, length.get());
-        }
         may_have_link_order |= shdr.sh_flags & bald_elf_types::SHF_LINK_ORDER != 0;
         if options.lld
             && shdr.sh_flags & bald_elf_types::SHF_LINK_ORDER != 0

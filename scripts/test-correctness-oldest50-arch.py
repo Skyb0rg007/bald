@@ -1,0 +1,209 @@
+#!/usr/bin/env python3
+"""Frozen oldest50 architecture/resolution contracts, using independent ELF readers."""
+from pathlib import Path
+import struct
+import sys
+import unittest
+from correctness_completion_support import Audit, elf
+
+Audit.binary = Path(sys.argv.pop(1)).resolve()
+
+
+def got_addresses(image):
+    header,code=image['sections']['.text']
+    first,second,literal=struct.unpack_from('<III',code)
+    def signed(value,bits): return value-(1<<bits) if value&(1<<(bits-1)) else value
+    if first==0xd503201f and second&0x9f000000==0x10000000:
+        pair=header[3]+4+signed(((second>>29)&3)|(((second>>5)&0x7ffff)<<2),21)
+    else:
+        pair=(header[3]&~4095)+(signed(((first>>29)&3)|(((first>>5)&0x7ffff)<<2),21)<<12)+(((second>>10)&0xfff)*8)
+    return [pair,header[3]+8+(signed((literal>>5)&0x7ffff,19)<<2)], first==0xd503201f
+
+
+class Architecture(Audit):
+    def riscv_pair(self,image,store=False):
+        header,code=image['sections']['.text']
+        high,low=struct.unpack_from('<II',code)
+        value=high&0xfffff000
+        if value&0x80000000: value-=1<<32
+        immediate=(((low>>25)<<5)|((low>>7)&31)) if store else low>>20
+        if immediate&0x800: immediate-=4096
+        return header[3]+value+immediate
+
+    def riscv_reference(self,flavor,obj,bits,flags=()):
+        if flavor=='ld.lld': return self.link(flavor,[obj],flags,reference=True,output='riscv-reference')
+        output=self.root/'riscv-reference'
+        result=self.tool(['riscv64-linux-gnu-ld','-m','elf'+str(bits)+'lriscv',*flags,obj,'-o',output])
+        return result,output
+
+    def test_f1051_riscv_low_addends_and_warning_policy(self):
+        for bits in [32,64]:
+            for store in [False,True]:
+                for addend in [-8,0,8]:
+                    expr='hi_label'+('+' if addend>=0 else '')+str(addend)
+                    opcode='sw a1,0(a0)' if store else 'addi a0,a0,0'
+                    kind='R_RISCV_PCREL_LO12_S' if store else 'R_RISCV_PCREL_LO12_I'
+                    source=('.option norelax\n.option norvc\n.text\n.globl _start\n_start:\nhi_label: auipc a0,0\n'
+                            '.reloc hi_label,R_RISCV_PCREL_HI20,sym\nlo_label: '+opcode+'\n.reloc lo_label,'+kind+','+expr+
+                            '\nret\n.data\nsym:.quad 1,2,3\n')
+                    obj=self.obj('riscv-low',source,'riscv'+str(bits)+'-linux-gnu')
+                    for flavor in ['bald','ld.lld']:
+                        flags=['--no-relax']
+                        result,path=self.link(flavor,[obj],flags,warm=True)
+                        reference,other=self.riscv_reference(flavor,obj,bits,flags)
+                        if flavor=='ld.lld' and addend:
+                            self.assertNotEqual(result.returncode,0,result.stderr)
+                            self.assertNotEqual(reference.returncode,0,reference.stderr)
+                            self.assertIn(b'warning:',result.stderr)
+                            self.assertIn(b'warning:',reference.stderr)
+                            continue
+                        self.assertEqual(result.returncode,0,result.stderr)
+                        image=elf(path)
+                        self.assertEqual(self.riscv_pair(image,store),image['sections']['.data'][0][3]+addend)
+                        self.assertEqual(reference.returncode,0,reference.stderr)
+                        ref=elf(other)
+                        self.assertEqual(self.riscv_pair(ref,store),ref['sections']['.data'][0][3]+addend)
+        # LLD's S+A can name a different high part. Its warning ignores A
+        # in the target address, but computes its PC base from S; the
+        # resulting low displacement therefore includes A once.
+        obj=self.obj('low-anchor', '.option norelax\n.option norvc\n.text\n.globl _start\n'
+                     '_start: anchor: nop\nnop\nhi_label: auipc a0,%pcrel_hi(sym)\n'
+                     'lo_label: addi a0,a0,0\n.reloc lo_label,R_RISCV_PCREL_LO12_I,anchor+8\nret\n.data\nsym:.quad 1\n', 'riscv64-linux-gnu')
+        for flags in [[],['--fatal-warnings'],['--fatal-warnings','-w']]:
+            result,path=self.link('ld.lld',[obj],flags,warm=True)
+            reference,other=self.riscv_reference('ld.lld',obj,64,flags)
+            self.assertEqual(result.returncode==0,reference.returncode==0,(result.stderr,reference.stderr))
+            self.assertEqual(result.returncode==0,'--fatal-warnings' not in flags or '-w' in flags)
+            self.assertEqual(b'non-zero addend' in result.stderr,'-w' not in flags,result.stderr)
+            if result.returncode==0:
+                image=elf(path);ref=elf(other)
+                # Two leading nops shift the pair by eight bytes.
+                for data in [image,ref]:
+                    h,code=data['sections']['.text']
+                    copy=dict(data);copy['sections']=dict(data['sections'])
+                    row=list(h);row[3]+=8
+                    copy['sections']['.text']=(row,code[8:])
+                    self.assertEqual(self.riscv_pair(copy),data['sections']['.data'][0][3]+8)
+                retained,_=self.link('ld.lld',[obj],flags,warm=True)
+                self.assertEqual(retained.returncode,0,retained.stderr)
+                self.assertEqual(b'warning:' in retained.stderr,'-w' not in flags,retained.stderr)
+
+    def test_f1052_riscv_got_high_addends_include_paired_low(self):
+        for bits in [32,64]:
+            for kind,width,tls in [('R_RISCV_GOT_HI20',1,False),('R_RISCV_TLS_GOT_HI20',1,True),('R_RISCV_TLS_GD_HI20',2,True)]:
+                for addend in [-8,0,8]:
+                    expr='sym'+('+' if addend>=0 else '')+str(addend)
+                    source=('.option norelax\n.option norvc\n.text\n.globl _start\n_start:\nhi_label: auipc a0,0\n'
+                            '.reloc hi_label,'+kind+','+expr+'\nlo_label: '+('lw' if bits==32 else 'ld')+
+                            ' a0,0(a0)\n.reloc lo_label,R_RISCV_PCREL_LO12_I,hi_label\nret\n'+
+                            ('.section .tdata,"awT",@progbits' if tls else '.data')+'\nsym:.quad 1,2,3\n')
+                    obj=self.obj('riscv-high',source,'riscv'+str(bits)+'-linux-gnu')
+                    for flavor in ['bald','ld.lld']:
+                        flags=['--no-relax']
+                        result,path=self.link(flavor,[obj],flags,warm=True)
+                        reference,other=self.riscv_reference(flavor,obj,bits,flags)
+                        if flavor=='bald' and addend and kind=='R_RISCV_GOT_HI20':
+                            self.assertNotEqual(result.returncode,0,(bits,kind,addend,result.stderr))
+                            self.assertIn(b'dangerous relocation',result.stderr)
+                            self.assertNotEqual(reference.returncode,0,reference.stderr)
+                            self.assertIn(b'dangerous relocation',reference.stderr)
+                            continue
+                        self.assertEqual(result.returncode,0,result.stderr)
+                        self.assertEqual(reference.returncode,0,reference.stderr)
+                        for output in [path,other]:
+                            image=elf(output);got,data=image['sections']['.got']
+                            slot=got[3]+len(data)-width*(bits//8)
+                            self.assertEqual(self.riscv_pair(image),slot+(addend if flavor=='ld.lld' else 0),(bits,kind,addend,flavor))
+                        fresh,cold=self.link(flavor,[obj],[*flags,'--incremental'],output='riscv-fresh')
+                        self.assertEqual(fresh.returncode,0,fresh.stderr)
+                        self.assertEqual(path.read_bytes(),cold.read_bytes())
+
+    def test_f1053_aarch64_got_load_addends_follow_the_selected_dialect(self):
+        for big in [False,True]:
+            for addend in [0,8,-8,4096]:
+                expression='sym'+str(addend) if addend<0 else 'sym+'+str(addend)
+                source=('.text\n.globl _start\n_start: adrp x0,:got:'+expression+
+                        '\nldr x0,[x0,:got_lo12:'+expression+']\nldr x1,:got:'+expression+
+                        '\nret\n.data\n.p2align 3\nsym:.quad 0,1\n')
+                obj=self.obj('got-addend',source,'aarch64_be-linux-gnu' if big else 'aarch64-linux-gnu')
+                for flavor in ['bald','ld.lld']:
+                    for relax in [[],['--no-relax']]:
+                        flags=['-static',*relax]
+                        result,path=self.link(flavor,[obj],flags)
+                        self.assertEqual(result.returncode,0,result.stderr)
+                        image=elf(path)
+                        text,code=image['sections']['.text']
+                        got,data=image['sections']['.got']
+                        slots=[got[3]+offset for offset in range(0,len(data),8)
+                               if struct.unpack_from(image['endian']+'Q',data,offset)[0]==image['sections']['.data'][0][3]]
+                        self.assertEqual(len(slots),1)
+                        addresses,relaxed=got_addresses(image)
+                        expected=slots[0]+(addend if flavor=='ld.lld' else 0)
+                        self.assertEqual(addresses,[image['sections']['.data'][0][3] if relaxed else expected,expected])
+                        if flavor=='ld.lld':
+                            reference,other=self.link(flavor,[obj],flags,reference=True,output='reference')
+                        else:
+                            other=self.root/'gnu-reference'
+                            reference=self.tool(['aarch64-linux-gnu-ld',*(['-EB'] if big else []),*flags,obj,'-o',other])
+                        self.assertEqual(reference.returncode,0,reference.stderr)
+                        # Different default VMAs/GOT headers are expected; the same
+                        # dialect-relative slot selection is independently decoded.
+                        ref=elf(other);th,code=ref['sections']['.text'];gh,words=ref['sections']['.got']
+                        slot=next(gh[3]+offset for offset in range(0,len(words),8)
+                                  if struct.unpack_from(ref['endian']+'Q',words,offset)[0]==ref['sections']['.data'][0][3])
+                        addresses,relaxed=got_addresses(ref)
+                        expected=slot+(addend if flavor=='ld.lld' else 0)
+                        self.assertEqual(addresses,[ref['sections']['.data'][0][3] if relaxed else expected,expected])
+
+    def test_f1058_malformed_fde_patch_declines_without_mutating_the_output(self):
+        main=self.obj('main','extern int g(int); void _start(void){g(1);}',
+                      flags=['-x','c','-O1','-fno-pie'])
+        obj=self.obj('changed','int g(int x){return x*2;} int h(int x){return x+1;}',
+                     flags=['-x','c','-O1','-fno-pie'])
+        original=obj.read_bytes()
+        section=elf(obj)['sections']['.eh_frame'][0]
+        begin,stop=section[4],section[4]+section[5]
+        records=[]
+        at=begin
+        while at+8<=stop:
+            length,identity=struct.unpack_from('<II',original,at)
+            if not length: break
+            if identity: records.append(at)
+            at+=length+4
+        self.assertGreaterEqual(len(records),2)
+        for flavor in ['bald','ld.lld']:
+            for length in [1,3,4,7,8,11]:
+                obj.write_bytes(original)
+                first,path=self.link(flavor,[main,obj],warm=True)
+                self.assertEqual(first.returncode,0,first.stderr)
+                frozen=path.read_bytes()
+                corrupt=bytearray(original)
+                struct.pack_into('<I',corrupt,records[-1],length)
+                obj.write_bytes(corrupt)
+                retained,_=self.link(flavor,[main,obj],warm=True)
+                self.assertNotEqual(retained.returncode,101,retained.stderr)
+                self.assertNotIn(b'panicked at',retained.stderr)
+                fresh,cold=self.link(flavor,[main,obj],['--incremental'],output='fresh-malformed')
+                self.assertEqual(retained.returncode,fresh.returncode,(flavor,length,retained.stderr,fresh.stderr))
+                if fresh.returncode:
+                    if path.exists(): self.assertEqual(path.read_bytes(),frozen)
+                    self.assertIn(b'eh_frame',fresh.stderr)
+                else:
+                    # A short range that the full GNU reader tolerates must
+                    # still decline the stricter re-place proof, then agree
+                    # with the full writer instead of copying past a record.
+                    self.assertIn(b're-place declined:',retained.stderr)
+                    self.assertEqual(path.read_bytes(),cold.read_bytes())
+                reference,_=self.link(flavor,[main,obj],['--eh-frame-hdr'],reference=True)
+                if flavor=='ld.lld': self.assertEqual(reference.returncode==0,length==11,(length,reference.stderr))
+                else: self.assertIn(b'eh_frame',reference.stderr)
+                obj.write_bytes(original)
+                recovered,_=self.link(flavor,[main,obj],warm=True)
+                self.assertEqual(recovered.returncode,0,recovered.stderr)
+                clean,cold=self.link(flavor,[main,obj],['--incremental'],output='recovered-fresh')
+                self.assertEqual(clean.returncode,0,clean.stderr)
+                self.assertEqual(path.read_bytes(),cold.read_bytes())
+
+
+if __name__=='__main__':
+    unittest.main()

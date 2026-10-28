@@ -2,13 +2,14 @@ use anyhow::{Context, Result};
 use bald_address_domains::Lma;
 use bald_arithmetic::align_up_pow2 as align_up;
 use bald_elf_types::SHF_ALLOC;
+use bald_error::invalid_invocation as invalid;
 use bald_layout_bin_script::output_alignment;
 use bald_layout_merge_types::{OutputSection, OutputSectionId};
 use bald_layout_placement::Placement;
 use bald_layout_script_body_index::BodyAssignment;
 use bald_layout_script_defaults::provide;
 use bald_layout_script_order::events::events;
-use bald_layout_script_output::{is_tbss, pass};
+use bald_layout_script_output::{is_tbss, pass, place_absorbed};
 use bald_layout_script_regions::{RegionChecks, insert_dot, needs_insert_placement, needs_region};
 use bald_layout_script_state::{
     EmptySections, Event, LayoutEnv, PassInputs, PassResult, Replayed, declared_region,
@@ -656,12 +657,10 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
             )?
         };
         if let Some(message) = eval_error {
-            return Err(bald_error::invalid_invocation(format!(
-                "linker script: {message}"
-            )));
+            return Err(invalid(format!("linker script: {message}")));
         }
         if let Some((_, from, to)) = output.moved_back {
-            return Err(bald_error::invalid_invocation(format!(
+            return Err(invalid(format!(
                 "linker script: {}: `.` moved backwards, from {from:#x} to {to:#x}",
                 String::from_utf8_lossy(&self.outsecs[section].name)
             )));
@@ -730,13 +729,12 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
             .and_then(Command::output);
         let (address, size) = (self.outsecs[section].addr, self.outsecs[section].size);
         if !is_tbss(&self.outsecs[section]) && address.checked_add(size).is_none() {
-            return Err(bald_error::invalid_invocation(format!(
+            return Err(invalid(format!(
                 "linker script: cannot move location counter backwards: section `{}' at \
                  {address:#x} of size {size:#x} runs past the end of the address space",
                 String::from_utf8_lossy(&self.outsecs[section].name)
             )));
         }
-        let nobits = self.outsecs[section].is_nobits();
         let allocated = self.outsecs[section].flags & SHF_ALLOC != 0;
         let overlay_group = output.and_then(|output| output.overlay);
         let in_overlay = overlay_group.is_some() && overlay_group == self.overlay.group;
@@ -774,9 +772,11 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
         {
             lma = self.regions[index].cursor + padding;
         }
-        self.outsecs[section].lma = Lma::new(
-            (self.load_lmas.as_mut()).map_or(lma, |groups| groups.place(section, address, lma)),
-        );
+        self.outsecs[section].lma = Lma::new(if self.inputs.lld && self.inputs.layout.headerless {
+            address
+        } else {
+            (self.load_lmas.as_mut()).map_or(lma, |groups| groups.place(section, address, lma))
+        });
         if !script.lld
             && allocated
             && self.plan(section).is_some_and(|plan| {
@@ -802,6 +802,7 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
             return Ok(());
         }
         if self.inputs.layout.headerless
+            && !self.inputs.lld
             && (output.is_some_and(|output| output.noload || output.nonalloc)
                 || self.inputs.empty_backend_orphan(&self.outsecs[section]))
         {
@@ -824,7 +825,7 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
         }
         if let Some(index) = lma_region
             && size != 0
-            && (!nobits || self.inputs.lld)
+            && (!self.outsecs[section].is_nobits() || self.inputs.lld)
         {
             self.regions[index].cursor = lma.saturating_add(size);
             self.region_checks
@@ -952,7 +953,6 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
                 self.symbol_sections.insert(name, owner.clone());
             }
         }
-        let absorbed = std::mem::take(&mut self.absorbed);
         let mut replayed = Replayed::collect(
             self.replay,
             self.outsecs,
@@ -967,7 +967,7 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
             &self.loads.assigned,
             (self.data_segment.get(), self.relro_end.get()),
         )?;
-        bald_layout_script_output::place_absorbed(self.outsecs, absorbed);
+        place_absorbed(self.outsecs, std::mem::take(&mut self.absorbed));
         self.empty.memory_cursor = Some(self.dot);
         replayed.empty = self.empty;
         Ok(PassResult {

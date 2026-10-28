@@ -43,6 +43,22 @@ fn cdecl(name: &[u8], x64: bool) -> Option<Vec<u8>> {
 }
 
 impl Fixups {
+    /// Report the discovered aliases using the driver's GNU/LLD vocabulary.
+    pub fn append_warnings(&self, enabled: bool, lld_link: bool, warnings: &mut Vec<String>) {
+        if enabled && !self.made.is_empty() {
+            for (name, target) in &self.made {
+                let resolving = if lld_link { "Resolving" } else { "resolving" };
+                warnings.push(format!("{resolving} {name} by linking to {target}"));
+            }
+            if !lld_link {
+                warnings.push(
+                    "use --enable-stdcall-fixup to disable these warnings, \
+                 --disable-stdcall-fixup to disable these fixups"
+                        .to_owned(),
+                );
+            }
+        }
+    }
     /// The `/alternatename:` directives for undefined symbols a fixup newly
     /// resolves, or `None` when there is none.
     pub fn discover<'a>(
@@ -154,6 +170,7 @@ impl Fixups {
                 cdecl(name, self.x64)
             };
             let target = match plain {
+                Some(plain) if plain == name => None,
                 Some(plain) => (defined.binary_search(&plain.as_slice()).is_ok()
                     || self.dll_cdecl.contains(&plain)
                     || self.undecorated_only

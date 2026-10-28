@@ -89,6 +89,7 @@ pub struct ScanPrepareOptions<'a> {
 
 #[derive(Clone, Copy)]
 pub struct ScanOptions<'a> {
+    pub noinhibit_exec: bool,
     pub arch: Arch,
     pub pie: bool,
     pub pack_relative_relocs: bool,
@@ -735,11 +736,13 @@ pub fn scan_pre(
     // deterministic slot assignment. Indexed collect + serial unwrap preserves
     // diagnostic order; see `par_collect_ok`.
     let scan_context = ScanContext {
+        diagnostics: opts.prepare.diagnostics,
         arch: opts.arch,
         lld: opts.prepare.lld_exports,
         inputs: ScanInputs {
             files,
             common: ScanCommonInputs {
+                report_errors: opts.prepare.diagnostics.filter(|_| opts.noinhibit_exec),
                 resolution,
                 section_flags: sec_flags,
                 global_flags: &gflags,

@@ -21,8 +21,7 @@ pub(super) struct DynamicSectionPlan<'a> {
     pub relr_ok: bool,
     pub relr_hint: u64,
     pub has_dsos: bool,
-    /// A library's own `.interp` input sections (glibc's libc.so.6 runs as a
-    /// program).
+    /// Library `.interp` inputs, such as the executable glibc libc.so.6.
     pub interp_inputs: bool,
 }
 
@@ -111,11 +110,11 @@ pub(super) fn configure_dynamic_sections(
         + irelative_count
         + plan.counts.symbolic;
 
-    let relocations = configure_dynamic_relocations(
+    let mut relocations = configure_dynamic_relocations(
         outsecs,
         DynamicRelocationPlan {
             count: dynamic_reloc_count,
-            relr_size: use_relr.then_some(plan.relr_hint),
+            relr_size: (use_relr && opts.lld).then_some(plan.relr_hint),
             arch: opts.arch,
             android_relr_tags: opts.android_relr_tags,
             android_packed_relocs: opts.android_packed_relocs,
@@ -139,6 +138,19 @@ pub(super) fn configure_dynamic_sections(
             arm_got: opts.arch.is_arm() && !opts.lld,
         },
     );
+    // Adjacent RELA tables let glibc defer IRELATIVE after JUMP_SLOT; GNU puts RELR next.
+    if use_relr && !opts.lld {
+        relocations.relative = configure_relative_relocations(
+            outsecs,
+            DynamicRelocationPlan {
+                count: 0,
+                relr_size: Some(plan.relr_hint),
+                arch: opts.arch,
+                android_relr_tags: opts.android_relr_tags,
+                android_packed_relocs: false,
+            },
+        );
+    }
     let reserved_got_plt = if plt.sections.is_none()
         && (resolution.lookup(b"_GLOBAL_OFFSET_TABLE_").is_some()
             || plan.script.is_some() && !got.entries.is_empty())
@@ -376,7 +388,15 @@ fn configure_dynamic_relocations(
     } else {
         None
     };
-    let relative = if let Some(relr_size) = plan.relr_size {
+    let relative = configure_relative_relocations(outsecs, plan);
+    RelocationSections { dynamic, relative }
+}
+
+fn configure_relative_relocations(
+    outsecs: &mut OutSecs,
+    plan: DynamicRelocationPlan,
+) -> Option<OutputSectionId> {
+    if let Some(relr_size) = plan.relr_size {
         let index = outsecs.get_sec(
             b".relr.dyn",
             SHF_ALLOC,
@@ -393,6 +413,5 @@ fn configure_dynamic_relocations(
         Some(index)
     } else {
         None
-    };
-    RelocationSections { dynamic, relative }
+    }
 }

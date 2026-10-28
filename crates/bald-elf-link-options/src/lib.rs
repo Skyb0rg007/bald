@@ -66,7 +66,6 @@ pub fn apply_dynamic_relocs(args: &LinkArgs<'_, '_>, arch: Arch) -> bool {
             Arch::Riscv64 | Arch::Riscv64Be | Arch::Sparc64
         ))
 }
-
 /// PT_INTERP: an explicit path, no path after `--no-dynamic-linker`, or the
 /// target's glibc loader inferred as GCC does, rather than GNU ld's defaults.
 fn dynamic_linker<'a>(args: &'a LinkArgs<'_, '_>, arch: Arch, e_flags: u32) -> &'a str {
@@ -530,7 +529,7 @@ pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
         )
     });
     let image = ImageOptions {
-        noinhibit_exec: args.elf.linking.undef_action == bald_args_elf::UndefAction::ReportOnly,
+        noinhibit_exec: args.elf.linking.noinhibit_exec,
         entry: args.common.entry_name(),
         thumb_entry: args.common.thumb_entry,
         // GNU warns only for requested entries: -e in shared links, or the
@@ -581,7 +580,9 @@ pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
             && gnu_stack.is_none_or(|stack| stack.header))
         .then(|| args.elf.linking.z_flags.stack_size.unwrap_or(0)),
         shared: args.elf.output_kind.is_shared(),
-        incremental: args.elf.linking.incremental && !args.elf.output_kind.is_relocatable(),
+        incremental: args.elf.linking.incremental
+            && !args.elf.output_kind.is_relocatable()
+            && args.elf.optimization.oformat.is_none(),
         relocatable: args.elf.output_kind.is_relocatable(),
         image_base: args.common.image_base,
         check_sections: args.elf.optimization.check_sections,
@@ -806,20 +807,6 @@ fn validate_merge_strings(files: &[FileRef<'_>]) -> Result<()> {
         }
     }
     Ok(())
-}
-
-#[cfg(test)]
-mod tests {
-    use bald_script_targets::select_format as script_target;
-
-    #[test]
-    fn three_name_output_format_picks_by_endianness() {
-        let arm64 = "elf64-littleaarch64,elf64-bigaarch64,elf64-littleaarch64";
-        assert_eq!(script_target("default,big,little", None), "default");
-        assert_eq!(script_target(arm64, Some(true)), "elf64-bigaarch64");
-        assert_eq!(script_target(arm64, Some(false)), "elf64-littleaarch64");
-        assert_eq!(script_target("elf64-x86-64", None), "elf64-x86-64");
-    }
 }
 
 #[cfg(test)]

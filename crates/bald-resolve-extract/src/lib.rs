@@ -9,6 +9,8 @@ pub struct Selection {
     pub live: Vec<bool>,
     pub order: Vec<usize>,
     pub load_order: Option<Vec<u32>>,
+    /// Sparse backward-load positions; forward members join at their archive.
+    pub load_at: Vec<(usize, usize)>,
 }
 /// The names extraction starts from besides the inputs' own references.
 #[derive(Clone, Copy, Default)]

@@ -699,7 +699,14 @@ pub fn gc_finish<'link>(
     // Disabling implicit marker edges does not disable explicit -u roots.
     let start_stop =
         (!start_stop_gc || !undefined.is_empty() || !resolution.start_stop_defined.is_empty())
-            .then(|| StartStop::with_script(files, resolution, if lld { None } else { script }));
+            .then(|| {
+                StartStop::with_policy(
+                    files,
+                    resolution,
+                    if lld { None } else { script },
+                    !lld && !start_stop_gc,
+                )
+            });
     let start_stop = start_stop.filter(|markers| !markers.is_empty());
     let mut late_roots: Vec<InputSectionId> = if keep_exported {
         exported_section_roots(files, resolution, version_script)

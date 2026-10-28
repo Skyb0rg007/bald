@@ -26,14 +26,35 @@ class Output(Audit):
             f'.section {section},"ax"\n{name}: ret\n' for section, name in [
                 ('.text.sorted.03', 's3'), ('.text.hot.f', 'hot'), ('.text.unlikely.f', 'cold'),
                 ('.text.exit.f', 'exitfn'), ('.text.sorted.01', 's1'), ('.text.startup.f', 'startup'),
-                ('.text.a_unlikely', 'cold2'), ('.text.z', 'z')]))
+                ('.text.a_unlikely', 'cold2'), ('.text.z', 'z'), ('.text.hotdog','hotdog'), ('.text.exitish','exitish'), ('.text.startupish','startupish'), ('.text.hot.f_unlikely','hotcold'), ('.text.startup.f_unlikely','startupcold'), ('.text.sorted.01_unlikely','sortedcold')]))
         for flags in [[], ['--sort-section=name'], ['--sort-section=alignment']]:
             orders = []
             for reference in [True, False]:
                 p = self.linked('bald', [obj], flags, reference)
                 syms = Elf(p).symbols()
-                orders.append(sorted(['_start', 's3', 'hot', 'cold', 'exitfn', 's1', 'startup', 'cold2', 'z'], key=lambda n: syms[n][0]))
+                orders.append(sorted(['_start', 's3', 'hot', 'cold', 'exitfn', 's1', 'startup', 'cold2', 'z', 'hotdog', 'exitish', 'startupish', 'hotcold', 'startupcold', 'sortedcold'], key=lambda n: syms[n][0]))
             self.assertEqual(orders[0], orders[1], (flags, orders))
+
+    def test_f1101_f1107_assignments_keep_default_text_groups(self):
+        for count in [0, 8200]:
+            obj = self.obj('defsym-groups', '.globl _start\n.text\n_start: ret\n' + ''.join(
+                f'.section .text.regular{i},"ax"\ng{i}: ret\n' for i in range(count)) +
+                '.section .text.hot.fn,"ax"\nhot: ret\n.section .text.unlikely.fn,"ax"\ncold: ret\n')
+            for expression in ['.+1', '_start+1', 'ALIGN(16)']:
+                flags = ['--defsym=x='+expression]
+                orders=[]
+                for reference in [True, False]:
+                    image = Elf(self.linked('bald', [obj], flags, reference))
+                    symbols=image.symbols()
+                    orders.append(sorted(['_start','hot','cold'],key=lambda name:symbols[name][0]))
+                self.assertEqual(orders[0],orders[1],(count,expression,orders))
+            layout=self.root/'layout.ld'
+            layout.write_text('SECTIONS { .text 0x1000 : { *(.text*) } }')
+            orders=[]
+            for reference in [True, False]:
+                image=Elf(self.linked('bald',[obj],['-T',layout,'--defsym=x=.+1'],reference))
+                symbols=image.symbols();orders.append(sorted(['_start','hot','cold'],key=lambda name:symbols[name][0]))
+            self.assertEqual(orders[0],orders[1],(count,'explicit script',orders))
 
     def test_f1107_parallel_chunks_preserve_group_order(self):
         obj = self.obj('parallel-groups', '.globl _start\n.text\n_start: ret\n' + ''.join(
@@ -44,6 +65,36 @@ class Output(Audit):
         self.assertLess(syms['hot'][0], syms['_start'][0])
         self.assertLess(syms['_start'][0], syms['g0'][0])
         self.assertLess(syms['g0'][0], syms['g8199'][0])
+
+    def test_f1107_grouped_text_keeps_large_unwind_table_searchable(self):
+        (self.root/'ld').symlink_to(self.binary)
+        source = self.root/'unwind.cc'
+        source.write_text('' + ''.join(
+            f'__attribute__((noinline,{"cold" if i%2 else "hot"})) int fn{i}(int x){{if(x)throw x;return {i};}}\n' for i in range(4200)) +
+            'int main(){try{return fn4199(7);}catch(int value){return value;}}\n')
+        self.checked(['g++', '-O1', '-ffunction-sections', '-fno-inline', '-c', source, '-o', 'unwind.o'])
+        self.checked(['g++', '-B'+str(self.root)+'/', '-Wl,--threads=1,--no-fork', self.root/'unwind.o', '-o', 'unwind'])
+        output = self.root/'unwind'
+        self.assertEqual(self.tool([output]).returncode, 7)
+        image = Elf(output); section = image.sections['.eh_frame_hdr']; table = image.section_bytes(section)
+        self.assertEqual(table[:4], bytes([1,0x1b,3,0x3b]))
+        count = struct.unpack_from('<I', table, 8)[0]
+        self.assertGreater(count, 4200)
+        keys = [section[3]+struct.unpack_from('<i', table, 12+8*i)[0] for i in range(count)]
+        self.assertEqual(keys, sorted(keys))
+        self.checked(['g++', '-B'+str(self.root)+'/', '-Wl,--threads=2,--no-fork', self.root/'unwind.o', '-o', 'unwind-parallel'])
+        parallel = Elf(self.root/'unwind-parallel')
+        for name in ['.eh_frame', '.eh_frame_hdr']:
+            self.assertEqual(image.section_bytes(image.sections[name]), parallel.section_bytes(parallel.sections[name]))
+        expected = None
+        for warm, destination in [(False, 'fresh/unwind'), (True, 'retained-unwind'), (True, 'retained-unwind')]:
+            command = ['g++', '-B'+str(self.root)+'/', '-Wl,--threads=1,--no-fork,--incremental', self.root/'unwind.o', '-o', destination]
+            result = self.tool(command, cache=warm)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            retained = self.root/destination
+            self.assertEqual(self.tool([retained]).returncode, 7)
+            if expected is None: expected = retained.read_bytes()
+            self.assertEqual(retained.read_bytes(), expected)
 
     def test_f1108_default_script_orphan_policy(self):
         obj = self.obj('orphan', '.globl _start\n_start: ret\n.section .orph,"a"\n.byte 1\n.section .nonalloc,""\n.byte 2\n')

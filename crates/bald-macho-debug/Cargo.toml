@@ -8,6 +8,8 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-env = { path = "../bald-env" }
+bald-ar = { path = "../bald-ar" }
 bald-input-file-name = { path = "../bald-input-file-name" }
 anyhow.workspace = true
 bald-macho-commands = { path = "../bald-macho-commands" }

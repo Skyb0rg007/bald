@@ -691,11 +691,12 @@ pub fn metadata_name(name: &[u8]) -> bool {
             b".riscv.attributes" | b".ARM.attributes" | b".gnu.attributes"
         )
 }
-
-/// LLD applies SUBALIGN to output headers; GNU preserves natural alignment.
+/// GNU keeps natural alignment unless SUBALIGN raises it; LLD replaces it.
 #[inline]
 pub fn header_align(natural: u64, subalign: Option<u64>, lld: bool) -> u64 {
-    subalign.filter(|_| lld).unwrap_or(natural).max(1)
+    subalign
+        .unwrap_or(natural)
+        .max(if lld { 1 } else { natural.max(1) })
 }
 
 /// Attributes become allocated when script commands add actual storage.

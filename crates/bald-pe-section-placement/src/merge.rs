@@ -28,7 +28,13 @@ pub(super) fn apply<'a>(
             ] {
                 rules.entry(from).or_insert(b".rdata");
             }
-            rules.entry(b".bss").or_insert(b".data");
+            let previous = *rules.entry(b".bss").or_insert(b".data");
+            if previous != b".data" {
+                plan.warnings.push(format!(
+                    ".bss=.data: already merged into {}",
+                    String::from_utf8_lossy(previous)
+                ));
+            }
             if defaults == DefaultMerges::MinGw {
                 for from in [b".ctors".as_slice(), b".dtors", b".CRT"] {
                     rules.entry(from).or_insert(b".rdata");

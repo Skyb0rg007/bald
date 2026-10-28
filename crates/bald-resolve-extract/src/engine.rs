@@ -68,6 +68,7 @@ pub(super) fn select_live_inputs<'link, T: ExtractionInput<'link>>(
             live,
             order: Vec::new(),
             load_order: None,
+            load_at: Vec::new(),
         });
     }
     let Roots {
@@ -82,12 +83,7 @@ pub(super) fn select_live_inputs<'link, T: ExtractionInput<'link>>(
         skip_backward,
         skip_backward_from_dsos,
     } = roots;
-    let mut wrap_rename = bald_resolve_types::build_wrap_rename(storage, wrap);
-    if ld_lld {
-        for name in wrap {
-            wrap_rename.remove(name.as_bytes());
-        }
-    }
+    let wrap_rename = bald_resolve_types::build_wrap_rename(storage, wrap);
     let rename = |name: &[u8]| wrap_rename.get(name).copied();
     let mut wrap_queries = Vec::new();
     if ld_lld && !wrap.is_empty() {
@@ -344,6 +340,7 @@ pub(super) fn select_live_inputs<'link, T: ExtractionInput<'link>>(
     };
     let direct_gnu = !ld_lld
         && (load_order
+            || !forced.is_empty()
             || lazy.is_partitioned()
                 && EXTRACTION.ordered_gnu(
                     live.iter().filter(|&&is_live| !is_live).count(),
@@ -360,11 +357,11 @@ pub(super) fn select_live_inputs<'link, T: ExtractionInput<'link>>(
     if ld_lld && load_order {
         chosen.lld_frontiers = Some((0..files.len()).collect());
     }
+    // Replay nonmonotone/backward LLD loads; forward closures already follow read order.
+    chosen.restart_on_conflict |= chosen.lld_watch;
     let selected = extract(&link, &lazy, live, &mut chosen, why.as_deref_mut())?;
-    // lld extracts in its own order, whatever GNU ld's scan would: depth
-    // first, as it reads the inputs. That differs from the breadth-first
-    // drain only where several members, or a later input, define a name the
-    // drain extracted a member for: drain again in lld's order then.
+    // LLD resolves depth first in read order. Replay where the breadth-first
+    // drain chose different providers from member or later-input definitions.
     if ld_lld && chosen.lld_conflict() {
         lazy.reset_states();
         if let Some(records) = why.as_deref_mut() {
@@ -598,6 +595,7 @@ where
                 live: worklist.live,
                 load_order,
                 order: worklist.order,
+                load_at: std::mem::take(&mut chosen.load_at),
             });
         }
     }

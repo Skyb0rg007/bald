@@ -365,7 +365,6 @@ fn build_mach_header(
         cpusubtype: header.cpusubtype
             | if header.mode.is_dynamic_executable()
                 && header.arch == Arch::X86_64
-                && header.cpusubtype & 0x00ff_ffff == bald_macho_types::CPU_SUBTYPE_X86_64_ALL
                 && header.platform_version.0 == 1
                 && header.platform_version.1 >= 0x000a_0500
             {

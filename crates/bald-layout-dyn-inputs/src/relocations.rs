@@ -295,3 +295,42 @@ pub fn count_got_relative_relocations(
         })
         .count() as u64
 }
+
+/// Recount LLD's inspection image after it discards forbidden text relocations.
+#[expect(clippy::too_many_arguments)]
+pub fn without_textrel(
+    files: &[FileRef],
+    resolution: &Resolution,
+    dynamic_present: bool,
+    preemptible: &GlobalSet,
+    global_flags: &[u8],
+    abs64_sites: &mut [Vec<SectionRelocationId>],
+    pic: bool,
+    relr_word: Option<u64>,
+    placed: (&[OutputSection], &[&mut [Placement]]),
+    arch: bald_elf_types::Arch,
+    deletions: &Deletions,
+    scripted: bool,
+) -> Result<DynamicRelocCounts> {
+    for (file, sites) in files.iter().zip(abs64_sites.iter_mut()) {
+        sites.retain(|site| file.sections[site.section().index()].sh_flags & SHF_WRITE != 0);
+    }
+    let count = if scripted {
+        count_abs64_dynamic_relocations::<true>
+    } else {
+        count_abs64_dynamic_relocations::<false>
+    };
+    count(
+        files,
+        resolution,
+        dynamic_present,
+        preemptible,
+        global_flags,
+        abs64_sites,
+        pic,
+        relr_word,
+        placed,
+        (arch, true),
+        deletions,
+    )
+}

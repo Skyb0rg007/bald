@@ -11,13 +11,11 @@
 //! breadth-first drain extracted both and reported them colliding. An
 //! input that defines a name after its first provider defines it from when
 //! lld reads it, for a reference a member extracted later makes too.
-
 use anyhow::Result;
-use bald_resolve_extract_waiting::Waiting;
-
 use bald_resolve_extract_chosen::{Chosen, MemberSymbols};
 use bald_resolve_extract_queue::{Cause, QueueEntry};
 use bald_resolve_extract_types::WhyReferrer;
+use bald_resolve_extract_waiting::Waiting;
 use bald_resolve_lazy_table::{LazyTable, raise_definition_state};
 
 use crate::{ReadDefinition, serial_step};
@@ -126,6 +124,14 @@ where
         };
         if let Some(frontiers) = &mut chosen.lld_frontiers {
             frontiers[member] = now;
+        }
+        let at = if now < live.len() {
+            lazy.order().archive_start(now)
+        } else {
+            now
+        };
+        if at > lazy.order().archive_start(member) {
+            chosen.load_at.push((member, at));
         }
         // The member's references, in symbol order, come first.
         let first = stack.len();

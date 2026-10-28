@@ -144,11 +144,17 @@ pub fn apply_site<const BE: bool>(
     let got_slot = match rtype {
         // The scan keeps no slot for a target it relaxed every pair of.
         R_AARCH64_ADR_GOT_PAGE | R_AARCH64_LD64_GOT_LO12_NC | R_AARCH64_LD64_GOTPAGE_LO15 => {
+            if !layout.lld && rtype != R_AARCH64_LD64_GOTPAGE_LO15 {
+                addend = 0;
+            }
             let target = got_target(obj, resolution, target_id)?;
             let offset = layout.got.offsets.get(&GotEntry::Addr(target));
             offset.map(|offset| layout.got_addr + offset)
         }
         R_AARCH64_GOT_LD_PREL19 | R_AARCH64_GOTPCREL32 => {
+            if !layout.lld && rtype == R_AARCH64_GOT_LD_PREL19 {
+                addend = 0;
+            }
             Some(layout.got_slot(obj, resolution, target_id, GotEntry::Addr)?)
         }
         R_AARCH64_TLSIE_MOVW_GOTTPREL_G1..=R_AARCH64_TLSIE_LD_GOTTPREL_PREL19 => {

@@ -11,6 +11,7 @@ pub struct Selection<'link> {
     pub live: Vec<bool>,
     pub order: Vec<usize>,
     pub load_order: Option<Vec<u32>>,
+    pub load_at: Vec<(usize, usize)>,
     pub why: Vec<WhyExtract<'link>>,
 }
 pub struct Plan {
@@ -31,7 +32,7 @@ impl Plan {
         }
         let session = Session::open_derived(cache, "elf-archives")?;
         let mut key = Key::default();
-        key.bytes(b"elf-archive-closure-v10");
+        key.bytes(b"elf-archive-closure-v11");
         key.word(args_identity(cache)?.args_hash());
         key.bytes(policy);
         // Root expressions, option files and shared libraries are inputs too.
@@ -64,13 +65,20 @@ impl Plan {
         count: usize,
     ) -> Option<Selection<'link>> {
         let bytes = self.session.probe_plan("archive-closure", self.key)?;
-        let (live, order, load_order, why) = storage
+        let record::Decoded {
+            live,
+            order,
+            load_order,
+            load_at,
+            why,
+        } = storage
             .with_arena(|arena| record::decode(&bytes, count, |symbol| arena.copy_slice(symbol)))?;
         self.session.accept_plan("archive-closure", self.key, bytes);
         Some(Selection {
             live,
             order,
             load_order,
+            load_at,
             why,
         })
     }
@@ -79,13 +87,16 @@ impl Plan {
         live: &[bool],
         order: &[usize],
         load_order: Option<&[u32]>,
+        load_at: &[(usize, usize)],
         why: &[WhyExtract<'_>],
         stats: bool,
     ) {
         // A retained plan was accepted as is; re-encoding it changes nothing.
         if self.session.recorded(self.key).is_none() {
-            self.session
-                .record(self.key, &record::encode(live, order, load_order, why));
+            self.session.record(
+                self.key,
+                &record::encode(live, order, load_order, load_at, why),
+            );
         }
         self.session.save();
         if stats {

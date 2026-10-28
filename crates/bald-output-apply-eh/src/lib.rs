@@ -318,7 +318,6 @@ struct FragContext<'a, 'b, 'link> {
     osec: &'a OutputSection,
     recording: bool,
 }
-#[derive(Default)]
 struct WrittenRun {
     fdes: Vec<(u64, u64)>,
     slots: Vec<(usize, FdeOutputSlot)>,
@@ -380,21 +379,16 @@ fn write_run<const BE: bool, const CLEAR_GAPS: bool, const REPLAY: bool>(
         recording,
     } = *context;
     let collect_fdes = REPLAY || layout.eh_hdr_sec.is_some();
-    let mut written = if CLEAR_GAPS || REPLAY {
-        // Reserve rows only for a header or replay; recorded slots are independent.
-        WrittenRun {
-            fdes: Vec::with_capacity(if collect_fdes { frags.len() } else { 0 }),
-            slots: if recording {
-                Vec::with_capacity(frags.len())
-            } else {
-                Vec::new()
-            },
-        }
-    } else {
-        WrittenRun::default()
+    let capacity = frags.len().min(layout.eh.fde_count);
+    let mut written = WrittenRun {
+        fdes: Vec::with_capacity(if collect_fdes { capacity } else { 0 }),
+        slots: if recording {
+            Vec::with_capacity(capacity)
+        } else {
+            Vec::new()
+        },
     };
     let mut previous_end = 0;
-
     // A section's records are consecutive: sort its relocations (rarely
     // needed) once for all of them.
     let mut section_relas: Option<(InputSectionId, SectionRelocations<'_>)> = None;
@@ -734,7 +728,6 @@ pub fn fde_locations<'link>(
     }
     Ok(())
 }
-
 pub fn write_eh_frame<'link>(
     cache_session: cache::CacheRecorder<'_>,
     preserve: bool,
@@ -770,17 +763,24 @@ pub fn write_eh_frame<'link>(
     let recording = cache::incremental_enabled(cache_session.read());
     let frags = &layout.eh.frags;
     let eh_out = &mut out[eh_start..eh_end];
-    // Ascending disjoint records permit parallel runs; irregular plans stay serial.
-    let disjoint = frags.windows(2).all(|pair| {
-        pair[0]
-            .out_off
-            .checked_add(u64::from(pair[0].len))
-            .is_some_and(|end| end <= pair[1].out_off)
-    }) && frags.last().is_none_or(|frag| {
-        frag.out_off
-            .checked_add(u64::from(frag.len))
-            .is_some_and(|end| end <= layout.eh.size)
-    });
+    // Records normally occupy ascending, disjoint output ranges. That lets
+    // fixed runs of records own disjoint slices of `.eh_frame`; anything
+    // else keeps the single serial run over the whole section.
+    // A fresh single-thread writer owns the whole zeroed section already.
+    // Keep its relocation cursor and FDE allocation across fragment chunks.
+    let partition = preserve || rayon::current_num_threads() > 1;
+    let disjoint = partition
+        && frags.windows(2).all(|pair| {
+            pair[0]
+                .out_off
+                .checked_add(u64::from(pair[0].len))
+                .is_some_and(|end| end <= pair[1].out_off)
+        })
+        && frags.last().is_none_or(|frag| {
+            frag.out_off
+                .checked_add(u64::from(frag.len))
+                .is_some_and(|end| end <= layout.eh.size)
+        });
     let compare_runs = preserve && disjoint;
     if preserve && !disjoint {
         // Irregular plans retain the original whole-region zero + serial writer.

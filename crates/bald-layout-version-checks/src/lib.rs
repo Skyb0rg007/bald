@@ -51,7 +51,17 @@ pub fn check(
     explicitly_versioned: &FxHashMap<bald_input_types::GlobalId, (Vec<u8>, bool)>,
     diagnostics: Option<&bald_args_diagnostics::Diagnostics>,
 ) -> anyhow::Result<()> {
-    let lazy: FxHashSet<_> = resolution.lazy_definitions.iter().copied().collect();
+    let lazy: FxHashSet<_> = resolution
+        .lazy_definitions
+        .iter()
+        .flat_map(|&name| {
+            let base = name
+                .windows(2)
+                .position(|bytes| bytes == b"@@")
+                .map(|at| &name[..at]);
+            std::iter::once(name).chain(base)
+        })
+        .collect();
     let has = |name: &[u8]| {
         resolution.lookup(name).is_some_and(|g| defined(g.def))
             || (script.lld && lazy.contains(name))
@@ -59,7 +69,7 @@ pub fn check(
     let plain = |name: &[u8]| {
         resolution.lookup_idx(name).is_some_and(|id| {
             defined(resolution.globals[id.index()].def) && !explicitly_versioned.contains_key(&id)
-        })
+        }) || (script.lld && lazy.contains(name))
     };
     if !strict && !script.lld {
         return Ok(());
