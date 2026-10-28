@@ -22,6 +22,7 @@ pub struct ChunkLookup<'link> {
 }
 
 impl<'link> ChunkLookup<'link> {
+    #[inline(always)]
     pub fn new(lld: bool) -> Self {
         Self { lld, hashed: None }
     }
@@ -42,8 +43,13 @@ impl<'link> ChunkLookup<'link> {
         chunks.as_slice().iter().position(|chunk| {
             (std::ptr::eq(chunk.name, name) || chunk.name == name)
                 && chunk.rank == rank
-                && rank_key(chunk.rank, chunk.sh_type, chunk.first_flags, self.lld)
-                    == rank_key(rank, sh_type, flags, self.lld)
+                && bald_layout_section_init::same_class(
+                    chunk.first_flags,
+                    chunk.sh_type,
+                    flags,
+                    sh_type,
+                    self.lld,
+                )
         })
     }
 

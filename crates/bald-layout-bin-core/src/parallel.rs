@@ -1,8 +1,6 @@
 //! Parallel classify/fold/scatter implementation.
-
 use anyhow::{Context, Result};
 use rayon::prelude::*;
-
 use bald_arithmetic::checked_align_up_pow2 as align_up;
 use bald_elf_types::SHT_NOBITS;
 use bald_input_storage::{LinkStorage, par_collect_ok};
@@ -19,12 +17,9 @@ use bald_layout_bin_types::BinCore;
 use bald_layout_merge_types::OutputSectionId;
 use bald_layout_placement::{DROPPED, Deletions, EH_FRAME_SEC, MERGE_SEC, Placement};
 use bald_layout_script_types::OutSecs;
-
 use crate::{BinOptions, MergePreparation};
-
 const SEC_CACHE_BITS: u32 = 6;
 const SEC_CACHE_SLOTS: usize = 1 << SEC_CACHE_BITS;
-
 #[expect(
     clippy::too_many_arguments,
     reason = "the parallel phase boundary has eight independent narrow inputs"
@@ -88,7 +83,6 @@ pub(super) fn bin<'link>(
         }))?,
     };
     let stack_exec = execstack.unwrap_or_else(|| file_bins.iter().any(|fb| fb.stack_exec));
-
     // Merge scanning overlaps the serial fold, which reads none of its inputs.
     let mut maximum_file_names = 0;
     for (fi, fb) in file_bins.iter().enumerate() {
@@ -118,7 +112,6 @@ pub(super) fn bin<'link>(
                 .map(|&(_, warning)| warning),
         );
     }
-
     if script.is_none()
         && bald_performance_policy::merge::PRODUCTION.reserve_outputs(maximum_file_names)
     {
@@ -127,7 +120,6 @@ pub(super) fn bin<'link>(
         outsecs.secs.reserve(maximum_file_names.next_power_of_two());
         outsecs.by_name.reserve(maximum_file_names);
     }
-
     // Fold chunks in file order. A fixed pointer cache resolves canonical
     // names without hashing; per-file custom names never recur in it.
     let mut has_eh_frame = false;
@@ -140,7 +132,7 @@ pub(super) fn bin<'link>(
             let places = storage
                 .with_arena(|arena| arena.slice_zeroed::<(OutputSectionId, u64)>(chunks.len()));
             for (ci, c) in chunks.iter().enumerate() {
-                let key = c.name_type_key(opts.mode.lld());
+                let key = (c.name.as_ptr() as usize, c.name.len());
                 let slot =
                     key.0.wrapping_mul(0x9E37_79B9_7F4A_7C15) >> (usize::BITS - SEC_CACHE_BITS);
                 let e = &mut sec_cache[slot];
@@ -148,7 +140,16 @@ pub(super) fn bin<'link>(
                     && let Some(command) = c.rank.spec().and_then(|spec| bindings.command(spec))
                 {
                     outsecs.get_script_sec(c.name, c.first_flags, c.sh_type, command)
-                } else if (e.0, e.1) == key {
+                } else if (e.0, e.1) == key && {
+                    let previous = &outsecs.secs[e.2];
+                    bald_layout_section_init::same_class(
+                        previous.flags,
+                        previous.sh_type,
+                        c.first_flags,
+                        c.sh_type,
+                        opts.mode.lld(),
+                    )
+                } {
                     e.2
                 } else {
                     let idx = match &orphan_classes {

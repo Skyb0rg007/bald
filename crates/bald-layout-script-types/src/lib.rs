@@ -1,20 +1,17 @@
 //! Linker-script replay and rebuilt EH-frame data structures.
-
 use bald_elf_types::{
     SHF_ALLOC, SHF_EXCLUDE, SHF_EXECINSTR, SHF_GROUP, SHF_TLS, SHF_WRITE, SHT_FINI_ARRAY,
     SHT_INIT_ARRAY, SHT_NOTE, SHT_PREINIT_ARRAY, SHT_PROGBITS,
 };
 use bald_input_types::InputSectionId;
 use bald_layout_merge_types::{OutputSection, OutputSectionId};
-use bald_layout_section_init::{compatibility, empty_section};
+use bald_layout_section_init::{empty_section, same_class};
 use bald_script_expr::{AssignId, DataCommandId};
 use rustc_hash::FxHashMap;
-
 bald_id::define_u32_id! {
     /// Index of one rebuilt CIE/FDE record in `EhFrames::frags`.
     pub struct EhFrameFragmentId;
 }
-
 /// A run of bytes a linker script contributes to an output section: the
 /// value of a `BYTE`/`LONG`/`QUAD` command, or the fill pattern padding is
 /// made of. Everything else in an output section comes from an input file.
@@ -486,10 +483,13 @@ impl OutSecs {
         // Ordinary tables favor read-only hits; wide tables amortize entries.
         if self.by_name.len() < 256
             && let Some(&index) = self.by_name.get(name)
-            && (self.secs[index].sh_type == SHT_NOTE) == (sh_type == SHT_NOTE)
-            && (lld
-                || compatibility(self.secs[index].flags, self.secs[index].sh_type)
-                    == compatibility(flags, sh_type))
+            && same_class(
+                self.secs[index].flags,
+                self.secs[index].sh_type,
+                flags,
+                sh_type,
+                lld,
+            )
         {
             return index;
         }
@@ -507,8 +507,13 @@ impl OutSecs {
             }
         };
         if !lld
-            && compatibility(self.secs[index].flags, self.secs[index].sh_type)
-                != compatibility(flags, sh_type)
+            && !same_class(
+                self.secs[index].flags,
+                self.secs[index].sh_type,
+                flags,
+                sh_type,
+                false,
+            )
         {
             return self.orphan_class(name, flags, sh_type);
         }
@@ -523,7 +528,7 @@ impl OutSecs {
     fn orphan_class(&mut self, name: &[u8], flags: u64, sh_type: u32) -> OutputSectionId {
         if let Some(index) = self.secs.iter().position(|section| {
             section.name.as_ref() == name
-                && compatibility(section.flags, section.sh_type) == compatibility(flags, sh_type)
+                && same_class(section.flags, section.sh_type, flags, sh_type, false)
                 && section.script_command.is_none()
         }) {
             return OutputSectionId::from_usize_unchecked(index);

@@ -4056,6 +4056,7 @@ dependencies = [
  "bald-layout-placement",
  "bald-layout-script-flags",
  "bald-layout-script-types",
+ "bald-layout-section-init",
  "bald-layout-types",
  "bald-layout-zero-to-bss",
  "bald-merge-eligibility",

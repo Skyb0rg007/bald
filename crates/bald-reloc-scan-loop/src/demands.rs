@@ -63,6 +63,7 @@ impl Demands {
         self.relaxed_imports.extend(other.relaxed_imports);
     }
     /// The file's result, with repeats dropped.
+    #[inline(always)]
     pub fn finish(self) -> ScanResult {
         ScanResult {
             got: self.got,
@@ -154,7 +155,6 @@ impl Demands {
             self.import(g, readonly_word_import(site.cx.common));
         }
     }
-
     /// A symbol's size in allocated data: a link-time constant, unless the
     /// loader binds the symbol and fills the size from a dynamic record of
     /// the same type at this site.
