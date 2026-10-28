@@ -180,17 +180,21 @@ SECTIONS {{
 
 
 def payload_object(folder, payload):
+    code_prefix = '.inst 0xd503201f' if payload == 'C' else ''
+    data_prefix = '.quad 0x76543210' if payload == 'C' else ''
     (folder / 'payload.s').write_text(f'''.text
 .p2align 2
 .globl client_function
 .hidden client_function
 .type client_function,%function
+{code_prefix}
 client_function: mov w0,#{ord(payload)}
 ret
 .data
 .p2align 3
 .globl client_data
 .hidden client_data
+{data_prefix}
 client_data: .quad 0x123456789abcdef
 ''' + CORE_NOTE)
     checked(['clang', '--target=aarch64-linux-gnu', '-c', 'payload.s', '-o', 'payload.o'], cwd=folder)
@@ -300,19 +304,19 @@ def linked(binary, folder, packed, pie, *, candidate=False, cache=False, output=
 def candidate_replays(binary, folder, packed, pie, places, expanded, qemu):
     rows = []
     cold_bytes = (folder / 'out').read_bytes()
-    for route, payload in [('warm', 'A'), ('null', 'A'), ('edit', 'B'), ('edited-null', 'B')]:
-        if route == 'edit':
+    for route, payload in [('warm', 'A'), ('null', 'A'), ('edit', 'B'), ('edited-null', 'B'), ('grow', 'C'), ('grown-null', 'C')]:
+        if route in ('edit', 'grow'):
             payload_object(folder, payload)
         path, stderr = linked(binary, folder, packed, pie, candidate=True, cache=True)
         actual_null = bool(re.search(r'(^|\n)bald:\s+null[- ]link:\s+', stderr))
-        assert actual_null == (route in ('null', 'edited-null')), (route, 'unexpected actual route', stderr)
+        assert actual_null == (route in ('null', 'edited-null', 'grown-null')), (route, 'unexpected actual route', stderr)
         summary = inspect(path, places, packed, expanded)
         before = path.read_bytes()
         execute(qemu, path, payload)
         assert path.read_bytes() == before, 'startup must not modify the ELF file'
         if route in ('warm', 'null'):
             assert before == cold_bytes, (route, 'retained output differs from cold')
-        if route == 'edit':
+        if route in ('edit', 'grow'):
             assert before != cold_bytes, 'edit did not change output'
             fresh, fresh_stderr = linked(binary, folder, packed, pie, candidate=True, output='fresh')
             assert fresh.read_bytes() == before, ('edit differs from fresh full link', stderr, fresh_stderr)
@@ -325,6 +329,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('candidate', type=Path, nargs='?')
     parser.add_argument('--reference', type=Path)
+    parser.add_argument('--candidate-source', help='full source commit; checked against snapshot manifest when available')
     parser.add_argument('--work', type=Path)
     parser.add_argument('--report', type=Path)
     parser.add_argument('--qemu', type=Path)
@@ -337,11 +342,25 @@ def main():
     qemu = args.qemu or shutil.which('qemu-aarch64') or shutil.which('qemu-aarch64-static')
     assert qemu, 'qemu-aarch64 or qemu-aarch64-static is required'
     reference = (args.reference or Path(reference_lld('ld.lld'))).absolute()
+    snapshot = None
+    manifest = args.candidate.parent / 'artifacts.json' if args.candidate else None
+    if manifest and manifest.exists():
+        snapshot = json.loads(manifest.read_text())
+        expected = snapshot['binaries'][args.candidate.name]['sha256']
+        assert digest(args.candidate) == expected, 'candidate differs from immutable snapshot manifest'
+        if args.candidate_source:
+            assert snapshot['source'] == args.candidate_source, 'candidate source claim disagrees with manifest'
+    source = args.candidate_source or (snapshot['source'] if snapshot else None)
     destination = args.report or args.work / 'report.json'
     report = dict(status='running', reference=str(reference), reference_sha256=digest(reference),
                   reference_version=checked([reference, '--version']).stdout.decode().strip(),
                   candidate=str(args.candidate.resolve()) if args.candidate else None,
                   candidate_sha256=digest(args.candidate) if args.candidate else None,
+                  candidate_source=source,
+                  candidate_profile=snapshot.get('profile') if snapshot else None,
+                  candidate_manifest_sha256=digest(manifest) if snapshot else None,
+                  harness_sha256=digest(__file__), startup_fixture_sha256=digest(FIXTURE),
+                  cpu_affinity=sorted(os.sched_getaffinity(0)),
                   qemu=str(qemu), qemu_version=checked([qemu, '--version']).stdout.decode().splitlines()[0], cpu='max',
                   startup_contract='Arm PAUTHABI Static Linking; custom signing startup; no host dynamic loader',
                   reference_exceptions=[
