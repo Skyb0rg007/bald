@@ -2,7 +2,7 @@
 use anyhow::Result;
 use bald_input_types::{FileId, FileRef, InputSectionId};
 use bald_resolve_types::{Definition, Resolution};
-use rustc_hash::FxHashSet;
+use rustc_hash::{FxHashMap, FxHashSet};
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
 pub enum Table {
@@ -72,11 +72,54 @@ pub struct HeaderProof {
     pub spans: Vec<Span>,
     pub exact: bool,
 }
+/// Index compact span rows without allocating a hash table for small inputs.
+#[derive(Default)]
+struct SpanIndex {
+    last: usize,
+    large: Option<FxHashMap<usize, usize>>,
+}
+impl SpanIndex {
+    #[inline]
+    fn find(&mut self, spans: &[Span], section: usize) -> Option<usize> {
+        if spans
+            .get(self.last)
+            .is_some_and(|span| span.section == section)
+        {
+            return Some(self.last);
+        }
+        let found = if let Some(index) = &self.large {
+            index.get(&section).copied()
+        } else {
+            spans.iter().position(|span| span.section == section)
+        };
+        if let Some(slot) = found {
+            self.last = slot;
+        }
+        found
+    }
+
+    fn inserted(&mut self, spans: &[Span]) {
+        self.last = spans.len() - 1;
+        if let Some(index) = &mut self.large {
+            index.insert(spans[self.last].section, self.last);
+        } else if spans.len() > 8 {
+            self.large = Some(
+                spans
+                    .iter()
+                    .enumerate()
+                    .map(|(i, span)| (span.section, i))
+                    .collect(),
+            );
+        }
+    }
+}
+
 /// Streaming coordinates need no per-FDE storage while each section is monotonic.
 #[derive(Default)]
 pub struct HeaderPlanBuilder {
     count: usize,
     spans: Vec<Span>,
+    index: SpanIndex,
     unordered: bool,
     exact: bool,
     omitted: bool,
@@ -109,20 +152,18 @@ impl HeaderPlanBuilder {
         self.count += count;
         self.exact |= exact;
         self.unordered |= unordered;
-        let section = incoming.section;
-        if self.spans.len() <= section {
-            self.spans.resize_with(section + 1, || Span {
-                section: usize::MAX,
-                low: 0,
-                high: 0,
-            });
-        }
-        let span = &mut self.spans[section];
-        if span.section == usize::MAX {
-            *span = incoming;
-        } else {
+        self.merge_span(incoming);
+    }
+
+    #[inline]
+    fn merge_span(&mut self, incoming: Span) {
+        if let Some(slot) = self.index.find(&self.spans, incoming.section) {
+            let span = &mut self.spans[slot];
             self.unordered |= incoming.low <= span.high;
             span.high = incoming.high;
+        } else {
+            self.spans.push(incoming);
+            self.index.inserted(&self.spans);
         }
     }
 
@@ -139,24 +180,8 @@ impl HeaderPlanBuilder {
         self.exact |= other.exact;
         self.omitted |= other.omitted;
         self.unordered |= other.unordered;
-        if self.spans.len() < other.spans.len() {
-            self.spans.resize_with(other.spans.len(), || Span {
-                section: usize::MAX,
-                low: 0,
-                high: 0,
-            });
-        }
         for incoming in other.spans {
-            if incoming.section == usize::MAX {
-                continue;
-            }
-            let span = &mut self.spans[incoming.section];
-            if span.section == usize::MAX {
-                *span = incoming;
-            } else {
-                self.unordered |= incoming.low <= span.high;
-                span.high = incoming.high;
-            }
+            self.merge_span(incoming);
         }
     }
 
@@ -207,6 +232,7 @@ impl HeaderPlanBuilder {
             seen: FxHashSet::with_capacity_and_hasher(self.count, Default::default()),
             unknown: 0,
             spans: self.spans,
+            index: self.index,
         };
         for span in &mut state.spans {
             span.low = u64::MAX;
@@ -233,14 +259,20 @@ pub struct HeaderReplay {
     seen: FxHashSet<(usize, u64)>,
     unknown: usize,
     spans: Vec<Span>,
+    index: SpanIndex,
 }
 
 impl HeaderReplay {
     #[inline(always)]
     pub fn push_known(&mut self, section: usize, offset: u64) {
         self.seen.insert((section, offset));
-        self.spans[section].low = self.spans[section].low.min(offset);
-        self.spans[section].high = self.spans[section].high.max(offset);
+        let slot = self
+            .index
+            .find(&self.spans, section)
+            .expect("validated FDE output section");
+        let span = &mut self.spans[slot];
+        span.low = span.low.min(offset);
+        span.high = span.high.max(offset);
     }
 
     #[inline(always)]
@@ -335,7 +367,14 @@ pub const fn input(records: usize, lld: bool) -> Input {
 
 #[cfg(test)]
 mod tests {
-    use super::{HeaderPlanBuilder, Location, Span, Table, header_plan};
+    use super::{HeaderPlan, HeaderPlanBuilder, Location, Span, Table, header_plan};
+
+    fn span(plan: &HeaderPlan, section: usize) -> &Span {
+        plan.spans
+            .iter()
+            .find(|span| span.section == section)
+            .unwrap()
+    }
 
     #[test]
     fn monotonic_sparse_stream_never_replays() {
@@ -350,10 +389,10 @@ mod tests {
         assert!(plan.table == Table::All);
         assert_eq!(plan.count, 4);
         assert!(plan.exact);
-        assert_eq!(plan.spans.len(), 4);
-        assert_eq!(plan.spans[0].section, usize::MAX);
-        assert_eq!((plan.spans[3].low, plan.spans[3].high), (4, 9));
-        assert_eq!((plan.spans[1].low, plan.spans[1].high), (2, 2));
+        assert_eq!(plan.spans.len(), 2);
+        assert!(plan.spans.iter().all(|span| span.section != usize::MAX));
+        assert_eq!((span(&plan, 3).low, span(&plan, 3).high), (4, 9));
+        assert_eq!((span(&plan, 1).low, span(&plan, 1).high), (2, 2));
     }
 
     #[test]
@@ -375,8 +414,8 @@ mod tests {
         assert!(plan.table == Table::Unique);
         assert_eq!(plan.count, 4);
         assert!(plan.exact);
-        assert_eq!((plan.spans[2].low, plan.spans[2].high), (4, 9));
-        assert_eq!(plan.spans[0].section, usize::MAX);
+        assert_eq!((span(&plan, 2).low, span(&plan, 2).high), (4, 9));
+        assert!(plan.spans.iter().all(|span| span.section != usize::MAX));
     }
 
     #[test]
@@ -390,7 +429,7 @@ mod tests {
         assert!(plan.table == Table::All);
         assert_eq!(plan.count, 3);
         assert!(plan.exact);
-        assert_eq!((plan.spans[0].low, plan.spans[0].high), (4, 9));
+        assert_eq!((span(&plan, 0).low, span(&plan, 0).high), (4, 9));
     }
 
     #[test]
@@ -426,9 +465,9 @@ mod tests {
         assert!(plan.table == Table::All);
         assert_eq!(plan.count, 4);
         assert!(plan.exact);
-        assert_eq!((plan.spans[2].low, plan.spans[2].high), (4, 9));
-        assert_eq!((plan.spans[5].low, plan.spans[5].high), (3, 3));
-        assert_eq!(plan.spans[0].section, usize::MAX);
+        assert_eq!((span(&plan, 2).low, span(&plan, 2).high), (4, 9));
+        assert_eq!((span(&plan, 5).low, span(&plan, 5).high), (3, 3));
+        assert!(plan.spans.iter().all(|span| span.section != usize::MAX));
     }
 
     #[test]
@@ -449,7 +488,7 @@ mod tests {
             .unwrap();
         assert!(plan.table == Table::Unique);
         assert_eq!(plan.count, 2);
-        assert_eq!((plan.spans[0].low, plan.spans[0].high), (4, 9));
+        assert_eq!((span(&plan, 0).low, span(&plan, 0).high), (4, 9));
     }
 
     #[test]
@@ -470,7 +509,7 @@ mod tests {
             .unwrap();
         assert!(plan.table == Table::All);
         assert!(plan.exact);
-        assert_eq!((plan.spans[0].low, plan.spans[0].high), (1, 9));
+        assert_eq!((span(&plan, 0).low, span(&plan, 0).high), (1, 9));
         let mut plan = HeaderPlanBuilder::new();
         let mut next = HeaderPlanBuilder::new();
         next.push_omit();
@@ -515,7 +554,7 @@ mod tests {
         assert!(plan.table == Table::Unique);
         assert_eq!(plan.count, 4);
         assert!(plan.exact);
-        assert_eq!((plan.spans[2].low, plan.spans[2].high), (1, 7));
+        assert_eq!((span(&plan, 2).low, span(&plan, 2).high), (1, 7));
     }
 
     #[test]
@@ -541,7 +580,7 @@ mod tests {
             .unwrap();
         assert!(plan.table == Table::All);
         assert_eq!(plan.count, 3);
-        assert_eq!((plan.spans[1].low, plan.spans[1].high), (4, 9));
+        assert_eq!((span(&plan, 1).low, span(&plan, 1).high), (4, 9));
     }
 
     #[test]
@@ -571,7 +610,80 @@ mod tests {
         assert!(plan.table == Table::All);
         assert_eq!(plan.count, 2);
         assert!(!plan.exact);
-        assert_eq!((plan.spans[1].low, plan.spans[1].high), (2, 8));
+        assert_eq!((span(&plan, 1).low, span(&plan, 1).high), (2, 8));
+    }
+
+    #[test]
+    fn high_section_indices_allocate_only_actual_rows_across_many_inputs() {
+        let mut combined = HeaderPlanBuilder::new();
+        let mut allocated_slots = 0;
+        for offset in 0..1000 {
+            let mut input = HeaderPlanBuilder::new();
+            input.push_known(1_000_000, offset, false);
+            assert_eq!(input.spans.len(), 1);
+            assert!(input.index.large.is_none());
+            allocated_slots += input.spans.capacity();
+            combined.append(input);
+        }
+        assert!(allocated_slots <= 4000);
+        assert_eq!(combined.spans.len(), 1);
+        assert!(combined.index.large.is_none());
+        let plan = combined.finish();
+        assert_eq!(plan.count, 1000);
+        assert!(!plan.exact);
+        assert_eq!(
+            (span(&plan, 1_000_000).low, span(&plan, 1_000_000).high),
+            (0, 999)
+        );
+    }
+
+    #[test]
+    fn many_distinct_outputs_use_a_sparse_index_for_append_and_replay() {
+        let mut combined = HeaderPlanBuilder::new();
+        for offset in 0..1000 {
+            let mut input = HeaderPlanBuilder::new();
+            input.push_known(1_000_000 + offset * 100, offset as u64, false);
+            combined.append(input);
+        }
+        assert_eq!(combined.spans.len(), 1000);
+        assert_eq!(combined.index.large.as_ref().unwrap().len(), 1000);
+        assert!(combined.index.large.as_ref().unwrap().capacity() < 4000);
+        assert!(combined.spans.capacity() < 4000);
+        for offset in 0..1000 {
+            combined.push_known(1_000_000 + offset * 100, offset as u64, false);
+        }
+        let plan = combined
+            .finish_with(|replay| {
+                for _ in 0..2 {
+                    for offset in 0..1000 {
+                        replay.push_known(1_000_000 + offset * 100, offset as u64);
+                    }
+                }
+                Ok(())
+            })
+            .unwrap();
+        assert!(plan.table == Table::Unique);
+        assert_eq!(plan.count, 1000);
+        assert_eq!(plan.spans.len(), 1000);
+        for row in &plan.spans {
+            let offset = (row.section - 1_000_000) / 100;
+            assert_eq!((row.low, row.high), (offset as u64, offset as u64));
+        }
+    }
+
+    #[test]
+    fn small_output_sets_do_not_allocate_an_index() {
+        let mut plan = HeaderPlanBuilder::new();
+        for section in 0..8 {
+            plan.push_known(section * 1000, 0, false);
+        }
+        for section in (0..8).rev() {
+            plan.push_known(section * 1000, 1, false);
+        }
+        assert!(plan.index.large.is_none());
+        let plan = plan.finish();
+        assert_eq!(plan.count, 16);
+        assert!(!plan.exact);
     }
 
     #[test]
