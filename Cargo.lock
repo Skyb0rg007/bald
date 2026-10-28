@@ -5595,6 +5595,7 @@ dependencies = [
  "bald-llvm-lto-core",
  "bald-llvm-lto-types",
  "bald-sha256",
+ "tempfile",
 ]
 
 [[package]]
@@ -6125,6 +6126,7 @@ dependencies = [
  "bald-macho-input",
  "bald-macho-load-types",
  "bald-macho-names",
+ "bald-macho-types",
  "bald-rayon",
  "rustc-hash",
 ]
@@ -6168,6 +6170,7 @@ dependencies = [
  "bald-macho-fat",
  "bald-macho-read",
  "bald-macho-tbd-json-schema",
+ "bald-macho-tbd-policy",
  "bald-macho-tbd-syntax",
  "bald-macho-types",
  "bytemuck",
@@ -6877,6 +6880,7 @@ name = "bald-macho-link"
 version = "1.0.0"
 dependencies = [
  "anyhow",
+ "bald-macho-aliases",
  "bald-macho-core",
  "bald-macho-discover",
  "bald-macho-dylib",
@@ -7394,6 +7398,18 @@ version = "1.0.0"
 dependencies = [
  "anyhow",
  "bald-macho-tbd-syntax",
+ "serde_json",
+]
+
+[[package]]
+name = "bald-macho-tbd-policy"
+version = "1.0.0"
+dependencies = [
+ "anyhow",
+ "bald-macho-fat",
+ "bald-macho-read",
+ "bald-macho-tbd-syntax",
+ "bald-macho-types",
  "serde_json",
 ]
 

@@ -9,14 +9,14 @@ use std::path::Path;
 
 mod reexports;
 mod tbd_v5;
-use bald_macho_tbd_syntax::{matches_platform, matches_target, tbd_list, tbd_records, tbd_unquote};
+use bald_macho_tbd_syntax::{tbd_list, tbd_records, tbd_unquote};
 
 use bald_macho_fat::{fat_slice_for, is_fat};
 use bald_macho_read::{array_bounds, command_iter, filetype, read_at, validate_string_table};
 use bald_macho_types::{
     DyldInfoCommand, DylibCommand, LC_DYLD_EXPORTS_TRIE, LC_DYLD_INFO, LC_DYLD_INFO_ONLY,
-    LC_ID_DYLIB, LC_REEXPORT_DYLIB, LC_RPATH, LC_SUB_CLIENT, LC_SYMTAB, LinkeditDataCommand,
-    MH_DYLIB, MH_DYLIB_STUB, MH_EXECUTE, MH_MAGIC_64, MachHeader64, Nlist64, SymtabCommand,
+    LC_ID_DYLIB, LC_REEXPORT_DYLIB, LC_SUB_CLIENT, LC_SYMTAB, LinkeditDataCommand, MH_DYLIB,
+    MH_DYLIB_STUB, MH_EXECUTE, MachHeader64, Nlist64, SymtabCommand,
 };
 
 /// A shared library on the link line: its install name (recorded as an
@@ -84,32 +84,7 @@ pub fn rpaths(whole: &[u8], cputype: i32, subtype: Option<i32>, arch: Option<&st
     if tbd_v5::is_json_tbd(whole) {
         return tbd_v5::rpaths(whole, arch);
     }
-    let data = if is_fat(whole) {
-        fat_slice_for("", whole, cputype, subtype).unwrap_or(&[])
-    } else {
-        whole
-    };
-    let hdr = data
-        .get(..32)
-        .map(bytemuck::pod_read_unaligned::<MachHeader64>);
-    let Some(hdr) = hdr.filter(|hdr| hdr.magic == MH_MAGIC_64) else {
-        return Vec::new();
-    };
-    let Ok(commands) = command_iter(data, &hdr) else {
-        return Vec::new();
-    };
-    commands
-        .filter(|(_, lc, _)| lc.cmd == LC_RPATH)
-        .filter_map(|(_, _, command)| {
-            let offset = u32::from_le_bytes(command.get(8..12)?.try_into().ok()?) as usize;
-            let rest = command.get(offset..)?;
-            let end = rest
-                .iter()
-                .position(|&byte| byte == 0)
-                .unwrap_or(rest.len());
-            String::from_utf8(rest[..end].to_vec()).ok()
-        })
-        .collect()
+    bald_macho_tbd_policy::binary_rpaths(whole, cputype, subtype)
 }
 
 fn parse_dylib_bytes_impl(
@@ -132,8 +107,6 @@ fn parse_dylib_bytes_impl(
             if executable { "executable" } else { "dylib" }
         );
     }
-    // pod_read_unaligned, not from_bytes: a slice of a universal file need
-    // not be 4-byte aligned, and from_bytes panics on one that is not.
     let hdr: MachHeader64 = bytemuck::pod_read_unaligned(&data[..32]);
     if hdr.cputype != cputype {
         bail!("{name}: Mach-O dylib architecture does not match the requested CPU");
@@ -304,7 +277,7 @@ pub fn parse_tbd_bytes(
     arch: Option<&str>,
     keep: &dyn Fn(&[u8]) -> bool,
 ) -> bald_error::Result<MachoDylib> {
-    parse_tbd_bytes_impl::<true>(path, data, arch, keep).with_kind(ErrorKind::MalformedInput)
+    parse_tbd_bytes_impl::<true>(path, data, arch, keep, false).with_kind(ErrorKind::MalformedInput)
 }
 
 fn parse_tbd_bytes_impl<const EXPORTS: bool>(
@@ -312,10 +285,25 @@ fn parse_tbd_bytes_impl<const EXPORTS: bool>(
     data: &[u8],
     arch: Option<&str>,
     keep: &dyn Fn(&[u8]) -> bool,
+    implicit: bool,
 ) -> Result<MachoDylib> {
     let text = std::str::from_utf8(data).with_context(|| format!("reading {}", path.display()))?;
-    parse_tbd_text_impl::<EXPORTS>(text, arch, keep)
+    parse_tbd_text_impl::<EXPORTS>(text, arch, keep, implicit)
         .with_context(|| format!("{}: cannot parse text stub", path.display()))
+}
+
+pub fn parse_tbd_implicit(
+    path: &Path,
+    data: &[u8],
+    arch: Option<&str>,
+    metadata: bool,
+) -> bald_error::Result<MachoDylib> {
+    if metadata {
+        parse_tbd_bytes_impl::<false>(path, data, arch, &|_| false, true)
+    } else {
+        parse_tbd_bytes_impl::<true>(path, data, arch, &|_| true, true)
+    }
+    .with_kind(ErrorKind::MalformedInput)
 }
 
 pub fn parse_tbd_metadata_bytes(
@@ -323,7 +311,8 @@ pub fn parse_tbd_metadata_bytes(
     data: &[u8],
     arch: Option<&str>,
 ) -> bald_error::Result<MachoDylib> {
-    parse_tbd_bytes_impl::<false>(path, data, arch, &|_| false).with_kind(ErrorKind::MalformedInput)
+    parse_tbd_bytes_impl::<false>(path, data, arch, &|_| false, false)
+        .with_kind(ErrorKind::MalformedInput)
 }
 
 #[doc(hidden)]
@@ -332,25 +321,27 @@ pub fn parse_tbd_text<const EXPORTS: bool>(
     arch: Option<&str>,
     keep: &dyn Fn(&[u8]) -> bool,
 ) -> bald_error::Result<MachoDylib> {
-    parse_tbd_text_impl::<EXPORTS>(text, arch, keep).with_kind(ErrorKind::MalformedInput)
+    parse_tbd_text_impl::<EXPORTS>(text, arch, keep, false).with_kind(ErrorKind::MalformedInput)
 }
 
 fn parse_tbd_text_impl<const EXPORTS: bool>(
     text: &str,
     arch: Option<&str>,
     keep: &dyn Fn(&[u8]) -> bool,
+    implicit: bool,
 ) -> Result<MachoDylib> {
     if tbd_v5::is_json_tbd(text.as_bytes()) {
-        return tbd_v5::parse::<EXPORTS>(text, arch, keep);
+        return tbd_v5::parse::<EXPORTS>(text, arch, keep, implicit);
     }
     if bald_macho_tbd_syntax::properties::has_properties(text) {
         return tbd_v5::parse_value::<EXPORTS, false>(
-            bald_macho_tbd_syntax::properties::as_json(text, arch)?,
+            bald_macho_tbd_policy::property_json(text, arch, implicit)?,
             arch,
             keep,
+            implicit,
         );
     }
-    parse_yaml_records::<EXPORTS>(text, arch, keep)
+    parse_yaml_records::<EXPORTS>(text, arch, keep, implicit)
 }
 
 // Keep ordinary streaming code separate from the uncommon tree normalization.
@@ -359,13 +350,9 @@ fn parse_yaml_records<const EXPORTS: bool>(
     text: &str,
     arch: Option<&str>,
     keep: &dyn Fn(&[u8]) -> bool,
+    implicit: bool,
 ) -> Result<MachoDylib> {
-    let arch_matches = |entries: &str| -> bool {
-        match arch {
-            None => true,
-            Some(a) => tbd_list(entries).any(|t| matches_target(a, t)),
-        }
-    };
+    let policy = bald_macho_tbd_policy::Yaml::new(text, arch, implicit);
 
     let mut install_name: Option<String> = None;
     let mut inlined: Vec<Inlined> = Vec::new();
@@ -382,7 +369,6 @@ fn parse_yaml_records<const EXPORTS: bool>(
     // means 1.0.0, which is what ld64 records.
     let mut tbd_compat: Option<u32> = None;
     let mut tbd_current: Option<u32> = None;
-    // -1 so the first `---` makes it 0: the file opens with one.
     let mut doc_index: i32 = -1;
     let mut document_ended = false;
     // Which spelling the objc-class lists use: see `objc_name`.
@@ -490,7 +476,7 @@ fn parse_yaml_records<const EXPORTS: bool>(
                 .strip_prefix("targets:")
                 .or_else(|| trimmed.strip_prefix("archs:"))
             {
-                document_live &= arch_matches(v);
+                document_live &= policy.matches(v, doc_index);
                 if doc_index <= 0 && !document_live {
                     bail!(
                         "text stub is incompatible with architecture {}",
@@ -500,7 +486,7 @@ fn parse_yaml_records<const EXPORTS: bool>(
             }
             if let Some(v) = trimmed.strip_prefix("platform:")
                 && let Some((_, platform)) = arch.and_then(|a| a.split_once('-'))
-                && !matches_platform(platform, tbd_unquote(v))
+                && !policy.platform(tbd_unquote(v), doc_index)
             {
                 if doc_index <= 0 {
                     bail!("text stub is incompatible with platform {platform}");
@@ -569,7 +555,7 @@ fn parse_yaml_records<const EXPORTS: bool>(
             let body = trimmed.strip_prefix("- ").unwrap_or(trimmed);
             if let Some((key, value)) = body.split_once(':') {
                 match key.trim() {
-                    "targets" | "archs" => entry_live = arch_matches(value),
+                    "targets" | "archs" => entry_live = policy.matches(value, doc_index),
                     "libraries" if document_live && entry_live => {
                         reexported.extend(tbd_list(value).map(str::to_string))
                     }
@@ -599,7 +585,7 @@ fn parse_yaml_records<const EXPORTS: bool>(
             })?;
         match field {
             Key::Targets => {
-                entry_live = arch_matches(value);
+                entry_live = policy.matches(value, doc_index);
                 client_entry_live = tbd_list(value).next().is_some();
                 if !client_entry_live {
                     allowable_clients.truncate(client_record_start);

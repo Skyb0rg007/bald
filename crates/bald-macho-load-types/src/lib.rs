@@ -165,6 +165,7 @@ pub enum DylibKind {
 pub struct LoadedInputs<'link> {
     pub paths: Vec<PathBuf>,
     pub duplicate_archives: Vec<PathBuf>,
+    pub hidden_archives: Vec<PathBuf>,
     pub objects: Vec<macho_input::MachoObject<'link>>,
     pub dylib_paths: Vec<(PathBuf, DylibKind, bool, &'link [u8])>,
     pub target_cputype: i32,
@@ -200,6 +201,11 @@ pub enum LoadedInput<'link> {
 
 #[derive(Default)]
 pub struct LoadedState<'link> {
+    pub hidden_archives: Vec<PathBuf>,
+    pub extra_linker_options: Vec<Vec<String>>,
+    pub autolink_seen: rustc_hash::FxHashSet<PathBuf>,
+    pub autolink_first: Option<usize>,
+    pub autolink_options: rustc_hash::FxHashMap<PathBuf, (bool, String)>,
     pub objects: Vec<macho_input::MachoObject<'link>>,
     pub dylibs: Vec<(PathBuf, DylibKind, bool, &'link [u8])>,
     pub archive_members: Vec<ArchiveMember<'link>>,

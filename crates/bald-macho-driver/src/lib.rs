@@ -380,6 +380,7 @@ fn link_inner(
     let LoadedInputs {
         mut paths,
         duplicate_archives,
+        hidden_archives,
         mut objects,
         dylib_paths,
         target_cputype,
@@ -718,11 +719,6 @@ fn link_inner(
     options.record_patch &= options.icf == IcfMode::None && options.header.patchable();
     bald_macho_dependency_info::write(macho_args, &paths, output, output_transaction)?;
     timer.phase("dylibs");
-    let hidden_archives: Vec<_> = macho_args
-        .hidden_inputs
-        .iter()
-        .filter_map(|&index| paths.get(index).cloned())
-        .collect();
     bald_macho_driver_ld64::hide_archives(&mut objects, &hidden_archives);
     let mut dylib_uses = bald_macho_driver_ld64::dylib_uses(
         diagnostics,

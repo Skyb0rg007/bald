@@ -21,13 +21,13 @@ impl Definitions {
     pub fn add_aliases(&mut self, aliases: &[(String, String)], names: &NameTable) {
         // Resolve chains in either input order. Cycles and missing targets
         // remain undefined; symbol resolution diagnoses them if live.
-        loop {
+        for _ in 0..aliases.len() {
             let mut changed = false;
             for (real, alias) in aliases {
                 if let (Some(real), Some(alias)) =
                     (names.find(real.as_bytes()), names.find(alias.as_bytes()))
-                    && self.targets[alias.index()].is_none()
                     && let Some(target) = self.targets[real.index()]
+                    && self.targets[alias.index()] != Some(target)
                 {
                     self.targets[alias.index()] = Some(target);
                     changed = true;

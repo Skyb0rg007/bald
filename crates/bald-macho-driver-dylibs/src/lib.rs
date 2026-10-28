@@ -139,8 +139,17 @@ fn parse_uncached(request: DylibRequest<'_, '_>, closed: &AtomicBool) -> Result<
     let pending = inputs
         .par_iter()
         .map(|(path, kind, _, data)| -> anyhow::Result<_> {
-            let parse_bytes = |path: &Path, data: &[u8]| -> anyhow::Result<_> {
+            let parse_bytes = |path: &Path, data: &[u8], implicit: bool| -> anyhow::Result<_> {
                 if bald_macho_dylib::is_tbd(data) {
+                    if implicit {
+                        return bald_macho_dylib::parse_tbd_implicit(
+                            path,
+                            data,
+                            arch_name,
+                            metadata_only,
+                        )
+                        .map_err(bald_error::Error::into_anyhow);
+                    }
                     return bald_macho_tbd_cache::parse(
                         input_context,
                         path,
@@ -169,7 +178,7 @@ fn parse_uncached(request: DylibRequest<'_, '_>, closed: &AtomicBool) -> Result<
                 dylib.reexported.extend(dependencies);
                 Ok(dylib)
             };
-            let mut dylib = parse_bytes(path, data)?;
+            let mut dylib = parse_bytes(path, data, false)?;
             let directive_target = directives::Target { platform, min_os };
             let moved = directives::apply(&mut dylib, directive_target);
             let redirected = !moved.is_empty();
@@ -275,7 +284,7 @@ fn parse_uncached(request: DylibRequest<'_, '_>, closed: &AtomicBool) -> Result<
                 }
                 let nested = mmap_input(input_context, &stub).and_then(|data| {
                     Ok((
-                        parse_bytes(&stub, data)?,
+                        parse_bytes(&stub, data, true)?,
                         bald_macho_dylib::is_tbd(data),
                         data,
                     ))
