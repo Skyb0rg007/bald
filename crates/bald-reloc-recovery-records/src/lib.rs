@@ -9,7 +9,7 @@ pub struct DirectSite {
     pub global: GlobalId,
 }
 
-#[derive(Debug, Hash)]
+#[derive(Clone, Debug, Hash)]
 pub struct DirectSites {
     rows: Vec<DirectSite>,
 }
