@@ -9,6 +9,8 @@ import statistics
 import subprocess
 from bench_env import controlled_environment
 from reference_lld import reference_lld
+from correctness_completion_support import elf
+import struct
 
 
 def checked(command, environment):
@@ -49,18 +51,19 @@ def main():
                 '.data\n'+''.join(f'.globl value_{i}_{j}\nvalue_{i}_{j}:.quad {j}\n' for j in range(64))+
                 '.section .note.GNU-stack,"",@progbits\n'))
         archive=root/('grouped.a' if grouped else 'weak.a');checked(['ar','rcs',archive,*objects],plain)
-        families['comdat' if grouped else 'weak']=(archive,regular)
+        families['comdat' if grouped else 'weak']=(archive,regular,objects)
     report={'limit':1.01,'members':args.members,'samples':args.samples,'warmups':args.warmups,
             'baseline':{'path':str(args.baseline.resolve()),'sha256':sha(args.baseline)},
             'candidate':{'path':str(args.candidate.resolve()),'sha256':sha(args.candidate)},
             'inputs':{p.name:sha(p) for p in root.iterdir() if p.suffix in ['.o','.a']},'cases':[]}
-    for family,(archive,regular) in families.items():
+    for family,(archive,regular,objects) in families.items():
         for flavor in ['bald','ld.lld']:
             for shape,inputs,expected in [
                 ('eager-first',[regular,start,archive],42),
                 ('member-first',[start,archive,regular],21),
                 ('no-eager-tie',[start,archive],21),
                 ('late-member',['--start-group',archive,regular,start,'--end-group'],42),
+                ('equivalent-explicit',[regular,start,*objects],42),
             ]:
                 name=family+'-'+flavor+'-'+shape
                 layout_flags=['--image-base=0x400000'] if flavor=='ld.lld' else ['-Ttext-segment=0x400000']
@@ -70,7 +73,7 @@ def main():
                 status=subprocess.run([oracle],env=plain,timeout=10).returncode
                 if status!=expected:raise RuntimeError(('reference runtime',name,status,expected))
                 for route in ['cold','null']:
-                    cell={'name':name+'-'+route,'route':route,'oracle_runtime':expected,'rows':{'baseline':[],'candidate':[]}}
+                    cell={'name':name+'-'+route,'route':route,'oracle_runtime':expected,'gate_applies':shape!='late-member','shared_image_base':0x400000,'rows':{'baseline':[],'candidate':[]}}
                     commands={};envs={};proof={}
                     for arm,binary in [('baseline',args.baseline),('candidate',args.candidate)]:
                         directory=root/(name+'-'+route+'-'+arm);directory.mkdir(exist_ok=True)
@@ -84,7 +87,14 @@ def main():
                         # Keep that defect explicit; never normalize its bytes.
                         allowed=21 if arm=='baseline' and shape=='late-member' else expected
                         if actual!=allowed:raise RuntimeError((name,arm,actual,allowed))
-                        proof[arm]={'runtime':actual,'sha256':sha(output),'expected_semantic_change':actual!=expected}
+                        image=elf(output);records=image['sections']['.symtab'][1];names=image['sections']['.strtab'][1]
+                        selected=set()
+                        for at in range(0,len(records),24):
+                            offset,info,other,index,value,size=struct.unpack_from('<IBBHQQ',records,at)
+                            label=names[offset:].split(b'\0',1)[0]
+                            if index and label.startswith(b'f') and label[1:].isdigit():selected.add(label.decode())
+                        if selected!={f'f{i}' for i in range(args.members)}:raise RuntimeError(('selected member set mismatch',name,arm,selected))
+                        proof[arm]={'runtime':actual,'sha256':sha(output),'expected_semantic_change':actual!=expected,'selected_members':len(selected)}
                     for sample in range(args.warmups+args.samples):
                         order=['baseline','candidate'] if sample%2==0 else ['candidate','baseline']
                         for arm in order:
@@ -104,10 +114,10 @@ def main():
                         proof[arm]['fresh_bytes_match']=True
                     if shape!='late-member' and proof['baseline']['sha256']!=proof['candidate']['sha256']:raise RuntimeError(('baseline/candidate output mismatch',name,route))
                     cell['proofs']=proof;cell['medians']={arm:statistics.median(row['instructions'] for row in rows) for arm,rows in cell['rows'].items()}
-                    cell['candidate_over_baseline']=cell['medians']['candidate']/cell['medians']['baseline'];cell['pass']=cell['candidate_over_baseline']<=report['limit'];report['cases'].append(cell)
+                    cell['candidate_over_baseline']=cell['medians']['candidate']/cell['medians']['baseline'];cell['pass']=cell['candidate_over_baseline']<=report['limit'] if cell['gate_applies'] else None;cell['performance_requirement']='equivalent-correct-output<=1.01' if cell['gate_applies'] else 'diagnostic: formerly wrong output now performs required work';report['cases'].append(cell)
                     (root/'report.json').write_text(json.dumps(report,indent=2)+'\n')
                     print(cell['name'],cell['candidate_over_baseline'],flush=True)
-    report['pass']=all(cell['pass'] for cell in report['cases']);(root/'report.json').write_text(json.dumps(report,indent=2)+'\n')
+    report['pass']=all(cell['pass'] for cell in report['cases'] if cell['gate_applies']);(root/'report.json').write_text(json.dumps(report,indent=2)+'\n')
     return 0 if report['pass'] else 1
 
 
