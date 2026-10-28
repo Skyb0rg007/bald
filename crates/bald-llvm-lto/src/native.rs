@@ -10,6 +10,7 @@ use super::{
 pub struct NativeInput<'input> {
     bytes: &'input [u8],
     metadata: std::cell::OnceCell<ModuleMetadata>,
+    linker_options: std::cell::OnceCell<Vec<u8>>,
     /// The input's path, which ThinLTO index files are named after.
     name: Option<String>,
 }
@@ -19,6 +20,7 @@ impl<'input> NativeInput<'input> {
         Self {
             bytes,
             metadata: std::cell::OnceCell::new(),
+            linker_options: std::cell::OnceCell::new(),
             name: None,
         }
     }
@@ -28,6 +30,10 @@ impl<'input> NativeInput<'input> {
             name: Some(name),
             ..Self::new(bytes)
         }
+    }
+
+    pub fn name(&self) -> Option<&str> {
+        self.name.as_deref()
     }
 
     pub fn bytes(&self) -> &'input [u8] {
@@ -41,6 +47,16 @@ impl<'input> NativeInput<'input> {
             let _ = self.metadata.set(metadata);
         }
         Ok(self.metadata.get().unwrap())
+    }
+
+    pub fn linker_options(&self, session: &Session) -> Result<&[u8]> {
+        if self.linker_options.get().is_none() {
+            let options = Module::parse_metadata_eager(&session.lib, self.bytes)?
+                .metadata()
+                .linker_options;
+            let _ = self.linker_options.set(options);
+        }
+        Ok(self.linker_options.get().unwrap())
     }
 
     pub fn visit_symbols(

@@ -83,6 +83,17 @@ pub fn compile(
     // Separate pipelines cannot agree on which of two definitions prevails,
     // so a name both kinds define sends every module through full LTO, which
     // keeps the first in link order, as the native link would.
+    let mut strong = std::collections::HashSet::new();
+    for module in &inspected {
+        for &index in &module.strong {
+            let name = &module.defined[index];
+            ensure!(
+                strong.insert(name),
+                "duplicate LLVM symbol: {}",
+                String::from_utf8_lossy(name)
+            );
+        }
+    }
     let thin_defined: std::collections::HashSet<&[u8]> = inspected
         .iter()
         .filter(|module| module.thin)
@@ -182,6 +193,7 @@ struct Inspected {
     thin: bool,
     /// Non-internal names the module defines, and the names it needs.
     defined: Vec<Vec<u8>>,
+    strong: Vec<usize>,
     undefined: Vec<Vec<u8>>,
 }
 
@@ -217,6 +229,7 @@ fn inspect(lib: &Lib, module: &[u8]) -> Result<Inspected> {
     let mut inspected = Inspected {
         thin: unsafe { is_thin(module.raw) },
         defined: Vec::new(),
+        strong: Vec::new(),
         undefined: Vec::new(),
     };
     for index in 0..unsafe { count(module.raw) } {
@@ -234,11 +247,45 @@ fn inspect(lib: &Lib, module: &[u8]) -> Result<Inspected> {
             LTO_SYMBOL_DEFINITION_UNDEFINED | LTO_SYMBOL_DEFINITION_WEAKUNDEF => {
                 inspected.undefined.push(text)
             }
-            _ if flags & SCOPE_MASK != SCOPE_INTERNAL => inspected.defined.push(text),
+            _ if flags & SCOPE_MASK != SCOPE_INTERNAL => {
+                if flags & LTO_SYMBOL_DEFINITION_MASK == 0x100 {
+                    inspected.strong.push(inspected.defined.len());
+                }
+                inspected.defined.push(text);
+            }
             _ => {}
         }
     }
     Ok(inspected)
+}
+
+type DiagnosticHandler = unsafe extern "C" fn(u32, *const c_char, *mut c_void);
+type SetDiagnostic = unsafe extern "C" fn(LtoCodeGen, DiagnosticHandler, *mut c_void);
+
+#[derive(Default)]
+struct Diagnostics(std::sync::Mutex<Vec<String>>);
+
+unsafe extern "C" fn diagnostic(severity: u32, message: *const c_char, context: *mut c_void) {
+    if message.is_null() || context.is_null() {
+        return;
+    }
+    // SAFETY: the live generator borrows both pointers until its disposal.
+    let (message, diagnostics) = unsafe {
+        (
+            std::ffi::CStr::from_ptr(message).to_string_lossy(),
+            &*context.cast::<Diagnostics>(),
+        )
+    };
+    if severity == 0 {
+        diagnostics
+            .0
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .push(message.into_owned());
+    } else {
+        use std::io::Write;
+        let _ = writeln!(std::io::stderr(), "LTO: {message}");
+    }
 }
 
 fn compile_full(
@@ -255,6 +302,7 @@ fn compile_full(
     let add = symbol!(handle, "lto_codegen_add_module", AddModule);
     let keep = symbol!(handle, "lto_codegen_add_must_preserve_symbol", Preserve);
     let compile = symbol!(handle, "lto_codegen_compile", Compile);
+    let set_diagnostic = symbol!(handle, "lto_codegen_set_diagnostic_handler", SetDiagnostic);
     // The generator borrows its modules, so they are declared first and
     // dropped after it.
     let mut parsed = Vec::with_capacity(modules.len());
@@ -278,7 +326,16 @@ fn compile_full(
         "libLTO could not create a code generator: {}",
         lib.err()
     );
+    let diagnostics = Diagnostics::default();
     let generator = Owned { raw, dispose };
+    // SAFETY: the state outlives the generator and synchronizes callback threads.
+    unsafe {
+        set_diagnostic(
+            raw,
+            diagnostic,
+            (&diagnostics as *const Diagnostics).cast_mut().cast(),
+        )
+    };
     // SAFETY: the generator and every module are live; libLTO copies the
     // preserved names, and its bool results report failure.
     unsafe {
@@ -295,6 +352,12 @@ fn compile_full(
         }
         let mut len = 0usize;
         let buffer = compile(generator.raw, &mut len);
+        let errors = diagnostics.0.lock().unwrap_or_else(|e| e.into_inner());
+        ensure!(
+            errors.is_empty(),
+            "LTO code generation failed: {}",
+            errors.join("\n")
+        );
         ensure!(
             !buffer.is_null(),
             "LTO code generation failed: {}",

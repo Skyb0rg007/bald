@@ -44,7 +44,7 @@ fn both_readers_check_the_declared_load_command_region() {
     let bytes = object_with_symbol();
     assert!(parse_bytes("valid".into(), &bytes).is_ok());
     assert!(scan_archive_symbols("valid", &bytes).unwrap().is_some());
-    for (ncmds, sizeofcmds) in [(1u32, 0), (1, 8), (0, 24), (1, 32), (1, u32::MAX)] {
+    for (ncmds, sizeofcmds) in [(1u32, 0), (1, 8), (1, u32::MAX)] {
         let mut bytes = object_with_symbol();
         bytes[16..20].copy_from_slice(&ncmds.to_le_bytes());
         bytes[20..24].copy_from_slice(&sizeofcmds.to_le_bytes());
@@ -115,5 +115,16 @@ fn zippered_objects_accept_each_declared_platform_in_either_order() {
                 "{platforms:?} for target {expected}"
             );
         }
+    }
+}
+
+#[test]
+fn declared_command_area_may_have_unused_trailing_padding() {
+    for (count, size) in [(0u32, 24u32), (1, 32)] {
+        let mut bytes = object_with_symbol();
+        bytes[16..20].copy_from_slice(&count.to_le_bytes());
+        bytes[20..24].copy_from_slice(&size.to_le_bytes());
+        assert!(parse_bytes("padded".into(), &bytes).is_ok());
+        assert!(scan_archive_symbols("padded", &bytes).is_ok());
     }
 }
