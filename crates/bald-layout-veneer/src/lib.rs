@@ -343,8 +343,6 @@ fn plan_spaced(
     } else {
         0
     };
-    // Only far calls can be thunked; Chrome keeps two million of nine. Each
-    // file's are tagged with their index within the file for now.
     let walked = (0..files.len())
         .into_par_iter()
         .map(|file_idx| -> anyhow::Result<FileWalk> {
@@ -377,7 +375,6 @@ fn plan_spaced(
     let mut bases = Vec::with_capacity(files.len() + 1);
     let mut total = 0usize;
     let exact = walked.iter().all(|walk| walk.exact);
-    // Output sections holding calls, in section order. Each has few groups
     // (Chrome: four across nine million calls), so every group selects its
     // batch with one parallel pass instead of sorting all calls by site.
     let mut outputs: Vec<OutputSectionId> = Vec::new();

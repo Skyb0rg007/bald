@@ -1806,6 +1806,7 @@ dependencies = [
  "bald-elf-loongarch",
  "bald-elf-m68k",
  "bald-elf-ppc64-abi",
+ "bald-elf-rpath",
  "bald-elf-sh4",
  "bald-elf-sparc64",
  "bald-elf-stack-policy",
@@ -2314,6 +2315,10 @@ dependencies = [
  "bald-resolve-types",
  "bytemuck",
 ]
+
+[[package]]
+name = "bald-elf-rpath"
+version = "1.0.0"
 
 [[package]]
 name = "bald-elf-s390x"
@@ -12179,10 +12184,13 @@ dependencies = [
 name = "bald-resolve-defsym"
 version = "1.0.0"
 dependencies = [
+ "bald-elf-types",
  "bald-input-name",
  "bald-input-storage",
  "bald-input-types",
  "bald-resolve-types",
+ "bald-script-name",
+ "bald-version-script",
  "rustc-hash",
 ]
 

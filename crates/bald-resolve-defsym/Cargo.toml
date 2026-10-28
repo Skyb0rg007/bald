@@ -8,6 +8,9 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-version-script = { path = "../bald-version-script" }
+bald-elf-types = { path = "../bald-elf-types" }
+bald-script-name = { path = "../bald-script-name" }
 rustc-hash.workspace = true
 bald-input-name = { path = "../bald-input-name" }
 bald-input-storage = { path = "../bald-input-storage" }

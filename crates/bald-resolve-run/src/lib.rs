@@ -245,40 +245,16 @@ fn inject_explicit_definitions<'link>(
                 tls_candidates.push(index);
             }
         }
-        for node in inputs.version_nodes {
-            let Some(name) = &node.name else { continue };
-            let name = arena.aligned_copy(name.as_slice());
-            let index = intern_extra(shards, globals, name_hash_keys, name);
-            let global = &mut globals[index.index()];
-            let borrowed = bald_resolve_defsym::JustSymbol {
-                name: Vec::new(),
-                value: 0,
-                absolute: true,
-                size: 0,
-                sym_type: bald_elf_types::STT_OBJECT,
-                visibility: 0,
-            };
-            if let Some(error) =
-                bald_resolve_defsym::bind_just_symbol(global, &borrowed, inputs.files, true)
-            {
-                errors.push(error.replace("a --just-symbols file", "the version script"));
-            } else if let Definition::Absolute { version_name, .. } = &mut global.def {
-                *version_name = true;
-            }
-        }
-        // -u/--require-defined is a strong reference in its own right.
-        for name in inputs.undefined {
-            let name = arena.aligned_copy(name.as_bytes());
-            let index = intern_extra(shards, globals, name_hash_keys, name);
-            let global = &mut globals[index.index()];
-            if global.strong_ref.is_none() {
-                global.strong_ref = Some(StrongReference::Forced);
-            }
-            if global.rank == RANK_UNDEF {
-                // A command-line requirement survives collection of every object section that happened to reference the same name.
-                global.strong_ref = Some(StrongReference::Forced);
-            }
-        }
+        bald_resolve_defsym::version_nodes(
+            arena,
+            name_hash_keys,
+            shards,
+            globals,
+            inputs.version_nodes,
+            inputs.files,
+            errors,
+        );
+        bald_resolve_defsym::force_names(arena, shards, globals, name_hash_keys, inputs.undefined);
         let mut taken = FxHashSet::default();
         for &(name, provide, _hidden) in inputs.script_symbols {
             if provide {

@@ -254,3 +254,52 @@ pub fn bind_just_symbol(
     }
     None
 }
+
+/// A command-line undefined is a strong request even when its object references die.
+pub fn force_names<'link>(
+    arena: &mut bald_input_storage::LinkArena<'_, 'link>,
+    shards: &mut [Shard],
+    globals: &mut Vec<Global<'link>>,
+    keys: &NameHashKeys,
+    names: &[bald_script_name::Name],
+) {
+    for name in names {
+        let name = arena.aligned_copy(name.as_bytes());
+        let index = intern_extra(shards, globals, keys, name);
+        let global = &mut globals[index.index()];
+        if global.strong_ref.is_none() || global.rank == RANK_UNDEF {
+            global.strong_ref = Some(bald_resolve_types::StrongReference::Forced);
+        }
+    }
+}
+
+/// GNU version nodes are absolute OBJECT symbols and obey explicit-definition rules.
+pub fn version_nodes<'link>(
+    arena: &mut bald_input_storage::LinkArena<'_, 'link>,
+    keys: &NameHashKeys,
+    shards: &mut [Shard],
+    globals: &mut Vec<Global<'link>>,
+    nodes: &[bald_version_script::VersionNode],
+    files: &[bald_input_types::FileRef<'link>],
+    errors: &mut Vec<String>,
+) {
+    for node in nodes {
+        let Some(name) = &node.name else { continue };
+        let name = arena.aligned_copy(name.as_slice());
+        let index = intern_extra(shards, globals, keys, name);
+        let global = &mut globals[index.index()];
+        let borrowed = JustSymbol {
+            name: Vec::new(),
+            value: 0,
+            absolute: true,
+            size: 0,
+            sym_type: bald_elf_types::STT_OBJECT,
+            visibility: 0,
+        };
+        if let Some(error) = bind_just_symbol(global, &borrowed, files, true) {
+            errors.push(error.replace("a --just-symbols file", "the version script"));
+        } else if let Definition::Absolute { version_name, .. } = &mut global.def {
+            *version_name = true;
+        }
+    }
+}
