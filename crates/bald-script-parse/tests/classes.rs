@@ -91,3 +91,26 @@ fn deferred_explicit_scripts_share_class_namespace_without_losing_selection() {
     );
     assert!(duplicate.is_err());
 }
+
+#[test]
+fn common_selection_index_follows_command_replacement_and_class_expansion() {
+    for source in [
+        "SECTIONS { .common : { *(COMMON) } }",
+        "SECTIONS { CLASS(c) { *(COMMON) } .common : { CLASS(c) } }",
+    ] {
+        let mut sections = bald_script_parse::parse_linking_for(source, None, false, true)
+            .unwrap()
+            .sections
+            .unwrap();
+        assert!(
+            matches!(sections.common_place(), Some(Place::Into { name, .. }) if name == b".common")
+        );
+        let original = sections.commands().to_vec();
+        sections.edit_commands(Vec::clear);
+        assert!(sections.common_place().is_none());
+        sections.edit_commands(|commands| *commands = original);
+        assert!(
+            matches!(sections.common_place(), Some(Place::Into { name, .. }) if name == b".common")
+        );
+    }
+}

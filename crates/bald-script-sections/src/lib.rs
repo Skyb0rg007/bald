@@ -114,18 +114,20 @@ const _: () = assert!(
     std::mem::size_of::<InputSpec>()
         == std::mem::size_of::<FilePattern>() + 3 * std::mem::size_of::<Vec<Pattern>>() + 32
 );
-fn spec_index(commands: &[Command]) -> (SpecIndex, bool) {
+fn spec_index(commands: &[Command]) -> (SpecIndex, bool, bool) {
     let classes = commands
         .iter()
         .filter_map(Command::output)
         .any(|output| output.class_reference);
     let mut idx = SpecIndex::default();
     let mut sensitive = false;
+    let mut common = false;
     for (ci, cmd) in commands.iter().enumerate() {
         match cmd {
             Command::Discard(specs) => {
                 for (ii, spec) in specs.iter().enumerate() {
                     sensitive |= spec.file_sensitive();
+                    common |= spec.common;
                     idx.add(
                         SpecAt {
                             ordinary: true,
@@ -141,6 +143,7 @@ fn spec_index(commands: &[Command]) -> (SpecIndex, bool) {
                 for (ii, c) in os.body.iter().enumerate() {
                     if let SecCommand::Input(spec) = c {
                         sensitive |= spec.file_sensitive();
+                        common |= spec.common;
                         idx.add(
                             SpecAt {
                                 ordinary: !os.overwrite,
@@ -157,7 +160,7 @@ fn spec_index(commands: &[Command]) -> (SpecIndex, bool) {
         }
     }
     idx.finish();
-    (idx, sensitive)
+    (idx, sensitive, common)
 }
 /// A command inside an output section's body.
 #[derive(Clone, Debug)]
@@ -391,6 +394,7 @@ pub struct Sections {
     index: SpecIndex,
     constrained: bool,
     file_sensitive: bool,
+    has_common: bool,
     overrides: AddressOverrides,
     #[expect(clippy::box_collection)]
     dropped: std::sync::OnceLock<Box<Vec<bool>>>,
@@ -433,6 +437,7 @@ impl Sections {
             index: SpecIndex::default(),
             constrained: false,
             file_sensitive: false,
+            has_common: false,
             overrides: AddressOverrides::default(),
             dropped: std::sync::OnceLock::new(),
             linker_file: std::sync::OnceLock::new(),
@@ -441,11 +446,10 @@ impl Sections {
         sections.rebuild();
         sections
     }
-    /// Every fact derived from the commands, recomputed from scratch.
     fn rebuild(&mut self) {
         let commands = &self.commands;
         self.bloom = commands.iter().map(command_bloom).fold(0, |a, b| a | b);
-        (self.index, self.file_sensitive) = spec_index(commands);
+        (self.index, self.file_sensitive, self.has_common) = spec_index(commands);
         let outputs = || commands.iter().filter_map(Command::output);
         self.constrained = outputs().any(|os| os.only_if_write.is_some());
         self.has_deferred_types = outputs().any(|os| os.type_expression.is_some());
@@ -720,13 +724,12 @@ impl Sections {
     pub fn set_discard_orphans(&mut self) {
         self.discard_orphans = true;
     }
-    /// Default COMMON destination, including unmatched file-selected storage.
     pub fn common_place(&self) -> Option<Place<'_>> {
         self.common_place_for(None)
     }
     /// Output filters see zero flags; discard filters are ignored.
     pub fn common_place_for(&self, file: Option<Source<'_>>) -> Option<Place<'_>> {
-        if self.default_precedes && !self.common_before_default {
+        if !self.has_common || self.default_precedes && !self.common_before_default {
             return None;
         }
         let mut candidates = self.commands.iter().enumerate().flat_map(|(ci, command)| {
