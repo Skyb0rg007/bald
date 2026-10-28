@@ -68,7 +68,7 @@ fn clear<const SPARC: bool, const M68K: bool>(
             resolution,
             layout.global_flags,
             target,
-            layout.arch,
+            (layout.arch, layout.lld.then_some(layout.iplt)),
             (rela.rtype(), rela.r_addend),
         ) {
             layout.pie

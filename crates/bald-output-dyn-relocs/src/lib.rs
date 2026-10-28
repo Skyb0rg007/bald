@@ -625,7 +625,7 @@ fn pie_file_relocations<C: Capture>(
             resolution,
             layout.global_flags,
             target,
-            layout.arch,
+            (layout.arch, layout.lld.then_some(layout.iplt)),
             (relocation.rtype(), relocation.r_addend),
         ) {
             let symbol_id = target.sym;
@@ -884,7 +884,7 @@ fn non_pie_file_symbolic(
             resolution,
             layout.global_flags,
             target,
-            layout.arch,
+            (layout.arch, layout.lld.then_some(layout.iplt)),
             (relocation.rtype(), relocation.r_addend),
         ) {
             continue;

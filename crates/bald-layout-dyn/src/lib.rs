@@ -410,7 +410,7 @@ pub fn build_dynamic_shape(
         pic,
         relr.enabled.then(|| opts.output.arch.word_size()),
         (&outsecs.secs, placements),
-        (opts.output.arch, opts.output.lld),
+        (opts.output.arch, opts.output.lld, &iplt),
         deletions,
     )?;
     if let Some(sites) = auth_data_sites.as_deref() {

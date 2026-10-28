@@ -2,7 +2,7 @@ use anyhow::{Context, Result};
 use bald_elf_abi::Sym;
 use bald_elf_types::{
     Arch, SHF_ALLOC, SHF_TLS, SHN_ABS, SHN_LORESERVE, SHN_UNDEF, STB_GLOBAL, STB_LOCAL, STB_WEAK,
-    STT_GNU_IFUNC, STT_NOTYPE, STT_OBJECT, STT_TLS, plain_binding,
+    STT_FUNC, STT_GNU_IFUNC, STT_NOTYPE, STT_OBJECT, STT_TLS, plain_binding,
 };
 use bald_got_types::GotTarget;
 use bald_input_types::{FileRef, GlobalId, InputSectionId, InputSymbolId, SymbolValue};
@@ -475,6 +475,12 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
                             )
                         })?
                 };
+                let canonical_ifunc =
+                    symbol.sym_type() == STT_GNU_IFUNC
+                        && self.lld
+                        && iplt.canonical.contains(&GotTarget::global(
+                            GlobalId::from_usize_unchecked(global_index),
+                        ));
                 global.value = SymbolValue::resolved(value);
                 // Referenced IFUNCs get a canonical .iplt stub address; the
                 // raw resolver address feeds the IRELATIVE record instead.
@@ -494,7 +500,17 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
                 if !self.prep.emit_symtab {
                     None
                 } else {
-                    let (shndx, index) = if symbol.is_abs() {
+                    let (shndx, index) = if canonical_ifunc {
+                        symbol_section(
+                            self.prep.sec_shndx[self
+                                .layout
+                                .synthetic
+                                .ifunc_sections
+                                .context("canonical IFUNC has no IPLT section")?
+                                .iplt
+                                .index()],
+                        )
+                    } else if symbol.is_abs() {
                         (SHN_ABS, 0)
                     } else {
                         let (_, placement) = placed.with_context(|| {
@@ -523,17 +539,18 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
                     Some(GlobalOut {
                         symbol: Sym {
                             st_name: index,
-                            st_info: global
-                                .defined_info(plain_binding(symbol.st_info, self.gnu_unique)),
+                            st_info: global.defined_info(if canonical_ifunc {
+                                (symbol.st_info & 0xf0) | STT_FUNC
+                            } else {
+                                plain_binding(symbol.st_info, self.gnu_unique)
+                            }),
                             st_other: global.visibility()
                                 | (u8::from(global.variant_cc) << 7)
                                 | (symbol.st_other & self.prep.other_mask),
                             st_shndx: shndx,
-                            // An IFUNC's record names its resolver, as GNU
-                            // ld's does: its type and section say so, even
-                            // when references use the canonical stub.
                             st_value: match symbol.sym_type() {
                                 STT_TLS => self.prep.tls_offset(symbol, value, object.name)?,
+                                _ if canonical_ifunc => global.value.resolved_value(),
                                 _ => value,
                             },
                             st_size: placed.map_or(symbol.st_size, |(section, _)| {

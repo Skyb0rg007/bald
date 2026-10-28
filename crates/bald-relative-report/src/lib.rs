@@ -51,7 +51,7 @@ pub fn report(
                 resolution,
                 flags,
                 target,
-                arch,
+                (arch, layout.target.lld.then_some(&layout.synthetic.iplt)),
                 (relocation.rtype(), relocation.r_addend),
             ) {
                 continue;

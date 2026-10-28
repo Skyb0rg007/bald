@@ -27,7 +27,7 @@ pub struct GlobalPrep {
     pub tls_vaddr: u64,
     /// ld.lld without a TLS segment (see [`GlobalPrep::tls_offset`]).
     refuse_tls: bool,
-    lld: bool,
+    pub lld: bool,
     /// One plus the index of a file with such a local TLS symbol.
     refused_local_tls: std::sync::atomic::AtomicUsize,
     /// st_other bits beyond visibility that travel from a definition to its

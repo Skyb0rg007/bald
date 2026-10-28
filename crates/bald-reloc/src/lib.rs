@@ -15,7 +15,9 @@ use bald_input_types::{
 };
 use bald_layout_merge_types::OutputSection;
 use bald_layout_placement::{Deletions, Placement};
-use bald_layout_types::{CopyRelocation, DynamicMetadata, DynsymMap, GlobalSet, PltSlotId};
+use bald_layout_types::{
+    CopyRelocation, DynamicMetadata, DynsymMap, GlobalSet, IpltTable, PltSlotId,
+};
 use bald_reloc_scan::{
     GF_BASE_REL, GF_DYNAMIC, GF_IFUNC, GF_INTERPOSABLE, GF_NOTEXT_WORD, GF_RELAXABLE,
     GF_UNDEFINED_WEAK, target_of,
@@ -245,14 +247,16 @@ pub fn base_relative_site(
     resolution: &Resolution,
     global_flags: &[u8],
     target: InputSymbolId,
-    arch: Arch,
+    (arch, canonical): (Arch, Option<&IpltTable>),
     (rtype, addend): (u32, i64),
 ) -> bool {
     let i = target.sym.index();
     if i >= obj.symbols.len()
         || bald_reloc_scan::tp_word(arch, rtype)
         || matches!(arch, Arch::X86 | Arch::X86_64)
-            && irelative_site(obj, resolution, global_flags, target).is_some()
+            && irelative_site(obj, resolution, global_flags, target).is_some_and(|ifunc| {
+                !canonical.is_some_and(|table| table.canonical.contains(&ifunc))
+            })
             && addend == 0
     {
         return false;
@@ -617,6 +621,7 @@ pub struct RelrLayout<'view, 'link> {
     pub glob_dat: &'view [GlobalId],
     pub pie: bool,
     pub arch: Arch,
+    pub canonical_iplt: Option<&'view IpltTable>,
     /// The RELR entry size: 8 for ELFCLASS64, 4 for ELFCLASS32.
     pub word: u64,
     pub deletions: &'view Deletions,
@@ -719,6 +724,7 @@ pub fn relr_words(
             glob_dat: &dynamic.metadata.glob_dat,
             pie: layout.image.pie,
             arch: layout.target.arch,
+            canonical_iplt: layout.target.lld.then_some(&layout.synthetic.iplt),
             word,
             deletions: &layout.relocations.deletions,
         },
@@ -785,7 +791,7 @@ fn relr_input_addresses<const RELAXED: bool, const CAPPED: bool>(
                                 FileId::from_usize_unchecked(fi),
                                 SymbolId::from_u32(rela.sym()),
                             ),
-                            layout.arch,
+                            (layout.arch, layout.canonical_iplt),
                             (rela.rtype(), rela.r_addend),
                         )
                     {
@@ -839,7 +845,7 @@ fn relr_sparse_addresses<const RELAXED: bool, const CAPPED: bool>(
                     FileId::from_usize_unchecked(fi),
                     SymbolId::from_u32(rela.sym()),
                 ),
-                layout.arch,
+                (layout.arch, layout.canonical_iplt),
                 (rela.rtype(), rela.r_addend),
             )
         {

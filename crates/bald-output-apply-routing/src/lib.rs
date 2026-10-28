@@ -311,6 +311,9 @@ pub fn ifunc_address_slot(
     else {
         return Ok(None);
     };
+    if layout.lld && layout.iplt.canonical.contains(&ifunc) {
+        return Ok(None);
+    }
     let slot = layout.iplt.slots.get(&ifunc).ok_or_else(|| {
         anyhow::anyhow!("internal error: an IFUNC reference without an .iplt slot")
     })?;

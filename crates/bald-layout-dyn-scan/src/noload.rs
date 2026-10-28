@@ -46,7 +46,7 @@ pub(super) fn filter_sites(
                 resolution,
                 flags,
                 InputSymbolId::new(file, SymbolId::from_u32(relocation.sym())),
-                options.arch,
+                (options.arch, None),
                 (relocation.rtype(), relocation.r_addend),
             );
         }

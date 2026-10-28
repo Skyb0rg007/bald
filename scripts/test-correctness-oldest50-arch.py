@@ -21,6 +21,54 @@ def got_addresses(image):
 
 
 class Architecture(Audit):
+    def test_f628_local_ifunc_direct_pointer_uses_canonical_iplt_in_lld(self):
+        for bits in [64]:
+            for global_symbol in [False,True]:
+                resolver=('leaq impl(%rip),%rax\nret' if bits==64 else 'mov $impl,%eax\nret')
+                source=('.text\n.globl _start\n_start: ret\n'+('.globl choose\n.hidden choose\n' if global_symbol else '')+
+                        '.type choose,@gnu_indirect_function\nchoose:'+resolver+'\nimpl:ret\n'
+                        '.section .rodata,"a",@progbits\npc_reference:.long choose-.\n'
+                        '.data\npointer:'+('.quad' if bits==64 else '.long')+' choose\n')
+                obj=self.obj('local-ifunc',source,'x86_64-linux-gnu' if bits==64 else 'i386-linux-gnu')
+                for flavor in ['bald','ld.lld']:
+                    for packed in [[],['-z','pack-relative-relocs']]:
+                        flags=['-pie','-z','notext',*packed]
+                        result,path=self.link(flavor,[obj],flags,warm=True)
+                        self.assertEqual(result.returncode,0,result.stderr)
+                        reference,other=self.link(flavor,[obj],flags,reference=True,output='ifunc-reference')
+                        self.assertEqual(reference.returncode,0,reference.stderr)
+                        for output in [path,other]:
+                            image=elf(output);h,pcrel=image['sections']['.rodata'];_,word=image['sections']['.data']
+                            canonical=h[3]+struct.unpack_from('<i',pcrel)[0]
+                            pointer=struct.unpack_from('<Q' if bits==64 else '<I',word)[0]
+                            if flavor=='ld.lld':
+                                self.assertEqual(pointer,canonical,(bits,global_symbol,packed))
+                                _,records=image['sections']['.symtab'];_,names=image['sections']['.strtab']
+                                chosen=[struct.unpack_from('<IBBHQQ',records,i) for i in range(0,len(records),24)
+                                        if names[struct.unpack_from('<I',records,i)[0]:].split(b'\0',1)[0]==b'choose']
+                                self.assertEqual(len(chosen),1)
+                                self.assertEqual((chosen[0][1]&15,chosen[0][4]),(2,canonical))
+                                section=list(image['sections'].values())[chosen[0][3]][0]
+                                self.assertTrue(section[3]<=canonical<section[3]+section[5])
+                            else:
+                                _,records=image['sections']['.rela.dyn']
+                                self.assertTrue(any(struct.unpack_from('<QQq',records,i)[0]==image['sections']['.data'][0][3]
+                                                    and struct.unpack_from('<QQq',records,i)[1]==37
+                                                    for i in range(0,len(records),24)))
+                        fresh,cold=self.link(flavor,[obj],[*flags,'--incremental'],output='ifunc-fresh')
+                        self.assertEqual(fresh.returncode,0,fresh.stderr)
+                        self.assertEqual(path.read_bytes(),cold.read_bytes())
+        # The host interpreter runs the IRELATIVE stub; compare the actual
+        # runtime pointer against a direct PC32 address, then call it.
+        obj=self.obj('ifunc-runtime', '.text\n.globl _start\n_start: lea choose(%rip),%rax\n'
+                     'cmp pointer(%rip),%rax\nsetne %dil\nmovzbl %dil,%edi\nmov $60,%eax\nsyscall\n'
+                     '.type choose,@gnu_indirect_function\nchoose: lea impl(%rip),%rax\nret\nimpl:ret\n'
+                     '.data\npointer:.quad choose\n')
+        for reference in [False,True]:
+            result,path=self.link('ld.lld',[obj],['-pie','--dynamic-linker=/lib64/ld-linux-x86-64.so.2'],reference=reference,output='runtime')
+            self.assertEqual(result.returncode,0,result.stderr)
+            self.assertEqual(self.tool([path]).returncode,0)
+
     def riscv_pair(self,image,store=False):
         header,code=image['sections']['.text']
         high,low=struct.unpack_from('<II',code)
