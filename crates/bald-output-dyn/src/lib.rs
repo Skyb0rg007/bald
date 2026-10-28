@@ -188,8 +188,19 @@ pub fn write_dynamic<'link>(
     {
         let section = &layout.outsecs[section];
         let start = section.offset.get() as usize;
+        let size = if sections.android_reloc_count != 0 {
+            sections.android_reloc_count as usize
+                * match (layout.arch.is_32bit(), layout.arch.uses_rela()) {
+                    (true, true) => 12,
+                    (true, false) => 8,
+                    (false, true) => 24,
+                    (false, false) => 16,
+                }
+        } else {
+            section.size as usize
+        };
         bald_output_reloc_order::sort(
-            &mut out[start..start + section.size as usize],
+            &mut out[start..start + size],
             layout.arch,
             &dynamic_symbols,
             metadata.lld,

@@ -313,6 +313,18 @@ pub fn parse(
             bail!("unknown argument: {arg}");
         }
         let mut value = || {
+            let joined_only = matches!(
+                key,
+                "--initial-memory"
+                    | "--max-memory"
+                    | "--table-base"
+                    | "--initial-heap"
+                    | "--page-size"
+                    | "--extra-features"
+                    | "--why-extract"
+                    | "--thinlto-jobs"
+            );
+            ensure!(!joined_only || inline.is_some(), "unknown argument: {arg}");
             inline
                 .or_else(|| args.next())
                 .with_context(|| format!("missing value for {key}"))

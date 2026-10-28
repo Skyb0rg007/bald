@@ -566,11 +566,12 @@ fn resolve_one(
                 if options.preserve_all
                     || native.references.contains(name)
                     || native.definitions.contains_key(name)
-                    || (exportable && native.dynamic.contains(name))
+                    || (options.lld && exportable && native.dynamic.contains(name))
                 {
                     LDPR_PREVAILING_DEF
                 } else if exportable
-                    && (options.exports_all
+                    && (native.dynamic.contains(name)
+                        || options.exports_all
                         || options
                             .dynamic_list
                             .is_some_and(|list| list.matches(name, false)))
@@ -973,6 +974,6 @@ mod tests {
         let values = build_resolutions(&claimed, &native, exports_all)
             .unwrap()
             .values;
-        assert_eq!(values[0].1, [LDPR_PREVAILING_DEF]);
+        assert_eq!(values[0].1, [LDPR_PREVAILING_DEF_IRONLY_EXP]);
     }
 }

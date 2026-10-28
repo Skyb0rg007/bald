@@ -65,14 +65,29 @@ fn lld_preserves_the_default_expression_base() {
     );
 }
 #[test]
-fn lld_explicit_segment_base_skips_the_unused_default() {
+fn lld_ignores_the_explicit_segment_base_and_evaluates_the_default() {
     let env = Context {
         lld: true,
         start: Some(0x90000),
     };
     assert_eq!(
+        eval_in(&segment(Expr::Num(0x70000)), &env, Some(".data")).unwrap(),
+        (0x70000, SymbolSection::Absolute)
+    );
+    assert!(eval_in(&segment(Expr::Sym("undefined".into())), &env, Some(".data")).is_err());
+}
+#[test]
+fn gnu_explicit_segment_base_skips_the_unused_default() {
+    let env = Context {
+        lld: false,
+        start: Some(0x90000),
+    };
+    assert_eq!(
         eval_in(&segment(Expr::Sym("undefined".into())), &env, Some(".data")).unwrap(),
-        (0x90000, SymbolSection::Absolute)
+        (
+            0x90000,
+            SymbolSection::Section(env.section_identity(b".data"))
+        )
     );
 }
 #[test]

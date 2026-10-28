@@ -52,7 +52,9 @@ def main():
     p.add_argument('--output', required=True, type=Path)
     p.add_argument('--samples', type=int, default=7)
     p.add_argument('--cpu', type=int, default=min(os.sched_getaffinity(0)))
+    p.add_argument('--gnu', action='store_true', help='include the GNU PE personality')
     a = p.parse_args()
+    modes = ('ld', 'ld.lld', 'lld-link') if a.gnu else ('ld.lld', 'lld-link')
     os.sched_setaffinity(0, {a.cpu})
     root = a.output.resolve()
     root.mkdir(parents=True, exist_ok=True)
@@ -67,7 +69,7 @@ def main():
         folder = root / arm
         folder.mkdir(exist_ok=True)
         drivers[arm] = {}
-        for mode in ('ld.lld', 'lld-link'):
+        for mode in modes:
             driver = folder / mode
             if driver.is_symlink():
                 driver.unlink()
@@ -89,11 +91,11 @@ def main():
         source.write_text('.text\n.globl '+prefix+'mainCRTStartup\n'+prefix+'mainCRTStartup: ret\n.data\n'+''.join(('.long ' if arch=='x86' else '.quad ')+'__imp_'+prefix+'f'+str(i)+'\n' for i in range(128)))
         imports = folder / 'imports.obj'
         run(['llvm-mc','-triple='+triple,'-filetype=obj',source,'-o',imports],root,env)
-        for mode in ('ld.lld','lld-link'):
+        for mode in modes:
             for case in ('ordinary','gc','imports','dll'):
                 flags = ['--no-fork','--threads=1']
                 inputs = [imports,lib] if case=='imports' else [ordinary]
-                if mode=='ld.lld':
+                if mode!='lld-link':
                     flags += ['-m',emulation,'-e',prefix+'mainCRTStartup']
                     if case=='gc': flags += ['--gc-sections']
                     if case=='dll': flags += ['--shared','--export-all-symbols']

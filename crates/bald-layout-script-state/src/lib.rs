@@ -864,7 +864,8 @@ impl PassInputs<'_> {
         output: &OutputSection,
         unused: impl Fn(AssignId) -> bool,
     ) -> bool {
-        self.stripped_empty_section(section, output)
+        !(self.lld && output.inputs.any())
+            && self.stripped_empty_section(section, output)
             && self
                 .plans
                 .iter()

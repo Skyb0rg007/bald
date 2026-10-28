@@ -969,7 +969,7 @@ pub fn classified_name<'link>(
         shdr,
         in_name,
         strip_debug,
-        WarningSections::for_input(obj.gnu.warnings(), naming.lld),
+        WarningSections::for_input(obj.name_flags.gnu_warnings(), naming.lld),
     ) {
         SectionDisposition::Placed => {}
         SectionDisposition::LinkWarning(symbol) => {

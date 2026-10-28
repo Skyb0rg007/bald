@@ -352,7 +352,7 @@ pub fn apply_section<'link>(
             // A 16-bit word displacement split around the register fields
             // (bits 21:20 and 13:0), as GNU ld places it.
             R_SPARC_WDISP16 => {
-                let v = signed(pc as i64, 18)? as u64;
+                let v = signed(via_plt().wrapping_sub(p) as i64, 18)? as u64;
                 patch(
                     dst,
                     off,
@@ -361,11 +361,11 @@ pub fn apply_section<'link>(
                 );
             }
             R_SPARC_WDISP19 => {
-                let v = signed(pc as i64, 21)? as u64;
+                let v = signed(via_plt().wrapping_sub(p) as i64, 21)? as u64;
                 patch(dst, off, 0x7_ffff, bits(v, 20, 2));
             }
             R_SPARC_WDISP22 => {
-                let v = signed(pc as i64, 24)? as u64;
+                let v = signed(via_plt().wrapping_sub(p) as i64, 24)? as u64;
                 patch(dst, off, 0x3f_ffff, bits(v, 23, 2));
             }
             // A call: 30 bits of words, so all of a 32-bit address space

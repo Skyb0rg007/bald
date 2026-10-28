@@ -206,7 +206,17 @@ pub fn assign_reusing(
                 .is_some_and(|p| p.values == pass.symbols && p.sections == pass.symbol_sections);
         snapshot = next;
         if settled {
-            if let Some(message) = pass.assertion_failures.first() {
+            if sc.noinhibit_exec {
+                for message in &pass.assertion_failures {
+                    sc.lazy_warnings.push_once(format!(
+                        "linker script assertion failed: {}",
+                        String::from_utf8_lossy(message)
+                    ));
+                }
+            }
+            if !sc.noinhibit_exec
+                && let Some(message) = pass.assertion_failures.first()
+            {
                 return Err(bald_error::message_bytes(
                     bald_error::ErrorKind::InvalidInvocation,
                     "linker script assertion failed: ",

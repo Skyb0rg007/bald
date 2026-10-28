@@ -12,9 +12,17 @@ pub fn direct_zero(
     imports: &mut Vec<GlobalId>,
     kinds: &bald_layout_dyn_select::ImportFlags,
     flags: &mut [u8],
+    pie: bool,
 ) {
     imports.retain(|id| {
-        if flags[id.index()] & GF_UNDEFINED_WEAK != 0 && kinds[id].direct() {
+        let refs = kinds[id];
+        if flags[id.index()] & GF_UNDEFINED_WEAK != 0
+            && (if pie {
+                !refs.got() && !refs.plt_call() && !refs.tls()
+            } else {
+                refs.direct()
+            })
+        {
             flags[id.index()] = GF_UNDEFINED_WEAK;
             false
         } else {

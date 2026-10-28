@@ -454,3 +454,108 @@ mod flag_independence {
         }
     }
 }
+
+/// Name-derived facts share the byte that formerly held only the GNU ABI flag.
+#[derive(Clone, Copy)]
+pub struct NameFlags(u8);
+impl NameFlags {
+    pub fn new(gnu: bool) -> Self {
+        Self(u8::from(gnu))
+    }
+    pub fn gnu(self) -> bool {
+        self.0 & 1 != 0
+    }
+    pub fn with_gnu_warnings(mut self, warnings: bool) -> Self {
+        self.0 = (self.0 & !8) | (u8::from(warnings) << 3);
+        self
+    }
+    pub fn gnu_warnings(self) -> bool {
+        self.0 & 8 != 0
+    }
+    pub fn text_groups(self) -> bool {
+        self.0 & 2 != 0
+    }
+    #[inline(always)]
+    pub fn observe(&mut self, header: &Shdr, table: &[u8], length: Option<usize>) {
+        if header.sh_flags & SHF_EXECINSTR == 0 {
+            return;
+        }
+        let Some(length) = length.filter(|&length| length >= 9) else {
+            return;
+        };
+        let Some(name) = table
+            .get(header.sh_name as usize..)
+            .and_then(|tail| tail.get(..length))
+        else {
+            return;
+        };
+        // Every special family has one of these first suffix bytes, or
+        // ends in `_unlikely`. Ordinary function names avoid the probes.
+        if !matches!(name.get(6), Some(b'u' | b'e' | b's' | b'h')) && name.last() != Some(&b'y') {
+            return;
+        }
+        if name.starts_with(b".text.")
+            && (match name.get(6) {
+                Some(b'u') => name.starts_with(b".text.unlikely"),
+                Some(b'e') => name.starts_with(b".text.exit"),
+                Some(b's') => {
+                    name.starts_with(b".text.startup") || name.starts_with(b".text.sorted.")
+                }
+                Some(b'h') => name.starts_with(b".text.hot"),
+                _ => false,
+            } || name.ends_with(b"_unlikely"))
+        {
+            self.0 |= 2 | (u8::from(name.starts_with(b".text.sorted.")) << 2);
+        }
+    }
+    pub fn sorted_text(self) -> bool {
+        self.0 & 4 != 0
+    }
+}
+
+#[cfg(test)]
+mod text_name_flags {
+    use super::NameFlags;
+    use bald_elf_abi::Shdr;
+    use bald_elf_types::SHF_EXECINSTR;
+    use bytemuck::Zeroable;
+
+    #[test]
+    fn groups_and_later_sorted_names_preserve_abi_flag() {
+        let header = Shdr {
+            sh_flags: SHF_EXECINSTR,
+            ..Shdr::zeroed()
+        };
+        for name in [
+            b".text.unlikely.f".as_slice(),
+            b".text.exit.f",
+            b".text.startup.f",
+            b".text.hot.f",
+            b".text.sorted.01",
+            b".text.a_unlikely",
+        ] {
+            for gnu in [false, true] {
+                let mut flags = NameFlags::new(gnu).with_gnu_warnings(true);
+                flags.observe(&header, name, Some(name.len()));
+                assert!(flags.text_groups());
+                assert_eq!(flags.gnu(), gnu);
+                assert!(flags.gnu_warnings());
+                assert_eq!(flags.sorted_text(), name.starts_with(b".text.sorted."));
+                flags.observe(&header, b".text.sorted.02", Some(15));
+                assert!(flags.sorted_text());
+                assert_eq!(flags.gnu(), gnu);
+                assert!(flags.gnu_warnings());
+            }
+        }
+        for name in [
+            b".text".as_slice(),
+            b".text.f99",
+            b".text.unrelated",
+            b".data.hot",
+        ] {
+            let mut flags = NameFlags::new(true);
+            flags.observe(&header, name, Some(name.len()));
+            assert!(!flags.text_groups());
+        }
+    }
+}

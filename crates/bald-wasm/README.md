@@ -472,8 +472,9 @@ packaging and advanced troubleshooting overrides.
 `--lto-O0`..`--lto-O3` set the optimization level. `--thinlto-jobs=N` sets
 backend concurrency independently of `--threads`. `--lto-obj-path=PATH` saves
 generated objects (extra objects get numbered suffixes). `--disable-verify`
-turns off LLVM's IR verifier. As in wasm-ld, `--shared`, `--pie`, `-r` and
-`--unresolved-symbols=import-dynamic` links compile bitcode as PIC.
+turns off LLVM's IR verifier. As in wasm-ld, `--shared`, `--pie` and
+`--unresolved-symbols=import-dynamic` links compile bitcode as PIC. A `-r`
+link preserves the bitcode module’s relocation model.
 
 Bitcode runtime helpers are selected before LTO using LLVM's runtime-symbol
 list, so code generation rarely forces a recompile when it introduces a runtime

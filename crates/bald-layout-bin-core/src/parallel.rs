@@ -119,7 +119,8 @@ pub(super) fn bin<'link>(
     // Fold chunks in file order. A fixed pointer cache resolves canonical
     // names without hashing; per-file custom names never recur in it.
     let mut has_eh_frame = false;
-    let mut chunk_places: Vec<&'link [(OutputSectionId, u64)]> = Vec::with_capacity(files.len());
+    let mut chunk_places: Vec<&'link mut [(OutputSectionId, u64)]> =
+        Vec::with_capacity(files.len());
     let mut fold_chunks = |scripted: bool| -> Result<()> {
         let mut sec_cache: [(usize, usize, OutputSectionId); SEC_CACHE_SLOTS] =
             [(0, 0, OutputSectionId::from_u32(0)); SEC_CACHE_SLOTS];
@@ -240,6 +241,16 @@ pub(super) fn bin<'link>(
         }
     };
 
+    if !opts.mode.lld()
+        && script.is_none()
+        && files.iter().any(|file| file.name_flags.text_groups())
+    {
+        bald_layout_bin_classify::gnu_text::place(
+            &file_bins,
+            &mut chunk_places,
+            &mut outsecs.secs,
+        )?;
+    }
     // Pass C: final placements per file (parallel scatter).
     let placements = files
         .par_iter()

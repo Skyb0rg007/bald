@@ -5,15 +5,15 @@ use bald_script_operators::{BinOp, ConstantKind};
 pub enum Expr {
     Num(u64),
     Dot,
+    /// GNU command-line assignments read zero relative to the first section.
+    CommandLine(Box<Expr>),
     Sym(bald_script_name::Name),
     Neg(Box<Expr>),
     Not(Box<Expr>),
     LogicalNot(Box<Expr>),
     Bin(BinOp, Box<Expr>, Box<Expr>),
-    /// A flat left-to-right chain, avoiding recursion for long operator runs.
     Chain(Box<Expr>, Vec<(BinOp, Expr)>),
     Cond(Box<Expr>, Box<Expr>, Box<Expr>),
-    /// `ALIGN(align)` (against `.`) or `ALIGN(value, align)`.
     Align(Option<Box<Expr>>, Box<Expr>),
     Addr(bald_script_name::Name),
     LoadAddr(bald_script_name::Name),
@@ -28,28 +28,21 @@ pub enum Expr {
     Min(Box<Expr>, Box<Expr>),
     Log2Ceil(Box<Expr>),
     Absolute(Box<Expr>),
-    /// `SEGMENT_START("name", default)`: an explicit base or the default.
     SegmentStart(String, Box<Expr>),
-    /// `ASSERT(cond, "message")` fails the link when its condition is zero.
     Assert(Box<Expr>, bald_script_name::Name),
-    /// DATA_SEGMENT_ALIGN starts a fresh page, preserving the file offset.
     DataSegmentAlign(Box<Expr>, Box<Expr>),
-    /// `DATA_SEGMENT_RELRO_END(offset, exp)` records the rounded protection boundary.
     DataSegmentRelroEnd(Box<Expr>, Box<Expr>),
-    /// `DATA_SEGMENT_END(exp)`.
     DataSegmentEnd(Box<Expr>),
 }
 
 pub mod eval;
 
-/// Evaluate an expression outside output sections, retaining construct diagnostics.
 pub fn eval(e: &Expr, env: &dyn Env) -> bald_error::Result<u64> {
     eval::eval_absolute(e, env).map_err(|diagnostic| {
         bald_error::categorize(bald_error::ErrorKind::MalformedInput, diagnostic)
     })
 }
 
-/// DATA_SEGMENT commands yield absolute addresses outside output sections.
 #[expect(clippy::wildcard_enum_match_arm)]
 fn eval_segment(e: &Expr, env: &dyn Env) -> Result<u64, bald_error::Diagnostic> {
     Ok(match e {
@@ -98,11 +91,11 @@ fn eval_segment(e: &Expr, env: &dyn Env) -> Result<u64, bald_error::Diagnostic> 
 }
 
 impl Expr {
-    /// The direct subexpressions, in source order.
     #[expect(clippy::wildcard_enum_match_arm)]
     fn children(&self) -> impl Iterator<Item = &Expr> {
         let (a, b, c): (Option<&Expr>, Option<&Expr>, Option<&Expr>) = match self {
-            Expr::Neg(a)
+            Expr::CommandLine(a)
+            | Expr::Neg(a)
             | Expr::Not(a)
             | Expr::LogicalNot(a)
             | Expr::Absolute(a)
@@ -144,12 +137,10 @@ impl Expr {
         }
     }
 
-    /// Does this expression read `SIZEOF_HEADERS`?
     pub fn reads_headers_size(&self) -> bool {
         self.any(&|e| matches!(e, Expr::SizeOfHeaders))
     }
 
-    /// Whether dot is read directly or through ALIGN/DATA_SEGMENT commands.
     pub fn reads_dot(&self) -> bool {
         self.any(&|e| {
             matches!(
@@ -163,12 +154,10 @@ impl Expr {
         })
     }
 
-    /// Does this expression contain a `DATA_SEGMENT_RELRO_END`?
     pub fn marks_relro_end(&self) -> bool {
         self.any(&|e| matches!(e, Expr::DataSegmentRelroEnd(..)))
     }
 
-    /// GNU derives relocation bases from expressions, never numeric addresses.
     #[expect(clippy::wildcard_enum_match_arm)]
     pub fn is_place_relative(&self) -> bool {
         match self {
@@ -186,18 +175,14 @@ impl Expr {
         }
     }
 
-    /// Whether `ABSOLUTE` explicitly removes the expression's relocation base.
     pub fn has_absolute(&self) -> bool {
         self.any(&|e| matches!(e, Expr::Absolute(_)))
     }
 
-    /// Whether the expression reads a symbol value, including guarded branches.
     pub fn reads_value(&self, name: &[u8]) -> bool {
         self.any(&|e| matches!(e, Expr::Sym(n) if n == name))
     }
 
-    /// Archive demand follows frontend policy: LLD includes value reads
-    /// guarded by DEFINED, while GNU leaves those guards lazy.
     #[expect(clippy::wildcard_enum_match_arm)]
     pub fn extraction_refs<'a>(&'a self, out: &mut Vec<&'a [u8]>, lld: bool) {
         if !lld {
@@ -213,7 +198,6 @@ impl Expr {
         }
     }
 
-    /// PROVIDE value references, excluding DEFINED queries and guarded reads.
     pub fn value_refs<'a>(&'a self, out: &mut Vec<&'a [u8]>) {
         self.guarded_refs(out, &mut Vec::new());
     }
@@ -247,7 +231,6 @@ impl Expr {
         }
     }
 
-    /// Walk both branches and retain reference order, including duplicates.
     #[expect(clippy::wildcard_enum_match_arm)]
     pub fn symbol_refs<'a>(&'a self, out: &mut Vec<&'a [u8]>) {
         match self {
@@ -262,16 +245,13 @@ impl Expr {
 }
 
 bald_id::define_u32_id! {
-    /// Identity of one assignment in linker-script document order.
     pub struct AssignId;
 }
 
 bald_id::define_u32_id! {
-    /// Identity of one data command in linker-script document order.
     pub struct DataCommandId;
 }
 
-/// `symbol = expr;`, `. = expr;`, `PROVIDE(symbol = expr)`.
 #[derive(Debug, Clone)]
 pub struct Assign {
     /// Document-order key for the body-dot values recorded by binning.

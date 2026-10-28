@@ -1,4 +1,5 @@
 //! Parallel input-section classification and packing.
+pub mod gnu_text;
 use anyhow::{Context, Result, bail};
 use bald_arithmetic::checked_align_up_pow2 as align_up;
 use bald_elf_types::{
@@ -391,7 +392,7 @@ fn prepass_file_impl<'link, const COMMON: bool>(
                 ),
                 _ => (
                     scripted_orphan_name(obj, in_name, shdr, naming),
-                    ContribRank::ORPHAN,
+                    gnu_text::rank(script.is_none(), naming.lld, obj, in_name)?,
                 ),
             };
             // Under a script the priority sort does not run: the script's
@@ -550,7 +551,7 @@ pub fn pack_file<'link>(
                         ),
                         _ => (
                             scripted_orphan_name(obj, in_name, &obj.sections[shndx], naming),
-                            ContribRank::ORPHAN,
+                            gnu_text::rank(script.is_none(), naming.lld, obj, in_name)?,
                         ),
                     }
                 } else {
@@ -760,7 +761,7 @@ fn classify_file_impl<'link, const COMMON: bool>(
             ),
             _ => (
                 scripted_orphan_name(obj, in_name, shdr, naming),
-                ContribRank::ORPHAN,
+                gnu_text::rank(script.is_none(), naming.lld, obj, in_name)?,
             ),
         };
         if script.is_none()

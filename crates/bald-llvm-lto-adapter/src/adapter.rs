@@ -112,6 +112,8 @@ pub struct Options {
     pub discarded_comdats: Vec<(usize, Vec<u8>)>,
     /// Native resolution may keep the first of duplicate strong definitions.
     pub force_multiple: bool,
+    /// Keep the module relocation model for a Wasm partial link.
+    pub preserve_relocation_model: bool,
     pub helper: Option<PathBuf>,
     /// When no helper matches libLTO, build one with the selected LLVM's
     /// development files (see `build`), including for an explicit library.
@@ -406,6 +408,10 @@ fn compile_request<'a>(
     for (enabled, bit) in [
         (opts.process_lifetime, request_data::PROCESS_LIFETIME),
         (request.pic, request_data::PIC),
+        (
+            opts.preserve_relocation_model,
+            request_data::PRESERVE_RELOCATION_MODEL,
+        ),
         (
             request
                 .llvm_args

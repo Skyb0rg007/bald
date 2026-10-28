@@ -665,13 +665,16 @@ their own sections below.
 - Weak references alone do not make an `--as-needed` library needed; when
   nothing else does, they stay unbound as if nothing defined them, and a
   weak `name@VER` only that library provides is an error (GNU ld and lld).
-- Undefined weak references are left for the loader (in `.dynsym`) whenever
-  there is one, as GNU ld does; a word in writable data naming one is a
+- Undefined weak references generally stay in the loader's `.dynsym`; a
+  word in writable data naming one is a
   symbolic relocation the loader fills, as in lld (ppc64's `.toc` words for
   crtstuff's `_ITM_*` hooks among them). An x86-64, RISC-V or LoongArch
   position-dependent executable is the exception: there the words and code
   that name one take 0 (plus the addend) with no dynamic relocation, and
-  only GOT entries and calls stay the loader's, as in GNU ld and LLD 23
+  only GOT entries and calls stay the loader's, as in GNU ld and LLD 23.
+  GNU-mode x86-64/i386 PIEs also settle data-only undefined weak names to
+  zero plus the addend and omit their dynamic symbols and relocations;
+  a GOT or PLT reference makes the same name loader-bound instead.
   (glibc's RISC-V loader would leave a symbolic record's word 0). `-z nodynamic-undefined-weak` resolves them to
   zero (mold's executable default); `-z dynamic-undefined-weak` explicitly
   requests loader binding. In ld.lld mode, a PIE with an interpreter but no

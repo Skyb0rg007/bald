@@ -36,12 +36,10 @@ use bald_reloc_scan_loop::{EhField, FileCx, RelocScan, Site, scan_eh_frame, scan
 use bald_x86_got_relax::{GotUse, classify_gotpcrel};
 use rayon::prelude::*;
 
-// Per-type classes settle common relocations with one load; RC_KNOWN defines validation.
 const RC_KNOWN: u8 = 1 << 0;
 const RC_ABS64: u8 = 1 << 1;
 const RC_PIE_ABS: u8 = 1 << 2;
 const RC_FULL: u8 = 1 << 3;
-/// Interposable symbols and IFUNCs require symbols even for common classes.
 const RC_SYMBOL: u8 = 1 << 7;
 const RK_SHIFT: u8 = 4;
 const RK_NONE: u8 = 0;
@@ -74,17 +72,14 @@ const fn build_rclass(
         RC_ABS64,
         if shared { RK_ABSREF } else { RK_ABSDIRECT }
     );
-    // Only links defining absolute symbols need the full PIC reachability checks.
     let pc_relative = if pie && absolute { RC_FULL } else { 0 };
     set!(R_X86_64_PC32, pc_relative, RK_DIRECT);
-    // Calls need PLT entries; executable address-taking alone makes canonical addresses.
     set!(R_X86_64_PLT32, pc_relative, RK_PLTCALL);
     set!(R_X86_64_PC64, pc_relative, RK_DIRECT);
     set!(R_X86_64_PC16, pc_relative, RK_DIRECT);
     set!(R_X86_64_PC8, pc_relative, RK_DIRECT);
     set!(R_X86_64_GOTPC32, 0, RK_DIRECT);
     set!(R_X86_64_GOTPC64, 0, RK_DIRECT);
-    // S+A-GOT needs canonical imports like S+A-P; shared preemptible definitions cannot reach.
     set!(R_X86_64_GOTOFF64, pc_relative, RK_DIRECT);
     set!(R_X86_64_PLTOFF64, pc_relative, RK_PLTCALL);
     let pie_absolute = if pie { RC_PIE_ABS } else { 0 };
@@ -113,7 +108,6 @@ const fn build_rclass(
         if shared { RC_FULL } else { 0 },
         RK_TLSERR
     );
-    // Symbol size is constant unless loader binding requires a dynamic record.
     set!(R_X86_64_SIZE32, 0, RK_SIZE);
     set!(R_X86_64_SIZE64, 0, RK_SIZE);
     let full = [
@@ -144,14 +138,10 @@ const fn build_rclass(
         set!(full[index], RC_FULL, RK_NONE);
         index += 1;
     }
-    // `-z noreloc-overflow`: a PIC image's R_X86_64_32 is a word the
-    // loader relocates, as R_X86_64_64's (GNU ld's R_X86_64_RELATIVE).
     if pie && no_overflow {
         let class = classes[R_X86_64_32 as usize];
         classes[R_X86_64_32 as usize] =
             (class & !(RC_PIE_ABS | RK_MASK << RK_SHIFT)) | RC_ABS64 | (RK_ABSREF << RK_SHIFT);
-        // BFD accepts signed narrow fields but leaves their link-time value:
-        // its reserved dynamic slot is R_NONE, not a loader-bound R_32S.
         classes[R_X86_64_32S as usize] = RC_KNOWN | if symbols { RC_SYMBOL } else { 0 };
     }
     classes
@@ -280,6 +270,14 @@ impl RelocScan for X86<'_> {
                 // Nothing could carry it out: the loader may bind the name
                 // elsewhere, and a PLT entry is not the data's address.
                 RK_DIRECT
+                    if s.shared()
+                        && !s.cx.common.lld
+                        && section.writable
+                        && s.rtype() == R_X86_64_PC32 =>
+                {
+                    out.loader_word(s, global);
+                }
+                RK_DIRECT
                     if (s.shared() || loader_weak(s.cx, s.flags()))
                         && matches!(
                             s.rtype(),
@@ -352,6 +350,15 @@ impl RelocScan for X86<'_> {
                 s.relas.get(s.index + 1).as_ref(),
                 out,
             );
+        }
+        if s.shared()
+            && !s.cx.common.lld
+            && s.rtype() == R_X86_64_PC32
+            && section.writable
+            && let Some(global) = s.interposable()
+        {
+            out.loader_word(s, global);
+            return Ok(0);
         }
         self.full(
             Full {

@@ -71,16 +71,7 @@ pub fn validate_lld(
                         String::from_utf8_lossy(name)
                     );
                 }
-                if kind != section.sh_type
-                    && !matches!(
-                        (kind, section.sh_type),
-                        (SHT_NOBITS, SHT_PROGBITS)
-                            | (SHT_PROGBITS, SHT_NOBITS)
-                            // clang's .eh_frame beside gcc's.
-                            | (SHT_PROGBITS, SHT_X86_64_UNWIND)
-                            | (SHT_X86_64_UNWIND, SHT_PROGBITS)
-                    )
-                {
+                if kind != section.sh_type && !(can_merge(kind) && can_merge(section.sh_type)) {
                     bail!(
                         "{}: section type mismatch for {}",
                         file.name,
@@ -123,4 +114,17 @@ pub fn validate_image_base(
         }
     }
     Ok(())
+}
+
+fn can_merge(kind: u32) -> bool {
+    matches!(
+        kind,
+        SHT_PROGBITS
+            | SHT_NOBITS
+            | SHT_NOTE
+            | SHT_X86_64_UNWIND
+            | bald_elf_types::SHT_INIT_ARRAY
+            | bald_elf_types::SHT_FINI_ARRAY
+            | bald_elf_types::SHT_PREINIT_ARRAY
+    )
 }

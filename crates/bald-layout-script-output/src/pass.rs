@@ -94,7 +94,17 @@ pub fn absent_header(
     if lld && let Some(expression) = &output.subalign {
         eval(expression, dot, false)?;
     }
-    let address = address.next_multiple_of(alignment.next_power_of_two());
+    let rounded = alignment.checked_next_power_of_two();
+    if lld && !alignment.is_power_of_two() {
+        anyhow::bail!("alignment must be power of 2");
+    }
+    let address = match rounded {
+        Some(alignment) => address
+            .checked_next_multiple_of(alignment)
+            .ok_or_else(|| anyhow::anyhow!("section alignment exceeds the address space"))?,
+        None if !lld => address,
+        None => anyhow::bail!("alignment must be power of 2"),
+    };
     if lld && let Some(expression) = &output.at {
         let mut symbols = Vec::new();
         expression.value_refs(&mut symbols);

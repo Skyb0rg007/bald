@@ -291,6 +291,7 @@ name = "bald-args-defsym-order"
 version = "1.0.0"
 dependencies = [
  "anyhow",
+ "bald-args-defsym-lex",
  "bald-args-elf",
  "bald-args-state",
  "bald-args-values",
@@ -584,6 +585,7 @@ version = "1.0.0"
 dependencies = [
  "anyhow",
  "bald-args-common",
+ "bald-args-defsym-lex",
  "bald-args-defsym-order",
  "bald-args-elf",
  "bald-args-implicit-directives",
@@ -1356,6 +1358,7 @@ dependencies = [
  "bald-layout-bin-names",
  "bald-link-lto",
  "bald-link-lto-plugin",
+ "bald-lto-extraction-history",
  "bald-output-io",
  "bald-output-prepopulate",
  "bald-rayon",
@@ -2165,6 +2168,7 @@ dependencies = [
  "bald-link-lto",
  "bald-link-lto-plugin",
  "bald-llvm-irsymtab",
+ "bald-lto-extraction-history",
  "bald-output-io",
  "bald-output-prepopulate",
  "bald-performance-policy",
@@ -4057,6 +4061,7 @@ dependencies = [
  "bald-resolve-types",
  "bald-script-env",
  "bald-script-expr",
+ "bald-script-rejected",
  "bald-script-sections",
  "bald-version-script",
  "rustc-hash",
@@ -4340,6 +4345,7 @@ dependencies = [
  "bald-layout-bin-types",
  "bald-layout-common-storage",
  "bald-layout-merge-types",
+ "bald-layout-orphan-diagnostics",
  "bald-layout-placement",
  "bald-layout-script-flags",
  "bald-layout-script-input-order",
@@ -4348,6 +4354,7 @@ dependencies = [
  "bald-layout-script-types",
  "bald-layout-types",
  "bald-output-io",
+ "bald-performance-policy",
  "bald-ppc32-attributes",
  "bald-rayon",
  "bald-resolve-types",
@@ -4398,6 +4405,7 @@ dependencies = [
  "bald-layout-bin-names",
  "bald-layout-bin-script",
  "bald-layout-input-placement",
+ "bald-layout-merge-types",
  "bald-layout-placement",
  "bald-layout-types",
  "bald-merge-eligibility",
@@ -4431,6 +4439,7 @@ dependencies = [
  "bald-layout-default-names",
  "bald-layout-mbind",
  "bald-layout-merge-types",
+ "bald-layout-orphan-diagnostics",
  "bald-layout-placement",
  "bald-layout-script-flags",
  "bald-layout-script-types",
@@ -4590,6 +4599,7 @@ dependencies = [
  "bald-elf-types",
  "bald-error",
  "bald-input-types",
+ "bald-layout-bin-classify",
  "bald-layout-bin-names",
  "bald-layout-bin-order",
  "bald-layout-bin-script",
@@ -5260,7 +5270,10 @@ dependencies = [
  "bald-args-elf",
  "bald-elf-types",
  "bald-error",
+ "bald-input-types",
+ "bald-layout-bin-names",
  "bald-layout-merge-types",
+ "bald-layout-placement",
  "bald-script-sections",
 ]
 
@@ -6013,6 +6026,7 @@ version = "1.0.0"
 dependencies = [
  "anyhow",
  "bald-args-common",
+ "bald-args-diagnostics",
  "bald-dynamic",
  "bald-elf-reports",
  "bald-gcc-lto-discovery",
@@ -6030,6 +6044,7 @@ dependencies = [
  "bald-lto",
  "bald-lto-abi",
  "bald-lto-comdat",
+ "bald-lto-extraction-history",
  "bald-lto-index",
  "bald-lto-resolution",
  "bald-lto-symbols",
@@ -6058,6 +6073,7 @@ dependencies = [
  "bald-input-archive",
  "bald-input-file-name",
  "bald-input-load",
+ "bald-input-parse",
  "bald-input-scan",
  "bald-input-storage",
  "bald-input-types",
@@ -6068,6 +6084,7 @@ dependencies = [
  "bald-lto-resolution",
  "bald-lto-runtime-symbols",
  "bald-resolve-extract",
+ "bald-resolve-extract-types",
  "bald-script-name",
  "rustc-hash",
  "tempfile",
@@ -6358,6 +6375,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-lto-extraction-history"
+version = "1.0.0"
+dependencies = [
+ "bald-args-diagnostics",
+ "bald-elf-reports",
+ "bald-input-origin",
+ "bald-input-storage",
+ "bald-input-types",
+ "bald-resolve-extract-types",
+ "bald-resolve-scan-order",
+ "rustc-hash",
+]
+
+[[package]]
 name = "bald-lto-index"
 version = "1.0.0"
 dependencies = [
@@ -6622,6 +6653,7 @@ dependencies = [
  "bald-macho-link",
  "bald-macho-linkedit",
  "bald-macho-load-types",
+ "bald-macho-map",
  "bald-macho-patch",
  "bald-macho-patch-proof",
  "bald-macho-rel",
@@ -7858,6 +7890,7 @@ version = "1.0.0"
 dependencies = [
  "anyhow",
  "bald-binary-read",
+ "bald-error",
  "bald-macho-types",
  "bytemuck",
 ]
@@ -14357,6 +14390,7 @@ version = "1.0.0"
 dependencies = [
  "anyhow",
  "bald-elf-arm",
+ "bald-elf-ppc32",
  "bald-elf-ppc64",
  "bald-elf-types",
  "bald-id",

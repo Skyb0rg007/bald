@@ -50,6 +50,7 @@ pub struct Roots<'a> {
 
 #[derive(Clone, Copy)]
 pub struct PreparationOptions<'a> {
+    pub history: Option<&'a bald_lto_extraction_history::History<'a>>,
     pub trace_symbols: &'a [String],
     pub trace_inputs: Option<(usize, usize)>,
     pub pipelines: PipelineOptions,
@@ -389,10 +390,33 @@ fn prepare_population<'link, P: ArchivePopulation<'link>>(
             &name_of,
         );
     }
+    let merged = options.history.map(|history| {
+        history.merge(
+            (0..population.units().len())
+                .map(|index| name_of(bald_input_types::FileId::from_usize_unchecked(index)))
+                .collect(),
+            &live,
+            &why_records,
+            options
+                .trace_inputs
+                .map_or(0..0, |(start, count)| start..start + count),
+        )
+    });
+    let report_live = merged
+        .as_ref()
+        .map_or(live.as_slice(), |m| m.live.as_slice());
+    let report_why = merged
+        .as_ref()
+        .map_or(why_records.as_slice(), |m| m.why.as_slice());
+    let report_name = |index: bald_input_types::FileId| {
+        merged
+            .as_ref()
+            .map_or_else(|| name_of(index), |m| m.sources[index.index()])
+    };
     let archive_members = options
         .reports
         .map
-        .then(|| bald_elf_reports::render_archive_members(&why_records, &name_of));
+        .then(|| bald_elf_reports::render_archive_members(report_why, &report_name));
     let archive_counts = timer.exclude(|| -> Result<Vec<(String, usize, usize)>> {
         write_extraction_reports(
             ExtractionReports {
@@ -403,10 +427,10 @@ fn prepare_population<'link, P: ArchivePopulation<'link>>(
                 ..options.reports
             },
             output_transaction,
-            &live,
-            &why_records,
-            population.units().len(),
-            &name_of,
+            report_live,
+            report_why,
+            report_live.len(),
+            &report_name,
         )
     })?;
     timer.phase("extract");

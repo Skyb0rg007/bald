@@ -359,6 +359,7 @@ fn command_bloom(cmd: &Command) -> u64 {
 pub struct Sections {
     pub check_assignment_arithmetic: bool,
     pub lld: bool,
+    pub noinhibit_exec: bool,
     has_deferred_types: bool,
     /// GNU positional sections follow the built-in descriptions.
     pub default_precedes: bool,
@@ -379,9 +380,7 @@ pub struct Sections {
     discard_orphans: bool,
     sane_expr: bool,
     common_page_size: u64,
-    /// `-z norelro` and `-z now`.
     pub z: bald_script_relro_types::ZRelro,
-    /// Whole-script section-name bloom filter.
     bloom: u64,
     index: SpecIndex,
     constrained: bool,
@@ -419,6 +418,7 @@ impl Sections {
             discard_orphans: false,
             sane_expr: false,
             lld: false,
+            noinhibit_exec: false,
             common_page_size: 0x1000,
             z: Default::default(),
             bloom: 0,

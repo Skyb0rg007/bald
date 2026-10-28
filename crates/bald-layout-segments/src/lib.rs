@@ -40,7 +40,10 @@ pub fn build_load_segments(
             }
             // Without a read-only segment, read-only sections share code's
             // LOAD; one that merges with no code stays R (GNU ld, lld).
-            let perm = outsecs[i].perm_for(lld);
+            let mut perm = outsecs[i].perm_for(lld);
+            if magic == bald_args_elf::Magic::OMagic && perm & PF_X != 0 {
+                perm |= PF_W;
+            }
             let grouping_perm = gnu_insert
                 .filter(|_| outsecs[i].script_index().is_some())
                 .map_or(perm, |script| {

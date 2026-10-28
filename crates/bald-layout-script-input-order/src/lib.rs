@@ -358,6 +358,66 @@ pub fn order(
     Ok(())
 }
 
+#[expect(clippy::wildcard_enum_match_arm)]
+pub fn merge_types(
+    plans: &[ScriptSecPlan],
+    files: &[FileRef],
+    made: &[LinkerMade],
+    outsecs: &mut [bald_layout_merge_types::OutputSection],
+    script: &bald_script_sections::Sections,
+) {
+    for plan in plans.iter().filter(|plan| !plan.noload()) {
+        let output = &mut outsecs[plan.out_sec];
+        if bald_layout_script_types::output_description(script, output)
+            .is_some_and(|description| description.sh_type.is_some() || description.nonalloc)
+        {
+            continue;
+        }
+        let mut kinds = plan.items.iter().filter_map(|item| match item {
+            ScriptItem::Input { section, .. } => {
+                Some(files[section.file().index()].sections[section.section().index()].sh_type)
+            }
+            ScriptItem::Synthetic { name } => made
+                .iter()
+                .find(|input| input.name == *name && input.size != 0)
+                .map(|input| input.sh_type),
+            ScriptItem::Commons { size: 1.., .. } => Some(bald_elf_types::SHT_NOBITS),
+            _ => None,
+        });
+        let Some(first) = kinds.next() else {
+            continue;
+        };
+        let kind = if plan.input_policy & 128 == 0 {
+            if first == bald_elf_types::SHT_NOBITS && kinds.any(|kind| kind != first) {
+                bald_elf_types::SHT_PROGBITS
+            } else {
+                first
+            }
+        } else {
+            kinds.fold(first, |left, right| {
+                if left != right && can_merge(left) && can_merge(right) {
+                    bald_elf_types::SHT_PROGBITS
+                } else {
+                    left
+                }
+            })
+        };
+        output.sh_type = kind;
+    }
+}
+fn can_merge(kind: u32) -> bool {
+    matches!(
+        kind,
+        bald_elf_types::SHT_PROGBITS
+            | bald_elf_types::SHT_NOBITS
+            | bald_elf_types::SHT_NOTE
+            | bald_elf_types::SHT_INIT_ARRAY
+            | bald_elf_types::SHT_FINI_ARRAY
+            | bald_elf_types::SHT_PREINIT_ARRAY
+            | bald_elf_types::SHT_X86_64_UNWIND
+    )
+}
+
 fn remember_types(
     plans: &[ScriptSecPlan],
     files: &[FileRef],

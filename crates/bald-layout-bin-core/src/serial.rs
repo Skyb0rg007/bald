@@ -12,7 +12,7 @@ use bald_layout_bin_classify::dropped_final_metadata;
 use bald_layout_bin_names::{
     SectionDisposition, decompressed_debug_suffix, incremental_pad_eligible, incremental_slot,
     is_eh_frame_section, is_gnu_property_section, is_riscv_attributes_section, merge_class_name,
-    named_by_default_script, scripted_orphan_name, section_disposition_in,
+    named_by_default_script, orphan_output_name, scripted_orphan_name, section_disposition_in,
 };
 use bald_layout_bin_script::{Contrib, ContribRank, apply_script_order};
 use bald_layout_bin_types::BinCore;
@@ -67,7 +67,7 @@ pub(super) fn bin<'link, const COMMON: bool>(
     let mut placements = Vec::with_capacity(files.len());
     let mut has_eh_frame = false;
     for (file_idx, obj) in files.iter().enumerate() {
-        let warnings = WarningSections::for_input(obj.gnu.warnings(), opts.mode.lld());
+        let warnings = WarningSections::for_input(obj.name_flags.gnu_warnings(), opts.mode.lld());
         let file_placements = storage.with_arena(|arena| {
             arena.slice(
                 obj.sections.len(),
@@ -158,7 +158,6 @@ pub(super) fn bin<'link, const COMMON: bool>(
             if script_place == Some(bald_script_sections::Place::Discard) {
                 continue;
             }
-            // Explicit script inputs stay whole in their requested position.
             if !relocatable
                 && (script_place, naming.replacing_script) == (None, false)
                 && shdr.sh_flags & SHF_MERGE != 0
@@ -175,9 +174,6 @@ pub(super) fn bin<'link, const COMMON: bool>(
                 };
                 continue;
             }
-            // Program property notes are not concatenated: their properties
-            // merge (AND for feature bits, OR for ISA sets) into one
-            // synthetic note built below.
             if is_gnu_property_section(in_name) {
                 property_inputs.push(InputSectionId::from_usize_unchecked(file_idx, shndx));
                 continue;
@@ -194,9 +190,6 @@ pub(super) fn bin<'link, const COMMON: bool>(
                 has_eh_frame = true;
                 continue;
             }
-            // -r preserves names for a later link's section GC. With
-            // --relocatable-merge-sections, use final-link names, retaining
-            // merge-section names or the .rodata record-class name.
             let mut name = if !relocatable {
                 scripted_orphan_name(obj, in_name, shdr, naming)
             } else if !opts.relocatable_merge_sections {
@@ -210,9 +203,8 @@ pub(super) fn bin<'link, const COMMON: bool>(
                     shdr.sh_addralign,
                 )
             } else {
-                bald_layout_bin_names::orphan_output_name(obj.name, in_name, false, opts.mode.lld())
+                orphan_output_name(obj.name, in_name, false, opts.mode.lld())
             };
-            // Claimed inputs follow the script; orphans and ld -r group members keep theirs.
             let mut rank = ContribRank::ORPHAN;
             if let Some(bald_script_sections::Place::Into {
                 name: into,
@@ -224,17 +216,11 @@ pub(super) fn bin<'link, const COMMON: bool>(
                 rank = ContribRank::named(r)?;
             }
             if (!relocatable || opts.relocatable_merge_sections) && script.is_none() {
-                // Ordinary final-link naming already resolved constructor
                 // aliases; partial merging can choose a record-class name.
                 let init_name = if !relocatable {
                     name
                 } else {
-                    bald_layout_bin_names::orphan_output_name(
-                        obj.name,
-                        in_name,
-                        false,
-                        opts.mode.lld(),
-                    )
+                    orphan_output_name(obj.name, in_name, false, opts.mode.lld())
                 };
                 if matches!(init_name, b".init_array" | b".fini_array")
                     || opts.mode.lld() && matches!(init_name, b".ctors" | b".dtors")
@@ -253,7 +239,7 @@ pub(super) fn bin<'link, const COMMON: bool>(
                 }
             };
             let unique = (group_member[shndx] && rank.spec().is_none())
-                || (opts.unique_orphans && orphan())
+                || (opts.orphan_policy.unique() && orphan())
                 || opts.unique.as_ref().is_some_and(|p| p.matches(in_name));
             let linked = (deferred(&shndx) && rank.spec().is_none())
                 .then(|| {

@@ -778,6 +778,18 @@ fn link_inner(
                 })
                 .flatten()
         });
+    let map_libraries = map_file.map(|_| {
+        dylibs
+            .iter()
+            .zip(&dylib_paths)
+            .map(|(library, (path, ..))| {
+                (
+                    library.install_name.clone(),
+                    bald_input_file_name::of_path(path).into_owned(),
+                )
+            })
+            .collect::<Vec<_>>()
+    });
     let run = || {
         macho_layout::link(
             output,
@@ -792,6 +804,9 @@ fn link_inner(
         Some(pool) => pool.install(run),
         None => run(),
     }?;
+    if let (Some(map), Some(libraries)) = (&mut linked.map, &map_libraries) {
+        bald_macho_map::input_library_names(map, libraries);
+    }
     bald_macho_driver_load::report_copy_hashes(input_context, stats);
     if let Some(reuse) = &options.replan {
         reuse.save();

@@ -2,7 +2,10 @@
 //! so a thunk is planned for exactly the destination the branch takes.
 
 use bald_elf_abi::Rela;
-use bald_elf_ppc32::{PLT_ENTRY_SIZE, R_PPC_LOCAL24PC, R_PPC_PLTREL24, R_PPC_REL24};
+use bald_elf_ppc32::{
+    PLT_ENTRY_SIZE, R_PPC_LOCAL24PC, R_PPC_PLTREL24, R_PPC_REL14, R_PPC_REL14_BRNTAKEN,
+    R_PPC_REL14_BRTAKEN, R_PPC_REL24,
+};
 use bald_input_types::{GlobalId, ObjectFile};
 use bald_layout_types::{GlobalSet, Layout, PltSlotId};
 use bald_resolve_types::{Definition, Resolution};
@@ -14,7 +17,8 @@ use rustc_hash::FxHashMap;
 #[inline]
 pub fn branch_addend(rela: &Rela) -> Option<i64> {
     match rela.rtype() {
-        R_PPC_REL24 | R_PPC_LOCAL24PC => Some(rela.r_addend),
+        R_PPC_REL24 | R_PPC_LOCAL24PC | R_PPC_REL14 | R_PPC_REL14_BRTAKEN
+        | R_PPC_REL14_BRNTAKEN => Some(rela.r_addend),
         R_PPC_PLTREL24 => Some(0),
         _ => None,
     }

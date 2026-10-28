@@ -1,5 +1,3 @@
-//! Order sections into segments, assign addresses and file offsets, place TLS,
-//! resolve symbol values, and assemble the final Layout.
 use anyhow::Result;
 use bald_aarch64_errata_types::Errata;
 use bald_args_diagnostics::Diagnostics;
@@ -24,7 +22,6 @@ use bald_layout_types::Layout;
 use bald_layout_unwind::attach_eh_frame;
 use bald_layout_veneer as veneer;
 use bald_resolve_types::Resolution;
-/// Immutable inputs shared by every pass of one layout computation.
 #[derive(Clone, Copy)]
 pub struct LayoutInputs<'a, 'opts, 'link> {
     pub storage: &'link LinkStorage,
@@ -50,12 +47,7 @@ struct BuildInputs<'a, 'link> {
 struct RetryOptions {
     arch: Arch,
     relax: bool,
-    /// LoongArch always plans (R_LARCH_ALIGN is mandatory) except in a
-    /// relocatable link, and keeps --emit-relocs records exact by planning
-    /// only that.
     loongarch: Option<bool>,
-    /// A script or an address option fixes where some sections go, so code
-    /// shrinking need not move what follows it (see bald-layout-relax-drift).
     pinned: bool,
     optimize_bb_jumps: bool,
     aarch64_branch_range: i64,
@@ -142,7 +134,13 @@ pub fn compute<'link>(
         bald_branch_chain::optimize(files, resolution, &mut layout, branch_to_branch)
             .with_kind(ErrorKind::MalformedInput)?;
     }
-    if inputs.options.target.arch.is_riscv() {
+    if inputs.options.target.arch.is_riscv()
+        && !inputs
+            .options
+            .script
+            .sections
+            .is_some_and(|script| script.noinhibit_exec && !script.lld)
+    {
         bald_layout_script_regions::check_spent(&layout.script.script_regions)
             .with_kind(ErrorKind::InvalidInvocation)?;
     }

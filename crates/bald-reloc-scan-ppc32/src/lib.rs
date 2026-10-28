@@ -145,7 +145,7 @@ impl RelocScan for Ppc32 {
                         s.rtype(),
                         R_PPC_REL14 | R_PPC_REL14_BRTAKEN | R_PPC_REL14_BRNTAKEN
                     ) {
-                        out.import(global, ImportKind::Direct);
+                        out.import(global, ImportKind::PltCall);
                     } else {
                         out.address_import(global);
                     }

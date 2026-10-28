@@ -1,3 +1,4 @@
+pub mod gnu_text;
 pub mod section_order;
 use anyhow::Result;
 use rayon::prelude::*;
@@ -84,7 +85,14 @@ pub fn sort_init_priority(
                             if pa == init_priority(b".init_array", b".init_array", false) {
                                 std::cmp::Ordering::Equal
                             } else {
-                                name(a).cmp(name(b))
+                                let (a, b) = (name(a), name(b));
+                                if outsecs.secs[output_section].name.as_ref() == b".text" {
+                                    gnu_text::group(a)
+                                        .cmp(&gnu_text::group(b))
+                                        .then_with(|| a.cmp(b))
+                                } else {
+                                    a.cmp(b)
+                                }
                             }
                         })
                         .then_with(|| a.cmp(&b))
@@ -480,11 +488,24 @@ pub fn apply_section_order(
                             let file = &files[s.file().index()];
                             file.section_name(&file.sections[s.section().index()])
                         };
-                        name(a).cmp(name(b))
+                        let (a, b) = (name(a), name(b));
+                        if outsecs.secs[output_section].name.as_ref() == b".text" {
+                            gnu_text::group(a)
+                                .cmp(&gnu_text::group(b))
+                                .then_with(|| a.cmp(b))
+                        } else {
+                            a.cmp(b)
+                        }
                     }),
                     bald_args_elf::SectionOrder::SortByAlignment => list.sort_by_key(|&(_, s)| {
                         let file = &files[s.file().index()];
-                        std::cmp::Reverse(file.sections[s.section().index()].sh_addralign)
+                        let section = &file.sections[s.section().index()];
+                        let group = if outsecs.secs[output_section].name.as_ref() == b".text" {
+                            gnu_text::group(file.section_name(section))
+                        } else {
+                            0
+                        };
+                        (group, std::cmp::Reverse(section.sh_addralign))
                     }),
                     bald_args_elf::SectionOrder::Input => {}
                 }

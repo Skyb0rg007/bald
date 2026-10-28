@@ -157,6 +157,15 @@ impl LazyWarnings {
             .messages
             .push(text);
     }
+    pub fn push_once(&self, text: String) {
+        let mut state = self
+            .state()
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if !state.messages.contains(&text) {
+            state.messages.push(text);
+        }
+    }
     fn claim_memory(&self, name: &[u8], kind: u8) -> bool {
         let mut state = self
             .state()

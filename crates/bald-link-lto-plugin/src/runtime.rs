@@ -3,7 +3,7 @@ use anyhow::Result;
 use bald_dynamic_library::library::DynamicLibrary;
 use bald_input_load::{InputContext, mmap_input};
 use bald_input_types::{LazySym, RawInput};
-use bald_resolve_extract::{Roots, Selection, select_raw};
+use bald_resolve_extract::{Roots, Selection, select_raw_recorded};
 use bald_script_name::Name;
 use rustc_hash::FxHashSet;
 use std::{
@@ -79,17 +79,22 @@ pub struct Runtime {
     pub names: Vec<Name>,
     pub _library: Option<DynamicLibrary>,
 }
-pub struct Selected {
+pub struct Selected<'link> {
+    pub why: Vec<bald_resolve_extract_types::WhyExtract<'link>>,
     pub selection: Selection,
     pub runtime: Runtime,
 }
-pub fn select(
-    context: &InputContext<'_>,
-    raw: &[RawInput<'_>],
+pub fn select<'link>(
+    context: &InputContext<'link>,
+    raw: &[RawInput<'link>],
     roots: Roots<'_>,
     plugin: Option<&str>,
-) -> Result<Option<Selected>> {
-    let Some(mut selection) = select_raw(context.storage(), raw, roots)? else {
+    record: bool,
+) -> Result<Option<Selected<'link>>> {
+    let mut why = Vec::new();
+    let Some(mut selection) =
+        select_raw_recorded(context.storage(), raw, roots, record.then_some(&mut why))?
+    else {
         return Ok(None);
     };
     if !roots.ld_lld
@@ -99,6 +104,7 @@ pub fn select(
             .any(|(unit, live)| *live && matches!(unit, RawInput::Lto(_)))
     {
         return Ok(Some(Selected {
+            why,
             selection,
             runtime: Runtime::default(),
         }));
@@ -151,7 +157,8 @@ pub fn select(
     if forced.len() != roots.forced.len() {
         let mut undefined = roots.undefined.to_vec();
         undefined.extend_from_slice(&forced[roots.forced.len()..]);
-        selection = select_raw(
+        why.clear();
+        selection = select_raw_recorded(
             context.storage(),
             raw,
             Roots {
@@ -159,6 +166,7 @@ pub fn select(
                 undefined: &undefined,
                 ..roots
             },
+            record.then_some(&mut why),
         )?
         .unwrap();
     }
@@ -176,6 +184,7 @@ pub fn select(
         .map(Name::from)
         .collect();
     Ok(Some(Selected {
+        why,
         selection,
         runtime: Runtime {
             names: runtime,

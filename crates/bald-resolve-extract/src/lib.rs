@@ -14,35 +14,25 @@ pub struct Selection {
 #[derive(Clone, Copy, Default)]
 pub struct Roots<'a> {
     pub expressions: Option<&'a bald_resolve_extract_types::expressions::Plan>,
-    /// `-u` and the other command-line roots.
     pub undefined: &'a [bald_script_name::Name],
-    /// GNU assignments: name, expanded input position and PROVIDE flag.
     pub definitions: &'a [(Vec<u8>, usize, bool)],
-    /// Explicit -u names, read before the inputs in LLD mode.
     pub forced: &'a [bald_script_name::Name],
     pub wrap: &'a [String],
     pub lto: LtoObjects<'a>,
-    /// LLD chooses the first archive provider on the command line.
     pub ld_lld: bool,
-    /// LLD/default --no-fortran-common keeps common symbols.
     pub keep_commons: bool,
-    /// GNU references (for the second, DSOs') allowed to stay undefined do not extract backward.
     pub skip_backward: bool,
     pub skip_backward_from_dsos: bool,
 }
 /// The objects an LTO plugin compiled, among the inputs.
 #[derive(Clone, Copy, Default)]
 pub struct LtoObjects<'a> {
-    /// The index of the first, and how many there are.
     pub start: usize,
     pub count: usize,
-    /// Pre-codegen IR references; generated references are read after all inputs.
     pub references: &'a [String],
-    /// Strong undefined IR references extract from the first generated object.
     pub undefined: &'a [bald_script_name::Name],
 }
-/// Select archive members before the linker plugin is loaded. IR without a
-/// readable symbol summary retains the conservative fallback.
+/// Select before loading the plugin; absent IR summaries use the conservative fallback.
 pub fn select_live_raw<'link>(
     storage: &'link bald_input_storage::LinkStorage,
     files: &[RawInput<'link>],
@@ -56,6 +46,16 @@ pub fn select_raw<'link>(
     files: &[RawInput<'link>],
     roots: Roots<'_>,
 ) -> Result<Option<Selection>> {
+    select_raw_recorded(storage, files, roots, None)
+}
+
+/// Pre-codegen extraction with the same reason recorder as native extraction.
+pub fn select_raw_recorded<'link>(
+    storage: &'link bald_input_storage::LinkStorage,
+    files: &[RawInput<'link>],
+    roots: Roots<'_>,
+    why: Option<&mut Vec<WhyExtract<'link>>>,
+) -> Result<Option<Selection>> {
     if files
         .iter()
         .any(|file| matches!(file, RawInput::Lto(unit) if unit.syms.is_none()))
@@ -67,7 +67,7 @@ pub fn select_raw<'link>(
         ..roots
     };
     Ok(Some(engine::select_live_inputs(
-        storage, files, roots, None, None, None,
+        storage, files, roots, None, None, why,
     )?))
 }
 /// Select ordinary archive members directly from the expansion table while

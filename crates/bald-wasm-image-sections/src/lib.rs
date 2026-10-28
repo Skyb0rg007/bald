@@ -207,7 +207,13 @@ pub fn emit(input: Input<'_, '_>) -> Result<usize> {
     for (&r, _) in got_rows {
         let mut value = values[&r];
         if objects[r.0].symbols[r.1].kind == 0 {
-            value = if is_stub(value) { 0 } else { table_ids[&value] };
+            value = if is_stub(value) {
+                0
+            } else {
+                *table_ids
+                    .for_symbol(Some(r), value)
+                    .expect("missing function table index")
+            };
         }
         let mut init = Vec::new();
         pointer(&mut init, value, memory64);

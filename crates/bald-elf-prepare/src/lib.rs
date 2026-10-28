@@ -114,7 +114,7 @@ pub fn prepare_link_expanded<'link>(
     // Archive IR is selected before the plugin runs, so it needs every root
     // the ordinary extraction below starts from.
     if args.elf.linking.fat_lto_objects {
-        lto::fat::extract(input_context.storage(), &mut raw)?;
+        bald_link_lto_plugin::fat::extract(input_context.storage(), &mut raw)?;
     }
     let original_positions = positions::capture(
         &raw,
@@ -125,6 +125,7 @@ pub fn prepare_link_expanded<'link>(
     );
     let mut lazy_ir_definitions = Vec::new();
     let lto::RunOutput {
+        history,
         raw_inputs: raw,
         plugin: lto,
         excluded_symbols: excluded_lto_symbols,
@@ -190,6 +191,14 @@ pub fn prepare_link_expanded<'link>(
                         lld: args.elf.linking.ld_lld,
                     },
                     symbols: lto::SymbolOptions {
+                        extraction_reports: args.elf.diagnostics.why_extract.is_some()
+                            || args.elf.diagnostics.print_archive_stats.is_some()
+                            || args.elf.diagnostics.print_symbol_counts.is_some()
+                            || args.common.map_file.is_some()
+                            || args.elf.diagnostics.print_map
+                            || args.common.trace != 0
+                            || diagnostics.backrefs_exclude().is_some(),
+                        backrefs: diagnostics.backrefs_exclude().map(|_| diagnostics),
                         trace_symbols: &args.elf.diagnostics.trace_symbols,
                         entry: args.common.entry_name(),
                         init_fini: [
@@ -284,6 +293,7 @@ pub fn prepare_link_expanded<'link>(
     } else {
         bald_link_lto_plugin::finish_empty_assembly(&args.elf.linking.plugin_opts)?;
         lto::RunOutput {
+            history: None,
             raw_inputs: raw,
             plugin: None,
             excluded_symbols: Default::default(),
@@ -326,6 +336,7 @@ pub fn prepare_link_expanded<'link>(
     }
     timer.phase("lto");
     let archive_options = bald_elf_archive_prepare::PreparationOptions {
+        history: history.as_ref(),
         trace_symbols: &args.elf.diagnostics.trace_symbols,
         trace_inputs: lto.as_ref().map(|_| (lto_objects.start, lto_objects.count)),
         pipelines: bald_elf_archive_prepare::PipelineOptions {

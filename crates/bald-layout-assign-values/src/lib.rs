@@ -56,9 +56,11 @@ pub struct GlobalResolveContext<'a, 'link> {
     /// Each linker alias's ordinary target with its value and
     /// type; see [`Self::settle_alias_targets`].
     alias_targets: FxHashMap<&'a [u8], (u64, u8)>,
+    script_metadata: Option<Box<FxHashMap<GlobalId, (u8, u64)>>>,
 }
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 pub struct GlobalResolvePolicy<'a> {
+    pub script_metadata: Option<Box<FxHashMap<GlobalId, (u8, u64)>>>,
     pub rejected: &'a rustc_hash::FxHashMap<GlobalId, bald_resolve_types::RejectedSymbol>,
     pub shared: bool,
     pub lld: bool,
@@ -107,6 +109,7 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
             })
             .unwrap_or_default();
         Self {
+            script_metadata: policy.script_metadata,
             rejected: policy.rejected,
             shared: policy.shared,
             lld: policy.lld,
@@ -844,55 +847,62 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
                                 .copied()
                                 .unwrap_or(false)
                     });
-                (self.prep.emit_symtab && emit).then(|| GlobalOut {
-                    symbol: Sym {
-                        st_name: index,
-                        st_info: (original.map_or(
-                            if script_hidden
-                                || toc
-                                || global.name == b"__ehdr_start"
-                                    && !self.symbols.script_syms.contains_key(global.name)
-                                || !self.lld
-                                    && (global.name == b"__GNU_EH_FRAME_HDR"
-                                        || global.name.starts_with(b"__preinit_array_")
-                                        || global.name.starts_with(b"__init_array_")
-                                        || global.name.starts_with(b"__fini_array_"))
-                                    && !self.symbols.script_syms.contains_key(global.name)
-                            {
-                                STB_LOCAL
+                (self.prep.emit_symtab && emit).then(|| {
+                    let metadata = self.script_metadata.as_deref().and_then(|values| {
+                        values.get(&GlobalId::from_usize_unchecked(global_index))
+                    });
+                    GlobalOut {
+                        symbol: Sym {
+                            st_name: index,
+                            st_info: (original.map_or(
+                                if script_hidden
+                                    || toc
+                                    || global.name == b"__ehdr_start"
+                                        && !self.symbols.script_syms.contains_key(global.name)
+                                    || !self.lld
+                                        && (global.name == b"__GNU_EH_FRAME_HDR"
+                                            || global.name.starts_with(b"__preinit_array_")
+                                            || global.name.starts_with(b"__init_array_")
+                                            || global.name.starts_with(b"__fini_array_"))
+                                        && !self.symbols.script_syms.contains_key(global.name)
+                                {
+                                    STB_LOCAL
+                                } else {
+                                    STB_GLOBAL
+                                },
+                                |o| {
+                                    bald_script_rejected::binding(
+                                        o,
+                                        self.files,
+                                        global.strong_reference().is_some() || shndx != SHN_UNDEF,
+                                    )
+                                },
+                            ) << 4)
+                                | if let Some(&(kind, _)) = metadata {
+                                    kind
+                                } else if global.name == b"_TLS_MODULE_BASE_" {
+                                    STT_TLS
+                                } else if self.alias_targets.is_empty() {
+                                    STT_NOTYPE
+                                } else {
+                                    self.alias_type(global.name)
+                                },
+                            st_other: if original.is_some_and(|o| o.hidden) || script_hidden {
+                                0
                             } else {
-                                STB_GLOBAL
+                                global.visibility()
                             },
-                            |o| {
-                                bald_script_rejected::binding(
-                                    o,
-                                    self.files,
-                                    global.strong_reference().is_some() || shndx != SHN_UNDEF,
-                                )
-                            },
-                        ) << 4)
-                            | if global.name == b"_TLS_MODULE_BASE_" {
-                                STT_TLS
-                            } else if self.alias_targets.is_empty() {
-                                STT_NOTYPE
+                            st_shndx: shndx,
+                            st_value: value.wrapping_sub(if global.name == b"_TLS_MODULE_BASE_" {
+                                self.prep.tls_vaddr
                             } else {
-                                self.alias_type(global.name)
-                            },
-                        st_other: if original.is_some_and(|o| o.hidden) || script_hidden {
-                            0
-                        } else {
-                            global.visibility()
+                                0
+                            }),
+                            st_size: metadata.map_or(0, |&(_, size)| size),
                         },
-                        st_shndx: shndx,
-                        st_value: value.wrapping_sub(if global.name == b"_TLS_MODULE_BASE_" {
-                            self.prep.tls_vaddr
-                        } else {
-                            0
-                        }),
-                        st_size: 0,
-                    },
-                    name: global.name,
-                    origin: None,
+                        name: global.name,
+                        origin: None,
+                    }
                 })
             }
         };
@@ -970,14 +980,10 @@ fn defining_section(files: &[FileRef], global: &Global) -> Option<InputSectionId
     let section = object.sym_real_section(origin.sym.index())?;
     Some(InputSectionId::new(origin.file, section))
 }
-/// `.symtab` leaves out symbols defined in a section ICF folded into an
-/// identical copy, as Mold does: that copy's own symbols already name the
-/// address, and on Chrome release the folded duplicates were 387k symbols
-/// and 62 MB of output. Values are unchanged; only the records go.
-///
-/// Callers test each global right after resolving it, while its defining
-/// symbol is still in cache: a separate pass over every record re-read
-/// each definition's symbol cold (0.7% of a Chrome release link).
+/// Omit ICF-folded records; representatives already name unchanged addresses.
+/// This saved 387k symbols and 62 MB on a Chrome release link.
+/// Call immediately after resolution while defining symbols remain cached:
+/// a separate cold definition pass cost 0.7% of that link.
 #[inline]
 pub fn defined_in_folded(
     files: &[FileRef],

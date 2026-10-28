@@ -93,3 +93,77 @@ pub fn report(
     }
     Ok(())
 }
+
+/// GNU's implicit script also owns a fixed vocabulary of input sections.
+#[cold]
+pub fn default_discard(
+    files: &[bald_input_types::FileRef<'_>],
+    discarded: &[Option<Vec<bool>>],
+) -> Vec<Option<Vec<bool>>> {
+    files
+        .iter()
+        .enumerate()
+        .map(|(fi, file)| {
+            let mut mask = discarded[fi]
+                .clone()
+                .unwrap_or_else(|| vec![false; file.sections.len()]);
+            for (index, section) in file.sections.iter().enumerate().skip(1) {
+                if !bald_layout_bin_names::named_by_default_script(file.section_name(section)) {
+                    mask[index] = true;
+                }
+            }
+            Some(mask)
+        })
+        .collect()
+}
+#[cold]
+pub fn report_default(
+    diagnostics: &bald_args_diagnostics::Diagnostics,
+    files: &[bald_input_types::FileRef<'_>],
+    placements: &[&mut [bald_layout_placement::Placement]],
+    handling: OrphanHandling,
+) -> anyhow::Result<()> {
+    if !matches!(handling, OrphanHandling::Warn | OrphanHandling::Error) {
+        return Ok(());
+    }
+    let mut count = 0;
+    for (file, placed) in files.iter().zip(placements) {
+        for (index, section) in file.sections.iter().enumerate().skip(1) {
+            if placed[index].out_sec == bald_layout_placement::DROPPED
+                || bald_layout_bin_names::named_by_default_script(file.section_name(section))
+            {
+                continue;
+            }
+            count += 1;
+            let name = String::from_utf8_lossy(file.section_name(section));
+            if handling == OrphanHandling::Error {
+                eprintln!(
+                    "bald: error: unplaced orphan section `{name}' from `{}`",
+                    file.name
+                );
+            } else {
+                diagnostics.warn(format_args!("orphan section `{name}' from `{}`", file.name));
+            }
+        }
+    }
+    anyhow::ensure!(
+        handling != OrphanHandling::Error || count == 0,
+        "{count} orphan section(s) the default script does not name (--orphan-handling=error)"
+    );
+    Ok(())
+}
+
+/// Independent orphan policies packed into one byte for core options.
+#[derive(Clone, Copy)]
+pub struct CorePolicy(u8);
+impl CorePolicy {
+    pub fn new(unique: bool, discard: bool) -> Self {
+        Self(u8::from(unique) | (u8::from(discard) << 1))
+    }
+    pub fn unique(self) -> bool {
+        self.0 & 1 != 0
+    }
+    pub fn discard(self) -> bool {
+        self.0 & 2 != 0
+    }
+}

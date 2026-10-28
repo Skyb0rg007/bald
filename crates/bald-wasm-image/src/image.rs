@@ -311,7 +311,12 @@ pub fn image(input: Image<'_, '_>) -> Result<Linked> {
             if patcher.is_stub(values[&r]) {
                 (None, 0)
             } else {
-                (Some(1), table_ids[&values[&r]])
+                (
+                    Some(1),
+                    *table_ids
+                        .for_symbol(Some(r), values[&r])
+                        .expect("missing function table index"),
+                )
             }
         } else {
             // Undefined data not imported (hidden weak) is at address zero,

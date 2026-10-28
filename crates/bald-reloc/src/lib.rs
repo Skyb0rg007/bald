@@ -450,7 +450,7 @@ pub fn size_site(arch: Arch, rtype: u32) -> bool {
 #[inline]
 pub fn loader_type_site(arch: Arch, rtype: u32) -> bool {
     size_site(arch, rtype)
-        || arch == Arch::X86_64 && rtype == bald_elf_types::R_X86_64_32
+        || arch == Arch::X86_64 && matches!(rtype, bald_elf_types::R_X86_64_32 | R_X86_64_PC32)
         || arch == Arch::Ppc32
             && matches!(
                 rtype,

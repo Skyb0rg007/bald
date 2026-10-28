@@ -8,6 +8,8 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-performance-policy = { path = "../bald-performance-policy" }
+bald-layout-orphan-diagnostics = { path = "../bald-layout-orphan-diagnostics" }
 bald-args-package-metadata = { path = "../bald-args-package-metadata" }
 bald-arm-purecode = { path = "../bald-arm-purecode" }
 bald-layout-common-storage = { path = "../bald-layout-common-storage" }

@@ -464,6 +464,7 @@ impl<'a> Lto<'a> {
             })
             .collect();
         let mut adapter = opts.lto_adapter.clone();
+        adapter.preserve_relocation_model = opts.relocatable;
         adapter
             .discarded_comdats
             .extend(groups.discarded.iter().cloned());
@@ -621,7 +622,7 @@ impl<'a> Lto<'a> {
                     // Like wasm-ld, --unresolved-symbols=import-dynamic
                     // compiles PIC too, so code reaches imports through the
                     // GOT.
-                    pic: opts.pic() || opts.relocatable || opts.import_dynamic,
+                    pic: opts.pic() || opts.import_dynamic,
                     cache: opts.lto_cache.as_deref(),
                     llvm_args: &opts.llvm_args,
                 },

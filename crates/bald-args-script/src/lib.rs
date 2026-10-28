@@ -1,4 +1,3 @@
-/// Invocation-owned configuration; downstream phases receive borrowed views.
 pub struct LinkConfiguration<'view, 'arg> {
     pub common: &'view bald_args_common::CommonArgs<'arg>,
     pub elf: &'view mut bald_args_elf::ElfArgs,
@@ -20,15 +19,12 @@ use bald_error::{ErrorKind, ResultExt as _};
 use bald_script_expr::{Assign, AssignId, Expr};
 use bald_script_sections::{Command, Sections};
 use std::path::{Path, PathBuf};
-/// Resolve absolute files under `--chroot`, retaining logical names for records.
 fn chroot<'p, P: AsRef<Path> + ?Sized>(
     root: Option<&Path>,
     path: &'p P,
 ) -> std::borrow::Cow<'p, Path> {
     bald_chroot::resolve(root, path.as_ref())
 }
-/// Resolve command files as given, then in preceding `-L` directories.
-/// Hash the selected path so moving a file cannot reuse a stale relink.
 fn find_command_file(
     root: Option<&Path>,
     path: &str,
@@ -47,8 +43,6 @@ fn find_command_file(
     found
 }
 
-/// LLD resolves a default-script path even when an explicit script wins;
-/// ignored default text contributes no commands or declarations.
 pub fn check_default_path(
     root: Option<&Path>,
     path: &str,
@@ -504,12 +498,8 @@ pub fn add_defsym_assignments(
             return Err(message(format!(
                 "--defsym {name}={text}: a -r link takes only an integer or a symbol name"
             )));
-        } else if expr.reads_dot() {
-            return Err(message(format!(
-                "--defsym {name}={text}: the location counter has no value outside SECTIONS"
-            )));
         } else {
-            assigns.push((name.clone(), expr));
+            assigns.push((name.clone(), bald_args_defsym_lex::command_line(expr, lld)));
         }
     }
     let mut assigned: Vec<Vec<u8>> = (sections.iter())
@@ -858,6 +848,15 @@ pub fn load_script_named_files(state: &mut bald_args_state::ParseState<'_>) -> R
 /// The whole command line's addresses, for the script it ended with.
 pub fn apply_address_overrides(state: &mut bald_args_state::ParseState<'_>) {
     if let Some(sections) = state.script.script_sections.as_mut() {
+        sections.noinhibit_exec = state.elf_link.noinhibit_exec;
+        if state.common.lld && state.script.defsyms_only {
+            let end = sections.commands().len();
+            if let [insert] = sections.inserts.as_mut_slice()
+                && insert.section.is_empty()
+            {
+                insert.end = end;
+            }
+        }
         let starts = &state.elf_layout.section_start;
         let control = &state.elf_layout.control;
         sections.z =

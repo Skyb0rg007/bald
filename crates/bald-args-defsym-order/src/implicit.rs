@@ -2,7 +2,7 @@
 //! the values seen by earlier aliases. The ordinary numeric CLI path stays intact
 //! when expansion discovers no positional assignment or layout.
 
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result};
 use bald_args_elf::ElfArgs;
 use bald_args_state::ElfDynamicState;
 use bald_args_values::DefsymRhs;
@@ -151,6 +151,7 @@ pub fn prepare(elf: &mut ElfArgs, scripts: &[ImplicitScript]) -> Result<Option<O
         original.set_overrides(finalized.overrides().clone());
         original.set_common_page_size(finalized.common_page_size());
         original.z = finalized.z;
+        original.noinhibit_exec = finalized.noinhibit_exec;
         if finalized.discards_orphans() {
             original.set_discard_orphans();
         }
@@ -283,9 +284,7 @@ impl OrderedCommands {
                     DefsymRhs::Expr(text) => bald_script::parse_expression_for(&text, self.lld)
                         .with_context(|| format!("--defsym {name}={text}"))?,
                 };
-                if expr.reads_dot() {
-                    bail!("--defsym {text}: the location counter has no value outside SECTIONS");
-                }
+                let expr = bald_args_defsym_lex::command_line(expr, self.lld);
                 self.commands.push(Command::Assign(Assign {
                     id: AssignId::from_u32(0),
                     name: name.into(),

@@ -9,6 +9,7 @@ edition.workspace = true
 
 [dependencies]
 bald-input-policy = { path = "../bald-input-policy" }
+bald-layout-orphan-diagnostics = { path = "../bald-layout-orphan-diagnostics" }
 bald-layout-mbind = { path = "../bald-layout-mbind" }
 bald-elf-section-contracts = { path = "../bald-elf-section-contracts" }
 bald-layout-default-names = { path = "../bald-layout-default-names" }
