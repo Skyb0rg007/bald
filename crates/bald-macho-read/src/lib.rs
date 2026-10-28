@@ -45,9 +45,6 @@ pub fn load_commands<'a>(data: &'a [u8], header: &MachHeader64) -> Result<&'a [u
         }
         offset = array_bounds(commands, offset, size, 1, "load command")?;
     }
-    if offset != end {
-        bail!("Mach-O load command count does not cover sizeofcmds");
-    }
     Ok(commands)
 }
 
@@ -58,13 +55,15 @@ pub fn command_iter<'a>(
 ) -> Result<impl Iterator<Item = (usize, LoadCommand, &'a [u8])> + use<'a>> {
     let commands = load_commands(data, header)?;
     let mut offset = 32;
+    let mut remaining = header.ncmds;
     Ok(std::iter::from_fn(move || {
-        if offset == commands.len() {
+        if remaining == 0 {
             return None;
         }
         // load_commands validated the complete table, including this header.
         let command: LoadCommand = bytemuck::pod_read_unaligned(&commands[offset..offset + 8]);
         let start = offset;
+        remaining -= 1;
         offset += command.cmdsize as usize;
         Some((start, command, &commands[start..offset]))
     }))

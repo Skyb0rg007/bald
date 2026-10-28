@@ -234,6 +234,7 @@ pub fn finish_link_expanded<'link>(
                     args.elf.layout.build_id.is_some(),
                 ),
                 shared: args.elf.output_kind.is_shared() || args.elf.output_kind.is_relocatable(),
+                pic: args.elf.output_kind.is_shared() || args.elf.output_kind.is_pie(),
                 relocatable: args.elf.output_kind.is_relocatable(),
                 allocate_common: (!args.elf.output_kind.is_relocatable()
                     || args.elf.linking.force_common)
@@ -256,6 +257,7 @@ pub fn finish_link_expanded<'link>(
                 layout_control: &args.elf.layout.control,
             },
             gc: resolution::GcOptions {
+                lld: args.elf.linking.ld_lld,
                 enabled: args.elf.layout.gc_sections,
                 entry: if args.elf.output_kind.is_relocatable()
                     && !args.common.entry_explicit

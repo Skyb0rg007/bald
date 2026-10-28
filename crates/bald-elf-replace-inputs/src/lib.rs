@@ -2,6 +2,8 @@
 //! objects stop defining or start needing: whether one still uses a name
 //! that goes, and which defines a name the image dropped.
 
+pub mod dso;
+
 use bald_elf_archive_units::AllRecordedKeys;
 use bald_elf_replace_elf::{SYMBOL_SIZE, Symbol, string};
 use bald_elf_replace_state::State;
@@ -39,6 +41,7 @@ pub struct Shelf<'l, 'c> {
     loaded: &'l Loaded<'l>,
     changes: &'c ForeignChanges,
     state: Option<&'l State>,
+    keys: &'l bald_input_name::NameHashKeys,
     maps: OnceCell<Vec<(String, Option<memmap2::Mmap>)>>,
 }
 
@@ -78,11 +81,13 @@ impl<'l, 'c> Shelf<'l, 'c> {
         loaded: &'l Loaded<'l>,
         changes: &'c ForeignChanges,
         state: Option<&'l State>,
+        keys: &'l bald_input_name::NameHashKeys,
     ) -> Self {
         Self {
             loaded,
             changes,
             state,
+            keys,
             maps: OnceCell::new(),
         }
     }
@@ -318,5 +323,126 @@ impl<'l, 'c> Shelf<'l, 'c> {
             }
         }
         (seen, held)
+    }
+}
+
+impl Shelf<'_, '_> {
+    /// DSOs already mapped for this link; malformed tables force a cold link.
+    pub fn dsos(&self, names: &FxHashSet<Vec<u8>>) -> Result<dso::Facts, String> {
+        let mut facts = dso::Facts::default();
+        let notes = DecodedCacheNotes::decode(self.loaded.notes, self.loaded.notes_off)
+            .ok_or("the DSO input manifest is unreadable")?;
+        for note in notes.into_notes() {
+            let file = std::fs::File::open(note.path)
+                .map_err(|_| format!("{} is unreadable", note.path))?;
+            // SAFETY: the unchanged-input proof checked this mapping's file.
+            let map =
+                unsafe { memmap2::Mmap::map(&file) }.map_err(|_| "a DSO input cannot be mapped")?;
+            if let Some(found) = dso::scan(&map, names)? {
+                for (name, version) in found.defined {
+                    if facts
+                        .defined
+                        .get(&name)
+                        .is_some_and(|previous| previous != &version)
+                    {
+                        return Err(format!(
+                            "{} has competing shared-library default versions",
+                            String::from_utf8_lossy(&name)
+                        ));
+                    }
+                    facts.defined.insert(name, version);
+                }
+                facts.undefined.extend(found.undefined);
+            }
+        }
+        Ok(facts)
+    }
+
+    /// Removing an old archive demand (or defining it in the edit) can unselect
+    /// a member. Cached keyed name identities let ordinary body edits avoid
+    /// reconstructing whole archive selection graphs.
+    pub fn archive_transitions(
+        &self,
+        changed: &[bald_elf_replace::Changed<'_>],
+    ) -> Result<(), String> {
+        let mut risky = FxHashSet::default();
+        for c in changed.iter().filter(|c| c.old.present.is_none()) {
+            let entry = self
+                .loaded
+                .index
+                .iter()
+                .find(|(key, _)| {
+                    std::str::from_utf8(key)
+                        .ok()
+                        .is_some_and(|key| bald_elf_replace_old::stable(key) == c.key)
+                })
+                .map(|(_, entry)| entry)
+                .ok_or("an archive selection has no previous name record")?;
+            let unchanged: FxHashSet<_> = c
+                .old
+                .globals
+                .keys()
+                .map(|n| bald_input_name::name_confirm(self.keys, n))
+                .chain(
+                    c.object
+                        .symbols
+                        .iter()
+                        .enumerate()
+                        .filter(|(_, s)| {
+                            s.binding() != STB_LOCAL && s.shndx == u32::from(SHN_UNDEF)
+                        })
+                        .map(|(i, _)| {
+                            bald_input_name::name_confirm(self.keys, c.object.symbol_name(i))
+                        }),
+                )
+                .collect();
+            if let Some(old) = self
+                .state
+                .and_then(|s| s.objects.iter().find(|o| o.key == c.key))
+            {
+                risky.extend(
+                    old.undefined
+                        .iter()
+                        .map(|n| bald_input_name::name_confirm(self.keys, n))
+                        .filter(|hash| !unchanged.contains(hash)),
+                );
+            } else {
+                risky.extend(
+                    entry
+                        .meta
+                        .iter()
+                        .filter(|m| !unchanged.contains(&m.c))
+                        .map(|m| m.c),
+                );
+            }
+        }
+        if risky.is_empty() {
+            return Ok(());
+        }
+        let tables = self.tables();
+        if tables.incomplete.is_some() {
+            return Err("an archive selection input is unreadable".into());
+        }
+        for table in &tables.tables {
+            if table.member.name.is_none() || table.member.recorded.is_none() {
+                continue;
+            }
+            for at in (table.first_global * SYMBOL_SIZE..table.symtab.len()).step_by(SYMBOL_SIZE) {
+                let symbol = Symbol::read(table.symtab, at)
+                    .ok_or("an archive symbol table is unreadable")?;
+                if symbol.binding() == STB_LOCAL || symbol.shndx == u32::from(SHN_UNDEF) {
+                    continue;
+                }
+                let name = string(table.strtab, symbol.name)
+                    .ok_or("an archive symbol name is unreadable")?;
+                if risky.contains(&bald_input_name::name_confirm(self.keys, name)) {
+                    return Err(format!(
+                        "{} no longer demands its selected archive member",
+                        String::from_utf8_lossy(name)
+                    ));
+                }
+            }
+        }
+        Ok(())
     }
 }

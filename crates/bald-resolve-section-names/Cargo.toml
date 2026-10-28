@@ -8,6 +8,8 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-layout-bin-names = { path = "../bald-layout-bin-names" }
+bald-elf-types = { path = "../bald-elf-types" }
 bald-input-types = { path = "../bald-input-types" }
 bald-parallel-write = { path = "../bald-parallel-write" }
 bald-resolve-types = { path = "../bald-resolve-types" }

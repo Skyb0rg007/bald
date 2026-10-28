@@ -11,34 +11,9 @@ use bald_macho_types::{
 };
 
 use crate::{SymtabInputs, is_exported, output_section_number};
+use rustc_hash::FxHashMap;
 
-pub(crate) enum Name<'data> {
-    Bytes(&'data [u8]),
-    Owned(Vec<u8>),
-    Named(NameId),
-}
-
-pub(crate) enum Event<'data> {
-    Symbol {
-        name: Name<'data>,
-        n_type: u8,
-        n_sect: u8,
-        n_desc: u16,
-        n_value: u64,
-    },
-    Intern(Name<'data>),
-    Defined(&'data [u8], Nlist64),
-}
-
-fn symbol<'data>(name: Name<'data>, n_type: u8, n_sect: u8, n_value: u64) -> Event<'data> {
-    Event::Symbol {
-        name,
-        n_type,
-        n_sect,
-        n_desc: 0,
-        n_value,
-    }
-}
+use bald_macho_symtab_events::{Event, Name, symbol};
 
 pub(crate) fn per_object<'data, S: Send>(
     input: &SymtabInputs<'data>,
@@ -59,6 +34,7 @@ pub(crate) fn per_object<'data, S: Send>(
 
 pub(crate) fn debug_map<'data>(
     input: &SymtabInputs<'data>,
+    common_owners: &FxHashMap<NameId, usize>,
     oso_paths: &mut bald_macho_debug::OsoPathResolver,
     object_id: ObjectId,
     object: &'data MachoObject<'data>,
@@ -70,7 +46,7 @@ pub(crate) fn debug_map<'data>(
         .iter()
         .any(|section| section.segname == "__DWARF")
     {
-        debug_object(input, object_id, object, oso_paths)
+        debug_object(input, common_owners, object_id, object, oso_paths)
     } else {
         Ok(Vec::new())
     }
@@ -165,6 +141,7 @@ fn forward_debug_map<'data>(
 
 fn debug_object<'data>(
     input: &SymtabInputs<'data>,
+    common_owners: &FxHashMap<NameId, usize>,
     object_id: ObjectId,
     object: &'data MachoObject<'data>,
     oso_paths: &mut bald_macho_debug::OsoPathResolver,
@@ -191,7 +168,9 @@ fn debug_object<'data>(
         .filter(|(_, s)| !s.is_stab())
     {
         let id = InputSymbolId::from_indices_unchecked(object_id.index(), index);
-        if sym.is_common() {
+        if sym.is_common()
+            && common_owners.get(&input.object_names.get(id)) == Some(&object_id.index())
+        {
             if let Some(Def::Common { addr }) = input.globals.get(&input.object_names.get(id))
                 && let Some(allocated) = input.common_syms.first()
             {
@@ -209,6 +188,9 @@ fn debug_object<'data>(
     symbols.sort_unstable();
     for section in symbols.chunk_by(|a, b| a.0 == b.0) {
         debug_section(input, object_id, object, section, &mut events)?;
+    }
+    if events.len() == 2 {
+        return Ok(Vec::new());
     }
     events.push(symbol(Name::Bytes(b""), N_SO, 1, 0));
     Ok(events)

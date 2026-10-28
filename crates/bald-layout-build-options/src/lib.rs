@@ -19,7 +19,17 @@ where
         .with_gdb_only(opts.sections.strip_debug_gdb),
         mode: bald_layout_bin_core::LinkMode::new(opts.image.relocatable, opts.dynamic.lld_exports),
         notes: bald_layout_bin_names::NotePolicy::new(
-            opts.image.execstack,
+            if opts.image.relocatable {
+                if opts.dynamic.lld_exports {
+                    Some(false)
+                } else {
+                    // GNU partial links retain explicit executable input
+                    // notes even with -z noexecstack.
+                    opts.image.execstack.filter(|&exec| exec)
+                }
+            } else {
+                opts.image.execstack
+            },
             if opts.image.relocatable && opts.script.sections.is_some() {
                 bald_layout_bin_names::SyntheticNotes::new(
                     opts.image.build_id.is_some(),

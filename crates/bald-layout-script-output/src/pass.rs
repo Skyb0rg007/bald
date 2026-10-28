@@ -197,7 +197,7 @@ pub fn load_region(
             )?),
             None if !in_overlay && output.is_none_or(|o| o.addr.is_none() && o.at.is_none()) => {
                 previous
-                    .filter(|&(region, _)| region == effective)
+                    .filter(|&(region, _)| !script.lld && region == effective)
                     .and_then(|(_, load)| load)
             }
             None => None,

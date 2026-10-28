@@ -23,6 +23,7 @@ pub fn image(input: Image<'_, '_>) -> Result<Linked> {
             emit_ctors,
             mut wrappers,
             wrapper_ids,
+            synthetic_wrapper_ids,
             emit_memory_init,
             init_memory_id,
             emit_data_relocs,
@@ -276,6 +277,7 @@ pub fn image(input: Image<'_, '_>) -> Result<Linked> {
         code_offsets: &code_offsets,
         exports,
         wrapper_ids: &wrapper_ids,
+        synthetic_wrapper_ids: &synthetic_wrapper_ids,
         global_imports: &global_imports,
         want_ctors,
         ctors_id,
@@ -421,13 +423,15 @@ pub fn image(input: Image<'_, '_>) -> Result<Linked> {
         .map(|(&r, &index)| (index, values[&r] - tls_base))
         .collect();
     let mut tls_stores = Vec::new();
-    if opts.pic() {
+    if opts.pic() || opts.import_dynamic {
         for &(oi, di) in &data {
             if !objects[oi].data[di].tls {
                 continue;
             }
             for rel in objects[oi].relocs(&objects[oi].data[di]) {
-                if matches!(rel.kind, 2 | 5 | 16 | 19) {
+                if matches!(rel.kind, 2 | 5 | 16 | 19)
+                    && (opts.pic() || dynamic_got.contains_key(&resolve((oi, rel.index()))))
+                {
                     ensure!(
                         rel.width() == if memory64 { 8 } else { 4 },
                         "dynamic data relocation width does not match memory width"
@@ -755,6 +759,10 @@ pub fn image(input: Image<'_, '_>) -> Result<Linked> {
                 if contents.is_empty() {
                     *contents = Cow::Owned(bytes);
                 } else {
+                    if custom.name == "__llvm_covfun" {
+                        let offset = custom_offsets[&(oi, custom.section)] as usize;
+                        contents.to_mut().resize(offset, 0);
+                    }
                     contents.to_mut().extend(bytes);
                 }
             }
@@ -896,6 +904,7 @@ pub fn image(input: Image<'_, '_>) -> Result<Linked> {
         weak_functions,
         weak_start,
         wrapper_ids,
+        synthetic_wrapper_ids,
     })?;
     linked.placed = placed;
     Ok(linked)

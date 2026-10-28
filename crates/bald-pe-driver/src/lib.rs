@@ -44,6 +44,9 @@ fn link_inner<'link>(
     request: LinkRequest<'_, '_>,
     timer: &mut bald_timing::Timer,
 ) -> Result<bool> {
+    if bald_pe_driver_entry::import_only::run(input_context, &request)? {
+        return Ok(false);
+    }
     let (mut loaded, _compact_arena) = bald_pe_driver_load::load(input_context, &request, timer)?;
     // `/lldemit:llvm` or `/lldemit:asm`: what LTO emitted is the output.
     if let Some(files) = loaded.lto_emitted.take() {

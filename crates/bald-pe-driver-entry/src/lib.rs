@@ -1,0 +1,124 @@
+//! PE entry-point spelling and subsystem inference.
+pub mod import_only;
+use bald_coff_types::IMAGE_SYM_CLASS_EXTERNAL;
+use bald_pe_write_plan::{SUBSYSTEM_CONSOLE, SUBSYSTEM_GUI};
+/// lld-link's findMangle() of an undefined entry, among the symbols defined
+/// eagerly or by a library's index: on i386 the first stdcall, fastcall,
+/// vectorcall or C++ function of its name, elsewhere the C++ one.
+pub fn mangled_entry(
+    entry: &str,
+    i386: bool,
+    cache: &bald_pe_extract_types::ExtractionCache<'_>,
+) -> Option<String> {
+    let eager = cache.object_slots.iter().flat_map(|&slot| {
+        let object = &cache.objects[&(slot, u64::MAX)];
+        object
+            .symbols
+            .iter()
+            .filter(|symbol| {
+                (symbol.storage_class == IMAGE_SYM_CLASS_EXTERNAL && symbol.section_number > 0)
+                    || symbol.storage_class == bald_coff_types::IMAGE_SYM_CLASS_WEAK_EXTERNAL
+            })
+            .map(|symbol| object.symbol_name(symbol))
+    });
+    if eager.clone().any(|name| name == entry.as_bytes())
+        || cache
+            .names
+            .lookup(entry.as_bytes())
+            .is_some_and(|id| cache.definers.get(id).is_some_and(Option::is_some))
+    {
+        return None;
+    }
+    let indexed = cache
+        .names
+        .iter()
+        .filter(|&(id, _)| cache.definers.get(id).is_some_and(Option::is_some))
+        .map(|(_, name)| name);
+    let names: Vec<&[u8]> = eager.chain(indexed).collect();
+    bald_pe_write_types::find_mangle(entry, i386, false, names)
+        .map(|name| String::from_utf8_lossy(name).into_owned())
+}
+/// lld-link's subsystem for an image without /SUBSYSTEM: a DLL is a GUI
+/// image; otherwise `main` or `wmain` makes a console one, `WinMain` or
+/// `wWinMain` a GUI one, and anything else cannot be inferred.
+pub fn infer_subsystem(dll: bool, [main, wmain, win_main, w_win_main]: [bool; 4]) -> Option<u16> {
+    if dll || (!main && !wmain && (win_main || w_win_main)) {
+        Some(SUBSYSTEM_GUI)
+    } else if main || wmain {
+        Some(SUBSYSTEM_CONSOLE)
+    } else {
+        None
+    }
+}
+/// The entry of a 32-bit x86 link, which decorates C names with `_`. A
+/// default entry (`defaulted`) is the CRT's: GNU ld's `_` plus its name, with
+/// `@12` for a DLL's stdcall entry; lld-link's MSVC CRT names its DLL entry
+/// `__DllMainCRTStartup@12` (MinGW's under -lldmingw). A named entry is
+/// GNU ld's verbatim and lld-link's decorated.
+pub fn i386_entry(
+    entry: &str,
+    defaulted: bool,
+    dll: bool,
+    msvc: bool,
+    lld_link: bool,
+    ld_lld: bool,
+) -> String {
+    let entry = if ld_lld && !defaulted {
+        entry.strip_prefix('_').unwrap_or(entry)
+    } else {
+        entry
+    };
+    match (defaulted, dll, lld_link || ld_lld) {
+        (true, true, _) if msvc => "__DllMainCRTStartup@12".to_owned(),
+        (true, true, _) => "_DllMainCRTStartup@12".to_owned(),
+        (false, _, false) => entry.to_owned(),
+        _ if entry.starts_with('?') => entry.to_owned(),
+        _ => format!("_{entry}"),
+    }
+}
+
+pub fn main_definitions(
+    eager: &mut Option<[bool; 4]>,
+    cache: &bald_pe_extract_types::ExtractionCache<'_>,
+    i386: bool,
+) -> [bool; 4] {
+    const PLAIN: [&[u8]; 4] = [b"main", b"wmain", b"WinMain", b"wWinMain"];
+    // i386's cdecl and stdcall spellings.
+    const I386: [&[u8]; 4] = [b"_main", b"_wmain", b"_WinMain@16", b"_wWinMain@16"];
+    let names = if i386 { I386 } else { PLAIN };
+    let matches = |symbol: &[u8], index: usize| {
+        let base = if i386 && index >= 2 {
+            &names[index][..names[index].len() - 3]
+        } else {
+            names[index]
+        };
+        symbol == base
+            || symbol == names[index]
+            || bald_pe_write_types::find_mangle_bytes(base, i386, false, [symbol]).is_some()
+    };
+    let eager = eager.get_or_insert_with(|| {
+        std::array::from_fn(|index| {
+            cache.object_slots.iter().any(|&slot| {
+                let object = &cache.objects[&(slot, u64::MAX)];
+                object.symbols.iter().any(|symbol| {
+                    (symbol.storage_class == bald_coff_types::IMAGE_SYM_CLASS_EXTERNAL
+                        && symbol.section_number > 0
+                        || symbol.storage_class == bald_coff_types::IMAGE_SYM_CLASS_WEAK_EXTERNAL)
+                        && matches(object.symbol_name(symbol), index)
+                })
+            })
+        })
+    });
+    let mut found = *eager;
+    for (index, found) in found.iter_mut().enumerate() {
+        *found = *found
+            || cache
+                .names
+                .lookup(names[index])
+                .is_some_and(|id| cache.definers.get(id).is_some_and(Option::is_some))
+            || cache.names.iter().any(|(id, name)| {
+                cache.definers.get(id).is_some_and(Option::is_some) && matches(name, index)
+            });
+    }
+    found
+}

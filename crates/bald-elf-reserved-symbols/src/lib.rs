@@ -11,6 +11,32 @@ pub struct Policy {
 }
 
 impl Policy {
+    pub fn defines_image(self, name: &[u8], dynamic: bool, shared: bool, pic: bool) -> bool {
+        self.defines(name)
+            && (name != b"_DYNAMIC" || dynamic)
+            && (!shared || name != b"__global_pointer$")
+            && (!(shared || pic)
+                || !matches!(
+                    name,
+                    b"__rela_iplt_start"
+                        | b"__rela_iplt_end"
+                        | b"__rel_iplt_start"
+                        | b"__rel_iplt_end"
+                ))
+            && (!(shared && !self.lld)
+                || !matches!(
+                    name,
+                    b"__executable_start"
+                        | b"__dso_handle"
+                        | b"__preinit_array_start"
+                        | b"__preinit_array_end"
+                        | b"__init_array_start"
+                        | b"__init_array_end"
+                        | b"__fini_array_start"
+                        | b"__fini_array_end"
+                ))
+    }
+
     pub fn defines(self, name: &[u8]) -> bool {
         if !self.lld && self.standard && gnu_bound(name).is_some() {
             return gnu_target(name, self.arch);

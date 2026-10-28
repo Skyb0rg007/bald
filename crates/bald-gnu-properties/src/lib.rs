@@ -91,7 +91,7 @@ pub fn merge(
                 let align = file.sections.get(index).map_or(0, |shdr| shdr.sh_addralign);
                 // As GNU ld does, warn and ignore the file's properties.
                 Ok(
-                    metadata::read(data, file.big_endian, file.elf32, align, four_byte)
+                    metadata::read(data, file.big_endian, file.elf32, align, lld, four_byte)
                         .unwrap_or_else(|corrupt| {
                             diagnostics.warn(format_args!("{}: {corrupt}", file.name));
                             Default::default()

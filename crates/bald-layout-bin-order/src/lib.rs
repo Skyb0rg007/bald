@@ -69,6 +69,12 @@ fn place(
         let Some(output_section) = p.out_sec.output_section() else {
             continue;
         };
+        if matches!(
+            outsecs[output_section].name.as_ref(),
+            b".init" | b".fini" | b".init_array" | b".fini_array" | b".ctors" | b".dtors"
+        ) {
+            continue;
+        }
         rank.insert(section, i);
         if !touched.contains(&output_section) {
             touched.push(output_section);
@@ -365,14 +371,21 @@ pub fn write_symbol_order(
 ) -> Result<()> {
     use std::io::Write as _;
     let mut by_section: FxHashMap<InputSectionId, Vec<&[u8]>> = FxHashMap::default();
-    for global in &resolution.globals {
-        if let Definition::Section(r) = global.def
-            && let Some(shndx) = files[r.file.index()].sym_real_section(r.sym.index())
-        {
-            by_section
-                .entry(InputSectionId::new(r.file, shndx))
-                .or_default()
-                .push(global.name);
+    let _ = resolution;
+    let ordered: rustc_hash::FxHashSet<_> = order.iter().copied().collect();
+    for (file_index, file) in files.iter().enumerate() {
+        for (symbol_index, symbol) in file.symbols.iter().enumerate().skip(1) {
+            if symbol.st_name != 0
+                && let Some(section) = file.sym_real_section(symbol_index)
+            {
+                let key = InputSectionId::from_usize_unchecked(file_index, section.index());
+                if ordered.contains(&key) {
+                    by_section
+                        .entry(key)
+                        .or_default()
+                        .push(file.sym_name(symbol));
+                }
+            }
         }
     }
     let mut out = std::io::BufWriter::new(
@@ -385,7 +398,8 @@ pub fn write_symbol_order(
             continue;
         };
         for name in names {
-            writeln!(out, "{}", String::from_utf8_lossy(name))?;
+            out.write_all(name)?;
+            out.write_all(b"\n")?;
         }
     }
     out.flush()?;

@@ -187,11 +187,14 @@ fn symbols<'a>(inputs: &'a Inputs<'_>, table: &mut Table<'_>) {
             let at = index;
             index += 1 + usize::from(symbol.aux_count);
             let class = symbol.storage_class;
-            // Section symbols, labels and compiler temporaries start with
+            // Section symbols and compiler temporaries start with
             // `.` or `$`. Auxiliary records are not copied.
             if symbol.section_number <= 0
                 || !(class == IMAGE_SYM_CLASS_EXTERNAL
-                    || class == IMAGE_SYM_CLASS_STATIC && !inputs.discard_locals)
+                    || matches!(
+                        class,
+                        IMAGE_SYM_CLASS_STATIC | bald_coff_types::IMAGE_SYM_CLASS_LABEL
+                    ) && !inputs.discard_locals)
             {
                 continue;
             }

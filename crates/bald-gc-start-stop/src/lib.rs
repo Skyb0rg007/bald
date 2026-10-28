@@ -79,6 +79,27 @@ pub fn unbracket_collected(
         return;
     }
     let live = surviving_names(files, discarded, &names);
+    restore_markers(
+        files,
+        resolution,
+        markers,
+        &live,
+        lld_shared,
+        no_undefined,
+        unresolved,
+    );
+}
+
+#[expect(clippy::too_many_arguments)]
+fn restore_markers(
+    files: &[FileRef],
+    resolution: &mut Resolution,
+    markers: Vec<(GlobalId, u32)>,
+    live: &[bool],
+    lld_shared: bool,
+    no_undefined: bool,
+    unresolved: Unresolved,
+) {
     let allow_dynamic = (!no_undefined
         || matches!(
             unresolved,
@@ -141,10 +162,92 @@ pub fn unbracket_collected(
     }
 }
 
+/// Weak markers name output sections, even when a script renames their inputs.
+#[expect(clippy::too_many_arguments)]
+pub fn unbracket_script(
+    files: &[FileRef],
+    discarded: &[Option<Vec<bool>>],
+    resolution: &mut Resolution,
+    script: &bald_script_sections::Sections,
+    lld_shared: bool,
+    no_undefined: bool,
+    unresolved: Unresolved,
+) {
+    let (mut markers, names) = defined_markers(resolution, true);
+    markers.retain(|(id, _)| resolution.globals[id.index()].strong_ref.is_none());
+    if markers.is_empty() {
+        return;
+    }
+    let mut live = vec![false; names.len()];
+    for (fi, file) in files.iter().enumerate() {
+        for (si, header) in file.sections.iter().enumerate().skip(1) {
+            if header.sh_flags & SHF_ALLOC == 0
+                || discarded[fi].as_ref().is_some_and(|mask| mask[si])
+            {
+                continue;
+            }
+            let input = file.section_name(header);
+            let output = match bald_layout_bin_names::script_place::<true>(
+                script,
+                file,
+                input,
+                header.sh_flags,
+            ) {
+                Some(bald_script_sections::Place::Discard) => continue,
+                Some(bald_script_sections::Place::Into { name, .. }) => name,
+                None => input,
+            };
+            if let Some(index) = names.iter().position(|name| *name == output) {
+                live[index] = true;
+            }
+        }
+    }
+    restore_markers(
+        files,
+        resolution,
+        markers,
+        &live,
+        lld_shared,
+        no_undefined,
+        unresolved,
+    );
+}
+
 impl<'a> StartStop<'a> {
     /// The markers the link defined itself, and the sections they select.
     pub fn new(files: &[FileRef], resolution: &Resolution<'a>) -> Self {
-        let (mut markers, names) = defined_markers(resolution, false);
+        Self::with_script(files, resolution, None)
+    }
+
+    pub fn with_script(
+        files: &[FileRef],
+        resolution: &Resolution<'a>,
+        script: Option<&bald_script_sections::Sections>,
+    ) -> Self {
+        let (mut markers, mut names) = defined_markers(resolution, false);
+        if let Some(script) = script {
+            for (name, _, _) in script.symbols() {
+                let Some(global) = resolution.lookup_idx(name) else {
+                    continue;
+                };
+                if markers.iter().any(|&(known, _)| known == global) {
+                    continue;
+                }
+                let Some(suffix) =
+                    bald_resolve_types::start_stop_target(resolution.globals[global.index()].name)
+                else {
+                    continue;
+                };
+                let index = names
+                    .iter()
+                    .position(|known| *known == suffix)
+                    .unwrap_or_else(|| {
+                        names.push(suffix);
+                        names.len() - 1
+                    });
+                markers.push((global, index as u32));
+            }
+        }
         markers.sort_unstable_by_key(|&(gi, _)| gi.index());
         let filter = (markers.iter()).fold(0, |bits, (gi, _)| bits | 1u64 << (gi.index() % 64));
         let mut targets = vec![Vec::new(); names.len()];

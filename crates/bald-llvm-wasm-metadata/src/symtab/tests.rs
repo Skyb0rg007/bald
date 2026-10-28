@@ -28,6 +28,7 @@ fn fixture() -> (Vec<u8>, Vec<u8>) {
     {
         put(&mut table, 100 + i * 24, 10 + i as u32);
         put(&mut table, 104 + i * 24, 1);
+        put(&mut table, 116 + i * 24, u32::MAX);
         put(&mut table, 120 + i * 24, flags);
     }
     (table, b"LLVMwasm32abcde".to_vec())
@@ -92,4 +93,13 @@ fn malformed_ranges_and_truncation_never_panic() {
         put(&mut corrupt, at, u32::MAX);
         assert!(read(&corrupt, &strings, b"LLVM", 2).is_err(), "offset {at}");
     }
+}
+
+#[test]
+fn keeps_comdat_membership_separate_from_weak_binding() {
+    let (mut table, strings) = fixture();
+    put(&mut table, 116, 0);
+    let metadata = read(&table, &strings, b"LLVM", 2).unwrap().unwrap();
+    assert_ne!(metadata.symbols[0].1 & crate::wasm_metadata::COMDAT, 0);
+    assert_eq!(metadata.symbols[1].1 & crate::wasm_metadata::COMDAT, 0);
 }

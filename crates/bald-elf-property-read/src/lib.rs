@@ -27,12 +27,29 @@ pub fn read(
     sh_addralign: u64,
     valid_size: impl Fn(u32, u32) -> bool,
 ) -> Result<Vec<(u32, &[u8])>, String> {
+    read_in(data, big, elf32, sh_addralign, false, valid_size)
+}
+
+/// LLD accepts every power-of-two note alignment; GNU accepts only 4 and 8.
+pub fn read_in(
+    data: &[u8],
+    big: bool,
+    elf32: bool,
+    sh_addralign: u64,
+    lld: bool,
+    valid_size: impl Fn(u32, u32) -> bool,
+) -> Result<Vec<(u32, &[u8])>, String> {
     let u32at = |bytes: &[u8], off: usize| {
         let word = u32::from_le_bytes(bytes.get(off..off.checked_add(4)?)?.try_into().ok()?);
         Some(if big { word.swap_bytes() } else { word })
     };
     let mut props = Vec::new();
-    let Some(align) = note_alignment(sh_addralign) else {
+    let alignment = if lld && sh_addralign.is_power_of_two() {
+        usize::try_from(sh_addralign.max(4)).ok()
+    } else {
+        note_alignment(sh_addralign)
+    };
+    let Some(align) = alignment else {
         return Ok(props);
     };
     // Properties are padded to the class's word.

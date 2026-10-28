@@ -524,6 +524,16 @@ fn tls_gap_intruder<'a>(
 }
 
 pub fn tls_layout(outsecs: &[OutputSection], arch: Arch, page: u64) -> (Option<TlsInfo>, u64) {
+    tls_layout_in(outsecs, arch, page, false)
+}
+
+/// Personality-specific TP placement, including an unaligned PT_TLS start.
+pub fn tls_layout_in(
+    outsecs: &[OutputSection],
+    arch: Arch,
+    page: u64,
+    lld: bool,
+) -> (Option<TlsInfo>, u64) {
     let mut sections = outsecs.iter().filter(|section| {
         section.flags & SHF_TLS != 0 && (section.size != 0 || section.inputs.any())
     });
@@ -559,12 +569,23 @@ pub fn tls_layout(outsecs: &[OutputSection], arch: Arch, page: u64) -> (Option<T
     }
     // A non-alloc SHF_TLS section puts PT_TLS at 0; TP then wraps below it
     // as GNU ld and lld compute it.
+    let variant_one = |tcb: u64| {
+        if lld {
+            let base = tls.vaddr.wrapping_sub(tcb);
+            base.wrapping_sub(base & (tls.align - 1))
+        } else {
+            tls.vaddr.wrapping_sub(align_up(tcb, tls.align))
+        }
+    };
+    let block = if lld {
+        tls.vaddr & !(tls.align - 1)
+    } else {
+        tls.vaddr
+    };
     let tp_addr = match arch {
-        Arch::Aarch64 | Arch::Aarch64Be => tls
-            .vaddr
-            .wrapping_sub(align_up(TCB_SIZE_AARCH64, tls.align)),
+        Arch::Aarch64 | Arch::Aarch64Be => variant_one(TCB_SIZE_AARCH64),
         // Variant 1 as on aarch64, with the ARM EABI's two-word TCB.
-        Arch::Arm | Arch::ArmBe => tls.vaddr.wrapping_sub(align_up(8, tls.align)),
+        Arch::Arm | Arch::ArmBe => variant_one(8),
         // Variant 2: TP (%g7 on SPARC) is the end of the block, on s390x
         // and SPARC as on x86.
         Arch::X86_64 | Arch::X86 | Arch::S390x | Arch::Sparc64 => {
@@ -575,16 +596,16 @@ pub fn tls_layout(outsecs: &[OutputSection], arch: Arch, page: u64) -> (Option<T
         | Arch::Riscv32
         | Arch::Riscv32Be
         | Arch::LoongArch64
-        | Arch::LoongArch32 => tls.vaddr,
+        | Arch::LoongArch32 => block,
         // Variant 1 with a two-word TCB at TP, as mold's get_tp_addr.
-        Arch::Sh4 | Arch::Sh4Be => tls.vaddr.wrapping_sub(align_up(8, tls.align)),
+        Arch::Sh4 | Arch::Sh4Be => variant_one(8),
         // Variant 1 with PowerPC's bias: the thread pointer (r13, r2 on
         // ppc32) sits 0x7000 past the block.
         Arch::Ppc64 | Arch::Ppc64Be | Arch::Ppc64V1 | Arch::Ppc32 => {
-            tls.vaddr + bald_elf_ppc64::TP_OFFSET
+            block.wrapping_add(bald_elf_ppc64::TP_OFFSET)
         }
         // m68k too (glibc's TLS_TCB_OFFSET), as mold's get_tp_addr.
-        Arch::M68k => tls.vaddr + bald_elf_m68k::TP_OFFSET,
+        Arch::M68k => block.wrapping_add(bald_elf_m68k::TP_OFFSET),
     };
     (Some(tls), tp_addr)
 }

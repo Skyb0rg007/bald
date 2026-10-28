@@ -74,16 +74,8 @@ pub fn script_placement<'a, const COMMON: bool>(
     obj: &ObjectFile<'_>,
     index: usize,
     name: &[u8],
-) -> Option<Place<'a>> {
-    let (sc, section) = (script?, &obj.sections[index]);
-    if section.sh_flags & SHF_LINK_ORDER != 0
-        && let Some(t) = obj.sections.get(section.sh_link as usize)
-        && sc.place(obj.origin.source(obj.name), obj.section_name(t), t.sh_flags)
-            == Some(Place::Discard)
-    {
-        return Some(Place::Discard);
-    }
-    bald_layout_bin_names::script_place::<COMMON>(sc, obj, name, section.sh_flags)
+) -> Result<Option<Place<'a>>> {
+    bald_layout_input_placement::place::<COMMON>(script, obj, index, name)
 }
 
 type NameKey<'link> = (&'link [u8], ContribRank);
@@ -418,7 +410,7 @@ fn prepass_file_impl<'link, const COMMON: bool>(
         // outranks every special case below it, and a section a spec claims
         // is placed whole rather than merge-deduplicated (see the serial
         // walk for why).
-        let placed = script_placement::<COMMON>(script, obj, shndx, in_name);
+        let placed = script_placement::<COMMON>(script, obj, shndx, in_name)?;
         if placed == Some(Place::Discard) {
             continue;
         }
@@ -454,7 +446,10 @@ fn prepass_file_impl<'link, const COMMON: bool>(
             };
             // Under a script the priority sort does not run: the script's
             // own SORT_BY_INIT_PRIORITY is what orders these.
-            if script.is_none() && (oname == b".init_array" || oname == b".fini_array") {
+            if script.is_none()
+                && (matches!(oname, b".init_array" | b".fini_array")
+                    || naming.lld && matches!(oname, b".ctors" | b".dtors"))
+            {
                 priority_secs.push(SectionId::from_usize_unchecked(shndx));
             }
             if shdr.sh_flags & SHF_LINK_ORDER != 0 {
@@ -486,8 +481,6 @@ fn prepass_file_impl<'link, const COMMON: bool>(
             &*arena.copy_slice(&warning_secs),
         )
     });
-    // SAFETY: exactly `active_n` consecutive slots were initialised above;
-    // the arena owns the allocation for the duration of the link.
     let active = match active_buf {
         ActiveBuffer::Packed(buf) => {
             ActiveSet::Packed(unsafe { assume_init_prefix(buf, active_n) })
@@ -535,7 +528,6 @@ pub fn pack_file<'link>(
     } = pre;
     let (classes, fb, merge_buf, special_buf) = storage.with_arena(|arena| {
         let classes = arena.slice_zeroed::<PackedClass>(obj.sections.len());
-        // SAFETY: metadata teardown drops owned containers without reading borrowed input.
         let fb = unsafe {
             arena.boxed_borrowed(FileBin {
                 classes: &[],
@@ -559,8 +551,6 @@ pub fn pack_file<'link>(
     let mut chunk_lookup = ChunkLookup::default();
     let ahead_on = prefetch_ahead();
     for (position, (shndx, p)) in active.iter().enumerate() {
-        // Active sections are a sparse subset, so their headers (64 bytes,
-        // often straddling two lines) are fetched explicitly.
         if ahead_on && let Some(ahead) = active.section_at(position + 8) {
             for header in obj.sections.get(ahead..).unwrap_or_default().iter().take(2) {
                 prefetch_read(header);
@@ -591,10 +581,6 @@ pub fn pack_file<'link>(
             }
             PreSec::Place(ni) => {
                 let (name, rank) = if ni == PLACE_OVERFLOW {
-                    // Past the packed index range: recompute what
-                    // classification decided, script and all.
-                    // Under the name classification gave it: a decompressed
-                    // `.zdebug_*` is a `.debug_*` section now.
                     let raw = obj.section_name(&obj.sections[shndx]);
                     let in_name = match decompressed_debug_suffix(obj, shndx, raw) {
                         Some(suffix) => storage.retain([b".debug_", suffix].concat()).as_slice(),
@@ -724,7 +710,6 @@ fn classify_file_impl<'link, const COMMON: bool>(
 ) -> Result<&'link mut FileBin<'link>> {
     let (classes, fb, merge_buf, special_buf) = storage.with_arena(|arena| {
         let classes = arena.slice_zeroed::<PackedClass>(obj.sections.len());
-        // SAFETY: build FileBin in place; its destructor never reads borrowed input.
         let fb = unsafe {
             arena.boxed_borrowed(FileBin {
                 classes: &[],
@@ -779,7 +764,7 @@ fn classify_file_impl<'link, const COMMON: bool>(
             continue;
         };
         // Where a script sends this section (see `prepass_file`).
-        let placed = script_placement::<COMMON>(script, obj, shndx, in_name);
+        let placed = script_placement::<COMMON>(script, obj, shndx, in_name)?;
         if placed == Some(Place::Discard) {
             continue;
         }
@@ -825,7 +810,10 @@ fn classify_file_impl<'link, const COMMON: bool>(
                 ContribRank::ORPHAN,
             ),
         };
-        if script.is_none() && (name == b".init_array" || name == b".fini_array") {
+        if script.is_none()
+            && (matches!(name, b".init_array" | b".fini_array")
+                || naming.lld && matches!(name, b".ctors" | b".dtors"))
+        {
             priority_secs.push(SectionId::from_usize_unchecked(shndx));
         }
         if shdr.sh_flags & SHF_LINK_ORDER != 0 {

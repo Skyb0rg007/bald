@@ -1,0 +1,27 @@
+[package]
+name = "bald-pe-driver-entry"
+include.workspace = true
+license.workspace = true
+license-file.workspace = true
+description.workspace = true
+version = "1.0.0"
+edition.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+bald-args-common = { path = "../bald-args-common" }
+bald-input-load = { path = "../bald-input-load" }
+bald-pe-driver-types = { path = "../bald-pe-driver-types" }
+bald-pe-definition = { path = "../bald-pe-definition" }
+bald-pe-export-request = { path = "../bald-pe-export-request" }
+bald-pe-write-exports = { path = "../bald-pe-write-exports" }
+bald-pe-auto-export = { path = "../bald-pe-auto-export" }
+bald-pe-implib = { path = "../bald-pe-implib" }
+bald-output-io = { path = "../bald-output-io" }
+bald-coff-types = { path = "../bald-coff-types" }
+bald-pe-write-plan = { path = "../bald-pe-write-plan" }
+bald-pe-extract-types = { path = "../bald-pe-extract-types" }
+bald-pe-write-types = { path = "../bald-pe-write-types" }
+
+[lints]
+workspace = true

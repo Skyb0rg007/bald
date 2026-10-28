@@ -172,6 +172,19 @@ pub fn run<'ctx, 'a>(input: LoadedInputs<'ctx, 'a>) -> Result<Loaded<'ctx, 'a>> 
         }
         let thin = bytes.starts_with(bald_ar::THIN_MAGIC);
         if thin || bytes.starts_with(bald_ar::ARCHIVE_MAGIC) {
+            let imports = path.with_extension("imports");
+            if imports.is_file() {
+                let bytes = bald_input_load::mmap_input(context, &imports)?;
+                for name in std::str::from_utf8(bytes)?
+                    .lines()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                {
+                    stubs.entry(name.to_owned()).or_default();
+                }
+            } else {
+                bald_input_cache_state::note_miss(context.cache_recorder(), &imports);
+            }
             // Tiny eager batches cannot repay another parallel join. Finish
             // them before constructing the archive pool.
             if *whole || (!eager.0.is_empty() && !eager.substantial()) {
@@ -332,6 +345,21 @@ pub fn run<'ctx, 'a>(input: LoadedInputs<'ctx, 'a>) -> Result<Loaded<'ctx, 'a>> 
             .sum();
         if code_bytes as u64 >= 1024 * 1024 {
             archive_pool = Some(ArchivePool::new(opts, environment, code_bytes)?);
+        }
+    }
+    if !shared_definitions.is_empty() {
+        for (oi, object) in objects.iter_mut().enumerate() {
+            for (si, symbol) in object.symbols.iter().enumerate() {
+                if symbol.weak()
+                    && !symbol.undefined()
+                    && !symbol.local()
+                    && shared_definitions
+                        .get(symbol.name)
+                        .is_some_and(|&lib| oi >= library_positions[lib].0)
+                {
+                    object.shared_weak.push(si);
+                }
+            }
         }
     }
     Ok(Loaded {

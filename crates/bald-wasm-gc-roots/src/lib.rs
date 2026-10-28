@@ -41,20 +41,8 @@ pub fn prepare<'ctx, 'a>(input: LiveInputs<'ctx, 'a>) -> Result<Prepared<'ctx, '
             member(&object.name)
         );
     }
-    // Data-only and hand-written LLVM objects may retain a table32
-    // placeholder even when the compiled code uses table64. A wide table is
-    // required if any input requests it; final instruction validation checks
-    // that live code agrees with the selected table type.
-    let table64 = objects
-        .iter()
-        .enumerate()
-        .filter(|(i, _)| active[*i])
-        .any(|(_, object)| {
-            object
-                .tables
-                .iter()
-                .any(|table| table.name == bald_wasm_types::table_type::INDIRECT && table.ty == 4)
-        });
+    // wasm-ld selects the ABI table width from the output target.
+    let table64 = memory64;
     for library in &libraries {
         ensure!(
             library.memory64 == memory64,

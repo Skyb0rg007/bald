@@ -15,6 +15,8 @@ pub struct Target {
     /// import the stub that jumps to it.
     pub address: u64,
     pub size: u64,
+    /// SHN_ABS: independent of the image load base.
+    pub absolute: bool,
     /// The GOT slot a load of it reads, when it needs one.
     pub got: Option<u64>,
     /// An import's `.dynsym` index.
@@ -70,7 +72,12 @@ fn relaxed(
     executable: bool,
     context: &Context,
 ) -> GotUse {
-    if !context.relax || !target.relaxable || target.import.is_some() || target.weak_undefined {
+    if !context.relax
+        || !target.relaxable
+        || target.import.is_some()
+        || target.weak_undefined
+        || context.pie && target.absolute
+    {
         return GotUse::Slot;
     }
     classify_gotpcrel(kind, section, offset, addend, executable)
@@ -128,7 +135,7 @@ pub fn apply(
             }
             let value = s.wrapping_add(addend);
             write64(section, at, value as u64)?;
-            Ok(context.pie.then_some(Dynamic::Relative(value)))
+            Ok((context.pie && !target.absolute).then_some(Dynamic::Relative(value)))
         }
         R_X86_64_PC32 | R_X86_64_PLT32 => {
             if target.weak_undefined && kind == R_X86_64_PC32 && context.pie {
@@ -138,11 +145,17 @@ pub fn apply(
             Ok(None)
         }
         R_X86_64_PC64 => {
+            if target.import.is_some() {
+                return Err("a non-call PC-relative import reference needs a full link".into());
+            }
             write64(section, at, sap as u64)?;
             Ok(None)
         }
         R_X86_64_32 | R_X86_64_32S => {
-            if context.pie {
+            if target.import.is_some() {
+                return Err("an absolute import reference needs a canonical PLT address".into());
+            }
+            if context.pie && !target.absolute {
                 return Err("a 32-bit absolute relocation in a position-independent image".into());
             }
             let value = s.wrapping_add(addend);

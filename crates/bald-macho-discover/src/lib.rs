@@ -182,7 +182,10 @@ pub fn discover(inputs: DiscoveryInputs<'_>) -> Discovery {
         // relocation order, and the merge walks them in object order, so
         // every table keeps its first-reference order.
         let eligibility = |name: NameId| -> (bool, bool) {
-            if commons.contains_key(&name) || globals.contains_key(&name) {
+            if names[name].starts_with(b"___dtrace_")
+                || commons.contains_key(&name)
+                || globals.contains_key(&name)
+            {
                 return (false, false);
             }
             (

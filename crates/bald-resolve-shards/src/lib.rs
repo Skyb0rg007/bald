@@ -448,6 +448,7 @@ fn common_align(value: u64) -> u64 {
 /// live in `resolve_finish` so a gc mark can run between (and concurrent
 /// with) them.
 pub struct ResolvePolicy {
+    pub relocatable: bool,
     pub allow_multiple_def: bool,
     pub lld_duplicates: bool,
     pub demangle: bool,
@@ -461,6 +462,7 @@ pub fn resolve_mid<'link>(
     policy: ResolvePolicy,
 ) -> ResolveMid<'link> {
     let ResolvePolicy {
+        relocatable,
         allow_multiple_def,
         lld_duplicates,
         demangle,
@@ -533,6 +535,7 @@ pub fn resolve_mid<'link>(
 
             for (file_idx, obj) in files.iter().enumerate() {
                 let comdat_mask = discarded[file_idx].as_deref();
+                let excludes = !relocatable && obj.section_features.has_excluded(lld_duplicates);
                 let (slots, fg) = fg_out[file_idx];
                 let (occs, offsets) = &per_file[file_idx];
                 for occ in &occs[offsets[s] as usize..offsets[s + 1] as usize] {
@@ -596,6 +599,14 @@ pub fn resolve_mid<'link>(
                     // (file, sym)'s name belongs to this shard alone.
                     unsafe { slots.write(idx, ShardedGlobalId::new(s, gidx)) };
                     let g = &mut globals[gidx.index()];
+                    if excludes
+                        && obj.sym_real_section(sym_idx).is_some_and(|section| {
+                            obj.sections[section.index()].sh_flags & bald_elf_types::SHF_EXCLUDE
+                                != 0
+                        })
+                    {
+                        continue;
+                    }
                     if sym.st_other & 0x80 != 0
                         && matches!(
                             obj.e_machine,

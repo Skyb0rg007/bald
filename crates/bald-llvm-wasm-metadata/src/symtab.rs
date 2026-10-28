@@ -96,7 +96,15 @@ pub(super) fn read<'a>(
                 };
                 definition | visibility
             };
-            metadata.symbols.push((Cow::Borrowed(name), attributes));
+            metadata.symbols.push((
+                Cow::Borrowed(name),
+                attributes
+                    | if word(symbol, 16)? != u32::MAX as usize {
+                        crate::wasm_metadata::COMDAT
+                    } else {
+                        0
+                    },
+            ));
         }
     }
     Ok(Some(metadata))

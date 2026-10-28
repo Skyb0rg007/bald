@@ -156,10 +156,11 @@ pub fn resolve(request: AddressRequest<'_>) -> Result<ResolvedAddresses> {
         // rather than name another section.
         let section_number = u8::try_from(out_sec_number(&section_order, section))
             .map_err(|_| anyhow::anyhow!("Mach-O section number exceeds u8"))?;
-        for &(name, offset, private) in &synthetic.common_layout {
+        for &(name, offset, private, object) in &synthetic.common_layout {
             let address = base + offset;
             globals.insert(name, Def::Common { addr: address });
             common_symbols.push(CommonSymbol {
+                object,
                 name,
                 address,
                 section: section_number,
@@ -183,21 +184,21 @@ pub fn resolve(request: AddressRequest<'_>) -> Result<ResolvedAddresses> {
         0
     } else {
         let candidates = bald_macho_core::entry_candidates(entry, static_executable);
-        let definition = candidates
+        candidates
             .iter()
             .find_map(|candidate| {
-                names
-                    .find(candidate.as_bytes())
-                    .and_then(|name| globals.get(&name))
+                let name = names.find(candidate.as_bytes())?;
+                globals
+                    .get(&name)
+                    .map(|&definition| final_addr(out_secs, placements, objects, definition))
+                    .or_else(|| imports.stub.get(&name).copied())
             })
-            .copied()
             .ok_or_else(|| {
                 anyhow::anyhow!(
                     "entry symbol `{}` not found",
                     diagnostic_symbol(candidates[0].as_bytes(), demangle)
                 )
-            })?;
-        final_addr(out_secs, placements, objects, definition)
+            })?
     };
     Ok(ResolvedAddresses {
         imports,

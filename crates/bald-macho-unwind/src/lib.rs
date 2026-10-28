@@ -313,6 +313,8 @@ fn parse_cie_fde_encoding(body: &[u8]) -> Option<u8> {
 
 /// How a CIE's FDEs encode their pointers.
 pub struct CieEncodings {
+    /// Personality pointer offset in the CIE body, and its encoding.
+    pub personality: Option<(usize, u8)>,
     /// `pc_begin` and `pc_range`, from the `R` augmentation.
     pub fde: Option<u8>,
     /// The LSDA pointer in each FDE's augmentation data, from `L`.
@@ -345,6 +347,7 @@ pub fn cie_encodings(body: &[u8]) -> Option<CieEncodings> {
     let aug_len = usize::try_from(uleb(body, &mut i)?).ok()?;
     let aug_end = i.checked_add(aug_len)?;
     let mut encodings = CieEncodings {
+        personality: None,
         fde: None,
         lsda: None,
     };
@@ -361,6 +364,7 @@ pub fn cie_encodings(body: &[u8]) -> Option<CieEncodings> {
             b'P' => {
                 let enc = *body.get(i)?;
                 i += 1;
+                encodings.personality = Some((i, enc));
                 i += encoded_size(enc)?;
             }
             b'S' | b'B' | b'G' => {}

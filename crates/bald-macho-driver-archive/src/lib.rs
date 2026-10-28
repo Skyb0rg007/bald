@@ -343,7 +343,9 @@ pub fn load_archive<'link>(
 /// `__TEXT,__swift*` section), as ld64 and lld do. Selector strings, image
 /// info and CFStrings alone do not define either and must remain lazy.
 fn has_objc_definitions(object: &macho_input::MachoObject<'_>) -> bool {
-    object.sections.iter().any(|section| {
+    object.symbols.iter().any(|symbol| {
+        symbol.is_defined_sect() && object.sym_name(symbol).starts_with(b"_OBJC_CLASS_$_")
+    }) || object.sections.iter().any(|section| {
         matches!(
             section.sectname.as_str(),
             "__objc_classlist" | "__objc_catlist"

@@ -22,9 +22,8 @@ pub mod implicit;
 /// entry, and every surviving FDE's back-pointer has to be recomputed, since
 /// the gap between it and its CIE changes as entries are removed.
 ///
-/// CIEs are always kept. There are two of them in a 60 KB section, so
-/// deciding which are still referenced is not worth the risk of getting it
-/// wrong.
+/// A CIE survives only while a kept FDE references it; otherwise its
+/// personality relocation must not keep an unused runtime dependency alive.
 pub fn prune_eh_frame(objects: &mut [MachoObject], is_live: impl Fn(AtomId) -> bool + Copy + Sync) {
     objects.par_iter_mut().enumerate().for_each(|(oi, obj)| {
         let Some(si) = obj.sections.iter().position(|s| s.sectname == "__eh_frame") else {
@@ -119,7 +118,7 @@ pub fn prune_eh_frame(objects: &mut [MachoObject], is_live: impl Fn(AtomId) -> b
         let mut keep: Vec<bool> = Vec::with_capacity(entries.len());
         for (k, &(_, _, is_cie)) in entries.iter().enumerate() {
             if is_cie {
-                keep.push(true);
+                keep.push(false);
                 continue;
             }
             // An FDE names its function in `pc_begin`, the field at +8, as a
@@ -140,6 +139,27 @@ pub fn prune_eh_frame(objects: &mut [MachoObject], is_live: impl Fn(AtomId) -> b
                 }
             }
             keep.push(alive);
+        }
+        // Mark CIEs from the live FDE set. Leave malformed back-pointers
+        // untouched so the later decoder can report them deliberately.
+        for (k, &(start, _, is_cie)) in entries.iter().enumerate() {
+            if is_cie || !keep[k] {
+                continue;
+            }
+            let pointer = u32::from_le_bytes(bytes[start + 4..start + 8].try_into().unwrap());
+            let Some(cie_start) = (start + 4).checked_sub(pointer as usize) else {
+                obj.sections[si].relocs = relocs;
+                return;
+            };
+            let Ok(cie) = entries.binary_search_by_key(&cie_start, |&(start, _, _)| start) else {
+                obj.sections[si].relocs = relocs;
+                return;
+            };
+            if !entries[cie].2 {
+                obj.sections[si].relocs = relocs;
+                return;
+            }
+            keep[cie] = true;
         }
         if keep.iter().all(|&k| k) {
             obj.sections[si].relocs = relocs;
@@ -248,4 +268,49 @@ pub fn prune_eh_frame(objects: &mut [MachoObject], is_live: impl Fn(AtomId) -> b
         sec.rewritten = Some(out);
         sec.relocs = kept_relocs;
     });
+}
+
+/// GOT relocations address a pointer slot. The CIE must tell the unwinder to
+/// dereference that slot before calling the personality function.
+pub fn validate_personalities(object: &MachoObject<'_>) -> anyhow::Result<()> {
+    for section in object
+        .sections
+        .iter()
+        .filter(|s| s.sectname == "__eh_frame")
+    {
+        for entry in bald_eh_frame_read::records(object.section_bytes(section)) {
+            let Ok(bald_eh_frame_read::Entry::Record(record)) = entry else {
+                continue;
+            };
+            if !record.is_cie() {
+                continue;
+            }
+            let Some((at, encoding)) =
+                bald_macho_unwind::cie_encodings(record.body()).and_then(|e| e.personality)
+            else {
+                continue;
+            };
+            let pointer = record.end() - record.body().len() + at;
+            if encoding & 0x80 == 0
+                && section.relocs.iter().any(|r| {
+                    r.r_address as usize == pointer
+                        && if object.cputype == CPU_TYPE_X86_64 {
+                            matches!(
+                                r.r_type(),
+                                bald_macho_types::X86_64_RELOC_GOT
+                                    | bald_macho_types::X86_64_RELOC_GOT_LOAD
+                            )
+                        } else {
+                            r.r_type() == bald_macho_types::ARM64_RELOC_POINTER_TO_GOT
+                        }
+                })
+            {
+                anyhow::bail!(
+                    "{}: unexpected personality encoding {encoding:#x}",
+                    object.name
+                );
+            }
+        }
+    }
+    Ok(())
 }

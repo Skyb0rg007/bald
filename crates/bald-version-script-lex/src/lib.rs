@@ -15,7 +15,7 @@ pub enum Tok {
 }
 const SPECIAL: [bool; 256] = {
     let mut table = [false; 256];
-    let bytes = b" \t\r\n\x0b\x0c{};#:/[";
+    let bytes = b" \t\r\n\x0b\x0c{};#:/[()<>,=+&|%~";
     let mut i = 0;
     while i < bytes.len() {
         table[bytes[i] as usize] = true;
@@ -128,6 +128,9 @@ fn tokenize_inner<const IMPLICIT: bool>(b: &[u8], lld: bool) -> Result<Vec<Tok>,
                 }
                 i += 2;
             }
+            b'(' | b')' | b'<' | b'>' | b',' | b'=' | b'+' | b'&' | b'|' | b'%' | b'~' => {
+                return Err("invalid punctuation in unquoted version-script word");
+            }
             b'{' => {
                 toks.push(Tok::LBrace);
                 depth += 1;
@@ -199,6 +202,12 @@ fn tokenize_inner<const IMPLICIT: bool>(b: &[u8], lld: bool) -> Result<Vec<Tok>,
                         }
                         // No repeated scans of an unmatched bracket's suffix.
                         scan_classes = false;
+                    }
+                    if matches!(
+                        b[i],
+                        b'(' | b')' | b'<' | b'>' | b',' | b'=' | b'+' | b'&' | b'|' | b'%' | b'~'
+                    ) {
+                        break;
                     }
                     if matches!(
                         b[i],

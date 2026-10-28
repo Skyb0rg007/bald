@@ -115,6 +115,14 @@ pub fn layout(
     };
     for &(position, s) in &sections {
         let o = &outsecs[s];
+        // TLS NOBITS occupies the thread block, not the process image. It
+        // neither starts a LOAD nor changes the previous file-backed end.
+        if is_tbss(o) {
+            if let Some(group) = groups.last_mut() {
+                group.push((position, s));
+            }
+            continue;
+        }
         let loaded = !o.is_nobits() || o.flags & SHF_TLS != 0;
         if let Some((from, to)) = padding.filter(|&(from, _)| o.addr >= from) {
             relro.pad(from, to);
@@ -231,6 +239,7 @@ pub fn layout(
         sections.first().map(|&(_, s)| &outsecs[s])
     };
     let mut headers_in_first = !policy.headerless
+        && policy.rules.paging == Paging::Demand
         && first.is_some_and(|o| {
             o.lma.get() & (page - 1) >= headers_size
                 || (policy.load_headers && o.lma.get() >= headers_size && o.addr >= headers_size)

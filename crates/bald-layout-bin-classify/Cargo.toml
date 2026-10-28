@@ -9,6 +9,7 @@ edition.workspace = true
 
 [dependencies]
 bald-elf-section-contracts = { path = "../bald-elf-section-contracts" }
+bald-layout-input-placement = { path = "../bald-layout-input-placement" }
 bald-merge-eligibility = { path = "../bald-merge-eligibility" }
 bald-layout-placement = { path = "../bald-layout-placement" }
 bald-layout-bin-chunks = { path = "../bald-layout-bin-chunks" }

@@ -5,13 +5,13 @@ use bald_elf_driver_inputs::load_just_symbols;
 use bald_input_types::FileRef;
 use bald_resolve_run as resolve_run;
 use bald_resolve_types as resolve_types;
-use bald_script_expr::Assign;
-use bald_script_sections::{Command, SecCommand, Sections};
+use bald_script_sections::{Command, Sections};
 use rayon::prelude::*;
 
 #[derive(Clone, Copy)]
 pub struct ResolveOptions<'a> {
     pub shared: bool,
+    pub pic: bool,
     pub relocatable: bool,
     pub allocate_common: bool,
     pub archive_visibility: Option<&'a bald_elf_common_policy::ArchiveVisibility<'a>>,
@@ -35,6 +35,7 @@ pub struct ResolveOptions<'a> {
 
 #[derive(Clone, Copy)]
 pub struct GcOptions<'a> {
+    pub lld: bool,
     pub enabled: bool,
     pub entry: &'a [u8],
     pub keep_exported: bool,
@@ -153,7 +154,21 @@ pub fn run<'link>(
             .order_symbols()
             .map(|name| (name.as_bytes(), false, false)),
     );
-    let script_reads = resolve.script.map(script_reads).unwrap_or_default();
+    let mut script_reads = resolve
+        .script
+        .map(bald_script_gc_roots::script_reads)
+        .unwrap_or_default();
+    if !script_reads.provides.is_empty() {
+        script_reads
+            .always
+            .extend(undefined.iter().map(|name| name.as_bytes()));
+        script_reads
+            .always
+            .extend(resolve.require_defined.iter().map(String::as_bytes));
+        if !resolve.symbols.ld_lld && !gc.entry.is_empty() {
+            script_reads.always.push(gc.entry);
+        }
+    }
     let finish =
         |mid: bald_resolve_shards::ResolveMid<'link>| -> Result<resolve_types::Resolution<'link>> {
             let rejected = resolve
@@ -170,6 +185,7 @@ pub fn run<'link>(
                     dsos,
                     shared: resolve.shared,
                     dynamic: resolve.synthetic.is_dynamic(),
+                    pic: resolve.pic,
                     relocatable: resolve.relocatable,
                     allocate_common: resolve.allocate_common,
                     defsyms: resolve.defsyms,
@@ -224,6 +240,7 @@ pub fn run<'link>(
                 &discarded,
                 phase1,
                 bald_resolve_shards::ResolvePolicy {
+                    relocatable: resolve.relocatable,
                     allow_multiple_def: resolve.allow_multiple_definitions,
                     lld_duplicates: resolve.lld_duplicates,
                     demangle: diagnostics.demangles(),
@@ -404,6 +421,17 @@ pub fn run<'link>(
         &discarded,
         resolve.symbols.ld_lld,
     );
+    if let Some(script) = resolve.script {
+        bald_gc_start_stop::unbracket_script(
+            files,
+            &discarded,
+            &mut resolution,
+            script,
+            resolve.symbols.ld_lld && resolve.shared && !resolve.relocatable,
+            resolve.no_undefined,
+            resolve.unresolved,
+        );
+    }
     if gc.enabled && resolution.has_common {
         bald_elf_common_policy::collect(
             files,
@@ -524,42 +552,6 @@ fn decide_constraints(sections: &Sections, files: &[FileRef<'_>], options: Resol
     sections.decide_constraints(&met);
 }
 
-/// The names a script's expressions read, apart by whether a `PROVIDE`'s
-/// expression reads them. `DEFINED()` is not a read.
-fn script_reads(sections: &Sections) -> resolve_run::ScriptReads<'_> {
-    fn assignment<'a>(a: &'a Assign, reads: &mut resolve_run::ScriptReads<'a>) {
-        if a.provide && !a.is_dot() {
-            let mut read = Vec::new();
-            a.expr.value_refs(&mut read);
-            reads.provides.push((a.name.as_bytes(), read));
-        } else {
-            a.expr.value_refs(&mut reads.always);
-        }
-    }
-    let mut reads = resolve_run::ScriptReads::default();
-    for command in sections.commands().iter() {
-        match command {
-            Command::Assign(a) => assignment(a, &mut reads),
-            Command::Assert(e, _) => e.value_refs(&mut reads.always),
-            Command::Output(os) => {
-                let exprs = [&os.addr, &os.align, &os.subalign, &os.at];
-                for e in exprs.into_iter().flatten() {
-                    e.value_refs(&mut reads.always);
-                }
-                for c in &os.body {
-                    match c {
-                        SecCommand::Assign(a) => assignment(a, &mut reads),
-                        SecCommand::Data(d) => d.expr.value_refs(&mut reads.always),
-                        SecCommand::Input(_) | SecCommand::Fill(_) => {}
-                    }
-                }
-            }
-            Command::Discard(_) => {}
-        }
-    }
-    reads
-}
-
 /// The global each name input shared libraries reference or define
 /// resolves to: their regular definitions an executable exports, and so
 /// keeps. Empty when the link keeps every export anyway or has no shared
@@ -587,6 +579,7 @@ fn gc_inputs<'a, 'link>(
     dynamic_globals: &'a [Option<bald_input_types::GlobalId>],
 ) -> bald_gc_mark::GcInputs<'a, 'link> {
     bald_gc_mark::GcInputs {
+        lld: options.lld,
         files,
         resolution,
         discarded,

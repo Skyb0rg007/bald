@@ -405,6 +405,9 @@ fn insert_position(commands: &[Command], insert: &bald_script_decls::Insert) -> 
     let output = |command: &Command| matches!(command, Command::Output(_) | Command::Discard(_));
     let named =
         |command: &Command| matches!(command, Command::Output(os) if os.name == insert.section);
+    if insert.section.is_empty() {
+        return Ok(commands.len());
+    }
     let Some(found) = commands.iter().position(named) else {
         bail!("{} not found for insert", insert.section);
     };

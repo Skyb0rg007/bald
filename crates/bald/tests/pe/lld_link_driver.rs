@@ -30,13 +30,13 @@ name: .asciz \"e.dll\"
 fname: .asciz \"only\"
 ";
 
-/// An executable reading a word from an IMAGE_SCN_LNK_INFO data section.
+/// An ordinary executable used by the driver-option tests.
 const INFO: &str = "  .text
   .globl mainCRTStartup
 mainCRTStartup:
   movl info(%rip), %eax
   ret
-  .section .inf,\"dri\"
+  .section .inf,\"dr\"
 info: .long 42
 ";
 
@@ -85,18 +85,28 @@ fn input_edata_is_the_export_table_in_both_personalities() {
 }
 
 #[test]
-fn lnk_info_sections_without_lnk_remove_are_kept() {
+fn lnk_info_sections_are_discarded_in_lld_personalities() {
     if !tools() {
         return;
     }
     let t = P::new();
-    let object = t.assemble("i", TRIPLE, INFO);
+    let source = INFO.replace("\"dr\"", "\"dri\"");
+    let object = t.assemble("i", TRIPLE, &source);
     let exe = t.path("i.exe");
+    let error = run_err(
+        bald_as_lld_link(t.dir.path())
+            .arg("/subsystem:console")
+            .arg(format!("/out:{}", exe.display()))
+            .arg(&object),
+    );
+    assert!(error.contains("discarded"), "{error}");
+    let source = source.replace("movl info(%rip), %eax", "movl $42, %eax");
+    let object = t.assemble("unused", TRIPLE, &source);
     run(bald_as_lld_link(t.dir.path())
         .arg("/subsystem:console")
         .arg(format!("/out:{}", exe.display()))
         .arg(&object));
-    assert_eq!(pe_section(&exe, b".inf").1[..4], 42u32.to_le_bytes());
+    assert!(!pe_has_section(&exe, b".inf"));
 }
 
 #[test]

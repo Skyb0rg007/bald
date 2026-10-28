@@ -789,8 +789,8 @@ pub fn decode_pc_begin_in(
         anyhow::Ok(if big { v.swap_bytes() } else { v })
     };
     let (raw, empty): (i64, bool) = match enc & 0x0f {
-        DW_EH_PE_ABSPTR if absptr == 4 => (u32_at(bytes)? as i64, empty4(bytes)),
         DW_EH_PE_SIGNED if absptr == 4 => (u32_at(bytes)? as i32 as i64, empty4(bytes)),
+        DW_EH_PE_ABSPTR if absptr == 4 => (u32_at(bytes)? as i64, empty4(bytes)),
         DW_EH_PE_ABSPTR | DW_EH_PE_SIGNED | DW_EH_PE_UDATA8 | DW_EH_PE_SDATA8 => {
             let v = bald_binary_read::read_i64_le(bytes, 0).context(truncated)?;
             let empty = bald_binary_read::read_i64_le(bytes, 8).is_some_and(|v| v == 0);

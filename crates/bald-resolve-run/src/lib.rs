@@ -1,12 +1,13 @@
 //! Parallel final ELF symbol resolution.
 use anyhow::{Context, Result, bail};
 use bald_args_elf::{UndefAction, Unresolved};
-use bald_elf_types::{Arch, SHF_ALLOC, STT_TLS};
+use bald_elf_types::{Arch, STT_TLS};
 use bald_input_name::NameHashKeys;
 use bald_input_storage::LinkStorage;
 use bald_input_types::{DsoId, FileId, FileRef, GlobalId, SymbolValue};
 use bald_parallel_write::UninitVec;
 use bald_resolve_section_names as section_names;
+use bald_resolve_section_names::alloc_output_names;
 use bald_resolve_shard_state::{JustSymbols, MergedResolution, ShardOut, UndefinedClassification};
 use bald_resolve_shards::ResolveMid;
 use bald_resolve_types::{
@@ -14,6 +15,7 @@ use bald_resolve_types::{
     Resolution, Shard, StrongReference, intern_extra, lookup_gidx, phys_start_stop_target,
     start_stop_spells, start_stop_suffix, start_stop_target, tls_mismatch, visibility_name,
 };
+use bald_script_gc_roots::ScriptReads;
 use rayon::prelude::*;
 use rustc_hash::{FxHashMap, FxHashSet};
 /// Inputs consumed by the merge-and-classify tail of symbol resolution.
@@ -27,6 +29,7 @@ pub struct ResolveInputs<'a, 'link> {
     pub dsos: &'a [bald_dynamic::SharedObject<'link>],
     pub shared: bool,
     pub dynamic: bool,
+    pub pic: bool,
     pub relocatable: bool,
     /// Commons get their slots in this link (`-d` under `-r`).
     pub allocate_common: bool,
@@ -62,20 +65,14 @@ struct ExplicitDefinitionInputs<'a, 'link> {
     version_nodes: &'a [bald_version_script::VersionNode],
 }
 /// Script expression reads are references that take up `PROVIDE` definitions.
-#[derive(Default)]
-pub struct ScriptReads<'a> {
-    /// Read wherever the script stands: an assignment, a data command, an address.
-    pub always: Vec<&'a [u8]>,
-    /// Read by a `PROVIDE(name = ...)`, which only counts once that
-    /// `PROVIDE` is itself taken up.
-    pub provides: Vec<(&'a [u8], Vec<&'a [u8]>)>,
-}
+
 #[derive(Clone, Copy)]
 struct UndefinedBindingInputs<'a, 'link> {
     files: &'a [FileRef<'link>],
     dsos: &'a [bald_dynamic::SharedObject<'link>],
     shared: bool,
     dynamic: bool,
+    pic: bool,
     relocatable: bool,
     no_undefined: bool,
     unresolved: Unresolved,
@@ -358,30 +355,6 @@ fn inject_explicit_definitions<'link>(
     });
     originals
 }
-/// The distinct output names of every allocated input section, which is
-/// what mold's `--start-stop` spells markers for. Only that option pays.
-fn alloc_output_names<'link>(files: &[FileRef<'link>]) -> Vec<&'link [u8]> {
-    let per_file: Vec<FxHashSet<&'link [u8]>> = files
-        .par_iter()
-        .map(|object| {
-            object
-                .sections
-                .iter()
-                .filter(|section| section.sh_flags & SHF_ALLOC != 0)
-                .map(|section| {
-                    bald_layout_bin_names::output_name_from(
-                        object.name,
-                        object.section_name(section),
-                    )
-                })
-                .collect()
-        })
-        .collect();
-    let names: FxHashSet<&'link [u8]> = per_file.into_iter().flatten().collect();
-    let mut names: Vec<&'link [u8]> = names.into_iter().collect();
-    names.sort_unstable();
-    names
-}
 /// Bind names left undefined after object resolution to DSOs, synthetic
 /// linker definitions, deferred TLS, or the diagnostics pass.
 fn classify_undefined<'link>(
@@ -456,10 +429,16 @@ fn classify_undefined<'link>(
     };
     for index in undefined {
         let global = &mut globals[index];
+        if inputs.symbols.ld_lld
+            && global.lost_copy == bald_resolve_types::LostCopy::Weak
+            && global.strong_ref != Some(StrongReference::Forced)
+        {
+            global.strong_ref = None;
+        }
         let index = GlobalId::from_usize_unchecked(index);
         let weak_unresolved = inputs.symbols.weak_unresolved;
         let weak_ref = global.strong_ref.is_none();
-        if reserved.defines(global.name) && (global.name != b"_DYNAMIC" || inputs.dynamic) {
+        if reserved.defines_image(global.name, inputs.dynamic, inputs.shared, inputs.pic) {
             global.def = Definition::LinkerDefined;
             if global.name == b"__tdata_start" && global.visibility == 0 {
                 global.visibility = 2;
@@ -526,7 +505,7 @@ fn classify_undefined<'link>(
             && (inputs.relocatable || bald_byte_search::find(b'@', global.name).is_none())
             // `-z defs` (sparing weak references) and report-all refuse undefined symbols
             // unless waived or only warned about; the rest are the loader's, as in ld and lld.
-            && (inputs.undef_action != UndefAction::Fail
+            && (inputs.relocatable || inputs.undef_action != UndefAction::Fail
                 || ((!inputs.no_undefined || weak_ref || weak_unresolved
                     || matches!(inputs.unresolved, Unresolved::IgnoreAll | Unresolved::IgnoreInObjectFiles))
                     && !matches!(inputs.unresolved, Unresolved::ReportAll | Unresolved::IgnoreInSharedLibs)))
@@ -688,6 +667,10 @@ fn diagnose_undefined<'link>(
     }
     reports.sort();
     for text in reports {
+        if inputs.ld_lld {
+            diagnostics.warn(format_args!("{text}"));
+            continue;
+        }
         eprintln!("bald: error: {text} (--noinhibit-exec: writing the output anyway)");
     }
 }
@@ -703,6 +686,7 @@ pub fn resolve_finish<'link>(
         dsos,
         shared,
         dynamic,
+        pic,
         relocatable,
         allocate_common,
         defsyms,
@@ -770,6 +754,13 @@ pub fn resolve_finish<'link>(
             name_hash_keys,
             &mut globals,
         );
+    }
+    if standard_symbols && !relocatable && !shared && !symbols.ld_lld {
+        for name in [b"_edata".as_slice(), b"__bss_start", b"_end"] {
+            if let Some(index) = lookup_gidx(&shards, name_hash_keys, name) {
+                globals[index.index()].def = Definition::LinkerDefined;
+            }
+        }
     }
     let merged_len = globals.len();
     // Explicit definitions and versioned input names need version folding.
@@ -863,6 +854,7 @@ pub fn resolve_finish<'link>(
             dsos,
             shared,
             dynamic,
+            pic,
             relocatable,
             no_undefined,
             unresolved,
@@ -947,6 +939,12 @@ pub fn diagnose_live_undefined<'link>(
     let candidates = indices
         .filter_map(|index| {
             let global = &resolution.globals[index];
+            if inputs.ld_lld
+                && global.lost_copy == bald_resolve_types::LostCopy::Weak
+                && global.strong_ref != Some(StrongReference::Forced)
+            {
+                return None;
+            }
             // A shared link leaves a missing name to the loader, but not a
             // `--require-defined` one.
             let import = matches!(global.def,

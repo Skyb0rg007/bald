@@ -4,7 +4,7 @@ use bald_wasm_compress::compress::{Location, rewrite};
 use bald_wasm_object::object::relocations::{Representation, Wide};
 use bald_wasm_object::object::{Chunk, Object, Reloc, Symbol};
 use bald_wasm_partial_types::Resolution;
-use bald_wasm_values::values::{IndexedValues, ResolutionCache};
+use bald_wasm_values::values::{IndexedValues, ResolutionCache, TableIndices};
 use hashbrown::HashMap;
 
 type Outcome = Result<Vec<u8>, String>;
@@ -81,6 +81,8 @@ impl Fixture {
         let mut chunk = Chunk::new(&bytes, 0);
         chunk.relocs = 0..1;
         let patcher = Patcher {
+            table_indices: &TableIndices::new(&[9, 128, 4096], 9),
+            code_starts: &HashMap::new(),
             section_offsets: &self.sections,
             replan: None,
             objects: &self.objects,
@@ -272,7 +274,7 @@ fn function_offset_negative_addends_stay_unadjusted_and_overflows_still_fail() {
         f.code.clear();
         f.relocation.addend = i64::MAX;
         let missing = f.evaluate();
-        assert!(missing.1.is_ok());
+        assert!(missing.1.is_err());
         f.code_start(1);
         let present = f.evaluate();
         assert_ne!(missing.0, present.0);

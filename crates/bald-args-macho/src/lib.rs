@@ -26,6 +26,7 @@ pub struct MachoArgs {
     pub dependency_info: Option<PathBuf>,
     pub commons: Commons,
     pub sectcreate: Vec<(String, String, Vec<u8>)>,
+    pub sectcreate_paths: Vec<PathBuf>,
     pub lto_library: Option<PathBuf>,
     pub lto_adapter: Option<PathBuf>,
     pub lto_cache: Option<PathBuf>,
@@ -207,6 +208,7 @@ impl Default for MachoArgs {
             dependency_info: None,
             commons: Commons::IgnoreDylibs,
             sectcreate: Vec::new(),
+            sectcreate_paths: Vec::new(),
             lto_library: None,
             lto_adapter: None,
             lto_cache: None,
@@ -557,5 +559,23 @@ impl MachoArgs {
             .flatten()
             .map(BytePattern::as_bytes)
             .filter(|name| !name.iter().any(|byte| b"*?[".contains(byte)))
+    }
+}
+
+impl MachoArgs {
+    /// Do not silently drop final-image transformations from an MH_OBJECT.
+    pub fn validate_partial_options(&self) -> Result<(), String> {
+        if !self.aliases.is_empty()
+            || !self.sectcreate.is_empty()
+            || !self.empty_sections.is_empty()
+            || self.order_file.is_some()
+            || !self.section_renames.is_empty()
+            || !self.segment_renames.is_empty()
+        {
+            return Err(
+                "Mach-O -r does not support aliases, created sections, ordering or renames".into(),
+            );
+        }
+        Ok(())
     }
 }

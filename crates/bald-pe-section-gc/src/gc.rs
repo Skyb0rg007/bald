@@ -16,6 +16,7 @@ pub struct GcOptions<'a> {
     pub entry: &'a str,
     pub i386: bool,
     pub prefer_nonzero_weak: bool,
+    pub retain_mingw_personalities: bool,
     /// Parsed exports with targets resolved to COFF spellings.
     pub exports: &'a [ExportRequest],
     pub export_all: bool,
@@ -304,7 +305,28 @@ pub fn retain_reachable_reusing<'a>(
             b"_load_config_used"
         },
     ];
-    for name in fixed.into_iter().chain(collect_forced_symbols(objects)?) {
+    let personalities: &[&[u8]] = if options.retain_mingw_personalities {
+        if options.i386 {
+            &[
+                b"___gxx_personality_v0",
+                b"___gcc_personality_v0",
+                b"_rust_eh_personality",
+            ]
+        } else {
+            &[
+                b"__gxx_personality_v0",
+                b"__gcc_personality_v0",
+                b"rust_eh_personality",
+            ]
+        }
+    } else {
+        &[]
+    };
+    for name in fixed
+        .into_iter()
+        .chain(collect_forced_symbols(objects)?)
+        .chain(personalities.iter().copied())
+    {
         if let Some(target) = bindings.resolve(name) {
             enqueue(target, &mut live, &mut work);
         }
@@ -665,6 +687,7 @@ mod tests {
             let mut kept = vec![vec![true]; objects.len()];
             let options = GcOptions {
                 prefer_nonzero_weak: false,
+                retain_mingw_personalities: false,
                 i386: false,
                 entry: "target",
                 exports: &[],

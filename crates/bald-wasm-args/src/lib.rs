@@ -215,6 +215,103 @@ pub fn parse(
             .into_iter()
             .find(|prefix| key.starts_with(prefix) && key.len() > prefix.len())
             .map_or((key, inline), |prefix| (prefix, Some(&arg[prefix.len()..])));
+        if inline.is_some()
+            && matches!(
+                key,
+                "--verbose"
+                    | "--print-map"
+                    | "-M"
+                    | "--trace"
+                    | "-t"
+                    | "--time"
+                    | "--stats"
+                    | "--incremental"
+                    | "--no-incremental"
+                    | "--print-gc-sections"
+                    | "--no-print-gc-sections"
+                    | "--wasm"
+                    | "-r"
+                    | "--relocatable"
+                    | "--shared"
+                    | "-shared"
+                    | "--pie"
+                    | "-pie"
+                    | "--no-pie"
+                    | "--Bsymbolic"
+                    | "-Bsymbolic"
+                    | "--demangle"
+                    | "--no-demangle"
+                    | "--Bstatic"
+                    | "-Bstatic"
+                    | "--static"
+                    | "-static"
+                    | "--non_shared"
+                    | "-non_shared"
+                    | "--dn"
+                    | "-dn"
+                    | "--Bdynamic"
+                    | "-Bdynamic"
+                    | "--call_shared"
+                    | "-call_shared"
+                    | "--dy"
+                    | "-dy"
+                    | "--experimental-pic"
+                    | "--check-features"
+                    | "--no-check-features"
+                    | "--merge-data-segments"
+                    | "--no-merge-data-segments"
+                    | "--shared-memory"
+                    | "--cooperative-threading"
+                    | "--compress-relocations"
+                    | "--no-growable-memory"
+                    | "--emit-relocs"
+                    | "--noinhibit-exec"
+                    | "--allow-multiple-definition"
+                    | "--no-allow-multiple-definition"
+                    | "--save-temps"
+                    | "--thinlto-emit-index-files"
+                    | "--thinlto-emit-imports-files"
+                    | "--lto-debug-pass-manager"
+                    | "--disable-verify"
+                    | "--stack-first"
+                    | "--no-stack-first"
+                    | "--help"
+                    | "-h"
+                    | "--version"
+                    | "-v"
+                    | "--export-dynamic"
+                    | "--no-export-dynamic"
+                    | "--fatal-warnings"
+                    | "--no-fatal-warnings"
+                    | "--no-shlib-sigcheck"
+                    | "--no-color-diagnostics"
+                    | "--warn-unresolved-symbols"
+                    | "--error-unresolved-symbols"
+                    | "--no-warnings"
+                    | "-w"
+                    | "--no-export-memory"
+                    | "--import-table"
+                    | "--export-table"
+                    | "--growable-table"
+                    | "--no-threads"
+                    | "--no-entry"
+                    | "--export-all"
+                    | "--allow-undefined"
+                    | "--import-undefined"
+                    | "--gc-sections"
+                    | "--no-gc-sections"
+                    | "--start-lib"
+                    | "--end-lib"
+                    | "--whole-archive"
+                    | "--no-whole-archive"
+                    | "--strip-all"
+                    | "-s"
+                    | "--strip-debug"
+                    | "-S"
+            )
+        {
+            bail!("unknown argument: {arg}");
+        }
         let mut value = || {
             inline
                 .or_else(|| args.next())
@@ -433,11 +530,6 @@ pub fn parse(
                 if let Some(name) = inline {
                     named_memory_export = Some(name.into());
                 }
-            }
-            "--no-export-memory" => {
-                explicit_memory_export = true;
-                named_memory_export = None;
-                opts.export_memory = None;
             }
             "--import-table" => opts.import_table = true,
             "--export-table" => opts.export_table = true,
@@ -698,6 +790,10 @@ pub fn parse(
             ),
         ];
         let others = [
+            (
+                !opts.undefined.is_empty(),
+                "-r and --undefined may not be used together",
+            ),
             (
                 opts.entry.is_some(),
                 "entry point specified for relocatable output file",

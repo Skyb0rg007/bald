@@ -107,12 +107,14 @@ fn generated_records_match_frozen_pruner() {
                 }
             }
         }
-        if case % 7 == 0 && starts.len() > 1 {
-            // Invalid CIE targets: an entry interior, a preceding FDE, or an
-            // underflow. The original leaves unresolvable pointers alone.
-            let last = *starts.last().unwrap();
-            let pointer = [1, last as u32, u32::MAX][case % 3];
-            bytes[last + 4..last + 8].copy_from_slice(&pointer.to_le_bytes());
+        // Keep every CIE referenced in this legacy-equivalence matrix.
+        // F768 intentionally changes orphan-CIE retention; its independent
+        // wire witnesses below and native reference tests cover that policy.
+        for cie in cies {
+            let start = bytes.len();
+            bytes.extend_from_slice(&28u32.to_le_bytes());
+            bytes.extend_from_slice(&((start + 4 - cie) as u32).to_le_bytes());
+            bytes.extend_from_slice(&[0; 24]); // no relocation: conservatively live
         }
         let tail = bytes.len();
         bytes.extend_from_slice(&[0; 12]);
@@ -145,14 +147,6 @@ fn unexpected_framing_and_short_records_match() {
         vec![0; 4],
         vec![1, 0, 0, 0],
         [u32::MAX.to_le_bytes(), [0; 4]].concat(),
-        [
-            4u32.to_le_bytes(),
-            [0; 4],
-            4u32.to_le_bytes(),
-            12u32.to_le_bytes(),
-            [0; 4],
-        ]
-        .concat(),
     ] {
         let relocs = [
             RelocationInfo {
@@ -200,4 +194,33 @@ fn repairs_offsets_and_back_pointers() {
     assert_eq!(&bytes[24..32], &(-40i64).to_le_bytes());
     assert_eq!(section.relocs.len(), 2);
     assert!(section.relocs.iter().all(|r| r.r_address == 24));
+}
+
+#[test]
+fn orphan_cie_and_personality_relocation_are_removed() {
+    let bytes = [12u32.to_le_bytes().as_slice(), &[0; 12], &[0; 4]].concat();
+    let mut objects = [object(
+        bytes,
+        vec![RelocationInfo {
+            r_address: 8,
+            r_info: 0,
+        }],
+        CPU_TYPE_ARM64,
+        2,
+    )];
+    prune_eh_frame(&mut objects, |_| false);
+    let section = &objects[0].sections[0];
+    assert_eq!(objects[0].section_bytes(section), &[0; 4]);
+    assert!(section.relocs.is_empty());
+}
+
+#[test]
+fn malformed_surviving_cie_pointer_preserves_input_for_validation() {
+    let mut bytes = [12u32.to_le_bytes().as_slice(), &[0; 12]].concat();
+    bytes.extend_from_slice(&12u32.to_le_bytes());
+    bytes.extend_from_slice(&u32::MAX.to_le_bytes());
+    bytes.extend_from_slice(&[0; 8]);
+    let mut objects = [object(bytes.clone(), Vec::new(), CPU_TYPE_ARM64, 2)];
+    prune_eh_frame(&mut objects, |_| true);
+    assert_eq!(objects[0].section_bytes(&objects[0].sections[0]), bytes);
 }

@@ -10,7 +10,7 @@
 use bald_macho_core::{Def, OutSec};
 use bald_macho_ids::OutputSectionId;
 use bald_macho_names::NameId;
-use bald_macho_types::S_REGULAR;
+use bald_macho_types::{S_REGULAR, S_THREAD_LOCAL_ZEROFILL, S_ZEROFILL};
 use rustc_hash::FxHashMap;
 
 /// A referenced section bound, defined once layout has placed the section.
@@ -163,7 +163,14 @@ pub fn plan(
             .iter()
             .position(|out| out.segname == segment && out.sectname == section)
             .unwrap_or_else(|| {
-                out_secs.push(crate::section(segment, section, S_REGULAR, 0, 0));
+                let kind = match section {
+                    "__common" | "__bss" => S_ZEROFILL,
+                    "__thread_bss" => S_THREAD_LOCAL_ZEROFILL,
+                    _ => S_REGULAR,
+                };
+                let mut output = crate::section(segment, section, kind, 0, 0);
+                output.zerofill = matches!(kind, S_ZEROFILL | S_THREAD_LOCAL_ZEROFILL);
+                out_secs.push(output);
                 out_secs.len() - 1
             });
         globals.insert(name, Def::Common { addr: 0 });

@@ -35,6 +35,8 @@ pub struct PeArgs {
     /// `/opt:lldltopartitions=` and `/lldltocachepolicy:`.
     pub lto_tuning: bald_llvm_lto_types::Tuning,
     pub machine: Option<u16>,
+    /// SDK paths provisionally chosen before the first input supplies a machine.
+    pub provisional_sysroot_dirs: Vec<PathBuf>,
     pub timestamp: u32,
     /// lld-link's /DEBUG[:FULL|GHASH|NOGHASH]: write a PDB.
     pub debug: bool,
@@ -146,6 +148,7 @@ pub struct PeArgs {
     /// GNU ld's `--disable-long-section-names`: section headers keep the
     /// first 8 bytes of each name, and the string table none.
     pub short_section_names: bool,
+    pub section_names_explicit: bool,
     /// lld-link's `/STUB:file`: the image's DOS program.
     pub stub: Option<PathBuf>,
     /// lld-link's `/print-search-paths`.
@@ -272,6 +275,7 @@ impl Default for PeArgs {
             gnu_pe_option: None,
             mingw_guard: (None, None),
             short_section_names: false,
+            section_names_explicit: false,
             stub: None,
             print_search_paths: false,
             section_layout: None,
@@ -287,6 +291,7 @@ impl Default for PeArgs {
             lto_cache: None,
             lto_tuning: Default::default(),
             machine: None,
+            provisional_sysroot_dirs: Vec::new(),
             timestamp: 0,
             debug: false,
             debug_dwarf: false,

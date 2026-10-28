@@ -5,7 +5,17 @@ use bald_args_pe::PeArgs;
 
 /// The configured PE target retained in a MinGW driver's program name.
 pub fn program_machine(program: Option<&std::ffi::OsStr>) -> Option<u16> {
-    let name = std::path::Path::new(program?).file_name()?.to_str()?;
+    let program = std::path::Path::new(program?);
+    let name = program.file_name()?.to_str()?;
+    let name = if matches!(name, "ld" | "ld.bfd" | "ld.lld") {
+        let bin = program.parent()?;
+        if bin.file_name()? != "bin" {
+            return None;
+        }
+        bin.parent()?.file_name()?.to_str()?
+    } else {
+        name
+    };
     if !name.contains("mingw32") {
         return None;
     }

@@ -11,7 +11,7 @@ use bald_layout_assign_state::{
     PreparedSynthetic,
 };
 use bald_layout_bin_types::Bin;
-use bald_layout_builtin_segments::{BuiltinLayout, in_relro, is_relro};
+use bald_layout_builtin_segments::BuiltinLayout;
 use bald_layout_control::{LayoutControl, SeparateCode};
 use bald_layout_dyn::DynShape;
 use bald_layout_merge_types::{OutputSection, OutputSectionId};
@@ -28,8 +28,8 @@ use bald_layout_script_pass as script;
 use bald_layout_script_state::{ObjSym, ScriptLayoutInputs, ScriptSymbols};
 use bald_layout_script_types::{EhFrames, OutSecs, ScriptDataSite, ScriptDot, ScriptWrite};
 use bald_layout_segments::{
-    build_load_segments, has_phdr_header, note_groups, tls_layout,
-    validate_elf_program_header_count, validate_section_addresses, validate_tls_adjacent,
+    build_load_segments, has_phdr_header, note_groups, validate_elf_program_header_count,
+    validate_section_addresses, validate_tls_adjacent,
 };
 use bald_layout_user_placement as user_placement;
 use bald_resolve_types::Resolution;
@@ -82,7 +82,6 @@ fn order_sections(
     for osec in &mut *outsecs {
         osec.rank = user_placement::large_data_rank(control, &osec.name, text_start)
             .unwrap_or_else(|| section_rank(&osec.name, osec.flags, osec.sh_type));
-        // Hand-placed orphans come last so they split no ordinary segment.
         if script.is_none()
             && osec.flags & SHF_ALLOC != 0
             && bald_layout_builtin_segments::orphan_placement(&osec.name, section_start)
@@ -375,7 +374,9 @@ fn ordered_layout(
             execute_only: opts.execute_only,
             extra_phdrs,
             headers_size: &|phnum| ehdr_size(arch) + phnum * phdr_size(arch),
-            relro: &|s| relro_enabled && is_relro(&s.name, s.flags, opts.now),
+            relro: &|s| {
+                relro_enabled && bald_layout_builtin_segments::in_relro_for(s, opts.now, opts.lld)
+            },
             dynamic,
         },
         outsecs,
@@ -494,7 +495,6 @@ pub fn prepare<'link>(
             }
         }
     }
-    // `--start-stop` markers spelled differently from their section find it under their own suffix too.
     for &(suffix, section) in &resolution.start_stop_renamed {
         if let Some(&id) = by_name.get(section) {
             by_name.entry(suffix.into()).or_insert(id);
@@ -527,7 +527,6 @@ pub fn prepare<'link>(
         !opts.section_start.is_empty(),
         opts.magic != Magic::Normal,
     )?;
-    // `--section-align` replaces the alignment the inputs gave the section, lower as well as higher, as Mold does: the user is asking for it.
     if !opts.control.section_align.is_empty() {
         for osec in &mut outsecs {
             if let Some(align) = opts.control.section_align(&osec.name) {
@@ -573,7 +572,6 @@ pub fn prepare<'link>(
     let replacing_script = opts
         .script
         .filter(|sc| bald_layout_script_order::owns_addresses(sc, &outsecs));
-    // lld takes a script's RELRO region from its RELRO sections.
     let lld_relro = (replacing_script.filter(|_| opts.lld))
         .filter(|sc| relro && !sc.default_precedes && sc.phdrs().is_empty())
         .map(|_| opts.now);
@@ -587,7 +585,9 @@ pub fn prepare<'link>(
         && (replacing_script.is_some()
             || order.iter().any(|&id| {
                 let section = &outsecs[id];
-                section.flags & SHF_ALLOC != 0 && section.size > 0 && in_relro(section, opts.now)
+                section.flags & SHF_ALLOC != 0
+                    && section.size > 0
+                    && bald_layout_builtin_segments::in_relro_for(section, opts.now, opts.lld)
             }));
     let interp_phdr = bald_layout_script_types::interpreter_section(
         &outsecs,
@@ -900,7 +900,7 @@ pub fn prepare<'link>(
             (s.addr, s.addr + s.size)
         })
         .unwrap_or((0, 0));
-    let (tls, tp_addr) = tls_layout(&outsecs, arch, page);
+    let (tls, tp_addr) = bald_layout_segments::tls_layout_in(&outsecs, arch, page, opts.lld);
     let tls = tls.filter(|_| has_tls);
     let note_runs: Vec<_> = (note_groups.iter())
         .map(|&(first, last, align)| (order[first], order[last], align))

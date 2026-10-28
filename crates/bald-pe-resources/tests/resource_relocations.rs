@@ -41,7 +41,7 @@ fn merge(bytes: &[u8]) -> anyhow::Result<Vec<u8>> {
         &mut objects,
         &opts,
         0x8664,
-        false,
+        (false, false),
         CacheRecorder::default(),
         &mut Vec::new(),
     );

@@ -471,21 +471,23 @@ pub fn parse_macho_platform(platform: &str) -> Result<u32> {
     if let Ok(number @ 1..=12) = platform.parse::<u32>() {
         return Ok(number);
     }
-    Ok(match platform.to_ascii_lowercase().as_str() {
-        "macos" => 1,
-        "ios" => 2,
-        "tvos" => 3,
-        "watchos" => 4,
-        "bridgeos" => 5,
-        "maccatalyst" | "mac-catalyst" | "ios-macabi" => 6,
-        "iossimulator" | "ios-simulator" => 7,
-        "tvossimulator" | "tvos-simulator" => 8,
-        "watchossimulator" | "watchos-simulator" => 9,
-        "driverkit" => 10,
-        "xros" | "visionos" => 11,
-        "xrsimulator" | "xros-simulator" | "visionos-simulator" => 12,
-        other => bail!("unknown Mach-O platform {other:?}"),
-    })
+    Ok(
+        match platform.to_ascii_lowercase().replace(' ', "-").as_str() {
+            "macos" => 1,
+            "ios" => 2,
+            "tvos" => 3,
+            "watchos" => 4,
+            "bridgeos" => 5,
+            "maccatalyst" | "mac-catalyst" | "ios-macabi" => 6,
+            "iossimulator" | "ios-simulator" => 7,
+            "tvossimulator" | "tvos-simulator" => 8,
+            "watchossimulator" | "watchos-simulator" => 9,
+            "driverkit" => 10,
+            "xros" | "visionos" => 11,
+            "xrsimulator" | "xros-simulator" | "visionos-simulator" => 12,
+            other => bail!("unknown Mach-O platform {other:?}"),
+        },
+    )
 }
 
 pub fn expand_sysroot_path(path: &Path, sysroot: Option<&Path>) -> PathBuf {

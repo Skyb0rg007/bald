@@ -725,7 +725,8 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
             (declared, vma_region),
             (allocated, in_overlay),
         )?;
-        let last = self.loads.last[region_slot(vma_region)];
+        let last = self.loads.last[region_slot(vma_region)]
+            .filter(|_| !self.inputs.lld || self.loads.previous == Some((declared, None)));
         let lma = pass::load_address(
             (&self.outsecs[section], output),
             &self.overlay,

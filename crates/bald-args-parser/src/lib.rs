@@ -123,6 +123,21 @@ pub fn parse_options<'arg, I: Iterator<Item = &'arg str> + Clone>(
             state.macho.demangle = on;
             continue;
         }
+        if matches!(arg, "-soname" | "--soname" | "-h")
+            || arg.starts_with("-soname=")
+            || arg.starts_with("--soname=")
+        {
+            let name = match arg.split_once('=') {
+                Some((_, name)) => name,
+                None => bald_args_values::required_value(argv, arg)?,
+            };
+            if name.is_empty() && !lld {
+                diagnostics.warn(format_args!("SONAME must not be empty string; ignored"));
+            } else {
+                state.common.soname = (!name.is_empty()).then(|| name.to_owned());
+            }
+            continue;
+        }
         if bald_args_lto::handle(arg, argv, &mut state, pe_gnu)? {
             state.pe.lld_link |= arg.starts_with('/');
             continue;

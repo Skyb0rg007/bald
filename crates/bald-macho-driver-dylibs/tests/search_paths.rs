@@ -1,5 +1,5 @@
-use bald_macho_driver_dylibs::{find_reexport_fallback, find_reexport_search};
 use bald_macho_driver_paths::Search;
+use bald_macho_dylib_search::{find_reexport_fallback, find_reexport_search};
 use bald_macho_types::CPU_TYPE_X86_64;
 use std::path::{Path, PathBuf};
 
@@ -38,6 +38,7 @@ fn stub_rpaths_filter_targets_and_expand_loader_path() {
             "@rpath/libB.dylib",
             (Path::new("stubs/libA.tbd"), stub, CPU_TYPE_X86_64, None),
             None,
+            &[],
             Some(target),
             |p| p == Path::new("stubs/deps/libB.dylib"),
         );
@@ -71,9 +72,8 @@ fn sdk_roots_and_default_frameworks_keep_driver_order() {
         ]
         .map(PathBuf::from)
     );
-    let found =
-        bald_macho_driver_dylibs::tbd_for_install_name(&roots, "/usr/lib/libA.dylib", |p| {
-            p == Path::new("first/usr/lib/libA.tbd")
-        });
+    let found = bald_macho_dylib_search::tbd_for_install_name(&roots, "/usr/lib/libA.dylib", |p| {
+        p == Path::new("first/usr/lib/libA.tbd")
+    });
     assert_eq!(found, Some(PathBuf::from("first/usr/lib/libA.tbd")));
 }

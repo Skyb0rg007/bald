@@ -25,6 +25,26 @@ fn handle_option<'arg, I: Iterator<Item = &'arg str>>(
     lld: bool,
     pe: &mut PeArgs,
 ) -> Result<bool> {
+    if lld {
+        match arg {
+            "--enable-auto-image-base" | "--disable-auto-image-base" => return Ok(true),
+            _ if arg.starts_with("--enable-auto-image-base=") => bail!("unknown argument: {arg}"),
+            "--high-entropy-va" => {
+                pe.high_entropy_va = true;
+                return Ok(true);
+            }
+            "--disable-dynamicbase" | "--no-dynamicbase" => {
+                pe.dynamic_base = Some(false);
+                return Ok(true);
+            }
+            "--disable-reloc-section" => {
+                pe.fixed = true;
+                pe.dynamic_base = Some(false);
+                return Ok(true);
+            }
+            _ => {}
+        }
+    }
     if bald_args_pe_gnu::header_switch(arg, pe) {
         return Ok(true);
     }
@@ -155,9 +175,10 @@ fn handle_option<'arg, I: Iterator<Item = &'arg str>>(
         "--warn-duplicate-exports" => pe.stdcall.warn_duplicates = true,
         "--leading-underscore" => pe.leading_underscore = Some(true),
         "--no-leading-underscore" => pe.leading_underscore = Some(false),
-        // GNU ld writes long section names into PE images by default.
+        // An explicit switch overrides GNU's debug-section-dependent default.
         "--enable-long-section-names" | "--disable-long-section-names" => {
             pe.short_section_names = arg == "--disable-long-section-names";
+            pe.section_names_explicit = true;
         }
         "--add-stdcall-alias" => pe.stdcall.add_alias = true,
         "--enable-stdcall-fixup" => {

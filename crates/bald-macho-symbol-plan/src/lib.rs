@@ -109,11 +109,17 @@ fn defined_symbols(
         .par_iter()
         .enumerate()
         .map(|(object_index, object)| {
+            let special = object.sections.iter().any(|section| {
+                section.segname == "__LLVM"
+                    || matches!(section.sect_type(), 0x2..=0x5 | 0xe)
+                    || matches!(section.sectname.as_str(), "__cfstring" | "__objc_classrefs")
+            });
             (object.symbols.iter().enumerate())
-                .filter(|(_, symbol)| {
+                .filter(|(index, symbol)| {
                     !symbol.is_stab()
                         && symbol.is_ext()
                         && (symbol.is_defined_sect() || symbol.is_absolute())
+                        && (!special || !symbol.is_defined_sect() || !ignored_label(object, *index))
                 })
                 .map(|(symbol_index, symbol)| {
                     let name = object_names.get(InputSymbolId::from_indices_unchecked(
@@ -174,6 +180,24 @@ fn defined_symbols(
     Ok((globals, weak_defs))
 }
 
+// Linker-discarded metadata and ld64's temporary literal labels never define
+// a link-visible name, even when the input gives the nlist N_EXT.
+fn ignored_label(object: &MachoObject<'_>, index: usize) -> bool {
+    let section = &object.sections[object.sym_sect[index].index()];
+    if section.segname == "__LLVM" {
+        return true;
+    }
+    if !matches!(section.sect_type(), 0x2..=0x5 | 0xe)
+        && !matches!(section.sectname.as_str(), "__cfstring" | "__objc_classrefs")
+    {
+        return false;
+    }
+    matches!(
+        object.sym_name(&object.symbols[index]).first(),
+        Some(b'l' | b'L')
+    )
+}
+
 fn common_symbols(
     objects: &[MachoObject],
     globals: &FxHashMap<NameId, Def>,
@@ -225,9 +249,12 @@ fn common_symbols(
                 object,
             };
             let entry = commons.entry(name).or_insert(definition);
+            if definition.size >= entry.size {
+                entry.private = definition.private;
+                entry.object = definition.object;
+            }
             entry.size = entry.size.max(definition.size);
             entry.align = entry.align.max(definition.align);
-            entry.private &= definition.private;
         }
     }
     commons

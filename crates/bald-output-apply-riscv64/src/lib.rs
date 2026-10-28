@@ -1,5 +1,3 @@
-//! RISC-V relocation application, for both widths: RV32 differs only in the
-//! load an initial-exec rewrite uses (`lw` for `ld`), since its scan never
 //! lets a 64-bit field through.
 //! The distinctive riscv wrinkle is the split PC-relative addressing pair:
 //! `auipc` carries an `R_RISCV_PCREL_HI20` against the real target, and the
@@ -533,7 +531,10 @@ pub fn apply_section<'link, const BE: bool>(
             let label = obj
                 .symbols
                 .get(rela.sym() as usize)
-                .filter(|label| label.st_shndx as usize == shndx)
+                .filter(|_| {
+                    obj.sym_real_section(rela.sym() as usize)
+                        .is_some_and(|section| section.index() == shndx)
+                })
                 .ok_or_else(|| err("has no matching PCREL_HI20 in this section"))?;
             hi.get(label.st_value)
                 .ok_or_else(|| err("has no matching PCREL_HI20"))
@@ -551,13 +552,12 @@ pub fn apply_section<'link, const BE: bool>(
                 let v = sa(rela.sym(), rela.r_addend)?.wrapping_sub(tls_base(rela.sym()));
                 put64::<BE>(&mut dst[off..], v as u64);
             }
-            // `.dtpreldword x+0x800` (GCC's DWARF location of a thread-local):
-            // the offset from the module's DTV pointer, 0x800 into its block.
-            // A discarded variable's tombstone is written as is.
+            // DTPREL uses the module's DTV bias; retain discarded tombstones.
             R_RISCV_TLS_DTPREL32 | R_RISCV_TLS_DTPREL64 => {
                 let base = layout.tls_vaddr as i64 + 0x800;
+                let value = sa(rela.sym(), rela.r_addend)?;
                 let dtp = tls::dtp_base(layout, symbol_flags[rela.sym() as usize], base, 0);
-                let v = sa(rela.sym(), rela.r_addend)?.wrapping_sub(dtp);
+                let v = value.wrapping_sub(dtp);
                 if rtype == R_RISCV_TLS_DTPREL64 {
                     put64::<BE>(&mut dst[off..], v as u64);
                 } else {

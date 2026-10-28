@@ -29,6 +29,7 @@ pub fn fold_literals(objects: &[MachoObject<'_>]) -> Folds {
             start += fold_run(obj, oi, start, seen, &mut folds);
         }
     }
+    fold_cfstrings(objects, &mut folds);
     folds
 }
 
@@ -64,4 +65,80 @@ fn fold_run<'a>(
         }
     }
     sections.len()
+}
+
+#[derive(Hash, Eq, PartialEq)]
+enum Target<'a> {
+    Name(&'a [u8], u64),
+    Atom(AtomId, u64),
+}
+
+/// Constant CFString descriptors are unique by class, flags, contents and
+/// length. Canonical C-string targets have already folded before this pass.
+fn fold_cfstrings(objects: &[MachoObject<'_>], folds: &mut Folds) {
+    let mut seen = FxHashMap::default();
+    for (oi, object) in objects.iter().enumerate() {
+        for (si, section) in object
+            .sections
+            .iter()
+            .enumerate()
+            .filter(|(_, s)| s.sectname == "__cfstring" && s.size == 32)
+        {
+            let mut bytes = object.section_bytes(section).to_vec();
+            let mut targets = Vec::new();
+            let mut valid = true;
+            for r in &section.relocs {
+                let field = r.r_address as usize;
+                if r.r_type() != 0 || r.field_width() != 8 || r.pcrel() || !matches!(field, 0 | 16)
+                {
+                    valid = false;
+                    break;
+                }
+                let addend = u64::from_le_bytes(bytes[field..field + 8].try_into().unwrap());
+                let target = if r.is_extern() {
+                    let symbol = &object.symbols[r.symbolnum() as usize];
+                    if symbol.is_defined_sect() && !symbol.is_ext() {
+                        let atom_index = object.sym_sect[r.symbolnum() as usize].index();
+                        let atom = AtomId::from_indices_unchecked(oi, atom_index);
+                        Target::Atom(
+                            folds.get(&atom).copied().unwrap_or(atom),
+                            symbol
+                                .n_value
+                                .wrapping_add(addend)
+                                .wrapping_sub(object.sections[atom_index].addr),
+                        )
+                    } else {
+                        Target::Name(object.sym_name(symbol), addend)
+                    }
+                } else {
+                    let Some(id) =
+                        bald_macho_ids::InputSectionId::from_macho_ordinal(r.symbolnum())
+                    else {
+                        valid = false;
+                        break;
+                    };
+                    let atom = AtomId::from_indices_unchecked(oi, id.index());
+                    Target::Atom(
+                        folds.get(&atom).copied().unwrap_or(atom),
+                        addend.wrapping_sub(object.sections[id.index()].addr),
+                    )
+                };
+                bytes[field..field + 8].fill(0);
+                targets.push((field, target));
+            }
+            if !valid {
+                continue;
+            }
+            targets.sort_unstable_by_key(|(field, _)| *field);
+            let atom = AtomId::from_indices_unchecked(oi, si);
+            match seen.entry((bytes, targets)) {
+                Entry::Occupied(entry) => {
+                    folds.insert(atom, *entry.get());
+                }
+                Entry::Vacant(entry) => {
+                    entry.insert(atom);
+                }
+            }
+        }
+    }
 }

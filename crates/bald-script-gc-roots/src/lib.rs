@@ -256,3 +256,48 @@ pub fn discarded_alias_values(
         }
     }
 }
+
+#[derive(Default)]
+pub struct ScriptReads<'a> {
+    /// Read wherever the script stands: an assignment, a data command, an address.
+    pub always: Vec<&'a [u8]>,
+    /// Read by a `PROVIDE(name = ...)`, which only counts once that
+    /// `PROVIDE` is itself taken up.
+    pub provides: Vec<(&'a [u8], Vec<&'a [u8]>)>,
+}
+
+/// The names a script's expressions read, apart by whether a `PROVIDE`'s
+/// expression reads them. `DEFINED()` is not a read.
+pub fn script_reads(sections: &Sections) -> ScriptReads<'_> {
+    fn assignment<'a>(a: &'a bald_script_expr::Assign, reads: &mut ScriptReads<'a>) {
+        if a.provide && !a.is_dot() {
+            let mut read = Vec::new();
+            a.expr.value_refs(&mut read);
+            reads.provides.push((a.name.as_bytes(), read));
+        } else {
+            a.expr.value_refs(&mut reads.always);
+        }
+    }
+    let mut reads = ScriptReads::default();
+    for command in sections.commands().iter() {
+        match command {
+            Command::Assign(a) => assignment(a, &mut reads),
+            Command::Assert(e, _) => e.value_refs(&mut reads.always),
+            Command::Output(os) => {
+                let exprs = [&os.addr, &os.align, &os.subalign, &os.at];
+                for e in exprs.into_iter().flatten() {
+                    e.value_refs(&mut reads.always);
+                }
+                for c in &os.body {
+                    match c {
+                        SecCommand::Assign(a) => assignment(a, &mut reads),
+                        SecCommand::Data(d) => d.expr.value_refs(&mut reads.always),
+                        SecCommand::Input(_) | SecCommand::Fill(_) => {}
+                    }
+                }
+            }
+            Command::Discard(_) => {}
+        }
+    }
+    reads
+}

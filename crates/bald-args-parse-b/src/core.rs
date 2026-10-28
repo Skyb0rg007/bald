@@ -31,8 +31,6 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
                 .elf_link
                 .set_unresolved(bald_args_elf::Unresolved::ReportAll);
         }
-        // Only branch threading follows -O2 and above, as in lld. Joined
-        // and separate spellings share Mach-O's last-option-wins slot.
         "-O" => {
             state.macho.optimize =
                 opt_level(next("-O")?, state.common.lld || state.common.llvm_grammar)?
@@ -41,20 +39,14 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
             state.macho.optimize =
                 opt_level(&s[2..], state.common.lld || state.common.llvm_grammar)?;
         }
-        // Accept unknown-architecture options; unsupported machines and known
-        // architecture mismatches still receive the usual input diagnostics.
         "--no-accept-unknown-input-arch" | "--accept-unknown-input-arch" => {}
         "--enable-non-contiguous-regions-warnings" => bail!(
             "--enable-non-contiguous-regions-warnings is not implemented: Bald does not implement non-contiguous MEMORY-region placement"
         ),
-        // GNU ld 2.42 links the same ELF objects with and without it: two equal absolute definitions stay one, unequal ones collide.
         "--disable-multiple-abs-defs" => {}
-        // GNU ld's warning for each output section an input's alignment
-        // moved: a report on its own layout, which bald does not write.
         "--warn-section-align" => diagnostics.warn(format_args!(
             "--warn-section-align is ignored: bald does not report sections moved for alignment"
         )),
-        // GNU's older format omits merged stabs strings and .eh_frame_hdr;
         // bald keeps its usual output.
         "--traditional-format" => diagnostics.warn(format_args!(
             "--traditional-format is ignored: bald writes its usual .eh_frame_hdr and merged tables"
@@ -254,8 +246,6 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
             state.elf_layout.dynamic_linker = next(arg)?.to_string();
             state.elf_layout.dynamic_linker_given = true;
         }
-        // Relaxation, on by default on riscv64 and off everywhere else
-        // because nothing else relaxes.
         "--relax" => state.optimization.relax = true,
         "--no-relax" => state.optimization.relax = false,
         "--relax-gp" => state.optimization.relax_gp = true,
@@ -270,11 +260,6 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
                 bail!("--pop-state has no matching --push-state");
             }
         }
-        // AArch64 Cortex-A53 errata fixes. Ubuntu's GCC passes the first
-        // by default; other targets have nothing to fix.
-        // `full` (the default) tries an ADR before the stub, `adr` only the
-        // ADR in GNU ld (bald keeps the stub for one out of reach), `adrp`
-        // only the stub.
         s if s == "--fix-cortex-a53-843419" || s.starts_with("--fix-cortex-a53-843419=") => {
             state.optimization.fix_cortex_a53_843419 = true;
             state.optimization.fix_cortex_a53_843419_adr = match s.split_once('=') {
@@ -285,7 +270,6 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
                 }
             };
         }
-        // 32-bit ARM: how TARGET1 and TARGET2 read, and the ARMv4 rewrites.
         "--target1-rel" => state.optimization.arm.target1_rel = true,
         "--target1-abs" => state.optimization.arm.target1_rel = false,
         s if s == "--target2" || s.starts_with("--target2=") => {
@@ -333,15 +317,12 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
         "--no-fix-arm1176" => state.optimization.arm.fix_arm1176 = false,
         "--merge-exidx-entries" => state.optimization.arm.merge_exidx = true,
         "--no-merge-exidx-entries" => state.optimization.arm.merge_exidx = false,
-        // bald links ARMv5TE and later code, where BLX is always available.
         "--use-blx" => {}
         "--no-fix-cortex-a53-843419" => state.optimization.fix_cortex_a53_843419 = false,
         "--fix-cortex-a53-835769" => state.optimization.fix_cortex_a53_835769 = true,
         "--no-fix-cortex-a53-835769" => state.optimization.fix_cortex_a53_835769 = false,
-        // The byte order is the inputs'; link options check this agrees.
         "-EL" => state.optimization.big_endian = Some(false),
         "-EB" => state.optimization.big_endian = Some(true),
-        // Big-endian ARM only; link options check the target.
         "--be8" => state.optimization.arm_be8 = Some(true),
         "--be32" => state.optimization.arm_be8 = Some(false),
         _ => return Ok(ParseAction::Unrecognized),
@@ -398,11 +379,9 @@ fn z_option(
     state: &mut State<'_, '_>,
 ) -> Result<()> {
     let (link, lld) = (&mut *state.elf_link, state.common.lld);
-    // LLD 23's memory-tagging keywords; GNU ld 2.44 has none.
     if lld && state.optimization.memtag.z_keyword(value)? {
         return Ok(());
     }
-    // GNU ld ignores -z nognustack; LLD, -z execstack-if-needed and GNU ld's own keywords.
     if (lld && bald_args_values::lld_ignores_z(value)) || (!lld && value == "nognustack") {
         diagnostics.warn(format_args!("-z {value} ignored"));
         return Ok(());

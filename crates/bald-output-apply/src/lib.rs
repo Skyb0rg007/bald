@@ -342,7 +342,8 @@ fn apply_relocations_loop<
     let arm_debug = ARM && obj.sections[shndx].sh_flags & bald_elf_types::SHF_ALLOC == 0;
     let unallocated = obj.sections[shndx].sh_flags & bald_elf_types::SHF_ALLOC == 0;
     let tombstone = if unallocated {
-        bald_output_apply_routing::discarded::tombstone(obj, shndx, layout.dead_reloc) as i64
+        bald_output_apply_routing::discarded::tombstone(obj, shndx, layout.dead_reloc, layout.lld)
+            as i64
     } else {
         0
     };

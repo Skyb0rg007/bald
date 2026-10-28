@@ -10,6 +10,7 @@ edition.workspace = true
 [dependencies]
 bald-args-spelling = { path = "../bald-args-spelling" }
 bald-driver-options = { path = "../bald-driver-options" }
+bald-args-common = { path = "../bald-args-common" }
 bald-symbol-pattern = { path = "../bald-symbol-pattern" }
 bald-lld-lto-options = { path = "../bald-lld-lto-options" }
 anyhow.workspace = true

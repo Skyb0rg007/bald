@@ -8,7 +8,8 @@ use bald_elf_replace_image::Image;
 use bald_elf_replace_object::Object;
 use bald_elf_replace_reloc::Target;
 use bald_elf_types::{
-    SHF_ALLOC, SHF_EXECINSTR, SHF_TLS, SHF_WRITE, SHT_GROUP, SHT_NOTE, STB_WEAK, STT_FUNC,
+    SHF_ALLOC, SHF_EXECINSTR, SHF_TLS, SHF_WRITE, SHT_GROUP, SHT_NOBITS, SHT_NOTE, STB_WEAK,
+    STT_FUNC,
 };
 use rustc_hash::{FxHashMap, FxHashSet};
 
@@ -23,6 +24,7 @@ pub struct Pinned {
     /// The bytes from there to the end of the section that holds it.
     pub room: u64,
     pub function: bool,
+    pub size: u64,
 }
 
 /// Where a changed object is in the image now.
@@ -54,10 +56,11 @@ impl Old {
 pub struct Spans(Vec<(u64, u64)>);
 
 impl Spans {
-    /// The ranges (start, size), an empty one holding its start.
+    /// Nonempty half-open ranges (start, size).
     pub fn new(ranges: impl IntoIterator<Item = (u64, u64)>) -> Self {
         let mut spans: Vec<(u64, u64)> = (ranges.into_iter())
-            .map(|(start, size)| (start, start.saturating_add(size.max(1))))
+            .filter(|&(_, size)| size != 0)
+            .map(|(start, size)| (start, start.saturating_add(size)))
             .collect();
         spans.sort_unstable();
         let mut merged: Vec<(u64, u64)> = Vec::with_capacity(spans.len());
@@ -135,6 +138,7 @@ pub struct Laid {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Slot {
     Address(u64),
+    Absolute(u64),
     Import(u32),
 }
 
@@ -160,7 +164,37 @@ pub fn plan(
 ) -> Result<Plan, String> {
     // A full link reads unwind records from sections named after
     // `.eh_frame` too; a patch knows only `.eh_frame` itself.
-    for (object, _) in objects {
+    for (object, old) in objects {
+        if old.present.is_none() {
+            image.check_metadata(&object.elf)?;
+            for (i, section) in image.elf.sections.iter().enumerate() {
+                let name = image.elf.section_name(i).unwrap_or_default();
+                let identifier = !name.is_empty()
+                    && (name[0].is_ascii_alphabetic() || name[0] == b'_')
+                    && name.iter().all(|b| b.is_ascii_alphanumeric() || *b == b'_');
+                let ordered = matches!(
+                    section.kind,
+                    bald_elf_types::SHT_INIT_ARRAY
+                        | bald_elf_types::SHT_FINI_ARRAY
+                        | bald_elf_types::SHT_PREINIT_ARRAY
+                ) || name.starts_with(b".ctors")
+                    || name.starts_with(b".dtors")
+                    || name.starts_with(b".init")
+                    || name.starts_with(b".fini")
+                    || section.kind == SHT_NOTE;
+                if (ordered || identifier)
+                    && old.replaced().iter().any(|&(at, size, _)| {
+                        size != 0
+                            && at < section.addr.saturating_add(section.size)
+                            && section.addr < at.saturating_add(size)
+                    })
+                {
+                    return Err(
+                        "a removed contribution belongs to an ordered output section".into(),
+                    );
+                }
+            }
+        }
         if let Some(i) = (0..object.elf.sections.len()).find(|&i| {
             let name = object.section_name(i);
             name.starts_with(b".eh_frame") && name != b".eh_frame" && object.allocated(i)
@@ -301,6 +335,7 @@ pub fn plan(
             areas,
             &mut plan,
             &mut reused,
+            image,
         )?;
         plan.objects.push(laid);
     }
@@ -356,7 +391,7 @@ fn ignored(object: &Object<'_>, index: usize) -> bool {
 /// each global it provides (section, value, function).
 struct Definitions {
     pinned_in: Vec<Vec<(u64, Pinned)>>,
-    defined: FxHashMap<Vec<u8>, (usize, u64, bool)>,
+    defined: FxHashMap<Vec<u8>, (usize, u64, bool, u64)>,
 }
 
 type ImageNames<'m> = (
@@ -380,6 +415,9 @@ fn definitions_of<'o>(
         if symbol.binding() == bald_elf_types::STB_LOCAL || !symbol.in_section() {
             continue;
         }
+        if symbol.kind() == bald_elf_types::STT_GNU_IFUNC {
+            return Err("a changed object defines an indirect function".into());
+        }
         let section = symbol.shndx as usize;
         if discarded.get(section).copied().unwrap_or(true) {
             continue;
@@ -392,7 +430,12 @@ fn definitions_of<'o>(
             if image_globals.get(name).is_none_or(|g| g.value == at) && claimed.insert(name) {
                 defined.insert(
                     name.to_vec(),
-                    (section, symbol.value, symbol.kind() == STT_FUNC),
+                    (
+                        section,
+                        symbol.value,
+                        symbol.kind() == STT_FUNC,
+                        symbol.size,
+                    ),
                 );
             }
             continue;
@@ -418,7 +461,10 @@ fn definitions_of<'o>(
                         other.value
                     ));
                 }
-                // A weak copy that loses: the name stays its definer's.
+                if other.binding() == STB_WEAK {
+                    return Err("a new weak definition may change input-order resolution".into());
+                }
+                // A weak copy loses to the image's strong definition.
                 continue;
             }
         } else if imports.contains_key(name) {
@@ -429,8 +475,25 @@ fn definitions_of<'o>(
         }
         defined.insert(
             name.to_vec(),
-            (section, symbol.value, symbol.kind() == STT_FUNC),
+            (
+                section,
+                symbol.value,
+                symbol.kind() == STT_FUNC,
+                symbol.size,
+            ),
         );
+    }
+    let mut aliases = FxHashMap::default();
+    for (section, names) in pinned_in.iter().enumerate() {
+        for &(value, pinned) in names {
+            let at = (section, value);
+            if aliases
+                .insert(pinned.address, at)
+                .is_some_and(|previous| previous != at)
+            {
+                return Err("pinned aliases no longer identify the same definition".into());
+            }
+        }
     }
     Ok(Definitions { pinned_in, defined })
 }
@@ -499,13 +562,15 @@ fn liveness(
                     !options.gc
                         || !definitions[k].pinned_in[i].is_empty()
                         || object.elf.sections[i].flags & SHF_GNU_RETAIN != 0
+                        || object.ordered(i)
+                        || object.elf.sections[i].kind == SHT_NOTE
                 })
                 .collect(),
         );
     }
     let mut definers: FxHashMap<&[u8], (usize, usize)> = FxHashMap::default();
     for (k, definitions) in definitions.iter().enumerate() {
-        for (name, &(section, _, _)) in &definitions.defined {
+        for (name, &(section, _, _, _)) in &definitions.defined {
             definers.entry(name.as_slice()).or_insert((k, section));
         }
     }
@@ -554,6 +619,7 @@ fn lay_out(
     areas: &mut Areas,
     plan: &mut Plan,
     reused: &mut Vec<(u64, u64)>,
+    image: &Image<'_>,
 ) -> Result<Laid, String> {
     let sections = object.elf.sections.len();
     let eh_section = (0..sections).find(|&i| object.section_name(i) == b".eh_frame");
@@ -574,25 +640,54 @@ fn lay_out(
         if section.flags & SHF_TLS != 0 {
             return Err("a changed object's thread-local data is not re-placed".into());
         }
-        if object.ordered(i) {
+        let name = object.section_name(i);
+        let identifier = !name.is_empty()
+            && (name[0].is_ascii_alphabetic() || name[0] == b'_')
+            && name.iter().all(|c| c.is_ascii_alphanumeric() || *c == b'_');
+        if object.ordered(i) || identifier {
             return Err(format!(
                 "{} is ordered by its place in the image",
                 String::from_utf8_lossy(object.section_name(i))
             ));
         }
-        // The image may hold data of an unchanged object the cache has no
-        // place for: a second copy would be another variable.
-        if old.present.is_some() && section.flags & SHF_WRITE != 0 {
-            return Err("an unchanged object's writable data would be added".into());
+        // The cache places every input section the full link copied, but
+        // not zero-filled data: there a second copy would be another
+        // variable. Copied data the image lacks, the full link dropped.
+        let zeroed = section.kind == SHT_NOBITS || object.section_name(i).starts_with(b".bss");
+        if old.present.is_some() && section.flags & SHF_WRITE != 0 && zeroed {
+            return Err(format!(
+                "an unchanged object's writable data would be added: {}",
+                String::from_utf8_lossy(object.section_name(i))
+            ));
         }
         let executable = section.flags & SHF_EXECINSTR != 0;
+        if executable && section.flags & SHF_WRITE != 0 {
+            return Err("writable executable sections need a full link".into());
+        }
         // Back where it was, if its pinned names keep their addresses.
         if let Some(&(value, pinned)) = pinned_in[i].first() {
             let base = pinned.address.wrapping_sub(value);
             let consistent = pinned_in[i]
                 .iter()
                 .all(|&(v, p)| p.address == base.wrapping_add(v));
+            let permits = image.elf.segments.iter().any(|segment| {
+                segment.kind == bald_elf_types::PT_LOAD
+                    && segment.vaddr <= base
+                    && base.saturating_add(section.size)
+                        <= segment.vaddr.saturating_add(segment.memsz)
+                    && (section.flags & SHF_WRITE == 0 || segment.flags & bald_elf_types::PF_W != 0)
+                    && (!executable || segment.flags & bald_elf_types::PF_X != 0)
+            });
+            let owned = old.ranges.iter().any(|&(at, size, _)| {
+                at <= base
+                    && base
+                        .checked_add(section.size)
+                        .is_some_and(|end| end <= at.saturating_add(size))
+            });
             let fits = consistent
+                && owned
+                && base % section.align.max(1) == 0
+                && permits
                 && pinned_in[i]
                     .iter()
                     .all(|&(v, p)| v <= section.size && section.size - v <= p.room);
@@ -615,15 +710,16 @@ fn lay_out(
         let at = area.take(section.size, section.align)?;
         address[i] = Some(at);
         for &(value, pinned) in &pinned_in[i] {
-            if !(pinned.function || executable) || pinned.room < 5 {
+            let thunk_size = if image.ibt { 9 } else { 5 };
+            if !(pinned.function || executable) || pinned.room < thunk_size {
                 return Err("a changed object's data moved, and something may refer to it".into());
             }
             plan.thunks.push((pinned.address, at + value));
-            reused.push((pinned.address, 5));
+            reused.push((pinned.address, thunk_size));
         }
     }
     let mut names = FxHashMap::default();
-    for (name, (section, value, function)) in defined {
+    for (name, (section, value, function, size)) in defined {
         let Some(base) = address.get(section).copied().flatten() else {
             continue;
         };
@@ -642,6 +738,7 @@ fn lay_out(
                 address,
                 room,
                 function,
+                size,
             },
         );
     }

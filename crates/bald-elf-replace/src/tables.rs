@@ -12,12 +12,7 @@ use bald_elf_types::{
     DT_RELA, DT_RELACOUNT, DT_RELASZ, PF_R, PF_W, PF_X, PT_GNU_EH_FRAME, PT_LOAD, R_X86_64_RELATIVE,
 };
 
-/// Where the rebuilt tables are: address, file offset, size.
-pub struct Tables {
-    pub eh_frame: (u64, u64, u64),
-    pub eh_frame_hdr: (u64, u64, u64),
-    pub rela_dyn: Option<(u64, u64, u64)>,
-}
+use bald_elf_replace_headers::Tables;
 
 fn extent(area: Area, size: u64) -> (u64, u64, u64) {
     (area.vaddr, area.offset, size)
@@ -39,6 +34,34 @@ pub fn rewrite(
 ) -> Result<Tables, String> {
     let code = Spans::replaced(objects, true);
     let old_code = |address: u64| code.contains(address);
+    // crtbegin may still register this original copy directly. Empty stale
+    // ranges there too, while preserving its section for strip/objcopy.
+    if let Some(index) = image
+        .elf
+        .find(b".bald.eh_frame.orig")
+        .or_else(|| image.elf.find(b".eh_frame"))
+    {
+        let section = image.elf.sections[index];
+        let mut original = image
+            .elf
+            .bytes(index)
+            .ok_or("the original .eh_frame is malformed")?
+            .to_vec();
+        let frames = bald_elf_replace_eh::parse(&original)?;
+        let mut changed = false;
+        for fde in &frames.fdes {
+            let begin = bald_elf_replace_eh::initial_location(&original, fde, section.addr)
+                .ok_or("an original FDE is malformed")?;
+            if old_code(begin) {
+                bald_elf_replace_eh::empty(&mut original, fde)
+                    .ok_or("an original FDE is malformed")?;
+                changed = true;
+            }
+        }
+        if changed {
+            writes.put(section.offset, original);
+        }
+    }
     // The records as they are, moved where they can grow on a first patch.
     let mut records = if first {
         let index = image

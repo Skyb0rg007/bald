@@ -24,7 +24,14 @@ pub struct ImportPlan<'a> {
 pub fn plan<'a>(
     objects: &'a [CoffObject<'a>],
     // The short imports available, and the DLLs `/DELAYLOAD` names.
-    (imports, delay_load, machine): (&[ShortImport], &[String], u16),
+    (imports, delay_load, machine, safe_seh, guard_cf, duplicate_imports): (
+        &[ShortImport],
+        &[String],
+        u16,
+        bool,
+        bool,
+        Option<bool>,
+    ),
     sections: &mut SectionPlan<'a>,
     defined: &bald_pe_names::names::NameMap<'a, ()>,
     alternate_by_source: &FxHashMap<&'a [u8], &'a [u8]>,
@@ -53,6 +60,28 @@ pub fn plan<'a>(
     };
 
     select_relocation_imports(objects, &sections.placements, &mut selection)?;
+    for object in objects.iter().filter(|_| safe_seh || guard_cf) {
+        for section in 0..object.sections.len() {
+            if (safe_seh && object.section_name_at(section) == b".sxdata")
+                || (guard_cf && object.section_name_at(section) == b".gfids$y")
+            {
+                for word in object
+                    .section_data(&object.sections[section])
+                    .chunks_exact(4)
+                {
+                    let index = u32::from_le_bytes(word.try_into().unwrap()) as usize;
+                    let symbol = object
+                        .symbols
+                        .get(index)
+                        .context("security metadata symbol index out of bounds")?;
+                    let name = object.symbol_name(symbol);
+                    if !defined.contains_key(name) {
+                        select_import(name, &mut selection);
+                    }
+                }
+            }
+        }
+    }
     for &name in &forced_symbols {
         if !defined.contains_key(name) && select_import(name, &mut selection) {
             forced_imports.insert(name);
@@ -65,6 +94,29 @@ pub fn plan<'a>(
         }
     }
 
+    // Import names and live uses are already indexed here. Visit the smaller
+    // namespace when checking conflicts instead of constructing every __imp_
+    // spelling in an import-heavy application with only a few native globals.
+    if let Some(keep_unused) = duplicate_imports {
+        if defined.len() < imports.len() {
+            for (name, _) in defined.entries() {
+                let slot = name.strip_prefix(b"__imp_");
+                if let Some(import) = available.get(slot.unwrap_or(name))
+                    && (slot.is_some() || import.import_type != bald_coff_archive::IMPORT_TYPE_DATA)
+                    && (keep_unused || needed_seen.contains(import.name.as_slice()))
+                {
+                    anyhow::bail!(
+                        "duplicate symbol: {} is defined by an object and an import library",
+                        String::from_utf8_lossy(name)
+                    );
+                }
+            }
+        } else {
+            super::symbols::check_import_duplicates(imports, defined, |name| {
+                keep_unused || needed_seen.contains(name)
+            })?;
+        }
+    }
     // Descriptor order follows library discovery, rather than relocation use.
     needed.sort_by_key(|import| available[import.symbol.as_slice()].member);
     let (delayed, needed): (Vec<_>, Vec<_>) = needed.into_iter().partition(|n| {

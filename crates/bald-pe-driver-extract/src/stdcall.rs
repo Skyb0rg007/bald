@@ -45,6 +45,8 @@ impl Fixups {
         &mut self,
         objects: &[ParsedCoff<'_>],
         imports: &[coff_archive::ShortImport],
+        entry: &str,
+        cache: &bald_pe_extract_types::ExtractionCache<'_>,
     ) -> Result<Option<Vec<String>>> {
         let externals = |undefined: bool| {
             objects.iter().flat_map(move |o| {
@@ -80,7 +82,18 @@ impl Fixups {
         }
         let mut seen: FxHashSet<&[u8]> = FxHashSet::default();
         let mut directives = Vec::new();
-        for name in externals(true) {
+        let roots: Vec<&[u8]> = if self.undecorated_only {
+            objects
+                .iter()
+                .flat_map(|object| object.directive_values(b"include"))
+                .collect()
+        } else {
+            Vec::new()
+        };
+        for name in externals(true)
+            .chain(roots)
+            .chain(self.undecorated_only.then_some(entry.as_bytes()))
+        {
             if name.starts_with(b"__imp_")
                 || defined.binary_search(&name).is_ok()
                 || aliased.contains(name)
@@ -88,9 +101,24 @@ impl Fixups {
             {
                 continue;
             }
-            let target = match cdecl(name) {
+            let plain = if self.undecorated_only {
+                let body = name
+                    .strip_prefix(b"_")
+                    .or_else(|| name.strip_prefix(b"@"))
+                    .unwrap_or(name);
+                let body = body.split(|&byte| byte == b'@').next().unwrap_or_default();
+                Some([b"_".as_slice(), body].concat())
+            } else {
+                cdecl(name)
+            };
+            let target = match plain {
                 Some(plain) => (defined.binary_search(&plain.as_slice()).is_ok()
-                    || self.dll_cdecl.contains(&plain))
+                    || self.dll_cdecl.contains(&plain)
+                    || self.undecorated_only
+                        && cache
+                            .names
+                            .lookup(&plain)
+                            .is_some_and(|id| cache.definers.get(id).is_some_and(Option::is_some)))
                 .then_some(plain),
                 None if self.undecorated_only => None,
                 None => decorated.get(name).map(|symbol| symbol.to_vec()),

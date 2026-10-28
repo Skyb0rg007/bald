@@ -8,9 +8,9 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-pe-definition-types = { path = "../bald-pe-definition-types" }
 bstr.workspace = true
 bald-byte-search = { path = "../bald-byte-search" }
-bald-pe-definition = { path = "../bald-pe-definition" }
 anyhow.workspace = true
 bald-pe-implib = { path = "../bald-pe-implib" }
 bald-pe-write-types = { path = "../bald-pe-write-types" }

@@ -49,6 +49,8 @@ pub struct Object {
     /// Its loaded sections: address, size, executable.
     pub ranges: Vec<(u64, u64, bool)>,
     pub names: Vec<Name>,
+    /// Undefined names in this placed revision, for archive selection checks.
+    pub undefined: Vec<Vec<u8>>,
     /// Its debug contributions: section, offset in it, size.
     pub debug: Vec<(Vec<u8>, u64, u64)>,
     /// For an object no relink changed, which patches only added sections
@@ -123,7 +125,7 @@ impl State {
     }
 }
 
-const MAGIC: &[u8; 8] = b"BALDERP\x05";
+const MAGIC: &[u8; 8] = b"BALDERP\x06";
 
 struct Writer(Vec<u8>);
 
@@ -216,6 +218,10 @@ impl State {
                 w.u64(name.room);
                 w.u64(u64::from(name.function));
             }
+            w.u64(object.undefined.len() as u64);
+            for name in &object.undefined {
+                w.bytes(name);
+            }
             w.u64(object.debug.len() as u64);
             for (section, offset, size) in &object.debug {
                 w.bytes(section);
@@ -288,6 +294,9 @@ impl State {
                 });
             }
             for _ in 0..r.count()? {
+                object.undefined.push(r.bytes()?.to_vec());
+            }
+            for _ in 0..r.count()? {
                 object.debug.push((r.bytes()?.to_vec(), r.u64()?, r.u64()?));
             }
             let present = r.u64()?;
@@ -346,6 +355,7 @@ mod tests {
                     room: 16,
                     function: true,
                 }],
+                undefined: vec![b"archive_function".to_vec()],
                 debug: vec![(b".debug_info".to_vec(), 6, 7)],
                 present: Some(vec![(3, 0x9000)]),
             }],

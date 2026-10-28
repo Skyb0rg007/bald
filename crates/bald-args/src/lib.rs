@@ -211,6 +211,12 @@ fn finalize_state(diagnostics: &Diagnostics, state: &mut ParseState<'_>) -> Resu
         bail!("unknown --orphan-handling mode: discard");
     }
     state.finish_output_format()?;
+    if state.common.relocatable {
+        // A partial link cannot consume a shared library, even after -Bdynamic.
+        for input in &mut state.input.inputs {
+            input.link_static = true;
+        }
+    }
     // A replacing script controls .eh_frame_hdr placement, as in GNU ld.
     if !state.elf_layout.eh_frame_hdr_explicit
         && (state.optimization.oformat.is_some()

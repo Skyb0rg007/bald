@@ -186,6 +186,11 @@ pub fn prepare<'link>(
             boundary_names.push((id, name.as_bytes()));
         }
     }
+    if !dylib {
+        for name in bald_macho_core::entry_candidates(opts.entry, opts.static_executable) {
+            names.intern_unchecked(name.as_bytes());
+        }
+    }
     names.intern_unchecked(b"___dso_handle");
     names.intern_unchecked(opts.kind.header_symbol());
     let mut dylib_plan = bald_macho_dylib_plan::plan(

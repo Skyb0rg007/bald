@@ -638,3 +638,52 @@ pub fn common_alignment(value: &[u8]) -> Option<(&[u8], u64)> {
             (!name.is_empty() && log2 < 32).then_some((name, 1u64 << log2))
         })
 }
+
+/// A loaded import member defines both X and its __imp_X address slot.
+/// Either spelling conflicting with a regular definition is a duplicate.
+pub fn check_import_duplicates(
+    imports: &[ShortImport],
+    defined: &NameMap<'_, ()>,
+    live: impl Fn(&[u8]) -> bool,
+) -> Result<()> {
+    let mut slot = Vec::new();
+    for import in imports {
+        if !live(&import.name) {
+            continue;
+        }
+        slot.clear();
+        slot.extend_from_slice(b"__imp_");
+        slot.extend_from_slice(&import.name);
+        anyhow::ensure!(
+            (import.import_type == bald_coff_archive::IMPORT_TYPE_DATA
+                || !defined.contains_key(import.name.as_slice()))
+                && !defined.contains_key(slot.as_slice()),
+            "duplicate symbol: {} is defined by an object and an import library",
+            String::from_utf8_lossy(&import.name)
+        );
+    }
+    Ok(())
+}
+
+pub fn export_roots<'a>(
+    exports: &'a [bald_pe_export_request::ExportRequest],
+    entry: &'a str,
+) -> Vec<&'a [u8]> {
+    exports
+        .iter()
+        .filter(|request| !request.forwarder)
+        .map(|request| request.target.as_slice())
+        .chain([entry.as_bytes()])
+        .collect()
+}
+pub fn check_duplicate_weak(
+    objects: &[CoffObject<'_>],
+    symbols: &SymbolPlan<'_>,
+    warn: bool,
+) -> Result<Vec<String>> {
+    let duplicates = duplicate_weak_definitions(objects, &symbols.defined, &symbols.absolute_names);
+    if let Some(first) = duplicates.first().filter(|_| !warn) {
+        anyhow::bail!("{first}");
+    }
+    Ok(duplicates)
+}

@@ -4,9 +4,6 @@ pub(super) fn ignored(arg: &str, ld64: bool) -> Option<usize> {
     if !ld64 && matches!(arg, "-A" | "-b" | "-m" | "-Y" | "-X") {
         return None;
     }
-    if arg.starts_with("-upward-l") {
-        return Some(0);
-    }
     Some(match arg {
         "-preload"
         | "-no_branch_islands"
@@ -65,9 +62,7 @@ pub(super) fn ignored(arg: &str, ld64: bool) -> Option<usize> {
         | "-b"
         | "-m"
         | "-X" => 0,
-        "-upward_library"
-        | "-upward_framework"
-        | "-dtrace"
+        "-dtrace"
         | "-segment_order"
         | "-segalign"
         | "-stack_addr"
