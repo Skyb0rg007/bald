@@ -136,10 +136,16 @@ impl NativeBackend for Backend {
         let workers = request.worker_route.map(|route| route.bootstrap_workers);
         let run = || bald_pe_driver::link(input_context, cache_commit, request, timer);
         if execution.defer_pool {
+            let one_shot = input_context.storage().is_one_shot();
+            let requested = workers.or(args.common.threads);
+            let initial = if one_shot && pool::threads(execution.runtime.workers, requested) == 1 {
+                pool::build_for_link(rayon::ThreadPoolBuilder::new().num_threads(1), true, None)
+            } else {
+                pool::build(execution.runtime.workers, requested)
+            };
             pool::install_one_shot(
-                pool::build(execution.runtime.workers, workers.or(args.common.threads))
-                    .map_err(|error| bald_error::categorize(ErrorKind::Environment, error))?,
-                input_context.storage().is_one_shot(),
+                initial.map_err(|error| bald_error::categorize(ErrorKind::Environment, error))?,
+                one_shot,
                 run,
             )
         } else {

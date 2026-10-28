@@ -9,6 +9,7 @@ edition.workspace = true
 rust-version.workspace = true
 
 [dependencies]
+rayon.workspace = true
 bald-native-runtime = { path = "../bald-native-runtime" }
 bald-native-types = { path = "../bald-native-types" }
 bald-input-format = { path = "../bald-input-format" }

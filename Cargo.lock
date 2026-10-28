@@ -10078,6 +10078,7 @@ dependencies = [
  "bald-pe-driver-types",
  "bald-pe-write-plan",
  "bald-pool",
+ "bald-rayon",
 ]
 
 [[package]]
