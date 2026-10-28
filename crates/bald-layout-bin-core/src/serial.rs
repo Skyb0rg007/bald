@@ -131,24 +131,26 @@ pub(super) fn bin<'link, const COMMON: bool>(
                 continue;
             }
             let disposition = section_disposition(shdr, in_name, strip_debug, opts.mode.lld());
-            if let SectionDisposition::LinkWarning(symbol) = disposition {
-                link_warnings.push(LinkWarning {
-                    symbol,
-                    text: obj.section_bytes(shndx)?,
-                });
-            }
-            if !matches!(disposition, SectionDisposition::Placed)
-                && !(opts.mode.shared()
-                    && matches!(disposition, SectionDisposition::LinkWarning(_))
-                    && shdr.sh_flags & SHF_EXCLUDE == 0)
-                && !(relocatable
-                    && (is_linker_ir_section(in_name)
-                        || shdr.sh_flags & SHF_EXCLUDE != 0
-                        // A `-r` output is an input to a later link, and
-                        // that link is the one meant to deliver the message.
-                        || in_name.starts_with(b".gnu.warning.")))
-            {
-                continue;
+            match disposition {
+                SectionDisposition::Placed => {}
+                SectionDisposition::LinkWarning(symbol) => {
+                    link_warnings.push(LinkWarning {
+                        symbol,
+                        text: obj.section_bytes(shndx)?,
+                    });
+                    if !relocatable && !(opts.mode.shared() && shdr.sh_flags & SHF_EXCLUDE == 0) {
+                        continue;
+                    }
+                }
+                SectionDisposition::Dropped => {
+                    if !(relocatable
+                        && (is_linker_ir_section(in_name)
+                            || shdr.sh_flags & SHF_EXCLUDE != 0
+                            || in_name.starts_with(b".gnu.warning.")))
+                    {
+                        continue;
+                    }
+                }
             }
             // Query once; /DISCARD/ also outranks merged notes.
             let script_place =
