@@ -242,8 +242,10 @@ pub fn build_dynamic_shape(
     } else {
         false
     };
+    let auth_got_records =
+        bald_aarch64_pauth_got::requires_dynamic(&got, resolution, files, &global_flags);
     let dynamic = if !auth_records
-        && got.authenticated().is_empty()
+        && !auth_got_records
         && dsos.is_empty()
         && !opts.output.pie_loader
         && !opts.output.force_dynamic
@@ -328,7 +330,7 @@ pub fn build_dynamic_shape(
             && !opts.output.pie_loader
             && !opts.output.force_dynamic
             && !auth_records
-            && got.authenticated().is_empty()
+            && !auth_got_records
         {
             DynamicMetadataState::Disabled(metadata.preemptible)
         } else {

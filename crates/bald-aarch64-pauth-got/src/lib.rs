@@ -82,6 +82,35 @@ pub fn count(
         .count() as u64
 }
 
+/// Null weak addresses need a zero slot, but no dynamic section or relocation.
+/// The empty index keeps ordinary GOT tables on a constant-time path.
+pub fn requires_dynamic(
+    got: &GotTable,
+    resolution: &Resolution<'_>,
+    files: &[FileRef<'_>],
+    flags: &[u8],
+) -> bool {
+    got.authenticated().iter().any(|(entry, _)| match entry {
+        GotEntry::AuthAddr(target) => {
+            let b = binding(*target, resolution, files, flags);
+            b.bound || !b.undefined
+        }
+        GotEntry::AuthTlsDesc(_) => true,
+        GotEntry::Addr(_)
+        | GotEntry::AddrAt(..)
+        | GotEntry::TpOff(_)
+        | GotEntry::TpOffAt(..)
+        | GotEntry::NegTpOff(_)
+        | GotEntry::TlsIndex(_)
+        | GotEntry::TlsLdIndex
+        | GotEntry::TlsDesc(_)
+        | GotEntry::DtpOff(_)
+        | GotEntry::DtpOffAt(..) => {
+            unreachable!("authenticated GOT index contains an ordinary key")
+        }
+    })
+}
+
 /// Schema is target-endian data even though AArch64 instructions are always LE.
 pub fn write_schemas(
     output: &mut [u8],
