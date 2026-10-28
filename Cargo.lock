@@ -101,6 +101,7 @@ dependencies = [
  "bald-args-diagnostics",
  "bald-args-elf",
  "bald-binary-read",
+ "bald-elf-property-read",
  "bald-layout-records",
 ]
 
@@ -1148,6 +1149,7 @@ name = "bald-dynamic"
 version = "1.0.0"
 dependencies = [
  "anyhow",
+ "bald-aarch64-build-attributes",
  "bald-aarch64-encoding",
  "bald-elf-abi",
  "bald-elf-types",

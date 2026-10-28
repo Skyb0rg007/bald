@@ -2990,9 +2990,10 @@ none is written over another.
   defaults to `warning` under `-z gcs=always`, otherwise `none`. The output
   (and a `-r` output) gets merged build attributes, as GNU ld 2.46 writes
   them: an `aeabi_feature_and_bits` subsection matching the merged
-  property; other subsections (`aeabi_pauthabi`) are dropped. A corrupt
-  property note (running past its section, or a feature word of another
-  size) draws GNU ld's warning, and the object's properties are ignored.
+  property, plus the required `aeabi_pauthabi` signing contract when present.
+  Malformed PAuth contract records are errors. Other corrupt property notes
+  (running past their section, or a feature word of another size) draw GNU
+  ld's warning, and the object's properties are ignored.
 
 ## RISC-V ELF
 
@@ -3922,6 +3923,20 @@ and archive/LTO roots. GNU's exact lowercase `-export` spelling uses the GNU
 DEF grammar and is processed after archive extraction. Producer syntax is
 retained while parsing, including when one object mixes both spellings.
 
-AArch64 PAuth ABI relocations and the `GNU_PROPERTY_AARCH64_FEATURE_PAUTH`
-core-info property (0xc0000001) are unsupported. Bald rejects those inputs
-instead of publishing an image without their authentication contract.
+AArch64 PAuth ABI core information is accepted in the 16-byte
+`GNU_PROPERTY_AARCH64_FEATURE_PAUTH` property (0xc0000001), in required
+`aeabi_pauthabi` build attributes, or in both. The platform and signing-schema
+values must agree across participating regular objects and between both
+encodings within an object. Final and relocatable outputs retain this contract.
+`-z pauth-report=none|warning|error` reports regular inputs lacking core
+information only when another input selects a signing contract; it does not
+require PAuth metadata in an entirely unmarked link. This option requires an
+AArch64 target. GNU symbol donors participate in property and required-attribute
+merging; LLD `--just-symbols` skips donor sections, so a donor counts as unmarked
+for reporting. Shared-library `PT_GNU_PROPERTY` notes are checked for malformed
+or duplicate core information. Their signing contracts remain independent:
+they neither select nor conflict with the regular-object contract and do not
+join `pauth-report`, matching LLD 23 and the ABI's dynamic-loader boundary.
+
+AArch64 PAuth ABI relocations require separate authentication relocation
+support; accepting their metadata alone does not implement those relocations.
