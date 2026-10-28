@@ -156,7 +156,6 @@ pub fn inject<'link>(
             inputs.version_nodes,
             (inputs.files, inputs.duplicate_warnings),
             errors,
-            inputs.lld,
         );
         crate::force_names(arena, shards, globals, name_hash_keys, inputs.undefined);
 

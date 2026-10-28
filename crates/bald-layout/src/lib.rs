@@ -907,7 +907,8 @@ fn prepare<'link>(
         &mut eh,
         (
             options.ld_generated_unwind_info,
-            !dynamic_options.output.lld && (options.image.pie || options.dynamic.shared),
+            !dynamic_options.output.lld
+                && (dynamic_options.output.pie || dynamic_options.output.shared),
         ),
     )?;
     eh.wide_hdr = hints.wide_eh_frame_hdr;

@@ -98,7 +98,7 @@ fn gnu_remap_scope_distinguishes_repeated_occurrences_of_the_same_path() {
     for program in ["ld", "ld.lld"] {
         let parsed = parse_with_diagnostics_and_program(
             &Diagnostics::default(),
-            ["a.o", "--remap-inputs=a.o=b.o", "a.o"],
+            ["a.o", "--remap-inputs=a.o=b.o", "a.o"].into_iter(),
             Some(OsStr::new(program)),
         )
         .unwrap();

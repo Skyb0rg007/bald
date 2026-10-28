@@ -21,8 +21,8 @@ use std::collections::hash_map::Entry;
 
 use bald_args_diagnostics::Diagnostics;
 use bald_binary_read::leb128::Leb128Error;
-use bald_input_types::{FileId, FileRef, InputSectionId, ObjectFile};
-use bald_layout_placement::{DROPPED, EH_FRAME_SEC, Placement};
+use bald_input_types::{FileRef, InputSectionId, ObjectFile};
+use bald_layout_placement::{EH_FRAME_SEC, Placement};
 
 use bald_parallel_write::prefetch_read;
 use bald_resolve_types::Resolution;

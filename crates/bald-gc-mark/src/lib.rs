@@ -72,8 +72,7 @@ where
         .collect();
     ArmedFdes { groups }
 }
-/// Exported default/protected definitions are shared-library roots, even without
-/// input references. Hidden/internal and version-localized names use reachability.
+/// Shared exports are roots; hidden/internal and version-local names use reachability.
 pub fn exported_section_roots(
     files: &[FileRef],
     resolution: &Resolution,
@@ -104,8 +103,7 @@ pub fn exported_section_roots(
         })
         .collect()
 }
-/// Executables export default/protected names referenced or defined by input DSOs,
-/// as GNU ld, lld and mold do, even without input relocations to their sections.
+/// Executables root default/protected names referenced or defined by input DSOs.
 fn dynamic_reference_roots(
     files: &[FileRef],
     resolution: &Resolution,
@@ -117,9 +115,7 @@ fn dynamic_reference_roots(
         .collect()
 }
 
-/// An executable also exports what `--dynamic-list` and
-/// `--export-dynamic-symbol` name (data, for `--dynamic-list-data`), so
-/// GNU ld and lld keep those definitions too. Scanned only when one is given.
+/// Root explicitly exported names; scan only when an export option is supplied.
 fn dynamic_list_roots(
     files: &[FileRef],
     resolution: &Resolution,
@@ -132,8 +128,7 @@ fn dynamic_list_roots(
         .collect()
 }
 
-/// The allocated section of a default/protected definition, if `list` (when
-/// given) names it.
+/// The allocated default/protected definition, filtered by `list` when given.
 fn export_root(
     files: &[FileRef],
     g: &bald_resolve_types::Global,
@@ -157,10 +152,8 @@ fn export_root(
         .then_some(InputSectionId::new(r.file, si))
 }
 
-/// Mark state carried across the staged (resolve-overlapped) gc:
-/// `gc_early` builds it at the phase2/merge boundary, `gc_drain` runs the
-/// fixpoint concurrently with `resolve_finish`, and `gc_finish` applies
-/// the rare final-resolution roots and sweeps.
+/// `gc_early` builds state at the phase2/merge boundary; `gc_drain` runs
+/// concurrently with resolution, then `gc_finish` adds final roots and sweeps.
 pub struct GcEarly<'link> {
     storage: &'link LinkStorage,
     pre: GcPre<'link>,

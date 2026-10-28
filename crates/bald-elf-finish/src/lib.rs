@@ -244,7 +244,7 @@ pub fn finish_link_expanded<'link>(
                 ),
                 shared: args.elf.output_kind.is_shared() || args.elf.output_kind.is_relocatable(),
                 pic: args.elf.output_kind.is_shared() || args.elf.output_kind.is_pie(),
-                eh_frame_hdr: args.elf.dynamic.eh_frame_hdr,
+                eh_frame_hdr: args.elf.layout.eh_frame_hdr,
                 relocatable: args.elf.output_kind.is_relocatable(),
                 allocate_common: (!args.elf.output_kind.is_relocatable()
                     || args.elf.linking.force_common)
@@ -934,8 +934,7 @@ pub fn finish_link_expanded<'link>(
         )?;
         timer.phase("debug-split");
     }
-    // Drop the output mapping before reporting completion; without a fork
-    // parent, exit reports it and teardown runs beside the arena discard.
+    // Drop the mapping before completion so teardown overlaps arena discard.
     if let Some(pending) = pending_unmap {
         if !args.common.fork && input_context.storage().is_one_shot() {
             bald_output_unmap::defer_until_exit(pending);
@@ -946,13 +945,11 @@ pub fn finish_link_expanded<'link>(
     if args.elf.linking.in_implib.is_some() || args.elf.linking.out_implib.is_some() {
         cmse_import_library(args, &files, &resolution, &layout)?;
     }
-    // Let the plugin delete its temporary object files now the output exists.
     if let Some(plugin) = &mut lto {
         plugin.cleanup()?;
         timer.phase("lto-cleanup");
     }
-    // One-shot processes reclaim at exit; embedded callers destroy these
-    // structures here. Per-file heap teardown delays fork-parent notification.
+    // Embedded callers destroy here; one-shot processes defer heap teardown to exit.
     if input_context.storage().is_one_shot() {
         let _retained_link = ProcessLifetime::new((files, dsos, resolution, discarded, layout));
     }

@@ -49,6 +49,23 @@ pub struct EhFrames {
 }
 
 impl EhFrames {
+    /// Clone per-link plans around fragments already copied in parallel.
+    pub fn with_fragments(&self, frags: Vec<Frag>) -> Self {
+        Self {
+            frags,
+            plt_unwind: self.plt_unwind.clone(),
+            size: self.size,
+            fde_count: self.fde_count,
+            header_count: self.header_count,
+            header_check: self.header_check,
+            rewrites: self.rewrites.clone(),
+            base: self.base,
+            unsorted: self.unsorted.clone(),
+            wide_hdr: self.wide_hdr,
+            omit_hdr: self.omit_hdr,
+        }
+    }
+
     pub fn rewritten_field(&self, section: InputSectionId, offset: u64) -> bool {
         let Some(plan) = self.rewrites.as_ref() else {
             return false;

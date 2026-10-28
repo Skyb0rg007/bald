@@ -40,7 +40,7 @@ fn mapped_header_requires_complete_elf_header_and_honors_declared_table() {
         assert_eq!(address(std::slice::from_ref(&segment), true, None), None);
         segment.filesz -= 1;
         assert_eq!(address(std::slice::from_ref(&segment), false, None), None);
-        let mut phdr = Phdr {
+        let phdr = Phdr {
             p_type: PT_LOAD,
             p_flags: 5,
             p_offset: 0,
@@ -54,7 +54,7 @@ fn mapped_header_requires_complete_elf_header_and_honors_declared_table() {
             address(&[], false, Some(std::slice::from_ref(&phdr))),
             Some(0x20000)
         );
-        phdr.p_type = 4;
-        assert_eq!(address(&[], false, Some(std::slice::from_ref(&phdr))), None);
+        let note = Phdr { p_type: 4, ..phdr };
+        assert_eq!(address(&[], false, Some(std::slice::from_ref(&note))), None);
     }
 }

@@ -4,10 +4,10 @@
 //! until both fit. A script's ASSERTs are checked against the last.
 
 use anyhow::{Result, bail};
+use bald_eh_frame_types::FragKind;
 use bald_elf_types::SHF_ALLOC;
 use bald_input_types::FileRef;
 use bald_layout_merge_types::OutputSectionId;
-use bald_eh_frame_types::FragKind;
 use bald_layout_types::Layout;
 use bald_reloc_records::Relocations;
 use bald_resolve_types::Resolution;

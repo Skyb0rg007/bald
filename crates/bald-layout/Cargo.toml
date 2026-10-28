@@ -8,6 +8,7 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-script-type-choices = { path = "../bald-script-type-choices" }
 bald-reloc-recovery = { path = "../bald-reloc-recovery" }
 bald-layout-dyn-plt = { path = "../bald-layout-dyn-plt" }
 bald-elf-reserved-symbols = { path = "../bald-elf-reserved-symbols" }

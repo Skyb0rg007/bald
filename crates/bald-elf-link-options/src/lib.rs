@@ -706,7 +706,6 @@ pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
         fini: args.elf.linking.fini.as_deref(),
     };
     let symbols = SymbolOptions {
-        noinhibit_exec: args.elf.linking.noinhibit_exec,
         ignore_data_address_equality: args.elf.layout.ignore_data_address_equality,
         ignore_function_address_equality: args.elf.layout.ignore_function_address_equality,
         retain_symbols: if stripped_relocations {

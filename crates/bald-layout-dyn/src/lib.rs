@@ -1,4 +1,4 @@
-use bald_eh_frame_types::{EhFrames};
+use bald_eh_frame_types::EhFrames;
 use bald_got_types::GotTable;
 mod sections;
 use anyhow::Result;
@@ -10,7 +10,7 @@ use bald_layout_dyn_scan::{ScanOptions, ScanPre};
 use bald_layout_dyn_select::SelectionOptions;
 use bald_layout_merge_types::OutputSectionId;
 use bald_layout_placement::{Deletions, Placement};
-use bald_layout_script_types::{OutSecs};
+use bald_layout_script_types::OutSecs;
 use bald_layout_types::{DynInfo, DynamicMetadata, GlobalSet, IfuncSections, IpltTable};
 use inputs::DynamicInputs;
 use relocations::{
@@ -109,19 +109,7 @@ impl DynShape {
             global_flags: self.global_flags.clone(),
             dyn_info: self.dyn_info.clone(),
             ifunc_sections: self.ifunc_sections,
-            eh: EhFrames {
-                frags,
-                plt_unwind: self.eh.plt_unwind.clone(),
-                size: self.eh.size,
-                fde_count: self.eh.fde_count,
-                header_count: self.eh.header_count,
-                header_check: self.eh.header_check,
-                rewrites: self.eh.rewrites.clone(),
-                base: self.eh.base,
-                unsorted: self.eh.unsorted.clone(),
-                wide_hdr: self.eh.wide_hdr,
-                omit_hdr: self.eh.omit_hdr,
-            },
+            eh: self.eh.with_fragments(frags),
             eh_sec: self.eh_sec,
             eh_hdr_sec: self.eh_hdr_sec,
             got_sec: self.got_sec,
@@ -455,7 +443,7 @@ pub fn build_dynamic_shape(
                 pic,
                 relr.enabled.then(|| opts.output.arch.word_size()),
                 (&outsecs.secs, placements),
-                opts.output.arch,
+                (opts.output.arch, &iplt),
                 deletions,
                 opts.script.is_some(),
             )?;

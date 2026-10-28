@@ -6,10 +6,7 @@ use bald_elf_replace_image::Image;
 use bald_elf_replace_object::Object;
 use bald_elf_replace_reloc::Target;
 use bald_elf_replace_spans::Spans;
-use bald_elf_types::{
-    SHF_ALLOC, SHF_EXECINSTR, SHF_TLS, SHF_WRITE, SHT_GROUP, SHT_NOBITS, SHT_NOTE, STB_WEAK,
-    STT_FUNC,
-};
+use bald_elf_types::{SHF_EXECINSTR, SHF_TLS, SHF_WRITE, SHT_NOBITS, SHT_NOTE, STB_WEAK, STT_FUNC};
 use rustc_hash::{FxHashMap, FxHashSet};
 const SHF_GNU_RETAIN: u64 = 0x20_0000;
 /// A name a changed object defines in the image now.
@@ -350,15 +347,6 @@ fn names_of<'a>(objects: &[(&Object<'a>, &Old)]) -> FxHashSet<&'a [u8]> {
     names
 }
 
-/// Sections a patch never lays out: they describe the object, not its image.
-fn ignored(object: &Object<'_>, index: usize) -> bool {
-    let section = object.elf.sections[index];
-    section.flags & SHF_ALLOC == 0
-        || section.kind == SHT_GROUP
-        || object.section_name(index) == b".eh_frame"
-        || (section.kind == SHT_NOTE && object.section_name(index) == b".note.gnu.property")
-}
-
 /// Pinned section names and provided globals (section, value, function).
 struct Definitions {
     pinned_in: Vec<Vec<(u64, Pinned)>>,
@@ -550,7 +538,9 @@ fn liveness(
     for (k, (object, old)) in objects.iter().enumerate() {
         roots.push(
             (0..object.elf.sections.len())
-                .filter(|&i| !ignored(object, i) && !discarded[k][i] && old.present.is_none())
+                .filter(|&i| {
+                    !object.ignored_by_patch(i) && !discarded[k][i] && old.present.is_none()
+                })
                 .filter(|&i| {
                     !options.gc
                         || !definitions[k].pinned_in[i].is_empty()
@@ -636,8 +626,8 @@ fn lay_out(
             live[i] = false;
             continue;
         }
-        if !live[i] || ignored(object, i) {
-            live[i] &= !ignored(object, i);
+        if !live[i] || object.ignored_by_patch(i) {
+            live[i] &= !object.ignored_by_patch(i);
             continue;
         }
         let section = object.elf.sections[i];

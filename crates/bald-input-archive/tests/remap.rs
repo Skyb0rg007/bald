@@ -26,7 +26,8 @@ fn remapped_native_archive_parent_owns_thin_members_without_chaining() {
         let storage = LinkStorage::new();
         let replacement = raw.join("chosen.a");
         let decoy: PathBuf = decoy.clone();
-        let remap = move |path: &Path| {
+        let remap = move |path: &Path, position: usize| {
+            assert_eq!(position, 0);
             if path == Path::new("logical.a") {
                 Some(replacement.clone())
             } else if path.file_name().is_some_and(|p| p == "member.o") {

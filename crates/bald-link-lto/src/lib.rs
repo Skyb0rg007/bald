@@ -8,6 +8,7 @@ use bald_input_load::InputContext;
 use bald_input_origin::archive_member_is_excluded;
 use bald_input_storage::LinkStorage;
 use bald_input_types::RawInput;
+use bald_link_lto_generated::GeneratedObjects;
 use bald_link_lto_generated::{LibraryOptions, integrate_generated};
 use bald_link_lto_plugin::runtime::ArchiveSelection;
 use bald_link_lto_plugin::{
@@ -19,7 +20,6 @@ use bald_lto_comdat::{Place, Selection};
 use bald_lto_resolution::{
     ClaimedFile, NativeSymbols, ResolutionOptions, build_resolutions, strong_references,
 };
-use bald_link_lto_generated::GeneratedObjects;
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::ffi::c_int;
 

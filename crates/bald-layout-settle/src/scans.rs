@@ -1,10 +1,10 @@
 //! Read-only unwind and branch inputs collected after section placement.
 use anyhow::Result;
 use bald_args_diagnostics::Diagnostics;
+use bald_eh_frame_types::EhFrames;
 use bald_elf_types::Arch;
 use bald_input_types::{FileRef, SectionRelocationId};
 use bald_layout_placement::Placement;
-use bald_eh_frame_types::EhFrames;
 use bald_resolve_types::Resolution;
 use rayon::prelude::*;
 

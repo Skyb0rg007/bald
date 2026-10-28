@@ -3,8 +3,8 @@ use bald_args_common::{Input, InputKind};
 use bald_input::expand_inputs;
 use bald_input_load::InputContext;
 use bald_input_parse::{parse_object, parse_relocatable_lto_object};
-use bald_input_types::RawInput;
 use bald_input_storage::LinkStorage;
+use bald_input_types::RawInput;
 use bald_link_lto_plugin::OutputKind;
 use bald_lto::GeneratedInputs;
 use bald_lto_wrap::{redirect_wrapped_references, strengthen_references};
@@ -203,4 +203,3 @@ pub fn version_definitions<'link>(
         .map(|name| storage.retain(name.clone()).as_slice())
         .collect()
 }
-

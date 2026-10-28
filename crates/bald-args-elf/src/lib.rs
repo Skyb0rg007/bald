@@ -320,9 +320,8 @@ pub struct LayoutArgs {
     /// Place RELRO sections in a PT_GNU_RELRO segment (read-only after
     /// relocation). On by default, like modern distro linkers.
     pub relro: bool,
-    /// Build `.eh_frame_hdr` and the PT_GNU_EH_FRAME segment that points at
-    /// it. On by default; `--no-eh-frame-hdr` drops both, which is what
-    /// freestanding images that supply their own unwinder ask for.
+    /// Build `.eh_frame_hdr` and its PT_GNU_EH_FRAME program header.
+    /// `--no-eh-frame-hdr` suppresses both.
     pub eh_frame_hdr: bool,
     pub ld_generated_unwind_info: bool,
     /// Resolve all relocations at load time (BIND_NOW); makes .got.plt RELRO

@@ -1,8 +1,8 @@
-use bald_eh_frame_types::{EhFrames};
 use anyhow::{Context, Result};
 use bald_args_diagnostics::Diagnostics;
 use bald_args_elf::Magic;
 use bald_args_elf::Magic::{NMagic, OMagic};
+use bald_eh_frame_types::EhFrames;
 use bald_elf_types::{Arch, SHF_ALLOC, SHF_EXECINSTR, SHF_TLS, SHF_WRITE};
 use bald_input_types::FileRef;
 use bald_layout_assign_addresses::{AddressInputs, AssignedAddresses, assign_addresses};
@@ -21,7 +21,7 @@ use bald_layout_placement::{
 use bald_layout_script_order::rank::section_rank;
 use bald_layout_script_order::{anchors, fed_sections, insert_order, order_keys};
 use bald_layout_script_pass as script;
-use bald_layout_script_types::{OutSecs};
+use bald_layout_script_types::OutSecs;
 use bald_layout_segments::{
     build_load_segments, has_phdr_header, has_property_header, has_tls_sections,
     validate_elf_program_header_count, validate_section_addresses,

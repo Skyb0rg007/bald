@@ -4,8 +4,6 @@ use bald_elf_common_policy::default_bounds;
 use bald_input_types::FileRef;
 use bald_resolve_run as resolve_run;
 use bald_resolve_types as resolve_types;
-use bald_script_sections::{Command, Sections};
-use rayon::prelude::*;
 #[derive(Clone, Copy)]
 pub struct ResolveOptions<'a> {
     pub lto_undefined: &'a [bald_script_name::Name],

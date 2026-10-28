@@ -1266,6 +1266,7 @@ dependencies = [
  "bald-input-types",
  "bald-layout-placement",
  "bald-resolve-types",
+ "rustc-hash",
 ]
 
 [[package]]
@@ -4045,6 +4046,7 @@ dependencies = [
  "bald-reloc",
  "bald-reloc-recovery",
  "bald-resolve-types",
+ "bald-script-type-choices",
  "bald-veneer-calls",
  "rustc-hash",
 ]
@@ -14167,6 +14169,7 @@ dependencies = [
  "bald-script-sort-kind",
  "bald-script-spec-index",
  "bald-symbol-pattern",
+ "rustc-hash",
 ]
 
 [[package]]

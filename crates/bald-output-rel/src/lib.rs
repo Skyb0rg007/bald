@@ -499,17 +499,17 @@ fn primary_section_headers(
             sh_addr: address,
             sh_offset: offset,
             sh_size: section.size,
-            sh_link: if !lld && section.name == b".stab" {
+            sh_link: if !lld && section.name.as_ref() == b".stab" {
                 outsecs
                     .iter()
-                    .position(|s| s.name == b".stabstr")
+                    .position(|s| s.name.as_ref() == b".stabstr")
                     .map_or(0, |i| plan.shndx_of[i])
             } else {
                 0
             },
             sh_info: u32::from(section.mbind_node),
             sh_addralign: (section.align.max(1) | address).isolate_lowest_one(),
-            sh_entsize: if !lld && section.name == b".stab" {
+            sh_entsize: if !lld && section.name.as_ref() == b".stab" {
                 12
             } else {
                 section.entsize
