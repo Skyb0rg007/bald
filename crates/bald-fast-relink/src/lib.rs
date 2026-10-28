@@ -48,7 +48,7 @@ pub fn complete_fast_relink_mode(
     // GNU ld repeats some warnings on every link; the full link kept them.
     let replay = |warnings: &[String]| {
         for text in warnings {
-            diagnostics.warn(format_args!("{text}"));
+            diagnostics.replay_warning(text);
         }
     };
     match verdict {

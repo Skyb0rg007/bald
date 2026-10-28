@@ -26,6 +26,7 @@ use std::ffi::c_int;
 pub type ExcludedLtoSymbols = FxHashSet<Vec<u8>>;
 #[derive(Clone, Copy)]
 pub struct SymbolOptions<'a> {
+    pub duplicate_warnings: Option<&'a bald_args_diagnostics::Diagnostics>,
     pub extraction_reports: bool,
     pub backrefs: Option<&'a bald_args_diagnostics::Diagnostics>,
     pub trace_symbols: &'a [String],
@@ -618,6 +619,7 @@ pub fn run<'link: 'options, 'options>(
             exports_all: options.symbols.exports_all,
             preserve_all: options.plugin.kind.is_relocatable(),
             allow_multiple_definitions: options.symbols.allow_multiple_definitions,
+            duplicate_warnings: options.symbols.duplicate_warnings,
             lld: options.symbols.extraction.ld_lld,
             comdats: comdats.as_ref(),
             demangle: options.symbols.demangle,

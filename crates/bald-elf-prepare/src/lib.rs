@@ -168,6 +168,7 @@ pub fn prepare_link_expanded<'link>(
                         lld: args.elf.linking.ld_lld,
                     },
                     symbols: lto::SymbolOptions {
+                        duplicate_warnings: args.elf.linking.noinhibit_exec.then_some(diagnostics),
                         extraction_reports: args.elf.diagnostics.why_extract.is_some()
                             || args.elf.diagnostics.print_archive_stats.is_some()
                             || args.elf.diagnostics.print_symbol_counts.is_some()

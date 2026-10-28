@@ -48,6 +48,7 @@ pub struct ResolveInputs<'a, 'link> {
     /// `--physical-image-base` defines `__phys_start_X`/`__phys_stop_X`.
     pub phys_start_stop: bool,
     pub allow_multiple_definitions: bool,
+    pub noinhibit_exec: bool,
     pub lld_duplicates: bool,
     /// No replacing SECTIONS script: define the standard image bounds.
     pub standard_symbols: bool,
@@ -534,6 +535,7 @@ pub fn resolve_finish<'link>(
         version_script,
         wrap,
         allow_multiple_definitions,
+        noinhibit_exec,
         lld_duplicates,
         standard_symbols,
     } = inputs;
@@ -608,6 +610,7 @@ pub fn resolve_finish<'link>(
         &mut globals,
         name_hash_keys,
         bald_resolve_defsym::explicit::Inputs {
+            duplicate_warnings: noinhibit_exec.then_some(diagnostics),
             lld: symbols.ld_lld,
             aliases: defsym_aliases,
             dsos,
@@ -672,6 +675,7 @@ pub fn resolve_finish<'link>(
                 name_hash_keys,
                 version_script,
                 allow_multiple_definitions,
+                duplicate_warnings: noinhibit_exec.then_some(diagnostics),
                 lld_duplicates,
                 defsym_aliases,
                 defsyms,

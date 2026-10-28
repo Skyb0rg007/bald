@@ -248,6 +248,7 @@ pub fn finish_link_expanded<'link>(
                     && !args.elf.linking.no_define_common,
                 archive_visibility: archive_visibility.as_ref(),
                 allow_multiple_definitions: args.common.allow_multiple_def,
+                noinhibit_exec: args.elf.linking.noinhibit_exec,
                 lld_duplicates: args.elf.linking.ld_lld,
                 defsyms: &defsyms,
                 defsym_aliases: &args.elf.dynamic.defsym_aliases,

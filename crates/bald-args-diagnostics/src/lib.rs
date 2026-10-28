@@ -35,19 +35,44 @@ impl Diagnostics {
     /// Report something the link survived. `--fatal-warnings` relies on every
     /// warning going through this value.
     pub fn warn(&self, what: std::fmt::Arguments<'_>) {
+        self.emit(what, true);
+    }
+
+    /// GNU's retained error is suppressible, but is not a fatal-warning input.
+    pub fn recovered_error(&self, what: std::fmt::Arguments<'_>) {
+        self.emit(what, false);
+    }
+
+    pub fn replay_warning(&self, text: &str) {
+        if let Some(text) = text.strip_prefix(RECOVERED_ERROR) {
+            self.recovered_error(format_args!("{text}"));
+        } else {
+            self.warn(format_args!("{text}"));
+        }
+    }
+
+    #[cold]
+    fn emit(&self, what: std::fmt::Arguments<'_>, warning: bool) {
         if self.quiet.load(Ordering::Relaxed) {
             return;
         }
-        self.warnings.fetch_add(1, Ordering::Relaxed);
+        if warning {
+            self.warnings.fetch_add(1, Ordering::Relaxed);
+        }
         if let Ok(mut retained) = self.retained.lock()
             && let Some(messages) = retained.as_mut()
         {
-            messages.push(what.to_string());
+            messages.push(if warning {
+                what.to_string()
+            } else {
+                format!("{RECOVERED_ERROR}{what}")
+            });
         }
-        let prefix = if self.color.load(Ordering::Relaxed) {
-            "bald: \x1b[1;35mwarning:\x1b[0m "
-        } else {
-            "bald: warning: "
+        let prefix = match (warning, self.color.load(Ordering::Relaxed)) {
+            (true, true) => "bald: \x1b[1;35mwarning:\x1b[0m ",
+            (true, false) => "bald: warning: ",
+            (false, true) => "bald: \x1b[1;31merror:\x1b[0m ",
+            (false, false) => "bald: error: ",
         };
         // Input labels carry native names in their link-internal encoding.
         let text = format!("{prefix}{what}\n");
@@ -159,3 +184,25 @@ pub fn symbol_name(name: &[u8], demangle: bool, lld: bool) -> std::borrow::Cow<'
     }
     String::from_utf8_lossy(name)
 }
+
+/// A duplicate has already retained its first definition; only severity varies.
+#[cold]
+pub fn report_duplicate(
+    warnings: Option<&Diagnostics>,
+    errors: &mut Vec<String>,
+    message: String,
+    lld: bool,
+) {
+    if let Some(diagnostics) = warnings {
+        if lld {
+            diagnostics.warn(format_args!("{message}"));
+        } else {
+            diagnostics.recovered_error(format_args!("{message}"));
+        }
+    } else {
+        errors.push(message);
+    }
+}
+
+// Stored only inside the existing private warning envelope, never a disk path.
+const RECOVERED_ERROR: &str = "\0bald-recovered-error\0";

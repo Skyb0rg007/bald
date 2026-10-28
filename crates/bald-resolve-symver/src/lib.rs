@@ -23,6 +23,7 @@ pub struct SymverInputs<'a, 'link> {
     pub version_script: Option<&'a VersionScript>,
     /// `-z muldefs`: two strong `foo`s keep the first instead of erroring.
     pub allow_multiple_definitions: bool,
+    pub duplicate_warnings: Option<&'a bald_args_diagnostics::Diagnostics>,
     /// lld treats explicit and default definitions of one version independently.
     pub lld_duplicates: bool,
     /// `--defsym alias=target` pairs: an alias names its own definition,
@@ -50,6 +51,7 @@ pub fn fold_versions<'link>(
         name_hash_keys,
         version_script,
         allow_multiple_definitions,
+        duplicate_warnings,
         lld_duplicates,
         defsym_aliases,
         defsyms,
@@ -126,12 +128,17 @@ pub fn fold_versions<'link>(
         if let Some(other) = default_of.insert(&name[..at], name)
             && !allow_multiple_definitions
         {
-            errors.push(format!(
-                "multiple definition of `{}': {} and {} are both default versions",
-                String::from_utf8_lossy(&name[..at]),
-                String::from_utf8_lossy(other),
-                String::from_utf8_lossy(name)
-            ));
+            bald_args_diagnostics::report_duplicate(
+                duplicate_warnings,
+                errors,
+                format!(
+                    "multiple definition of `{}': {} and {} are both default versions",
+                    String::from_utf8_lossy(&name[..at]),
+                    String::from_utf8_lossy(other),
+                    String::from_utf8_lossy(name)
+                ),
+                lld_duplicates,
+            );
         }
         let mut versioned = name.to_vec();
         versioned.remove(at);
@@ -192,6 +199,7 @@ pub fn fold_versions<'link>(
                 globals,
                 files,
                 allow_multiple_definitions,
+                (lld_duplicates, duplicate_warnings),
                 errors,
             );
             let global = &globals[canonical.index()];
@@ -239,6 +247,7 @@ pub fn fold_versions<'link>(
                             globals,
                             files,
                             allow_multiple_definitions,
+                            (lld_duplicates, duplicate_warnings),
                             errors,
                         );
                         let global = &globals[canonical.index()];
@@ -249,12 +258,17 @@ pub fn fold_versions<'link>(
                         && rank == RANK_STRONG
                         && !allow_multiple_definitions
                     {
-                        errors.push(format!(
-                            "duplicate symbol: {} defined in both {} and {}",
-                            String::from_utf8_lossy(name),
-                            files[plain.0].name,
-                            files[versioned.0].name
-                        ));
+                        bald_args_diagnostics::report_duplicate(
+                            duplicate_warnings,
+                            errors,
+                            format!(
+                                "duplicate symbol: {} defined in both {} and {}",
+                                String::from_utf8_lossy(name),
+                                files[plain.0].name,
+                                files[versioned.0].name
+                            ),
+                            lld_duplicates,
+                        );
                     }
                     folds = rank > global.rank || (rank == global.rank && versioned < plain);
                     if !folds {
@@ -360,6 +374,7 @@ impl Aliases {
         globals: &mut [Global<'_>],
         files: &[FileRef<'_>],
         allow_multiple: bool,
+        (lld_duplicates, duplicate_warnings): (bool, Option<&bald_args_diagnostics::Diagnostics>),
         errors: &mut Vec<String>,
     ) {
         let a = &globals[canonical.index()];
@@ -376,12 +391,17 @@ impl Aliases {
             && files[first.file.index()].symbols[first.sym.index()].st_value
                 == files[second.file.index()].symbols[second.sym.index()].st_value;
         if a.rank == RANK_STRONG && b.rank == RANK_STRONG && !same && !allow_multiple {
-            errors.push(format!(
-                "duplicate symbol: {} defined in both {} and {}",
-                String::from_utf8_lossy(a.name),
-                files[first.file.index()].name,
-                files[second.file.index()].name,
-            ));
+            bald_args_diagnostics::report_duplicate(
+                duplicate_warnings,
+                errors,
+                format!(
+                    "duplicate symbol: {} defined in both {} and {}",
+                    String::from_utf8_lossy(a.name),
+                    files[first.file.index()].name,
+                    files[second.file.index()].name,
+                ),
+                lld_duplicates,
+            );
         }
         let variant_cc = a.variant_cc || b.variant_cc;
         let other_wins = b.rank > a.rank

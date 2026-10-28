@@ -15,6 +15,7 @@ pub struct ResolveOptions<'a> {
     pub allocate_common: bool,
     pub archive_visibility: Option<&'a bald_elf_common_policy::ArchiveVisibility<'a>>,
     pub allow_multiple_definitions: bool,
+    pub noinhibit_exec: bool,
     pub lld_duplicates: bool,
     pub defsyms: &'a [(String, u64)],
     pub defsym_aliases: &'a [(String, String)],
@@ -198,6 +199,7 @@ pub fn run<'link>(
                     phys_start_stop: resolve.layout_control.physical_image_base.is_some(),
                     version_script: gc.version_script,
                     allow_multiple_definitions: resolve.allow_multiple_definitions,
+                    noinhibit_exec: resolve.noinhibit_exec,
                     lld_duplicates: resolve.lld_duplicates,
                     standard_symbols: resolve.script.is_none_or(|sc| sc.insert().is_some()),
                 },
@@ -244,6 +246,7 @@ pub fn run<'link>(
                 symbol_discarded.as_deref().unwrap_or(&discarded),
                 phase1,
                 bald_resolve_shards::ResolvePolicy {
+                    duplicate_warnings: resolve.noinhibit_exec.then_some(diagnostics),
                     relocatable: resolve.relocatable,
                     allow_multiple_def: resolve.allow_multiple_definitions,
                     lld_duplicates: resolve.lld_duplicates,

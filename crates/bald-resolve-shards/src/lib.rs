@@ -22,10 +22,8 @@ use std::sync::atomic::{AtomicU8, Ordering};
 /// Phase 1 reads symbols only, allowing concurrent COMDAT dedup; phase 2 reads discard masks.
 pub struct Phase1<'link> {
     per_file: Vec<FileOccurrences<'link>>,
-    /// Per file: (symbol index, renamed name, route, identity) for
-    /// --wrap-redirected occurrences, in symbol order. The hashes let the
-    /// counting and scatter passes share the one rename lookup. Empty on
-    /// links without --wrap.
+    /// Wrapped occurrences in symbol order: symbol, renamed name, route, identity.
+    /// Counting and scatter share their hashes; empty without --wrap.
     wrapped: Vec<Vec<WrappedOccurrence<'link>>>,
     /// Per shard, the estimated distinct names on links large enough to
     /// sketch them.
@@ -441,7 +439,8 @@ fn common_align(value: u64) -> u64 {
 /// per-file tables written shard-encoded. The merge and the classify tail
 /// live in `resolve_finish` so a gc mark can run between (and concurrent
 /// with) them.
-pub struct ResolvePolicy {
+pub struct ResolvePolicy<'a> {
+    pub duplicate_warnings: Option<&'a bald_args_diagnostics::Diagnostics>,
     pub relocatable: bool,
     pub allow_multiple_def: bool,
     pub lld_duplicates: bool,
@@ -453,7 +452,7 @@ pub fn resolve_mid<'link>(
     files: &[FileRef<'link>],
     discarded: &[Option<Vec<bool>>],
     phase1: Phase1<'link>,
-    policy: ResolvePolicy,
+    policy: ResolvePolicy<'_>,
 ) -> ResolveMid<'link> {
     if !policy.relocatable
         && files
@@ -471,9 +470,10 @@ fn resolve_mid_exclusions<'link, const EXCLUDE: bool>(
     files: &[FileRef<'link>],
     discarded: &[Option<Vec<bool>>],
     phase1: Phase1<'link>,
-    policy: ResolvePolicy,
+    policy: ResolvePolicy<'_>,
 ) -> ResolveMid<'link> {
     let ResolvePolicy {
+        duplicate_warnings,
         relocatable: _,
         allow_multiple_def,
         lld_duplicates,
@@ -828,12 +828,12 @@ fn resolve_mid_exclusions<'link, const EXCLUDE: bool>(
                                 | Definition::DiscardedCommon { .. } => "<internal>",
                             }
                         };
-                        errors.push(format!(
+                        bald_args_diagnostics::report_duplicate(duplicate_warnings, &mut errors, format!(
                             "duplicate symbol: {}\n>>> defined in {}\n>>> defined in {}",
                             bald_args_diagnostics::symbol_name(name, demangle, lld_duplicates),
                             prev,
                             obj.name
-                        ));
+                        ), lld_duplicates);
                         continue;
                     }
                     let earlier_weak = rank == RANK_WEAK

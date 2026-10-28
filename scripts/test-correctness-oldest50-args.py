@@ -124,6 +124,49 @@ class Arguments(unittest.TestCase):
             result.setdefault(name,[]).append(Path(line[50:].strip()).name)
         return result
 
+    def test_f594_duplicate_definitions_keep_first_with_precise_severity(self):
+        start=self.obj('duplicate_start','.globl _start\n_start:call dupe;mov %eax,%edi;mov $60,%eax;syscall\n.section .note.GNU-stack,"",@progbits\n')
+        native=[]
+        for name,value in [('first',7),('second',9)]:
+            native.append(self.obj(name,'.globl dupe\n.type dupe,@function\ndupe:mov $'+str(value)+',%eax;ret\n.section .note.GNU-stack,"",@progbits\n'))
+        pairs=[('native',native)]
+        for thin in [False,True]:
+            modules=[]
+            for name,value in [('first',7),('second',9)]:
+                source=self.root/(name+'.c');source.write_text('int dupe(void){return '+str(value)+';}')
+                obj=self.root/(name+str(thin)+'.o')
+                self.assertEqual(self.tool(['clang','-O2','-flto=thin' if thin else '-flto','-c',source,'-o',obj]).returncode,0)
+                modules.append(obj)
+            pairs.extend([(f'IR-{thin}',modules),(f'native-IR-{thin}',[native[0],modules[1]]),(f'IR-native-{thin}',[modules[0],native[1]])])
+        for flavor in ['ld','ld.lld']:
+            for reference in [True,False]:
+                for kind,pair in pairs:
+                    plugin=['-plugin','/usr/lib/llvm-18/lib/LLVMgold.so'] if reference and flavor=='ld' and kind!='native' else []
+                    for flags,success,reported in [([],False,True),(['--warn-unresolved-symbols'],False,True),
+                            (['--noinhibit-exec'],True,True),(['--allow-multiple-definition'],True,False),
+                            (['--noinhibit-exec','--fatal-warnings'],flavor=='ld',True),
+                            (['--noinhibit-exec','--fatal-warnings','--no-warnings'],True,False),
+                            (['--noinhibit-exec','--error-unresolved-symbols'],True,True)]:
+                        with self.subTest(flavor=flavor,reference=reference,kind=kind,flags=flags):
+                            result,out=self.link(flavor,[start,*pair],[*plugin,*flags],reference=reference)
+                            self.assertEqual(result.returncode==0,success,result.stderr)
+                            self.assertEqual(b'dupe' in result.stderr,reported,result.stderr)
+                            if success:self.assertEqual(self.tool([out]).returncode,7)
+        for flavor in ['ld','ld.lld']:
+            flags=['--noinhibit-exec',*(['--fatal-warnings'] if flavor=='ld' else [])]
+            out=self.good(flavor,[start,*native],flags,label='retained',cache=True)
+            self.assertEqual(self.tool([out]).returncode,7)
+            result,_=self.link(flavor,[start,*native],flags,label='retained',cache=True)
+            self.assertEqual(result.returncode,0,result.stderr);self.assertIn(b'null-link:',result.stderr);self.assertIn(b'dupe',result.stderr)
+            self.obj('first','.globl dupe\n.type dupe,@function\ndupe:mov $11,%eax;ret\n.section .note.GNU-stack,"",@progbits\n')
+            out=self.good(flavor,[start,*native],flags,label='retained',cache=True)
+            self.assertEqual(self.tool([out]).returncode,11)
+            fresh=self.good(flavor,[start,*native],[*flags,'--incremental','--spare-program-headers=4'],label='fresh')
+            self.assertEqual(out.read_bytes(),fresh.read_bytes())
+            result,_=self.link(flavor,[start,*native],[],label='retained',cache=True)
+            self.assertNotEqual(result.returncode,0);self.assertNotIn(b'null-link:',result.stderr)
+            self.obj('first','.globl dupe\n.type dupe,@function\ndupe:mov $7,%eax;ret\n.section .note.GNU-stack,"",@progbits\n')
+
     def test_f1067_gnu_remap_rules_follow_input_positions(self):
         def start(value):return '.globl _start\n_start:mov $60,%eax;mov $'+str(value)+',%edi;syscall\n.section .note.GNU-stack,"",@progbits\n'
         original=self.obj('original',start(1));replacement=self.obj('replacement',start(2))
