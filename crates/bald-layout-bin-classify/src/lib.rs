@@ -1,14 +1,14 @@
 //! Parallel input-section classification and packing.
 use anyhow::{Context, Result, bail};
-use bald_layout_bin_chunks::ChunkId;
-use rayon::prelude::*;
-use rustc_hash::FxHashMap;
 use bald_arithmetic::checked_align_up_pow2 as align_up;
 use bald_elf_types::{
     SHF_ALLOC, SHF_EXECINSTR, SHF_LINK_ORDER, SHF_MERGE, SHF_TLS, SHF_WRITE, SHT_NOBITS,
 };
 use bald_input_storage::{LinkStorage, par_collect_ok};
 use bald_input_types::{FileId, FileRef, InputSectionId, ObjectFile, SectionId};
+use bald_layout_bin_chunks::ChunkId;
+use bald_layout_bin_chunks::lookup::ChunkLookup;
+use bald_layout_bin_chunks::{Chunk, Chunks, PackedClass, SecClass};
 use bald_layout_bin_names::{
     DebugOutput, OrphanNaming, classified_name, decompressed_debug_suffix,
     incremental_pad_eligible, incremental_slot, is_eh_frame_section, is_gnu_property_section,
@@ -20,8 +20,8 @@ use bald_layout_types::LinkWarning;
 use bald_merge_eligibility::is_mergeable;
 use bald_parallel_write::{assume_init_prefix, prefetch_ahead, prefetch_read};
 use bald_script_sections::Place;
-use bald_layout_bin_chunks::lookup::ChunkLookup;
-use bald_layout_bin_chunks::{Chunk, Chunks, PackedClass, SecClass};
+use rayon::prelude::*;
+use rustc_hash::FxHashMap;
 
 /// Files almost always contribute to fewer than this many output names, where
 /// pointer-first linear lookup is cheaper than allocating a table. Exotic

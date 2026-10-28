@@ -235,6 +235,7 @@ pub fn bin_finish<'link>(inputs: BinInputs<'_, 'link>, core: BinCore<'link>) -> 
         &mut placements,
         incremental,
     );
+    bald_arm_purecode::merge(files, &placements, &mut outsecs.secs);
     if !relocatable {
         let (merge, plans) = (opts.arm_merge_exidx, &mut script_plans);
         bald_arm_exidx::reserve(files, &placements, &mut outsecs.secs, plans, merge);

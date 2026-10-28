@@ -1,0 +1,17 @@
+[package]
+name = "bald-arm-purecode"
+include.workspace = true
+license.workspace = true
+license-file.workspace = true
+description.workspace = true
+version = "1.0.0"
+edition.workspace = true
+
+[dependencies]
+bald-input-types = { path = "../bald-input-types" }
+bald-elf-types = { path = "../bald-elf-types" }
+bald-layout-merge-types = { path = "../bald-layout-merge-types" }
+bald-layout-placement = { path = "../bald-layout-placement" }
+
+[lints]
+workspace = true

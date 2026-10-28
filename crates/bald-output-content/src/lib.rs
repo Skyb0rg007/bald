@@ -76,6 +76,13 @@ impl<'a, 'link> ContentLayout<'a, 'link> {
                     layout.target.arm_cpu_arch,
                     layout.target.arm_m_profile,
                     layout.image.pie || layout.dynamic.shared,
+                )
+                .without_literals(
+                    layout
+                        .sections
+                        .outsecs
+                        .iter()
+                        .any(|s| s.flags & 0x2000_0000 != 0),
                 ),
             },
             got_sec: layout.synthetic.got_sec,

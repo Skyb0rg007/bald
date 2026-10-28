@@ -48,6 +48,13 @@ pub fn map_stubs<'link>(
         layout.target.arm_cpu_arch,
         layout.target.arm_m_profile,
         layout.image.pie || layout.dynamic.shared,
+    )
+    .without_literals(
+        layout
+            .sections
+            .outsecs
+            .iter()
+            .any(|s| s.flags & 0x2000_0000 != 0),
     );
     for veneer in &layout.relocations.veneers {
         for &(offset, name) in thunk_mapping(veneer.target, style) {

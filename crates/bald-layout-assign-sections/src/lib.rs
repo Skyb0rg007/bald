@@ -669,6 +669,7 @@ pub fn prepare<'link>(
                     &mut outsecs,
                     &order,
                     bald_layout_builtin_reuse::SnapshotOptions {
+                        lld: opts.lld,
                         arch,
                         base,
                         page,
@@ -757,7 +758,7 @@ pub fn prepare<'link>(
             opts.magic,
             opts.rosegment,
             opts.section_start,
-            opts.execute_only,
+            (opts.execute_only, opts.lld),
             script_plan.is_some(),
         ),
     };

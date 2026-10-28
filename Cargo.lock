@@ -719,6 +719,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-arm-purecode"
+version = "1.0.0"
+dependencies = [
+ "bald-elf-types",
+ "bald-input-types",
+ "bald-layout-merge-types",
+ "bald-layout-placement",
+]
+
+[[package]]
 name = "bald-atomic-write"
 version = "1.0.0"
 dependencies = [
@@ -3920,6 +3930,7 @@ dependencies = [
  "bald-arithmetic",
  "bald-arm-attributes",
  "bald-arm-exidx",
+ "bald-arm-purecode",
  "bald-balanced-order",
  "bald-balanced-order-types",
  "bald-call-graph-types",

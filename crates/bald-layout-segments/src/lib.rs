@@ -20,7 +20,7 @@ pub fn build_load_segments(
     magic: bald_args_elf::Magic,
     rosegment: bool,
     section_start: &[(String, u64)],
-    execute_only: bool,
+    (execute_only, lld): (bool, bool),
     scripted: bool,
 ) -> (Vec<Segment>, bool) {
     let one_segment = magic != bald_args_elf::Magic::Normal;
@@ -35,7 +35,11 @@ pub fn build_load_segments(
             }
             // Without a read-only segment, read-only sections share code's
             // LOAD; one that merges with no code stays R (GNU ld, lld).
-            let perm = outsecs[i].perm();
+            let perm = if lld && outsecs[i].flags & 0x2000_0000 != 0 {
+                outsecs[i].perm() & !PF_R
+            } else {
+                outsecs[i].perm()
+            };
             if one_segment {
                 match segments.last_mut() {
                     Some(seg) => {
