@@ -82,8 +82,7 @@ pub fn handle<'arg, I: Iterator<Item = &'arg str>>(
             let minos =
                 parse_deployment_version(next(arg)?).context("-platform_version minimum")?;
             let sdk = parse_deployment_version(next(arg)?).context("-platform_version SDK")?;
-            state.macho.platform_version = (platform, minos, sdk);
-            state.macho.explicit_platform_version = true;
+            state.macho.set_platform_version((platform, minos, sdk))?;
         }
         "-soname" | "-h" | "--soname" => state.common.soname = Some(next(arg)?.to_string()),
         "-E" | "--export-dynamic" | "-export-dynamic" => state.elf_link.export_dynamic = true,

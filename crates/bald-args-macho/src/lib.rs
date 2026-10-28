@@ -50,6 +50,7 @@ pub struct MachoArgs {
     pub syslibroot: Vec<PathBuf>,
     /// `(platform id, minimum OS, SDK)` in `LC_BUILD_VERSION` encoding.
     pub platform_version: (u32, u32, u32),
+    pub platform_variant: Option<(u32, u32, u32)>,
     /// `-sdk_version`: the SDK a `-<platform>_version_min` records, which
     /// otherwise records its minimum as the SDK too.
     pub sdk_version: Option<u32>,
@@ -231,6 +232,7 @@ impl Default for MachoArgs {
             headerpad_max: false,
             syslibroot: Vec::new(),
             platform_version: (1, 11 << 16, 11 << 16),
+            platform_variant: None,
             sdk_version: None,
             explicit_platform_version: false,
             fixup_chains: None,
@@ -583,6 +585,30 @@ impl MachoArgs {
                 "Mach-O -r does not support aliases, created sections, ordering or renames".into(),
             );
         }
+        Ok(())
+    }
+}
+
+impl MachoArgs {
+    /// The last value per platform wins; zippered output has one macOS primary.
+    pub fn set_platform_version(&mut self, version: (u32, u32, u32)) -> anyhow::Result<()> {
+        if !self.explicit_platform_version || self.platform_version.0 == version.0 {
+            self.platform_version = version;
+        } else if self.platform_variant.is_some_and(|old| old.0 == version.0) {
+            self.platform_variant = Some(version);
+        } else if self.platform_variant.is_none()
+            && matches!((self.platform_version.0, version.0), (1, 6) | (6, 1))
+        {
+            if version.0 == 1 {
+                self.platform_variant = Some(self.platform_version);
+                self.platform_version = version;
+            } else {
+                self.platform_variant = Some(version);
+            }
+        } else {
+            anyhow::bail!("zippered outputs are supported only for macos and mac-catalyst");
+        }
+        self.explicit_platform_version = true;
         Ok(())
     }
 }

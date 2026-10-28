@@ -672,6 +672,7 @@ fn link_inner(
         init,
         emit_map: map_file.is_some(),
         header: HeaderOptions {
+            platform_variant: macho_args.platform_variant,
             keep_icf_stabs: macho_args.keep_icf_stabs,
             cpu_subtype: macho_args.arch.as_deref().map(|arch| match arch {
                 "arm64e" => bald_macho_types::CPU_SUBTYPE_ARM64E_ABI_V1,

@@ -343,11 +343,15 @@ fn layout_regions(
         },
         SYMTAB_CMD_SIZE,
         DYSYMTAB_CMD_SIZE,
-        match opts.platform_version {
-            (platform, minos, _) if version_min_command(platform, minos).is_some() => {
-                VERSION_MIN_CMD_SIZE
+        if opts.header.platform_variant.is_some() {
+            2 * BUILD_VERSION_CMD_SIZE
+        } else {
+            match opts.platform_version {
+                (platform, minos, _) if version_min_command(platform, minos).is_some() => {
+                    VERSION_MIN_CMD_SIZE
+                }
+                _ => BUILD_VERSION_CMD_SIZE,
             }
-            _ => BUILD_VERSION_CMD_SIZE,
         },
         bald_macho_core::SOURCE_VERSION_CMD_SIZE,
         if opts.header.no_data_in_code {

@@ -231,6 +231,9 @@ fn finalize_state(diagnostics: &Diagnostics, state: &mut ParseState<'_>) -> Resu
     if state.macho.ld64_syntax && state.macho.arch.is_none() {
         bail!("must specify -arch");
     }
+    if state.macho.platform_variant.is_some() && !state.common.shared && !state.macho.bundle {
+        bail!("zippered output requires -dylib or -bundle");
+    }
     if state.macho.bundle_loader.is_some() && !state.macho.bundle {
         bail!("-bundle_loader can only be used with MachO bundle output");
     }

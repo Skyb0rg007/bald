@@ -163,7 +163,13 @@ pub fn load<'link>(
             .push(macho_input::MachoObject::empty(target_cputype));
     }
     for object in &state.objects {
-        object.validate_platform(request.options.platform_version.0)?;
+        if request
+            .options
+            .platform_variant
+            .is_none_or(|variant| u32::from(object.platform) != variant.0)
+        {
+            object.validate_platform(request.options.platform_version.0)?;
+        }
         bald_macho_eh_prune::validate_personalities(object)?;
     }
     // -arch_errors_fatal: what ld64 would skip is an error instead.

@@ -19,7 +19,7 @@ class MachoCases(unittest.TestCase):
         self.addCleanup(temp.cleanup)
         self.root = Path(temp.name)
         (self.root/'ld64.lld').symlink_to(BINARY)
-        (self.root/'libSystem.tbd').write_text('--- !tapi-tbd\ntbd-version: 4\ntargets: [ arm64-macos, x86_64-macos ]\ninstall-name: /usr/lib/libSystem.B.dylib\nexports:\n  - targets: [ arm64-macos, x86_64-macos ]\n    symbols: [ dyld_stub_binder, __tlv_bootstrap ]\n...\n')
+        (self.root/'libSystem.tbd').write_text('--- !tapi-tbd\ntbd-version: 4\ntargets: [ arm64-macos, x86_64-macos, arm64-maccatalyst, x86_64-maccatalyst ]\ninstall-name: /usr/lib/libSystem.B.dylib\nexports:\n  - targets: [ arm64-macos, x86_64-macos, arm64-maccatalyst, x86_64-maccatalyst ]\n    symbols: [ dyld_stub_binder, __tlv_bootstrap ]\n...\n')
         self.env = dict(os.environ, BALD_CACHE='0', RAYON_NUM_THREADS='1')
     def run_cmd(self, args, success=True):
         result = subprocess.run(list(map(str,args)), cwd=self.root, env=self.env, capture_output=True, text=True, timeout=90)
@@ -123,6 +123,28 @@ class MachoCases(unittest.TestCase):
                 self.assertEqual(symbols['_f1'][3],symbols['_f3'][3])
                 functions=[name for name in self.stabs(image) if name in ['_f1','_f2','_f3']]
                 self.assertEqual(len(functions),3 if keep else 1,functions)
+    def test_f582_zippered_platforms_keep_both_versions_and_accept_both_inputs(self):
+        macos=self.obj('int macos_symbol;')
+        source=self.root/'catalyst.c';source.write_text('int catalyst_symbol;')
+        catalyst=source.with_suffix('.o')
+        self.run_cmd(['clang-18','-target','arm64-apple-ios14-macabi','-c',source,'-o',catalyst])
+        for reverse in [False,True]:
+            versions=[['-platform_version','macos','11','12'],['-platform_version','mac-catalyst','14','15']]
+            if reverse:versions.reverse()
+            for mode in ['-dylib','-bundle']:
+                for reference in [False,True]:
+                    output=self.link([macos],[mode,*sum(versions,[])],reference)
+                    commands=[struct.unpack_from('<III',data,8) for kind,data in macho(output)['commands'] if kind==0x32]
+                    self.assertEqual(commands,[(1,11<<16,12<<16),(6,14<<16,15<<16)])
+            # The requested compatibility policy accepts either platform.
+            # Pinned LLD23 currently checks native object platforms against macOS only.
+            self.link([macos,catalyst],['-dylib',*sum(versions,[])])
+        for reference in [False,True]:
+            self.link([macos],['-dylib','-platform_version','ios','16','16'],reference,success=False)
+            self.link([macos],['-execute','-platform_version','mac-catalyst','14','15'],reference,success=False)
+            output=self.link([macos],['-dylib','-platform_version','macos','11','12','-platform_version','macos','12','13'],reference)
+            commands=[struct.unpack_from('<III',data,8) for kind,data in macho(output)['commands'] if kind==0x32]
+            self.assertEqual(commands,[(1,12<<16,13<<16)])
     def test_f578_x86_dynamic_executable_sets_lib64(self):
         obj=self.obj('int main(void){return 0;}','x86_64')
         for flags,expected in [([],0x80000003),(['-no_pie'],0x80000003),(['-dylib'],3),(['-platform_version','macos','10.4','10.4'],3)]:

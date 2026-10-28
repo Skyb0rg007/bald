@@ -624,21 +624,30 @@ fn write_uuid_and_build_version(out: &mut [u8], offset: &mut usize, header: &Com
         put(out, offset, &[0; 16]);
     }
 
-    let (platform, minos, sdk) = header.platform_version;
-    if let Some(command) = bald_macho_types::version_min_command(platform, minos) {
-        for field in [command, bald_macho_types::VERSION_MIN_CMD_SIZE, minos, sdk] {
-            put(out, offset, &field.to_le_bytes());
+    for (platform, minos, sdk) in [
+        Some(header.platform_version),
+        header.options.platform_variant,
+    ]
+    .into_iter()
+    .flatten()
+    {
+        if let Some(command) = bald_macho_types::version_min_command(platform, minos)
+            .filter(|_| header.options.platform_variant.is_none())
+        {
+            for field in [command, bald_macho_types::VERSION_MIN_CMD_SIZE, minos, sdk] {
+                put(out, offset, &field.to_le_bytes());
+            }
+        } else {
+            let command = BuildVersionCommand {
+                cmd: LC_BUILD_VERSION,
+                cmdsize: BUILD_VERSION_CMD_SIZE,
+                platform,
+                minos,
+                sdk,
+                ntools: 0,
+            };
+            put(out, offset, bytemuck::bytes_of(&command));
         }
-    } else {
-        let command = BuildVersionCommand {
-            cmd: LC_BUILD_VERSION,
-            cmdsize: BUILD_VERSION_CMD_SIZE,
-            platform,
-            minos,
-            sdk,
-            ntools: 0,
-        };
-        put(out, offset, bytemuck::bytes_of(&command));
     }
     put(out, offset, &LC_SOURCE_VERSION.to_le_bytes());
     put(out, offset, &SOURCE_VERSION_CMD_SIZE.to_le_bytes());

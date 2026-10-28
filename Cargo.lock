@@ -343,6 +343,7 @@ dependencies = [
 name = "bald-args-macho"
 version = "1.0.0"
 dependencies = [
+ "anyhow",
  "bald-symbol-pattern",
 ]
 
