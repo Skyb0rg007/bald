@@ -1,14 +1,8 @@
 //! Target metadata merging used by binary section layout.
-
+use bald_error::implementation::{literal, message as msg};
 pub mod object_attributes;
-
-use std::collections::BTreeMap;
-use std::collections::btree_map::Entry;
-
+use anyhow::{Context, Result};
 use bald_binary_write::write_uleb128 as push_uleb;
-
-use anyhow::{Context, Result, bail};
-
 use bald_elf_types::{
     GNU_PROPERTY_UINT32_AND_HI, GNU_PROPERTY_UINT32_AND_LO, GNU_PROPERTY_UINT32_OR_HI,
     GNU_PROPERTY_UINT32_OR_LO, GNU_PROPERTY_X86_AND_HI, GNU_PROPERTY_X86_AND_LO,
@@ -16,13 +10,13 @@ use bald_elf_types::{
     GNU_PROPERTY_X86_OR_HI, GNU_PROPERTY_X86_OR_LO,
 };
 use bald_input_types::{FileRef, InputSectionId};
-
+use std::collections::BTreeMap;
+use std::collections::btree_map::Entry;
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum RiscvAttributeValue {
     Integer(u64),
     String(Vec<u8>),
 }
-
 #[derive(Default)]
 struct ParsedRiscvAttributes {
     file: BTreeMap<u64, RiscvAttributeValue>,
@@ -31,26 +25,22 @@ struct ParsedRiscvAttributes {
     vendors: BTreeMap<Vec<u8>, Vec<u8>>,
     saw_riscv: bool,
 }
-
 /// A length word, in the object's byte order.
 fn read_attr_u32(data: &[u8], off: usize, big: bool) -> Result<u32> {
     bald_binary_read::read_u32_le(data, off)
         .map(|v| if big { v.swap_bytes() } else { v })
-        .ok_or_else(|| anyhow::anyhow!("truncated 32-bit attribute length"))
+        .ok_or_else(|| literal("truncated 32-bit attribute length"))
 }
-
 fn read_uleb(data: &[u8], pos: &mut usize, end: usize) -> Result<u64> {
     use bald_binary_read::leb128::Leb128Error;
-
     bald_binary_read::leb128::read_uleb128(&data[..end.min(data.len())], pos).map_err(|error| {
-        anyhow::anyhow!(match error {
+        literal(match error {
             Leb128Error::Truncated => "truncated ULEB128 attribute value",
             Leb128Error::Overflow => "RISC-V attribute ULEB128 value overflows u64",
             Leb128Error::TooLong => "RISC-V attribute ULEB128 value is too long",
         })
     })
 }
-
 fn parse_riscv_attributes(data: &[u8], big: bool) -> Result<ParsedRiscvAttributes> {
     if data.first() != Some(&b'A') {
         return Err(bald_error::unsupported(
@@ -63,18 +53,20 @@ fn parse_riscv_attributes(data: &[u8], big: bool) -> Result<ParsedRiscvAttribute
         let block_start = pos;
         let len = read_attr_u32(data, pos, big)? as usize;
         if len < 5 {
-            bail!("invalid RISC-V vendor attribute block length {len}");
+            return Err(msg(format!(
+                "invalid RISC-V vendor attribute block length {len}"
+            )));
         }
         let end = pos
             .checked_add(len)
             .filter(|&e| e <= data.len())
-            .ok_or_else(|| anyhow::anyhow!("RISC-V vendor attribute block extends past section"))?;
+            .ok_or_else(|| literal("RISC-V vendor attribute block extends past section"))?;
         pos += 4;
         let nul = data[pos..end]
             .iter()
             .position(|&b| b == 0)
             .map(|n| pos + n)
-            .ok_or_else(|| anyhow::anyhow!("unterminated RISC-V attribute vendor name"))?;
+            .ok_or_else(|| literal("unterminated RISC-V attribute vendor name"))?;
         let vendor = &data[pos..nul];
         pos = nul + 1;
         if vendor != b"riscv" {
@@ -82,10 +74,10 @@ fn parse_riscv_attributes(data: &[u8], big: bool) -> Result<ParsedRiscvAttribute
             if let Some(previous) = parsed.vendors.insert(vendor.to_vec(), raw.clone())
                 && previous != raw
             {
-                bail!(
+                return Err(msg(format!(
                     "vendor {} has several incompatible attribute blocks",
                     String::from_utf8_lossy(vendor)
-                );
+                )));
             }
             pos = end;
             continue;
@@ -99,7 +91,7 @@ fn parse_riscv_attributes(data: &[u8], big: bool) -> Result<ParsedRiscvAttribute
             let subsection_end = subsection_start
                 .checked_add(subsection_len)
                 .filter(|&e| e <= end && e >= pos)
-                .ok_or_else(|| anyhow::anyhow!("invalid RISC-V attribute subsection length"))?;
+                .ok_or_else(|| literal("invalid RISC-V attribute subsection length"))?;
             if scope != 1 {
                 return Err(bald_error::unsupported(format!(
                     "unsupported RISC-V attribute scope {scope} (only Tag_file is defined)"
@@ -114,7 +106,7 @@ fn parse_riscv_attributes(data: &[u8], big: bool) -> Result<ParsedRiscvAttribute
                         .iter()
                         .position(|&b| b == 0)
                         .map(|n| pos + n)
-                        .ok_or_else(|| anyhow::anyhow!("unterminated RISC-V string attribute"))?;
+                        .ok_or_else(|| literal("unterminated RISC-V string attribute"))?;
                     let value = RiscvAttributeValue::String(data[pos..nul].to_vec());
                     pos = nul + 1;
                     value
@@ -122,7 +114,9 @@ fn parse_riscv_attributes(data: &[u8], big: bool) -> Result<ParsedRiscvAttribute
                 if let Some(previous) = parsed.file.insert(tag, value.clone())
                     && previous != value
                 {
-                    bail!("RISC-V attribute tag {tag} is defined more than once differently");
+                    return Err(msg(format!(
+                        "RISC-V attribute tag {tag} is defined more than once differently"
+                    )));
                 }
             }
             pos = subsection_end;
@@ -130,49 +124,48 @@ fn parse_riscv_attributes(data: &[u8], big: bool) -> Result<ParsedRiscvAttribute
         pos = end;
     }
     if !parsed.saw_riscv {
-        bail!(".riscv.attributes has no mandatory riscv vendor subsection");
+        return Err(literal(
+            ".riscv.attributes has no mandatory riscv vendor subsection",
+        ));
     }
     // A missing Tag_RISCV_stack_align imposes no constraint, as in GNU ld
     // and lld: RVE objects use 4 or 8, and a compiler can raise it to 32,
     // and either may meet objects whose assembler wrote no tag at all.
     Ok(parsed)
 }
-
 fn attr_integer(value: &RiscvAttributeValue, tag: u64) -> Result<u64> {
     match value {
         RiscvAttributeValue::Integer(value) => Ok(*value),
-        RiscvAttributeValue::String(_) => bail!("RISC-V attribute tag {tag} has the wrong type"),
+        RiscvAttributeValue::String(_) => Err(msg(format!(
+            "RISC-V attribute tag {tag} has the wrong type"
+        ))),
     }
 }
-
 #[derive(Clone, Eq, PartialEq, Ord, PartialOrd)]
 struct IsaVersion {
     major: u64,
     minor: u64,
 }
-
 enum BaseIsa {
     Integer(IsaVersion),
     Embedded(IsaVersion),
 }
-
 struct ParsedArch {
     xlen: String,
     base: BaseIsa,
     extensions: BTreeMap<String, IsaVersion>,
 }
-
 fn parse_isa_version(text: &[u8]) -> Result<(String, IsaVersion)> {
     let text = std::str::from_utf8(text).context("RISC-V architecture attribute is not UTF-8")?;
     let p = text
         .rfind('p')
-        .ok_or_else(|| anyhow::anyhow!("RISC-V extension {text} has no explicit version"))?;
+        .ok_or_else(|| msg(format!("RISC-V extension {text} has no explicit version")))?;
     let major_start = text[..p]
         .rfind(|c: char| !c.is_ascii_digit())
         .map_or(0, |i| i + 1);
     let name = &text[..major_start];
     if name.is_empty() || major_start == p || p + 1 == text.len() {
-        bail!("malformed RISC-V extension {text}");
+        return Err(msg(format!("malformed RISC-V extension {text}")));
     }
     let major = text[major_start..p]
         .parse()
@@ -182,7 +175,6 @@ fn parse_isa_version(text: &[u8]) -> Result<(String, IsaVersion)> {
         .with_context(|| format!("malformed version in RISC-V extension {text}"))?;
     Ok((name.to_owned(), IsaVersion { major, minor }))
 }
-
 fn parse_arch_string(data: &[u8]) -> Result<ParsedArch> {
     let arch = std::str::from_utf8(data).context("RISC-V architecture attribute is not UTF-8")?;
     let (xlen, tail) = if let Some(tail) = arch.strip_prefix("rv32") {
@@ -190,7 +182,9 @@ fn parse_arch_string(data: &[u8]) -> Result<ParsedArch> {
     } else if let Some(tail) = arch.strip_prefix("rv64") {
         ("rv64".to_owned(), tail)
     } else {
-        bail!("malformed RISC-V architecture attribute {arch}");
+        return Err(msg(format!(
+            "malformed RISC-V architecture attribute {arch}"
+        )));
     };
     let mut extensions = BTreeMap::new();
     for (part_index, part) in tail.split('_').filter(|p| !p.is_empty()).enumerate() {
@@ -215,7 +209,9 @@ fn parse_arch_string(data: &[u8]) -> Result<ParsedArch> {
                     end += 1;
                 }
             } else if name_end != bytes.len() {
-                bail!("RISC-V extension in {arch} has no explicit version");
+                return Err(msg(format!(
+                    "RISC-V extension in {arch} has no explicit version"
+                )));
             }
             if name_end == bytes.len() {
                 end = bytes.len();
@@ -227,10 +223,10 @@ fn parse_arch_string(data: &[u8]) -> Result<ParsedArch> {
                 }
                 Entry::Occupied(e) if *e.get() == version => {}
                 Entry::Occupied(e) => {
-                    bail!(
+                    return Err(msg(format!(
                         "RISC-V extension {} is listed with several versions",
                         e.key()
-                    )
+                    )));
                 }
             }
             pos = end;
@@ -241,8 +237,16 @@ fn parse_arch_string(data: &[u8]) -> Result<ParsedArch> {
     let base = match (integer, embedded) {
         (Some(version), None) => BaseIsa::Integer(version),
         (None, Some(version)) => BaseIsa::Embedded(version),
-        (None, None) => bail!("RISC-V architecture attribute {arch} has no I or E base ISA"),
-        (Some(_), Some(_)) => bail!("RISC-V architecture attribute {arch} has both I and E bases"),
+        (None, None) => {
+            return Err(msg(format!(
+                "RISC-V architecture attribute {arch} has no I or E base ISA"
+            )));
+        }
+        (Some(_), Some(_)) => {
+            return Err(msg(format!(
+                "RISC-V architecture attribute {arch} has both I and E bases"
+            )));
+        }
     };
     Ok(ParsedArch {
         xlen,
@@ -250,7 +254,6 @@ fn parse_arch_string(data: &[u8]) -> Result<ParsedArch> {
         extensions,
     })
 }
-
 fn merge_arch_strings(left: &[u8], right: &[u8]) -> Result<Vec<u8>> {
     let ParsedArch {
         xlen,
@@ -263,12 +266,14 @@ fn merge_arch_strings(left: &[u8], right: &[u8]) -> Result<Vec<u8>> {
         extensions: right_extensions,
     } = parse_arch_string(right)?;
     if xlen != right_xlen {
-        bail!("cannot merge {xlen} and {right_xlen} RISC-V architecture attributes");
+        return Err(msg(format!(
+            "cannot merge {xlen} and {right_xlen} RISC-V architecture attributes"
+        )));
     }
     let (base, base_version) = match (base, right_base) {
         (BaseIsa::Integer(left), BaseIsa::Integer(right)) => ("i", left.max(right)),
         (BaseIsa::Embedded(left), BaseIsa::Embedded(right)) => ("e", left.max(right)),
-        _ => bail!("cannot merge RISC-V I and E base ISAs"),
+        _ => return Err(literal("cannot merge RISC-V I and E base ISAs")),
     };
     for (name, version) in right_extensions {
         extensions
@@ -287,7 +292,9 @@ fn merge_arch_strings(left: &[u8], right: &[u8]) -> Result<Vec<u8>> {
         ("h", "zhinx"),
     ] {
         if extensions.contains_key(register_ext) && extensions.contains_key(inx_ext) {
-            bail!("conflicting RISC-V extensions {register_ext} and {inx_ext}");
+            return Err(msg(format!(
+                "conflicting RISC-V extensions {register_ext} and {inx_ext}"
+            )));
         }
     }
     Ok(format_arch(xlen, base, &base_version, extensions))
@@ -334,7 +341,7 @@ fn lld_output_arch(arch: &[u8]) -> Result<Vec<u8>> {
     let bits = if xlen == "rv32" { 32 } else { 64 };
     bald_riscv_isa_implications::apply_lld_implications(bits, &mut all);
     bald_riscv_isa_implications::check_lld_dependencies(bits, &all)
-        .map_err(|error| anyhow::anyhow!("{}: {error}", String::from_utf8_lossy(arch)))?;
+        .map_err(|error| msg(format!("{}: {error}", String::from_utf8_lossy(arch))))?;
     // An implied `e` (from `xcheriot`) replaces an `i` base.
     let base = if all.contains_key("e") { "e" } else { base };
     let (major, minor) = all.remove(base).unwrap_or((version.major, version.minor));
@@ -416,7 +423,7 @@ fn merge_riscv_attribute(
             (RiscvAttributeValue::String(a), RiscvAttributeValue::String(b)) => {
                 RiscvAttributeValue::String(merge_arch_cached(arch_cache, a, b)?)
             }
-            _ => bail!("RISC-V architecture attribute has the wrong type"),
+            _ => return Err(literal("RISC-V architecture attribute has the wrong type")),
         },
         6 => {
             RiscvAttributeValue::Integer(attr_integer(&previous, tag)? | attr_integer(&value, tag)?)
@@ -430,7 +437,9 @@ fn merge_riscv_attribute(
                 (a, 0) => a,
                 (1, 2) | (2, 1) => 1,
                 (2, 3) | (3, 2) => 3,
-                _ => bail!("incompatible RISC-V atomic ABIs {a} and {b}"),
+                _ => {
+                    return Err(msg(format!("incompatible RISC-V atomic ABIs {a} and {b}")));
+                }
             };
             RiscvAttributeValue::Integer(atomic)
         }
@@ -444,7 +453,7 @@ fn merge_riscv_attribute(
             } else if b == 0 && matches!(a, 1 | 2) {
                 a
             } else {
-                bail!("incompatible RISC-V x3/gp usages {a} and {b}");
+                return Err(msg(format!("incompatible RISC-V x3/gp usages {a} and {b}")));
             };
             RiscvAttributeValue::Integer(usage)
         }
@@ -452,7 +461,7 @@ fn merge_riscv_attribute(
         // exact equality.
         4 => {
             if previous != value {
-                bail!("incompatible RISC-V attribute tag {tag}");
+                return Err(msg(format!("incompatible RISC-V attribute tag {tag}")));
             }
             previous
         }
@@ -489,12 +498,12 @@ fn encode_riscv_attributes(
     let subsection_len = (1 + 4usize)
         .checked_add(payload.len())
         .and_then(|n| u32::try_from(n).ok())
-        .ok_or_else(|| anyhow::anyhow!("merged RISC-V attributes are too large"))?;
+        .ok_or_else(|| literal("merged RISC-V attributes are too large"))?;
     // Length word, "riscv\0", subsection.
     let vendor_len = (4 + 6usize)
         .checked_add(subsection_len as usize)
         .and_then(|n| u32::try_from(n).ok())
-        .ok_or_else(|| anyhow::anyhow!("merged RISC-V attributes are too large"))?;
+        .ok_or_else(|| literal("merged RISC-V attributes are too large"))?;
     let mut out = Vec::with_capacity(1 + vendor_len as usize);
     out.push(b'A');
     out.extend_from_slice(&word(vendor_len));
@@ -597,12 +606,12 @@ pub fn merge_riscv_attributes(
             if let (5, RiscvAttributeValue::String(arch)) = (tag, &value)
                 && !arch.to_ascii_lowercase().starts_with(xlen)
             {
-                bail!(
+                return Err(msg(format!(
                     "{}: .riscv.attributes names {} but the object is {}",
                     obj.name,
                     String::from_utf8_lossy(arch),
                     String::from_utf8_lossy(xlen)
-                );
+                )));
             }
             merge_riscv_attribute(&mut attributes, tag, value, &mut arch_cache)
                 .with_context(|| format!("{}: cannot merge .riscv.attributes", obj.name))?;
@@ -611,11 +620,11 @@ pub fn merge_riscv_attributes(
             if let Some(previous) = vendors.insert(vendor.clone(), raw.clone())
                 && previous != raw
             {
-                bail!(
+                return Err(msg(format!(
                     "{}: incompatible {} vendor RISC-V attributes",
                     obj.name,
                     String::from_utf8_lossy(&vendor)
-                );
+                )));
             }
         }
     }

@@ -719,6 +719,7 @@ dependencies = [
  "bald-args-spelling",
  "bald-args-state",
  "bald-elf-types",
+ "bald-error",
  "bald-input-script",
  "bald-layout-control",
  "getrandom",
