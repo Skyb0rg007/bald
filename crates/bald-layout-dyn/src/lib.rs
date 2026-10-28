@@ -376,10 +376,10 @@ pub fn build_dynamic_shape(
         &mut global_flags,
     );
     if !opts.output.lld
-        && import_order.iter().any(|g| import_flags[g].size())
         && dynamic
             .metadata()
             .is_some_and(|m| !m.copies.is_empty() || m.canonical_plts.iter().next().is_some())
+        && import_order.iter().any(|g| import_flags[g].size())
     {
         bald_layout_dyn_inputs::sizes::local_definitions(
             opts.output.arch,
