@@ -155,7 +155,14 @@ fn layout_regions(
     let bundle = mode.is_bundle();
     let dynamic_exe = mode.is_dynamic_executable();
     let renamed = bald_macho_section_renames::apply(opts.header, out_secs)?;
+    let mut tlv_align = 0;
     for (index, sec) in out_secs.iter_mut().enumerate() {
+        if matches!(
+            sec.flags & SECTION_TYPE,
+            S_THREAD_LOCAL_REGULAR | S_THREAD_LOCAL_ZEROFILL
+        ) {
+            tlv_align = tlv_align.max(sec.align_pow2);
+        }
         // Explicit placement overrides automatic DATA_CONST classification.
         if !renamed.contains(&index)
             && sec.segname != "__TEXT"
@@ -170,7 +177,24 @@ fn layout_regions(
         for os in out_secs.iter_mut() {
             if &os.segname == seg && &os.sectname == sect {
                 os.align_pow2 = os.align_pow2.max(*align);
+                if matches!(
+                    os.flags & SECTION_TYPE,
+                    S_THREAD_LOCAL_REGULAR | S_THREAD_LOCAL_ZEROFILL
+                ) {
+                    tlv_align = tlv_align.max(os.align_pow2);
+                }
             }
+        }
+    }
+    // dyld copies one TLV template; offsets are relative to its first byte.
+    if tlv_align != 0 {
+        for sec in out_secs.iter_mut().filter(|sec| {
+            matches!(
+                sec.flags & SECTION_TYPE,
+                S_THREAD_LOCAL_REGULAR | S_THREAD_LOCAL_ZEROFILL
+            )
+        }) {
+            sec.align_pow2 = tlv_align;
         }
     }
     // An incremental image keeps room at the end of the sections a later
@@ -364,9 +388,14 @@ fn layout_regions(
     // carries the pointer-auth ABI version and is masked off. Any object
     // settles it: a link mixing arm64 and arm64e is already rejected.
     let arm64e = matches!(arch, Arch::Arm64)
-        && objects
-            .iter()
-            .any(|o| o.cpusubtype & 0x00FF_FFFF == CPU_SUBTYPE_ARM64E);
+        && opts.header.cpu_subtype.map_or_else(
+            || {
+                objects
+                    .iter()
+                    .any(|o| o.cpusubtype & 0x00FF_FFFF == CPU_SUBTYPE_ARM64E)
+            },
+            |subtype| subtype & 0x00FF_FFFF == CPU_SUBTYPE_ARM64E,
+        );
     // arm64e's authenticated pointers exist only as chained fixups, which
     // replace LC_DYLD_INFO_ONLY with two linkedit_data_commands.
     let chained = mode.has_dyld() && (opts.chained_fixups || arm64e);

@@ -68,7 +68,11 @@ pub fn handle<'arg, I: Iterator<Item = &'arg str>>(
         // The target is inferred from the inputs; this selects the slice of
         // universal inputs.
         "-arch" => {
-            state.macho.arch = Some(next(arg)?.to_string());
+            let arch = next(arg)?;
+            if !matches!(arch, "arm64" | "arm64e" | "x86_64" | "x86_64h") {
+                bail!("missing or unsupported -arch {arch}");
+            }
+            state.macho.arch = Some(arch.to_string());
             state.macho.ld64_syntax = true;
         }
         "-platform_version" => {

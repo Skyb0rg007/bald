@@ -236,6 +236,7 @@ pub struct DylibUse {
 /// Header flags and optional load commands chosen on the command line.
 #[derive(Clone, Default, Debug)]
 pub struct HeaderOptions {
+    pub cpu_subtype: Option<i32>,
     /// `-application_extension`: MH_APP_EXTENSION_SAFE.
     pub app_extension_safe: bool,
     /// `-mark_dead_strippable_dylib`: MH_DEAD_STRIPPABLE_DYLIB.

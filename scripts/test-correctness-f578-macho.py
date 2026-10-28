@@ -80,6 +80,56 @@ class MachoCases(unittest.TestCase):
                 command=next(data for kind,data in image['commands'] if kind==0xd)
                 offset=struct.unpack_from('<I',command,8)[0]
                 self.assertEqual(command[offset:].split(b'\0',1)[0].decode(),expected)
+    def test_f578_x86_dynamic_executable_sets_lib64(self):
+        obj=self.obj('int main(void){return 0;}','x86_64')
+        for flags,expected in [([],0x80000003),(['-no_pie'],0x80000003),(['-dylib'],3),(['-platform_version','macos','10.4','10.4'],3)]:
+            for reference in [False,True]:
+                image=self.link([obj],flags,reference,arch='x86_64')
+                self.assertEqual(struct.unpack_from('<I',image.read_bytes(),8)[0],expected)
+    def test_f580_export_list_unhides_auto_hidden_but_not_private_weak(self):
+        assembly=self.root/'weak.s'
+        assembly.write_text('.text\n.globl _x\n.weak_def_can_be_hidden _x\n_x: ret\n.globl _private\n.private_extern _private\n.weak_definition _private\n_private: ret\n')
+        obj=assembly.with_suffix('.o')
+        self.run_cmd(['clang-18','-target','arm64-apple-macos13','-c',assembly,'-o',obj])
+        for reference in [False,True]:
+            hidden=self.link([obj],['-dylib'],reference)
+            exports=self.run_cmd(['llvm-objdump','--macho','--exports-trie',hidden]).stdout
+            self.assertNotIn('_x',exports)
+            exposed=self.link([obj],['-dylib','-exported_symbol','_x','-exported_symbol','_private'],reference)
+            exports=self.run_cmd(['llvm-objdump','--macho','--exports-trie',exposed]).stdout
+            self.assertIn('_x',exports);self.assertNotIn('_private',exports)
+            self.assertTrue(struct.unpack_from('<I',exposed.read_bytes(),24)[0]&0x8000)
+    def test_f583_tlv_offsets_obey_maximum_template_alignment(self):
+        for arch in ['arm64','x86_64']:
+            obj=self.obj('_Thread_local int ti=5; _Thread_local long double tb __attribute__((aligned(32))); void *p(void){return &tb;} int *q(void){return &ti;}',arch)
+            for reference in [False,True]:
+                image=macho(self.link([obj],['-dylib'],reference,arch=arch))
+                for kind,command in image['commands']:
+                    if kind==0x19:
+                        for i in range(struct.unpack_from('<I',command,64)[0]):
+                            at=72+80*i
+                            if struct.unpack_from('<I',command,at+64)[0]&0xff in [0x11,0x12]:
+                                self.assertGreaterEqual(struct.unpack_from('<I',command,at+52)[0],5)
+                variables=image['sections'][('__DATA','__thread_vars')]
+                template=image['sections'][('__DATA','__thread_data')][0]
+                zero=image['sections'][('__DATA','__thread_bss')][0]
+                self.assertEqual((zero-template)%32,0)
+                for name,alignment in [('_ti',4),('_tb',32)]:
+                    start=image['symbols'][name][3]-variables[0]
+                    offset=struct.unpack_from('<Q',variables[3],start+16)[0]
+                    self.assertEqual(offset%alignment,0)
+    def test_f604_explicit_arch_does_not_upgrade_with_one_special_object(self):
+        for arch,special,expected in [('arm64','arm64e',0),('x86_64','x86_64h',0x80000003)]:
+            ordinary=self.obj('int global; void *ptr=&global; int main(void){return global;}',arch,'main')
+            extra=self.obj('int extra(void){return 1;}',special,'extra')
+            for reference in [False,True]:
+                output=self.link([ordinary,extra],reference=reference,arch=arch)
+                self.assertEqual(struct.unpack_from('<I',output.read_bytes(),8)[0],expected)
+        for arch in ['i386','armv7','arm64_32','foo']:
+            for reference in [False,True]:
+                self.link([ordinary],reference=reference,arch=arch,success=False)
+        for reference in [False,True]:
+            self.run_cmd([reference_lld('ld64.lld') if reference else self.root/'ld64.lld','-dylib',ordinary,'-o','noarch'],False)
     @staticmethod
     def stabs(path):
         data=path.read_bytes();at=32;result=[]

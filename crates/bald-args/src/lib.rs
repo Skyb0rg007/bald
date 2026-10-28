@@ -228,6 +228,9 @@ fn finalize_state(diagnostics: &Diagnostics, state: &mut ParseState<'_>) -> Resu
     {
         state.elf_layout.eh_frame_hdr = false;
     }
+    if state.macho.ld64_syntax && state.macho.arch.is_none() {
+        bail!("must specify -arch");
+    }
     if state.macho.bundle_loader.is_some() && !state.macho.bundle {
         bail!("-bundle_loader can only be used with MachO bundle output");
     }

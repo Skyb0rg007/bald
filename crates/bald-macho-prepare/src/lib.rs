@@ -235,6 +235,7 @@ pub fn prepare<'link>(
         hidden_weak,
     } = symbols::resolve(symbols::ResolveInputs {
         aliases: opts.aliases,
+        exported: opts.exported,
         objects: &objects,
         base,
         header_symbol: opts.kind.header_symbol(),

@@ -7738,6 +7738,7 @@ dependencies = [
  "bald-macho-names",
  "bald-macho-types",
  "bald-rayon",
+ "bald-symbol-pattern",
  "rustc-hash",
 ]
 
