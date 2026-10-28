@@ -178,7 +178,7 @@ pub fn layout(
                                 && rules.lld.is_none()
                                 && executable != (o.flags & SHF_EXECINSTR != 0))
                                 || (!writable && o.flags & SHF_WRITE != 0));
-                        let lld = !shared
+                        let lld = (!paged || !shared)
                             && rules.paging != Paging::OMagic
                             && (rules.lld).is_some_and(|lld| lld.breaks(lead_perm, o.perm()));
                         relro_end || skips || page_rules || lld

@@ -44,6 +44,30 @@ class ElfCases(unittest.TestCase):
             self.link(objects,['-r','--unique=.text'],reference,success=False)
         for reference in [False,True]:
             self.link(objects,['-r','--unique=.text'],reference,lld=False)
+    def test_f587_nmagic_lld_permissions_and_unloaded_headers(self):
+        obj=self.obj('nmagic','.text\n.globl _start\n_start: mov $60,%eax\nmov $42,%edi\nsyscall\n.section .rodata,"a"\n.quad 3\n.data\n.quad 7\n.bss\n.space 16\n.section .note.GNU-stack,"",@progbits\n',True)
+        (self.root/'nmagic.ld').write_text('SECTIONS { . = 0x200000; .text : { *(.text) } .rodata : { *(.rodata) } .data : { *(.data) } .bss : { *(.bss) } }')
+        def loads(path):
+            raw=path.read_bytes();offset=struct.unpack_from('<Q',raw,32)[0];size,count=struct.unpack_from('<HH',raw,54)
+            end=offset+size*count
+            rows=[struct.unpack_from('<IIQQQQQQ',raw,offset+i*size) for i in range(count)]
+            return end,[row for row in rows if row[0]==1]
+        for script in [[],['-T','nmagic.ld']]:
+            for option in ['-n','--nmagic']:
+                for reference in [False,True]:
+                    output=self.link([obj],[option,*script],reference)
+                    headers,segments=loads(output)
+                    self.assertEqual({row[1] for row in segments},{4,5,6})
+                    self.assertEqual(len(segments),3)
+                    self.assertTrue(all(row[2]>=headers for row in segments))
+                    self.assertTrue(all(row[7]<4096 for row in segments))
+                    self.assertIn(b'\xb8\x3c\0\0\0',elf(output)['sections']['.text'][1])
+                    self.assertEqual(elf(output)['sections']['.data'][1],struct.pack('<Q',7))
+        for reference in [False,True]:
+            _,segments=loads(self.link([obj],['-n','--no-rosegment'],reference))
+            self.assertEqual({row[1] for row in segments},{5,6})
+            _,segments=loads(self.link([obj],['-n'],reference,lld=False))
+            self.assertEqual([row[1] for row in segments],[7])
     def test_f589_dynamic_list_symbolic_precedes_tls_and_weak_exemptions(self):
         a=self.obj('a','__thread int tv; __attribute__((weak)) int wd; __attribute__((weak)) int wfn(void){return 1;} int ext_fn(void); int use(void){return tv+wd+wfn()+ext_fn();}')
         b=self.obj('b','int ext_fn(void){return 2;}')

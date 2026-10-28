@@ -533,7 +533,7 @@ pub fn prepare<'link>(
         .script
         .filter(|script| !opts.lld && script.insert().is_some());
     let (segments, one_segment) = match ordered {
-        Some(_) => (Vec::new(), false),
+        Some(_) => (Vec::new(), opts.magic != Magic::Normal),
         None => build_load_segments(
             diagnostics,
             &outsecs,
