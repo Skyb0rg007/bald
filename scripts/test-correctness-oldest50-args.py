@@ -378,16 +378,18 @@ class Arguments(unittest.TestCase):
                         else:self.assertEqual(facts,expected)
 
                 if port=='ld.lld':
-                    for shape,members,direct in [('root-before-direct',[objects[0]],[objects[1]]),
-                                                  ('reverse-member-order',[objects[1],objects[0]],[])]:
+                    for shape,members,direct,early in [('late-root',[objects[0]],[objects[1]],False),
+                                                        ('early-root',[objects[0]],[objects[1]],True),
+                                                        ('reverse-member-order',[objects[1],objects[0]],[],False)]:
                         selected_archive=folder/(shape+'.a')
                         self.assertEqual(self.tool(['llvm-ar','rcs',selected_archive,*members]).returncode,0)
                         positions=dict(self.archive_member_offsets(selected_archive))
                         def selected_id(member):return str(selected_archive)+'('+member+' at '+str(positions[member])+')'
                         wanted=[selected_id('a.o'),str(objects[1]) if direct else selected_id('b.o')]
+                        if direct and not early:wanted.reverse()
                         for reference in [True,False]:
                             index=folder/(shape+'.index')
-                            self.good(port,[selected_archive,*direct],[*base,'--thinlto-index-only='+str(index)],reference=reference,label=str(folder/'out'))
+                            self.good(port,[selected_archive,*direct],[*base,*(['-u','a'] if early else []),'--thinlto-index-only='+str(index)],reference=reference,label=str(folder/'out'))
                             self.assertEqual(index.read_text().splitlines(),wanted)
 
     def test_f611_version_names_survive_lto_internalization(self):
