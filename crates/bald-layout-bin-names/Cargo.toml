@@ -8,6 +8,7 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-section-class = { path = "../bald-section-class" }
 bald-aarch64-pauth = { path = "../bald-aarch64-pauth" }
 bald-layout-default-names = { path = "../bald-layout-default-names" }
 bald-script-linker-made = { path = "../bald-script-linker-made" }

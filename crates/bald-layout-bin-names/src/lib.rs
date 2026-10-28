@@ -468,7 +468,10 @@ pub fn section_disposition<'link>(
     debug: DebugOutput,
     lld: bool,
 ) -> SectionDisposition<'link> {
-    debug_assert!(!name_irrelevant_type(shdr.sh_type));
+    debug_assert!(
+        !name_irrelevant_type(shdr.sh_type)
+            || !lld && shdr.sh_type == SHT_STRTAB && name == b".stabstr"
+    );
     if !lld && let Some(symbol) = name.strip_prefix(b".gnu.warning.".as_slice()) {
         return SectionDisposition::LinkWarning(symbol);
     }
@@ -522,6 +525,13 @@ pub fn name_irrelevant_type(sh_type: u32) -> bool {
             | SHT_SYMTAB_SHNDX
             | SHT_LLVM_ADDRSIG
     )
+}
+
+/// GNU keeps object-owned stabs strings; other string tables stay structural.
+#[inline]
+pub fn name_irrelevant_section(obj: &ObjectFile<'_>, header: &Shdr, lld: bool) -> bool {
+    name_irrelevant_type(header.sh_type)
+        && !bald_section_class::stabs_strings(header, obj.shstrtab, lld)
 }
 
 /// Allocated COMMON retains its owning file and GNU's zero input flags.

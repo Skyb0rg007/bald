@@ -50,6 +50,64 @@ class Architecture(Audit):
                    'link':'.symtab','info':'.eh_frame','data':b'' if kind=='none' else relocation}]
         return elf_object(self.root/(name+'.o'),sections,symbols,bits=bits,machine=machine,flags=0x43 if machine==258 else 0)
 
+    def test_f524_gnu_stabs_strings_and_chunk_headers_survive_final_and_partial_links(self):
+        def source(file,function):
+            return '.stabs "'+file+'",100,0,0,.L0\n.text\n.L0:\n.globl '+function+'\n'+function+':ret\n.stabs "'+function+':F1",36,0,0,'+function+'\n.stabs "shared:t1",128,0,0,0\n'
+        first=self.obj('stabs-a',source('a.c','f'),flags=['-fno-integrated-as']);second=self.obj('stabs-b',source('b.c','g'),flags=['-fno-integrated-as'])
+        def names(path):
+            image=elf(path);sections=image['sections'];header,records=sections['.stab'];sh,strings=sections['.stabstr']
+            section_names=list(sections)
+            self.assertEqual((header[6],header[9],sh[1]),(section_names.index('.stabstr'),12,3))
+            base=0;size=0;result=[]
+            self.assertEqual(len(records)%12,0)
+            for index,kind,other,desc,value in struct.iter_unpack(image['endian']+'IBBHI',records):
+                if kind==0:
+                    base+=size;size=value
+                    self.assertLessEqual(base+size,len(strings))
+                else:
+                    self.assertLess(index,size)
+                    name=strings[base+index:base+size].split(b'\0',1)[0]
+                    result.append((kind,name))
+            return result
+        expected=[(100,b'a.c'),(36,b'f:F1'),(128,b'shared:t1'),(100,b'b.c'),(36,b'g:F1'),(128,b'shared:t1')]
+        for partial in [False,True]:
+            flags=['-r'] if partial else ['-e','f']
+            for reference in [False,True]:
+                result,path=self.link('bald',[first,second],flags,reference=reference,warm=not reference)
+                self.assertEqual(result.returncode,0,result.stderr)
+                self.assertEqual(names(path),expected)
+                dump=self.tool(['objdump','-G',path]);self.assertEqual(dump.returncode,0,dump.stderr)
+                for name in [b'a.c',b'b.c',b'f:F1',b'g:F1']:self.assertIn(name,dump.stdout)
+                if partial:
+                    linked,final=self.link('bald',[path],['-e','f'],reference=reference,output='stabs-relinked')
+                    self.assertEqual(linked.returncode,0,linked.stderr);self.assertEqual(names(final),expected)
+                if not reference:
+                    retained,path=self.link('bald',[first,second],flags,warm=True)
+                    self.assertEqual(retained.returncode,0,retained.stderr)
+                    fresh,cold=self.link('bald',[first,second],[*flags,'--incremental'],output='stabs-fresh')
+                    self.assertEqual(fresh.returncode,0,fresh.stderr);self.assertEqual(path.read_bytes(),cold.read_bytes())
+        for flavor in ['bald','ld.lld']:
+            for reference in [False,True]:
+                result,path=self.link(flavor,[first,second],['-e','f','--strip-debug'],reference=reference)
+                self.assertEqual(result.returncode,0,result.stderr)
+                self.assertNotIn('.stabstr',elf(path)['sections'])
+        # Independent big-endian records exercise chunk lengths and n_strx;
+        # no host-endian reinterpretation is allowed in the preservation path.
+        strings=b'\0be.c\0'
+        records=struct.pack('>IBBHI',0,0,0,1,len(strings))+struct.pack('>IBBHI',1,100,0,0,0)
+        obj=elf_object(self.root/'stabs-be.o',[
+            {'name':'.text','type':1,'flags':6,'data':bytes(4)},
+            {'name':'.stab','type':1,'align':4,'entsize':12,'data':records},
+            {'name':'.stabstr','type':3,'data':strings}],
+            [{'name':'_start','section':'.text'}],big=True,machine=183)
+        for partial in [False,True]:
+            flags=['-r'] if partial else []
+            result,path=self.link('bald',[obj],flags)
+            self.assertEqual(result.returncode,0,result.stderr);self.assertEqual(names(path),[(100,b'be.c')])
+            reference=self.root/'stabs-be-reference'
+            oracle=self.tool(['aarch64-linux-gnu-ld','-EB',*flags,obj,'-o',reference])
+            self.assertEqual(oracle.returncode,0,oracle.stderr);self.assertEqual(names(reference),[(100,b'be.c')])
+
     def test_f531_weak_and_comdat_ownership_follow_actual_archive_arrival(self):
         start=self.obj('arrival-start','.text\n.globl _start\n.weak f\n_start:call f\nmov %eax,%edi\nmov $60,%eax\nsyscall\n')
         demand=self.obj('arrival-demand','.data\n.quad X\n')

@@ -4545,6 +4545,7 @@ dependencies = [
  "bald-layout-types",
  "bald-script-linker-made",
  "bald-script-sections",
+ "bald-section-class",
 ]
 
 [[package]]

@@ -803,7 +803,7 @@ fn object_parse_impl<'link>(
         .zip(headers.sections)
         .zip(sec_name_lens)
     {
-        *class = SectionClass::of(shdr);
+        *class = SectionClass::for_input(shdr, headers.shstrtab, options.lld);
         may_have_link_order |= shdr.sh_flags & bald_elf_types::SHF_LINK_ORDER != 0;
         if options.lld
             && shdr.sh_flags & bald_elf_types::SHF_LINK_ORDER != 0

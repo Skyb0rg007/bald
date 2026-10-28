@@ -681,6 +681,9 @@ pub fn write_tail(
                 // The arrays are tables of pointers, and ld says so:
                 // an entry size of one word is what a reader uses to walk one.
                 SHT_INIT_ARRAY | SHT_FINI_ARRAY | SHT_PREINIT_ARRAY => (0, 0, word),
+                _ if osec.name == b".stab" && shdr_index(b".stabstr") != 0 => {
+                    (shdr_index(b".stabstr"), 0, 12)
+                }
                 _ => (0, u32::from(osec.mbind_node), osec.entsize),
             };
             // SHF_LINK_ORDER survives into the output, pointing at the
