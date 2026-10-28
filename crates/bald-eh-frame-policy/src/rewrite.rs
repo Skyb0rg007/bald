@@ -1,5 +1,5 @@
 //! Cold placement of CIE/FDE conversions after ordinary frame collection.
-use anyhow::{Context, Result};
+use anyhow::Result;
 use bald_eh_frame_rewrite::{Cie, Plan};
 use bald_eh_frame_types::{EhFrames, FragKind};
 use bald_input_types::FileRef;
@@ -14,15 +14,16 @@ pub fn prepare(files: &[FileRef<'_>], eh: &mut EhFrames) -> Result<()> {
     let mut plan = Plan::default();
     let mut shift = 0u64;
     for (index, frag) in eh.frags.iter_mut().enumerate() {
-        frag.out_off = frag
-            .out_off
-            .checked_add(shift)
-            .context("eh_frame: rewritten offset overflow")?;
+        frag.out_off = frag.out_off.checked_add(shift).ok_or_else(|| {
+            bald_error::implementation::missing("eh_frame: rewritten offset overflow")
+        })?;
         let obj = files[frag.section.file().index()];
         let bytes = obj.section_bytes(frag.section.section().index())?;
         let bytes = bytes
             .get(frag.in_off as usize..frag.in_off as usize + frag.len as usize)
-            .context("eh_frame: truncated rewritten record")?;
+            .ok_or_else(|| {
+                bald_error::implementation::missing("eh_frame: truncated rewritten record")
+            })?;
         let record = match &mut frag.kind {
             FragKind::Cie => {
                 let Some(cie) = bald_eh_frame_rewrite::cie(
@@ -47,13 +48,15 @@ pub fn prepare(files: &[FileRef<'_>], eh: &mut EhFrames) -> Result<()> {
         };
         shift = shift
             .checked_add(record.bytes.len() as u64 - u64::from(frag.len))
-            .context("eh_frame: rewritten size overflow")?;
+            .ok_or_else(|| {
+                bald_error::implementation::missing("eh_frame: rewritten size overflow")
+            })?;
         plan.records.push((frag.out_off, record));
     }
     eh.size = eh
         .size
         .checked_add(shift)
-        .context("eh_frame: rewritten size overflow")?;
+        .ok_or_else(|| bald_error::implementation::missing("eh_frame: rewritten size overflow"))?;
     if !plan.records.is_empty() {
         eh.rewrites = Some(Box::new(plan));
     }

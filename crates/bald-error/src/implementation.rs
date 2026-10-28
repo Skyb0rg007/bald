@@ -59,3 +59,10 @@ pub fn io_context_message(source: std::io::Error, message: String) -> Error {
 pub fn boundary_context_message(source: crate::Error, message: String) -> Error {
     Err::<(), _>(source).context(message).unwrap_err()
 }
+
+/// Preserve a bare fallible integer conversion's typed error and source chain.
+#[cold]
+#[inline(never)]
+pub fn integer(source: std::num::TryFromIntError) -> Error {
+    Error::new(source)
+}

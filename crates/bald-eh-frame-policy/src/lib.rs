@@ -1,5 +1,5 @@
 //! Whether a function-unwind record can name a surviving output section.
-use anyhow::{Result, bail};
+use anyhow::Result;
 use bald_elf_abi::Rela;
 use bald_elf_types::Arch;
 use bald_got_types::GotTarget;
@@ -148,7 +148,9 @@ pub fn resolve_target<'link>(
 ) -> Result<GotTarget> {
     let i = sym_idx as usize;
     if i >= obj.symbols.len() {
-        bail!("relocation references bad symbol index {i}");
+        return Err(bald_error::implementation::message(format!(
+            "relocation references bad symbol index {i}"
+        )));
     }
     if i >= obj.first_global {
         Ok(GotTarget::global(

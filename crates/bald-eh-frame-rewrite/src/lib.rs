@@ -1,5 +1,5 @@
 //! Cold GNU PIC conversion of absolute FDE encodings, preserving input coordinates.
-use anyhow::{Context, Result, bail};
+use anyhow::Result;
 pub mod cfi;
 
 #[derive(Clone)]
@@ -48,28 +48,34 @@ impl Plan {
 fn leb(bytes: &[u8], at: &mut usize) -> Result<u64> {
     let mut value = 0u64;
     for shift in (0..70).step_by(7) {
-        let byte = *bytes.get(*at).context("eh_frame: truncated augmentation")?;
+        let byte = *bytes.get(*at).ok_or_else(|| {
+            bald_error::implementation::missing("eh_frame: truncated augmentation")
+        })?;
         *at += 1;
-        let part = u64::from(byte & 127)
-            .checked_shl(shift)
-            .context("eh_frame: augmentation LEB overflow")?;
+        let part = u64::from(byte & 127).checked_shl(shift).ok_or_else(|| {
+            bald_error::implementation::missing("eh_frame: augmentation LEB overflow")
+        })?;
         if shift == 63 && byte & 126 != 0 {
-            bail!("eh_frame: augmentation LEB overflow");
+            return Err(bald_error::implementation::literal(
+                "eh_frame: augmentation LEB overflow",
+            ));
         }
         value |= part;
         if byte & 128 == 0 {
             return Ok(value);
         }
     }
-    bail!("eh_frame: augmentation LEB overflow")
+    Err(bald_error::implementation::literal(
+        "eh_frame: augmentation LEB overflow",
+    ))
 }
 fn skip(bytes: &[u8], at: &mut usize, width: usize) -> Result<()> {
-    *at = at
-        .checked_add(width)
-        .context("eh_frame: augmentation offset overflow")?;
+    *at = at.checked_add(width).ok_or_else(|| {
+        bald_error::implementation::missing("eh_frame: augmentation offset overflow")
+    })?;
     bytes
         .get(..*at)
-        .context("eh_frame: truncated augmentation")?;
+        .ok_or_else(|| bald_error::implementation::missing("eh_frame: truncated augmentation"))?;
     Ok(())
 }
 fn encoded(bytes: &[u8], at: &mut usize, encoding: u8, word: usize) -> Result<()> {
@@ -79,12 +85,15 @@ fn encoded(bytes: &[u8], at: &mut usize, encoding: u8, word: usize) -> Result<()
         3 | 11 => skip(bytes, at, 4),
         4 | 12 => skip(bytes, at, 8),
         1 | 9 => leb(bytes, at).map(drop),
-        _ => bail!("eh_frame: unsupported augmentation encoding"),
+        _ => Err(bald_error::implementation::literal(
+            "eh_frame: unsupported augmentation encoding",
+        )),
     }
 }
 fn length(record: &mut Record, big: bool) -> Result<()> {
-    let size =
-        u32::try_from(record.bytes.len() - 4).context("eh_frame: rewritten record exceeds u32")?;
+    let size = u32::try_from(record.bytes.len() - 4).map_err(|error| {
+        bald_error::implementation::integer_context(error, "eh_frame: rewritten record exceeds u32")
+    })?;
     record.bytes[..4].copy_from_slice(&if big {
         size.to_be_bytes()
     } else {
@@ -94,13 +103,17 @@ fn length(record: &mut Record, big: bool) -> Result<()> {
 }
 /// Parse a validated CIE. Ordinary PC-relative encodings return without copying.
 pub fn cie(bytes: &[u8], word: usize, big: bool) -> Result<Option<Cie>> {
-    let version = *bytes.get(8).context("eh_frame: truncated CIE")?;
+    let version = *bytes
+        .get(8)
+        .ok_or_else(|| bald_error::implementation::missing("eh_frame: truncated CIE"))?;
     let end = 9 + bytes
         .get(9..)
-        .context("eh_frame: truncated CIE")?
+        .ok_or_else(|| bald_error::implementation::missing("eh_frame: truncated CIE"))?
         .iter()
         .position(|&c| c == 0)
-        .context("eh_frame: unterminated augmentation")?;
+        .ok_or_else(|| {
+            bald_error::implementation::missing("eh_frame: unterminated augmentation")
+        })?;
     let augmentation = &bytes[9..end];
     let augmented = augmentation.first() == Some(&b'z');
     let mut at = end + 1;
@@ -113,10 +126,15 @@ pub fn cie(bytes: &[u8], word: usize, big: bool) -> Result<Option<Cie>> {
     }
     let size_at = at;
     let data_end = if augmented {
-        let size = usize::try_from(leb(bytes, &mut at)?)
-            .context("eh_frame: augmentation size overflow")?;
-        at.checked_add(size)
-            .context("eh_frame: augmentation size overflow")?
+        let size = usize::try_from(leb(bytes, &mut at)?).map_err(|error| {
+            bald_error::implementation::integer_context(
+                error,
+                "eh_frame: augmentation size overflow",
+            )
+        })?;
+        at.checked_add(size).ok_or_else(|| {
+            bald_error::implementation::missing("eh_frame: augmentation size overflow")
+        })?
     } else {
         bytes.len()
     };
@@ -127,27 +145,32 @@ pub fn cie(bytes: &[u8], word: usize, big: bool) -> Result<Option<Cie>> {
         match kind {
             b'R' => {
                 encoding_at = Some(at);
-                encoding = *bytes
-                    .get(at)
-                    .context("eh_frame: truncated R augmentation")?;
+                encoding = *bytes.get(at).ok_or_else(|| {
+                    bald_error::implementation::missing("eh_frame: truncated R augmentation")
+                })?;
                 skip(bytes, &mut at, 1)?;
             }
             b'L' => skip(bytes, &mut at, 1)?,
             b'P' => {
-                let enc = *bytes
-                    .get(at)
-                    .context("eh_frame: truncated P augmentation")?;
+                let enc = *bytes.get(at).ok_or_else(|| {
+                    bald_error::implementation::missing("eh_frame: truncated P augmentation")
+                })?;
                 at += 1;
                 encoded(bytes, &mut at, enc, word)?;
             }
             b'S' | b'B' | b'G' => {}
-            _ => bail!("eh_frame: unsupported augmentation in absolute conversion"),
+            _ => {
+                return Err(bald_error::implementation::literal(
+                    "eh_frame: unsupported augmentation in absolute conversion",
+                ));
+            }
         }
     }
-    anyhow::ensure!(
-        !augmented || at <= data_end && data_end <= bytes.len(),
-        "eh_frame: invalid augmentation bounds"
-    );
+    if augmented && (at > data_end || data_end > bytes.len()) {
+        return Err(bald_error::implementation::literal(
+            "eh_frame: invalid augmentation bounds",
+        ));
+    }
     if encoding & 0x70 != 0 || encoding == 255 {
         return Ok(None);
     }
@@ -232,8 +255,12 @@ pub fn cie(bytes: &[u8], word: usize, big: bool) -> Result<Option<Cie>> {
 pub fn fde(bytes: &[u8], cie: &Cie, big: bool) -> Result<Record> {
     let mut at = 8 + 2 * cie.width;
     if cie.augmented {
-        let size = usize::try_from(leb(bytes, &mut at)?)
-            .context("eh_frame: FDE augmentation size overflow")?;
+        let size = usize::try_from(leb(bytes, &mut at)?).map_err(|error| {
+            bald_error::implementation::integer_context(
+                error,
+                "eh_frame: FDE augmentation size overflow",
+            )
+        })?;
         skip(bytes, &mut at, size)?;
     }
     let mut fields = vec![8];
@@ -271,20 +298,25 @@ pub fn field(section: &[u8], offset: usize, word: usize, big: bool) -> Result<bo
         }
         let end = at
             .checked_add(4 + size as usize)
-            .context("eh_frame: record size overflow")?;
-        let record = section.get(at..end).context("eh_frame: truncated record")?;
+            .ok_or_else(|| bald_error::implementation::missing("eh_frame: record size overflow"))?;
+        let record = section
+            .get(at..end)
+            .ok_or_else(|| bald_error::implementation::missing("eh_frame: truncated record"))?;
         if offset >= at && offset < end {
-            let id = read(at + 4).context("eh_frame: truncated CIE id")?;
+            let id = read(at + 4)
+                .ok_or_else(|| bald_error::implementation::missing("eh_frame: truncated CIE id"))?;
             if id == 0 {
                 return Ok(cie(record, word, big)?.is_some_and(|c| c.record.relative(offset - at)));
             }
-            let parent = (at + 4)
-                .checked_sub(id as usize)
-                .context("eh_frame: invalid CIE pointer")?;
-            let size = read(parent).context("eh_frame: missing CIE")? as usize;
+            let parent = (at + 4).checked_sub(id as usize).ok_or_else(|| {
+                bald_error::implementation::missing("eh_frame: invalid CIE pointer")
+            })?;
+            let size = read(parent)
+                .ok_or_else(|| bald_error::implementation::missing("eh_frame: missing CIE"))?
+                as usize;
             let parent = section
                 .get(parent..parent + 4 + size)
-                .context("eh_frame: truncated CIE")?;
+                .ok_or_else(|| bald_error::implementation::missing("eh_frame: truncated CIE"))?;
             return match cie(parent, word, big)? {
                 Some(cie) => Ok(fde(record, &cie, big)?.relative(offset - at)),
                 None => Ok(false),

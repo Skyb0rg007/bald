@@ -12610,6 +12610,7 @@ name = "bald-plt-unwind"
 version = "1.0.0"
 dependencies = [
  "anyhow",
+ "bald-error",
  "bald-layout-merge-types",
 ]
 

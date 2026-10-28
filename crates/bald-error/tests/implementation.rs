@@ -130,3 +130,15 @@ fn shared_boundary_context_preserves_category_and_typed_source() {
         bald_error::ErrorKind::InvalidInvocation
     );
 }
+
+#[test]
+fn shared_bare_integer_errors_preserve_the_typed_payload_without_context() {
+    let source = u32::try_from(u64::MAX).unwrap_err();
+    let expected = Error::new(source);
+    let actual = implementation::integer(source);
+    same_display_and_chain(&actual, &expected);
+    assert!(actual.downcast_ref::<std::num::TryFromIntError>().is_some());
+    assert!(actual.downcast_ref::<&str>().is_none());
+    assert_eq!(actual.chain().count(), 1);
+    assert!(actual.source().is_none());
+}

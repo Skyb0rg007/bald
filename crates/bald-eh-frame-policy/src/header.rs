@@ -52,12 +52,13 @@ pub fn write_omitted(
     wide: bool,
     big: bool,
 ) -> anyhow::Result<()> {
-    use anyhow::Context;
     let width = if wide { 8 } else { 4 };
-    let at = usize::try_from(section.offset.get()).context(".eh_frame_hdr offset exceeds usize")?;
+    let at = usize::try_from(section.offset.get()).map_err(|error| {
+        bald_error::implementation::integer_context(error, ".eh_frame_hdr offset exceeds usize")
+    })?;
     let bytes = image
         .get_mut(at..at + 4 + width)
-        .context(".eh_frame_hdr exceeds output")?;
+        .ok_or_else(|| bald_error::implementation::missing(".eh_frame_hdr exceeds output"))?;
     bytes[..4].copy_from_slice(&[1, if wide { 0x1c } else { 0x1b }, 0xff, 0xff]);
     let value = eh.wrapping_sub(section.addr + 4);
     if wide {
@@ -67,8 +68,12 @@ pub fn write_omitted(
             value.to_le_bytes()
         });
     } else {
-        let value =
-            i32::try_from(value as i64).context(".eh_frame_hdr EH pointer is out of range")?;
+        let value = i32::try_from(value as i64).map_err(|error| {
+            bald_error::implementation::integer_context(
+                error,
+                ".eh_frame_hdr EH pointer is out of range",
+            )
+        })?;
         bytes[4..].copy_from_slice(&if big {
             value.to_be_bytes()
         } else {

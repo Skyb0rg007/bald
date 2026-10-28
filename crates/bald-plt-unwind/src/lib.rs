@@ -1,5 +1,5 @@
 //! Cold GNU x86 PLT exception-frame plans, matching the code actually emitted.
-use anyhow::{Context, Result, ensure};
+use anyhow::Result;
 use bald_layout_merge_types::{OutputSection, OutputSectionId};
 
 #[derive(Clone, Copy)]
@@ -113,12 +113,20 @@ impl Plan {
     /// Reuse only a byte-identical, relocation-free CIE. Its output offset is
     /// relative to the rebuilt EH block, just like the appended FDE offsets.
     pub fn new(x64: bool, start: u64, reusable_cie: Option<u64>, code: &[Code]) -> Result<Self> {
-        ensure!(code.len() <= 3, "too many PLT unwind regions");
+        if code.len() > 3 {
+            return Err(bald_error::implementation::literal(
+                "too many PLT unwind regions",
+            ));
+        }
         let cie_offset = reusable_cie.unwrap_or(start);
-        ensure!(cie_offset <= start, "reused PLT CIE follows its FDE");
+        if cie_offset > start {
+            return Err(bald_error::implementation::literal(
+                "reused PLT CIE follows its FDE",
+            ));
+        }
         let mut cursor = start
             .checked_add(if reusable_cie.is_none() { 24 } else { 0 })
-            .context("PLT CIE size overflows")?;
+            .ok_or_else(|| bald_error::implementation::missing("PLT CIE size overflows"))?;
         let mut regions = Vec::new();
         for &code in code.iter().filter(|code| code.size != 0) {
             let program = program(x64, code.kind);
@@ -131,7 +139,7 @@ impl Plan {
             });
             cursor = cursor
                 .checked_add(length as u64)
-                .context("PLT unwind size overflows")?;
+                .ok_or_else(|| bald_error::implementation::missing("PLT unwind size overflows"))?;
         }
         Ok(Self {
             cie: cie(x64),
@@ -165,31 +173,51 @@ impl Plan {
 
     pub fn write(&self, output: &mut [u8], eh: u64, outsecs: &[OutputSection]) -> Result<()> {
         if self.own_cie {
-            let at = usize::try_from(self.cie_offset).context("PLT CIE offset exceeds usize")?;
+            let at = usize::try_from(self.cie_offset).map_err(|error| {
+                bald_error::implementation::integer_context(error, "PLT CIE offset exceeds usize")
+            })?;
             output
                 .get_mut(at..at + 24)
-                .context("PLT CIE exceeds EH output")?
+                .ok_or_else(|| bald_error::implementation::missing("PLT CIE exceeds EH output"))?
                 .copy_from_slice(&self.cie);
         }
         for region in &self.regions {
-            let at = usize::try_from(region.fde).context("PLT FDE offset exceeds usize")?;
+            let at = usize::try_from(region.fde).map_err(|error| {
+                bald_error::implementation::integer_context(error, "PLT FDE offset exceeds usize")
+            })?;
             let bytes = output
                 .get_mut(at..at + region.length)
-                .context("PLT FDE exceeds EH output")?;
+                .ok_or_else(|| bald_error::implementation::missing("PLT FDE exceeds EH output"))?;
             bytes.fill(0);
-            bytes[..4].copy_from_slice(&u32::try_from(region.length - 4)?.to_le_bytes());
-            bytes[4..8]
-                .copy_from_slice(&u32::try_from(region.fde + 4 - self.cie_offset)?.to_le_bytes());
+            bytes[..4].copy_from_slice(
+                &u32::try_from(region.length - 4)
+                    .map_err(bald_error::implementation::integer)?
+                    .to_le_bytes(),
+            );
+            bytes[4..8].copy_from_slice(
+                &u32::try_from(region.fde + 4 - self.cie_offset)
+                    .map_err(bald_error::implementation::integer)?
+                    .to_le_bytes(),
+            );
             let pc = outsecs[region.code.section].addr + region.code.offset;
             let displacement = pc.wrapping_sub(eh + region.fde + 8);
             if self.x64 {
-                i32::try_from(displacement as i64)
-                    .context("PLT is outside .eh_frame signed32 reach")?;
+                i32::try_from(displacement as i64).map_err(|error| {
+                    bald_error::implementation::integer_context(
+                        error,
+                        "PLT is outside .eh_frame signed32 reach",
+                    )
+                })?;
             }
             bytes[8..12].copy_from_slice(&(displacement as u32).to_le_bytes());
             bytes[12..16].copy_from_slice(
                 &u32::try_from(region.code.size)
-                    .context("PLT unwind range exceeds32bits")?
+                    .map_err(|error| {
+                        bald_error::implementation::integer_context(
+                            error,
+                            "PLT unwind range exceeds32bits",
+                        )
+                    })?
                     .to_le_bytes(),
             );
             bytes[17..17 + region.program.len()].copy_from_slice(&region.program);
@@ -206,11 +234,14 @@ impl Plan {
                 bytes[17 + 11] = (-(low as i8) as u8) & 0x7f;
             }
         }
-        let end =
-            usize::try_from(self.start + self.size).context("PLT unwind end exceeds usize")?;
+        let end = usize::try_from(self.start + self.size).map_err(|error| {
+            bald_error::implementation::integer_context(error, "PLT unwind end exceeds usize")
+        })?;
         output
             .get_mut(end..end + 4)
-            .context("PLT unwind terminator exceeds EH output")?
+            .ok_or_else(|| {
+                bald_error::implementation::missing("PLT unwind terminator exceeds EH output")
+            })?
             .fill(0);
         Ok(())
     }
