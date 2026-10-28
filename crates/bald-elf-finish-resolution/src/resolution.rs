@@ -415,6 +415,7 @@ pub fn run<'link>(
             resolve.symbols.ld_lld && resolve.shared && !resolve.relocatable,
             resolve.no_undefined,
             resolve.unresolved,
+            resolve.script,
         );
     }
     if let Some(script) = resolve.script {

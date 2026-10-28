@@ -48,11 +48,12 @@ class Extra(Audit):
     def test_F781_referenced_empty_identifier_descriptions_keep_bounds(self):
         for weak in [False,True]:
             obj=self.obj('empty-set',('.weak __start_empty1,__stop_empty1\n.hidden __start_empty1,__stop_empty1\n' if weak else '')+'.globl _start\n_start: movq __start_empty1@GOTPCREL(%rip),%rax\nmovq __stop_empty1@GOTPCREL(%rip),%rax\n')
-            for image,path in self.images([obj],self.script('SECTIONS { . = 0x1000; .text : { *(.text) } empty1 : { *(empty1) } }')):
-                section=image['sections']['empty1'][0];symbols=self.symbols(path)
-                self.assertEqual(section[5],0)
-                self.assertEqual((symbols['__start_empty1'],symbols['__stop_empty1']),(section[3],section[3]))
-                self.assertGreater(section[3],0x1000)
+            for flags in [[],['--gc-sections']]:
+                for image,path in self.images([obj],self.script('SECTIONS { . = 0x1000; .text : { *(.text) } empty1 : { *(empty1) } }')+flags):
+                    section=image['sections']['empty1'][0];symbols=self.symbols(path)
+                    self.assertEqual(section[5],0)
+                    self.assertEqual((symbols['__start_empty1'],symbols['__stop_empty1']),(section[3],section[3]))
+                    self.assertGreater(section[3],0x1000)
     def test_F863_note_runs_split_at_load_address_boundaries(self):
         obj=self.obj('notes','.section .note.a,"a",@note\n.quad 0\n.section .note.b,"a",@note\n.quad 0\n')
         for flavor in ['ld.lld','bald']:
