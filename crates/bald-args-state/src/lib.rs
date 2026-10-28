@@ -311,6 +311,7 @@ pub struct ElfLinkState {
     /// them to be reported, which a shared output then does too.
     pub report_shlib_undefined: bool,
     pub just_symbols: Vec<String>,
+    pub just_symbol_positions: Vec<usize>,
     pub z: ZOptions,
     pub print_gc_sections: bool,
     pub print_gc_sections_file: Option<std::path::PathBuf>,
@@ -823,6 +824,7 @@ impl Default for ElfLinkState {
             allow_shlib_undefined: false,
             report_shlib_undefined: false,
             just_symbols: Vec::new(),
+            just_symbol_positions: Vec::new(),
             z: ZOptions::default(),
             print_gc_sections: false,
             print_gc_sections_file: None,

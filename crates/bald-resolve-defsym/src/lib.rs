@@ -13,12 +13,29 @@ use bald_resolve_types::{
 /// A definition borrowed from a `--just-symbols` ELF symbol table.
 #[derive(Debug, PartialEq, Eq)]
 pub struct JustSymbol {
+    pub binding: u8,
+    pub common: bool,
     pub name: Vec<u8>,
     pub value: u64,
     pub size: u64,
     pub sym_type: u8,
     pub visibility: u8,
     pub absolute: bool,
+}
+
+impl JustSymbol {
+    pub fn version_node() -> Self {
+        Self {
+            binding: bald_elf_types::STB_GLOBAL,
+            common: false,
+            name: Vec::new(),
+            value: 0,
+            size: 0,
+            sym_type: bald_elf_types::STT_OBJECT,
+            visibility: 0,
+            absolute: true,
+        }
+    }
 }
 
 /// The `--defsym alias=target` pairs, whether the link is `-r`, and

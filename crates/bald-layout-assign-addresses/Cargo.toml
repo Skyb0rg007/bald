@@ -1,0 +1,44 @@
+[package]
+name = "bald-layout-assign-addresses"
+include.workspace = true
+license.workspace = true
+license-file.workspace = true
+description.workspace = true
+version = "1.0.0"
+edition.workspace = true
+
+[dependencies]
+bald-args-diagnostics = { path = "../bald-args-diagnostics" }
+bald-layout-segments = { path = "../bald-layout-segments" }
+bald-layout-script-segments = { path = "../bald-layout-script-segments" }
+bald-script-symbol-types = { path = "../bald-script-symbol-types" }
+
+anyhow.workspace = true
+rustc-hash.workspace = true
+bald-address-domains = { path = "../bald-address-domains" }
+bald-args-elf = { path = "../bald-args-elf" }
+bald-arithmetic = { path = "../bald-arithmetic" }
+bald-elf-types = { path = "../bald-elf-types" }
+bald-layout-assign-state = { path = "../bald-layout-assign-state" }
+bald-layout-builtin-segments = { path = "../bald-layout-builtin-segments" }
+bald-layout-builtin-reuse = { path = "../bald-layout-builtin-reuse" }
+bald-layout-control = { path = "../bald-layout-control" }
+bald-layout-merge-types = { path = "../bald-layout-merge-types" }
+bald-layout-placement = { path = "../bald-layout-placement" }
+bald-layout-script-order = { path = "../bald-layout-script-order" }
+bald-layout-script-output = { path = "../bald-layout-script-output" }
+bald-layout-script-pass = { path = "../bald-layout-script-pass" }
+bald-layout-script-state = { path = "../bald-layout-script-state" }
+bald-layout-script-types = { path = "../bald-layout-script-types" }
+bald-layout-script-imports = { path = "../bald-layout-script-imports" }
+bald-layout-unloaded = { path = "../bald-layout-unloaded" }
+bald-layout-bin-names = { path = "../bald-layout-bin-names" }
+bald-resolve-types = { path = "../bald-resolve-types" }
+bald-script-expr = { path = "../bald-script-expr" }
+bald-script-sections = { path = "../bald-script-sections" }
+bald-script-early = { path = "../bald-script-early" }
+bald-relink-reuse = { path = "../bald-relink-reuse" }
+bald-error = { path = "../bald-error" }
+
+[lints]
+workspace = true

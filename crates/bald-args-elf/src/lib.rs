@@ -411,6 +411,7 @@ pub struct LinkingArgs {
     /// `--just-symbols=FILE` (also `-R FILE`): take the symbols of another
     /// program as absolute addresses, without linking any of its content.
     pub just_symbols: Vec<String>,
+    pub just_symbol_positions: Vec<usize>,
     /// `--allow-shlib-undefined`: do not check that the shared libraries on
     /// the line can bind their own references. ld's default is to check for
     /// an executable and to skip it for a shared library, and so is this.

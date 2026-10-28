@@ -237,34 +237,7 @@ pub fn assign(
     let dots = dot_offsets(script_dots);
     let bounds = linker_bounds(sc, outsecs, base, &objsyms);
     objsyms.extend(bounds);
-    // What the linker appended to a script section after binning (a thunk
-    // group past its last contribution): its size beyond what replaying the
-    // body where binning did, at zero, gives.
-    let mut linker_made = bald_layout_bin_script::linker_made(outsecs);
-    let mut empty_inputs_added = false;
-    let mut injected_tails = vec![0u64; outsecs.len()];
-    for plan in plans {
-        if plan
-            .items
-            .iter()
-            .any(|item| matches!(item, ScriptItem::Synthetic { .. }))
-        {
-            if !empty_inputs_added {
-                add_empty_inputs(&mut linker_made, arch, outsecs);
-                empty_inputs_added = true;
-            }
-            bald_layout_bin_script::apply_backend_inputs(
-                plan,
-                &linker_made,
-                outsecs,
-                sc,
-                (false, lld),
-            );
-        }
-        let provisional = replay_script_section(plan, 0, &linker_made, placements, None)?.size;
-        let section = plan.out_sec.index();
-        injected_tails[section] = outsecs[section].size.saturating_sub(provisional);
-    }
+    let ReplayGeometry { linker_made, injected_tails } = prepare_replay(arch, sc, outsecs, plans, placements)?;
     // A script that declares PHDRS decides the count outright, so the header
     // size is known before the first pass instead of converging on it.
     // Script replay can change an attribute host to PROGBITS or NOBITS.
@@ -520,13 +493,63 @@ pub struct InsertSymbols {
     pub symbols: SymbolMaps,
     pub replayed: Replayed,
     pub replayed_sections: FxHashSet<OutputSectionId>,
+    pub regions: Vec<bald_layout_script_types::MemoryRegionUsage>,
+    pub assigned_regions: Vec<Option<usize>>,
+    assertion_failures: Vec<Vec<u8>>,
     /// Refreshed input-symbol offsets when nonallocated bodies moved them.
     pub objects: Option<FxHashMap<Vec<u8>, ObjSym>>,
 }
 
-/// The script's symbols, for an INSERT script whose sections the ordinary
-/// layout has already addressed. Same walk as `assign`, reading the
-/// addresses instead of handing them out.
+impl InsertSymbols {
+    pub fn check_assertions(&self) -> Result<()> {
+        check_assertions(&self.assertion_failures)
+    }
+}
+/// Stable backend payloads and linker-added tails across address replay.
+pub struct ReplayGeometry {
+    pub linker_made: Vec<bald_layout_script_types::LinkerMade>,
+    pub injected_tails: Vec<u64>,
+}
+pub fn prepare_replay(
+    arch: bald_elf_types::Arch,
+    sc: &Sections,
+    outsecs: &mut [OutputSection],
+    plans: &[ScriptSecPlan],
+    placements: &mut [&mut [Placement]],
+) -> Result<ReplayGeometry> {
+    let mut linker_made = bald_layout_bin_script::linker_made(outsecs);
+    let mut empty_inputs_added = false;
+    let mut injected_tails = vec![0u64; outsecs.len()];
+    for plan in plans {
+        if plan
+            .items
+            .iter()
+            .any(|item| matches!(item, ScriptItem::Synthetic { .. }))
+        {
+            if !empty_inputs_added {
+                add_empty_inputs(&mut linker_made, arch, outsecs);
+                empty_inputs_added = true;
+            }
+            bald_layout_bin_script::apply_backend_inputs(
+                plan,
+                &linker_made,
+                outsecs,
+                sc,
+                (false, sc.lld),
+            );
+        }
+        let provisional = replay_script_section(plan, 0, &linker_made, placements, None)?.size;
+        let section = plan.out_sec.index();
+        injected_tails[section] = outsecs[section].size.saturating_sub(provisional);
+    }
+    Ok(ReplayGeometry { linker_made, injected_tails })
+}
+pub struct SymbolReplay<'a> {
+    pub reuse: Option<&'a bald_relink_reuse::Session>,
+    pub defer_assertions: bool,
+    pub geometry: Option<&'a ReplayGeometry>,
+}
+/// Evaluate INSERT symbols against builtin geometry, replaying addressed bodies.
 pub fn symbols(
     arch: bald_elf_types::Arch,
     inputs: ScriptLayoutInputs<'_>,
@@ -534,17 +557,18 @@ pub fn symbols(
     placements: &mut [&mut [Placement]],
     headers_size: u64,
     plans: &[ScriptSecPlan],
-    reuse: Option<&bald_relink_reuse::Session>,
+    replay: SymbolReplay<'_>,
 ) -> Result<InsertSymbols> {
+    let SymbolReplay { reuse, defer_assertions, geometry } = replay;
     let dots = dot_offsets(inputs.script_dots);
-    // The allocated image is final. Nonallocated bodies can still change
-    // before their file offsets are assigned, so replay them at their VMA.
-    let replay_nonallocated = plans
+    let relayout = inputs.sections.has_output_addresses() || !inputs.sections.regions().is_empty();
+    // Address-sensitive INSERT bodies also replay during geometry convergence.
+    let replay_nonallocated = relayout || plans
         .iter()
         .any(|plan| outsecs[plan.out_sec].flags & SHF_ALLOC == 0);
     let replayed_sections: FxHashSet<_> = plans
         .iter()
-        .filter(|plan| plan.address_sensitive && outsecs[plan.out_sec].flags & SHF_ALLOC == 0)
+        .filter(|plan| plan.address_sensitive && (relayout || outsecs[plan.out_sec].flags & SHF_ALLOC == 0))
         .map(|plan| plan.out_sec)
         .collect();
     let bounds = linker_bounds(inputs.sections, outsecs, inputs.base, inputs.object_symbols);
@@ -586,9 +610,9 @@ pub fn symbols(
                 headers_size,
                 assign_addresses: false,
                 relocatable: false,
-                lld: false,
-                injected_tails: &[],
-                linker_made: &[],
+                lld: inputs.sections.lld,
+                injected_tails: geometry.map_or(&[], |geometry| geometry.injected_tails.as_slice()),
+                linker_made: geometry.map_or(&[], |geometry| geometry.linker_made.as_slice()),
             },
             arch,
         )?;
@@ -607,7 +631,7 @@ pub fn symbols(
                 && next.as_ref().is_none_or(|next| *next == placed)
         });
         if repeated {
-            check_assertions(&pass.assertion_failures)?;
+            if !defer_assertions { check_assertions(&pass.assertion_failures)?; }
             let mut pass = pass;
             if arch.is_32bit() {
                 pass.symbols
@@ -618,6 +642,9 @@ pub fn symbols(
                 symbols: (pass.symbols, pass.symbol_sections),
                 replayed: pass.replayed,
                 replayed_sections,
+                regions: pass.regions,
+                assigned_regions: pass.assigned_regions,
+                assertion_failures: pass.assertion_failures,
                 objects: matches!(objects, std::borrow::Cow::Owned(_))
                     .then(|| objects.into_owned()),
             });

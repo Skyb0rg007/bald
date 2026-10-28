@@ -15,8 +15,6 @@ use hashbrown::{HashMap, HashSet};
 pub struct Runtime {
     preselected: bool,
     pub needed: HashSet<usize>,
-    candidates: Vec<(usize, usize)>,
-    hint_cursor: usize,
 }
 pub enum Action {
     SelectMore,
@@ -73,14 +71,14 @@ pub fn compile(round: Round<'_, '_, '_>) -> Result<Action> {
     } = round;
     if !runtime.preselected {
         runtime.preselected = true;
-        // Codegen can introduce runtime calls absent from IR's symbol
-        // table. Select their bitcode providers before compiling, or a
-        // single libcall can make us optimize the entire program twice.
-        // Native providers stay lazy; never jump over an earlier native
-        // archive member to select a later bitcode definition.
+        // Like wasm-ld, all lazy bitcode runtime providers participate before
+        // optimization, even when no input IR currently calls them. Their
+        // other definitions must resolve now, and codegen may introduce uses.
+        // Native and already defined providers retain ordinary archive rules.
         for name in lto.runtime_libcalls(None)? {
             let id = names.intern(&name);
             if !native.is_defined(id)
+                && !lto.has_extraction_definition(id)
                 && !shared_definitions.contains_key(&name)
                 && extraction
                     .first_unselected_provider(&id)
@@ -89,63 +87,17 @@ pub fn compile(round: Round<'_, '_, '_>) -> Result<Action> {
                 runtime.needed.insert(id);
             }
         }
-        let providers: HashSet<_> = runtime
-            .needed
-            .iter()
-            .filter_map(|id| extraction.first_unselected_provider(id))
-            .collect();
-        let bytes: usize = providers.iter().map(|&i| lazy[i].bytes.len()).sum();
-        let preselect = bald_wasm_lto::lto::preselect_runtime(lto.input_bytes(), bytes);
         if opts.verbose {
             eprintln!(
-                "bald-wasm: {} runtime bitcode candidates, {bytes} bytes, {} selected IR bytes; preselect={preselect}",
-                providers.len(),
-                lto.input_bytes()
+                "bald-wasm: {} runtime bitcode roots before LTO",
+                runtime.needed.len()
             );
         }
-        if preselect {
-            // Freeze the original budget and providers. New hints may
-            // activate these members, never alternate native providers
-            // or a larger speculative closure admitted after filtering.
-            runtime
-                .candidates
-                .extend(runtime.needed.iter().filter_map(|&id| {
-                    extraction
-                        .first_unselected_provider(&id)
-                        .map(|member| (id, member))
-                }));
-        }
-    }
-    runtime.needed.clear();
-    if !runtime.candidates.is_empty() && runtime.hint_cursor < lto.input_count() {
-        // A newly selected helper can itself lower to another helper
-        // (e.g. atan2 IR contains llvm.atan). Reuse the input frontier:
-        // inspect each module's intrinsic hints only once before LTO.
-        let hints: HashSet<_> = lto
-            .runtime_libcalls(Some(runtime.hint_cursor))?
-            .iter()
-            .map(|name| names.intern(name))
-            .collect();
-        runtime.hint_cursor = lto.input_count();
-        runtime.candidates.retain(|&(id, member)| {
-            !extraction.is_selected(member)
-                && !native.is_defined(id)
-                && !lto.has_extraction_definition(id)
-        });
-        runtime.needed.extend(
-            runtime
-                .candidates
-                .iter()
-                .filter_map(|&(id, _)| hints.contains(&id).then_some(id)),
-        );
         if !runtime.needed.is_empty() {
             return Ok(Action::SelectMore);
         }
     }
-    // These were extraction hints, not user roots. Once closure is
-    // reached, let LLVM discard unused helpers and do not use stale
-    // hints to pull alternate providers after generated-object changes.
-    runtime.candidates.clear();
+    runtime.needed.clear();
     for index in lto.generated.drain(..) {
         active[index] = false;
     }

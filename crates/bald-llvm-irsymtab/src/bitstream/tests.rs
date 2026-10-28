@@ -195,3 +195,25 @@ fn identification_preserves_low_bytes_of_wide_operands() {
         );
     }
 }
+
+#[test]
+fn module_triple_without_a_serialized_symbol_table() {
+    let expected = b"x86_64-unknown-linux-gnu";
+    let mut module = Writer::default();
+    module.bits(3, 3);
+    module.vbr(2, 6);
+    module.vbr(expected.len() as u64, 6);
+    for &byte in expected {
+        module.vbr(u64::from(byte), 6);
+    }
+    module.end();
+    let mut file = Writer::bitcode();
+    file.block(8, &module.bytes);
+    assert_eq!(
+        module_triple(&file.bytes).unwrap().as_deref(),
+        Some(expected.as_slice())
+    );
+    for end in 0..file.bytes.len() {
+        let _ = module_triple(&file.bytes[..end]);
+    }
+}

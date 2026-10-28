@@ -119,7 +119,11 @@ pub fn orphan_region(
     (current, implicit): (Option<usize>, Option<usize>),
 ) -> Result<Option<usize>> {
     let Some(anchor) = anchor else {
-        return Ok(implicit.or(current));
+        return Ok(if script.lld && script.insert().is_some() {
+            current.or(implicit)
+        } else {
+            implicit.or(current)
+        });
     };
     let Ok(anchor) = usize::try_from(anchor) else {
         return Ok(implicit);
@@ -204,15 +208,30 @@ pub struct LoadTracking {
     pub last: Vec<Option<(u64, u64)>>,
     /// Actual VMA region assignment, independent of address containment.
     pub assigned: Vec<Option<usize>>,
+    pub recent: Vec<Option<(u32, bool)>>,
     /// The previous output section's run-time and load regions.
     pub previous: Option<(Option<usize>, Option<usize>)>,
 }
 
 impl LoadTracking {
-    pub fn record(&mut self, section: usize, region: Option<usize>) {
+    pub fn record(
+        &mut self,
+        section: usize,
+        region: Option<usize>,
+        output: &bald_layout_merge_types::OutputSection,
+        lld_insert: bool,
+    ) {
         if self.last.len() != 1 {
-            self.assigned.resize(self.assigned.len().max(section + 1), None);
+            self.assigned
+                .resize(self.assigned.len().max(section + 1), None);
             self.assigned[section] = region;
+        }
+        if lld_insert && output.size != 0 && output.flags & bald_elf_types::SHF_ALLOC != 0 {
+            self.recent.resize(self.last.len(), None);
+            self.recent[bald_layout_script_types::region_slot(region)] = Some((
+                output.perm(),
+                self.previous.is_some_and(|(_, load)| load.is_some()),
+            ));
         }
     }
     pub fn new(regions: usize) -> Self {
@@ -220,6 +239,72 @@ impl LoadTracking {
             last: vec![None; regions + 1],
             previous: None,
             assigned: Vec::new(),
+            recent: Vec::new(),
         }
     }
+}
+
+/// INSERT's LLD default layout resets an inherited LMA at the next orphan.
+pub fn needs_insert_placement(
+    inputs: &bald_layout_script_state::PassInputs<'_>,
+    loads: &LoadTracking,
+    output: &bald_layout_merge_types::OutputSection,
+) -> bool {
+    let script = inputs.layout.sections;
+    !script.regions().is_empty()
+        || output
+            .script_index()
+            .is_some_and(|command| script.command_owns_address(command))
+        || inputs.lld
+            && loads
+                .recent
+                .first()
+                .copied()
+                .flatten()
+                .is_some_and(|(_, reset)| reset)
+}
+/// LLD starts a new virtual page at a default permission/LMA transition,
+/// keeping the within-page cursor before applying the section's alignment.
+pub fn insert_dot(
+    inputs: &bald_layout_script_state::PassInputs<'_>,
+    loads: &LoadTracking,
+    output: &bald_layout_merge_types::OutputSection,
+    region: Option<usize>,
+    dot: u64,
+) -> Result<u64> {
+    let script = inputs.layout.sections;
+    if !inputs.lld || script.insert().is_none() {
+        return Ok(dot);
+    }
+    let description = bald_layout_script_types::output_description(script, output);
+    if description.is_some_and(|output| output.has_fixed_addr()) {
+        return Ok(dot);
+    }
+    let previous = loads
+        .recent
+        .get(bald_layout_script_types::region_slot(region))
+        .copied()
+        .flatten();
+    let at = description.is_some_and(|output| output.at.is_some() || output.lma_region.is_some());
+    let same_load = description
+        .and_then(|output| output.lma_region.as_ref())
+        .and_then(|name| {
+            script
+                .regions()
+                .iter()
+                .position(|region| region.name.as_bytes() == script.region_of(name.as_bytes()))
+        })
+        .is_some_and(|index| {
+            loads
+                .previous
+                .is_some_and(|(_, previous)| previous == Some(index))
+        });
+    if previous.is_some_and(|(perm, reset)| perm != output.perm() || !same_load && (at || reset))
+        && !dot.is_multiple_of(inputs.layout.page)
+    {
+        return dot.checked_add(inputs.layout.page).ok_or_else(|| {
+            bald_error::invalid_invocation("INSERT page alignment overflows the address space")
+        });
+    }
+    Ok(dot)
 }

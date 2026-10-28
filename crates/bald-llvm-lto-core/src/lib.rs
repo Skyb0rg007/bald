@@ -1,11 +1,12 @@
 pub mod cache;
 pub mod runtime;
-use anyhow::{bail, Result};
+mod runtime_symbols;
+use anyhow::{Result, bail};
 use bald_dynamic_library::library::DynamicLibrary;
 use bald_llvm_lto_types::ModuleMetadata;
 use runtime::Runtime;
 use std::{
-    ffi::{c_char, c_void, CStr},
+    ffi::{CStr, c_char, c_void},
     path::Path,
 };
 /// A symbol's visibility, as libLTO reports it.
@@ -36,6 +37,9 @@ pub struct Lib {
 }
 
 impl Lib {
+    pub fn runtime_libcalls(&self) -> Result<Option<Vec<Vec<u8>>>> {
+        runtime_symbols::query(self)
+    }
     pub fn runtime(&self) -> &Runtime {
         &self.runtime
     }

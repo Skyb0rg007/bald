@@ -1,7 +1,6 @@
 use anyhow::Result;
 use bald_args_elf::{SymbolPolicy, UndefAction, Unresolved};
 use bald_elf_common_policy::default_bounds;
-use bald_elf_driver_inputs::load_just_symbols;
 use bald_input_types::FileRef;
 use bald_resolve_run as resolve_run;
 use bald_resolve_types as resolve_types;
@@ -143,7 +142,7 @@ pub fn run<'link>(
         && (resolve.wrap.is_empty() || !resolve.symbols.ld_lld)
         // Version folding can redirect even an already-defined weak symbol. The early graph keeps the old (or no) target: build from the finished resolution.
         && !files.iter().any(|file| file.versioned_globals);
-    let just_symbols = load_just_symbols(input_context, resolve.just_symbols)?;
+    let just_symbols = Vec::new();
     let mut script_symbols = resolve
         .script
         .map(|sections| sections.symbols())

@@ -63,6 +63,7 @@ pub struct GnuStack<'link> {
 pub fn contributes(file: FileRef<'_>) -> bool {
     let holder = file.e_machine == 0 && !file.comdat_groups.is_empty();
     file.common_storage.is_none()
+        && !file.section_features.just_symbols()
         && !holder
         && file.sections.iter().any(|section| {
             !matches!(
