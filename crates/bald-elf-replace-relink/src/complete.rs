@@ -16,7 +16,7 @@ use rayon::prelude::*;
 use rustc_hash::{FxHashMap, FxHashSet};
 
 /// The most objects a patch lays out.
-pub const MOST_OBJECTS: usize = 256;
+pub const MOST_OBJECTS: usize = 2048;
 
 fn lossy(name: &[u8]) -> String {
     String::from_utf8_lossy(name).into_owned()
@@ -47,19 +47,18 @@ fn missing(image: &Image<'_>, changed: &[Changed<'_>]) -> Missing {
     // An unchanged object adds only what the others use and what that uses,
     // until nothing more is wanted.
     let mut wanted: FxHashSet<&[u8]> = undefined.iter().map(|&(name, _)| name).collect();
-    let added = loop {
-        let added = reached(changed, &wanted);
+    let mut memo = Vec::new();
+    loop {
+        reached(changed, &wanted, &mut memo);
         let before = wanted.len();
         wanted.extend(
-            added
-                .iter()
-                .flat_map(|(_, uses)| uses.iter().map(|&(name, _)| name)),
+            (memo.iter().flatten()).flat_map(|(_, (_, uses))| uses.iter().map(|&(name, _)| name)),
         );
         if wanted.len() == before {
-            break added;
+            break;
         }
-    };
-    for (defines, uses) in added {
+    }
+    for (_, (defines, uses)) in memo.into_iter().flatten() {
         defined.extend(defines);
         undefined.extend(uses);
     }
@@ -91,45 +90,61 @@ fn missing(image: &Image<'_>, changed: &[Changed<'_>]) -> Missing {
 /// The names an object defines, and those its added sections use.
 type Reached<'a> = (Vec<&'a [u8]>, Vec<(&'a [u8], bool)>);
 
-/// What each unchanged object defines, and the names its sections that
-/// define a `wanted` name use, and what those reach.
-fn reached<'a>(changed: &'a [Changed<'_>], wanted: &FxHashSet<&[u8]>) -> Vec<Reached<'a>> {
-    (changed.par_iter())
-        .filter(|c| c.old.present.is_some())
-        .map(|c| {
+/// An object's sections a `reached` call started from, and what it found.
+type Memo<'a> = Option<(Vec<usize>, Reached<'a>)>;
+
+/// Into `memo`, for each unchanged object, what it defines, and the names
+/// its sections that define a `wanted` name use, and what those reach. An
+/// object's answer stays while the sections it starts from do.
+fn reached<'a>(changed: &'a [Changed<'_>], wanted: &FxHashSet<&[u8]>, memo: &mut Vec<Memo<'a>>) {
+    memo.resize(changed.len(), None);
+    (changed.par_iter().zip(memo.par_iter_mut()))
+        .filter(|(c, _)| c.old.present.is_some())
+        .for_each(|(c, memo)| {
             let object = &c.object;
             let present = |i: usize| c.old.present.as_ref().is_some_and(|p| p.contains_key(&i));
-            let (mut defines, mut uses) = (Vec::new(), Vec::new());
             let mut roots = Vec::new();
             for (i, symbol) in object.symbols.iter().enumerate() {
                 if symbol.binding() == STB_LOCAL || !symbol.in_section() {
                     continue;
                 }
-                let name = object.symbol_name(i);
-                defines.push(name);
-                if wanted.contains(name) && !present(symbol.shndx as usize) {
+                if !present(symbol.shndx as usize) && wanted.contains(object.symbol_name(i)) {
                     roots.push(symbol.shndx as usize);
                 }
             }
-            let live = object.live(roots, &present);
-            for section in (0..live.len()).filter(|&i| live[i]) {
-                for rela in object.relocations_of(section) {
-                    let index = rela.sym as usize;
-                    let Some(symbol) = object.symbols.get(index) else {
-                        continue;
-                    };
-                    let name = object.symbol_name(index);
-                    if symbol.binding() != STB_LOCAL
-                        && symbol.shndx == u32::from(SHN_UNDEF)
-                        && !name.is_empty()
-                    {
-                        uses.push((name, symbol.binding() == STB_WEAK));
+            roots.sort_unstable();
+            roots.dedup();
+            if memo.as_ref().is_some_and(|(before, _)| *before == roots) {
+                return;
+            }
+            let defines: Vec<&[u8]> = match memo.take() {
+                Some((_, (defines, _))) => defines,
+                None => (object.symbols.iter().enumerate())
+                    .filter(|(_, s)| s.binding() != STB_LOCAL && s.in_section())
+                    .map(|(i, _)| object.symbol_name(i))
+                    .collect(),
+            };
+            let mut uses = Vec::new();
+            if !roots.is_empty() {
+                let live = object.live(roots.clone(), &present);
+                for section in (0..live.len()).filter(|&i| live[i]) {
+                    for rela in object.relocations_of(section) {
+                        let index = rela.sym as usize;
+                        let Some(symbol) = object.symbols.get(index) else {
+                            continue;
+                        };
+                        let name = object.symbol_name(index);
+                        if symbol.binding() != STB_LOCAL
+                            && symbol.shndx == u32::from(SHN_UNDEF)
+                            && !name.is_empty()
+                        {
+                            uses.push((name, symbol.binding() == STB_WEAK));
+                        }
                     }
                 }
             }
-            (defines, uses)
-        })
-        .collect()
+            *memo = Some((roots, (defines, uses)));
+        });
 }
 
 /// `changed` with the unchanged objects its new uses need, and the globals
