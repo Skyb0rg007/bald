@@ -45,7 +45,8 @@ fn binding(
                 }
                 Definition::LinkerDefined => (
                     false,
-                    bald_reloc_scan::absolute_global(flags[global.index()]),
+                    bald_reloc_scan::absolute_global(flags[global.index()])
+                        || resolution.absolute_assigned.binary_search(&global).is_ok(),
                     resolution.script_symbol(global).map_or(0, |s| s.sym_type),
                 ),
                 Definition::Common { .. } | Definition::DiscardedCommon { .. } => (false, false, 0),

@@ -54,6 +54,8 @@ _start:
  ldr x22, [x19, #16]
  cmp w24, #1043
  b.eq descriptor
+ cmp w24, #580 // STN_UNDEF + addend is a fixed absolute target.
+ b.eq 2f
  add x22, x22, x26
  cmp w24, #1044
  b.ne 2f
@@ -101,6 +103,31 @@ sign_one:
 6: pacdb x22, x17
  ret
 signed:
+ adr x9, ptr_absolute
+ ldr x0, [x9]
+ mov x1, x9
+ mov x2, #1234
+ bfi x1, x2, #48, #16
+ autda x0, x1
+ mov x1, #4667
+ cmp x0, x1
+ b.ne fail
+ adrp x9, :got_auth:absolute
+ add x9, x9, :got_auth_lo12:absolute
+ ldr x0, [x9]
+ autda x0, x9
+ mov x1, #4660
+ cmp x0, x1
+ b.ne fail
+ adr x9, weak_zero
+ ldr x0, [x9]
+ cbnz x0, fail
+ adr x9, weak_addend
+ ldr x0, [x9]
+ cbnz x0, fail // Undefined weak signing is nullptr, irrespective of addend37.
+ adrp x9, :got_auth:weak_target
+ ldr x0, [x9, :got_auth_lo12:weak_target]
+ cbnz x0, fail
  adr x9, ptr_da
  ldr x0, [x9]
  mov x1, #42
@@ -212,3 +239,11 @@ ptr_choose: .quad choose@AUTH(ia,0,addr)
 .p2align 3
 .type tls,@tls_object
 tls: .word 77
+
+.weak weak_target
+.hidden weak_target
+.data
+.p2align 3
+ptr_absolute: .quad absolute+7@AUTH(da,1234,addr)
+weak_zero: .quad weak_target@AUTH(db,65535,addr)
+weak_addend: .quad weak_target+37@AUTH(ib,1234)
