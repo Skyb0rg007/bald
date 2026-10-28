@@ -1,0 +1,19 @@
+[package]
+name = "bald-reloc-scan-eh-x86-64"
+include.workspace = true
+license.workspace = true
+license-file.workspace = true
+description.workspace = true
+version = "1.0.0"
+edition.workspace = true
+
+[dependencies]
+bald-eh-frame-live = { path = "../bald-eh-frame-live" }
+bald-layout-placement = { path = "../bald-layout-placement" }
+anyhow.workspace = true
+bald-elf-types = { path = "../bald-elf-types" }
+bald-elf-x86-64 = { path = "../bald-elf-x86-64" }
+bald-reloc-scan-loop = { path = "../bald-reloc-scan-loop" }
+
+[lints]
+workspace = true

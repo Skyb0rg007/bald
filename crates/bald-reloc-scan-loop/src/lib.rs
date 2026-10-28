@@ -496,7 +496,7 @@ pub fn scan_eh_frame(
 /// [`scan_eh_frame`].
 #[cold]
 #[inline(never)]
-fn eh_frame_relocation(
+pub fn eh_frame_relocation(
     cx: &FileCx<'_>,
     shndx: usize,
     relas: &Relocations<'_>,

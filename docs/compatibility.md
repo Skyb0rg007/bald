@@ -176,9 +176,15 @@ their own sections below.
   a preemptible symbol ("recompile with -fPIC"); GNU ld instead writes
   dynamic relocations into the read-only section (DT_TEXTREL in a library).
   On x86-64, the supported `.eh_frame` pointer relocations are 64,
-  PC64, PC32, PLT32, 32, 32S and 16. GOTPCREL personalities and PC16
-  two-byte PC-relative FDE pointers receive an explicit unsupported-relocation
-  error in both personalities; GNU ld accepts these uncommon encodings.
+  PC64, PC32, PLT32, 32, 32S and 16. GNU mode also supports GOTPCREL
+  personalities through an ordinary GOT slot, including local symbols and
+  loader-bound shared-library personalities; the addend adjusts the slot
+  displacement, not its stored symbol address. Both personalities support
+  PC16 two-byte PC-relative FDE pointers. GNU mode checks the displacement
+  in the bitfield range [-65536, 65535]; ld.lld mode checks signed 16-bit
+  range, matching each reference. The unwind header follows GNU's decoded
+  pointer or LLD's relocated symbol when an unsigned two-byte field wraps.
+  ld.lld mode continues to refuse GOTPCREL unwind fields, as LLD does.
   A reference to an input `.eh_frame`'s section symbol (crtbeginT's
   `mov $.eh_frame`) names the first record laid out at or after it.
 - Section checks are ld's: overlapping load addresses of loaded sections

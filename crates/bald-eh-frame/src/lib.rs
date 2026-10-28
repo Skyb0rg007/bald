@@ -10,24 +10,21 @@
 //!      via PT_GNU_EH_FRAME) requires knowing every FDE's pc_begin anyway.
 //!
 //! Both mold and wild parse and rebuild .eh_frame for the same reasons.
-
 use anyhow::{Context, Result, bail};
-use bald_got_types::GotTarget;
-use bald_reloc_records::Relocations;
-use rayon::prelude::*;
-use rustc_hash::FxHashMap;
-use std::collections::hash_map::Entry;
-
 use bald_args_diagnostics::Diagnostics;
 use bald_eh_frame_read::augmentation::parse_cie;
 #[cfg(test)]
 use bald_eh_frame_read::augmentation::parse_cie_fde_enc;
+use bald_got_types::GotTarget;
 use bald_input_types::{FileId, FileRef, InputSectionId, ObjectFile, SymbolId};
 use bald_layout_placement::{DROPPED, EH_FRAME_SEC, Placement};
 use bald_layout_script_types::{EhFrameFragmentId, EhFrames, Frag, FragKind};
 use bald_parallel_write::prefetch_read;
+use bald_reloc_records::Relocations;
 use bald_resolve_types::Resolution;
-
+use rayon::prelude::*;
+use rustc_hash::FxHashMap;
+use std::collections::hash_map::Entry;
 // DW_EH_PE pointer encodings
 const DW_EH_PE_ABSPTR: u8 = 0x00;
 const DW_EH_PE_UDATA2: u8 = 0x02;
@@ -39,7 +36,6 @@ const DW_EH_PE_SDATA4: u8 = 0x0b;
 const DW_EH_PE_SDATA8: u8 = 0x0c;
 const DW_EH_PE_PCREL: u8 = 0x10;
 const DW_EH_PE_OMIT: u8 = 0xff;
-
 /// Key identifying a CIE up to relocation: raw bytes plus resolved
 /// relocation targets (e.g. the personality routine reference).
 #[derive(PartialEq, Eq, Hash)]
@@ -526,6 +522,7 @@ fn parse_records<'link, const HEADER: bool>(
     // and FDE; a large Rust object can have thousands of each.
     let mut next_rela = 0;
     let mut live_target = None;
+    let mut dropped_fde = false;
     let file_placements: &[Placement] = &placements[section.file().index()][..];
     for entry in bald_eh_frame_read::records_in(data, obj.big_endian) {
         let record = match entry? {
@@ -642,6 +639,15 @@ fn parse_records<'link, const HEADER: bool>(
                 .iter()
                 .find(|rela| rela.r_offset as usize == pc_start);
             if let Some(r) = pc_rela {
+                if r.rtype() == 0
+                    && obj
+                        .symbols
+                        .get(r.sym() as usize)
+                        .is_some_and(|s| s.is_undef())
+                {
+                    dropped_fde = true;
+                    continue;
+                }
                 let keep = if let Some((symbol, keep)) = live_target
                     && symbol == r.sym()
                 {
@@ -691,6 +697,7 @@ fn parse_records<'link, const HEADER: bool>(
                     keep
                 };
                 if !keep {
+                    dropped_fde = true;
                     continue;
                 }
             } else if policy.lld {
@@ -725,6 +732,10 @@ fn parse_records<'link, const HEADER: bool>(
         || !rest.is_sorted_by_key(|r| r.r_offset)
     {
         return Ok(None);
+    }
+    if dropped_fde && out.iter().all(|record| record.is_cie != 0) {
+        out.clear();
+        keys.clear();
     }
     Ok(Some((out, keys, proof)))
 }

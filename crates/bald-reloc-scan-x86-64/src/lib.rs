@@ -167,6 +167,7 @@ const fn build_rclasses() -> ClassTables {
 }
 #[derive(Clone, Copy)]
 struct X86<'a> {
+    placements: &'a [Placement],
     options: X86ScanOptions<'a>,
     classes: &'static [u8; 256],
 }
@@ -362,9 +363,12 @@ impl RelocScan for X86<'_> {
 
     #[inline]
     fn eh_frame(&mut self, cx: &FileCx<'_>, shndx: usize, out: &mut Demands) -> Result<()> {
+        if !cx.common.lld {
+            return bald_reloc_scan_eh_x86_64::scan(cx, shndx, out, self.placements);
+        }
         scan_eh_frame(cx, shndx, out, rtype_name, |rtype| match rtype {
             R_X86_64_64 | R_X86_64_32 | R_X86_64_32S | R_X86_64_16 => EhField::Absolute,
-            R_X86_64_PC32 | R_X86_64_PLT32 | R_X86_64_PC64 => EhField::PcRelative,
+            R_X86_64_PC16 | R_X86_64_PC32 | R_X86_64_PLT32 | R_X86_64_PC64 => EhField::PcRelative,
             _ => EhField::Other,
         })
     }
@@ -896,6 +900,7 @@ pub fn scan_file_x86_64(
                 .iter()
                 .any(|sym| sym.is_abs() && sym.sym_type() != STT_FILE);
     let scan = X86 {
+        placements,
         options,
         classes: &RCLASS[options.pie as usize][inputs.shared as usize][(options.has_interposable
             || inputs.has_ifuncs
