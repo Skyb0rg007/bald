@@ -1,0 +1,301 @@
+//! Cold classification and final evaluation shared by authenticated data writers.
+use anyhow::{Context, Result};
+use bald_aarch64_pauth::{R_AARCH64_AUTH_ABS64, R_AARCH64_AUTH_IRELATIVE, R_AARCH64_AUTH_RELATIVE};
+use bald_elf_abi::Rela;
+use bald_elf_types::{STT_GNU_IFUNC, STT_SECTION};
+use bald_input_types::{
+    FileId, FileRef, GlobalId, InputSectionId, InputSymbolId, SectionRelocationId, SymbolId,
+    SymbolValue,
+};
+use bald_layout_merge_types::{FragMap, OutputSection};
+use bald_layout_placement::{Deletions, MERGE_SEC, Placement, legacy};
+use bald_layout_types::{AuthDataSites, DynsymMap, GlobalSet};
+use bald_reloc_scan::GF_INTERPOSABLE;
+use bald_resolve_types::{Definition, Resolution};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Kind {
+    Relative,
+    Symbolic(GlobalId),
+    /// A fixed address uses symbol zero, so ASLR never adds the image base.
+    Absolute,
+    Ifunc(InputSymbolId),
+    /// The ABI requires nullptr, without an authentication schema or addend.
+    Null,
+}
+
+#[derive(Clone, Copy)]
+pub struct Binding<'a, 'link> {
+    pub files: &'a [FileRef<'link>],
+    pub resolution: &'a Resolution<'link>,
+    pub global_flags: &'a [u8],
+    pub preemptible: &'a GlobalSet,
+}
+impl Binding<'_, '_> {
+    pub fn classify(self, target: InputSymbolId) -> Kind {
+        let obj = &self.files[target.file.index()];
+        let symbol = &obj.symbols[target.sym.index()];
+        let definition = if target.sym.index() >= obj.first_global {
+            let global = self.resolution.file_globals[target.file.index()]
+                [target.sym.index() - obj.first_global];
+            let entry = &self.resolution.globals[global.index()];
+            if matches!(entry.def, Definition::Dynamic { .. })
+                || self.preemptible.contains(&global)
+                || matches!(entry.def, Definition::WeakUndef)
+                    && self.global_flags[global.index()] & GF_INTERPOSABLE != 0
+            {
+                return Kind::Symbolic(global);
+            }
+            match entry.def {
+                Definition::WeakUndef | Definition::DeferredUndef => return Kind::Null,
+                Definition::Absolute { .. } => return Kind::Absolute,
+                Definition::Section(origin) => origin,
+                Definition::Common { .. }
+                | Definition::LinkerDefined
+                | Definition::DiscardedCommon { .. } => return Kind::Relative,
+                Definition::Dynamic { .. } => unreachable!(),
+            }
+        } else {
+            target
+        };
+        let symbol = if definition == target {
+            symbol
+        } else {
+            &self.files[definition.file.index()].symbols[definition.sym.index()]
+        };
+        if symbol.is_undef() {
+            Kind::Null
+        } else if symbol.sym_type() == STT_GNU_IFUNC {
+            Kind::Ifunc(definition)
+        } else if symbol.is_abs() {
+            Kind::Absolute
+        } else {
+            Kind::Relative
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+pub struct View<'a, 'link> {
+    pub binding: Binding<'a, 'link>,
+    pub outsecs: &'a [OutputSection],
+    pub placements: &'a [&'link mut [Placement]],
+    pub values: &'a [&'link [SymbolValue]],
+    pub merge: &'a [FragMap<'link>],
+    pub deletions: &'a Deletions,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct Record {
+    pub kind: Kind,
+    pub address: u64,
+    pub file_offset: u64,
+    pub addend: u64,
+    /// The complete original word: RELA leaves even its reserved low bits intact.
+    pub encoded: u64,
+    pub alignment: u64,
+}
+impl Record {
+    pub fn relocation(self, dynsym: &DynsymMap) -> Result<Option<Rela>> {
+        let (symbol, rtype) = match self.kind {
+            Kind::Null => return Ok(None),
+            Kind::Relative => (0, R_AARCH64_AUTH_RELATIVE),
+            Kind::Absolute => (0, R_AARCH64_AUTH_ABS64),
+            Kind::Ifunc(_) => (0, R_AARCH64_AUTH_IRELATIVE),
+            Kind::Symbolic(global) => (
+                u64::from(
+                    dynsym
+                        .get(global)
+                        .context("authenticated import missing from .dynsym")?
+                        .get(),
+                ),
+                R_AARCH64_AUTH_ABS64,
+            ),
+        };
+        Ok(Some(Rela {
+            r_offset: self.address,
+            r_info: (symbol << 32) | u64::from(rtype),
+            r_addend: self.addend as i64,
+        }))
+    }
+    pub fn packable(self) -> bool {
+        self.kind == Kind::Relative
+            && self.alignment >= 2
+            && self.address & 1 == 0
+            && i32::try_from(self.addend as i64).is_ok()
+    }
+}
+
+impl View<'_, '_> {
+    pub fn evaluate(self, file: FileId, site: SectionRelocationId) -> Result<Record> {
+        let obj = &self.binding.files[file.index()];
+        let section = site.section().index();
+        let relas = obj.relas_for(section)?;
+        let rela = relas.at(site.relocation().index());
+        let target = InputSymbolId::new(file, SymbolId::from_u32(rela.sym()));
+        let kind = self.binding.classify(target);
+        let placement = &self.placements[file.index()][section];
+        let output = &self.outsecs[placement.out_sec.output_index()];
+        let offset = self
+            .deletions
+            .remap(InputSectionId::new(file, site.section()), rela.r_offset);
+        let offset = legacy::offset(obj, section, &output.name, offset)?;
+        let encoded = obj
+            .section_bytes(section)?
+            .get(rela.r_offset as usize..rela.r_offset as usize + 8)
+            .context("authenticated data relocation exceeds its input section")?;
+        let encoded = if obj.big_endian {
+            u64::from_be_bytes(encoded.try_into()?)
+        } else {
+            u64::from_le_bytes(encoded.try_into()?)
+        };
+        let addend = match kind {
+            Kind::Null => 0,
+            Kind::Symbolic(_) => rela.r_addend as u64,
+            Kind::Ifunc(origin) => {
+                let source = &self.binding.files[origin.file.index()];
+                let symbol = &source.symbols[origin.sym.index()];
+                let resolver = if let Some(section) = source.sym_real_section(origin.sym.index()) {
+                    let placement = &self.placements[origin.file.index()][section.index()];
+                    let offset = self
+                        .deletions
+                        .remap(InputSectionId::new(origin.file, section), symbol.st_value);
+                    self.outsecs[placement.out_sec.output_index()].addr + placement.offset + offset
+                } else {
+                    symbol.st_value
+                };
+                resolver.wrapping_add_signed(rela.r_addend)
+            }
+            Kind::Relative | Kind::Absolute => {
+                let symbol = &obj.symbols[target.sym.index()];
+                if let Some(section) = obj.sym_real_section(target.sym.index())
+                    && symbol.sym_type() == STT_SECTION
+                    && self.placements[file.index()][section.index()].out_sec == MERGE_SEC
+                {
+                    let p = &self.placements[file.index()][section.index()];
+                    self.merge[p.merge_map().index()].map_addr(
+                        self.outsecs,
+                        symbol.st_value.wrapping_add_signed(rela.r_addend),
+                    )?
+                } else {
+                    let addend =
+                        bald_reloc::relaxed_addend(obj, self.deletions, target, rela.r_addend);
+                    self.values[file.index()][target.sym.index()]
+                        .resolved_value()
+                        .wrapping_add_signed(addend)
+                }
+            }
+        };
+        Ok(Record {
+            kind,
+            address: output.addr + placement.offset + offset,
+            file_offset: output.offset.get() + placement.offset + offset,
+            addend,
+            encoded,
+            alignment: bald_reloc::relr_input_alignment(output, obj.sections[section].sh_addralign),
+        })
+    }
+    pub fn visit(
+        self,
+        sites: &AuthDataSites,
+        mut emit: impl FnMut(Record) -> Result<()>,
+    ) -> Result<()> {
+        for (file, entries) in sites {
+            for &site in entries {
+                emit(self.evaluate(*file, site)?)?;
+            }
+        }
+        Ok(())
+    }
+}
+
+#[derive(Default)]
+pub struct Counts {
+    pub total: u64,
+    pub relative: u64,
+    pub first_textrel: Option<(usize, SectionRelocationId)>,
+}
+
+/// Count cold authenticated records before output addresses are assigned.
+pub fn count(
+    binding: Binding<'_, '_>,
+    sites: &AuthDataSites,
+    outsecs: &[OutputSection],
+    placements: &[&mut [Placement]],
+) -> Result<Counts> {
+    let mut counts = Counts::default();
+    for (file, entries) in sites {
+        let object = &binding.files[file.index()];
+        for &site in entries {
+            let relas = object.relas_for(site.section().index())?;
+            let rela = relas.at(site.relocation().index());
+            let target = InputSymbolId::new(*file, SymbolId::from_u32(rela.sym()));
+            let kind = binding.classify(target);
+            if kind == Kind::Null {
+                continue;
+            }
+            counts.total += 1;
+            counts.relative += u64::from(kind == Kind::Relative);
+            let output = &outsecs[placements[file.index()][site.section().index()]
+                .out_sec
+                .output_index()];
+            if counts.first_textrel.is_none() && output.flags & bald_elf_types::SHF_WRITE == 0 {
+                counts.first_textrel = Some((file.index(), site));
+            }
+        }
+    }
+    Ok(counts)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Kind, Record};
+    use bald_layout_types::DynsymMap;
+
+    fn record(kind: Kind, value: i64) -> Record {
+        Record {
+            kind,
+            address: 0x2000,
+            file_offset: 0x1000,
+            addend: value as u64,
+            encoded: 0x8123_4567_dead_beef,
+            alignment: 8,
+        }
+    }
+    #[test]
+    fn packed_auth_addends_have_signed32_bounds_and_preserve_rela_schema() {
+        for value in [i64::from(i32::MIN), -1, 0, i64::from(i32::MAX)] {
+            let record = record(Kind::Relative, value);
+            assert!(record.packable());
+            assert_eq!(record.encoded, 0x8123_4567_dead_beef);
+        }
+        for value in [i64::from(i32::MIN) - 1, i64::from(i32::MAX) + 1] {
+            assert!(!record(Kind::Relative, value).packable());
+        }
+        assert!(
+            !Record {
+                address: 0x2001,
+                ..record(Kind::Relative, 1)
+            }
+            .packable()
+        );
+        assert!(
+            !Record {
+                alignment: 1,
+                ..record(Kind::Relative, 1)
+            }
+            .packable()
+        );
+    }
+    #[test]
+    fn absolute_and_null_authentication_never_acquire_an_aslr_base() {
+        let dynsym = DynsymMap::default();
+        let absolute = record(Kind::Absolute, 17)
+            .relocation(&dynsym)
+            .unwrap()
+            .unwrap();
+        assert_eq!((absolute.r_info, absolute.r_addend), (580, 17));
+        assert!(!record(Kind::Absolute, 17).packable());
+        assert!(record(Kind::Null, 0).relocation(&dynsym).unwrap().is_none());
+    }
+}

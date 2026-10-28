@@ -1,0 +1,24 @@
+[package]
+name = "bald-pauth-data"
+include.workspace = true
+license.workspace = true
+license-file.workspace = true
+description.workspace = true
+version = "1.0.0"
+edition.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+bald-aarch64-pauth = { path = "../bald-aarch64-pauth" }
+bald-elf-abi = { path = "../bald-elf-abi" }
+bald-elf-types = { path = "../bald-elf-types" }
+bald-input-types = { path = "../bald-input-types" }
+bald-layout-types = { path = "../bald-layout-types" }
+bald-layout-merge-types = { path = "../bald-layout-merge-types" }
+bald-layout-placement = { path = "../bald-layout-placement" }
+bald-reloc = { path = "../bald-reloc" }
+bald-reloc-scan = { path = "../bald-reloc-scan" }
+bald-resolve-types = { path = "../bald-resolve-types" }
+
+[lints]
+workspace = true
