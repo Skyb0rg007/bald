@@ -746,6 +746,31 @@ void trace(void){_Unwind_Backtrace(visit,0);}
             fresh,cold=self.link('bald',[obj],[*flags,'--incremental'],output='overlong-fresh')
             self.assertEqual(fresh.returncode,0,fresh.stderr);self.assertEqual(path.read_bytes(),cold.read_bytes())
 
+    def test_f629_terminator_only_input_does_not_define_a_missing_header(self):
+        valid=self.obj('nonempty-frames','.text\nreal_frame:\n.cfi_startproc\nret\n.cfi_endproc\n')
+        for padding in [0,4,8]:
+            empty=self.obj('empty-frames','.section .eh_frame,"a",@progbits\n.long 0\n.zero '+str(padding)+'\n')
+            for weak in [False,True]:
+                source='.text\n.globl _start\n_start:ret\n'+('.weak __GNU_EH_FRAME_HDR\n' if weak else '')+'.data\n.quad __GNU_EH_FRAME_HDR\n'
+                main=self.obj('empty-header-reference',source)
+                for nonempty in [False,True]:
+                    objects=[main,empty,*([valid] if nonempty else [])]
+                    for reference in [False,True]:
+                        result,path=self.link('bald',objects,['--eh-frame-hdr'],reference=reference,warm=not reference)
+                        defined=nonempty or padding>=8
+                        self.assertEqual(result.returncode==0,defined or weak,(padding,weak,nonempty,reference,result.stderr))
+                        self.assertNotEqual(result.returncode,101,result.stderr)
+                        if result.returncode:continue
+                        image=elf(path);value=struct.unpack_from('<Q',image['sections']['.data'][1])[0]
+                        if defined:
+                            self.assertEqual(value,image['sections']['.eh_frame_hdr'][0][3])
+                            if not nonempty:self.assertEqual(struct.unpack_from('<I',image['sections']['.eh_frame_hdr'][1],8)[0],0)
+                        else:
+                            self.assertNotIn('.eh_frame_hdr',image['sections']);self.assertEqual(value,0)
+                        if not reference:
+                            fresh,cold=self.link('bald',objects,['--eh-frame-hdr','--incremental'],output='empty-header-fresh')
+                            self.assertEqual(fresh.returncode,0,fresh.stderr);self.assertEqual(path.read_bytes(),cold.read_bytes())
+
     def test_f1058_malformed_fde_patch_declines_without_mutating_the_output(self):
         main=self.obj('main','extern int g(int); void _start(void){g(1);}',
                       flags=['-x','c','-O1','-fno-pie'])

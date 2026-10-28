@@ -260,6 +260,14 @@ pub fn collect<'link>(
         .header_check
         .load(std::sync::atomic::Ordering::Relaxed)
         || sections.windows(2).any(|s| s[0].file() == s[1].file());
+    // BFD allocates a zero-entry header for an input larger than its
+    // eight-byte minimum, even when a leading terminator removes all records.
+    if eh.frags.is_empty() {
+        eh.header_check = !lld
+            && sections
+                .iter()
+                .any(|s| files[s.file().index()].sections[s.section().index()].sh_size > 8);
+    }
     eh.unsorted = unsorted;
     Ok(eh)
 }

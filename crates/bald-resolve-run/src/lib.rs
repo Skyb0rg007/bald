@@ -277,7 +277,7 @@ fn classify_undefined<'link>(
             && inputs.eh_frame_hdr
             && inputs.files.iter().any(|file| {
                 file.sections.iter().any(|section| {
-                    section.sh_size != 0 && file.section_name(section) == b".eh_frame"
+                    section.sh_size > 8 && file.section_name(section) == b".eh_frame"
                 })
             }))
             || reserved.defines_image(global.name, inputs.dynamic, inputs.shared, inputs.pic)
