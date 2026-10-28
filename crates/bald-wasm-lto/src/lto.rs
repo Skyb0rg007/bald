@@ -6,14 +6,6 @@ use bald_llvm_wasm_metadata::wasm_metadata::Metadata;
 use hashbrown::HashSet;
 use std::borrow::Cow;
 
-// Keep cheap runtime closures eager, but do not nearly double a small program
-// speculatively. Larger closures must fit within half the already selected IR.
-// This is a work budget, not a correctness condition: declined speculation
-// retains the ordinary post-codegen extraction/recompilation path.
-pub fn preselect_runtime(input_bytes: usize, runtime_bytes: usize) -> bool {
-    runtime_bytes <= 64 * 1024 || runtime_bytes <= input_bytes / 2
-}
-
 /// Like wasm-ld, `--trace` and `--trace-symbol` report a bitcode file when
 /// it joins the link, eagerly or extracted from an archive.
 fn trace(name: &str, metadata: &Metadata<'_>, opts: &crate::Options) {
@@ -656,17 +648,6 @@ mod tests {
         assert_eq!(worker_threads(&opts, 8), 2);
         opts.lto_threads = Some(6);
         assert_eq!(worker_threads(&opts, 8), 6);
-    }
-
-    #[test]
-    fn speculative_runtime_work_is_bounded() {
-        assert!(preselect_runtime(0, 64 * 1024));
-        assert!(!preselect_runtime(0, 64 * 1024 + 1));
-        assert!(!preselect_runtime(256 * 1024, 256 * 1024));
-        assert!(preselect_runtime(1024 * 1024, 256 * 1024));
-        assert!(preselect_runtime(1024 * 1024, 512 * 1024));
-        assert!(!preselect_runtime(1024 * 1024, 512 * 1024 + 1));
-        assert!(!preselect_runtime(usize::MAX, usize::MAX));
     }
 
     #[test]

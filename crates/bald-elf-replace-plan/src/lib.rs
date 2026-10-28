@@ -1,8 +1,6 @@
 //! Where a re-placing patch puts each changed object's live sections, and
 //! what each of their symbols resolves to (`docs/elf-incremental.md`).
-
 mod resolve;
-
 use bald_elf_replace_eh::Selected;
 use bald_elf_replace_image::Image;
 use bald_elf_replace_object::Object;
@@ -12,10 +10,8 @@ use bald_elf_types::{
     STT_FUNC,
 };
 use rustc_hash::{FxHashMap, FxHashSet};
-
 /// `SHF_GNU_RETAIN`: kept by `--gc-sections` without a reference.
 const SHF_GNU_RETAIN: u64 = 0x20_0000;
-
 /// A name a changed object defines in the image now.
 #[derive(Clone, Copy, Debug)]
 pub struct Pinned {
@@ -26,7 +22,6 @@ pub struct Pinned {
     pub function: bool,
     pub size: u64,
 }
-
 /// Where a changed object is in the image now.
 #[derive(Default)]
 pub struct Old {

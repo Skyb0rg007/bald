@@ -76,7 +76,6 @@ pub struct RunOptions<'a> {
     pub symbols: SymbolOptions<'a>,
     pub libraries: LibraryOptions<'a>,
 }
-
 fn select_archive_ir<'link>(
     input_context: &InputContext<'link>,
     raw: Vec<RawInput<'link>>,
@@ -447,7 +446,6 @@ fn dso_references<'a>(dso: &bald_dynamic::SharedObject<'a>) -> impl Iterator<Ite
         .filter(|reference| reference.kind != DsoRefKind::Needed)
         .map(|reference| reference.name)
 }
-
 pub struct RunOutput<'link> {
     pub raw_inputs: Vec<RawInput<'link>>,
     pub plugin: Option<Plugins<'link>>,
@@ -455,7 +453,6 @@ pub struct RunOutput<'link> {
     pub lto_objects: GeneratedObjects,
     pub trace: bald_elf_reports::symbol_trace::Deferred,
 }
-
 impl<'link> RunOutput<'link> {
     /// The inputs as they were, with no plugin run.
     fn unchanged(
@@ -471,7 +468,6 @@ impl<'link> RunOutput<'link> {
         }
     }
 }
-
 /// Where the plugin's objects joined the inputs, for the extraction pass.
 #[derive(Default)]
 pub struct GeneratedObjects {

@@ -1,16 +1,12 @@
 //! Parallel final ELF symbol resolution.
-
 use bald_resolve_shard_state::undefined::{Declaration, UndefinedTypes};
 use bald_resolve_shard_state::{
     LOCAL_MASK, SHARD_SHIFT, ShardGlobalId, ShardOut, ShardedGlobalId, UnrebasedPositionalHistory,
 };
 use std::sync::atomic::{AtomicU8, Ordering};
-
 use anyhow::{Context, Result, bail};
 use rayon::prelude::*;
-
 use bald_cardinality::Cardinality;
-
 use bald_elf_types::{SHF_TLS, STB_WEAK, STT_NOTYPE, STT_TLS};
 use bald_input_name::NameHashKeys;
 use bald_input_storage::{ArenaAlloc, LinkStorage};
