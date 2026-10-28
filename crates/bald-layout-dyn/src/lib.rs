@@ -71,6 +71,7 @@ pub struct DynShape {
     pub iplt: IpltTable,
     /// Per-file (section, relocation) abs64 sites, reused by emitters instead of re-streaming relocations.
     pub abs64_sites: Vec<Vec<SectionRelocationId>>,
+    pub auth_data_sites: Option<Box<bald_layout_types::AuthDataSites>>,
     pub global_flags: Vec<u8>,
     pub dyn_info: Option<DynInfo>,
     pub ifunc_sections: Option<IfuncSections>,
@@ -108,6 +109,7 @@ impl DynShape {
             got: self.got.clone(),
             iplt: self.iplt.clone(),
             abs64_sites,
+            auth_data_sites: self.auth_data_sites.clone(),
             global_flags: self.global_flags.clone(),
             dyn_info: self.dyn_info.clone(),
             ifunc_sections: self.ifunc_sections,
@@ -224,6 +226,7 @@ pub fn build_dynamic_shape(
         mut import_order,
         naked_dynamic_imports,
         mut abs64_sites,
+        auth_data_sites,
         notoc_plt,
         toc_base,
     } = inputs::collect(files, dsos, resolution, outsecs, placements, opts.scan, pre)?;
@@ -446,6 +449,7 @@ pub fn build_dynamic_shape(
         got,
         iplt,
         abs64_sites,
+        auth_data_sites,
         global_flags,
         dyn_info,
         ifunc_sections,

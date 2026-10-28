@@ -15,6 +15,7 @@ pub struct Demands {
     pub canonical_ifuncs: Option<Box<Vec<GotTarget>>>,
     pub imports: Vec<(GlobalId, ImportKind)>,
     pub absolute: Vec<SectionRelocationId>,
+    pub has_auth_data: bool,
     /// ppc64: a Power10 call goes through the PLT (`ScanResult::notoc_plt`).
     pub notoc_plt: bool,
     /// ppc64: a TOC-relative reference (`ScanResult::toc_base`).
@@ -37,6 +38,7 @@ impl Demands {
             canonical_ifuncs: None,
             imports: Vec::new(),
             absolute: Vec::new(),
+            has_auth_data: false,
             notoc_plt: false,
             toc_base: false,
             relaxed_imports: Vec::new(),
@@ -58,6 +60,7 @@ impl Demands {
         }
         self.imports.extend(other.imports);
         self.absolute.extend(other.absolute);
+        self.has_auth_data |= other.has_auth_data;
         self.notoc_plt |= other.notoc_plt;
         self.toc_base |= other.toc_base;
         self.relaxed_imports.extend(other.relaxed_imports);
@@ -71,6 +74,7 @@ impl Demands {
             canonical_ifuncs: self.canonical_ifuncs,
             imports: self.imports,
             absolute_sites: self.absolute,
+            has_auth_data: self.has_auth_data,
             notoc_plt: self.notoc_plt,
             toc_base: self.toc_base,
             relaxed_imports: self.relaxed_imports,

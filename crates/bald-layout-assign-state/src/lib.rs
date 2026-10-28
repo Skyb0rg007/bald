@@ -48,6 +48,7 @@ pub struct PreparedSynthetic {
     pub got: GotTable,
     pub iplt: IpltTable,
     pub abs64_sites: Vec<Vec<SectionRelocationId>>,
+    pub auth_data_sites: Option<Box<bald_layout_types::AuthDataSites>>,
     pub global_flags: Vec<u8>,
     pub dyn_info: Option<DynInfo>,
     pub ifunc_sections: Option<IfuncSections>,

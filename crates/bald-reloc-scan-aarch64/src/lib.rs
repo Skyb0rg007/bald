@@ -167,6 +167,11 @@ impl RelocScan for Aarch64<'_> {
     }
 
     #[inline(always)]
+    fn collect_ifunc(&self, rtype: u32) -> bool {
+        !(580..=598).contains(&rtype)
+    }
+
+    #[inline(always)]
     fn absolute(&self, rtype: u32) -> bool {
         rtype == R_AARCH64_ABS64
     }
@@ -182,6 +187,24 @@ impl RelocScan for Aarch64<'_> {
         let shared = s.shared();
         let dso = s.dso();
         match rtype {
+            bald_aarch64_pauth::R_AARCH64_AUTH_ABS64 => {
+                out.has_auth_data = true;
+                out.absolute
+                    .push(bald_input_types::SectionRelocationId::from_usize_unchecked(
+                        s.shndx, s.index,
+                    ));
+                out.absolute_word(s);
+                let bytes = s.section_bytes()?;
+                if (s.rela.r_offset as usize)
+                    .checked_add(8)
+                    .is_none_or(|end| end > bytes.len())
+                {
+                    bail!(
+                        "{}: R_AARCH64_AUTH_ABS64 has out-of-bounds offset",
+                        s.cx.obj.name
+                    );
+                }
+            }
             // ABS64 against an interposable symbol (an import, a
             // preemptible export, or a weak undefined one the loader may
             // still bind): a symbolic dynamic relocation (process-wide

@@ -25,6 +25,7 @@ pub struct DynamicInputs {
     pub import_order: Vec<GlobalId>,
     pub naked_dynamic_imports: Vec<GlobalId>,
     pub abs64_sites: Vec<Vec<SectionRelocationId>>,
+    pub auth_data_sites: Option<Box<bald_layout_types::AuthDataSites>>,
     /// Some file's Power10 call goes through the PLT (`ScanResult::notoc_plt`).
     pub notoc_plt: bool,
     /// Some file makes a TOC-relative reference (`ScanResult::toc_base`).
@@ -94,11 +95,32 @@ pub fn collect(
             (ImportFlags::Sparse(flags), order)
         });
     let mut abs64_sites = Vec::with_capacity(files.len());
+    let mut auth_data_sites: Option<Box<bald_layout_types::AuthDataSites>> = None;
     let mut notoc_plt = false;
     let mut toc_base = false;
     let mut relaxed_imports = Vec::new();
 
-    for scan in per_file_got {
+    for (file, mut scan) in per_file_got.into_iter().enumerate() {
+        if scan.has_auth_data {
+            let mut authenticated = Vec::new();
+            let obj = &files[file];
+            scan.absolute_sites.retain(|site| {
+                let auth = obj
+                    .relas_for(site.section().index())
+                    .unwrap()
+                    .at(site.relocation().index())
+                    .rtype()
+                    == bald_aarch64_pauth::R_AARCH64_AUTH_ABS64;
+                if auth {
+                    authenticated.push(*site);
+                }
+                !auth
+            });
+            auth_data_sites.get_or_insert_with(Default::default).push((
+                bald_input_types::FileId::from_usize_unchecked(file),
+                authenticated,
+            ));
+        }
         relaxed_imports.extend(scan.relaxed_imports);
         abs64_sites.push(scan.absolute_sites);
         notoc_plt |= scan.notoc_plt;
@@ -199,6 +221,7 @@ pub fn collect(
         import_order,
         naked_dynamic_imports,
         abs64_sites,
+        auth_data_sites,
         notoc_plt,
         toc_base,
     })
