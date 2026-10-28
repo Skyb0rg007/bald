@@ -1,3 +1,4 @@
+pub mod donors;
 use anyhow::{Context, Result};
 use bald_args_common::{Input, InputKind};
 use bald_input as input;
@@ -111,6 +112,8 @@ fn parse_just_symbols(path: &str, data: &[u8], lld: bool) -> Result<Vec<JustSymb
             .with_context(|| format!("--just-symbols {path}: unterminated symbol name"))?;
         if end != 0 {
             out.push(JustSymbol {
+                binding: symbol.binding(),
+                common: symbol.is_common(),
                 name: tail[..end].to_vec(),
                 value: symbol.st_value,
                 absolute: symbol.is_abs(),
@@ -669,6 +672,8 @@ mod just_symbols_tests {
         assert_eq!(
             parse_just_symbols("symbols", &symbols_elf(), false).unwrap(),
             [JustSymbol {
+                binding: STB_GLOBAL,
+                common: false,
                 name: b"_\xff".to_vec(),
                 value: 42,
                 absolute: true,

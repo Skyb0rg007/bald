@@ -343,13 +343,23 @@ pub fn identification(bytes: &[u8]) -> Result<Option<Vec<u8>>> {
         return Ok(None);
     }
     let (width, block) = cursor.block()?;
+    block_text(width, block, &[], 1)
+}
+
+fn block_text(
+    width: usize,
+    block: &[u8],
+    inherited: &[Vec<Op>],
+    wanted: u64,
+) -> Result<Option<Vec<u8>>> {
     let mut cursor = Cursor {
         bytes: block,
         bit: 0,
     };
-    let mut local = Abbreviations::new();
+    let mut local = inherited.to_vec();
     loop {
         let mut values = Vec::new();
+        let mut blob = &[][..];
         let code = match cursor.bits(width)? {
             0 => return Ok(None),
             1 => {
@@ -366,12 +376,17 @@ pub fn identification(bytes: &[u8]) -> Result<Option<Vec<u8>>> {
                 let ops = local
                     .get((id - 4) as usize)
                     .context("unknown abbreviation")?;
-                record(&mut cursor, ops, Some(&mut values))?.0
+                let parsed = record(&mut cursor, ops, Some(&mut values))?;
+                blob = parsed.1;
+                parsed.0
             }
         };
-        // IDENTIFICATION_CODE_STRING.
-        if code == 1 {
-            return Ok(Some(values));
+        if code == wanted {
+            return Ok(Some(if values.is_empty() {
+                blob.to_vec()
+            } else {
+                values
+            }));
         }
     }
 }
@@ -476,4 +491,34 @@ pub fn without_symbol_tables(data: &[u8]) -> Result<Option<Vec<u8>>> {
         }
     }
     Ok(output)
+}
+
+/// A module header's target triple when no serialized symbol table is present.
+/// Nested type/function bodies are skipped as opaque length-bounded blocks.
+pub fn module_triple(bytes: &[u8]) -> Result<Option<Vec<u8>>> {
+    let bytes = unwrap(bytes)?;
+    let mut cursor = Cursor { bytes, bit: 32 };
+    let mut info = BlockInfo::new();
+    while cursor.bit / 8 + 8 < bytes.len() {
+        match cursor.bits(2)? {
+            1 => {
+                let id = cursor.vbr(8)?;
+                let (width, block) = cursor.block()?;
+                if id == 0 {
+                    info = block_info(width, block, &[])?;
+                }
+                if id == 8 {
+                    return block_text(width, block, info.get(&8).map_or(&[], Vec::as_slice), 2);
+                }
+            }
+            2 => {
+                abbreviation(&mut cursor)?;
+            }
+            3 => {
+                unabridged(&mut cursor, None)?;
+            }
+            _ => bail!("invalid top-level bitcode entry"),
+        }
+    }
+    Ok(None)
 }

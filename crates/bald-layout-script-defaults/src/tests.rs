@@ -51,6 +51,7 @@ fn default_bounds_replace_only_final_definitions_and_skip_appended_sections() {
         relro: None,
         replayed: Replayed::default(),
         regions: Vec::new(),
+        assigned_regions: Vec::new(),
         assertion_failures: Vec::new(),
     };
     apply(

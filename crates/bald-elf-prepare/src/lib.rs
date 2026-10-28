@@ -29,6 +29,9 @@ pub fn prepare_link_expanded<'link>(
     (raw, input_positions): (Vec<input_types::RawInput<'link>>, &[u32]),
     layout_prepopulate: Option<LayoutPrepopulate>,
 ) -> Result<PreparedLink<'link>> {
+    let (raw, shifted_positions) =
+        bald_elf_driver_inputs::donors::insert(input_context, args, raw, input_positions)?;
+    let input_positions = shifted_positions.as_ref();
     // No archive member upgrades a common: lld's default, or asked for.
     let linking = &args.elf.linking;
     let skip_backward = args.elf.linking.undef_action != bald_args_elf::UndefAction::Fail

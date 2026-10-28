@@ -4,7 +4,7 @@ use bald_llvm_lto::Session;
 use bald_llvm_wasm_metadata::wasm_metadata::Reader;
 use bald_test_support_lto::audit::Toolchain;
 use std::{
-    ffi::{c_char, c_int, c_void, CStr},
+    ffi::{CStr, c_char, c_int, c_void},
     process::Command,
 };
 
@@ -117,6 +117,8 @@ fn runtime_symbol_c_api_is_not_a_target_aware_replacement() -> anyhow::Result<()
     // The C entry point has no triple argument. Compare its behavior with
     // this SDK's own unknown-target query rather than naming LLVM releases.
     let mut unspecified = reader.runtime_libcalls(b"unknown-unknown-unknown", &[])?;
+    let mut copied = session.runtime_libcalls()?.unwrap_or_default();
+    copied.sort();
     let _operation = bald_llvm_lto_core::runtime::operation().unwrap();
     let lto = DynamicLibrary::open(&toolchain.library).unwrap();
     let create = symbol!(
@@ -156,6 +158,13 @@ fn runtime_symbol_c_api_is_not_a_target_aware_replacement() -> anyhow::Result<()
     public.sort();
     target.sort();
     unspecified.sort();
+    assert_eq!(
+        copied,
+        public
+            .iter()
+            .map(|name| name.as_bytes().to_vec())
+            .collect::<Vec<_>>()
+    );
     let version = session.runtime().version();
     eprintln!(
         "{version}: C API {} names, Wasm-specific helper {}",

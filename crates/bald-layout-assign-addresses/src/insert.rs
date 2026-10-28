@@ -1,0 +1,308 @@
+//! INSERT scripts change the builtin geometry, then replay until addresses,
+//! physical ranges and the program-header reservation agree.
+use crate::{AddressInputs, AssignedAddresses};
+use anyhow::{Context, Result};
+use bald_address_domains::FileOffset;
+use bald_arithmetic::align_up_pow2 as align_up;
+use bald_layout_assign_state::PreparedScript;
+use bald_layout_builtin_segments::BuiltinLayout;
+use bald_layout_merge_types::{OutputSection, OutputSectionId};
+use bald_layout_placement::{
+    LldSegments, Paging, Placement, Segment, SegmentRules, ehdr_size, phdr_size,
+};
+use bald_layout_script_output::data_writes;
+use bald_layout_script_pass::InsertSymbols;
+use bald_layout_script_state::{ScriptLayoutInputs, ScriptSymbols};
+use bald_layout_script_types::{ScriptDataSite, ScriptWrite};
+use bald_script_symbol_types::snapshots::Region;
+
+fn split_addresses(
+    segments: &mut Vec<Segment>,
+    order: &[OutputSectionId],
+    outputs: &[OutputSection],
+    addresses: &[Option<u64>],
+) {
+    let old = std::mem::take(segments);
+    for segment in old {
+        let mut first = segment.first;
+        for end in segment.first..=segment.last {
+            if end == segment.last || addresses[order[end + 1].index()].is_some() {
+                segments.push(Segment {
+                    first,
+                    last: end,
+                    flags: order[first..=end]
+                        .iter()
+                        .fold(0, |flags, id| flags | outputs[*id].perm()),
+                    vaddr: 0,
+                    paddr: 0,
+                    offset: 0,
+                    filesz: 0,
+                    memsz: 0,
+                    align: 0,
+                });
+                first = end + 1;
+            }
+        }
+    }
+}
+
+pub(super) fn assign(
+    input: AddressInputs<'_, '_, '_>,
+    outputs: &mut [OutputSection],
+    placements: &mut [&mut [Placement]],
+    _segments: Vec<Segment>,
+    mut data: Vec<ScriptDataSite>,
+    mut fills: Vec<ScriptWrite>,
+) -> Result<AssignedAddresses> {
+    let script = input.script.expect("INSERT reflow has a script");
+    let provided = bald_layout_script_imports::provided(script, input.resolution);
+    let geometry = bald_layout_script_pass::prepare_replay(
+        input.arch,
+        script,
+        outputs,
+        input.script_plans,
+        placements,
+    )?;
+    let mut addresses = vec![None; outputs.len()];
+    let mut headers = input.headers_size;
+    let mut extra_headers = None;
+    let mut previous = None;
+    for _ in 0..16 {
+        let (mut segments, _) = bald_layout_segments::build_load_segments(
+            input.diagnostics,
+            outputs,
+            input.order,
+            input.magic,
+            input.rosegment,
+            input.section_start,
+            input.execute_only,
+            false,
+            !script.lld,
+        );
+        split_addresses(&mut segments, input.order, outputs, &addresses);
+        let (mut base, mut vaddr, mut off) = (
+            input.base,
+            if input.headerless {
+                input.base
+            } else {
+                input
+                    .base
+                    .checked_add(headers)
+                    .context("INSERT headers overflow the address space")?
+            },
+            if input.headerless {
+                align_up(headers, input.page)
+            } else {
+                headers
+            },
+        );
+        let (mut relro_start, mut relro_end) = (None, 0);
+        bald_layout_builtin_reuse::layout(
+            BuiltinLayout {
+                outsecs: outputs,
+                order: input.order,
+                segments: &mut segments,
+                section_start: input.section_start,
+                control: input.control,
+                magic: input.magic,
+                now: input.now,
+                script_addresses: Some(&addresses),
+                base: &mut base,
+                page: input.page,
+                relro_enabled: input.relro_enabled,
+                headerless: input.headerless,
+                separate: input.separate,
+                headers_apart: input.headers_apart,
+                ld_relro: input.ld_relro,
+                vaddr: &mut vaddr,
+                off: &mut off,
+                relro_start: &mut relro_start,
+                relro_end: &mut relro_end,
+            },
+            input.reuse,
+        )?;
+        let extras = match extra_headers {
+            Some(extras) => extras,
+            None => {
+                let initial = (input.headers_size - ehdr_size(input.arch)) / phdr_size(input.arch);
+                let extras = initial
+                    .checked_sub(segments.len() as u64)
+                    .context("INSERT LOAD count exceeds its initial header reservation")?;
+                extra_headers = Some(extras);
+                extras
+            }
+        };
+        let rules = SegmentRules {
+            separate_code: input.control.script_separate_code(input.arch),
+            lld: LldSegments::when(
+                script.lld,
+                input.rosegment,
+                input.relro_enabled.then_some(input.now),
+            ),
+            paging: Paging::of(
+                input.magic == bald_args_elf::Magic::NMagic,
+                input.magic == bald_args_elf::Magic::OMagic,
+            ),
+        };
+        let builtin_addresses: Vec<_> = outputs.iter().map(|output| output.addr).collect();
+        let settled = bald_layout_script_pass::symbols(
+            input.arch,
+            ScriptLayoutInputs {
+                sections: script,
+                early_defined: input.early_defined,
+                order: input.order,
+                script_dots: input.script_dots,
+                object_symbols: input.script_objsyms,
+                provided_symbols: &provided,
+                base,
+                page: input.page,
+                segments: rules,
+                headerless: input.headerless,
+                load_headers: !input.headerless,
+                always_made: &[],
+            },
+            outputs,
+            placements,
+            headers,
+            input.script_plans,
+            bald_layout_script_pass::SymbolReplay {
+                reuse: input.reuse,
+                defer_assertions: true,
+                geometry: Some(&geometry),
+            },
+        )?;
+        let regions: Vec<_> = settled
+            .regions
+            .iter()
+            .map(|region| Region {
+                name: region.name.clone(),
+                origin: region.origin,
+                length: region.length,
+                cursor: region.origin.saturating_add(region.used),
+            })
+            .collect();
+        let laid = bald_layout_script_segments::layout(
+            outputs,
+            input.order,
+            headers,
+            base,
+            bald_layout_script_segments::SegmentPolicy {
+                headerless: input.headerless,
+                page: input.page,
+                rules,
+                load_headers: !input.headerless,
+                script,
+                regions: &regions,
+                assigned_regions: &settled.assigned_regions,
+                relro_padding: None,
+            },
+        )?;
+        let phnum = extras + laid.segments.len() as u64;
+        bald_layout_segments::validate_elf_program_header_count(phnum)?;
+        let next_headers = ehdr_size(input.arch) + phnum * phdr_size(input.arch);
+        let next_addresses: Vec<_> = outputs
+            .iter()
+            .enumerate()
+            .map(|(index, section)| {
+                (addresses[index].is_some()
+                    || builtin_addresses[index] != section.addr
+                    || section
+                        .script_index()
+                        .is_some_and(|command| script.command_owns_address(command)))
+                .then_some(section.addr)
+            })
+            .collect();
+        let next_geometry: Vec<_> = outputs.iter().map(|s| (s.addr, s.lma, s.size)).collect();
+        if previous.as_ref() == Some(&next_geometry)
+            && next_headers == headers
+            && next_addresses == addresses
+        {
+            settled.check_assertions()?;
+            let InsertSymbols {
+                symbols: (symbols, symbol_sections),
+                replayed,
+                replayed_sections,
+                objects,
+                regions,
+                ..
+            } = settled;
+            data.retain(|site| !replayed_sections.contains(&site.section));
+            fills.retain(|fill| !replayed_sections.contains(&fill.out_sec));
+            data.extend(replayed.data);
+            fills.extend(replayed.fills);
+            let start = fills.len();
+            fills.extend(data_writes(
+                script,
+                outputs,
+                ScriptSymbols {
+                    values: &symbols,
+                    sections: &symbol_sections,
+                },
+                objects.as_ref().unwrap_or(input.script_objsyms),
+                &data,
+                (
+                    input.page,
+                    if input.headerless { 0 } else { headers },
+                    &replayed.empty,
+                ),
+            )?);
+            if input.arch.big_endian() {
+                for fill in &mut fills[start..] {
+                    fill.pattern.reverse();
+                }
+            }
+            let (relro_addr, relro_size) = match laid.relro {
+                Some(bounds) if input.relro_enabled => {
+                    (bounds.start, bounds.region_end - bounds.start)
+                }
+                _ => relro_start.map_or((0, 0), |start| {
+                    (start, align_up(relro_end, input.page) - start)
+                }),
+            };
+            let relro_offset = outputs
+                .iter()
+                .find(|s| {
+                    s.flags & bald_elf_types::SHF_ALLOC != 0
+                        && !s.is_nobits()
+                        && s.addr <= relro_addr
+                        && relro_addr < s.addr + s.size
+                })
+                .map_or(FileOffset::new(relro_addr.saturating_sub(base)), |s| {
+                    s.offset + (relro_addr - s.addr)
+                });
+            let mut off = laid.file_end;
+            bald_layout_unloaded::lay_out(outputs, input.order, &mut off);
+            if input
+                .script_plans
+                .first()
+                .is_some_and(|plan| plan.metadata_input_available())
+            {
+                bald_layout_bin_names::refresh_metadata_offsets(input.script_plans, outputs);
+            }
+            return Ok(AssignedAddresses {
+                headers_addr: (base != input.base).then_some(base),
+                adjusted_phnum: Some(phnum),
+                segments: laid.segments,
+                vaddr: laid.image_end,
+                file_data_end: off,
+                block_bases: replayed.bases,
+                script: PreparedScript {
+                    script_writes: fills,
+                    script_regions: regions,
+                    ..PreparedScript::default()
+                },
+                script_syms: symbols,
+                script_sym_sections: symbol_sections,
+                relro_addr,
+                relro_offset: relro_offset.get(),
+                relro_size,
+            });
+        }
+        previous = Some(next_geometry);
+        addresses = next_addresses;
+        headers = next_headers;
+    }
+    Err(bald_error::invalid_invocation(
+        "INSERT addresses and program headers do not settle",
+    ))
+}

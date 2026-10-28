@@ -11,6 +11,7 @@ use bald_input_origin::archive_member_is_excluded;
 use bald_input_parse::{parse_object, parse_relocatable_lto_object};
 use bald_input_storage::LinkStorage;
 use bald_input_types::RawInput;
+use bald_link_lto_plugin::runtime::ArchiveSelection;
 use bald_link_lto_plugin::{
     BackendShape, OutputKind, PluginOptions, PluginSetup, Plugins, finish_plugin, load_plugins,
     module_name,
@@ -75,19 +76,12 @@ pub struct RunOptions<'a> {
     pub symbols: SymbolOptions<'a>,
     pub libraries: LibraryOptions<'a>,
 }
-/// The archive members selected before the plugin runs, by kept input.
-struct ArchiveSelection {
-    live: Vec<bool>,
-    /// When each member is extracted (from 1), as `Place::extracted`.
-    extracted: Vec<u32>,
-}
-/// Drop only unreachable lazy IR archive members before the plugin handshake.
-/// Regular lazy members stay available for references introduced by codegen.
 fn select_archive_ir<'link>(
-    storage: &'link LinkStorage,
+    input_context: &InputContext<'link>,
     raw: Vec<RawInput<'link>>,
     roots: bald_resolve_extract::Roots<'_>,
     index_options: &[String],
+    plugin_path: Option<&str>,
     trace: &[String],
     trace_output: Option<&mut bald_elf_reports::symbol_trace::Deferred>,
 ) -> Result<(Vec<RawInput<'link>>, Option<ArchiveSelection>)> {
@@ -109,9 +103,12 @@ fn select_archive_ir<'link>(
         }
         return Ok((raw, None));
     }
-    let Some(selection) = bald_resolve_extract::select_raw(storage, &raw, roots)? else {
+    let Some(selected) =
+        bald_link_lto_plugin::runtime::select(input_context, &raw, roots, plugin_path)?
+    else {
         return Ok((raw, None));
     };
+    let selection = selected.selection;
     if !trace.is_empty() {
         let ir: Vec<_> = raw.iter().map(|u| matches!(u, RawInput::Lto(_))).collect();
         bald_elf_reports::symbol_trace::observe(
@@ -129,6 +126,7 @@ fn select_archive_ir<'link>(
     }
     let mut kept = Vec::with_capacity(raw.len());
     let mut kept_selection = ArchiveSelection {
+        runtime: selected.runtime,
         live: Vec::with_capacity(raw.len()),
         extracted: Vec::with_capacity(raw.len()),
     };
@@ -232,10 +230,8 @@ fn integrate_generated<'link>(
 }
 struct ClaimedInputs<'link, 'names> {
     kept: Vec<RawInput<'link>>,
-    /// The link-order position of each `kept` input.
     kept_positions: Vec<usize>,
     claimed: Vec<ClaimedFile<'link>>,
-    /// The first claimed file is an archive member.
     claimed_member: bool,
     excluded_symbols: ExcludedLtoSymbols,
     claimed_bytes: usize,
@@ -285,6 +281,12 @@ fn claim_inputs<'link: 'names, 'names>(
     let mut kept_positions = Vec::with_capacity(raw_count - lto_count);
     let mut native = NativeSymbols::default();
     native.lld = symbol_options.extraction.ld_lld;
+    native.references.extend(
+        selection
+            .iter()
+            .flat_map(|selection| &selection.runtime.names)
+            .map(|name| storage.retain(name.as_bytes().to_vec()).as_slice()),
+    );
     native.references.insert(symbol_options.entry);
     for name in symbol_options.init_fini.into_iter().flatten() {
         native.references.insert(name.as_bytes());
@@ -444,7 +446,6 @@ fn dso_references<'a>(dso: &bald_dynamic::SharedObject<'a>) -> impl Iterator<Ite
         .filter(|reference| reference.kind != DsoRefKind::Needed)
         .map(|reference| reference.name)
 }
-
 pub struct RunOutput<'link> {
     pub raw_inputs: Vec<RawInput<'link>>,
     pub plugin: Option<Plugins<'link>>,
@@ -452,7 +453,6 @@ pub struct RunOutput<'link> {
     pub lto_objects: GeneratedObjects,
     pub trace: bald_elf_reports::symbol_trace::Deferred,
 }
-
 impl<'link> RunOutput<'link> {
     /// The inputs as they were, with no plugin run.
     fn unchanged(
@@ -468,7 +468,6 @@ impl<'link> RunOutput<'link> {
         }
     }
 }
-
 /// Where the plugin's objects joined the inputs, for the extraction pass.
 #[derive(Default)]
 pub struct GeneratedObjects {
@@ -572,10 +571,11 @@ pub fn run<'link: 'options, 'options>(
     };
     let mut trace = bald_elf_reports::symbol_trace::Deferred::default();
     let (mut raw, selection) = select_archive_ir(
-        storage,
+        input_context,
         raw,
         options.symbols.extraction,
         options.plugin.arguments,
+        options.plugin.path,
         options.symbols.trace_symbols,
         opaque.then_some(&mut trace),
     )?;

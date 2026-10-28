@@ -1,21 +1,18 @@
 //! Where a re-placing patch puts each changed object's live sections, and
 //! what each of their symbols resolves to (`docs/elf-incremental.md`).
-
 mod resolve;
-
 use bald_elf_replace_eh::Selected;
 use bald_elf_replace_image::Image;
 use bald_elf_replace_object::Object;
 use bald_elf_replace_reloc::Target;
+use bald_elf_replace_spans::Spans;
 use bald_elf_types::{
     SHF_ALLOC, SHF_EXECINSTR, SHF_TLS, SHF_WRITE, SHT_GROUP, SHT_NOBITS, SHT_NOTE, STB_WEAK,
     STT_FUNC,
 };
 use rustc_hash::{FxHashMap, FxHashSet};
-
 /// `SHF_GNU_RETAIN`: kept by `--gc-sections` without a reference.
 const SHF_GNU_RETAIN: u64 = 0x20_0000;
-
 /// A name a changed object defines in the image now.
 #[derive(Clone, Copy, Debug)]
 pub struct Pinned {
@@ -26,7 +23,6 @@ pub struct Pinned {
     pub function: bool,
     pub size: u64,
 }
-
 /// Where a changed object is in the image now.
 #[derive(Default)]
 pub struct Old {
@@ -50,41 +46,14 @@ impl Old {
     }
 }
 
-/// Address ranges, for quick lookups.
-pub struct Spans(Vec<(u64, u64)>);
-
-impl Spans {
-    /// Nonempty half-open ranges (start, size).
-    pub fn new(ranges: impl IntoIterator<Item = (u64, u64)>) -> Self {
-        let mut spans: Vec<(u64, u64)> = (ranges.into_iter())
-            .filter(|&(_, size)| size != 0)
-            .map(|(start, size)| (start, start.saturating_add(size)))
-            .collect();
-        spans.sort_unstable();
-        let mut merged: Vec<(u64, u64)> = Vec::with_capacity(spans.len());
-        for (start, end) in spans {
-            match merged.last_mut() {
-                Some(last) if start <= last.1 => last.1 = last.1.max(end),
-                _ => merged.push((start, end)),
-            }
-        }
-        Self(merged)
-    }
-
-    /// The ranges a patch rewrites of `objects`; with `code`, only code.
-    pub fn replaced(objects: &[(&Object<'_>, &Old)], code: bool) -> Self {
-        Self::new(
-            (objects.iter())
-                .flat_map(|(_, old)| old.replaced())
-                .filter(|&&(_, _, executable)| executable || !code)
-                .map(|&(start, size, _)| (start, size)),
-        )
-    }
-
-    pub fn contains(&self, address: u64) -> bool {
-        let after = self.0.partition_point(|&(start, _)| start <= address);
-        after > 0 && address < self.0[after - 1].1
-    }
+/// The ranges a patch rewrites of `objects`; with `code`, only code.
+pub fn replaced(objects: &[(&Object<'_>, &Old)], code: bool) -> Spans {
+    Spans::new(
+        (objects.iter())
+            .flat_map(|(_, old)| old.replaced())
+            .filter(|&&(_, _, executable)| executable || !code)
+            .map(|&(start, size, _)| (start, size)),
+    )
 }
 
 /// The unused part of a patch segment.

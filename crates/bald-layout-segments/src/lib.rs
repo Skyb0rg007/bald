@@ -670,15 +670,11 @@ pub fn note_groups_for(
             Some(last)
                 if last.1 + 1 == pos
                     && outsecs[order[last.1].index()].align == osec.align
-                    && outsecs[order[last.1]]
-                        .lma
-                        .get()
-                        .checked_add(outsecs[order[last.1]].size)
-                        == Some(osec.lma.get())
-                    && outsecs[order[last.1]]
-                        .addr
-                        .checked_add(outsecs[order[last.1]].size)
-                        == Some(osec.addr)
+                    && (script.is_none()
+                        || (outsecs[order[last.1]].lma.get()
+                            .checked_add(outsecs[order[last.1]].size) == Some(osec.lma.get())
+                            && outsecs[order[last.1]].addr
+                                .checked_add(outsecs[order[last.1]].size) == Some(osec.addr)))
                     && !script.is_some_and(|sc| {
                         bald_layout_script_types::output_description(sc, osec)
                             .is_some_and(|o| o.at.is_some())

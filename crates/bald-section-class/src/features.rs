@@ -70,6 +70,13 @@ impl SectionFeatures {
         self.0 & ORDERED_RELOCATIONS != 0
     }
 
+    pub fn with_just_symbols(mut self) -> Self {
+        self.0 |= 1 << 14;
+        self
+    }
+    pub fn just_symbols(self) -> bool {
+        self.0 & (1 << 14) != 0
+    }
     pub fn with_large_common(mut self, present: bool) -> Self {
         self.0 |= u16::from(present) << 13;
         self
@@ -420,14 +427,18 @@ mod flag_independence {
     fn common_ordering_and_atexit_facts_are_independent() {
         let mut header: Shdr = bytemuck::Zeroable::zeroed();
         header.sh_flags = SHF_ALLOC;
-        for mask in 0..8 {
+        for mask in 0..16 {
             let mut names = NameFacts::default();
             if mask & 1 != 0 {
                 names.observe(&header, b"__libc_atexit\0");
             }
             let mut features = SectionFeatures::default().with_large_common(mask & 2 != 0);
             features.note_ordered_relocations(mask & 4 != 0);
+            if mask & 8 != 0 {
+                features = features.with_just_symbols();
+            }
             features.finish_names(names);
+            assert_eq!(features.just_symbols(), mask & 8 != 0, "mask={mask}");
             assert_eq!(features.has_libc_atexit(), mask & 1 != 0, "mask={mask}");
             assert_eq!(features.has_large_common(), mask & 2 != 0, "mask={mask}");
             assert_eq!(

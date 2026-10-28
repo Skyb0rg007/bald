@@ -257,6 +257,7 @@ fn inject_explicit_definitions<'link>(
             errors,
         );
         bald_resolve_defsym::force_names(arena, shards, globals, name_hash_keys, inputs.undefined);
+
         let mut taken = FxHashSet::default();
         for &(name, provide, _hidden) in inputs.script_symbols {
             if provide {
@@ -838,7 +839,6 @@ pub fn resolve_finish<'link>(
             &mut errors,
         );
     }
-
     let UndefinedClassification {
         mut start_stop_defined,
         strong_dynamic_references,
@@ -889,7 +889,6 @@ pub fn resolve_finish<'link>(
             &mut errors,
         );
     }
-
     if !errors.is_empty() {
         // Shards resolve in parallel, so duplicate-symbol diagnostics can be
         // produced in any order; sort for a stable, reproducible message.

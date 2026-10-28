@@ -665,3 +665,95 @@ fn an_identical_weak_copy_is_re_placed() {
     let (_, log) = link(&t, &inputs, false);
     assert_runs_like_fresh(&t, &inputs, &log, "replace");
 }
+
+/// An edit drops an object's copy of an inline function that an earlier
+/// object's copy beat, and a selected archive member has too: the copy was
+/// a definition, not what selected the member, so the edit is re-placed.
+#[test]
+fn a_dropped_comdat_copy_is_no_lost_archive_demand() {
+    if !elf_x86_64_host() {
+        return;
+    }
+    let mut t = TestDir::new();
+    let main = t.obj("main.c", MAIN, FLAGS);
+    let cxx = |t: &TestDir, name: &str, source: &str| {
+        let src = t.path(name);
+        std::fs::write(&src, source).unwrap();
+        let object = src.with_extension("o");
+        let mut command = Command::new("c++");
+        command
+            .args(FLAGS)
+            .args(["-fno-exceptions", "-fno-rtti", "-c", "-o"]);
+        output_ok(command.arg(&object).arg(&src), "compile C++");
+        object
+    };
+    let twice = "inline int twice(int x) { return 2 * x + 1; }\n";
+    let copy =
+        |name: &str| format!("{twice}extern \"C\" int {name}(int x) {{ return twice(x); }}\n");
+    let first = cxx(&t, "first.cc", &copy("first"));
+    let member = cxx(&t, "h.cc", &copy("helped"));
+    let archive = t.path("libh.a");
+    output_ok(
+        Command::new("ar").arg("rcs").arg(&archive).arg(member),
+        "pack the archive",
+    );
+    let lib = |value: &str| {
+        format!(
+            "{twice}extern \"C\" int helped(int), first(int);\n\
+             extern \"C\" int value(int x) {{ {value} }}\n\
+             extern \"C\" const char *greet(void) {{ return \"hi\"; }}\n"
+        )
+    };
+    let lib_object = cxx(
+        &t,
+        "lib.cc",
+        &lib("return first(x) + helped(x) + twice(x);"),
+    );
+    let inputs = [main, first, lib_object, archive];
+    assert_eq!(route(&link(&t, &inputs, false).1), "full");
+    cxx(
+        &t,
+        "lib.cc",
+        &lib("static int calls = 1; calls += x; return first(x) + helped(calls);"),
+    );
+    let (_, log) = link(&t, &inputs, false);
+    assert_runs_like_fresh(&t, &inputs, &log, "replace");
+}
+
+/// An edit stops calling one of an archive member's functions but still
+/// calls another: a full link selects the member still, so the edit is
+/// re-placed.
+#[test]
+fn a_member_still_demanded_stays_selected() {
+    if !elf_x86_64_host() {
+        return;
+    }
+    let mut t = TestDir::new();
+    let main = t.obj("main.c", MAIN, FLAGS);
+    let member = t.obj(
+        "m.c",
+        "int first(int x) { return x + 11; }\nint second(int x) { return x * 13; }\n",
+        FLAGS,
+    );
+    let archive = t.path("libm1.a");
+    output_ok(
+        Command::new("ar").arg("rcs").arg(&archive).arg(member),
+        "pack the archive",
+    );
+    let lib = |body: &str| {
+        format!(
+            "int first(int), second(int);\nint value(int x) {{ {body} }}\n\
+             const char *greet(void) {{ return \"hi\"; }}\n"
+        )
+    };
+    t.obj("lib.c", &lib("return first(x) + second(x);"), FLAGS);
+    let inputs = [main, t.path("lib.o"), archive];
+    assert_eq!(route(&link(&t, &inputs, false).1), "full");
+    t.obj(
+        "lib.c",
+        &lib("static int calls = 1; calls += x; return second(calls);"),
+        FLAGS,
+    );
+    let (_, log) = link(&t, &inputs, false);
+    assert_runs_like_fresh(&t, &inputs, &log, "replace");
+}

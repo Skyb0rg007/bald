@@ -13,12 +13,29 @@ use bald_resolve_types::{
 /// A definition borrowed from a `--just-symbols` ELF symbol table.
 #[derive(Debug, PartialEq, Eq)]
 pub struct JustSymbol {
+    pub binding: u8,
+    pub common: bool,
     pub name: Vec<u8>,
     pub value: u64,
     pub size: u64,
     pub sym_type: u8,
     pub visibility: u8,
     pub absolute: bool,
+}
+
+impl JustSymbol {
+    pub fn version_node() -> Self {
+        Self {
+            binding: bald_elf_types::STB_GLOBAL,
+            common: false,
+            name: Vec::new(),
+            value: 0,
+            size: 0,
+            sym_type: bald_elf_types::STT_OBJECT,
+            visibility: 0,
+            absolute: true,
+        }
+    }
 }
 
 /// The `--defsym alias=target` pairs, whether the link is `-r`, and
@@ -300,14 +317,7 @@ pub fn version_nodes<'link>(
         let name = arena.aligned_copy(name.as_slice());
         let index = intern_extra(shards, globals, keys, name);
         let global = &mut globals[index.index()];
-        let borrowed = JustSymbol {
-            name: Vec::new(),
-            value: 0,
-            absolute: true,
-            size: 0,
-            sym_type: bald_elf_types::STT_OBJECT,
-            visibility: 0,
-        };
+        let borrowed = JustSymbol::version_node();
         if let Some(error) = bind_just_symbol(global, &borrowed, files, true) {
             errors.push(error.replace("a --just-symbols file", "the version script"));
         } else if let Definition::Absolute { version_name, .. } = &mut global.def {

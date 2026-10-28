@@ -414,6 +414,7 @@ pub struct LinkingArgs {
     /// `--just-symbols=FILE` (also `-R FILE`): take the symbols of another
     /// program as absolute addresses, without linking any of its content.
     pub just_symbols: Vec<String>,
+    pub just_symbol_positions: Vec<usize>,
     /// `--allow-shlib-undefined`: do not check that the shared libraries on
     /// the line can bind their own references. ld's default is to check for
     /// an executable and to skip it for a shared library, and so is this.
@@ -975,8 +976,7 @@ pub struct ZFlags {
     pub call_nop: CallNop,
     /// `-z report-relative-reloc`: list each R_*_RELATIVE record (x86).
     pub report_relative: bool,
-    /// `-z noreloc-overflow`: an x86-64 R_X86_64_32 a position-independent
-    /// output cannot resolve becomes R_X86_64_RELATIVE, as GNU ld makes it.
+    /// `-z noreloc-overflow`: unresolved PIC R_X86_64_32 becomes RELATIVE.
     pub no_reloc_overflow: bool,
     /// lld's `-z rela` (true) or `-z rel` (false): the dynamic relocation
     /// format asked for, accepted where it is the target's own.

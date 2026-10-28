@@ -316,6 +316,7 @@ pub struct ElfLinkState {
     /// them to be reported, which a shared output then does too.
     pub report_shlib_undefined: bool,
     pub just_symbols: Vec<String>,
+    pub just_symbol_positions: Vec<usize>,
     pub z: ZOptions,
     pub print_gc_sections: bool,
     pub print_gc_sections_file: Option<std::path::PathBuf>,
@@ -669,8 +670,7 @@ impl ParseState<'_> {
         if self.common.lld && raw.is_some_and(|format| format != RawFormat::Binary) {
             anyhow::bail!("unknown output format");
         }
-        // GNU's --oformat replaces the script's format. LLD's --oformat=elf*
-        // only leaves oFormatBinary unset, which a script's binary still sets.
+        // GNU --oformat replaces the script; LLD's ELF spelling leaves script binary active.
         if !self.optimization.oformat_explicit
             || self.common.lld && self.optimization.oformat.is_none() && raw.is_some()
         {
@@ -705,7 +705,6 @@ pub struct OptimizationState {
     pub relax_gp: bool,
     /// Explicit `--[no-]branch-to-branch`; unset follows lld: on at `-O2`.
     pub branch_to_branch: Option<bool>,
-    /// The final -O level, recorded through macho.optimize for every spelling.
     pub opt_level: Option<u8>,
     pub optimize_bb_jumps: bool,
     pub fix_cortex_a53_843419: bool,
@@ -827,6 +826,7 @@ impl Default for ElfLinkState {
             allow_shlib_undefined: false,
             report_shlib_undefined: false,
             just_symbols: Vec::new(),
+            just_symbol_positions: Vec::new(),
             z: ZOptions::default(),
             print_gc_sections: false,
             print_gc_sections_file: None,

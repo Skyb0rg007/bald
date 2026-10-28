@@ -5,6 +5,7 @@ use anyhow::{Result, ensure};
 use rustc_hash::FxHashMap;
 
 pub mod redirect;
+pub mod summary;
 
 const IMAGE_SYM_CLASS_EXTERNAL: u8 = 2;
 
