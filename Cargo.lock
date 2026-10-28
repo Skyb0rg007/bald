@@ -10366,6 +10366,7 @@ dependencies = [
  "bald-pe-incr-place",
  "bald-pe-incr-refs",
  "bald-pe-incr-state",
+ "bald-pe-incr-tables",
  "bald-pe-write-plan",
  "bald-pe-write-reloc",
  "bald-pe-write-types",

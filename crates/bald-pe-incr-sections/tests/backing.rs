@@ -7,6 +7,7 @@ use bald_pe_incr_tables::headers::{Headers, SectionHeader};
 fn initialized_growth_does_not_materialize_a_two_gigabyte_virtual_tail() {
     let mut base = vec![0; 1024];
     base[512..].fill(0x5a);
+    base[72..76].copy_from_slice(&512u32.to_le_bytes());
     let mut image = Image::new(&base);
     let mut output = OutputState {
         name: b".data".to_vec(),
@@ -45,6 +46,7 @@ fn initialized_growth_does_not_materialize_a_two_gigabyte_virtual_tail() {
     assert_eq!(updated.sections[0].virtual_size, 0x80000000);
     assert_eq!(output.rva, 4096);
     assert_eq!(image.len(), 1024 + (64 << 10));
+    assert_eq!(image.read_u32(72), Some(64 << 10));
     assert!(image.read(1024, 512).unwrap().iter().all(|&b| b == 0x5a));
     assert!(image.read(1536, 512).unwrap().iter().all(|&b| b == 0));
     assert!(ensure(&mut output, &updated, 0, 0x80000001, true, &mut image).is_err());

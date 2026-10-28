@@ -82,8 +82,12 @@ pub fn aggregate(state: &State, headers: &Headers, image: &mut Image<'_>) -> Res
         } else {
             1
         };
-        let size = u64::from(header.virtual_size)
-            .next_multiple_of(u64::from(headers.file_alignment.max(1)));
+        let size = if chars & IMAGE_SCN_CNT_UNINITIALIZED_DATA != 0 {
+            u64::from(header.virtual_size)
+                .next_multiple_of(u64::from(headers.file_alignment.max(1)))
+        } else {
+            u64::from(header.raw_size)
+        };
         sizes[index] = sizes[index]
             .checked_add(
                 u32::try_from(size).map_err(|_| "ordered aggregate size exceeds PE limits")?,

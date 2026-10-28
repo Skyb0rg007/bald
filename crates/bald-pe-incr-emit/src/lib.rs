@@ -308,10 +308,38 @@ fn relocate(
     Ok(bytes)
 }
 
+/// The file-owned intersection of a virtual section range.
+fn backed(
+    output: &bald_pe_incr_model::OutputState,
+    headers: &bald_pe_incr_tables::headers::Headers,
+    offset: u64,
+    len: u64,
+) -> Result<(usize, usize), String> {
+    let header = headers
+        .sections
+        .iter()
+        .find(|h| u64::from(h.rva) == output.rva)
+        .ok_or("zero fill has no output header")?;
+    if output.file_off != u64::from(header.raw_offset) {
+        return Err("zero fill has foreign file backing".into());
+    }
+    let len = len.min(u64::from(header.raw_size).saturating_sub(offset));
+    let at = output
+        .file_off
+        .checked_add(offset.min(u64::from(header.raw_size)))
+        .and_then(|n| usize::try_from(n).ok())
+        .ok_or("zero fill file coordinate overflows")?;
+    Ok((
+        at,
+        usize::try_from(len).map_err(|_| "zero fill length exceeds usize")?,
+    ))
+}
+
 /// Fill the slots the re-placed object freed: traps in code, zeros in data.
 pub fn clear(
     state: &State,
     layout: &Layout,
+    headers: &bald_pe_incr_tables::headers::Headers,
     image: &mut bald_pe_incr_image::image::Image<'_>,
 ) -> Result<(), String> {
     for &(out, off, capacity, code) in &layout.freed {
@@ -320,11 +348,15 @@ pub fn clear(
             && o.chars & bald_coff_types::IMAGE_SCN_CNT_UNINITIALIZED_DATA == 0
             && capacity > 0
         {
-            let at = (o.file_off + off) as usize;
-            if code && state.arm64() {
-                image.fill_word(at, capacity as usize, 0xd420_0020u32.to_le_bytes())?;
+            let (at, capacity) = if o.size > o.reserve.1 {
+                backed(o, headers, off, capacity)?
             } else {
-                image.fill(at, capacity as usize, if code { state.trap() } else { 0 })?;
+                ((o.file_off + off) as usize, capacity as usize)
+            };
+            if code && state.arm64() {
+                image.fill_word(at, capacity, 0xd420_0020u32.to_le_bytes())?;
+            } else {
+                image.fill(at, capacity, if code { state.trap() } else { 0 })?;
             }
         }
     }
@@ -335,7 +367,7 @@ pub fn clear(
 /// and return what it adds to the image's tables.
 pub fn emit(
     state: &State,
-    numbers: &[u16],
+    (numbers, headers): (&[u16], &bald_pe_incr_tables::headers::Headers),
     object: &CoffObject<'_>,
     layout: &Layout,
     layouts: &[Layout],
@@ -348,6 +380,17 @@ pub fn emit(
             & bald_coff_types::IMAGE_SCN_CNT_UNINITIALIZED_DATA
             != 0
         {
+            if o.file_off != 0 {
+                let size = u64::from(
+                    object.sections[p.section]
+                        .size_of_raw_data
+                        .max(object.sections[p.section].virtual_size),
+                );
+                let (at, len) = backed(o, headers, p.off, size)?;
+                if len != 0 {
+                    image.fill(at, len, 0)?;
+                }
+            }
             continue;
         }
         let mut bytes = relocate(

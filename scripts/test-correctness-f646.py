@@ -4,6 +4,8 @@ import json
 import os
 from pathlib import Path
 import resource
+import re
+import uuid
 import struct
 import subprocess
 import sys
@@ -24,11 +26,15 @@ class Pe:
         pe=struct.unpack_from('<I',self.data,60)[0];optional=pe+24
         self.base=struct.unpack_from('<Q',self.data,optional+24)[0]
         self.image_size=struct.unpack_from('<I',self.data,optional+56)[0]
+        self.aggregates=struct.unpack_from('<III',self.data,optional+4)
+        self.file_alignment=struct.unpack_from('<I',self.data,optional+36)[0]
+        self.characteristics={}
         self.sections={}
         at=optional+struct.unpack_from('<H',self.data,pe+20)[0]
         for index in range(struct.unpack_from('<H',self.data,pe+6)[0]):
             row=at+40*index;name=self.data[row:row+8].rstrip(b'\0').decode()
             self.sections[name]=struct.unpack_from('<IIII',self.data,row+8)
+            self.characteristics[name]=struct.unpack_from('<I',self.data,row+36)[0]
     def raw(self,name):
         size,rva,raw,at=self.sections[name]
         return self.data[at:at+raw]
@@ -133,6 +139,27 @@ big: .zero {size}
             self.assertIsNone(record['fault'],record)
             self.assertEqual(record['exit_code'],7)
 
+    def test_native_code_bss_move_zeroes_new_prefix_storage(self):
+        for step,size in enumerate([4096,8192]):
+            source=self.source(size,value=31+step).replace('big+'+str(size-8),'big+4088')
+            obj=self.obj('moving-code-bss',source,'x86_64-windows-msvc')
+            path,log=self.link_pe(obj,flags=['/incremental','/merge:.bss=.text'],cache=True,output='moving-code.exe')
+            self.inspect(path,4096,31+step)
+            if step:self.assertIn('patch-link:',log)
+            result=self.checked(['uv','run','--script',Path(__file__).with_name('pe-emulate.py').resolve(),path,'--json'])
+            record=json.loads(result)
+            self.assertIsNone(record['fault'],record)
+            self.assertEqual(record['exit_code'],31+step)
+
+    def test_ordered_callback_patch_totals_use_compact_raw_extent(self):
+        for step,count in enumerate([1,2]):
+            source=self.source(0x80000000)+'.text\ncallback: ret\n.section .CRT$XCU,"dr"\n'+'.quad callback\n'*count
+            obj=self.obj('callbacks',source,'x86_64-windows-msvc')
+            path,log=self.link_pe(obj,flags=['/incremental'],cache=True,output='callbacks.exe')
+            image=self.inspect(path,0x80000000)
+            if step:self.assertIn('patch-link:',log)
+            self.assert_aggregates(image)
+
     def test_first_initialized_patch_uses_prefix_capacity_before_large_bss(self):
         # With no original initialized .data, default BSS merging still needs
         # free capacity before that BSS for a future initialized contribution.
@@ -150,12 +177,48 @@ big: .zero {size}
                 self.assertEqual(struct.unpack_from('<Q',image.raw('.data'))[0],21+step)
                 self.assertLess(image.sections['.data'][2],64<<20)
 
+    def assert_aggregates(self,image):
+        sizes=[0,0,0]
+        for name,(virtual,_,raw,_) in image.sections.items():
+            chars=image.characteristics[name]
+            index=0 if chars&0x20 else 2 if chars&0x80 else 1
+            sizes[index]+=((virtual+image.file_alignment-1)//image.file_alignment)*image.file_alignment if chars&0x80 else raw
+        self.assertEqual(tuple(sizes),image.aggregates)
+
+    def test_native_bss_move_with_pdb_retains_matching_physical_geometry_and_guid(self):
+        pdb=self.root/'virtual.pdb';guids=[]
+        for step,size in enumerate([4096,4096,8192,12288]):
+            if step!=1:
+                source=self.source(size,value=19+step).replace('big+'+str(size-8),'big+4088')
+                obj=self.obj('pdb-edit',source,'x86_64-windows-msvc')
+            path,log=self.link_pe(obj,flags=['/incremental','/debug:full','/pdb:'+str(pdb)],cache=True,output='pdb.exe')
+            image=self.inspect(path,4096,19 if step==1 else 19+step)
+            self.assert_aggregates(image)
+            if step==1:self.assertIn('null-link:',log)
+            if step>=2:self.assertIn('patch-link:',log)
+            record=image.data.index(b'RSDS')
+            guid=image.data[record+4:record+20]
+            dump=self.checked(['llvm-pdbutil','dump','--summary','--section-headers',pdb]).decode()
+            match=re.search(r'GUID:\s*({[0-9A-Fa-f-]+})',dump)
+            self.assertIsNotNone(match,dump)
+            self.assertEqual(uuid.UUID(match[1]).bytes_le,guid)
+            guids.append(guid)
+            # The PDB's section-header stream must contain the exact physical
+            # section headers, including compact raw extents and virtual BSS.
+            pe=struct.unpack_from('<I',image.data,60)[0]
+            first=pe+24+struct.unpack_from('<H',image.data,pe+20)[0]
+            headers=image.data[first:first+40*len(image.sections)]
+            self.assertIn(headers,pdb.read_bytes())
+        self.assertEqual(guids[0],guids[1])
+        self.assertNotEqual(guids[1],guids[2])
+
     def test_incremental_null_edit_and_bss_growth_keep_compact_physical_storage(self):
         for size in [4096,0x80000000]:
             for step,(value,common) in enumerate([(7,32),(7,32),(11,32),(13,256)]):
                 if step!=1:obj=self.obj('edit',self.source(size,value,common),'x86_64-windows-msvc')
                 path,log=self.link_pe(obj,flags=['/incremental'],cache=True,output=f'incremental-{size}.exe')
                 image=self.inspect(path,size,value)
+                self.assert_aggregates(image)
                 self.assertLess(image.sections['.data'][2],image.sections['.data'][0])
                 if step==1:self.assertIn('null-link:',log)
                 if step==2:self.assertIn('patch-link:',log)

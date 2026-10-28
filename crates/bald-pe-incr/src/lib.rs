@@ -662,18 +662,23 @@ fn finish(
         image.base(),
         state.guard.is_some(),
     )?;
-    // Each output section's 1-based header number, for SECTION relocations.
     let numbers = bald_pe_incr_pdb::section_numbers(&state, headers);
     phase("pe-replace-place");
     let mut code = bald_pe_incr_refs::CodeReferences::default();
     let mut pdata = Vec::new();
-    // Clear every freed slot before writing any: one object's data may take
-    // another's.
+    // Clear all freed slots before writing: other objects may claim them.
     for layout in &layouts {
-        emit::clear(&state, layout, &mut image)?;
+        emit::clear(&state, layout, headers, &mut image)?;
     }
     for ((index, object), layout) in objects.iter().zip(&layouts) {
-        let emitted = emit::emit(&state, &numbers, object, layout, &layouts, &mut image)?;
+        let emitted = emit::emit(
+            &state,
+            (&numbers, headers),
+            object,
+            layout,
+            &layouts,
+            &mut image,
+        )?;
         // Refresh only changed flags; unchanged data dependencies must not
         // force another sort of the image's code-address proofs.
         match state.code.data_objects.binary_search(&(*index as u64)) {
