@@ -9,6 +9,8 @@ edition.workspace = true
 
 [dependencies]
 bald-layout-script-phdr-members = { path = "../bald-layout-script-phdr-members" }
+bald-input-types = { path = "../bald-input-types" }
+bald-arm-exidx = { path = "../bald-arm-exidx" }
 bald-script-symbol-types = { path = "../bald-script-symbol-types" }
 bald-layout-script-defaults = { path = "../bald-layout-script-defaults" }
 bald-layout-script-phdr = { path = "../bald-layout-script-phdr" }

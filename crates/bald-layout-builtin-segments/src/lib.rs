@@ -744,3 +744,18 @@ pub fn has_ld_relro(outsecs: &[OutputSection], now: bool) -> bool {
                 ))
     })
 }
+
+/// Whether a mapped nonempty output contributes to the default RELRO range.
+pub fn has_relro(
+    outsecs: &[OutputSection],
+    order: &[OutputSectionId],
+    now: bool,
+    lld: bool,
+) -> bool {
+    order.iter().any(|&id| {
+        let section = &outsecs[id];
+        section.flags & bald_elf_types::SHF_ALLOC != 0
+            && section.size > 0
+            && in_relro_for(section, now, lld)
+    })
+}

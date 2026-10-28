@@ -66,6 +66,7 @@ pub fn symbols(
     elf32: bool,
 ) -> bald_output_rel_metadata::SymbolOptions {
     bald_output_rel_metadata::SymbolOptions {
+        gc_sections: args.elf.layout.gc_sections,
         constructor_bounds: args.elf.linking.relocatable_constructors.then_some(
             args.elf
                 .linking

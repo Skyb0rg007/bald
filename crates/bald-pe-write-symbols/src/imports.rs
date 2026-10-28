@@ -24,13 +24,14 @@ pub struct ImportPlan<'a> {
 pub fn plan<'a>(
     objects: &'a [CoffObject<'a>],
     // The short imports available, and the DLLs `/DELAYLOAD` names.
-    (imports, delay_load, machine, safe_seh, guard_cf, duplicate_imports): (
+    (imports, delay_load, machine, safe_seh, guard_cf, duplicate_imports, gc): (
         &[ShortImport],
         &[String],
         u16,
         bool,
         bool,
         Option<bool>,
+        bool,
     ),
     sections: &mut SectionPlan<'a>,
     defined: &bald_pe_names::names::NameMap<'a, ()>,
@@ -59,7 +60,7 @@ pub fn plan<'a>(
         thunk_seen: &mut thunk_seen,
     };
 
-    select_relocation_imports(objects, &sections.placements, &mut selection)?;
+    select_relocation_imports(objects, &sections.placements, gc, &mut selection)?;
     for object in objects.iter().filter(|_| safe_seh || guard_cf) {
         for section in 0..object.sections.len() {
             if (safe_seh && object.section_name_at(section) == b".sxdata")
@@ -69,7 +70,6 @@ pub fn plan<'a>(
                     .section_data(&object.sections[section])
                     .as_chunks::<4>()
                     .0
-                    .iter()
                 {
                     let index = u32::from_le_bytes(*word) as usize;
                     let symbol = object
@@ -152,6 +152,7 @@ pub fn plan<'a>(
 fn select_relocation_imports(
     objects: &[CoffObject<'_>],
     placements: &[Vec<Placement>],
+    gc: bool,
     selection: &mut ImportSelection<'_>,
 ) -> Result<()> {
     let defined = selection.defined;
@@ -163,6 +164,18 @@ fn select_relocation_imports(
             // first use; most relocations repeat an already named import.
             let mut names = Vec::new();
             let mut seen = FxHashSet::default();
+            if !gc {
+                for symbol in &object.symbols {
+                    let name = object.symbol_name(symbol);
+                    if symbol.section_number == IMAGE_SYM_UNDEFINED
+                        && seen.insert(name)
+                        && !defined.contains_key(name)
+                    {
+                        names.push(name);
+                    }
+                }
+                return Ok(names);
+            }
             for (section_index, _) in object.sections.iter().enumerate() {
                 if placements[object_index][section_index].dropped {
                     continue;

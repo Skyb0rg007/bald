@@ -1,6 +1,4 @@
-//! riscv64 linker relaxation.
-//!
-//! Relaxation removes now-unnecessary instruction bytes once addresses are
+//! riscv64 linker relaxation. Relaxation removes now-unnecessary instruction bytes once addresses are
 //! known: an `auipc+jalr` call collapses to a single `jal` when the target is
 //! within ±1 MB, and `R_RISCV_ALIGN` padding shrinks to the minimum the
 //! (now closer) alignment boundary needs. Only relocations the assembler
@@ -17,9 +15,6 @@
 //! an address.
 //!
 use anyhow::{Result, anyhow};
-use bald_reloc_records::Relocations;
-use rayon::prelude::*;
-
 use bald_elf_abi::{Rela, Sym};
 use bald_elf_types::{
     R_RISCV_ALIGN, R_RISCV_CALL, R_RISCV_CALL_PLT, R_RISCV_HI20, R_RISCV_LO12_I, R_RISCV_LO12_S,
@@ -33,11 +28,12 @@ use bald_layout_placement::{DROPPED, Deletions, EH_FRAME_SEC, MERGE_SEC, Placeme
 use bald_layout_relax_drift::{Drift, reaches};
 use bald_layout_types::Layout;
 use bald_ragged_table::dense::DenseRange;
+use bald_reloc_records::Relocations;
 use bald_resolve_types::{Definition, Resolution};
 use bald_riscv_encoding::{is_pcrel_hi20, padding_alignment};
+use rayon::prelude::*;
 use rustc_hash::FxHashMap;
 use std::collections::hash_map::Entry;
-
 /// Is `relas[i]` immediately followed by an `R_RISCV_RELAX` at the same
 /// offset — i.e. did the assembler bless this relocation as relaxable?
 fn relaxable(relas: &Relocations<'_>, i: usize) -> bool {
@@ -45,12 +41,10 @@ fn relaxable(relas: &Relocations<'_>, i: usize) -> bool {
         .get(i + 1)
         .is_some_and(|n| n.rtype() == R_RISCV_RELAX && n.r_offset == relas.at(i).r_offset)
 }
-
 #[cold]
 fn padding_error(name: &str, offset: u64, reason: &str) -> anyhow::Error {
     anyhow!("{name}: R_RISCV_ALIGN at {offset:#x} has {reason} padding")
 }
-
 fn pcrel_low_label(
     rela: &Rela,
     (symbols, extended): (&[Sym], &[u32]),
@@ -74,7 +68,6 @@ fn pcrel_low_label(
         })
         .map(|label| label.st_value)
 }
-
 #[inline]
 fn absolute_or_tls(kind: u32) -> bool {
     matches!(
@@ -88,7 +81,6 @@ fn absolute_or_tls(kind: u32) -> bool {
             | R_RISCV_TPREL_LO12_S
     )
 }
-
 /// Section-local lookup for PC-relative gp relaxation. A low part names a
 /// label at its high instruction, rather than the high part's target symbol.
 /// Build this lazily: most sections have no gp-reachable PC-relative pairs.
@@ -99,20 +91,17 @@ struct PcRelPairs {
     lows: LabelIndex<u32>,
     extras: FxHashMap<u64, Vec<u32>>,
 }
-
 enum LabelIndex<T> {
     // Instructions can start on either halfword. Odd labels must not alias
     // a different valid key when offsets are normalized to halfwords.
     Dense(DenseRange<T>),
     Sparse(FxHashMap<u64, T>),
 }
-
 impl<T> Default for LabelIndex<T> {
     fn default() -> Self {
         Self::Sparse(FxHashMap::default())
     }
 }
-
 impl<T: Copy> LabelIndex<T> {
     fn with_bounds(first: u64, last: u64, aligned: bool, count: usize) -> Self {
         // Bound direct storage by membership, even for arbitrary input offsets.
@@ -129,7 +118,6 @@ impl<T: Copy> LabelIndex<T> {
                 Self::Dense,
             )
     }
-
     fn insert_first(&mut self, offset: u64, low: T) -> bool {
         match self {
             Self::Dense(entries) => {
@@ -150,7 +138,6 @@ impl<T: Copy> LabelIndex<T> {
             },
         }
     }
-
     #[inline]
     fn get(&self, offset: u64) -> Option<T> {
         match self {
@@ -266,9 +253,9 @@ const TP_REG: u8 = 4;
 /// Is a thread-local within the 2 KB an access off `tp` can reach? Unlike
 /// the gp window this needs no margin: a variable's offset inside the TLS
 /// block does not move when text shrinks.
-fn tp_reachable(values: &[SymbolValue], tp_addr: u64, sym: u32, addend: i64) -> bool {
+fn tp_reachable(values: &[SymbolValue], flags: &[u8], tp_addr: u64, sym: u32, addend: i64) -> bool {
     let i = sym as usize;
-    let Some(value) = values.get(i).and_then(|value| value.get()) else {
+    let Some(value) = values.get(i).and_then(|value| value.get(*flags.get(i)?)) else {
         return false;
     };
     let tprel = (value as i64)
@@ -373,10 +360,10 @@ impl GpWindow {
 
     /// Is `values[sym] + addend` within reach of `gp` — the whole symbol,
     /// not just its first byte, and with its section's margin held back?
-    fn reaches(&self, obj: &FileRef, values: &[SymbolValue], sym: u32, addend: i64) -> bool {
+    fn reaches(&self, obj: &FileRef, values: &[SymbolValue], flags: &[u8], sym: u32, addend: i64) -> bool {
         let Some(gp) = self.gp else { return false };
         let i = sym as usize;
-        let Some(addr) = values.get(i).and_then(|value| value.get()) else {
+        let Some(addr) = values.get(i).and_then(|value| value.get(*flags.get(i)?)) else {
             return false;
         };
         let Some(&(_, _, margin)) = self
@@ -400,6 +387,7 @@ pub struct RelaxLayout<'a, 'link> {
     outsecs: &'a [OutputSection],
     placements: &'a [&'link mut [Placement]],
     values: &'a [&'link [SymbolValue]],
+    symbol_flags: &'a [&'link [u8]],
     /// Off: plan only the mandatory `R_RISCV_ALIGN` deletions.
     relax: bool,
     gp_addr: Option<u64>,
@@ -463,6 +451,7 @@ pub fn plan_layout<'link>(
         outsecs: &layout.sections.outsecs,
         placements: &layout.sections.placements,
         values: &layout.symbols.values,
+            symbol_flags: &layout.symbols.symbol_flags,
         relax,
         gp_addr: layout.synthetic.gp_addr.filter(|_| relax),
         pcrel_gp: !layout.target.lld,
@@ -592,7 +581,7 @@ impl Agreement {
             {
                 let ok = relaxable(relas, i)
                     && section.movable(r.sym() as usize)
-                    && gp.reaches(section.obj, values, r.sym(), r.r_addend);
+                    && gp.reaches(section.obj, values, layout.symbol_flags[section.file_idx], r.sym(), r.r_addend);
                 let entry = self.gp_syms.entry(r.sym()).or_insert((true, false));
                 entry.0 &= ok;
                 entry.1 |= r.rtype() == R_RISCV_HI20;
@@ -600,7 +589,7 @@ impl Agreement {
             let ok = match r.rtype() {
                 R_RISCV_TPREL_HI20 | R_RISCV_TPREL_ADD | R_RISCV_TPREL_LO12_I
                 | R_RISCV_TPREL_LO12_S => {
-                    relaxable(relas, i) && tp_reachable(values, layout.tp_addr, r.sym(), r.r_addend)
+                    relaxable(relas, i) && tp_reachable(values, layout.symbol_flags[section.file_idx], layout.tp_addr, r.sym(), r.r_addend)
                 }
                 _ => continue,
             };
@@ -679,7 +668,7 @@ impl Section<'_, '_, '_> {
             }
             let reachable = gp.gp.is_some()
                 && self.movable(symbol as usize)
-                && gp.reaches(obj, values, symbol, addend);
+                && gp.reaches(obj, values, layout.symbol_flags[self.file_idx], symbol, addend);
             previous_reach = Some((symbol, addend, reachable));
             reachable
         };
@@ -695,20 +684,41 @@ impl Section<'_, '_, '_> {
             match rela.rtype() {
                 R_RISCV_CALL | R_RISCV_CALL_PLT if layout.relax && relaxable(relas, i) => {
                     let sym = SymbolId::from_u32(rela.sym()).index();
+                    let moving = self.movable(sym);
+                    let fixed = !moving
+                        && bald_layout_relax_drift::fixed_target(
+                            layout.files,
+                            layout.resolution,
+                            self.file_idx,
+                            sym,
+                        );
                     let plt = layout.plt.filter(|_| sym >= obj.first_global);
                     let Some(value) = plt
                         .and_then(|plt| plt(self.file_idx, sym - obj.first_global))
                         .or_else(|| {
-                            self.movable(sym)
-                                .then(|| values.get(sym).and_then(|value| value.get()))
+                            (moving || fixed)
+                                .then(|| {
+                                    if sym == 0 {
+                                        Some(0)
+                                    } else {
+                                        values.get(sym).and_then(|value| value.get(layout.symbol_flags[self.file_idx][sym]))
+                                    }
+                                })
                                 .flatten()
                         })
                     else {
                         continue;
                     };
                     let target = (value as i64).wrapping_add(rela.r_addend) as u64;
-                    let Some(margin) = layout.drift.margin(layout.outsecs, self.osec, target)
-                    else {
+                    let Some(margin) = (if fixed {
+                        Some(
+                            layout
+                                .drift
+                                .fixed_margin(layout.outsecs, self.osec, base + off),
+                        )
+                    } else {
+                        layout.drift.margin(layout.outsecs, self.osec, target)
+                    }) else {
                         continue;
                     };
                     // Both ends where the unrelaxed layout has them: the

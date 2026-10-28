@@ -82,6 +82,12 @@ pub fn allocate(
                     if symbol.is_defined_sect() && !symbol.is_ext() {
                         continue;
                     }
+                    if mini.arch == bald_macho_core::Arch::X86_64
+                        && r_type == bald_macho_types::X86_64_RELOC_GOT_LOAD
+                        && !mini.weak_defs.contains(&name)
+                    {
+                        continue;
+                    }
                     if mini.globals.contains_key(&name) && seen_loads.insert(name) {
                         local_loads.push(name);
                     }

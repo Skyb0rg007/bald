@@ -147,7 +147,20 @@ pub fn apply_site(
             symbol: if loader_pc64 { place } else { s },
             addend: if loader_pc64 { 0 } else { addend },
             place,
-            thread_pointer: layout.tp_addr as i64,
+            thread_pointer: if layout.lld
+                && s == 0
+                && layout.weak_tls(
+                    obj,
+                    resolution,
+                    bald_input_types::InputSymbolId::new(
+                        job.section.file(),
+                        bald_input_types::SymbolId::from_u32(rela.sym()),
+                    ),
+                ) {
+                0
+            } else {
+                layout.tp_addr as i64
+            },
             tls_block: layout.tls_vaddr as i64,
             got: layout.got_base as i64,
             got_slot,

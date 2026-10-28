@@ -2,6 +2,7 @@
 pub mod registers;
 pub mod script;
 pub mod symbol_bounds;
+pub mod unwind;
 
 /// How a relocatable link writes symbols, as GNU ld's `-z` options ask.
 #[derive(Clone, Copy, Default)]
@@ -9,6 +10,7 @@ pub struct SymbolOptions {
     pub lld: bool,
     /// GNU -Ur binds start/stop symbols with this requested visibility.
     pub constructor_bounds: Option<u8>,
+    pub gc_sections: bool,
     /// Address width of the relocatable output, set by its writer.
     pub elf32: bool,
     /// `-z common`: common symbols are STT_COMMON rather than STT_OBJECT.
@@ -416,6 +418,7 @@ pub fn common_symbol(
     offset: Option<u64>,
     tls_bytes: u64,
     common_type: bool,
+    large: bool,
 ) -> Result<(u8, u8, SymbolSection, u64, u64)> {
     let bald_resolve_types::Definition::Common { size, align } = g.def else {
         anyhow::bail!("expected common symbol");
@@ -443,7 +446,14 @@ pub fn common_symbol(
                     0
                 },
         ),
-        None => (SymbolSection::Reserved(bald_elf_types::SHN_COMMON), align),
+        None => (
+            SymbolSection::Reserved(if large {
+                0xff02
+            } else {
+                bald_elf_types::SHN_COMMON
+            }),
+            align,
+        ),
     };
     Ok((
         (bald_elf_types::STB_GLOBAL << 4) | ty,
@@ -484,4 +494,37 @@ pub fn constructor_symbol(
         value,
         0,
     ))
+}
+
+/// Live relocation uses of a collected partial link.
+pub fn needed_globals(
+    files: &[bald_input_types::FileRef<'_>],
+    resolution: &bald_resolve_types::Resolution<'_>,
+    bin: &Bin<'_>,
+    deletions: &bald_layout_placement::Deletions,
+) -> Result<Vec<bool>> {
+    let mut needed = vec![false; resolution.globals.len()];
+    for (file, object) in files.iter().enumerate() {
+        for (section, placement) in bin.placements[file].iter().enumerate() {
+            if placement.out_sec == bald_layout_placement::DROPPED {
+                continue;
+            }
+            let id = bald_input_types::InputSectionId::from_usize_unchecked(file, section);
+            for row in object.relas_for(section)? {
+                if deletions
+                    .section(id)
+                    .is_some_and(|ranges| ranges.erased(row.r_offset))
+                {
+                    continue;
+                }
+                if let Some(global) = (row.sym() as usize)
+                    .checked_sub(object.first_global)
+                    .and_then(|i| resolution.file_globals[file].get(i))
+                {
+                    needed[global.index()] = true;
+                }
+            }
+        }
+    }
+    Ok(needed)
 }

@@ -147,8 +147,10 @@ fn native_lto_comdat_rules_match_emitted_coff() {
                 tuning: None,
             };
             let mut selection = bald_pe_driver_lto::comdat::Selection::default();
-            let mut select =
-                |probes: &[bald_llvm_lto_bridge::Probe<'_>]| selection.select(&[], probes);
+            let positions: Vec<_> = (0..inputs.len()).collect();
+            let mut select = |probes: &[bald_llvm_lto_bridge::Probe<'_>]| {
+                selection.select(&[], probes, (&[], &positions), &[])
+            };
             let objects = session.native_link(&refs, options).compile_selected(
                 &helper,
                 bald_llvm_lto_types::NativeSymbols {

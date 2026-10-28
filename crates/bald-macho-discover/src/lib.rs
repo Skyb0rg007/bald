@@ -393,6 +393,12 @@ pub fn discover(inputs: DiscoveryInputs<'_>) -> Discovery {
                     {
                         continue;
                     }
+                    if arch == Arch::X86_64
+                        && r.r_type() == bald_macho_types::X86_64_RELOC_GOT_LOAD
+                        && !weak_defs.contains(&name)
+                    {
+                        continue;
+                    }
                     events.push(SlotEvent::LocalGot(
                         name,
                         section_def(obj, object_id, symbol_id),

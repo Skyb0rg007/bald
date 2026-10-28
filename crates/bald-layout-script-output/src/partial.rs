@@ -5,7 +5,7 @@ use bald_script_env::{Env, SectionRef, SymbolOrigin};
 use bald_script_expr::Expr;
 
 pub(super) fn eval(expr: &Expr, env: &LayoutEnv<'_>) -> bald_error::Result<u64> {
-    bald_script_expr::eval(expr, &Partial(env))
+    bald_script_expr::eval::eval_data(expr, &Partial(env))
 }
 struct Partial<'a>(&'a dyn Env);
 impl Env for Partial<'_> {
@@ -66,6 +66,12 @@ impl Env for Partial<'_> {
     }
     fn section_exists(&self, name: &[u8]) -> bool {
         self.0.section_exists(name)
+    }
+    fn section_has_at(&self, name: &[u8]) -> bool {
+        self.0.section_has_at(name)
+    }
+    fn section_vma_processed(&self, name: &[u8]) -> bool {
+        self.0.section_vma_processed(name)
     }
     fn section_lma(&self, name: &[u8]) -> Option<u64> {
         self.0.section_lma(name).map(|_| 0)
@@ -160,7 +166,9 @@ mod tests {
                 | Query::RegionLength
                 | Query::SymbolFromDot
                 | Query::SymbolProvenance
-                | Query::DotProvenance => true,
+                | Query::DotProvenance
+                | Query::SectionHasAt
+                | Query::SectionVmaProcessed => true,
             };
             assert!(!forward || probe.forwards(&partial, query), "{query:?}");
         }

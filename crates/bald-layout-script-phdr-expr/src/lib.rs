@@ -247,6 +247,12 @@ impl Env for Phase<'_> {
     fn section_ref(&self, section: &SectionRef) -> Option<(u64, u64)> {
         self.layout.section_ref(section).map(|(_, size)| (0, size))
     }
+    fn section_has_at(&self, name: &[u8]) -> bool {
+        self.layout.section_has_at(name)
+    }
+    fn section_vma_processed(&self, name: &[u8]) -> bool {
+        self.layout.section_vma_processed(name)
+    }
     fn section_lma(&self, _name: &[u8]) -> Option<u64> {
         if !self.lld() {
             self.unresolved.set(true);
@@ -652,7 +658,9 @@ mod member_decisions {
         };
         for query in Query::ALL {
             let forward = match query {
-                Query::Lld
+                Query::SectionHasAt
+                | Query::SectionVmaProcessed
+                | Query::Lld
                 | Query::Symbol
                 | Query::Defined
                 | Query::SectionIdentity

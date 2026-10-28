@@ -1,5 +1,4 @@
 //! Emit Mach-O symbol/linkedit tables, load commands, UUID, signature, and file.
-
 use anyhow::{Context, Result};
 use bald_arithmetic::align_up_pow2 as align_up;
 use bald_macho_commands::{
@@ -16,7 +15,8 @@ use bald_macho_map::{MapInputs, render_map};
 use bald_macho_names::{NameId, NameTable, ObjectNames};
 use bald_macho_read::uuid_field;
 use bald_macho_types::{INDIRECT_SYMBOL_LOCAL, N_EXT};
-use bald_macho_write::{BuiltSymtab, SymtabInputs, build_symtab};
+use bald_macho_write::{BuiltSymtab, build_symtab};
+use bald_macho_write_inputs::SymtabInputs;
 use bald_symbol_pattern::bytes::BytePattern;
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::path::Path;

@@ -117,6 +117,8 @@ pub fn fingerprint(opts: &PeOptions) -> [u8; 16] {
         stdcall,
         auto_export_eager_members,
         excluded_symbols,
+        excluded_bytes,
+        excluded_raw_symbols,
         excluded_libraries,
         excluded_modules,
         version_script,
@@ -210,6 +212,7 @@ pub fn fingerprint(opts: &PeOptions) -> [u8; 16] {
         export_all_symbols,
         auto_export_all,
         excluded_symbols,
+        excluded_bytes,
         excluded_libraries,
         excluded_modules,
         no_default_excludes,
@@ -230,6 +233,9 @@ pub fn fingerprint(opts: &PeOptions) -> [u8; 16] {
     let mut eager = auto_export_eager_members.iter().collect::<Vec<_>>();
     eager.sort_unstable();
     eager.hash(&mut hash);
+    let mut raw = excluded_raw_symbols.iter().collect::<Vec<_>>();
+    raw.sort_unstable();
+    raw.hash(&mut hash);
     (*icf as u8).hash(&mut hash);
     [
         stdcall.kill_at,

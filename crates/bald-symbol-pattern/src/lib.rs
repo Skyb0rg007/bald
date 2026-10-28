@@ -75,6 +75,21 @@ impl Pattern {
             false,
         )?)))
     }
+    /// GNU section selectors use FNM_NOESCAPE, while symbol/version globs
+    /// retain their escape syntax. Normalize only selectors containing '\\'.
+    pub fn parse_section_bytes(bytes: &[u8], lld: bool) -> Result<Self, &'static str> {
+        if lld || !bytes.contains(&b'\\') {
+            return Self::parse_bytes(bytes, lld);
+        }
+        let mut literal = Vec::with_capacity(bytes.len() * 2);
+        for &byte in bytes {
+            literal.push(byte);
+            if byte == b'\\' {
+                literal.push(byte);
+            }
+        }
+        Self::parse_bytes(&literal, false)
+    }
     pub fn exact_bytes(bytes: &[u8]) -> Self {
         match std::str::from_utf8(bytes) {
             Ok(text) => Self::Exact(text.to_owned()),

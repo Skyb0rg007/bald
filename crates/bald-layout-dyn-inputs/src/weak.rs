@@ -67,3 +67,72 @@ pub fn settle(resolution: &mut Resolution<'_>, flags: &[u8]) {
         }
     }
 }
+
+/// GNU chooses as-needed libraries before GC. Settle their discarded weak
+/// definitions before parallel readers classify relocations, exactly as if
+/// those libraries had never supplied the name.
+pub fn settle_dropped<'link>(
+    files: &[bald_input_types::FileRef<'link>],
+    dsos: &[bald_dynamic::SharedObject<'link>],
+    resolution: &mut Resolution<'link>,
+    mut options: bald_layout_dyn_select::SelectionOptions<'_>,
+    dynamic_weak: Option<bool>,
+) -> anyhow::Result<()> {
+    if options.lld || dynamic_weak.is_some() || !dsos.iter().any(|dso| dso.as_needed) {
+        return Ok(());
+    }
+    let candidates: Vec<GlobalId> = resolution
+        .undefined
+        .iter()
+        .copied()
+        .chain(
+            (resolution.undefined_tail..resolution.globals.len())
+                .map(GlobalId::from_usize_unchecked),
+        )
+        .filter(|id| {
+            matches!(
+                resolution.globals[id.index()].def,
+                Definition::Dynamic { weak: true, .. }
+            )
+        })
+        .collect();
+    if candidates.is_empty() {
+        return Ok(());
+    }
+    // This pass decides binding only. Live-section diagnostics run afterward.
+    options.unresolved.no_undefined = false;
+    options.unresolved.unresolved = bald_args_elf::Unresolved::IgnoreAll;
+    options.unresolved.allow_shlib_undefined = true;
+    let selected = bald_layout_dyn_select::select_dynamic_inputs(
+        files,
+        dsos,
+        resolution,
+        options,
+        &bald_layout_dyn_select::ImportFlags::default(),
+        &candidates,
+        &resolution.strong_dynamic_references,
+    )?;
+    for id in candidates {
+        if selected
+            .effective_dynamic
+            .get(&id)
+            .is_some_and(|metadata| metadata.source.dso().is_none())
+        {
+            let global = &mut resolution.globals[id.index()];
+            if global.name.contains(&b'@') {
+                continue; // A missing version still requires an undefined-version diagnostic.
+            }
+            global.def = if options.unresolved.shared {
+                Definition::Dynamic {
+                    source: bald_resolve_types::DynamicSource::UNRESOLVED,
+                    sym_type: global.unresolved_type(),
+                    size: 0,
+                    weak: true,
+                }
+            } else {
+                Definition::WeakUndef
+            };
+        }
+    }
+    Ok(())
+}

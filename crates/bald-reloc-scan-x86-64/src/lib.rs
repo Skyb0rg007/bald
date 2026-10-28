@@ -26,13 +26,14 @@ use bald_layout_placement::Placement;
 use bald_layout_types::ImportKind;
 use bald_reloc_records::Relocations;
 use bald_reloc_scan::{
-    GF_BASE_REL, GF_DYNAMIC, GF_INTERPOSABLE, GF_UNDEFINED_WEAK, GotUse, ScanCommonInputs,
-    ScanResult, X86ScanOptions, absolute_global, absolute_pc_error, classify_gotpcrel,
-    gotpcrel_relaxable, gottpoff_relaxable, ifunc_target, nocopy_object_word, pic_error, target_of,
-    tlsdesc_relaxable, tlsgd_form, tlsld_form,
+    GF_BASE_REL, GF_DYNAMIC, GF_INTERPOSABLE, GF_UNDEFINED_WEAK, ScanCommonInputs, ScanResult,
+    X86ScanOptions, absolute_global, absolute_pc_error, gotpcrel_relaxable, gottpoff_relaxable,
+    ifunc_target, nocopy_object_word, pic_error, target_of, tlsdesc_relaxable, tlsgd_form,
+    tlsld_form,
 };
 use bald_reloc_scan_loop::demands::Demands;
 use bald_reloc_scan_loop::{EhField, FileCx, RelocScan, Site, scan_eh_frame, scan_sections};
+use bald_x86_got_relax::{GotUse, classify_gotpcrel};
 use rayon::prelude::*;
 
 // Per-type class byte, so the common scan path settles most relocations with
@@ -807,6 +808,7 @@ impl X86<'_> {
         // The IPLT already owns a loader-filled address slot for an IFUNC.
         // In PIC, every GOT reference must load that resolver result.
         if s.cx.common.has_ifuncs
+            && !s.cx.common.lld
             && (self.options.pie || s.shared())
             && ifunc_target(
                 obj,
@@ -860,14 +862,19 @@ impl X86<'_> {
                         self.options.pie || s.shared(),
                         s.cx.common.has_ifuncs,
                     );
-                if !relaxable
-                    || classify_gotpcrel(
+                let form = if relaxable {
+                    classify_gotpcrel(
                         relocation_type,
                         section.bytes,
                         relocation.r_offset,
                         relocation.r_addend,
                         section.executable,
-                    ) == GotUse::Slot
+                    )
+                } else {
+                    GotUse::Slot
+                };
+                if form == GotUse::Slot
+                    || form == GotUse::RelaxAluToImmediate && (self.options.pie || s.shared())
                     || (self.options.keep_slots && self.keeps_slot(s))
                 {
                     out.got.push(GotEntry::Addr(s.got_target()));

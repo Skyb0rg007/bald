@@ -84,6 +84,15 @@ impl ThunkStyle {
     }
 }
 
+/// Whether Thumb BL has the J1/J2 displacement bits (ARMv6T2 or v7+, including v6-M).
+pub const fn has_j1j2(cpu_arch: u64) -> bool {
+    cpu_arch == 8 || cpu_arch >= 10
+}
+/// Whether a 32-bit Thumb NOP is available (baseline M-profile lacks Thumb-2).
+pub const fn has_thumb2(cpu_arch: u64) -> bool {
+    has_j1j2(cpu_arch) && !matches!(cpu_arch, 11 | 12 | 16)
+}
+
 impl BranchContext {
     pub fn no_blx(cpu_arch: u64, fix_arm1176: bool) -> bool {
         const V4T: u64 = 2;

@@ -9,6 +9,7 @@ edition.workspace = true
 
 [dependencies]
 bald-pe-definition-types = { path = "../bald-pe-definition-types" }
+rustc-hash.workspace = true
 bald-script-name = { path = "../bald-script-name" }
 bald-pe-export-request = { path = "../bald-pe-export-request" }
 bald-args-diagnostics = { path = "../bald-args-diagnostics" }

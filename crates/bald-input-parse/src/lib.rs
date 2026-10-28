@@ -94,6 +94,7 @@ struct SymbolTables<'link> {
     first_global: usize,
     has_ifunc: bool,
     has_merge_symbol: bool,
+    has_large_common: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -317,6 +318,7 @@ fn parse_symbol_tables<'link>(
     let mut first_global = 0usize;
     let mut has_ifunc = false;
     let mut has_merge_symbol = false;
+    let mut has_large_common = false;
     if let Some((_, shdr)) = scan.symtab {
         if shdr.sh_entsize != size_of::<Sym>() as u64 {
             let size = shdr.sh_entsize;
@@ -332,9 +334,6 @@ fn parse_symbol_tables<'link>(
         symbols =
             aligned_slice::<Sym>(storage, headers.data, shdr.sh_offset, count, "symbol table")
                 .with_context(|| format!("{name}: bad symbol table"))?;
-        // sh_info is the index of the first global symbol. Every consumer
-        // slices `symbols[first_global..]`, so reject rather than normalizing
-        // a malformed value into a different symbol partition.
         first_global = shdr.sh_info as usize;
         if first_global > count {
             bail!("{name}: symbol table first-global index out of range");
@@ -383,10 +382,12 @@ fn parse_symbol_tables<'link>(
                 shndx_ext
                     .get(i)
                     .is_none_or(|&index| index as usize >= headers.sections.len())
+            } else if symbol.st_shndx >= SHN_LORESERVE {
+                has_large_common |= symbol.st_shndx == 0xff02
+                    && headers.ehdr.e_machine == bald_elf_types::EM_X86_64;
+                false
             } else {
-                symbol.st_shndx != SHN_UNDEF
-                    && symbol.st_shndx < SHN_LORESERVE
-                    && symbol.st_shndx as usize >= headers.sections.len()
+                symbol.st_shndx != SHN_UNDEF && symbol.st_shndx as usize >= headers.sections.len()
             };
             if section_out_of_range {
                 let st_shndx = symbol.st_shndx;
@@ -416,7 +417,11 @@ fn parse_symbol_tables<'link>(
             }
         }
     }
+    if has_large_common {
+        symbols = bald_input_scan::normalize_large_commons(storage, symbols);
+    }
     Ok(SymbolTables {
+        has_large_common,
         symbols,
         strtab,
         shndx_ext,
@@ -864,7 +869,9 @@ fn object_parse_impl<'link>(
             e_flags: headers.ehdr.e_flags,
             origin: bald_input_origin::Origin::default().with_native(storage.has_native_name(name)),
             gnu_osabi: headers.ehdr.e_ident[EI_OSABI] == ELFOSABI_GNU,
-            section_features: scan.section_features,
+            section_features: scan
+                .section_features
+                .with_large_common(symbols.has_large_common),
             common_storage: None,
             has_deplibs: scan.has_deplibs,
             attributes_section: scan.attributes_section,

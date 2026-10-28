@@ -1,9 +1,10 @@
 //! Copy partial-link contributions and record their actual file placements.
 pub mod bounds;
 pub mod image;
+pub mod tombstones;
 use anyhow::{Context, Result, bail};
 use bald_elf_types::{Arch, SHF_EXECINSTR};
-use bald_input_types::{FileRef, SectionId};
+use bald_input_types::{FileRef, InputSectionId, SectionId};
 use bald_layout_bin_types::Bin;
 use bald_layout_placement::DROPPED;
 use bounds::{add, output_range};
@@ -14,10 +15,10 @@ pub fn copy(
     bin: &Bin<'_>,
     offsets: &[u64],
     cache: Option<bald_input_cache_state::CacheRecorder<'_>>,
-    target: (Arch, bool),
+    target: (Arch, bool, &bald_layout_placement::Deletions),
     out: &mut Image,
 ) -> Result<()> {
-    let (arch, lld) = target;
+    let (arch, lld, deletions) = target;
     let outsecs = &bin.outsecs.secs;
     let cache = cache.filter(|c| c.read().is_enabled());
     // Fill alignment gaps in executable sections with instructions rather
@@ -48,7 +49,12 @@ pub fn copy(
             if output_section.is_nobits() || output_section.ignores_input_contents() {
                 continue;
             }
-            let bytes = object.section_bytes(section_index)?;
+            let bytes = bald_output_rel_metadata::unwind::bytes(
+                object,
+                section_index,
+                InputSectionId::from_usize_unchecked(file_index, section_index),
+                deletions,
+            )?;
             let section_offset = *offsets.get(output_index).with_context(|| {
                 format!("relocatable layout is missing output section {output_index}")
             })?;
@@ -82,8 +88,13 @@ pub fn copy(
             if out.sparse {
                 contents.push((output_index, destination.clone()));
             }
-            out.copy(destination, bytes, false);
-            if record {
+            out.copy(destination, &bytes, false);
+            if record
+                && deletions.total(InputSectionId::from_usize_unchecked(
+                    file_index,
+                    section_index,
+                )) == 0
+            {
                 jobs.push(bald_input_cache_types::SectionCopyRecord::new(
                     SectionId::from_usize_unchecked(section_index),
                     destination_offset,
@@ -117,6 +128,7 @@ pub fn copy(
             }
         }
     }
+    bald_output_rel_metadata::unwind::bridge(files, bin, offsets, deletions, out)?;
     bald_elf_code_fill::fill_gaps_for(arch, lld, out, code, offsets)
         .context("executable alignment fill exceeds the relocatable output")
 }

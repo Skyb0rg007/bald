@@ -264,6 +264,9 @@ pub fn scripted_orphan_name<'link>(
 
 /// Map an input section name to its output section name (mold-style binning).
 pub fn output_name<'link>(name: &'link [u8]) -> &'link [u8] {
+    if name == b"LARGE_COMMON" {
+        return b".lbss";
+    }
     let canonical: Option<&'link [u8]> = match name.get(1) {
         Some(b't') => {
             if section_prefix(name, b".text") {
@@ -554,7 +557,7 @@ pub fn script_place<'a, const COMMON: bool>(
     name: &[u8],
     flags: u64,
 ) -> Option<bald_script_sections::Place<'a>> {
-    if COMMON && object.common_storage.is_some() {
+    if COMMON && object.common_storage.is_some() && name != b"LARGE_COMMON" {
         common_place(script, object.origin.source(object.name))
     } else {
         script.place(object.origin.source(object.name), name, flags)

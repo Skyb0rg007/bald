@@ -1,6 +1,5 @@
 use anyhow::Result;
 use rustc_hash::FxHashSet;
-
 use bald_args_elf::{DebugCompress, LinkArgs};
 use bald_dynamic::SharedObject;
 use bald_elf_types::Arch;
@@ -45,8 +44,7 @@ pub fn ignores_byte_order(elf: &bald_args_elf::ElfArgs, arch: Arch) -> bool {
             ))
 }
 
-/// An in-place `--gdb-index` on a RELA target reads GNU pubnames/pubtypes
-/// from the inputs, so their bytes need not be written and read back.
+/// In-place RELA `--gdb-index` reads GNU pubnames/pubtypes from the inputs.
 pub fn omit_gnu_pubnames(args: &LinkArgs<'_, '_>, arch: Arch) -> bool {
     args.elf.diagnostics.gdb_index
         && args.elf.diagnostics.separate_debug_file.is_none()
@@ -59,9 +57,7 @@ pub fn omit_gnu_pubnames(args: &LinkArgs<'_, '_>, arch: Arch) -> bool {
         )
 }
 
-/// Whether the image the writer maps is the final output: no raw
-/// `--oformat` conversion and no `--gdb-index` or separate-debug pass
-/// rewrites it afterwards.
+/// Whether the mapped image needs no later format or debug rewrite.
 pub fn output_final_at_write(args: &LinkArgs<'_, '_>) -> bool {
     args.elf.optimization.oformat.is_none()
         && !args.elf.diagnostics.gdb_index
@@ -69,12 +65,9 @@ pub fn output_final_at_write(args: &LinkArgs<'_, '_>) -> bool {
         && args.elf.diagnostics.separate_debug_file.is_none()
 }
 
-/// `--[no-]apply-dynamic-relocs`: whether a place a RELA dynamic relocation
-/// fills also holds its link-time value. Yes by default, except on riscv64,
-/// where GNU ld and mold both leave it zero: mold found static PIEs that
-/// crash on startup in some RISC-V environments when the addends are there.
-/// And on SPARC, whose loader adds the place's contents to the record's
-/// addend, so a value there would be counted twice.
+/// Whether RELA places hold their link-time values. RISC-V static PIEs
+/// require zero places; SPARC's loader adds the place to its RELA addend.
+/// `--[no-]apply-dynamic-relocs` explicitly overrides those defaults.
 pub fn apply_dynamic_relocs(args: &LinkArgs<'_, '_>, arch: Arch) -> bool {
     args.elf
         .layout
@@ -570,6 +563,10 @@ pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
         check_sections: args.elf.optimization.check_sections,
         control: &args.elf.layout.control,
     };
+    let stripped_relocations = !args.elf.linking.ld_lld
+        && args.common.strip_all
+        && args.elf.optimization.emit_relocs
+        && !args.elf.output_kind.is_relocatable();
     let sections = SectionOptions {
         section_order: args.elf.layout.section_order.clone(),
         unique: args
@@ -606,7 +603,7 @@ pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
         strip_debug: args.common.strip_debug || args.common.strip_all,
         strip_debug_gdb: args.common.strip_debug_gdb,
         omit_gnu_pubnames: omit_gnu_pubnames(args, arch),
-        strip_all: args.common.strip_all,
+        strip_all: args.common.strip_all && !stripped_relocations,
         discard_locals: args.common.discard_locals,
         temporaries: args.common.temporaries,
         unique_locals: args.elf.linking.z_flags.unique_locals,
@@ -672,7 +669,11 @@ pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
         fini: args.elf.linking.fini.as_deref(),
     };
     let symbols = SymbolOptions {
-        retain_symbols: args.elf.linking.retain_symbols.as_deref(),
+        retain_symbols: if stripped_relocations {
+            Some(&[])
+        } else {
+            args.elf.linking.retain_symbols.as_deref()
+        },
         symbol_order: &args.elf.layout.symbol_order,
         section_ordering: &args.elf.layout.section_ordering,
         warn_symbol_ordering: args.elf.layout.warn_symbol_ordering,

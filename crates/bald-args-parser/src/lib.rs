@@ -1,5 +1,6 @@
 //! Personality-aware option dispatch, independent of finalized argument types.
 #![forbid(clippy::pub_use)]
+mod pe_lld;
 use anyhow::{Result, bail};
 use bald_args_common::InputKind;
 use bald_args_diagnostics::Diagnostics;
@@ -98,6 +99,9 @@ pub fn parse_options<'arg, I: Iterator<Item = &'arg str> + Clone>(
             canonical_option(arg, lld)
         };
         let arg = canonical.as_deref().unwrap_or(arg);
+        if pe_gnu && lld && pe_lld::handle(arg, original_arg)? {
+            continue;
+        }
         if let Some((name, _)) = bald_args_spelling::targets::option(arg) {
             state.elf_link.target_options.push(name);
         }
@@ -172,12 +176,18 @@ pub fn parse_options<'arg, I: Iterator<Item = &'arg str> + Clone>(
             continue;
         }
         if !lld
-            && !pe_gnu
             && !state.macho.ld64_syntax
-            && !original_arg.starts_with("--")
+            && (!original_arg.starts_with("--") || pe_gnu)
             && original_arg.len() > 2
-            && let Some(expanded) =
-                bald_args_spelling::gnu_abbreviation(original_arg).map_err(anyhow::Error::msg)?
+            && let Some(expanded) = bald_args_spelling::gnu_abbreviation_with(
+                original_arg,
+                if pe_gnu {
+                    bald_args_pe_gnu::LONG_OPTIONS
+                } else {
+                    &[]
+                },
+            )
+            .map_err(anyhow::Error::msg)?
         {
             argv.prepend(Box::leak(expanded.into_boxed_str()));
             continue;

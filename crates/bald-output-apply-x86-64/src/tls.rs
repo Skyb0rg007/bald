@@ -70,10 +70,21 @@ fn local_offset(input: ApplyInput<'_, '_>) -> i64 {
     } else {
         0
     };
-    input
-        .symbol
+    tls_symbol(input)
         .wrapping_sub(input.thread_pointer)
         .wrapping_add(bias)
+}
+#[inline(always)]
+fn tls_symbol(input: ApplyInput<'_, '_>) -> i64 {
+    input.layout.tls_symbol(
+        input.obj,
+        input.resolution,
+        InputSymbolId::new(
+            input.job.section.file(),
+            SymbolId::from_u32(input.rela.sym()),
+        ),
+        input.symbol,
+    )
 }
 #[inline(always)]
 fn put_i32(dst: &mut [u8], input: ApplyInput<'_, '_>, value: i64, what: &str) -> Result<()> {
@@ -113,14 +124,18 @@ fn apply_offset(dst: &mut [u8], input: ApplyInput<'_, '_>, kind: Kind) -> Result
         Kind::TpOffset32 => put_i32(
             dst,
             input,
-            symbol.wrapping_add(addend).wrapping_sub(thread_pointer),
+            tls_symbol(input)
+                .wrapping_add(addend)
+                .wrapping_sub(thread_pointer),
             "TP offset out of range",
         )?,
         Kind::TpOffset64 => unsafe {
             write64_at_off(
                 dst,
                 off,
-                (symbol.wrapping_add(addend).wrapping_sub(thread_pointer)) as u64,
+                (tls_symbol(input)
+                    .wrapping_add(addend)
+                    .wrapping_sub(thread_pointer)) as u64,
             )
         },
         Kind::DtpOffset32 => put_i32(
@@ -382,7 +397,7 @@ fn apply_descriptor(dst: &mut [u8], input: ApplyInput<'_, '_>) -> Result<()> {
     } else {
         // DESC → LE: rebuild the prefix because the register moves to ModRM.rm.
         if apx {
-            dst[off - 3] = bald_reloc_scan::rex2_reg_to_rm(src[rela.r_offset as usize - 3]);
+            dst[off - 3] = bald_x86_got_relax::rex2_reg_to_rm(src[rela.r_offset as usize - 3]);
             dst[off - 1] = 0xc0 | ((src[rela.r_offset as usize - 1] >> 3) & 7);
         } else {
             let register = bald_reloc_scan::tlsdesc_register(src, rela.r_offset);

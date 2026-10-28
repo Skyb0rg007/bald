@@ -22,6 +22,7 @@ use bald_layout_placement::{ehdr_size, shdr_size, sym_size};
 use bald_layout_script_state::ScriptSymbols;
 use bald_output_rel_copy::bounds::{add, output_range};
 use bald_output_rel_copy::image::Image;
+use bald_output_rel_copy::tombstones::write as write_tombstones;
 use bald_output_rel_plan::{RelPlan, plan as plan_relocatable};
 use bald_resolve_types::Resolution;
 use std::path::Path;
@@ -336,8 +337,7 @@ fn layout_output(
     })
 }
 
-/// The path and ownership capability for one relocatable output, and the
-/// script data prepared before the destination can be mutated.
+/// Relocatable output path, ownership capability and prepared script data.
 #[derive(Clone, Copy)]
 pub struct RelocatableOutput<'a, 'cache> {
     pub alignment_padding: &'a [bald_elf_partial_align::Padding],
@@ -347,8 +347,7 @@ pub struct RelocatableOutput<'a, 'cache> {
     pub path: &'a Path,
     pub output_machine: u16,
     pub osabi: u8,
-    /// `--compress-debug-sections`/`--compress-sections`: the
-    /// `ELFCOMPRESS_*` type for a section name, if it is to be compressed.
+    /// The requested ELFCOMPRESS_* type for a section, if compressed.
     pub compress: Option<&'a bald_output_rel_compress::Scheme<'a>>,
     pub transaction: &'a bald_output_io::OutputTransaction,
     /// Prepared values; this writer never reevaluates script expressions.
@@ -356,14 +355,14 @@ pub struct RelocatableOutput<'a, 'cache> {
     pub script_symbols: Option<ScriptSymbols<'a>>,
     pub note_offsets: &'a [(bald_layout_merge_types::OutputSectionId, u64, u64)],
     pub symbols: bald_output_rel_metadata::SymbolOptions,
+    pub deletions: &'a bald_layout_placement::Deletions,
     /// Whether to write `.note.GNU-stack` (GNU ld: when an input had one).
     pub stack_note: bool,
 }
 
 fn create_output(output: &RelocatableOutput<'_, '_>, size: u64) -> Result<(std::fs::File, Image)> {
     let (file, reused) = bald_output_io::open_regular_output(output.path, output.transaction)?;
-    // The writer fills only section contents and tables; the alignment gaps
-    // between them must read as zeros, not as an earlier file's bytes.
+    // Zero alignment gaps so reused outputs cannot leak their earlier bytes.
     let sparse = reused
         && output.compression_reuse
         && output.compress.is_none()
@@ -494,8 +493,7 @@ fn write_elf_header(
     }
 }
 
-/// What of SHF_GROUP an output section may keep: none when the output
-/// writes no group (`--force-group-allocation`), as GNU ld writes it.
+/// SHF_GROUP survives only when output groups are written, as in GNU ld.
 fn group_flag(plan: &RelPlan) -> u64 {
     if plan.groups.is_empty() {
         !SHF_GROUP
@@ -619,8 +617,7 @@ fn append_relocation_headers(
         headers.push(Shdr {
             sh_name: name,
             sh_type: if layout.rel { SHT_REL } else { SHT_RELA },
-            // A relocation section is a member of the same COMDAT group as
-            // its target and must carry SHF_GROUP as well.
+            // A COMDAT relocation section carries SHF_GROUP with its target.
             sh_flags: SHF_INFO_LINK | (output_section.flags & SHF_GROUP & group_flag(plan)),
             sh_addr: 0,
             sh_offset: offset,
@@ -709,8 +706,7 @@ fn write_section_headers(
     out: &mut Image,
 ) -> Result<()> {
     let mut headers = primary_section_headers(lld, plan, bin, layout)?;
-    // SHF_LINK_ORDER (ARM's `.ARM.exidx`, `__patchable_function_entries`)
-    // names the section it describes, which is now an output section.
+    // SHF_LINK_ORDER now names the described output section.
     for (fi, obj) in files.iter().enumerate() {
         for (si, section) in obj.sections.iter().enumerate() {
             let placement = |index: usize| bin.placements[fi].get(index)?.out_sec.output_section();
@@ -725,8 +721,7 @@ fn write_section_headers(
     }
     append_relocation_headers(bin, plan, layout, arch, &mut headers)?;
     append_table_headers(plan, layout, arch, &mut headers)?;
-    // Section header zero carries values that no longer fit in the ELF
-    // header's reserved-range u16 fields.
+    // Section header zero carries ELF values outside the reserved u16 range.
     if layout.section_count >= SHN_LORESERVE as usize {
         headers[0].sh_size = layout.section_count as u64;
     }
@@ -825,7 +820,8 @@ pub fn write<'link>(
     let (stats, output_machine, osabi) = (output.stats, output.output_machine, output.osabi);
     let compression_cache = (output.cache.read(), output.stats, output.compression_reuse);
     let alignment_padding = output.alignment_padding;
-    let (symbols, mut options) = (output.script_symbols, output.symbols);
+    let (symbols, mut options, deletions) =
+        (output.script_symbols, output.symbols, output.deletions);
     options.elf32 = arch.is_32bit();
     let mut plan = plan_relocatable(
         storage,
@@ -833,7 +829,7 @@ pub fn write<'link>(
         resolution,
         bin,
         symbols,
-        (options, output.alignment_padding),
+        (options, alignment_padding, deletions),
         reuse.as_deref(),
     )?;
     let layout = layout_output(&bin.outsecs.secs, &mut plan, arch, output.stack_note)?;
@@ -846,11 +842,17 @@ pub fn write<'link>(
         bin,
         &layout.sections,
         recorder,
-        (arch, options.lld),
+        (arch, options.lld, deletions),
         &mut output,
     )?;
     bald_elf_partial_align::fill(alignment_padding, arch, bin, &layout.sections, &mut output)?;
-    plan.write_tombstones(arch, &bin.outsecs.secs, &layout.sections, &mut output)?;
+    write_tombstones(
+        &plan.tombstones,
+        arch,
+        &bin.outsecs.secs,
+        &layout.sections,
+        &mut output,
+    )?;
     if !options.lld {
         merge_sframe(bin, &mut plan, &layout, arch, &mut output)?;
     }

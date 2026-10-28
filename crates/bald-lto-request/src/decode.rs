@@ -1,5 +1,5 @@
 //! Validated, borrowed decoding shared by all helper callers.
-use crate::{EMIT_ASM, EMIT_LLVM, FORCE_MULTIPLE, MAGIC, NATIVE};
+use crate::{DISCARDED_COMDATS, EMIT_ASM, EMIT_LLVM, FORCE_MULTIPLE, MAGIC, NATIVE};
 use anyhow::{Context, Result, ensure};
 use std::collections::BTreeMap;
 
@@ -12,6 +12,7 @@ pub struct DecodedModule<'a> {
     pub symbols: Symbols<'a>,
 }
 pub struct Request<'a> {
+    pub discarded_comdats: Vec<(usize, Vec<u8>)>,
     pub settings: [u32; 5],
     pub strings: [&'a [u8]; 10],
     /// Skipped inputs, native definitions, visible names, interposable names.
@@ -55,7 +56,7 @@ pub fn decode(bytes: &[u8]) -> Result<Request<'_>> {
         *value = r.u32()?;
     }
     ensure!(
-        settings[0] & !(510 | EMIT_LLVM | EMIT_ASM | FORCE_MULTIPLE) == 0
+        settings[0] & !(510 | EMIT_LLVM | EMIT_ASM | FORCE_MULTIPLE | DISCARDED_COMDATS) == 0
             && settings[1] <= 3
             && settings[2] <= 3
             && settings[4] != 0,
@@ -104,8 +105,20 @@ pub fn decode(bytes: &[u8]) -> Result<Request<'_>> {
             symbols,
         });
     }
+    let mut discarded_comdats = Vec::new();
+    let discarded_count = if settings[0] & DISCARDED_COMDATS == 0 {
+        0
+    } else {
+        r.count(8)?
+    };
+    for _ in 0..discarded_count {
+        let module = r.u32()? as usize;
+        ensure!(module < modules.len(), "invalid discarded COMDAT module");
+        discarded_comdats.push((module, r.bytes()?.to_vec()));
+    }
     ensure!(r.0.is_empty(), "trailing LTO request bytes");
     Ok(Request {
+        discarded_comdats,
         settings,
         strings,
         lists,

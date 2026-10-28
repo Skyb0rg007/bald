@@ -119,3 +119,35 @@ fn maps_skipped_paths_in_prefix_then_suffix_order() {
         ]
     );
 }
+
+#[test]
+fn discarded_groups_round_trip_and_validate_module_coordinates() {
+    let groups = [(0, vec![0xff, b'g'])];
+    let wire = encode(
+        &Config {
+            partitions: 1,
+            discarded_comdats: &groups,
+            ..Default::default()
+        },
+        &[Module {
+            identifier: "group.bc".into(),
+            symbols: &Resolutions::Named(BTreeMap::new()),
+        }],
+    )
+    .unwrap();
+    assert_eq!(decode(&wire).unwrap().discarded_comdats, groups);
+    for end in 0..wire.len() {
+        assert!(decode(&wire[..end]).is_err(), "truncated at {end}");
+    }
+    assert!(
+        encode(
+            &Config {
+                partitions: 1,
+                discarded_comdats: &groups,
+                ..Default::default()
+            },
+            &[]
+        )
+        .is_err()
+    );
+}

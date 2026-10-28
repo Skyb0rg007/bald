@@ -136,3 +136,43 @@ fn lld_refuses_gnu_only_switches() {
         assert!(error.contains("unknown argument"), "{option}: {error}");
     }
 }
+
+#[test]
+fn gnu_pe_option_prefixes_use_the_emulation_union() {
+    for (short, full, value) in [
+        ("--file-align", "--file-alignment", "512"),
+        ("--section-align", "--section-alignment", "8192"),
+        ("--image-b", "--image-base", "0x10000000"),
+        ("--major-os", "--major-os-version", "6"),
+        ("--subsys", "--subsystem", "console"),
+    ] {
+        let a = parsed("ld", &["-m", "i386pep", short, value, "a.o"]).unwrap();
+        let b = parsed("ld", &["-m", "i386pep", full, value, "a.o"]).unwrap();
+        assert_eq!(a.common.image_base, b.common.image_base);
+        assert_eq!(a.pe.file_alignment, b.pe.file_alignment);
+        assert_eq!(a.pe.section_alignment, b.pe.section_alignment);
+        assert_eq!(a.pe.subsystem, b.pe.subsystem);
+    }
+    for flag in [
+        "--export-all",
+        "--enable-auto-imp",
+        "--disable-auto-imp",
+        "--high-entropy",
+        "--dynamicb",
+    ] {
+        assert!(
+            parsed("ld", &["-m", "i386pep", flag, "a.o"]).is_ok(),
+            "{flag}"
+        );
+    }
+    let error = parsed("ld", &["-m", "i386pep", "--disable-auto", "a.o"])
+        .err()
+        .unwrap();
+    assert!(error.contains("ambiguous"), "{error}");
+}
+
+#[test]
+fn gnu_stripped_outputs_can_keep_relocations() {
+    assert!(parsed("ld", &["-s", "--emit-relocs", "a.o"]).is_ok());
+    assert!(parsed("ld.lld", &["-s", "--emit-relocs", "a.o"]).is_err());
+}

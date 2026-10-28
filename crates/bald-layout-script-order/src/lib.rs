@@ -118,38 +118,7 @@ pub fn relocatable_order(
         .collect()
 }
 
-/// Output sections the script never named, in section order.
-///
-/// `--orphan-handling` exists because a script that accounts for the image
-/// has to hear about a section it did not account for: a kernel build
-/// watches for exactly this, and the alternative is a section placed
-/// somewhere plausible that nobody asked for.
-pub fn orphans<'a>(
-    sc: &Sections,
-    outsecs: &'a [OutputSection],
-    // Which output sections an input section landed in. A section the
-    // linker builds for itself — the `--emit-relocs` tables, `.got`,
-    // `.plt` — is not an orphan: nothing in the script could have named it,
-    // and ld does not report those either.
-    fed: &[bool],
-) -> Vec<&'a [u8]> {
-    outsecs
-        .iter()
-        .enumerate()
-        .filter(|(i, _)| fed.get(*i).copied().unwrap_or(false))
-        .map(|(_, o)| o)
-        .filter(|o| {
-            !sc.commands().iter().enumerate().any(|(ci, cmd)| {
-                matches!(cmd, Command::Output(os) if os.name.as_bytes() == o.name.as_ref())
-                    && !sc.dropped(ci)
-            })
-        })
-        .map(|o| o.name.as_ref())
-        .collect()
-}
-
-/// Which output sections an input section landed in: the rest are the
-/// linker's own, which no script could have named.
+/// Which output sections received input sections.
 pub fn fed_sections(outsecs: &[OutputSection], placements: &[&mut [Placement]]) -> Vec<bool> {
     // A merged block's inputs name fragment maps, not the section.
     let mut fed: Vec<bool> = outsecs.iter().map(|o| o.inputs.merged()).collect();
@@ -561,42 +530,6 @@ pub mod events;
 use bald_layout_script_orphans as orphan;
 pub mod rank;
 use rank::section_rank;
-
-/// Report orphan descriptions under the selected diagnostic policy.
-pub fn report_orphans(
-    diagnostics: &bald_args_diagnostics::Diagnostics,
-    sc: &Sections,
-    outsecs: &[OutputSection],
-    fed: &[bool],
-    orphan_handling: bald_args_elf::OrphanHandling,
-) -> anyhow::Result<()> {
-    use bald_args_elf::OrphanHandling;
-    if matches!(
-        orphan_handling,
-        OrphanHandling::Place | OrphanHandling::Discard
-    ) {
-        return Ok(());
-    }
-    let orphans = orphans(sc, outsecs, fed);
-    let fatal = orphan_handling == OrphanHandling::Error;
-    for name in &orphans {
-        let name = String::from_utf8_lossy(name);
-        if fatal {
-            eprintln!("bald: error: orphan section `{name}' is not named by the script");
-        } else {
-            diagnostics.warn(format_args!(
-                "orphan section `{name}' is not named by the script"
-            ));
-        }
-    }
-    if fatal && !orphans.is_empty() {
-        return Err(bald_error::invalid_invocation(format!(
-            "{} orphan section(s) the script does not name (--orphan-handling=error)",
-            orphans.len()
-        )));
-    }
-    Ok(())
-}
 
 /// A positional cursor assignment must place the sections it adds, even when
 /// their address is ALIGN(.) rather than a fixed address. Built-in sections

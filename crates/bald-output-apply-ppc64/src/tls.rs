@@ -14,7 +14,6 @@
 //! tp - 0x7000 + 0x8000 — and the DTP-relative accesses after it stay as they
 //! are. Initial-exec loads become `addis` from r13; marked accesses use their
 //! D-form twins. LLD also relaxes unmarked loads. Power10 uses `paddi` from r13.
-
 use anyhow::Result;
 use bald_elf_abi::Rela;
 use bald_elf_ppc64::field::{insn, read32, write_ds, write_prefixed, write16, write32};
@@ -28,9 +27,7 @@ use bald_elf_ppc64::{
 use bald_got_types::GotEntry;
 use bald_reloc_records::Relocations;
 use bald_reloc_scan_ppc64::{MarkerSite, TlsForm, marker_site};
-
 use crate::{Section, put34};
-
 pub(crate) fn general_dynamic<A: Abi>(
     s: &Section<'_, '_>,
     dst: &mut [u8],
@@ -71,7 +68,7 @@ pub(crate) fn general_dynamic<A: Abi>(
             }
         }
         TlsForm::LocalExec => {
-            let v = s.value_of(rela, sym)?.wrapping_sub(s.tp);
+            let v = s.tpoff(rela, sym, false)?;
             match rtype {
                 R_PPC64_GOT_TLSGD_PCREL34 => {
                     write_prefixed::<A>(dst, off, PADDI_R3_R13);
@@ -87,7 +84,6 @@ pub(crate) fn general_dynamic<A: Abi>(
     }
     Ok(())
 }
-
 /// The marked `bl __tls_get_addr(x@tlsgd)` of a rewritten sequence.
 fn gd_call<A: Abi>(
     s: &Section<'_, '_>,
@@ -106,14 +102,13 @@ fn gd_call<A: Abi>(
         }
         (_, true) => write32::<A>(dst, insn, NOP),
         (_, false) => {
-            let v = s.value_of(rela, sym)?.wrapping_sub(s.tp);
+            let v = s.tpoff(rela, sym, false)?;
             write32::<A>(dst, insn, NOP);
             write32::<A>(dst, insn + 4, ADDI_R3_R3 | u32::from(lo(v as u64)));
         }
     }
     Ok(())
 }
-
 /// The instruction a general-dynamic (`gd`: its rewritten form) or
 /// local-dynamic marker `relas[at]` names, in a sequence being rewritten:
 /// the call, or an instruction of an inline PLT call to `__tls_get_addr`
@@ -142,7 +137,6 @@ pub(crate) fn marker<A: Abi>(
     }
     Ok(())
 }
-
 pub(crate) fn local_dynamic<A: Abi>(
     s: &Section<'_, '_>,
     dst: &mut [u8],
@@ -169,7 +163,6 @@ pub(crate) fn local_dynamic<A: Abi>(
     }
     Ok(())
 }
-
 /// The marked `bl __tls_get_addr(x@tlsld)` of a rewritten sequence.
 fn ld_call<A: Abi>(dst: &mut [u8], rela: &Rela, pcrel: bool) {
     let insn = insn(rela.r_offset as usize);
@@ -178,7 +171,6 @@ fn ld_call<A: Abi>(dst: &mut [u8], rela: &Rela, pcrel: bool) {
         write32::<A>(dst, insn + 4, ADDI_R3_R3 | 0x1000);
     }
 }
-
 pub(crate) fn initial_exec<A: Abi>(
     s: &Section<'_, '_>,
     dst: &mut [u8],
@@ -212,7 +204,7 @@ pub(crate) fn initial_exec<A: Abi>(
         }
         return Ok(());
     }
-    let v = s.value_of(rela, sym)?.wrapping_sub(s.tp);
+    let v = s.tpoff(rela, sym, false)?;
     match rtype {
         R_PPC64_GOT_TPREL16_HA => write32::<A>(dst, insn(off), NOP),
         R_PPC64_GOT_TPREL16_LO_DS | R_PPC64_GOT_TPREL16_DS => {
@@ -257,7 +249,6 @@ pub(crate) fn initial_exec<A: Abi>(
     }
     Ok(())
 }
-
 /// The half a GOT-relative 16-bit TLS form names, `v` being its slot's
 /// offset from the TOC pointer, after the check of the field's reach.
 fn put_half<A: Abi>(

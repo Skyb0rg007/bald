@@ -179,7 +179,11 @@ impl Reuse {
             key.word(r.r_info);
             key.word(r.r_addend as u64);
             let symbol = r.sym() as usize;
-            key.optional(layout.values[file].get(symbol)?.get());
+            key.optional(
+                layout.values[file]
+                    .get(symbol)?
+                    .get(layout.symbol_flags[file][symbol]),
+            );
             let sym = object.symbols.get(symbol)?;
             let target = bald_input_types::InputSymbolId::new(
                 job.section.file(),

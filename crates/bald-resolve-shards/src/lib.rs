@@ -1,4 +1,3 @@
-//! Parallel final ELF symbol resolution.
 
 use bald_resolve_shard_state::undefined::{Declaration, UndefinedTypes};
 use bald_resolve_shard_state::{
@@ -461,8 +460,26 @@ pub fn resolve_mid<'link>(
     phase1: Phase1<'link>,
     policy: ResolvePolicy,
 ) -> ResolveMid<'link> {
+    if !policy.relocatable
+        && files
+            .iter()
+            .any(|file| file.section_features.has_excluded(policy.lld_duplicates))
+    {
+        resolve_mid_exclusions::<true>(storage, files, discarded, phase1, policy)
+    } else {
+        resolve_mid_exclusions::<false>(storage, files, discarded, phase1, policy)
+    }
+}
+
+fn resolve_mid_exclusions<'link, const EXCLUDE: bool>(
+    storage: &'link LinkStorage,
+    files: &[FileRef<'link>],
+    discarded: &[Option<Vec<bool>>],
+    phase1: Phase1<'link>,
+    policy: ResolvePolicy,
+) -> ResolveMid<'link> {
     let ResolvePolicy {
-        relocatable,
+        relocatable: _,
         allow_multiple_def,
         lld_duplicates,
         demangle,
@@ -535,7 +552,7 @@ pub fn resolve_mid<'link>(
 
             for (file_idx, obj) in files.iter().enumerate() {
                 let comdat_mask = discarded[file_idx].as_deref();
-                let excludes = !relocatable && obj.section_features.has_excluded(lld_duplicates);
+                let excludes = EXCLUDE && obj.section_features.has_excluded(lld_duplicates);
                 let (slots, fg) = fg_out[file_idx];
                 let (occs, offsets) = &per_file[file_idx];
                 for occ in &occs[offsets[s] as usize..offsets[s + 1] as usize] {
@@ -788,6 +805,10 @@ pub fn resolve_mid<'link>(
                     {
                         if allow_multiple_def
                             || same_absolute(files, g.def, obj, sym_idx, lld_duplicates)
+                            || lld_duplicates
+                                && bald_resolve_shard_state::glibc_thunk_duplicate(
+                                    files, g.def, obj, sym_idx,
+                                )
                         {
                             continue; // keep the first definition, ignore the rest
                         }

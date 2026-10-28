@@ -17,6 +17,7 @@ pub fn of<'view, 'link>(
         outsecs: &layout.sections.outsecs,
         placements: &layout.sections.placements,
         values: &layout.symbols.values,
+        symbol_flags: &layout.symbols.symbol_flags,
         resolution: Some(resolution),
         arm: arch.is_arm().then(|| bald_elf_arm::branch::BranchContext {
             plt: (layout.dynamic.info.as_ref())
@@ -37,7 +38,7 @@ pub fn of<'view, 'link>(
         ppc64: arch.is_ppc64().then(|| {
             bald_ppc64_calls::Calls::new(
                 resolution,
-                &layout.symbols.values,
+                (&layout.symbols.values, &layout.symbols.symbol_flags),
                 &layout.relocations.global_flags,
                 layout.dynamic.shared,
                 &layout.sections.outsecs,

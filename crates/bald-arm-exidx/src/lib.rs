@@ -32,12 +32,13 @@ mod tests;
 use anyhow::Result;
 use bald_elf_arm::{EXIDX_CANTUNWIND, SHT_ARM_EXIDX};
 use bald_elf_types::{EM_ARM, SHF_ALLOC, SHF_EXECINSTR};
-use bald_input_types::FileRef;
+use bald_input_types::{FileRef, InputSectionId};
 use bald_layout_bin_types::Bin;
 use bald_layout_merge_types::{OutputSection, OutputSectionId};
 use bald_layout_placement::Placement;
 use bald_layout_script_types::{ScriptItem, ScriptSecPlan};
 use rayon::prelude::*;
+use rustc_hash::{FxHashMap, FxHashSet};
 
 const NAME: &[u8] = b".ARM.exidx";
 pub type RelocationOffsets = Vec<(u64, Option<u64>)>;
@@ -92,11 +93,13 @@ fn uncovered(
     files: &[FileRef],
     placements: &[&mut [Placement]],
     outsecs: &[OutputSection],
+    order: &FxHashMap<InputSectionId, u64>,
 ) -> Vec<(usize, u64)> {
     files
         .par_iter()
         .zip(placements)
-        .flat_map_iter(|(obj, placements)| {
+        .enumerate()
+        .flat_map_iter(|(file, (obj, placements))| {
             let mut covered = vec![false; placements.len()];
             for (index, section) in obj.sections.iter().enumerate() {
                 if section.sh_type == SHT_ARM_EXIDX
@@ -113,8 +116,15 @@ fn uncovered(
                     let output = placement.out_sec.output_section()?.index();
                     let code = outsecs[output].flags & (SHF_ALLOC | SHF_EXECINSTR)
                         == SHF_ALLOC | SHF_EXECINSTR;
-                    (code && !covered[index] && obj.section_geometry(index).0 != 0)
-                        .then_some((output, placement.offset))
+                    (code && !covered[index] && obj.section_geometry(index).0 != 0).then(|| {
+                        (
+                            output,
+                            order
+                                .get(&InputSectionId::from_usize_unchecked(file, index))
+                                .copied()
+                                .unwrap_or(placement.offset),
+                        )
+                    })
                 })
                 .collect::<Vec<_>>()
         })
@@ -162,27 +172,16 @@ impl Walk {
 /// `__exidx_end = .` included, then covers the added entries, as in GNU ld
 /// and ld.lld.
 #[expect(clippy::wildcard_enum_match_arm)]
-fn grow(
-    placements: &[&mut [Placement]],
-    plans: &mut [ScriptSecPlan],
-    outsecs: &mut [OutputSection],
-    table: usize,
-    bytes: u64,
-) {
+fn grow(plans: &mut [ScriptSecPlan], outsecs: &mut [OutputSection], table: usize, bytes: u64) {
     outsecs[table].size += bytes;
     let plan = plans.iter_mut().find(|plan| plan.out_sec.index() == table);
     let last = (plan.into_iter().flat_map(|plan| plan.items.iter_mut()))
         .filter_map(|item| match item {
-            ScriptItem::Input {
-                section, advance, ..
-            } => {
-                let placement = &placements[section.file().index()][section.section().index()];
-                Some((placement.offset, advance))
-            }
+            ScriptItem::Input { advance, .. } => Some(advance),
             _ => None,
         })
-        .max_by_key(|&(offset, _)| offset);
-    if let Some((_, advance)) = last {
+        .last();
+    if let Some(advance) = last {
         *advance += bytes;
     }
 }
@@ -193,14 +192,24 @@ type Entries = Vec<(usize, u64, usize, Description)>;
 
 /// Each table's entries, with how many its inputs bring, and which table
 /// takes the entries the link adds; none when the link has no table.
+#[expect(clippy::wildcard_enum_match_arm)]
 fn table_entries(
     files: &[FileRef],
     placements: &[&mut [Placement]],
     outsecs: &[OutputSection],
+    plans: &[ScriptSecPlan],
 ) -> Option<(usize, Vec<(Entries, u64)>)> {
     let exidx = exidx_section(outsecs).filter(|_| arm(files))?;
+    let order: FxHashMap<_, _> = plans
+        .iter()
+        .flat_map(|plan| plan.items.iter().enumerate())
+        .filter_map(|(at, item)| match item {
+            ScriptItem::Input { section, .. } => Some((*section, at as u64)),
+            _ => None,
+        })
+        .collect();
     let mut tables: Vec<(Entries, u64)> = vec![(Vec::new(), 0); outsecs.len()];
-    tables[exidx].0 = uncovered(files, placements, outsecs)
+    tables[exidx].0 = uncovered(files, placements, outsecs, &order)
         .into_iter()
         .map(|(output, offset)| (output, offset, 0, Description::CantUnwind))
         .collect();
@@ -212,7 +221,13 @@ fn table_entries(
         let Some((output, offset)) = text.and_then(|placement| {
             Some((
                 placement.out_sec.output_section()?.index(),
-                placement.offset,
+                order
+                    .get(&InputSectionId::from_usize_unchecked(
+                        file,
+                        obj.sections[index].sh_link as usize,
+                    ))
+                    .copied()
+                    .unwrap_or(placement.offset),
             ))
         }) else {
             continue;
@@ -288,7 +303,7 @@ pub fn reserve(
     plans: &mut [ScriptSecPlan],
     merge: bool,
 ) {
-    let Some((exidx, tables)) = table_entries(files, placements, outsecs) else {
+    let Some((exidx, tables)) = table_entries(files, placements, outsecs, plans) else {
         return;
     };
     for (table, (mut entries, copied)) in tables.into_iter().enumerate() {
@@ -296,7 +311,7 @@ pub fn reserve(
             continue;
         }
         let bytes = (room(&mut entries, copied, table == exidx, merge) - copied) * 8;
-        grow(placements, plans, outsecs, table, bytes);
+        grow(plans, outsecs, table, bytes);
     }
 }
 
@@ -311,7 +326,7 @@ pub fn reserve_thunks(files: &[FileRef], bin: &mut Bin<'_>, groups: &[(OutputSec
         return;
     }
     let outsecs = &bin.outsecs.secs;
-    let Some((exidx, mut tables)) = table_entries(files, &bin.placements, outsecs) else {
+    let Some((exidx, mut tables)) = table_entries(files, &bin.placements, outsecs, &[]) else {
         return;
     };
     let (entries, copied) = std::mem::take(&mut tables[exidx]);
@@ -333,13 +348,78 @@ pub fn reserve_thunks(files: &[FileRef], bin: &mut Bin<'_>, groups: &[(OutputSec
         .max()
         .unwrap_or(0)
         * 8;
-    grow(
-        &bin.placements,
-        &mut bin.script_plans,
-        &mut bin.outsecs.secs,
-        exidx,
-        bytes,
-    );
+    grow(&mut bin.script_plans, &mut bin.outsecs.secs, exidx, bytes);
+}
+
+/// ARM's PREL31 field is a signed 31-bit displacement in the 32-bit address space.
+fn in_prel31(target: u64, place: u64) -> bool {
+    let delta = i64::from(target.wrapping_sub(place) as i32);
+    (-0x4000_0000..0x4000_0000).contains(&delta)
+}
+
+fn text_end(outsecs: &[OutputSection], table: Option<u64>) -> Option<u64> {
+    outsecs
+        .iter()
+        .filter(|s| s.flags & (SHF_ALLOC | SHF_EXECINSTR) == SHF_ALLOC | SHF_EXECINSTR)
+        .map(|s| s.addr + s.size)
+        .filter(|&end| table.is_none_or(|at| in_prel31(end, at)))
+        .max()
+}
+
+/// LLD excludes distant undescribed code from its unwind table. Addresses
+/// are now known; shrink its synthetic reservation and replay the script.
+#[expect(clippy::wildcard_enum_match_arm)]
+pub fn refine(
+    files: &[FileRef],
+    placements: &[&mut [Placement]],
+    outsecs: &mut [OutputSection],
+    plans: &mut [ScriptSecPlan],
+    merge: bool,
+) -> bool {
+    let Some(exidx) = exidx_section(outsecs) else {
+        return false;
+    };
+    let table = outsecs[exidx].addr;
+    if outsecs
+        .iter()
+        .filter(|s| s.flags & (SHF_ALLOC | SHF_EXECINSTR) == SHF_ALLOC | SHF_EXECINSTR)
+        .all(|s| in_prel31(s.addr, table) && in_prel31(s.addr + s.size, table))
+    {
+        return false;
+    }
+    let Some((_, mut tables)) = table_entries(files, placements, outsecs, &[]) else {
+        return false;
+    };
+    let distant: FxHashSet<_> = uncovered(files, placements, outsecs, &FxHashMap::default())
+        .into_iter()
+        .filter(|&(output, offset)| !in_prel31(outsecs[output].addr + offset, table))
+        .collect();
+    let terminated = text_end(outsecs, Some(table)).is_some();
+    if distant.is_empty() && terminated {
+        return false;
+    }
+    let (entries, copied) = &mut tables[exidx];
+    let old = room(entries, *copied, true, merge);
+    entries.retain(|&(output, offset, _, _)| !distant.contains(&(output, offset)));
+    let new = room(entries, *copied, terminated, merge);
+    let bytes = old.saturating_sub(new) * 8;
+    if bytes == 0 {
+        return false;
+    }
+    outsecs[exidx].size -= bytes;
+    if let Some(advance) = plans
+        .iter_mut()
+        .find(|p| p.out_sec.index() == exidx)
+        .and_then(|plan| {
+            plan.items.iter_mut().rev().find_map(|item| match item {
+                ScriptItem::Input { advance, .. } => Some(advance),
+                _ => None,
+            })
+        })
+    {
+        *advance -= bytes;
+    }
+    true
 }
 
 fn prel31(word: u32, at: u64) -> u64 {
@@ -357,8 +437,8 @@ pub fn finish(
     placements: &[&mut [Placement]],
     outsecs: &[OutputSection],
     thunks: &[u64],
-    big: bool,
-    (merge, track): (bool, bool),
+    (big, merge, lld): (bool, bool, bool),
+    track: bool,
 ) -> Result<RelocationOffsets> {
     let word = |bytes: &[u8]| {
         let bytes = bytes[..4].try_into().unwrap();
@@ -406,18 +486,15 @@ pub fn finish(
                 }),
         );
     }
+    let table_address = lld.then_some(outsecs[exidx].addr);
     tables[exidx].extend(
-        uncovered(files, placements, outsecs)
+        uncovered(files, placements, outsecs, &FxHashMap::default())
             .iter()
             .map(|&(output, offset)| (outsecs[output].addr + offset, EXIDX_CANTUNWIND, None, false))
-            .chain((thunks.iter()).map(|&thunk| (thunk & !1, EXIDX_CANTUNWIND, None, false))),
+            .chain((thunks.iter()).map(|&thunk| (thunk & !1, EXIDX_CANTUNWIND, None, false)))
+            .filter(|&(function, ..)| table_address.is_none_or(|at| in_prel31(function, at))),
     );
-    let text_end = outsecs
-        .iter()
-        .filter(|s| s.flags & (SHF_ALLOC | SHF_EXECINSTR) == SHF_ALLOC | SHF_EXECINSTR)
-        .map(|s| s.addr + s.size)
-        .max()
-        .unwrap_or(0);
+    let text_end = text_end(outsecs, table_address);
     for (table, mut entries) in tables.into_iter().enumerate() {
         if entries.is_empty() && table != exidx {
             continue;
@@ -425,8 +502,10 @@ pub fn finish(
         // Stable, so an input's own entry precedes a gap entry at the same
         // place.
         entries.sort_by_key(|&(function, ..)| function);
-        if table == exidx {
-            entries.push((text_end, EXIDX_CANTUNWIND, None, false));
+        if table == exidx
+            && let Some(end) = text_end
+        {
+            entries.push((end, EXIDX_CANTUNWIND, None, false));
         }
         // A zero-length function can end exactly where the next starts.
         // Its earlier unwind program must not describe the next function.
@@ -513,6 +592,9 @@ fn write_table(
             spare -= 1;
         }
         let at = section.addr + i as u64 * 8;
+        if !in_prel31(function, at) || extab.is_some_and(|address| !in_prel31(address, at + 4)) {
+            anyhow::bail!(".ARM.exidx PREL31 entry at {at:#x} is out of range");
+        }
         if let Some(written) = written.as_deref_mut() {
             written.push((function, at, unwind, extab));
         }

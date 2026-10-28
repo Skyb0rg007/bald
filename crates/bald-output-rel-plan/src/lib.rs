@@ -1,4 +1,3 @@
-mod tombstones;
 use anyhow::{Context, Result, bail};
 use bald_elf_abi::{Rela, Sym};
 use bald_elf_ppc32::R_PPC_PLTREL24;
@@ -7,7 +6,7 @@ use bald_elf_types::{
     SHN_XINDEX, SHT_GROUP, STB_GLOBAL, STB_WEAK, STT_FILE, STT_OBJECT, STT_SECTION,
 };
 use bald_input_storage::LinkStorage;
-use bald_input_types::{FileRef, GlobalId, SectionId};
+use bald_input_types::{FileRef, GlobalId, InputSectionId, SectionId};
 use bald_layout_bin_types::Bin;
 use bald_layout_placement::DROPPED;
 use bald_layout_script_state::ScriptSymbols;
@@ -32,7 +31,7 @@ pub struct RelPlan {
     pub groups: Vec<GroupPlan>,
     pub out_relas: Vec<Vec<Rela>>,
     pub sym_xindex: Option<Vec<u32>>,
-    tombstones: Vec<(usize, u64, u32, u64)>,
+    pub tombstones: Vec<(usize, u64, u32, u64)>,
 }
 impl RelPlan {
     pub fn n_headers(&self) -> usize {
@@ -47,7 +46,11 @@ pub fn plan<'link>(
     resolution: &Resolution<'link>,
     bin: &Bin<'link>,
     script_symbols: Option<ScriptSymbols<'_>>,
-    (options, alignment_padding): (SymbolOptions, &[bald_elf_partial_align::Padding]),
+    (options, alignment_padding, deletions): (
+        SymbolOptions,
+        &[bald_elf_partial_align::Padding],
+        &bald_layout_placement::Deletions,
+    ),
     reuse: Option<&bald_relink_reuse::Session>,
 ) -> Result<RelPlan> {
     let outsecs = &bin.outsecs.secs;
@@ -82,7 +85,11 @@ pub fn plan<'link>(
             // A compressed input's placement holds its decompressed bytes.
             let placement_end = add_u64(
                 placement.offset,
-                object.section_geometry(section_index).0,
+                object.section_geometry(section_index).0
+                    - deletions.total(InputSectionId::from_usize_unchecked(
+                        file_index,
+                        section_index,
+                    )),
                 "input-section placement",
             )?;
             if placement_end > output_section.size {
@@ -289,7 +296,14 @@ pub fn plan<'link>(
                     SecIdx::Real(*shndx_of.get(output_index).with_context(|| {
                         format!("{}: missing output section {output_index}", obj.name)
                     })?),
-                    add_u64(offset, sym.st_value, "local symbol value")?,
+                    add_u64(
+                        offset,
+                        deletions.remap(
+                            InputSectionId::from_usize_unchecked(fi, input_section.index()),
+                            sym.st_value,
+                        ),
+                        "local symbol value",
+                    )?,
                 )
             };
             map[i] = symbol_index(syms.len())?;
@@ -346,10 +360,22 @@ pub fn plan<'link>(
         0
     };
     let common_offsets: FxHashMap<_, _> = bin.common_offsets.iter().copied().collect();
+    let large_commons = bald_layout_common_storage::large::ids(files, resolution);
     let omitted = bald_output_rel_metadata::omitted_globals(files, resolution, bin)?;
+    let needed = if options.lld && options.gc_sections {
+        bald_output_rel_metadata::needed_globals(files, resolution, bin, deletions)?
+    } else {
+        Vec::new()
+    };
     let mut script_locals = false;
     for (index, g) in resolution.globals.iter().enumerate() {
-        if omitted[index] {
+        if omitted[index]
+            || needed.get(index) == Some(&false)
+                && matches!(
+                    g.def,
+                    Definition::WeakUndef | Definition::DeferredUndef | Definition::Dynamic { .. }
+                )
+        {
             global_map.push(0);
             continue;
         }
@@ -397,6 +423,10 @@ pub fn plan<'link>(
                             )
                         })?;
                     if p.out_sec == DROPPED {
+                        if options.lld {
+                            global_map.push(0);
+                            continue;
+                        }
                         (
                             g.defined_info(sym.st_info),
                             g.visibility(),
@@ -412,7 +442,14 @@ pub fn plan<'link>(
                             SecIdx::Real(*shndx_of.get(output_index).with_context(|| {
                                 format!("{}: missing output section {output_index}", obj.name)
                             })?),
-                            add_u64(p.offset, sym.st_value, "global symbol value")?,
+                            add_u64(
+                                p.offset,
+                                deletions.remap(
+                                    InputSectionId::new(r.file, input_section),
+                                    sym.st_value,
+                                ),
+                                "global symbol value",
+                            )?,
                             sym.st_size,
                         )
                     }
@@ -427,6 +464,7 @@ pub fn plan<'link>(
                     .copied(),
                 tls_bytes,
                 options.common_type,
+                large_commons.contains(&GlobalId::from_usize_unchecked(index)),
             )?,
             Definition::Absolute {
                 value,
@@ -755,7 +793,14 @@ pub fn plan<'link>(
             // Offsets in a compressed section are into its decompressed
             // contents (the gABI's rule).
             let (input_size, _) = obj.section_geometry(shndx);
+            let input_id = InputSectionId::from_usize_unchecked(fi, shndx);
             for rela in obj.relas_for(shndx)? {
+                if deletions
+                    .section(input_id)
+                    .is_some_and(|ranges| ranges.erased(rela.r_offset))
+                {
+                    continue;
+                }
                 if rela.rtype() != R_X86_64_NONE && rela.r_offset >= input_size {
                     bail!(
                         "{}: relocation offset {:#x} is outside section {} of size {:#x}",
@@ -871,7 +916,11 @@ pub fn plan<'link>(
                         .with_context(|| format!("{}: unmapped global symbol {si}", obj.name))?;
                     (mapped != 0).then_some((mapped, 0))
                 };
-                let r_offset = add_u64(p.offset, rela.r_offset, "relocation output offset")?;
+                let r_offset = add_u64(
+                    p.offset,
+                    deletions.remap(input_id, rela.r_offset),
+                    "relocation output offset",
+                )?;
                 let got2 = if rela.rtype() == R_PPC_PLTREL24 && rela.r_addend != 0 {
                     i64::try_from(got2).context(".got2 offset exceeds i64")?
                 } else {

@@ -16,6 +16,7 @@ pub struct LoadedInputs<'link> {
     pub module_definition: Option<ModuleDefinition>,
     pub explicit_exports: Vec<bald_pe_export_request::ExportRequest>,
     pub auto_import_names: Vec<Vec<u8>>,
+    pub auto_export_exclusions: rustc_hash::FxHashSet<Vec<u8>>,
     /// lld-link's inferred subsystem, when the command line gave none and
     /// the entry functions decide it.
     pub subsystem: Option<u16>,

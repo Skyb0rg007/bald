@@ -334,6 +334,14 @@ fn merge(
 
 /// The merged `.ARM.attributes` of `inputs`.
 pub fn merge_attributes(files: &[FileRef], inputs: &[InputSectionId]) -> Result<Vec<u8>> {
+    merge_attributes_for(files, inputs, false)
+}
+
+pub fn merge_attributes_for(
+    files: &[FileRef],
+    inputs: &[InputSectionId],
+    lld: bool,
+) -> Result<Vec<u8>> {
     let mut file = BTreeMap::new();
     let mut vendors = BTreeMap::new();
     let big = inputs
@@ -352,7 +360,11 @@ pub fn merge_attributes(files: &[FileRef], inputs: &[InputSectionId]) -> Result<
         previous = Some(bytes);
         let parsed = parse(bytes, big, &mut vendors)
             .with_context(|| format!("{}: invalid .ARM.attributes", obj.name))?;
-        merge(&mut file, parsed, obj.name, first)?;
+        if lld {
+            merge_lld(&mut file, parsed, obj.name)?;
+        } else {
+            merge(&mut file, parsed, obj.name, first)?;
+        }
     }
     // Tag_conformance leads, as the ABI asks.
     let conformance = file.remove(&TAG_CONFORMANCE);
@@ -628,4 +640,46 @@ mod merge_regressions {
             assert!(!out.contains_key(&65));
         }
     }
+}
+
+fn merge_lld(
+    out: &mut BTreeMap<u64, Value>,
+    input: BTreeMap<u64, Value>,
+    name: &str,
+) -> Result<()> {
+    if let (Some(a), Some(b)) = (out.get(&TAG_ABI_VFP_ARGS), input.get(&TAG_ABI_VFP_ARGS))
+        && a != b
+        && *a != Value::Int(VFP_ARGS_COMPATIBLE)
+        && *b != Value::Int(VFP_ARGS_COMPATIBLE)
+    {
+        bail!("{name} has incompatible VFP register arguments");
+    }
+    let was = int(out, TAG_CPU_ARCH);
+    let theirs = int(&input, TAG_CPU_ARCH);
+    let mut arch = merge_arch(was, theirs).unwrap_or(was.max(theirs));
+    let (a, b) = (
+        int(out, TAG_CPU_ARCH_PROFILE),
+        int(&input, TAG_CPU_ARCH_PROFILE),
+    );
+    let profile = if a == 0 {
+        b
+    } else if b == 0 || a == b {
+        a
+    } else if a == 0x4d {
+        b
+    } else {
+        a
+    };
+    if a != 0 && b != 0 && a != b && (a == 0x4d || b == 0x4d) {
+        // ARM-state inputs need dual-state thunks even alongside M-profile code.
+        arch = 14;
+    }
+    out.insert(TAG_CPU_ARCH, Value::Int(arch));
+    if profile != 0 {
+        out.insert(TAG_CPU_ARCH_PROFILE, Value::Int(profile));
+    }
+    for (tag, value) in input {
+        out.entry(tag).or_insert(value);
+    }
+    Ok(())
 }

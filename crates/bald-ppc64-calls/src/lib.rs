@@ -38,6 +38,7 @@ pub struct PltStubs<'a> {
 pub struct Calls<'a, 'link> {
     resolution: &'a Resolution<'link>,
     values: &'a [&'link [SymbolValue]],
+    symbol_flags: &'a [&'link [u8]],
     global_flags: &'a [u8],
     shared: bool,
     plt: Option<PltStubs<'a>>,
@@ -52,13 +53,14 @@ impl<'a, 'link> Calls<'a, 'link> {
     /// The PLT and IFUNC stubs from the laid-out sections.
     pub fn new(
         resolution: &'a Resolution<'link>,
-        values: &'a [&'link [SymbolValue]],
+        symbols: (&'a [&'link [SymbolValue]], &'a [&'link [u8]]),
         global_flags: &'a [u8],
         shared: bool,
         outsecs: &[OutputSection],
         plt: Option<(u64, &'a FxHashMap<GlobalId, PltSlotId>)>,
         v1: bool,
     ) -> Self {
+        let (values, symbol_flags) = symbols;
         let find = |name: &[u8]| outsecs.iter().find(|section| &*section.name == name);
         let iplt = find(b".iplt").map(|section| {
             let count = if v1 {
@@ -71,6 +73,7 @@ impl<'a, 'link> Calls<'a, 'link> {
         Calls {
             resolution,
             values,
+            symbol_flags,
             global_flags,
             shared,
             plt: plt.map(|(first, map)| PltStubs { first, map }),
@@ -177,7 +180,7 @@ impl<'a, 'link> Calls<'a, 'link> {
         let target = SymbolId::from_u32(rela.sym()).index();
         let code = self.values[def_file]
             .get(target)
-            .and_then(|value| value.get())
+            .and_then(|value| value.get(self.symbol_flags[def_file][target]))
             .unwrap_or(0);
         Ok(Some(
             code.wrapping_add(rela.r_addend as u64)
@@ -352,7 +355,7 @@ impl<'a, 'link> Calls<'a, 'link> {
                     }
                 }
                 R_PPC64_REL14 | R_PPC64_REL14_BRTAKEN | R_PPC64_REL14_BRNTAKEN => {
-                    let Some(value) = values[sym].get() else {
+                    let Some(value) = values[sym].get(self.symbol_flags[file][sym]) else {
                         continue;
                     };
                     let target = self.local_branch(
@@ -365,7 +368,7 @@ impl<'a, 'link> Calls<'a, 'link> {
                     push(rela.r_offset, target, false, true);
                 }
                 R_PPC64_REL24 | R_PPC64_REL24_NOTOC if relaxed_call != Some(rela.r_offset) => {
-                    let Some(value) = values[sym].get() else {
+                    let Some(value) = values[sym].get(self.symbol_flags[file][sym]) else {
                         continue;
                     };
                     let value = self

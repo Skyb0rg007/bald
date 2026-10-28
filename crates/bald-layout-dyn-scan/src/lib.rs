@@ -376,6 +376,19 @@ pub fn scan_prepare(
             };
             exports = scan_globals(&resolution.globals, classify);
             if has_symver.load(Ordering::Relaxed) {
+                if lld_exports && !shared {
+                    let defaults: FxHashSet<_> = exports
+                        .iter()
+                        .filter_map(|&id| {
+                            let (base, version) = split_symver(resolution.globals[id.index()].name);
+                            version.is_some_and(|(_, default)| default).then_some(base)
+                        })
+                        .collect();
+                    exports.retain(|&id| {
+                        let (base, version) = split_symver(resolution.globals[id.index()].name);
+                        !version.is_some_and(|(_, default)| !default && defaults.contains(base))
+                    });
+                }
                 let versions: Vec<_> = exports
                     .par_iter()
                     .filter_map(|&gidx| {
@@ -397,7 +410,12 @@ pub fn scan_prepare(
                 // A `.symver` name (foo@VER / foo@@VER) exports under its
                 // base name, which only VER's own node may hide.
                 let symver = split_symver(g.name).1;
-                let version = if matches!(
+                let version = if lld_exports
+                    && matches!(g.def, Definition::LinkerDefined)
+                    && bald_resolve_types::start_stop_suffix(g.name).is_some()
+                {
+                    bald_version_script::ExportVersion::Base
+                } else if matches!(
                     g.def,
                     Definition::Absolute {
                         version_name: true,
@@ -555,7 +573,11 @@ pub fn scan_prepare(
             // versions the name, so a library asking for its own `foo@V`
             // is not handed this one, and `local:` keeps the name in (as
             // lld does; GNU ld refuses the link).
-            if let Some(script) = version_script {
+            if let Some(script) = version_script.filter(|_| {
+                !(lld_exports
+                    && matches!(g.def, Definition::LinkerDefined)
+                    && bald_resolve_types::start_stop_suffix(g.name).is_some())
+            }) {
                 let Some(version) =
                     script.classify_global(&resolution.globals, gidx.index(), g.name, false)
                 else {

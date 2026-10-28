@@ -239,10 +239,10 @@ pub fn bin_finish<'link>(inputs: BinInputs<'_, 'link>, core: BinCore<'link>) -> 
         diagnostics,
         files,
         deletions,
-        (&link_order_inputs, &script_plans),
+        (&link_order_inputs, &mut script_plans),
         &mut outsecs,
         &mut placements,
-        incremental,
+        (incremental, opts.lld),
     );
     bald_arm_purecode::merge(files, &placements, &mut outsecs.secs);
     if !relocatable {
@@ -294,7 +294,6 @@ pub fn bin_finish<'link>(inputs: BinInputs<'_, 'link>, core: BinCore<'link>) -> 
             )?,
         };
     }
-    // --- Allocate common symbols in .bss.
     let mut common_offsets: Vec<(GlobalId, u64)> = Vec::new();
     // -r keeps commons tentative (SHN_COMMON in the output symtab); the final link allocates them.
     // `has_common` is set whenever resolution saw any COMMON, so the scan of every global runs only on links that may still hold one.
@@ -393,13 +392,13 @@ pub fn bin_finish<'link>(inputs: BinInputs<'_, 'link>, core: BinCore<'link>) -> 
                 plan.items.push(ScriptItem::Commons { align, size });
             }
         } else {
-            for &(gidx, size, align) in &commons {
-                let osec = &mut outsecs.secs[bss];
-                osec.align = osec.align.max(align);
-                osec.size = align_up(osec.size, align);
-                common_offsets.push((gidx, osec.size));
-                osec.size += size;
-            }
+            bald_layout_common_storage::allocate_block(
+                &commons,
+                (&mut outsecs.secs[bss], bss),
+                &mut placements,
+                &mut common_offsets,
+                opts.lld,
+            );
         }
     }
     if !tls_commons.is_empty() {
@@ -470,10 +469,20 @@ pub fn bin_finish<'link>(inputs: BinInputs<'_, 'link>, core: BinCore<'link>) -> 
             let merged = bald_gnu_properties::aarch64_attributes(&gnu_properties, big);
             (merged, b".ARM.attributes".as_slice())
         } else if machine == bald_elf_types::EM_ARM {
-            let merged = bald_arm_attributes::merge_attributes(files, &riscv_attribute_inputs)?;
+            let merged = bald_arm_attributes::merge_attributes_for(
+                files,
+                &riscv_attribute_inputs,
+                opts.lld,
+            )?;
             (merged, b".ARM.attributes".as_slice())
         } else if matches!(machine, bald_elf_types::EM_PPC | bald_elf_types::EM_PPC64) {
-            let merged = bald_ppc32_attributes::merge_attributes(files, &riscv_attribute_inputs)?;
+            let merged = if opts.lld {
+                files[first.file().index()]
+                    .section_bytes(first.section().index())?
+                    .to_vec()
+            } else {
+                bald_ppc32_attributes::merge_attributes(files, &riscv_attribute_inputs)?
+            };
             (merged, b".gnu.attributes".as_slice())
         } else {
             let merged = merge_riscv_attributes(files, &riscv_attribute_inputs, opts.lld)?;

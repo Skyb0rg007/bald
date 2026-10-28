@@ -49,6 +49,7 @@ pub fn bind(
             dsos,
             resolution,
             SelectionOptions {
+                gc_sections: false,
                 order: InputOrder {
                     positional: true,
                     file_positions,

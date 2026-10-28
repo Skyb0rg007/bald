@@ -39,6 +39,7 @@ pub struct SegmentPolicy<'a> {
     pub script: &'a Sections,
     /// The `MEMORY` regions: ld starts a new segment where the region changes.
     pub regions: &'a [bald_script_symbol_types::snapshots::Region],
+    pub assigned_regions: &'a [Option<usize>],
     /// Where `DATA_SEGMENT_RELRO_END` took `.` (from, to): run as ld.lld,
     /// its `.relro_padding` fills that, a RELRO section of its own.
     pub relro_padding: Option<(u64, u64)>,
@@ -110,6 +111,7 @@ pub fn layout(
     let lld_relro = policy.rules.lld.and_then(|lld| lld.relro);
     let mut relro = relro::Run::default();
     let mut padding = policy.relro_padding.filter(|&(from, to)| from < to);
+    let mut last_region = None;
     let region_of = |address: u64| {
         (policy.regions.iter()).position(|r| address >= r.origin && address - r.origin < r.length)
     };
@@ -123,6 +125,11 @@ pub fn layout(
             }
             continue;
         }
+        let region = if policy.rules.lld.is_none() {
+            policy.assigned_regions.get(s).copied().flatten()
+        } else {
+            region_of(o.addr)
+        };
         let loaded = !o.is_nobits() || o.flags & SHF_TLS != 0;
         if let Some((from, to)) = padding.filter(|&(from, _)| o.addr >= from) {
             relro.pad(from, to);
@@ -140,7 +147,7 @@ pub fn layout(
                 if last_lma.wrapping_sub(last_vma) != o.lma.get().wrapping_sub(o.addr)
                     || o.lma.get() < end
                     || end < last_lma
-                    || !policy.regions.is_empty() && region_of(last_vma) != region_of(o.addr)
+                    || !policy.regions.is_empty() && last_region != region
                 {
                     true
                 } else {
@@ -189,6 +196,7 @@ pub fn layout(
         executable |= o.flags & SHF_EXECINSTR != 0;
         let size = if is_tbss(o) { 0 } else { o.size };
         last = Some((o.lma.get(), o.addr, size, loaded));
+        last_region = region;
         if let Some(group) = groups.last_mut() {
             group.push((position, s));
         }

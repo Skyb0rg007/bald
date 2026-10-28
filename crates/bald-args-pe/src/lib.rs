@@ -147,8 +147,7 @@ pub struct PeArgs {
     pub mingw_guard: (Option<bool>, Option<bool>),
     /// GNU ld's `--disable-long-section-names`: section headers keep the
     /// first 8 bytes of each name, and the string table none.
-    pub short_section_names: bool,
-    pub section_names_explicit: bool,
+    pub short_section_names: Option<bool>,
     /// lld-link's `/STUB:file`: the image's DOS program.
     pub stub: Option<PathBuf>,
     /// lld-link's `/print-search-paths`.
@@ -274,8 +273,7 @@ impl Default for PeArgs {
             runtime_pseudo_reloc: true,
             gnu_pe_option: None,
             mingw_guard: (None, None),
-            short_section_names: false,
-            section_names_explicit: false,
+            short_section_names: None,
             stub: None,
             print_search_paths: false,
             section_layout: None,

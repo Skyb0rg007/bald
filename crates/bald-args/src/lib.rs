@@ -423,7 +423,11 @@ fn finish_parse<'arg>(
         bail!("balanced section ordering is incompatible with --call-graph-ordering-file");
     }
     // The kept records would name symbols the stripped table no longer has.
-    if state.optimization.emit_relocs && state.common.strip_all && !state.common.relocatable {
+    if state.common.lld
+        && state.optimization.emit_relocs
+        && state.common.strip_all
+        && !state.common.relocatable
+    {
         bail!("--strip-all and --emit-relocs may not be used together");
     }
     state.elf_link.keep_shared_unresolved(&state.common);
@@ -508,6 +512,9 @@ fn finish_parse<'arg>(
     let mut elf = elf;
     elf.linking.lld_bracket_error = lld_bracket_error;
     elf.linking.lld_options = lld_options;
+    if elf.linking.in_implib.is_some() && !elf.linking.cmse_implib {
+        bail!("--in-implib may not be used without --cmse-implib");
+    }
     if elf.linking.cmse_implib {
         elf.linking.out_implib = pe.out_implib.clone();
     }

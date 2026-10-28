@@ -1,15 +1,12 @@
 //! The Mach-O output symbol table and its string table.
 
 use anyhow::{Context, Result};
-use bald_macho_link_synthetics::common::Symbol as CommonSymbol;
-use bald_symbol_pattern::bytes::BytePattern;
+use bald_macho_write_inputs::{SymtabInputs, View};
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use bald_macho_commands::out_sec_number;
-use bald_macho_core::{Def, MachoPlacements, OutSec};
 use bald_macho_ids::{DylibOrdinal, ObjectId, OutputSectionId, OutputSymbolId};
-use bald_macho_input::MachoObject;
-use bald_macho_names::{NameId, NameTable, ObjectNames};
+use bald_macho_names::{NameId, NameTable};
 use bald_macho_types::{
     BIND_SPECIAL_DYLIB_MAIN_EXECUTABLE, N_EXT, N_PEXT, N_SECT, N_UNDF, N_WEAK_REF, Nlist64,
     REFERENCED_DYNAMICALLY,
@@ -22,42 +19,6 @@ use bald_macho_strtab::{
     InternedNames, Pending, commit_pending, intern, intern_deferred, intern_hashed,
 };
 
-pub struct SymtabInputs<'a> {
-    pub out_secs: &'a [OutSec],
-    pub sec_order: &'a [OutputSectionId],
-    pub placements: &'a MachoPlacements,
-    pub objects: &'a [MachoObject<'a>],
-    pub names: &'a NameTable<'a>,
-    pub object_names: &'a ObjectNames,
-    pub common_syms: &'a [CommonSymbol],
-    pub import_syms: &'a [NameId],
-    pub import_ordinal: &'a FxHashMap<NameId, DylibOrdinal>,
-    /// Imports whose references are all weak carry N_WEAK_REF, as in ld64.
-    pub weak_imports: &'a FxHashSet<NameId>,
-    pub globals: &'a FxHashMap<NameId, Def>,
-    /// Weak names resolution found hidden; see `symbols::Plan::hidden_weak`.
-    pub hidden_weak: &'a FxHashSet<NameId>,
-    /// `__mh_execute_header`, `__mh_dylib_header` or `__mh_bundle_header`.
-    pub header_symbol: &'static [u8],
-    pub base: u64,
-    pub discard_locals: bool,
-    /// Emit a debug map (N_SO/N_OSO/N_FUN stabs) for objects carrying DWARF.
-    pub debug_map: bool,
-    pub ast_paths: &'a [String],
-    /// -exported_symbols_list: the only names that stay EXTERNAL. Anything
-    /// else defined here becomes a local symbol.
-    pub exported: Option<&'a [BytePattern]>,
-    /// -unexported_symbols_list: names forced local whatever `exported` says.
-    pub unexported: Option<&'a [BytePattern]>,
-    /// -alias: (existing symbol, new name). Each becomes a second external
-    /// entry at the same address, so both names resolve to one definition.
-    pub aliases: &'a [(String, String)],
-    /// `-oso_prefix`: removed from the front of each debug-map object path.
-    pub oso_prefix: Option<&'a str>,
-    /// `-non_global_symbols_(no_)strip_list`: (keep the matches, patterns).
-    pub local_symbols: Option<(bool, &'a [BytePattern])>,
-}
-
 pub struct BuiltSymtab {
     pub nlists: Vec<Nlist64>,
     pub strtab: Vec<u8>,
@@ -67,6 +28,7 @@ pub struct BuiltSymtab {
 }
 
 pub fn build_symtab(input: &SymtabInputs<'_>) -> Result<BuiltSymtab> {
+    let input = &View::new(input);
     let mut builder = SymtabBuilder::new();
     let header_name = input.header_symbol;
     let text_section = input
@@ -215,7 +177,7 @@ impl<'data> SymtabBuilder<'data> {
 
     fn write_debug_map(
         &mut self,
-        input: &SymtabInputs<'data>,
+        input: &View<'_, 'data>,
         events: Option<Vec<Vec<Event<'data>>>>,
     ) -> Result<()> {
         let Some(events) = events else {
@@ -312,7 +274,7 @@ impl<'data> SymtabBuilder<'data> {
         intern_deferred(&self.strtab, &mut self.interned, pending, bytes, hash, true)
     }
 
-    fn write_common_symbols(&mut self, input: &SymtabInputs<'data>, local: bool) -> Result<()> {
+    fn write_common_symbols(&mut self, input: &View<'_, 'data>, local: bool) -> Result<()> {
         use bald_macho_link_synthetics::common::{Visibility, records};
         let options = Visibility {
             local,
@@ -353,7 +315,7 @@ impl<'data> SymtabBuilder<'data> {
         Ok(())
     }
 
-    fn write_aliases(&mut self, input: &SymtabInputs<'data>, nlocal: &mut u32) -> Result<()> {
+    fn write_aliases(&mut self, input: &View<'_, 'data>, nlocal: &mut u32) -> Result<()> {
         let aliases = bald_macho_aliases::collect(
             input.aliases,
             |name| self.defined_at.get(name).copied(),
@@ -432,13 +394,13 @@ impl<'data> SymtabBuilder<'data> {
     }
 }
 
-fn output_section_number(input: &SymtabInputs<'_>, output_section: OutputSectionId) -> Result<u8> {
+fn output_section_number(input: &View<'_, '_>, output_section: OutputSectionId) -> Result<u8> {
     u8::try_from(out_sec_number(input.sec_order, output_section))
         .context("Mach-O section number exceeds u8")
 }
 
-fn is_exported(input: &SymtabInputs<'_>, name: &[u8]) -> bool {
-    bald_macho_link_synthetics::common::is_exported(name, input.exported, input.unexported)
+fn is_exported(input: &View<'_, '_>, name: &[u8]) -> bool {
+    input.policy.is_exported(name)
 }
 
 /// One object's share of the symbol table, as `build_symtab` writes it, each
@@ -453,6 +415,7 @@ pub struct ObjectSymbols {
 }
 
 pub fn object_symbols(input: &SymtabInputs<'_>, object_id: ObjectId) -> Result<ObjectSymbols> {
+    let input = &View::new(input);
     let object = &input.objects[object_id.index()];
     let entries = |events: Vec<Event<'_>>| -> Vec<(Vec<u8>, Nlist64)> {
         (events.into_iter())

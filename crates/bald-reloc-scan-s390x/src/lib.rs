@@ -124,7 +124,12 @@ impl RelocScan for S390x {
             | R_390_PC32DBL | R_390_PC64 => out.pc_relative(s, rtype_name)?,
             // Calls, and PLT-relative words.
             R_390_PLT12DBL | R_390_PLT16DBL | R_390_PLT24DBL | R_390_PLT32 | R_390_PLT32DBL
-            | R_390_PLT64 | R_390_PLTOFF16 | R_390_PLTOFF32 | R_390_PLTOFF64 => out.call(s),
+            | R_390_PLT64 | R_390_PLTOFF16 | R_390_PLTOFF32 | R_390_PLTOFF64 => {
+                if s.cx.common.lld {
+                    s.not_absolute(rtype_name)?;
+                }
+                out.call(s);
+            }
             // A GOT slot holding the address. mold treats the GOTPLT
             // forms as plain GOT references, and so does this.
             R_390_GOT12 | R_390_GOT16 | R_390_GOT20 | R_390_GOT32 | R_390_GOT64

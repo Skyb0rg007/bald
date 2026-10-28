@@ -132,8 +132,8 @@ impl ImageEdits {
                 placements,
                 outsecs,
                 &thunks,
-                big,
-                (merge, track),
+                (big, merge, layout.target.lld),
+                track,
             )?;
             *prepared.arm_relocation_offsets.lock().unwrap() = offsets;
         }

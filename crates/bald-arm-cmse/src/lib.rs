@@ -31,7 +31,23 @@ const SHN_ABS: u16 = 0xfff1;
 /// checked as GNU ld's `cmse_scan` checks them: both `foo` and
 /// `__acle_se_foo` are the definitions the link resolves the names to, a
 /// strong one over a weak one, else the first.
+struct Entry<'a> {
+    name: &'a [u8],
+    file: usize,
+    symbol: usize,
+    binding: u8,
+    veneer: bool,
+}
+
 pub fn entries<'link>(objects: &[&ObjectFile<'link>]) -> Result<Vec<&'link [u8]>> {
+    Ok(scan(objects)?
+        .into_iter()
+        .filter(|e| e.veneer)
+        .map(|e| e.name)
+        .collect())
+}
+
+fn scan<'link>(objects: &[&ObjectFile<'link>]) -> Result<Vec<Entry<'link>>> {
     let special = |obj: &ObjectFile<'link>, sym: &Sym| obj.sym_name(sym).starts_with(PREFIX);
     if !objects
         .iter()
@@ -40,14 +56,16 @@ pub fn entries<'link>(objects: &[&ObjectFile<'link>]) -> Result<Vec<&'link [u8]>
         return Ok(Vec::new());
     }
     // Global definitions: (object, symbol).
-    let mut defined: FxHashMap<&[u8], (usize, &Sym)> = FxHashMap::default();
+    let mut defined: FxHashMap<&[u8], (usize, usize, &Sym)> = FxHashMap::default();
     let weak = |sym: &Sym| sym.st_info >> 4 == STB_WEAK;
     for (file, obj) in objects.iter().enumerate() {
-        for sym in &obj.symbols[obj.first_global.max(1)..] {
+        for (index, sym) in obj.symbols.iter().enumerate().skip(obj.first_global.max(1)) {
             if sym.st_shndx != SHN_UNDEF {
-                let resolved = defined.entry(obj.sym_name(sym)).or_insert((file, sym));
-                if weak(resolved.1) && !weak(sym) {
-                    *resolved = (file, sym);
+                let resolved = defined
+                    .entry(obj.sym_name(sym))
+                    .or_insert((file, index, sym));
+                if weak(resolved.2) && !weak(sym) {
+                    *resolved = (file, index, sym);
                 }
             }
         }
@@ -77,12 +95,12 @@ pub fn entries<'link>(objects: &[&ObjectFile<'link>]) -> Result<Vec<&'link [u8]>
             // Another definition of the special symbol is the one resolved.
             if !defined
                 .get(name)
-                .is_some_and(|&(owner, special)| owner == file && std::ptr::eq(special, sym))
+                .is_some_and(|&(owner, _, special)| owner == file && std::ptr::eq(special, sym))
             {
                 continue;
             }
             let entry_shown = String::from_utf8_lossy(entry);
-            let Some(&(owner, standard)) = defined.get(entry) else {
+            let Some(&(owner, standard_index, standard)) = defined.get(entry) else {
                 let local = obj.symbols[..obj.first_global]
                     .iter()
                     .any(|local| obj.sym_name(local) == entry);
@@ -112,10 +130,6 @@ pub fn entries<'link>(objects: &[&ObjectFile<'link>]) -> Result<Vec<&'link [u8]>
                 ));
                 continue;
             }
-            // A different address: an entry function starting with SG.
-            if standard.st_value != sym.st_value {
-                continue;
-            }
             if standard.st_size == 0 {
                 errors.push(format!(
                     "{}: entry function `{entry_shown}' is empty",
@@ -123,7 +137,31 @@ pub fn entries<'link>(objects: &[&ObjectFile<'link>]) -> Result<Vec<&'link [u8]>
                 ));
                 continue;
             }
-            names.push(entry);
+            let veneer = standard.st_value == sym.st_value;
+            if !veneer {
+                let section = obj
+                    .sym_real_section(standard_index)
+                    .ok_or_else(|| anyhow::anyhow!("invalid secure entry section"))?;
+                let bytes = obj.section_bytes(section.index())?;
+                let at = usize::try_from(standard.st_value & !1).unwrap_or(usize::MAX);
+                if !bytes
+                    .get(at..)
+                    .is_some_and(|bytes| bytes.starts_with(&[0x7f, 0xe9, 0x7f, 0xe9]))
+                {
+                    errors.push(format!(
+                        "{}: `{entry_shown}' refers to a non entry function",
+                        obj.name
+                    ));
+                    continue;
+                }
+            }
+            names.push(Entry {
+                name: entry,
+                file,
+                symbol: standard_index,
+                binding: standard.st_info >> 4,
+                veneer,
+            });
         }
     }
     if !errors.is_empty() {
@@ -137,6 +175,7 @@ pub fn entries<'link>(objects: &[&ObjectFile<'link>]) -> Result<Vec<&'link [u8]>
 pub struct Previous {
     pub name: Vec<u8>,
     pub address: u64,
+    pub binding: u8,
 }
 
 /// The veneers of `--in-implib`'s library `bytes`.
@@ -155,7 +194,7 @@ pub fn read_import_library(path: &str, bytes: &[u8]) -> Result<Vec<Previous>> {
                 String::from_utf8_lossy(name)
             );
         }
-        if sym.st_size != VENEER_SIZE {
+        if sym.st_size == 0 {
             bail!(
                 "{path}: incorrect size for symbol `{}'",
                 String::from_utf8_lossy(name)
@@ -164,6 +203,7 @@ pub fn read_import_library(path: &str, bytes: &[u8]) -> Result<Vec<Previous>> {
         veneers.push(Previous {
             name: name.to_vec(),
             address: sym.st_value & !1,
+            binding: sym.st_info >> 4,
         });
     }
     Ok(veneers)
@@ -253,6 +293,7 @@ pub struct Veneer<'a> {
     pub name: &'a [u8],
     pub binding: u8,
     pub value: u64,
+    pub size: u64,
 }
 
 /// What the link knows of its veneers, for `finish`.
@@ -282,6 +323,7 @@ pub fn veneers<'a>(
                 name,
                 binding: binding(name),
                 value: value(index)?,
+                size: VENEER_SIZE,
             })
         })
         .collect()
@@ -293,7 +335,7 @@ pub fn import_library(veneers: &[Veneer<'_>], flags: u32) -> Vec<u8> {
     let mut symbols = elf::Symbols::default();
     for veneer in veneers {
         let info = veneer.binding << 4 | STT_FUNC;
-        symbols.push_bound(veneer.name, info, SHN_ABS, veneer.value, VENEER_SIZE);
+        symbols.push_bound(veneer.name, info, SHN_ABS, veneer.value, veneer.size);
     }
     elf::symbols_only(&symbols, flags)
 }
@@ -315,7 +357,12 @@ pub fn append<'link>(
         .copied()
         .filter(|obj| obj.e_machine == EM_ARM)
         .collect();
-    let entries = entries(&objects)?;
+    let all_entries = scan(&objects)?;
+    let entries: Vec<&[u8]> = all_entries
+        .iter()
+        .filter(|entry| entry.veneer)
+        .map(|entry| entry.name)
+        .collect();
     let previous = match in_implib {
         Some(path) => {
             let shown = path.display().to_string();
@@ -325,6 +372,39 @@ pub fn append<'link>(
         }
         None => Vec::new(),
     };
+    for entry in &previous {
+        if let Some(current) = all_entries
+            .iter()
+            .find(|current| current.name == entry.name)
+        {
+            if current.binding != entry.binding {
+                bail!(
+                    "visibility of symbol `{}` has changed",
+                    String::from_utf8_lossy(&entry.name)
+                );
+            }
+        } else if objects.iter().any(|object| {
+            object
+                .symbols
+                .iter()
+                .skip(object.first_global)
+                .any(|symbol| symbol.st_shndx != SHN_UNDEF && object.sym_name(symbol) == entry.name)
+        }) {
+            bail!(
+                "`{}` refers to a non entry function",
+                String::from_utf8_lossy(&entry.name)
+            );
+        } else {
+            eprintln!(
+                "bald: warning: entry function `{}` disappeared from secure code",
+                String::from_utf8_lossy(&entry.name)
+            );
+        }
+    }
+    let previous: Vec<Previous> = previous
+        .into_iter()
+        .filter(|old| entries.iter().any(|&name| name == old.name))
+        .collect();
     if entries.is_empty() && previous.is_empty() {
         return Ok(false);
     }
@@ -355,10 +435,18 @@ pub fn finish(
     if let Some(path) = in_implib {
         let shown = path.display().to_string();
         let previous = read_import_library(&shown, &std::fs::read(path)?)?;
-        if let Some(start) = previous.iter().map(|veneer| veneer.address).min()
-            && linked.section != Some(start)
-        {
-            bail!("start address of `.gnu.sgstubs' is different from previous link");
+        for old in &previous {
+            if let Some(current) = linked
+                .veneers
+                .iter()
+                .find(|current| current.name == old.name)
+                && current.value & !1 != old.address
+            {
+                bail!(
+                    "address of secure entry function `{}` is different from previous link",
+                    String::from_utf8_lossy(&old.name)
+                );
+            }
         }
         if out_implib.is_none() {
             let new: Vec<String> = (linked.veneers.iter())
@@ -375,4 +463,29 @@ pub fn finish(
         }
     }
     Ok(out_implib.map(|_| import_library(&linked.veneers, linked.flags)))
+}
+
+/// All linked secure entry points, including functions with their own SG.
+pub fn linked_entries<'a>(
+    files: &[&ObjectFile<'a>],
+    value: impl Fn(usize, usize) -> Option<u64>,
+    binding: impl Fn(&[u8]) -> u8,
+) -> Result<Vec<Veneer<'a>>> {
+    let mut linked = Vec::new();
+    for (file, object) in files.iter().enumerate() {
+        if object.name == OBJECT_NAME {
+            linked.extend(veneers(object, |index| value(file, index), &binding));
+        }
+    }
+    for entry in scan(files)?.into_iter().filter(|entry| !entry.veneer) {
+        if let Some(address) = value(entry.file, entry.symbol) {
+            linked.push(Veneer {
+                name: entry.name,
+                binding: entry.binding,
+                value: address,
+                size: files[entry.file].symbols[entry.symbol].st_size,
+            });
+        }
+    }
+    Ok(linked)
 }

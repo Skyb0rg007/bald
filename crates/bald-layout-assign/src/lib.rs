@@ -212,12 +212,31 @@ pub fn assign_addresses<'link>(
             .collect();
         resolution.undefined_assigned.sort_unstable();
     }
-    let relocation_needed = if (options.emit_relocs
-        && (!resolution.rejected_symbols.is_empty() || options.retain_symbols.is_some()))
+    let gc_undefined = options.sections.gc_sections
+        && resolution
+            .undefined
+            .iter()
+            .any(|id| match resolution.globals[id.index()].def {
+                Definition::WeakUndef | Definition::DeferredUndef => true,
+                Definition::Dynamic { source, .. } => source.dso().is_none(),
+                Definition::Section(_)
+                | Definition::Common { .. }
+                | Definition::LinkerDefined
+                | Definition::Absolute { .. }
+                | Definition::DiscardedCommon { .. } => false,
+            });
+    let relocation_needed = if gc_undefined
+        || (options.emit_relocs
+            && (!resolution.rejected_symbols.is_empty() || options.retain_symbols.is_some()))
         || resolution.undefined.iter().any(|id| {
             resolution.globals[id.index()].lost_copy != bald_resolve_types::LostCopy::None
         }) {
-        relocation_globals(files, &layout.sections.placements, resolution)?
+        relocation_globals(
+            files,
+            &layout.sections.placements,
+            resolution,
+            &layout.synthetic.eh,
+        )?
     } else {
         Vec::new()
     };
@@ -230,6 +249,7 @@ pub fn assign_addresses<'link>(
             rejected: &resolution.rejected_symbols,
             shared: options.sections.shared,
             lld: options.sections.lld,
+            gc_sections: options.sections.gc_sections,
             relocation_needed: &relocation_needed,
             script: options.sections.script,
             gnu_unique: options.finish.gnu_unique,
@@ -617,6 +637,7 @@ pub fn assign_addresses<'link>(
         icf_folded: &icf_folded,
         merge: &layout.sections.merge,
         values: &values,
+        symbol_flags: &symbol_flags,
         global_flags: &layout.synthetic.global_flags,
         x86_relax: options.finish.x86_relax,
         lld: options.sections.lld,

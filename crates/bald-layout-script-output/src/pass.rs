@@ -116,7 +116,7 @@ pub fn absent_header(
 
 /// GNU retains zero-sized input descriptions in the per-region LMA history.
 pub fn note_load(
-    loads: &mut bald_layout_script_types::LoadTracking,
+    loads: &mut bald_script_symbol_types::snapshots::LoadTracking,
     (vma, effective, load): (Option<usize>, Option<usize>, Option<usize>),
     (address, lma): (u64, u64),
     advances: bool,

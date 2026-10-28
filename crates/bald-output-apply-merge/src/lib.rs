@@ -34,34 +34,30 @@ pub unsafe fn symbol_value<const MERGE_FIRST: bool>(
     symbol_flags: &[u8],
     sym_idx: usize,
 ) -> Result<(u64, bool)> {
-    let (value, is_merge) = if MERGE_FIRST {
+    let (value, flags) = if MERGE_FIRST {
         // SAFETY: the caller's shared symbol-index guard bounds both tables.
-        let is_merge = unsafe {
-            *symbol_flags.get_unchecked(sym_idx) & bald_input_types::symbol_flags::MERGE != 0
-        };
-        let value = if is_merge {
+        let flags = unsafe { *symbol_flags.get_unchecked(sym_idx) };
+        let value = if flags & bald_input_types::symbol_flags::MERGE != 0 {
             SymbolValue::ZERO
         } else {
             // SAFETY: the caller's shared symbol-index guard bounds both tables.
             unsafe { *values.get_unchecked(sym_idx) }
         };
-        (value, is_merge)
+        (value, flags)
     } else {
         // SAFETY: the caller's shared symbol-index guard bounds both tables.
         let value = unsafe { *values.get_unchecked(sym_idx) };
         // SAFETY: the caller's shared symbol-index guard bounds both tables.
-        (value, unsafe {
-            *symbol_flags.get_unchecked(sym_idx) & bald_input_types::symbol_flags::MERGE != 0
-        })
+        (value, unsafe { *symbol_flags.get_unchecked(sym_idx) })
     };
-    let Some(value) = value.get() else {
+    let Some(value) = value.get(flags) else {
         anyhow::bail!(
             "{}: undefined symbol {} (reference survived TLS relaxation)",
             obj.name,
             String::from_utf8_lossy(obj.sym_name(&obj.symbols[sym_idx]))
         );
     };
-    Ok((value, is_merge))
+    Ok((value, flags & bald_input_types::symbol_flags::MERGE != 0))
 }
 
 /// A cache borrowing one immutable object and layout, with one lookup mode.

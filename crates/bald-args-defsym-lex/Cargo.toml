@@ -8,6 +8,8 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-script-expr = { path = "../bald-script-expr" }
+bald-script-parse-expr = { path = "../bald-script-parse-expr" }
 anyhow.workspace = true
 bald-args-diagnostics = { path = "../bald-args-diagnostics" }
 bald-script-parse-state = { path = "../bald-script-parse-state" }

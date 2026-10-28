@@ -149,8 +149,7 @@ impl RelrPolicy {
         }
     }
 }
-/// Own preemption state exactly once while preserving the distinction
-/// between a link with no dynamic metadata and one whose metadata owns it.
+/// Own preemption state once, preserving absence of dynamic metadata.
 #[expect(
     clippy::large_enum_variant,
     reason = "boxing would add a heap allocation to every dynamic link; this phase-local value is moved once and never collected"
@@ -179,9 +178,7 @@ impl DynamicMetadataState {
         }
     }
 }
-
-/// Whether an output has input sections, including deferred hosted contents
-/// (`bald_layout_bin::hosted`).
+/// Whether an output has inputs, including deferred `bald_layout_bin::hosted` contents.
 fn has_inputs(outsecs: &OutSecs, placements: &[&mut [Placement]], name: &[u8]) -> bool {
     let Some(&section) = outsecs.by_name.get(name) else {
         return false;
@@ -339,6 +336,20 @@ pub fn build_dynamic_shape(
         dynamic.preemptible(),
         &mut global_flags,
     );
+    if !opts.output.lld
+        && import_order.iter().any(|g| import_flags[g].size())
+        && dynamic
+            .metadata()
+            .is_some_and(|m| !m.copies.is_empty() || m.canonical_plts.iter().next().is_some())
+    {
+        bald_layout_dyn_inputs::sizes::local_definitions(
+            opts.output.arch,
+            files,
+            resolution,
+            &global_flags,
+            &mut abs64_sites,
+        )?;
+    }
     let count_absolute = if opts.script.is_some() {
         count_abs64_dynamic_relocations::<true>
     } else {

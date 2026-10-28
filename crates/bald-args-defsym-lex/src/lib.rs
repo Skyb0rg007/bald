@@ -88,3 +88,40 @@ fn skip_gnu_invalid(
         parser.pos += 1;
     }
 }
+
+/// GNU's assignment wrappers use the script parser, including PROVIDE demand.
+pub fn wrapper(text: &str, lld: bool) -> Result<Option<bald_script_expr::Assign>> {
+    let text = text.trim_ascii();
+    let kind = ["HIDDEN", "PROVIDE", "PROVIDE_HIDDEN"]
+        .into_iter()
+        .find(|kind| {
+            text.strip_prefix(kind)
+                .is_some_and(|tail| tail.trim_ascii_start().starts_with('('))
+        });
+    let Some(kind) = kind.filter(|_| !lld) else {
+        return Ok(None);
+    };
+    use bald_script_parse_expr::ExprParser;
+    use bald_script_parse_state::{Parser, State};
+    let mut state = State::default();
+    let mut parser = Parser {
+        src: text.as_bytes(),
+        pos: kind.len(),
+        st: &mut state,
+        load: None,
+        include_eof: false,
+        output_address: false,
+    };
+    let assign = parser.provide_call(kind)?;
+    parser.eat(";");
+    parser.skip_ws();
+    anyhow::ensure!(
+        parser.pos == parser.src.len(),
+        "--defsym expects one assignment"
+    );
+    anyhow::ensure!(
+        !assign.expr.reads_dot(),
+        "--defsym: the location counter has no value outside SECTIONS"
+    );
+    Ok(Some(assign))
+}

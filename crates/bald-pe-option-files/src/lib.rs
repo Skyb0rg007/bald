@@ -27,6 +27,7 @@ pub fn implib_modules<'a>(
     modules: &[String],
 ) -> Vec<bald_pe_implib::ImplibModule<'a>> {
     let filter = bald_pe_auto_export::filter::AutoExportFilter {
+        raw_symbols: None,
         modules,
         ..Default::default()
     };

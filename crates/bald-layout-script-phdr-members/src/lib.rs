@@ -91,9 +91,6 @@ pub fn phdr_members_with_anchors(
     for &i in order {
         let si = i.index();
         let output = &outsecs[si];
-        if output.flags & SHF_ALLOC == 0 {
-            continue;
-        }
         // A NOLOAD section with no `:phdr` of its own joins no segment, as
         // in ld (`lang_record_phdrs`): a loader zeroing p_memsz would
         // clear what NOLOAD keeps (`.noinit`).
@@ -104,6 +101,9 @@ pub fn phdr_members_with_anchors(
             },
             None => bald_layout_script_types::output_description(sc, output),
         };
+        if output.flags & SHF_ALLOC == 0 && own.is_none_or(|os| os.phdrs.is_empty()) {
+            continue;
+        }
         let unassigned_noload = own.is_some_and(|os| os.noload && os.phdrs.is_empty());
         match output.script_index() {
             Some(command) => {
@@ -145,6 +145,9 @@ pub fn phdr_members_with_anchors(
             continue;
         }
         for &d in &current {
+            if output.flags & SHF_ALLOC == 0 && sc.phdrs()[d].p_type == PT_LOAD {
+                continue;
+            }
             // Orphan loader tables between .interp and the next explicit
             // section must not enlarge the interpreter pathname. With enough
             // exports this exceeds the kernel's pathname limit and an otherwise

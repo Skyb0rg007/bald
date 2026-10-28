@@ -1,6 +1,6 @@
 //! Version-matched LLVM shared helper for controls absent from libLTO.
 //! The caller supplies selected modules and per-symbol resolutions.
-use anyhow::{ensure, Context, Result};
+use anyhow::{Context, Result, ensure};
 use bald_llvm_lto_bridge::{Compiler, Select};
 use bald_llvm_lto_core::runtime::Runtime;
 use bald_llvm_lto_types::{Module, NativeSymbols};
@@ -108,6 +108,8 @@ impl Backend {
 
 #[derive(Clone, Debug, Default)]
 pub struct Options {
+    /// Whole IR groups rejected by the format resolver before optimization.
+    pub discarded_comdats: Vec<(usize, Vec<u8>)>,
     /// Native resolution may keep the first of duplicate strong definitions.
     pub force_multiple: bool,
     pub helper: Option<PathBuf>,
@@ -423,6 +425,7 @@ fn compile_request<'a>(
             .map(|p| p.unwrap_or(""))
     }
     let config = request_data::Config {
+        discarded_comdats: &opts.discarded_comdats,
         flags,
         opt: u32::from(request.optimize),
         cgo: u32::from(opts.codegen_level.unwrap_or(2)),
@@ -465,7 +468,7 @@ pub fn split_named(output: &[u8]) -> (&[u8], &[u8]) {
 
 #[cfg(test)]
 mod tests {
-    use super::{helper_message, INSTALL_BUILD_TOOL};
+    use super::{INSTALL_BUILD_TOOL, helper_message};
     use std::path::Path;
 
     #[test]

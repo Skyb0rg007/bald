@@ -4,7 +4,7 @@
 //! `-reexported_symbols_list` or an export list names, as ld64 does.
 
 use anyhow::{Result, bail};
-use bald_macho_core::{Def, MachoOpts, OutputMode, matches_compiled_pattern};
+use bald_macho_core::{Def, MachoOpts, OutputMode};
 use bald_macho_ids::DylibOrdinal;
 use bald_macho_input::MachoObject;
 use bald_macho_names::{NameId, NameTable};
@@ -85,6 +85,13 @@ pub(crate) fn plan<'a>(
     {
         return Ok(Vec::new());
     }
+    let reexported_index = reexported.map(bald_symbol_pattern::bytes::PatternSet::new);
+    let exported_index = opts
+        .exported_symbols
+        .map(bald_symbol_pattern::bytes::PatternSet::new);
+    let unexported_index = opts
+        .unexported_symbols
+        .map(bald_symbol_pattern::bytes::PatternSet::new);
     if reexported
         .into_iter()
         .chain(opts.exported_symbols)
@@ -93,13 +100,9 @@ pub(crate) fn plan<'a>(
     {
         for id in import_ordinal.keys().filter(|id| from_dylib(id)) {
             let name = &names[*id];
-            if reexported.is_some_and(|p| matches_compiled_pattern(name, p))
-                || opts
-                    .exported_symbols
-                    .is_some_and(|p| matches_compiled_pattern(name, p))
-                    && !opts
-                        .unexported_symbols
-                        .is_some_and(|p| matches_compiled_pattern(name, p))
+            if reexported_index.as_ref().is_some_and(|p| p.matches(name))
+                || exported_index.as_ref().is_some_and(|p| p.matches(name))
+                    && !unexported_index.as_ref().is_some_and(|p| p.matches(name))
             {
                 imports.insert(*id);
             }
@@ -109,11 +112,11 @@ pub(crate) fn plan<'a>(
         .filter(|id| from_dylib(id))
         .filter(|&id| {
             let name = &names[id];
-            reexported.is_some_and(|patterns| matches_compiled_pattern(name, patterns))
-                || (opts.exported_symbols)
-                    .is_some_and(|patterns| matches_compiled_pattern(name, patterns))
-                    && !(opts.unexported_symbols)
-                        .is_some_and(|patterns| matches_compiled_pattern(name, patterns))
+            reexported_index
+                .as_ref()
+                .is_some_and(|patterns| patterns.matches(name))
+                || (exported_index.as_ref()).is_some_and(|patterns| patterns.matches(name))
+                    && !(unexported_index.as_ref()).is_some_and(|patterns| patterns.matches(name))
         })
         .map(|id| (id, id))
         .collect();
@@ -122,13 +125,9 @@ pub(crate) fn plan<'a>(
             continue;
         }
         let name = &names[alias];
-        if reexported.is_some_and(|p| matches_compiled_pattern(name, p))
-            || (opts
-                .exported_symbols
-                .is_none_or(|p| matches_compiled_pattern(name, p))
-                && !opts
-                    .unexported_symbols
-                    .is_some_and(|p| matches_compiled_pattern(name, p)))
+        if reexported_index.as_ref().is_some_and(|p| p.matches(name))
+            || (exported_index.as_ref().is_none_or(|p| p.matches(name))
+                && !unexported_index.as_ref().is_some_and(|p| p.matches(name)))
         {
             imports.insert(target);
             reexports.push((alias, target));

@@ -1,15 +1,11 @@
+use crate::{ApplyInput, got_addr_offset, preemptible_plt_target, reloc_err};
 use anyhow::Result;
 use bald_elf_types::R_X86_64_CODE_4_GOTPCRELX;
 use bald_elf_types::SHF_EXECINSTR;
 use bald_input_types::{InputSymbolId, SymbolId};
 use bald_output_apply_util::{check_i32, write32_at_off, write64_at_off};
-use bald_reloc_scan::{
-    GotReach, GotUse, absolute_global, classify_gotpcrel, gotpcrel_reach, gotpcrel_relaxable,
-    rewrite_mov_to_immediate,
-};
-
-use crate::{ApplyInput, got_addr_offset, preemptible_plt_target, reloc_err};
-
+use bald_reloc_scan::{absolute_global, gotpcrel_relaxable};
+use bald_x86_got_relax::{GotReach, GotUse, classify_gotpcrel, gotpcrel_reach, rewrite_immediate};
 #[derive(Clone, Copy)]
 pub(crate) enum Kind {
     GotPc32,
@@ -21,7 +17,6 @@ pub(crate) enum Kind {
     GotPcRelative,
     GotPcRelative64,
 }
-
 #[inline(always)]
 pub(crate) fn apply(dst: &mut [u8], input: ApplyInput<'_, '_>, kind: Kind) -> Result<()> {
     let ApplyInput {
@@ -41,7 +36,6 @@ pub(crate) fn apply(dst: &mut [u8], input: ApplyInput<'_, '_>, kind: Kind) -> Re
         ..
     } = input;
     let target = InputSymbolId::new(job.section.file(), SymbolId::from_usize_unchecked(sym_idx));
-
     match kind {
         Kind::GotPc32 => {
             let v = sap(layout.got_base as i64, a, p);
@@ -130,7 +124,7 @@ pub(crate) fn apply(dst: &mut [u8], input: ApplyInput<'_, '_>, kind: Kind) -> Re
             };
             let slot = 'relaxed: {
                 match use_kind {
-                    GotUse::RelaxMovToLea => {
+                    GotUse::RelaxMovToLea | GotUse::RelaxMov32ToLea => {
                         dst[off - 2] = 0x8d;
                         let v = sap(s, a, p);
                         let absolute =
@@ -140,11 +134,22 @@ pub(crate) fn apply(dst: &mut [u8], input: ApplyInput<'_, '_>, kind: Kind) -> Re
                                 dst,
                                 off,
                                 rtype,
+                                use_kind,
                                 (pic, absolute),
                                 (s, a, p),
                             );
                         }
                         unsafe { write32_at_off(dst, off, v as u32) };
+                    }
+                    GotUse::RelaxAluToImmediate => {
+                        let absolute = global.map_or_else(|| symbol.is_abs(), absolute_global);
+                        if gotpcrel_reach(use_kind, pic, absolute, (s, a, p), 0)
+                            != GotReach::Immediate
+                        {
+                            break 'relaxed true;
+                        }
+                        rewrite_immediate(dst, off, use_kind, rtype == R_X86_64_CODE_4_GOTPCRELX);
+                        unsafe { write32_at_off(dst, off, s as u32) };
                     }
                     GotUse::RelaxCallToDirect => {
                         let nop = layout.x86_call_nop;
@@ -185,19 +190,19 @@ pub(crate) fn apply(dst: &mut [u8], input: ApplyInput<'_, '_>, kind: Kind) -> Re
     }
     Ok(())
 }
-
 #[cold]
 #[inline(never)]
 fn rewrite_out_of_reach(
     dst: &mut [u8],
     off: usize,
     rtype: u32,
+    kind: GotUse,
     (pic, absolute): (bool, bool),
     (s, a, p): (i64, i64, i64),
 ) -> bool {
-    match gotpcrel_reach(GotUse::RelaxMovToLea, pic, absolute, (s, a, p), 0) {
+    match gotpcrel_reach(kind, pic, absolute, (s, a, p), 0) {
         GotReach::Immediate => {
-            rewrite_mov_to_immediate(dst, off, rtype == R_X86_64_CODE_4_GOTPCRELX);
+            rewrite_immediate(dst, off, kind, rtype == R_X86_64_CODE_4_GOTPCRELX);
             unsafe { write32_at_off(dst, off, s as u32) };
             true
         }
@@ -211,7 +216,6 @@ fn rewrite_out_of_reach(
         }
     }
 }
-
 /// `S + A - P`, wrapping like release builds and the reference linkers.
 #[inline(always)]
 fn sap(s: i64, a: i64, p: i64) -> i64 {

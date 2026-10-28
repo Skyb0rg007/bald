@@ -21,6 +21,9 @@ pub fn compile<'a>(
             .zip(modules)
             .map(|(m, data)| (m.identifier, data.bytes)),
     )?;
+    if !request.discarded_comdats.is_empty() {
+        inputs.discard(&request.discarded_comdats)?;
+    }
     let resolutions = if request.settings[0] & request_data::NATIVE == 0 {
         resolution::ordered(&request.modules, &inputs.files)?
     } else {
@@ -45,12 +48,20 @@ pub fn compile<'a>(
             let selector = select
                 .as_mut()
                 .context("native COMDAT selection requires the object-format selector")?;
+            let weak: BTreeSet<_> = groups
+                .iter()
+                .filter_map(|name| name.strip_prefix(b"\0"))
+                .collect();
             let mut objects = Vec::new();
             for (i, file) in inputs.files.iter().enumerate() {
                 if !file
                     .groups
                     .iter()
                     .any(|group| groups.contains(group.name.as_ref()))
+                    && !file
+                        .symbols
+                        .iter()
+                        .any(|symbol| weak.contains(symbol.name.as_ref()))
                 {
                     continue;
                 }
@@ -130,6 +141,7 @@ fn probe_request<'a>(request: &'a Request<'a>, module: usize) -> Request<'a> {
     strings[1] = &[];
     strings[8] = &[];
     Request {
+        discarded_comdats: vec![],
         settings,
         strings,
         lists: [

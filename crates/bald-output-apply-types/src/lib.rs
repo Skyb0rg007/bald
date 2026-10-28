@@ -292,6 +292,7 @@ pub struct RelocationLayout<'a, 'link> {
     pub lld: bool,
     /// 32-bit ARM's TARGET1/TARGET2 readings and instruction rewrites.
     pub arm: bald_args_elf::ArmOptions,
+    pub arm_cpu_arch: u64,
     /// Set when the places dynamic relocations fill are to stay zero.
     pub unapplied: Option<UnappliedPlaces<'a>>,
     /// The IFUNC stubs' targets, their resolvers in the same order, and
@@ -354,6 +355,7 @@ impl<'a, 'link> RelocationLayout<'a, 'link> {
             x86_relax: layout.target.x86_relax,
             lld: layout.target.lld,
             arm: layout.target.arm,
+            arm_cpu_arch: layout.target.arm_cpu_arch,
             dead_reloc: &layout.image.dead_reloc,
             unapplied: None,
             iplt: &layout.synthetic.iplt,
@@ -382,6 +384,39 @@ impl<'a, 'link> RelocationLayout<'a, 'link> {
         let global = resolution.file_globals[symbol.file.index()][index];
         self.global_flags[global.index()] & bald_reloc_scan::GF_UNDEFINED_WEAK != 0
             && resolution.globals[global.index()].is_unbound_weak()
+    }
+
+    #[inline(always)]
+    pub fn weak_tls(
+        &self,
+        obj: &ObjectFile<'_>,
+        resolution: &Resolution<'_>,
+        symbol: InputSymbolId,
+    ) -> bool {
+        let Some(index) = symbol.sym.index().checked_sub(obj.first_global) else {
+            return false;
+        };
+        let global = resolution.file_globals[symbol.file.index()][index];
+        self.global_flags[global.index()]
+            & (bald_reloc_scan::GF_UNDEFINED_WEAK | bald_reloc_scan::GF_INTERPOSABLE)
+            == bald_reloc_scan::GF_UNDEFINED_WEAK
+            && resolution.globals[global.index()].is_unbound_weak()
+    }
+
+    /// TP itself is the LLD value of an unbound weak TLS symbol.
+    #[inline(always)]
+    pub fn tls_symbol(
+        &self,
+        obj: &ObjectFile<'_>,
+        resolution: &Resolution<'_>,
+        symbol: InputSymbolId,
+        value: i64,
+    ) -> i64 {
+        if value == 0 && self.lld && self.weak_tls(obj, resolution, symbol) {
+            self.tp_addr as i64
+        } else {
+            value
+        }
     }
 
     /// The address of `symbol`'s GOT entry of one kind (allocated in scan).
@@ -459,11 +494,19 @@ impl<'a, 'link> RelocationLayout<'a, 'link> {
             // canonical PLT entry holds its size at link time (the scan's
             // choice under `-z text`; under `-z notext` an x86-64 record
             // writes the same value again).
-            let copied = self.lld
-                && !self.shared
+            let copied = !self.shared
                 && self.arch == Arch::X86_64
                 && flags & bald_reloc_scan::GF_BASE_REL != 0
-                && obj.sections[section].sh_flags & bald_elf_types::SHF_WRITE == 0;
+                && (!self.lld || obj.sections[section].sh_flags & bald_elf_types::SHF_WRITE == 0);
+            if copied {
+                return Some(bald_reloc::symbol_size(
+                    self.files,
+                    obj,
+                    resolution,
+                    symbol,
+                    Some(self.deletions),
+                ));
+            }
             if flags & bald_reloc_scan::GF_STATIC_SIZE != 0 || copied {
                 return Some(if self.lld {
                     bald_reloc::symbol_size(

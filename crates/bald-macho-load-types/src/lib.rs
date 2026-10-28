@@ -201,6 +201,8 @@ pub enum LoadedInput<'link> {
 
 #[derive(Default)]
 pub struct LoadedState<'link> {
+    pub input_order: Option<Box<rustc_hash::FxHashMap<usize, (usize, usize)>>>,
+    pub next_input: usize,
     pub hidden_archives: Vec<PathBuf>,
     pub extra_linker_options: Vec<Vec<String>>,
     pub autolink_seen: rustc_hash::FxHashSet<PathBuf>,

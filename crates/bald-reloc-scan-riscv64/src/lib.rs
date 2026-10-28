@@ -256,7 +256,12 @@ impl<const RV32: bool, const PIC: bool, const IMPORTS: bool> RelocScan
             // stay interposable (LD_PRELOAD, operator-new replacement).
             // PLT32 (a 32-bit `f@plt - .` word) and GOT32_PCREL (`s@gotpcrel`)
             // are the data forms of a call and of a GOT load.
-            R_RISCV_CALL_PLT | R_RISCV_CALL | R_RISCV_PLT32 if alloc => out.call(s),
+            R_RISCV_CALL_PLT | R_RISCV_CALL | R_RISCV_PLT32 if alloc => {
+                if s.cx.common.lld {
+                    s.not_absolute(rtype_name)?;
+                }
+                out.call(s);
+            }
             // TLS initial-exec: a GOT slot holds the symbol's TP-relative
             // offset — a link-time constant for a module-local
             // thread-local, or a loader-filled TLS_TPREL64 for an import.

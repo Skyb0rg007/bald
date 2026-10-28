@@ -607,6 +607,17 @@ fn report_isa_level(report: u8, file: &str, kind: u32, bits: u32) {
     }
 }
 
+/// COPY and canonical PLT bindings invalidate indirect-external-access promises.
+pub fn finish_bindings(properties: &mut [GnuProperty], forced: Option<bool>, local_bindings: bool) {
+    if local_bindings && forced != Some(true) {
+        for property in properties {
+            if property.kind == GNU_PROPERTY_1_NEEDED {
+                property.value &= !GNU_PROPERTY_1_NEEDED_INDIRECT_EXTERN_ACCESS;
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::{GnuProperty, aarch64_attributes, attribute_features, feature_reports};
@@ -709,3 +720,4 @@ mod repeated_properties {
         assert_eq!((previous & current, count), (3, 2));
     }
 }
+

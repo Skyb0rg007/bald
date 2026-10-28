@@ -287,7 +287,10 @@ pub fn write_symbols<'link>(
                 // obtain the same function address.
                 let pic_ifunc = resolver.is_some()
                     && (layout.arch == Arch::Ppc64V1
-                        || layout.pic && matches!(layout.arch, Arch::X86 | Arch::X86_64));
+                        || (!layout.lld
+                            || !dynamic.iplt.canonical.contains(&GotTarget::global(gidx)))
+                            && layout.pic
+                            && matches!(layout.arch, Arch::X86 | Arch::X86_64));
                 let value = if let Some(resolver) = resolver.filter(|_| pic_ifunc) {
                     resolver
                 } else if sym.sym_type() == STT_TLS && sym.is_abs() {

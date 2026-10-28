@@ -7,8 +7,8 @@
 
 use bald_coff::CoffObject;
 use bald_coff_types::{
-    IMAGE_SCN_MEM_DISCARDABLE, IMAGE_SYM_CLASS_EXTERNAL, IMAGE_SYM_CLASS_STATIC,
-    IMAGE_SYM_CLASS_WEAK_EXTERNAL,
+    IMAGE_SCN_MEM_DISCARDABLE, IMAGE_SYM_CLASS_EXTERNAL, IMAGE_SYM_CLASS_LABEL,
+    IMAGE_SYM_CLASS_STATIC, IMAGE_SYM_CLASS_WEAK_EXTERNAL,
 };
 use bald_pe_names::names::NameMap;
 use bald_pe_write_plan::{Def, OutSec, Placement};
@@ -46,7 +46,7 @@ pub struct Inputs<'a> {
     /// lld-link's warning for each long name written.
     pub warn_long_names: bool,
     /// GNU `--disable-long-section-names`: no long names at all.
-    pub short_names: bool,
+    pub short_names: Option<bool>,
     /// GNU `-x`: no local (static) symbols.
     pub discard_locals: bool,
     /// GNU `--retain-symbols-file`: only these names.
@@ -120,11 +120,18 @@ pub fn append(file: &mut Vec<u8>, inputs: &Inputs<'_>, warnings: &mut Vec<String
         count,
         ..
     } = table;
+    let short_names = inputs.short_names.unwrap_or_else(|| {
+        !inputs.discardable_long_names
+            && !inputs
+                .order
+                .iter()
+                .any(|id| inputs.outsecs[id.index()].name.starts_with(b".debug"))
+    });
     let long_names: Vec<usize> = (0..inputs.order.len())
         .filter(|&k| {
             let out = &inputs.outsecs[inputs.order[k].index()];
             out.name.len() > 8
-                && !inputs.short_names
+                && !short_names
                 && (!inputs.discardable_long_names || out.chars & IMAGE_SCN_MEM_DISCARDABLE != 0)
         })
         .collect();
@@ -191,10 +198,9 @@ fn symbols<'a>(inputs: &'a Inputs<'_>, table: &mut Table<'_>) {
             // `.` or `$`. Auxiliary records are not copied.
             if symbol.section_number <= 0
                 || !(class == IMAGE_SYM_CLASS_EXTERNAL
-                    || matches!(
-                        class,
-                        IMAGE_SYM_CLASS_STATIC | bald_coff_types::IMAGE_SYM_CLASS_LABEL
-                    ) && !inputs.discard_locals)
+                    || (class == IMAGE_SYM_CLASS_STATIC
+                        || class == IMAGE_SYM_CLASS_LABEL && !inputs.referenced_only)
+                        && !inputs.discard_locals)
             {
                 continue;
             }
@@ -223,6 +229,11 @@ fn symbols<'a>(inputs: &'a Inputs<'_>, table: &mut Table<'_>) {
             if number == 0 || out.name.starts_with(b".debug_") {
                 continue;
             }
+            let class = if class == IMAGE_SYM_CLASS_LABEL {
+                IMAGE_SYM_CLASS_STATIC
+            } else {
+                class
+            };
             table.push(name, rva - out.rva, number as i16, symbol.sym_type, class);
             if class == IMAGE_SYM_CLASS_EXTERNAL {
                 listed.insert(name);
@@ -366,7 +377,7 @@ mod tests {
             referenced_only: false,
             discardable_long_names: false,
             warn_long_names: false,
-            short_names: false,
+            short_names: Some(false),
             discard_locals: false,
             retain: None,
         };

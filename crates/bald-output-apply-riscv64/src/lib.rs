@@ -1,4 +1,5 @@
-//! lets a 64-bit field through.
+//! RISC-V relocation application, for both widths: RV32 differs only in the load an initial-exec rewrite uses (`lw` for `ld`), since its scan never lets a 64-bit field through.
+//!
 //! The distinctive riscv wrinkle is the split PC-relative addressing pair:
 //! `auipc` carries an `R_RISCV_PCREL_HI20` against the real target, and the
 //! following `addi`/load/store carries an `R_RISCV_PCREL_LO12_I/S` whose
@@ -12,19 +13,9 @@
 //!
 //! Instructions are little-endian in big-endian RISC-V too; only the data
 //! relocations' fields follow the target's byte order (`BE`).
-
 use anyhow::{Result, bail};
 use bald_binary_write::write_u32_le as write32;
 use bald_elf_byteorder::{get16, get32, get64, put16, put32, put64};
-use bald_got_types::{GotEntry, GotTarget};
-use bald_output_apply_util::read32;
-use bald_ragged_table::dense::DenseRange;
-use bald_riscv_encoding::{
-    is_pcrel_hi20, padding_alignment, patch_hi20 as set_hi20, patch_lo12_i as set_lo12_i,
-    set_rvc_branch, set_rvc_jump,
-};
-use rustc_hash::FxHashMap;
-
 use bald_elf_types::{
     R_RISCV_32, R_RISCV_32_PCREL, R_RISCV_64, R_RISCV_ADD8, R_RISCV_ADD16, R_RISCV_ADD32,
     R_RISCV_ADD64, R_RISCV_ALIGN, R_RISCV_BRANCH, R_RISCV_CALL, R_RISCV_CALL_PLT, R_RISCV_GOT_HI20,
@@ -39,10 +30,19 @@ use bald_elf_types::{
     R_RISCV_TLS_DTPREL32, R_RISCV_TLS_DTPREL64, R_RISCV_TLSDESC_ADD_LO12, R_RISCV_TLSDESC_CALL,
     R_RISCV_TLSDESC_HI20, R_RISCV_TLSDESC_LOAD_LO12, SHF_ALLOC,
 };
+use bald_got_types::{GotEntry, GotTarget};
 use bald_input_types::{InputSymbolId, ObjectFile, SymbolId, SymbolValue};
+use bald_output_apply_util::read32;
+use bald_ragged_table::dense::DenseRange;
+use bald_riscv_encoding::{
+    is_pcrel_hi20, padding_alignment, patch_hi20 as set_hi20, patch_lo12_i as set_lo12_i,
+    set_rvc_branch, set_rvc_jump,
+};
+use rustc_hash::FxHashMap;
 
 use bald_output_apply_routing::tls;
 use bald_output_apply_types::{Job, RelocationLayout};
+use bald_output_apply_util::riscv::read_uleb128;
 use bald_resolve_types::Resolution;
 
 // Most function sections contain one PC-relative pair. Keep that index inline;
@@ -55,7 +55,6 @@ enum HighParts {
     Many(FxHashMap<u64, i64>),
     Dense(DenseRange<i64>),
 }
-
 impl HighParts {
     fn insert(
         &mut self,
@@ -90,7 +89,6 @@ impl HighParts {
             }
         }
     }
-
     fn get(&self, address: u64) -> Option<i64> {
         match self {
             Self::Empty => None,
@@ -101,7 +99,6 @@ impl HighParts {
         }
     }
 }
-
 /// What a TLS descriptor sequence becomes, keyed by its auipc's address.
 #[derive(Clone, Copy)]
 enum TlsDescForm {
@@ -127,6 +124,7 @@ fn recover_tlsdesc_bases(
     obj: &ObjectFile<'_>,
     section: usize,
     values: &[SymbolValue],
+    flags: &[u8],
     bases: &mut FxHashMap<u64, i64>,
     place: impl Fn(u64) -> i64,
 ) -> Result<()> {
@@ -134,7 +132,7 @@ fn recover_tlsdesc_bases(
         if rela.rtype() == R_RISCV_TLSDESC_ADD_LO12
             && let Some(label) = values
                 .get(rela.sym() as usize)
-                .and_then(|value| value.get())
+                .and_then(|value| value.get(flags[rela.sym() as usize]))
         {
             bases.entry(label).or_insert_with(|| place(rela.r_offset));
         }
@@ -164,23 +162,6 @@ fn width(rtype: u32, deleted: bool, call_width: impl Fn() -> usize) -> usize {
         R_RISCV_64 | R_RISCV_ADD64 | R_RISCV_SUB64 | R_RISCV_TLS_DTPREL64 => 8,
         _ => 4,
     }
-}
-
-/// Decode the ULEB128 at `o`, returning its value and encoded byte length.
-#[inline]
-fn read_uleb128(b: &[u8], o: usize) -> Result<(u64, usize)> {
-    use bald_binary_read::leb128::Leb128Error;
-
-    let mut end = o;
-    let value = bald_binary_read::leb128::read_uleb128(b, &mut end).map_err(|error| {
-        let reason = match error {
-            Leb128Error::Truncated => "truncated value",
-            Leb128Error::Overflow => "value overflows u64",
-            Leb128Error::TooLong => "value is too long",
-        };
-        anyhow::anyhow!("RISC-V ULEB128 relocation at {o:#x}: {reason}")
-    })?;
-    Ok((value, end - o))
 }
 
 /// Put the 12-bit low part of `v` into an S-type instruction (store).
@@ -288,7 +269,7 @@ pub fn apply_section<'link, const BE: bool>(
             // adding to the symbol's mapped first byte can cross fragments.
             return Ok((merged(i, addend)? as i64).wrapping_sub(addend));
         }
-        let Some(value) = values[i].get() else {
+        let Some(value) = values[i].get(symbol_flags[i]) else {
             bail!(
                 "{}: undefined symbol {}",
                 obj.name,
@@ -343,6 +324,14 @@ pub fn apply_section<'link, const BE: bool>(
     };
 
     // The address of a symbol's GOT slot of a given kind (allocated in scan).
+    let tpoff = |sym: u32, addend: i64| -> Result<i64> {
+        let value = sa(sym, 0)?;
+        let id = InputSymbolId::new(job.section.file(), SymbolId::from_u32(sym));
+        Ok(layout
+            .tls_symbol(obj, resolution, id, value)
+            .wrapping_add(addend)
+            .wrapping_sub(tp))
+    };
     let slot_of = |sym: u32, kind: fn(GotTarget) -> GotEntry| -> Result<i64> {
         if symbol_flags
             .get(sym as usize)
@@ -375,7 +364,7 @@ pub fn apply_section<'link, const BE: bool>(
         } else if layout.tls_loader_bound(obj, resolution, target) {
             TlsDescForm::InitialExec(slot_of(rela.sym(), GotEntry::TpOff)?)
         } else {
-            TlsDescForm::LocalExec(sa(rela.sym(), rela.r_addend)?.wrapping_sub(tp))
+            TlsDescForm::LocalExec(tpoff(rela.sym(), rela.r_addend)?)
         };
         descriptors.insert(p as u64, form);
     }
@@ -599,7 +588,7 @@ pub fn apply_section<'link, const BE: bool>(
                     }
                     // A rebased pair's value was measured from gp already.
                     R_RISCV_PCREL_LO12_I | R_RISCV_PCREL_LO12_S => (lo_value()?, "gp"),
-                    _ => (sa(rela.sym(), rela.r_addend)?.wrapping_sub(tp), "tp"),
+                    _ => (tpoff(rela.sym(), rela.r_addend)?, "tp"),
                 };
                 let mut insn = read32(dst, off);
                 if let Some(reg) = rebased {
@@ -815,7 +804,7 @@ pub fn apply_section<'link, const BE: bool>(
                 // A relaxed sequence's `lui` is gone, and `off` names the live
                 // instruction that moved up into its place: leave it be.
                 if !layout.deletions.deleted_at(job.section, rela.r_offset) {
-                    let v = hi20(sa(rela.sym(), rela.r_addend)?.wrapping_sub(tp))?;
+                    let v = hi20(tpoff(rela.sym(), rela.r_addend)?)?;
                     let insn = set_hi20(read32(dst, off), v);
                     write32(dst, off, insn);
                 }
@@ -860,6 +849,7 @@ pub fn apply_section<'link, const BE: bool>(
                                 obj,
                                 shndx,
                                 values,
+                                symbol_flags,
                                 &mut initial_exec_base,
                                 |add| (job.addr + sec_dels.map_or(add, |d| d.remap(add))) as i64,
                             )?;
@@ -901,42 +891,6 @@ pub fn apply_section<'link, const BE: bool>(
         }
     }
     Ok(())
-}
-
-#[cfg(test)]
-mod uleb_tests {
-    use super::read_uleb128;
-    use bald_binary_write::write_uleb128_fixed;
-
-    #[test]
-    fn fixed_width_relocation_preserves_padding_and_surrounding_bytes() {
-        let mut bytes = [0xaa, 0x80, 0x80, 0x80, 0, 0xbb];
-        let (value, len) = read_uleb128(&bytes, 1).unwrap();
-        assert_eq!((value, len), (0, 4));
-        write_uleb128_fixed(&mut bytes[1..1 + len], 129);
-        assert_eq!(bytes, [0xaa, 0x81, 0x81, 0x80, 0, 0xbb]);
-        assert_eq!(read_uleb128(&bytes, 1).unwrap(), (129, 4));
-    }
-
-    #[test]
-    fn malformed_relocation_values_return_errors() {
-        for (bytes, offset, reason) in [
-            (&[][..], 0, "truncated value"),
-            (&[0][..], usize::MAX, "truncated value"),
-            (&[0x80][..], 0, "truncated value"),
-            (&[0x80; 10][..], 0, "value is too long"),
-            (
-                &[0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 2][..],
-                0,
-                "value overflows u64",
-            ),
-        ] {
-            assert_eq!(
-                read_uleb128(bytes, offset).unwrap_err().to_string(),
-                format!("RISC-V ULEB128 relocation at {offset:#x}: {reason}")
-            );
-        }
-    }
 }
 
 #[cfg(test)]

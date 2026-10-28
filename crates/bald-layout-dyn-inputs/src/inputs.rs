@@ -66,6 +66,16 @@ pub fn collect(
     // ppc64's `.TOC.` word and s390x's three psABI words head the GOT.
     got.size = scan_options.arch.got_reserved() * got.word;
     let mut iplt = IpltTable::default();
+    for scan in &per_file_got {
+        if let Some(targets) = &scan.canonical_ifuncs {
+            for &target in targets.iter() {
+                iplt.canonical.insert(target);
+                if let bald_got_types::GotTarget::Global(global) = target {
+                    global_flags[global.index()] &= !bald_reloc_scan::GF_IFUNC;
+                }
+            }
+        }
+    }
     // TensorFlow's 8k files name 380k imports 711k times: their flags and
     // first-reference order are then gathered in parallel.
     let (import_flags, mut import_order) = dense_imports(&per_file_got, resolution.globals.len())
@@ -94,6 +104,15 @@ pub fn collect(
         notoc_plt |= scan.notoc_plt;
         toc_base |= scan.toc_base;
         for key in scan.got {
+            if scan_options.prepare.lld_exports
+                && (scan_options.pie || scan_options.prepare.shared)
+                && scan_options.arch == bald_elf_types::Arch::X86_64
+                && let bald_got_types::GotEntry::Addr(bald_got_types::GotTarget::Global(global)) =
+                    key
+                && global_flags[global.index()] & bald_reloc_scan::GF_IFUNC != 0
+            {
+                continue;
+            }
             if let bald_got_types::GotEntry::AddrAt(file, site)
             | bald_got_types::GotEntry::DtpOffAt(file, site)
             | bald_got_types::GotEntry::TpOffAt(file, site) = key

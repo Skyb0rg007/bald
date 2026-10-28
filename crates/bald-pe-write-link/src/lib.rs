@@ -12,8 +12,7 @@ use bald_pe_write_exports::ExportOptions;
 use bald_pe_write_headers::{HeaderInputs, write_headers};
 use bald_pe_write_plan::{ImageWriter, LinkOutput, PeOptions};
 use bald_pe_write_prepare::{PrepareOptions, SyntheticOptions, prepare_timed};
-/// Link without a PDB writer, writing images up to the given size, if a
-/// writer is given, while the next patch's state is recorded.
+/// Link without a PDB writer; optionally write bounded images while recording the next patch.
 pub fn link_with_pdb_timed<'a>(
     objects: &'a [CoffObject<'a>],
     imports: &[ShortImport],
@@ -34,9 +33,8 @@ pub fn link_with_pdb_output_timed<'a>(
     link_output(objects, imports, opts, Some(timer), Some(writer), None)
 }
 /// Write images up to `max_image_bytes` alongside PDB generation in this pool.
-/// Larger images are returned without writing; the caller writes them later.
-/// The caller must supply distinct image/PDB destinations. Both writers finish
-/// before returning, including on failure, so transaction rollback is safe.
+/// The caller writes larger images later and must use distinct image/PDB destinations.
+/// Both writers finish before return, including on failure, so rollback is safe.
 pub fn link_with_outputs_timed<'a>(
     objects: &'a [CoffObject<'a>],
     imports: &[ShortImport],
@@ -135,9 +133,11 @@ fn link_output<'a>(
                         .iter()
                         .all(|o| o.directive_values(b"export").next().is_none())),
             filter: bald_pe_auto_export::filter::AutoExportFilter {
+                raw_symbols: Some(&opts.excluded_raw_symbols),
                 lld: !opts.gnu_ld,
                 eager_members: Some(&opts.auto_export_eager_members),
                 symbols: &opts.excluded_symbols,
+                excluded_bytes: &opts.excluded_bytes,
                 libraries: &opts.excluded_libraries,
                 modules: &opts.excluded_modules,
                 version_script: opts.version_script.as_ref(),

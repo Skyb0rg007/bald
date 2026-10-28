@@ -1,7 +1,8 @@
 //! Typed GNU ldexp.c values and LLD relocation-base arithmetic.
 use crate::Expr;
+use bald_script_env::values::{offset_end, vma};
 use bald_script_env::{Env, SectionRef, SymbolOrigin};
-use bald_script_operators::{BinOp, ConstantKind, align_n};
+use bald_script_operators::{BinOp, ConstantKind, align_n, alignment};
 /// What a value is relative to.
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum Base {
@@ -42,6 +43,8 @@ struct Evaluator<'a> {
     lld: bool,
     /// The value came from `.`-like operands (ld's `rel_from_abs`).
     from_dot: bool,
+    data: bool,
+    dot_assignment: bool,
 }
 impl<'a> Evaluator<'a> {
     fn new(env: &'a dyn Env, section: Option<&'a SectionRef>) -> Self {
@@ -51,31 +54,17 @@ impl<'a> Evaluator<'a> {
             sane: env.sane_expr(),
             lld: env.lld(),
             from_dot: false,
+            data: false,
+            dot_assignment: false,
         }
     }
-    fn vma(&self, section: &SectionRef) -> u64 {
-        self.env.section_ref(section).map_or(0, |(addr, _)| addr)
-    }
-    fn offset_end(&self, section: &SectionRef) -> u64 {
-        let (address, size) = self.env.section_ref(section).unwrap_or((0, 0));
-        if self.section == Some(section) {
-            return self.env.dot().wrapping_sub(address);
-        }
-        let (current, offset) = self.env.dot_provenance();
-        if offset && current.as_ref() == Some(section) {
-            0
-        } else {
-            size
-        }
-    }
-
     fn absolute(&self, v: &Val) -> u64 {
         if self.lld {
             return v.value;
         }
         match &v.base {
             Base::Number => match self.section {
-                Some(section) => v.value.wrapping_add(self.vma(section)),
+                Some(section) => v.value.wrapping_add(vma(self.env, section)),
                 None => v.value,
             },
             Base::Absolute => v.value,
@@ -85,22 +74,18 @@ impl<'a> Evaluator<'a> {
             | Base::DotSection(s)
             | Base::Offset(s)
             | Base::ForcedAbsolute(s)
-            | Base::ForcedOffset(s) => v.value.wrapping_add(self.vma(s)),
+            | Base::ForcedOffset(s) => v.value.wrapping_add(vma(self.env, s)),
         }
     }
     fn scalar_expr(&mut self, e: &Expr) -> Result<u64, Error> {
         if self.lld && matches!(e, Expr::Dot) {
+            if self.data {
+                return Err("unable to get location counter value".into());
+            }
             self.from_dot = true;
             return Ok(self.env.dot());
         }
         Ok(self.eval(e)?.value)
-    }
-    fn alignment(&self, v: &Val) -> Result<u64, Error> {
-        let value = v.value;
-        if self.lld && value != 0 && !value.is_power_of_two() {
-            return Err("alignment must be power of 2".into());
-        }
-        Ok(value)
     }
     fn make_abs(&mut self, v: Val) -> Val {
         self.from_dot = false;
@@ -114,7 +99,7 @@ impl<'a> Evaluator<'a> {
             | Base::ForcedOffset(s)
                 if !self.lld =>
             {
-                v.value.wrapping_add(self.vma(s))
+                v.value.wrapping_add(vma(self.env, s))
             }
             Base::Number
             | Base::Absolute
@@ -141,7 +126,9 @@ impl<'a> Evaluator<'a> {
                 .map_or_else(|| self.env.dot_provenance(), |s| (Some(s.clone()), false));
             let value = if offset {
                 if value == u64::MAX {
-                    section.as_ref().map_or(0, |s| self.offset_end(s))
+                    section
+                        .as_ref()
+                        .map_or(0, |s| offset_end(self.env, self.section, s))
                 } else {
                     value
                 }
@@ -157,7 +144,7 @@ impl<'a> Evaluator<'a> {
         }
         match self.section {
             Some(section) => Val {
-                value: value.wrapping_sub(self.vma(section)),
+                value: value.wrapping_sub(vma(self.env, section)),
                 base: Base::Section(section.clone()),
             },
             None => Val {
@@ -236,10 +223,16 @@ impl<'a> Evaluator<'a> {
         let base = match op {
             BinOp::Add | BinOp::And | BinOp::Or | BinOp::Xor => match (l.base, r.base) {
                 (
-                    Base::Section(_) | Base::Input(_) | Base::DotSection(_) | Base::Offset(_),
+                    left @ (Base::Section(_)
+                    | Base::Input(_)
+                    | Base::DotSection(_)
+                    | Base::Offset(_)),
                     Base::Section(_) | Base::Input(_) | Base::DotSection(_) | Base::Offset(_),
                 ) => {
-                    return Err("at least one side of the expression must be absolute".into());
+                    if !self.data {
+                        return Err("at least one side of the expression must be absolute".into());
+                    }
+                    left
                 }
                 (
                     section @ (Base::Section(_)
@@ -287,17 +280,16 @@ impl<'a> Evaluator<'a> {
         let value = match &base {
             Base::Offset(s) | Base::ForcedOffset(s) => {
                 if value == u64::MAX {
-                    self.offset_end(s)
+                    offset_end(self.env, self.section, s)
                 } else {
                     value
                 }
             }
-            // LLD's section offset -1 is the section's end; this value is
-            // an address, so -1 is the address below the section's start.
+            // Only output-section offset -1 denotes the section's current end.
             Base::Section(s) | Base::DotSection(s) | Base::ForcedAbsolute(s) => {
                 match self.env.section_ref(s) {
                     Some((address, _)) if value == address.wrapping_sub(1) => {
-                        address.wrapping_add(self.offset_end(s))
+                        address.wrapping_add(offset_end(self.env, self.section, s))
                     }
                     _ => value,
                 }
@@ -329,9 +321,22 @@ impl<'a> Evaluator<'a> {
             )
             .into());
         }
+        if self.dot_assignment
+            && !self.lld
+            && let Expr::Addr(name) | Expr::LoadAddr(name) = e
+            && (!env.section_vma_processed(name)
+                || self.section == Some(&env.section_identity(name)))
+        {
+            return Err("invalid assignment to location counter".into());
+        }
         Ok(match e {
             Expr::Num(n) => self.number(*n),
-            Expr::Dot => self.rel_from_abs(env.dot()),
+            Expr::Dot => {
+                if self.lld && self.data {
+                    return Err("unable to get location counter value".into());
+                }
+                self.rel_from_abs(env.dot())
+            }
             Expr::Sym(name) => match env.symbol(name) {
                 Some(value) => match if self.lld {
                     env.symbol_provenance(name)
@@ -341,14 +346,14 @@ impl<'a> Evaluator<'a> {
                     (Some(section), origin) => Val {
                         value: if origin == SymbolOrigin::Offset {
                             if value == u64::MAX {
-                                self.offset_end(&section)
+                                offset_end(self.env, self.section, &section)
                             } else {
                                 value
                             }
                         } else if self.lld {
                             value
                         } else {
-                            value.wrapping_sub(self.vma(&section))
+                            value.wrapping_sub(vma(self.env, &section))
                         },
                         base: match origin {
                             SymbolOrigin::Ordinary => Base::Section(section),
@@ -370,16 +375,21 @@ impl<'a> Evaluator<'a> {
                 }
                 let section = env.section_identity(name);
                 Val {
-                    value: if self.lld { self.vma(&section) } else { 0 },
+                    value: if self.lld { vma(self.env, &section) } else { 0 },
                     base: Base::Section(section),
                 }
             }
-            Expr::LoadAddr(name) => Val {
-                value: env
-                    .section_lma(name)
-                    .ok_or_else(|| format!("LOADADDR({name}): no such output section (yet)"))?,
-                base: Base::Absolute,
-            },
+            Expr::LoadAddr(name) => {
+                if !self.lld && env.section_has_at(name) {
+                    self.from_dot = false;
+                }
+                Val {
+                    value: env
+                        .section_lma(name)
+                        .ok_or_else(|| format!("LOADADDR({name}): no such output section (yet)"))?,
+                    base: Base::Absolute,
+                }
+            }
             Expr::Origin(name) => {
                 let origin = env
                     .region_origin(name.as_bytes())
@@ -398,7 +408,7 @@ impl<'a> Evaluator<'a> {
                 // LLD measures the current body as it grows, not its final extent.
                 let size = match self.section {
                     Some(section) if self.lld && *section == env.section_identity(name) => {
-                        env.dot().saturating_sub(self.vma(section))
+                        env.dot().saturating_sub(vma(self.env, section))
                     }
                     _ => env.section(name).map_or(0, |(_, size)| size),
                 };
@@ -462,7 +472,7 @@ impl<'a> Evaluator<'a> {
             }
             Expr::Align(None, a) => {
                 let a = self.eval(a)?;
-                let value = align_n(env.dot(), self.alignment(&a)?);
+                let value = align_n(env.dot(), alignment(a.value, self.lld)?);
                 if self.lld {
                     self.number(value)
                 } else {
@@ -472,7 +482,7 @@ impl<'a> Evaluator<'a> {
             Expr::Align(Some(v), a) => {
                 let (v, a) = (self.eval(v)?, self.eval(a)?);
                 if self.lld {
-                    let value = align_n(v.value, self.alignment(&a)?);
+                    let value = align_n(v.value, alignment(a.value, self.lld)?);
                     Val {
                         value,
                         base: v.base,
@@ -503,11 +513,7 @@ impl<'a> Evaluator<'a> {
                 }
             }
             Expr::Absolute(a) => {
-                let v = if matches!(a.as_ref(), Expr::Dot) {
-                    self.rel_from_abs(env.dot())
-                } else {
-                    self.eval(a)?
-                };
+                let v = self.eval(a)?;
                 if self.lld {
                     self.from_dot = false;
                     Val {
@@ -574,7 +580,16 @@ fn evaluate(
     env: &dyn Env,
     section: Option<&SectionRef>,
 ) -> Result<(u64, SymbolSection), Error> {
+    evaluate_with(e, env, section, false)
+}
+fn evaluate_with(
+    e: &Expr,
+    env: &dyn Env,
+    section: Option<&SectionRef>,
+    dot: bool,
+) -> Result<(u64, SymbolSection), Error> {
     let mut evaluator = Evaluator::new(env, section);
+    evaluator.dot_assignment = dot;
     let v = evaluator.eval(e)?;
     let value = evaluator.absolute(&v);
     let symbol_section = match (v.base, section) {
@@ -619,4 +634,24 @@ pub(crate) fn eval_absolute(e: &Expr, env: &dyn Env) -> Result<u64, Error> {
     let mut evaluator = Evaluator::new(env, None);
     let v = evaluator.eval(e)?;
     Ok(evaluator.absolute(&v))
+}
+
+/// LLD data expressions suppress moveAbsRight diagnostics but reject explicit dot.
+pub fn eval_data(e: &Expr, env: &dyn Env) -> bald_error::Result<u64> {
+    let mut evaluator = Evaluator::new(env, None);
+    evaluator.data = true;
+    let v = evaluator
+        .eval(e)
+        .map_err(|d| bald_error::categorize(bald_error::ErrorKind::MalformedInput, d))?;
+    Ok(evaluator.absolute(&v))
+}
+
+/// GNU's VMA processing phase restricts ADDR/LOADADDR only in dot assignments.
+pub fn eval_dot(
+    e: &Expr,
+    env: &dyn Env,
+    section: Option<&SectionRef>,
+) -> bald_error::Result<(u64, SymbolSection)> {
+    evaluate_with(e, env, section, true)
+        .map_err(|d| bald_error::categorize(bald_error::ErrorKind::MalformedInput, d))
 }

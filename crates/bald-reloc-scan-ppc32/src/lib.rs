@@ -156,6 +156,9 @@ impl RelocScan for Ppc32 {
             // offset into `.got2`) is not needed: bald's PLT entries find
             // their slots themselves.
             R_PPC_REL24 | R_PPC_PLTREL24 | R_PPC_PLTREL32 => {
+                if s.cx.common.lld {
+                    s.not_absolute(name)?;
+                }
                 let relaxed = s.cx.common.lld
                     && !shared
                     && gd_marker(s.relas, s.index).is_some_and(|marker| {

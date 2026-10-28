@@ -6,7 +6,6 @@ use anyhow::{Context, Result};
 use bald_coff::CoffObject;
 use bald_coff_archive::ShortImport;
 use rustc_hash::{FxHashMap, FxHashSet};
-
 use bald_pe_export as export;
 use bald_pe_export_request::AssignedExport;
 use bald_pe_import as import;
@@ -287,6 +286,7 @@ pub fn prepare_timed<'a>(
             opts.safe_seh,
             opts.synthetics.guard_cf,
             (!opts.discovery.force_multiple).then_some(opts.gnu_ld || opts.gc_entry.is_none()),
+            opts.gc_entry.is_some(),
         ),
         &mut sections,
         &symbols.defined,
