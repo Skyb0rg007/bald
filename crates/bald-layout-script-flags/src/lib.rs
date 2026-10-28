@@ -228,6 +228,51 @@ pub fn addressed_outputs(script: &Sections) -> Vec<&[u8]> {
     names
 }
 
+/// INSERT data-only descriptions take the anchor's allocation/write policy.
+pub fn insert_flags(script: &Sections, sections: &[OutputSection]) -> u64 {
+    script
+        .insert()
+        .filter(|_| script.lld)
+        .and_then(|insert| {
+            sections
+                .iter()
+                .find(|section| section.name.as_ref() == insert.section.as_bytes())
+        })
+        .map_or(SHF_ALLOC, |section| section.flags & (SHF_ALLOC | SHF_WRITE))
+}
+
+/// Referenced encapsulation markers retain a C-identifier description even
+/// when it receives no native input. This scan runs only for LLD scripts.
+pub fn empty_sets<'a, 'link: 'a>(
+    script: &'a Sections,
+    files: &'a [bald_input_types::FileRef<'link>],
+    lld: bool,
+) -> rustc_hash::FxHashSet<&'a [u8]> {
+    if !lld {
+        return Default::default();
+    }
+    files
+        .iter()
+        .flat_map(|file| {
+            file.symbols[file.first_global..]
+                .iter()
+                .map(|symbol| file.sym_name(symbol))
+        })
+        .chain(script.symbol_refs())
+        .filter_map(|name| {
+            name.strip_prefix(b"__start_")
+                .or_else(|| name.strip_prefix(b"__stop_"))
+        })
+        .filter(|name| {
+            name.first()
+                .is_some_and(|byte| byte.is_ascii_alphabetic() || *byte == b'_')
+                && name
+                    .iter()
+                    .all(|byte| byte.is_ascii_alphanumeric() || *byte == b'_')
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::name_flags;

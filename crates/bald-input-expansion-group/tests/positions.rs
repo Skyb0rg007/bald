@@ -43,7 +43,7 @@ fn dedup_remaps_unsorted_argv_and_nested_opening_boundaries() {
         },
     ];
     assert_eq!(
-        deduplicate(&mut units, 256 << 20, &mut positions, &mut scripts),
+        deduplicate(false, &mut units, 256 << 20, &mut positions, &mut scripts),
         3
     );
     assert_eq!(positions, [1, 0, 2]);

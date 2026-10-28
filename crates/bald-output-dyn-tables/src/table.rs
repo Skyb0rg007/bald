@@ -101,6 +101,9 @@ pub fn write(
     layout: TableLayout<'_>,
 ) -> Result<()> {
     let section = |index: OutputSectionId| &outsecs[index];
+    if section(layout.sections.dynamic).is_nobits() {
+        return Ok(());
+    }
     // i386 is the one REL target; RV32 is ELFCLASS32 and RELA.
     let rel = !arch.uses_rela();
     let mut entries = Vec::with_capacity(layout.dyn_count as usize);
@@ -134,22 +137,26 @@ pub fn write(
     if let Some(offset) = layout.names.depaudit {
         push(&mut entries, DT_DEPAUDIT, u64::from(offset.get()));
     }
-    push(
-        &mut entries,
-        DT_SYMTAB,
-        section(layout.sections.dynsym).addr,
-    );
-    push(
-        &mut entries,
-        DT_SYMENT,
-        bald_layout_placement::sym_size(arch),
-    );
-    push(
-        &mut entries,
-        DT_STRTAB,
-        section(layout.sections.dynstr).addr,
-    );
-    push(&mut entries, DT_STRSZ, layout.dynstr_len as u64);
+    if section(layout.sections.dynsym).flags & bald_elf_types::SHF_ALLOC != 0 {
+        push(
+            &mut entries,
+            DT_SYMTAB,
+            section(layout.sections.dynsym).addr,
+        );
+        push(
+            &mut entries,
+            DT_SYMENT,
+            bald_layout_placement::sym_size(arch),
+        );
+    }
+    if section(layout.sections.dynstr).flags & bald_elf_types::SHF_ALLOC != 0 {
+        push(
+            &mut entries,
+            DT_STRTAB,
+            section(layout.sections.dynstr).addr,
+        );
+        push(&mut entries, DT_STRSZ, layout.dynstr_len as u64);
+    }
     if let Some(hash_sec) = layout.sections.hash {
         push(&mut entries, DT_HASH, section(hash_sec).addr);
     }
@@ -161,7 +168,7 @@ pub fn write(
     if !shared && section(layout.sections.dynamic).flags & bald_elf_types::SHF_WRITE != 0 {
         push(&mut entries, DT_DEBUG, 0);
     }
-    if layout.relacount > 0 && layout.packed_size.is_none() {
+    if layout.relacount > 0 && layout.packed_size.is_none() && layout.sections.rela_dyn.is_some() {
         push(
             &mut entries,
             if rel { DT_RELCOUNT } else { DT_RELACOUNT },

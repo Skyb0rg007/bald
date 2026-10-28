@@ -26,3 +26,6 @@ bald-resolve-types = { path = "../bald-resolve-types" }
 
 [lints]
 workspace = true
+
+[dev-dependencies]
+bald-output-plt-ppc64 = { path = "../bald-output-plt-ppc64" }

@@ -266,11 +266,10 @@ fn strip_debug_drops_each_flavors_debugging_sections() {
             .collect()
     };
     assert_eq!(kept(&link(&t, "ld", &[&a], &["-S"])), Vec::<String>::new());
-    // ld.lld keeps `.gnu.linkonce.wi.x` under that name; bald folds it into
-    // `.debug_info` in both modes, which is kept since its input was not
-    // `.debug*`.
+    // LLD preserves the linkonce section's name and does not classify it
+    // as a .debug* input for stripping.
     assert_eq!(
         kept(&link(&t, "ld.lld", &[&a], &["-S"])),
-        [".line", ".debug_info", ".gdb_index", ".zdebugx"]
+        [".line", ".gnu.linkonce.wi.x", ".gdb_index", ".zdebugx"]
     );
 }

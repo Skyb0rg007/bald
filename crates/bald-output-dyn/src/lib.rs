@@ -35,6 +35,7 @@ pub struct DynamicLayout<'a, 'link> {
     pub gnu_unique: bool,
     pub android_relr_tags: bool,
     pub mark_plt: bool,
+    pub ppc64_power10_stubs: bool,
     pub dynamic: Option<&'a DynInfo>,
     pub deletions: &'a Deletions,
     pub relr: Option<&'a [u64]>,
@@ -125,6 +126,7 @@ pub fn write_dynamic<'link>(
                 layout.got_addr
             },
             mark_plt: layout.mark_plt,
+            ppc64_power10_stubs: layout.ppc64_power10_stubs,
         },
     )?;
     let relocation_layout = relocs::RelocationLayout {
@@ -166,8 +168,26 @@ pub fn write_dynamic<'link>(
     };
     relocs::write_iplt(out, relocation_layout, relocation_info)?;
     relocs::write_dynamic(out, files, resolution, relocation_layout, relocation_info)?;
+    if let Some(section) = sections.rela_dyn_sec
+        && !layout.outsecs[section].is_nobits()
+        && (metadata.lld || files.iter().any(|file| file.has_ifunc))
+    {
+        let section = &layout.outsecs[section];
+        let start = section.offset.get() as usize;
+        bald_output_reloc_order::sort(
+            &mut out[start..start + section.size as usize],
+            layout.arch,
+            &dynamic_symbols,
+            metadata.lld,
+            !metadata.no_combreloc,
+        );
+    }
     relocs::write_relr(out, relocation_layout, relocation_info, layout.relr)?;
-    let packed_size = if sections.android_reloc_count > 0 {
+    let packed_size = if sections.android_reloc_count > 0
+        && sections
+            .rela_dyn_sec
+            .is_some_and(|id| !layout.outsecs[id].is_nobits())
+    {
         let section = &layout.outsecs[sections.rela_dyn_sec.unwrap()];
         Some(bald_android_relocs::pack_into(
             out,
@@ -281,7 +301,7 @@ fn swap_tables(
         class.rel
     };
     let mut bytes = |section: Option<OutputSectionId>, swap: &dyn Fn(&mut [u8])| {
-        if let Some(section) = section {
+        if let Some(section) = section.filter(|&id| !outsecs[id].is_nobits()) {
             let section = &outsecs[section];
             let start = section.offset.get() as usize;
             swap(&mut out[start..start + section.size as usize]);

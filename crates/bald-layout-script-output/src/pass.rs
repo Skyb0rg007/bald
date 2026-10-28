@@ -69,3 +69,12 @@ pub fn absent_overlay_member(
     }
     overlay.end
 }
+
+/// End of TLS storage, whose NOBITS contribution does not advance image dot.
+pub fn tls_bss_end(section: &OutputSection) -> anyhow::Result<u64> {
+    use anyhow::Context as _;
+    section
+        .addr
+        .checked_add(section.size)
+        .context("TLS bss extent overflows")
+}

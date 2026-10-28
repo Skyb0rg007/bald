@@ -725,7 +725,7 @@ impl<A: Abi> RelocScan for Ppc64<A> {
                         s.symbol_name()
                     )));
                 }
-                tls_not_in_dso(s, rtype)?;
+                s.local_exec(name)?;
             }
             _ if dtp_relative(rtype) => tls_not_in_dso(s, rtype)?,
             // Words an executable fills itself, as GNU ld does: lld has no

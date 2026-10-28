@@ -36,14 +36,12 @@ use bald_reloc_scan_loop::{EhField, FileCx, RelocScan, Site, scan_eh_frame, scan
 use bald_x86_got_relax::{GotUse, classify_gotpcrel};
 use rayon::prelude::*;
 
-// Per-type class byte, so the common scan path settles most relocations with
-// one table load. RC_KNOWN also defines the validation set.
+// Per-type classes settle common relocations with one load; RC_KNOWN defines validation.
 const RC_KNOWN: u8 = 1 << 0;
 const RC_ABS64: u8 = 1 << 1;
 const RC_PIE_ABS: u8 = 1 << 2;
 const RC_FULL: u8 = 1 << 3;
-/// The link has an interposable symbol or an IFUNC, so even the common
-/// classes need their symbol.
+/// Interposable symbols and IFUNCs require symbols even for common classes.
 const RC_SYMBOL: u8 = 1 << 7;
 const RK_SHIFT: u8 = 4;
 const RK_NONE: u8 = 0;
@@ -76,9 +74,7 @@ const fn build_rclass(
         RC_ABS64,
         if shared { RK_ABSREF } else { RK_ABSDIRECT }
     );
-    // A PIC image cannot reach an absolute symbol PC- or GOT-relatively
-    // (nor call one without a PLT entry): only a link that defines one
-    // sends these down the full path to check.
+    // Only links defining absolute symbols need the full PIC reachability checks.
     let pc_relative = if pie && absolute { RC_FULL } else { 0 };
     set!(R_X86_64_PC32, pc_relative, RK_DIRECT);
     // A call needs a PLT entry, not a canonical address: as in GNU ld, only
@@ -342,9 +338,10 @@ impl RelocScan for X86<'_> {
                     out.import(global, ImportKind::Direct);
                 }
                 RK_SIZE => loader_sized(out, s.shndx, s.index, global),
-                RK_DTPOFF_SH if s.flags() & GF_DYNAMIC == 0 => {}
+                RK_DTPOFF_SH if s.flags() & GF_DYNAMIC == 0 || unresolved_weak(s.cx, global) => {}
                 RK_TLSERR
                     if !s.shared()
+                        && (!s.cx.common.lld || !s.cx.common.pic)
                         && s.flags() & GF_UNDEFINED_WEAK != 0
                         && matches!(s.rtype(), R_X86_64_TPOFF32 | R_X86_64_TPOFF64) => {}
                 RK_DTPOFF_SH | RK_TLSERR => return Err(unsupported_imported_tls(s.cx.obj, s.rela)),
@@ -447,11 +444,19 @@ fn direct_binding_error(cx: &FileCx<'_>, relocation: &Rela) -> anyhow::Error {
     )
 }
 
+/// Shared objects retain weak imports without claiming a provider. Their
+/// DTPOFF fields still have link-time zero, unlike actual DSO definitions.
+#[inline]
+fn unresolved_weak(cx: &FileCx<'_>, global: GlobalId) -> bool {
+    matches!(cx.common.resolution.globals[global.index()].def,
+        bald_resolve_types::Definition::Dynamic { source, weak: true, .. } if source.dso().is_none())
+}
+
 #[cold]
 fn unsupported_imported_tls(obj: &ObjectFile<'_>, relocation: &Rela) -> anyhow::Error {
     bald_error::unsupported(format!(
         "{}: TLS access form {} against imported `{}` is not supported \
-         (only GD/IE for imported thread-locals)",
+         (only GD/IE for imported thread-locals); recompile with -fPIC",
         obj.name,
         rtype_name(relocation.rtype()),
         symbol_name(obj, relocation)
@@ -495,8 +500,11 @@ fn record_interposable_import(
         | R_X86_64_CODE_5_GOTPC32_TLSDESC
         | R_X86_64_CODE_6_GOTPC32_TLSDESC => out.import(global, ImportKind::Tls),
         R_X86_64_TLSLD | R_X86_64_DTPOFF32 | R_X86_64_DTPOFF64
-            if s.shared() && s.flags & GF_DYNAMIC == 0 => {}
-        R_X86_64_TPOFF32 | R_X86_64_TPOFF64 if !s.shared() && s.flags & GF_UNDEFINED_WEAK != 0 => {}
+            if s.shared() && (s.flags & GF_DYNAMIC == 0 || unresolved_weak(s.cx, global)) => {}
+        R_X86_64_TPOFF32 | R_X86_64_TPOFF64
+            if !s.shared()
+                && (!s.cx.common.lld || !s.cx.common.pic)
+                && s.flags & GF_UNDEFINED_WEAK != 0 => {}
         R_X86_64_TLSLD | R_X86_64_TPOFF32 | R_X86_64_TPOFF64 | R_X86_64_DTPOFF32
         | R_X86_64_DTPOFF64 => return Err(unsupported_imported_tls(s.cx.obj, s.rela)),
         R_X86_64_NONE | R_X86_64_TLSDESC_CALL => {}

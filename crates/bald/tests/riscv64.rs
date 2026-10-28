@@ -1517,6 +1517,8 @@ fn a_shared_library_never_relaxes_to_gp() {
     // preemptible g1 is refused in a shared library, as lld and mold do.
     let src = r#"
 __attribute__((visibility("hidden"))) int g1 = 1;
+__asm__(".globl __global_pointer$\n.hidden __global_pointer$\n"
+        ".set __global_pointer$, g1 + 0x800\n");
 int get1(void){ return g1; }
 void setup(void){
     __asm__ volatile(".option push\n.option norelax\n"
@@ -1528,6 +1530,10 @@ void setup(void){
     let t = R::new();
     let o = t.cc("sogp.c", src, "medany");
     let so = t.bald_ok("sogp.so", &["-shared"], &[&o]);
+    let reference = t.lld_shared("reference-gp.so", &o);
+    let reference_dis = objdump(&reference, "get1");
+    assert!(reference_dis.contains("\tauipc\t"), "{reference_dis}");
+    assert!(!reference_dis.contains("(gp)"), "{reference_dis}");
     let dis = objdump(&so, "get1");
     assert!(
         dis.contains("\tauipc\t"),

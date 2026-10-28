@@ -1,9 +1,7 @@
 //! Positional null renames must preserve which identical archive was selected.
 #![cfg(unix)]
-use bald_test_support_base::bald_executable;
 use bald_test_support_macho::image::{read_at_vmaddr, symbol_table};
 use bald_test_support_macho::macho::{Md, assert_success, have_tools, llvm_tool};
-use std::process::Command;
 
 #[test]
 fn identical_archive_reordering_preserves_selected_input_identity() {
@@ -41,7 +39,7 @@ fn exercise(policy_change: bool, incremental: bool) {
         assert_success(&output, "archive");
     };
     let link = |reversed: bool, fresh: bool| {
-        let mut command = Command::new(bald_executable());
+        let mut command = bald_test_support_macho::macho::link_command();
         command
             .args([
                 "--no-fork",

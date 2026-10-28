@@ -114,6 +114,16 @@ impl Patcher<'_, '_> {
         let resolve = |r| self.resolve(r);
         let is_stub = |value| self.is_stub(value);
         for r in objects[oi].relocs(c) {
+            // A direct function index has no data address, TLS, or table-slot
+            // adjustment. Parsing already checked its kind and field bounds.
+            if r.kind == 0
+                && !debug
+                && let Some(value) = self.function_value(resolve((oi, r.index())))
+            {
+                let field = &mut bytes[r.offset..r.offset + r.width()];
+                r.write_value(field, truncate(r.width(), value))?;
+                continue;
+            }
             if opts.pic() && !debug && matches!(r.kind, 2 | 5 | 16 | 19) {
                 ensure!(
                     data_index.is_some(),

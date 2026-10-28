@@ -333,14 +333,11 @@ fn merge(
 }
 
 /// The merged `.ARM.attributes` of `inputs`.
-pub fn merge_attributes(files: &[FileRef], inputs: &[InputSectionId]) -> Result<Vec<u8>> {
-    merge_attributes_for(files, inputs, false)
-}
-
 pub fn merge_attributes_for(
     files: &[FileRef],
     inputs: &[InputSectionId],
     lld: bool,
+    warn: impl Fn(&str, &anyhow::Error),
 ) -> Result<Vec<u8>> {
     let mut file = BTreeMap::new();
     let mut vendors = BTreeMap::new();
@@ -358,8 +355,15 @@ pub fn merge_attributes_for(
         }
         let first = previous.is_none();
         previous = Some(bytes);
-        let parsed = parse(bytes, big, &mut vendors)
-            .with_context(|| format!("{}: invalid .ARM.attributes", obj.name))?;
+        let mut extra = BTreeMap::new();
+        let parsed = match parse(bytes, big, &mut extra) {
+            Ok(parsed) => parsed,
+            Err(error) => {
+                warn(obj.name, &error);
+                continue;
+            }
+        };
+        vendors.extend(extra);
         if lld {
             merge_lld(&mut file, parsed, obj.name)?;
         } else {
@@ -385,6 +389,32 @@ pub fn cpu_arch(merged: &[u8], big: bool) -> u64 {
 /// VFP argument convention (assembly commonly leaves this tag absent).
 pub fn has_vfp_args(data: &[u8], big: bool) -> Result<bool> {
     Ok(parse(data, big, &mut BTreeMap::new())?.contains_key(&TAG_ABI_VFP_ARGS))
+}
+
+/// An explicit VFP calling convention; absence must not override an earlier one.
+pub fn vfp_args(data: &[u8], big: bool) -> Result<Option<u64>> {
+    let parsed = parse(data, big, &mut BTreeMap::new())?;
+    Ok(parsed
+        .contains_key(&TAG_ABI_VFP_ARGS)
+        .then(|| int(&parsed, TAG_ABI_VFP_ARGS)))
+}
+
+/// LLD's float ABI is the first explicitly declared VFP argument convention.
+pub fn lld_float_flags(files: &[FileRef], big: bool) -> Result<u32> {
+    for file in files {
+        if let Some(index) = file.attributes_section
+            && let Some(value) = vfp_args(file.section_bytes(index.get() as usize)?, big)
+                .ok()
+                .flatten()
+        {
+            return Ok(match value {
+                0 => EF_ARM_ABI_FLOAT_SOFT,
+                1 => EF_ARM_ABI_FLOAT_HARD,
+                _ => 0,
+            });
+        }
+    }
+    Ok(0)
 }
 
 /// Whether the merged attributes describe ARMv7-A (Tag_CPU_arch v7 with the

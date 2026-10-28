@@ -23,7 +23,7 @@ fn apple_bitcode_reports_missing_compatible_backend_without_aborting() {
     .unwrap();
     // Hide xcrun even on a Mac with Xcode. This exercises backend absence
     // on every host without depending on its installed compiler versions.
-    let output = Command::new(env!("CARGO_BIN_EXE_bald"))
+    let output = bald_test_support_macho::macho::link_command()
         .args(["--no-fork", "-static", "-e", "_main", "-arch", "arm64"])
         .arg(&bitcode)
         .arg("-o")
@@ -938,7 +938,7 @@ fn thinlto_cache_and_retained_objects_support_incremental_debug_builds() {
         let cache = t.path("thin-cache");
         let retained = t.path("native-objects");
         let exe = t.path("app");
-        let mut c = Command::new(env!("CARGO_BIN_EXE_bald"));
+        let mut c = bald_test_support_macho::macho::link_command();
         c.args(["--no-fork", "-arch", "arm64", "-syslibroot"])
             .arg(sdk.trim())
             .arg("-lSystem")
@@ -1277,7 +1277,7 @@ fn lto_archive_metadata_keeps_dylib_exports_and_lazy_members() {
             .unwrap();
         assert!(ar.status.success(), "{ar:?}");
         let dylib = t.path("libmetadata.dylib");
-        let mut link = Command::new(env!("CARGO_BIN_EXE_bald"));
+        let mut link = bald_test_support_macho::macho::link_command();
         link.args([
             "--no-fork",
             "--stats",

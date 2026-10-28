@@ -717,8 +717,8 @@ fn text_at_the_image_base_leaves_the_headers_below_it() {
 
 /// An orphan placed by `--section-start` below the image gets a LOAD of its
 /// own, sorted first and carrying the headers, as in GNU ld; the rest of the
-/// image stays where it would be without it. On the headers' page it is
-/// refused: two LOADs on one page map over each other.
+/// image stays where it would be without it. Sharing the headers' file page
+/// is valid when the mappings agree; overlapping code mappings are refused.
 #[test]
 fn an_orphan_placed_below_the_image_loads_first() {
     if !x86_64_host() {
@@ -756,11 +756,19 @@ fn an_orphan_placed_below_the_image_loads_first() {
             }
         }
     }
+    let (shared_page, out) = gcc_link(
+        &t,
+        "shared-page.c",
+        src,
+        &["-no-pie", "-Wl,--section-start=.farcode=0x400800"],
+    );
+    assert!(out.status.success(), "{}", stderr(&out));
+    assert_eq!(String::from_utf8_lossy(&run(&shared_page).stdout), "42\n");
     let (_, out) = gcc_link(
         &t,
         "clash.c",
         src,
-        &["-no-pie", "-Wl,--section-start=.farcode=0x400800"],
+        &["-no-pie", "-Wl,--section-start=.farcode=0x401040"],
     );
     assert!(!out.status.success());
     assert!(

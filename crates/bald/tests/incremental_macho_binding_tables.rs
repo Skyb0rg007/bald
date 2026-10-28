@@ -1,7 +1,6 @@
 //! A direct branch does not consume its callee's independently allocated GOT slot.
 use bald_test_support_incremental::{cache, checked};
 use std::path::Path;
-use std::process::Command;
 fn compile(dir: &Path, arm: bool, name: &str, body: &str) {
     bald_test_support_incremental::compile_asm(
         dir,
@@ -16,7 +15,7 @@ fn compile(dir: &Path, arm: bool, name: &str, body: &str) {
 }
 fn link(dir: &Path, arm: bool, fresh: bool) -> String {
     checked(
-        Command::new(env!("CARGO_BIN_EXE_bald"))
+        bald_test_support_macho::macho::link_command()
             .current_dir(dir)
             .args([
                 "--no-fork",

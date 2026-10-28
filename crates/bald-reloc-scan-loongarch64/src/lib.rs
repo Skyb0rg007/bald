@@ -70,21 +70,6 @@ fn inert(rtype: u32) -> bool {
             | R_LARCH_SUB64
             | R_LARCH_ADD_ULEB128
             | R_LARCH_SUB_ULEB128
-            | R_LARCH_GOT_PC_LO12
-            | R_LARCH_GOT64_PC_LO20
-            | R_LARCH_GOT64_PC_HI12
-            | R_LARCH_GOT_LO12
-            | R_LARCH_GOT64_LO20
-            | R_LARCH_GOT64_HI12
-            | R_LARCH_TLS_IE_PC_LO12
-            | R_LARCH_TLS_IE64_PC_LO20
-            | R_LARCH_TLS_IE64_PC_HI12
-            | R_LARCH_TLS_IE_LO12
-            | R_LARCH_TLS_IE64_LO20
-            | R_LARCH_TLS_IE64_HI12
-            | R_LARCH_TLS_DESC_PC_LO12
-            | R_LARCH_TLS_DESC64_PC_LO20
-            | R_LARCH_TLS_DESC64_PC_HI12
             | R_LARCH_TLS_DESC_LD
             | R_LARCH_TLS_DESC_CALL
             | R_LARCH_TLS_LE_ADD_R
@@ -427,10 +412,24 @@ impl RelocScan for LoongArch<'_> {
                     "cannot be used in a position-independent output; recompile with -fPIC",
                 ));
             }
-            R_LARCH_GOT_PCADD_HI20 | R_LARCH_GOT_PC_HI20 | R_LARCH_GOT_HI20 => out.got_address(s),
-            R_LARCH_TLS_IE_PCADD_HI20 | R_LARCH_TLS_IE_PC_HI20 | R_LARCH_TLS_IE_HI20 => {
-                out.tp_offset(s)
-            }
+            R_LARCH_GOT_PCADD_HI20
+            | R_LARCH_GOT_PC_HI20
+            | R_LARCH_GOT_HI20
+            | R_LARCH_GOT_PC_LO12
+            | R_LARCH_GOT64_PC_LO20
+            | R_LARCH_GOT64_PC_HI12
+            | R_LARCH_GOT_LO12
+            | R_LARCH_GOT64_LO20
+            | R_LARCH_GOT64_HI12 => out.got_address(s),
+            R_LARCH_TLS_IE_PCADD_HI20
+            | R_LARCH_TLS_IE_PC_HI20
+            | R_LARCH_TLS_IE_HI20
+            | R_LARCH_TLS_IE_PC_LO12
+            | R_LARCH_TLS_IE64_PC_LO20
+            | R_LARCH_TLS_IE64_PC_HI12
+            | R_LARCH_TLS_IE_LO12
+            | R_LARCH_TLS_IE64_LO20
+            | R_LARCH_TLS_IE64_HI12 => out.tp_offset(s),
             // The new PCADD local-dynamic form uses a module-base pair,
             // unlike the older LoongArch LD spellings below.
             R_LARCH_TLS_LD_PCADD_HI20 => out.got.push(GotEntry::TlsLdIndex),
@@ -459,10 +458,12 @@ impl RelocScan for LoongArch<'_> {
                 }
                 s.local_exec(|rtype| bald_elf_loongarch::rtype_name(rtype).to_owned())?;
             }
-            // The descriptor sequence anchors on its first instruction;
-            // the other three name the same symbol and slot. Its form is
-            // `tlsdesc_form`'s.
-            R_LARCH_TLS_DESC_PC_HI20 => out.tls_descriptor(s),
+            // Any addressing half may stand alone. The demand set dedups
+            // complete sequences; `tlsdesc_form` selects their slot kind.
+            R_LARCH_TLS_DESC_PC_HI20
+            | R_LARCH_TLS_DESC_PC_LO12
+            | R_LARCH_TLS_DESC64_PC_LO20
+            | R_LARCH_TLS_DESC64_PC_HI12 => out.tls_descriptor(s),
             // lld's one-instruction `pcaddi` form (GNU ld 2.44 cannot link it).
             R_LARCH_TLS_DESC_PCREL20_S2 if s.cx.common.lld => out.tls_descriptor(s),
             // A module's own thread-local's offset in its TLS block, written

@@ -107,7 +107,7 @@ fn debug_map_names_the_source_and_an_absolute_object_path() {
         // Run from the temp directory naming the object relatively, as a
         // build system does; an absolute argument would pass trivially.
         let name = format!("dm_{}.out", what.trim_start_matches('-'));
-        let out = Command::new(env!("CARGO_BIN_EXE_bald"))
+        let out = bald_test_support_macho::macho::link_command()
             .args(["-o", &name])
             .args(&args)
             .arg("srcname.o")
@@ -448,7 +448,7 @@ fn output_errors_name_the_file() {
     let t = Md::new();
     let o = t.cc("oe.c", "int main(void){ return 0; }\n");
     let missing = t.path("no/such/dir/prog");
-    let out = Command::new(env!("CARGO_BIN_EXE_bald"))
+    let out = bald_test_support_macho::macho::link_command()
         .arg("-o")
         .arg(&missing)
         .arg(&o)

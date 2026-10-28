@@ -34,7 +34,7 @@ fn library_warnings_follow_live_references_and_warning_controls() {
     let archive = t.path("libarchive.a");
     success(Command::new("llvm-ar").arg("crs").arg(&archive).arg(member));
     let link = |flags: &[&str]| {
-        let output = Command::new(env!("CARGO_BIN_EXE_bald"))
+        let output = bald_test_support_macho::macho::link_command()
             .env("BALD_CACHE", t.path("cache"))
             .args(["--no-fork", "--stats", "-o"])
             .arg(t.path("out"))
@@ -160,7 +160,7 @@ fn redirected_reexports_are_tracked_and_do_not_change_install_names() {
         )
     };
     std::fs::write(&replacement, stub("_selected")).unwrap();
-    let mut command = Command::new(env!("CARGO_BIN_EXE_bald"));
+    let mut command = bald_test_support_macho::macho::link_command();
     command.env("BALD_CACHE", t.path("cache"));
     command
         .arg("-o")
@@ -170,7 +170,7 @@ fn redirected_reexports_are_tracked_and_do_not_change_install_names() {
         .arg("-dylib_file")
         .arg(format!("{install}:{}", replacement.display()));
     success(
-        Command::new(env!("CARGO_BIN_EXE_bald"))
+        bald_test_support_macho::macho::link_command()
             .args(command.get_args())
             .env("BALD_CACHE", t.path("cache"))
             .arg("-dependency_info")
@@ -228,7 +228,7 @@ fn retained_lto_object_supports_debugging_and_is_recreated() {
         .parent()
         .unwrap()
         .join("lib/libLTO.dylib");
-    let mut command = Command::new(env!("CARGO_BIN_EXE_bald"));
+    let mut command = bald_test_support_macho::macho::link_command();
     command.env("BALD_CACHE", t.path("cache"));
     command
         .args(["-arch", "arm64", "-static", "-e", "_main", "-o"])

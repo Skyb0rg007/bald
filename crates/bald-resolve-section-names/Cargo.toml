@@ -10,6 +10,7 @@ edition.workspace = true
 [dependencies]
 bald-layout-bin-names = { path = "../bald-layout-bin-names" }
 bald-elf-types = { path = "../bald-elf-types" }
+bald-script-sections = { path = "../bald-script-sections" }
 bald-input-types = { path = "../bald-input-types" }
 bald-parallel-write = { path = "../bald-parallel-write" }
 bald-resolve-types = { path = "../bald-resolve-types" }

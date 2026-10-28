@@ -9,8 +9,8 @@ use bald_input_storage::LinkStorage;
 use bald_input_types::{FileRef, InputSectionId};
 use bald_layout_bin_classify::dropped_final_metadata;
 use bald_layout_bin_names::{
-    OrphanNaming, SectionDisposition, decompressed_debug_suffix, incremental_pad_eligible,
-    incremental_slot, is_eh_frame_section, is_gnu_property_section, is_linker_ir_section,
+    SectionDisposition, decompressed_debug_suffix, incremental_pad_eligible, incremental_slot,
+    is_eh_frame_section, is_gnu_property_section, is_linker_ir_section,
     is_riscv_attributes_section, merge_class_name, name_irrelevant_type, named_by_default_script,
     scripted_orphan_name, section_disposition,
 };
@@ -34,7 +34,8 @@ pub(super) fn bin<'link, const COMMON: bool>(
         files
             .iter()
             .filter_map(|obj| obj.section_features.stack_note())
-            .reduce(|a, b| a || b)
+            .any(|exec| exec)
+            .then_some(true)
             .or(execstack)
     } else {
         execstack
@@ -42,7 +43,7 @@ pub(super) fn bin<'link, const COMMON: bool>(
     let script = opts.script;
     let orphan_classes =
         script.map(|sc| bald_layout_script_flags::orphans::Classes::new(sc, files, discarded));
-    let naming = OrphanNaming::of(opts.keep_text_section_prefix, script, opts.mode.lld());
+    let naming = opts.naming();
     let mut outsecs = OutSecs::default();
     let bindings = bald_layout_script_types::ScriptBindings::new(opts.script);
     let mut merge_inputs = Vec::new();
@@ -105,6 +106,7 @@ pub(super) fn bin<'link, const COMMON: bool>(
             let comdat_dropped = comdat_mask.is_some_and(|m| m[shndx]);
             if name_irrelevant_type(shdr.sh_type)
                 || comdat_dropped
+                || relocatable && opts.mode.lld() && shdr.sh_type == 0x6fff_4c0c
                 || !relocatable && dropped_final_metadata(obj, shndx, opts.mode.lld())?
             {
                 continue;
@@ -117,6 +119,9 @@ pub(super) fn bin<'link, const COMMON: bool>(
                 }
                 None => raw_name,
             };
+            if naming.discarded(obj, in_name) {
+                continue;
+            }
             let disposition = section_disposition(shdr, in_name, strip_debug);
             if let SectionDisposition::LinkWarning(symbol) = disposition {
                 link_warnings.push(LinkWarning {
@@ -190,7 +195,7 @@ pub(super) fn bin<'link, const COMMON: bool>(
             // --relocatable-merge-sections, use final-link names, retaining
             // merge-section names or the .rodata record-class name.
             let mut name = if !relocatable {
-                scripted_orphan_name(obj.name, in_name, shdr, naming)
+                scripted_orphan_name(obj, in_name, shdr, naming)
             } else if !opts.relocatable_merge_sections {
                 in_name
             } else if shdr.sh_flags & SHF_MERGE != 0 {

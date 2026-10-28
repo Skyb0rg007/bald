@@ -8,6 +8,7 @@ use bald_input_storage::{LinkStorage, par_collect_ok};
 use bald_input_types::{FileId, FileRef, InputSectionId, ObjectFile, SectionId};
 use bald_layout_bin_chunks::ChunkId;
 use bald_layout_bin_chunks::lookup::ChunkLookup;
+use bald_layout_bin_chunks::names::{NameKey, NameLookup};
 use bald_layout_bin_chunks::{Chunk, Chunks, PackedClass, SecClass};
 use bald_layout_bin_names::{
     DebugOutput, OrphanNaming, classified_name, decompressed_debug_suffix,
@@ -21,9 +22,6 @@ use bald_merge_eligibility::is_mergeable;
 use bald_parallel_write::{assume_init_prefix, prefetch_ahead, prefetch_read};
 use bald_script_sections::Place;
 use rayon::prelude::*;
-use rustc_hash::FxHashMap;
-/// Bound linear name searches before switching to hashed lookup.
-const HASHED_NAME_LOOKUP_THRESHOLD: usize = 32;
 /// A zero-length ARM code section contributes no EHABI coverage.
 #[inline(always)]
 pub fn empty_arm_exidx(obj: &ObjectFile<'_>, index: usize) -> bool {
@@ -86,56 +84,6 @@ pub fn script_placement<'a, const COMMON: bool>(
     bald_layout_input_placement::place::<COMMON>(script, obj, index, name)
 }
 
-type NameKey<'link> = (&'link [u8], ContribRank);
-
-#[derive(Default)]
-struct NameLookup<'link> {
-    hashed: Option<FxHashMap<NameKey<'link>, usize>>,
-}
-
-impl<'link> NameLookup<'link> {
-    fn intern(
-        &mut self,
-        names: &mut Vec<NameKey<'link>>,
-        name: &'link [u8],
-        rank: ContribRank,
-    ) -> usize {
-        let key = (name, rank);
-        if let Some(hashed) = &mut self.hashed {
-            if let Some(&index) = hashed.get(&key) {
-                return index;
-            }
-            let index = names.len();
-            // Only the packed Place indices can be read by pack_file. Other
-            // names are recomputed there, so do not retain unusable entries.
-            if index > PreSec::PACKED_PLACE_MAX as usize {
-                return PLACE_OVERFLOW as usize;
-            }
-            names.push(key);
-            hashed.insert(key, index);
-            return index;
-        }
-        if let Some(index) = names.iter().position(|candidate| {
-            (std::ptr::eq(candidate.0, name) || candidate.0 == name) && candidate.1 == rank
-        }) {
-            return index;
-        }
-        let index = names.len();
-        names.push(key);
-        if names.len() == HASHED_NAME_LOOKUP_THRESHOLD {
-            self.hashed = Some(
-                names
-                    .iter()
-                    .copied()
-                    .enumerate()
-                    .map(|(index, key)| (key, index))
-                    .collect(),
-            );
-        }
-        index
-    }
-}
-
 /// Pre-computed per-file classification (pass A of parallel binning),
 /// produced OUTSIDE layout so it can overlap symbol resolution: classify
 /// reads only the parsed sections, the comdat masks, and --strip-debug —
@@ -145,6 +93,7 @@ impl<'link> NameLookup<'link> {
 /// code-only re-binning reuses a clone: packing applies the deletions.
 #[derive(Clone)]
 pub struct PreClass<'link> {
+    pub naming: OrphanNaming,
     pub per_file: Vec<PreFile<'link>>,
 }
 
@@ -191,7 +140,7 @@ pub enum PreSec {
 }
 
 impl PreSec {
-    const PACKED_PLACE_MAX: u8 = 250;
+    const PACKED_PLACE_MAX: u8 = bald_layout_bin_chunks::names::PACKED_PLACE_MAX;
     const PACKED_PLACE_OVERFLOW: u8 = 251;
     const PACKED_MERGE: u8 = 252;
     const PACKED_PROPERTY: u8 = 253;
@@ -314,7 +263,7 @@ pub fn classify_all<'link>(
         let discarded = discarded[fi].as_deref();
         prepass_file(storage, obj, discarded, strip_debug, script, naming)
     }))?;
-    Ok(Some(PreClass { per_file }))
+    Ok(Some(PreClass { per_file, naming }))
 }
 
 /// The name-heavy half of classify: decide each section's PreSec. Reads
@@ -411,6 +360,9 @@ fn prepass_file_impl<'link, const COMMON: bool>(
         else {
             continue;
         };
+        if naming.discarded(obj, in_name) {
+            continue;
+        }
         // Where a script sends this section, asked once. `/DISCARD/`
         // outranks every special case below it, and a section a spec claims
         // is placed whole rather than merge-deduplicated (see the serial
@@ -446,7 +398,7 @@ fn prepass_file_impl<'link, const COMMON: bool>(
                     ContribRank::named(rank)?,
                 ),
                 _ => (
-                    scripted_orphan_name(obj.name, in_name, shdr, naming),
+                    scripted_orphan_name(obj, in_name, shdr, naming),
                     ContribRank::ORPHAN,
                 ),
             };
@@ -605,7 +557,7 @@ pub fn pack_file<'link>(
                             ContribRank::named(rank)?,
                         ),
                         _ => (
-                            scripted_orphan_name(obj.name, in_name, &obj.sections[shndx], naming),
+                            scripted_orphan_name(obj, in_name, &obj.sections[shndx], naming),
                             ContribRank::ORPHAN,
                         ),
                     }
@@ -765,6 +717,9 @@ fn classify_file_impl<'link, const COMMON: bool>(
         else {
             continue;
         };
+        if naming.discarded(obj, in_name) {
+            continue;
+        }
         // Where a script sends this section (see `prepass_file`).
         let placed = script_placement::<COMMON>(script, obj, shndx, in_name)?;
         if placed == Some(Place::Discard) {
@@ -809,7 +764,7 @@ fn classify_file_impl<'link, const COMMON: bool>(
                 ContribRank::named(rank)?,
             ),
             _ => (
-                scripted_orphan_name(obj.name, in_name, shdr, naming),
+                scripted_orphan_name(obj, in_name, shdr, naming),
                 ContribRank::ORPHAN,
             ),
         };
@@ -933,68 +888,3 @@ pub fn check_mbind(obj: &ObjectFile<'_>, index: usize, lld: bool) -> Result<()> 
     Ok(())
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn distinct_names(count: usize) -> Vec<&'static [u8]> {
-        (0..count)
-            .map(|index| {
-                let name: &'static mut [u8] =
-                    Box::leak(format!(".custom.{index}").into_bytes().into_boxed_slice());
-                &*name
-            })
-            .collect()
-    }
-
-    #[test]
-    fn name_lookup_switches_to_hashing_without_changing_first_use_order() {
-        let names = distinct_names(HASHED_NAME_LOOKUP_THRESHOLD + 4);
-        let mut entries = Vec::new();
-        let mut lookup = NameLookup::default();
-        for (index, &name) in names.iter().enumerate() {
-            assert_eq!(
-                lookup.intern(&mut entries, name, ContribRank::ORPHAN),
-                index
-            );
-        }
-        assert!(lookup.hashed.is_some());
-        let equal_but_distinct: &'static [u8] = Box::leak(names[7].to_vec().into_boxed_slice());
-        assert_eq!(
-            lookup.intern(&mut entries, equal_but_distinct, ContribRank::ORPHAN),
-            7
-        );
-        assert_eq!(entries.len(), names.len());
-    }
-
-    #[test]
-    fn overflow_names_do_not_displace_the_packed_cache() {
-        let names = distinct_names(300);
-        let mut entries = Vec::new();
-        let mut lookup = NameLookup::default();
-        for (index, &name) in names.iter().enumerate() {
-            let expected = if index <= PreSec::PACKED_PLACE_MAX as usize {
-                index
-            } else {
-                PLACE_OVERFLOW as usize
-            };
-            assert_eq!(
-                lookup.intern(&mut entries, name, ContribRank::ORPHAN),
-                expected
-            );
-        }
-        assert_eq!(entries.len(), PreSec::PACKED_PLACE_MAX as usize + 1);
-        for (index, &name) in names[..entries.len()].iter().enumerate().rev() {
-            assert_eq!(
-                lookup.intern(&mut entries, name, ContribRank::ORPHAN),
-                index
-            );
-        }
-        let rank = ContribRank::named(bald_script_sections::InputSpecId::from_u32(0)).unwrap();
-        assert_eq!(
-            lookup.intern(&mut entries, names[0], rank),
-            PLACE_OVERFLOW as usize
-        );
-        assert_eq!(entries.len(), lookup.hashed.as_ref().unwrap().len());
-    }
-}

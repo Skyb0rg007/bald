@@ -101,7 +101,7 @@ pub const LONG_OPTIONS: &[&str] = &[
 ];
 
 fn long_option_name(name: &str) -> bool {
-    LONG_OPTIONS.contains(&name)
+    LONG_OPTIONS.binary_search(&name).is_ok()
 }
 
 /// Whether the command line selects a PE emulation, as GNU ld decides

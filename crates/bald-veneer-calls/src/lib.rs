@@ -15,6 +15,7 @@ use rayon::prelude::*;
 
 #[derive(Clone, Copy)]
 pub struct VeneerLayout<'view, 'link> {
+    pub ppc64_thunks: bald_elf_ppc64::ThunkPolicy,
     pub outsecs: &'view [OutputSection],
     pub placements: &'view [&'link mut [Placement]],
     pub values: &'view [&'link [SymbolValue]],
@@ -176,7 +177,9 @@ pub struct WeakPlt<'view, 'link> {
 
 impl<'view, 'link> WeakPlt<'view, 'link> {
     pub fn of(resolution: &'view Resolution<'link>, layout: &'view Layout<'link>) -> Option<Self> {
-        if !layout.target.arch.is_aarch64() || layout.dynamic.shared {
+        if !(layout.target.arch.is_aarch64() || layout.target.arch.is_arm())
+            || layout.dynamic.shared
+        {
             return None;
         }
         Some(Self {
@@ -342,7 +345,20 @@ pub fn file_calls(
                     }
                     // ARM keeps its pipeline bias for a PLT entry too.
                     let plt = layout.shared_plt.zip(sym.checked_sub(obj.first_global));
-                    let plt = plt.and_then(|(plt, at)| plt.entry(layout.outsecs, file_idx, at));
+                    let plt = plt
+                        .and_then(|(plt, at)| plt.entry(layout.outsecs, file_idx, at))
+                        .or_else(|| {
+                            (value == 0)
+                                .then(|| {
+                                    layout
+                                        .weak_plt
+                                        .zip(sym.checked_sub(obj.first_global))
+                                        .and_then(|(plt, at)| {
+                                            plt.entry(layout.outsecs, file_idx, at)
+                                        })
+                                })
+                                .flatten()
+                        });
                     if let Some(entry) = plt {
                         value = entry;
                     }

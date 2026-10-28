@@ -33,14 +33,17 @@ pub fn is_wasm_invocation(args: &[&str], program: Option<&std::ffi::OsStr>) -> b
     }) {
         return true;
     }
-    let args: Vec<_> = args
-        .iter()
-        .copied()
-        .take_while(|arg| *arg != "--")
-        .collect();
-    args.iter()
-        .any(|arg| matches!(*arg, "--wasm" | "-mwasm32" | "-mwasm64"))
-        || args
-            .windows(2)
-            .any(|p| matches!(p, ["-m", "wasm32" | "wasm64"] | ["-flavor", "wasm"]))
+    let mut previous = "";
+    for arg in args.iter().copied().take_while(|arg| *arg != "--") {
+        if matches!(arg, "--wasm" | "-mwasm32" | "-mwasm64")
+            || matches!(
+                (previous, arg),
+                ("-m", "wasm32" | "wasm64") | ("-flavor", "wasm")
+            )
+        {
+            return true;
+        }
+        previous = arg;
+    }
+    false
 }

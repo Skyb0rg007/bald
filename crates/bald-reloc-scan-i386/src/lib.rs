@@ -309,14 +309,8 @@ impl RelocScan for I386 {
             // `___tls_get_addr` call that follows is gone. An imported
             // thread-local's GD sequence relaxes to initial-exec instead
             // (GNU ld and lld): a slot of the negated TP offset.
-            // A weak undefined thread-local the loader may still supply keeps
-            // its call: no TP offset exists until something defines it.
             R_386_TLS_GD | R_386_TLS_LDM
                 if !shared
-                    && (rtype == R_386_TLS_LDM
-                        || s.interposable().is_none_or(|g| {
-                            s.cx.global_flags[g.index()] & GF_UNDEFINED_WEAK == 0
-                        }))
                     && bald_i386_tls::relaxable(
                         s.section_bytes()?,
                         s.relas,

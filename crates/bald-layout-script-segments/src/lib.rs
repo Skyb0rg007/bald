@@ -408,3 +408,53 @@ pub fn layout(
         relro: relro.bounds(),
     })
 }
+
+pub type RelroInput = (Option<(u64, u64)>, Option<(u64, u64, u64)>);
+
+/// Final replay mapping and RELRO calculation share the segment policy.
+pub fn finish(
+    inputs: &bald_layout_script_state::PassInputs<'_>,
+    outsecs: &mut [OutputSection],
+    regions: &[bald_script_symbol_types::snapshots::Region],
+    assigned_regions: &[Option<usize>],
+    relro: RelroInput,
+) -> Result<Laid> {
+    if !inputs.assign_addresses || inputs.relocatable {
+        return Ok(Laid {
+            segments: Vec::new(),
+            file_end: 0,
+            image_end: 0,
+            relro: None,
+        });
+    }
+    let mut laid = layout(
+        outsecs,
+        inputs.layout.order,
+        inputs.headers_size,
+        inputs.layout.base,
+        SegmentPolicy {
+            headerless: inputs.layout.headerless,
+            page: inputs.layout.page,
+            rules: inputs.layout.segments,
+            load_headers: inputs.layout.load_headers,
+            script: inputs.layout.sections,
+            regions,
+            assigned_regions,
+            relro_padding: relro.1.map(|(from, to, _)| (from, to)),
+        },
+    )?;
+    if inputs
+        .layout
+        .segments
+        .lld
+        .and_then(|lld| lld.relro)
+        .is_none()
+    {
+        laid.relro = bald_layout_script_output::pass::relro_bounds(
+            outsecs,
+            relro,
+            (inputs.gnu_relro_adjusted(), inputs.lld),
+        )?;
+    }
+    Ok(laid)
+}

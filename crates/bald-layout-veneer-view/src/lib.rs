@@ -13,6 +13,10 @@ pub fn of<'view, 'link>(
 ) -> bald_veneer_calls::VeneerLayout<'view, 'link> {
     let (dynamic, arch) = (layout.dynamic.info.as_ref(), layout.target.arch);
     bald_veneer_calls::VeneerLayout {
+        ppc64_thunks: bald_elf_ppc64::ThunkPolicy {
+            toc: layout.synthetic.ppc64_toc,
+            power10: layout.target.ppc64_power10_stubs,
+        },
         lld: layout.target.lld,
         outsecs: &layout.sections.outsecs,
         placements: &layout.sections.placements,

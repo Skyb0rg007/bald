@@ -2,7 +2,6 @@
 #![cfg(unix)]
 use bald_test_support_macho::image::{read_at_vmaddr, symbol_table};
 use bald_test_support_macho::macho::{Md, assert_success, have_tools};
-use std::process::Command;
 
 #[test]
 fn plain_data_growth_and_shrink_preserve_addresses_and_clear_old_tails() {
@@ -24,7 +23,7 @@ fn plain_data_growth_and_shrink_preserve_addresses_and_clear_old_tails() {
                 }
             };
             let link = |input: &std::path::Path, cold: bool| {
-                let mut command = Command::new(env!("CARGO_BIN_EXE_bald"));
+                let mut command = bald_test_support_macho::macho::link_command();
                 if archive {
                     command.arg("-all_load");
                 }

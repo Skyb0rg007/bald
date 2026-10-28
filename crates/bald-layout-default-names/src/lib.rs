@@ -1,0 +1,186 @@
+//! Canonical section names and architecture-specific default-script policy.
+#[inline(always)]
+fn section_prefix(name: &[u8], prefix: &[u8]) -> bool {
+    name == prefix || name.starts_with(prefix) && name.get(prefix.len()) == Some(&b'.')
+}
+#[inline(always)]
+pub fn output_name<'link>(name: &'link [u8]) -> &'link [u8] {
+    if name == b"LARGE_COMMON" { return b".lbss"; }
+    // Dispatch on the first byte after '.'. Within a bucket order matters: `.data.rel.ro` must precede `.data` because both match `.data.rel.ro.*`.
+    let canonical: Option<&'link [u8]> = match name.get(1) {
+        Some(b't') => {
+            if section_prefix(name, b".text") {
+                Some(b".text")
+            } else if section_prefix(name, b".tbss") || name == b".tcommon" {
+                Some(b".tbss")
+            } else if section_prefix(name, b".tdata") {
+                Some(b".tdata")
+            } else {
+                None
+            }
+        }
+        Some(b'd') => {
+            if section_prefix(name, b".data.rel.ro") {
+                Some(b".data.rel.ro")
+            } else if section_prefix(name, b".data") {
+                Some(b".data")
+            } else {
+                None
+            }
+        }
+        Some(b'r') if section_prefix(name, b".rodata") => Some(b".rodata"),
+        Some(b's') if section_prefix(name, b".srodata") => Some(b".srodata"),
+        Some(b'b') if section_prefix(name, b".bss") => Some(b".bss"),
+        Some(b'i') if section_prefix(name, b".init_array") => Some(b".init_array"),
+        Some(b'f') if section_prefix(name, b".fini_array") => Some(b".fini_array"),
+        Some(b'g') if section_prefix(name, b".gcc_except_table") => Some(b".gcc_except_table"),
+        Some(b'p') if section_prefix(name, b".preinit_array") => Some(b".preinit_array"),
+        // 32-bit ARM's unwind tables, one index and one table per function, even with no dot after the prefix: clang names a function's in
+        // `section("farcode")` `.ARM.exidxfarcode`, and the unwinder only searches the one table (GNU ld's `*(.ARM.exidx*)`, lld's type).
+        Some(b'A') => {
+            if name.starts_with(b".ARM.exidx") {
+                Some(b".ARM.exidx")
+            } else if name.starts_with(b".ARM.extab") {
+                Some(b".ARM.extab")
+            } else {
+                None
+            }
+        }
+        Some(b'l') => {
+            if section_prefix(name, b".ldata") {
+                Some(b".ldata")
+            } else if section_prefix(name, b".lrodata") {
+                Some(b".lrodata")
+            } else if section_prefix(name, b".lbss") {
+                Some(b".lbss")
+            } else {
+                None
+            }
+        }
+        _ => None,
+    };
+    if let Some(name) = canonical {
+        return name;
+    }
+    // `.gnu.linkonce.t.foo` is a vague-linkage definition from before section groups, and the letter after the prefix says what kind it is. ld's
+    // default script collects each into the ordinary section for its kind, and a `.gnu.linkonce.t.*` left standing on its own would be a separate
+    // one-function output section per definition.
+    if section_prefix(name, b".gnu.linkonce.d.rel.ro") {
+        return b".data.rel.ro";
+    }
+    if let Some(rest) = name.strip_prefix(b".gnu.linkonce.".as_slice())
+        && let Some(kind) = rest.split(|&b| b == b'.').next()
+    {
+        return match kind {
+            b"t" => b".text",
+            b"td" => b".tdata",
+            b"tb" => b".tbss",
+            b"r" => b".rodata",
+            b"d" | b"s" => b".data",
+            b"b" | b"sb" => b".bss",
+            b"l" => b".ldata",
+            b"lr" => b".lrodata",
+            b"lb" => b".lbss",
+            b"wi" => b".debug_info",
+            b"armexidx" => b".ARM.exidx",
+            b"armextab" => b".ARM.extab",
+            _ => name,
+        };
+    }
+    name
+}
+
+pub fn small_target(machine: u16) -> bool {
+    matches!(
+        machine,
+        bald_elf_types::EM_RISCV
+            | bald_elf_types::EM_PPC
+            | bald_elf_types::EM_PPC64
+            | bald_elf_types::EM_LOONGARCH
+            | bald_elf_types::EM_SH
+    )
+}
+#[inline]
+pub fn small_name(name: &[u8], machine: u16, shared: bool, lld: bool) -> Option<&[u8]> {
+    if section_prefix(name, b".sdata") && (lld || small_target(machine)) {
+        return Some(b".sdata");
+    }
+    if (section_prefix(name, b".sbss") || name == b".scommon") && (lld || small_target(machine)) {
+        return Some(b".sbss");
+    }
+    if lld || !small_target(machine) {
+        return None;
+    }
+    if machine == bald_elf_types::EM_RISCV && section_prefix(name, b".srodata") {
+        return Some(b".sdata");
+    }
+    if section_prefix(name, b".sdata2") {
+        return Some(if shared { b".sdata" } else { b".sdata2" });
+    }
+    if section_prefix(name, b".sbss2") {
+        return Some(if shared { b".sbss" } else { b".sbss2" });
+    }
+    let rest = name.strip_prefix(b".gnu.linkonce.")?;
+    match rest.split(|&byte| byte == b'.').next()? {
+        b"s" => Some(b".sdata"),
+        b"sb" => Some(b".sbss"),
+        b"s2" => Some(if shared { b".sdata" } else { b".sdata2" }),
+        b"sb2" => Some(if shared { b".sbss" } else { b".sbss2" }),
+        _ => None,
+    }
+}
+#[inline(always)]
+pub fn discarded(name: &[u8], machine: u16) -> bool {
+    name == b".gnu_debuglink" || machine == bald_elf_types::EM_PPC && name == b".fixup"
+}
+#[inline(always)]
+pub fn small_rank(name: &[u8], machine: u16, lld: bool, rank: u32) -> u32 {
+    if matches!(name, b".sdata" | b".sbss") && !lld && small_target(machine) {
+        match name {
+            b".sdata" if machine == bald_elf_types::EM_PPC64 => return 35 * 4 + 2,
+            b".sbss" if machine == bald_elf_types::EM_PPC64 => return 35 * 4 + 3,
+            b".sbss" => return 39 * 4,
+            _ => {}
+        }
+    }
+    rank * 4
+}
+/// Output kind and driver personality occupy one byte in core options.
+#[repr(u8)]
+#[derive(Clone, Copy)]
+pub enum LinkMode {
+    Gnu,
+    GnuRelocatable,
+    GnuShared,
+    Lld,
+    LldRelocatable,
+    LldShared,
+}
+impl LinkMode {
+    pub fn new(relocatable: bool, lld: bool) -> Self {
+        match (relocatable, lld) {
+            (false, false) => Self::Gnu,
+            (true, false) => Self::GnuRelocatable,
+            (false, true) => Self::Lld,
+            (true, true) => Self::LldRelocatable,
+        }
+    }
+    pub fn with_shared(self, shared: bool) -> Self {
+        match self {
+            Self::Gnu | Self::GnuShared if shared => Self::GnuShared,
+            Self::Lld | Self::LldShared if shared => Self::LldShared,
+            Self::Gnu | Self::GnuShared => Self::Gnu,
+            Self::Lld | Self::LldShared => Self::Lld,
+            Self::GnuRelocatable | Self::LldRelocatable => self,
+        }
+    }
+    pub fn shared(self) -> bool {
+        matches!(self, Self::GnuShared | Self::LldShared)
+    }
+    pub fn relocatable(self) -> bool {
+        matches!(self, Self::GnuRelocatable | Self::LldRelocatable)
+    }
+    pub fn lld(self) -> bool {
+        matches!(self, Self::Lld | Self::LldRelocatable | Self::LldShared)
+    }
+}

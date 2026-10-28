@@ -68,7 +68,16 @@ fn macho_null_links_follow_umask() {
     );
     modes(
         "arm64-apple-macos11",
-        &["--incremental", "-r", "-arch", "arm64"],
+        &[
+            "--incremental",
+            "-r",
+            "-arch",
+            "arm64",
+            "-platform_version",
+            "macos",
+            "11",
+            "11",
+        ],
         true,
     );
 }

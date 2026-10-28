@@ -45,7 +45,10 @@ pub fn write_hash_tables(out: &mut [u8], layout: HashLayout<'_>, dynsyms: &[Sym]
     {
         bail!("dynamic-symbol hash count does not match .dynsym");
     }
-    if let Some(hash_sec) = layout.hash_sec {
+    if let Some(hash_sec) = layout
+        .hash_sec
+        .filter(|&id| !layout.outsecs[id].is_nobits())
+    {
         let nbucket_usize =
             usize::try_from(nbucket).context("ELF hash bucket count exceeds usize")?;
         let required = 8usize
@@ -99,7 +102,10 @@ pub fn write_hash_tables(out: &mut [u8], layout: HashLayout<'_>, dynsyms: &[Sym]
     // .gnu.hash over the exported symbols (the dynsym tail from
     // gnu_hash_symoffset onward), shaped as lld shapes it; layout ordered
     // that tail by bucket so each bucket's chain is one consecutive run.
-    if let Some(gh_sec) = layout.gnu_hash_sec {
+    if let Some(gh_sec) = layout
+        .gnu_hash_sec
+        .filter(|&id| !layout.outsecs[id].is_nobits())
+    {
         let symoffset = layout.gnu_hash_symoffset.get();
         let symoffset_usize =
             usize::try_from(symoffset).context("GNU hash dynamic-symbol offset exceeds usize")?;

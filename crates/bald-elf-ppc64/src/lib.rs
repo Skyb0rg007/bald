@@ -285,12 +285,14 @@ pub fn save_r2_branch_reaches(at: u64, target: u64) -> bool {
     (-(1 << 25)..(1 << 25)).contains(&v)
 }
 
-/// How far a thunk may be from its target before it stops reaching it with
-/// an `addis`/`addi` pair from r2 and loads the whole 64-bit offset from the
-/// TOC pointer instead (GNU ld and lld load the target from `.branch_lt`).
-/// A quarter of the pair's reach leaves the TOC pointer room to be a
-/// gigabyte from the thunk; the layout that sizes a thunk and the writer
-/// that fills it both ask `thunk_is_far`.
+/// Inputs shared by exact thunk sizing and instruction emission.
+#[derive(Clone, Copy)]
+pub struct ThunkPolicy {
+    pub toc: u64,
+    pub power10: bool,
+}
+
+/// Conservative distance threshold; the actual TOC displacement is checked too.
 pub const FAR_THUNK: u64 = 1 << 30;
 
 #[inline]

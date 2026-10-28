@@ -99,19 +99,12 @@ fn section_at_keeps_first_load_anchor_independent_of_header_at() {
 }
 
 #[test]
-fn load_regions_without_declared_phdrs_keep_stride_and_reset_behavior() {
+fn load_regions_without_declared_phdrs_need_no_lma_override_policy() {
     let script = script("", ".probe : { BYTE(1) } AT>rom");
     let outputs = [output(&script, 0)];
     let order = [OutputSectionId::from_u32(0)];
-    let mut policy = LldLoadLmas::new(&script, &outputs, &order, false)
-        .unwrap()
-        .unwrap();
-    assert_eq!(policy.region(Some(1), 0x500000, 0x800000), 0x800000);
-    assert_eq!(policy.region(Some(1), 0x600000, 0x800001), 0x900000);
-    assert_eq!(policy.region(None, 0x700000, 0x1100000), 0x1100000);
-    assert_eq!(policy.region(Some(1), 0x800000, 0x800002), 0x800002);
     assert!(
-        LldLoadLmas::new(&script, &outputs, &order, true)
+        LldLoadLmas::new(&script, &outputs, &order, false)
             .unwrap()
             .is_none()
     );

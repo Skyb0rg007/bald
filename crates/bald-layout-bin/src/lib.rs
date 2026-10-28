@@ -27,7 +27,6 @@ use bald_layout_script_merge as script_merge;
 use bald_layout_script_types::ScriptItem;
 use bald_layout_types::{MetadataLayout, MetadataSection};
 use bald_resolve_types::{Definition, Resolution};
-/// Binning policy needed only by the serial finishing pass.
 #[derive(Clone, Copy)]
 pub struct BinFinishOptions<'a> {
     pub relocatable: bool,
@@ -47,18 +46,12 @@ pub struct BinFinishOptions<'a> {
     pub sort_common: bald_args_elf::SortCommon,
     pub package_metadata: Option<&'a str>,
     pub memtag: bald_args_elf_formats::Memtag,
-    /// `-z ibt`, `-z shstk`, `-z cet-report=` and the ISA-level requests.
     pub cet: bald_args_elf::CetOptions,
-    /// The GNU x86 property space applies (x86-64 or i386 output).
     pub x86: bool,
-    /// The AArch64 property space applies (`-z force-bti`, `pac-plt`, `gcs`).
     pub aarch64: bool,
-    /// `--just-symbols` files, whose program properties merge too.
     pub just_symbols: &'a [String],
-    /// SFrame FDE start relocation; None without merging (no SFrame, `-r`, script).
     pub sframe_relocation: Option<u32>,
     pub elf32: bool,
-    /// ARM `--merge-exidx-entries` (GNU ld's default).
     pub arm_merge_exidx: bool,
 }
 #[derive(Clone, Copy)]
@@ -91,7 +84,6 @@ pub fn bin_sections<'link>(
     )?;
     bin_finish(inputs, core)
 }
-/// The serial binning tail, callable during the relocation scan (see BinCore).
 pub fn bin_finish<'link>(inputs: BinInputs<'_, 'link>, core: BinCore<'link>) -> Result<Bin<'link>> {
     let BinInputs {
         storage,
@@ -126,7 +118,6 @@ pub fn bin_finish<'link>(inputs: BinInputs<'_, 'link>, core: BinCore<'link>) -> 
     let incremental = core_options.incremental;
     ordering::sort_init_priority(
         files,
-        // A `-r` merging by name sorts the priorities it merged.
         (
             relocatable && !core_options.relocatable_merge_sections,
             scripted,
@@ -160,7 +151,6 @@ pub fn bin_finish<'link>(inputs: BinInputs<'_, 'link>, core: BinCore<'link>) -> 
         &mut placements,
         incremental,
     )?;
-    // Data compression must not suppress profile-guided code locality.
     if !opts.balanced_order.orders_code() {
         ordering::apply_call_graph_order(
             diagnostics,
@@ -248,27 +238,33 @@ pub fn bin_finish<'link>(inputs: BinInputs<'_, 'link>, core: BinCore<'link>) -> 
         let (merge, plans) = (opts.arm_merge_exidx, &mut script_plans);
         bald_arm_exidx::reserve(files, &placements, &mut outsecs.secs, plans, merge);
     }
-    // --- SHF_MERGE dedup: split each mergeable section into fragments (NUL-terminated strings or fixed-size records), keep one copy of each
-    // distinct fragment, and record per-input-section offset maps for symbol and relocation remapping. Sequential and in command-line order, so
-    // output offsets are deterministic.
+    if !opts.lld && !scripted && !relocatable {
+        ordering::sort_small_data(files, deletions, &mut outsecs, &mut placements);
+    }
     let mut merge: Vec<FragMap<'link>> = Vec::with_capacity(merge_inputs.len());
     let many_merge_frags;
     let merge_writes;
     {
-        // The scan and content-keyed dedup normally ran off the critical path (during resolve, or the gc mark); the serial classify path runs
-        // them here.
         let pd: PreDedup<'link> = match prescanned {
             Some(pd) => pd,
             None => {
                 let scanned =
                     scan_merge_sections_dispatch(storage, cache.read(), files, &merge_inputs)?;
-                record_and_dedup(storage, cache, files, &merge_inputs, scanned)?
+                record_and_dedup(
+                    storage,
+                    cache,
+                    files,
+                    &merge_inputs,
+                    scanned,
+                    core_options.naming(),
+                )?
             }
         };
         let context = MergeDedupContext {
             storage,
             files,
             resolution,
+            naming: core_options.naming(),
             gc_sections: opts.gc_sections,
             script: opts.script,
             merge_inputs: &merge_inputs,
@@ -293,7 +289,6 @@ pub fn bin_finish<'link>(inputs: BinInputs<'_, 'link>, core: BinCore<'link>) -> 
             )?,
         };
     }
-    // --- Allocate common symbols in .bss.
     let mut common_offsets: Vec<(GlobalId, u64)> = Vec::new();
     // -r keeps commons tentative (SHN_COMMON in the output symtab); the final link allocates them.
     // `has_common` is set whenever resolution saw any COMMON, so the scan of every global runs only on links that may still hold one.
@@ -473,6 +468,7 @@ pub fn bin_finish<'link>(inputs: BinInputs<'_, 'link>, core: BinCore<'link>) -> 
                 files,
                 &riscv_attribute_inputs,
                 opts.lld,
+                |name, error| { if opts.lld { diagnostics.warn(format_args!("{name}: invalid .ARM.attributes: {error}")); } },
             )?;
             (merged, b".ARM.attributes".as_slice())
         } else if matches!(machine, bald_elf_types::EM_PPC | bald_elf_types::EM_PPC64) {
@@ -481,11 +477,11 @@ pub fn bin_finish<'link>(inputs: BinInputs<'_, 'link>, core: BinCore<'link>) -> 
                     .section_bytes(first.section().index())?
                     .to_vec()
             } else {
-                bald_ppc32_attributes::merge_attributes(files, &riscv_attribute_inputs)?
+                bald_ppc32_attributes::merge_attributes(files, &riscv_attribute_inputs, |name, error| { if opts.lld { diagnostics.warn(format_args!("{name}: invalid .gnu.attributes: {error}")); } })?
             };
             (merged, b".gnu.attributes".as_slice())
         } else {
-            let merged = merge_riscv_attributes(files, &riscv_attribute_inputs, opts.lld)?;
+            let merged = merge_riscv_attributes(files, &riscv_attribute_inputs, opts.lld, |name, error| { if opts.lld { diagnostics.warn(format_args!("{name}: invalid .riscv.attributes: {error}")); } })?;
             (merged, b".riscv.attributes".as_slice())
         };
         // SHT_GNU_ATTRIBUTES, or the processor-specific type both others use.

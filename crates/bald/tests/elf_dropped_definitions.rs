@@ -153,10 +153,11 @@ fn definitions_in_dropped_sections_are_refused() {
     ] {
         let definition = define(name, section);
         for lld in [false, true] {
-            failure(
-                &link(&t, lld, &[&main, &definition], &[]),
-                "defined in discarded section",
-            );
+            let output = link(&t, lld, &[&main, &definition], &[]);
+            // Excluded definitions are removed before binding, so this can be
+            // diagnosed either as an undefined name or a discarded definition.
+            failure(&output, "foo");
+            assert!(!String::from_utf8_lossy(&output.stderr).contains("panicked"));
         }
     }
     let warning = define("gw.s", ".gnu.warning.bar,\"\"");

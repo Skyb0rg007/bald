@@ -173,7 +173,8 @@ pub fn drop_absorbed(
     order: &mut Vec<OutputSectionId>,
 ) {
     order.retain(|s| {
-        absorbed_into(sc, outsecs, fed, s.index()).is_none_or(|host| host == s.index())
+        sc.claim_linker_made(&outsecs[*s].name) != Some(bald_script_sections::Place::Discard)
+            && absorbed_into(sc, outsecs, fed, s.index()).is_none_or(|host| host == s.index())
     });
 }
 

@@ -3,7 +3,7 @@ mod sections;
 use anyhow::Result;
 #[cfg(test)]
 use bald_elf_hash::{elf_hash, gnu_hash};
-use bald_elf_types::{SHF_ALLOC, SHF_WRITE, SHT_PROGBITS};
+use bald_elf_types::{SHF_ALLOC, SHT_PROGBITS};
 use bald_input_types::{DsoId, FileRef, SectionRelocationId};
 #[cfg(test)]
 use bald_layout_dyn_common::dynamic_symbol_hashes;
@@ -32,6 +32,7 @@ pub struct DynamicOptions<'a> {
 }
 #[derive(Clone, Copy)]
 pub struct DynamicOutputOptions<'a> {
+    pub force_dynamic: bool,
     pub arch: bald_elf_types::Arch,
     pub lld: bool,
     pub shared: bool,
@@ -44,6 +45,7 @@ pub struct DynamicOutputOptions<'a> {
     pub legacy_rpath: bool,
     pub mark_plt: bool,
     pub arm_long_plt: bool,
+    pub ppc64_power10_stubs: bool,
     pub init: Option<&'a str>,
     pub fini: Option<&'a str>,
     pub bind_now: bool,
@@ -227,10 +229,9 @@ pub fn build_dynamic_shape(
         toc_base,
     } = inputs::collect(files, dsos, resolution, outsecs, placements, opts.scan, pre)?;
     let dynamic = if dynamic_sections_disabled(
-        !dsos.is_empty() || opts.output.pie_loader,
+        !dsos.is_empty() || opts.output.pie_loader || opts.output.force_dynamic,
         opts.output.shared,
         opts.output.pie,
-        opts.script,
     ) {
         DynamicMetadataState::Disabled(preemptible)
     } else {
@@ -308,6 +309,7 @@ pub fn build_dynamic_shape(
             && !opts.output.shared
             && !opts.output.pie
             && !opts.output.pie_loader
+            && !opts.output.force_dynamic
         {
             DynamicMetadataState::Disabled(metadata.preemptible)
         } else {
@@ -454,18 +456,8 @@ pub fn build_dynamic_shape(
         got_sec,
     })
 }
-fn dynamic_sections_disabled(
-    has_dsos: bool,
-    shared: bool,
-    pie: bool,
-    script: Option<&bald_script_sections::Sections>,
-) -> bool {
-    let discarded_by_script = script.is_some_and(|script| {
-        script.insert().is_none()
-            && script.place(script.linker_file(), b".dynamic", SHF_ALLOC | SHF_WRITE)
-                == Some(bald_script_sections::Place::Discard)
-    });
-    (!shared && !pie && !has_dsos) || discarded_by_script
+fn dynamic_sections_disabled(has_dsos: bool, shared: bool, pie: bool) -> bool {
+    !shared && !pie && !has_dsos
 }
 
 /// Place rebuilt `.eh_frame` and, with `hdr`, its search table and PT_GNU_EH_FRAME.

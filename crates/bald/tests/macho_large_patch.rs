@@ -38,7 +38,7 @@ fn large_loose_and_archived_patches_preserve_relocations_and_signatures() {
             }
         };
         let link = |cold: bool, input: &std::path::Path| {
-            let mut command = Command::new(env!("CARGO_BIN_EXE_bald"));
+            let mut command = bald_test_support_macho::macho::link_command();
             command.args([
                 "--no-fork",
                 "--threads=1",
@@ -210,7 +210,7 @@ fn native_copy_hashes_are_persisted_and_null_relinks_keep_their_proof() {
             };
             let original = std::fs::read(&input).unwrap();
             let link = |cache: &std::ffi::OsStr| {
-                let mut command = Command::new(env!("CARGO_BIN_EXE_bald"));
+                let mut command = bald_test_support_macho::macho::link_command();
                 command.args([
                     "--no-fork",
                     "--threads=1",

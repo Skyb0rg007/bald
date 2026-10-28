@@ -27,7 +27,10 @@ use bald_elf_ppc64::{
 use bald_got_types::GotEntry;
 use bald_reloc_records::Relocations;
 use bald_reloc_scan_ppc64::{MarkerSite, TlsForm, marker_site};
-use crate::{Section, put34};
+
+use crate::Section;
+use bald_output_apply_util::ppc64::put34;
+
 pub(crate) fn general_dynamic<A: Abi>(
     s: &Section<'_, '_>,
     dst: &mut [u8],

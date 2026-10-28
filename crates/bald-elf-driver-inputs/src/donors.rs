@@ -23,7 +23,7 @@ fn object<'a>(
     } else {
         original
     };
-    let borrowed = super::parse_just_symbols(path, data)?;
+    let borrowed = super::parse_just_symbols(path, data, lld)?;
     if borrowed.is_empty() {
         return Ok(None);
     }

@@ -121,3 +121,44 @@ pub fn merge_roots_from_pre(pre: &GcPre, discarded: &[Option<Vec<bool>>]) -> Vec
         .collect();
     bald_parallel_write::par_flatten(per_file)
 }
+
+/// Non-allocated link-order records inherit their owner's final discard state.
+/// Resolve chains iteratively: every section is visited at most once.
+pub fn sweep_link_order(files: &[FileRef<'_>], discarded: &mut [Option<Vec<bool>>]) {
+    use bald_elf_types::SHF_LINK_ORDER;
+    for (fi, obj) in files
+        .iter()
+        .enumerate()
+        .filter(|(_, obj)| obj.may_have_link_order)
+    {
+        let mut state = vec![0u8; obj.sections.len()];
+        let mut path = Vec::new();
+        for start in 0..obj.sections.len() {
+            if state[start] != 0 || obj.sections[start].sh_flags & SHF_LINK_ORDER == 0 {
+                continue;
+            }
+            let mut at = start;
+            let dead = loop {
+                if discarded[fi].as_ref().is_some_and(|mask| mask[at]) || state[at] == 2 {
+                    break true;
+                }
+                if state[at] != 0 || obj.sections[at].sh_flags & SHF_LINK_ORDER == 0 {
+                    break false;
+                }
+                state[at] = 3;
+                path.push(at);
+                let next = obj.sections[at].sh_link as usize;
+                if next == 0 || next >= obj.sections.len() {
+                    break false;
+                }
+                at = next;
+            };
+            for at in path.drain(..) {
+                state[at] = if dead { 2 } else { 1 };
+                if dead {
+                    discarded[fi].get_or_insert_with(|| vec![false; obj.sections.len()])[at] = true;
+                }
+            }
+        }
+    }
+}

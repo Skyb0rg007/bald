@@ -66,10 +66,16 @@ impl NativeBackend for Backend {
         let run =
             || bald_macho_driver::link(input_context, cache_commit, diagnostics, request, timer);
         if execution.defer_pool {
+            let one_shot = input_context.storage().is_one_shot();
+            let workers = execution.runtime.workers;
+            let initial = if one_shot && pool::threads(workers, args.common.threads) == 1 {
+                pool::build_for_link(rayon::ThreadPoolBuilder::new().num_threads(1), true, None)
+            } else {
+                pool::build(workers, args.common.threads)
+            };
             pool::install_one_shot(
-                pool::build(execution.runtime.workers, args.common.threads)
-                    .map_err(|error| bald_error::categorize(ErrorKind::Environment, error))?,
-                input_context.storage().is_one_shot(),
+                initial.map_err(|error| bald_error::categorize(ErrorKind::Environment, error))?,
+                one_shot,
                 run,
             )
         } else {

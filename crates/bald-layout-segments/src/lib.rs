@@ -302,6 +302,7 @@ pub fn drop_empty_sections(
         // LLD retains zero-size input sections, including their symbol identity.
         if keep_inputs
             && (o.inputs.any()
+                || o.inputs.boundary()
                 || script.is_some_and(|sc| {
                     bald_layout_script_types::output_description(sc, o)
                         .is_some_and(|description| description.overlay_lead)
@@ -648,6 +649,14 @@ pub fn note_groups(
     outsecs: &[OutputSection],
     order: &[OutputSectionId],
 ) -> Vec<(usize, usize, u64)> {
+    note_groups_for(outsecs, order, None)
+}
+
+pub fn note_groups_for(
+    outsecs: &[OutputSection],
+    order: &[OutputSectionId],
+    script: Option<&bald_script_sections::Sections>,
+) -> Vec<(usize, usize, u64)> {
     let mut groups: Vec<(usize, usize, u64)> = Vec::new();
     for (pos, &i) in order.iter().enumerate() {
         let osec = &outsecs[i];
@@ -659,7 +668,11 @@ pub fn note_groups(
             // gap between them is the alignment padding, which the note
             // walker skips the same way it skips a note's own padding.
             Some(last)
-                if last.1 + 1 == pos && outsecs[order[last.1].index()].align == osec.align =>
+                if last.1 + 1 == pos
+                    && outsecs[order[last.1].index()].align == osec.align
+                    && script.is_none_or(|sc| {
+                        script_note_contiguous(&outsecs[order[last.1]], osec, sc)
+                    }) =>
             {
                 last.1 = pos
             }
@@ -667,6 +680,59 @@ pub fn note_groups(
         }
     }
     groups
+}
+
+/// Header groups are planned before address replay. GNU descriptions without
+/// an intervening dot/region transition inherit the preceding note's mapping;
+/// explicit constant addresses can prove contiguity before replay as well.
+fn script_note_contiguous(
+    previous: &OutputSection,
+    current: &OutputSection,
+    script: &bald_script_sections::Sections,
+) -> bool {
+    use bald_script_expr::Expr;
+    let desc = |section| bald_layout_script_types::output_description(script, section);
+    if script.lld {
+        return previous.lma.get().checked_add(previous.size) == Some(current.lma.get())
+            && previous.addr.checked_add(previous.size) == Some(current.addr)
+            && desc(current).is_none_or(|output| output.at.is_none());
+    }
+    let Some((a, b)) = desc(previous).zip(desc(current)) else {
+        return false;
+    };
+    if a.region != b.region || a.lma_region != b.lma_region || a.noload || b.noload {
+        return false;
+    }
+    let Some((first, last)) = previous.script_index().zip(current.script_index()) else {
+        return false;
+    };
+    if first >= last
+        || script.commands()[first + 1..last].iter().any(|command| {
+            matches!(command, bald_script_sections::Command::Assign(assign) if assign.is_dot())
+                || matches!(command, bald_script_sections::Command::Output(_))
+        })
+    {
+        return false;
+    }
+    let follows = |address: u64, next: u64| {
+        address
+            .checked_add(previous.size)
+            .and_then(|end| end.checked_add(current.align.max(1) - 1))
+            .is_some_and(|end| end & !(current.align.max(1) - 1) == next)
+    };
+    let vma = match (&a.addr, &b.addr) {
+        (_, None) => true,
+        (Some(Expr::Num(first)), Some(Expr::Num(next))) => follows(*first, *next),
+        _ => false,
+    };
+    if !vma {
+        return false;
+    }
+    match (&a.at, &b.at) {
+        (_, None) => true,
+        (Some(Expr::Num(first)), Some(Expr::Num(next))) => follows(*first, *next),
+        _ => false,
+    }
 }
 
 #[cfg(test)]

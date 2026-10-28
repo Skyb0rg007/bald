@@ -208,6 +208,8 @@ pub struct LoadTracking {
     pub last: Vec<Option<(u64, u64)>>,
     /// Actual VMA region assignment, independent of address containment.
     pub assigned: Vec<Option<usize>>,
+    /// End of TLS NOBITS separate from the image location counter.
+    pub tls_bss_end: u64,
     pub recent: Vec<Option<(u32, bool)>>,
     /// The previous output section's run-time and load regions.
     pub previous: Option<(Option<usize>, Option<usize>)>,
@@ -239,6 +241,7 @@ impl LoadTracking {
             last: vec![None; regions + 1],
             previous: None,
             assigned: Vec::new(),
+            tls_bss_end: 0,
             recent: Vec::new(),
         }
     }

@@ -26,7 +26,7 @@ impl<'link> ChunkLookup<'link> {
     pub fn new(lld: bool) -> Self {
         Self { lld, hashed: None }
     }
-    #[inline]
+    #[inline(always)]
     pub fn find(
         &self,
         chunks: &Chunks<'link>,

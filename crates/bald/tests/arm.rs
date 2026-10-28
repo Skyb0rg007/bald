@@ -1890,8 +1890,8 @@ fn architecture_profiles_merge_or_conflict_as_in_gnu_ld() {
 /// A thunk group sits on a word of the image, not just of its section:
 /// a 2-aligned Thumb `.text` after a section of odd halfwords started at
 /// 0x08000002, and the ARMv6-M thunk's `ldr r0, [pc, #4]` read its literal
-/// from the wrong word. The section holding thunks is 8-aligned instead,
-/// as GNU ld aligns its stub sections, so `.text` starts at 0x08000008.
+/// from the wrong word. Aligning the section to a word preserves the
+/// literal addressing, as LLD does with `.text` starting at 0x08000004.
 #[test]
 fn thunks_are_word_aligned_in_the_image() {
     if !elf_tools::available("clang") {
@@ -1919,7 +1919,7 @@ fn thunks_are_word_aligned_in_the_image() {
     let image = dir.path().join("al.elf");
     elf_tools::bald_ok(&image, &["-T", script.to_str().unwrap()], &[&object]);
     let start = sym_addr(&image, "_start") & !1;
-    assert_eq!(start, 0x0800_0008);
+    assert_eq!(start, 0x0800_0004);
     let thunk = thumb_branch_target(start, &elf_tools::read_at_va(&image, start, 4));
     assert_eq!(thunk % 4, 0, "{thunk:#x}");
     // push {r0, r1}; ldr r0, [pc, #4]; str r0, [sp, #4]; pop {r0, pc}; far

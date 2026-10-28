@@ -36,7 +36,7 @@ fn resized_full_links_reuse_pages_and_reject_a_mutated_predecessor() {
             }
         };
         let link = |cold: bool| {
-            let mut command = Command::new(env!("CARGO_BIN_EXE_bald"));
+            let mut command = bald_test_support_macho::macho::link_command();
             command.args([
                 "--no-fork",
                 "--threads=1",

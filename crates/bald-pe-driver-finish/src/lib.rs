@@ -93,7 +93,10 @@ pub fn finish<'link>(
     directives::validate(&objects, !pe_args.lld_link && !ld_lld, diagnostics)?;
     let mut excluded_symbols = pe_args.excluded_symbols.clone();
     directives::excluded_symbols(&objects, &mut excluded_symbols);
-    if !pe_args.lld_link && !ld_lld && let Some(definition) = &module_definition {
+    if !pe_args.lld_link
+        && !ld_lld
+        && let Some(definition) = &module_definition
+    {
         excluded_symbols.extend(
             definition
                 .excluded_symbols

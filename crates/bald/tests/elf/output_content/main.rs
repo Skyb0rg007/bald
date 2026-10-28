@@ -73,13 +73,14 @@ fn zero_to_bss_stores_all_zero_data_as_nobits() {
     let mut t = TestDir::new();
     // mold's own test, plus the cases a naive conversion gets wrong: a zero
     // `.data` beside nonzero `.data`, zero TLS data, and an array bracketed
-    // by `__start_`/`__stop_` that is zero in one object only (mold splits
-    // that one, and the program below then counts three elements, not five).
+    // by `__start_`/`__stop_` that is zero in one object only. Its complete
+    // array must stay inside the marker range after conversion.
     let a = t.obj(
         "a.c",
         "#include <stdio.h>\n\
          __attribute__((section(\".zero\"))) char zero[256];\n\
          __attribute__((section(\".const\"))) const char konst[256];\n\
+         __attribute__((section(\"allzero\"))) int fully_zero[8] = {0};\n\
          extern int zeros[1000];\n\
          int nonzero[4] = {1, 2, 3, 4};\n\
          __thread int tls_zero = 0;\n\
@@ -123,6 +124,8 @@ fn zero_to_bss_stores_all_zero_data_as_nobits() {
             .map(|row| row.1.clone())
             .collect()
     };
+    assert_eq!(kind(&before, "allzero"), ["PROGBITS"]);
+    assert_eq!(kind(&after, "allzero"), ["NOBITS"]);
     assert_eq!(kind(&before, ".zero"), ["PROGBITS"]);
     assert_eq!(kind(&after, ".zero"), ["NOBITS"], "{after:?}");
     // Read-only data is file content whatever it holds.

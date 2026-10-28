@@ -9,7 +9,9 @@ use bald_layout_script_body_index::BodyAssignment;
 use bald_layout_script_defaults::provide;
 use bald_layout_script_order::events::events;
 use bald_layout_script_output::{is_tbss, pass};
-use bald_layout_script_regions::{LoadTracking, RegionChecks, needs_region, needs_insert_placement, insert_dot};
+use bald_layout_script_regions::{
+    LoadTracking, RegionChecks, insert_dot, needs_insert_placement, needs_region,
+};
 use bald_layout_script_state::{
     EmptySections, Event, LayoutEnv, PassInputs, PassResult, Replayed, declared_region,
     layout_regions, region_index,
@@ -375,7 +377,12 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
         self.placed[section] = true;
         self.write_body_symbols(section, self.outsecs[section].script_index())?;
         self.place_lma(section, None, self.outsecs[section].align.max(1), None, 0)?;
-        self.loads.record(section, None, &self.outsecs[section], self.inputs.lld && self.inputs.layout.sections.insert().is_some());
+        self.loads.record(
+            section,
+            None,
+            &self.outsecs[section],
+            self.inputs.lld && self.inputs.layout.sections.insert().is_some(),
+        );
         if !is_tbss(&self.outsecs[section]) {
             self.dot = address + size;
         }
@@ -387,7 +394,15 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
         self.replay_body(section)?;
         self.write_body_symbols(section, command)?;
         self.place_lma(section, command, declared_align, vma_region, padding)?;
-        self.loads.record(section, vma_region, &self.outsecs[section], self.inputs.lld && self.inputs.layout.sections.insert().is_some());
+        if self.inputs.lld && is_tbss(&self.outsecs[section]) {
+            self.loads.tls_bss_end = pass::tls_bss_end(&self.outsecs[section])?;
+        }
+        self.loads.record(
+            section,
+            vma_region,
+            &self.outsecs[section],
+            self.inputs.lld && self.inputs.layout.sections.insert().is_some(),
+        );
         let plan = self.plan(section);
         if self.inputs.empty_backend_orphan(&self.outsecs[section])
             || self
@@ -519,7 +534,16 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
         } else if start.is_some() {
             align = 1;
         }
-        self.dot = insert_dot(self.inputs, &self.loads, &self.outsecs[section], vma_region, self.dot)?;
+        if self.inputs.lld && is_tbss(&self.outsecs[section]) {
+            self.dot = self.dot.max(self.loads.tls_bss_end);
+        }
+        self.dot = insert_dot(
+            self.inputs,
+            &self.loads,
+            &self.outsecs[section],
+            vma_region,
+            self.dot,
+        )?;
         let unaligned = self.dot;
         self.dot = align_up(self.dot, align);
         self.outsecs[section].addr = self.dot;
@@ -707,11 +731,16 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
         };
         let lma_region = match output.and_then(|output| output.lma_region.as_deref()) {
             Some(name) => Some(region_index(script, &self.regions, name)?),
-            None if at.is_none() && !in_overlay && !(self.inputs.lld && script.insert().is_some()) && output.is_none_or(|o| o.addr.is_none()) => self
-                .loads
-                .previous
-                .filter(|&(previous, _)| !self.inputs.lld && previous == declared)
-                .and_then(|(_, load)| load),
+            None if at.is_none()
+                && !in_overlay
+                && !(self.inputs.lld && script.insert().is_some())
+                && output.is_none_or(|o| o.addr.is_none()) =>
+            {
+                self.loads
+                    .previous
+                    .filter(|&(previous, _)| !self.inputs.lld && previous == declared)
+                    .and_then(|(_, load)| load)
+            }
             None => None,
         };
         let inherits = !self.inputs.lld || self.loads.previous == Some((declared, None));
@@ -739,7 +768,10 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
             } else {
                 align_up(cursor, declared_align)
             }
-        } else if self.inputs.lld && script.insert().is_some() && self.loads.previous.is_some_and(|(_, load)| load.is_some()) {
+        } else if self.inputs.lld
+            && script.insert().is_some()
+            && self.loads.previous.is_some_and(|(_, load)| load.is_some())
+        {
             address
         } else if let Some((last_vma, last_lma)) = last.filter(|_| allocated) {
             if address < last_vma && size != 0 && address + size <= last_vma {
@@ -750,13 +782,6 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
         } else {
             address
         };
-        let lma = self.load_lmas.as_mut().map_or(lma, |policy| {
-            if allocated {
-                policy.region(lma_region, address, lma)
-            } else {
-                lma
-            }
-        });
         self.outsecs[section].lma = Lma::new(
             (self.load_lmas.as_mut()).map_or(lma, |groups| groups.place(section, address, lma)),
         );
@@ -789,7 +814,7 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
         }
         self.loads.previous = Some((declared, lma_region));
         if let Some(index) = lma_region
-            && !nobits
+            && (!nobits || self.inputs.lld)
         {
             self.regions[index].cursor = lma.saturating_add(size);
             self.region_checks
@@ -933,46 +958,23 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
             &absorbed,
             self.inputs.linker_made,
         )?;
-        let assign = self.inputs.assign_addresses && !self.inputs.relocatable;
-        let (segments, file_offset, image_end, relro) = if assign {
-            let laid = bald_layout_script_segments::layout(
-                self.outsecs,
-                self.inputs.layout.order,
-                self.inputs.headers_size,
-                self.inputs.layout.base,
-                bald_layout_script_segments::SegmentPolicy {
-                    headerless: self.inputs.layout.headerless,
-                    page: self.inputs.layout.page,
-                    rules: self.inputs.layout.segments,
-                    load_headers: self.inputs.layout.load_headers,
-                    script: self.inputs.layout.sections,
-                    regions: &self.regions,
-                    assigned_regions: &self.loads.assigned,
-                    relro_padding: self.relro_end.get().map(|(from, to, _)| (from, to)),
-                },
-            )?;
-            let relro = match self.inputs.layout.segments.lld.and_then(|lld| lld.relro) {
-                Some(_) => laid.relro,
-                None => pass::relro_bounds(
-                    self.outsecs,
-                    (self.data_segment.get(), self.relro_end.get()),
-                    (self.inputs.gnu_relro_adjusted(), self.inputs.lld),
-                )?,
-            };
-            (laid.segments, laid.file_end, laid.image_end, relro)
-        } else {
-            (Vec::new(), 0, 0, None)
-        };
+        let laid = bald_layout_script_segments::finish(
+            self.inputs,
+            self.outsecs,
+            &self.regions,
+            &self.loads.assigned,
+            (self.data_segment.get(), self.relro_end.get()),
+        )?;
         bald_layout_script_output::place_absorbed(self.outsecs, absorbed);
         self.empty.memory_cursor = Some(self.dot);
         replayed.empty = self.empty;
         Ok(PassResult {
-            segments,
-            file_offset,
-            image_end,
+            segments: laid.segments,
+            file_offset: laid.file_end,
+            image_end: laid.image_end,
             symbols: self.symbols,
             symbol_sections: self.symbol_sections,
-            relro,
+            relro: laid.relro,
             replayed,
             regions: bald_layout_script_regions::spent(&self.regions),
             assigned_regions: self.loads.assigned,

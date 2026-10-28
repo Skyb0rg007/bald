@@ -68,6 +68,7 @@ impl<'a, 'link> ContentLayout<'a, 'link> {
             linker_contents: &layout.sections.linker_contents,
             stubs: VeneerLayout {
                 ppc64_toc: layout.synthetic.ppc64_toc,
+                ppc64_power10_stubs: layout.target.ppc64_power10_stubs,
                 outsecs: &layout.sections.outsecs,
                 veneers: &layout.relocations.veneers,
                 patches: &layout.relocations.erratum_patches,
@@ -80,6 +81,7 @@ impl<'a, 'link> ContentLayout<'a, 'link> {
             },
             got_sec: layout.synthetic.got_sec,
             iplt: layout.synthetic.ifunc_sections.map(|sections| IpltLayout {
+                ppc64_power10_stubs: layout.target.ppc64_power10_stubs,
                 arch: layout.target.arch,
                 outsecs: &layout.sections.outsecs,
                 sections,

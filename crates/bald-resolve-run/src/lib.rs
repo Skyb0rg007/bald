@@ -35,6 +35,7 @@ pub struct ResolveInputs<'a, 'link> {
     pub defsyms: &'a [(String, u64)],
     pub defsym_aliases: &'a [(String, String)],
     pub undefined: &'a [bald_script_name::Name],
+    pub wrap: &'a [String],
     pub no_undefined: bool,
     pub unresolved: Unresolved,
     pub undef_action: UndefAction,
@@ -42,6 +43,7 @@ pub struct ResolveInputs<'a, 'link> {
     /// Borrowed `--just-symbols` addresses and GNU collision policy.
     pub just_symbols: JustSymbols<'a>,
     /// Names assigned by a linker script: `(name, PROVIDE, HIDDEN)`.
+    pub script_layout: Option<&'a bald_script_sections::Sections>,
     pub script_symbols: &'a [(&'a [u8], bool, bool)],
     pub script_reads: &'a ScriptReads<'a>,
     /// `--physical-image-base` defines `__phys_start_X`/`__phys_stop_X`.
@@ -62,6 +64,7 @@ struct ExplicitDefinitionInputs<'a, 'link> {
     script_reads: &'a ScriptReads<'a>,
     undefined: &'a [bald_script_name::Name],
     version_nodes: &'a [bald_version_script::VersionNode],
+    marker_visibility: Option<u8>,
 }
 /// Script expression reads are references that take up `PROVIDE` definitions.
 #[derive(Default)]
@@ -74,6 +77,7 @@ pub struct ScriptReads<'a> {
 }
 #[derive(Clone, Copy)]
 struct UndefinedBindingInputs<'a, 'link> {
+    script_layout: Option<&'a bald_script_sections::Sections>,
     files: &'a [FileRef<'link>],
     dsos: &'a [bald_dynamic::SharedObject<'link>],
     shared: bool,
@@ -243,28 +247,29 @@ fn inject_explicit_definitions<'link>(
                 tls_candidates.push(index);
             }
         }
-        for node in inputs.version_nodes {
-            let Some(name) = &node.name else { continue };
-            let name = arena.aligned_copy(name.as_slice());
-            let index = intern_extra(shards, globals, name_hash_keys, name);
-            let global = &mut globals[index.index()];
-            let borrowed = bald_resolve_defsym::JustSymbol::version_node();
-            if let Some(error) =
-                bald_resolve_defsym::bind_just_symbol(global, &borrowed, inputs.files, true)
-            {
-                errors.push(error.replace("a --just-symbols file", "the version script"));
-            } else if let Definition::Absolute { version_name, .. } = &mut global.def {
-                *version_name = true;
-            }
-        }
+        bald_resolve_defsym::version_nodes(
+            arena,
+            name_hash_keys,
+            shards,
+            globals,
+            inputs.version_nodes,
+            inputs.files,
+            errors,
+        );
+        bald_resolve_defsym::force_names(arena, shards, globals, name_hash_keys, inputs.undefined);
+
         let mut taken = FxHashSet::default();
         for &(name, provide, _hidden) in inputs.script_symbols {
             if provide {
                 if lookup_gidx(shards, name_hash_keys, name).is_none()
-                    && inputs
-                        .dsos
-                        .iter()
-                        .any(|d| d.strong_undefs.iter().any(|(n, _)| *n == name))
+                    && inputs.dsos.iter().any(|d| {
+                        d.defs.contains_key(name)
+                            || d.refs.iter().any(|r| {
+                                r.kind != bald_dynamic::DsoRefKind::Needed
+                                    && !r.versioned
+                                    && r.name == name
+                            })
+                    })
                 {
                     intern_extra(shards, globals, name_hash_keys, arena.aligned_copy(name));
                 }
@@ -275,6 +280,12 @@ fn inject_explicit_definitions<'link>(
                 if global.rank == RANK_UNDEF {
                     global.def = Definition::LinkerDefined;
                     global.rank = RANK_STRONG;
+                    if start_stop_target(name).is_some()
+                        && let Some(visibility) = inputs.marker_visibility
+                        && global.visibility == 0
+                    {
+                        global.visibility = visibility;
+                    }
                     taken.insert(name);
                 }
             } else {
@@ -338,19 +349,6 @@ fn inject_explicit_definitions<'link>(
                 };
             }
         }
-        // -u/--require-defined is a strong reference in its own right.
-        for name in inputs.undefined {
-            let name = arena.aligned_copy(name.as_bytes());
-            let index = intern_extra(shards, globals, name_hash_keys, name);
-            let global = &mut globals[index.index()];
-            if global.strong_ref.is_none() {
-                global.strong_ref = Some(StrongReference::Forced);
-            }
-            if global.rank == RANK_UNDEF {
-                // A command-line requirement survives collection of every object section that happened to reference the same name.
-                global.strong_ref = Some(StrongReference::Forced);
-            }
-        }
     });
     originals
 }
@@ -394,6 +392,9 @@ fn classify_undefined<'link>(
         .collect();
     let mut alloc_section_names: Option<FxHashSet<&'link [u8]>> = None;
     let mut have_section = |name: &[u8]| {
+        if inputs.symbols.ld_lld && section_names::script_present(inputs.script_layout, name) {
+            return true;
+        }
         alloc_section_names
             .get_or_insert_with(|| section_names::present(inputs.files, &marker_names))
             .contains(name)
@@ -404,11 +405,7 @@ fn classify_undefined<'link>(
     // `-z start-stop-visibility`: protected unless asked otherwise. The more constraining of
     // it and a reference's own (internal 1 < hidden 2 < protected 3; default 0 none) wins.
     let marker = inputs.symbols.start_stop_visibility.unwrap_or(3);
-    let marker_visibility = |reference: u8| match (reference, marker) {
-        (0, marker) => marker,
-        (reference, 0) => reference,
-        (reference, marker) => reference.min(marker),
-    };
+    let marker_visibility = |reference| section_names::marker_visibility(reference, marker);
     let mut strong_dynamic_references = Vec::new();
     let mut tls_candidates = Vec::new();
     // The form of the target's relocation records, which names the bounds of its IRELATIVE table (`__rel_iplt_*` or `__rela_iplt_*`).
@@ -617,7 +614,7 @@ fn diagnose_undefined<'link>(
         };
         if matches!(reference, StrongReference::File(_))
             && !referenced.contains_key(&index)
-            && (visibility == 0 || discarded_references.contains(&index))
+            && (visibility == 0 || inputs.ld_lld || discarded_references.contains(&index))
         {
             strong_dynamic_references
                 .extend(matches!(global.def, Definition::WeakUndef).then_some(index));
@@ -696,12 +693,14 @@ pub fn resolve_finish<'link>(
         defsyms,
         defsym_aliases,
         undefined: undefined_names,
+        wrap,
         no_undefined,
         unresolved,
         undef_action,
         symbols,
         just_symbols,
         script_symbols,
+        script_layout,
         script_reads,
         phys_start_stop,
         version_script,
@@ -757,6 +756,9 @@ pub fn resolve_finish<'link>(
         }
     }
     let merged_len = globals.len();
+    if symbols.ld_lld {
+        bald_resolve_wrappers::intern(storage, name_hash_keys, &mut shards, &mut globals, wrap);
+    }
     // Explicit definitions and versioned input names need version folding.
     let may_version = !defsyms.is_empty()
         || !just_symbols.0.is_empty()
@@ -775,6 +777,8 @@ pub fn resolve_finish<'link>(
             script_symbols,
             script_reads,
             undefined: undefined_names,
+            marker_visibility: (!symbols.ld_lld)
+                .then_some(symbols.start_stop_visibility.unwrap_or(3)),
             version_nodes,
         },
         &mut errors,
@@ -794,7 +798,8 @@ pub fn resolve_finish<'link>(
                 && lookup_gidx(&shards, name_hash_keys, name).is_none()
                 && dsos.iter().any(|dso| dso.defs.contains_key(name))
         });
-        let markers = section_names::dso_markers(files, dsos.iter().flat_map(|d| &d.strong_undefs));
+        let dso_names = bald_dynamic::export_candidate_names(dsos, &[]);
+        let markers = section_names::dso_markers(files, dso_names.into_iter());
         for name in standard.copied().chain(markers).collect::<Vec<_>>() {
             intern_extra(&mut shards, &mut globals, name_hash_keys, name);
         }
@@ -843,6 +848,7 @@ pub fn resolve_finish<'link>(
         &mut globals,
         &undefined,
         UndefinedBindingInputs {
+            script_layout,
             files,
             dsos,
             shared,
@@ -958,7 +964,11 @@ pub fn diagnose_live_undefined<'link>(
                 None if bald_byte_search::find(b'@', global.name).is_some() => None,
                 // Only the lost copy's own references: the relocation scan
                 // counts just those made through a defined symbol.
-                None if global.lost_copy == bald_resolve_types::LostCopy::Weak => None,
+                None if !inputs.ld_lld
+                    && global.lost_copy == bald_resolve_types::LostCopy::Weak =>
+                {
+                    None
+                }
                 None => return None,
             };
             Some((

@@ -720,6 +720,23 @@ pub fn dynamic_pc32(resolution: &Resolution, global: GlobalId) -> bool {
     )
 }
 
+#[cold]
+#[inline(never)]
+pub fn local_exec_error(
+    name: fn(u32) -> String,
+    obj: &ObjectFile,
+    rtype: u32,
+    si: usize,
+) -> anyhow::Error {
+    bald_error::unsupported(format!(
+        "{}: relocation {} cannot be used against symbol '{}', which a shared library \
+         defines; recompile with -fPIC",
+        obj.name,
+        name(rtype),
+        symbol_name(obj, si),
+    ))
+}
+
 /// Direct addresses of locally bound x86-64 IFUNCs use a canonical IPLT in LLD.
 pub fn canonical_ifunc_address(machine: u16, kind: u32) -> bool {
     use bald_elf_types::{

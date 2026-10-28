@@ -42,7 +42,7 @@ use bald_elf_loongarch::{
     R_LARCH_TLS_DESC_PC_HI20, R_LARCH_TLS_DESC_PC_LO12, R_LARCH_TLS_LE_ADD_R,
     R_LARCH_TLS_LE_HI20_R, rd,
 };
-use bald_elf_types::SHF_EXECINSTR;
+use bald_elf_types::{SHF_ALLOC, SHF_EXECINSTR};
 use bald_input_types::{
     FileId, FileRef, GlobalId, InputSectionId, InputSymbolId, SymbolId, SymbolValue,
 };
@@ -205,7 +205,13 @@ fn plan_section(
 ) -> Result<Option<SectionDels>> {
     let inputs = cx.inputs;
     let mut sorted = Vec::new();
-    let relas = &relas.in_offset_order(&mut sorted);
+    let relas = &if cx.obj.section_features.relocations_are_ordered()
+        && cx.obj.sections[shndx].sh_flags & SHF_ALLOC != 0
+    {
+        *relas
+    } else {
+        relas.in_offset_order(&mut sorted)
+    };
     let mut dels: Vec<(u32, u32)> = Vec::new();
     let mut rebase: Vec<(u32, u8)> = Vec::new();
     let mut deleted = 0u64;

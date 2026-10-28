@@ -913,7 +913,7 @@ impl Sections {
             base,
             headers,
             self.default_precedes,
-            self.regions.is_empty(),
+            (self.regions.is_empty(), self.lld),
         )
     }
     pub fn command_owns_address(&self, command: usize) -> bool {

@@ -197,6 +197,9 @@ pub fn apply(dst: &mut [u8], input: ApplyInput, err: &dyn Fn(&str) -> anyhow::Er
         }
         // An executable's import: the `leal` loads the TP offset from its
         // slot instead (`movl x@gotntpoff(%reg), %eax`), as in GNU ld.
+        R_386_TLS_GOTDESC if lld && desc_lea(dst, off).is_some_and(|modrm| modrm & 0x38 != 0) => {
+            return Err(err("TLS descriptor leal destination must be %eax"));
+        }
         R_386_TLS_GOTDESC if got_slot.is_some() => {
             desc_lea(dst, off).ok_or_else(|| err("is not in a leal GNU ld relaxes"))?;
             dst[off - 2] = 0x8b;

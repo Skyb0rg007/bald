@@ -212,3 +212,101 @@ fn zero_count_crel_is_validated_eagerly_including_trailing_bytes() {
         }
     }
 }
+
+#[test]
+fn ordering_proof_covers_native_compact_and_unobserved_tables() {
+    for machine in [bald_elf_types::EM_RISCV, bald_elf_types::EM_LOONGARCH, 62] {
+        for compact in [false, true] {
+            for ordered in [false, true] {
+                let offsets = if ordered { [0, 4, 4] } else { [4, 0, 4] };
+                let rows = offsets.map(|r_offset| Rela {
+                    r_offset,
+                    r_info: 0,
+                    r_addend: 0,
+                });
+                let mut data = vec![0; 32];
+                data[18..20].copy_from_slice(&machine.to_le_bytes());
+                if compact {
+                    if ordered {
+                        data.extend([24, 0, 16, 0]);
+                    } else {
+                        data.extend([24, 16, 0xf0]);
+                        data.extend([0xff; 8]);
+                        data.extend([7, 16]);
+                    }
+                } else {
+                    data.extend_from_slice(bytemuck::cast_slice(&rows));
+                }
+                let mut sections = headers(if compact { SHT_CREL } else { SHT_RELA }, true);
+                sections[3].sh_offset = 32;
+                sections[3].sh_size = (data.len() - 32) as u64;
+                let storage = LinkStorage::new();
+                let parsed = parse(
+                    &storage,
+                    "ordered.o",
+                    &data,
+                    &sections,
+                    (1, Some(&sections[2])),
+                    1,
+                )
+                .unwrap();
+                assert_eq!(parsed.allocated_ordered, ordered && machine != 62);
+                assert_eq!(
+                    parsed
+                        .relas
+                        .get(1)
+                        .iter()
+                        .map(|r| r.r_offset)
+                        .collect::<Vec<_>>(),
+                    offsets
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn later_ordered_tables_cannot_erase_an_unordered_table() {
+    for reverse in [false, true] {
+        let ordered = [
+            Rela {
+                r_offset: 0,
+                r_info: 0,
+                r_addend: 0,
+            },
+            Rela {
+                r_offset: 4,
+                r_info: 0,
+                r_addend: 0,
+            },
+        ];
+        let unordered = [ordered[1], ordered[0]];
+        let mut data = vec![0; 32];
+        data[18..20].copy_from_slice(&bald_elf_types::EM_RISCV.to_le_bytes());
+        for rows in if reverse {
+            [&ordered, &unordered]
+        } else {
+            [&unordered, &ordered]
+        } {
+            data.extend_from_slice(bytemuck::cast_slice(rows));
+        }
+        let mut sections = headers(SHT_RELA, true);
+        sections[3].sh_offset = 32;
+        sections[3].sh_size = 48;
+        sections.push(sections[1]);
+        sections.push(sections[3]);
+        sections[5].sh_info = 4;
+        sections[5].sh_offset = 80;
+        let storage = LinkStorage::new();
+        let parsed = parse(
+            &storage,
+            "mixed.o",
+            &data,
+            &sections,
+            (1, Some(&sections[2])),
+            2,
+        )
+        .unwrap();
+        assert!(!parsed.allocated_ordered);
+    }
+}

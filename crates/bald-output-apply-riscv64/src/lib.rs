@@ -20,8 +20,9 @@ use bald_got_types::{GotEntry, GotTarget};
 use bald_output_apply_util::read32;
 use bald_ragged_table::dense::DenseRange;
 use bald_riscv_encoding::{
-    is_pcrel_hi20, padding_alignment, patch_hi20 as set_hi20, patch_lo12_i as set_lo12_i,
-    set_rvc_branch, set_rvc_jump,
+    fits_branch, is_pcrel_hi20, padding_alignment, patch_hi20 as set_hi20,
+    patch_lo12_i as set_lo12_i, patch_lo12_s as set_lo12_s, set_branch, set_jal, set_rvc_branch,
+    set_rvc_jump,
 };
 use rustc_hash::FxHashMap;
 use bald_elf_types::{
@@ -178,39 +179,6 @@ fn read_uleb128(b: &[u8], o: usize) -> Result<(u64, usize)> {
     Ok((value, end - o))
 }
 
-/// Put the 12-bit low part of `v` into an S-type instruction (store).
-fn set_lo12_s(insn: u32, v: i64) -> u32 {
-    let lo = (v as u32) & 0xfff;
-    let imm11_5 = (lo >> 5) & 0x7f;
-    let imm4_0 = lo & 0x1f;
-    (insn & 0x01ff_f07f) | (imm11_5 << 25) | (imm4_0 << 7)
-}
-/// A signed displacement in [-2^bits, 2^bits), with its low bit implicit.
-/// Biasing the signed interval lets one mask check both overflow and alignment.
-#[inline(always)]
-fn fits_branch(value: i64, bits: u32) -> bool {
-    (value.wrapping_add(1 << bits) as u64) & !((1u64 << (bits + 1)) - 2) == 0
-}
-
-/// B-type conditional branch: 13-bit signed, even, split across the word.
-fn set_branch(insn: u32, v: i64) -> u32 {
-    let i = v as u32;
-    let b12 = (i >> 12) & 1;
-    let b11 = (i >> 11) & 1;
-    let b10_5 = (i >> 5) & 0x3f;
-    let b4_1 = (i >> 1) & 0xf;
-    (insn & 0x01ff_f07f) | (b12 << 31) | (b10_5 << 25) | (b4_1 << 8) | (b11 << 7)
-}
-/// J-type jump (jal): 21-bit signed, even.
-fn set_jal(insn: u32, v: i64) -> u32 {
-    let i = v as u32;
-    let b20 = (i >> 20) & 1;
-    let b19_12 = (i >> 12) & 0xff;
-    let b11 = (i >> 11) & 1;
-    let b10_1 = (i >> 1) & 0x3ff;
-    (insn & 0x0000_0fff) | (b20 << 31) | (b10_1 << 21) | (b11 << 20) | (b19_12 << 12)
-}
-
 /// Apply every relocation of one input section.
 pub fn apply_section<'link, const BE: bool>(
     job: &Job,
@@ -222,6 +190,7 @@ pub fn apply_section<'link, const BE: bool>(
     merged: impl Fn(usize, i64) -> Result<u64>,
 ) -> Result<()> {
     let shndx = job.section.section().index();
+    let debug_tombstones = bald_output_debug_relocs::Tombstones::new(obj, layout, job);
     let relas = obj.relas_for(shndx)?;
     let values = &layout.values[job.section.file().index()];
     let tp = layout.tp_addr as i64;
@@ -335,6 +304,23 @@ pub fn apply_section<'link, const BE: bool>(
             return Ok(address as i64);
         }
         Ok(value)
+    };
+
+    let relative_branch = |sym: u32, addend: i64, target: i64, place: i64| -> Result<i64> {
+        let value = if layout.lld
+            && target.wrapping_sub(addend) == 0
+            && layout.undefined_weak(
+                obj,
+                resolution,
+                InputSymbolId::new(job.section.file(), SymbolId::from_u32(sym)),
+            )
+            && call_target(sym, addend)? == 0
+        {
+            addend
+        } else {
+            target.wrapping_sub(place)
+        };
+        Ok(if rv64 { value } else { i64::from(value as i32) })
     };
 
     // The address of a symbol's GOT slot of a given kind (allocated in scan).
@@ -508,6 +494,12 @@ pub fn apply_section<'link, const BE: bool>(
                 dst.len()
             );
         }
+        if let Some(debug) = &debug_tombstones
+            && let Some(value) = debug.value(obj, layout, resolution, job, rela.sym() as usize)
+            && debug.write(rtype, dst, off, value)?
+        {
+            continue;
+        }
         let p = (job.addr + mapped) as i64;
         let err = |what: &str| {
             anyhow::anyhow!(
@@ -653,9 +645,12 @@ pub fn apply_section<'link, const BE: bool>(
             // pair collapsed to a single `jal rd, target` — rd taken from the
             // original jalr, target within ±1 MB by construction.
             R_RISCV_CALL | R_RISCV_CALL_PLT => {
-                let v = call_target(rela.sym(), rela.r_addend)?
-                    .wrapping_add(rela.r_addend)
-                    .wrapping_sub(p);
+                let v = relative_branch(
+                    rela.sym(),
+                    rela.r_addend,
+                    call_target(rela.sym(), rela.r_addend)?.wrapping_add(rela.r_addend),
+                    p,
+                )?;
                 if sec_dels.is_some_and(|sd| sd.deleted_at(rela.r_offset + 2)) {
                     if !fits_branch(v, 11) {
                         return Err(err("relaxed c.j target is out of range"));
@@ -696,28 +691,32 @@ pub fn apply_section<'link, const BE: bool>(
                 }
             }
             R_RISCV_BRANCH => {
-                let v = sa(rela.sym(), rela.r_addend)?.wrapping_sub(p);
+                let v =
+                    relative_branch(rela.sym(), rela.r_addend, sa(rela.sym(), rela.r_addend)?, p)?;
                 if !fits_branch(v, 12) {
                     return Err(err("branch out of ±4KB range or not 2-byte aligned"));
                 }
                 write32(dst, off, set_branch(read32(dst, off), v));
             }
             R_RISCV_JAL => {
-                let v = sa(rela.sym(), rela.r_addend)?.wrapping_sub(p);
+                let v =
+                    relative_branch(rela.sym(), rela.r_addend, sa(rela.sym(), rela.r_addend)?, p)?;
                 if !fits_branch(v, 20) {
                     return Err(err("jump out of ±1MB range or not 2-byte aligned"));
                 }
                 write32(dst, off, set_jal(read32(dst, off), v));
             }
             R_RISCV_RVC_BRANCH => {
-                let v = sa(rela.sym(), rela.r_addend)?.wrapping_sub(p);
+                let v =
+                    relative_branch(rela.sym(), rela.r_addend, sa(rela.sym(), rela.r_addend)?, p)?;
                 if !fits_branch(v, 8) {
                     return Err(err("compressed branch out of range or not 2-byte aligned"));
                 }
                 write16(dst, off, set_rvc_branch(read16(dst, off), v));
             }
             R_RISCV_RVC_JUMP => {
-                let v = sa(rela.sym(), rela.r_addend)?.wrapping_sub(p);
+                let v =
+                    relative_branch(rela.sym(), rela.r_addend, sa(rela.sym(), rela.r_addend)?, p)?;
                 if !fits_branch(v, 11) {
                     return Err(err("compressed jump out of range or not 2-byte aligned"));
                 }

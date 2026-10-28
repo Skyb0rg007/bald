@@ -78,6 +78,21 @@ pub struct MergeRoot {
     pub offset: u32,
 }
 
+impl MergeRoot {
+    /// A whole input retained by a live encapsulation-marker reference.
+    /// No valid source section has the reserved u32::MAX index.
+    pub fn whole(section: bald_input_types::InputSectionId) -> Self {
+        Self {
+            file: section.file(),
+            source_section: SectionId::from_u32(u32::MAX),
+            target_section: section.section(),
+            offset: 0,
+        }
+    }
+    pub fn is_whole(&self) -> bool {
+        self.source_section.get() == u32::MAX
+    }
+}
 const _: [(); 16] = [(); std::mem::size_of::<MergeRoot>()];
 
 bald_id::id_indexes!(OutputSectionId => OutputSection);

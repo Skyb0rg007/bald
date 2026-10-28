@@ -14,6 +14,13 @@ impl HostedInputs {
     /// of this output section.
     pub const MERGED: Self = Self(2);
     const CLEARED: u8 = 4;
+    const BOUNDARY: u8 = 8;
+    pub fn set_boundary(&mut self, value: bool) {
+        self.0 = (self.0 & !Self::BOUNDARY) | (u8::from(value) << 3);
+    }
+    pub const fn boundary(self) -> bool {
+        self.0 & Self::BOUNDARY != 0
+    }
 
     /// Hosts ordinary inputs, merged fragments or both.
     #[inline]

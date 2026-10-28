@@ -19,6 +19,8 @@ const STACK_EXEC: u16 = 1 << 9;
 /// LLVM's `.llvm.call-graph-profile`, which the default call-graph sort
 /// reads; a link with none anywhere skips the pass.
 const CG_PROFILE: u16 = 1 << 10;
+const LIBC_ATEXIT: u16 = 1 << 11;
+const ORDERED_RELOCATIONS: u16 = 1 << 12;
 
 /// Parse-local facts. Only completion publishes them into SectionFeatures.
 #[derive(Clone, Copy, Default)]
@@ -31,6 +33,9 @@ impl NameFacts {
         self.0 |= group;
         if group != 0 && header.sh_flags & (SHF_ALLOC | SHF_LINK_ORDER) == SHF_ALLOC {
             self.0 |= HAS_ROOT_NAME;
+            if name.starts_with(b"__libc_atexit\0") {
+                self.0 |= 16;
+            }
         }
     }
 }
@@ -54,19 +59,30 @@ fn name_group(name: &[u8]) -> u8 {
 pub struct SectionFeatures(u16);
 
 impl SectionFeatures {
+    /// Published only after the input reader's allocated-table validation.
+    #[inline]
+    pub fn note_ordered_relocations(&mut self, ordered: bool) {
+        self.0 |= u16::from(ordered) << 12;
+    }
+
+    #[inline]
+    pub fn relocations_are_ordered(self) -> bool {
+        self.0 & ORDERED_RELOCATIONS != 0
+    }
+
     pub fn with_just_symbols(mut self) -> Self {
-        self.0 |= 1 << 12;
+        self.0 |= 1 << 14;
         self
     }
     pub fn just_symbols(self) -> bool {
-        self.0 & (1 << 12) != 0
+        self.0 & (1 << 14) != 0
     }
     pub fn with_large_common(mut self, present: bool) -> Self {
-        self.0 |= u16::from(present) << 11;
+        self.0 |= u16::from(present) << 13;
         self
     }
     pub fn has_large_common(self) -> bool {
-        self.0 & (1 << 11) != 0
+        self.0 & (1 << 13) != 0
     }
 
     /// `tail` starts at sh_name and includes the remaining string table.
@@ -86,7 +102,11 @@ impl SectionFeatures {
         // Four high bits encode unknown (0), known empty (8), or one of
         // seven nonempty prefix masks with a root-presence bit. Empty with
         // roots is impossible, leaving its code available for known empty.
-        let facts = if names.0 == 0 { HAS_ROOT_NAME } else { names.0 };
+        let facts = names.0 & 15;
+        if names.0 & 16 != 0 {
+            self.0 |= LIBC_ATEXIT;
+        }
+        let facts = if facts == 0 { HAS_ROOT_NAME } else { facts };
         self.0 = (self.0 & !0xf0) | (u16::from(facts) << 4);
     }
 
@@ -101,6 +121,10 @@ impl SectionFeatures {
     }
 
     #[inline]
+    pub fn has_libc_atexit(self) -> bool {
+        self.0 & LIBC_ATEXIT != 0
+    }
+
     pub fn has_cg_profile(self) -> bool {
         self.0 & CG_PROFILE != 0
     }
@@ -390,5 +414,38 @@ mod tests {
         summary.note_cg_profile();
         summary.finish_names(NameFacts::default());
         assert!(summary.has_cg_profile() && summary.stack_note().is_none());
+    }
+}
+
+#[cfg(test)]
+mod flag_independence {
+    use super::{NameFacts, SectionFeatures};
+    use bald_elf_abi::Shdr;
+    use bald_elf_types::SHF_ALLOC;
+
+    #[test]
+    fn common_ordering_and_atexit_facts_are_independent() {
+        let mut header: Shdr = bytemuck::Zeroable::zeroed();
+        header.sh_flags = SHF_ALLOC;
+        for mask in 0..16 {
+            let mut names = NameFacts::default();
+            if mask & 1 != 0 {
+                names.observe(&header, b"__libc_atexit\0");
+            }
+            let mut features = SectionFeatures::default().with_large_common(mask & 2 != 0);
+            features.note_ordered_relocations(mask & 4 != 0);
+            if mask & 8 != 0 {
+                features = features.with_just_symbols();
+            }
+            features.finish_names(names);
+            assert_eq!(features.just_symbols(), mask & 8 != 0, "mask={mask}");
+            assert_eq!(features.has_libc_atexit(), mask & 1 != 0, "mask={mask}");
+            assert_eq!(features.has_large_common(), mask & 2 != 0, "mask={mask}");
+            assert_eq!(
+                features.relocations_are_ordered(),
+                mask & 4 != 0,
+                "mask={mask}"
+            );
+        }
     }
 }

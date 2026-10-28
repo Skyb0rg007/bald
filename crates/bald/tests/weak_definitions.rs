@@ -425,7 +425,7 @@ fn ppc32_weak_conditional_branches_check_alignment_and_signed_endpoints() {
 }
 
 #[test]
-fn actually_undefined_weak_tls_fields_remain_unmodified() {
+fn actually_undefined_weak_tls_fields_follow_the_frontend() {
     for (target, relocation, opcode) in [
         ("powerpc", "R_PPC_DTPREL32", "0x12345678"),
         ("sparc64", "R_SPARC_TLS_LE_HIX22", "0x12345678"),
@@ -445,12 +445,35 @@ fn actually_undefined_weak_tls_fields_remain_unmodified() {
             .find(|row| row.split_whitespace().last() == Some("_start"))
             .map(|row| u64::from_str_radix(row.split_whitespace().nth(1).unwrap(), 16).unwrap())
             .unwrap();
-        let expected = if target.starts_with("loongarch") {
+        let expected = if target == "powerpc" {
+            0u32.to_be_bytes()
+        } else if target.starts_with("loongarch") {
             0x12345678u32.to_le_bytes()
         } else {
             0x12345678u32.to_be_bytes()
         };
         assert_eq!(read_at_va(&t.path("exe"), address, 4), expected);
+        if target == "powerpc" {
+            let lld = t.path("ld.lld");
+            bald_test_support_base::fs::make_file_link(bald_executable(), &lld).unwrap();
+            for (name, mut linker) in [
+                ("lld", Command::new(&lld)),
+                ("reference", reference_lld(Flavor::LdLld)),
+            ] {
+                let output = linker
+                    .arg(&object)
+                    .arg("-o")
+                    .arg(t.path(name))
+                    .output()
+                    .unwrap();
+                assert!(output.status.success(), "{output:?}");
+                let start = bald_test_support_base::elf_tools::sym_addr(&t.path(name), "_start");
+                assert_eq!(
+                    read_at_va(&t.path(name), start, 4),
+                    0xffff_8000u32.to_be_bytes()
+                );
+            }
+        }
     }
 }
 
@@ -485,7 +508,12 @@ fn weak_definition_cache_tracks_symbol_changes_and_negative_results() {
         } else {
             original.to_be_bytes()
         };
-        assert_eq!(&body[4..8], &original);
+        let missing = if target == "powerpc" {
+            [0; 4]
+        } else {
+            original
+        };
+        assert_eq!(&body[4..8], &missing);
         assert_ne!(&body[..4], &original);
     }
 }

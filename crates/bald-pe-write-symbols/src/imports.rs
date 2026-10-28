@@ -68,7 +68,8 @@ pub fn plan<'a>(
             {
                 for word in object
                     .section_data(&object.sections[section])
-                    .as_chunks::<4>().0
+                    .as_chunks::<4>()
+                    .0
                 {
                     let index = u32::from_le_bytes(*word) as usize;
                     let symbol = object
