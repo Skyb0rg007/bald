@@ -7,6 +7,21 @@ use bald_layout_merge_types::{OutputSection, OutputSectionId};
 use bald_layout_types::{DynInfo, IPLT_ENTRY_SIZE, IpltSlotId, TlsInfo};
 use bald_resolve_types::{Definition, Resolution};
 
+/// Keep the missing-placement diagnostic off every resolved global's path.
+#[cold]
+#[inline(never)]
+pub fn missing_section(name: &[u8]) -> anyhow::Error {
+    use anyhow::Context;
+    None::<()>
+        .with_context(|| {
+            format!(
+                "resolved symbol {} has no input section",
+                String::from_utf8_lossy(name)
+            )
+        })
+        .unwrap_err()
+}
+
 pub struct GlobalPrep {
     pub arch: Arch,
     /// Exact owners selected while synthesizing image/file/BSS/code bounds.

@@ -485,12 +485,11 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
                     } else if symbol.is_abs() {
                         (SHN_ABS, 0)
                     } else {
-                        let (_, placement) = placed.with_context(|| {
-                            format!(
-                                "resolved symbol {} has no input section",
-                                String::from_utf8_lossy(global.name)
-                            )
-                        })?;
+                        let Some((_, placement)) = placed else {
+                            return Err(bald_layout_assign_symbols::prep::missing_section(
+                                global.name,
+                            ));
+                        };
                         if placement.out_sec == DROPPED {
                             return Ok(None);
                         }
