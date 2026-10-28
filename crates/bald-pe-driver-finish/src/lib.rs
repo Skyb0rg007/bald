@@ -472,7 +472,7 @@ pub fn finish<'link>(
             && (ld_lld || pe_args.lld_link || !pe_args.exclude_all_symbols),
         auto_export_all: dll
             && (!pe_args.lld_link || pe_args.lld_mingw)
-            && !pe_args.exclude_all_symbols,
+            && !(pe_args.exclude_all_symbols || pe_args.gnu_dll_only),
         auto_export_eager_members: bald_pe_auto_export::filter::eager_members(
             &paths,
             pe_args.lld_link || ld_lld,
@@ -655,7 +655,19 @@ pub fn finish<'link>(
         )
         .with_context(|| format!("cannot create {}", path.display()))?;
     }
-    if let Some(path) = bald_pe_driver_types::manifest_path(pe_args, name) {
+    let manifest = bald_pe_driver_types::manifest_path(pe_args, name).or_else(|| {
+        (pe_args.lld_link
+            && !pe_args.manifest_explicit
+            && objects.iter().any(|object| {
+                object
+                    .directive_values(b"manifestdependency")
+                    .next()
+                    .is_some()
+            }))
+        .then(|| bald_pe_driver_types::dependency_manifest_path(pe_args, name))
+        .flatten()
+    });
+    if let Some(path) = manifest {
         let manifest = resources::default_manifest(&objects, pe_args)?;
         bald_output_io::write_artifact(&path, manifest.as_bytes(), output_transaction)
             .with_context(|| format!("cannot create manifest {}", path.display()))?;

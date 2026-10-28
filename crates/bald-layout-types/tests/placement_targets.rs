@@ -65,7 +65,14 @@ fn grouping_adds_at_most_two_words_to_the_flat_layout() {
         + std::mem::size_of::<Option<[bool; 3]>>() // dynamic.memtag
         // debug_twins became a per-file lazy COMDAT twin index
         + std::mem::size_of::<std::sync::OnceLock<TwinIndex<'static>>>()
-        - std::mem::size_of::<std::sync::OnceLock<FxHashMap<InputSectionId, InputSectionId>>>();
+        - std::mem::size_of::<std::sync::OnceLock<FxHashMap<InputSectionId, InputSectionId>>>()
+        // Subsequent compatibility state: IFUNC canonical names, authentication,
+        // output paging, Thumb PLT and independent merged ARM requirements.
+        + std::mem::size_of::<rustc_hash::FxHashSet<GotTarget>>()
+        + std::mem::size_of::<Option<Box<bald_aarch64_auth_relr::State>>>()
+        + std::mem::size_of::<Option<Box<bald_layout_types::AuthDataSites>>>()
+        + 5 * std::mem::size_of::<bool>() // iplt.pac, plt.thumb, no_combreloc, power10, paged
+        + std::mem::size_of::<Option<bald_arm_attributes::Summary>>();
     assert!(
         std::mem::size_of::<Layout<'static>>()
             <= FLAT_LAYOUT_SIZE + 2 * std::mem::size_of::<usize>(),

@@ -337,14 +337,15 @@ pub fn handle<'arg, I: Iterator<Item = &'arg str>>(
             let platform = version_min_platform(s).unwrap_or(1);
             let minos = parse_deployment_version(next(arg)?).with_context(|| arg.to_owned())?;
             let sdk = state.macho.sdk_version.unwrap_or(minos);
-            state.macho.platform_version = (platform, minos, sdk);
+            state.macho.set_platform_version((platform, minos, sdk))?;
+            state.macho.legacy_platform_version = true;
         }
         // ld64 ignores -sdk_version beside -platform_version, which names
         // the SDK itself.
         "-sdk_version" => {
             let sdk = parse_deployment_version(next(arg)?).with_context(|| arg.to_owned())?;
             state.macho.sdk_version = Some(sdk);
-            if !state.macho.explicit_platform_version {
+            if !state.macho.explicit_platform_version || state.macho.legacy_platform_version {
                 state.macho.platform_version.2 = sdk;
             }
         }

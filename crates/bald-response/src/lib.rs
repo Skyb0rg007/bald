@@ -163,13 +163,8 @@ impl Arguments {
             arguments.push_environment_args()?
         };
         let explicit_flavor = arguments.take_flavor(&mut unexpanded);
-        let program_is_link = arguments
-            .program()
-            .and_then(|program| std::path::Path::new(program).file_stem())
-            .and_then(|stem| stem.to_str())
-            .is_some_and(|stem| {
-                stem.eq_ignore_ascii_case("lld-link") || stem.eq_ignore_ascii_case("link")
-            });
+        let program_is_link = bald_args_spelling::program::flavor(arguments.program())
+            == Some(bald_args_spelling::program::Flavor::Coff);
         if program_is_link {
             // lld-link runs llvm-lib for a first `/lib`, which Bald lacks.
             if let Some(&first) = unexpanded.first()
@@ -193,16 +188,8 @@ impl Arguments {
             && !arguments
                 .program()
                 .is_some_and(bald_args_spelling::names_ld_lld)
-            && !arguments
-                .program()
-                .and_then(|p| std::path::Path::new(p).file_stem())
-                .and_then(|p| p.to_str())
-                .is_some_and(|p| {
-                    matches!(
-                        p,
-                        "ld64" | "ld64.lld" | "bald-macho" | "wasm-ld" | "bald-wasm"
-                    )
-                });
+            && bald_args_spelling::program::flavor(arguments.program()).is_none()
+            && bald_args_spelling::program::name(arguments.program()) != Some("bald-macho");
         let mut options = unexpanded.iter();
         while let Some(&span) = options.next() {
             let mode = match arguments.text(span) {

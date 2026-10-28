@@ -261,24 +261,9 @@ pub fn finish<'link>(inputs: FinishInputs<'_, 'link>) -> Result<Layout<'link>> {
             ppc64_power10_stubs: opts.ppc64_power10_stubs,
             lld: opts.lld,
             arm: opts.arm,
-            arm_cpu_arch: match (arch, &metadata.riscv_attributes) {
-                (Arch::Arm | Arch::ArmBe, Some(attributes)) => {
-                    bald_arm_attributes::cpu_arch(&attributes.value, arch.big_endian())
-                }
-                _ => 0,
-            },
-            arm_v7a: match (arch, &metadata.riscv_attributes) {
-                (Arch::Arm | Arch::ArmBe, Some(attributes)) => {
-                    bald_arm_attributes::is_v7a(&attributes.value, arch.big_endian())
-                }
-                _ => false,
-            },
-            arm_m_profile: match (arch, &metadata.riscv_attributes) {
-                (Arch::Arm | Arch::ArmBe, Some(attributes)) => {
-                    bald_arm_attributes::is_m_profile(&attributes.value, arch.big_endian())
-                }
-                _ => false,
-            },
+            arm_cpu_arch: metadata.arm_attributes.map_or(0, |a| a.cpu_arch),
+            arm_v7a: metadata.arm_attributes.is_some_and(|a| a.v7a),
+            arm_m_profile: metadata.arm_attributes.is_some_and(|a| a.m_profile),
         },
         script: ScriptLayout {
             script_writes,

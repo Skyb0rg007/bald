@@ -149,8 +149,9 @@ pub fn bridge(
     offsets: &[u64],
     deletions: &Deletions,
     output: &mut [u8],
+    lld: bool,
 ) -> Result<()> {
-    if deletions.is_empty() {
+    if lld && deletions.is_empty() {
         return Ok(());
     }
     let mut spans = Vec::new();
@@ -164,44 +165,47 @@ pub fn bridge(
                 continue;
             }
             let id = InputSectionId::from_usize_unchecked(file, section);
-            let data = bytes(object, section, id, deletions)?;
-            let last = records_in(&data, object.big_endian)
-                .filter_map(|entry| match entry {
-                    Ok(Entry::Record(record)) => {
-                        Some((record.offset(), record.end(), record.format()))
-                    }
-                    Ok(Entry::Terminator { .. }) | Err(_) => None,
-                })
-                .last();
-            if let Some((last, end, format)) = last {
+            let size = header.sh_size - deletions.total(id);
+            if size != 0 {
                 spans.push((
                     out.index(),
                     bin.placements[file][section].offset,
-                    data.len() as u64,
+                    size,
                     object.section_geometry(section).1,
-                    last as u64,
-                    end as u64,
-                    format,
-                    object.big_endian,
+                    file,
+                    section,
                 ));
             }
         }
     }
     spans.sort_by_key(|span| (span.0, span.1));
     for pair in spans.windows(2) {
-        let &(section, start, size, _, last, end, format, big) = &pair[0];
-        let &(next_section, next, _, align, _, _, _, _) = &pair[1];
+        let &(section, start, size, _, file, input) = &pair[0];
+        let &(next_section, next, _, align, _, _) = &pair[1];
         if section != next_section
+            || next == start + size
             || next
                 != bald_arithmetic::checked_align_up_pow2(start + size, align)
                     .context("unwind input alignment overflow")?
         {
             continue;
         }
-        let extra = next - (start + end);
-        if extra == 0 {
-            continue;
+        let object = files[file];
+        let id = InputSectionId::from_usize_unchecked(file, input);
+        let data = bytes(object, input, id, deletions)?;
+        let mut last_record = None;
+        for entry in records_in(&data, object.big_endian) {
+            if let Entry::Record(record) = entry? {
+                last_record = Some(record);
+            }
         }
+        let Some(record) = last_record else { continue };
+        let (last, end, format, big) = (
+            record.offset() as u64,
+            record.end() as u64,
+            record.format(),
+            object.big_endian,
+        );
         let at = usize::try_from(offsets[section] + start + last)?;
         let padding = usize::try_from(offsets[section] + start + end)?
             ..usize::try_from(offsets[section] + next)?;

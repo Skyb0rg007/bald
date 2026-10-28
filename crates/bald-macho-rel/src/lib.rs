@@ -112,7 +112,7 @@ pub fn build_reusing(
     demangle: bool,
     discard_locals: bool,
     keep_private_externs: bool,
-    force_common: bool,
+    common_options: (bool, u8),
     reuse: Option<&bald_relink_reuse::Session>,
 ) -> Result<Vec<u8>> {
     validate_id_capacities(objects)?;
@@ -121,8 +121,8 @@ pub fn build_reusing(
             .iter()
             .map(|object| (object.name.as_str(), object.cputype)),
     )?;
-    if force_common {
-        bald_macho_rel_symbols::commons::allocate(objects, demangle)?;
+    if common_options.0 {
+        bald_macho_rel_symbols::commons::allocate(objects, demangle, common_options.1)?;
     }
     bald_macho_atoms::split_atoms(objects);
     // with no relocation; give them explicit pairs before the sections move,
@@ -130,7 +130,7 @@ pub fn build_reusing(
     bald_macho_eh_prune::implicit::explicit_frame_pointers(objects);
     let objects: &[MachoObject] = objects;
 
-    let merged_globals = merge_globals(objects, demangle)?;
+    let merged_globals = merge_globals(objects, demangle, common_options.1)?;
     let live = reachability::plan(
         objects,
         arch,

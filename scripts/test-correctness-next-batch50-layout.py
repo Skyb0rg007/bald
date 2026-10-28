@@ -1,0 +1,216 @@
+#!/usr/bin/env python3
+"""F1186–F1237: partial ELF metadata, layout and ARM ABI contracts."""
+import os
+from pathlib import Path
+import struct
+import sys
+import unittest
+from correctness_completion_support import Audit, elf
+from correctness_elf_support import Elf
+
+
+class Layout(Audit):
+    def linked(self, flavor, objects, flags=(), reference=False, output='out'):
+        result, image = self.link(flavor, objects, flags, reference=reference, output=output)
+        self.assertEqual(result.returncode, 0, result.stderr.decode(errors='replace'))
+        return image
+
+    def script(self, text):
+        path = self.root / 'layout.ld'
+        path.write_text(text)
+        return ['-T', path]
+
+    def test_f1202_partial_variant_cc_survives_a_second_link(self):
+        for target, directive in [('aarch64-linux-gnu', '.variant_pcs'),
+                                  ('riscv64-linux-gnu', '.variant_cc')]:
+            for binding in ['.globl', '.weak']:
+                obj = self.obj('variant', f'{binding} vfn\n{directive} vfn\n.data\n.quad vfn\n', target=target)
+                for flavor in ['bald', 'ld.lld']:
+                    # Cross-target GNU references use the matching BFD linker.
+                    for stage in [1, 2]:
+                        image = self.linked(flavor, [obj], ['-r'], output=f'p{stage}.o')
+                        symbol = Elf(image).symbols()['vfn']
+                        self.assertEqual(symbol[4], 0)
+                        self.assertEqual(symbol[5] & 0x80, 0x80)
+                        obj = image
+                    ref = self.linked('ld.lld', [obj], ['-shared'], reference=True)
+                    candidate = self.linked('ld.lld', [obj], ['-shared'], output='dso')
+                    self.assertEqual(Elf(candidate).symbols(True)['vfn'][5], Elf(ref).symbols(True)['vfn'][5])
+
+    def test_f1215_gnu_bss_end_padding_and_explicit_script_control(self):
+        for count in [1, 5, 8, 9]:
+            obj = self.obj('bss', f'.globl _start\n_start: ret\n.data\n.byte 1\n.quad _end\n.bss\n.skip {count}\n')
+            for flavor in ['bald', 'ld.lld']:
+                images = [Elf(self.linked(flavor, [obj], reference=ref, output=f'x{ref}')) for ref in [True, False]]
+                self.assertEqual(images[0].sections['.bss'][5], images[1].sections['.bss'][5])
+                if flavor == 'bald':
+                    self.assertEqual(images[0].symbols()['_end'][0], images[1].symbols()['_end'][0])
+                    self.assertEqual(images[1].symbols()['_end'][0] % 8, 0)
+            flags = self.script('SECTIONS { .text 0x10000 : { *(.text) } .data : { *(.data) } .bss : { *(.bss) } _end = .; }')
+            explicit = Elf(self.linked('bald', [obj], flags))
+            self.assertEqual(explicit.sections['.bss'][5], count)
+
+    def test_f1216_lld_first_input_osabi_and_explicit_emulation(self):
+        original = self.obj('abi', '.globl _start\n_start: ret\n')
+        original_bytes = bytearray(original.read_bytes())
+        original_bytes[7] = 0
+        original.write_bytes(original_bytes)
+        for abi in [3, 9, 12, 0]:
+            path = self.root / f'abi{abi}.o'
+            data = bytearray(original.read_bytes())
+            data[7] = abi
+            path.write_bytes(data)
+            for objects, expected in [([path, original], abi), ([original, path], abi)]:
+                # Avoid duplicate _start definitions without changing input order.
+                for reference in [True, False]:
+                    image = self.linked('ld.lld', objects, ['--allow-multiple-definition'], reference)
+                    self.assertEqual(image.read_bytes()[7], expected)
+            for reference in [True, False]:
+                image = self.linked('ld.lld', [path], ['-m', 'elf_x86_64'], reference)
+                self.assertEqual(image.read_bytes()[7], 0)
+
+    def test_f1217_bare_arm_and_aarch64_layout(self):
+        for target, machine, emulation, text, page in [
+                ('arm-none-eabi', 'arm', 'armelf', 0x8000, 4096),
+                ('armeb-none-eabi', 'arm', 'armelfb', 0x8000, 4096),
+                ('aarch64-none-elf', 'aarch64', 'aarch64elf', 0x400000, 65536),
+                ('aarch64_be-none-elf', 'aarch64', 'aarch64elfb', 0x400000, 65536)]:
+            obj = self.obj('bare', '.globl _start\n_start: nop\n.data\n.word 1\n.bss\n.space 1\n', target=target)
+            reference = self.root / 'reference'
+            self.checked(['aarch64-linux-gnu-ld', '-m', emulation, *(['--be8'] if target.startswith('armeb') else []), obj, '-o', reference])
+            image = self.linked('bald', [obj], ['-m', emulation, *(['--be8'] if target.startswith('armeb') else [])])
+            actual, expected = Elf(image), Elf(reference)
+            for name in ['.text', '.data', '.bss']:
+                self.assertEqual(actual.sections[name][3], expected.sections[name][3], (target, name))
+            self.assertEqual(actual.sections['.text'][3], text)
+            self.assertTrue(all(p[7] == page for p in actual.segments if p[0] == 1))
+            self.assertTrue(all(p[2] != 0 for p in actual.segments if p[0] == 1))
+            alias = self.root / f'{target}-ld'
+            if not alias.exists():
+                alias.symlink_to(self.binary)
+            output = self.root / 'inferred'
+            self.checked([alias, '--no-fork', '--threads=1', *(['--be8'] if target.startswith('armeb') else []), obj, '-o', output])
+            self.assertEqual(Elf(output).sections['.text'][3], text)
+
+    def test_f1223_gnu_partial_unwind_alignment_keeps_later_fdes(self):
+        first = self.root / 'first.cc'
+        first.write_text('template<int N> struct T{__attribute__((noinline)) static int f(){return N;}};\n'
+                         'template<int N> int s(){return T<N>::f()+s<N-1>();}\n'
+                         'template<> inline int s<0>(){return 0;}\nint a(){return s<3>();}\n')
+        second = self.root / 'second.cc'
+        second.write_text('int two(){throw 7;}\n')
+        main = self.root / 'main.cc'
+        main.write_text('extern int two(); int main(){try {two();} catch(int x){return x==7?0:1;}return 2;}\n')
+        self.checked(['g++', '-O1', '-c', '-fno-pie', first, '-o', self.root / 'first.o'])
+        self.checked(['g++', '-c', '-fno-pie', second, '-o', self.root / 'second.o'])
+        stage = self.root / 'gnu.o'
+        self.checked(['ld', '-r', self.root / 'first.o', '-o', stage])
+        for reference in [True, False]:
+            partial = self.linked('bald', [stage, self.root / 'second.o'], ['-r'], reference)
+            frames = self.checked(['readelf', '-wf', partial])
+            self.assertGreaterEqual(frames.count(b' FDE '), 2)
+            self.assertNotIn(b'ZERO terminator', frames)
+            executable = self.root / 'exception'
+            self.checked(['g++', '-no-pie', main, partial, '-o', executable])
+            self.checked([executable])
+
+    def test_f1224_partial_gc_init_and_fini_defined_roots(self):
+        obj = self.obj('gc', '.globl foo,bar\n.section .text.foo,"ax"\nfoo: ret\n.section .text.bar,"ax"\nbar: ret\n')
+        for option in ['--init=bar', '--fini=bar']:
+            for reference in [True, False]:
+                image = self.linked('bald', [obj], ['-r', '--gc-sections', option], reference)
+                sections = Elf(image).sections
+                self.assertIn('.text.bar', sections)
+                self.assertNotIn('.text.foo', sections)
+            result, _ = self.link('bald', [obj], ['-r', '--gc-sections', '--init=absent'])
+            self.assertNotEqual(result.returncode, 0)
+
+    def test_f1226_lld_arm_raw_attributes_and_merged_requirements(self):
+        for target in ['arm-none-eabi', 'armeb-none-eabi']:
+            first = self.obj('v6', '.syntax unified\n.arch armv6\n.globl _start\n_start: bx lr\n', target)
+            second = self.obj('v7', '.syntax unified\n.arch armv7-a\n.eabi_attribute 28, 1\n.globl later\nlater: bx lr\n', target)
+            for objects in [[first, second], [second, first]]:
+                expected = Elf(objects[0]).section_bytes(Elf(objects[0]).sections['.ARM.attributes'])
+                for partial in [[], ['-r']]:
+                    for reference in [True, False]:
+                        image = self.linked('ld.lld', objects, [*partial, *(['--be8'] if target.startswith('armeb') else [])], reference)
+                        parsed = Elf(image)
+                        self.assertEqual(parsed.section_bytes(parsed.sections['.ARM.attributes']), expected)
+
+    def test_f1227_lld_arm_unspecified_float_abi_defaults_soft(self):
+        for target in ['arm-none-eabi', 'armeb-none-eabi']:
+            obj = self.obj('float', '.globl _start\n_start: bx lr\n', target)
+            for partial in [[], ['-r']]:
+                for reference in [True, False]:
+                    image = self.linked('ld.lld', [obj], [*partial, *(['--be8'] if target.startswith('armeb') else [])], reference)
+                    self.assertEqual(elf(image)['flags'] & 0x600, 0x200)
+
+    def test_f1231_gnu_partial_stack_flags_follow_inputs(self):
+        for executable in [True, False]:
+            obj = self.obj('stack', '.globl _start\n_start: ret\n.section .note.GNU-stack,"' + ('x' if executable else '') + '",@progbits\n')
+            for option in ['execstack', 'noexecstack']:
+                for reference in [True, False]:
+                    image = self.linked('bald', [obj], ['-r', '-z', option], reference)
+                    self.assertEqual(bool(Elf(image).sections['.note.GNU-stack'][2] & 4), executable)
+            image = self.linked('bald', [obj], ['-z', 'noexecstack'])
+            self.assertTrue(all(p[1] & 1 == 0 for p in Elf(image).segments if p[0] == 0x6474e551))
+
+    def test_f1234_partial_retain_keeps_relocation_dependencies(self):
+        obj = self.obj('retain', '.globl root,needed,extra,local_needed\nroot: .quad needed\nneeded: .quad local_needed\nextra: ret\nlocal_needed: .quad 1\nlocal_extra: .quad 2\n')
+        self.checked(['objcopy', '--localize-symbol=local_needed', obj])
+        names = self.root / 'keep.txt'
+        names.write_text('root\n')
+        for flavor in ['bald', 'ld.lld']:
+            for reference in [True, False]:
+                image = self.linked(flavor, [obj], ['-r', '--retain-symbols-file=' + str(names)], reference)
+                symbols = Elf(image).symbols()
+                self.assertIn('root', symbols)
+                self.assertIn('needed', symbols)
+                self.assertIn('local_needed', symbols)
+                self.assertNotIn('extra', symbols)
+                self.assertNotIn('local_extra', symbols)
+                self.checked(['ld', '-r', image, '-o', self.root / 'again.o'])
+
+    def test_f1235_lld_partial_ignores_memory_regions(self):
+        obj = self.obj('mem', '.globl _start\n_start: ret\n.data\n.quad 1\n')
+        flags = self.script('MEMORY { rom (rx) : ORIGIN = 0x8000, LENGTH = 1 ram (rw) : ORIGIN = 0x20000000, LENGTH = 1 } '
+                            'SECTIONS { .text : { *(.text*) } > rom .data : { *(.data*) } > ram AT > rom }')
+        for reference in [True, False]:
+            image = self.linked('ld.lld', [obj], ['-r', *flags], reference)
+            self.assertTrue(all(h[3] == 0 for h in Elf(image).headers))
+        result, _ = self.link('ld.lld', [obj], flags)
+        self.assertNotEqual(result.returncode, 0)
+
+    def test_retained_partial_symbol_and_region_policies(self):
+        obj = self.obj('retained', '.globl root,extra\nroot: ret\nextra: nop\nret\n.data\n.quad root\n')
+        names = self.root / 'names.txt'
+        names.write_text('root\n')
+        for flavor in ['bald', 'ld.lld']:
+            flags = ['-r', '--retain-symbols-file=' + str(names)]
+            self.compare(flavor, [obj], flags)
+            image, route = self.compare(flavor, [obj], flags)
+            self.assertIn('null-link:', route)
+            self.assertNotIn('extra', Elf(image).symbols())
+            names.write_text('root\nextra\n')
+            image, _ = self.compare(flavor, [obj], flags)
+            self.assertIn('extra', Elf(image).symbols())
+            names.write_text('root\n')
+            image, _ = self.compare(flavor, [obj], flags)
+            self.assertNotIn('extra', Elf(image).symbols())
+
+    def test_f1237_gnu_nonalloc_discarded_local_is_diagnosed(self):
+        first = self.obj('first', '.section .text.foo,"axG",@progbits,foo,comdat\n.globl foo\nfoo: ret\n')
+        for holder in ['.mymeta', '.debug_info', '.stab', '.gcc_except_table']:
+            second = self.obj('second', '.section .text.foo,"axG",@progbits,foo,comdat\n.globl foo\nfoo: ret\nlocal: nop\n.section ' + holder + ',""\n.quad local\n')
+            for partial in [[], ['-r']]:
+                for reference in [True, False]:
+                    result, _ = self.link('bald', [first, second], partial, reference=reference)
+                    self.assertEqual(result.returncode == 0, holder != '.mymeta', result.stderr)
+                ref, _ = self.link('ld.lld', [first, second], partial, reference=True)
+                result, _ = self.link('ld.lld', [first, second], partial)
+                self.assertEqual(result.returncode == 0, ref.returncode == 0, result.stderr)
+
+
+if __name__ == '__main__':
+    Layout.binary = Path(sys.argv.pop(1)).resolve()
+    unittest.main()

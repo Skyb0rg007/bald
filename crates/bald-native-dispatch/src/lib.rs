@@ -25,12 +25,9 @@ impl NativeBackend for Universal {
 
 /// Whether command-line conventions explicitly request the Wasm driver.
 pub fn is_wasm_invocation(args: &[&str], program: Option<&std::ffi::OsStr>) -> bool {
-    if program.is_some_and(|p| {
-        matches!(
-            std::path::Path::new(p).file_stem().and_then(|p| p.to_str()),
-            Some("wasm-ld" | "bald-wasm")
-        )
-    }) {
+    if bald_args_spelling::program::flavor(program)
+        == Some(bald_args_spelling::program::Flavor::Wasm)
+    {
         return true;
     }
     let mut previous = "";

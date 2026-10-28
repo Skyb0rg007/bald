@@ -47,7 +47,7 @@ pub fn plan<'link>(
     bin: &Bin<'link>,
     script_symbols: Option<ScriptSymbols<'_>>,
     (options, alignment_padding, deletions): (
-        SymbolOptions,
+        SymbolOptions<'_>,
         &[bald_elf_partial_align::Padding],
         &bald_layout_placement::Deletions,
     ),
@@ -55,53 +55,7 @@ pub fn plan<'link>(
 ) -> Result<RelPlan> {
     let outsecs = &bin.outsecs.secs;
     let placements = &bin.placements;
-    if placements.len() != files.len() {
-        bail!(
-            "relocatable plan has {} input files but {} placement tables",
-            files.len(),
-            placements.len()
-        );
-    }
-    for (file_index, (object, object_placements)) in files.iter().zip(placements).enumerate() {
-        if object_placements.len() != object.sections.len() {
-            bail!(
-                "{}: relocatable plan has {} sections but {} placements",
-                object.name,
-                object.sections.len(),
-                object_placements.len()
-            );
-        }
-        for (section_index, placement) in object_placements.iter().enumerate() {
-            if placement.out_sec == DROPPED {
-                continue;
-            }
-            let output_index = placement.out_sec.output_index();
-            let Some(output_section) = outsecs.get(output_index) else {
-                bail!(
-                    "{}: section {section_index} in input {file_index} references missing output section {output_index}",
-                    object.name,
-                );
-            };
-            // A compressed input's placement holds its decompressed bytes.
-            let placement_end = add_u64(
-                placement.offset,
-                object.section_geometry(section_index).0
-                    - deletions.total(InputSectionId::from_usize_unchecked(
-                        file_index,
-                        section_index,
-                    )),
-                "input-section placement",
-            )?;
-            if placement_end > output_section.size {
-                bail!(
-                    "{}: section {section_index} ends at {placement_end:#x}, past output section {} size {:#x}",
-                    object.name,
-                    String::from_utf8_lossy(&output_section.name),
-                    output_section.size
-                );
-            }
-        }
-    }
+    bald_output_rel_policy::validate(files, bin, deletions)?;
     // Re-emit COMDAT groups before their members for later deduplication;
     // count them first because they shift every header index.
     let mut surviving_group: Vec<Vec<SectionId>> = Vec::with_capacity(files.len());
@@ -220,9 +174,10 @@ pub fn plan<'link>(
     let mut local_map: Vec<Vec<u32>> = Vec::with_capacity(files.len());
     let mut name_counts: FxHashMap<&[u8], u32> = FxHashMap::default();
     for (fi, obj) in files.iter().enumerate() {
-        let mut referenced = (options.discard_locals || options.discard_temps)
-            .then(|| bald_output_rel_metadata::referenced_locals(obj, placements[fi]))
-            .transpose()?;
+        let mut referenced =
+            (options.discard_locals || options.discard_temps || options.retain.is_some())
+                .then(|| bald_output_rel_metadata::referenced_locals(obj, placements[fi]))
+                .transpose()?;
         let mut map = vec![0u32; obj.first_global];
         for (i, sym) in obj.symbols.iter().take(obj.first_global).enumerate() {
             let ty = sym.sym_type();
@@ -256,6 +211,14 @@ pub fn plan<'link>(
                 .sym_real_section(i)
                 .and_then(|section| obj.sections.get(section.index()))
                 .is_some_and(|section| section.sh_type == SHT_GROUP);
+            if !in_group
+                && options
+                    .retain
+                    .is_some_and(|names| !names.iter().any(|n| n == obj.sym_name(sym)))
+                && bald_output_rel_metadata::unreferenced(referenced.as_deref(), i)
+            {
+                continue;
+            }
             if !in_group
                 && (options.discard_locals
                     || (options.discard_temps && obj.sym_name(sym).starts_with(b".L")))
@@ -367,9 +330,17 @@ pub fn plan<'link>(
     } else {
         Vec::new()
     };
+    let retained = bald_output_rel_policy::retained_globals(
+        files,
+        resolution,
+        bin,
+        deletions,
+        options.retain,
+    )?;
     let mut script_locals = false;
     for (index, g) in resolution.globals.iter().enumerate() {
-        if omitted[index]
+        if retained.get(index) == Some(&false)
+            || omitted[index]
             || needed.get(index) == Some(&false)
                 && matches!(
                     g.def,
@@ -564,6 +535,7 @@ pub fn plan<'link>(
         };
         global_map.push(symbol_index(syms.len())?);
         sym_sec.push(shndx);
+        let st_other = st_other | if g.variant_cc { 0x80 } else { 0 };
         syms.push(Sym {
             st_name: push_name(&mut strtab, g.name)?,
             st_info,
@@ -822,8 +794,11 @@ pub fn plan<'link>(
                     && obj
                         .sym_real_section(si)
                         .is_some_and(|section| placements[fi][section.index()].out_sec == DROPPED);
-                let discarded_alloc =
-                    !options.lld && discarded_local && input_section.sh_flags & SHF_ALLOC != 0;
+                let discarded_alloc = !options.lld
+                    && discarded_local
+                    && !bald_output_apply_routing::discarded::gnu_ignored(
+                        obj.section_name(input_section),
+                    );
                 if discarded_alloc
                     && !matches!(
                         obj.section_name(input_section),

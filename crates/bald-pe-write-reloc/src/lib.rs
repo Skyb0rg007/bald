@@ -380,13 +380,13 @@ pub fn apply_reloc(
         | IMAGE_REL_AMD64_REL32_3
         | IMAGE_REL_AMD64_REL32_4
         | IMAGE_REL_AMD64_REL32_5 => {
-            let output = output_field::<4>(file, field)?;
+            let mut output = output_field::<4>(file, field)?;
             let extra = (rtype - IMAGE_REL_AMD64_REL32) as i64;
             let value = i128::from(output.read_signed_le()) + i128::from(target_rva)
                 - i128::from(site_rva)
                 - 4
                 - i128::from(extra);
-            write_checked_i32(output, value, format_args!("AMD64 REL32"))?;
+            output.write_le(value as u32);
         }
         other => {
             let Some(form) = SharedForm::of(&input) else {

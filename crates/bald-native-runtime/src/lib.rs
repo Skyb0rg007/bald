@@ -864,6 +864,12 @@ fn dispatch<'arg: 'link, 'link>(
 }
 
 fn validate_format_options(args: &Args<'_>, input_format: InputFormat) -> bald_error::Result<()> {
+    if input_format == InputFormat::Coff && args.elf.optimization.emulation.is_some() {
+        return Err(bald_error::message(
+            ErrorKind::UnsupportedFeature,
+            "an ELF -m emulation cannot convert COFF inputs to ELF; use ELF objects for this emulation",
+        ));
+    }
     if !args.elf.script.script_targets.is_empty()
         && !matches!(input_format, InputFormat::Elf | InputFormat::Coff)
     {

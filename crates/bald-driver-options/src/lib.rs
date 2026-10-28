@@ -1,7 +1,6 @@
 //! Driver-specific option spellings and arities from LLVM's option tables.
 #![forbid(clippy::pub_use)]
 use std::ffi::OsStr;
-use std::path::Path;
 // Parent slot + 1, child base, exact mask, joined mask, Separate '=' mask.
 type Node = (u16, u16, u8, u8, u8);
 include!(concat!(env!("OUT_DIR"), "/schema.rs"));
@@ -18,14 +17,11 @@ pub enum Driver {
 }
 impl Driver {
     pub fn for_program(program: Option<&OsStr>, pe: bool, elf: bool) -> Self {
-        let name = program
-            .and_then(|p| Path::new(p).file_name())
-            .and_then(OsStr::to_str)
-            .unwrap_or("");
-        let name = name.strip_suffix(".exe").unwrap_or(name);
-        if name.eq_ignore_ascii_case("lld-link") {
+        let name = bald_args_spelling::program::name(program).unwrap_or("");
+        let flavor = bald_args_spelling::program::flavor(program);
+        if flavor == Some(bald_args_spelling::program::Flavor::Coff) {
             Self::Coff
-        } else if name.eq_ignore_ascii_case("ld64.lld") {
+        } else if flavor == Some(bald_args_spelling::program::Flavor::Macho) {
             Self::Macho
         } else if elf && pe {
             Self::Mingw

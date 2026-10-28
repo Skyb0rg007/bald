@@ -831,7 +831,7 @@ pub fn load<'link>(
                     export_all: pe_args.export_all_symbols,
                     auto_export: dll
                         && (!pe_args.lld_link || pe_args.lld_mingw)
-                        && !pe_args.exclude_all_symbols,
+                        && !(pe_args.exclude_all_symbols || pe_args.gnu_dll_only),
                     i386,
                     stdcall: bald_pe_write_types::StdcallExports {
                         msvc: pe_args.lld_link || request.ld_lld,

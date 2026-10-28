@@ -287,12 +287,18 @@ impl<'a, 'data, 'link> KeptTwinCache<'a, 'data, 'link> {
     }
 
     #[inline]
-    pub fn find(&mut self, symbol: usize) -> Option<u64> {
+    pub fn find(&mut self, symbol: usize, offset: u64) -> anyhow::Result<Option<u64>> {
         if self.symbol != symbol {
+            let section = self.job.section.section().index();
+            if !self.layout.lld
+                && !discarded::gnu_ignored(self.obj.section_name(&self.obj.sections[section]))
+            {
+                discarded_target(self.obj, section, symbol, offset)?;
+            }
             self.value = kept_twin(self.obj, self.layout, self.job, symbol);
             self.symbol = symbol;
         }
-        self.value
+        Ok(self.value)
     }
 }
 

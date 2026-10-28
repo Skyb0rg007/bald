@@ -286,7 +286,7 @@ pub struct RelocatableOutput<'a, 'cache> {
     pub script_data: &'a [bald_layout_script_types::ScriptWrite],
     pub script_symbols: Option<ScriptSymbols<'a>>,
     pub note_offsets: &'a [(bald_layout_merge_types::OutputSectionId, u64, u64)],
-    pub symbols: bald_output_rel_metadata::SymbolOptions,
+    pub symbols: bald_output_rel_metadata::SymbolOptions<'a>,
     pub deletions: &'a bald_layout_placement::Deletions,
     /// Whether to write `.note.GNU-stack` (GNU ld: when an input had one).
     pub stack_note: bool,

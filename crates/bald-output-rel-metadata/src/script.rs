@@ -16,7 +16,7 @@ pub struct Inputs<'a, 'link> {
     pub outputs: &'a [OutputSection],
     pub indices: &'a [u32],
     pub symbols: ScriptSymbols<'a>,
-    pub options: SymbolOptions,
+    pub options: SymbolOptions<'a>,
 }
 
 pub fn symbol(input: Inputs<'_, '_>, global: GlobalId, value: u64) -> Result<(Record, bool)> {

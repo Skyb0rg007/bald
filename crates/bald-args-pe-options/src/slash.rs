@@ -23,12 +23,8 @@ pub struct Flags {
 impl Flags {
     /// Decide executable-name defaults from the original, already-loaded argv[0].
     pub fn for_program(program: Option<&std::ffi::OsStr>) -> Self {
-        let program_is_lld_link = program
-            .and_then(|program| std::path::Path::new(program).file_stem())
-            .and_then(|stem| stem.to_str())
-            .is_some_and(|stem| {
-                stem.eq_ignore_ascii_case("lld-link") || stem.eq_ignore_ascii_case("link")
-            });
+        let program_is_lld_link = bald_args_spelling::program::flavor(program)
+            == Some(bald_args_spelling::program::Flavor::Coff);
         Self {
             program_is_lld_link,
             ..Self::default()
@@ -186,6 +182,9 @@ pub fn finish(state: &mut ParseState<'_>, flags: Flags) -> Result<()> {
     state.pe.lld_link = flags.program_is_lld_link || (state.pe.lld_link && !flags.gnu);
     if state.pe.lld_link {
         bald_args_pe_defaults::apply(state);
+        if !state.pe.manifest_explicit && !state.pe.manifest_dependencies.is_empty() {
+            state.pe.manifest_side_by_side = true;
+        }
     }
     if (flags.native_subsystem || (state.common.lld && state.pe.subsystem.is_some()))
         && !flags.explicit_os_version
@@ -198,6 +197,9 @@ pub fn finish(state: &mut ParseState<'_>, flags: Flags) -> Result<()> {
     );
     let incremental_ref = bald_args_pe_compat::incremental_ref_warning(state, flags.explicit_ref);
     state.pe.note_incremental_ref(incremental_ref);
+    if incremental_ref {
+        state.elf_link.incremental = false;
+    }
     bald_args_pe_defaults::optimization(state, flags.explicit_ref, flags.explicit_icf);
     if !state.pe.order.is_empty() {
         anyhow::ensure!(

@@ -8,6 +8,8 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-script-env = { path = "../bald-script-env" }
+bald-script-expr = { path = "../bald-script-expr" }
 bald-layout-script-types = { path = "../bald-layout-script-types" }
 bald-script-symbol-types = { path = "../bald-script-symbol-types" }
 bald-elf-types = { path = "../bald-elf-types" }

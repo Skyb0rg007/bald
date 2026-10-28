@@ -31,6 +31,7 @@ pub fn parse_options<'arg, I: Iterator<Item = &'arg str> + Clone>(
     state.common.cross_driver_options = driver == Driver::Native;
     state.macho.ld64_syntax = driver == Driver::Macho;
     state.pe.lld_link = driver == Driver::Coff;
+    state.pe.lld_mingw = driver == Driver::Mingw;
     let mut empty_input = false;
     let mut mingw_build_id = pe_lld::BuildId::default();
     while let Some(arg) = argv.next() {
@@ -158,8 +159,12 @@ pub fn parse_options<'arg, I: Iterator<Item = &'arg str> + Clone>(
             pe_flags.gnu_option(arg);
             for option in options.into_iter().map(|o| &*Box::leak(o.into_boxed_str())) {
                 if !slash::handle(option, &mut state, diagnostics, &mut pe_flags)? {
-                    slash::check_input(option)?;
-                    state.input.push_file(option);
+                    if bald_driver_options::validate(Driver::Coff, option).is_none() {
+                        diagnostics.warn(format_args!("ignoring unknown argument '{option}'"));
+                    } else {
+                        slash::check_input(option)?;
+                        state.input.push_file(option);
+                    }
                 }
             }
             continue;
@@ -196,6 +201,9 @@ pub fn parse_options<'arg, I: Iterator<Item = &'arg str> + Clone>(
         let long = pe_gnu.then(|| bald_args_pe_gnu::long_option(arg)).flatten();
         let arg = long.as_deref().unwrap_or(arg);
         pe_flags.gnu_option(arg);
+        if pe_gnu && bald_args_pe_defaults::gnu::option(&mut state, arg, || argv.next())? {
+            continue;
+        }
         match bald_args_parse_a::handle(
             diagnostics,
             arg,
@@ -273,6 +281,9 @@ pub fn parse_options<'arg, I: Iterator<Item = &'arg str> + Clone>(
     );
     bald_args_script_command::finish_default(&mut state)?;
     slash::finish(&mut state, pe_flags)?;
+    if pe_gnu {
+        bald_args_pe_defaults::gnu::finish(&mut state);
+    }
     if pe_gnu && lld {
         // The MinGW driver adds -build-id by default, including with a
         // PDB; stripping suppresses only that default, not an explicit ID.

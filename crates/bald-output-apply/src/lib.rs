@@ -7,7 +7,7 @@ use bald_output_apply_aarch64 as aarch64;
 use bald_output_apply_errors::reloc_err;
 use bald_output_apply_merge::{self as merge, MergeState};
 use bald_output_apply_riscv64 as riscv64;
-use bald_output_apply_routing::tls;
+use bald_output_apply_routing::{discarded, tls};
 use bald_output_apply_types::{Job, RelocationLayout};
 use bald_output_apply_util::{pc32_value, write32_at_off, write64_at_off};
 use bald_output_apply_x86_64 as x86_64;
@@ -439,13 +439,13 @@ fn apply_relocations_loop<
             && symbol_flags[sym_idx] & bald_input_types::symbol_flags::DISCARDED != 0
         {
             if unallocated {
-                match twins.find(sym_idx) {
+                match twins.find(sym_idx, rela.r_offset)? {
                     Some(twin) => value = twin,
                     None if dtp_relocs.write_tombstone(rtype, dst, off, tombstone) => continue,
                     None => a = narrow_tombstone(layout.arch, rtype, tombstone),
                 }
             } else {
-                bald_output_apply_routing::discarded_target(obj, shndx, sym_idx, rela.r_offset)?;
+                discarded::check(obj, (shndx, sym_idx, rela.r_offset), layout.lld)?;
                 if bald_output_apply_routing::opd_tombstone(obj, shndx) {
                     a = 0;
                 }

@@ -119,12 +119,17 @@ pub fn set_subsystem(
         diagnostics.warn(format_args!("bad version number in -subsystem option"));
     }
     pe.subsystem = Some(name);
+    if lld && major.is_none() {
+        pe.subsystem_version = (6, 0);
+    }
     if let Some(major) = major {
         pe.subsystem_version.0 = major;
+        pe.mingw_subsystem_version.0 = major;
         pe.gnu_explicit |= bald_args_pe::explicit::SUBSYSTEM_MAJOR;
     }
     if let Some(minor) = minor {
         pe.subsystem_version.1 = minor;
+        pe.mingw_subsystem_version.1 = minor;
         pe.gnu_explicit |= bald_args_pe::explicit::SUBSYSTEM_MINOR;
     }
     Ok(())
@@ -149,5 +154,18 @@ pub fn set_version(
         _ => unreachable!("version option checked by parser"),
     };
     *field = version_component(value, option, lld)?;
+    if lld {
+        match option {
+            "--major-subsystem-version" => {
+                pe.mingw_subsystem_version.0 = pe.subsystem_version.0;
+                pe.mingw_numeric_subsystem = true;
+            }
+            "--minor-subsystem-version" => {
+                pe.mingw_subsystem_version.1 = pe.subsystem_version.1;
+                pe.mingw_numeric_subsystem = true;
+            }
+            _ => {}
+        }
+    }
     Ok(())
 }

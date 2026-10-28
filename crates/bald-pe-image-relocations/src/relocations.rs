@@ -406,7 +406,12 @@ fn section_job(
     prepared: &Prepared<'_>,
     file_len: usize,
 ) -> Result<Option<SectionJob>> {
-    if placement.dropped || placement.folded {
+    if placement.dropped
+        || placement.folded
+        || object
+            .section_data(&object.sections[section_index])
+            .is_empty()
+    {
         return Ok(None);
     }
     let output_section = prepared

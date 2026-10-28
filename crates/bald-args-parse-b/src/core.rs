@@ -157,7 +157,6 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
                 bail!("{arg}: group ended before it began");
             }
         }
-        // even those in SHF_MERGE sections, which GNU ld's default drops.
         // GNU ld and lld keep one discard mode, so either undoes an earlier
         // -x; ld64's -X does nothing.
         "-X" | "--discard-locals" | "-discard-locals" => {
@@ -339,12 +338,17 @@ fn opt_level(level: &str, lld: bool) -> Result<u8> {
         .map(|level| level.min(3) as u8)
         .ok_or_else(|| anyhow::anyhow!("-O: expected a number, got {level:?}"))
 }
-/// `-m`: check the emulation, and take a PE one's machine (i386, AMD64 or
-/// ARM64), which decides i386 name decoration and which libraries a search
-/// accepts.
 fn emulation(state: &mut State<'_, '_>, emulation: &str) -> Result<()> {
     match check_emulation(emulation) {
         Ok(target) => {
+            if state.common.lld && target.is_some() == state.pe.lld_mingw {
+                state.optimization.emulation_error =
+                    Some(format!("unknown emulation: {emulation}"));
+                return Ok(());
+            }
+            if !state.common.lld && target.is_some() {
+                state.pe.machine = None;
+            }
             state.optimization.emulation = target;
             state.optimization.osabi = emulation.ends_with("_fbsd").then_some(9);
             state.optimization.emulation_error = None;
@@ -354,7 +358,8 @@ fn emulation(state: &mut State<'_, '_>, emulation: &str) -> Result<()> {
             return Ok(());
         }
     }
-    state.optimization.arm.bare_metal = matches!(emulation, "armelf" | "armelfb");
+    state.optimization.arm.bare_metal =
+        bald_args_spelling::program::bare_metal_emulation(emulation);
     match emulation {
         "i386pe" => state.pe.machine = Some(0x014c),
         "i386pep" => state.pe.machine = Some(0x8664),

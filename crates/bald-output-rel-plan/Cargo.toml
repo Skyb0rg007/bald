@@ -8,6 +8,8 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-output-rel-policy = { path = "../bald-output-rel-policy" }
+bald-output-apply-routing = { path = "../bald-output-apply-routing" }
 bald-elf-partial-align = { path = "../bald-elf-partial-align" }
 bald-layout-common-storage = { path = "../bald-layout-common-storage" }
 bald-elf-partial-reuse = { path = "../bald-elf-partial-reuse" }

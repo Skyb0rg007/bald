@@ -1,4 +1,4 @@
-//! Relocation reachability after COMDAT selection. Only COMDATs are collectible.
+//! Relocation reachability after COMDAT selection, with GNU script roots.
 use anyhow::{Context, Result};
 use bald_coff::CoffObject;
 use bald_coff_archive::ShortImport;
@@ -14,6 +14,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 #[derive(Clone, Copy, Debug)]
 pub struct GcOptions<'a> {
     pub entry: &'a str,
+    pub gnu_ld: bool,
     pub i386: bool,
     pub prefer_nonzero_weak: bool,
     pub retain_mingw_personalities: bool,
@@ -282,7 +283,10 @@ pub fn retain_reachable_reusing<'a>(
             if let Some(Comdat::Associative { parent }) = role {
                 next[oi][si] = first[oi][parent.index()];
                 first[oi][parent.index()] = si as u32;
-            } else if role.is_none() {
+            } else if role.is_none()
+                && (!options.gnu_ld
+                    || crate::gnu::keep(objects[oi].section_name(&objects[oi].sections[si])))
+            {
                 enqueue(
                     InputSectionRef::from_indices_unchecked(oi, si),
                     &mut live,
@@ -686,6 +690,7 @@ mod tests {
             let roles = vec![vec![None]; objects.len()];
             let mut kept = vec![vec![true]; objects.len()];
             let options = GcOptions {
+                gnu_ld: false,
                 prefer_nonzero_weak: false,
                 retain_mingw_personalities: false,
                 i386: false,
