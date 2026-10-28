@@ -85,6 +85,22 @@ pub fn compress_sections<'link>(
         }
         scheme
     };
+    if layout.relocation.lld && !rules.is_empty() {
+        for section in layout.relocation.outsecs {
+            if section.flags & SHF_ALLOC != 0
+                && rules
+                    .iter()
+                    .rev()
+                    .find(|(pattern, _)| pattern.matches(&section.name))
+                    .is_some_and(|(_, scheme)| *scheme != bald_args_elf::DebugCompress::None)
+            {
+                bail!(
+                    "--compress-sections: section '{}' with the SHF_ALLOC flag cannot be compressed",
+                    String::from_utf8_lossy(&section.name)
+                );
+            }
+        }
+    }
     let Ok((all_jobs, spans)) = build_jobs(
         storage,
         cache::CacheRecorder::disabled(),

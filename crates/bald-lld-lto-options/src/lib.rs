@@ -61,6 +61,7 @@ pairs!(
     valued,
     [
         ("--lto-partitions", "lto-partitions="),
+        ("--lto", "bald-unified-lto="),
         ("--thinlto-jobs", "jobs="),
         ("--thinlto-cache-dir", "cache-dir="),
         ("--thinlto-cache-policy", "cache-policy="),
@@ -90,6 +91,7 @@ pairs!(
     flags,
     [
         ("--disable-verify", "disable-verify"),
+        ("--lto-basic-block-address-map", "-basic-block-address-map"),
         ("--lto-emit-asm", "emit-asm"),
         ("--lto-emit-llvm", "emit-llvm"),
         ("--lto-cs-profile-generate", "cs-profile-generate"),
@@ -148,11 +150,6 @@ refused_pairs!(
         (
             "--load-pass-plugin",
             "the LLVM gold plugin loads no pass plugins",
-        ),
-        ("--lto=", "the LLVM gold plugin has no unified-LTO mode"),
-        (
-            "--lto-basic-block-address-map",
-            "the LLVM gold plugin exposes no basic-block address-map option",
         ),
         (
             "--thinlto-distributor",
@@ -233,6 +230,9 @@ pub fn plugin_options(
 /// default, which asks the plugin for nothing.
 fn check_value(lld: &str, value: String) -> Result<Option<String>> {
     match lld {
+        "--lto" if !matches!(value.as_str(), "full" | "thin") => {
+            bail!("unknown LTO mode: {value}");
+        }
         // lld reads both counts in radix 10 (`getAsInteger(10, ...)`): no
         // `0x`, and a leading zero is not octal.
         "--lto-partitions" => return lto_partitions(&value).map(|count| Some(count.to_string())),
@@ -373,6 +373,10 @@ mod tests {
 
     #[test]
     fn lld_options_become_plugin_options() {
+        assert_eq!(
+            map(&["--lto-basic-block-address-map"]).unwrap().unwrap(),
+            ["-basic-block-address-map"]
+        );
         assert_eq!(map(&["--thinlto-jobs=4"]).unwrap().unwrap(), ["jobs=4"]);
         // LLVMgold's own name; LLVM has no `-disable-llvm-verifier` option.
         assert_eq!(
@@ -423,7 +427,15 @@ mod tests {
             ["thinlto-index-only=list"]
         );
         assert!(map(&["--lto-CGO2"]).is_err());
-        assert!(map(&["--lto=thin"]).is_err());
+        assert_eq!(
+            map(&["--lto=thin"]).unwrap().unwrap(),
+            ["bald-unified-lto=thin"]
+        );
+        assert_eq!(
+            map(&["--lto=full"]).unwrap().unwrap(),
+            ["bald-unified-lto=full"]
+        );
+        assert!(map(&["--lto=invalid"]).is_err());
         let distributed = map(&["--thinlto-distributor=/usr/bin/distribute"]).unwrap_err();
         assert!(
             distributed

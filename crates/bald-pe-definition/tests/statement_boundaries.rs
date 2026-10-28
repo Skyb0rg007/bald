@@ -36,11 +36,12 @@ fn statements_and_operands_can_share_or_cross_lines() {
 
 #[test]
 fn attributes_quotes_comments_and_section_lines_keep_their_roles() {
-    let d = parse_module_definition("statements.def", b"EXPORTS foo\nDATA\nSTACKSIZE ; comment\n8192,\n4096 HEAPSIZE 16384,8192 VERSION\n1.2\nSECTIONS\n.one READ WRITE\n.two READ\n", false).unwrap();
+    let d = parse_module_definition("statements.def", b"EXPORTS foo\nDATA\nSTACKSIZE ; comment\n8192,\n4096 HEAPSIZE 16384,8192 VERSION\n1.2\n", false).unwrap();
     assert_eq!(common::specs(&d.exports), ["foo,DATA"]);
     assert_eq!(d.stack, Some((8192, Some(4096))));
     assert_eq!(d.heap, Some((16384, Some(8192))));
-    assert_eq!(d.directives, ["/section:.one,RW", "/section:.two,R"]);
+    let sections = parse_module_definition("sections.def", b"SECTIONS\n.one READ WRITE\n.two READ\n", true).unwrap();
+    assert_eq!(sections.directives, ["/section:.one,RW", "/section:.two,R"]);
     let d =
         parse_module_definition("quoted.def", b"EXPORTS \"STACKSIZE\" \"VERSION\"", false).unwrap();
     assert_eq!(common::specs(&d.exports), ["STACKSIZE", "VERSION"]);

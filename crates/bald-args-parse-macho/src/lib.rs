@@ -62,7 +62,7 @@ pub fn handle<'arg, I: Iterator<Item = &'arg str>>(
             state.common.shared = true;
             state.macho.bundle = false;
         }
-        "-install_name" | "--install_name" | "-dylib_install_name" => {
+        "-install_name" | "--install_name" | "-dylib_install_name" | "-dylinker_install_name" => {
             state.common.soname = Some(next(arg)?.to_string())
         }
         // The target is inferred from the inputs; this selects the slice of
@@ -135,9 +135,7 @@ pub fn handle<'arg, I: Iterator<Item = &'arg str>>(
                 .push((install.to_string(), PathBuf::from(path)));
         }
         "-cache_path_lto" => state.macho.lto_cache = Some(PathBuf::from(next(arg)?)),
-        "-final_output" => {
-            let _ = next(arg)?;
-        }
+        "-final_output" => state.macho.final_output = Some(next(arg)?.to_owned()),
         // Diagnostics: these ask the linker to report more, not to build
         // anything different. -arch_multiple only prefixes diagnostics with
         // the architecture.

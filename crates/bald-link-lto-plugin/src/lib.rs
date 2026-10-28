@@ -49,6 +49,7 @@ pub struct PluginOptions<'a> {
     pub output: &'a Path,
     pub kind: OutputKind,
     pub save_temps: bool,
+    pub lld: bool,
 }
 
 pub struct PluginSetup<'link> {
@@ -97,7 +98,12 @@ pub fn load_plugin<'link>(
                 RawInput::Lto(unit) => Some(unit.data),
                 RawInput::Object(_) | RawInput::Member(_) | RawInput::Dso(_) => None,
             });
-            default_llvm_plugin(bitcode, input_context.verbose())
+            let minimum = config
+                .arguments
+                .iter()
+                .any(|option| option.starts_with("bald-unified-lto="))
+                .then_some(20);
+            default_llvm_plugin(bitcode, input_context.verbose(), minimum)
         } else {
             Ok(default_plugin())
         }
@@ -174,6 +180,9 @@ pub fn load_plugin<'link>(
     }
     if config.save_temps && !gcc {
         options.push("save-temps".to_owned()); // As ld.lld: LLVM's stages beside the output.
+    }
+    if config.lld && !gcc {
+        options.extend(["-function-sections".to_owned(), "-data-sections".to_owned()]);
     }
     let index = if !gcc {
         bald_lto_index::Plan::take(

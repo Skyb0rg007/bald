@@ -210,7 +210,7 @@ fn numbers_take_their_readers_base_prefixes() {
 
 #[test]
 fn trailing_comments_are_ignored_after_every_directive() {
-    let parsed = parse_module_definition("comments.def", b"LIBRARY api ; module\nVERSION 2.3 ; version\nSTACKSIZE 4096,512 ; stack\nEXPORTS answer @1 ; export\nSECTIONS .data READ WRITE ; section\n", false).unwrap();
+    let parsed = parse_module_definition("comments.def", b"LIBRARY api ; module\nVERSION 2.3 ; version\nSTACKSIZE 4096,512 ; stack\nEXPORTS answer @1 ; export\nSECTIONS .data READ WRITE ; section\n", true).unwrap();
     assert_eq!(
         parsed.name.as_ref().map(|s| s.to_string()).as_deref(),
         Some("api")

@@ -598,3 +598,48 @@ fn clang_unwind_sections_join_gcc_ones() {
     assert_success(&out);
     assert_eq!(run(&t.path("out")).status.code(), Some(7));
 }
+
+/// A CIE names its personality routine through a `DW.ref.*` pointer in a
+/// section nothing else names: `--gc-sections` keeps it, or the first throw
+/// jumps to a dead address.
+#[test]
+fn personality_pointers_survive_section_collection() {
+    if !x86_64_host() {
+        return;
+    }
+    let t = TestDir::new();
+    let source = t.path("e.cc");
+    std::fs::write(
+        &source,
+        "struct D { ~D(); };\nD::~D() { __builtin_printf(\"dropped\\n\"); }\n\
+         int f(int x) { D d; if (x > 1) throw x; return x; }\n\
+         int main(int c, char **) { try { return f(c); } catch (int e) { \
+         __builtin_printf(\"caught %d\\n\", e); return 0; } }\n",
+    )
+    .unwrap();
+    let object = t.path("e.o");
+    output_ok(
+        Command::new("c++")
+            .args([
+                "-O1",
+                "-fPIE",
+                "-ffunction-sections",
+                "-fdata-sections",
+                "-c",
+                "-o",
+            ])
+            .arg(&object)
+            .arg(&source),
+        "compile C++",
+    );
+    let mut link = driver(&t, "c++");
+    let out = link
+        .args(["-pie", "-Wl,--gc-sections", "-o"])
+        .arg(t.path("out"))
+        .arg(&object)
+        .output()
+        .unwrap();
+    assert_success(&out);
+    let ran = Command::new(t.path("out")).arg("x").output().unwrap();
+    assert_eq!(String::from_utf8_lossy(&ran.stdout), "dropped\ncaught 2\n");
+}

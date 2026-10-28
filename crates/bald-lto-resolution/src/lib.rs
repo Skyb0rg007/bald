@@ -17,8 +17,9 @@ use bald_elf_types::{STB_GNU_UNIQUE, STB_WEAK};
 use bald_input_types::{LazySym, ObjectFile};
 use bald_lto_abi::{
     LDPK_COMMON, LDPK_DEF, LDPK_UNDEF, LDPK_WEAKDEF, LDPK_WEAKUNDEF, LDPR_PREEMPTED_IR,
-    LDPR_PREEMPTED_REG, LDPR_PREVAILING_DEF, LDPR_PREVAILING_DEF_IRONLY, LDPR_RESOLVED_DYN,
-    LDPR_RESOLVED_EXEC, LDPR_RESOLVED_IR, LDPR_UNDEF, PluginSym,
+    LDPR_PREEMPTED_REG, LDPR_PREVAILING_DEF, LDPR_PREVAILING_DEF_IRONLY,
+    LDPR_PREVAILING_DEF_IRONLY_EXP, LDPR_RESOLVED_DYN, LDPR_RESOLVED_EXEC, LDPR_RESOLVED_IR,
+    LDPR_UNDEF, PluginSym,
 };
 use bald_lto_comdat::{Place, Selection};
 use bald_resolve_types::merge_visibility;
@@ -565,14 +566,16 @@ fn resolve_one(
                 if options.preserve_all
                     || native.references.contains(name)
                     || native.definitions.contains_key(name)
-                    || (exportable
-                        && (options.exports_all
-                            || native.dynamic.contains(name)
-                            || options
-                                .dynamic_list
-                                .is_some_and(|list| list.matches(name, false))))
+                    || (exportable && native.dynamic.contains(name))
                 {
                     LDPR_PREVAILING_DEF
+                } else if exportable
+                    && (options.exports_all
+                        || options
+                            .dynamic_list
+                            .is_some_and(|list| list.matches(name, false)))
+                {
+                    LDPR_PREVAILING_DEF_IRONLY_EXP
                 } else {
                     LDPR_PREVAILING_DEF_IRONLY
                 }

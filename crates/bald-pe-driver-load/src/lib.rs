@@ -159,10 +159,12 @@ pub fn load<'link>(
                 let is_file = |p: &std::path::Path| {
                     bald_input_probe::is_file(input_context.cache_recorder(), p)
                 };
-                let obj = pe_args.lld_link && !path.as_os_str().as_encoded_bytes().contains(&b'.');
+                let obj = (pe_args.lld_link || request.ld_lld)
+                    && !path.as_os_str().as_encoded_bytes().contains(&b'.');
                 if overlay.is_none()
-                    && (!pe_args.lld_link || !path.is_absolute())
+                    && (!(pe_args.lld_link || request.ld_lld) || !path.is_absolute())
                     && (pe_args.lld_link
+                        || request.ld_lld
                         || (path.extension()).is_some_and(|ext| ext.eq_ignore_ascii_case("lib")))
                     && !is_file(&path)
                     && let Some(found) = std::iter::once(std::path::Path::new(""))
@@ -197,7 +199,7 @@ pub fn load<'link>(
                     module_definition = Some(parse_module_definition(
                         &path.display().to_string(),
                         data,
-                        !pe_args.lld_link,
+                        !pe_args.lld_link && !request.ld_lld,
                     )?);
                 } else {
                     paths.push(path);
@@ -319,7 +321,7 @@ pub fn load<'link>(
     }
     let staged = load_unique_inputs(&paths, |path| mmap_input(input_context, path))?;
     let mut datas = staged.data;
-    if pe_args.lld_link {
+    if pe_args.lld_link || request.ld_lld {
         inputs::deduplicate_objects(&mut paths, &mut datas, &mut modes, &staged.duplicates);
     }
     if !pe_args.lld_link && !request.ld_lld {
@@ -735,7 +737,7 @@ pub fn load<'link>(
             let mains = main_definitions(&mut eager_entry_definitions, &extraction_cache, i386);
             // GNU ld's entries for `--subsystem native`, `posix` and `wince`.
             let gnu = subsystem
-                .filter(|_| !pe_args.lld_link)
+                .filter(|_| !pe_args.lld_link && !request.ld_lld)
                 .and_then(subsystem_id);
             let startup = if gnu == Some(1) {
                 "NtProcessStartup"
@@ -823,9 +825,13 @@ pub fn load<'link>(
                     entry: &entry,
                     exports: &explicit_exports,
                     export_all: pe_args.export_all_symbols,
+                    auto_export: dll
+                        && (!pe_args.lld_link || pe_args.lld_mingw)
+                        && !pe_args.exclude_all_symbols,
                     i386,
                     stdcall: bald_pe_write_types::StdcallExports {
-                        msvc: pe_args.lld_link,
+                        msvc: pe_args.lld_link || request.ld_lld,
+                        mingw: pe_args.stdcall.mingw || request.ld_lld,
                         ..pe_args.stdcall
                     },
                     filter: bald_pe_auto_export::filter::AutoExportFilter {

@@ -606,8 +606,8 @@ impl<'link> LtoPlugin<'link> {
         if onload.is_null() {
             bail!("{path}: no onload entry point");
         }
-        // SAFETY: the live plugin handle and LLVM's C ABI satisfy the check.
-        unsafe { bald_lld_lto_options::plugin::check(dl, options)? };
+        // SAFETY: the live plugin handle and LLVM's C ABI identify its options.
+        let options = unsafe { bald_lld_lto_options::plugin::prepare(dl, options)? };
         let mut tv: Vec<LdPluginTv> = Vec::new();
         let push_val = |tv: &mut Vec<LdPluginTv>, tag, v: c_int| {
             tv.push(LdPluginTv {
@@ -637,7 +637,7 @@ impl<'link> LtoPlugin<'link> {
         push_val(&mut tv, LDPT_GNU_LD_VERSION, 23900);
         push_val(&mut tv, LDPT_LINKER_OUTPUT, output_type);
         push_str(&mut tv, &mut plugin._strings, LDPT_OUTPUT_NAME, output_name)?;
-        for opt in options {
+        for opt in options.as_ref() {
             push_str(&mut tv, &mut plugin._strings, LDPT_OPTION, opt)?;
         }
         for name in wrap {

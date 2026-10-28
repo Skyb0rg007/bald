@@ -136,7 +136,7 @@ pub fn dll_characteristics(pe_args: &PeArgs, dll: bool, ld_lld: bool) -> u16 {
     {
         bits |= 0x8000; // TERMINAL_SERVER_AWARE
     }
-    if !pe_args.lld_link && pe_args.no_seh {
+    if !pe_args.lld_link && !ld_lld && pe_args.no_seh {
         bits |= 0x0400; // NO_SEH
     }
     bits

@@ -8,11 +8,11 @@ use bstr::ByteSlice;
 use rustc_hash::FxHashSet;
 use std::cell::OnceCell;
 use std::collections::BTreeSet;
-
 pub struct Roots<'a> {
     pub entry: &'a str,
     pub exports: &'a [bald_pe_export_request::ExportRequest],
     pub export_all: bool,
+    pub auto_export: bool,
     /// An i386 link, whose export names are C names: the symbol has `_`.
     pub i386: bool,
     pub stdcall: StdcallExports,

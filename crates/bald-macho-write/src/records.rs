@@ -215,7 +215,13 @@ fn debug_section<'data>(
     for (position, &(_, value, symbol_id)) in symbols.iter().enumerate() {
         let sym = &object.symbols[symbol_id.index()];
         let kept = sym.is_ext() && !is_hidden(input, object_id, symbol_id.index());
-        if input.discard_locals && !(kept && is_exported(input, object.sym_name(sym))) {
+        let exported = kept && is_exported(input, object.sym_name(sym));
+        if !exported
+            && (input.discard_locals
+                || input.policy.local.as_ref().is_some_and(|(keep, patterns)| {
+                    patterns.matches(object.sym_name(sym)) != *keep
+                }))
+        {
             continue;
         }
         let name = input

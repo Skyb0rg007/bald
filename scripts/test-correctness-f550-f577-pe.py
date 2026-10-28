@@ -1,0 +1,121 @@
+#!/usr/bin/env python3
+"""Frozen F550–577 PE personality and option differentials."""
+from pathlib import Path
+import os
+import re
+import struct
+import subprocess
+import sys
+import tempfile
+import unittest
+from reference_lld import reference_lld
+from correctness_pe_image import Pe
+BINARY = Path(sys.argv.pop(1)).resolve()
+
+class Policies(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory(prefix='bald-f550-')
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name)
+        for name in ['ld', 'ld.lld', 'lld-link']:
+            (self.root / name).symlink_to(BINARY)
+        self.env = dict(os.environ, BALD_CACHE='off', DEBUGINFOD_URLS='')
+
+    def tool(self, args, ok=True):
+        r = subprocess.run(list(map(str, args)), cwd=self.root, env=self.env, capture_output=True, timeout=90)
+        if ok is not None:
+            self.assertEqual(r.returncode == 0, ok, (args, r.stdout, r.stderr))
+        self.assertNotIn(b'panicked at', r.stderr)
+        return r
+
+    def obj(self, name, source, triple='x86_64-w64-windows-gnu'):
+        path = self.root / (name + '.c')
+        path.write_text(source)
+        output = path.with_suffix('.o')
+        self.tool(['clang-18', '-target', triple, '-O1', '-c', path, '-o', output])
+        return output
+
+    def link(self, inputs, flags=(), reference=False, mode='i386pep', entry='mainCRTStartup', ok=True):
+        tool = reference_lld('ld.lld') if reference else self.root / 'ld.lld'
+        output = self.root / ('ref.exe' if reference else 'out.exe')
+        self.tool([tool, '-m', mode, *(['-e', entry] if entry else []), *inputs, *flags, '-o', output], ok)
+        return output
+
+    def exports(self, output):
+        text = self.tool(['llvm-readobj-18', '--coff-exports', output]).stdout.decode()
+        return {name: int(ordinal) for ordinal, name in re.findall(r'Ordinal: (\d+)\n\s*Name: ([^\n]*)', text) if name}
+
+    def run_image(self, output):
+        # Execute CRT-free x64 code using the repository's PE loader model.
+        emulator = Path(__file__).resolve().with_name('pe-emulate.py')
+        return self.tool(['uv', '--no-config', 'run', '--no-project', emulator, output, '--json']).stdout
+
+    def test_f550_mingw_weak_alias_keeps_archive_lazy(self):
+        weak = self.obj('weak', '__attribute__((weak)) int wf(void){return 3;} __attribute__((weak)) int wv=30;')
+        entry = self.obj('entry', 'int wf(void);extern int wv; int mainCRTStartup(void){return wf()*100+wv;}')
+        strong = self.obj('strong', 'int wf(void){return 4;}int wv=40;')
+        self.tool(['llvm-ar-18', 'rcs', self.root / 'strong.a', strong])
+        values = []
+        for reference in [False, True]:
+            output = self.link([weak, entry, self.root / 'strong.a'], reference=reference)
+            values.append(self.run_image(output))
+        self.assertEqual(values[0], values[1])
+        self.assertIn(b'330', values[0])
+
+    def test_f551_repeated_object_identity(self):
+        entry = self.obj('entry', 'int mainCRTStartup(void){return 17;}')
+        for alternate in [entry, './entry.o']:
+            for reference in [False, True]:
+                self.link([entry, alternate], reference=reference)
+        self.tool([self.root / 'ld', '-m', 'i386pep', entry, entry, '-e', 'mainCRTStartup', '-o', self.root / 'gnu.exe'], ok=False)
+        for thin in [False, True]:
+            self.tool(['clang-18', '-target', 'x86_64-w64-windows-gnu', '-O1', '-flto=thin' if thin else '-flto', '-c', self.root / 'entry.c', '-o', self.root / 'entry.bc'])
+            for reference in [False, True]:
+                self.link([self.root / 'entry.bc', './entry.bc'], [] if reference else ['--lto-library=/usr/lib/llvm-18/lib/libLTO.so'], reference=reference)
+
+    def test_f552_export_ordinals_follow_explicit_max(self):
+        obj = self.obj('exports', 'int cf(void){return 1;} int gv; int pr(void){return 2;} int sf(void){return 3;}')
+        definition = self.root / 'exports.def'
+        definition.write_text('EXPORTS\ncf @5\ngv DATA\npr\nsf @2\n')
+        maps = [self.exports(self.link([obj, definition], ['--shared'], reference=r, entry='cf')) for r in [False, True]]
+        self.assertEqual(maps[0], maps[1])
+        self.assertEqual(maps[0], {'cf':5,'gv':6,'pr':7,'sf':2})
+
+    def test_f555_bare_objects_search_library_paths(self):
+        directory = self.root / 'dd'
+        directory.mkdir()
+        entry = self.obj('entry', 'int helper(void);int mainCRTStartup(void){return helper();}')
+        helper = self.obj('helper', 'int helper(void){return 17;}')
+        entry.rename(directory / 'entry.obj')
+        helper.rename(directory / 'helper.o')
+        for reference in [False, True]:
+            self.link(['entry', 'helper.o'], ['-Ldd'], reference=reference)
+
+    def test_f556_lld_module_definition_grammar(self):
+        obj = self.obj('exports', 'int cf(void){return 1;}')
+        definition = self.root / 'exports.def'
+        for suffix, ok in [('cf @010',True),('cf @0x10',False),("'cf'",False),('cf NONAME',False),('cf\nSECTIONS\n.data READ WRITE',False)]:
+            definition.write_text('EXPORTS\n' + suffix + '\n')
+            for reference in [False, True]:
+                output = self.link([obj, definition], ['--shared'], reference=reference, entry='cf', ok=ok)
+                if ok:self.assertEqual(self.exports(output)['cf'], 10)
+
+    def test_f557_subsystem_entry_uses_lld_startup(self):
+        obj = self.obj('entry', 'int mainCRTStartup(void){return 31;}int NtProcessStartup(void){return 51;}int __PosixProcessStartup(void){return 71;}')
+        for subsystem in ['native','posix']:
+            results = [self.run_image(self.link([obj], ['--subsystem',subsystem],reference=r,entry=None)) for r in [False,True]]
+            self.assertEqual(results[0],results[1])
+            self.assertIn(b'31',results[0])
+
+    def test_f558_noseh_header_matches_lld(self):
+        for triple, mode in [('x86_64-w64-windows-gnu','i386pep'),('i686-w64-windows-gnu','i386pe'),('aarch64-w64-windows-gnu','arm64pe')]:
+            obj = self.obj('entry', 'int mainCRTStartup(void){return 0;}',triple)
+            bits=[]
+            for reference in [False,True]:
+                output=self.link([obj],['--no-seh'],reference=reference,mode=mode)
+                image=Pe(output)
+                bits.append(struct.unpack_from('<H',image.data,image.nt+24+70)[0]&0x400)
+            self.assertEqual(bits[0],bits[1])
+
+if __name__ == '__main__':
+    unittest.main()
