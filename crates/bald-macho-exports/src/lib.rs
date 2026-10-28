@@ -105,7 +105,6 @@ fn collect_exports<'a>(input: &ExportInputs<'a, '_>) -> Vec<Export<'a>> {
     let mut exports: Vec<Export<'a>> = objects
         .par_iter()
         .enumerate()
-        .filter(|(_, object)| object.has_weak_definitions)
         .flat_map_iter(|(object_index, object)| {
             (object.symbols.iter().enumerate()).filter_map(move |(symbol_index, symbol)| {
                 if symbol.is_stab()
@@ -290,6 +289,7 @@ pub fn weak_definitions(input: &WeakDefinitionInputs<'_>) -> FxHashSet<NameId> {
         .objects
         .par_iter()
         .enumerate()
+        .filter(|(_, object)| object.has_weak_definitions)
         .flat_map_iter(|(object_index, object)| {
             (object.symbols.iter().enumerate()).filter_map(move |(symbol_index, symbol)| {
                 if symbol.is_stab()

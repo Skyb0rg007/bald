@@ -34,6 +34,12 @@ class MachoCases(unittest.TestCase):
         output=self.root/('ref' if reference else 'out')
         self.run_cmd([reference_lld('ld64.lld') if reference else self.root/'ld64.lld','-arch',arch,'-platform_version','macos','13','13','-no_uuid','-L.', '-lSystem',*objects,*flags,'-o',output],success)
         return output
+    def test_ordinary_strong_exports_are_preserved(self):
+        obj=self.obj('int public_data=7; int public_fn(void){return public_data;}')
+        for reference in [False,True]:
+            output=self.link([obj],['-dylib'],reference)
+            exports=self.run_cmd(['llvm-objdump','--macho','--exports-trie',output]).stdout
+            self.assertIn('_public_fn',exports); self.assertIn('_public_data',exports)
     def test_f581_no_header_symbol_can_name_an_absent_text_section(self):
         data=self.obj('int dd=5; int *pd=&dd;')
         for flags in [('-dylib','-dead_strip'),('-bundle','-dead_strip','-no_exported_symbols')]:
