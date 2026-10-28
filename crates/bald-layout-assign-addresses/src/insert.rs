@@ -187,6 +187,7 @@ pub(super) fn assign(
             headers,
             base,
             bald_layout_script_segments::SegmentPolicy {
+                anchors: &[],
                 headerless: input.headerless,
                 page: input.page,
                 rules,
