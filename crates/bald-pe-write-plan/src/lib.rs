@@ -351,6 +351,7 @@ pub struct PeOptions {
     pub auto_export_eager_members: FxHashSet<String>,
     pub excluded_symbols: Vec<String>,
     pub excluded_bytes: Vec<Vec<u8>>,
+    pub excluded_raw_symbols: FxHashSet<Vec<u8>>,
     pub excluded_libraries: Vec<String>,
     pub excluded_modules: Vec<String>,
     /// GNU ld's `--version-script`, which hides automatic exports.
@@ -468,6 +469,7 @@ impl Default for PeOptions {
             auto_export_eager_members: FxHashSet::default(),
             excluded_symbols: Vec::new(),
             excluded_bytes: Vec::new(),
+            excluded_raw_symbols: FxHashSet::default(),
             excluded_libraries: Vec::new(),
             excluded_modules: Vec::new(),
             version_script: None,

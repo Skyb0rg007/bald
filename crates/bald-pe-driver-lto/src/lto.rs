@@ -440,6 +440,24 @@ impl<'ctx, 'link> Lto<'ctx, 'link> {
             self.context.verbose(),
             |path| bald_input_load::record_file_probe(self.context, path),
         )?;
+        let mut native_positions = FxHashMap::default();
+        let mut module_positions = FxHashMap::default();
+        for (position, object) in objects.iter().enumerate() {
+            let address = object.data.as_ptr() as usize;
+            native_positions.entry(address).or_insert(position);
+            if let Some(&key) = self.summaries.get(&address) {
+                module_positions.entry(key).or_insert(position);
+            }
+        }
+        let native_positions: Vec<_> = native_objects
+            .iter()
+            .map(|object| native_positions[&(object.data.as_ptr() as usize)])
+            .collect();
+        let module_positions: Vec<_> = self
+            .selected
+            .iter()
+            .map(|key| module_positions.get(key).copied().unwrap_or(usize::MAX))
+            .collect();
         let generated = {
             let mut native = std::collections::BTreeSet::new();
             for object in objects {
@@ -456,7 +474,11 @@ impl<'ctx, 'link> Lto<'ctx, 'link> {
                 }
             }
             let mut select = |probes: &[bald_llvm_lto_bridge::Probe<'_>]| {
-                self.comdats.select(&native_objects, probes)
+                self.comdats.select(
+                    &native_objects,
+                    probes,
+                    (&native_positions, &module_positions),
+                )
             };
             compilation.compile_selected(
                 &worker,

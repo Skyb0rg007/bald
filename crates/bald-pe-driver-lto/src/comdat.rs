@@ -23,6 +23,7 @@ impl Selection {
         &mut self,
         native: &[&CoffObject<'_>],
         probes: &[Probe<'_>],
+        positions: (&[usize], &[usize]),
     ) -> Result<Vec<(usize, Vec<u8>)>> {
         // Reparse original views: prior extraction rounds may carry decisions
         // that must be reconsidered when another archive member is selected.
@@ -36,6 +37,24 @@ impl Selection {
                 probe.bytes,
             )?);
         }
+        let mut order: Vec<_> = (0..objects.len()).collect();
+        order.sort_by_key(|&index| {
+            if index < native.len() {
+                positions.0[index]
+            } else {
+                positions.1[probes[index - native.len()].module]
+            }
+        });
+        let mut inverse = vec![0; order.len()];
+        let mut objects: Vec<_> = objects.into_iter().map(Some).collect();
+        let objects: Vec<_> = order
+            .into_iter()
+            .enumerate()
+            .map(|(position, index)| {
+                inverse[index] = position;
+                objects[index].take().unwrap()
+            })
+            .collect();
         let roles = objects
             .iter()
             .map(comdat_info)
@@ -55,16 +74,16 @@ impl Selection {
                 .entry(object.data.as_ptr() as usize)
                 .or_default()
                 .push_back(
-                    roles[i]
+                    roles[inverse[i]]
                         .iter()
-                        .zip(&kept[i])
+                        .zip(&kept[inverse[i]])
                         .map(|(role, keep)| role.is_some().then_some(*keep))
                         .collect(),
                 );
         }
         let mut rejected = Vec::new();
         for (i, probe) in probes.iter().enumerate() {
-            let index = native.len() + i;
+            let index = inverse[native.len() + i];
             for (role, keep) in roles[index].iter().zip(&kept[index]) {
                 if !keep && let Some(Comdat::Leader { key, .. }) = role {
                     rejected.push((probe.module, key.to_vec()));

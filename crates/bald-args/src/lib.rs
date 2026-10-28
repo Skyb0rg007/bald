@@ -1,4 +1,5 @@
 //! Command-line argument parsing.
+mod pe_lld;
 use anyhow::{Context, Result, bail};
 use bald_args_build_elf::{ElfBuildStates, build_elf_args};
 use bald_args_common::{CommonArgs, Input, InputKind};
@@ -173,6 +174,9 @@ fn parse_options<'arg, I: Iterator<Item = &'arg str> + Clone>(
         let original_arg = arg;
         let canonical = canonical_option(arg, lld);
         let arg = canonical.as_deref().unwrap_or(arg);
+        if pe_gnu && lld && pe_lld::handle(arg, original_arg)? {
+            continue;
+        }
         if let Some((name, _)) = bald_args_spelling::targets::option(arg) {
             state.elf_link.target_options.push(name);
         }

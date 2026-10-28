@@ -117,7 +117,7 @@ fn visibility_interposition_and_probes() {
     ])];
     assert_eq!(
         resolutions(&files, false, &[b"native"], &[b"export"], &[b"dynamic"]).unwrap(),
-        [vec![11, 7, 9, 7]]
+        [vec![3, 7, 1, 7]]
     );
     assert_eq!(
         resolutions(&files, true, &[], &[], &[]).unwrap(),
@@ -163,7 +163,7 @@ fn rejected_groups_and_unrelated_native_associates() {
     );
     assert_eq!(
         resolutions(&files, false, &[b"associate"], &[], &[]).unwrap(),
-        [vec![4, 10], vec![5, 11]]
+        [vec![4, 2], vec![5, 3]]
     );
 }
 

@@ -5505,6 +5505,7 @@ dependencies = [
  "bald-lto",
  "bald-lto-abi",
  "bald-lto-comdat",
+ "bald-lto-index",
  "bald-lto-resolution",
  "bald-lto-symbols",
  "bald-lto-wrap",
@@ -9746,6 +9747,7 @@ dependencies = [
  "bald-pool-policy",
  "bald-script-name",
  "bald-version-script",
+ "rustc-hash",
 ]
 
 [[package]]

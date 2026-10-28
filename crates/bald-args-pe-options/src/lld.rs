@@ -277,8 +277,6 @@ pub fn handle<'arg>(
         "linkreprofullpathrsp" => pe.full_path_rsp = Some(PathBuf::from(required()?)),
         "build-id" => pe.build_id = flag()?,
         "lldltocache" => pe.lto_cache = Some(PathBuf::from(required()?)),
-        // What LTO writes: objects to link (the default), or, with no
-        // image, the optimized bitcode or the assembly.
         "lldemit" => {
             let kind = required()?;
             let tuning = &mut pe.lto_tuning;
@@ -293,9 +291,6 @@ pub fn handle<'arg>(
         "lldsavetemps" => bald_args_pe_compat::save_temps(value, pe)?,
         "dwodir" => pe.lto_tuning.dwo_dir = Some(PathBuf::from(required()?)),
         "stub" => pe.stub = Some(PathBuf::from(required()?)),
-        // lld-link 23 writes this file only with /thinlto-index-only, which
-        // Bald refuses; otherwise it only keeps a full-LTO object it then
-        // links anyway.
         "lto-obj-path" => {
             required()?;
         }
@@ -320,13 +315,9 @@ pub fn handle<'arg>(
             bald_args_pe_compat::cache_policy(policy)?;
             pe.lto_tuning.cache_policy = Some(policy.to_owned());
         }
-        // Defaults, or effects that exist only for targets Bald never
-        // produces; lld-link ignores these in the same links.
         "lto-pgo-warn-mismatch" | "inferasanlibs" if value_lower.as_deref() == Some("no") => {}
         "fat-lto-objects" => pe.fat_lto_objects = flag()?,
         "lto-pgo-warn-mismatch" => no_value()?,
-        // ARM64X only: Bald links no ARM64X image, and lld-link ignores a
-        // native module definition for every other target.
         "defarm64native" => {
             required()?;
         }

@@ -466,10 +466,8 @@ pub fn load<'link>(
         rewrite
     });
     // lld-link's `/fat-lto-objects`: a fat object (clang's
-    // `-ffat-lto-objects`) links as the bitcode in its `.llvm.lto`.
     let rewrite_member = if pe_args.fat_lto_objects {
         let rewrite: &'link MemberRewrite<'link> =
-            // SAFETY: metadata teardown drops owned containers without reading borrowed input.
             unsafe { input_context.storage().retain_borrowed(move |data: &'link [u8]| {
                 bald_pe_driver_lto::fat_lto_bitcode(data)
                     .or_else(|| wrapping.and_then(|wrap| wrap(data)))
@@ -521,8 +519,6 @@ pub fn load<'link>(
     }
     let mut whole_directives = Vec::new();
     if !request.gc_sections {
-        // /OPT:NOREF keeps every eagerly loaded import chunk. Under /OPT:REF
-        // providers still participate in resolution, but unused imports die.
         for import in &whole_imports {
             whole_directives.push([b"/include:__imp_".as_slice(), import.name.as_slice()].concat());
             if import.import_type == coff_archive::IMPORT_TYPE_CODE {
@@ -534,16 +530,12 @@ pub fn load<'link>(
         command_directives.extend(definition.directives.iter().cloned());
     }
     if !pe_args.delay_load.is_empty() {
-        // x86's helper is stdcall and decorated.
         command_directives.push(if i386 {
             "/include:___delayLoadHelper2@8".into()
         } else {
             "/include:__delayLoadHelper2".into()
         });
     }
-    // GNU `-u` pulls a library member defining the name, as
-    // `/INCLUDEOPTIONAL` does; a name nothing defines stays unreported, as
-    // in GNU ld and lld's MinGW driver.
     let optional_start = command_directives.len();
     let imported_directives = whole_directives.len();
     let optional: Vec<&[u8]> = pe_args
@@ -555,11 +547,9 @@ pub fn load<'link>(
     for name in inputs::optional_includes(&optional, &pe_args.include_glob, &datas)? {
         whole_directives.push([b"/include:".as_slice(), name.as_slice()].concat());
     }
-    // `--require-defined` is lld's MinGW `/include`: undefined is an error.
     for name in require_defined {
         command_directives.push(format!("/include:{name}"));
     }
-    // `--defsym name=other` resolves `name` to `other`.
     for (name, target) in defsym_aliases {
         command_directives.push(format!("/alternatename:{name}={target}"));
     }
@@ -627,8 +617,6 @@ pub fn load<'link>(
     if let Some(definition) = &mut module_definition {
         explicit_exports.append(&mut definition.exports);
     }
-    // Default-library discovery can revisit extraction. Thin members are real
-    // inputs: stage each path once and retain the same bytes for every round.
     for import in &mut whole_imports {
         import.member.0 = paths
             .iter()
@@ -837,6 +825,7 @@ pub fn load<'link>(
                         ..pe_args.stdcall
                     },
                     filter: bald_pe_auto_export::filter::AutoExportFilter {
+                        raw_symbols: None,
                         lld: pe_args.lld_link || request.ld_lld,
                         eager_members: Some(&eager_exports),
                         symbols: &pe_args.excluded_symbols,
@@ -907,6 +896,16 @@ pub fn load<'link>(
         } else {
             None
         };
+    let auto_export_exclusions =
+        if (dll || pe_args.export_all_symbols) && (pe_args.lld_link || request.ld_lld) {
+            extraction_cache
+                .names
+                .iter()
+                .filter_map(|(_, name)| name.strip_prefix(b"__imp_").map(<[u8]>::to_vec))
+                .collect()
+        } else {
+            Default::default()
+        };
     drop(extraction_cache);
     let lto_emitted = lto.take_emitted();
     let mut comdats = lto.take_comdats();
@@ -960,6 +959,7 @@ pub fn load<'link>(
             module_definition,
             explicit_exports,
             auto_import_names: auto_imports.names,
+            auto_export_exclusions,
             subsystem,
             settings,
             warnings,

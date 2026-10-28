@@ -128,8 +128,11 @@ pub fn plan(
                     && (probe
                         || symbol.comdat < 0
                         || !native.contains(file.groups[symbol.comdat as usize].name.as_ref()));
-                let redefined = probe || collision || interposable.contains(symbol.name.as_ref());
-                let final_definition = !redefined && winner.is_some();
+                let redefined = probe;
+                let final_definition = !probe
+                    && !collision
+                    && !interposable.contains(symbol.name.as_ref())
+                    && winner.is_some();
                 u8::from(prevailing)
                     | (u8::from(visible) << 1)
                     | (u8::from(final_definition) << 2)

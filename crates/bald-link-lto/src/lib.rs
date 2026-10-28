@@ -92,11 +92,10 @@ fn select_archive_ir<'link>(
     storage: &'link LinkStorage,
     raw: Vec<RawInput<'link>>,
     roots: bald_resolve_extract::Roots<'_>,
+    index_options: &[String],
     trace: &[String],
     trace_output: Option<&mut bald_elf_reports::symbol_trace::Deferred>,
 ) -> Result<(Vec<RawInput<'link>>, Option<ArchiveSelection>)> {
-    // Native archives also need selection: an unselected member must not
-    // preempt an eager IR definition during the plugin's resolution handshake.
     if !raw.iter().any(|unit| matches!(unit, RawInput::Lto(_)))
         || !raw.iter().any(|unit| {
             matches!(unit, RawInput::Member(_)) || matches!(unit, RawInput::Lto(lto) if lto.lazy)
@@ -143,6 +142,10 @@ fn select_archive_ir<'link>(
             kept.push(unit);
             kept_selection.live.push(live);
             kept_selection.extracted.push(extracted);
+        } else if bald_lto_index::skipped::enabled(index_options)
+            && let RawInput::Lto(unit) = unit
+        {
+            bald_lto_index::skipped::emit(unit.name, index_options)?;
         }
     }
     Ok((kept, Some(kept_selection)))
@@ -203,7 +206,6 @@ fn integrate_generated<'link>(
         };
     kept.splice(generated_at..generated_at, generated);
     input_context.forget_dependencies(&objects);
-    // Plugin pass-through libraries cannot contribute to relocatable output.
     if !libraries.is_empty() && !output_kind.is_relocatable() {
         let mut library_dirs = library_options.directories.to_vec();
         library_dirs.extend(extra_paths);
@@ -214,8 +216,6 @@ fn integrate_generated<'link>(
                 kind: InputKind::Lib(library.trim_start_matches("-l").to_string()),
                 direct: false,
                 script_applied: false,
-                // GNU ld's own copy of a library already on the line
-                // keeps its --as-needed; one never needed adds no DT_NEEDED.
                 as_needed: true,
                 copy_needed: false,
                 whole_archive: false,
@@ -315,7 +315,6 @@ fn claim_inputs<'link: 'names, 'names>(
     for name in (symbol_options.script.iter()).flat_map(|script| script.symbol_refs()) {
         native.references.insert(name);
     }
-    // Explicit linker definitions preempt IR in both GNU ld and ld.lld.
     {
         native.redefined.extend(
             symbol_options
@@ -505,15 +504,45 @@ pub fn run<'link: 'options, 'options>(
     raw: Vec<RawInput<'link>>,
     options: RunOptions<'options>,
 ) -> Result<RunOutput<'link>> {
-    // Ordinary reachability selects lazy IR before codegen, excluding unused
-    // constructors and competing definitions. Reconstruct opaque LLVM summaries
-    // first; regular members remain available for codegen-introduced references.
     let storage = input_context.storage();
     let mut raw = raw;
     let mut plugins = Vec::new();
+    let mut plugin_wrap = options.symbols.wrap.to_vec();
+    if options.symbols.extraction.ld_lld {
+        plugin_wrap.extend(options.symbols.defsyms.iter().map(|(name, _)| name.clone()));
+        plugin_wrap.extend(
+            options
+                .symbols
+                .defsym_aliases
+                .iter()
+                .map(|(name, _)| name.clone()),
+        );
+        if let Some(script) = options.symbols.script {
+            plugin_wrap.extend(
+                script
+                    .symbols()
+                    .into_iter()
+                    .map(|(name, _, _)| String::from_utf8_lossy(name).into_owned()),
+            );
+        }
+        for unit in &raw {
+            if let RawInput::Object(object) = unit {
+                plugin_wrap.extend(
+                    object.symbols[object.first_global..]
+                        .iter()
+                        .filter(|symbol| symbol.is_abs())
+                        .map(|symbol| {
+                            String::from_utf8_lossy(object.sym_name(symbol)).into_owned()
+                        }),
+                );
+            }
+        }
+        plugin_wrap.sort_unstable();
+        plugin_wrap.dedup();
+    }
     let opaque = needs_summary_reconstruction(&raw);
     let reconstructed = if opaque {
-        plugins = load_plugins(input_context, &raw, options.plugin, options.symbols.wrap)?;
+        plugins = load_plugins(input_context, &raw, options.plugin, &plugin_wrap)?;
         Some(summaries::claim(
             storage,
             &mut raw,
@@ -553,6 +582,7 @@ pub fn run<'link: 'options, 'options>(
         storage,
         raw,
         options.symbols.extraction,
+        options.plugin.arguments,
         options.symbols.trace_symbols,
         opaque.then_some(&mut trace),
     )?;
@@ -560,7 +590,6 @@ pub fn run<'link: 'options, 'options>(
         .as_ref()
         .map(|selection| selection.live.as_slice());
     (options.check_targets)(&raw, archive_live)?;
-    // Expansion already classified IR; inspect variants without rescanning bytes.
     let lto_count = raw.iter().filter(|u| matches!(u, RawInput::Lto(_))).count();
     if lto_count == 0 {
         for setup in &mut plugins {
@@ -569,7 +598,7 @@ pub fn run<'link: 'options, 'options>(
         return Ok(RunOutput::unchanged(raw, trace));
     }
     if reconstructed.is_none() {
-        plugins = load_plugins(input_context, &raw, options.plugin, options.symbols.wrap)?;
+        plugins = load_plugins(input_context, &raw, options.plugin, &plugin_wrap)?;
     }
     if plugins.is_empty() {
         return Ok(RunOutput::unchanged(raw, trace));
@@ -621,8 +650,6 @@ pub fn run<'link: 'options, 'options>(
         reconstructed,
     )?;
     if claimed.is_empty() {
-        // Fat LTO objects the plugin declined, or a false positive: nothing
-        // to do. (The plugin is dropped; its onload state is torn down.)
         for setup in &mut plugins {
             setup.plugin.cleanup()?;
         }
@@ -630,9 +657,6 @@ pub fn run<'link: 'options, 'options>(
     }
 
     if plugins.len() > 1 {
-        // Another plugin's IR becomes native code before this link resolves.
-        // Keep cross-plugin definitions visible without penalizing ordinary
-        // one-plugin links or blocking their internalization.
         let definitions: FxHashMap<&[u8], usize> = claimed
             .iter()
             .flat_map(|file| {
@@ -670,7 +694,6 @@ pub fn run<'link: 'options, 'options>(
             dynamic_list: options.symbols.dynamic_list,
         },
     )?;
-    // GNU inserts at the first IR position, preserving constructor/definition order.
     let generated_at =
         kept_positions.partition_point(|&position| position < claimed[0].position.index);
     let mut generated = GeneratedInputs {
@@ -727,8 +750,6 @@ pub fn run<'link: 'options, 'options>(
         generated,
         options.plugin.kind,
         options.libraries,
-        // GCC ignores get_wrap_symbols and may already have inlined the
-        // wrapped function, so only LLVM's output is redirected.
         (
             options.symbols.wrap,
             &if options.symbols.extraction.ld_lld {
@@ -753,7 +774,6 @@ pub fn run<'link: 'options, 'options>(
         },
     )?;
     bald_lto_symbols::apply_visibility(storage, &mut out, &resolutions.visibility)?;
-    // Map all generated objects before removing extracted GCC archive members.
     drop(temporary_directory);
     Ok(RunOutput {
         trace,

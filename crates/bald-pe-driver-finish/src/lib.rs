@@ -77,6 +77,7 @@ pub fn finish<'link>(
         module_definition,
         explicit_exports,
         auto_import_names,
+        auto_export_exclusions,
         subsystem: inferred_subsystem,
         settings,
         warnings: load_warnings,
@@ -458,6 +459,7 @@ pub fn finish<'link>(
         excluded_bytes: module_definition
             .as_ref()
             .map_or_else(Vec::new, |definition| definition.excluded_symbols.clone()),
+        excluded_raw_symbols: auto_export_exclusions,
         excluded_libraries: pe_args.excluded_libraries.clone(),
         excluded_modules: pe_args.excluded_modules.clone(),
         version_script: request.version_script.cloned(),

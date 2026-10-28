@@ -142,6 +142,7 @@ fn link_output<'a>(
                         .iter()
                         .all(|o| o.directive_values(b"export").next().is_none())),
             filter: bald_pe_auto_export::filter::AutoExportFilter {
+                raw_symbols: Some(&opts.excluded_raw_symbols),
                 lld: !opts.gnu_ld,
                 eager_members: Some(&opts.auto_export_eager_members),
                 symbols: &opts.excluded_symbols,

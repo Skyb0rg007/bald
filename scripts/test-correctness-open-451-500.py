@@ -67,16 +67,22 @@ class Cases(unittest.TestCase):
             raise AssertionError(f'unmapped RVA {rva:x}')
         export_rva = struct.unpack_from('<I', data, directory)[0]
         export_name = b''
+        exports = []
         if export_rva:
             name_rva = struct.unpack_from('<I', at_rva(export_rva), 12)[0]
             export_name = at_rva(name_rva).split(b'\0', 1)[0]
+            count = struct.unpack_from('<I', at_rva(export_rva), 24)[0]
+            names_rva = struct.unpack_from('<I', at_rva(export_rva), 32)[0]
+            for i in range(count):
+                name_rva = struct.unpack_from('<I', at_rva(names_rva), i * 4)[0]
+                exports.append(at_rva(name_rva).split(b'\0', 1)[0])
         return {'entry': struct.unpack_from('<I', data, optional + 16)[0],
                 'base': struct.unpack_from('<Q' if is64 else '<I', data, optional + (24 if is64 else 28))[0],
                 'subsystem': struct.unpack_from('<H', data, optional + 68)[0],
                 'dll_chars': struct.unpack_from('<H', data, optional + 70)[0],
                 'chars': struct.unpack_from('<H', data, pe + 22)[0],
                 'debug': struct.unpack_from('<II', data, directory + 6 * 8),
-                'export_name': export_name, 'sections': sections}
+                'export_name': export_name, 'exports': exports, 'sections': sections}
 
     def test_f485_missing_pe_entry_is_an_error_in_exe_and_dll(self):
         obj = self.assemble('entry', '.text\n.globl other\nother: ret\n', 'x86_64-w64-mingw32')
@@ -323,6 +329,25 @@ class Cases(unittest.TestCase):
             script.write_text(f'V {{ global: extern "C++" {{ {pattern}; }}; local: *; }};')
             for flavor in ['ld', 'ld.lld']:
                 self.link('elf', [obj], ['-shared', '--version-script=' + str(script)], flavor=flavor, success=False)
+
+    def test_f487_mingw_lld_has_a_separate_option_table(self):
+        obj = self.assemble('entry', '.text\n.globl mainCRTStartup\nmainCRTStartup: ret\n', 'x86_64-w64-mingw32')
+        refused = ['--defsym=x=0', '--disable-large-address-aware', '-M', '--print-map', '--allow-shlib-undefined', '--no-isolation', '--no-bind', '--forceinteg', '--wdmdriver', '--exclude-libs=ALL', '--trace', '--trace-symbol=x', '--Bshareable', '--color-diagnostics=never', '--no-color-diagnostics', '--time-trace', '--add-stdcall-alias', '--plugin-opt=foo']
+        for flag in refused:
+            for reference in [False, True]:
+                self.link('pe', [obj], ['-m', 'i386pep', flag], reference=reference, success=False)
+        for flag in ['--no-dynamicbase', '--end-group', '--start-group', '--full-shutdown']:
+            for reference in [False, True]:
+                self.link('pe', [obj], ['-m', 'i386pep', flag], reference=reference)
+
+    def test_f489_lazy_import_pointer_excludes_auto_export(self):
+        obj = self.assemble('library', '.text\n.globl DllMainCRTStartup,foo\nDllMainCRTStartup:\nfoo: ret\n', 'x86_64-w64-mingw32')
+        imported = self.assemble('imported', '.data\n.globl __imp_foo\n__imp_foo: .quad 0\n', 'x86_64-w64-mingw32')
+        archive = self.root / 'imports.a'
+        self.run_tool(['llvm-ar', 'rcs', archive, imported])
+        for reference in [False, True]:
+            output = self.link('pe', [obj, archive], ['-m', 'i386pep', '--shared', '--export-all-symbols'], reference=reference)
+            self.assertNotIn(b'foo', self.pe(output)['exports'])
 
 
 if __name__ == '__main__':
