@@ -254,7 +254,7 @@ def main():
         'elf-objects': ('bald-elf', ['--no-fork', '--threads=1', '--stats', '-e', '_start', *objects['elf']]),
         'elf-script': ('bald-elf', ['--no-fork', '--threads=1', '--stats', '-e', '_start', '-T', script, *objects['elf']]),
         'elf-positional-search': ('bald-elf', ['--no-fork', '--threads=1', '--stats', '-e', '_start', *objects['elf'], *positional]),
-        'macho-objects': ('bald-macho', ['--no-fork', '--threads=1', '--stats', '-arch', 'x86_64', '-dylib', '-install_name', '/bench', '-platform_version', 'macos', '11', '11', '-no_uuid', *objects['macho']]),
+        'macho-objects': ('bald-macho', ['--no-fork', '--threads=1', '--stats', '-arch', 'x86_64', '-dylib', '-install_name', '/out', '-platform_version', 'macos', '11', '11', '-no_uuid', *objects['macho']]),
         'pe-objects': ('bald-pe', ['--no-fork', '--threads=1', '--stats', '-m', 'i386pep', '-e', 'entry', '--subsystem', 'console', *objects['pe']]),
         'wasm-objects': ('bald-wasm', ['--threads=1', '--stats', '--no-entry', '--export=entry', *objects['wasm']]),
     }
@@ -297,6 +297,7 @@ def main():
                    'Timing and instruction runs use distinct output basenames/caches; each compares bytes across arms.',
                    'ELF64/x86-64 GNU_STACK p_align0/16 is normalized for intentional F359; raw per-arm hashes retained.',
                    'The full GNU default __bss_start/_edata/_end triple is removed only for verified BSS-free static outputs: exact global/default/NOTYPE/zero-size image-end definitions, unshared name bytes, no symbol-index consumers; all other payloads and flags remain byte compared.',
+                   'Mach-O install-name leaf out matches the output basename, pinning old/new F1084 code-signature identity while retaining full-byte comparison and signing.',
                    'ELF null controls request four spare program headers in both arms, matching the new incremental default while preserving equal output policy.'],
         'environment': {key: environment.get(key) for key in ['BALD_CACHE', 'LD_PRELOAD', 'MALLOC_CONF', 'LANG', 'LC_ALL', 'TZ']},
         'binaries': {}, 'input_sha256': {}, 'cells': [], 'schedule': [],
