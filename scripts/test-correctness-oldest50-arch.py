@@ -50,6 +50,33 @@ class Architecture(Audit):
                    'link':'.symtab','info':'.eh_frame','data':b'' if kind=='none' else relocation}]
         return elf_object(self.root/(name+'.o'),sections,symbols,bits=bits,machine=machine,flags=0x43 if machine==258 else 0)
 
+    def test_f529_eh_header_deduplicates_stably_and_gnu_rejects_overlap(self):
+        for duplicate in [False,True]:
+            cie=struct.pack('<II',16,0)+b'\1zR\0\1\x78\x10\1\x1b'+bytes(3)
+            first=struct.pack('<IIii',16,24,0,1)+bytes([0,0x0e,8,0])
+            second=struct.pack('<IIii',16,44,0,1)+bytes([0,0x0e,16,0])
+            relocs=struct.pack('<QQq',28,(1<<32)|2,0)+struct.pack('<QQq',48,(1<<32)|2,0 if duplicate else 1)
+            obj=elf_object(self.root/'duplicates.o',[
+                {'name':'.text','type':1,'flags':6,'data':b'\xc3'*8},
+                {'name':'.eh_frame','type':1,'flags':2,'align':4,'data':cie+first+second+bytes(4)},
+                {'name':'.rela.eh_frame','type':4,'link':'.symtab','info':'.eh_frame','align':8,'entsize':24,'data':relocs}],
+                [{'name':'_start','type':2,'section':'.text'}])
+            for flavor in ['bald','ld.lld']:
+                for reference in [False,True]:
+                    result,path=self.link(flavor,[obj],['--eh-frame-hdr'],reference=reference)
+                    if duplicate and flavor=='bald':
+                        self.assertNotEqual(result.returncode,0,result.stderr)
+                        self.assertIn(b'overlap',result.stderr.lower())
+                        continue
+                    self.assertEqual(result.returncode,0,result.stderr)
+                    image=elf(path);h,data=image['sections']['.eh_frame_hdr'];eh,records=image['sections']['.eh_frame']
+                    count=struct.unpack_from('<I',data,8)[0]
+                    self.assertEqual((count,len(data)),(1,20) if duplicate else (2,28))
+                    self.assertEqual(self.frame_records(path),2)
+                    # The first input FDE remains the header's representative.
+                    address=h[3]+struct.unpack_from('<i',data,16)[0]
+                    self.assertEqual(address,eh[3]+struct.unpack_from('<I',records)[0]+4)
+
     def test_f528_fdes_need_a_live_resolved_section_and_null_symbols_are_dead(self):
         for kind in ['valid','weak','absolute','none','cross-file']:
             obj=self.fde_object('frames-'+kind,kind)
