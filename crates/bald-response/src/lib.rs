@@ -125,7 +125,9 @@ impl Arguments {
             Ok(data) if !data.is_empty() => {
                 if let Some(before) = before {
                     before(
-                        data.split(|&b| b == 0)
+                        data.strip_suffix(&[0])
+                            .unwrap_or(&data)
+                            .split(|&b| b == 0)
                             .nth(1)
                             .and_then(|arg| std::str::from_utf8(arg).ok()),
                     )?;
