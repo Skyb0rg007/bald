@@ -243,10 +243,6 @@ pub fn merge(
     } else {
         None
     };
-    // Removed only when the authenticated-relocation implementation is integrated.
-    if pauth_core.is_some() {
-        bail!("AArch64 PAuth ABI relocation implementation is not integrated");
-    }
     for (index, (_, properties)) in just_symbols.iter().enumerate() {
         let fi = std::num::NonZeroU32::new(u32::try_from(files.len() + index + 1)?)
             .expect("one more than an index");

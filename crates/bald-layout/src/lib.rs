@@ -121,9 +121,8 @@ where
 /// size shifts. Pass 1 sizes it 0; later passes lay out again until the
 /// encoding fits. Aligned sections absorb the shift unevenly, so the count can
 /// change and even oscillate: as in lld, the section only grows and the writer
-/// pads it with no-op bitmap words. The size hint is explicit pass state, so
-/// the shared `LayoutInputs` stays immutable and independent layout
-/// computations cannot interfere. Without RELR it is one `compute_inner` call.
+/// pads it with no-op bitmap words. Explicit hints isolate independent layouts.
+/// Without RELR this is one `compute_inner` call.
 pub fn compute<'link>(
     diagnostics: &Diagnostics,
     cache: CacheRecorder<'link>,
@@ -870,6 +869,7 @@ fn prepare<'link>(
                 &bin.placements,
                 dynamic_options,
                 hints.relr,
+                hints.auth_relr,
                 shape_pre,
                 deletions,
             )

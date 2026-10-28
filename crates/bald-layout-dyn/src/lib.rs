@@ -201,6 +201,7 @@ pub fn build_dynamic_shape(
     placements: &[&mut [Placement]],
     opts: DynamicOptions<'_>,
     relr_size_hint: u64,
+    auth_hints: bald_aarch64_auth_relr::Hints,
     pre: Option<ScanPre>,
     deletions: &Deletions,
 ) -> Result<DynShape> {
@@ -435,7 +436,7 @@ pub fn build_dynamic_shape(
             .is_some_and(|metadata| !metadata.plt_syms.is_empty()),
         opts.output.arch,
     );
-    let dyn_info = dynamic.into_metadata().map(|metadata| {
+    let mut dyn_info = dynamic.into_metadata().map(|metadata| {
         configure_dynamic_sections(
             metadata,
             outsecs,
@@ -456,6 +457,16 @@ pub fn build_dynamic_shape(
             opts.output,
         )
     });
+    if let Some(info) = dyn_info.as_mut() {
+        bald_pauth_relr::configure(
+            outsecs,
+            info,
+            opts.script,
+            opts.pack_relative_relocs
+                && (auth_data_sites.is_some() || !got.authenticated().is_empty()),
+            auth_hints,
+        )?;
+    }
     let ifunc_sections = configure_ifunc_sections(
         outsecs,
         &iplt,

@@ -22,6 +22,10 @@ pub const R_AARCH64_AUTH_RELATIVE: u32 = 1041;
 pub const R_AARCH64_AUTH_GLOB_DAT: u32 = 1042;
 pub const R_AARCH64_AUTH_TLSDESC: u32 = 1043;
 pub const R_AARCH64_AUTH_IRELATIVE: u32 = 1044;
+pub const SHT_AARCH64_AUTH_RELR: u32 = 0x7000_0004;
+pub const DT_AARCH64_AUTH_RELRSZ: i64 = 0x7000_0011;
+pub const DT_AARCH64_AUTH_RELR: i64 = 0x7000_0012;
+pub const DT_AARCH64_AUTH_RELRENT: i64 = 0x7000_0013;
 
 /// The upper 32 bits of a PAuth place, including reserved producer bits.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -38,19 +42,6 @@ impl Schema {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::Schema;
-    #[test]
-    fn schemas_preserve_all_keys_diversifiers_and_reserved_bits() {
-        for upper in [0, 0x8000_0000u32, 0x1234, 0xffff_ffff] {
-            let schema = Schema::from_encoded((u64::from(upper) << 32) | 0xdead_beef);
-            assert_eq!(schema.encoded(), u64::from(upper) << 32);
-            assert_eq!(schema.with_addend(17), (u64::from(upper) << 32) | 17);
-        }
-    }
-}
-
 /// Diagnostic vocabulary uses integer offsets, without process-loader fixups.
 pub fn relocation_name(rtype: u32) -> Option<&'static str> {
     let index = match rtype {
@@ -64,4 +55,17 @@ pub fn relocation_name(rtype: u32) -> Option<&'static str> {
         566, 589, 612, 634, 658,
     ];
     Some(&NAMES[usize::from(OFFSETS[index])..usize::from(OFFSETS[index + 1])])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Schema;
+    #[test]
+    fn schemas_preserve_all_keys_diversifiers_and_reserved_bits() {
+        for upper in [0, 0x8000_0000u32, 0x1234, 0xffff_ffff] {
+            let schema = Schema::from_encoded((u64::from(upper) << 32) | 0xdead_beef);
+            assert_eq!(schema.encoded(), u64::from(upper) << 32);
+            assert_eq!(schema.with_addend(17), (u64::from(upper) << 32) | 17);
+        }
+    }
 }

@@ -59,6 +59,7 @@ impl RelocationLayout<'_, '_> {
 
 #[derive(Clone, Copy)]
 pub struct RelocationInfo<'a> {
+    pub auth_relr: bool,
     pub rela_dyn_sec: Option<OutputSectionId>,
     pub relr_dyn_sec: Option<OutputSectionId>,
     pub rela_plt_sec: Option<OutputSectionId>,
@@ -143,6 +144,12 @@ pub fn write_dynamic<'link>(
         got_addr: layout.got_addr,
     };
     bald_aarch64_pauth_got::write_dynamic(resolution, auth, dynamic.dynsym_map, false, |r| {
+        if dynamic.auth_relr
+            && r.rtype() == bald_aarch64_pauth::R_AARCH64_AUTH_RELATIVE
+            && bald_aarch64_auth_relr::packable(r.r_offset, r.r_addend as u64)
+        {
+            return Ok(());
+        }
         layout.put(out, &mut symbolic_offset, r)
     })?;
     let (symbolic, irelative, tp_words) = if layout.pie {
@@ -192,6 +199,18 @@ pub fn write_dynamic<'link>(
         };
         layout.put(out, &mut symbolic_offset, relocation)?;
     }
+    if let Some(sites) = layout.auth_data_sites {
+        write_auth_data(
+            out,
+            files,
+            resolution,
+            layout,
+            dynamic,
+            sites,
+            &mut symbolic_offset,
+            false,
+        )?;
+    }
     for (address, value) in irelative {
         let relocation = Rela {
             r_offset: address,
@@ -213,6 +232,7 @@ pub fn write_dynamic<'link>(
             dynamic,
             sites,
             &mut symbolic_offset,
+            true,
         )?;
     }
     Ok(())
@@ -927,6 +947,10 @@ pub fn write_relr(
 
 /// Authentication records are outside the ordinary RELACOUNT prefix.
 #[cold]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "cold authentication phase uses the shared relocation view"
+)]
 fn write_auth_data<'link>(
     out: &mut [u8],
     files: &[FileRef<'link>],
@@ -935,6 +959,7 @@ fn write_auth_data<'link>(
     dynamic: RelocationInfo<'_>,
     sites: &bald_layout_types::AuthDataSites,
     offset: &mut usize,
+    ifuncs: bool,
 ) -> Result<()> {
     bald_pauth_data::View {
         binding: bald_pauth_data::Binding {
@@ -950,6 +975,11 @@ fn write_auth_data<'link>(
         deletions: layout.deletions,
     }
     .visit(sites, |record| {
+        if matches!(record.kind, bald_pauth_data::Kind::Ifunc(_)) != ifuncs
+            || dynamic.auth_relr && record.packable()
+        {
+            return Ok(());
+        }
         if let Some(relocation) = record.relocation(dynamic.dynsym_map)? {
             layout.put(out, offset, relocation)?;
         }

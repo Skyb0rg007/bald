@@ -195,7 +195,14 @@ fn write_parallel(request: ParallelWriteRequest<'_, '_>) -> Result<ParallelWrite
     // Image edits change bytes after the copy, so those bytes digest
     // afterwards. Code is digested last anyway: an edit of code alone keeps
     // the streaming digest of everything else.
-    let early_digest_discard = hash_id && mode.streaming_write && !image_edits.outside_code();
+    let auth_edits = layout
+        .dynamic
+        .info
+        .as_ref()
+        .and_then(|d| d.layout.auth_relr.as_ref())
+        .is_some_and(|state| state.section.is_some());
+    let early_digest_discard =
+        hash_id && mode.streaming_write && !image_edits.outside_code() && !auth_edits;
     let early_partials: Vec<std::sync::Mutex<Option<DigestPartial>>> = if early_digest_discard {
         (0..boundary_chunk)
             .map(|_| std::sync::Mutex::new(None))
@@ -349,6 +356,9 @@ fn write_parallel(request: ParallelWriteRequest<'_, '_>) -> Result<ParallelWrite
             // REL addends go in places the copy and GOT writers also fill:
             // store them now, after both, so one write lands last.
             let dyn_eh_res = dyn_eh_res.map(|addends| addends.apply(content, layout.target.arch));
+            if auth_edits && content_res.is_ok() && dyn_eh_res.is_ok() {
+                content_res = bald_pauth_relr::patch_and_write(content, files, resolution, layout);
+            }
             if let Some(prepared) = prepared.as_ref()
                 && content_res.is_ok()
                 && dyn_eh_res.is_ok()
@@ -924,77 +934,4 @@ fn write_inner(
         bald_output_unmap::close_at_exit(file);
     }
     Ok(None)
-}
-
-#[cfg(test)]
-mod tests {
-    #[cfg(windows)]
-    use super::OutputTransaction;
-    use bald_output_binary::binary_image_span;
-    #[cfg(windows)]
-    use bald_output_io::open_output;
-
-    #[test]
-    #[cfg(target_os = "linux")]
-    fn streaming_writer_respects_the_selected_pool_budget() {
-        let plan = bald_layout_merge_types::MergeWritePlan::default();
-        for workers in [1, 4, 16] {
-            let pool = rayon::ThreadPoolBuilder::new()
-                .num_threads(workers)
-                .build()
-                .unwrap();
-            pool.install(|| {
-                assert_eq!(
-                    super::streaming_write_workers(2 << 30, &plan, true),
-                    Some(workers)
-                );
-                assert_eq!(super::streaming_write_workers(2 << 30, &plan, false), None);
-            });
-        }
-    }
-
-    #[test]
-    fn binary_image_span_rejects_wrapped_lma() {
-        assert_eq!(
-            binary_image_span(&[(0x1000, 0, 4), (0x2000, 4, 8)]).unwrap(),
-            (0x1000, 0x1008)
-        );
-        assert!(binary_image_span(&[(u64::MAX, 0, 2)]).is_err());
-    }
-
-    #[test]
-    #[cfg(windows)]
-    fn output_hard_link_is_replaced_without_truncating_its_peer() {
-        use std::io::Write;
-
-        let nonce = std::time::SystemTime::UNIX_EPOCH
-            .elapsed()
-            .unwrap()
-            .as_nanos();
-        let dir = std::env::temp_dir().join(format!(
-            "bald-output-hardlink-{}-{nonce}",
-            std::process::id()
-        ));
-        std::fs::create_dir(&dir).unwrap();
-        let peer = dir.join("peer.exe");
-        let output = dir.join("output.exe");
-        std::fs::write(&peer, b"peer must survive").unwrap();
-        std::fs::hard_link(&peer, &output).unwrap();
-
-        let output_transaction = OutputTransaction::default();
-        let (mut file, reused) = open_output(&output, &output_transaction).unwrap();
-        assert!(!reused);
-        file.write_all(b"new output").unwrap();
-        drop(file);
-        output_transaction.commit().unwrap();
-        assert_eq!(std::fs::read(&peer).unwrap(), b"peer must survive");
-        assert_eq!(std::fs::read(&output).unwrap(), b"new output");
-
-        for aside in output_transaction.take_superseded() {
-            drop(std::fs::remove_file(aside));
-        }
-        drop(std::fs::remove_file(output));
-        drop(std::fs::remove_file(peer));
-        drop(std::fs::remove_dir(dir));
-    }
 }

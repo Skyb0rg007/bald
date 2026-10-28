@@ -27,6 +27,7 @@ pub struct TableSections {
     pub preinit_array: Option<OutputSectionId>,
     pub rela_dyn: Option<OutputSectionId>,
     pub relr_dyn: Option<OutputSectionId>,
+    pub auth_relr_dyn: Option<OutputSectionId>,
     pub rela_plt: Option<OutputSectionId>,
     pub got_plt: Option<OutputSectionId>,
     /// The PLT code, for ppc64's DT_PPC64_GLINK.
@@ -255,6 +256,19 @@ pub fn write(
         push(&mut entries, tag, section(relr_dyn_sec).addr);
         push(&mut entries, size_tag, section(relr_dyn_sec).size);
         push(&mut entries, entry_tag, arch.word_size());
+    }
+    if let Some(id) = layout.sections.auth_relr_dyn {
+        push(
+            &mut entries,
+            bald_aarch64_pauth::DT_AARCH64_AUTH_RELR,
+            section(id).addr,
+        );
+        push(
+            &mut entries,
+            bald_aarch64_pauth::DT_AARCH64_AUTH_RELRSZ,
+            section(id).size,
+        );
+        push(&mut entries, bald_aarch64_pauth::DT_AARCH64_AUTH_RELRENT, 8);
     }
     if let (Some(rela_plt_sec), Some(got_plt_sec)) =
         (layout.sections.rela_plt, layout.sections.got_plt)

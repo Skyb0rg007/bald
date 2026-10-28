@@ -19,6 +19,7 @@ pub struct SizeHints {
     pub relr: u64,
     /// `.eh_frame_hdr` holds 8-byte (sdata8) pointers.
     pub wide_eh_frame_hdr: bool,
+    pub auth_relr: bald_aarch64_auth_relr::Hints,
 }
 
 impl SizeHints {
@@ -26,6 +27,10 @@ impl SizeHints {
     pub const NONE: Self = Self {
         relr: 0,
         wide_eh_frame_hdr: false,
+        auth_relr: bald_aarch64_auth_relr::Hints {
+            bytes: 0,
+            packed: 0,
+        },
     };
 }
 
@@ -43,6 +48,26 @@ pub fn settle<'link>(
 ) -> Result<Layout<'link>> {
     let mut hints = SizeHints::NONE;
     for _ in 0..PASSES {
+        let auth = bald_pauth_relr::plan(files, resolution, &layout)?;
+        let auth_fits = if let Some(plan) = &auth {
+            let state = layout
+                .dynamic
+                .info
+                .as_ref()
+                .unwrap()
+                .layout
+                .auth_relr
+                .as_ref()
+                .unwrap();
+            let available = state
+                .section
+                .map_or(0, |id| layout.sections.outsecs[id].size);
+            hints.auth_relr.bytes = available.max(plan.words.len() as u64 * 8);
+            hints.auth_relr.packed = plan.packed;
+            plan.packed == state.packed && plan.words.len() as u64 * 8 <= available
+        } else {
+            true
+        };
         let mut relr_fits = true;
         let words = match relr {
             Some(relr) => {
@@ -57,7 +82,7 @@ pub fn settle<'link>(
         };
         // Once wide, a table stays wide: the loop cannot oscillate.
         let wide = hints.wide_eh_frame_hdr || wide_eh_frame_hdr(files, &layout)?;
-        if relr_fits && wide == hints.wide_eh_frame_hdr {
+        if relr_fits && auth_fits && wide == hints.wide_eh_frame_hdr {
             // Only the settled image's ASSERTs count.
             if let Some(message) = &layout.script.assertion_failure {
                 return Err(bald_error::message_bytes(
@@ -68,6 +93,18 @@ pub fn settle<'link>(
                 .into_anyhow());
             }
             layout.relocations.relr = words;
+            if let Some(plan) = auth {
+                layout
+                    .dynamic
+                    .info
+                    .as_mut()
+                    .unwrap()
+                    .layout
+                    .auth_relr
+                    .as_mut()
+                    .unwrap()
+                    .words = Some(plan.words);
+            }
             return Ok(layout);
         }
         hints.wide_eh_frame_hdr = wide;

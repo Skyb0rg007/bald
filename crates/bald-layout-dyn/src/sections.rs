@@ -1,12 +1,12 @@
 use crate::{DynamicOutputOptions, relocations::DynamicRelocCounts};
 use bald_elf_types::{
     Arch, DF_TEXTREL, SHF_ALLOC, SHF_WRITE, SHT_ANDROID_RELR, SHT_DYNAMIC, SHT_DYNSYM,
-    SHT_GNU_HASH, SHT_GNU_VERDEF, SHT_GNU_VERNEED, SHT_GNU_VERSYM, SHT_HASH, SHT_PROGBITS, SHT_REL,
-    SHT_RELA, SHT_RELR, SHT_STRTAB,
+    SHT_GNU_HASH, SHT_GNU_VERDEF, SHT_GNU_VERNEED, SHT_GNU_VERSYM, SHT_HASH, SHT_REL, SHT_RELA,
+    SHT_RELR, SHT_STRTAB,
 };
 use bald_got_types::{GotTable, GotTarget};
 use bald_layout_dyn_got::IfuncRouting;
-use bald_layout_dyn_init::{configure_dynamic_flags, configure_init_fini};
+use bald_layout_dyn_init::{configure_dynamic_flags, configure_init_fini, configure_interpreter};
 use bald_layout_dyn_plt::{PltLayout, PltProtection, configure_plt_relocations};
 use bald_layout_merge_types::OutputSectionId;
 use bald_layout_placement::sym_size;
@@ -236,26 +236,11 @@ pub(super) fn configure_dynamic_sections(
             gnu_version_d_sec: versions.definitions,
             dyn_count,
             memtag: opts.memtag,
+            auth_relr: None,
         },
     };
     bald_layout_dynamic_discard::apply(plan.script, &mut outsecs.secs, &mut info.layout);
     info
-}
-
-fn configure_interpreter(
-    outsecs: &mut OutSecs,
-    has_dsos: bool,
-    shared: bool,
-    interp: &str,
-) -> Option<OutputSectionId> {
-    if !shared && has_dsos && !interp.is_empty() {
-        let section = outsecs.get_sec(b".interp", SHF_ALLOC, SHT_PROGBITS);
-        outsecs.secs[section].size = interp.len() as u64 + 1;
-        outsecs.secs[section].set_generated_alignment(1);
-        Some(section)
-    } else {
-        None
-    }
 }
 
 fn configure_symbol_tables(

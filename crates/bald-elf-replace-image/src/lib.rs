@@ -189,7 +189,10 @@ impl<'a> Image<'a> {
             .and_then(|s| self.elf.bytes(usize::try_from(s.link).ok()?))
             .unwrap_or_default();
         let mut found: FxHashMap<Vec<u8>, Option<u64>> = FxHashMap::default();
-        for symbol in symbols.iter().filter(|s| s.kind() == bald_elf_types::STT_TLS) {
+        for symbol in symbols
+            .iter()
+            .filter(|s| s.kind() == bald_elf_types::STT_TLS)
+        {
             if let Some(name) = string(strings, symbol.name).filter(|n| names.contains(n)) {
                 found
                     .entry(name.to_vec())

@@ -6,6 +6,8 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-pauth-relr = { path = "../bald-pauth-relr" }
+bald-aarch64-auth-relr = { path = "../bald-aarch64-auth-relr" }
 anyhow.workspace = true
 bald-eh-frame = { path = "../bald-eh-frame" }
 bald-elf-types = { path = "../bald-elf-types" }

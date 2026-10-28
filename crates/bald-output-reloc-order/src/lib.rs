@@ -22,7 +22,7 @@ pub fn sort(bytes: &mut [u8], arch: Arch, symbols: &[Sym], lld: bool, combine: b
         } else {
             (info >> 32, info as u32)
         };
-        let category = if kind == irelative {
+        let category = if kind == irelative || arch.is_aarch64() && kind == 1044 {
             3
         } else if !lld
             && symbols

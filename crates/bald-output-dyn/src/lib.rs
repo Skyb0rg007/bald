@@ -157,6 +157,10 @@ pub fn write_dynamic<'link>(
         deletions: layout.deletions,
     };
     let relocation_info = relocs::RelocationInfo {
+        auth_relr: sections
+            .auth_relr
+            .as_ref()
+            .is_some_and(|state| state.section.is_some()),
         rela_dyn_sec: sections.rela_dyn_sec,
         relr_dyn_sec: sections.relr_dyn_sec,
         rela_plt_sec: sections.rela_plt_sec,
@@ -241,6 +245,7 @@ pub fn write_dynamic<'link>(
                 preinit_array: sections.preinit_array_sec,
                 rela_dyn: sections.rela_dyn_sec,
                 relr_dyn: sections.relr_dyn_sec,
+                auth_relr_dyn: sections.auth_relr.as_ref().and_then(|state| state.section),
                 rela_plt: sections.rela_plt_sec,
                 got_plt: sections.plt.entries().map(|plt| plt.got),
                 plt: sections.plt.entries().map(|plt| plt.code),

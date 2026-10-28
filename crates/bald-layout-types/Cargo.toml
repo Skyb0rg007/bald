@@ -8,6 +8,7 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-aarch64-auth-relr = { path = "../bald-aarch64-auth-relr" }
 bald-arm-attributes = { path = "../bald-arm-attributes" }
 bald-comdat-twins = { path = "../bald-comdat-twins" }
 bald-got-types = { path = "../bald-got-types" }

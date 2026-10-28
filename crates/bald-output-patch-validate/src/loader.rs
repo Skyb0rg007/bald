@@ -1,5 +1,6 @@
 //! Moving a field must not leave the loader writing its old address.
 use anyhow::{Context as _, Result, ensure};
+use bald_aarch64_pauth::SHT_AARCH64_AUTH_RELR;
 use bald_elf_types::{
     DF_TEXTREL, DT_FLAGS, DT_TEXTREL, ELFCLASS64, ELFDATA2MSB, SHF_ALLOC, SHF_WRITE, SHT_DYNAMIC,
     SHT_NOBITS, SHT_REL, SHT_RELA, SHT_RELR,
@@ -88,10 +89,15 @@ pub(super) fn check(map: &[u8], plan: &PatchPlan) -> Result<()> {
         Ok(())
     };
     for section in sections.iter().filter(|s| {
-        s.sh_flags & SHF_ALLOC != 0 && matches!(s.sh_type, SHT_REL | SHT_RELA | SHT_RELR)
+        s.sh_flags & SHF_ALLOC != 0
+            && matches!(
+                s.sh_type,
+                SHT_REL | SHT_RELA | SHT_RELR | SHT_AARCH64_AUTH_RELR
+            )
     }) {
         let bytes = section_bytes(map, section)?;
-        let stride = if section.sh_type == SHT_RELR {
+        let relr = matches!(section.sh_type, SHT_RELR | SHT_AARCH64_AUTH_RELR);
+        let stride = if relr {
             word
         } else if section.sh_type == SHT_RELA {
             3 * word
@@ -105,7 +111,7 @@ pub(super) fn check(map: &[u8], plan: &PatchPlan) -> Result<()> {
         let mut base = 0u64;
         for record in bytes.chunks_exact(stride) {
             let value = read(&record[..word], big);
-            if section.sh_type != SHT_RELR {
+            if !relr {
                 check(value)?;
             } else if value & 1 == 0 {
                 check(value)?;

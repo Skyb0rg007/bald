@@ -396,6 +396,7 @@ pub struct DynamicLayout {
     pub dyn_count: u64,
     /// DT_AARCH64_MEMTAG_MODE, HEAP and STACK values.
     pub memtag: Option<[bool; 3]>,
+    pub auth_relr: Option<Box<bald_aarch64_auth_relr::State>>,
 }
 
 /// Complete dynamic-link layout. Only created once both construction phases have succeeded.
