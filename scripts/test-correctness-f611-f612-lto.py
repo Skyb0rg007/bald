@@ -62,7 +62,7 @@ class Macho(Audit):
 
     def both(self,arch,objects,flags=(),success=True):
         for reference in [False,True]:
-            extra=[] if reference else ['--lto-library','/usr/lib/llvm-18/lib/libLTO.so']
+            extra=[]  # The clang-18 producer selects the matching installed libLTO.
             result,out=self.link('ld64.lld',objects,['-arch',arch,'-platform_version','macos','11.0','11.0','-L',str(self.root),'-lSystem','-lobjc',*extra,*flags],reference=reference)
             self.assertEqual(result.returncode==0,success,result.stderr.decode(errors='replace'))
             yield out,result
