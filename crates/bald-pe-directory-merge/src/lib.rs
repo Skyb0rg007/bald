@@ -235,7 +235,7 @@ pub fn zero_storage(
             if !target.has_raw {
                 continue;
             }
-            let raw = target.raw_size();
+            let raw = bald_pe_write_plan::aligned_size(target.raw_size(), prepared.file_align)?;
             let size = u64::from(section.size_of_raw_data.max(section.virtual_size))
                 .min(raw.saturating_sub(placement.off));
             let range = bald_pe_write_plan::output_range(
@@ -250,11 +250,14 @@ pub fn zero_storage(
     if let Some(out) = prepared.common_out {
         let section = &prepared.outsecs[out.index()];
         if prepared.outsecs[prepared.canonical(out).index()].has_raw {
+            let root = &prepared.outsecs[prepared.canonical(out).index()];
+            let raw = bald_pe_write_plan::aligned_size(root.raw_size(), prepared.file_align)?
+                .saturating_sub(section.file_off.saturating_sub(root.file_off));
             for &(offset, size) in &prepared.common_spans {
                 let range = bald_pe_write_plan::output_range(
                     file.len(),
-                    section.file_off + offset.min(section.raw_size()),
-                    usize::try_from(size.min(section.raw_size().saturating_sub(offset)))?,
+                    section.file_off + offset.min(raw),
+                    usize::try_from(size.min(raw.saturating_sub(offset)))?,
                     "merged common storage",
                 )?;
                 file[range].fill(0);

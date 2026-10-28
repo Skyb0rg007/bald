@@ -123,8 +123,7 @@ impl Prepared<'_> {
 #[derive(Clone, Copy)]
 pub struct PrepareOptions<'a> {
     pub reuse: Option<&'a bald_relink_reuse::Session>,
-    /// The objects an incremental layout gives growth slots, by name; `None`
-    /// outside incremental links.
+    /// Objects receiving incremental growth slots, if enabled.
     pub slotted: Option<&'a rustc_hash::FxHashSet<String>>,
     pub gc_entry: Option<&'a str>,
     pub icf: bald_pe_write_plan::IcfMode,
@@ -139,9 +138,7 @@ pub struct PrepareOptions<'a> {
     /// GNU ld's PE personality, rather than either LLD frontend.
     pub gnu_ld: bool,
     pub safe_seh: bool,
-    /// lld-link without `/lld-allow-duplicate-weak`: duplicate weak
-    /// definitions are an error, or with `Some(true)` (`/FORCE:MULTIPLE`)
-    /// a warning.
+    /// Duplicate weak definitions: error, or warning under `/FORCE:MULTIPLE`.
     pub duplicate_weak: Option<bool>,
     /// The entry symbol, if any.
     pub entry: &'a str,
@@ -498,6 +495,7 @@ pub fn zero_code_storage(
                 && header.characteristics & IMAGE_SCN_CNT_UNINITIALIZED_DATA != 0
                 && let Some((start, raw)) = code(placement.out)
             {
+                let raw = bald_pe_write_plan::aligned_size(raw, prepared.file_align)?;
                 let size = header.size_of_raw_data.max(header.virtual_size);
                 ranges.push((
                     start + placement.off.min(raw),
@@ -510,7 +508,9 @@ pub fn zero_code_storage(
         && prepared.outsecs[prepared.canonical(out).index()].has_raw
     {
         let start = prepared.outsecs[out.index()].file_off;
-        let raw = prepared.outsecs[out.index()].raw_size();
+        let root = &prepared.outsecs[prepared.canonical(out).index()];
+        let raw = bald_pe_write_plan::aligned_size(root.raw_size(), prepared.file_align)?
+            .saturating_sub(start.saturating_sub(root.file_off));
         for &(offset, size) in &prepared.common_spans {
             ranges.push((
                 start
