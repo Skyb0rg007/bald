@@ -100,3 +100,43 @@ impl<'link> crate::Chosen<'link> {
             .or(cause)
     }
 }
+
+/// Batched definition publication is invisible to reason ranking until commit.
+/// A flat fanout with one queued name per member has an invariant cause; other
+/// reported batches need serial visibility of definitions and generated reads.
+pub fn needs_serial<'a, 'link: 'a, 'table: 'a, M>(
+    lazy: &LazyTable,
+    members: &M,
+    queue: &[QueueEntry<'table>],
+    live: &[bool],
+) -> bool
+where
+    M: Fn(usize) -> Option<MemberSymbols<'a, 'link, 'table>>,
+{
+    let mut targets = FxHashMap::default();
+    for entry in queue {
+        let member = entry.target();
+        if live[member] || entry.settled(lazy) {
+            continue;
+        }
+        match targets.entry(member) {
+            std::collections::hash_map::Entry::Occupied(first) => {
+                if *first.get() != entry.entry.key() {
+                    return true;
+                }
+            }
+            std::collections::hash_map::Entry::Vacant(first) => {
+                if members(member).is_some_and(|symbols| {
+                    symbols
+                        .0
+                        .iter()
+                        .any(|symbol| matches!(symbol, LazySym::StrongUndef(_)))
+                }) {
+                    return true;
+                }
+                first.insert(entry.entry.key());
+            }
+        }
+    }
+    false
+}

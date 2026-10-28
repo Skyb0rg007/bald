@@ -281,7 +281,16 @@ where
             && causes[*head..segment_end]
                 .iter()
                 .any(|cause| matches!(cause.1, WhyReferrer::CommandLine));
-        if segment_end - *head < speculation_min.max(1) || map_roots {
+        if segment_end - *head < speculation_min.max(1)
+            || map_roots
+            || want_why
+                && bald_resolve_extract_chosen::reasons::needs_serial(
+                    lazy,
+                    members,
+                    &queue[*head..segment_end],
+                    live,
+                )
+        {
             let stop = segment_end.max(*head + 1).min(end);
             while *head < stop && !chosen.needs_restart() {
                 serial_step::<false, _, _, _>(

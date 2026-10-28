@@ -714,6 +714,65 @@ void trace(void){_Unwind_Backtrace(visit,0);}
                         expected=slot+(addend if flavor=='ld.lld' else 0)
                         self.assertEqual(addresses,[ref['sections']['.data'][0][3] if relaxed else expected,expected])
 
+    def test_f522_short_numeric_formats_and_incoming_pc16_keep_their_actual_ranges(self):
+        from correctness_unwind import frames,check_header
+        def pointer(name,encoding,width,relative=False):
+            body=bytes(4)+b'\1zR\0\1\x78\x10\1'+bytes([encoding])+b'\x0c\7\10\x90\1'
+            body+=bytes((-len(body)-4)%4);cie=struct.pack('<I',len(body))+body
+            body=struct.pack('<I',len(cie)+4)+bytes(width)+(8).to_bytes(width,'little')+b'\0'
+            body+=bytes((-len(body)-4)%4);fde=struct.pack('<I',len(body))+body
+            rtype=(13 if relative else 12) if width==2 else (2 if relative else 10)
+            relas=struct.pack('<QQq',len(cie)+8,(1<<32)|rtype,0)
+            return elf_object(self.root/(name+'.o'),[
+                {'name':'.text','type':1,'flags':6,'data':b'\xc3'*8},
+                {'name':'.eh_frame','type':1,'flags':2,'align':4,'data':cie+fde+bytes(4)},
+                {'name':'.rela.eh_frame','type':4,'align':8,'entsize':24,'link':'.symtab','info':'.eh_frame','data':relas}],
+                [{'name':'_start','section':'.text','type':2,'visibility':2}])
+        def options(text,eh,pie):
+            return [*(['-pie'] if pie else []),'--eh-frame-hdr','--no-ld-generated-unwind-info',
+                    f'-Ttext={text:#x}',f'--section-start=.eh_frame={eh:#x}','--section-start=.eh_frame_hdr=0x2000']
+        # Raw R_PC16 follows the selected GNU/LLD relocation range, independently
+        # of the encoded unsigned format. The incoming contract is preserved.
+        for text,accepted_lld in [(0x9000,True),(0x9040,False)]:
+            obj=pointer('raw-pc16',0x12,2,True)
+            for flavor in ['bald','ld.lld']:
+                for reference in [True,False]:
+                    flags=options(text,0x1000,False)
+                    if flavor=='ld.lld':
+                        flags.remove('--no-ld-generated-unwind-info');flags+=['--image-base=0']
+                    result,path=self.link(flavor,[obj],flags,reference=reference)
+                    accepted=flavor=='bald' or accepted_lld
+                    self.assertEqual(result.returncode==0,accepted,(flavor,reference,result.stderr))
+                    if accepted:
+                        image,cies,fdes=frames(path);self.assertEqual(fdes[0]['pc'],text);check_header(image,fdes)
+        # Absolute explicit unsigned and signed encodings retain their numeric
+        # format after adding PC-relative application. GNU rejects these narrow
+        # absolute PIE relocations before CIE conversion, so assert that oracle
+        # difference and independently verify every successful converted field.
+        for width,positive in [(2,0x9040),(4,0x80004040)]:
+            for signed in [False,True]:
+                encoding=(2 if width==2 else 3)|(8 if signed else 0)
+                for negative in [False,True]:
+                    text,eh=(0x1000,0x4000) if negative else (positive,0x1000)
+                    obj=pointer(f'converted-{width}-{signed}-{negative}',encoding,width)
+                    expected=signed==negative
+                    flags=options(text,eh,True)
+                    reference,_=self.link('bald',[obj],flags,reference=True)
+                    self.assertNotEqual(reference.returncode,0,reference.stderr)
+                    self.assertIn(b'relocation',reference.stderr)
+                    result,path=self.link('bald',[obj],flags,warm=True)
+                    self.assertEqual(result.returncode==0,expected,(width,signed,negative,result.stderr))
+                    if not expected:continue
+                    image,cies,fdes=frames(path)
+                    self.assertEqual(cies[fdes[0]['cie']]['function_encoding'],encoding|0x10)
+                    self.assertEqual(fdes[0]['pc'],text);self.assertEqual(fdes[0]['extent'],8)
+                    check_header(image,fdes)
+                    retained,_=self.link('bald',[obj],flags,warm=True)
+                    fresh,cold=self.link('bald',[obj],flags,output='converted-fresh')
+                    self.assertEqual(retained.returncode,0,retained.stderr)
+                    self.assertEqual(fresh.returncode,0,fresh.stderr)
+                    self.assertEqual(path.read_bytes(),cold.read_bytes())
+
     def test_f522_overlong_augmentation_size_leb_remains_valid_after_r_insertion(self):
         for width in [2,3,10]:
             body=bytes(4)+b'\1zS\0\1\x78\x10'+b'\x81'+b'\x80'*(width-2)+b'\0\0'+b'\x0c\7\10\x90\1'
