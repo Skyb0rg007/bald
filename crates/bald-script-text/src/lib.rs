@@ -1,5 +1,6 @@
 //! Decode script text without imposing an encoding on ignored comments.
 use std::string::FromUtf8Error;
+pub mod replay;
 
 /// Ordinary UTF-8 keeps its existing allocation and decoding path. On an
 /// encoding error only, mask non-ASCII comment bytes and retry. Token bytes,

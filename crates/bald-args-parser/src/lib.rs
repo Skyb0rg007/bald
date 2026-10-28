@@ -271,6 +271,7 @@ pub fn parse_options<'arg, I: Iterator<Item = &'arg str> + Clone>(
         !(lld && state.common.shared && state.elf_layout.pie),
         "-shared and -pie may not be used together"
     );
+    bald_args_script_command::finish_default(&mut state)?;
     slash::finish(&mut state, pe_flags)?;
     if pe_gnu && lld {
         // The MinGW driver adds -build-id by default, including with a

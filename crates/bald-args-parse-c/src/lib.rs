@@ -11,10 +11,7 @@ use bald_args_elf::DebugCompress;
 use bald_args_macho::MachoArgs;
 use bald_args_pe::PeArgs;
 use bald_args_pe_values::mingw::set_subsystem;
-use bald_args_script::{
-    LinkerScriptState, ScriptInputMode, apply_linker_script, load_dynamic_list,
-    load_version_script, read_remap_file,
-};
+use bald_args_script::{load_dynamic_list, load_version_script, read_remap_file};
 use bald_args_state::{
     CommonState, DiagnosticsState, ElfDynamicState, ElfLayoutState, ElfLinkState, InputState,
     OptimizationState, ScriptState,

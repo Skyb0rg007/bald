@@ -431,6 +431,7 @@ dependencies = [
  "bald-args-pe",
  "bald-args-pe-values",
  "bald-args-script",
+ "bald-args-script-command",
  "bald-args-spelling",
  "bald-args-state",
  "bald-args-values",
@@ -471,6 +472,7 @@ dependencies = [
  "bald-args-pe-compat",
  "bald-args-pe-gnu",
  "bald-args-pe-options",
+ "bald-args-script-command",
  "bald-args-spelling",
  "bald-args-state",
  "bald-args-values",
@@ -585,6 +587,7 @@ dependencies = [
  "bald-script-relro-types",
  "bald-script-sections",
  "bald-script-sort-section",
+ "bald-script-text",
  "bald-script-types",
  "bald-script-wrap",
  "bald-version-script",
@@ -597,6 +600,17 @@ dependencies = [
  "bald-script-expr",
  "bald-script-sections",
  "rustc-hash",
+]
+
+[[package]]
+name = "bald-args-script-command"
+version = "1.0.0"
+dependencies = [
+ "anyhow",
+ "bald-args-defsym-order",
+ "bald-args-script",
+ "bald-args-state",
+ "bald-script-sections",
 ]
 
 [[package]]
@@ -651,6 +665,7 @@ dependencies = [
  "bald-script-clause-policy",
  "bald-script-name",
  "bald-script-sections",
+ "bald-script-text",
  "bald-script-types",
  "bald-version-script",
 ]
