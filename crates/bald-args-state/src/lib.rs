@@ -453,7 +453,6 @@ impl ParseState<'_> {
     }
 
     /// Select ld.lld defaults and its -L directories collected before -T scripts.
-    /// GNU's directory list is empty here.
     pub fn set_lld(&mut self, lld: bool, lib_dirs: Vec<PathBuf>) {
         self.common.lld = lld;
         self.input.lib_dirs = lib_dirs;
