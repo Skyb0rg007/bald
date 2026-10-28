@@ -1,3 +1,4 @@
+mod nobits;
 use anyhow::Result;
 use bald_binary_write::{write_u32_le as write32, write_u64_le as write64};
 use bald_elf_types::Arch;
@@ -25,6 +26,15 @@ pub struct PltLayout<'a> {
     pub ppc64_power10_stubs: bool,
 }
 
+#[derive(Clone, Copy)]
+struct Emission<'a> {
+    arch: Arch,
+    pic: bool,
+    layout: PltLayout<'a>,
+    sections: PltSections,
+    dynamic_addr: u64,
+}
+
 pub fn write(
     out: &mut [u8],
     arch: Arch,
@@ -49,11 +59,37 @@ pub fn write(
     let plt = &outsecs[sections.code];
     let got_plt = &outsecs[sections.got];
     let rela_plt = &outsecs[sections.relocations];
+    let streams = [plt, got_plt, rela_plt];
+    let emission = Emission {
+        arch,
+        pic,
+        layout,
+        sections,
+        dynamic_addr: outsecs[layout.dynamic_sec].addr,
+    };
+    if streams.iter().any(|section| section.is_nobits()) {
+        return nobits::write(out, streams, emission);
+    }
+    write_payloads(out, streams, emission)
+}
+
+#[inline]
+fn write_payloads(
+    out: &mut [u8],
+    [plt, got_plt, rela_plt]: [&OutputSection; 3],
+    emission: Emission<'_>,
+) -> Result<()> {
+    let Emission {
+        arch,
+        pic,
+        layout,
+        sections,
+        dynamic_addr,
+    } = emission;
     let symbols = PltSymbols {
         symbols: layout.symbols,
         dynsym_map: layout.dynsym_map,
     };
-    let dynamic_addr = outsecs[layout.dynamic_sec].addr;
     let ppc64_sections = bald_output_plt_ppc64::PltSections {
         plt,
         got_plt,

@@ -8513,10 +8513,12 @@ version = "1.0.0"
 dependencies = [
  "anyhow",
  "bald-aarch64-encoding",
+ "bald-address-domains",
  "bald-android-relocs",
  "bald-args-elf-formats",
  "bald-binary-write",
  "bald-elf-abi",
+ "bald-elf-arch-dynamic",
  "bald-elf-ppc32",
  "bald-elf-ppc64",
  "bald-elf-types",
