@@ -41,7 +41,10 @@ pub fn ensure(
         ));
     }
     let align = u64::from(headers.file_alignment.max(1));
-    let size = capacity.next_multiple_of(align);
+    // A mixed initialized/BSS output can have gigabytes of virtual tail.
+    // Claim only the requested prefix; later backing misses can grow it again.
+    let desired = needed.max(u64::from(header.raw_size) * 2).max(64 << 10);
+    let size = desired.min(capacity).next_multiple_of(align);
     if size > capacity {
         return Err("section backing cannot meet PE file alignment".into());
     }

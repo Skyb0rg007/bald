@@ -10752,6 +10752,7 @@ name = "bald-pe-incr-reserve"
 version = "1.0.0"
 dependencies = [
  "bald-coff",
+ "bald-coff-types",
  "bald-pe-write-plan",
  "bald-pe-write-prepare",
  "rustc-hash",

@@ -3,7 +3,7 @@ use crate::{Allocation, Span};
 use bald_pe_incr_image::image::Image;
 use bald_pe_incr_model::OutputState;
 use bald_pe_incr_tables::headers::Headers;
-use bald_relink_reason::{Decline, Kind};
+use bald_relink_reason::Decline;
 
 pub fn clear(
     output: &OutputState,
@@ -31,18 +31,14 @@ pub fn clear(
     if output.file_off != u64::from(header.raw_offset) {
         return Err("COMMON file backing differs from its output proof".into());
     }
-    if end > u64::from(header.raw_size) {
-        return Err(Decline::new(
-            Kind::Capacity,
-            "COMMON exceeds owned file backing",
-        ));
-    }
     // A retained part of the same allocation is already zero. Capacity can
     // contain executable padding, so growth must clear its newly active tail.
     let retained = before
         .filter(|s| s.rva == allocation.rva && s.output == allocation.arena.output)
         .map_or(0, |s| s.size.min(allocation.size));
-    if retained == allocation.size {
+    let first = offset + retained;
+    let last = end.min(u64::from(header.raw_size));
+    if first >= last {
         return Ok(());
     }
     let at = output
@@ -51,7 +47,7 @@ pub fn clear(
         .and_then(|n| n.checked_add(retained))
         .and_then(|n| usize::try_from(n).ok())
         .ok_or("COMMON file coordinate overflows")?;
-    let len = usize::try_from(allocation.size - retained).map_err(|_| "COMMON extent overflows")?;
+    let len = usize::try_from(last - first).map_err(|_| "COMMON extent overflows")?;
     image.fill(at, len, 0)?;
     Ok(())
 }

@@ -92,6 +92,15 @@ fn missing_or_foreign_backing_cannot_touch_neighboring_data() {
     let mut foreign = output();
     foreign.file_off += 512;
     assert!(clear(&foreign, &headers(8192), &mut image, allocation(64), None).is_err());
-    assert!(clear(&output(), &headers(512), &mut image, allocation(4096), None).is_err());
     assert!(image.into_writes().0.is_empty());
+}
+
+#[test]
+fn mixed_common_growth_zeros_only_the_owned_initialized_prefix() {
+    let base = vec![0xcc; 8704];
+    let mut image = Image::new(&base);
+    clear(&output(), &headers(512), &mut image, allocation(4096), None).unwrap();
+    assert!(image.read(512, 64).unwrap().iter().all(|&b| b == 0xcc));
+    assert!(image.read(576, 448).unwrap().iter().all(|&b| b == 0));
+    assert!(image.read(1024, 7680).unwrap().iter().all(|&b| b == 0xcc));
 }

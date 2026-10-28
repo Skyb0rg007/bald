@@ -1,0 +1,169 @@
+#!/usr/bin/env python3
+"""PE virtual BSS tails stay compact across cold and native incremental links."""
+import json
+import os
+from pathlib import Path
+import resource
+import struct
+import subprocess
+import sys
+import unittest
+from correctness_completion_support import Audit
+from reference_lld import reference_lld
+
+Audit.binary=Path(sys.argv.pop(1)).resolve()
+
+
+def bounded_file_size():
+    resource.setrlimit(resource.RLIMIT_FSIZE,(64<<20,64<<20))
+
+
+class Pe:
+    def __init__(self,path):
+        self.data=path.read_bytes()
+        pe=struct.unpack_from('<I',self.data,60)[0];optional=pe+24
+        self.base=struct.unpack_from('<Q',self.data,optional+24)[0]
+        self.image_size=struct.unpack_from('<I',self.data,optional+56)[0]
+        self.sections={}
+        at=optional+struct.unpack_from('<H',self.data,pe+20)[0]
+        for index in range(struct.unpack_from('<H',self.data,pe+6)[0]):
+            row=at+40*index;name=self.data[row:row+8].rstrip(b'\0').decode()
+            self.sections[name]=struct.unpack_from('<IIII',self.data,row+8)
+    def raw(self,name):
+        size,rva,raw,at=self.sections[name]
+        return self.data[at:at+raw]
+    def read(self,rva,size):
+        for virtual,start,raw,at in self.sections.values():
+            if start<=rva and rva+size<=start+virtual:
+                offset=rva-start
+                return self.data[at+offset:at+min(offset+size,raw)]+bytes(max(0,offset+size-max(raw,offset)))
+        raise AssertionError(hex(rva))
+
+
+class VirtualTail(Audit):
+    def tool(self,args,cache=False):
+        return subprocess.run(list(map(str,args)),cwd=self.root,
+            env=dict(os.environ,BALD_CACHE=str(self.root/'cache') if cache else 'off',RAYON_NUM_THREADS='1'),
+            preexec_fn=bounded_file_size,capture_output=True,timeout=90)
+
+    def link_pe(self,obj,mode='msvc',flags=(),reference=False,cache=False,output='image.exe'):
+        destination=self.root/output
+        if mode=='msvc':
+            binary=reference_lld('lld-link') if reference else self.root/'lld-link'
+            args=['/entry:entry','/subsystem:console','/nodefaultlib','/opt:noref','/out:'+str(destination)]
+        else:
+            binary=('x86_64-w64-mingw32-ld' if mode=='gnu' else reference_lld('ld.lld')) if reference else self.root/('bald' if mode=='gnu' else 'ld.lld')
+            args=['-m','i386pep','-e','entry','--subsystem','console','-o',destination]
+        if not reference:args=['--no-fork','--threads=1','--stats',*args]
+        result=self.tool([binary,*args,*flags,obj],cache=cache)
+        self.assertEqual(result.returncode,0,(mode,reference,result.stderr.decode()))
+        return destination,result.stderr.decode()
+
+    def source(self,size,value=7,common=32):
+        return f'''.text
+.globl entry
+entry: movq initialized(%rip),%rax
+movq first(%rip),%rcx
+addq (%rcx),%rax
+movq last(%rip),%rcx
+addq (%rcx),%rax
+movq cptr(%rip),%rcx
+addq (%rcx),%rax
+ret
+.data
+.globl initialized
+initialized: .quad {value}
+first: .quad big
+last: .quad big+{size-8}
+cptr: .quad common
+.bss
+.p2align 6
+.globl big
+big: .zero {size}
+.comm common,{common},4
+'''
+
+    def inspect(self,path,size,value=7):
+        image=Pe(path);raw=image.raw('.data')
+        self.assertEqual(struct.unpack_from('<Q',raw)[0],value)
+        pointers=struct.unpack_from('<3Q',raw,8)
+        start,end,common=(pointer-image.base for pointer in pointers)
+        self.assertEqual(end-start,size-8)
+        self.assertEqual(start%64,0)
+        for address in [start,end,common]:self.assertEqual(image.read(address,8),bytes(8),(str(path),hex(address),image.sections))
+        self.assertLess(len(image.data),64<<20)
+        return image
+
+    def test_large_bss_and_common_stay_virtual_in_all_personalities(self):
+        for size in [0x1000000,0x80000000]:
+            obj=self.obj('large',self.source(size),'x86_64-windows-msvc')
+            for mode in ['msvc','mingw','gnu']:
+                for reference in [True,False]:
+                    path,_=self.link_pe(obj,mode,reference=reference)
+                    image=self.inspect(path,size)
+                    virtual,_,raw,_=image.sections['.bss' if mode=='gnu' else '.data']
+                    self.assertGreaterEqual(virtual,size)
+                    self.assertLess(raw,4096)
+
+    def test_initialized_interior_gaps_and_chained_merges(self):
+        source=self.source(4096)+'''.section .gap,"bw"
+.zero 384
+.section .late,"dw"
+.quad 0x1122334455667788
+'''
+        obj=self.obj('gaps',source,'x86_64-windows-msvc')
+        flags=['/merge:.gap=.data','/merge:.late=.middle','/merge:.middle=.data']
+        prefixes=[]
+        for reference in [True,False]:
+            path,_=self.link_pe(obj,flags=flags,reference=reference)
+            image=Pe(path);raw=image.raw('.data')
+            self.assertIn(struct.pack('<Q',0x1122334455667788),raw)
+            self.assertLess(image.sections['.data'][2],image.sections['.data'][0])
+            prefixes.append(raw[32:].rstrip(b'\0'))
+        self.assertEqual(prefixes[0],prefixes[1])
+
+    def test_code_merged_zero_storage_has_no_trap_padding(self):
+        obj=self.obj('code-bss',self.source(4096),'x86_64-windows-msvc')
+        for reference in [True,False]:
+            path,_=self.link_pe(obj,flags=['/merge:.bss=.text'],reference=reference,output='oracle.exe' if reference else 'candidate.exe')
+            image=self.inspect(path,4096)
+            self.assertLess(image.sections['.text'][2],image.sections['.text'][0])
+            result=self.checked(['uv','run','--script',Path(__file__).with_name('pe-emulate.py').resolve(),path,'--json'])
+            record=json.loads(result)
+            self.assertIsNone(record['fault'],record)
+            self.assertEqual(record['exit_code'],7)
+
+    def test_first_initialized_patch_uses_prefix_capacity_before_large_bss(self):
+        # With no original initialized .data, default BSS merging still needs
+        # free capacity before that BSS for a future initialized contribution.
+        entry=self.obj('fixed','.globl entry\nentry: xorl %eax,%eax\nret\n.section .rdata,"dr"\n.quad big\n','x86_64-windows-msvc')
+        for step in range(3):
+            source='.bss\n.globl big\nbig: .zero 0x80000000\n'
+            if step:source+='\n.data\n.quad '+str(21+step)+'\n'
+            obj=self.obj('new-data',source,'x86_64-windows-msvc')
+            path,log=self.link_pe(obj,flags=['/incremental',entry],cache=True,output='first-data.exe')
+            image=Pe(path)
+            self.assertLess(len(image.data),64<<20)
+            if not step:self.assertEqual(image.sections['.data'][2],0)
+            else:
+                self.assertIn('patch-link:',log)
+                self.assertEqual(struct.unpack_from('<Q',image.raw('.data'))[0],21+step)
+                self.assertLess(image.sections['.data'][2],64<<20)
+
+    def test_incremental_null_edit_and_bss_growth_keep_compact_physical_storage(self):
+        for size in [4096,0x80000000]:
+            for step,(value,common) in enumerate([(7,32),(7,32),(11,32),(13,256)]):
+                if step!=1:obj=self.obj('edit',self.source(size,value,common),'x86_64-windows-msvc')
+                path,log=self.link_pe(obj,flags=['/incremental'],cache=True,output=f'incremental-{size}.exe')
+                image=self.inspect(path,size,value)
+                self.assertLess(image.sections['.data'][2],image.sections['.data'][0])
+                if step==1:self.assertIn('null-link:',log)
+                if step==2:self.assertIn('patch-link:',log)
+                if step==3:self.assertTrue('patch-link:' in log or 'incremental patch declined:' in log,log)
+                if size==4096:
+                    result=self.checked(['uv','run','--script',Path(__file__).with_name('pe-emulate.py').resolve(),path,'--json'])
+                    record=json.loads(result)
+                    self.assertIsNone(record['fault'],record)
+                    self.assertEqual(record['exit_code'],value)
+
+if __name__=='__main__':unittest.main()

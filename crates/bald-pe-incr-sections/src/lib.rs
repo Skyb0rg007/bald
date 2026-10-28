@@ -70,8 +70,12 @@ pub fn prepare(
                     .position(|h| u64::from(h.rva) == state.outputs[index].rva)
                     .ok_or("input output has no section header")?;
                 let out = &mut state.outputs[index];
-                if let Some(backed) = backing::ensure(out, current, number, out.size, true, image)?
-                {
+                let needed = out
+                    .reserve
+                    .1
+                    .max(u64::from(section.size_of_raw_data))
+                    .min(out.size);
+                if let Some(backed) = backing::ensure(out, current, number, needed, true, image)? {
                     changed = Some(backed);
                 }
                 continue;
