@@ -51,6 +51,7 @@ target_options! {
     "--pcrel-optimize" ["--no-pcrel-optimize"] => Ppc64,
     "force-bti" => Aarch64,
     "pac-plt" => Aarch64,
+    "pauth-report" => Aarch64,
     "bti-report" => Aarch64,
     "gcs" => Aarch64,
     "gcs-report" => Aarch64,

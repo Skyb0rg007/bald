@@ -1,4 +1,5 @@
 //! Target and personality policy for ELF linker-provided symbols.
+pub mod dynamic;
 use bald_elf_types::Arch;
 use bald_resolve_types::{STANDARD_LINKER_SYMBOLS, is_other_iplt_bound};
 

@@ -46,14 +46,8 @@ pub enum Ifunc {
     Refuse(&'static str),
 }
 
-/// One target's part of the relocation scan.
-///
-/// [`scan_file`] calls, for each relocation of each scanned section, in this
-/// order: [`classify`](Self::classify) (skip or refuse by type alone),
-/// [`absolute`](Self::absolute) (record an absolute-word site),
-/// [`resolves`](Self::resolves) (whether anything below can need the
-/// symbol), the symbol lookup and the [`IFUNC`](Self::IFUNC) policy, then
-/// [`scan`](Self::scan) with the resolved [`Site`].
+/// Target scan hooks run in order: classify, absolute-site collection, resolves,
+/// symbol lookup, IFUNC policy, then scan with the resolved Site.
 pub trait RelocScan {
     /// What `classify` makes of a relocation type, for the later hooks.
     type Class: Copy;
@@ -67,6 +61,12 @@ pub trait RelocScan {
     /// The IFUNC policy.
     const IFUNC: Ifunc = Ifunc::Collect;
 
+    /// Authenticated pointers call their resolver directly, without a canonical IPLT.
+    #[inline(always)]
+    fn collect_ifunc(&self, _class: Self::Class) -> bool {
+        true
+    }
+
     /// Per-section state, before the section's first relocation.
     fn section<'a>(
         &self,
@@ -75,8 +75,7 @@ pub trait RelocScan {
         relas: &'a Relocations<'a>,
     ) -> Result<Self::Section<'a>>;
 
-    /// The relocation's class, `None` to skip it, or an error for a type
-    /// that is refused whatever its symbol.
+    /// The relocation class, None to skip, or an unconditional refusal.
     fn classify(&self, cx: &FileCx<'_>, rela: &Rela, alloc: bool) -> Result<Option<Self::Class>>;
 
     /// Is this an absolute pointer-sized word, whose site layout and the
@@ -84,14 +83,7 @@ pub trait RelocScan {
     /// only in allocated sections.
     fn absolute(&self, class: Self::Class) -> bool;
 
-    /// Whether a reference needs an unsigned IFUNC canonical address.
-    #[inline(always)]
-    fn ifunc_reference(&self, _class: Self::Class) -> bool {
-        true
-    }
-
-    /// Can `scan` need the symbol at all? A target can say no for a link
-    /// where nothing could come of it, and skip the lookup.
+    /// Whether scan can need the symbol; false skips its lookup.
     #[inline(always)]
     fn resolves(&self, _cx: &FileCx<'_>, _class: Self::Class) -> bool {
         true
@@ -115,7 +107,6 @@ pub trait RelocScan {
         Ok(())
     }
 
-    /// After the file's last section.
     #[inline]
     fn finish(&mut self, _cx: &FileCx<'_>, _out: &mut Demands) -> Result<()> {
         Ok(())
@@ -633,7 +624,7 @@ fn scan_relocations<'a, A: RelocScan, const IFUNCS: bool>(
             rela,
             alloc,
         };
-        if IFUNCS && arch.ifunc_reference(class) {
+        if IFUNCS && arch.collect_ifunc(class) {
             match A::IFUNC {
                 Ifunc::Collect | Ifunc::CollectAllocated => {
                     if (A::IFUNC == Ifunc::Collect || alloc)

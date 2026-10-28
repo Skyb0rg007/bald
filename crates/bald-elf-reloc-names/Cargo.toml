@@ -8,6 +8,7 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-aarch64-pauth = { path = "../bald-aarch64-pauth" }
 bald-elf-types = { path = "../bald-elf-types" }
 bald-elf-arm = { path = "../bald-elf-arm" }
 bald-elf-i386 = { path = "../bald-elf-i386" }

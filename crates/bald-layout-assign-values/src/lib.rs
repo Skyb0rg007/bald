@@ -602,6 +602,13 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
                 None
             }
             Definition::WeakUndef => {
+                if global.name == b"_DYNAMIC"
+                    && self.prep.arch.is_aarch64()
+                    && self.layout.synthetic.dyn_info.is_some()
+                {
+                    global.def = Definition::LinkerDefined;
+                    return self.resolve_general(global_index, global);
+                }
                 global.value = SymbolValue::ZERO;
                 if self.unused_discarded_copy(global_index, global) {
                     return Ok(None);

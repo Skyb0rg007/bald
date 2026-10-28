@@ -5,6 +5,7 @@
 //! categories so callers do not have to classify human-readable messages.
 
 mod bytes;
+pub mod implementation;
 
 /// Construct an error with a byte-preserving user message.
 #[cold]

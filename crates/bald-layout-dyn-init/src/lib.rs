@@ -5,7 +5,7 @@ pub mod table;
 
 use bald_elf_types::{
     DF_1_INITFIRST, DF_1_NODELETE, DF_1_NOOPEN, DF_1_NOW, DF_1_PIE, DF_BIND_NOW, DF_STATIC_TLS,
-    DF_SYMBOLIC,
+    DF_SYMBOLIC, SHF_ALLOC, SHT_PROGBITS,
 };
 use bald_got_types::{GotEntry, GotTable};
 use bald_input_types::GlobalId;
@@ -111,4 +111,20 @@ pub fn configure_dynamic_flags(
         | (u64::from(flags & DF_BIND_NOW != 0) * DF_1_NOW)
         | dt_flags_1;
     (flags | dt_flags, flags_1)
+}
+
+pub fn configure_interpreter(
+    outsecs: &mut OutSecs,
+    has_dsos: bool,
+    shared: bool,
+    interp: &str,
+) -> Option<OutputSectionId> {
+    if !shared && has_dsos && !interp.is_empty() {
+        let section = outsecs.get_sec(b".interp", SHF_ALLOC, SHT_PROGBITS);
+        outsecs.secs[section].size = interp.len() as u64 + 1;
+        outsecs.secs[section].set_generated_alignment(1);
+        Some(section)
+    } else {
+        None
+    }
 }

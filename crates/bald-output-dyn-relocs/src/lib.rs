@@ -35,10 +35,12 @@ pub struct RelocationLayout<'view, 'link> {
     pub placements: &'view [&'link mut [Placement]],
     pub got: &'view GotTable,
     pub got_addr: u64,
+    pub got_sec: Option<OutputSectionId>,
     pub iplt_resolvers: &'view [u64],
     pub iplt: &'view IpltTable,
     pub ifunc_sections: Option<IfuncSections>,
     pub abs64_sites: &'view [Vec<SectionRelocationId>],
+    pub auth_data_sites: Option<&'view bald_layout_types::AuthDataSites>,
     pub global_flags: &'view [u8],
     pub merge: &'view [FragMap<'link>],
     pub values: &'view [&'link [SymbolValue]],
@@ -58,6 +60,7 @@ impl RelocationLayout<'_, '_> {
 
 #[derive(Clone, Copy)]
 pub struct RelocationInfo<'a> {
+    pub auth_relr: bool,
     pub rela_dyn_sec: Option<OutputSectionId>,
     pub relr_dyn_sec: Option<OutputSectionId>,
     pub rela_plt_sec: Option<OutputSectionId>,
@@ -106,11 +109,11 @@ pub fn write_iplt(
     Ok(())
 }
 
-pub fn write_dynamic(
+pub fn write_dynamic<'link>(
     out: &mut [u8],
-    files: &[FileRef],
-    resolution: &Resolution,
-    layout: RelocationLayout<'_, '_>,
+    files: &[FileRef<'link>],
+    resolution: &Resolution<'link>,
+    layout: RelocationLayout<'_, 'link>,
     dynamic: RelocationInfo<'_>,
 ) -> Result<()> {
     let Some(rela_dyn_sec) = dynamic.rela_dyn_sec else {
@@ -132,6 +135,29 @@ pub fn write_dynamic(
     let mut symbolic_offset = rela_dyn.offset.get() as usize + dynamic.relacount as usize * stride;
     write_imports_and_ifuncs(out, resolution, layout, dynamic, &mut symbolic_offset)?;
     write_tls(out, resolution, layout, dynamic, &mut symbolic_offset)?;
+    let auth = bald_aarch64_pauth_got::DynamicGot {
+        got: layout.got,
+        got_sec: layout.got_sec,
+        files,
+        global_flags: layout.global_flags,
+        values: layout.values,
+        iplt: layout.iplt,
+        iplt_resolvers: layout.iplt_resolvers,
+        got_addr: layout.got_addr,
+        outsecs: layout.outsecs,
+        placements: layout.placements,
+        deletions: layout.deletions,
+    };
+    let auth_got_backed = dynamic.auth_relr && auth.file_backed();
+    bald_aarch64_pauth_got::write_dynamic(resolution, auth, dynamic.dynsym_map, false, |r| {
+        if auth_got_backed
+            && r.rtype() == bald_aarch64_pauth::R_AARCH64_AUTH_RELATIVE
+            && bald_aarch64_auth_relr::packable(r.r_offset, r.r_addend as u64)
+        {
+            return Ok(());
+        }
+        layout.put(out, &mut symbolic_offset, r)
+    })?;
     let (symbolic, irelative, tp_words) = if layout.pie {
         if layout.cet.is_some() {
             write_pie_relative::<Track>(
@@ -179,6 +205,18 @@ pub fn write_dynamic(
         };
         layout.put(out, &mut symbolic_offset, relocation)?;
     }
+    if let Some(sites) = layout.auth_data_sites {
+        write_auth_data(
+            out,
+            files,
+            resolution,
+            layout,
+            dynamic,
+            sites,
+            &mut symbolic_offset,
+            false,
+        )?;
+    }
     for (address, value) in irelative {
         let relocation = Rela {
             r_offset: address,
@@ -188,6 +226,21 @@ pub fn write_dynamic(
         layout.put(out, &mut symbolic_offset, relocation)?;
     }
     write_ifunc_records(out, layout, dynamic, &mut symbolic_offset)?;
+    bald_aarch64_pauth_got::write_dynamic(resolution, auth, dynamic.dynsym_map, true, |r| {
+        layout.put(out, &mut symbolic_offset, r)
+    })?;
+    if let Some(sites) = layout.auth_data_sites {
+        write_auth_data(
+            out,
+            files,
+            resolution,
+            layout,
+            dynamic,
+            sites,
+            &mut symbolic_offset,
+            true,
+        )?;
+    }
     Ok(())
 }
 
@@ -215,9 +268,10 @@ fn write_imports_and_ifuncs(
         match layout.got.offsets.get(&entry) {
             Some(&slot) => emit(global_index, slot, 0)?,
             None if layout.got.addends.is_some()
-                || layout.got.auth.as_ref().is_some_and(|auth| {
-                    auth.addresses.contains(&GotTarget::Global(global_index))
-                }) => {}
+                || layout
+                    .got
+                    .offsets
+                    .contains_key(&GotEntry::AuthAddr(GotTarget::global(global_index))) => {}
             None => bail!(
                 "internal error: no GOT slot for import {}",
                 String::from_utf8_lossy(resolution.globals[global_index.index()].name)
@@ -417,7 +471,7 @@ fn write_tls(
                     r_addend: 0,
                 },
             )?,
-            GotEntry::TlsDesc(target) => {
+            GotEntry::TlsDesc(target) | GotEntry::AuthTlsDesc(target) => {
                 let (symbol, addend) = match bald_reloc::got_target_dynsym(
                     target,
                     layout.global_flags,
@@ -435,15 +489,17 @@ fn write_tls(
                     offset,
                     Rela {
                         r_offset: address,
-                        r_info: symbol | r_tlsdesc(layout.arch) as u64,
+                        r_info: symbol
+                            | if matches!(entry, GotEntry::AuthTlsDesc(_)) {
+                                u64::from(bald_aarch64_pauth::R_AARCH64_AUTH_TLSDESC)
+                            } else {
+                                r_tlsdesc(layout.arch) as u64
+                            },
                         r_addend: addend,
                     },
                 )?;
             }
-            GotEntry::Addr(_)
-            | GotEntry::AddrAt(..)
-            | GotEntry::AuthAddr(_)
-            | GotEntry::AuthTlsDesc(_) => {}
+            GotEntry::Addr(_) | GotEntry::AddrAt(..) | GotEntry::AuthAddr(_) => {}
         }
     }
     Ok(())
@@ -898,4 +954,47 @@ pub fn write_relr(
         offset += size;
     }
     Ok(())
+}
+
+/// Authentication records are outside the ordinary RELACOUNT prefix.
+#[cold]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "cold authentication phase uses the shared relocation view"
+)]
+fn write_auth_data<'link>(
+    out: &mut [u8],
+    files: &[FileRef<'link>],
+    resolution: &Resolution<'link>,
+    layout: RelocationLayout<'_, 'link>,
+    dynamic: RelocationInfo<'_>,
+    sites: &bald_layout_types::AuthDataSites,
+    offset: &mut usize,
+    ifuncs: bool,
+) -> Result<()> {
+    bald_pauth_data::View {
+        ifuncs: (layout.iplt, layout.iplt_resolvers),
+        binding: bald_pauth_data::Binding {
+            files,
+            resolution,
+            global_flags: layout.global_flags,
+            preemptible: dynamic.preemptible,
+        },
+        outsecs: layout.outsecs,
+        placements: layout.placements,
+        values: layout.values,
+        merge: layout.merge,
+        deletions: layout.deletions,
+    }
+    .visit(sites, |record| {
+        if matches!(record.kind, bald_pauth_data::Kind::Ifunc(_)) != ifuncs
+            || dynamic.auth_relr && record.packable()
+        {
+            return Ok(());
+        }
+        if let Some(relocation) = record.relocation(dynamic.dynsym_map)? {
+            layout.put(out, offset, relocation)?;
+        }
+        Ok(())
+    })
 }

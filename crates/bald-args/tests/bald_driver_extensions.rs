@@ -6,9 +6,18 @@ use std::ops::ControlFlow;
 use std::path::Path;
 
 fn parse<'a>(program: &str, flags: &[&'a str]) -> Args<'a> {
+    let target = if program == "ld64.lld" {
+        &["-arch", "x86_64"][..]
+    } else {
+        &[]
+    };
     let ControlFlow::Continue(args) = parse_with_diagnostics_and_program(
         &Diagnostics::default(),
-        flags.iter().copied().chain(["input.o"]),
+        flags
+            .iter()
+            .copied()
+            .chain(target.iter().copied())
+            .chain(["input.o"]),
         Some(OsStr::new(program)),
     )
     .unwrap() else {
@@ -87,7 +96,7 @@ fn elf_native_layout_controls_do_not_become_macho_options() {
     assert!(
         parse_with_diagnostics_and_program(
             &Diagnostics::default(),
-            ["--spare-program-headers=4", "input.o"].into_iter(),
+            ["-arch", "x86_64", "--spare-program-headers=4", "input.o"].into_iter(),
             Some(OsStr::new("ld64.lld")),
         )
         .is_err()

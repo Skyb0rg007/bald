@@ -396,6 +396,7 @@ pub struct DynamicLayout {
     pub dyn_count: u64,
     /// DT_AARCH64_MEMTAG_MODE, HEAP and STACK values.
     pub memtag: Option<[bool; 3]>,
+    pub auth_relr: Option<Box<bald_aarch64_auth_relr::State>>,
 }
 
 /// Complete dynamic-link layout. Only created once both construction phases have succeeded.
@@ -824,6 +825,9 @@ pub struct X86JumpFlip {
     pub target_addend: i64,
 }
 
+/// Authenticated data sites exist only in links containing PAuth data pointers.
+pub type AuthDataSites = Vec<(bald_input_types::FileId, Vec<SectionRelocationId>)>;
+
 // Preserve the existing hot offsets when the call-route enum changes niches.
 #[cfg_attr(all(target_os = "linux", target_arch = "x86_64"), repr(C))]
 pub struct RelocationLayout {
@@ -853,6 +857,7 @@ pub struct RelocationLayout {
     /// when mapping symbol values / relocation offsets. Empty otherwise.
     pub deletions: Deletions,
     pub x86_jump_flips: FxHashMap<InputSectionId, X86JumpFlip>,
+    pub auth_data_sites: Option<Box<AuthDataSites>>,
 }
 
 pub struct ImageLayout {

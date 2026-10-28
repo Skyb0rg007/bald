@@ -124,7 +124,7 @@ signed:
  cbnz x0, fail
  adr x9, weak_addend
  ldr x0, [x9]
- cmp x0, #37
+ cmp x0, #37 // Unresolved weak data preserves the unsigned addend.
  b.ne fail
  adrp x9, :got_auth:weak_target
  ldr x0, [x9, :got_auth_lo12:weak_target]

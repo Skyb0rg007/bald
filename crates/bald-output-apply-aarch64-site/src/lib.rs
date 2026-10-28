@@ -37,6 +37,20 @@ pub fn apply_site<const BE: bool>(
     routes: impl bald_veneer_routes::calls::Lookup,
     (relas, index): (&bald_reloc_records::Relocations<'_>, usize),
 ) -> Result<bool> {
+    if (580..=598).contains(&site.rela.rtype()) {
+        if site.rela.rtype() == bald_aarch64_pauth::R_AARCH64_AUTH_ABS64 {
+            return apply_authenticated(
+                dst,
+                site.job,
+                site.obj,
+                site.resolution,
+                site.layout,
+                site.rela,
+                err,
+            );
+        }
+        return bald_output_apply_aarch64_auth::apply_site::<BE>(dst, &site, err);
+    }
     let Site {
         job,
         obj,
@@ -178,77 +192,6 @@ pub fn apply_site<const BE: bool>(
             rtype -= R_AARCH64_TLSLD_LDST128_DTPREL_LO12 - R_AARCH64_TLSLE_LDST128_TPREL_LO12;
             thread_pointer = layout.tls_vaddr as i64;
             None
-        }
-        bald_aarch64_pauth_relocs::R_AARCH64_AUTH_ABS64
-            ..=bald_aarch64_pauth_relocs::R_AARCH64_AUTH_TLSDESC_CALL => {
-            let kind = bald_aarch64_pauth_relocs::kind(rtype).unwrap();
-            let target = InputSymbolId::new(job.section.file(), SymbolId::from_u32(rela.sym()));
-            let slot = if kind == bald_aarch64_pauth_relocs::Kind::Absolute {
-                0
-            } else {
-                layout
-                    .got_slot(
-                        obj,
-                        resolution,
-                        target,
-                        if kind == bald_aarch64_pauth_relocs::Kind::Descriptor {
-                            GotEntry::AuthTlsDesc
-                        } else {
-                            GotEntry::AuthAddr
-                        },
-                    )?
-                    .wrapping_add_signed(addend)
-            };
-            bald_aarch64_pauth_apply::apply(
-                dst,
-                rela.r_offset as usize,
-                rtype,
-                job.addr + rela.r_offset,
-                slot,
-                layout.got_addr,
-            )
-            .map_err(|error| err(&error.to_string()))?;
-            if kind == bald_aarch64_pauth_relocs::Kind::Absolute
-                && let Some(value) = layout.got.auth.as_ref().and_then(|auth| {
-                    auth.unsigned.get(&bald_got_types::auth::AuthSite::Absolute(
-                        job.section.file(),
-                        bald_input_types::SectionRelocationId::from_usize_unchecked(
-                            job.section.section().index(),
-                            index,
-                        ),
-                    ))
-                })
-            {
-                dst[off..off + 8].copy_from_slice(&if BE {
-                    value.to_be_bytes()
-                } else {
-                    value.to_le_bytes()
-                });
-            }
-            if kind == bald_aarch64_pauth_relocs::Kind::Absolute
-                && let Some(packed) = layout
-                    .got
-                    .auth
-                    .as_ref()
-                    .and_then(|auth| auth.packing.as_ref())
-                    .and_then(|plan| {
-                        plan.addends.get(&bald_got_types::auth::AuthSite::Absolute(
-                            job.section.file(),
-                            bald_input_types::SectionRelocationId::from_usize_unchecked(
-                                job.section.section().index(),
-                                index,
-                            ),
-                        ))
-                    })
-            {
-                let at = off + if BE { 4 } else { 0 };
-                dst[at..at + 4].copy_from_slice(&if BE {
-                    (*packed as u32).to_be_bytes()
-                } else {
-                    (*packed as u32).to_le_bytes()
-                });
-            }
-            return Ok(false);
         }
         _ => None,
     };
@@ -444,4 +387,50 @@ fn rare_form(
         got_addr: layout.got_addr,
     };
     rare::apply(dst, input, err).map(|()| false)
+}
+
+/// RELA must leave the complete signing schema untouched. Only a statically
+/// unbound weak pointer keeps its unsigned addend without a signing schema.
+#[cold]
+fn apply_authenticated<'link>(
+    dst: &mut [u8],
+    job: &bald_output_apply_types::Job,
+    obj: &bald_input_types::ObjectFile<'link>,
+    resolution: &bald_resolve_types::Resolution<'link>,
+    layout: &bald_output_apply_types::RelocationLayout<'_, 'link>,
+    rela: &bald_elf_abi::Rela,
+    err: &dyn Fn(&str) -> Error,
+) -> Result<bool> {
+    let off = rela.r_offset as usize;
+    let target = InputSymbolId::new(job.section.file(), SymbolId::from_u32(rela.sym()));
+    let empty = bald_layout_types::GlobalSet::default();
+    let binding = bald_pauth_data::Binding {
+        files: layout.files,
+        resolution,
+        global_flags: layout.global_flags,
+        preemptible: layout
+            .dynamic
+            .as_ref()
+            .map_or(&empty, |dynamic| dynamic.preemptible),
+    };
+    let field = dst
+        .get_mut(
+            off..off
+                .checked_add(8)
+                .ok_or_else(|| err("has out-of-bounds offset"))?,
+        )
+        .ok_or_else(|| err("has out-of-bounds offset"))?;
+    if binding.classify(target) == bald_pauth_data::Kind::Null {
+        field.copy_from_slice(&if obj.big_endian {
+            rela.r_addend.to_be_bytes()
+        } else {
+            rela.r_addend.to_le_bytes()
+        });
+    } else if obj.sections[job.section.section().index()].sh_flags & bald_elf_types::SHF_ALLOC == 0
+    {
+        return Err(err(
+            "authenticated data pointer requires an allocated section",
+        ));
+    }
+    Ok(false)
 }

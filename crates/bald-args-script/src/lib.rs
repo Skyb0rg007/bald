@@ -11,10 +11,11 @@ impl<'arg> LinkConfiguration<'_, 'arg> {
         }
     }
 }
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result};
 use bald_args_common::{Input, InputKind};
 use bald_args_defsym_order::append_assignments;
 use bald_args_values::fnv1a;
+use bald_error::implementation::{boundary_context_message, io_context_message, message};
 use bald_error::{ErrorKind, ResultExt as _};
 use bald_script_expr::{Assign, AssignId, Expr};
 use bald_script_sections::{Command, Sections};
@@ -26,10 +27,8 @@ fn chroot<'p, P: AsRef<Path> + ?Sized>(
 ) -> std::borrow::Cow<'p, Path> {
     bald_chroot::resolve(root, path.as_ref())
 }
-/// Where ld reads a script, version script or dynamic list named on the
-/// command line: the name as given, else the first `-L` directory (of those
-/// before it) holding it. The choice folds into `aux_hash`: creating the
-/// file elsewhere must not reuse a relink that read the other one.
+/// Resolve command files as given, then in preceding `-L` directories.
+/// Hash the selected path so moving a file cannot reuse a stale relink.
 fn find_command_file(
     root: Option<&Path>,
     path: &str,
@@ -58,20 +57,17 @@ pub fn check_default_path(
 ) -> Result<()> {
     let found = find_command_file(root, path, dirs, hash);
     std::fs::read(chroot(root, &found))
-        .with_context(|| format!("cannot find linker script {path}"))?;
+        .map_err(|error| io_context_message(error, format!("cannot find linker script {path}")))?;
     Ok(())
 }
-/// Whether `-R PATH` names a `--just-symbols` file: ld's rule is one stat,
-/// an existing file is, anything else is an rpath. The answer folds into
-/// `aux_hash`, so creating or removing the file must not reuse a relink
-/// that took the other meaning.
+/// `-R PATH` names a symbol donor if it is a file, otherwise an rpath.
+/// Hash that stat result so creating or removing a file invalidates reuse.
 pub fn r_is_just_symbols(root: Option<&Path>, path: &str, aux_hash: &mut u64) -> bool {
     let file = chroot(root, path).is_file();
     *aux_hash = aux_hash.rotate_left(13) ^ fnv1a(path.as_bytes()) ^ u64::from(file);
     file
 }
-/// ld.lld's reading of `--retain-symbols-file`: a version script exporting
-/// the listed names and localizing every other symbol.
+/// Implement LLD's retained-symbol list as a version script localizing other names.
 pub fn retain_symbols_version_script(names: &[Vec<u8>]) -> String {
     bald_args_script_files::retain_symbols_version_script(names)
 }
@@ -185,7 +181,7 @@ fn load_linker_script(path: &str, state: &mut LinkerScriptState<'_, '_>) -> Resu
     let path = found.as_str();
     state.aux_files.push(path.into());
     let bytes = std::fs::read(chroot(root, path))
-        .with_context(|| format!("cannot read linker script {path}"))?;
+        .map_err(|error| io_context_message(error, format!("cannot read linker script {path}")))?;
     *state.aux_hash = state.aux_hash.rotate_left(9) ^ fnv1a(&bytes);
     let text = bytes;
     let dirs = state.lib_dirs.clone();
@@ -215,7 +211,12 @@ fn load_linker_script(path: &str, state: &mut LinkerScriptState<'_, '_>) -> Resu
             std::sync::Arc::from(found.as_path()),
         );
         let bytes = std::fs::read(chroot(root, &found))
-            .with_context(|| format!("cannot read INCLUDEd script {}", found.display()))
+            .map_err(|error| {
+                io_context_message(
+                    error,
+                    format!("cannot read INCLUDEd script {}", found.display()),
+                )
+            })
             .with_kind(ErrorKind::Environment)?;
         include_hash.set(include_hash.get().rotate_left(9) ^ fnv1a(&bytes));
         let text = bytes;
@@ -265,12 +266,16 @@ fn load_linker_script(path: &str, state: &mut LinkerScriptState<'_, '_>) -> Resu
                 .and_then(|order| order.memory.last().map(|(_, memory)| memory)),
         )
     });
-    let mut script = parsed.with_context(|| format!("failed to parse linker script {path}"))?;
+    let mut script = parsed.map_err(|error| {
+        boundary_context_message(error, format!("failed to parse linker script {path}"))
+    })?;
     if script.invalid_input_target {
-        bail!("{path}: INPUT uses an unsupported TARGET");
+        return Err(message(format!("{path}: INPUT uses an unsupported TARGET")));
     }
     if let Some(name) = script.invalid_target.as_ref() {
-        bail!("{path}: unsupported script target `{name}`");
+        return Err(message(format!(
+            "{path}: unsupported script target `{name}`"
+        )));
     }
     let mut includes = texts.take();
     (state.warnings).extend(script.warnings.drain(..).map(|w| format!("{path}: {w}")));
@@ -312,7 +317,9 @@ fn load_linker_script(path: &str, state: &mut LinkerScriptState<'_, '_>) -> Resu
             state.default_max_page_size,
             replay_memory.as_ref(),
         )
-        .with_context(|| format!("failed to parse linker script {path}"))?;
+        .map_err(|error| {
+            boundary_context_message(error, format!("failed to parse linker script {path}"))
+        })?;
         script.sections = joined.sections;
         if full && let Some(sections) = script.sections.as_mut() {
             splice_inserts(sections).with_context(|| format!("linker script {path}"))?;
@@ -327,7 +334,9 @@ fn load_linker_script(path: &str, state: &mut LinkerScriptState<'_, '_>) -> Resu
     let has_sections = script.sections.is_some();
     if let Some(new) = script.sections {
         if state.sections.is_some() {
-            bail!("{path}: a second linker script with a SECTIONS command");
+            return Err(message(format!(
+                "{path}: a second linker script with a SECTIONS command"
+            )));
         }
         *state.insert_text = bald_script_text::replay::InsertScripts { text, includes };
         *state.sections = Some(new);
@@ -366,7 +375,7 @@ fn load_linker_script(path: &str, state: &mut LinkerScriptState<'_, '_>) -> Resu
     for text in script.version {
         // Same grammar as --version-script, and it merges with one.
         bald_version_script::VersionScript::check_syntax_bytes(&text)
-            .with_context(|| format!("{path}: VERSION"))?;
+            .map_err(|error| boundary_context_message(error, format!("{path}: VERSION")))?;
         state.version_text.push(text);
     }
     if let Some(file) = script.startup {
@@ -395,8 +404,7 @@ fn load_linker_script(path: &str, state: &mut LinkerScriptState<'_, '_>) -> Resu
     }
     Ok(inputs)
 }
-/// Move each INSERT's commands into the SECTIONS of the script after
-/// them, which `sections` holds from the last INSERT on, as GNU ld does.
+/// Move INSERT commands into the following script's SECTIONS, as GNU ld does.
 fn splice_inserts(sections: &mut Sections) -> Result<()> {
     let inserts = std::mem::take(&mut sections.inserts);
     let mut moved = sections.edit_commands(std::mem::take);
@@ -423,7 +431,7 @@ fn insert_position(commands: &[Command], insert: &bald_script_decls::Insert) -> 
         return Ok(commands.len());
     }
     let Some(found) = commands.iter().position(named) else {
-        bail!("{} not found for insert", insert.section);
+        return Err(message(format!("{} not found for insert", insert.section)));
     };
     let (from, mut ignore_dot) = match insert.after {
         true => (found + 1, false),
@@ -519,13 +527,11 @@ pub fn load_version_script(
     let path = found.as_str();
     aux_files.push(path.into());
     let bytes = std::fs::read(chroot(root, path))
-        .with_context(|| format!("cannot read version script {path}"))?;
+        .map_err(|error| io_context_message(error, format!("cannot read version script {path}")))?;
     *aux_hash = aux_hash.rotate_left(9) ^ fnv1a(&bytes);
-    // Parsed here only to report a syntax error against the file it came
-    // from; the accumulated text is parsed and validated as one script
-    // later, so a node may inherit from another file's, as in ld and lld.
+    // Check each file's syntax here; validate cross-file inheritance after joining.
     bald_version_script::VersionScript::check_syntax_bytes(&bytes)
-        .with_context(|| path.to_string())?;
+        .map_err(|error| boundary_context_message(error, path.to_string()))?;
     text_out.push(bytes);
     Ok(())
 }
@@ -545,15 +551,14 @@ pub fn load_dynamic_list(
     let path = found.as_str();
     aux_files.push(path.into());
     let bytes = std::fs::read(chroot(root, path))
-        .with_context(|| format!("cannot read dynamic list {path}"))?;
+        .map_err(|error| io_context_message(error, format!("cannot read dynamic list {path}")))?;
     *aux_hash = aux_hash.rotate_left(9) ^ fnv1a(&bytes);
     list.get_or_insert_with(Default::default)
         .add_bytes_for(&bytes, lld)
-        .with_context(|| path.to_string())?;
+        .map_err(|error| boundary_context_message(error, path.to_string()))?;
     Ok(())
 }
-/// Preserve sequential assignments when one name has multiple --defsym values.
-/// Ordinary unique definitions keep the direct numeric and alias routes.
+/// Preserve repeated --defsym assignments; unique definitions keep direct routes.
 pub fn ordered_defsym_assignments(
     sections: &mut Option<Sections>,
     state: &mut bald_args_state::ElfDynamicState,
@@ -562,14 +567,9 @@ pub fn ordered_defsym_assignments(
 ) -> Result<bool> {
     bald_args_defsym_order::ordered::ordered_defsym_assignments(sections, state, relocatable, lld)
 }
-/// The `--defsym name=expr` values that are neither an integer nor a name.
-/// GNU ld reads each as the script assignment `name = expr;` outside
-/// SECTIONS, so they join the `-T` script's assignments, or, without one,
-/// make a script of their own that adds to the linker's own layout the way
-/// an INSERT script does. A constant folds to an absolute value instead, and
-/// an alias of a name a script assigns becomes an assignment too: the name
-/// has no value until the script's are known. Returns whether the script is
-/// nothing but these assignments.
+/// Parse complex --defsym expressions as assignments outside SECTIONS.
+/// Constants become absolute values; aliases wait until script symbols settle.
+/// Return whether these assignments are the complete script.
 pub fn add_defsym_assignments(
     sections: &mut Option<bald_script_sections::Sections>,
     exprs: &[(String, String)],
@@ -581,14 +581,18 @@ pub fn add_defsym_assignments(
     let mut assigns = Vec::new();
     for (name, text) in exprs {
         let expr = bald_script::parse_expression_for(text, lld)
-            .with_context(|| format!("--defsym {name}={text}"))?;
+            .map_err(|error| boundary_context_message(error, format!("--defsym {name}={text}")))?;
         if let Expr::Num(value) = expr {
             defsyms.push((name.clone(), value));
         } else if relocatable {
             // Keep nonconstant expressions outside the supported -r defsym syntax.
-            bail!("--defsym {name}={text}: a -r link takes only an integer or a symbol name");
+            return Err(message(format!(
+                "--defsym {name}={text}: a -r link takes only an integer or a symbol name"
+            )));
         } else if expr.reads_dot() {
-            bail!("--defsym {name}={text}: the location counter has no value outside SECTIONS");
+            return Err(message(format!(
+                "--defsym {name}={text}: the location counter has no value outside SECTIONS"
+            )));
         } else {
             assigns.push((name.clone(), expr));
         }
@@ -777,11 +781,13 @@ pub fn apply_implicit_scripts(
                         &mut assigns,
                     );
                 }
-                _ => bail!(
-                    "{path}: `{}`: a -r link takes only constant assignments from \
+                _ => {
+                    return Err(message(format!(
+                        "{path}: `{}`: a -r link takes only constant assignments from \
                      an implicit linker script",
-                    assign.name
-                ),
+                        assign.name
+                    )));
+                }
             }
         }
     }

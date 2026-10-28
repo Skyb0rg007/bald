@@ -1,7 +1,7 @@
 //! GNU donor contracts participate even though none of their sections link.
 use crate::metadata;
 use anyhow::{Context, Result, bail};
-use bald_aarch64_build_attributes::{CoreInfo, elf};
+use bald_gnu_property_metadata::{elf, pauth::CoreInfo};
 
 pub struct Donor<'a> {
     pub name: &'a str,
@@ -39,7 +39,7 @@ pub fn read<'a>(
                         donor.properties = words;
                         donor.pauth = metadata.pauth;
                     }
-                    Err(corrupt) if pauth && corrupt.contains("PAUTH") => {
+                    Err(corrupt) if corrupt.fatal => {
                         bail!("{path}: {corrupt}")
                     }
                     Err(corrupt) => diagnostics.warn(format_args!("{path}: {corrupt}")),

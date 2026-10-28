@@ -1,7 +1,7 @@
 //! The bit-packed facts of an output section, each one byte, behind named
 //! accessors so that no caller spells a bit position.
 
-/// Which kinds of input an output section hosts.
+/// Input hosts and generated loader slots sharing an output section.
 #[repr(transparent)]
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct HostedInputs(u8);
@@ -15,6 +15,16 @@ impl HostedInputs {
     pub const MERGED: Self = Self(2);
     const CLEARED: u8 = 4;
     const BOUNDARY: u8 = 8;
+    const LAZY_BINDING_SLOTS: u8 = 16;
+    /// Generated PLT slots share this section and may be written after startup.
+    #[inline]
+    pub fn set_lazy_binding_slots(&mut self, value: bool) {
+        self.0 = (self.0 & !Self::LAZY_BINDING_SLOTS) | (u8::from(value) << 4);
+    }
+    #[inline]
+    pub const fn lazy_binding_slots(self) -> bool {
+        self.0 & Self::LAZY_BINDING_SLOTS != 0
+    }
     pub fn set_boundary(&mut self, value: bool) {
         self.0 = (self.0 & !Self::BOUNDARY) | (u8::from(value) << 3);
     }

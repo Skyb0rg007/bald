@@ -23,6 +23,7 @@ use bald_layout_settle::SizeHints as Hints;
 use bald_layout_types::Layout;
 use bald_layout_veneer as veneer;
 use bald_resolve_types::Resolution;
+/// Immutable inputs shared by every pass of one layout computation.
 #[derive(Clone, Copy)]
 pub struct LayoutInputs<'a, 'opts, 'link> {
     pub storage: &'link LinkStorage,
@@ -119,9 +120,8 @@ where
 /// size shifts. Pass 1 sizes it 0; later passes lay out again until the
 /// encoding fits. Aligned sections absorb the shift unevenly, so the count can
 /// change and even oscillate: as in lld, the section only grows and the writer
-/// pads it with no-op bitmap words. The size hint is explicit pass state, so
-/// the shared `LayoutInputs` stays immutable and independent layout
-/// computations cannot interfere. Without RELR it is one `compute_inner` call.
+/// pads it with no-op bitmap words. Explicit hints isolate independent layouts.
+/// Without RELR this is one `compute_inner` call.
 pub fn compute<'link>(
     diagnostics: &Diagnostics,
     cache: CacheRecorder<'link>,
@@ -226,7 +226,7 @@ fn compute_inner<'link>(
     plan: &LayoutPlan<'_, 'link>,
     resolution: &mut Resolution<'link>,
     pre: Option<PreLayout<'link>>,
-    hints: Hints<'_>,
+    hints: Hints,
 ) -> Result<Layout<'link>> {
     let files = plan.build_inputs.files;
     let retry = plan.retry;
@@ -447,7 +447,7 @@ fn thunk_layout<'link>(
     (mut planning, stripped): (Layout<'link>, bool),
     retained: &mut Retained<'link>,
     patches: &errata::Patches,
-    hints: Hints<'_>,
+    hints: Hints,
 ) -> Result<Layout<'link>> {
     let files = plan.build_inputs.files;
     let storage = plan.build_inputs.storage;
@@ -573,7 +573,7 @@ fn island_build<'link>(
     prepared: Option<Prepared<'link>>,
     stubs: Stubs<'_>,
     strip: bool,
-    hints: Hints<'_>,
+    hints: Hints,
 ) -> Result<Layout<'link>> {
     let prepared = match prepared {
         Some(prepared) => prepared,
@@ -615,7 +615,7 @@ fn relax_basic_blocks<'link>(
     plan: &LayoutPlan<'_, 'link>,
     resolution: &mut Resolution<'link>,
     mut layout: Layout<'link>,
-    hints: Hints<'_>,
+    hints: Hints,
 ) -> Result<Layout<'link>> {
     let mut cycle = RelaxationCycle::new(layout.relocations.deletions.clone());
     loop {
@@ -658,7 +658,7 @@ fn relax_layout<'link>(
     options: &BuildOptions<'_>,
     resolution: &mut Resolution<'link>,
     mut unrelaxed: Layout<'link>,
-    hints: Hints<'_>,
+    hints: Hints,
     rebin: Option<(Prepared<'link>, CodeRebin<'_, 'link>)>,
     plan: impl FnOnce(&Layout<'link>, &Resolution<'link>) -> Result<Deletions>,
 ) -> Result<Layout<'link>> {
@@ -711,7 +711,7 @@ fn build<'link>(
     resolution: &mut Resolution<'link>,
     deletions: Deletions,
     prepared: Option<Prepared<'link>>,
-    hints: Hints<'_>,
+    hints: Hints,
 ) -> Result<Layout<'link>> {
     let prepared = match prepared {
         Some(prepared) => prepared,
@@ -749,7 +749,7 @@ fn prepare<'link>(
     resolution: &mut Resolution<'link>,
     deletions: &Deletions,
     pre: Option<PreLayout<'link>>,
-    hints: Hints<'_>,
+    hints: Hints,
 ) -> Result<Prepared<'link>> {
     bald_layout_dyn_version_nodes::reset(resolution);
     let BuildInputs {
@@ -855,8 +855,8 @@ fn prepare<'link>(
     dynamic_options.output.arm_thumb = bin.metadata.arm_thumb(dynamic_options.output.arch);
     dynamic_options.info.diagnostics = Some(diagnostics);
     let shape_pre = Some(scan_res?);
-    // Dynamic sizing and read-only unwind/jump scans run in parallel.
-    // Publish local weak bindings only after those readers join.
+    // Imported version nodes need exclusive access before read-only scans.
+    // Otherwise dynamic sizing and unwind/jump scans run in parallel.
     let scans = |state: &Resolution| {
         bald_layout_settle::scans::collect(
             diagnostics,
@@ -880,7 +880,7 @@ fn prepare<'link>(
             &bin.placements,
             dynamic_options,
             hints.relr,
-            hints.auth,
+            hints.auth_relr,
             shape_pre,
             deletions,
         )

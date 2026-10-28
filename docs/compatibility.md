@@ -3923,29 +3923,8 @@ and archive/LTO roots. GNU's exact lowercase `-export` spelling uses the GNU
 DEF grammar and is processed after archive extraction. Producer syntax is
 retained while parsing, including when one object mixes both spellings.
 
-AArch64 PAuth ABI core information is accepted in the 16-byte
-`GNU_PROPERTY_AARCH64_FEATURE_PAUTH` property (0xc0000001), in required
-`aeabi_pauthabi` build attributes, or in both. The platform and signing-schema
-values must agree across participating regular objects and between both
-encodings within an object. Final and relocatable outputs retain this contract.
-`-z pauth-report=none|warning|error` reports regular inputs lacking core
-information only when another input selects a signing contract; it does not
-require PAuth metadata in an entirely unmarked link. This option requires an
-AArch64 target. GNU symbol donors participate in property and required-attribute
-merging; LLD `--just-symbols` skips donor sections, so a donor counts as unmarked
-for reporting. Shared-library `PT_GNU_PROPERTY` notes are checked for malformed
-or duplicate core information. Their signing contracts remain independent:
-they neither select nor conflict with the regular-object contract and do not
-join `pauth-report`, matching LLD 23 and the ABI's dynamic-loader boundary.
-
-AArch64 authenticated pointers, GOT accesses, and TLS descriptors are supported,
-including `AUTH_IRELATIVE` resolver records and the newer authenticated TLS call
-relocation. Mixed signed and unsigned references to one symbol use distinct GOT
-and TLS descriptor slots, preserving function pointer identity. `--pack-dyn-relocs=relr` and `-z pack-relative-relocs` emit
-`.relr.auth.dyn` and the matching AArch64 dynamic tags; unaligned places and
-signed 32-bit addend overflow retain RELA records. Fixed absolute targets keep
-their address under PIE relocation, and statically unresolved weak pointers keep
-unsigned addends without signing records. Programs require an ABI-compatible
-startup routine or dynamic loader to apply signing records. See
-[AArch64 pointer authentication](aarch64-pauth.md) for supported forms,
-metadata contracts, runtime tests, and reference-toolchain differences.
+AArch64 ELF PAuth supports authenticated data, GOT and TLS descriptor relocations,
+IFUNCs, and signed relative-relocation compression. GNU core-info properties and
+modern PAuth build attributes preserve the complete platform/schema identity.
+See [AArch64 pointer authentication](aarch64-pauth.md) for the runtime signing
+contract, compatibility checks, supported forms, and executable qualification.

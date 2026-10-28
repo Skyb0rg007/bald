@@ -17,6 +17,48 @@ pub fn encode_relr_words(addrs: &mut [u64], word: u64) -> Vec<u64> {
     }
 }
 
+/// Encode AArch64 authenticated RELR sites, which need only be even-addressed.
+/// Bitmap entries still advance in eight-byte units. Different alignment
+/// residues therefore start separate runs instead of sharing a bitmap.
+pub fn encode_auth_relr(addrs: &mut [u64]) -> Vec<u64> {
+    addrs.sort_unstable();
+    let mut out = Vec::new();
+    let mut index = 0;
+    while let Some(&base) = addrs.get(index) {
+        assert_eq!(base & 1, 0, "AUTH RELR requires an even address");
+        out.push(base);
+        index += 1;
+        while addrs.get(index) == Some(&base) {
+            index += 1;
+        }
+        let Some(mut cursor) = base.checked_add(8) else {
+            continue;
+        };
+        loop {
+            let mut bitmap = 0u64;
+            while let Some(&address) = addrs.get(index) {
+                let Some(distance) = address.checked_sub(cursor) else {
+                    break;
+                };
+                if distance >= 63 * 8 || !distance.is_multiple_of(8) {
+                    break;
+                }
+                bitmap |= 1 << (distance / 8);
+                index += 1;
+            }
+            if bitmap == 0 {
+                break;
+            }
+            out.push((bitmap << 1) | 1);
+            let Some(next) = cursor.checked_add(63 * 8) else {
+                break;
+            };
+            cursor = next;
+        }
+    }
+    out
+}
+
 // Specialize the two ELF word sizes so bitmap slot calculation uses a shift
 // rather than integer division for each address. Retain the general fallback.
 #[inline(always)]

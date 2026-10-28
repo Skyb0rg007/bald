@@ -1,11 +1,13 @@
 //! `.note.gnu.property` merging and the CET and AArch64 branch-protection
 //! requests that adjust it.
 mod just_symbols;
-mod metadata;
+use bald_gnu_property_metadata as metadata;
+use metadata::pauth::{self, CoreInfo};
 
 use anyhow::{Result, bail};
 use rayon::prelude::*;
 use rustc_hash::FxHashMap;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use bald_aarch64_encoding::{
     GNU_PROPERTY_AARCH64_FEATURE_1_AND, GNU_PROPERTY_AARCH64_FEATURE_1_BTI,
@@ -99,59 +101,74 @@ pub fn merge(
                 let data = file.section_bytes(index)?;
                 let align = file.sections.get(index).map_or(0, |shdr| shdr.sh_addralign);
                 // As GNU ld does, warn and ignore the file's properties.
-                match metadata::read(
-                    data,
-                    file.big_endian,
-                    file.elf32,
-                    align,
-                    lld,
-                    four_byte,
-                    aarch64,
-                ) {
-                    Ok(value) => Ok(value),
-                    Err(corrupt) if aarch64 && corrupt.contains("PAUTH") => {
-                        bail!("{}: {corrupt}", file.name)
-                    }
-                    Err(corrupt) => {
-                        diagnostics.warn(format_args!("{}: {corrupt}", file.name));
-                        Ok(Default::default())
-                    }
-                }
+                Ok(
+                    match metadata::read(
+                        data,
+                        file.big_endian,
+                        file.elf32,
+                        align,
+                        lld,
+                        four_byte,
+                        aarch64,
+                    ) {
+                        Ok(metadata) => metadata,
+                        Err(corrupt) if corrupt.fatal => bail!("{}: {corrupt}", file.name),
+                        Err(corrupt) => {
+                            diagnostics.warn(format_args!("{}: {corrupt}", file.name));
+                            Default::default()
+                        }
+                    },
+                )
             },
         )
         .collect::<Vec<_>>();
     // Each AArch64 object's GNU_PROPERTY_AARCH64_FEATURE_1_AND, `None` for
     // one with neither a property nor build attributes giving it. An object
     // with both has the bits of either, as in mold.
-    let pauth = std::sync::Mutex::new(Vec::new());
+    let has_aarch64_attributes = AtomicBool::new(false);
     let mut aarch64_bits = if aarch64 {
         files
             .par_iter()
-            .enumerate()
-            .map(|(index, file)| -> Result<Option<u32>> {
+            .map(|file| -> Result<Option<u32>> {
                 let Some(section) = file.attributes_section else {
                     return Ok(None);
                 };
+                has_aarch64_attributes.store(true, Ordering::Relaxed);
                 let data = file.section_bytes(section.get() as usize)?;
-                let attributes = bald_aarch64_build_attributes::read(data, file.big_endian)?;
-                if let Some(core) = attributes.pauth {
-                    pauth.lock().unwrap().push((index, core));
-                }
-                Ok(attributes.features)
+                Ok(attribute_features(data, file.big_endian))
             })
             .collect::<Result<Vec<_>>>()?
     } else {
         Vec::new()
     };
     let mut metadata = metadata::Metadata::default();
+    let mut pauth_inputs: Vec<Option<CoreInfo>> = Vec::new();
+    // No extra per-object storage when no note marks this link for PAuth.
+    let mut pauth_note_bits = if aarch64
+        && parsed
+            .iter()
+            .any(|input| matches!(input, Ok((_, metadata)) if metadata.pauth.is_some()))
+    {
+        vec![0u32; files.len()]
+    } else {
+        Vec::new()
+    };
     for (&section, properties) in property_inputs.iter().zip(parsed) {
         debug_assert!(section.file().get() < u32::MAX);
         // SAFETY: finish_link_expanded bounds the finalized file count to
         // u32::MAX, so every zero-based FileId is at most u32::MAX - 1.
         let fi = unsafe { std::num::NonZeroU32::new_unchecked(section.file().get() + 1) };
         let (properties, input_metadata) = properties?;
-        if aarch64 && let Some(core) = input_metadata.pauth {
-            pauth.lock().unwrap().push((section.file().index(), core));
+        if let Some(core) = input_metadata.pauth {
+            if pauth_inputs.is_empty() {
+                pauth_inputs.resize(files.len(), None);
+            }
+            if pauth_inputs[section.file().index()].replace(core).is_some() {
+                bail!(
+                    "{}: multiple GNU_PROPERTY_AARCH64_FEATURE_PAUTH entries are not supported",
+                    files[section.file().index()].name
+                );
+            }
         }
         metadata.merge(input_metadata);
         for (kind, value) in properties {
@@ -168,6 +185,9 @@ pub fn merge(
             }
             match merged.add(fi, kind, value, (x86, aarch64, riscv)) {
                 Contribution::Aarch64(value) => {
+                    if !pauth_note_bits.is_empty() {
+                        pauth_note_bits[section.file().index()] |= value;
+                    }
                     let bits = &mut aarch64_bits[section.file().index()];
                     *bits = Some(bits.unwrap_or(0) | value);
                 }
@@ -178,10 +198,56 @@ pub fn merge(
             }
         }
     }
-    for (index, donor) in just_symbols.iter().enumerate() {
-        if let Some(core) = donor.pauth {
-            pauth.lock().unwrap().push((files.len() + index, core));
+    let pauth_core = if aarch64 {
+        if has_aarch64_attributes.load(Ordering::Relaxed) {
+            for (index, file) in files.iter().enumerate() {
+                let Some(section) = file.attributes_section else {
+                    continue;
+                };
+                let data = file.section_bytes(section.get() as usize)?;
+                let attributes = match pauth::attributes(data, file.big_endian) {
+                    Ok(attributes) => attributes,
+                    Err(error) if error.fatal => bail!("{}:(.ARM.attributes): {error}", file.name),
+                    Err(error) => {
+                        diagnostics.warn(format_args!("{}:(.ARM.attributes): {error}", file.name));
+                        None
+                    }
+                };
+                let note = pauth_inputs.get(index).copied().flatten();
+                if note.is_some()
+                    && let Some(bits) =
+                        attribute_features(data, file.big_endian).filter(|&bits| bits != 0)
+                    && pauth_note_bits[index] != bits
+                {
+                    bail!(
+                        "{} GNU properties and build attributes have conflicting AArch64 PAuth data",
+                        file.name
+                    );
+                }
+                if note.is_some() || attributes.is_some() {
+                    if pauth_inputs.is_empty() {
+                        pauth_inputs.resize(files.len(), None);
+                    }
+                    pauth_inputs[index] = pauth::reconcile(note, attributes)
+                        .map_err(|error| anyhow::anyhow!("{} {error}", file.name))?;
+                }
+            }
         }
+        if pauth_inputs.is_empty() && just_symbols.iter().all(|donor| donor.pauth.is_none()) {
+            None
+        } else {
+            let inputs = files
+                .iter()
+                .enumerate()
+                .filter(|(_, file)| has_code(file))
+                .map(|(index, file)| (file.name, pauth_inputs.get(index).copied().flatten()))
+                .chain(just_symbols.iter().map(|donor| (donor.name, donor.pauth)));
+            pauth::merge(inputs, cet.pauth_report, diagnostics)?
+        }
+    } else {
+        None
+    };
+    for (index, donor) in just_symbols.iter().enumerate() {
         let properties = &donor.properties;
         let fi = std::num::NonZeroU32::new(u32::try_from(files.len() + index + 1)?)
             .expect("one more than an index");
@@ -258,9 +324,9 @@ pub fn merge(
     if aarch64 {
         let value = props.entry(GNU_PROPERTY_AARCH64_FEATURE_1_AND).or_default();
         *value |= (u32::from(cet.force_bti) * GNU_PROPERTY_AARCH64_FEATURE_1_BTI)
-            // ld.lld marks a `-z pac-plt` output PAC; GNU ld only changes
-            // its PLT.
-            | (u32::from(cet.pac_plt && lld) * GNU_PROPERTY_AARCH64_FEATURE_1_PAC)
+            // LLD marks legacy PAC PLTs unless valid core info already conveys
+            // the PAuth ABI; GNU ld only changes its PLT.
+            | (u32::from(cet.pac_plt && lld && !pauth_core.is_some_and(CoreInfo::valid)) * GNU_PROPERTY_AARCH64_FEATURE_1_PAC)
             | (u32::from(cet.gcs == Some(true)) * GNU_PROPERTY_AARCH64_FEATURE_1_GCS);
         if cet.gcs == Some(false) {
             *value &= !GNU_PROPERTY_AARCH64_FEATURE_1_GCS;
@@ -285,24 +351,12 @@ pub fn merge(
             .find(|file| has_code(file))
             .is_some_and(|file| file.elf32),
     );
-    if aarch64 {
-        let inputs = pauth.into_inner().unwrap();
-        if !inputs.is_empty() || cet.pauth_report != CetReport::None {
-            let names: Vec<_> = files
-                .iter()
-                .map(|file| (file.name, has_code(file)))
-                .chain(just_symbols.iter().map(|donor| (donor.name, true)))
-                .collect();
-            if let Some(core) =
-                bald_aarch64_build_attributes::merge(inputs, &names, cet.pauth_report, diagnostics)?
-            {
-                props.push(core.property());
-            }
-        }
-    }
     // ld.lld writes only the x86 feature word.
     if lld && x86 {
         props.retain(|property| property.kind == GNU_PROPERTY_X86_FEATURE_1_AND);
+    }
+    if let Some(core) = pauth_core {
+        props.push(core.property());
     }
     props.sort_unstable(); // the gABI requires ascending pr_type order
     Ok(props)
@@ -391,23 +445,106 @@ fn count_file(entry: &mut (u32, usize, Option<std::num::NonZeroU32>), fi: std::n
     }
 }
 
-/// The GNU_PROPERTY_AARCH64_FEATURE_1_AND bits from build attributes.
-#[cfg(test)]
+/// The GNU_PROPERTY_AARCH64_FEATURE_1_AND bits of AArch64 build attributes,
+/// where GCC 16 records -mbranch-protection: tag N of the
+/// `aeabi_feature_and_bits` subsection (Tag_Feature_BTI, _PAC, _GCS) with
+/// value 1 is bit N, as mold reads them. `None` without the subsection. The
+/// format is 'A', then subsections of a length (in the target's byte order,
+/// counting itself), a NUL-terminated name, an optional flag byte, a type
+/// byte (0 for ULEB128 values, 1 for strings), and ULEB128 tag/value pairs.
+/// A linker that concatenated several objects' sections (`-r` by one that
+/// does not merge them) left several such blobs: each describes some of the
+/// code, so their bits AND, and one without the subsection gives none.
 fn attribute_features(data: &[u8], big: bool) -> Option<u32> {
-    bald_aarch64_build_attributes::read(data, big)
-        .ok()?
-        .features
+    let mut data = data.strip_prefix(b"A")?;
+    let (mut all, mut blob, mut blobs) = (None::<u32>, None, 0);
+    loop {
+        // A new blob: 'A', then a subsection named like every AArch64 one.
+        let next_blob = data.first() == Some(&b'A') && data.get(5..11) == Some(b"aeabi_");
+        if data.is_empty() || next_blob {
+            blobs += 1;
+            all = Some(all.unwrap_or(u32::MAX) & blob.unwrap_or(0));
+            if data.is_empty() {
+                // A lone blob without the subsection says nothing.
+                return all.filter(|_| blobs > 1 || blob.is_some());
+            }
+            (data, blob) = (&data[1..], None);
+            continue;
+        }
+        let length = if big {
+            bald_binary_read::read_u32_be(data, 0)?
+        } else {
+            bald_binary_read::read_u32_le(data, 0)?
+        } as usize;
+        if !(4..=data.len()).contains(&length) {
+            return None;
+        }
+        let (subsection, rest) = data.split_at(length);
+        data = rest;
+        let Some(pairs) = subsection[4..].strip_prefix(b"aeabi_feature_and_bits\0") else {
+            continue;
+        };
+        // After the optional flag, the type: string values give no bits.
+        if pairs.get(1) != Some(&0) {
+            blob = Some(0);
+            continue;
+        }
+        let mut cursor = bald_binary_read::Cursor::new(&pairs[2..]);
+        let mut bits = 0;
+        while !cursor.is_done() {
+            let (Ok(tag), Ok(value)) = (cursor.read_uleb128(), cursor.read_uleb128()) else {
+                break;
+            };
+            if value == 1 && tag < 32 {
+                bits |= 1 << tag;
+            }
+        }
+        blob = Some(bits);
+    }
 }
-/// Rebuild both optional architectural features and the mandatory PAuth schema.
-pub fn aarch64_attributes(properties: &[GnuProperty], big: bool) -> Vec<u8> {
-    bald_aarch64_build_attributes::encode(properties, big)
-}
-/// The merged architectural feature bits.
+
+/// The GNU_PROPERTY_AARCH64_FEATURE_1_AND bits of merged properties.
 pub fn aarch64_features(properties: &[GnuProperty]) -> u32 {
     properties
         .iter()
         .find(|property| property.kind == GNU_PROPERTY_AARCH64_FEATURE_1_AND)
         .map_or(0, |property| property.value)
+}
+
+/// The merged PAuth platform and schema, including an explicit invalid (0,0).
+pub fn aarch64_pauth(properties: &[GnuProperty]) -> Option<(u64, u64)> {
+    properties
+        .iter()
+        .find(|property| property.kind == pauth::PROPERTY && property.size == 16)
+        .map(|property| {
+            (
+                u64::from(property.value) | u64::from(property.upper) << 32,
+                property.tail,
+            )
+        })
+}
+
+/// The merged AArch64 build attributes: BTI, PAC and GCS feature bits.
+pub fn aarch64_attributes(properties: &[GnuProperty], big: bool) -> Vec<u8> {
+    let bits = aarch64_features(properties);
+    let name = b"aeabi_feature_and_bits\0";
+    let length = (4 + name.len() + 2 + 6) as u32;
+    let mut out = vec![b'A'];
+    out.extend_from_slice(&if big {
+        length.to_be_bytes()
+    } else {
+        length.to_le_bytes()
+    });
+    out.extend_from_slice(name);
+    // Optional, ULEB128 values, then Tag_Feature_BTI, _PAC and _GCS.
+    out.extend_from_slice(&[1, 0]);
+    for tag in 0..3u8 {
+        out.extend_from_slice(&[tag, u8::from(bits & 1 << tag != 0)]);
+    }
+    if let Some((platform, version)) = aarch64_pauth(properties) {
+        pauth::append_attributes(&mut out, CoreInfo { platform, version }, big);
+    }
+    out
 }
 
 /// One requested report of inputs lacking a feature bit: the bit, its

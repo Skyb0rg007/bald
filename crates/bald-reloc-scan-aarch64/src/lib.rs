@@ -167,8 +167,8 @@ impl RelocScan for Aarch64<'_> {
     }
 
     #[inline(always)]
-    fn ifunc_reference(&self, rtype: u32) -> bool {
-        bald_aarch64_pauth_relocs::kind(rtype).is_none()
+    fn collect_ifunc(&self, rtype: u32) -> bool {
+        !(580..=598).contains(&rtype)
     }
 
     #[inline(always)]
@@ -187,6 +187,42 @@ impl RelocScan for Aarch64<'_> {
         let shared = s.shared();
         let dso = s.dso();
         match rtype {
+            581..=594 => out.slot(
+                GotEntry::AuthAddr(s.got_target()),
+                s.interposable(),
+                ImportKind::Got,
+            ),
+            595..=598 => {
+                let weak = s.interposable().is_none()
+                    && s.gidx().is_some_and(|id| {
+                        s.cx.common.resolution.globals[id.index()].is_undefined_weak()
+                    });
+                if !weak {
+                    out.slot(
+                        GotEntry::AuthTlsDesc(s.got_target()),
+                        s.interposable(),
+                        ImportKind::Tls,
+                    );
+                }
+            }
+            bald_aarch64_pauth::R_AARCH64_AUTH_ABS64 => {
+                out.has_auth_data = true;
+                out.absolute
+                    .push(bald_input_types::SectionRelocationId::from_usize_unchecked(
+                        s.shndx, s.index,
+                    ));
+                out.absolute_word(s);
+                let bytes = s.section_bytes()?;
+                if (s.rela.r_offset as usize)
+                    .checked_add(8)
+                    .is_none_or(|end| end > bytes.len())
+                {
+                    bail!(
+                        "{}: R_AARCH64_AUTH_ABS64 has out-of-bounds offset",
+                        s.cx.obj.name
+                    );
+                }
+            }
             // ABS64 against an interposable symbol (an import, a
             // preemptible export, or a weak undefined one the loader may
             // still bind): a symbolic dynamic relocation (process-wide
@@ -434,24 +470,6 @@ impl RelocScan for Aarch64<'_> {
                     out.got.push(GotEntry::Addr(target));
                 }
                 out.import_if(s.interposable(), ImportKind::Got);
-            }
-            bald_aarch64_pauth_relocs::R_AARCH64_AUTH_ABS64
-                ..=bald_aarch64_pauth_relocs::R_AARCH64_AUTH_TLSDESC_CALL => {
-                let kind = bald_aarch64_pauth_relocs::kind(rtype).unwrap();
-                out.got.push(GotEntry::AddrAt(
-                    s.cx.file,
-                    bald_input_types::SectionRelocationId::from_usize_unchecked(s.shndx, s.index),
-                ));
-                out.import_if(
-                    s.interposable(),
-                    if kind == bald_aarch64_pauth_relocs::Kind::Absolute {
-                        ImportKind::AbsRef
-                    } else if kind == bald_aarch64_pauth_relocs::Kind::Descriptor {
-                        ImportKind::Tls
-                    } else {
-                        ImportKind::Got
-                    },
-                );
             }
             other => bail!(
                 "{}: unsupported aarch64 relocation R_AARCH64_<{other}>",

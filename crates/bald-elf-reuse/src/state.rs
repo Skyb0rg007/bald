@@ -112,7 +112,7 @@ pub fn key(l: RelocationLayout<'_, '_>, r: &Resolution<'_>, scope: &Scope) -> [u
     for t in targets {
         target(&mut k, t);
         if scope.needs.got {
-            for kind in crate::slots::per_target(l.arch) {
+            for kind in crate::slots::per_table(l.arch, l.got) {
                 k.optional(l.got.offsets.get(&kind(t)).copied());
             }
         }

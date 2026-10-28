@@ -8,14 +8,14 @@ fn property_records_encode_payload_width_byte_order_and_padding() {
             value: 0,
             upper: 0,
             size: 0,
-            extra: 0,
+            tail: 0,
         },
         GnuProperty {
             kind: 1,
             value: 0x55667788,
             upper: 0x11223344,
             size: 8,
-            extra: 0,
+            tail: 0,
         },
         GnuProperty::new(0xc0000002, 3),
     ];

@@ -74,7 +74,8 @@ pub fn apply_dynamic_relocs(args: &LinkArgs<'_, '_>, arch: Arch) -> bool {
         ))
 }
 
-/// Explicit PT_INTERP, none after --no-dynamic-linker, else the GCC glibc path.
+/// PT_INTERP: an explicit path, no path after `--no-dynamic-linker`, or the
+/// target's glibc loader inferred as GCC does, rather than GNU ld's defaults.
 fn dynamic_linker<'a>(args: &'a LinkArgs<'_, '_>, arch: Arch, e_flags: u32) -> &'a str {
     let given = &args.elf.layout.dynamic_linker;
     if args.elf.layout.dynamic_linker_given || given.is_empty() {
@@ -154,9 +155,8 @@ pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
             "--symbol-ordering-file and --call-graph-ordering-file may not be used together",
         ));
     }
-    // Target architecture: inferred from the first regular object, or from a
-    // DSO when the link contains no regular objects, and required to match
-    // across all inputs (no cross-arch links).
+    // Infer the target from the first object, or DSO if there are no objects.
+    // Every input must match it.
     let arch = files
         .iter()
         .find_map(|f| Arch::from_ident(f.e_machine, f.elf32, f.big_endian))
@@ -247,11 +247,8 @@ pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
         _ => {}
     }
     validate_target_options(args, arch, diagnostics)?;
-    // lld's -z rel and -z rela choose the dynamic relocation format; bald
-    // writes the target's own (REL on i386 and ARM, RELA elsewhere), so a
-    // request for the other is refused rather than ignored. ld.bfd ignores
-    // both with a warning, and so does bald run as GNU ld (the driver drops
-    // them).
+    // LLD rejects a dynamic relocation format other than the target's own.
+    // GNU ignores both -z rel and -z rela with a warning in the driver.
     if let Some(rela) = args.elf.linking.z_flags.dynamic_rela
         && rela != arch.uses_rela()
         && !relocatable
@@ -337,10 +334,8 @@ pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
             arch,
         ));
     }
-    // Processor-specific header flags. RISC-V capability bits accumulate,
-    // while ABI selectors must agree. GNU ld merges DSOs' flags too; ld.lld
-    // reads regular objects only. The same helper validates relocatable
-    // links, which have no DSO inputs.
+    // RISC-V capability flags accumulate; ABI selectors must agree.
+    // GNU includes DSO flags; LLD and partial links use regular objects only.
     let object_flags = files
         .iter()
         .filter(|file| file.e_machine == arch.e_machine())
@@ -449,7 +444,7 @@ pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
     } else {
         object_flags.chain(dso_flags).next().unwrap_or(0)
     };
-    // Like BFD, one GNU input extension marks the output's GNU symbol ABI.
+    // One input using GNU STB_/STT_ extensions makes the output claim GNU ABI.
     let osabi = args.elf.optimization.osabi.unwrap_or_else(|| {
         if files.iter().any(|f| f.gnu_osabi) {
             bald_elf_types::ELFOSABI_GNU
@@ -536,9 +531,8 @@ pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
     let image = ImageOptions {
         entry: args.common.entry_name(),
         thumb_entry: args.common.thumb_entry,
-        // ld warns about the entry it was told to use; a shared library is
-        // told only by `-e`, and a replacing script displaces the default
-        // script's `ENTRY(_start)`.
+        // GNU warns only for requested entries: -e in shared links, or the
+        // default ENTRY(_start) unless a replacing script displaces it.
         entry_warning: args.common.entry_explicit
             || (!args.elf.output_kind.is_shared()
                 && (args.common.entry_from_script
@@ -681,8 +675,7 @@ pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
         export_dynamic: args.elf.linking.export_dynamic,
         rpath,
         legacy_rpath: args.elf.dynamic.legacy_rpath,
-        // The tags carry a colon-separated list, which is how the loader
-        // reads several audit libraries out of one entry.
+        // Each audit tag holds a colon-separated library list.
         audit: (!args.elf.dynamic.audit.is_empty()).then(|| args.elf.dynamic.audit.join(":")),
         depaudit: (!args.elf.dynamic.depaudit.is_empty())
             .then(|| args.elf.dynamic.depaudit.join(":")),
@@ -758,8 +751,7 @@ fn machine_mismatch(
     )
 }
 
-/// The output's run path: the `-rpath`s joined, else (GNU ld)
-/// `LD_RUN_PATH`.
+/// Join `-rpath` values, falling back to GNU `LD_RUN_PATH`.
 pub fn output_rpath(args: &LinkArgs<'_, '_>) -> Option<String> {
     let lld = args.elf.linking.ld_lld;
     bald_elf_rpath::join(&args.common.rpath, lld)

@@ -21,14 +21,14 @@ fn every_got_slot_kind_is_bound_by_the_proofs() {
     ];
     let entries = [
         GotEntry::Addr(target),
+        GotEntry::AuthAddr(target),
+        GotEntry::AuthTlsDesc(target),
         GotEntry::AddrAt(site.0, site.1),
         GotEntry::TpOff(target),
         GotEntry::NegTpOff(target),
         GotEntry::TlsIndex(target),
         GotEntry::TlsLdIndex,
         GotEntry::TlsDesc(target),
-        GotEntry::AuthAddr(target),
-        GotEntry::AuthTlsDesc(target),
         GotEntry::DtpOff(target),
         GotEntry::DtpOffAt(site.0, site.1),
     ];
@@ -40,9 +40,7 @@ fn every_got_slot_kind_is_bound_by_the_proofs() {
                 | GotEntry::TpOff(_)
                 | GotEntry::TlsIndex(_)
                 | GotEntry::TlsDesc(_) => true,
-                GotEntry::AuthAddr(_) | GotEntry::AuthTlsDesc(_) => {
-                    matches!(arch, Arch::Aarch64 | Arch::Aarch64Be)
-                }
+                GotEntry::AuthAddr(_) | GotEntry::AuthTlsDesc(_) => arch.is_aarch64(),
                 GotEntry::NegTpOff(_) => arch == Arch::X86,
                 GotEntry::DtpOff(_) => arch.is_ppc64(),
                 // Bound by the module word and by Scope::complete.

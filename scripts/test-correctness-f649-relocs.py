@@ -298,9 +298,18 @@ class PAuthRelocations(unittest.TestCase):
 .target 0x7ffffff8 + SIZEOF(.relr.auth.dyn) : { *(.target) } }''')
         image = elf(self.good(obj, ['-pie', '--pack-dyn-relocs=relr', '-T', script]))
         names = symbols(image)
-        self.assertEqual(names['target'][0], 0x80000000)
-        rows = records(image)
-        self.assertEqual(rows, [(names['pointer'][0], 1041, 0x80000000)])
+        # Fallback removes the packed table; SIZEOF in the user's expression
+        # observes its final size, rather than obsolete eight-byte padding.
+        packed_section = image['sections'].get('.relr.auth.dyn')
+        packed_size = packed_section[0][5] if packed_section else 0
+        target = 0x7ffffff8 + packed_size
+        self.assertEqual(names['target'][0], target)
+        self.assertIsNone(packed_section)
+        dynamic = dict(struct.iter_unpack('<qQ', image['sections']['.dynamic'][1]))
+        for tag in [0x70000011, 0x70000012, 0x70000013]:
+            self.assertNotIn(tag, dynamic)
+        rows = list(struct.iter_unpack('<QQq', image['sections']['.rela.dyn'][1]))
+        self.assertEqual(rows, [(names['pointer'][0], 1041, target)])
         schema = struct.unpack('<Q', at_address(image, names['pointer'][0]))[0]
         self.assertEqual(schema, 0xb000002a00000000)
 
@@ -325,6 +334,7 @@ weak_pointer:.quad weakdata+7@AUTH(db,65535,addr)
             obj = self.obj(source, big)
             for flags in [[], ['-static'], ['-pie'], ['-shared'], ['-pie', '--pack-dyn-relocs=relr'],
                           ['-pie', '-z', 'dynamic-undefined-weak']]:
+                dynamic_weak = '-shared' in flags or 'dynamic-undefined-weak' in flags
                 signatures = []
                 for reference in [True, False]:
                     with self.subTest(big=big, flags=flags, reference=reference):
@@ -353,20 +363,26 @@ weak_pointer:.quad weakdata+7@AUTH(db,65535,addr)
                             schema = struct.unpack(image['endian'] + 'Q', at_address(image, address))[0] >> 32
                             if address in [names['strong_pointer'][0], names['weak_pointer'][0]]:
                                 field = 'strong' if address == names['strong_pointer'][0] else 'weak'
-                                if field == 'weak' and info >> 32 == 0:
-                                    # Pinned23 predates LLVM#194636: newer LLVM
-                                    # and Bald preserve unsigned A without a record.
-                                    if not reference:
-                                        self.fail('statically unresolved weak pointer has a signing record')
-                                    continue
                                 if field == 'strong' and info & 0xffffffff == 1041:
                                     addend -= names['data'][0]
                                 normalized.append((field, info & 0xffffffff, dynnames.get(info >> 32, ''), addend, schema))
-                        if not reference and not any(row[0] == 'weak' for row in normalized):
+                        if not reference and not dynamic_weak:
+                            # Arm PR391 and merged LLVM PR194636 clarify that
+                            # nonpreemptible weak data preserves unsigned A.
                             self.assertEqual(struct.unpack(image['endian'] + 'Q',
                                 at_address(image, names['weak_pointer'][0]))[0], 7)
+                            self.assertNotIn(names['weak_pointer'][0],
+                                             [address for address, _, _ in records(image)])
                         signatures.append(sorted(normalized))
-                self.assertEqual(signatures[0], signatures[1], (big, flags, signatures))
+                if dynamic_weak:
+                    self.assertEqual(signatures[0], signatures[1], (big, flags, signatures))
+                else:
+                    expected = [('strong', 1041, '', 9, 0xa000002a)]
+                    self.assertEqual(signatures[1], expected, (big, flags, signatures))
+                    # Pinned LLD23 incorrectly signs the unbound weak symbol's
+                    # addend7; retain that oracle limitation explicitly.
+                    self.assertEqual(signatures[0],
+                                     [*expected, ('weak', 1041, '', 7, 0xb000ffff)])
 
     def test_script_function_alias_uses_instruction_key_schema(self):
         source = '''.text
@@ -435,7 +451,8 @@ pointer:.quad absolute+7@AUTH(da,42,addr)
                 for flags in [['-pie'], ['-shared'], ['-pie', '--pack-dyn-relocs=relr'], ['-pie', '-s']]:
                     image = elf(self.good(obj, [*flags, *extra]))
                     rows = records(image)
-                    self.assertEqual(sorted((info, addend) for _, info, addend in rows), [(580, 4660), (580, 4667)])
+                    self.assertEqual(sorted((info, addend) for _, info, addend in rows),
+                                     [(580, 4660), (580, 4667)], (big, definition, flags))
                     self.assertNotIn('.relr.auth.dyn', image['sections'])
 
     def test_symbol_zero_literal_is_a_fixed_absolute_signing_target(self):
@@ -474,6 +491,7 @@ literal:
                     names = symbols(image)
                     for addend in [0, 7, 37]:
                         value = struct.unpack(image['endian'] + 'Q', at_address(image, names[f'p{addend}'][0]))[0]
+                        # Unresolved nonpreemptible weak data retains unsigned A.
                         self.assertEqual(value, addend)
                     dynamic = image['sections'].get('.dynamic')
                     if dynamic:
@@ -547,6 +565,47 @@ literal:
                 self.assertEqual(types, [588, 590, 590, 591, 593, 594, 595, 596, 597])
                 image = elf(self.good(saved, ['-shared'], reference))
                 self.assertEqual(sorted(info & 0xffffffff for _, info, _ in records(image)), [1042, 1042, 1043])
+
+    def test_mixed_signed_and_unsigned_slots_remain_independent(self):
+        for tls in [False, True]:
+            # Use the complete ordinary descriptor sequence so it may either
+            # retain its unsigned descriptor or take the executable TLS relaxation.
+            suffix = ('\n.text\n.globl plain_use\nplain_use:\n'
+                      + ('adrp x0,:tlsdesc:tls\nldr x1,[x0,:tlsdesc_lo12:tls]\n'
+                         'add x0,x0,:tlsdesc_lo12:tls\n.tlsdesccall tls\nblr x1\n' if tls else
+                         'adrp x12,:got:data\nldr x12,[x12,:got_lo12:data]\n'))
+            obj = self.obj(GOT_SOURCE + suffix)
+            for flags in [[], ['-pie'], ['-shared']]:
+                # Pinned LLD23 conflates these slot kinds and rejects the mix.
+                # bald supports it by allocating separate signed/unsigned keys.
+                result, output = self.link(obj, flags, reference=True)
+                self.assertEqual(result.returncode, 1, result.stderr)
+                self.assertIn(b'both AUTH and non-AUTH', result.stderr)
+                self.assertFalse(output.exists())
+                image = elf(self.good(obj, flags))
+                rows = records(image)
+                word = lambda address: struct.unpack(image['endian'] + 'Q',
+                                                     at_address(image, address))[0]
+                auth_addresses = [row for row in rows if row[1] & 0xffffffff in (1041, 1042)]
+                self.assertEqual(sorted(word(address) >> 60 for address, _, _ in auth_addresses),
+                                 [8, 10])
+                descriptor = next(row for row in rows if row[1] & 0xffffffff == 1043)
+                self.assertEqual(word(descriptor[0]), 1 << 63)
+                self.assertEqual(word(descriptor[0] + 8), (1 << 63) | (2 << 60))
+                if '-shared' in flags:
+                    signed = descriptor if tls else next(
+                        row for row in auth_addresses if word(row[0]) >> 60 == 10)
+                    ordinary = next(row for row in rows if row[1] & 0xffffffff ==
+                                    (1031 if tls else 1025))
+                    self.assertNotEqual(signed[0], ordinary[0])
+                    self.assertEqual(signed[1] >> 32, ordinary[1] >> 32)
+                    self.assertEqual(word(ordinary[0]) >> 32, 0)
+                    if tls:
+                        self.assertEqual(word(ordinary[0] + 8), 0)
+                elif tls:
+                    plain = symbols(image)['plain_use'][0]
+                    self.assertEqual(struct.unpack('<I', at_address(image, plain + 12, 4))[0],
+                                     0xd503201f)  # Only the ordinary call relaxes to NOP.
 
     def test_mixed_signed_and_unsigned_accesses_get_distinct_slots(self):
         for tls in [False, True]:

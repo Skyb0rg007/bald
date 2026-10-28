@@ -212,7 +212,7 @@ pub fn positional_snapshot(
     order: &[bald_layout_merge_types::OutputSectionId],
     options: SnapshotOptions<'_>,
 ) -> anyhow::Result<AddressSnapshot> {
-    use bald_layout_builtin_segments::{headers_apart, is_ld_relro};
+    use bald_layout_builtin_segments::{headers_apart, in_ld_relro};
     use bald_layout_control::SeparateCode;
     use bald_layout_placement::{ehdr_size, phdr_size};
     let SnapshotOptions {
@@ -281,7 +281,7 @@ pub fn positional_snapshot(
         && outsecs.iter().any(|section| {
             section.flags & bald_elf_types::SHF_ALLOC != 0
                 && section.size != 0
-                && (is_ld_relro(&section.name, section.flags, now)
+                && (in_ld_relro(section, now)
                     || matches!(
                         &section.name[..],
                         b".eh_frame" | b".gcc_except_table" | b".exception_ranges"
