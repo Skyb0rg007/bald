@@ -602,6 +602,7 @@ fn pie_file_relocations<C: Capture>(
                 }
             };
             let rela = !relr_active
+                || !bald_reloc::relr_word_site(layout.arch, relocation.rtype())
                 || !bald_reloc::relr_input_packable(
                     output_section,
                     object.sections[section_index].sh_addralign,

@@ -87,6 +87,7 @@ pub fn bin_finish_options<'opts>(
         package_metadata: opts.image.package_metadata,
         memtag: opts.image.memtag,
         cet: opts.image.cet,
+        property_stack_size: opts.image.property_stack_size,
         x86: matches!(
             opts.target.arch,
             bald_elf_types::Arch::X86_64 | bald_elf_types::Arch::X86

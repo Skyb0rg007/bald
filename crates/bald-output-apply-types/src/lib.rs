@@ -470,6 +470,35 @@ impl<'a, 'link> RelocationLayout<'a, 'link> {
         }
     }
 
+    /// Whether this allocated word is filled by a symbolic dynamic relocation.
+    #[inline]
+    pub fn symbolic_rela_word(
+        &self,
+        obj: &ObjectFile<'_>,
+        resolution: &Resolution<'_>,
+        job: &Job,
+        index: usize,
+    ) -> bool {
+        let section = job.section.section().index();
+        let symbol = InputSymbolId::new(
+            job.section.file(),
+            bald_input_types::SymbolId::from_usize_unchecked(index),
+        );
+        self.pie
+            && obj.sections[section].sh_flags & bald_elf_types::SHF_ALLOC != 0
+            && self.dynamic.as_ref().is_some_and(|dynamic| {
+                bald_reloc::symbolic_word_gidx(
+                    obj,
+                    resolution,
+                    (dynamic.preemptible, self.global_flags),
+                    section,
+                    symbol,
+                    true,
+                )
+                .is_some()
+            })
+    }
+
     /// A SIZE relocation's symbol size, unless a dynamic record supplies it
     /// at load time (`bald_reloc::size_in_place`).
     #[inline(always)]

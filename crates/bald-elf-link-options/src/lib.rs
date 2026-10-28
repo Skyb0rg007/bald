@@ -486,11 +486,14 @@ pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
         x86_call_nop: args.elf.linking.z_flags.call_nop,
         x86_no_reloc_overflow: args.elf.linking.z_flags.no_reloc_overflow,
         arm: args.elf.optimization.arm,
-        page_size: args
-            .elf
-            .layout
-            .max_page_size
-            .unwrap_or_else(|| arch.default_max_page_size()),
+        page_size: args.elf.layout.max_page_size.unwrap_or_else(|| {
+            let maximum = arch.default_max_page_size();
+            if args.elf.linking.ld_lld {
+                maximum
+            } else {
+                maximum.max(args.elf.linking.z_flags.common_page_size.unwrap_or(0))
+            }
+        }),
         relax: args.elf.optimization.relax,
         relax_gp: args.elf.optimization.relax_gp,
         branch_to_branch: args.elf.optimization.branch_to_branch,
@@ -574,6 +577,7 @@ pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
         headerless: args.elf.optimization.oformat.is_some(),
         memtag: args.elf.optimization.memtag,
         cet: args.elf.linking.z_flags.cet,
+        property_stack_size: args.elf.linking.z_flags.stack_size.unwrap_or(0),
         execute_only: args.elf.optimization.execute_only,
         // `-z nognustack` writes no PT_GNU_STACK, whose p_memsz is the size.
         dead_reloc: &args.elf.linking.z_flags.dead_reloc,

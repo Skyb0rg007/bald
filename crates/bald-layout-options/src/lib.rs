@@ -62,6 +62,7 @@ pub struct ImageOptions<'a> {
     pub headerless: bool,
     pub memtag: bald_args_elf_formats::Memtag,
     pub cet: bald_args_elf::CetOptions,
+    pub property_stack_size: u64,
     pub execute_only: bool,
     /// PT_GNU_STACK's p_memsz (`-z stack-size`), or no header (`-z nognustack`).
     pub gnu_stack: Option<u64>,

@@ -4227,6 +4227,7 @@ dependencies = [
  "bald-elf-types",
  "bald-error",
  "bald-input-types",
+ "bald-layout-records",
  "bald-riscv-isa-implications",
 ]
 

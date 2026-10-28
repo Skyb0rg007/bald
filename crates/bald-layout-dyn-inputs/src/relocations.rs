@@ -126,26 +126,29 @@ pub fn count_abs64_dynamic_relocations<const SCRIPTED: bool>(
                 let dynamic = if pic && base_relative {
                     counts.relative += 1;
                     if let Some(word) = relr_word {
-                        counts.relative_unpackable += u64::from(!bald_reloc::relr_packable(
-                            if SCRIPTED {
-                                bald_reloc::relr_input_alignment(
-                                    &placed.0[placed.1[file_idx][site.section().index()]
-                                        .out_sec
-                                        .output_index()],
-                                    object.sections[site.section().index()].sh_addralign,
-                                )
-                            } else {
-                                object.sections[site.section().index()].sh_addralign
-                            },
-                            deletions.remap(
-                                InputSectionId::new(
-                                    FileId::from_usize_unchecked(file_idx),
-                                    site.section(),
+                        counts.relative_unpackable += u64::from(
+                            !bald_reloc::relr_word_site(arch, rela.rtype())
+                                || !bald_reloc::relr_packable(
+                                    if SCRIPTED {
+                                        bald_reloc::relr_input_alignment(
+                                            &placed.0[placed.1[file_idx][site.section().index()]
+                                                .out_sec
+                                                .output_index()],
+                                            object.sections[site.section().index()].sh_addralign,
+                                        )
+                                    } else {
+                                        object.sections[site.section().index()].sh_addralign
+                                    },
+                                    deletions.remap(
+                                        InputSectionId::new(
+                                            FileId::from_usize_unchecked(file_idx),
+                                            site.section(),
+                                        ),
+                                        rela.r_offset,
+                                    ),
+                                    word,
                                 ),
-                                rela.r_offset,
-                            ),
-                            word,
-                        ));
+                        );
                     }
                     true
                 } else if dynamic_present

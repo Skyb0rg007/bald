@@ -447,6 +447,7 @@ pub fn size_site(arch: Arch, rtype: u32) -> bool {
 #[inline]
 pub fn loader_type_site(arch: Arch, rtype: u32) -> bool {
     size_site(arch, rtype)
+        || arch == Arch::X86_64 && rtype == bald_elf_types::R_X86_64_32
         || arch == Arch::Ppc32
             && matches!(
                 rtype,
@@ -621,6 +622,12 @@ pub struct RelrLayout<'view, 'link> {
     pub deletions: &'view Deletions,
 }
 
+/// RELR writes a whole ABI word; x86-64's accepted narrow fields stay RELA.
+#[inline]
+pub fn relr_word_site(arch: Arch, rtype: u32) -> bool {
+    rtype != bald_elf_types::R_X86_64_32 || arch != Arch::X86_64
+}
+
 /// Whether a RELATIVE site `r_offset` bytes into an input section aligned to
 /// `align` can go in `.relr.dyn`, which only describes word-aligned places.
 /// Decided from the input section alone, as lld and mold do, so the
@@ -768,7 +775,8 @@ fn relr_input_addresses<const RELAXED: bool, const CAPPED: bool>(
                     let rela = &relas.at(site.relocation().index());
                     let offset =
                         deleted.map_or(rela.r_offset, |deleted| deleted.remap(rela.r_offset));
-                    if relr_packable(align, offset, layout.word)
+                    if relr_word_site(layout.arch, rela.rtype())
+                        && relr_packable(align, offset, layout.word)
                         && base_relative_site(
                             obj,
                             resolution,
@@ -821,7 +829,8 @@ fn relr_sparse_addresses<const RELAXED: bool, const CAPPED: bool>(
         } else {
             rela.r_offset
         };
-        if relr_packable(align, offset, layout.word)
+        if relr_word_site(layout.arch, rela.rtype())
+            && relr_packable(align, offset, layout.word)
             && base_relative_site(
                 obj,
                 resolution,
