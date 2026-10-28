@@ -4,11 +4,20 @@ use bald_input_types::{DsoId, FileRef, GlobalId};
 use bald_layout_dyn_select::{ImportFlags, InputOrder, SelectionOptions, UnresolvedPolicy};
 use bald_resolve_types::{Definition, DynamicSource, PositionalHistory, RANK_UNDEF, Resolution};
 
+mod replay;
+
+pub struct CommonInputs<'a> {
+    pub file_positions: &'a [usize],
+    pub dso_positions: &'a [usize],
+    pub load_order: Option<&'a [u32]>,
+    pub discarded: &'a [Option<Vec<bool>>],
+}
+
 pub fn bind(
     resolution: &mut Resolution<'_>,
     dsos: &[SharedObject<'_>],
     files: &[FileRef<'_>],
-    (file_positions, dso_positions): (&[usize], &[usize]),
+    input: CommonInputs<'_>,
     lld: bool,
 ) -> anyhow::Result<()> {
     if lld {
@@ -54,8 +63,8 @@ pub fn bind(
                 gc_sections: false,
                 order: InputOrder {
                     positional: true,
-                    file_positions,
-                    dso_positions,
+                    file_positions: input.file_positions,
+                    dso_positions: input.dso_positions,
                 },
                 unresolved: UnresolvedPolicy {
                     shared: true,
@@ -72,6 +81,7 @@ pub fn bind(
     } else {
         None
     };
+    let mut bound = Vec::new();
     for (index, provider) in candidates {
         let global = &mut resolution.globals[index];
         if !matches!(global.def, Definition::Common { .. })
@@ -93,6 +103,7 @@ pub fn bind(
             }
             continue;
         }
+        bound.push((index, provider, global.def));
         let index = GlobalId::from_usize_unchecked(index);
         resolution
             .positional_history
@@ -112,5 +123,6 @@ pub fn bind(
         global.rank = RANK_UNDEF;
         resolution.strong_dynamic_references.push(index);
     }
+    replay::restore(resolution, files, &input, &bound);
     Ok(())
 }

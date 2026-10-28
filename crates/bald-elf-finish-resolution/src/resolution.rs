@@ -5,7 +5,6 @@ use bald_input_types::FileRef;
 use bald_resolve_run as resolve_run;
 use bald_resolve_types as resolve_types;
 use rayon::prelude::*;
-
 #[derive(Clone, Copy)]
 pub struct ResolveOptions<'a> {
     pub shared: bool,
@@ -30,7 +29,6 @@ pub struct ResolveOptions<'a> {
     pub layout_control: &'a bald_layout_control::LayoutControl,
     pub synthetic: bald_layout_bin_names::SyntheticPolicy,
 }
-
 #[derive(Clone, Copy)]
 pub struct GcOptions<'a> {
     pub lld: bool,
@@ -49,7 +47,6 @@ pub struct GcOptions<'a> {
     /// GNU DT_NEEDED closure libraries whose names executables export too.
     pub needed: &'a [bald_dynamic::SharedObject<'a>],
 }
-
 #[derive(Clone, Copy)]
 pub struct PreLayoutOptions<'a> {
     pub enabled: bool,
@@ -59,7 +56,6 @@ pub struct PreLayoutOptions<'a> {
     pub script: Option<&'a bald_script_sections::Sections>,
     pub keep_text_section_prefix: bool,
 }
-
 pub struct ResolutionRequest<'a, 'link> {
     pub resolve: ResolveOptions<'a>,
     pub gc: GcOptions<'a>,
@@ -71,6 +67,7 @@ pub struct ResolutionRequest<'a, 'link> {
     /// Literal option/EXTERN names, before --wrap's GC-root redirection.
     pub force_undefined: &'a [bald_script_name::Name],
     pub file_indices: &'a [usize],
+    pub load_order: Option<&'a [u32]>,
     pub dso_indices: &'a [usize],
     pub merge_pipeline: Option<&'a bald_layout_bin_merge_scan::MergePipeline<'link>>,
     pub bin_options: bald_layout_bin_core::BinOptions<'a>,
@@ -78,13 +75,11 @@ pub struct ResolutionRequest<'a, 'link> {
     pub discarded: Vec<Option<Vec<bool>>>,
     pub gc_work: GcWork<'link>,
 }
-
 /// Prepared GC work, with disabled/ready states making phase order explicit.
 pub enum GcWork<'link> {
     Disabled,
     Ready(bald_gc_pre::GcPre<'link>),
 }
-
 enum ResolveArm<'link> {
     WithoutGc(bald_resolve_shards::ResolveMid<'link>),
     GcAfterResolve(
@@ -97,7 +92,6 @@ enum ResolveArm<'link> {
         early: bald_gc_mark::GcEarly<'link>,
     },
 }
-
 pub struct ResolutionOutput<'link> {
     pub discarded: Vec<Option<Vec<bool>>>,
     pub resolution: resolve_types::Resolution<'link>,
@@ -121,6 +115,7 @@ pub fn run<'link>(
         force_undefined,
         file_indices,
         dso_indices,
+        load_order,
         merge_pipeline,
         bin_options,
         phase1,
@@ -241,7 +236,12 @@ pub fn run<'link>(
                     &mut result,
                     dsos,
                     files,
-                    (file_indices, dso_indices),
+                    bald_resolve_dso_commons::CommonInputs {
+                        file_positions: file_indices,
+                        dso_positions: dso_indices,
+                        load_order,
+                        discarded: &discarded,
+                    },
                     resolve.symbols.ld_lld,
                 )?;
             }
@@ -291,7 +291,12 @@ pub fn run<'link>(
             );
             // Mark directly; retained-closure validation formerly cost 44 ms versus 6 ms uncached.
             match gc_work {
-                GcWork::Ready(gc_pre) if overlap_gc => {
+                GcWork::Ready(gc_pre)
+                    if overlap_gc
+                        && (resolve.symbols.ld_lld
+                            || dsos.is_empty()
+                            || !mid.shard_out.iter().any(|shard| shard.saw_common)) =>
+                {
                     let mut early = bald_gc_mark::gc_early(
                         input_context.storage(),
                         files,

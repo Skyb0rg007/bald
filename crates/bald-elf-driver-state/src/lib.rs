@@ -30,6 +30,8 @@ pub struct PreparedLink<'link> {
     pub file_indices: Vec<usize>,
     pub dsos: Vec<bald_dynamic::SharedObject<'link>>,
     pub dso_indices: Vec<usize>,
+    /// Exact selected-unit load ranks for delayed native ownership shapes.
+    pub load_order: Option<Vec<u32>>,
     /// What GNU ld loads for the DT_NEEDED of `dsos`.
     pub needed: bald_layout_dyn_common::needed::NeededLibraries<'link>,
     pub merge_pipeline: Option<bald_layout_bin_merge_scan::MergePipeline<'link>>,

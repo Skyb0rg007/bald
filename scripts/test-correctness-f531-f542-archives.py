@@ -85,6 +85,31 @@ class ArchiveCases(unittest.TestCase):
                 rejected=flags[1] == full
                 result=self.command([tool,*flags,*([obj] if obj not in flags else []),'-o',self.root/'bad'],not rejected)
                 if rejected:self.assertIn('.text not found for insert',result.stderr)
+    def test_f534_later_native_weak_replaces_dynamic_common(self):
+        main=self.obj('main','.text\n.globl _start\n.weak s1\n_start:call helper\nmov s1(%rip),%rdi\nmov $60,%eax\nsyscall\n')
+        common=self.obj('common','.comm s1,8,8\n')
+        weak=self.obj('weak','.section .data.weak,"aw",@progbits\n.weak s1\n.type s1,@object\n.size s1,8\ns1:.quad 42\n.text\n.globl helper\nhelper:ret\n')
+        libobj=self.obj('library','.data\n.globl s1\n.type s1,@object\n.size s1,8\ns1:.quad 1\n')
+        path=self.link([libobj],['-shared','-soname','libtarget.so'],True);library=self.root/'libtarget.so';library.write_bytes(path.read_bytes())
+        archive=self.archive('weak',[weak])
+        flags=['-pie','--dynamic-linker=/lib64/ld-linux-x86-64.so.2','-rpath',str(self.root)]
+        for lld in [False,True]:
+            for reference in [False,True]:
+                for member in [weak,archive]:
+                    for options in [[library,common,member],[common,library,member]]:
+                        for gc in [[],['--gc-sections'],['--as-needed']]:
+                            expected=0 if lld or '--as-needed' in gc and options[0] == library else 42
+                            with self.subTest(lld=lld,reference=reference,member=member.name,order=[p.name for p in options],gc=gc):
+                                self.execute(self.link([main,*options],[*flags,*gc],reference,lld),expected)
+                    self.execute(self.link([main,common,member],[],reference,lld),0)
+        discard=self.root/'discard.ld';discard.write_text('SECTIONS { /DISCARD/ : { *(.data.weak) } } INSERT BEFORE .text;')
+        for reference in [False,True]:
+            tool='/usr/bin/ld.bfd' if reference else self.root/'ld'
+            result=self.command([tool,*flags,'-T',discard,main,library,common,weak,'-o',self.root/'discarded'],False)
+            self.assertIn('discarded',result.stderr)
+        self.env['BALD_CACHE']=str(self.root/'weak-cache')
+        for iteration in range(2):
+            self.execute(self.link([main,library,common,archive],flags),42)
     def test_f534_nobits_and_weak_dsos_allow_common_archive_upgrade(self):
         main=self.obj('main','.text\n.globl _start\n.weak s1\n_start:mov s1(%rip),%rdi\nmov $60,%eax\nsyscall\n')
         common=self.obj('common','.comm s1,8,8\n')

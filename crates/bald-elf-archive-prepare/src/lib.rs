@@ -460,6 +460,7 @@ fn prepare_population<'link, P: ArchivePopulation<'link>>(
         file_indices,
         dsos,
         dso_indices,
+        load_order,
         needed: Default::default(),
         merge_pipeline,
         gc_pipeline,
