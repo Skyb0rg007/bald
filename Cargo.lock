@@ -1194,6 +1194,7 @@ dependencies = [
  "bald-input-policy",
  "bald-input-storage",
  "bytemuck",
+ "memchr",
  "rustc-hash",
 ]
 

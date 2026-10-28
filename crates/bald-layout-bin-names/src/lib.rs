@@ -461,8 +461,12 @@ pub fn section_disposition<'link>(
     shdr: &Shdr,
     name: &'link [u8],
     debug: DebugOutput,
+    lld: bool,
 ) -> SectionDisposition<'link> {
     debug_assert!(!name_irrelevant_type(shdr.sh_type));
+    if !lld && let Some(symbol) = name.strip_prefix(b".gnu.warning.".as_slice()) {
+        return SectionDisposition::LinkWarning(symbol);
+    }
     if shdr.sh_flags & (SHF_ALLOC | SHF_EXCLUDE) == SHF_ALLOC {
         return SectionDisposition::Placed;
     }
@@ -491,7 +495,7 @@ pub fn section_disposition<'link>(
 #[inline]
 pub fn is_placed(shdr: &Shdr, name: &[u8], debug: DebugOutput) -> bool {
     matches!(
-        section_disposition(shdr, name, debug),
+        section_disposition(shdr, name, debug, false),
         SectionDisposition::Placed
     )
 }
@@ -932,6 +936,7 @@ pub fn classified_name<'link>(
     shndx: usize,
     strip_debug: DebugOutput,
     stack_exec: &mut bool,
+    naming: OrphanNaming,
     warning_secs: &mut Vec<(SectionId, LinkWarning<'link>)>,
 ) -> Result<Option<&'link [u8]>> {
     let shdr = &obj.sections[shndx];
@@ -943,7 +948,7 @@ pub fn classified_name<'link>(
         }
         None => raw_name,
     };
-    match section_disposition(shdr, in_name, strip_debug) {
+    match section_disposition(shdr, in_name, strip_debug, naming.lld) {
         SectionDisposition::Placed => {}
         SectionDisposition::LinkWarning(symbol) => {
             warning_secs.push((
@@ -953,7 +958,9 @@ pub fn classified_name<'link>(
                     text: obj.section_bytes(shndx)?,
                 },
             ));
-            return Ok(None);
+            if !naming.shared || shdr.sh_flags & SHF_EXCLUDE != 0 {
+                return Ok(None);
+            }
         }
         SectionDisposition::Dropped => {
             if in_name == b".note.GNU-stack" && shdr.sh_flags & SHF_EXECINSTR != 0 {

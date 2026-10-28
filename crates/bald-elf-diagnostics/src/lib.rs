@@ -11,7 +11,7 @@ use bald_layout_placement::{Placement, Segment};
 use bald_layout_script_types::MemoryRegionUsage;
 use bald_layout_types::{DynInfo, LinkWarning, SymtabPlan};
 use bald_output_io::OutputTransaction;
-use bald_resolve_types::Resolution;
+use bald_resolve_types::{Definition, Resolution};
 use rayon::prelude::*;
 use std::path::Path;
 
@@ -188,6 +188,7 @@ pub fn check<'link>(
     // ld.lld delivers no `.gnu.warning.SYM` messages.
     if !post_layout.shared_objects.ld_lld {
         report_link_warnings(files, layout.link_warnings, diagnostics);
+        report_dso_link_warnings(dsos, resolution, diagnostics);
     }
     check_shared_objects(
         diagnostics,
@@ -430,6 +431,31 @@ fn report_link_warnings(
             let text = String::from_utf8_lossy(warning.text);
             let text = text.trim_end_matches('\0');
             diagnostics.warn(format_args!("{text}"));
+        }
+    }
+}
+
+fn report_dso_link_warnings(
+    dsos: &[SharedObject<'_>],
+    resolution: &Resolution<'_>,
+    diagnostics: &Diagnostics,
+) {
+    for (index, dso) in dsos.iter().enumerate() {
+        for &(symbol, text) in dso.link_warnings() {
+            let Some(global) = resolution.lookup(symbol) else {
+                continue;
+            };
+            // A weak reference does not trigger GNU's warning. Neither does
+            // a warning in a library whose definition lost to another input.
+            if global.strong_reference().is_some()
+                && matches!(global.def, Definition::Dynamic { source, .. }
+                    if source.dso().is_some_and(|id| id.index() == index))
+            {
+                diagnostics.warn(format_args!(
+                    "{}",
+                    String::from_utf8_lossy(text).trim_end_matches('\0')
+                ));
+            }
         }
     }
 }

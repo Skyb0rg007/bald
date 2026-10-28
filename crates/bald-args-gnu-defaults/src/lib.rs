@@ -120,12 +120,12 @@ pub fn search_dirs(arch: Arch) -> Vec<PathBuf> {
 pub fn version(lld: bool) -> String {
     if lld {
         format!(
-            "bald LLD 23.1.1 compatible (bald {})\n",
+            "bald LLD 23.1.1 compatible (bald-{}) (compatible with GNU linkers)\n",
             env!("CARGO_PKG_VERSION")
         )
     } else {
         format!(
-            "GNU ld (bald {}; GNU Binutils compatible) 2.44\n",
+            "GNU ld (bald-{}; GNU Binutils compatible) 2.44\n",
             env!("CARGO_PKG_VERSION")
         )
     }

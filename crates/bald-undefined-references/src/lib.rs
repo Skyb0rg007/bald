@@ -47,7 +47,8 @@ pub fn collect(inputs: Inputs<'_, '_>) -> (FxHashMap<GlobalId, usize>, FxHashSet
                         bald_layout_bin_names::section_disposition(
                             sh,
                             object.section_name(sh),
-                            inputs.debug
+                            inputs.debug,
+                            inputs.ld_lld
                         ),
                         bald_layout_bin_names::SectionDisposition::Dropped
                     );

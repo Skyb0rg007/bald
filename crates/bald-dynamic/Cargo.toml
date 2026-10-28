@@ -11,6 +11,7 @@ edition.workspace = true
 bald-aarch64-build-attributes = { path = "../bald-aarch64-build-attributes" }
 bald-input-policy = { path = "../bald-input-policy" }
 anyhow.workspace = true
+memchr.workspace = true
 bald-error = { path = "../bald-error" }
 rustc-hash.workspace = true
 bytemuck.workspace = true

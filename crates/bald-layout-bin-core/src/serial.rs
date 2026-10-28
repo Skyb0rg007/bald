@@ -130,7 +130,7 @@ pub(super) fn bin<'link, const COMMON: bool>(
             if naming.discarded(obj, in_name) {
                 continue;
             }
-            let disposition = section_disposition(shdr, in_name, strip_debug);
+            let disposition = section_disposition(shdr, in_name, strip_debug, opts.mode.lld());
             if let SectionDisposition::LinkWarning(symbol) = disposition {
                 link_warnings.push(LinkWarning {
                     symbol,
@@ -138,6 +138,9 @@ pub(super) fn bin<'link, const COMMON: bool>(
                 });
             }
             if !matches!(disposition, SectionDisposition::Placed)
+                && !(opts.mode.shared()
+                    && matches!(disposition, SectionDisposition::LinkWarning(_))
+                    && shdr.sh_flags & SHF_EXCLUDE == 0)
                 && !(relocatable
                     && (is_linker_ir_section(in_name)
                         || shdr.sh_flags & SHF_EXCLUDE != 0

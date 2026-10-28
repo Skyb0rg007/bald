@@ -347,6 +347,7 @@ fn prepass_file_impl<'link, const COMMON: bool>(
             shndx,
             strip_debug,
             &mut stack_exec,
+            naming,
             &mut warning_secs,
         )?
         else {
@@ -707,6 +708,7 @@ fn classify_file_impl<'link, const COMMON: bool>(
             shndx,
             strip_debug,
             &mut fb.stack_exec,
+            naming,
             &mut warning_secs,
         )?
         else {
