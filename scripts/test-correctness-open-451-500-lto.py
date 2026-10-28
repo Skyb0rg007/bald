@@ -165,6 +165,23 @@ class LtoCases(unittest.TestCase):
             self.tool([*common, provider, '--end-lib', '-o', self.root / 'unused-runtime'], success=False)
             self.tool([*common, unrelated, native, '--end-lib', '-o', self.root / 'unused-control'])
 
+    def test_f513_native_link_does_not_activate_lazy_runtime_ir(self):
+        native = self.obj('native-root', 'void _start(void){} int marker(void){return 1;}', 'x86_64-linux-gnu')
+        for thin in [False, True]:
+            provider = self.obj('lazy-runtime', 'void *memset(void*p,int c,__SIZE_TYPE__ n){return p;} int marker(void){return 2;}', 'x86_64-linux-gnu', ['-flto=thin' if thin else '-flto', '-fno-builtin'])
+            archive = self.root / 'lazy-runtime.a'
+            archive.unlink(missing_ok=True)
+            self.tool(['llvm-ar-18', 'rcs', archive, provider])
+            for lazy in [[archive], ['--start-lib', provider, '--end-lib']]:
+                for reverse in [False, True]:
+                    inputs = [*lazy, native] if reverse else [native, *lazy]
+                    for reference in [False, True]:
+                        tool = reference_lld('ld.lld') if reference else self.root / 'ld.lld'
+                        result = self.tool([tool, '--trace', *inputs, '-o', self.root / 'native-runtime.out'])
+                        # A lazy runtime definition alone does not activate ELF
+                        # LTO. Extracting it would expose the duplicate marker.
+                        self.assertNotIn(b'lazy-runtime', result.stdout + result.stderr)
+
     def test_f514_pie_absolute_references_are_not_dso_local(self):
         ir = self.obj('address', 'extern char foo[]; void _start(void){ long code=(unsigned long)foo==0x1000?0:1; __asm__ volatile("syscall"::"a"(60L),"D"(code):"rcx","r11","memory"); __builtin_unreachable(); }', 'x86_64-linux-gnu', ['-flto', '-fPIE', '-ffreestanding'])
         absolute = self.root / 'absolute.s'
