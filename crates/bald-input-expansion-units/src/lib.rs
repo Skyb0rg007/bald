@@ -20,11 +20,22 @@ pub fn lto_unit<'link>(
     lazy: bool,
     (archive_name_len, rank): (u32, u32),
 ) -> RawInput<'link> {
+    let (name, archive_offset) =
+        match bald_input_archive::lto::parts(name, archive_name_len as usize) {
+            Some((archive, member, offset)) => (
+                storage
+                    .retain(bald_input_archive::lto::display(archive, member))
+                    .as_str(),
+                std::num::NonZeroU64::new(offset),
+            ),
+            None => (name, None),
+        };
     // SAFETY: metadata teardown does not read borrowed input.
     RawInput::Lto(storage.with_arena(|arena| unsafe {
         arena.boxed_borrowed(LtoUnit {
             name,
             archive_name_len,
+            archive_offset,
             rank,
             data,
             syms: scan.summary_known.then_some(scan.symbols),

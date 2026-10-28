@@ -270,9 +270,23 @@ pub fn load_archive<'link>(
     let (bitcode, macho): (Vec<_>, Vec<_>) = members
         .into_iter()
         .partition(|member| bald_llvm_lto::is_bitcode(member.data));
-    let bitcode: Vec<(String, &'link [u8])> = bitcode
+    let bitcode: Vec<(String, Option<String>, &'link [u8])> = bitcode
         .into_iter()
-        .map(|member| (member.name.to_string(), member.data))
+        .map(|member| {
+            let (shown, identifier) = match archive::lto::parts(member.name, name.len()) {
+                Some((archive, member, offset)) => (
+                    archive::lto::display(archive, member),
+                    Some(archive::lto::format(
+                        archive,
+                        member,
+                        offset,
+                        archive::lto::Port::Macho,
+                    )),
+                ),
+                None => (member.name.to_string(), None),
+            };
+            (shown, identifier, member.data)
+        })
         .collect();
     // A Rust rlib is a crate on the dependency graph, and a link needs
     // nearly all of its codegen units (96% of 25,000 members in Bald's debug

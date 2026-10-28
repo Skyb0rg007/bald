@@ -223,6 +223,7 @@ mod tests {
             meta: &[],
         };
         let lto = LtoUnit {
+            archive_offset: None,
             name: "a(member)",
             archive_name_len: 0,
             rank: 0,

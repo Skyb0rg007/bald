@@ -37,12 +37,13 @@ pub(super) fn claim<'link>(
     raw: &mut [RawInput<'link>],
     plugins: &mut [PluginSetup<'link>],
     verbose: bool,
+    lld: bool,
 ) -> Result<Box<Claims>> {
     let mut claims = Box::<Claims>::default();
     let mut names: FxHashMap<std::borrow::Cow<'_, str>, usize> = FxHashMap::default();
     for input in raw {
         let RawInput::Lto(unit) = input else { continue };
-        let base_name = module_name(unit.name, unit.archive_name_len);
+        let base_name = module_name(unit.name, unit.archive_name_len, unit.archive_offset, lld);
         let seen = names.entry(base_name.clone()).or_default();
         *seen += 1;
         if !is_bitcode(unit.data) {
@@ -96,6 +97,7 @@ pub(super) fn claim<'link>(
             // paths. Borrowed rows belong to storage; teardown only drops metadata.
             let replacement = storage.with_arena(|arena| unsafe {
                 arena.boxed_borrowed(LtoUnit {
+                    archive_offset: unit.archive_offset,
                     syms,
                     meta,
                     data,

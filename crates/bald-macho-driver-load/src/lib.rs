@@ -428,7 +428,7 @@ fn load_resolved_inputs<'link>(
             LoadedInput::Bitcode(name, data) => LoadedInput::ArchiveBitcode {
                 forced: Vec::new(),
                 members: Vec::new(),
-                bitcode: vec![(name, data)],
+                bitcode: vec![(name, None, data)],
                 whole: false,
             },
             other @ (LoadedInput::Dylib(..)
@@ -594,7 +594,7 @@ fn add_loaded_input<'link>(state: &mut LoadedState<'link>, input: LoadedInput<'l
                 for member in members {
                     note(member_data(member));
                 }
-                for (_, data) in bitcode {
+                for (_, _, data) in bitcode {
                     note(data);
                 }
             }
@@ -634,17 +634,20 @@ fn add_loaded_input<'link>(state: &mut LoadedState<'link>, input: LoadedInput<'l
             state.objects.extend(forced);
             state.archive_members.extend(members);
             if whole {
-                state.bitcode.extend(
-                    bitcode
-                        .into_iter()
-                        .map(|(name, data)| NativeInput::named(data, name)),
-                );
+                state
+                    .bitcode
+                    .extend(bitcode.into_iter().map(|(name, identifier, data)| {
+                        NativeInput::named(data, name).with_identifier(identifier)
+                    }));
             } else {
-                state.bitcode_members.extend(
-                    bitcode
-                        .into_iter()
-                        .map(|(name, data)| (name.clone(), NativeInput::named(data, name))),
-                );
+                state.bitcode_members.extend(bitcode.into_iter().map(
+                    |(name, identifier, data)| {
+                        (
+                            name.clone(),
+                            NativeInput::named(data, name).with_identifier(identifier),
+                        )
+                    },
+                ));
             }
         }
         LoadedInput::Archive(members) => state.archive_members.extend(members),

@@ -138,7 +138,15 @@ fn select_archive_ir<'link>(
         } else if bald_lto_index::skipped::enabled(index_options)
             && let RawInput::Lto(unit) = unit
         {
-            bald_lto_index::skipped::emit(unit.name, index_options)?;
+            bald_lto_index::skipped::emit(
+                &module_name(
+                    unit.name,
+                    unit.archive_name_len,
+                    unit.archive_offset,
+                    roots.ld_lld,
+                ),
+                index_options,
+            )?;
         }
     }
     Ok((kept, Some(kept_selection)))
@@ -337,7 +345,12 @@ fn claim_inputs<'link: 'names, 'names>(
         };
         match unit {
             RawInput::Lto(unit) => {
-                let base_name = module_name(unit.name, unit.archive_name_len);
+                let base_name = module_name(
+                    unit.name,
+                    unit.archive_name_len,
+                    unit.archive_offset,
+                    symbol_options.extraction.ld_lld,
+                );
                 let seen = claim_names.entry(base_name.clone()).or_default();
                 *seen += 1;
                 let claim_name = if *seen == 1 {
@@ -540,6 +553,7 @@ pub fn run<'link: 'options, 'options>(
             &mut raw,
             &mut plugins,
             input_context.verbose(),
+            options.symbols.extraction.ld_lld,
         )?)
     } else {
         None

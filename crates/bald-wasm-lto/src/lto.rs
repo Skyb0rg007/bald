@@ -449,6 +449,20 @@ impl<'a> Lto<'a> {
             crate::comdat::Selection::empty(self.inputs.len())
         };
         self.winning_comdats = groups.won.clone();
+        let compiler_names: Vec<_> = self
+            .names
+            .iter()
+            .map(|name| {
+                bald_input_archive::lto::encoded_name(name, bald_input_archive::lto::Port::Elf)
+            })
+            .collect();
+        let skipped_names: Vec<_> = skipped
+            .iter()
+            .map(|name| {
+                bald_input_archive::lto::encoded_name(name, bald_input_archive::lto::Port::Elf)
+                    .into_owned()
+            })
+            .collect();
         let mut adapter = opts.lto_adapter.clone();
         adapter
             .discarded_comdats
@@ -590,7 +604,7 @@ impl<'a> Lto<'a> {
                     resolutions.insert(name, bits);
                 }
                 worker_modules.push(bald_llvm_lto_types::Module {
-                    identifier: &self.names[i],
+                    identifier: &compiler_names[i],
                     bytes,
                     resolutions,
                 });
@@ -600,7 +614,7 @@ impl<'a> Lto<'a> {
                 bald_llvm_lto_adapter::adapter::Request {
                     options: &adapter,
                     modules: &worker_modules,
-                    skipped,
+                    skipped: &skipped_names,
                     output: &opts.output,
                     optimize: opts.lto_optimization.unwrap_or(2),
                     threads: worker_threads(opts, pool_width),

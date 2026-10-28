@@ -195,7 +195,7 @@ pub enum LoadedInput<'link> {
     ArchiveBitcode {
         forced: Vec<macho_input::MachoObject<'link>>,
         members: Vec<ArchiveMember<'link>>,
-        bitcode: Vec<(String, &'link [u8])>,
+        bitcode: Vec<(String, Option<String>, &'link [u8])>,
         whole: bool,
     },
 }

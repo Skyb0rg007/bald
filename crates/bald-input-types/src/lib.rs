@@ -903,6 +903,8 @@ pub struct ExpandedInputs<'link> {
 pub struct LtoUnit<'link> {
     pub name: &'link str,
     pub archive_name_len: u32,
+    /// Physical member-header position, separate from its diagnostic path.
+    pub archive_offset: Option<std::num::NonZeroU64>,
     /// The input's place in the archive scan, as `Origin::rank`.
     pub rank: u32,
     pub data: &'link [u8],
