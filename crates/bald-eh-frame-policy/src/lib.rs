@@ -136,17 +136,8 @@ pub enum Input {
 }
 
 #[inline]
-pub fn input(
-    files: &[bald_input_types::FileRef<'_>],
-    sections: &[bald_input_types::InputSectionId],
-    lld: bool,
-) -> Input {
-    if !sections.iter().any(|section| {
-        files[section.file().index()]
-            .section_geometry(section.section().index())
-            .0
-            != 0
-    }) {
+pub const fn input(records: usize, lld: bool) -> Input {
+    if records == 0 {
         Input::None
     } else if lld {
         Input::Lld

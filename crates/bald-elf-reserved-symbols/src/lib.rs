@@ -166,9 +166,12 @@ pub fn eh_frame_hdr(
     if symbols.iter().any(|(name, _, _)| *name == NAME)
         || script.and_then(|s| s.claim_linker_made(b".eh_frame_hdr")) == Some(Place::Discard)
         || !files.iter().any(|file| {
-            file.sections.iter().any(|section| {
+            file.sections.iter().enumerate().any(|(index, section)| {
                 section.sh_size != 0
                     && file.section_name(section) == b".eh_frame"
+                    && file
+                        .section_bytes(index)
+                        .is_ok_and(|bytes| bytes.get(..4).is_some_and(|length| length != [0; 4]))
                     && script.and_then(|s| {
                         s.place(
                             file.origin.source(file.name),

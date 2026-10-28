@@ -148,6 +148,40 @@ class Plt(Audit):
             result,_=self.link('bald',[obj,lib],[*base,'--eh-frame-hdr'],reference=reference)
             self.assertNotEqual(result.returncode,0)
 
+    def test_empty_terminator_cie_only_and_collected_input_gates(self):
+        for bits in [32,64]:
+            obj,lib,base=self.setup_objects(bits,cfi=False)
+            triple='i386-linux-gnu' if bits==32 else 'x86_64-linux-gnu'
+            word=bits//8;ra=8 if bits==32 else 16;sp=4 if bits==32 else 7
+            cie='.section .eh_frame,"a",@progbits\n.long 20,0\n.byte 1\n.asciz "zR"\n.uleb128 1\n.sleb128 -'+str(word)+'\n.byte '+str(ra)+'\n.uleb128 1\n.byte 0x1b,0xc,'+str(sp)+','+str(word)+','+str(0x80+ra)+',1,0,0\n.long 0\n'
+            fixtures=[('terminator','.section .eh_frame,"a",@progbits\n.long 0\n',False),('cie-only',cie,True),('collected','.section .text.dead,"ax",@progbits\ndead: .cfi_startproc\nret\n.cfi_endproc\n',True)]
+            for name,source,available in fixtures:
+                extra=self.obj(name,source,target=triple)
+                for reference in [False,True]:
+                    result,out=self.link('bald',[obj,extra,lib],[*base,'--eh-frame-hdr','--gc-sections'],reference=reference)
+                    self.assertEqual(result.returncode,0,result.stderr.decode());image=elf(out)
+                    self.assertEqual(self.tool([out]).returncode,0)
+                    plt=image['sections']['.plt'][0][3]
+                    self.assertEqual(any(frame['start']==plt for frame in frames(image)),available,(bits,name,reference))
+            # Header marker reservation follows a real input CIE, with or without PLT.
+            exit_='mov $1,%eax;xor %ebx,%ebx;int $0x80' if bits==32 else 'mov $60,%eax;xor %edi,%edi;syscall'
+            noplt=self.obj('no-plt','.text\n.globl _start\n_start: '+exit_+'\n',target=triple)
+            directive='.long' if bits==32 else '.quad'
+            for name,source,available in fixtures[:2]:
+                extra=self.obj('boundary-'+name,source,target=triple)
+                for with_plt in [False,True]:
+                    for weak in [False,True]:
+                        marker=self.obj('marker',('.weak __GNU_EH_FRAME_HDR\n' if weak else '')+'.section .data,"aw",@progbits\n'+directive+' __GNU_EH_FRAME_HDR\n',target=triple)
+                        for disabled in [False,True]:
+                            flags=['--no-ld-generated-unwind-info'] if disabled else []
+                            for reference in [False,True]:
+                                result,out=self.link('bald',[obj if with_plt else noplt,extra,marker,lib],[*base,'--eh-frame-hdr',*flags],reference=reference)
+                                self.assertEqual(result.returncode==0,available or weak,(bits,name,with_plt,weak,disabled,reference,result.stderr.decode()))
+                                if result.returncode==0:
+                                    image=elf(out);value=int.from_bytes(image['sections']['.data'][1][:word],'little')
+                                    self.assertEqual(value,image['sections']['.eh_frame_hdr'][0][3] if available else 0)
+                                    self.assertEqual(self.tool([out]).returncode,0)
+
     def test_multiple_entries_and_scripted_plt_bias(self):
         for bits in [32,64]:
             _,_,base=self.setup_objects(bits)

@@ -155,7 +155,7 @@ pub fn collect_with_policy<'link>(
         eh.size = 4;
     }
     eh.unsorted = unsorted;
-    eh.input = bald_eh_frame_policy::input(files, &sections, policy.lld);
+    eh.input = bald_eh_frame_policy::input(records, policy.lld);
     if policy.header {
         let mut cursor = (None, 0usize);
         let unsorted = &eh.unsorted;
