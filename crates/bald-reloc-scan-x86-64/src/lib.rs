@@ -274,6 +274,9 @@ impl RelocScan for X86<'_> {
                 && s.flags() & GF_UNDEFINED_WEAK != 0
                 && matches!(kind, RK_DIRECT | RK_ABSREF | RK_ABSDIRECT)
             {
+                if !s.cx.common.lld && !section.writable {
+                    out.import(global, ImportKind::Direct);
+                }
                 return Ok(0);
             }
             // Bound by the loader, it would take a symbolic 32-bit record.

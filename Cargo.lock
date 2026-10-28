@@ -2245,6 +2245,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-elf-reserved-symbols"
+version = "1.0.0"
+dependencies = [
+ "bald-elf-types",
+ "bald-resolve-types",
+]
+
+[[package]]
 name = "bald-elf-reuse"
 version = "1.0.0"
 dependencies = [
@@ -2482,6 +2490,7 @@ dependencies = [
  "bald-resolve-types",
  "bald-script-name",
  "bald-script-sections",
+ "bald-section-class",
  "bald-version-script",
  "bytemuck",
 ]
@@ -3855,6 +3864,7 @@ dependencies = [
  "anyhow",
  "bald-address-domains",
  "bald-elf-abi",
+ "bald-elf-reserved-symbols",
  "bald-elf-types",
  "bald-folded-sections",
  "bald-got-types",
@@ -12253,6 +12263,7 @@ dependencies = [
  "bald-args-elf",
  "bald-byte-search",
  "bald-dynamic",
+ "bald-elf-reserved-symbols",
  "bald-elf-types",
  "bald-input-name",
  "bald-input-storage",

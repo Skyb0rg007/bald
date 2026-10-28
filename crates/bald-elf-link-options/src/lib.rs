@@ -374,6 +374,13 @@ pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
     } else if arch == Arch::M68k {
         bald_elf_m68k::merge_eflags(object_flags).map_err(anyhow::Error::msg)?
     } else if arch.is_arm() {
+        if args.elf.linking.ld_lld
+            && arch.big_endian()
+            && args.elf.optimization.arm.fix_cortex_a8 == Some(true)
+            && !relocatable
+        {
+            anyhow::bail!("--fix-cortex-a8 is not supported on big endian targets");
+        }
         // EABI version and float ABI must agree; a DSO's float ABI binds
         // the calls made into it as much as an object's does.
         let arm_flags = files

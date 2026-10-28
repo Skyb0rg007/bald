@@ -11,9 +11,8 @@ use bald_resolve_shard_state::{JustSymbols, MergedResolution, ShardOut, Undefine
 use bald_resolve_shards::ResolveMid;
 use bald_resolve_types::{
     Definition, DynamicSource, Global, NSHARDS, PositionalHistory, RANK_STRONG, RANK_UNDEF,
-    Resolution, Shard, StrongReference, defines_reserved, intern_extra, lookup_gidx,
-    phys_start_stop_target, start_stop_spells, start_stop_suffix, start_stop_target, tls_mismatch,
-    visibility_name,
+    Resolution, Shard, StrongReference, intern_extra, lookup_gidx, phys_start_stop_target,
+    start_stop_spells, start_stop_suffix, start_stop_target, tls_mismatch, visibility_name,
 };
 use rayon::prelude::*;
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -441,17 +440,29 @@ fn classify_undefined<'link>(
     let mut tls_candidates = Vec::new();
     // The form of the target's relocation records, which names the bounds of its IRELATIVE table (`__rel_iplt_*` or `__rela_iplt_*`).
     let arch = (inputs.files.iter()).find_map(|file| Arch::from_machine(file.e_machine));
-    let rela = arch.is_none_or(Arch::uses_rela);
+    let reserved = bald_elf_reserved_symbols::Policy {
+        arch,
+        lld: inputs.symbols.ld_lld,
+        standard: inputs.standard_symbols,
+        tls: undefined
+            .iter()
+            .any(|&i| globals[i].name == b"_TLS_MODULE_BASE_")
+            && inputs.files.iter().any(|f| {
+                f.sections
+                    .iter()
+                    .any(|s| s.sh_flags & bald_elf_types::SHF_TLS != 0)
+            }),
+    };
     for index in undefined {
         let global = &mut globals[index];
         let index = GlobalId::from_usize_unchecked(index);
         let weak_unresolved = inputs.symbols.weak_unresolved;
         let weak_ref = global.strong_ref.is_none();
-        if defines_reserved(global.name, rela, inputs.standard_symbols)
-            && !(inputs.symbols.ld_lld && global.name == b"__etext")
-            && (global.name != b"_DYNAMIC" || inputs.dynamic)
-        {
+        if reserved.defines(global.name) && (global.name != b"_DYNAMIC" || inputs.dynamic) {
             global.def = Definition::LinkerDefined;
+            if global.name == b"__tdata_start" && global.visibility == 0 {
+                global.visibility = 2;
+            }
         } else if start_stop_target(global.name).is_some_and(&mut have_section) {
             global.def = Definition::LinkerDefined;
             if !inputs.relocatable {

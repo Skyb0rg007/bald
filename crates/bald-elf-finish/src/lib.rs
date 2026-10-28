@@ -54,7 +54,6 @@ pub fn finish_link_expanded<'link>(
         elf: typed.as_deref().unwrap_or(args.elf),
     };
     let script_warnings = bald_elf_diagnostics::script_warnings(args.elf, diagnostics);
-    // Prove compact-ID bounds after extraction, before unchecked hot loops.
     u32::try_from(files.len()).context("too many regular input files")?;
     u32::try_from(dsos.len()).context("too many shared-object inputs")?;
     bald_elf_prepare::capacity::validate(

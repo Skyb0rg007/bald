@@ -241,6 +241,7 @@ pub fn run<'link>(
                         &mid,
                         gc_pre,
                         gc.entry,
+                        resolve.symbols.ld_lld,
                     );
                     let (resolution, _) =
                         rayon::join(|| finish(mid), || bald_gc_mark::gc_drain(&mut early, files));
@@ -377,6 +378,7 @@ pub fn run<'link>(
                     undefined,
                     &dynamic_globals,
                 ),
+                resolve.symbols.ld_lld,
             );
             resolution.dso_name_globals = dynamic_globals;
             (resolution, merge_roots)

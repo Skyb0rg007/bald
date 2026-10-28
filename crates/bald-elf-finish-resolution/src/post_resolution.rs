@@ -83,7 +83,14 @@ pub fn apply(
             }
         }
     }
-    report_why_live(diagnostics, options.why_live, files, resolution, discarded)?;
+    report_why_live(
+        diagnostics,
+        options.why_live,
+        files,
+        resolution,
+        discarded,
+        options.icf.binding.lld,
+    )?;
     timer.phase("gc");
     if let Some(path) = options.symbol_counts {
         timer.exclude(|| {
@@ -118,6 +125,7 @@ fn report_why_live(
     files: &[FileRef<'_>],
     resolution: &resolve::Resolution<'_>,
     discarded: &[Option<Vec<bool>>],
+    lld: bool,
 ) -> Result<()> {
     if options.symbols.is_empty() {
         return Ok(());
@@ -127,9 +135,14 @@ fn report_why_live(
             "--why-live: nothing was collected, so everything is live (--gc-sections)"
         ));
     }
-    for chain in
-        bald_gc_why_live::why_live(files, resolution, discarded, options.entry, options.symbols)?
-    {
+    for chain in bald_gc_why_live::why_live(
+        files,
+        resolution,
+        discarded,
+        options.entry,
+        options.symbols,
+        lld,
+    )? {
         let place = |&section: &InputSectionId| section_label(files, section);
         println!(
             "bald: live symbol: {} in {}",

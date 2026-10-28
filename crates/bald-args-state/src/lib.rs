@@ -467,6 +467,8 @@ impl ParseState<'_> {
         self.diagnostics.warn_rwx_segments = !lld;
         // ld.lld relaxes to gp only under an explicit --relax-gp.
         self.optimization.relax_gp = !lld;
+        self.optimization.arm.fix_arm1176 = !lld;
+        self.optimization.arm.fix_cortex_a8 = lld.then_some(false);
         // ld never threads branches; ld.lld does from -O2 unless told not to.
         self.optimization.branch_to_branch = (!lld).then_some(false);
     }

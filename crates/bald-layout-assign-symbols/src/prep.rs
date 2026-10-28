@@ -8,6 +8,7 @@ use bald_layout_types::{DynInfo, IPLT_ENTRY_SIZE, IpltSlotId, TlsInfo};
 use bald_resolve_types::{Definition, Resolution};
 
 pub struct GlobalPrep {
+    pub arch: Arch,
     /// Exact owners selected while synthesizing image/file/BSS/code bounds.
     pub crossref_bounds: [Option<OutputSectionId>; 4],
     pub image_end: u64,
@@ -327,6 +328,7 @@ pub fn prepare_globals(request: GlobalPrepRequest<'_, '_>) -> GlobalPrep {
     };
     let tls_vaddr = tls.map(|t| t.vaddr).unwrap_or(0);
     GlobalPrep {
+        arch,
         crossref_bounds,
         image_end,
         file_backed_end,

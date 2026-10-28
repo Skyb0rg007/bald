@@ -58,7 +58,7 @@ pub fn collect(
         export_node,
         explicit_ver,
         preemptible,
-        global_flags,
+        mut global_flags,
         per_file_got,
     } = pre;
 
@@ -68,7 +68,7 @@ pub fn collect(
     let mut iplt = IpltTable::default();
     // TensorFlow's 8k files name 380k imports 711k times: their flags and
     // first-reference order are then gathered in parallel.
-    let (import_flags, import_order) = dense_imports(&per_file_got, resolution.globals.len())
+    let (import_flags, mut import_order) = dense_imports(&per_file_got, resolution.globals.len())
         .unwrap_or_else(|| {
             let mut flags: FxHashMap<GlobalId, RefFlags> = FxHashMap::default();
             let mut order = Vec::new();
@@ -159,6 +159,13 @@ pub fn collect(
         });
     }
 
+    if scan_options.arch == bald_elf_types::Arch::X86_64
+        && !scan_options.pie
+        && !scan_options.prepare.shared
+        && !scan_options.prepare.lld_exports
+    {
+        crate::weak::direct_zero(&mut import_order, &import_flags, &mut global_flags);
+    }
     Ok(DynamicInputs {
         exports,
         dso_name_globals,

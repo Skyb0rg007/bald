@@ -6,7 +6,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use bald_elf_types::SHF_ALLOC;
 use bald_input_types::{FileRef, InputSectionId, InputSymbolId, SymbolId};
 use bald_resolve_types::{Definition, Resolution};
-use bald_section_class::{SHF_GNU_RETAIN, is_pinned};
+use bald_section_class::{SHF_GNU_RETAIN, is_pinned_for};
 use bald_symbol_pattern::Pattern;
 
 /// `--why-live=<glob>`: the chain of references that kept a symbol in the
@@ -32,6 +32,7 @@ pub fn why_live(
     discarded: &[Option<Vec<bool>>],
     entry: &[u8],
     patterns: &[String],
+    lld: bool,
 ) -> Result<Vec<LiveChain>> {
     let live = |section: InputSectionId| -> bool {
         discarded
@@ -152,7 +153,7 @@ pub fn why_live(
             "the entry point"
         } else if shdr.sh_flags & SHF_GNU_RETAIN != 0 {
             "retained (SHF_GNU_RETAIN)"
-        } else if is_pinned(obj.section_name(shdr), shdr) {
+        } else if is_pinned_for(obj.section_name(shdr), shdr, lld) {
             "a section garbage collection never removes"
         } else {
             "a root of the link"

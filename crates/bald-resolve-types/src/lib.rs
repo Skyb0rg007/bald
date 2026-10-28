@@ -706,61 +706,6 @@ pub const STANDARD_LINKER_SYMBOLS: [&[u8]; 7] = [
     b"_edata",
 ];
 
-/// Does the linker define `name` for an undefined reference? A replacing
-/// SECTIONS script (`standard_symbols` false) leaves the standard bounds
-/// and `__etext` to its own assignments, as GNU ld and lld do.
-pub fn defines_reserved(name: &[u8], rela: bool, standard_symbols: bool) -> bool {
-    is_linker_defined(name)
-        && !is_other_iplt_bound(name, rela)
-        && (standard_symbols || !(STANDARD_LINKER_SYMBOLS.contains(&name) || name == b"__etext"))
-}
-
-pub fn is_linker_defined(name: &[u8]) -> bool {
-    matches!(
-        name,
-        b"__ehdr_start"
-            | b"__dso_handle"
-            | b"__executable_start"
-            | b"__bss_start"
-            | b"_edata"
-            | b"edata"
-            | b"etext"
-            | b"_etext"
-            | b"__etext"
-            | b"_end"
-            | b"end"
-            | b"_GLOBAL_OFFSET_TABLE_"
-            // The anchor a local-dynamic sequence names instead of a
-            // variable: its address is the module's TLS block, and each
-            // variable is reached from it by a DTPOFF addend. GCC's gnu2
-            // dialect emits TLSDESC against it, and without a definition
-            // every such link failed on an undefined symbol.
-            | b"_TLS_MODULE_BASE_"
-            | b"__global_pointer$"
-            // ppc32's small-data base, which glibc's crt1.o names (r13).
-            | b"_SDA_BASE_"
-            // ppc64's TOC pointer: `.got` + 0x8000, what r2 holds.
-            | b".TOC."
-            | b"_DYNAMIC"
-            | b"__rela_iplt_start"
-            | b"__rela_iplt_end"
-            // The REL spellings: glibc's static startup walks
-            // `__rel_iplt_start..end` on i386, where the records are REL.
-            | b"__rel_iplt_start"
-            | b"__rel_iplt_end"
-            | b"__init_array_start"
-            | b"__init_array_end"
-            | b"__fini_array_start"
-            | b"__fini_array_end"
-            | b"__preinit_array_start"
-            | b"__preinit_array_end"
-            // 32-bit ARM's unwind index table, which a static libgcc
-            // searches between these.
-            | b"__exidx_start"
-            | b"__exidx_end"
-    )
-}
-
 /// Exact wrap mappings with a conservative name-length rejection filter.
 pub struct WrapRenames<'link> {
     names: FxHashMap<&'link [u8], &'link [u8]>,
