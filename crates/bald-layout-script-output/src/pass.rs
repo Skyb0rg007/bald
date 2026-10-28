@@ -1,6 +1,6 @@
 //! Per-pass facts the script walker derives without per-section state.
 use bald_elf_types::SHF_ALLOC;
-use bald_error::implementation::literal;
+use bald_error::implementation::{literal, message, missing};
 use bald_layout_merge_types::OutputSection;
 use bald_layout_script_state::RelroBounds;
 use bald_script_symbol_types::snapshots::Overlay;
@@ -29,7 +29,9 @@ pub fn relro_bounds(
             })
         }
         (_, Some(_)) if !lld => {
-            anyhow::bail!("linker script: invalid assignment to location counter")
+            return Err(literal(
+                "linker script: invalid assignment to location counter",
+            ));
         }
         _ => None,
     })
@@ -241,10 +243,10 @@ pub fn validate_phdr_names(
         if let Some(description) = bald_layout_script_types::output_description(script, section)
             && let Some(name) = description.phdrs.iter().find(|name| *name != "NONE")
         {
-            anyhow::bail!(
+            return Err(message(format!(
                 "section {} assigned to non-existent phdr {name}",
                 description.name
-            );
+            )));
         }
     }
     Ok(())
@@ -252,9 +254,8 @@ pub fn validate_phdr_names(
 
 /// End of TLS storage, whose NOBITS contribution does not advance image dot.
 pub fn tls_bss_end(section: &OutputSection) -> anyhow::Result<u64> {
-    use anyhow::Context as _;
     section
         .addr
         .checked_add(section.size)
-        .context("TLS bss extent overflows")
+        .ok_or_else(|| missing("TLS bss extent overflows"))
 }
