@@ -231,7 +231,7 @@ fn integrate_generated<'link>(
             &inputs,
             &library_dirs,
             library_options.static_output,
-            &kept,
+            &mut kept,
         )?;
         kept.extend(added);
     }
