@@ -206,7 +206,13 @@ pub fn write(output: &mut [u8], resolution: &Resolution, layout: GotLayout<'_, '
                             }
                             Definition::Dynamic { sym_type, .. }
                             | Definition::Absolute { sym_type, .. } => sym_type,
-                            _ => resolution.globals[global.index()].undef_type,
+                            Definition::Common { .. }
+                            | Definition::LinkerDefined
+                            | Definition::WeakUndef
+                            | Definition::DeferredUndef
+                            | Definition::DiscardedCommon { .. } => {
+                                resolution.globals[global.index()].undef_type
+                            }
                         },
                     };
                     let function = matches!(
