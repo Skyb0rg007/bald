@@ -673,6 +673,10 @@ pub fn emit(
     if opts.print_map || opts.map.is_some() {
         let rows = refs
             .iter()
+            .filter(|r| {
+                let symbol = &objects[r.0].symbols[r.1];
+                symbol.kind != 1 || !symbol.undefined()
+            })
             .map(|&r| {
                 let s = &objects[r.0].symbols[r.1];
                 let location = if s.kind == 0 {

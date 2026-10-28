@@ -1438,6 +1438,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-elf-cross-reference"
+version = "1.0.0"
+dependencies = [
+ "bald-dynamic",
+ "bald-elf-types",
+ "bald-input-file-name",
+ "bald-input-types",
+ "rustc-hash",
+]
+
+[[package]]
 name = "bald-elf-cross-refs"
 version = "1.0.0"
 dependencies = [
@@ -1474,6 +1485,7 @@ dependencies = [
  "bald-args-elf",
  "bald-dynamic",
  "bald-elf-abi",
+ "bald-elf-cross-reference",
  "bald-elf-cross-refs",
  "bald-elf-driver-inputs",
  "bald-elf-reports",
@@ -12899,6 +12911,7 @@ name = "bald-reloc-scan-riscv64"
 version = "1.0.0"
 dependencies = [
  "anyhow",
+ "bald-args-diagnostics",
  "bald-elf-abi",
  "bald-elf-types",
  "bald-input-types",

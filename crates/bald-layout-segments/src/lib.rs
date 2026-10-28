@@ -378,6 +378,15 @@ pub fn validate_section_addresses(
 ) -> Result<()> {
     for section in outsecs.iter_mut() {
         let allocated = section.flags & SHF_ALLOC != 0;
+        if arch.is_32bit()
+            && allocated
+            && let Some(script) = script
+        {
+            section.lma = Lma::new(section.lma.get() & u64::from(u32::MAX));
+            if !script.lld {
+                section.addr &= u64::from(u32::MAX);
+            }
+        }
         if arch.is_32bit() && allocated && section.size == 0 {
             if section.addr == 1 << 32 {
                 section.addr = 0;

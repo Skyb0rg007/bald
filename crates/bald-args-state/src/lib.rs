@@ -463,6 +463,11 @@ impl ParseState<'_> {
         self.elf_dynamic.no_undefined_version = lld;
         // ld.lld reports ordering-file names it cannot place unless told not to.
         self.elf_layout.warn_symbol_ordering = lld;
+        self.optimization.call_graph_profile_sort = if lld {
+            bald_call_graph_types::CallGraphProfileSort::Cdsort
+        } else {
+            bald_call_graph_types::CallGraphProfileSort::Hfsort
+        };
         // ld.lld uses -z execstack for stack permissions; its RWX warning defaults off.
         self.elf_link.z.execstack = lld.then_some(false);
         self.diagnostics.warn_execstack = true;
@@ -475,7 +480,6 @@ impl ParseState<'_> {
         self.optimization.branch_to_branch = (!lld).then_some(false);
     }
 
-    /// Reconcile personality-specific output-kind and partial-link options.
     pub fn finish_options(&mut self) -> Result<(), &'static str> {
         self.macho.finish_syslibroots();
         self.diagnostics
@@ -675,7 +679,7 @@ impl ParseState<'_> {
         {
             self.optimization.oformat = raw;
         }
-        if self.optimization.oformat.is_none() {
+        if self.optimization.oformat.is_none() || self.common.lld {
             return Ok(());
         }
         for sections in self.script.script_sections.iter_mut() {

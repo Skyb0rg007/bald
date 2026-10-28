@@ -378,9 +378,15 @@ pub fn apply_section<'link, const BE: bool>(
                 let t = sa(rela.sym(), rela.r_addend)?;
                 t.wrapping_sub(if lui_instead(t, p) { 0 } else { p })
             }
-            R_RISCV_GOT_HI20 => slot_of(rela.sym(), GotEntry::Addr)?.wrapping_sub(p),
-            R_RISCV_TLS_GOT_HI20 => slot_of(rela.sym(), GotEntry::TpOff)?.wrapping_sub(p),
-            R_RISCV_TLS_GD_HI20 => slot_of(rela.sym(), GotEntry::TlsIndex)?.wrapping_sub(p),
+            R_RISCV_GOT_HI20 => slot_of(rela.sym(), GotEntry::Addr)?
+                .wrapping_add(if layout.lld { rela.r_addend } else { 0 })
+                .wrapping_sub(p),
+            R_RISCV_TLS_GOT_HI20 => slot_of(rela.sym(), GotEntry::TpOff)?
+                .wrapping_add(if layout.lld { rela.r_addend } else { 0 })
+                .wrapping_sub(p),
+            R_RISCV_TLS_GD_HI20 => slot_of(rela.sym(), GotEntry::TlsIndex)?
+                .wrapping_add(if layout.lld { rela.r_addend } else { 0 })
+                .wrapping_sub(p),
             _ => continue,
         };
         hi.insert(rela.r_offset, v, || {
@@ -517,8 +523,13 @@ pub fn apply_section<'link, const BE: bool>(
                         .is_some_and(|section| section.index() == shndx)
                 })
                 .ok_or_else(|| err("has no matching PCREL_HI20 in this section"))?;
-            hi.get(label.st_value)
-                .ok_or_else(|| err("has no matching PCREL_HI20"))
+            hi.get(
+                label
+                    .st_value
+                    .wrapping_add(if layout.lld { rela.r_addend as u64 } else { 0 }),
+            )
+            .map(|value| value.wrapping_add(rela.r_addend))
+            .ok_or_else(|| err("has no matching PCREL_HI20"))
         };
 
         match rtype {
@@ -621,7 +632,9 @@ pub fn apply_section<'link, const BE: bool>(
                     R_RISCV_TLS_GOT_HI20 => GotEntry::TpOff,
                     _ => GotEntry::TlsIndex,
                 };
-                let v = slot_of(rela.sym(), kind)?.wrapping_sub(p);
+                let v = slot_of(rela.sym(), kind)?
+                    .wrapping_add(if layout.lld { rela.r_addend } else { 0 })
+                    .wrapping_sub(p);
                 let insn = set_hi20(read32(dst, off), hi20(v)?);
                 write32(dst, off, insn);
             }

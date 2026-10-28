@@ -732,7 +732,6 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
                 String::from_utf8_lossy(&self.outsecs[section].name)
             )));
         }
-        let nobits = self.outsecs[section].is_nobits();
         let allocated = self.outsecs[section].flags & SHF_ALLOC != 0;
         let overlay_group = output.and_then(|output| output.overlay);
         let in_overlay = overlay_group.is_some() && overlay_group == self.overlay.group;
@@ -772,9 +771,11 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
         } else {
             lma
         };
-        self.outsecs[section].lma = Lma::new(
-            (self.load_lmas.as_mut()).map_or(lma, |groups| groups.place(section, address, lma)),
-        );
+        self.outsecs[section].lma = Lma::new(if self.inputs.lld && self.inputs.layout.headerless {
+            address
+        } else {
+            (self.load_lmas.as_mut()).map_or(lma, |groups| groups.place(section, address, lma))
+        });
         if !script.lld
             && allocated
             && self.plan(section).is_some_and(|plan| {
@@ -800,6 +801,7 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
             return Ok(());
         }
         if self.inputs.layout.headerless
+            && !self.inputs.lld
             && (output.is_some_and(|output| output.noload || output.nonalloc)
                 || self.inputs.empty_backend_orphan(&self.outsecs[section]))
         {
@@ -822,7 +824,7 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
         }
         if let Some(index) = lma_region
             && size != 0
-            && (!nobits || self.inputs.lld)
+            && (!self.outsecs[section].is_nobits() || self.inputs.lld)
         {
             self.regions[index].cursor = lma.saturating_add(size);
             self.region_checks

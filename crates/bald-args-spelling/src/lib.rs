@@ -563,6 +563,16 @@ fn program_name(program: &std::ffi::OsStr) -> Option<&str> {
     })
 }
 
+/// GNU-only exact long names remain valid when another port also knows them.
+/// The ordinary driver's trie handles shared spellings before this cold check.
+pub fn known_gnu_long_option(arg: &str) -> bool {
+    let name = arg.trim_start_matches('-').split('=').next().unwrap_or("");
+    GNU_LONG_OPTIONS.iter().any(|&(start, len, _)| {
+        let start = usize::from(start);
+        &GNU_OPTION_NAMES[start..start + usize::from(len)] == name
+    })
+}
+
 /// Resolve only unknown GNU long names; ordinary exact options keep their fast path.
 pub fn gnu_abbreviation(arg: &str) -> Result<Option<String>, String> {
     gnu_abbreviation_with(arg, &[])
@@ -587,7 +597,8 @@ pub fn gnu_abbreviation_iter<'a>(
     let (name, value) = rest
         .split_once('=')
         .map_or((rest, None), |(n, v)| (n, Some(v)));
-    if name.len() < 2
+    if name.is_empty()
+        || name.len() < 2 && value.is_none()
         || (parsed_long_option(name) && !extras.clone().any(|option| option.starts_with(name)))
         || extras.clone().any(|option| option == name)
         || parsed_single_option(name)
