@@ -102,18 +102,23 @@ pub fn sort_init_priority(
     }
 }
 
-/// RISC-V's default script puts read-only small data before writable small
-/// data, keeping every gp-relative object in one bounded neighborhood.
+/// Default scripts place read-only small-data prefixes before writable data.
 pub fn sort_small_data(
     files: &[FileRef],
     deletions: &Deletions,
     outputs: &mut OutSecs,
     placements: &mut [&mut [Placement]],
 ) {
-    if !files
-        .first()
-        .is_some_and(|file| file.e_machine == bald_elf_types::EM_RISCV)
-    {
+    if !files.first().is_some_and(|file| {
+        matches!(
+            file.e_machine,
+            bald_elf_types::EM_RISCV
+                | bald_elf_types::EM_PPC
+                | bald_elf_types::EM_PPC64
+                | bald_elf_types::EM_LOONGARCH
+                | bald_elf_types::EM_SH
+        )
+    }) {
         return;
     }
     let Some(&id) = outputs.by_name.get(b".sdata".as_slice()) else {
@@ -125,7 +130,9 @@ pub fn sort_small_data(
             if placement.out_sec.output_section() == Some(id) {
                 let name = file.section_name(&file.sections[si]);
                 inputs.push((
-                    !name.starts_with(b".srodata"),
+                    !(name.starts_with(b".srodata")
+                        || name.starts_with(b".sdata2")
+                        || name.starts_with(b".gnu.linkonce.s2.")),
                     InputSectionId::from_usize_unchecked(fi, si),
                 ));
             }

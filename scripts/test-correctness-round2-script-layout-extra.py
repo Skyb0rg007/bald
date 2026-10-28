@@ -97,6 +97,49 @@ class Extra(Audit):
                 if not shared:
                     self.assertEqual(image['sections']['.sdata2'][0][5],16)
                     self.assertEqual(image['sections']['.sbss2'][0][5],16)
+    def test_F885_other_small_data_targets_match_grouping_order_and_bindings(self):
+        targets=[('powerpc-linux-gnu',4),('powerpc64-linux-gnu',8),('powerpc64le-linux-gnu',8),('loongarch64-linux-gnu',8),('sh4-linux-gnu',4)]
+        checked=[]
+        for prefix,width in targets:
+            assembler,linker=shutil.which(prefix+'-as'),shutil.which(prefix+'-ld')
+            if not assembler or not linker:continue
+            word='.quad' if width==8 else '.long'
+            source='.text\n.globl _start\n_start: nop\n.data\n'+word+' 8\n'+word+' cst\n.bss\n.zero 65536\n'
+            parts=[('.sdata.x','aw','progbits',1),('.gnu.linkonce.s.x','aw','progbits',2),('.sdata2.x','a','progbits',5),('.gnu.linkonce.s2.x','a','progbits',6),('.sbss.x','aw','nobits',0),('.scommon','aw','nobits',0),('.gnu.linkonce.sb.x','aw','nobits',0),('.sbss2.x','a','nobits',0),('.gnu.linkonce.sb2.x','a','nobits',0)]
+            for name,flags,kind,value in parts:
+                source+='.section '+name+',"'+flags+'",@'+kind+'\n'+('cst:\n' if name=='.sdata2.x' else '')+word+' '+str(value)+'\n'
+            assembly=self.root/(prefix+'.s');assembly.write_text(source)
+            obj=assembly.with_suffix('.o');self.checked([assembler,assembly,'-o',obj])
+            for shared in [False,True]:
+                with self.subTest(target=prefix,shared=shared):
+                    for image,path in self.images([obj],['-shared'] if shared else ['-static'],'bald',linker):
+                        sections=image['sections'];symbols=self.symbols(path)
+                        fmt=image['endian']+('Q' if width==8 else 'I')
+                        self.assertEqual(struct.unpack(fmt,sections['.data'][1][:width])[0],8)
+                        self.assertEqual(sections['.sdata'][0][5],width*(4 if shared else 2))
+                        self.assertEqual(sections['.sbss'][0][5],width*(5 if shared else 3))
+                        self.assertEqual(list(struct.unpack(image['endian']+('Q' if width==8 else 'I')*(4 if shared else 2),sections['.sdata'][1])),[5,6,1,2] if shared else [1,2])
+                        for name,_,_,_ in parts:self.assertNotIn(name,sections)
+                        order=['.sdata','.sbss','.data','.bss'] if prefix.startswith('powerpc64') else ['.data','.sdata','.sbss','.bss']
+                        addresses=[sections[name][0][3] for name in order]
+                        self.assertEqual(addresses,sorted(addresses))
+                        constant=sections['.sdata' if shared else '.sdata2']
+                        self.assertEqual(struct.unpack_from(fmt,constant[1],symbols['cst']-constant[0][3])[0],5)
+                        if not shared:
+                            self.assertEqual(sections['.sdata2'][0][5],2*width)
+                            self.assertEqual(sections['.sbss2'][0][5],2*width)
+                            self.assertEqual(struct.unpack_from(fmt,sections['.data'][1],width)[0],symbols['cst'])
+                        else:
+                            self.assertNotIn('.sdata2',sections);self.assertNotIn('.sbss2',sections)
+                            slot=sections['.data'][0][3]+width
+                            relocations=[record for header,payload in sections.values() if header[1]==4 for record in struct.iter_unpack(image['endian']+('QQq' if width==8 else 'IIi'),payload) if record[0]==slot]
+                            self.assertEqual(len(relocations),1)
+                            self.assertEqual(relocations[0][1]>>(32 if width==8 else 8),0)
+                            self.assertEqual(relocations[0][2],symbols['cst'])
+                    checked.append(prefix+('/shared' if shared else '/static'))
+        if not checked:self.skipTest('GNU PPC, LoongArch and SH4 reference tools unavailable')
+        print('F885 cross-target cells: '+', '.join(checked),flush=True)
+
     def test_F886_linkonce_tls_and_relro_have_native_output_kinds(self):
         obj=self.obj('linkonce','.globl _start\n_start: ret\n.section .gnu.linkonce.td.y,"awT"\n.long 1\n.section .gnu.linkonce.tb.z,"awT",@nobits\n.zero 4\n.section .gnu.linkonce.d.rel.ro.x,"aw"\n.quad _start\n.section .gnu.linkonce.d.rel.ro.local.x,"aw"\n.quad _start\n')
         for flavor in ['bald']:
