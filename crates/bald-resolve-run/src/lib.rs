@@ -1,12 +1,13 @@
 //! Parallel final ELF symbol resolution.
 use anyhow::{Context, Result, bail};
 use bald_args_elf::{UndefAction, Unresolved};
-use bald_elf_types::{Arch, SHF_ALLOC, STT_TLS};
+use bald_elf_types::{Arch, STT_TLS};
 use bald_input_name::NameHashKeys;
 use bald_input_storage::LinkStorage;
 use bald_input_types::{DsoId, FileId, FileRef, GlobalId, SymbolValue};
 use bald_parallel_write::UninitVec;
 use bald_resolve_section_names as section_names;
+use bald_resolve_section_names::alloc_output_names;
 use bald_resolve_shard_state::{JustSymbols, MergedResolution, ShardOut, UndefinedClassification};
 use bald_resolve_shards::ResolveMid;
 use bald_resolve_types::{
@@ -359,30 +360,6 @@ fn inject_explicit_definitions<'link>(
         }
     });
     originals
-}
-/// The distinct output names of every allocated input section, which is
-/// what mold's `--start-stop` spells markers for. Only that option pays.
-fn alloc_output_names<'link>(files: &[FileRef<'link>]) -> Vec<&'link [u8]> {
-    let per_file: Vec<FxHashSet<&'link [u8]>> = files
-        .par_iter()
-        .map(|object| {
-            object
-                .sections
-                .iter()
-                .filter(|section| section.sh_flags & SHF_ALLOC != 0)
-                .map(|section| {
-                    bald_layout_bin_names::output_name_from(
-                        object.name,
-                        object.section_name(section),
-                    )
-                })
-                .collect()
-        })
-        .collect();
-    let names: FxHashSet<&'link [u8]> = per_file.into_iter().flatten().collect();
-    let mut names: Vec<&'link [u8]> = names.into_iter().collect();
-    names.sort_unstable();
-    names
 }
 /// Bind names left undefined after object resolution to DSOs, synthetic
 /// linker definitions, deferred TLS, or the diagnostics pass.

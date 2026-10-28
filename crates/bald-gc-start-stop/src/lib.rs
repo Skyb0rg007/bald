@@ -216,7 +216,38 @@ pub fn unbracket_script(
 impl<'a> StartStop<'a> {
     /// The markers the link defined itself, and the sections they select.
     pub fn new(files: &[FileRef], resolution: &Resolution<'a>) -> Self {
-        let (mut markers, names) = defined_markers(resolution, false);
+        Self::with_script(files, resolution, None)
+    }
+
+    pub fn with_script(
+        files: &[FileRef],
+        resolution: &Resolution<'a>,
+        script: Option<&bald_script_sections::Sections>,
+    ) -> Self {
+        let (mut markers, mut names) = defined_markers(resolution, false);
+        if let Some(script) = script {
+            for (name, _, _) in script.symbols() {
+                let Some(global) = resolution.lookup_idx(name) else {
+                    continue;
+                };
+                if markers.iter().any(|&(known, _)| known == global) {
+                    continue;
+                }
+                let Some(suffix) =
+                    bald_resolve_types::start_stop_target(resolution.globals[global.index()].name)
+                else {
+                    continue;
+                };
+                let index = names
+                    .iter()
+                    .position(|known| *known == suffix)
+                    .unwrap_or_else(|| {
+                        names.push(suffix);
+                        names.len() - 1
+                    });
+                markers.push((global, index as u32));
+            }
+        }
         markers.sort_unstable_by_key(|&(gi, _)| gi.index());
         let filter = (markers.iter()).fold(0, |bits, (gi, _)| bits | 1u64 << (gi.index() % 64));
         let mut targets = vec![Vec::new(); names.len()];

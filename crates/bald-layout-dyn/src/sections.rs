@@ -72,7 +72,11 @@ pub(super) fn configure_dynamic_sections(
 
     let interp = configure_interpreter(
         outsecs,
-        plan.has_dsos || opts.pie_loader,
+        (plan.has_dsos || opts.pie_loader)
+            && !plan.script.is_some_and(|script| {
+                script.place(script.linker_file(), b".interp", SHF_ALLOC)
+                    == Some(bald_script_sections::Place::Discard)
+            }),
         opts.shared,
         opts.interp,
     );

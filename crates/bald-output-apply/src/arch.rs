@@ -1,4 +1,3 @@
-
 use anyhow::Result;
 use bald_got_types::GotEntry;
 

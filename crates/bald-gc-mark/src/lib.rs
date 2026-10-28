@@ -799,8 +799,8 @@ pub fn gc_finish<'link>(
     // the references a live section makes (ld's `-z nostart-stop-gc`), or,
     // where they are exported, outright, as GNU ld keeps an export's section.
     // Disabling implicit marker edges does not disable explicit -u roots.
-    let start_stop =
-        (!start_stop_gc || !undefined.is_empty()).then(|| StartStop::new(files, resolution));
+    let start_stop = (!start_stop_gc || !undefined.is_empty())
+        .then(|| StartStop::with_script(files, resolution, if lld { None } else { script }));
     let start_stop = start_stop.filter(|markers| !markers.is_empty());
     let mut late_roots: Vec<InputSectionId> = if keep_exported {
         exported_section_roots(files, resolution, version_script)

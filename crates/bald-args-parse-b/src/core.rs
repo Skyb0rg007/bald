@@ -25,20 +25,16 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
 ) -> Result<ParseAction> {
     let mut next = |flag: &str| bald_args_values::required_value(argv, flag);
     match arg {
-        // -Bgroup confines loader lookup to the group and implies report-all.
         "-Bgroup" => {
             state.elf_link.z.flags.dt_flags_1 |= bald_elf_types::DF_1_GROUP;
             state
                 .elf_link
                 .set_unresolved(bald_args_elf::Unresolved::ReportAll);
         }
-        // Only branch threading follows -O2 and above, as in lld. Joined
-        // and separate spellings share Mach-O's last-option-wins slot.
         "-O" => state.macho.optimize = opt_level(next("-O")?, state.common.lld)?,
         s if s.starts_with("-O") && s.len() > 2 => {
             state.macho.optimize = opt_level(&s[2..], state.common.lld)?;
         }
-        // Accept unknown-architecture options; unsupported machines and known
         // architecture mismatches still receive the usual input diagnostics.
         "--no-accept-unknown-input-arch" | "--accept-unknown-input-arch" => {}
         "--enable-non-contiguous-regions-warnings" => bail!(

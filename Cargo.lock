@@ -3972,6 +3972,7 @@ dependencies = [
  "bald-layout-bin-chunks",
  "bald-layout-bin-names",
  "bald-layout-bin-script",
+ "bald-layout-input-placement",
  "bald-layout-placement",
  "bald-layout-types",
  "bald-merge-eligibility",
@@ -4683,6 +4684,17 @@ version = "1.0.0"
 dependencies = [
  "bald-elf-types",
  "bald-layout-merge-types",
+]
+
+[[package]]
+name = "bald-layout-input-placement"
+version = "1.0.0"
+dependencies = [
+ "anyhow",
+ "bald-elf-types",
+ "bald-input-types",
+ "bald-layout-bin-names",
+ "bald-script-sections",
 ]
 
 [[package]]
@@ -12295,7 +12307,9 @@ dependencies = [
 name = "bald-resolve-section-names"
 version = "1.0.0"
 dependencies = [
+ "bald-elf-types",
  "bald-input-types",
+ "bald-layout-bin-names",
  "bald-parallel-write",
  "bald-rayon",
  "bald-resolve-types",

@@ -221,7 +221,14 @@ pub fn bin_finish<'link>(inputs: BinInputs<'_, 'link>, core: BinCore<'link>) -> 
         diagnostics,
         files,
         relocatable,
-        scripted,
+        scripted
+            && (!matches!(
+                opts.section_order,
+                bald_args_elf::SectionOrder::SortByName
+                    | bald_args_elf::SectionOrder::SortByAlignment
+            ) || opts
+                .script
+                .is_some_and(|sc| sc.only_assignments().is_none())),
         opts.section_order,
         deletions,
         &mut outsecs,
