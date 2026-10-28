@@ -762,9 +762,11 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
             (self.inputs.relocatable, self.inputs.lld),
             (padding, declared_align),
         );
-        self.outsecs[section].lma = Lma::new(
-            (self.load_lmas.as_mut()).map_or(lma, |groups| groups.place(section, address, lma)),
-        );
+        self.outsecs[section].lma = Lma::new(if self.inputs.lld && self.inputs.layout.headerless {
+            address
+        } else {
+            (self.load_lmas.as_mut()).map_or(lma, |groups| groups.place(section, address, lma))
+        });
         if !script.lld
             && allocated
             && self.plan(section).is_some_and(|plan| {

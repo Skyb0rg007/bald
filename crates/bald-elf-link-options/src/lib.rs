@@ -574,7 +574,9 @@ pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
             && gnu_stack.is_none_or(|stack| stack.header))
         .then(|| args.elf.linking.z_flags.stack_size.unwrap_or(0)),
         shared: args.elf.output_kind.is_shared(),
-        incremental: args.elf.linking.incremental && !args.elf.output_kind.is_relocatable(),
+        incremental: args.elf.linking.incremental
+            && !args.elf.output_kind.is_relocatable()
+            && args.elf.optimization.oformat.is_none(),
         relocatable: args.elf.output_kind.is_relocatable(),
         image_base: args.common.image_base,
         check_sections: args.elf.optimization.check_sections,

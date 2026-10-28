@@ -2,7 +2,7 @@ use anyhow::{Context, Result};
 use bald_args_diagnostics::Diagnostics;
 use bald_args_elf::Magic;
 use bald_args_elf::Magic::{NMagic, OMagic};
-use bald_elf_types::{Arch, SHF_ALLOC, SHF_TLS};
+use bald_elf_types::{Arch, SHF_ALLOC, SHF_EXECINSTR, SHF_TLS, SHF_WRITE};
 use bald_input_types::FileRef;
 use bald_layout_assign_addresses::{AddressInputs, AssignedAddresses, assign_addresses};
 use bald_layout_assign_state::{
@@ -111,6 +111,16 @@ fn order_sections(
                 script.is_some(),
                 opts.arch.e_machine(),
             );
+            if opts.lld && opts.headerless {
+                order.sort_by_key(|&id| {
+                    let flags = outsecs[id].flags;
+                    (
+                        flags & SHF_ALLOC == 0,
+                        flags & SHF_WRITE != 0,
+                        flags & SHF_EXECINSTR != 0,
+                    )
+                });
+            }
             if !opts.lld {
                 bald_layout_gnu_notes::place(outsecs, &mut order, opts.shared);
             }
@@ -639,6 +649,7 @@ pub fn prepare<'link>(
                 },
                 headers_apart,
                 ld_relro: opts.headerless
+                    && !opts.lld
                     && opts.relro
                     && bald_layout_builtin_segments::has_ld_relro(&outsecs, opts.now),
                 relro_enabled,

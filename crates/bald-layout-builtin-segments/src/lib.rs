@@ -183,8 +183,10 @@ pub fn layout_reusing(
     // LOAD starts at the code. (GNU ld does too, but refuses the link when
     // `__ehdr_start` is referenced, as static glibc does; bald maps the
     // headers instead.) A dynamic image's loader must find them.
+    let raw_lld = headerless && control.ld_lld;
     let compact = control.ld_lld
-        && (magic == Magic::NMagic
+        && (raw_lld
+            || magic == Magic::NMagic
             || magic == Magic::OMagic
                 && !(outsecs.iter()).any(|s| matches!(&s.name[..], b".interp" | b".dynamic")));
     let headers_taken = 'attempt: loop {
@@ -232,7 +234,7 @@ pub fn layout_reusing(
                 }
                 *off += vaddr.wrapping_sub(*off) & (page - 1);
             } else if visit > 0
-                && !(control.ld_lld && magic != Magic::Normal
+                && !(control.ld_lld && (magic != Magic::Normal || raw_lld)
                     || script_segment
                     || previous_inserted && prev_flags == flags)
             {
@@ -399,6 +401,7 @@ pub fn layout_reusing(
                 }
                 let section = &outsecs[sec];
                 let relro = relro_enabled
+                    && !raw_lld
                     && gnu_insert.map_or_else(
                         || in_relro_for(section, now, control.ld_lld),
                         |script| insert_relro(script, section, now, outsecs),
@@ -409,7 +412,7 @@ pub fn layout_reusing(
                         section: &mut *section,
                         // LLD -n has permission boundaries but no GNU
                         // writable-page boundary within a segment.
-                        magic: if control.ld_lld && magic == Magic::NMagic {
+                        magic: if raw_lld || control.ld_lld && magic == Magic::NMagic {
                             Magic::OMagic
                         } else {
                             magic
