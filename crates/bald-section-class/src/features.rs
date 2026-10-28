@@ -54,6 +54,14 @@ fn name_group(name: &[u8]) -> u8 {
 pub struct SectionFeatures(u16);
 
 impl SectionFeatures {
+    pub fn with_large_common(mut self, present: bool) -> Self {
+        self.0 |= u16::from(present) << 11;
+        self
+    }
+    pub fn has_large_common(self) -> bool {
+        self.0 & (1 << 11) != 0
+    }
+
     /// `tail` starts at sh_name and includes the remaining string table.
     #[inline]
     pub fn observe(&mut self, header: &Shdr, tail: &[u8]) {

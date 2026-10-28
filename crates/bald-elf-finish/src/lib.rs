@@ -47,6 +47,9 @@ pub fn finish_link_expanded<'link>(
         mut layout_prepopulate,
         write_workers: link_write_workers,
     } = prepared;
+    if args.elf.linking.ld_lld {
+        bald_layout_common_storage::large::lld_symbols(input_context.storage(), &mut files);
+    }
     let typed = bald_script_page_types::resolve(args.elf, &files, &dsos)?;
     let args = &LinkArgs {
         common: args.common,
@@ -367,16 +370,13 @@ pub fn finish_link_expanded<'link>(
     let opts = if (!args.elf.output_kind.is_relocatable() || args.elf.linking.force_common)
         && !args.elf.linking.no_define_common
         && resolution.has_common
-        && args
-            .elf
-            .script
-            .script_sections
-            .as_deref()
-            .is_some_and(|script| {
-                bald_layout_common_storage::requires_storage(script, &files, &resolution)
-            }) {
+        && bald_layout_common_storage::requires_all_storage(
+            args.elf.script.script_sections.as_deref(),
+            &files,
+            &resolution,
+        ) {
         drop(opts);
-        let added = bald_layout_common_storage::materialize(
+        let added = bald_layout_common_storage::materialize_all(
             input_context.storage(),
             args.elf.script.script_sections.as_deref(),
             &mut files,

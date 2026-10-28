@@ -1,6 +1,8 @@
 //! Allocate file-selected COMMON through ordinary section placement. The
 //! unqualified COMMON fast path continues to allocate one replayed block.
 
+pub mod large;
+
 use anyhow::{Context, Result};
 use bald_args_elf::SortCommon;
 use bald_elf_abi::{Shdr, Sym};
@@ -393,4 +395,31 @@ pub fn allocate_block(
             }
         }
     }
+}
+
+/// Allocate large commons and any file-selected ordinary COMMON blocks.
+pub fn materialize_all<'a>(
+    storage: &'a LinkStorage,
+    script: Option<&Sections>,
+    files: &mut Vec<FileRef<'a>>,
+    resolution: &mut Resolution<'a>,
+    discarded: &mut Vec<Option<Vec<bool>>>,
+    sort: SortCommon,
+) -> Result<Vec<usize>> {
+    let mut added = large::materialize(storage, files, resolution, discarded)?;
+    added.extend(materialize(
+        storage, script, files, resolution, discarded, sort,
+    )?);
+    Ok(added)
+}
+
+pub fn requires_all_storage(
+    script: Option<&Sections>,
+    files: &[FileRef<'_>],
+    resolution: &Resolution<'_>,
+) -> bool {
+    files
+        .iter()
+        .any(|file| file.section_features.has_large_common())
+        || script.is_some_and(|script| requires_storage(script, files, resolution))
 }

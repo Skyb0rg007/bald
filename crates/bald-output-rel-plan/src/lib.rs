@@ -358,6 +358,7 @@ pub fn plan<'link>(
         0
     };
     let common_offsets: FxHashMap<_, _> = bin.common_offsets.iter().copied().collect();
+    let large_commons = bald_layout_common_storage::large::ids(files, resolution);
     let omitted = bald_output_rel_metadata::omitted_globals(files, resolution, bin)?;
     let needed = if options.lld && options.gc_sections {
         bald_output_rel_metadata::needed_globals(files, resolution, bin, deletions)?
@@ -461,6 +462,7 @@ pub fn plan<'link>(
                     .copied(),
                 tls_bytes,
                 options.common_type,
+                large_commons.contains(&GlobalId::from_usize_unchecked(index)),
             )?,
             Definition::Absolute {
                 value,

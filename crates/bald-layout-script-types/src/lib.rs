@@ -452,7 +452,7 @@ impl OutSecs {
     pub fn add_unique(&mut self, name: &[u8], flags: u64, sh_type: u32) -> OutputSectionId {
         self.secs.push(empty_section(
             name,
-            flags & (SHF_ALLOC | SHF_WRITE | SHF_EXECINSTR | SHF_TLS | SHF_EXCLUDE | SHF_GROUP),
+            flags & (SHF_ALLOC | SHF_WRITE | SHF_EXECINSTR | SHF_TLS | SHF_EXCLUDE | 0x1000_0000 | SHF_GROUP),
             sh_type,
         ));
         OutputSectionId::from_usize_unchecked(self.secs.len() - 1)
@@ -499,7 +499,7 @@ impl OutSecs {
                 let index = OutputSectionId::from_usize_unchecked(self.secs.len());
                 self.secs.push(empty_section(
                     name,
-                    flags & (SHF_ALLOC | SHF_WRITE | SHF_EXECINSTR | SHF_TLS | SHF_EXCLUDE),
+                    flags & (SHF_ALLOC | SHF_WRITE | SHF_EXECINSTR | SHF_TLS | SHF_EXCLUDE | 0x1000_0000),
                     sh_type,
                 ));
                 entry.insert(index);

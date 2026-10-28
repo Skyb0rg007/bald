@@ -413,6 +413,7 @@ pub fn common_symbol(
     offset: Option<u64>,
     tls_bytes: u64,
     common_type: bool,
+    large: bool,
 ) -> Result<(u8, u8, SymbolSection, u64, u64)> {
     let bald_resolve_types::Definition::Common { size, align } = g.def else {
         anyhow::bail!("expected common symbol");
@@ -440,7 +441,14 @@ pub fn common_symbol(
                     0
                 },
         ),
-        None => (SymbolSection::Reserved(bald_elf_types::SHN_COMMON), align),
+        None => (
+            SymbolSection::Reserved(if large {
+                0xff02
+            } else {
+                bald_elf_types::SHN_COMMON
+            }),
+            align,
+        ),
     };
     Ok((
         (bald_elf_types::STB_GLOBAL << 4) | ty,

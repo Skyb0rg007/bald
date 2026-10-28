@@ -112,6 +112,48 @@ class Cases(unittest.TestCase):
                 result = self.run_tool([consumer], success=None)
                 self.assertEqual(result.returncode, 0, (flag, reference))
 
+    def test_f478_large_commons_allocate_and_merge_through_archives(self):
+        source = self.root / 'large.c'
+        source.write_text('int big[100]; void _start(void){big[3]=4; long code=big[0]||big[3]!=4; __asm__ volatile("syscall"::"a"(60L),"D"(code):"rcx","r11","memory"); __builtin_unreachable();}')
+        obj = self.root / 'large.o'
+        self.run_tool(['gcc', '-O1', '-mcmodel=medium', '-fcommon', '-mlarge-data-threshold=8', '-c', source, '-o', obj])
+        reference = self.assemble('ref', '.text\n.globl _start\n_start: lea big(%rip),%rax; ret\n')
+        data = self.root / 'data.s'
+        data.write_text('.largecomm big,400,32\n')
+        self.run_tool(['gcc', '-c', data, '-o', self.root / 'data.o'])
+        archive = self.root / 'large.a'
+        self.run_tool(['ar', 'rcs', archive, self.root / 'data.o'])
+        for objects in [[obj], [reference, archive]]:
+            for ref in [False, True]:
+                tool = '/usr/bin/ld' if ref else self.root / 'elf/ld'
+                output = self.root / 'large.out'
+                self.run_tool([tool, *objects, '-o', output])
+                sections = elf(output)['sections']
+                self.assertIn('.lbss', sections, (ref, objects, list(sections)))
+                section = sections['.lbss'][0]
+                self.assertGreaterEqual(section[5], 400)
+                self.assertNotEqual(section[2] & 0x10000000, 0, (ref, objects))
+                if objects == [obj]:
+                    self.run_tool([output])
+        common = self.assemble('common', '.comm big,8,8\n')
+        for ref in [False, True]:
+            tool = '/usr/bin/ld' if ref else self.root / 'elf/ld'
+            output = self.root / 'common.out'
+            self.run_tool([tool, reference, common, archive, '-o', output])
+            self.assertEqual(elf(output)['sections']['.bss'][0][5], 8)
+            self.assertNotIn('.lbss', elf(output)['sections'])
+        partial = self.link('elf', [self.root / 'data.o'], ['-r'], flavor='ld')
+        self.assertEqual(self.symbols(partial)[b'big'][2], 0xff02)
+        preserved = self.root / 'partial.o'
+        partial.rename(preserved)
+        partial = preserved
+        final = self.link('elf', [reference, partial], flavor='ld')
+        self.assertGreaterEqual(elf(final)['sections']['.lbss'][0][5], 400)
+        for ref in [False, True]:
+            output = self.link('elf', [obj], reference=ref)
+            self.assertEqual(self.symbols(output)[b'big'][0], 32)
+            self.assertEqual(self.symbols(output)[b'big'][2], 0xfff1)
+
     def test_f485_missing_pe_entry_is_an_error_in_exe_and_dll(self):
         obj = self.assemble('entry', '.text\n.globl other\nother: ret\n', 'x86_64-w64-mingw32')
         for flags in [[], ['--shared'], ['-e', 'missing'], ['--shared', '-e', 'missing']]:
