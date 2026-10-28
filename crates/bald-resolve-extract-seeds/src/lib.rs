@@ -6,7 +6,7 @@ pub mod shadows;
 
 use bald_resolve_lazy_providers::MemberIndex;
 use rayon::prelude::*;
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 
 use bald_dynamic::{DsoRef, DsoRefKind};
 use bald_elf_abi::Sym;
@@ -36,10 +36,10 @@ impl<'table> DefinitionSeed<'table> {
 
     /// A shared library's definition, which only default-visibility
     /// references bind to.
-    fn shared(lazy: &'table LazyTable, target: EntryRef<'table>) -> Self {
+    fn shared(lazy: &'table LazyTable, target: EntryRef<'table>, state: u8) -> Self {
         Self {
             target: target.shared_state(lazy),
-            state: REAL_DEF,
+            state,
         }
     }
 
@@ -68,11 +68,11 @@ pub struct FileSeed<'link, 'table> {
     /// Names this regular input defines strongly: GNU ld finds the name
     /// defined from then on, so no later scan upgrades a common.
     pub strong_shadows: Vec<EntryRef<'table>>,
-    /// The same from an --as-needed shared library: a reference read before
-    /// it binds to it, needing the library, where GNU ld's scan reaches it
-    /// before any provider; otherwise only a reference that LTO code
-    /// generation added does.
+    /// As-needed shadows: earlier references keep the library when GNU reaches
+    /// it first; otherwise only post-input codegen references bind there.
     pub codegen_shadows: Vec<EntryRef<'table>>,
+    /// DSO definitions that satisfy references but cannot displace a COMMON.
+    pub common_preserving: Option<Box<FxHashSet<usize>>>,
     /// The input is a shared library.
     pub dso: bool,
     /// The input is a shared library linked --as-needed: its references
@@ -81,9 +81,7 @@ pub struct FileSeed<'link, 'table> {
     /// Commons read after their first provider, settled once every
     /// input's are known (`settle_late_commons`).
     pub late_commons: Vec<(EntryRef<'table>, &'link [u8])>,
-    /// Late commons a later archive's member upgrades: their state is raised
-    /// only once the references read before them, which extract the earlier
-    /// provider in GNU ld, are queued.
+    /// Late COMMON upgrades: raise state after queuing earlier GNU references.
     pub deferred_commons: Vec<DefinitionSeed<'table>>,
     /// The names of `DemandScan` interest the input references strongly
     /// (true) or defines, by slot.
@@ -724,21 +722,32 @@ fn collect_dso_definitions<'link, 'table>(
     lld: bool,
     seed: &mut FileSeed<'link, 'table>,
 ) {
-    let mut record = |target: EntryRef<'table>| {
-        // A later DSO does not suppress an earlier archive's provider, only
-        // the references that follow it. GNU ld drops an --as-needed
-        // library's definitions until something before it needs one, so
-        // only a library linked unconditionally does that for ordinary
-        // references; a reference read before either binds to it where GNU
-        // ld's scan reaches it first. A library call LTO code generation
-        // adds is read after every input and binds to either, as in lld.
+    let mut record = |(target, state): (EntryRef<'table>, u8)| {
+        // A later DSO shadows only later references. GNU as-needed definitions
+        // wait for an earlier demand; post-input codegen calls can bind to either.
         if (!dso.as_needed || lld) && file_index < target.as_match(lazy).member.index() {
-            seed.definitions.push(DefinitionSeed::shared(lazy, target));
-        } else if !dso.as_needed || lld {
-            seed.shadows.push(target);
+            seed.definitions
+                .push(DefinitionSeed::shared(lazy, target, state));
         } else {
-            seed.codegen_shadows.push(target);
+            if state == WEAK_DEF {
+                seed.common_preserving
+                    .get_or_insert_with(Default::default)
+                    .insert(target.key());
+            }
+            if !dso.as_needed || lld {
+                seed.shadows.push(target);
+            } else {
+                seed.codegen_shadows.push(target);
+            }
         }
+    };
+    let check_commons = !lld && lazy.has_common_queries();
+    let definition = |name: &[u8]| {
+        let target = lazy.entry_by_name(name_hash_keys, name)?;
+        let preserving = check_commons
+            && lazy.may_query_common(name_confirm(name_hash_keys, name))
+            && !dso.displaces_common(&dso.defs[name]);
+        Some((target, if preserving { WEAK_DEF } else { REAL_DEF }))
     };
     if bald_performance_policy::extraction::PRODUCTION
         .parallel_dso_seeds(dso.defs.len(), rayon::current_num_threads())
@@ -749,14 +758,14 @@ fn collect_dso_definitions<'link, 'table>(
         let targets: Vec<_> = names
             .par_iter()
             .with_min_len(1024)
-            .filter_map(|name| lazy.entry_by_name(name_hash_keys, name))
+            .filter_map(|name| definition(name))
             .collect();
         for target in targets {
             record(target);
         }
     } else {
         for name in dso.defs.keys() {
-            if let Some(target) = lazy.entry_by_name(name_hash_keys, name) {
+            if let Some(target) = definition(name) {
                 record(target);
             }
         }

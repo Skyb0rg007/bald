@@ -21,6 +21,37 @@ def got_addresses(image):
 
 
 class Architecture(Audit):
+    def test_f534_dso_common_upgrade_and_later_weak_definition(self):
+        common=self.obj('common','.comm s1,8,8\n')
+        start=self.obj('common-start','.text\n.globl _start\n_start:mov s1(%rip),%edi\nmov $60,%eax\nsyscall\n')
+        provider=self.obj('provider','.data\n.globl s1\n.type s1,@object\n.size s1,8\ns1:.quad 21\n')
+        archive=self.root/'provider.a';self.checked(['ar','rcs',archive,provider])
+        libraries={}
+        for kind in ['bss','weak','initialized']:
+            source=('.weak s1\n' if kind=='weak' else '.globl s1\n')+\
+                   '.type s1,@object\n.size s1,8\n'+('.bss\ns1:.zero 8\n' if kind=='bss' else '.data\ns1:.quad 1\n')
+            obj=self.obj('dso-'+kind,source)
+            output=self.root/('lib'+kind+'.so')
+            self.checked(['ld','-shared',obj,'-soname',output.name,'-o',output])
+            libraries[kind]=output
+        flags=['-pie','--dynamic-linker=/lib64/ld-linux-x86-64.so.2','-rpath',str(self.root)]
+        for kind,library in libraries.items():
+            for inputs in [[library,common,archive],[common,library,archive]]:
+                for reference in [False,True]:
+                    result,path=self.link('bald',[start,*inputs],flags,reference=reference)
+                    self.assertEqual(result.returncode,0,result.stderr)
+                    self.assertEqual(self.tool([path]).returncode,1 if kind=='initialized' else 21,(kind,inputs,reference))
+        weak=self.obj('later-weak','.data\n.weak s1\n.type s1,@object\n.size s1,8\ns1:.quad 42\n.globl X\nX:.quad 0\n')
+        weak_archive=self.root/'weak.a';self.checked(['ar','rcs',weak_archive,weak])
+        demand=self.obj('weak-demand','.data\n.quad X\n')
+        for tail in [[weak],[demand,weak_archive]]:
+            for inputs in [[libraries['initialized'],common,*tail],[common,libraries['initialized'],*tail],[common,*tail]]:
+                expected=42 if libraries['initialized'] in inputs else 0
+                for reference in [False,True]:
+                    result,path=self.link('bald',[start,*inputs],flags,reference=reference)
+                    self.assertEqual(result.returncode,0,result.stderr)
+                    self.assertEqual(self.tool([path]).returncode,expected,(inputs,reference))
+
     def test_f526_only_debug_or_explicit_sections_use_lld_tombstones(self):
         source=('.text\n.globl _start\n_start:call one\ncall two\nret\n'
                 '.section .text.one,"ax",@progbits\none:ret\n'

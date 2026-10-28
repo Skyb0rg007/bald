@@ -43,7 +43,19 @@ pub fn read_definitions<'table>(
     for (input, seed) in file_seeds.iter().enumerate() {
         for &entry in &seed.shadows {
             definitions.push(if seed.dso {
-                (input, entry.shared_state(lazy), REAL_DEF)
+                (
+                    input,
+                    entry.shared_state(lazy),
+                    if seed
+                        .common_preserving
+                        .as_ref()
+                        .is_some_and(|keys| keys.contains(&entry.key()))
+                    {
+                        WEAK_DEF
+                    } else {
+                        REAL_DEF
+                    },
+                )
             } else {
                 (input, entry.state(lazy), WEAK_DEF)
             });
