@@ -1,5 +1,6 @@
 //! Publish LLVMgold's assembly after its successful, process-ending callback.
-use anyhow::{Context, Result, ensure};
+use anyhow::{Context, Result};
+use bald_error::implementation::{io_context_message, literal, message};
 use std::path::{Path, PathBuf};
 use std::sync::{
     Arc,
@@ -67,11 +68,12 @@ impl Publication {
             }
             let backup = match std::fs::symlink_metadata(target) {
                 Ok(metadata) => {
-                    ensure!(
-                        !metadata.is_dir(),
-                        "LTO assembly target {} is a directory",
-                        target.display()
-                    );
+                    if metadata.is_dir() {
+                        return Err(message(format!(
+                            "LTO assembly target {} is a directory",
+                            target.display()
+                        )));
+                    }
                     Some(temporary(target)?)
                 }
                 Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
@@ -85,10 +87,9 @@ impl Publication {
                 installed: false,
             });
         }
-        ensure!(
-            !replacements.is_empty(),
-            "LLVMgold produced no assembly outputs"
-        );
+        if replacements.is_empty() {
+            return Err(literal("LLVMgold produced no assembly outputs"));
+        }
         let result = (|| -> Result<()> {
             for replacement in &mut replacements {
                 if let Some(backup) = &replacement.backup {
@@ -97,8 +98,11 @@ impl Publication {
                 }
             }
             for replacement in &mut replacements {
-                install(&replacement.prepared, &replacement.target).with_context(|| {
-                    format!("publishing LTO assembly {}", replacement.target.display())
+                install(&replacement.prepared, &replacement.target).map_err(|error| {
+                    io_context_message(
+                        error,
+                        format!("publishing LTO assembly {}", replacement.target.display()),
+                    )
                 })?;
                 replacement.installed = true;
             }
@@ -220,9 +224,50 @@ mod tests {
             }
             std::fs::rename(source, target)
         });
-        assert!(result.is_err());
+        let error = result.unwrap_err();
+        assert_eq!(error.chain().count(), 2);
+        assert_eq!(
+            error.downcast_ref::<std::io::Error>().unwrap().kind(),
+            std::io::ErrorKind::PermissionDenied
+        );
+        assert_eq!(
+            error.downcast_ref::<String>().unwrap(),
+            &format!(
+                "publishing LTO assembly {}",
+                publication.files[1].1.display()
+            )
+        );
         for (_, target) in &publication.files {
             assert_eq!(std::fs::read(target).unwrap(), b"old");
         }
+    }
+
+    #[test]
+    fn rejected_publication_preserves_literal_and_owned_payloads() {
+        let directory = tempfile::tempdir().unwrap();
+        let mut publication = Publication {
+            directory: directory.path().to_owned(),
+            files: Vec::new(),
+        };
+        let error = publication.publish().unwrap_err();
+        assert_eq!(error.chain().count(), 1);
+        assert_eq!(
+            error.downcast_ref::<&str>(),
+            Some(&"LLVMgold produced no assembly outputs")
+        );
+        let source = directory.path().join("input.s");
+        std::fs::write(&source, b"assembly").unwrap();
+        publication
+            .files
+            .push((source, directory.path().to_owned()));
+        let error = publication.publish().unwrap_err();
+        assert_eq!(error.chain().count(), 1);
+        assert_eq!(
+            error.downcast_ref::<String>(),
+            Some(&format!(
+                "LTO assembly target {} is a directory",
+                directory.path().display()
+            ))
+        );
     }
 }

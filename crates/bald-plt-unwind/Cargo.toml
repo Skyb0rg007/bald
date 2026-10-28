@@ -8,6 +8,7 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-error = { path = "../bald-error" }
 bald-eh-frame-policy = { path = "../bald-eh-frame-policy" }
 bald-plt-unwind-types = { path = "../bald-plt-unwind-types" }
 bald-elf-types = { path = "../bald-elf-types" }

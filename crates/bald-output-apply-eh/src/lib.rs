@@ -1,6 +1,6 @@
 //! Rebuild and relocate ELF exception-frame sections.
 
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result};
 use bald_binary_write::{signed32, unsigned32, write_u32_le as write32, write_u64_le as write64};
 use bald_elf_abi::Rela;
 use bald_elf_types::{
@@ -9,6 +9,9 @@ use bald_elf_types::{
     R_RISCV_ADD32, R_RISCV_ADD64, R_RISCV_SET6, R_RISCV_SET8, R_RISCV_SET16, R_RISCV_SET32,
     R_RISCV_SUB6, R_RISCV_SUB8, R_RISCV_SUB16, R_RISCV_SUB32, R_RISCV_SUB64, R_X86_64_16,
     R_X86_64_32, R_X86_64_32S, R_X86_64_64, R_X86_64_PC32, R_X86_64_PC64, R_X86_64_PLT32,
+};
+use bald_error::implementation::{
+    integer_context as integer, literal, message, missing, missing_message,
 };
 use bald_input_cache_state as cache;
 use bald_input_cache_types::FdeOutputSlot;
@@ -22,7 +25,6 @@ use bald_reloc_records::Relocations;
 use bald_reloc_scan::GF_DYNAMIC;
 use bald_resolve_types::Resolution;
 use rayon::prelude::*;
-
 /// riscv in-place label-difference arithmetic used in `.eh_frame` CFI.
 #[derive(Clone, Copy)]
 enum RvKind {
@@ -34,7 +36,6 @@ enum RvKind {
     /// LoongArch's low-6-bit add (DW_CFA_advance_loc deltas).
     Add6,
 }
-
 /// The relocations that appear in `.eh_frame`, classified by effect so the
 /// per-arch type numbers collapse to one apply path.
 #[derive(Clone, Copy)]
@@ -69,7 +70,6 @@ impl EhReloc {
                 | EhReloc::Abs16
         )
     }
-
     fn width(self) -> usize {
         match self {
             EhReloc::Abs64 | EhReloc::Pc64 => 8,
@@ -84,7 +84,6 @@ impl EhReloc {
         }
     }
 }
-
 /// Refuse an absolute field naming local symbol `si` of a section, which
 /// moves with a PIC image, as lld does.
 #[cold]
@@ -223,7 +222,6 @@ fn eh_reloc_kind(arch: Arch, rt: u32) -> Option<EhReloc> {
         },
     })
 }
-
 #[derive(Clone, Copy)]
 pub struct EhLayout<'a, 'link> {
     pub arch: Arch,
@@ -266,7 +264,6 @@ impl<'a, 'link> EhLayout<'a, 'link> {
             pic: layout.image.pie || layout.dynamic.shared,
         }
     }
-
     /// Whether symbol `si` of `obj` is an import: its value is the
     /// canonical PLT entry or copy the relocation scan asked for, or
     /// nothing.
@@ -318,7 +315,6 @@ impl<'a, 'link> EhLayout<'a, 'link> {
         ))
     }
 }
-
 struct FragContext<'a, 'b, 'link> {
     files: &'a [FileRef<'link>],
     layout: &'a EhLayout<'b, 'link>,
@@ -331,7 +327,6 @@ struct WrittenRun {
     fdes: Vec<(u64, u64)>,
     slots: Vec<(usize, FdeOutputSlot)>,
 }
-
 /// A field out of its relocation's reach: a user-facing range error naming
 /// where it is, as GNU ld's "relocation truncated to fit" does.
 #[cold]
@@ -355,7 +350,6 @@ fn range_error(arch: Arch, obj: &ObjectFile<'_>, rela: &Rela, si: usize) -> anyh
 fn put32<const BE: bool>(out: &mut [u8], at: usize, value: u32) {
     write32(out, at, if BE { value.swap_bytes() } else { value });
 }
-
 #[inline(always)]
 fn put64<const BE: bool>(out: &mut [u8], at: usize, value: u64) {
     write64(out, at, if BE { value.swap_bytes() } else { value });
@@ -373,7 +367,6 @@ impl SectionRelocations<'_> {
         }
     }
 }
-
 /// Copy and relocate one ascending run of records. `run` begins at output
 /// `.eh_frame` offset `base` and contains every byte of those records.
 /// `BE`: the target is big-endian, and so is every field written here.
@@ -438,14 +431,14 @@ fn write_run<const BE: bool, const CLEAR_GAPS: bool, const REPLAY: bool>(
         } else {
             (frag.out_off as usize)
                 .checked_sub(base)
-                .context(".eh_frame record precedes its output run")?
+                .ok_or_else(|| missing(".eh_frame record precedes its output run"))?
         };
         if CLEAR_GAPS && previous_end < dst_off {
             clear_gap(&mut run[previous_end..dst_off]);
         }
         let frag_addr = osec.addr + layout.eh.base + frag.out_off;
         run.get_mut(dst_off..dst_off + bytes.len())
-            .context(".eh_frame record exceeds its output run")?
+            .ok_or_else(|| missing(".eh_frame record exceeds its output run"))?
             .copy_from_slice(bytes);
         let out = &mut *run;
         if let FragKind::Cie {
@@ -454,7 +447,6 @@ fn write_run<const BE: bool, const CLEAR_GAPS: bool, const REPLAY: bool>(
         {
             out[dst_off + at as usize] = if obj.elf32 { 0x1b } else { 0x1c };
         }
-
         let values = &layout.values[frag.section.file().index()];
         let start = u64::from(frag.in_off);
         let end = start + u64::from(frag.len);
@@ -496,14 +488,22 @@ fn write_run<const BE: bool, const CLEAR_GAPS: bool, const REPLAY: bool>(
             // anything that would write out of bounds.
             let rel = match rela.r_offset.checked_sub(frag.in_off as u64) {
                 Some(r) if (r as usize) + kind.width() <= bytes.len() => r as usize,
-                _ => bail!("{}: .eh_frame relocation offset out of range", obj.name),
+                _ => {
+                    return Err(message(format!(
+                        "{}: .eh_frame relocation offset out of range",
+                        obj.name
+                    )));
+                }
             };
             let field = dst_off + rel;
             let si = bald_input_types::SymbolId::from_u32(rela.sym()).index();
             let s = values[si]
                 .get(layout.symbol_flags[frag.section.file().index()][si])
-                .with_context(|| {
-                    format!("{}: undefined symbol in .eh_frame relocation", obj.name)
+                .ok_or_else(|| {
+                    missing_message(format!(
+                        "{}: undefined symbol in .eh_frame relocation",
+                        obj.name
+                    ))
                 })?;
             // An import has an address in the image only if the scan asked
             // for one (a canonical PLT entry, a copy); without it the field
@@ -607,7 +607,6 @@ fn write_run<const BE: bool, const CLEAR_GAPS: bool, const REPLAY: bool>(
                 }
             };
         }
-
         if let bald_layout_script_types::FragKind::Fde { cie, pc_enc } = frag.kind {
             // Rewrite the CIE pointer: distance from this field back to the
             // (possibly deduplicated, relocated) owning CIE.
@@ -615,9 +614,8 @@ fn write_run<const BE: bool, const CLEAR_GAPS: bool, const REPLAY: bool>(
             let delta = (frag_addr + 4)
                 .checked_sub(cie_addr)
                 .and_then(|delta| u32::try_from(delta).ok())
-                .context("FDE CIE pointer exceeds its 32-bit field")?;
+                .ok_or_else(|| missing("FDE CIE pointer exceeds its 32-bit field"))?;
             write32(out, dst_off + 4, delta);
-
             let (pc, covers_nothing) = bald_eh_frame::decode_pc_begin_in(
                 &out[dst_off + 8..dst_off + bytes.len()],
                 pc_enc,
@@ -646,12 +644,16 @@ fn write_run<const BE: bool, const CLEAR_GAPS: bool, const REPLAY: bool>(
                         0 | 4 | 12 => 8,
                         3 | 11 => 4,
                         2 | 10 => 2,
-                        _ => bail!("unsupported FDE range encoding for basic-block relaxation"),
+                        _ => {
+                            return Err(literal(
+                                "unsupported FDE range encoding for basic-block relaxation",
+                            ));
+                        }
                     };
                     let start = symbol.st_value.wrapping_add_signed(rela.r_addend);
                     let range = out
                         .get_mut(dst_off + 8 + width..dst_off + 8 + 2 * width)
-                        .context("truncated FDE range")?;
+                        .ok_or_else(|| missing("truncated FDE range"))?;
                     let mut raw = [0u8; 8];
                     raw[..width].copy_from_slice(range);
                     let size = layout
@@ -669,7 +671,6 @@ fn write_run<const BE: bool, const CLEAR_GAPS: bool, const REPLAY: bool>(
             {
                 written.fdes.push((pc, frag_addr));
             }
-
             if recording {
                 written.slots.push((
                     frag.section.file().index(),
@@ -689,7 +690,6 @@ fn write_run<const BE: bool, const CLEAR_GAPS: bool, const REPLAY: bool>(
     }
     Ok(written)
 }
-
 /// Reuse the actual record relocator for address-dependent header planning.
 /// The scratch allocation is bounded by the largest FDE, never the image.
 #[cold]
@@ -746,26 +746,25 @@ pub fn write_eh_frame<'link>(
     };
     let osec = &layout.outsecs[eh_sec];
     if layout.eh.base.saturating_add(layout.eh.size) > osec.size {
-        bail!(
+        return Err(message(format!(
             ".eh_frame plan requires {:#x} bytes at {:#x}, but its output section has {:#x}",
-            layout.eh.size,
-            layout.eh.base,
-            osec.size
-        );
+            layout.eh.size, layout.eh.base, osec.size
+        )));
     }
     // The records' bytes only: a script can put input sections ahead of
     // them, which the content writer fills at the same time.
-    let eh_start =
-        usize::try_from(osec.offset + layout.eh.base).context(".eh_frame offset exceeds usize")?;
-    let eh_size = usize::try_from(layout.eh.size).context(".eh_frame size exceeds usize")?;
+    let eh_start = usize::try_from(osec.offset + layout.eh.base)
+        .map_err(|e| integer(e, ".eh_frame offset exceeds usize"))?;
+    let eh_size =
+        usize::try_from(layout.eh.size).map_err(|e| integer(e, ".eh_frame size exceeds usize"))?;
     let eh_end = eh_start
         .checked_add(eh_size)
-        .context(".eh_frame output range overflows usize")?;
+        .ok_or_else(|| missing(".eh_frame output range overflows usize"))?;
     out.get(eh_start..eh_end)
-        .context(".eh_frame output range exceeds the image")?;
+        .ok_or_else(|| missing(".eh_frame output range exceeds the image"))?;
     (osec.addr + layout.eh.base)
         .checked_add(layout.eh.size)
-        .context(".eh_frame address range overflows u64")?;
+        .ok_or_else(|| missing(".eh_frame address range overflows u64"))?;
     // Incremental recording retains each FDE's file slot for later body updates.
     let recording = cache::incremental_enabled(cache_session.read());
     let frags = &layout.eh.frags;
@@ -851,7 +850,6 @@ pub fn write_eh_frame<'link>(
             fde_slots[file].push(slot);
         }
     }
-
     if recording {
         for (i, slots) in fde_slots.into_iter().enumerate() {
             if !slots.is_empty() {
@@ -859,9 +857,7 @@ pub fn write_eh_frame<'link>(
             }
         }
     }
-
     bald_plt_unwind::write(out, layout.eh, osec, layout.outsecs, &mut fde_table)?;
-
     // Header v1: frame pointer, count, PC/FDE pairs; wide pointers use sdata8.
     let Some(hdr_sec) = layout.eh_hdr_sec else {
         return Ok(());
@@ -876,7 +872,8 @@ pub fn write_eh_frame<'link>(
         layout.eh.table,
         bald_eh_frame_policy::Table::Omit | bald_eh_frame_policy::Table::Empty
     ) {
-        let start = usize::try_from(hdr.offset).context(".eh_frame_hdr offset exceeds usize")?;
+        let start = usize::try_from(hdr.offset)
+            .map_err(|e| integer(e, ".eh_frame_hdr offset exceeds usize"))?;
         if layout.eh.table == bald_eh_frame_policy::Table::Empty {
             out[start + 4 + width..start + 8 + width].fill(0);
         }
@@ -899,20 +896,21 @@ pub fn write_eh_frame<'link>(
         .len()
         .checked_mul(2 * width)
         .and_then(|size| size.checked_add(8 + width))
-        .context(".eh_frame_hdr size overflows usize")?;
-    let h = usize::try_from(hdr.offset).context(".eh_frame_hdr offset exceeds usize")?;
+        .ok_or_else(|| missing(".eh_frame_hdr size overflows usize"))?;
+    let h = usize::try_from(hdr.offset)
+        .map_err(|e| integer(e, ".eh_frame_hdr offset exceeds usize"))?;
     let header_end = h
         .checked_add(header_size)
-        .context(".eh_frame_hdr output range overflows usize")?;
+        .ok_or_else(|| missing(".eh_frame_hdr output range overflows usize"))?;
     let header = out
         .get_mut(h..header_end)
-        .context(".eh_frame_hdr output range exceeds the image")?;
+        .ok_or_else(|| missing(".eh_frame_hdr output range exceeds the image"))?;
     header[0] = 1;
     header[2] = 0x03; // DW_EH_PE_udata4
     let eh_addr = osec.addr + layout.eh.base;
     let eh_pointer = eh_addr.wrapping_sub(hdr.addr.wrapping_add(4));
-    let fde_count =
-        u32::try_from(fde_table.len()).context(".eh_frame_hdr contains more than u32::MAX FDEs")?;
+    let fde_count = u32::try_from(fde_table.len())
+        .map_err(|e| integer(e, ".eh_frame_hdr contains more than u32::MAX FDEs"))?;
     let big = layout.arch.big_endian();
     if layout.eh.wide_hdr {
         header[1] = 0x1c; // DW_EH_PE_pcrel | sdata8
@@ -945,8 +943,9 @@ pub fn write_eh_frame<'link>(
     }
     header[1] = 0x1b; // DW_EH_PE_pcrel | sdata4
     header[3] = 0x3b; // DW_EH_PE_datarel | sdata4
-    let eh_pointer = signed32(eh_pointer as i64)
-        .context(".eh_frame pointer is out of .eh_frame_hdr's signed 32-bit range")?;
+    let eh_pointer = signed32(eh_pointer as i64).ok_or_else(|| {
+        missing(".eh_frame pointer is out of .eh_frame_hdr's signed 32-bit range")
+    })?;
     write32(header, 4, eh_pointer);
     write32(header, 8, fde_count);
     header[12..]
@@ -954,10 +953,12 @@ pub fn write_eh_frame<'link>(
         .zip(fde_table.par_chunks(4096))
         .try_for_each(|(entries, table)| -> Result<()> {
             for (i, (pc, fde)) in table.iter().enumerate() {
-                let pc = signed32(pc.wrapping_sub(hdr.addr) as i64)
-                    .context("FDE address is out of .eh_frame_hdr's signed 32-bit range")?;
-                let fde = signed32(fde.wrapping_sub(hdr.addr) as i64)
-                    .context("FDE record is out of .eh_frame_hdr's signed 32-bit range")?;
+                let pc = signed32(pc.wrapping_sub(hdr.addr) as i64).ok_or_else(|| {
+                    missing("FDE address is out of .eh_frame_hdr's signed 32-bit range")
+                })?;
+                let fde = signed32(fde.wrapping_sub(hdr.addr) as i64).ok_or_else(|| {
+                    missing("FDE record is out of .eh_frame_hdr's signed 32-bit range")
+                })?;
                 write32(entries, i * 8, pc);
                 write32(entries, 4 + i * 8, fde);
             }
@@ -976,7 +977,6 @@ pub fn write_eh_frame<'link>(
 #[cfg(test)]
 mod tests {
     use super::*;
-
     #[test]
     fn only_modulo_width_architectures_use_wrapping_abs32() {
         assert!(matches!(

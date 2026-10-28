@@ -1,6 +1,7 @@
 //! GNU x86 PLT unwind records, describing Bald's actual instruction streams.
-use anyhow::{Context, Result};
+use anyhow::Result;
 use bald_elf_types::Arch;
+use bald_error::implementation::{integer_context as integer, missing};
 use bald_layout_merge_types::OutputSection;
 use bald_layout_script_types::EhFrames;
 use bald_layout_types::PltSections;
@@ -115,11 +116,11 @@ pub fn attach(
         .offset
         .checked_add(len as u64)
         .and_then(|n| n.checked_add(4))
-        .context("generated PLT unwind size overflows")?;
+        .ok_or_else(|| missing("generated PLT unwind size overflows"))?;
     eh.fde_count = eh
         .fde_count
         .checked_add(1)
-        .context("generated PLT FDE count overflows")?;
+        .ok_or_else(|| missing("generated PLT FDE count overflows"))?;
     eh.generated = Some(plan);
     Ok(())
 }
@@ -139,24 +140,25 @@ pub fn write(
     let offset = eh
         .base
         .checked_add(plan.offset)
-        .context("PLT unwind offset overflows")?;
+        .ok_or_else(|| missing("PLT unwind offset overflows"))?;
     let file = section
         .offset
         .checked_add(offset)
-        .context("PLT unwind file offset overflows")?;
-    let at = usize::try_from(file).context("PLT unwind file offset exceeds usize")?;
+        .ok_or_else(|| missing("PLT unwind file offset overflows"))?;
+    let at = usize::try_from(file)
+        .map_err(|error| integer(error, "PLT unwind file offset exceeds usize"))?;
     let end = at
         .checked_add(usize::from(plan.len))
-        .context("PLT unwind file range overflows")?;
+        .ok_or_else(|| missing("PLT unwind file range overflows"))?;
     let bytes = out
         .get_mut(at..end)
-        .context("PLT unwind records exceed output")?;
+        .ok_or_else(|| missing("PLT unwind records exceed output"))?;
     bytes.copy_from_slice(&plan.bytes[..usize::from(plan.len)]);
     let pc = sections[plan.section].addr;
     let record = section
         .addr
         .checked_add(offset)
-        .context("PLT unwind address overflows")?;
+        .ok_or_else(|| missing("PLT unwind address overflows"))?;
     let delta = pc.wrapping_sub(record.wrapping_add(FDE_PC as u64));
     if plan.wide {
         bytes[FDE_PC..FDE_PC + 8].copy_from_slice(&delta.to_le_bytes());
@@ -165,7 +167,7 @@ pub fn write(
         bytes[FDE_PC..FDE_PC + 4].copy_from_slice(&(delta as u32).to_le_bytes());
         bytes[FDE_PC + 4..FDE_PC + 8].copy_from_slice(
             &u32::try_from(plan.span)
-                .context("i386 PLT span exceeds u32")?
+                .map_err(|error| integer(error, "i386 PLT span exceeds u32"))?
                 .to_le_bytes(),
         );
     }

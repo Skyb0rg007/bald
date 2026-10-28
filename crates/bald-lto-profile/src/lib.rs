@@ -1,5 +1,6 @@
 //! Profile-dependent LTO cache identities, with driver-supplied input digests.
-use anyhow::{Context, Result};
+use anyhow::Result;
+use bald_error::implementation::io_context_message;
 use bald_llvm_lto_types::Profiles;
 use std::path::{Path, PathBuf};
 
@@ -30,11 +31,38 @@ pub fn namespace(root: &Path, profile: &Profiles) -> Result<PathBuf> {
     let digest = match profile.fingerprint {
         Some(digest) => digest,
         None => fingerprint(profile, |path| {
-            let bytes = std::fs::read(path)
-                .with_context(|| format!("reading LTO profile {}", path.display()))?;
+            let bytes = std::fs::read(path).map_err(|error| {
+                io_context_message(error, format!("reading LTO profile {}", path.display()))
+            })?;
             Ok(bald_sha256::sha256(&bytes))
         })?,
     };
     let digest: String = digest.iter().map(|byte| format!("{byte:02x}")).collect();
     Ok(root.join(format!("bald-profile-{digest}")))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::namespace;
+    use bald_llvm_lto_types::Profiles;
+
+    #[test]
+    fn missing_profile_preserves_io_source_and_owned_context() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("missing.prof");
+        let profile = Profiles {
+            sample: Some(path.clone()),
+            ..Profiles::default()
+        };
+        let error = namespace(directory.path(), &profile).unwrap_err();
+        assert_eq!(error.chain().count(), 2);
+        assert_eq!(
+            error.downcast_ref::<std::io::Error>().unwrap().kind(),
+            std::io::ErrorKind::NotFound
+        );
+        assert_eq!(
+            error.downcast_ref::<String>(),
+            Some(&format!("reading LTO profile {}", path.display()))
+        );
+    }
 }
