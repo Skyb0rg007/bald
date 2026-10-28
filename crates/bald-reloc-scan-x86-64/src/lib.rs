@@ -147,8 +147,6 @@ const fn build_rclass(
     classes
 }
 
-/// Class tables indexed by PIE, shared output, symbol need,
-/// `-z noreloc-overflow` and an absolute definition in the link.
 type ClassTables = [[[[[[u8; 256]; 2]; 2]; 2]; 2]; 2];
 
 static RCLASS: ClassTables = build_rclasses();
@@ -171,8 +169,6 @@ const fn build_rclasses() -> ClassTables {
     tables
 }
 
-/// The x86-64 part of the scan. `classes` is the class table for the link's
-/// output kind.
 #[derive(Clone, Copy)]
 struct X86<'a> {
     options: X86ScanOptions<'a>,
@@ -275,7 +271,7 @@ impl RelocScan for X86<'_> {
                         && section.writable
                         && s.rtype() == R_X86_64_PC32 =>
                 {
-                    out.loader_word(s, global);
+                    loader_site(out, s.shndx, s.index, global, ImportKind::AbsRef);
                 }
                 RK_DIRECT
                     if (s.shared() || loader_weak(s.cx, s.flags()))
@@ -328,7 +324,7 @@ impl RelocScan for X86<'_> {
                     out.import(global, ImportKind::Size);
                     out.import(global, ImportKind::Direct);
                 }
-                RK_SIZE => loader_sized(out, s.shndx, s.index, global),
+                RK_SIZE => loader_site(out, s.shndx, s.index, global, ImportKind::Size),
                 RK_DTPOFF_SH if s.flags() & GF_DYNAMIC == 0 || unresolved_weak(s.cx, global) => {}
                 RK_TLSERR
                     if !s.shared()
@@ -351,15 +347,6 @@ impl RelocScan for X86<'_> {
                 out,
             );
         }
-        if s.shared()
-            && !s.cx.common.lld
-            && s.rtype() == R_X86_64_PC32
-            && section.writable
-            && let Some(global) = s.interposable()
-        {
-            out.loader_word(s, global);
-            return Ok(0);
-        }
         self.full(
             Full {
                 cx: s.cx,
@@ -371,6 +358,7 @@ impl RelocScan for X86<'_> {
             },
             section,
             out,
+            Some(SectionRelocationId::from_usize_unchecked(s.shndx, s.index)),
         )
     }
 
@@ -398,10 +386,10 @@ fn nocopy_word(out: &mut Demands, global: GlobalId) {
 /// not shape the scan loop.
 #[cold]
 #[inline(never)]
-fn loader_sized(out: &mut Demands, shndx: usize, index: usize, global: GlobalId) {
+fn loader_site(out: &mut Demands, shndx: usize, index: usize, global: GlobalId, kind: ImportKind) {
     out.absolute
         .push(SectionRelocationId::from_usize_unchecked(shndx, index));
-    out.import(global, ImportKind::Size);
+    out.import(global, kind);
 }
 
 #[cold]
@@ -469,8 +457,14 @@ fn record_interposable_import(
     section: &X86Section<'_>,
     global: GlobalId,
     out: &mut Demands,
+    site: Option<SectionRelocationId>,
 ) -> Result<()> {
     match s.rtype {
+        R_X86_64_PC32 if s.shared() && !s.cx.common.lld && section.writable => {
+            out.absolute
+                .push(site.expect("PC32 relocation has an input location"));
+            out.import(global, ImportKind::AbsRef);
+        }
         R_X86_64_GOTPCREL
         | R_X86_64_GOTPCRELX
         | R_X86_64_REX_GOTPCRELX
@@ -543,7 +537,7 @@ fn scan_tls_call(
         flags: gidx.map_or(0, |global| cx.global_flags[global.index()]),
     };
     if let Some(global) = s.interposable() {
-        record_interposable_import(s, section, global, out)?;
+        record_interposable_import(s, section, global, out, None)?;
     }
     let bytes = section.bytes;
     let (distance, large, indirect) = if s.rtype == R_X86_64_TLSGD {
@@ -653,7 +647,13 @@ impl X86<'_> {
 
     /// The classes that may need a GOT slot, a TLS rewrite or a PIE check.
     #[inline(always)]
-    fn full(&self, s: Full<'_>, section: &X86Section<'_>, out: &mut Demands) -> Result<usize> {
+    fn full(
+        &self,
+        s: Full<'_>,
+        section: &X86Section<'_>,
+        out: &mut Demands,
+        site: Option<SectionRelocationId>,
+    ) -> Result<usize> {
         self.reject_pie_absolute(s)?;
         if self.options.pie
             && matches!(
@@ -674,7 +674,7 @@ impl X86<'_> {
             return Err(absolute_pc_error(rtype_name, s.cx.obj, s.rtype, s.si));
         }
         if let Some(global) = s.interposable() {
-            record_interposable_import(s, section, global, out)?;
+            record_interposable_import(s, section, global, out, site)?;
         }
         self.record_got_need(s, section, out)
     }

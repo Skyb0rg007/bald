@@ -29,7 +29,7 @@ fn export_signature(
     )
 }
 
-fn check_round_trip(definition: &bald_pe_definition::ModuleDefinition) {
+fn check_round_trip(definition: &bald_pe_definition_types::ModuleDefinition) {
     let mut canonical = Vec::new();
     if definition.name.is_some() || definition.image_base.is_some() {
         canonical.extend_from_slice(b"LIBRARY ");

@@ -1,4 +1,3 @@
-//! Classification fold and placement scatter for binary layout.
 mod parallel;
 mod serial;
 use anyhow::Result;
@@ -42,23 +41,18 @@ impl BinOptions<'_> {
 )]
 pub enum MergePreparation<'a, 'link> {
     Deduplicated(Prescanned<'link>, Option<MergeGc<'a, 'link>>),
-    /// Deduplicated work the caller attaches after binning.
     Deferred,
     Pipeline {
         loaded_indices: &'a [usize],
         scans: &'a bald_layout_bin_merge_scan::MergePipeline<'link>,
     },
-    /// Relaxation re-bins code only; see `Bin::graft_code` for other placements.
     Skip,
 }
-/// What merge-fragment GC reads beyond the prescanned dedup.
 #[derive(Clone, Copy)]
 pub struct MergeGc<'a, 'link> {
     pub resolution: &'a bald_resolve_types::Resolution<'link>,
     pub merge_roots: Option<&'a [bald_layout_merge_types::MergeRoot]>,
 }
-/// Classify, fold, and scatter placements. Large ordinary links bin in
-/// parallel; small, relocatable, and --unique links bin serially.
 #[expect(
     clippy::too_many_arguments,
     reason = "the binning phase boundary has eight independent narrow inputs"
@@ -92,7 +86,6 @@ pub fn bin_core<'link>(
     }
     let total_sections: usize = files.iter().map(|object| object.sections.len()).sum();
     let parallel = bald_performance_policy::merge::PRODUCTION.parallel_bin(total_sections);
-    // `--unique`, with a pattern or bare, is a serial-walk policy: the parallel packer names chunks by output name alone.
     let unique = opts.unique.is_some() || opts.orphan_policy.unique();
     let mbind = !opts.mode.lld()
         && files
@@ -101,7 +94,6 @@ pub fn bin_core<'link>(
     let mut core = if !opts.mode.relocatable() && parallel && !unique && !mbind {
         match (prescanned, pre) {
             (Some(MergePreparation::Deduplicated(mut ps, Some(gc))), Some(pre)) => {
-                // GC only reads dropped identity (classification, discard mask, property/attributes), so it runs beside packing.
                 let placed = bald_layout_bin_classify::placed_sections(files, discarded, &pre);
                 let context = bald_layout_bin_merge_finish::MergeDedupContext {
                     storage,

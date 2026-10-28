@@ -107,6 +107,7 @@ pub fn bin_finish<'link>(inputs: BinInputs<'_, 'link>, core: BinCore<'link>) -> 
         stack_exec,
         link_warnings,
         has_eh_frame,
+        gnu_text_groups,
         prescanned,
         merge_gc,
     } = core;
@@ -142,8 +143,10 @@ pub fn bin_finish<'link>(inputs: BinInputs<'_, 'link>, core: BinCore<'link>) -> 
     );
     if !opts.lld
         && !relocatable
-        && !scripted
-        && (files.iter().any(|file| file.name_flags.sorted_text())
+        && (!scripted || gnu_text_groups & bald_layout_bin_classify::gnu_text::DEFERRED != 0)
+        && gnu_text_groups != 0
+        && (gnu_text_groups & bald_layout_bin_classify::gnu_text::DEFERRED != 0
+            || gnu_text_groups & 16 != 0
             || !bald_performance_policy::merge::PRODUCTION
                 .parallel_bin(files.iter().map(|file| file.sections.len()).sum())
             || core_options.unique.is_some()
@@ -323,8 +326,6 @@ pub fn bin_finish<'link>(inputs: BinInputs<'_, 'link>, core: BinCore<'link>) -> 
         };
     }
     let mut common_offsets: Vec<(GlobalId, u64)> = Vec::new();
-    // -r keeps commons tentative (SHN_COMMON in the output symtab); the final link allocates them.
-    // `has_common` is set whenever resolution saw any COMMON, so the scan of every global runs only on links that may still hold one.
     let has_commons = (!relocatable || opts.force_common)
         && resolution.has_common
         && resolution
@@ -335,7 +336,6 @@ pub fn bin_finish<'link>(inputs: BinInputs<'_, 'link>, core: BinCore<'link>) -> 
     let mut tls_commons = Vec::new();
     let mut tls_common_sec = None;
     if !resolution.has_common {
-        // An absent COMMON input cannot introduce SUBALIGN padding. Keep item indices stable for the profile/shuffle ordering ranges.
         for plan in script_plans
             .iter_mut()
             .filter(|plan| plan.subalign.is_some_and(|align| align > 1))
@@ -348,7 +348,6 @@ pub fn bin_finish<'link>(inputs: BinInputs<'_, 'link>, core: BinCore<'link>) -> 
         }
     }
     if has_commons {
-        // `*(COMMON)` in a script names the section commons belong to; the built-in answer is `.bss`.
         let cname = match opts.script.and_then(|sc| sc.common_place()) {
             Some(bald_script_sections::Place::Into { name, .. }) => name,
             _ => b".bss",

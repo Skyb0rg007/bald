@@ -124,18 +124,31 @@ pub fn write_code_fill(
         fills.retain(|&(sec, _, _)| !jumbled[sec.index()]);
         // Keyed by file position: sections occupy disjoint file ranges, so
         // each section's pieces stay together, in offset order.
-        let pieces = per_file
-            .par_iter()
-            .map(|file| {
-                file.found
-                    .iter()
-                    .filter(|&&(sec, _, _)| jumbled[sec.index()])
-                    .map(|&(sec, off, size)| (layout.outsecs[sec].offset + off, size, sec))
-                    .collect()
-            })
-            .collect();
-        let mut pieces: Vec<(FileOffset, u64, OutputSectionId)> =
-            bald_parallel_write::par_flatten(pieces);
+        let mut pieces: Vec<(FileOffset, u64, OutputSectionId)> = if rayon::current_num_threads()
+            == 1
+        {
+            let mut pieces = Vec::with_capacity(per_file.iter().map(|file| file.found.len()).sum());
+            for file in &per_file {
+                for &(section, offset, size) in &file.found {
+                    if jumbled[section.index()] {
+                        pieces.push((layout.outsecs[section].offset + offset, size, section));
+                    }
+                }
+            }
+            pieces
+        } else {
+            let pieces = per_file
+                .par_iter()
+                .map(|file| {
+                    file.found
+                        .iter()
+                        .filter(|&&(sec, _, _)| jumbled[sec.index()])
+                        .map(|&(sec, off, size)| (layout.outsecs[sec].offset + off, size, sec))
+                        .collect()
+                })
+                .collect();
+            bald_parallel_write::par_flatten(pieces)
+        };
         bald_bucket_sort::sort_by_position(&mut pieces, |&(at, _, _)| at.get());
         jumbled_fills = jumbled_gaps(&pieces, layout.outsecs);
     }
@@ -267,6 +280,9 @@ fn jumbled_gaps(
     pieces: &[(FileOffset, u64, OutputSectionId)],
     outsecs: &[OutputSection],
 ) -> Vec<Vec<(OutputSectionId, u64, u64)>> {
+    if rayon::current_num_threads() == 1 {
+        return vec![serial_gaps(pieces, outsecs)];
+    }
     let chunk = pieces
         .len()
         .div_ceil(rayon::current_num_threads() * 4)
@@ -327,6 +343,39 @@ fn jumbled_gaps(
         })
         .collect();
     gaps.push(current.and_then(tail).into_iter().collect());
+    gaps
+}
+
+/// A single worker needs neither chunk summaries nor a second scan of pieces.
+fn serial_gaps(
+    pieces: &[(FileOffset, u64, OutputSectionId)],
+    outsecs: &[OutputSection],
+) -> Vec<(OutputSectionId, u64, u64)> {
+    let Some(&(_, _, first)) = pieces.first() else {
+        return Vec::new();
+    };
+    let mut gaps = Vec::with_capacity(pieces.len() / 2);
+    let mut section = first;
+    let mut base = outsecs[section].offset;
+    let mut reached = 0;
+    for &(at, size, next) in pieces {
+        if section != next {
+            if outsecs[section].size > reached {
+                gaps.push((section, reached, outsecs[section].size - reached));
+            }
+            section = next;
+            base = outsecs[section].offset;
+            reached = 0;
+        }
+        let offset = at - base;
+        if offset > reached {
+            gaps.push((section, reached, offset - reached));
+        }
+        reached = reached.max(offset + size);
+    }
+    if outsecs[section].size > reached {
+        gaps.push((section, reached, outsecs[section].size - reached));
+    }
     gaps
 }
 
@@ -421,11 +470,10 @@ mod tests {
         fills
     }
 
-    #[test]
-    fn chunked_gaps_match_the_serial_scan() {
+    fn sections(sizes: &[u64]) -> Vec<OutputSection> {
         let mut outsecs = Vec::new();
         let mut offset = 0x1000;
-        for size in [40_000u64, 3, 900_000, 64] {
+        for &size in sizes {
             outsecs.push(OutputSection {
                 mbind_node: 0,
                 name: Box::default(),
@@ -446,6 +494,74 @@ mod tests {
             });
             offset += size + 512;
         }
+        outsecs
+    }
+
+    #[test]
+    fn single_and_multiple_workers_fill_exactly_the_unoccupied_bytes() {
+        let outsecs = sections(&[41, 128, 3]);
+        let mut pieces = Vec::new();
+        for (index, ranges) in [
+            vec![(3, 7), (7, 10), (30, 5)],
+            vec![(1, 4), (12, 9), (90, 5), (93, 12)],
+            vec![(1, 1)],
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let section = OutputSectionId::from_usize_unchecked(index);
+            pieces.extend(
+                ranges
+                    .into_iter()
+                    .map(|(offset, size)| (outsecs[section].offset + offset, size, section)),
+            );
+        }
+        pieces.sort_unstable();
+        let mut occupied: Vec<Vec<bool>> = outsecs
+            .iter()
+            .map(|section| vec![false; section.size as usize])
+            .collect();
+        for &(at, size, section) in &pieces {
+            let offset = (at - outsecs[section].offset) as usize;
+            occupied[section.index()][offset..offset + size as usize].fill(true);
+        }
+        for threads in [1, 2, 8] {
+            let pool = rayon::ThreadPoolBuilder::new()
+                .num_threads(threads)
+                .build()
+                .unwrap();
+            let gaps = pool.install(|| jumbled_gaps(&pieces, &outsecs));
+            let mut filled: Vec<Vec<bool>> = outsecs
+                .iter()
+                .map(|section| vec![false; section.size as usize])
+                .collect();
+            for &(section, offset, length) in gaps.iter().flatten() {
+                for byte in
+                    &mut filled[section.index()][offset as usize..(offset + length) as usize]
+                {
+                    assert!(!*byte, "gap filled twice");
+                    *byte = true;
+                }
+            }
+            for (filled, occupied) in filled.iter().zip(&occupied) {
+                assert!(
+                    filled
+                        .iter()
+                        .zip(occupied)
+                        .all(|(filled, occupied)| *filled != *occupied)
+                );
+            }
+            assert!(
+                pool.install(|| jumbled_gaps(&[], &outsecs))
+                    .iter()
+                    .all(Vec::is_empty)
+            );
+        }
+    }
+
+    #[test]
+    fn chunked_gaps_match_the_serial_scan() {
+        let outsecs = sections(&[40_000, 3, 900_000, 64]);
         let mut seed = 0x9e37_79b9_7f4a_7c15u64;
         let mut next = move |bound: u64| {
             seed ^= seed << 13;
