@@ -473,6 +473,16 @@ fn apply_branch<const BE: bool>(
     Ok(())
 }
 
+fn weak_thumb(cpu_arch: u64, lld: bool) -> u32 {
+    if bald_elf_arm::branch::has_thumb2(cpu_arch) {
+        THUMB_NOP_W
+    } else if lld {
+        0xf800_f000
+    } else {
+        0x46c0_e000
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -514,15 +524,5 @@ mod tests {
             None
         );
         assert_eq!(place_call_thumb::<false>(&thumb_bl, 0, R_ARM_JUMP24), None);
-    }
-}
-
-fn weak_thumb(cpu_arch: u64, lld: bool) -> u32 {
-    if bald_elf_arm::branch::has_thumb2(cpu_arch) {
-        THUMB_NOP_W
-    } else if lld {
-        0xf800_f000
-    } else {
-        0x46c0_e000
     }
 }

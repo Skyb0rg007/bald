@@ -79,6 +79,21 @@ pub fn set_rvc_jump(insn: u32, v: i64) -> u32 {
     (insn & 0xe003) | (field << 2)
 }
 
+/// Relocations belonging to absolute or thread-pointer address sequences.
+#[inline]
+pub fn absolute_or_tls(kind: u32) -> bool {
+    matches!(
+        kind,
+        bald_elf_types::R_RISCV_HI20
+            | bald_elf_types::R_RISCV_LO12_I
+            | bald_elf_types::R_RISCV_LO12_S
+            | bald_elf_types::R_RISCV_TPREL_HI20
+            | bald_elf_types::R_RISCV_TPREL_ADD
+            | bald_elf_types::R_RISCV_TPREL_LO12_I
+            | bald_elf_types::R_RISCV_TPREL_LO12_S
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -126,19 +141,4 @@ mod tests {
         assert_eq!(patch_hi20(0x397, 2048), 0x1397);
         assert_eq!(patch_lo12_i(0x3be03, 2048), 0x8003_be03);
     }
-}
-
-/// Relocations belonging to absolute or thread-pointer address sequences.
-#[inline]
-pub fn absolute_or_tls(kind: u32) -> bool {
-    matches!(
-        kind,
-        bald_elf_types::R_RISCV_HI20
-            | bald_elf_types::R_RISCV_LO12_I
-            | bald_elf_types::R_RISCV_LO12_S
-            | bald_elf_types::R_RISCV_TPREL_HI20
-            | bald_elf_types::R_RISCV_TPREL_ADD
-            | bald_elf_types::R_RISCV_TPREL_LO12_I
-            | bald_elf_types::R_RISCV_TPREL_LO12_S
-    )
 }

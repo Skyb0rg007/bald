@@ -535,6 +535,24 @@ fn scan_member_impl<'link>(
     })
 }
 
+/// Normalize x86-64 large commons only after the caller found one in validation.
+pub fn normalize_large_commons<'a>(storage: &'a LinkStorage, symbols: &[Sym]) -> &'a [Sym] {
+    storage
+        .retain(
+            symbols
+                .iter()
+                .map(|symbol| {
+                    let mut symbol = *symbol;
+                    if symbol.st_shndx == 0xff02 {
+                        symbol.st_shndx = SHN_COMMON;
+                    }
+                    symbol
+                })
+                .collect::<Vec<_>>(),
+        )
+        .as_slice()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -737,22 +755,4 @@ mod tests {
         assert_eq!(metadata.len(), 3);
         assert!(scan_gcc_lto_symbols(&storage, keys, &[&first, &[1][..]]).is_none());
     }
-}
-
-/// Normalize x86-64 large commons only after the caller found one in validation.
-pub fn normalize_large_commons<'a>(storage: &'a LinkStorage, symbols: &[Sym]) -> &'a [Sym] {
-    storage
-        .retain(
-            symbols
-                .iter()
-                .map(|symbol| {
-                    let mut symbol = *symbol;
-                    if symbol.st_shndx == 0xff02 {
-                        symbol.st_shndx = SHN_COMMON;
-                    }
-                    symbol
-                })
-                .collect::<Vec<_>>(),
-        )
-        .as_slice()
 }

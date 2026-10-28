@@ -10,6 +10,7 @@ fn request(flags: u32) -> Request<'static> {
         strings: [&[]; 10],
         lists: std::array::from_fn(|_| vec![]),
         modules: vec![],
+        discarded_comdats: vec![],
     }
 }
 fn module(identifier: &[u8]) -> DecodedModule<'_> {
