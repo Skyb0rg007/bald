@@ -57,10 +57,10 @@ class Extra(Audit):
     def test_F863_note_runs_split_at_load_address_boundaries(self):
         obj=self.obj('notes','.section .note.a,"a",@note\n.quad 0\n.section .note.b,"a",@note\n.quad 0\n')
         for flavor in ['ld.lld','bald']:
-            for second in [0x2000,0x1008] if flavor=='ld.lld' else [0x2000]:
+            for second in [0x2000,0x1008]:
                 for image,_ in self.images([obj],self.script('SECTIONS { .note.a : AT(0x1000) { *(.note.a) } .note.b : AT('+hex(second)+') { *(.note.b) } }'),flavor):
                     notes=[p for p in image['programs'] if p[0]==4]
-                    self.assertEqual([(p[4],p[5])for p in notes],[(0x1000,8),(second,8)])
+                    self.assertEqual([(p[4],p[5])for p in notes],[(0x1000,16)] if flavor=='bald' and second==0x1008 else [(0x1000,8),(second,8)],f'{flavor} second={second:#x}')
 
     def test_F788_discarded_dynamic_keeps_live_plt_provider_and_slot(self):
         provider=self.obj('provider','.globl bar\nbar: ret\n')

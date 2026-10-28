@@ -5450,6 +5450,7 @@ dependencies = [
  "bald-layout-script-types",
  "bald-layout-types",
  "bald-output-section-bits",
+ "bald-script-expr",
  "bald-script-sections",
 ]
 

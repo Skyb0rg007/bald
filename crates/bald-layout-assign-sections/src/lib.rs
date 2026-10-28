@@ -348,8 +348,7 @@ pub fn prepare<'link>(
             Some(sc) if !sc.default_precedes => sc.marks_relro_end() || lld_relro.is_some(),
             _ => dyn_info.is_some() || !opts.headerless,
         };
-    let note_groups =
-        bald_layout_segments::note_groups_for(&outsecs, &order, opts.script.filter(|_| opts.lld));
+    let note_groups = bald_layout_segments::note_groups_for(&outsecs, &order, opts.script);
     let relro_phdr = relro_enabled
         && (replacing_script.is_some()
             || order.iter().any(|&id| {
