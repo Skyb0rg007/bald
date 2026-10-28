@@ -287,8 +287,14 @@ fn transitions(
     .into_iter()
     .collect();
     let bounds = image.globals(&bounds);
-    let mut queried = new.clone();
-    queried.extend(bounds.keys().cloned());
+    // Unchanged code bound a name the changed objects newly define to a
+    // shared library, or left it undefined; any other use of it is in code
+    // the full link dropped.
+    let imported = image.imports(&new.iter().map(Vec::as_slice).collect());
+    if let Some(name) = imported.keys().next() {
+        return Err(format!("{} is bound in unchanged code", lossy(name)));
+    }
+    let queried: FxHashSet<Vec<u8>> = bounds.keys().cloned().collect();
     if !queried.is_empty() {
         let tables = shelf.tables();
         let skip = changed
@@ -302,21 +308,26 @@ fn transitions(
         if let Some(name) = seen.used.iter().find(|n| queried.contains(*n)) {
             return Err(format!("{} is bound in unchanged code", lossy(name)));
         }
-        if let Some(table) = image.symtab {
-            for symbol in image
-                .elf
-                .symbols(table)
-                .ok_or("the image symbols are unreadable")?
+    }
+    if !new.is_empty()
+        && let Some(table) = image.symtab
+    {
+        for symbol in image
+            .elf
+            .symbols(table)
+            .ok_or("the image symbols are unreadable")?
+        {
+            if symbol.shndx == u32::from(SHN_UNDEF)
+                && let Some(name) = image.elf.symbol_name(table, symbol)
+                && new.contains(name)
             {
-                if symbol.shndx == u32::from(SHN_UNDEF)
-                    && let Some(name) = image.elf.symbol_name(table, symbol)
-                    && new.contains(name)
-                {
-                    return Err(format!("{} previously resolved to undefined", lossy(name)));
-                }
+                return Err(format!("{} previously resolved to undefined", lossy(name)));
             }
         }
     }
+    // A name the image defines needs no import.
+    let defined = image.globals(&undefined.iter().map(Vec::as_slice).collect());
+    undefined.retain(|name| !defined.contains_key(name));
     let imports = image.imports(&undefined.iter().map(Vec::as_slice).collect());
     let mut queried = undefined;
     queried.extend(visible.iter().cloned());
