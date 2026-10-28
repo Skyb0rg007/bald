@@ -245,12 +245,18 @@ fn parse_options<'arg, I: Iterator<Item = &'arg str> + Clone>(
             continue;
         }
         if !lld
-            && !pe_gnu
             && !state.macho.ld64_syntax
-            && !original_arg.starts_with("--")
+            && (!original_arg.starts_with("--") || pe_gnu)
             && original_arg.len() > 2
-            && let Some(expanded) =
-                bald_args_spelling::gnu_abbreviation(original_arg).map_err(anyhow::Error::msg)?
+            && let Some(expanded) = bald_args_spelling::gnu_abbreviation_with(
+                original_arg,
+                if pe_gnu {
+                    bald_args_pe_gnu::LONG_OPTIONS
+                } else {
+                    &[]
+                },
+            )
+            .map_err(anyhow::Error::msg)?
         {
             argv.prepend(Box::leak(expanded.into_boxed_str()));
             continue;
