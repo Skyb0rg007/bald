@@ -5837,6 +5837,7 @@ dependencies = [
  "bald-reloc",
  "bald-reloc-records",
  "bald-resolve-types",
+ "rustc-hash",
 ]
 
 [[package]]
