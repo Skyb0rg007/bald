@@ -44,7 +44,7 @@ printf("%ld %ld %ld %ld %d %ld %ld\\n",val(p),val(q),val(a),val(b),f?f():-2,val(
         (self.root / 'library.map').write_text(('V2' if kind == 'default-v2' else 'V1') + ' { global: provided; __start_wsec; __stop_wsec; provider_get; local: *; };')
         self.checked(['ld', '-shared', self.root / 'provider.o', *(['--version-script=' + str(self.root / 'library.map')] if versioned else []), '-soname', 'libversion.so', '-o', self.root / 'libversion.so'])
 
-    def link_gcc(self, mode, keep=True, flags=(), extra=(), reference=False, retained=False, allow_rejection=False, incremental=False, baseline=False):
+    def link_gcc(self, mode, keep=True, flags=(), extra=(), reference=False, retained=False, allow_rejection=False, incremental=False, baseline=False, fresh=False):
         directory = self.root / ('baseline-' + mode if baseline else 'reference-' + mode if reference else 'driver-' + mode)
         driver_name = 'ld.lld' if mode == 'ld.lld' else 'ld'
         if reference or baseline:
@@ -53,14 +53,18 @@ printf("%ld %ld %ld %ld %d %ld %ld\\n",val(p),val(q),val(a),val(b),f?f():-2,val(
             if not driver.exists():driver.symlink_to(Path(os.environ['BALD_F735_BASELINE']).resolve() if baseline else reference_lld(mode) if mode == 'ld.lld' else '/usr/bin/ld')
         banner = self.checked([directory / driver_name, '--version'])
         self.assertIn(b'LLD' if mode == 'ld.lld' else b'GNU ld', banner)
-        image = directory / 'image'
+        image_directory = self.root / ('fresh-' + mode) if fresh else directory
+        image_directory.mkdir(exist_ok=True)
+        image = image_directory / ('image-' + str(keep))
         request = ['gcc', *(['-fuse-ld=lld'] if mode == 'ld.lld' else []), '-B' + str(directory) + '/',
                    self.root / 'main.o', *extra, self.root / 'provide.ld', '-Wl,--no-as-needed' if keep else '-Wl,--as-needed',
                    self.root / 'libversion.so', '-Wl,-rpath,' + str(self.root), '-ldl', *flags,
+                   *(['-Wl,--no-fork,--threads=1'] if not reference else []),
                    *(['-Wl,--incremental,--stats'] if (retained or incremental) and not reference else []), '-o', image]
         result = subprocess.run(list(map(str, request)), cwd=self.root,
-                                env=dict(os.environ, BALD_CACHE=str(self.root / ('cache-' + mode)) if retained else 'off'),
+                                env=dict(os.environ, BALD_CACHE=str(self.root / ('cache-' + mode + '-' + str(keep))) if retained else 'off'),
                                 capture_output=True, timeout=90)
+        self.last_link_stderr = result.stderr
         if retained:
             print('[F735 retained ' + mode + '] ' + result.stderr.decode(errors='replace'))
         if allow_rejection and result.returncode != 0:
@@ -143,7 +147,10 @@ printf("%ld %ld %ld %ld %d %ld %ld\\n",val(p),val(q),val(a),val(b),f?f():-2,val(
         candidate = self.facts(candidate_image)
         if retained:
             before = candidate_image.read_bytes()
-            fresh = self.link_gcc(mode, keep, [*flags, *candidate_flags], extra, False, False, allow_rejection, True)
+            unchanged = self.link_gcc(mode, keep, [*flags, *candidate_flags], extra, False, True, allow_rejection)
+            self.assertIn(b'null-link:', self.last_link_stderr)
+            self.assertEqual(before, unchanged.read_bytes())
+            fresh = self.link_gcc(mode, keep, [*flags, *candidate_flags], extra, False, False, allow_rejection, True, fresh=True)
             self.assertEqual(before, fresh.read_bytes(), (mode, 'retained/fresh bytes'))
         self.assertEqual(candidate, reference, (mode, keep, flags, extra))
         return candidate
@@ -204,7 +211,7 @@ printf("%ld %ld %ld %ld %d %ld %ld\\n",val(p),val(q),val(a),val(b),f?f():-2,val(
         obj = self.obj('retry', '.globl V1\n.section .text.retry.a,"ax"\n.globl retry\nretry: jmp retry_next\n.section .text.retry.b,"ax"\n.globl retry_next\nretry_next: ret\n.section .note.GNU-stack,"",@progbits\n')
         facts = self.compare('bald', keep=False, extra=[obj], candidate_flags=['-Wl,--optimize-bb-jumps'])
         self.assertEqual(facts[3], b'9 9 6 6 9 0 0\n')
-        image = self.root / 'driver-bald' / 'image'
+        image = self.root / 'driver-bald' / 'image-False'
         symbols = {}
         for row in self.checked(['nm', '-n', image]).decode().splitlines():
             fields = row.split()
