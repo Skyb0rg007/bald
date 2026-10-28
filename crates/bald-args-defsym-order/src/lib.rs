@@ -113,6 +113,7 @@ pub fn order_against_script(
 fn prepend_assignments(sections: &mut Sections, preceding: Vec<Assign>) {
     let count = preceding.len();
     for insert in &mut sections.inserts {
+        insert.start += count;
         insert.end += count;
     }
     sections.edit_commands(|commands| {
@@ -172,6 +173,7 @@ pub fn append_assignments(sections: &mut Option<Sections>, assigns: Vec<Assign>)
     let sections = sections.get_or_insert_with(|| {
         // An INSERT anchored to no section: the built-in layout, untouched.
         let insert = bald_script_decls::Insert {
+            start: 0,
             after: true,
             section: Default::default(),
             end: 0,

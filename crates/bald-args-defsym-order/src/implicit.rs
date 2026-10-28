@@ -313,6 +313,7 @@ pub fn finish(elf: &mut ElfArgs, ordered: Option<OrderedCommands>) {
             Vec::new(),
             Vec::new(),
             vec![bald_script_decls::Insert {
+                start: 0,
                 after: true,
                 section: Default::default(),
                 end: 0,
@@ -327,6 +328,9 @@ pub fn finish(elf: &mut ElfArgs, ordered: Option<OrderedCommands>) {
     });
     let sections = std::sync::Arc::make_mut(sections);
     for insert in &mut sections.inserts {
+        if let Some(&start) = ordered.boundaries.get(insert.start) {
+            insert.start = start;
+        }
         if insert.section.is_empty() {
             insert.end = ordered.commands.len();
         } else if let Some(&end) = ordered.boundaries.get(insert.end) {

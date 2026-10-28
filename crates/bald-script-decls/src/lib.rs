@@ -230,8 +230,8 @@ pub struct Insert {
     /// default script, to which it appends an input script's SECTIONS,
     /// leaves them.
     pub section: bald_script_name::Name,
-    /// The SECTIONS commands it moves end here; they start where the
-    /// previous INSERT's end (GNU ld moves what came since the last one).
+    /// Start and end of the commands moved, before applying any INSERT.
+    pub start: usize,
     pub end: usize,
 }
 

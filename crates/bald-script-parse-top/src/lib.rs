@@ -44,10 +44,13 @@ impl<'a> TopParser for Parser<'a> {
                 "SECTIONS" => {
                     self.expect("{")?;
                     acc.saw_sections = true;
+                    let start = acc.commands.len();
                     self.sections_body(&mut acc.commands)?;
                     // LLD recognizes INSERT only as the immediate SECTIONS trailer.
                     if self.st.lld && self.eat("INSERT") {
-                        parse_insert(self, acc)?;
+                        parse_insert(self, acc, start)?;
+                    } else {
+                        acc.replacing_sections = true;
                     }
                 }
                 // lld's: descriptions that replace SECTIONS' own of the same
@@ -169,7 +172,7 @@ impl<'a> TopParser for Parser<'a> {
                     acc.commands.push(Command::Assign(a));
                     self.assignment_end()?;
                 }
-                "INSERT" if !self.st.lld => parse_insert(self, acc)?,
+                "INSERT" if !self.st.lld => parse_insert(self, acc, 0)?,
                 "MEMORY" => parse_memory(self, acc)?,
                 "PHDRS" => parse_phdrs(self, acc)?,
                 "INCLUDE" => parse_top_include(self, acc)?,
@@ -729,7 +732,7 @@ fn section_items(
 
 // `INSERT AFTER .data;` / `INSERT BEFORE .text;` adds script sections to the
 // built-in layout at that point rather than replacing it wholesale.
-fn parse_insert(parser: &mut Parser<'_>, acc: &mut Acc) -> Result<()> {
+fn parse_insert(parser: &mut Parser<'_>, acc: &mut Acc, start: usize) -> Result<()> {
     let where_ = parser.word()?;
     let after = match where_.as_str() {
         "AFTER" => true,
@@ -738,6 +741,11 @@ fn parse_insert(parser: &mut Parser<'_>, acc: &mut Acc) -> Result<()> {
     };
     // Each INSERT moves the commands since the previous one.
     acc.inserts.push(Insert {
+        start: if parser.st.lld && acc.replacing_sections {
+            start
+        } else {
+            acc.inserts.last().map_or(0, |insert| insert.end)
+        },
         after,
         section: parser.word_bytes()?,
         end: acc.commands.len(),
@@ -883,7 +891,9 @@ fn parse_memory_region(
     let length = parser.expr()?;
     // GNU lexes the next token before leaving expression mode. An unseparated
     // `bad` or `faceh` is therefore an integer, not the next region's NAME.
-    if !parser.st.lld && numeric_region_lookahead(&parser.src[parser.pos..]) {
+    if !parser.st.lld
+        && bald_script_parse_policy::numeric_region_lookahead(&parser.src[parser.pos..])
+    {
         return Err("expected MEMORY region name, found a numeric expression token".into());
     }
     Ok(MemoryRegion {
@@ -893,34 +903,6 @@ fn parse_memory_region(
         origin,
         length,
     })
-}
-
-fn numeric_region_lookahead(source: &[u8]) -> bool {
-    if !matches!(source.first(), Some(b'a'..=b'f' | b'A'..=b'F' | b'$')) {
-        return false;
-    }
-    let end = source
-        .iter()
-        .take_while(|&&byte| {
-            byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'.' | b'/' | b'\\' | b'$' | b'~')
-        })
-        .count();
-    let token = &source[..end];
-    // Classify the complete token without decoding a value: an overflowing
-    // numeric prefix still loses to a longer NAME such as `ffffffffffhRAM`.
-    if let Some(digits) = token.strip_prefix(b"$") {
-        let digits = match digits.last() {
-            Some(b'K' | b'k' | b'M' | b'm') => &digits[..digits.len() - 1],
-            _ => digits,
-        };
-        return !digits.is_empty() && digits.iter().all(u8::is_ascii_hexdigit);
-    }
-    token.len() > 1
-        && matches!(
-            token.last(),
-            Some(b'h' | b'H' | b'x' | b'X' | b'o' | b'O' | b'b' | b'B' | b'd' | b'D')
-        )
-        && token[..token.len() - 1].iter().all(u8::is_ascii_hexdigit)
 }
 
 // INCLUDE "file": parse it here into the same script and document order.

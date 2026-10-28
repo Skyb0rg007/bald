@@ -286,13 +286,11 @@ fn load_linker_script(path: &str, state: &mut LinkerScriptState<'_, '_>) -> Resu
             .is_some_and(|insert| !insert.section.is_empty())
     };
     let mut text = text;
-    let full = script.sections.as_ref().is_some_and(|new| !inserting(new));
+    let full = script.sections.as_ref().is_some_and(|new| !inserting(new))
+        || state.sections.as_ref().is_some_and(|old| !inserting(old));
     state.search_dirs.1 |= !script.sections.as_ref().is_some_and(inserting);
     if !state.insert_text.text.is_empty()
-        && state
-            .sections
-            .as_ref()
-            .is_some_and(|old| inserting(old) || full)
+        && state.sections.as_ref().is_some()
         && script.sections.is_some()
     {
         // GNU ld applies each script's INSERTs in turn: the scripts read
@@ -316,7 +314,8 @@ fn load_linker_script(path: &str, state: &mut LinkerScriptState<'_, '_>) -> Resu
         })?;
         script.sections = joined.sections;
         if full && let Some(sections) = script.sections.as_mut() {
-            splice_inserts(sections).with_context(|| format!("linker script {path}"))?;
+            bald_script_inserts::apply(sections)
+                .with_context(|| format!("linker script {path}"))?;
         }
         *state.sections = None;
     }
@@ -395,59 +394,6 @@ fn load_linker_script(path: &str, state: &mut LinkerScriptState<'_, '_>) -> Resu
         }
     }
     Ok(inputs)
-}
-/// Move INSERT commands into the following script's SECTIONS, as GNU ld does.
-fn splice_inserts(sections: &mut Sections) -> Result<()> {
-    let inserts = std::mem::take(&mut sections.inserts);
-    let mut moved = sections.edit_commands(std::mem::take);
-    let mut base = moved.split_off(inserts.last().map_or(0, |insert| insert.end));
-    let mut moved = moved.into_iter();
-    let mut start = 0;
-    for insert in &inserts {
-        let group: Vec<Command> = moved.by_ref().take(insert.end - start).collect();
-        start = insert.end;
-        let at = insert_position(&base, insert)?;
-        base.splice(at..at, group);
-    }
-    sections.replace_commands(base);
-    Ok(())
-}
-/// Where GNU ld puts an INSERT's commands: after the named description, or
-/// after the one before it for BEFORE; past the symbol assignments there,
-/// but ahead of a `.` assignment, which positions what follows it.
-fn insert_position(commands: &[Command], insert: &bald_script_decls::Insert) -> Result<usize> {
-    let output = |command: &Command| matches!(command, Command::Output(_) | Command::Discard(_));
-    let named =
-        |command: &Command| matches!(command, Command::Output(os) if os.name == insert.section);
-    if insert.section.is_empty() {
-        return Ok(commands.len());
-    }
-    let Some(found) = commands.iter().position(named) else {
-        return Err(message(format!("{} not found for insert", insert.section)));
-    };
-    let (from, mut ignore_dot) = match insert.after {
-        true => (found + 1, false),
-        false => match commands[..found].iter().rposition(output) {
-            Some(before) => (before + 1, false),
-            // Before the first description: past the `.` assignment that
-            // starts the script, which GNU ld's walk passes over.
-            None => (0, true),
-        },
-    };
-    let mut dot = None;
-    for (at, command) in commands.iter().enumerate().skip(from) {
-        match command {
-            Command::Assign(assign) if dot.is_none() && assign.is_dot() => {
-                if !ignore_dot {
-                    dot = Some(at);
-                }
-                ignore_dot = false;
-            }
-            Command::Assign(_) | Command::Assert(..) => {}
-            Command::Output(_) | Command::Discard(_) => return Ok(dot.unwrap_or(at)),
-        }
-    }
-    Ok(commands.len())
 }
 fn push_script_inputs<'arg>(
     entries: Vec<bald_script_types::ScriptInput>,
@@ -849,7 +795,11 @@ fn replace_layout(
             {
                 previous.inserts.retain(|insert| !insert.section.is_empty());
             }
+            let full = previous.insert().is_none() || layout.insert().is_none();
             layout = bald_script_append::append(previous, layout);
+            if full {
+                bald_script_inserts::apply(&mut layout)?;
+            }
         } else {
             let assigns = previous
                 .commands()
@@ -871,6 +821,7 @@ fn replace_layout(
     }
     if !elf.linking.ld_lld && layout.inserts.is_empty() && layout.default_precedes {
         layout.inserts.push(bald_script_decls::Insert {
+            start: 0,
             after: true,
             section: Default::default(),
             end: layout.commands().len(),

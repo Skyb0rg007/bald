@@ -18,6 +18,7 @@ pub fn append(mut before: Sections, mut after: Sections) -> Sections {
             ));
         }
     }
+    let offset = before.commands().len();
     let mut commands = before.edit_commands(std::mem::take);
     commands.append(&mut after.edit_commands(std::mem::take));
     let mut selection = bald_script_assignments::parsed::Parsed::default();
@@ -55,8 +56,22 @@ pub fn append(mut before: Sections, mut after: Sections) -> Sections {
         }
     }
     let mut inserts = std::mem::take(&mut before.inserts);
+    let previous_end = inserts.last().map_or(0, |insert| insert.end);
+    for (index, mut insert) in std::mem::take(&mut after.inserts).into_iter().enumerate() {
+        if insert.section.is_empty() {
+            continue;
+        }
+        insert.start = if !before.lld && index == 0 {
+            previous_end
+        } else {
+            insert.start + offset
+        };
+        insert.end += offset;
+        inserts.push(insert);
+    }
     if before.default_precedes {
         inserts = vec![bald_script_decls::Insert {
+            start: 0,
             after: true,
             section: Default::default(),
             end: commands.len(),

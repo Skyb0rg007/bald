@@ -232,4 +232,25 @@ class Layout(Audit):
             if flavor=='ld.lld':self.assertNotIn((7,8),expected[0]);self.assertIn((0,8),expected[0])
             if not REFERENCE_ONLY:self.assertEqual(facts(self.good(flavor,[obj],flags)),expected);self.replay(flavor,[obj],flags)
 
+    def test_f542_insert_combines_scripts_independent_of_order_and_spelling(self):
+        obj=self.obj('insert','.globl _start\n_start: ret\n.data\n.byte 2\n')
+        full=self.script('SECTIONS { . = 0x100000; .text : { *(.text) } .data : { *(.data) } }','full.ld')
+        insert=self.script('SECTIONS { .foo : { BYTE(1) } } INSERT AFTER .text;','insert.ld')
+        for flags in [['-T',full,'-T',insert],['-T',insert,'-T',full],['-T',full,insert],[insert,'-T',full]]:
+            ref=self.good('ld.lld',[obj],flags,True,output='ref');expected=self.facts(ref,['.text','.foo','.data'])
+            self.assertEqual([expected[n][0][2]for n in ['.text','.foo','.data']],[0x100000,0x100001,0x100002])
+            if not REFERENCE_ONLY:self.assertEqual(self.facts(self.good('ld.lld',[obj],flags),list(expected)),expected);self.replay('ld.lld',[obj],flags)
+            result,path=self.link('bald',[obj],flags,reference=True,output='ref')
+            if not REFERENCE_ONLY:
+                own,output=self.link('bald',[obj],flags)
+                self.assertEqual(own.returncode==0,result.returncode==0)
+                if result.returncode==0:
+                    self.assertEqual(self.facts(output,['.text','.foo','.data']),self.facts(path,['.text','.foo','.data']));self.replay('bald',[obj],flags)
+                else:self.assertIn('not found for insert',own.stderr.decode())
+        # An earlier INSERT may target a later group's output. Moving the
+        # later group does not also move the earlier inserted commands.
+        combined=self.script('SECTIONS { .a : { BYTE(1) } } INSERT AFTER .b; SECTIONS { .b : { BYTE(2) } } INSERT AFTER .text; SECTIONS { .text 0x1000 : { *(.text) } .data : { *(.data) } }','combined.ld')
+        ref=self.good('ld.lld',[obj],['-T',combined],True,output='ref');expected=self.facts(ref,['.a','.b','.text','.data'])
+        if not REFERENCE_ONLY:self.assertEqual(self.facts(self.good('ld.lld',[obj],['-T',combined]),list(expected)),expected);self.replay('ld.lld',[obj],['-T',combined])
+
 if __name__=='__main__':unittest.main()

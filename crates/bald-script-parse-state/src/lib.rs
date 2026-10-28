@@ -202,6 +202,7 @@ impl Acc {
                 self.inserts
             } else {
                 vec![Insert {
+                    start: 0,
                     after: true,
                     section: Default::default(),
                     end: self.commands.len(),
@@ -221,6 +222,9 @@ impl Acc {
             // Removed/replaced bodies may have contained an explicit override.
             if seed_unchanged {
                 sections.seed_assignments(st.overlay_selection);
+            }
+            if st.lld && self.replacing_sections {
+                bald_script_inserts::apply(&mut sections)?;
             }
             sections.lld = st.lld;
             sections.check_assignment_arithmetic = st.check_assignment_arithmetic;
@@ -406,6 +410,7 @@ pub struct Acc {
     /// `REGION_ALIAS("alias", "region")` pairs.
     pub aliases: FxHashMap<Box<[u8]>, Box<[u8]>>,
     pub saw_sections: bool,
+    pub replacing_sections: bool,
     /// `LD_FEATURE("SANE_EXPR")`.
     pub sane_expr: bool,
     /// `OVERWRITE_SECTIONS` descriptions, in order.

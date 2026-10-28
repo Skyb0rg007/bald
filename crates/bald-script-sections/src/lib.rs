@@ -883,11 +883,9 @@ impl Sections {
 
     /// Each INSERT moves only commands preceding that statement.
     pub fn insert_groups(&self) -> impl Iterator<Item = (&Insert, std::ops::Range<usize>)> {
-        self.inserts.iter().scan(0, |start, insert| {
+        self.inserts.iter().map(|insert| {
             let end = insert.end.min(self.commands.len());
-            let range = (*start).min(end)..end;
-            *start = end;
-            Some((insert, range))
+            (insert, insert.start.min(end)..end)
         })
     }
     /// Commands following the final INSERT stay before the default script.
