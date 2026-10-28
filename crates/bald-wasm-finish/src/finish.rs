@@ -289,9 +289,12 @@ pub fn finish(input: Finish<'_, '_>) -> Result<Linked> {
             .flat_map(|(oi, object)| (0..object.symbols.len()).map(move |si| (oi, si)))
             .filter_map(|r| {
                 let s = &objects[r.0].symbols[r.1];
-                // A weak undefined function taken only by address has no
-                // index, and no address in wasm-ld's map either.
-                if !matches!(s.kind, 0..=2) || objects[r.0].name.starts_with("<linker-") {
+                // Undefined data has no input storage, including weak zero
+                // values. Only its defining object's map row owns storage.
+                if !matches!(s.kind, 0..=2)
+                    || (s.kind == 1 && s.undefined())
+                    || objects[r.0].name.starts_with("<linker-")
+                {
                     return None;
                 }
                 let value = values.get(&r).copied().or_else(|| {

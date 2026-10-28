@@ -688,6 +688,15 @@ fn parse_inner<'a>(name: String, bytes: &'a [u8], strip_debug: bool) -> Result<O
         o.table_types.len(),
         table_symbols
     );
+    if table_symbols == 0 {
+        for import in &o.tables {
+            ensure!(
+                import.name == bald_wasm_types::table_type::INDIRECT,
+                "table import {} is missing a symbol table entry.",
+                import.name
+            );
+        }
+    }
     for &ty in o.tags.iter().chain(o.tag_imports.iter().map(|i| &i.ty)) {
         ensure!(
             (ty as usize) < o.type_info.len(),
