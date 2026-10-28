@@ -14,6 +14,48 @@ pub struct ImageLayout {
     image_end: u64,
 }
 
+impl ImageLayout {
+    /// The prefix preceding deferred DWARF sections, for exact `.reloc` placement.
+    pub fn prefix(&self, next_rva: u64, next_file_offset: u64) -> Self {
+        Self {
+            headers_size: self.headers_size,
+            next_rva,
+            next_file_offset,
+            image_end: next_rva,
+        }
+    }
+}
+
+/// Normal output order ends in DWARF. Explicit section layouts retain their order.
+pub fn debug_tail(prepared: &Prepared<'_>, objects: &[bald_coff::CoffObject<'_>]) -> Option<usize> {
+    let first = prepared
+        .order
+        .iter()
+        .position(|id| prepared.outsecs[id.index()].name.starts_with(b".debug_"))?;
+    if !prepared.order[first..]
+        .iter()
+        .all(|id| prepared.outsecs[id.index()].name.starts_with(b".debug_"))
+    {
+        return None;
+    }
+    // An explicit /MERGE can put loaded data in a debug-named section.
+    // Keep that user-directed geometry; it is not a deferred DWARF tail.
+    for (object, places) in objects.iter().zip(&prepared.placements) {
+        for (si, place) in places.iter().enumerate() {
+            if !place.dropped
+                && !place.folded
+                && !object.is_kept_dwarf(si)
+                && prepared.outsecs[place.out.index()]
+                    .name
+                    .starts_with(b".debug_")
+            {
+                return None;
+            }
+        }
+    }
+    Some(first)
+}
+
 pub struct RelocLayout {
     pub directory: [u64; 2],
     pub image_end: u64,

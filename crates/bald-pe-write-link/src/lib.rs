@@ -12,7 +12,6 @@ use bald_pe_write_exports::ExportOptions;
 use bald_pe_write_headers::{HeaderInputs, write_headers};
 use bald_pe_write_plan::{ImageWriter, LinkOutput, PeOptions};
 use bald_pe_write_prepare::{PrepareOptions, SyntheticOptions, prepare_timed};
-
 /// Link without a PDB writer, writing images up to the given size, if a
 /// writer is given, while the next patch's state is recorded.
 pub fn link_with_pdb_timed<'a>(
@@ -24,7 +23,6 @@ pub fn link_with_pdb_timed<'a>(
 ) -> Result<LinkOutput> {
     link_output(objects, imports, opts, Some(timer), None, image_writer)
 }
-
 /// Link while writing the PDB through a caller-owned output transaction.
 pub fn link_with_pdb_output_timed<'a>(
     objects: &'a [CoffObject<'a>],
@@ -35,7 +33,6 @@ pub fn link_with_pdb_output_timed<'a>(
 ) -> Result<LinkOutput> {
     link_output(objects, imports, opts, Some(timer), Some(writer), None)
 }
-
 /// Write images up to `max_image_bytes` alongside PDB generation in this pool.
 /// Larger images are returned without writing; the caller writes them later.
 /// The caller must supply distinct image/PDB destinations. Both writers finish
@@ -58,7 +55,6 @@ pub fn link_with_outputs_timed<'a>(
         Some((image_writer, max_image_bytes)),
     )
 }
-
 // Keep PDB callbacks on this thread; image tasks use the supplied Rayon pool.
 fn alongside_image<T>(
     image: impl FnOnce() -> Result<()> + Send,
@@ -74,7 +70,6 @@ fn alongside_image<T>(
     image_result?;
     Ok(pdb)
 }
-
 fn link_output<'a>(
     objects: &'a [CoffObject<'a>],
     imports: &[ShortImport],
@@ -279,7 +274,6 @@ fn link_output<'a>(
     bald_pe_write_prepare::zero_code_storage(&mut file, objects, &prepared)?;
     let mut section_numbers = layout::section_numbers(&prepared)?;
     phase("pe-image-copy");
-
     let entry_definition = symbols.definitions.get(opts.entry.as_bytes());
     // A patch that defines an executable's missing entry would leave the
     // entry point at its fallback: record no re-placing state, so the
@@ -290,23 +284,24 @@ fn link_output<'a>(
         && (entry_definition.is_some() || opts.dll);
     let interiors = record.then(|| bald_pe_incr_refs::InteriorTargets::new(objects.len()));
     let data_crcs = bald_pe_write_prepare::data_crcs::DataCrcs::for_debug(&prepared, objects);
-    let relocated = relocations::apply(
+    let relocation_options = bald_pe_incr_refs::RelocationOptions {
+        machine: opts.machine,
+        mingw: !opts.stdcall.msvc || opts.stdcall.mingw,
+        gnu: opts.gnu_ld,
+        image_base: opts.image_base,
+        data_crcs: data_crcs.as_ref(),
+        interiors: interiors.as_ref(),
+    };
+    let mut relocated = relocations::apply(
         &mut file,
         objects,
-        bald_pe_incr_refs::RelocationOptions {
-            machine: opts.machine,
-            mingw: !opts.stdcall.msvc || opts.stdcall.mingw,
-            gnu: opts.gnu_ld,
-            image_base: opts.image_base,
-            data_crcs: data_crcs.as_ref(),
-            interiors: interiors.as_ref(),
-        },
+        relocation_options,
         &prepared,
         &symbols,
         &import_addresses,
         &section_numbers,
     )?;
-    let mut base_relocations = relocated.base_relocations;
+    let mut base_relocations = std::mem::take(&mut relocated.base_relocations);
     phase("pe-image-relocate");
     let i386 = opts.machine == bald_coff_types::IMAGE_FILE_MACHINE_I386;
     let i386_base = i386.then_some(opts.image_base);
@@ -330,6 +325,20 @@ fn link_output<'a>(
         &import_addresses,
         opts.image_base,
     )?);
+    let reloc_layout = bald_pe_debug_layout::finish(
+        &mut file,
+        &mut prepared,
+        &mut symbols,
+        &mut section_numbers,
+        if opts.fixed { &[] } else { &base_relocations },
+        &mut relocated,
+        bald_pe_debug_layout::Contexts {
+            objects,
+            options: relocation_options,
+            imports: &import_addresses,
+            layout: &image_layout,
+        },
+    )?;
     security.write(&mut file, &prepared)?;
     pseudo_relocs.write(&mut file, &prepared, &symbols, &import_addresses)?;
     let import_directories = pseudo_relocs.import_directories(
@@ -353,13 +362,6 @@ fn link_output<'a>(
         rvas.sort_unstable();
         rvas
     });
-    let reloc_layout = layout::append_base_relocations(
-        &mut file,
-        &mut prepared,
-        &image_layout,
-        &mut section_numbers,
-        if opts.fixed { &[] } else { &base_relocations },
-    )?;
     relocations::finish_absolute_sections(
         &mut file,
         &relocated.absolute_sections,
@@ -374,6 +376,7 @@ fn link_output<'a>(
     section_attributes::apply(objects, &mut prepared.outsecs)?;
     let (tls_directory, tls_alignments) =
         metadata::tls(&mut file, objects, &prepared, &symbols, i386, record)?;
+    let entry_definition = symbols.definitions.get(opts.entry.as_bytes());
     let entry_rva = match entry_definition
         .map(|definition| definition.rva)
         .or_else(|| {
@@ -395,7 +398,6 @@ fn link_output<'a>(
     } else {
         Vec::new()
     };
-
     write_headers(
         &mut file,
         &HeaderInputs {
@@ -658,6 +660,5 @@ fn link_output<'a>(
         warnings: [warnings, pdb.warnings].concat(),
     })
 }
-
 #[cfg(test)]
 mod tests;

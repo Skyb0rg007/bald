@@ -106,6 +106,10 @@ def main():
         alias=aliases/'ld'
         if not alias.exists():alias.symlink_to(bins/'bald-elf')
         run([cc,*(['-B'+str(aliases)] if candidate else []),*values,'-o',path])
+    if test('F695'):
+        run(['python3',Path(__file__).with_name('test-correctness-f695-pe-dwarf.py'),
+             '--bin-dir',bins,'--reference-dir',refs,'--out',out/'pe-dwarf'])
+        results.append('F695')
     if test('F696'):
         library=write('ifunc-library.c','extern int mfn(int); int library_call(void){return mfn(2);}')
         main=write('ifunc-main.c','#include <stdio.h>\nstatic int impl(int x){return x*100;} static void *resolver(void){return (void*)impl;} int mfn(int) __attribute__((ifunc("resolver"))); int library_call(void); int (*volatile fp)(int)=mfn; int main(void){printf("%d %d\\n",library_call(),fp(1));}')

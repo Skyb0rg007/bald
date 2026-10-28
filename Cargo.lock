@@ -9490,6 +9490,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-pe-debug-layout"
+version = "1.0.0"
+dependencies = [
+ "anyhow",
+ "bald-arithmetic",
+ "bald-coff",
+ "bald-pe-directory-merge",
+ "bald-pe-image-layout",
+ "bald-pe-image-relocations",
+ "bald-pe-incr-refs",
+ "bald-pe-write-plan",
+ "bald-pe-write-prepare",
+]
+
+[[package]]
 name = "bald-pe-debug-relocations"
 version = "1.0.0"
 dependencies = [
@@ -10111,6 +10126,7 @@ dependencies = [
  "bald-pe-incr-pseudo-state",
  "bald-pe-incr-refs",
  "bald-pe-range-thunks",
+ "bald-pe-relocation-routing",
  "bald-pe-write-plan",
  "bald-pe-write-prepare",
  "bald-pe-write-reloc",
@@ -11238,6 +11254,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-pe-relocation-routing"
+version = "1.0.0"
+dependencies = [
+ "anyhow",
+ "bald-parallel-write",
+ "bald-pe-range-thunks",
+ "bald-pe-write-plan",
+ "bald-pe-write-prepare",
+ "bald-pe-write-reloc",
+ "bald-pe-write-types",
+]
+
+[[package]]
 name = "bald-pe-resources"
 version = "1.0.0"
 dependencies = [
@@ -11490,6 +11519,7 @@ dependencies = [
  "bald-pdb-model",
  "bald-pe-auto-export",
  "bald-pe-coff-symtab",
+ "bald-pe-debug-layout",
  "bald-pe-directory-merge",
  "bald-pe-gnu-symbols",
  "bald-pe-guid-policy",

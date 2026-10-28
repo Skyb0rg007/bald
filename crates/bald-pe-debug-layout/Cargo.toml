@@ -1,0 +1,20 @@
+[package]
+name = "bald-pe-debug-layout"
+include.workspace = true
+license.workspace = true
+license-file.workspace = true
+description.workspace = true
+version = "1.0.0"
+edition.workspace = true
+[dependencies]
+bald-pe-directory-merge = { path = "../bald-pe-directory-merge" }
+anyhow.workspace = true
+bald-arithmetic = { path = "../bald-arithmetic" }
+bald-coff = { path = "../bald-coff" }
+bald-pe-image-layout = { path = "../bald-pe-image-layout" }
+bald-pe-image-relocations = { path = "../bald-pe-image-relocations" }
+bald-pe-incr-refs = { path = "../bald-pe-incr-refs" }
+bald-pe-write-plan = { path = "../bald-pe-write-plan" }
+bald-pe-write-prepare = { path = "../bald-pe-write-prepare" }
+[lints]
+workspace = true
