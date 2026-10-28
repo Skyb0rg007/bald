@@ -12714,6 +12714,7 @@ dependencies = [
  "bald-cardinality",
  "bald-elf-types",
  "bald-input-name",
+ "bald-input-parse",
  "bald-input-storage",
  "bald-input-types",
  "bald-parallel-write",
@@ -12721,6 +12722,7 @@ dependencies = [
  "bald-rayon",
  "bald-resolve-shard-state",
  "bald-resolve-types",
+ "tempfile",
 ]
 
 [[package]]

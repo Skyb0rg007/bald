@@ -491,12 +491,8 @@ fn resolve_mid_exclusions<'link, const EXCLUDE: bool>(
         distinct,
     } = phase1;
 
-    // Phase 2 (parallel per shard): resolve every name whose route lands in the
-    // shard. Every occurrence of a name shares one shard, and each shard walks
-    // the occurrences in (file, symbol) command-line order, so the ELF
-    // precedence outcome — strong > common > weak, first-of-equal-rank wins,
-    // duplicate-strong is an error — is bit-for-bit identical to a single
-    // serial pass, just split across cores by name.
+    // Each name belongs to one parallel shard. Walking occurrences in
+    // (file, symbol) order preserves serial ELF precedence and duplicate errors.
     // Dense per-file symbol -> global-index tables, written DIRECTLY by the
     // shards below (a (file, sym) pair's name belongs to exactly one shard,
     // so the writes are disjoint). Each entry is written shard-encoded —
@@ -551,11 +547,15 @@ fn resolve_mid_exclusions<'link, const EXCLUDE: bool>(
             let mut ahead = prefetch_ahead().then(|| Lookahead::new(files, &per_file, s));
 
             for (file_idx, obj) in files.iter().enumerate() {
+                let (occs, offsets) = &per_file[file_idx];
+                let occurrences = &occs[offsets[s] as usize..offsets[s + 1] as usize];
+                if occurrences.is_empty() {
+                    continue;
+                }
                 let comdat_mask = discarded[file_idx].as_deref();
                 let excludes = EXCLUDE && obj.section_features.has_excluded(lld_duplicates);
                 let (slots, fg) = fg_out[file_idx];
-                let (occs, offsets) = &per_file[file_idx];
-                for occ in &occs[offsets[s] as usize..offsets[s + 1] as usize] {
+                for occ in occurrences {
                     if let Some(ahead) = &mut ahead {
                         ahead.step();
                     }

@@ -23,3 +23,7 @@ bald-resolve-types = { path = "../bald-resolve-types" }
 
 [lints]
 workspace = true
+
+[dev-dependencies]
+bald-input-parse = { path = "../bald-input-parse" }
+tempfile.workspace = true
