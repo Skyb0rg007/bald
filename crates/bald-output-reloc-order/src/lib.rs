@@ -5,6 +5,8 @@ use bald_elf_types::{Arch, SHN_UNDEF, STT_GNU_IFUNC};
 pub fn sort(bytes: &mut [u8], arch: Arch, symbols: &[Sym], lld: bool, combine: bool) {
     let relative = bald_elf_arch_dynamic::r_relative(arch);
     let irelative = bald_elf_arch_dynamic::r_irelative(arch);
+    // Keep the architecture query outside the repeatedly evaluated sort key.
+    let auth_irelative = if arch.is_aarch64() { 1044 } else { irelative };
     let big = arch.big_endian();
     let key = |record: &[u8]| {
         let word = |at: usize, width: usize| {
@@ -22,7 +24,7 @@ pub fn sort(bytes: &mut [u8], arch: Arch, symbols: &[Sym], lld: bool, combine: b
         } else {
             (info >> 32, info as u32)
         };
-        let category = if kind == irelative || arch.is_aarch64() && kind == 1044 {
+        let category = if kind == irelative || kind == auth_irelative {
             3
         } else if !lld
             && symbols
