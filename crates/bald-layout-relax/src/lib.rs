@@ -659,7 +659,13 @@ impl Section<'_, '_, '_> {
         let gp = self.gp;
         let mut pairs = None;
         let mut sorted = Vec::new();
-        let relas = &relas.in_offset_order(&mut sorted);
+        let relas = &if obj.section_features.relocations_are_ordered()
+            && obj.sections[self.shndx].sh_flags & SHF_ALLOC != 0
+        {
+            *relas
+        } else {
+            relas.in_offset_order(&mut sorted)
+        };
         let mut dels: Vec<(u32, u32)> = Vec::new();
         // Low parts whose base register relaxation changed, with the
         // register: gp (x3) or tp (x4).

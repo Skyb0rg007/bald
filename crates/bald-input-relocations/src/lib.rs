@@ -19,6 +19,7 @@ pub struct Parsed<'link> {
     pub relas: RelaTables<'link>,
     pub alloc_rela_count: usize,
     pub lazy: &'link [LazyRelocations<'link>],
+    pub allocated_ordered: bool,
 }
 
 /// Each section's decoded relocations. Most sections have none (the RELA
@@ -111,6 +112,14 @@ pub fn parse<'link>(
     let mut alloc_rela_count = 0usize;
     let mut lazy: Vec<LazyRelocations<'link>> = Vec::new();
     let nsyms = symbol_count as u32;
+    // The normalized ELF header is little-endian. Only these relaxers need
+    // ordered records, so other targets retain the vectorized maxima pass.
+    let mut allocated_ordered = data.get(18..20).is_some_and(|machine| {
+        matches!(
+            u16::from_le_bytes([machine[0], machine[1]]),
+            bald_elf_types::EM_RISCV | bald_elf_types::EM_LOONGARCH
+        )
+    });
     if relocation_tables != 0 {
         for shdr in sections {
             if !is_relocation_table(shdr.sh_type) {
@@ -207,10 +216,25 @@ pub fn parse<'link>(
                 // A branch-free pass of maxima vectorizes; only a failure
                 // searches for the culprit.
                 let size = target_header.sh_size;
-                let (max_symbol, max_offset) =
+                let (max_symbol, max_offset) = if allocated_ordered {
+                    let (symbol, offset, _, ordered) = secrelas.iter().fold(
+                        (0, 0, 0, true),
+                        |(symbol, offset, previous, ordered), r| {
+                            (
+                                r.sym().max(symbol),
+                                offset.max(r.r_offset),
+                                r.r_offset,
+                                ordered & (previous <= r.r_offset),
+                            )
+                        },
+                    );
+                    allocated_ordered = ordered;
+                    (symbol, offset)
+                } else {
                     secrelas.iter().fold((0, 0), |(symbol, offset), r| {
                         (r.sym().max(symbol), offset.max(r.r_offset))
-                    });
+                    })
+                };
                 if ((!symbols_checked && max_symbol >= nsyms) || max_offset > size)
                     && let Some(bad) = secrelas
                         .iter()
@@ -245,5 +269,6 @@ pub fn parse<'link>(
         relas: RelaTables { slots, tables },
         alloc_rela_count,
         lazy,
+        allocated_ordered,
     })
 }

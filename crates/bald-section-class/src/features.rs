@@ -20,6 +20,7 @@ const STACK_EXEC: u16 = 1 << 9;
 /// reads; a link with none anywhere skips the pass.
 const CG_PROFILE: u16 = 1 << 10;
 const LIBC_ATEXIT: u16 = 1 << 11;
+const ORDERED_RELOCATIONS: u16 = 1 << 12;
 
 /// Parse-local facts. Only completion publishes them into SectionFeatures.
 #[derive(Clone, Copy, Default)]
@@ -56,6 +57,17 @@ fn name_group(name: &[u8]) -> u8 {
 pub struct SectionFeatures(u16);
 
 impl SectionFeatures {
+    /// Published only after the input reader's allocated-table validation.
+    #[inline]
+    pub fn note_ordered_relocations(&mut self, ordered: bool) {
+        self.0 |= u16::from(ordered) << 12;
+    }
+
+    #[inline]
+    pub fn relocations_are_ordered(self) -> bool {
+        self.0 & ORDERED_RELOCATIONS != 0
+    }
+
     /// `tail` starts at sh_name and includes the remaining string table.
     #[inline]
     pub fn observe(&mut self, header: &Shdr, tail: &[u8]) {
