@@ -142,6 +142,7 @@ pub struct VersionScript {
     exact_cpp_local: FxHashMap<Vec<u8>, usize>,
     exact_global_max: usize,
     exact_local_max: usize,
+    has_exact: bool,
     has_cpp: bool,
     needs_locale: bool,
     /// `--default-symver`'s node: the version of globals no node matches.
@@ -365,6 +366,10 @@ impl VersionScript {
             nodes,
             exact_global_max: exact_global.keys().map(Vec::len).max().unwrap_or(0),
             exact_local_max: exact_local.keys().map(Vec::len).max().unwrap_or(0),
+            has_exact: !(exact_global.is_empty()
+                && exact_local.is_empty()
+                && exact_cpp_global.is_empty()
+                && exact_cpp_local.is_empty()),
             exact_global,
             exact_local,
             exact_cpp_global,
@@ -468,36 +473,39 @@ impl VersionScript {
     }
     fn classify_with(&self, name: &[u8], accelerate: bool) -> Option<ExportVersion> {
         let demangled = self.demangle(name);
-        let raw_global = (name.len() <= self.exact_global_max)
-            .then(|| self.exact_global.get(name))
+        // Wildcard-only scripts need none of the exact precedence work.
+        if self.has_exact {
+            let raw_global = (name.len() <= self.exact_global_max)
+                .then(|| self.exact_global.get(name))
+                .flatten()
+                .copied();
+            let raw_local = self.exact_local_node(name);
+            let cpp_global = demangled
+                .as_deref()
+                .and_then(|name| self.exact_cpp_global.get(name))
+                .copied();
+            let cpp_local = demangled
+                .as_deref()
+                .and_then(|name| self.exact_cpp_local.get(name))
+                .copied();
+            if self.lld
+                && self.nodes.first().is_some_and(|node| node.name.is_none())
+                && (raw_local.is_some() || cpp_local.is_some())
+            {
+                return None;
+            }
+            if let Some((node, local)) = [
+                raw_global.map(|node| (node, false)),
+                raw_local.map(|node| (node, true)),
+                cpp_global.map(|node| (node, false)),
+                cpp_local.map(|node| (node, true)),
+            ]
+            .into_iter()
             .flatten()
-            .copied();
-        let raw_local = self.exact_local_node(name);
-        let cpp_global = demangled
-            .as_deref()
-            .and_then(|name| self.exact_cpp_global.get(name))
-            .copied();
-        let cpp_local = demangled
-            .as_deref()
-            .and_then(|name| self.exact_cpp_local.get(name))
-            .copied();
-        if self.lld
-            && self.nodes.first().is_some_and(|node| node.name.is_none())
-            && (raw_local.is_some() || cpp_local.is_some())
-        {
-            return None;
-        }
-        if let Some((node, local)) = [
-            raw_global.map(|node| (node, false)),
-            raw_local.map(|node| (node, true)),
-            cpp_global.map(|node| (node, false)),
-            cpp_local.map(|node| (node, true)),
-        ]
-        .into_iter()
-        .flatten()
-        .min()
-        {
-            return (!local).then_some(ExportVersion::Node(node));
+            .min()
+            {
+                return (!local).then_some(ExportVersion::Node(node));
+            }
         }
         if let Some(at) = bald_byte_search::find(b'@', name) {
             let version = name[at + 1..].strip_prefix(b"@");
