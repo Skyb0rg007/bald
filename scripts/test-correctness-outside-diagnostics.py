@@ -1,7 +1,6 @@
 #!/usr/bin/env python3
 """F1042/F1043: real frontend banners and GNU linker-warning contracts."""
 from pathlib import Path
-import os
 import subprocess
 import sys
 import unittest
@@ -126,6 +125,21 @@ class Diagnostics(Audit):
         self.assertIn(replacement.decode(), stderr)
         self.assertNotIn(MESSAGE.decode(), stderr)
         self.compare('bald', [user, lib], ['--fatal-warnings'], success=False)
+
+    def test_F1043_glibc_mktemp_warning_and_fatal_policy(self):
+        source = self.root / 'mktemp.c'
+        source.write_text('#include <stdlib.h>\nint main(void){char s[]="/tmp/bald-XXXXXX";return mktemp(s)[0]?0:1;}\n')
+        (self.root / 'ld').symlink_to(self.binary)
+        for candidate in [False, True]:
+            for fatal in [False, True]:
+                image = self.root / ('glibc-' + str(candidate) + str(fatal))
+                result = self.tool(['gcc', *(['-B' + str(self.root)] if candidate else []),
+                                    source, *(['-Wl,--fatal-warnings'] if fatal else []), '-o', image])
+                self.assertEqual(result.returncode == 0, not fatal, result.stderr)
+                self.assertIn(b'mktemp', result.stderr)
+                self.assertIn(b'dangerous', result.stderr)
+                if not fatal:
+                    self.assertEqual(self.tool([image]).returncode, 0)
 
     def test_F1043_native_DSO_consumer_still_executes(self):
         lib = self.library(self.provider())
