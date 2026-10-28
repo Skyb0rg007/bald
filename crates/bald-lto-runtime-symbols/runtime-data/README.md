@@ -1,0 +1,24 @@
+Runtime libcall membership is stored as packed text. Each `membership.txt` row
+has a symbol name and a hexadecimal bitset; bit N selects profile line N in
+`profiles.txt`. Zero masks deliberately exclude target-specific compiler names.
+No per-symbol pointers or dynamic relocations are required by this data.
+
+The candidate names were expanded with llvm-tblgen from LLVM 22's
+[RuntimeLibcalls.td](https://github.com/llvm/llvm-project/blob/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/include/llvm/IR/RuntimeLibcalls.td)
+and RuntimeLibcallsImpl.td. The names are LLVM ABI identifiers; LLVM source is
+under Apache-2.0 WITH LLVM-exception. Actual membership was measured with the
+repository's pinned LLD 23.1.1: one lazy bitcode input per candidate, no references,
+then `--trace --lto-emit-llvm --lto-O0 -r`. Only selected lazy inputs enter the set.
+LLVM <=21's two ARM half-conversion ABI names are added only to ARM profiles.
+32-bit RISC-V/Fuchsia is omitted because the reference rejects that combination.
+
+Regenerate, with an LLVM C library installed for this development step:
+
+```
+python3 scripts/generate-lto-runtime-membership.py --libllvm /usr/lib/llvm-18/lib/libLLVM.so.18.1
+```
+
+At link time, Bald uses the stable `lto_runtime_lib_symbols_list` only when that
+compiler library is already loaded. These profiles supply target exclusions and
+additions, and the fallback when no such library is present. Native links never
+read or query this data.

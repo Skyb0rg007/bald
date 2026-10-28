@@ -5921,6 +5921,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-lto-runtime-symbols"
+version = "1.0.0"
+dependencies = [
+ "rustc-hash",
+]
+
+[[package]]
 name = "bald-lto-symbols"
 version = "1.0.0"
 dependencies = [

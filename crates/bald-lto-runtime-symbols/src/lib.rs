@@ -1,0 +1,103 @@
+//! Packed target-specific LLVM runtime libcall membership, used only by LTO.
+use rustc_hash::FxHashSet;
+
+fn profile(triple: &[u8]) -> Option<usize> {
+    let triple = std::str::from_utf8(triple).ok()?;
+    let arch = triple.split('-').next()?;
+    let arch = match arch {
+        "amd64" => "x86_64",
+        "i486" | "i586" | "i686" => "i386",
+        "aarch64_be" => "aarch64",
+        "ppc" => "powerpc",
+        "ppc64" => "powerpc64",
+        "ppc64le" => "powerpc64le",
+        arch if arch.starts_with("arm") || arch.starts_with("thumb") => "armv7",
+        arch => arch,
+    };
+    let os = [
+        "linux", "freebsd", "openbsd", "netbsd", "solaris", "fuchsia",
+    ]
+    .into_iter()
+    .find(|os| triple.split('-').any(|part| part == *os))
+    .unwrap_or("none");
+    let env = if arch == "armv7" && (os == "linux" || os == "none") {
+        ["gnueabihf", "gnueabi", "eabihf", "eabi"]
+            .into_iter()
+            .find(|env| triple.ends_with(env))
+    } else {
+        None
+    };
+    let suffix = match (os, env) {
+        ("linux", Some(env)) | ("none", Some(env)) => format!("{os}-{env}"),
+        ("linux", _) if triple.contains("musl") => "linux-musl".into(),
+        ("linux" | "solaris", _) => format!("{os}-gnu"),
+        ("none", _) => "none-elf".into(),
+        _ => os.into(),
+    };
+    let key = format!("{arch}-unknown-{suffix}");
+    include_str!("../runtime-data/profiles.txt")
+        .lines()
+        .position(|profile| profile == key)
+}
+
+/// Correct an optional compiler list for the target ABI, or use pinned fallback data.
+pub fn runtime_names(triple: &[u8], compiler_names: Option<Vec<Vec<u8>>>) -> FxHashSet<Vec<u8>> {
+    let index = profile(triple);
+    let mut symbols: FxHashSet<Vec<u8>> = compiler_names.unwrap_or_default().into_iter().collect();
+    let no_api = symbols.is_empty();
+    // The stable C API before LLVM 22 lists target-independent default names.
+    // Apply pinned target exclusions/additions, retaining new compiler names.
+    for line in include_str!("../runtime-data/membership.txt").lines() {
+        let (name, bits) = line.split_once(' ').unwrap();
+        if let Some(index) = index {
+            let available = bits
+                .as_bytes()
+                .iter()
+                .rev()
+                .nth(index / 4)
+                .and_then(|byte| (*byte as char).to_digit(16))
+                .is_some_and(|bits| bits & (1 << (index % 4)) != 0);
+            if available {
+                symbols.insert(name.as_bytes().to_vec());
+            } else {
+                symbols.remove(name.as_bytes());
+            }
+        } else if no_api && matches!(name, "memcpy" | "memmove" | "memset" | "memcmp") {
+            symbols.insert(name.as_bytes().to_vec());
+        }
+    }
+    symbols
+}
+#[cfg(test)]
+mod tests {
+    use super::profile;
+    fn contains(triple: &[u8], name: &str) -> bool {
+        let index = profile(triple).unwrap();
+        let bits = include_str!("../runtime-data/membership.txt")
+            .lines()
+            .find_map(|line| {
+                let (candidate, bits) = line.split_once(' ')?;
+                (candidate == name).then_some(bits)
+            })
+            .unwrap();
+        bits.as_bytes()
+            .iter()
+            .rev()
+            .nth(index / 4)
+            .and_then(|byte| (*byte as char).to_digit(16))
+            .is_some_and(|bits| bits & (1 << (index % 4)) != 0)
+    }
+    #[test]
+    fn target_membership_keeps_abi_overrides_out_of_other_targets() {
+        assert!(contains(b"x86_64-pc-linux-gnu", "memset"));
+        assert!(contains(b"x86_64-pc-linux-gnu", "__udivti3"));
+        assert!(!contains(b"x86_64-pc-linux-gnu", "__aeabi_memset"));
+        assert!(!contains(b"x86_64-pc-linux-gnu", "__gnu_f2h_ieee"));
+        assert!(!contains(b"arm-unknown-linux-gnueabihf", "__aeabi_memset"));
+        assert!(contains(b"arm-unknown-linux-gnueabihf", "__aeabi_dadd"));
+        assert!(!contains(b"x86_64-pc-linux-gnu", "__aeabi_dadd"));
+        assert!(contains(b"arm-unknown-linux-gnueabihf", "__gnu_f2h_ieee"));
+        assert!(!contains(b"aarch64-linux-musl", "__addxf3"));
+        assert!(contains(b"x86_64-unknown-linux-gnu", "__addxf3"));
+    }
+}
