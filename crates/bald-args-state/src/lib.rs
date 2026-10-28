@@ -476,8 +476,7 @@ impl ParseState<'_> {
         self.optimization.branch_to_branch = (!lld).then_some(false);
     }
 
-    /// Reconcile options: LLD ignores -s/-S under -r and rejects -shared with -pie;
-    /// GNU strips partial links and keeps the last shared/PIE choice.
+    /// Reconcile personality-specific output-kind and partial-link options.
     pub fn finish_options(&mut self) -> Result<(), &'static str> {
         self.macho.finish_syslibroots();
         self.diagnostics
@@ -488,10 +487,11 @@ impl ParseState<'_> {
         }
         self.input.finish_default_dirlist();
         if self.common.relocatable {
-            self.diagnostics.gdb_index = false;
             if self.common.lld {
+                self.common.icf.check_partial(self.diagnostics.gdb_index)?;
                 (self.common.strip_all, self.common.strip_debug) = (false, false);
             }
+            self.diagnostics.gdb_index = false;
         }
         Ok(())
     }

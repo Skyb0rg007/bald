@@ -812,7 +812,7 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
                 &self.outsecs[section].name,
                 (address, size),
                 (
-                    !is_tbss(&self.outsecs[section]),
+                    script.lld || !is_tbss(&self.outsecs[section]),
                     overlay_group.is_some(),
                     script.lld,
                 ),

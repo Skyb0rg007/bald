@@ -1870,6 +1870,7 @@ dependencies = [
  "bald-elf-types",
  "bald-error",
  "bald-input-types",
+ "bald-layout-bin-names",
  "bald-layout-control",
  "bald-layout-dyn-common",
  "bald-layout-options",
