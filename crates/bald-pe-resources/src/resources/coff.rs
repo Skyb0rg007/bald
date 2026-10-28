@@ -178,6 +178,7 @@ pub(super) fn object<'a>(
     precompiled: Vec<(String, Vec<Resource<'a>>)>,
     machine: u16,
     timestamp: u32,
+    mingw: bool,
     duplicates: &mut Vec<String>,
 ) -> Option<Vec<u8>> {
     let mut sources = precompiled;
@@ -212,6 +213,13 @@ pub(super) fn object<'a>(
                     "duplicate resource: {key}, in {} and in {source}",
                     owners[&key],
                 ));
+            }
+        }
+    }
+    if mingw && let Some(names) = types.get_mut(&Name::Id(24)) {
+        for languages in names.values_mut() {
+            if languages.len() > 1 {
+                languages.remove(&0);
             }
         }
     }
@@ -381,7 +389,15 @@ mod tests {
     /// `super::object` for unnamed inputs, `None` on a duplicate resource.
     fn object(inputs: &[Vec<u8>], machine: u16, timestamp: u32) -> Option<Vec<u8>> {
         let mut duplicates = Vec::new();
-        let object = super::object(inputs, &[], Vec::new(), machine, timestamp, &mut duplicates);
+        let object = super::object(
+            inputs,
+            &[],
+            Vec::new(),
+            machine,
+            timestamp,
+            false,
+            &mut duplicates,
+        );
         object.filter(|_| duplicates.is_empty())
     }
 
@@ -408,7 +424,7 @@ mod tests {
             ("t.res".to_owned(), inputs()),
             ("u.res".to_owned(), inputs()),
         ];
-        super::object(&[], &[], sources, 0x8664, 0, &mut duplicates).unwrap();
+        super::object(&[], &[], sources, 0x8664, 0, false, &mut duplicates).unwrap();
         assert_eq!(
             duplicates,
             [

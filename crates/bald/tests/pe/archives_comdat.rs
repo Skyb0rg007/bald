@@ -3,9 +3,9 @@
 use bald_test_support_base::bald_executable;
 use bald_test_support_lld::{Flavor, reference_lld_path};
 use bald_test_support_pe::pe::{
-    P, assert_runs_42, assert_windows_exit, bald, contains_bytes, file_has_u64, has, header_field,
-    hex, lld_link, pe_command, pe_data_directory, pe_has_section, pe_section, pe_section_bytes,
-    read_u32, readobj, run, run_err, stderr, tools,
+    P, assert_runs_42, assert_windows_exit, bald, bald_as_lld_link, contains_bytes, file_has_u64,
+    has, header_field, hex, lld_link, pe_command, pe_data_directory, pe_has_section, pe_section,
+    pe_section_bytes, read_u32, readobj, run, run_err, stderr, tools,
 };
 use std::{
     path::{Path, PathBuf},
@@ -573,7 +573,12 @@ fn comdat_selection_constraints_match_lld() {
 
     for (name, first, second, should_succeed) in cases {
         let inputs = [&entry, &first, &second];
-        let bald = bald("entry", &t.path(&format!("{name}-bald.exe")))
+        let bald = bald_as_lld_link(t.dir.path())
+            .args(["/entry:entry", "/subsystem:console"])
+            .arg(format!(
+                "/out:{}",
+                t.path(&format!("{name}-bald.exe")).display()
+            ))
             .args(inputs)
             .output()
             .unwrap();
@@ -677,7 +682,11 @@ large_marker:
             [entry.as_path(), small.as_path(), large.as_path()],
         ),
     ] {
-        let bald = t.link_bald(&format!("{name}-bald.exe"), "entry", &inputs);
+        let bald = t.path(&format!("{name}-bald.exe"));
+        run(bald_as_lld_link(t.dir.path())
+            .args(["/entry:entry", "/subsystem:console"])
+            .arg(format!("/out:{}", bald.display()))
+            .args(inputs));
         let lld = t.link_lld(&format!("{name}-lld.exe"), "entry", &inputs);
         for image in [&bald, &lld] {
             let image = std::fs::read(image).unwrap();

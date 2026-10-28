@@ -43,6 +43,14 @@ pub fn merge_sources_timed(
     output_dir: Option<&Path>,
     phase: &mut dyn FnMut(&str),
 ) -> Result<Merged> {
+    merge_sources_with_servers_timed(modules, output_dir, &[], phase)
+}
+pub fn merge_sources_with_servers_timed(
+    modules: &[bald_pdb_model::TypeSource<'_>],
+    output_dir: Option<&Path>,
+    inputs: &[([u8; 16], PathBuf)],
+    phase: &mut dyn FnMut(&str),
+) -> Result<Merged> {
     if !modules.iter().any(|m| precomp::uses(m.types))
         && (cfg!(test)
             || (rayon::current_num_threads() > 1
@@ -51,11 +59,11 @@ pub fn merge_sources_timed(
                     .map(|module| module.types.len())
                     .fold(0usize, usize::saturating_add)
                     >= 32 * 1024 * 1024))
-        && let Some(merged) = parallel::merge(modules, output_dir, phase)?
+        && let Some(merged) = parallel::merge_with_servers(modules, output_dir, inputs, phase)?
     {
         #[cfg(test)]
         {
-            let scalar = merge_sequential(modules, output_dir)?;
+            let scalar = merge_sequential(modules, output_dir, inputs)?;
             assert_eq!(merged.types.bytes, scalar.types.bytes);
             assert_eq!(merged.ids.bytes, scalar.ids.bytes);
             for (parallel, scalar) in merged.maps.iter().zip(&scalar.maps) {
@@ -65,12 +73,13 @@ pub fn merge_sources_timed(
         }
         return Ok(merged);
     }
-    merge_sequential(modules, output_dir)
+    merge_sequential(modules, output_dir, inputs)
 }
 
 fn merge_sequential(
     modules: &[bald_pdb_model::TypeSource<'_>],
     output_dir: Option<&Path>,
+    inputs: &[([u8; 16], PathBuf)],
 ) -> Result<Merged> {
     let mut tpi = Table::default();
     let mut ipi = Table::default();
@@ -92,7 +101,7 @@ fn merge_sequential(
             );
             if let Some(dependency) = Dependency::parse(module.types)? {
                 let map = (|| -> Result<Map> {
-                    let path = dependency.resolve(module.name, output_dir)?;
+                    let path = dependency.resolve_with_inputs(module.name, output_dir, inputs)?;
                     if let Some((guid, age, map)) = servers.get(&path) {
                         dependency.validate(*guid, *age)?;
                         return Ok(map.clone());

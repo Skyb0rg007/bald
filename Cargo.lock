@@ -9389,8 +9389,17 @@ dependencies = [
  "anyhow",
  "bald-args-spelling",
  "bald-error",
+ "bald-pe-definition-types",
  "bald-pe-export-request",
  "bald-pe-write-types",
+ "bstr",
+]
+
+[[package]]
+name = "bald-pe-definition-types"
+version = "1.0.0"
+dependencies = [
+ "bald-pe-export-request",
  "bstr",
 ]
 
@@ -9416,7 +9425,7 @@ dependencies = [
  "bald-byte-search",
  "bald-coff-archive",
  "bald-error",
- "bald-pe-definition",
+ "bald-pe-definition-types",
  "bald-pe-implib",
  "bald-pe-write-types",
  "bstr",
@@ -9432,6 +9441,7 @@ dependencies = [
  "bald-input-cache-state",
  "bald-input-load",
  "bald-output-io",
+ "bald-pe-driver-entry",
  "bald-pe-driver-finish",
  "bald-pe-driver-load",
  "bald-pe-driver-relink",
@@ -9453,6 +9463,26 @@ dependencies = [
  "bald-coff",
  "bald-input-file-name",
  "bald-pe-gnu-directives",
+]
+
+[[package]]
+name = "bald-pe-driver-entry"
+version = "1.0.0"
+dependencies = [
+ "anyhow",
+ "bald-args-common",
+ "bald-coff-types",
+ "bald-input-load",
+ "bald-output-io",
+ "bald-pe-auto-export",
+ "bald-pe-definition",
+ "bald-pe-driver-types",
+ "bald-pe-export-request",
+ "bald-pe-extract-types",
+ "bald-pe-implib",
+ "bald-pe-write-exports",
+ "bald-pe-write-plan",
+ "bald-pe-write-types",
 ]
 
 [[package]]
@@ -9528,11 +9558,14 @@ dependencies = [
  "bald-input-probe",
  "bald-input-storage",
  "bald-llvm-lto",
+ "bald-pdb-type-server",
  "bald-pe-auto-export",
  "bald-pe-command-symbols",
  "bald-pe-definition",
+ "bald-pe-definition-types",
  "bald-pe-dll-import",
  "bald-pe-driver-directives",
+ "bald-pe-driver-entry",
  "bald-pe-driver-extract",
  "bald-pe-driver-lto",
  "bald-pe-driver-paths",
@@ -9671,7 +9704,7 @@ dependencies = [
  "bald-coff",
  "bald-coff-archive",
  "bald-output-io",
- "bald-pe-definition",
+ "bald-pe-definition-types",
  "bald-pe-driver-directives",
  "bald-pe-export-request",
  "bald-pe-write-plan",
@@ -9793,6 +9826,7 @@ dependencies = [
  "bald-args-spelling",
  "bald-coff",
  "bald-pe-definition",
+ "bald-pe-definition-types",
  "bald-pe-export-request",
  "memchr",
 ]
@@ -11457,6 +11491,7 @@ dependencies = [
  "bald-coff",
  "bald-coff-archive",
  "bald-coff-types",
+ "bald-pe-export-request",
  "bald-pe-import",
  "bald-pe-names",
  "bald-pe-section-plan",
@@ -12473,6 +12508,7 @@ version = "1.0.0"
 dependencies = [
  "anyhow",
  "bald-native-argv",
+ "libc",
 ]
 
 [[package]]

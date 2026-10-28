@@ -1,5 +1,6 @@
 //! Shared PE writer output records.
 mod native;
+pub mod pdb;
 
 use bstr::{BStr, BString, ByteSlice};
 bald_id::define_u32_id! {

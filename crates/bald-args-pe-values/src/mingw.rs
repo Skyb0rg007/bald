@@ -107,7 +107,7 @@ pub fn subsystem(text: &str, lld: bool) -> Result<(String, Option<u16>, Option<u
     Ok((canonical, Some(major), minor, !rest.is_empty()))
 }
 
-/// Apply MinGW subsystem policy without carrying omitted LLD fields forward.
+/// Apply MinGW subsystem policy, retaining versions when none is specified.
 pub fn set_subsystem(
     diagnostics: &bald_args_diagnostics::Diagnostics,
     pe: &mut bald_args_pe::PeArgs,
@@ -119,9 +119,6 @@ pub fn set_subsystem(
         diagnostics.warn(format_args!("bad version number in -subsystem option"));
     }
     pe.subsystem = Some(name);
-    if lld {
-        pe.subsystem_version = (6, 0);
-    }
     if let Some(major) = major {
         pe.subsystem_version.0 = major;
         pe.gnu_explicit |= bald_args_pe::explicit::SUBSYSTEM_MAJOR;

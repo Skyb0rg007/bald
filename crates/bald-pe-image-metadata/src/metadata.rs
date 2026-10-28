@@ -459,6 +459,7 @@ pub fn pdb(
             .flatten(),
         page_size: options.pdb_page_size,
         type_server_dir: options.type_server_dir.as_deref(),
+        type_server_inputs: &options.type_server_inputs,
         injected_sources: &options.natvis,
         named_streams: &options.pdb_streams,
         linker: options

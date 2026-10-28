@@ -72,13 +72,14 @@ fn run(
     }
     let timing_start = std::time::Instant::now();
     bald_bumpalloc::configure_one_shot_process();
-    // The expanded command line is both parsed and hashed (keying the
-    // null-link fast path).
-    let arguments = bald_response::Arguments::load()?;
+    // Prefix modes observe raw argv before response expansion. Ordinary links
+    // reuse the one argv buffer rather than allocating a second ArgsOs copy.
+    let arguments = bald_response::Arguments::load_with_prefix(|first| {
+        bald_run_wrapper::exec_if_requested(first)
+            .map_err(|error| bald_error::categorize(ErrorKind::Environment, error))?;
+        Ok(())
+    })?;
     let argv: Vec<&str> = arguments.iter().collect();
-    // Arguments leaves a raw -run command untouched, before response expansion.
-    bald_run_wrapper::exec_if_requested(argv.first().copied())
-        .map_err(|error| CliFailure::categorized(ErrorKind::Environment, error, 1))?;
     if let Some(result) = bald_lto_index::maybe_run_worker(&argv) {
         if let Err(error) = result {
             eprintln!("bald: ThinLTO index backend: {error:#}");

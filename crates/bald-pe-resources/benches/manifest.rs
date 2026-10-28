@@ -74,7 +74,7 @@ fn main() {
                 black_box(&mut objects),
                 black_box(&opts),
                 0x8664,
-                false,
+                (false, false),
                 CacheRecorder::default(),
                 &mut warnings,
             )
