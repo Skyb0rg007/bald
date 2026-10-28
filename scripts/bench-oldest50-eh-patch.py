@@ -86,7 +86,8 @@ def main():
     report = {'binaries': {arm: {'path': str(binary), 'sha256': digest(binary)} for arm, binary in arms.items()},
               'cpu': args.cpu, 'samples': args.samples, 'fdes': args.fdes,
               'inputs': {str(path.name): digest(path) for path in root.glob('*.o')},
-              'schedule': [], 'rows': rows, 'metric': 'instructions:u', 'limit': 1.01}
+              'schedule': [], 'rows': rows, 'metric': 'instructions:u', 'limit': 1.01,
+              'priming': 'Each measured edit starts from a fresh full link of the opposite CFI variant; priming is outside perf. This avoids inherited finite re-place append capacity.'}
     for arm, binary in arms.items():
         folder = root/arm
         folder.mkdir(exist_ok=True)
@@ -101,6 +102,16 @@ def main():
         report['schedule'].append({'sample': sample - args.warmups, 'value': value, 'order': order})
         for arm in order:
             folder = root/arm
+            # Re-place appends moved EH records to finite capacity. Measure
+            # one valid edit from identical fresh state, never its fallback.
+            for saved in folder.glob('cache*'):
+                saved.unlink()
+            (folder/'out').unlink(missing_ok=True)
+            (folder/'edit.o').write_bytes(variants[8 if value == 16 else 16])
+            primed = checked(commands[arm], environments[arm])
+            prime_stderr = primed.stderr.decode(errors='replace')
+            if 'replace-write:' in prime_stderr or 'null-link:' in prime_stderr:
+                raise RuntimeError('priming did not perform a fresh full link')
             (folder/'edit.o').write_bytes(variants[value])
             counter = folder/'perf.csv'
             command = ['perf', 'stat', '-x,', '-e', 'instructions:u', '-o', counter, '--', *commands[arm]]
@@ -115,7 +126,7 @@ def main():
                 raise RuntimeError('missing instruction counter')
             if sample >= args.warmups:
                 rows[arm].append({'instructions': int(counts[0]), 'wall_ms': wall, 'stderr': stderr,
-                                  'output_sha256': digest(folder/'out')})
+                                  'output_sha256': digest(folder/'out'), 'priming_stderr': prime_stderr})
     proof = {}
     for arm in arms:
         folder = root/arm
