@@ -24,3 +24,38 @@ pub fn message(message: String) -> Error {
 pub fn missing(message: &'static str) -> Error {
     None::<()>.context(message).unwrap_err()
 }
+
+/// Preserve `Option::with_context` with an owned formatted diagnostic.
+#[cold]
+#[inline(never)]
+pub fn missing_message(message: String) -> Error {
+    None::<()>.context(message).unwrap_err()
+}
+
+/// Preserve the typed source and literal context of an integer conversion.
+#[cold]
+#[inline(never)]
+pub fn integer_context(source: std::num::TryFromIntError, message: &'static str) -> Error {
+    Err::<(), _>(source).context(message).unwrap_err()
+}
+
+/// Preserve the typed source and formatted context of an integer conversion.
+#[cold]
+#[inline(never)]
+pub fn integer_context_message(source: std::num::TryFromIntError, message: String) -> Error {
+    Err::<(), _>(source).context(message).unwrap_err()
+}
+
+/// Preserve an I/O failure's typed source and formatted operation context.
+#[cold]
+#[inline(never)]
+pub fn io_context_message(source: std::io::Error, message: String) -> Error {
+    Err::<(), _>(source).context(message).unwrap_err()
+}
+
+/// Preserve a typed subsystem failure, its category and formatted context.
+#[cold]
+#[inline(never)]
+pub fn boundary_context_message(source: crate::Error, message: String) -> Error {
+    Err::<(), _>(source).context(message).unwrap_err()
+}

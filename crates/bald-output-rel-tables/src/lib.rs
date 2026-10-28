@@ -1,5 +1,5 @@
 //! Partial-link table representation, including LLVM's target-independent REL pairs.
-use anyhow::{Context, Result, bail};
+use anyhow::Result;
 use bald_elf_abi::{Rela, put_reloc32};
 use bald_elf_types::SHT_LLVM_CALL_GRAPH_PROFILE;
 use bald_layout_merge_types::OutputSection;
@@ -48,7 +48,12 @@ pub fn write_relocations(
 }
 
 fn name_offset(table: &[u8], what: &str) -> Result<u32> {
-    u32::try_from(table.len()).with_context(|| format!("{what} offset exceeds u32"))
+    u32::try_from(table.len()).map_err(|error| {
+        bald_error::implementation::integer_context_message(
+            error,
+            format!("{what} offset exceeds u32"),
+        )
+    })
 }
 pub struct SectionNames {
     pub table: Vec<u8>,
@@ -68,11 +73,11 @@ pub fn build_section_names(
     needs_extended_indices: bool,
 ) -> Result<SectionNames> {
     if relocations.len() != outsecs.len() {
-        bail!(
+        return Err(bald_error::implementation::message(format!(
             "relocatable section-name plan has {} sections but {} relocation lists",
             outsecs.len(),
             relocations.len()
-        );
+        )));
     }
     let mut table = vec![0];
     let mut contents = Vec::with_capacity(outsecs.len());

@@ -1,5 +1,5 @@
 //! Cold classification and final evaluation shared by authenticated data writers.
-use anyhow::{Context, Result};
+use anyhow::Result;
 use bald_aarch64_pauth::{R_AARCH64_AUTH_ABS64, R_AARCH64_AUTH_IRELATIVE, R_AARCH64_AUTH_RELATIVE};
 use bald_elf_abi::Rela;
 use bald_elf_types::{STT_GNU_IFUNC, STT_SECTION};
@@ -197,8 +197,12 @@ impl View<'_, '_> {
             .deletions
             .remap(InputSectionId::new(file, site.section()), rela.r_offset);
         let offset = legacy::offset(obj, section, &output.name, offset)?;
-        let input_offset = usize::try_from(rela.r_offset)
-            .context("authenticated data offset exceeds host address space")?;
+        let input_offset = usize::try_from(rela.r_offset).map_err(|error| {
+            bald_error::implementation::integer_context(
+                error,
+                "authenticated data offset exceeds host address space",
+            )
+        })?;
         let input_end = input_offset.checked_add(8).ok_or_else(|| {
             bald_error::implementation::missing("authenticated data offset overflows")
         })?;

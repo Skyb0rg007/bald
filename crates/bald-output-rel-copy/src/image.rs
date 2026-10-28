@@ -1,5 +1,5 @@
 //! Sparse writes into an output owned by the current transaction.
-use anyhow::{Context, Result};
+use anyhow::Result;
 use memmap2::MmapMut;
 use std::ops::{Deref, DerefMut, Range};
 
@@ -71,15 +71,16 @@ impl Image {
         if !self.sparse {
             return Ok(());
         }
-        self.map
-            .get(bounds.clone())
-            .context("partial output gap bounds exceed image")?;
+        self.map.get(bounds.clone()).ok_or_else(|| {
+            bald_error::implementation::missing("partial output gap bounds exceed image")
+        })?;
         let mut previous = bounds.start;
         for span in spans.clone() {
-            anyhow::ensure!(
-                span.start >= previous && span.end >= span.start && span.end <= bounds.end,
-                "partial output occupied span exceeds its bounds or is unsorted"
-            );
+            if span.start < previous || span.end < span.start || span.end > bounds.end {
+                return Err(bald_error::implementation::literal(
+                    "partial output occupied span exceeds its bounds or is unsorted",
+                ));
+            }
             previous = span.start;
         }
         let mut at = bounds.start;

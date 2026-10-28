@@ -2,7 +2,7 @@
 pub mod bounds;
 pub mod image;
 pub mod tombstones;
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result};
 use bald_elf_types::{Arch, SHF_EXECINSTR};
 use bald_input_types::{FileRef, InputSectionId, SectionId};
 use bald_layout_bin_types::Bin;
@@ -27,11 +27,11 @@ pub fn copy(
     let mut code: Vec<(usize, u64, u64)> = Vec::new();
     let mut contents = Vec::new();
     for (file_index, object) in files.iter().enumerate() {
-        let placements = bin.placements.get(file_index).with_context(|| {
-            format!(
+        let placements = bin.placements.get(file_index).ok_or_else(|| {
+            bald_error::implementation::missing_message(format!(
                 "{}: relocatable output is missing placement state",
                 object.name
-            )
+            ))
         })?;
         let record = cache.is_some() && object.cache_record.is_some();
         let mut jobs = Vec::with_capacity(if record { placements.len() } else { 0 });
@@ -40,11 +40,11 @@ pub fn copy(
                 continue;
             }
             let output_index = placement.out_sec.output_index();
-            let output_section = outsecs.get(output_index).with_context(|| {
-                format!(
+            let output_section = outsecs.get(output_index).ok_or_else(|| {
+                bald_error::implementation::missing_message(format!(
                     "{}: input section {section_index} references missing output section {output_index}",
                     object.name
-                )
+                ))
             })?;
             if output_section.is_nobits() || output_section.ignores_input_contents() {
                 continue;
@@ -55,21 +55,28 @@ pub fn copy(
                 InputSectionId::from_usize_unchecked(file_index, section_index),
                 deletions,
             )?;
-            let section_offset = *offsets.get(output_index).with_context(|| {
-                format!("relocatable layout is missing output section {output_index}")
+            let section_offset = *offsets.get(output_index).ok_or_else(|| {
+                bald_error::implementation::missing_message(format!(
+                    "relocatable layout is missing output section {output_index}"
+                ))
             })?;
             let content_end = add(
                 placement.offset,
-                u64::try_from(bytes.len()).context("input section size exceeds u64")?,
+                u64::try_from(bytes.len()).map_err(|error| {
+                    bald_error::implementation::integer_context(
+                        error,
+                        "input section size exceeds u64",
+                    )
+                })?,
                 "input-section placement",
             )?;
             if content_end > output_section.size {
-                bail!(
+                return Err(bald_error::implementation::message(format!(
                     "{}: input section {section_index} ends at {content_end:#x}, past output section {} size {:#x}",
                     object.name,
                     String::from_utf8_lossy(&output_section.name),
                     output_section.size
-                );
+                )));
             }
             let destination_offset = add(
                 section_offset,

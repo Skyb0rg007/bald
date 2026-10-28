@@ -61,3 +61,72 @@ fn attaching_context_keeps_the_original_root_error_and_boundary_category() {
         bald_error::ErrorKind::Environment
     );
 }
+
+#[test]
+fn shared_integer_contexts_preserve_typed_sources_and_context_chains() {
+    let source = u32::try_from(u64::MAX).unwrap_err();
+    let expected = Err::<(), _>(source)
+        .context("offset exceeds u32")
+        .unwrap_err();
+    let actual = implementation::integer_context(source, "offset exceeds u32");
+    same_display_and_chain(&actual, &expected);
+    assert!(actual.downcast_ref::<std::num::TryFromIntError>().is_some());
+    assert_eq!(actual.downcast_ref::<&str>(), Some(&"offset exceeds u32"));
+    let message = "symbol offset exceeds u32".to_owned();
+    let expected = Err::<(), _>(source).context(message.clone()).unwrap_err();
+    let actual = implementation::integer_context_message(source, message.clone());
+    same_display_and_chain(&actual, &expected);
+    assert!(actual.downcast_ref::<std::num::TryFromIntError>().is_some());
+    assert_eq!(actual.downcast_ref::<String>(), Some(&message));
+    assert_eq!(actual.chain().count(), 2);
+}
+
+#[test]
+fn shared_owned_option_context_preserves_display_payload_and_root() {
+    let message = "output extent 17 exceeds image".to_owned();
+    let expected = None::<()>.context(message.clone()).unwrap_err();
+    let actual = implementation::missing_message(message.clone());
+    same_display_and_chain(&actual, &expected);
+    assert_eq!(actual.downcast_ref::<String>(), Some(&message));
+    assert_eq!(actual.chain().count(), 1);
+}
+
+#[test]
+fn shared_io_context_preserves_os_error_and_formatted_chain() {
+    let message = "cannot read linker script script.ld".to_owned();
+    let expected = Err::<(), _>(std::io::Error::from_raw_os_error(2))
+        .context(message.clone())
+        .unwrap_err();
+    let actual =
+        implementation::io_context_message(std::io::Error::from_raw_os_error(2), message.clone());
+    same_display_and_chain(&actual, &expected);
+    assert_eq!(
+        actual
+            .downcast_ref::<std::io::Error>()
+            .unwrap()
+            .raw_os_error(),
+        Some(2)
+    );
+    assert_eq!(actual.downcast_ref::<String>(), Some(&message));
+}
+
+#[test]
+fn shared_boundary_context_preserves_category_and_typed_source() {
+    let message = "failed to parse linker script script.ld".to_owned();
+    let make_source =
+        || bald_error::message(bald_error::ErrorKind::InvalidInvocation, "unexpected token");
+    let expected = Err::<(), _>(make_source())
+        .context(message.clone())
+        .unwrap_err();
+    let actual = implementation::boundary_context_message(make_source(), message.clone());
+    same_display_and_chain(&actual, &expected);
+    assert_eq!(
+        actual.downcast_ref::<bald_error::Error>().unwrap().kind(),
+        bald_error::ErrorKind::InvalidInvocation
+    );
+    assert_eq!(actual.downcast_ref::<String>(), Some(&message));
+    assert_eq!(
+        bald_error::categorize(bald_error::ErrorKind::Environment, actual).kind(),
+        bald_error::ErrorKind::InvalidInvocation
+    );
+}
