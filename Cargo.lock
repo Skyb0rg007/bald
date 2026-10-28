@@ -8438,6 +8438,7 @@ dependencies = [
  "bald-output-apply-aarch64",
  "bald-output-apply-aarch64-site",
  "bald-output-apply-arm",
+ "bald-output-apply-errors",
  "bald-output-apply-i386",
  "bald-output-apply-loongarch64",
  "bald-output-apply-m68k",
@@ -8570,6 +8571,16 @@ dependencies = [
  "bald-resolve-types",
  "memmap2",
  "tempfile",
+]
+
+[[package]]
+name = "bald-output-apply-errors"
+version = "1.0.0"
+dependencies = [
+ "anyhow",
+ "bald-elf-reloc-names",
+ "bald-elf-types",
+ "bald-input-types",
 ]
 
 [[package]]

@@ -8,6 +8,7 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-output-apply-errors = { path = "../bald-output-apply-errors" }
 bald-elf-error-policy = { path = "../bald-elf-error-policy" }
 bald-output-debug-relocs = { path = "../bald-output-debug-relocs" }
 bald-got-types = { path = "../bald-got-types" }

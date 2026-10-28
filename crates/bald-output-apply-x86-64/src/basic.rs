@@ -2,7 +2,6 @@ use crate::{ApplyInput, preemptible_plt_target};
 use anyhow::Result;
 use bald_input_types::{InputSymbolId, SymbolId};
 use bald_output_apply_util::{check_i32, pc32_value, write32_at_off, write64_at_off};
-use bald_output_apply_x86_64_errors::range_error;
 #[derive(Clone, Copy)]
 pub(crate) enum Kind {
     Absolute64,
@@ -18,7 +17,11 @@ pub(crate) enum Kind {
     Size64,
 }
 #[inline(always)]
-pub(crate) fn apply(dst: &mut [u8], input: ApplyInput<'_, '_>, kind: Kind) -> Result<()> {
+pub(crate) fn apply<const INSPECT: bool>(
+    dst: &mut [u8],
+    input: ApplyInput<'_, '_>,
+    kind: Kind,
+) -> Result<bool> {
     let ApplyInput {
         job,
         obj,
@@ -46,14 +49,14 @@ pub(crate) fn apply(dst: &mut [u8], input: ApplyInput<'_, '_>, kind: Kind) -> Re
                 s.wrapping_add(a)
             };
             if v as u64 > u32::MAX as u64 {
-                range_error(layout, obj, rtype, sym_idx, "out of range for R_X86_64_32")?;
+                input.range_error::<INSPECT>("out of range for R_X86_64_32")?;
             }
             unsafe { write32_at_off(dst, off, v as u32) };
         }
         Kind::Signed32 => {
             let v = s.wrapping_add(a);
             if check_i32(v).is_err() {
-                range_error(layout, obj, rtype, sym_idx, "out of range for R_X86_64_32S")?;
+                input.range_error::<INSPECT>("out of range for R_X86_64_32S")?;
             }
             unsafe { write32_at_off(dst, off, v as u32) };
         }
@@ -64,7 +67,7 @@ pub(crate) fn apply(dst: &mut [u8], input: ApplyInput<'_, '_>, kind: Kind) -> Re
                 && layout.symbolic_rela_word(obj, resolution, job, sym_idx)
             {
                 unsafe { write32_at_off(dst, off, 0) };
-                return Ok(());
+                return Ok(false);
             }
             let s = if s == 0 && rtype == bald_elf_types::R_X86_64_PLT32 {
                 bald_output_apply_routing::plt_address(obj, resolution, layout, job, sym_idx)
@@ -96,14 +99,14 @@ pub(crate) fn apply(dst: &mut [u8], input: ApplyInput<'_, '_>, kind: Kind) -> Re
                     let redirected = (destination as i64).wrapping_sub(4).wrapping_sub(p);
                     if check_i32(redirected).is_ok() {
                         unsafe { write32_at_off(dst, off, redirected as u32) };
-                        return Ok(());
+                        return Ok(false);
                     }
                 }
             }
             let v = match pc32_value(sv, a, p) {
                 Ok(value) => value,
                 Err(_) => {
-                    range_error(layout, obj, rtype, sym_idx, "out of range (target too far)")?;
+                    input.range_error::<INSPECT>("out of range (target too far)")?;
                     sv.wrapping_add(a).wrapping_sub(p) as u32
                 }
             };
@@ -112,7 +115,7 @@ pub(crate) fn apply(dst: &mut [u8], input: ApplyInput<'_, '_>, kind: Kind) -> Re
         Kind::Absolute16 => {
             let v = s.wrapping_add(a);
             if !(if layout.lld { -0x8000 } else { -0x1_0000 }..0x1_0000).contains(&v) {
-                range_error(layout, obj, rtype, sym_idx, "out of range for R_X86_64_16")?;
+                input.range_error::<INSPECT>("out of range for R_X86_64_16")?;
             }
             dst[off..off + 2].copy_from_slice(&(v as u16).to_le_bytes());
         }
@@ -124,40 +127,28 @@ pub(crate) fn apply(dst: &mut [u8], input: ApplyInput<'_, '_>, kind: Kind) -> Re
                 (-0x1_0000, 0x1_0000)
             };
             if !(low..high).contains(&v) {
-                range_error(
-                    layout,
-                    obj,
-                    rtype,
-                    sym_idx,
-                    "out of range for R_X86_64_PC16",
-                )?;
+                input.range_error::<INSPECT>("out of range for R_X86_64_PC16")?;
             }
             dst[off..off + 2].copy_from_slice(&(v as i16).to_le_bytes());
         }
         Kind::Absolute8 => {
             let v = s.wrapping_add(a);
             if !(if layout.lld { -0x80 } else { -0x100 }..0x100).contains(&v) {
-                range_error(layout, obj, rtype, sym_idx, "out of range for R_X86_64_8")?;
+                input.range_error::<INSPECT>("out of range for R_X86_64_8")?;
             }
             dst[off] = v as u8;
         }
         Kind::PcRelative8 => {
             let v = s.wrapping_add(a).wrapping_sub(p);
             if v < i8::MIN as i64 || v > i8::MAX as i64 {
-                range_error(layout, obj, rtype, sym_idx, "out of range for R_X86_64_PC8")?;
+                input.range_error::<INSPECT>("out of range for R_X86_64_PC8")?;
             }
             dst[off] = v as i8 as u8;
         }
         Kind::Size32 => {
             let v = size(input).map_or(0, |size| (size as i64).wrapping_add(a));
             if bald_output_apply_util::check_word32(v, layout.lld).is_err() {
-                range_error(
-                    layout,
-                    obj,
-                    rtype,
-                    sym_idx,
-                    "out of range for R_X86_64_SIZE32",
-                )?;
+                input.range_error::<INSPECT>("out of range for R_X86_64_SIZE32")?;
             }
             unsafe { write32_at_off(dst, off, v as u32) };
         }
@@ -169,7 +160,7 @@ pub(crate) fn apply(dst: &mut [u8], input: ApplyInput<'_, '_>, kind: Kind) -> Re
             )
         },
     }
-    Ok(())
+    Ok(false)
 }
 #[inline(always)]
 fn size(input: ApplyInput<'_, '_>) -> Option<u64> {

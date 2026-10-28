@@ -68,8 +68,20 @@ pub struct ApplyInput<'a, 'link> {
     pub thread_pointer: i64,
     pub dynamic_thread_pointer: i64,
 }
+impl ApplyInput<'_, '_> {
+    #[inline(always)]
+    fn range_error<const INSPECT: bool>(&self, what: &str) -> Result<()> {
+        bald_output_apply_x86_64_errors::range_error::<INSPECT>(
+            self.layout,
+            self.obj,
+            self.rtype,
+            self.sym_idx,
+            what,
+        )
+    }
+}
 #[inline(always)]
-pub fn apply(dst: &mut [u8], input: ApplyInput<'_, '_>) -> Result<bool> {
+pub fn apply<const INSPECT: bool>(dst: &mut [u8], input: ApplyInput<'_, '_>) -> Result<bool> {
     if !field_fits(dst, input.off, input.rtype) {
         return Err(reloc_err(
             input.obj,
@@ -82,58 +94,48 @@ pub fn apply(dst: &mut [u8], input: ApplyInput<'_, '_>) -> Result<bool> {
     use got::Kind as Got;
     use tls::Kind as Tls;
     let consumed_tls_call = match input.rtype {
-        R_X86_64_64 => apply_basic(dst, input, Basic::Absolute64)?,
-        R_X86_64_PC64 => apply_basic(dst, input, Basic::PcRelative64)?,
-        R_X86_64_32 => apply_basic(dst, input, Basic::Absolute32)?,
-        R_X86_64_32S => apply_basic(dst, input, Basic::Signed32)?,
-        R_X86_64_PC32 | R_X86_64_PLT32 => apply_basic(dst, input, Basic::PcRelative32)?,
-        R_X86_64_16 => apply_basic(dst, input, Basic::Absolute16)?,
-        R_X86_64_PC16 => apply_basic(dst, input, Basic::PcRelative16)?,
-        R_X86_64_8 => apply_basic(dst, input, Basic::Absolute8)?,
-        R_X86_64_PC8 => apply_basic(dst, input, Basic::PcRelative8)?,
-        R_X86_64_GOTPC32 => apply_got(dst, input, Got::GotPc32)?,
-        R_X86_64_GOTPC64 => apply_got(dst, input, Got::GotPc64)?,
-        R_X86_64_GOTOFF64 => apply_got(dst, input, Got::GotOffset64)?,
-        R_X86_64_GOT32 => apply_got(dst, input, Got::Got32)?,
-        R_X86_64_GOT64 | R_X86_64_GOTPLT64 => apply_got(dst, input, Got::Got64)?,
-        R_X86_64_GOTPCREL64 => apply_got(dst, input, Got::GotPcRelative64)?,
-        R_X86_64_SIZE32 => apply_basic(dst, input, Basic::Size32)?,
-        R_X86_64_SIZE64 => apply_basic(dst, input, Basic::Size64)?,
-        R_X86_64_PLTOFF64 => apply_got(dst, input, Got::PltOffset64)?,
+        R_X86_64_64 => basic::apply::<INSPECT>(dst, input, Basic::Absolute64)?,
+        R_X86_64_PC64 => basic::apply::<INSPECT>(dst, input, Basic::PcRelative64)?,
+        R_X86_64_32 => basic::apply::<INSPECT>(dst, input, Basic::Absolute32)?,
+        R_X86_64_32S => basic::apply::<INSPECT>(dst, input, Basic::Signed32)?,
+        R_X86_64_PC32 | R_X86_64_PLT32 => basic::apply::<INSPECT>(dst, input, Basic::PcRelative32)?,
+        R_X86_64_16 => basic::apply::<INSPECT>(dst, input, Basic::Absolute16)?,
+        R_X86_64_PC16 => basic::apply::<INSPECT>(dst, input, Basic::PcRelative16)?,
+        R_X86_64_8 => basic::apply::<INSPECT>(dst, input, Basic::Absolute8)?,
+        R_X86_64_PC8 => basic::apply::<INSPECT>(dst, input, Basic::PcRelative8)?,
+        R_X86_64_GOTPC32 => got::apply::<INSPECT>(dst, input, Got::GotPc32)?,
+        R_X86_64_GOTPC64 => got::apply::<INSPECT>(dst, input, Got::GotPc64)?,
+        R_X86_64_GOTOFF64 => got::apply::<INSPECT>(dst, input, Got::GotOffset64)?,
+        R_X86_64_GOT32 => got::apply::<INSPECT>(dst, input, Got::Got32)?,
+        R_X86_64_GOT64 | R_X86_64_GOTPLT64 => got::apply::<INSPECT>(dst, input, Got::Got64)?,
+        R_X86_64_GOTPCREL64 => got::apply::<INSPECT>(dst, input, Got::GotPcRelative64)?,
+        R_X86_64_SIZE32 => basic::apply::<INSPECT>(dst, input, Basic::Size32)?,
+        R_X86_64_SIZE64 => basic::apply::<INSPECT>(dst, input, Basic::Size64)?,
+        R_X86_64_PLTOFF64 => got::apply::<INSPECT>(dst, input, Got::PltOffset64)?,
         R_X86_64_GOTPCREL
         | R_X86_64_GOTPCRELX
         | R_X86_64_REX_GOTPCRELX
         | R_X86_64_CODE_4_GOTPCRELX
         | R_X86_64_CODE_5_GOTPCRELX
-        | R_X86_64_CODE_6_GOTPCRELX => apply_got(dst, input, Got::GotPcRelative)?,
-        R_X86_64_TPOFF32 => tls::apply(dst, input, Tls::TpOffset32)?,
-        R_X86_64_TPOFF64 => tls::apply(dst, input, Tls::TpOffset64)?,
-        R_X86_64_DTPOFF32 => tls::apply(dst, input, Tls::DtpOffset32)?,
-        R_X86_64_DTPOFF64 => tls::apply(dst, input, Tls::DtpOffset64)?,
+        | R_X86_64_CODE_6_GOTPCRELX => got::apply::<INSPECT>(dst, input, Got::GotPcRelative)?,
+        R_X86_64_TPOFF32 => tls::apply::<INSPECT>(dst, input, Tls::TpOffset32)?,
+        R_X86_64_TPOFF64 => tls::apply::<INSPECT>(dst, input, Tls::TpOffset64)?,
+        R_X86_64_DTPOFF32 => tls::apply::<INSPECT>(dst, input, Tls::DtpOffset32)?,
+        R_X86_64_DTPOFF64 => tls::apply::<INSPECT>(dst, input, Tls::DtpOffset64)?,
         R_X86_64_GOTTPOFF
         | R_X86_64_CODE_4_GOTTPOFF
         | R_X86_64_CODE_5_GOTTPOFF
-        | R_X86_64_CODE_6_GOTTPOFF => tls::apply(dst, input, Tls::GotTpOffset)?,
-        R_X86_64_TLSGD => tls::apply(dst, input, Tls::GeneralDynamic)?,
-        R_X86_64_TLSLD => tls::apply(dst, input, Tls::LocalDynamic)?,
+        | R_X86_64_CODE_6_GOTTPOFF => tls::apply::<INSPECT>(dst, input, Tls::GotTpOffset)?,
+        R_X86_64_TLSGD => tls::apply::<INSPECT>(dst, input, Tls::GeneralDynamic)?,
+        R_X86_64_TLSLD => tls::apply::<INSPECT>(dst, input, Tls::LocalDynamic)?,
         R_X86_64_GOTPC32_TLSDESC
         | R_X86_64_CODE_4_GOTPC32_TLSDESC
         | R_X86_64_CODE_5_GOTPC32_TLSDESC
-        | R_X86_64_CODE_6_GOTPC32_TLSDESC => tls::apply(dst, input, Tls::Descriptor)?,
-        R_X86_64_TLSDESC_CALL => tls::apply(dst, input, Tls::DescriptorCall)?,
+        | R_X86_64_CODE_6_GOTPC32_TLSDESC => tls::apply::<INSPECT>(dst, input, Tls::Descriptor)?,
+        R_X86_64_TLSDESC_CALL => tls::apply::<INSPECT>(dst, input, Tls::DescriptorCall)?,
         other => {
             return Err(unsupported_relocation(input.obj.name, other));
         }
     };
     Ok(consumed_tls_call)
-}
-#[inline(always)]
-fn apply_basic(dst: &mut [u8], input: ApplyInput<'_, '_>, kind: basic::Kind) -> Result<bool> {
-    basic::apply(dst, input, kind)?;
-    Ok(false)
-}
-#[inline(always)]
-fn apply_got(dst: &mut [u8], input: ApplyInput<'_, '_>, kind: got::Kind) -> Result<bool> {
-    got::apply(dst, input, kind)?;
-    Ok(false)
 }

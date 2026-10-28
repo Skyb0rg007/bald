@@ -63,17 +63,14 @@ pub fn identity_aliases(paths: &[PathBuf], data: &[&[u8]]) -> Aliases {
     if paths.len() < 2 {
         return Aliases::default();
     }
-    let mut samples = rustc_hash::FxHashMap::<(usize, [u8; 32]), buckets::Bucket>::default();
+    let mut samples = rustc_hash::FxHashMap::<(usize, [u8; 16]), buckets::Bucket>::default();
     let mut next = None;
     let mut identities = rustc_hash::FxHashMap::default();
     let mut aliases = Aliases::default();
     for (i, bytes) in data.iter().enumerate() {
-        let mut sample = [0; 32];
+        let mut sample = [0; 16];
         if bytes.len() >= 16 {
-            let middle = (bytes.len() - 8) / 2;
-            sample[..8].copy_from_slice(&bytes[..8]);
-            sample[8..16].copy_from_slice(&bytes[middle..middle + 8]);
-            sample[16..].copy_from_slice(&bytes[bytes.len() - 16..]);
+            sample.copy_from_slice(&bytes[bytes.len() - 16..]);
         } else {
             sample[..bytes.len()].copy_from_slice(bytes);
         }
