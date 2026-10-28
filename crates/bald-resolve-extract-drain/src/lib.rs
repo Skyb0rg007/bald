@@ -277,13 +277,14 @@ where
             .iter()
             .position(|entry| entry.upgrade_common)
             .map_or(end, |offset| *head + offset);
-        let map_roots = want_why
+        let rendered_reasons = want_why && !chosen.causal_only;
+        let map_roots = rendered_reasons
             && causes[*head..segment_end]
                 .iter()
                 .any(|cause| matches!(cause.1, WhyReferrer::CommandLine));
         if segment_end - *head < speculation_min.max(1)
             || map_roots
-            || want_why
+            || rendered_reasons
                 && bald_resolve_extract_chosen::reasons::needs_serial(
                     lazy,
                     members,

@@ -293,6 +293,10 @@ void trace(void){_Unwind_Backtrace(visit,0);}
                         result,path=self.link(flavor,[start,*selected],flags,reference=reference,warm=not reference)
                         self.assertEqual(result.returncode,0,result.stderr)
                         self.assertEqual(self.tool([path]).returncode,expected,(grouped,objects,flags,flavor,reference))
+                        report=('--why-extract=' if flavor=='ld.lld' else '-Map=')+str(self.root/'arrival-report')
+                        reported,reported_path=self.link(flavor,[start,*selected],[*flags,report],reference=reference,output='arrival-reported')
+                        self.assertEqual(reported.returncode,0,reported.stderr)
+                        self.assertEqual(self.tool([reported_path]).returncode,expected,(grouped,objects,flags,flavor,reference,'reported'))
                         if not reference:
                             retained,_=self.link(flavor,[start,*selected],flags,warm=True)
                             self.assertEqual(retained.returncode,0,retained.stderr)

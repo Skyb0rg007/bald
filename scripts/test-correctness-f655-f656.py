@@ -27,14 +27,16 @@ class WrapMetadata(Audit):
         for target,status in [('s2',7),('__wrap_s2',42)]:
             main=self.obj('archive-main','.globl _start\n_start: mov '+target+'@GOTPCREL(%rip),%rax\ntest %rax,%rax\njz 1f\ncall *%rax\njmp 2f\n1: mov $7,%eax\n2: mov %eax,%edi\nmov $60,%eax\nsyscall\n')
             for objects in [[original,main,archive],[main,original,archive]]:
-                for reference in [True,False]:
-                    result,image=self.link('ld.lld',objects,['--wrap=s2','-u','s2'],reference=reference)
-                    self.assertEqual(result.returncode,0,result.stderr)
-                    self.assertEqual(self.tool([image]).returncode,status)
-                    symbols=self.checked(['llvm-readelf','--symbols',image]).decode()
-                    definitions=[line for line in symbols.splitlines()
-                                 if line.split()[-1:]==['__wrap_s2'] and line.split()[6]!='UND']
-                    self.assertEqual(bool(definitions),target=='__wrap_s2')
+                for reporting in [[],['--why-extract='+str(self.root/'forced-weak.why')],
+                                  ['-Map='+str(self.root/'forced-weak.map')]]:
+                    for reference in [True,False]:
+                        result,image=self.link('ld.lld',objects,['--wrap=s2','-u','s2',*reporting],reference=reference)
+                        self.assertEqual(result.returncode,0,result.stderr)
+                        self.assertEqual(self.tool([image]).returncode,status)
+                        symbols=self.checked(['llvm-readelf','--symbols',image]).decode()
+                        definitions=[line for line in symbols.splitlines()
+                                     if line.split()[-1:]==['__wrap_s2'] and line.split()[6]!='UND']
+                        self.assertEqual(bool(definitions),target=='__wrap_s2')
 
     def test_f655_defined_strong_original_makes_wrapper_reference_strong(self):
         original=self.obj('original','.globl s2\ns2: ret\n')

@@ -57,6 +57,22 @@ fn reports_use_definition_order_and_index_new_references_between_pops() {
     ];
     let mut index = Index::default();
     let syms = (&symbols[..], &metadata[..], &entries[..]);
+    let mut causal = bald_resolve_extract_chosen::Chosen::default();
+    causal.causal_only = true;
+    let mut private_causes = causes.clone();
+    private_causes[1].1 = WhyReferrer::File(FileId::from_u32(0));
+    let member_symbols = |_| Some(syms);
+    let raw = causal.extraction_cause(&table, 0, &member_symbols, (&queue, &private_causes), 0);
+    assert_eq!(raw.unwrap().0, names[2]);
+    assert!(
+        causal.reasons.is_none(),
+        "private history must not build report indices"
+    );
+    causal.causal_only = false;
+    let rendered =
+        causal.extraction_cause(&table, 0, &member_symbols, (&queue, &private_causes), 0);
+    assert_eq!(rendered.unwrap().0, names[1]);
+    assert!(causal.reasons.is_some());
     assert_eq!(
         index
             .cause(&table, 0, syms, &queue, &causes, (0, true, usize::MAX))

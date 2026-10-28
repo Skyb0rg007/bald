@@ -35,6 +35,8 @@ pub struct OrderedClaim(Claim);
 pub struct Chosen<'link> {
     /// Allocated only for requested/retained extraction reports.
     pub reasons: Option<Box<reasons::Index>>,
+    /// Private chronology needs the extracting event, not a rendered map reason.
+    pub causal_only: bool,
     pub read_at: usize,
     /// Backward member loads: the input being read when they are extracted.
     pub load_at: Vec<(usize, usize)>,

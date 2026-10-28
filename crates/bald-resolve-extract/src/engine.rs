@@ -83,7 +83,12 @@ pub(super) fn select_live_inputs<'link, T: ExtractionInput<'link>>(
         skip_backward,
         skip_backward_from_dsos,
     } = roots;
-    let wrap_rename = bald_resolve_types::build_wrap_rename(storage, wrap);
+    let mut wrap_rename = bald_resolve_types::build_wrap_rename(storage, wrap);
+    if ld_lld {
+        for name in wrap {
+            wrap_rename.remove(name.as_bytes());
+        }
+    }
     let rename = |name: &[u8]| wrap_rename.get(name).copied();
     let mut wrap_queries = Vec::new();
     if ld_lld && !wrap.is_empty() {
@@ -304,6 +309,7 @@ pub(super) fn select_live_inputs<'link, T: ExtractionInput<'link>>(
     });
     let chronology = pre.is_some() && bald_resolve_load_order::may_need(files);
     let link = Link {
+        causal_only: why.is_none(),
         chronology,
         storage,
         files,
@@ -380,7 +386,11 @@ pub(super) fn select_live_inputs<'link, T: ExtractionInput<'link>>(
                 files,
                 &selected.live,
                 pre,
-                why.as_deref().map_or(&[], Vec::as_slice),
+                if link.causal_only {
+                    why.as_deref().map_or(&[], Vec::as_slice)
+                } else {
+                    &[]
+                },
                 ld_lld,
             )
         });
@@ -410,6 +420,7 @@ pub(super) fn select_live_inputs<'link, T: ExtractionInput<'link>>(
 /// Every input but the archive members, which start out not live.
 /// What extraction reads besides the table.
 struct Link<'a, 'link, 'table, T, R> {
+    causal_only: bool,
     chronology: bool,
     storage: &'link bald_input_storage::LinkStorage,
     files: &'a [T],
@@ -440,6 +451,7 @@ where
     R: Fn(&[u8]) -> Option<&'link [u8]> + Sync,
 {
     let &Link {
+        causal_only,
         chronology,
         storage,
         files,
@@ -459,6 +471,7 @@ where
     let name_hash_keys = storage.name_hash().keys();
     // Draining in scan order follows every reference's referrer.
     chosen.lld_omit_member_causes = why.is_none();
+    chosen.causal_only = causal_only;
     let want_why = why.is_some() || chosen.in_order() || chosen.lld_order;
     if chronology && chosen.lld_order {
         chosen.arrivals = Some(Box::new(bald_resolve_load_order::Arrival::new(

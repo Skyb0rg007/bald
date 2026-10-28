@@ -82,7 +82,7 @@ impl<'link> crate::Chosen<'link> {
         M: Fn(usize) -> Option<MemberSymbols<'a, 'link, 'table>>,
     {
         let cause = causes.get(position).copied();
-        if self.lld_omit_member_causes {
+        if self.lld_omit_member_causes || self.causal_only {
             return cause;
         }
         let read_at = if self.lld_order { self.read_at } else { member };
