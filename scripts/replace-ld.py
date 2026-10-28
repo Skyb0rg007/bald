@@ -160,6 +160,8 @@ if logged:
     if os.environ.get("HIST_SMOKE") and cold.returncode == 0:
         mine, theirs = smoke(out), smoke(cold_out)
         row["smoke_same"] = mine == theirs
+        # Both outputs failing alike is a linker bug too: a signal ends it.
+        row["smoke_crashed"] = any(isinstance(s[0], int) and s[0] < 0 for s in mine + theirs)
         if mine != theirs:
             row["smoke"] = [mine, theirs]
     with open(LOG, "a") as f:
