@@ -6,22 +6,23 @@ use bald_elf64_view::{Elf64View, SymbolTable};
 use bald_input_types::{GsymMeta, LazySym};
 use bald_resolve_extract_types::{ExtractionInput, ExtractionView};
 
-pub(super) fn plain_native_inputs<'link>(
-    files: &[impl ExtractionInput<'link>],
+#[inline(never)]
+pub(super) fn plain_native_inputs<'link, T: ExtractionInput<'link>>(
+    files: &[T],
     order: &bald_resolve_scan_order::ScanOrder,
+    unchecked_dsos: &[T],
 ) -> bool {
     // Reject ordinary dependency-bearing DSOs before inspecting any eager
     // symbol names. The certificate only helps self-contained libraries.
-    if files.iter().any(|file| {
-        !file.extraction_queries_complete()
-            || matches!(file.extraction_view(), ExtractionView::Dso(dso)
-                if dso.grouped || !dso.refs.is_empty() || !dso.needed.is_empty())
+    if unchecked_dsos.iter().any(|file| {
+        matches!(file.extraction_view(), ExtractionView::Dso(dso)
+            if dso.grouped || !dso.refs.is_empty() || !dso.needed.is_empty())
     }) {
         return false;
     }
     let (mut cohort, mut last_eager) = (None, 0);
     for (index, file) in files.iter().enumerate() {
-        if file.rank() == 0 {
+        if !file.extraction_queries_complete() || file.rank() == 0 {
             return false;
         }
         match file.extraction_view() {
@@ -83,16 +84,17 @@ pub(super) fn plain_native_inputs<'link>(
 // An archive's proxy summary alone cannot rule out strong COMDAT, GNU_UNIQUE,
 // or future/plugin-produced definitions. Certify only complete native ELF64LE
 // relocatables, retaining the conservative path for every other shape.
+#[inline]
 fn plain_member(data: &[u8], syms: &[LazySym<'_>], meta: &[GsymMeta]) -> bool {
-    if syms.len() != meta.len() {
-        return false;
-    }
-    if meta
-        .first()
-        .is_some_and(|row| row.flags & GsymMeta::PLAIN_NATIVE_MEMBER != 0)
-    {
-        return true;
-    }
+    syms.len() == meta.len()
+        && (meta
+            .first()
+            .is_some_and(|row| row.flags & GsymMeta::PLAIN_NATIVE_MEMBER != 0)
+            || unmarked_member(data, syms))
+}
+
+#[cold]
+fn unmarked_member(data: &[u8], syms: &[LazySym<'_>]) -> bool {
     // Pre-marker cached summaries retain the same complete cold certificate.
     if syms.iter().any(|symbol| match symbol {
         LazySym::StrongDef(name) | LazySym::StrongUndef(name) => name.contains(&b'@'),
@@ -294,7 +296,7 @@ mod tests {
         };
         let check = |members: &[Member<'_>]| {
             let order = bald_resolve_scan_order::ScanOrder::new(members);
-            plain_native_inputs(members, &order)
+            plain_native_inputs(members, &order, members)
         };
         assert!(check(&[
             member("a.a(x)", 2, 2, 3),
@@ -344,6 +346,88 @@ mod tests {
             }
         }
         let order = bald_resolve_scan_order::ScanOrder::new(&[] as &[Unknown]);
-        assert!(!plain_native_inputs(&[Unknown], &order));
+        assert!(!plain_native_inputs(&[Unknown], &order, &[]));
+    }
+    #[test]
+    fn dso_preflight_covers_prior_current_and_unread_libraries() {
+        use bald_dynamic::{DsoRef, DsoRefKind, SharedObject};
+        use bald_input_storage::LinkStorage;
+        use bald_resolve_scan_order::ScanOrder;
+        enum Input<'a> {
+            Member(&'a [u8], bool),
+            Dso(&'a SharedObject<'a>),
+        }
+        impl<'a> ExtractionInput<'a> for Input<'a> {
+            fn extraction_queries_complete(&self) -> bool {
+                !matches!(self, Self::Member(_, false))
+            }
+            fn rank(&self) -> u32 {
+                match self {
+                    Self::Member(..) => 2,
+                    Self::Dso(dso) => dso.rank,
+                }
+            }
+            fn archive_name_len(&self) -> u32 {
+                if matches!(self, Self::Member(..)) {
+                    5
+                } else {
+                    0
+                }
+            }
+            fn extraction_view(&self) -> ExtractionView<'_, 'a> {
+                match self {
+                    Self::Member(data, _) => ExtractionView::Summary {
+                        name: "lib.a(x)",
+                        data,
+                        syms: &[],
+                        meta: &[],
+                        lazy: true,
+                    },
+                    Self::Dso(dso) => ExtractionView::Dso(dso),
+                }
+            }
+        }
+        let mut native = elf(b".text", 1, 6, 1);
+        native[64 + 2 * 64 + 4..64 + 2 * 64 + 8].copy_from_slice(&1u32.to_le_bytes());
+        let mut shared = native.clone();
+        shared[16..18].copy_from_slice(&3u16.to_le_bytes());
+        let storage = LinkStorage::new();
+        let clean =
+            SharedObject::parse(&storage, "lib.so".into(), "lib.so", &shared, true).unwrap();
+        for position in 0..3 {
+            for reason in 0..4 {
+                let mut dsos = [clean.clone(), clean.clone(), clean.clone()];
+                for (index, dso) in dsos.iter_mut().enumerate() {
+                    dso.rank = [1, 3, 4][index];
+                }
+                match reason {
+                    0 => {}
+                    1 => dsos[position].grouped = true,
+                    2 => dsos[position].needed.push(b"dependency.so"),
+                    _ => dsos[position].refs.push(DsoRef {
+                        variant_cc: false,
+                        name: b"dependency",
+                        kind: DsoRefKind::Strong,
+                        sym_type: 0,
+                        versioned: false,
+                    }),
+                }
+                let files = [
+                    Input::Dso(&dsos[0]),
+                    Input::Member(&native, true),
+                    Input::Dso(&dsos[1]),
+                    Input::Dso(&dsos[2]),
+                ];
+                let order = ScanOrder::new(&files);
+                assert_eq!(
+                    crate::needed(&files, true, &order),
+                    reason != 0,
+                    "DSO position={position}, uncertainty={reason}"
+                );
+                let incomplete = [Input::Member(&native, false), Input::Dso(&dsos[1])];
+                let order = ScanOrder::new(&incomplete);
+                assert!(crate::needed(&incomplete, true, &order));
+            }
+        }
     }
 }

@@ -13500,8 +13500,10 @@ name = "bald-resolve-load-order"
 version = "1.0.0"
 dependencies = [
  "anyhow",
+ "bald-dynamic",
  "bald-elf-types",
  "bald-elf64-view",
+ "bald-input-storage",
  "bald-input-types",
  "bald-resolve-extract-types",
  "bald-resolve-scan-order",

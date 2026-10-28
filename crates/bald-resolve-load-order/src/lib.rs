@@ -10,7 +10,9 @@ mod eligibility;
 /// equal-rank ownership across that eager input and needs its exact frontier.
 pub fn needed<'link>(files: &[impl ExtractionInput<'link>], gnu: bool, order: &ScanOrder) -> bool {
     let mut archive = false;
-    for file in files {
+    let mut uncertain_dso = false;
+    let mut unread = files.iter();
+    while let Some(file) = unread.next() {
         match file.extraction_view() {
             ExtractionView::Summary { lazy: true, .. } => archive = true,
             ExtractionView::Object(object) if archive => {
@@ -36,8 +38,12 @@ pub fn needed<'link>(files: &[impl ExtractionInput<'link>], gnu: bool, order: &S
             }
             // A later DSO can change regular binding at its load moment, even
             // when the participating COMMON or weak definition is still lazy.
-            ExtractionView::Dso(_) if gnu && archive => {
-                return !eligibility::plain_native_inputs(files, order);
+            ExtractionView::Dso(dso) if gnu => {
+                uncertain_dso |= dso.grouped || !dso.refs.is_empty() || !dso.needed.is_empty();
+                if archive {
+                    return uncertain_dso
+                        || !eligibility::plain_native_inputs(files, order, unread.as_slice());
+                }
             }
             ExtractionView::Object(_) | ExtractionView::Summary { .. } | ExtractionView::Dso(_) => {
             }
