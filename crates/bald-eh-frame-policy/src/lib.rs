@@ -117,6 +117,34 @@ impl HeaderPlanBuilder {
         self.exact = true;
     }
 
+    /// Append one input's unfinalized stream in link order. Raw row counts are
+    /// retained so a later unordered replay can deduplicate across inputs.
+    pub fn append(&mut self, other: Self) {
+        self.count += other.count;
+        self.exact |= other.exact;
+        self.omitted |= other.omitted;
+        self.unordered |= other.unordered;
+        if self.spans.len() < other.spans.len() {
+            self.spans.resize_with(other.spans.len(), || Span {
+                section: usize::MAX,
+                low: 0,
+                high: 0,
+            });
+        }
+        for incoming in other.spans {
+            if incoming.section == usize::MAX {
+                continue;
+            }
+            let span = &mut self.spans[incoming.section];
+            if span.section == usize::MAX {
+                *span = incoming;
+            } else {
+                self.unordered |= incoming.low <= span.high;
+                span.high = incoming.high;
+            }
+        }
+    }
+
     pub fn push_omit(&mut self) {
         self.omitted = true;
     }
@@ -351,6 +379,76 @@ mod tests {
         assert!(!plan.exact);
         assert!(plan.spans.is_empty());
         let plan = header_plan([Location::Omit, Location::Unknown].into_iter().map(Ok)).unwrap();
+        assert!(plan.table == Table::Omit);
+    }
+
+    #[test]
+    fn append_preserves_sparse_streams_and_unknown_count() {
+        let mut plan = HeaderPlanBuilder::new();
+        plan.push_known(2, 4, false);
+        let mut next = HeaderPlanBuilder::new();
+        next.push_known(2, 9, false);
+        next.push_known(5, 3, false);
+        next.push_unknown();
+        plan.append(next);
+        let plan = plan
+            .finish_with(|_| panic!("monotonic append replayed"))
+            .unwrap();
+        assert!(plan.table == Table::All);
+        assert_eq!(plan.count, 4);
+        assert!(plan.exact);
+        assert_eq!((plan.spans[2].low, plan.spans[2].high), (4, 9));
+        assert_eq!((plan.spans[5].low, plan.spans[5].high), (3, 3));
+        assert_eq!(plan.spans[0].section, usize::MAX);
+    }
+
+    #[test]
+    fn append_detects_equal_boundary_and_keeps_raw_count() {
+        let mut plan = HeaderPlanBuilder::new();
+        plan.push_known(0, 4, false);
+        let mut next = HeaderPlanBuilder::new();
+        next.push_known(0, 4, false);
+        next.push_known(0, 9, false);
+        plan.append(next);
+        let plan = plan
+            .finish_with(|replay| {
+                for offset in [4, 4, 9] {
+                    replay.push_known(0, offset);
+                }
+                Ok(())
+            })
+            .unwrap();
+        assert!(plan.table == Table::Unique);
+        assert_eq!(plan.count, 2);
+        assert_eq!((plan.spans[0].low, plan.spans[0].high), (4, 9));
+    }
+
+    #[test]
+    fn append_preserves_reordered_and_omitted_inputs() {
+        let mut plan = HeaderPlanBuilder::new();
+        plan.push_known(0, 1, false);
+        let mut next = HeaderPlanBuilder::new();
+        next.push_known(0, 9, true);
+        next.push_known(0, 4, false);
+        plan.append(next);
+        let plan = plan
+            .finish_with(|replay| {
+                for offset in [1, 9, 4] {
+                    replay.push_known(0, offset);
+                }
+                Ok(())
+            })
+            .unwrap();
+        assert!(plan.table == Table::All);
+        assert!(plan.exact);
+        assert_eq!((plan.spans[0].low, plan.spans[0].high), (1, 9));
+        let mut plan = HeaderPlanBuilder::new();
+        let mut next = HeaderPlanBuilder::new();
+        next.push_omit();
+        plan.append(next);
+        let plan = plan
+            .finish_with(|_| panic!("omitted append replayed"))
+            .unwrap();
         assert!(plan.table == Table::Omit);
     }
 
