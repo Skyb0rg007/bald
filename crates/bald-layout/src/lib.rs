@@ -324,7 +324,7 @@ fn compute_inner<'link>(
             hints,
             retained.prepared.take().zip(rebin),
             |layout, resolution| {
-                let plt = bald_veneer_calls::SharedPlt::of(&resolution.file_globals, layout);
+                let plt = bald_veneer_calls::SharedPlt::of(resolution, layout);
                 let entry = plt.map(|plt| {
                     move |file, global| plt.entry(&layout.sections.outsecs, file, global)
                 });

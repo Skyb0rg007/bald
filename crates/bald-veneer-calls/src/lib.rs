@@ -5,11 +5,11 @@ use bald_elf_arm::branch::{place_state, thunk_target};
 use bald_elf_arm::{R_ARM_CALL, R_ARM_JUMP24, R_ARM_PC24, R_ARM_PLT32};
 use bald_elf_types::{R_AARCH64_CALL26, R_AARCH64_JUMP26, SHF_EXECINSTR, STT_FUNC, STT_GNU_IFUNC};
 use bald_id::NonMaxU32;
-use bald_input_types::{FileRef, GlobalId, SymbolId, SymbolValue};
+use bald_input_types::{FileRef, SymbolId, SymbolValue};
 use bald_layout_merge_types::{OutputSection, OutputSectionId};
 use bald_layout_placement::{DROPPED, EH_FRAME_SEC, MERGE_SEC, Placement};
 use bald_layout_types::{DynInfo, Layout};
-use bald_resolve_types::Resolution;
+use bald_resolve_types::{Definition, Resolution};
 use bald_veneer_bins::{Call, Origin};
 use rayon::prelude::*;
 
@@ -28,8 +28,8 @@ pub struct VeneerLayout<'view, 'link> {
     /// A ppc32 link, whose thunks are longer and whose calls may go through
     /// the PLT.
     pub ppc32: Option<bald_reloc_scan_ppc32::calls::Calls<'view, 'link>>,
-    /// A shared library: its calls to preemptible exports branch to their
-    /// PLT entries, which may be out of range when the definitions are not.
+    /// Imports and shared preemptible exports call their PLT entries; their
+    /// veneers must target the same entries even when the symbol address is zero.
     pub shared_plt: Option<SharedPlt<'view, 'link>>,
     /// An executable's zero-valued weak calls can still bind through a PLT.
     pub weak_plt: Option<WeakPlt<'view, 'link>>,
@@ -136,31 +136,31 @@ pub fn shares_addresses(outsecs: &[OutputSection], section: &OutputSection) -> b
 
 #[derive(Clone, Copy)]
 pub struct SharedPlt<'view, 'link> {
-    file_globals: &'view [&'link mut [GlobalId]],
+    resolution: &'view Resolution<'link>,
     dynamic: &'view DynInfo,
+    shared: bool,
 }
 
 impl<'view, 'link> SharedPlt<'view, 'link> {
-    /// A shared library's PLT routing; `None` for any other link. (The
-    /// ppc64 and ppc32 call plans route through the PLT themselves.)
-    pub fn of(
-        file_globals: &'view [&'link mut [GlobalId]],
-        layout: &'view Layout<'link>,
-    ) -> Option<Self> {
+    /// Dynamic call routing. PPC64 and PPC32 use their own call plans.
+    pub fn of(resolution: &'view Resolution<'link>, layout: &'view Layout<'link>) -> Option<Self> {
         let dynamic = layout.dynamic.info.as_ref()?;
-        layout.dynamic.shared.then_some(Self {
-            file_globals,
+        Some(Self {
+            resolution,
             dynamic,
+            shared: layout.dynamic.shared,
         })
     }
 
-    /// The PLT entry a shared library's call to global `global` (an index
-    /// from the file's first global) of file `file` branches to, when it is
-    /// a preemptible export.
+    /// The PLT destination for an import or a shared preemptible export.
     #[inline]
     pub fn entry(&self, outsecs: &[OutputSection], file: usize, global: usize) -> Option<u64> {
-        let global = self.file_globals[file][global];
-        if !self.dynamic.metadata.preemptible.contains(&global) {
+        let global = self.resolution.file_globals[file][global];
+        if !matches!(
+            self.resolution.globals[global.index()].def,
+            Definition::Dynamic { .. }
+        ) && !(self.shared && self.dynamic.metadata.preemptible.contains(&global))
+        {
             return None;
         }
         self.dynamic.plt_addr(outsecs, global)
