@@ -730,7 +730,7 @@ void trace(void){_Unwind_Backtrace(visit,0);}
                 [{'name':'_start','section':'.text','type':2,'visibility':2}])
         def options(text,eh,pie):
             return [*(['-pie'] if pie else []),'--eh-frame-hdr','--no-ld-generated-unwind-info',
-                    f'-Ttext={text:#x}',f'--section-start=.eh_frame={eh:#x}','--section-start=.eh_frame_hdr=0x2000']
+                    f'-Ttext={text:#x}',f'--section-start=.eh_frame={eh:#x}','--section-start=.eh_frame_hdr=0x6000']
         # Raw R_PC16 follows the selected GNU/LLD relocation range, independently
         # of the encoded unsigned format. The incoming contract is preserved.
         for text,accepted_lld in [(0x9000,True),(0x9040,False)]:
@@ -768,7 +768,7 @@ void trace(void){_Unwind_Backtrace(visit,0);}
                     self.assertEqual(fdes[0]['pc'],text);self.assertEqual(fdes[0]['extent'],8)
                     check_header(image,fdes)
                     retained,_=self.link('bald',[obj],flags,warm=True)
-                    fresh,cold=self.link('bald',[obj],flags,output='converted-fresh')
+                    fresh,cold=self.link('bald',[obj],[*flags,'--incremental'],output='converted-fresh')
                     self.assertEqual(retained.returncode,0,retained.stderr)
                     self.assertEqual(fresh.returncode,0,fresh.stderr)
                     self.assertEqual(path.read_bytes(),cold.read_bytes())
