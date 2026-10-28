@@ -714,6 +714,38 @@ void trace(void){_Unwind_Backtrace(visit,0);}
                         expected=slot+(addend if flavor=='ld.lld' else 0)
                         self.assertEqual(addresses,[ref['sections']['.data'][0][3] if relaxed else expected,expected])
 
+    def test_f522_overlong_augmentation_size_leb_remains_valid_after_r_insertion(self):
+        for width in [2,3,10]:
+            body=bytes(4)+b'\1zS\0\1\x78\x10'+b'\x81'+b'\x80'*(width-2)+b'\0\0'+b'\x0c\7\10\x90\1'
+            body+=bytes((-len(body)-4)%4);cie=struct.pack('<I',len(body))+body
+            fde=struct.pack('<IIQQ',24,len(cie)+4,0,8)+bytes(4)
+            obj=elf_object(self.root/'overlong-augmentation.o',[
+                {'name':'.text','type':1,'flags':6,'data':b'\xc3'*16},
+                {'name':'.eh_frame','type':1,'flags':2,'align':8,'data':cie+fde+bytes(4)},
+                {'name':'.rela.eh_frame','type':4,'align':8,'entsize':24,'link':'.symtab','info':'.eh_frame',
+                 'data':struct.pack('<QQq',len(cie)+8,(1<<32)|1,0)}],
+                [{'name':'_start','section':'.text','type':2,'visibility':2}])
+            flags=['-pie','--eh-frame-hdr']
+            oracle,_=self.link('bald',[obj],flags,reference=True,output='overlong-reference')
+            self.assertEqual(oracle.returncode,0,oracle.stderr)
+            # GNU accepts nonminimal ULEBs; its conversion itself assumes a
+            # one-byte size. Independently prove the candidate's complete CIE
+            # bounds and FDE target instead of copying that assumption.
+            result,path=self.link('bald',[obj],flags,warm=True)
+            self.assertEqual(result.returncode,0,(width,result.stderr))
+            image=elf(path);header,data=image['sections']['.eh_frame']
+            self.assertEqual(data[9:13],b'zRS\0')
+            self.assertEqual(data[16:16+width],b'\x82'+b'\x80'*(width-2)+b'\0')
+            entry=struct.unpack_from('<I',data)[0]+4
+            relative,extent=struct.unpack_from('<qQ',data,entry+8)
+            self.assertEqual((header[3]+entry+8+relative,extent),(image['sections']['.text'][0][3],8))
+            report=self.tool(['readelf','-wf',path])
+            self.assertEqual(report.returncode,0,report.stderr)
+            self.assertIn(b'DW_CFA_def_cfa: r7 (rsp) ofs 8',report.stdout)
+            self.assertEqual(report.stderr,b'')
+            fresh,cold=self.link('bald',[obj],[*flags,'--incremental'],output='overlong-fresh')
+            self.assertEqual(fresh.returncode,0,fresh.stderr);self.assertEqual(path.read_bytes(),cold.read_bytes())
+
     def test_f1058_malformed_fde_patch_declines_without_mutating_the_output(self):
         main=self.obj('main','extern int g(int); void _start(void){g(1);}',
                       flags=['-x','c','-O1','-fno-pie'])

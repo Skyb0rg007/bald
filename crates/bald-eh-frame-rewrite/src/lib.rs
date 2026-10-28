@@ -198,6 +198,13 @@ pub fn cie(bytes: &[u8], word: usize, big: bool) -> Result<Option<Cie>> {
                     break;
                 }
             }
+            // Valid LEBs need not be minimal. Keep their encoded width so
+            // adding R never deletes bytes or creates a negative translation.
+            while prefix.len() < data_start - size_at {
+                let last = prefix.len() - 1;
+                prefix[last] |= 128;
+                prefix.push(0);
+            }
             let extra = prefix.len() - (data_start - size_at) + 1;
             prefix.push(relative);
             record.bytes.splice(size_at..data_start, prefix);
@@ -378,6 +385,28 @@ mod tests {
             &[0x0e, 8]
         );
     }
+    #[test]
+    fn valid_overlong_augmentation_lengths_preserve_their_field_width() {
+        for width in [2, 3, 10] {
+            let mut body = vec![0; 4];
+            body.extend_from_slice(b"\x01zS\0\x01\x78\x10");
+            body.push(0x81);
+            body.extend(std::iter::repeat_n(0x80, width - 2));
+            body.extend_from_slice(&[0, 0, 0x0e, 8]);
+            let old = record(body, false);
+            let plan = cie(&old, 8, false).unwrap().unwrap();
+            let mut prefix = vec![0x82];
+            prefix.extend(std::iter::repeat_n(0x80, width - 2));
+            prefix.extend_from_slice(&[0, 0x1c]);
+            assert_eq!(&plan.record.bytes[16..16 + width + 1], prefix);
+            assert!(plan.record.bytes.len() >= old.len());
+            assert_eq!(
+                &plan.record.bytes[plan.record.offset(old.len() - 2)..][..2],
+                &[0x0e, 8]
+            );
+        }
+    }
+
     #[test]
     fn already_relative_records_need_no_owned_plan_and_truncation_is_checked() {
         let mut body = vec![0; 4];
