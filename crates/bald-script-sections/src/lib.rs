@@ -729,40 +729,39 @@ impl Sections {
         if self.default_precedes && !self.common_before_default {
             return None;
         }
-        let owns = |s: &InputSpec| s.common && file.is_none_or(|file| s.matches_common_file(file));
-        let discards =
-            |s: &InputSpec| owns(s) && (file.is_some() || s.file.is_any() && s.exclude.is_empty());
-        for (ci, command) in self.commands.iter().enumerate() {
-            let spec = match command {
-                Command::Discard(specs) if specs.iter().any(discards) => {
-                    return Some(Place::Discard);
+        let mut candidates = self.commands.iter().enumerate().flat_map(|(ci, command)| {
+            command.input_specs().filter_map(move |spec| {
+                if !spec.common || file.is_some_and(|file| !spec.matches_common_file(file)) {
+                    return None;
                 }
-                Command::Output(output) if !self.dropped(ci) => {
-                    output.body.iter().find_map(|item| match item {
-                        SecCommand::Input(spec) if owns(spec) && spec.matches_flags(0) => {
-                            Some((output, spec))
+                let place = match command {
+                    Command::Discard(_)
+                        if file.is_some() || spec.file.is_any() && spec.exclude.is_empty() =>
+                    {
+                        Place::Discard
+                    }
+                    Command::Output(output) if !self.dropped(ci) && spec.matches_flags(0) => {
+                        Place::Into {
+                            name: output.name.as_bytes(),
+                            rank: spec.rank,
+                            sort: SortKind::None,
+                            keep: spec.keep,
                         }
-                        SecCommand::Assign(_)
-                        | SecCommand::Input(_)
-                        | SecCommand::Data(_)
-                        | SecCommand::Fill(_) => None,
-                    })
-                }
-                Command::Assign(_)
-                | Command::Output(_)
-                | Command::Discard(_)
-                | Command::Assert(..) => None,
-            };
-            if let Some((output, spec)) = spec {
-                return Some(Place::Into {
-                    name: output.name.as_bytes(),
-                    rank: spec.rank,
-                    sort: SortKind::None,
-                    keep: spec.keep,
-                });
-            }
+                    }
+                    Command::Assign(_)
+                    | Command::Output(_)
+                    | Command::Discard(_)
+                    | Command::Assert(..) => return None,
+                };
+                Some((spec.rank, place))
+            })
+        });
+        if self.classes.is_some() {
+            candidates.min_by_key(|(rank, _)| *rank)
+        } else {
+            candidates.next()
         }
-        None
+        .map(|(_, place)| place)
     }
 
     pub fn names(&self) -> impl Iterator<Item = &[u8]> {

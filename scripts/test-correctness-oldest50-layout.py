@@ -413,6 +413,13 @@ class Layout(Audit):
                 expected=self.facts(reference,['.text','.c','.d','.again','.data'])
                 self.assertIn('.c',expected);self.assertIn('.again',expected)
                 if not REFERENCE_ONLY:self.assertEqual(self.facts(self.good('ld.lld',[obj],flags),list(expected)),expected);self.replay('ld.lld',[obj],flags)
+            common=self.obj('class-common'+str(bits),'.comm common,8,8\n.globl _start\n.text\n_start: ret\n','x86_64-linux-gnu'if bits==64 else'i386-linux-gnu')
+            for body in ['CLASS(c) { *(COMMON) } .ordinary : { *(COMMON) } .class : { CLASS(c) }',
+                         '.ordinary : { *(COMMON) } CLASS(c) { *(COMMON) } .class : { CLASS(c) }',
+                         'CLASS(c) { *(COMMON) } CLASS(d) { *(COMMON) } .other : { CLASS(d) } .class : { CLASS(c) }']:
+                script=self.script('SECTIONS { .text 0x10000 : { *(.text) } '+body+' }','common-class.ld');flags=machine+['-T',script]
+                reference=self.good('ld.lld',[common],flags,True,output='ref');expected=self.facts(reference,['.class','.ordinary','.other'])
+                if not REFERENCE_ONLY:self.assertEqual(self.facts(self.good('ld.lld',[common],flags),list(expected)),expected);self.replay('ld.lld',[common],flags)
             # Editing a class definition changes the retained selector and invalidates reuse.
             first.write_text('SECTIONS { CLASS(c) { *(.text.a) } }')
             flags=machine+['-T',first,'-T',second,'-T',last]
