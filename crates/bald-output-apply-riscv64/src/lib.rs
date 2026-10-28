@@ -123,6 +123,7 @@ fn recover_tlsdesc_bases(
     obj: &ObjectFile<'_>,
     section: usize,
     values: &[SymbolValue],
+    flags: &[u8],
     bases: &mut FxHashMap<u64, i64>,
     place: impl Fn(u64) -> i64,
 ) -> Result<()> {
@@ -130,7 +131,7 @@ fn recover_tlsdesc_bases(
         if rela.rtype() == R_RISCV_TLSDESC_ADD_LO12
             && let Some(label) = values
                 .get(rela.sym() as usize)
-                .and_then(|value| value.get())
+                .and_then(|value| value.get(flags[rela.sym() as usize]))
         {
             bases.entry(label).or_insert_with(|| place(rela.r_offset));
         }
@@ -284,7 +285,7 @@ pub fn apply_section<'link, const BE: bool>(
             // adding to the symbol's mapped first byte can cross fragments.
             return Ok((merged(i, addend)? as i64).wrapping_sub(addend));
         }
-        let Some(value) = values[i].get() else {
+        let Some(value) = values[i].get(symbol_flags[i]) else {
             bail!(
                 "{}: undefined symbol {}",
                 obj.name,
@@ -860,6 +861,7 @@ pub fn apply_section<'link, const BE: bool>(
                                 obj,
                                 shndx,
                                 values,
+                                symbol_flags,
                                 &mut initial_exec_base,
                                 |add| (job.addr + sec_dels.map_or(add, |d| d.remap(add))) as i64,
                             )?;

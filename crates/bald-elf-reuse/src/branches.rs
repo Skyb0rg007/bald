@@ -60,7 +60,11 @@ pub fn key(l: RelocationLayout<'_, '_>, r: &Resolution<'_>, job: &Job) -> Option
         let symbol = obj.symbols.get(sym)?;
         let is_merge =
             *l.symbol_flags.get(file)?.get(sym)? & bald_input_types::symbol_flags::MERGE != 0;
-        let mut value = l.values.get(file)?.get(sym)?.get()?;
+        let mut value = l
+            .values
+            .get(file)?
+            .get(sym)?
+            .get(l.symbol_flags[file][sym])?;
         if x86
             && !is_merge
             && symbol.sym_type() == STT_SECTION

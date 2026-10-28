@@ -193,7 +193,7 @@ impl Scope {
         if l.arch == bald_elf_types::Arch::Ppc64V1 {
             let calls = bald_ppc64_calls::Calls::new(
                 r,
-                l.values,
+                (l.values, l.symbol_flags),
                 l.global_flags,
                 l.shared,
                 l.outsecs,

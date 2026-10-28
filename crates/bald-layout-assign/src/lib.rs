@@ -634,6 +634,7 @@ pub fn assign_addresses<'link>(
         icf_folded: &icf_folded,
         merge: &layout.sections.merge,
         values: &values,
+        symbol_flags: &symbol_flags,
         global_flags: &layout.synthetic.global_flags,
         x86_relax: options.finish.x86_relax,
         pic: options.finish.pie || options.finish.shared,

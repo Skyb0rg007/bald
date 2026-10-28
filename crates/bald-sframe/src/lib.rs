@@ -385,6 +385,7 @@ pub fn write(
     outsecs: &[OutputSection],
     files: &[FileRef],
     values: &[&[SymbolValue]],
+    symbol_flags: &[&[u8]],
 ) -> Result<()> {
     let mut starts = plan
         .fdes
@@ -393,7 +394,7 @@ pub fn write(
         .map(|(index, fde)| {
             let value = values[fde.section.file().index()]
                 .get(fde.sym as usize)
-                .and_then(|value| value.get())
+                .and_then(|value| value.get(symbol_flags[fde.section.file().index()][fde.sym as usize]))
                 .context("an SFrame FDE's function has no address")?;
             Ok((value.wrapping_add_signed(fde.addend), index))
         })

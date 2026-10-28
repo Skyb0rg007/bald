@@ -41,6 +41,7 @@ pub struct EmitRelocInputs<'a, 'link> {
     pub icf_folded: &'a bald_folded_sections::FoldedSections,
     pub merge: &'a [FragMap<'link>],
     pub values: &'a [&'link [bald_input_types::SymbolValue]],
+    pub symbol_flags: &'a [&'link [u8]],
     pub global_flags: &'a [u8],
     pub x86_relax: bool,
     pub pic: bool,
@@ -74,6 +75,7 @@ pub fn build<'link>(inputs: EmitRelocInputs<'_, 'link>) -> Result<EmitRelocOutpu
         icf_folded,
         merge,
         values,
+        symbol_flags,
         global_flags,
         x86_relax,
         pic,
@@ -252,7 +254,7 @@ pub fn build<'link>(inputs: EmitRelocInputs<'_, 'link>) -> Result<EmitRelocOutpu
                                 .is_some_and(|tp| tp.out_sec == DROPPED)
                             && (si < obj.first_global || {
                                 let gidx = resolution.file_globals[fi][si - obj.first_global];
-                                resolution.globals[gidx.index()].value.get() == Some(0)
+                                resolution.globals[gidx.index()].value() == Some(0)
                             }));
                     if discarded {
                         buckets[slot].push(Rela {
@@ -321,7 +323,8 @@ pub fn build<'link>(inputs: EmitRelocInputs<'_, 'link>) -> Result<EmitRelocOutpu
                             if kind != GotUse::Slot {
                                 let absolute = global
                                     .map_or_else(|| obj.symbols[si].is_abs(), absolute_global);
-                                let symbol = values[fi][si].get().unwrap_or(0) as i64;
+                                let symbol =
+                                    values[fi][si].get(symbol_flags[fi][si]).unwrap_or(0) as i64;
                                 match gotpcrel_reach(
                                     kind,
                                     pic,

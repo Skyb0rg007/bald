@@ -204,7 +204,7 @@ impl Section<'_, '_> {
                 .map_err(|e| anyhow::anyhow!("{}: {e}", self.obj.name))?;
             return Ok((base + mapped) as i64);
         }
-        let Some(value) = self.layout.values[file][sym].get() else {
+        let Some(value) = self.layout.values[file][sym].get(self.layout.symbol_flags[file][sym]) else {
             bail!(
                 "{}: undefined symbol {}",
                 self.obj.name,
@@ -308,7 +308,7 @@ fn apply_in<'link, A: Abi>(
         dtp: (layout.tls_vaddr + DTP_OFFSET) as i64,
         calls: Calls::new(
             resolution,
-            layout.values,
+            (layout.values, layout.symbol_flags),
             layout.global_flags,
             layout.shared,
             layout.outsecs,

@@ -153,7 +153,7 @@ fn file_far_targets(
             let value = (merge
                 .get(sym)
                 .is_some_and(|flags| flags & bald_input_types::symbol_flags::MERGE == 0))
-            .then(|| values.get(sym).and_then(|value| value.get()))
+            .then(|| values.get(sym).and_then(|value| value.get(merge[sym])))
             .flatten();
             let place = base.wrapping_add(rela.r_offset) as i64;
             let in_reach = if aarch64 {

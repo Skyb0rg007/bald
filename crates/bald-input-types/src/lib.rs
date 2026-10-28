@@ -85,52 +85,26 @@ index_type!(
     "Index of a symbol in the output dynamic-symbol table."
 );
 
-/// A symbol's link-time value. Deferred undefined symbols deliberately
-/// survive resolution so relocation application can report only references
-/// that remain after relaxation; keeping that state behind this transparent
-/// type prevents the marker from being used as an address accidentally.
+/// A symbol's complete 64-bit link-time value. Per-symbol flags carry undefined state.
 #[repr(transparent)]
 #[derive(Clone, Copy, Debug, Eq, PartialEq, bytemuck::Zeroable)]
 pub struct SymbolValue(u64);
-
 impl SymbolValue {
-    /// The marker. Not all-ones, which `-1` and `~0` in a script or an
-    /// assembler `.set` produce: a non-canonical address on every 64-bit
-    /// target, which no section can be at and no 32-bit value can reach.
-    /// A symbol defined to exactly this is refused (`is_reserved`).
-    const DEFERRED_UNDEFINED: u64 = 0x8000_0000_0000_0001;
     pub const ZERO: Self = Self(0);
-
-    /// Whether a value collides with the deferred-undefined marker, which a
-    /// symbol can only reach by being defined to it outright.
-    #[inline]
-    pub const fn is_reserved(value: u64) -> bool {
-        value == Self::DEFERRED_UNDEFINED
-    }
-
     #[inline]
     pub const fn resolved(value: u64) -> Self {
         Self(value)
     }
-
     #[inline]
-    pub const fn deferred_undefined() -> Self {
-        Self(Self::DEFERRED_UNDEFINED)
-    }
-
-    #[inline]
-    pub const fn get(self) -> Option<u64> {
-        if self.0 == Self::DEFERRED_UNDEFINED {
+    pub const fn get(self, flags: u8) -> Option<u64> {
+        if flags & symbol_flags::DEFERRED != 0 {
             None
         } else {
             Some(self.0)
         }
     }
-
-    /// Extract a value whose definition or earlier check proves it resolved.
     #[inline]
     pub const fn resolved_value(self) -> u64 {
-        debug_assert!(self.0 != Self::DEFERRED_UNDEFINED);
         self.0
     }
 }
@@ -962,6 +936,7 @@ pub struct MemberUnit<'link> {
 pub mod symbol_flags {
     pub const MERGE: u8 = 1;
     pub const DISCARDED: u8 = 2;
+    pub const DEFERRED: u8 = 8;
     /// The object's symbol is STT_TLS (a defined local, or a global): lld
     /// takes such a symbol's value in the TLS segment, not its address.
     pub const TLS: u8 = 4;

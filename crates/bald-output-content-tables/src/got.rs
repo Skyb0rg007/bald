@@ -95,7 +95,7 @@ pub fn write(output: &mut [u8], resolution: &Resolution, layout: GotLayout<'_, '
                 let global = &resolution.globals[index.index()];
                 // A deferred-undefined slot target (`call *___tls_get_addr@GOT`
                 // kept with no definition) has no address to store.
-                global.value.get().with_context(|| {
+                global.value().with_context(|| {
                     format!(
                         "undefined symbol {} (reference survived TLS relaxation)",
                         String::from_utf8_lossy(global.name)

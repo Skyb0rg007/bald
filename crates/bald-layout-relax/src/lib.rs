@@ -255,9 +255,9 @@ const TP_REG: u8 = 4;
 /// Is a thread-local within the 2 KB an access off `tp` can reach? Unlike
 /// the gp window this needs no margin: a variable's offset inside the TLS
 /// block does not move when text shrinks.
-fn tp_reachable(values: &[SymbolValue], tp_addr: u64, sym: u32, addend: i64) -> bool {
+fn tp_reachable(values: &[SymbolValue], flags: &[u8], tp_addr: u64, sym: u32, addend: i64) -> bool {
     let i = sym as usize;
-    let Some(value) = values.get(i).and_then(|value| value.get()) else {
+    let Some(value) = values.get(i).and_then(|value| value.get(*flags.get(i)?)) else {
         return false;
     };
     let tprel = (value as i64)
@@ -362,10 +362,10 @@ impl GpWindow {
 
     /// Is `values[sym] + addend` within reach of `gp` — the whole symbol,
     /// not just its first byte, and with its section's margin held back?
-    fn reaches(&self, obj: &FileRef, values: &[SymbolValue], sym: u32, addend: i64) -> bool {
+    fn reaches(&self, obj: &FileRef, values: &[SymbolValue], flags: &[u8], sym: u32, addend: i64) -> bool {
         let Some(gp) = self.gp else { return false };
         let i = sym as usize;
-        let Some(addr) = values.get(i).and_then(|value| value.get()) else {
+        let Some(addr) = values.get(i).and_then(|value| value.get(*flags.get(i)?)) else {
             return false;
         };
         let Some(&(_, _, margin)) = self
@@ -389,6 +389,7 @@ pub struct RelaxLayout<'a, 'link> {
     outsecs: &'a [OutputSection],
     placements: &'a [&'link mut [Placement]],
     values: &'a [&'link [SymbolValue]],
+    symbol_flags: &'a [&'link [u8]],
     /// Off: plan only the mandatory `R_RISCV_ALIGN` deletions.
     relax: bool,
     gp_addr: Option<u64>,
@@ -452,6 +453,7 @@ pub fn plan_layout<'link>(
         outsecs: &layout.sections.outsecs,
         placements: &layout.sections.placements,
         values: &layout.symbols.values,
+            symbol_flags: &layout.symbols.symbol_flags,
         relax,
         gp_addr: layout.synthetic.gp_addr.filter(|_| relax),
         pcrel_gp: !layout.target.lld,
@@ -581,7 +583,7 @@ impl Agreement {
             {
                 let ok = relaxable(relas, i)
                     && section.movable(r.sym() as usize)
-                    && gp.reaches(section.obj, values, r.sym(), r.r_addend);
+                    && gp.reaches(section.obj, values, layout.symbol_flags[section.file_idx], r.sym(), r.r_addend);
                 let entry = self.gp_syms.entry(r.sym()).or_insert((true, false));
                 entry.0 &= ok;
                 entry.1 |= r.rtype() == R_RISCV_HI20;
@@ -589,7 +591,7 @@ impl Agreement {
             let ok = match r.rtype() {
                 R_RISCV_TPREL_HI20 | R_RISCV_TPREL_ADD | R_RISCV_TPREL_LO12_I
                 | R_RISCV_TPREL_LO12_S => {
-                    relaxable(relas, i) && tp_reachable(values, layout.tp_addr, r.sym(), r.r_addend)
+                    relaxable(relas, i) && tp_reachable(values, layout.symbol_flags[section.file_idx], layout.tp_addr, r.sym(), r.r_addend)
                 }
                 _ => continue,
             };
@@ -668,7 +670,7 @@ impl Section<'_, '_, '_> {
             }
             let reachable = gp.gp.is_some()
                 && self.movable(symbol as usize)
-                && gp.reaches(obj, values, symbol, addend);
+                && gp.reaches(obj, values, layout.symbol_flags[self.file_idx], symbol, addend);
             previous_reach = Some((symbol, addend, reachable));
             reachable
         };
@@ -701,7 +703,7 @@ impl Section<'_, '_, '_> {
                                     if sym == 0 {
                                         Some(0)
                                     } else {
-                                        values.get(sym).and_then(|value| value.get())
+                                        values.get(sym).and_then(|value| value.get(layout.symbol_flags[self.file_idx][sym]))
                                     }
                                 })
                                 .flatten()

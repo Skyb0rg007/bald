@@ -270,6 +270,11 @@ pub enum PositionalHistory {
 
 impl<'link> Global<'link> {
     #[inline]
+    pub fn value(&self) -> Option<u64> {
+        (!matches!(self.def, Definition::DeferredUndef)).then(|| self.value.resolved_value())
+    }
+
+    #[inline]
     pub fn undefined(name: &'link [u8]) -> Self {
         Self {
             name,
@@ -320,7 +325,6 @@ impl<'link> Global<'link> {
         self.undef_type
     }
 
-    /// ELF visibility after merging every declaration and definition.
     pub fn visibility(&self) -> u8 {
         self.visibility
     }

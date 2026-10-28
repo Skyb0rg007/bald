@@ -203,7 +203,7 @@ pub fn finish<'link>(inputs: FinishInputs<'_, 'link>) -> Result<Layout<'link>> {
         })
         .collect::<Result<_>>()?;
 
-    let defined = resolution.lookup(entry).and_then(|g| g.value.get());
+    let defined = resolution.lookup(entry).and_then(|g| g.value());
     let entry_addr = match defined {
         Some(addr) if thumb_entry => addr | 1,
         Some(addr) => addr,
@@ -301,7 +301,7 @@ pub fn finish<'link>(inputs: FinishInputs<'_, 'link>) -> Result<Layout<'link>> {
             ppc64_toc: if arch.is_ppc64() {
                 resolution
                     .lookup(b".TOC.")
-                    .and_then(|g| g.value.get())
+                    .and_then(|g| g.value())
                     .unwrap_or_else(|| got_addr.wrapping_add(0x8000))
             } else {
                 0

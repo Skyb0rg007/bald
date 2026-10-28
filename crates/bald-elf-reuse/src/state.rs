@@ -83,7 +83,7 @@ pub fn key(l: RelocationLayout<'_, '_>, r: &Resolution<'_>, scope: &Scope) -> [u
     }
     for &i in &scope.symbols {
         k.word(i as u64);
-        k.optional(l.values[scope.file][i].get());
+        k.optional(l.values[scope.file][i].get(l.symbol_flags[scope.file][i]));
         k.word((l.symbol_flags[scope.file][i] & bald_input_types::symbol_flags::MERGE) as u64);
         if i >= l.files[scope.file].first_global {
             k.word(r.file_globals[scope.file][i - l.files[scope.file].first_global].index() as u64);
@@ -149,7 +149,7 @@ pub fn key(l: RelocationLayout<'_, '_>, r: &Resolution<'_>, scope: &Scope) -> [u
         let g = &r.globals[i];
         k.bytes(g.name);
         k.hashed(&g.def);
-        k.optional(g.value.get());
+        k.optional(g.value());
     }
     k.finish()
 }
