@@ -519,7 +519,6 @@ pub fn run<'link>(
     })
 }
 
-/// Collected start/stop targets are undefined: strong references fail, weak ones are zero.
 fn decide_constraints(sections: &Sections, files: &[FileRef<'_>], options: ResolveOptions<'_>) {
     if !sections
         .commands()
