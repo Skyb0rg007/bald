@@ -38,7 +38,7 @@ use bald_layout_merge_types::{OutputSection, OutputSectionId};
 use bald_layout_placement::Placement;
 use bald_layout_script_types::{ScriptItem, ScriptSecPlan};
 use rayon::prelude::*;
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 
 const NAME: &[u8] = b".ARM.exidx";
 
@@ -349,6 +349,77 @@ pub fn reserve_thunks(files: &[FileRef], bin: &mut Bin<'_>, groups: &[(OutputSec
     grow(&mut bin.script_plans, &mut bin.outsecs.secs, exidx, bytes);
 }
 
+/// ARM's PREL31 field is a signed 31-bit displacement in the 32-bit address space.
+fn in_prel31(target: u64, place: u64) -> bool {
+    let delta = i64::from(target.wrapping_sub(place) as i32);
+    (-0x4000_0000..0x4000_0000).contains(&delta)
+}
+
+fn text_end(outsecs: &[OutputSection], table: Option<u64>) -> Option<u64> {
+    outsecs
+        .iter()
+        .filter(|s| s.flags & (SHF_ALLOC | SHF_EXECINSTR) == SHF_ALLOC | SHF_EXECINSTR)
+        .map(|s| s.addr + s.size)
+        .filter(|&end| table.is_none_or(|at| in_prel31(end, at)))
+        .max()
+}
+
+/// LLD excludes distant undescribed code from its unwind table. Addresses
+/// are now known; shrink its synthetic reservation and replay the script.
+#[expect(clippy::wildcard_enum_match_arm)]
+pub fn refine(
+    files: &[FileRef],
+    placements: &[&mut [Placement]],
+    outsecs: &mut [OutputSection],
+    plans: &mut [ScriptSecPlan],
+    merge: bool,
+) -> bool {
+    let Some(exidx) = exidx_section(outsecs) else {
+        return false;
+    };
+    let table = outsecs[exidx].addr;
+    if outsecs
+        .iter()
+        .filter(|s| s.flags & (SHF_ALLOC | SHF_EXECINSTR) == SHF_ALLOC | SHF_EXECINSTR)
+        .all(|s| in_prel31(s.addr, table) && in_prel31(s.addr + s.size, table))
+    {
+        return false;
+    }
+    let Some((_, mut tables)) = table_entries(files, placements, outsecs, &[]) else {
+        return false;
+    };
+    let distant: FxHashSet<_> = uncovered(files, placements, outsecs, &FxHashMap::default())
+        .into_iter()
+        .filter(|&(output, offset)| !in_prel31(outsecs[output].addr + offset, table))
+        .collect();
+    let terminated = text_end(outsecs, Some(table)).is_some();
+    if distant.is_empty() && terminated {
+        return false;
+    }
+    let (entries, copied) = &mut tables[exidx];
+    let old = room(entries, *copied, true, merge);
+    entries.retain(|&(output, offset, _, _)| !distant.contains(&(output, offset)));
+    let new = room(entries, *copied, terminated, merge);
+    let bytes = old.saturating_sub(new) * 8;
+    if bytes == 0 {
+        return false;
+    }
+    outsecs[exidx].size -= bytes;
+    if let Some(advance) = plans
+        .iter_mut()
+        .find(|p| p.out_sec.index() == exidx)
+        .and_then(|plan| {
+            plan.items.iter_mut().rev().find_map(|item| match item {
+                ScriptItem::Input { advance, .. } => Some(advance),
+                _ => None,
+            })
+        })
+    {
+        *advance -= bytes;
+    }
+    true
+}
+
 fn prel31(word: u32, at: u64) -> u64 {
     at.wrapping_add((((word << 1) as i32) >> 1) as i64 as u64)
 }
@@ -364,8 +435,7 @@ pub fn finish(
     placements: &[&mut [Placement]],
     outsecs: &[OutputSection],
     thunks: &[u64],
-    big: bool,
-    merge: bool,
+    (big, merge, lld): (bool, bool, bool),
 ) -> Result<()> {
     let word = |bytes: &[u8]| {
         let bytes = bytes[..4].try_into().unwrap();
@@ -412,18 +482,15 @@ pub fn finish(
                 }),
         );
     }
+    let table_address = lld.then_some(outsecs[exidx].addr);
     tables[exidx].extend(
         uncovered(files, placements, outsecs, &FxHashMap::default())
             .iter()
             .map(|&(output, offset)| (outsecs[output].addr + offset, EXIDX_CANTUNWIND, None, false))
-            .chain((thunks.iter()).map(|&thunk| (thunk & !1, EXIDX_CANTUNWIND, None, false))),
+            .chain((thunks.iter()).map(|&thunk| (thunk & !1, EXIDX_CANTUNWIND, None, false)))
+            .filter(|&(function, ..)| table_address.is_none_or(|at| in_prel31(function, at))),
     );
-    let text_end = outsecs
-        .iter()
-        .filter(|s| s.flags & (SHF_ALLOC | SHF_EXECINSTR) == SHF_ALLOC | SHF_EXECINSTR)
-        .map(|s| s.addr + s.size)
-        .max()
-        .unwrap_or(0);
+    let text_end = text_end(outsecs, table_address);
     for (table, mut entries) in tables.into_iter().enumerate() {
         if entries.is_empty() && table != exidx {
             continue;
@@ -431,8 +498,10 @@ pub fn finish(
         // Stable, so an input's own entry precedes a gap entry at the same
         // place.
         entries.sort_by_key(|&(function, ..)| function);
-        if table == exidx {
-            entries.push((text_end, EXIDX_CANTUNWIND, None, false));
+        if table == exidx
+            && let Some(end) = text_end
+        {
+            entries.push((end, EXIDX_CANTUNWIND, None, false));
         }
         entries.dedup_by_key(|entry| entry.0);
         write_table(out, &outsecs[table], entries, big, merge)?;
@@ -481,6 +550,9 @@ fn write_table(
             spare -= 1;
         }
         let at = section.addr + i as u64 * 8;
+        if !in_prel31(function, at) || extab.is_some_and(|address| !in_prel31(address, at + 4)) {
+            anyhow::bail!(".ARM.exidx PREL31 entry at {at:#x} is out of range");
+        }
         let word0 = (function.wrapping_sub(at) as u32) & 0x7fff_ffff;
         let word1 = match extab {
             Some(extab) => (extab.wrapping_sub(at + 4) as u32) & 0x7fff_ffff,

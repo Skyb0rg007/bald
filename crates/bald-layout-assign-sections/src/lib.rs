@@ -43,6 +43,7 @@ pub struct SectionOptions<'a> {
     pub no_cross_refs: bool,
     pub early_defined: Option<&'a Vec<bald_script_early::Defined>>,
     pub arch: Arch,
+    pub arm_merge_exidx: bool,
     pub lld: bool,
     pub pie: bool,
     pub relro: bool,
@@ -683,7 +684,7 @@ pub fn prepare<'link>(
             } else {
                 None
             };
-            let assigned = script::assign(
+            let assigned = script::assign_refined(
                 script::AssignInputs {
                     early_defined,
                     reuse,
@@ -706,11 +707,12 @@ pub fn prepare<'link>(
                     relro_phdr,
                 },
                 &mut outsecs,
-                &script_plans,
+                &mut script_plans,
                 &script_anchors,
                 &mut placements,
                 extra_phdrs,
                 arch,
+                (files, opts.arm_merge_exidx),
             )?;
             for message in &assigned.warnings {
                 diagnostics.warn(format_args!("{message}"));

@@ -66,4 +66,25 @@ class Ordering(unittest.TestCase):
                     self.assertEqual([a for a,_ in entries],sorted(set(a for a,_ in entries)))
                     self.assertEqual(entries[-1], (elf.sections['.text'][3]+elf.sections['.text'][5],1))
 
+    def test_lld_omits_unreachable_coverage_and_replays_table_bounds(self):
+        self.arm('.text\n.global _start\n.type _start,%function\n_start:\n'
+                 '.fnstart\n.save {r4,lr}\npush {r4,lr}\npop {r4,pc}\n.fnend\n'
+                 '.global __aeabi_unwind_cpp_pr0\n.set __aeabi_unwind_cpp_pr0,0\n'
+                 '.section .vectors,"ax"\nvecs:bx lr\n.section .data.after,"aw"\n.word 7\n')
+        for explicit in [False,True]:
+            middle = ('.ARM.exidx : { __begin = .; *(.ARM.exidx*) __end = .; } '
+                      '.after : { *(.data.after) } ') if explicit else ''
+            (self.root/'s.lds').write_text('SECTIONS { . = 0x80000000; .text : { *(.text) } '+middle+
+                                           '.vectors 0xffff0000 : { *(.vectors) } }')
+            for driver in [[BINARY,'-flavor','gnu'], [reference_lld('ld.lld')]]:
+                with self.subTest(explicit=explicit,driver=str(driver)):
+                    self.run_cmd([*driver,'-T','s.lds','a.o','-o','out'])
+                    elf, entries = self.unwind(); text = elf.sections['.text']
+                    self.assertEqual(entries, [(text[3],0x80a8b0b0),(text[3]+text[5],1)])
+                    self.assertEqual(elf.sections['.ARM.exidx'][5],16)
+                    if explicit:
+                        syms=elf.symbols()
+                        self.assertEqual(syms['__end'][0]-syms['__begin'][0],16)
+                        self.assertEqual(elf.sections['.after'][3],syms['__end'][0])
+
 if __name__=='__main__': unittest.main()

@@ -5056,8 +5056,10 @@ version = "1.0.0"
 dependencies = [
  "anyhow",
  "bald-arithmetic",
+ "bald-arm-exidx",
  "bald-elf-types",
  "bald-error",
+ "bald-input-types",
  "bald-layout-bin-script",
  "bald-layout-merge-types",
  "bald-layout-placement",
