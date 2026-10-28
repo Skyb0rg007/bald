@@ -144,7 +144,6 @@ impl Patcher<'_, '_> {
             if opts.import_dynamic
                 && !debug
                 && data_index.is_some()
-                && !c.tls
                 && matches!(r.kind, 2 | 5 | 16 | 19)
                 && target.is_some_and(|t| dynamic_got.contains_key(&t))
             {
@@ -339,7 +338,16 @@ impl Patcher<'_, '_> {
                     )
                 );
             }
-            if matches!(r.kind, 21 | 25)
+            if (matches!(r.kind, 21 | 25)
+                || (opts.shared_memory
+                    && target.is_some_and(|t| {
+                        let s = &objects[t.0].symbols[t.1];
+                        s.kind == 1
+                            && !s.undefined()
+                            && !s.absolute()
+                            && !s.common()
+                            && objects[t.0].data[s.index as usize].tls
+                    })))
                 && !target.is_some_and(|r| objects[r.0].symbols[r.1].undefined())
             {
                 value = value.wrapping_sub(tls_base);

@@ -5,7 +5,7 @@ use bald_wasm_binary::Ref;
 use bald_wasm_compress::compress::Location;
 use bald_wasm_object::object::{Chunk, Object, Reloc};
 use bald_wasm_partial_types::Resolution;
-use bald_wasm_values::values::IndexedValues;
+use bald_wasm_values::values::{IndexedValues, TableIndices};
 use hashbrown::HashMap;
 
 pub struct Patcher<'view, 'a> {
@@ -16,6 +16,8 @@ pub struct Patcher<'view, 'a> {
     pub type_maps: &'view [Vec<u32>],
     pub got: &'view HashMap<Ref, u32>,
     pub values: &'view IndexedValues<u32>,
+    pub table_indices: &'view TableIndices,
+    pub code_starts: &'view HashMap<Ref, u64>,
     pub code_locations: &'view HashMap<Ref, Location>,
     /// Each live input data segment's address in the output memory, and
     /// its offset within its output segment.
@@ -127,6 +129,37 @@ impl Patcher<'_, '_> {
                         as i64;
                     Some(u64::from(rel.addend as u32))
                 }
+                8 | 22 => {
+                    let target = r.unwrap();
+                    let object = &objects[target.0];
+                    let symbol = &object.symbols[target.1];
+                    let value = if symbol.undefined() {
+                        0
+                    } else {
+                        let code = (target.0, symbol.index as usize - object.imports.len());
+                        let location = code_locations
+                            .get(&code)
+                            .context("missing partial function location")?;
+                        self.code_starts
+                            .get(&code)
+                            .copied()
+                            .unwrap_or(0)
+                            .wrapping_add_signed(if rel.addend < 0 {
+                                rel.addend
+                            } else {
+                                location.address(rel.addend)? as i64
+                            })
+                    };
+                    Some(if rel.kind == 8 {
+                        value & u64::from(u32::MAX)
+                    } else {
+                        value
+                    })
+                }
+                1 | 2 | 12 | 18 | 19 | 24 => Some(
+                    self.table_indices[&u64::from(values[&r.unwrap()])]
+                        .wrapping_add_signed(rel.addend),
+                ),
                 7 | 13 => Some(u64::from(
                     *got.get(&r.unwrap())
                         .or_else(|| values.get(&r.unwrap()))

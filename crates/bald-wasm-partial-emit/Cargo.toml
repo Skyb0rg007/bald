@@ -8,6 +8,7 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-wasm-values = { path = "../bald-wasm-values" }
 bald-binary-write = { path = "../bald-binary-write" }
 bald-wasm-binary = { path = "../bald-wasm-binary" }
 bald-wasm-emit = { path = "../bald-wasm-emit" }

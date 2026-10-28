@@ -4,7 +4,7 @@ use crate::load_order::{Input, Order};
 use bald_relink_reuse::{Key, Session};
 fn proof(input: &Input<'_>) -> Option<[u8; 16]> {
     let mut key = Key::default();
-    key.bytes(b"wasm-archive-order-v2");
+    key.bytes(b"wasm-archive-order-v3");
     key.word(input.eager as u64);
     key.word(input.names as u64);
     for bytes in [
@@ -46,7 +46,15 @@ fn permutation(values: &[usize], count: usize) -> bool {
 }
 fn valid(order: &Order, input: &Input<'_>) -> bool {
     let objects = input.active.len();
-    permutation(&order.list, objects)
+    order
+        .bitcode_parse
+        .iter()
+        .all(|&file| file < input.bitcode.file_count())
+        && order
+            .shared_weak
+            .iter()
+            .all(|&(oi, _)| oi < objects + input.bitcode.file_count())
+        && permutation(&order.list, objects)
         && permutation(&order.parse, objects)
         && order
             .first_definitions

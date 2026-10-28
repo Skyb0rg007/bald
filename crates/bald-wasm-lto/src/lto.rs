@@ -192,12 +192,27 @@ impl<'a> Lto<'a> {
                 .flatten();
             Ok(match cached {
                 Some(metadata) => metadata,
-                None => self
-                    .session
-                    .as_ref()
-                    .unwrap()
-                    .metadata(bytes)?
-                    .map_names(Cow::Owned),
+                None => {
+                    let mut metadata: Metadata<'a> = self
+                        .session
+                        .as_ref()
+                        .unwrap()
+                        .metadata(bytes)?
+                        .map_names(Cow::Owned);
+                    let comdats: HashSet<_> = self
+                        .metadata_reader
+                        .as_ref()
+                        .unwrap()
+                        .comdats(bytes)?
+                        .into_iter()
+                        .collect();
+                    for (name, flags) in &mut metadata.symbols {
+                        if comdats.contains(name.as_ref()) {
+                            *flags |= bald_llvm_wasm_metadata::wasm_metadata::COMDAT;
+                        }
+                    }
+                    metadata
+                }
             })
         };
         let metadata = read().map_err(|error| {

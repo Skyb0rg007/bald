@@ -247,6 +247,19 @@ fn link_impl<'a>(
         diagnostics.warn(format_args!("{warning}"));
     }
     for (name, resolution) in variants {
+        // wasm-ld does not transfer an export_name from a signature variant.
+        for object in &mut objects {
+            let indices: Vec<_> = object
+                .symbols
+                .iter_mut()
+                .filter(|s| s.kind == 0 && s.name == name)
+                .map(|symbol| {
+                    symbol.flags &= !0x20;
+                    symbol.index
+                })
+                .collect();
+            object.exports.retain(|(_, index)| !indices.contains(index));
+        }
         if resolution.primary_loses {
             suppressed_exports.insert(name.clone());
         }

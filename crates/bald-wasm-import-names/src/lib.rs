@@ -30,10 +30,49 @@ pub fn import_names<'a>(
     active: &[bool],
     defs: &Definitions<'a>,
 ) -> Result<ImportNames<'a>> {
+    // Unresolved imports already share their spelling check. Only a constrained
+    // declaration resolved by a later definition needs additional history.
+    let constrained: HashSet<_> = objects
+        .iter()
+        .enumerate()
+        .filter(|(oi, _)| active[*oi])
+        .flat_map(|(_, object)| {
+            object
+                .import_constraints
+                .iter()
+                .map(|&si| object.symbols[si].name)
+        })
+        .filter(|name| defs.contains_key(name))
+        .collect();
+    if constrained.is_empty() {
+        collect_names::<false>(objects, active, defs, &constrained)
+    } else {
+        collect_names::<true>(objects, active, defs, &constrained)
+    }
+}
+
+fn collect_names<'a, const ORDERED: bool>(
+    objects: &[Object<'a>],
+    active: &[bool],
+    defs: &Definitions<'a>,
+    constrained: &HashSet<&str>,
+) -> Result<ImportNames<'a>> {
     let mut names = ImportNames::new();
+    let mut defined = HashSet::new();
     for (oi, o) in objects.iter().enumerate().filter(|&(oi, _)| active[oi]) {
         for s in &o.symbols {
-            if !s.undefined() || s.local() || defs.contains_key(s.name) {
+            if ORDERED && !s.undefined() && !s.local() && constrained.contains(s.name) {
+                defined.insert(s.name);
+            }
+            if !s.undefined()
+                || s.local()
+                || if ORDERED {
+                    defined.contains(s.name)
+                        || (defs.contains_key(s.name) && !constrained.contains(s.name))
+                } else {
+                    defs.contains_key(s.name)
+                }
+            {
                 continue;
             }
             let imports: &[_] = match s.kind {
@@ -74,6 +113,9 @@ pub fn import_names<'a>(
                 member(&o.name)
             );
         }
+    }
+    if ORDERED {
+        names.retain(|name, _| !defs.contains_key(name));
     }
     Ok(names)
 }
@@ -189,13 +231,13 @@ pub fn signature_conflicts(
 pub fn weak_calls<'a>(
     objects: &[Object<'a>],
     symbols: &[(usize, usize)],
-    called: &HashSet<(usize, usize)>,
+    _called: &HashSet<(usize, usize)>,
     type_maps: &[Vec<u32>],
     imports: &mut Vec<(Import<'a>, u32)>,
 ) -> Result<()> {
     for &r in symbols {
         let s = &objects[r.0].symbols[r.1];
-        if preemptible(s) && called.contains(&r) {
+        if preemptible(s) {
             let ty = type_maps[r.0]
                 [bald_wasm_resolution::link::function_type_index(objects, r)? as usize];
             imports.push((

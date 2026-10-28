@@ -76,6 +76,7 @@ unsafe extern "C" fn intrinsic(data: *const c_char, size: usize) -> u32 {
 #[test]
 fn rust_names_combine_inputs_and_preserve_conservative_errors() {
     let runtime = Runtime {
+        bitcode_comdats: bitcode,
         libcalls,
         bitcode_symbols: bitcode,
         intrinsic,
@@ -111,6 +112,7 @@ fn failed_llvm_reconstruction_keeps_all_runtime_candidates() {
         0
     }
     let runtime = Runtime {
+        bitcode_comdats: bitcode,
         libcalls,
         bitcode_symbols: fail,
         intrinsic,
@@ -127,6 +129,7 @@ fn failed_llvm_reconstruction_keeps_all_runtime_candidates() {
 #[test]
 fn version_four_intrinsic_hints_avoid_reconstruction() {
     let runtime = Runtime {
+        bitcode_comdats: bitcode,
         libcalls,
         bitcode_symbols: bitcode,
         intrinsic,

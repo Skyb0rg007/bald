@@ -31,13 +31,19 @@ pub struct Symbol {
     pub id: u32,
     pub index: u32,
     pub definition: bool,
+    pub weak: bool,
 }
 impl Symbol {
+    pub fn with_weak(mut self, weak: bool) -> Self {
+        self.weak = weak;
+        self
+    }
     pub fn new(id: usize, index: usize, definition: bool) -> Self {
         Self {
             id: id as u32,
             index: index as u32,
             definition,
+            weak: false,
         }
     }
 }
@@ -134,6 +140,8 @@ pub struct Order {
     /// bitcode file after another definition: the name and the file that
     /// defined it first (an object, or the bitcode file after the objects).
     pub contested: Vec<(usize, usize)>,
+    pub shared_weak: Vec<(usize, usize)>,
+    pub bitcode_parse: Vec<usize>,
     /// Lazy members wasm-ld extracts that the link has not selected, in the
     /// order it extracts them, each with the name that extracts it. A link
     /// selects members once nothing defines a referenced name, so it misses
@@ -192,6 +200,7 @@ impl<const TRACE: bool> Replay<'_, TRACE> {
     }
 
     fn begin_bitcode(&mut self, file: usize) {
+        self.order.bitcode_parse.push(file);
         if TRACE {
             self.order
                 .trace
@@ -212,6 +221,7 @@ impl<const TRACE: bool> Replay<'_, TRACE> {
                 id,
                 index,
                 definition,
+                weak,
             }) = symbols.get(*next)
             else {
                 if TRACE {
@@ -233,7 +243,11 @@ impl<const TRACE: bool> Replay<'_, TRACE> {
             }
             if definition {
                 let id = id as usize;
-                if self.state[id] != DEFINED {
+                if weak && self.state[id] == DEFINED && self.first_file[id] == u32::MAX {
+                    self.order.shared_weak.push((file, index as usize));
+                    continue;
+                }
+                if self.state[id] != DEFINED || self.first_file[id] == u32::MAX {
                     self.state[id] = DEFINED;
                     self.first_file[id] = file as u32;
                 } else {
@@ -331,6 +345,8 @@ fn order_impl<const TRACE: bool>(input: &Input<'_>) -> Order {
             list: Vec::with_capacity(objects),
             first_definitions: Vec::new(),
             contested: Vec::new(),
+            shared_weak: Vec::new(),
+            bitcode_parse: Vec::new(),
             unselected: Vec::new(),
             unreached: Vec::new(),
         },

@@ -43,3 +43,69 @@ pub fn activate(
         }
     }
 }
+
+/// Stub spellings can name an explicit import field instead of its IR symbol.
+pub fn inherit(
+    stubs: &mut HashMap<String, Vec<String>>,
+    object: &bald_wasm_object::object::Object<'_>,
+) {
+    if stubs.is_empty() {
+        return;
+    }
+    for symbol in object
+        .symbols
+        .iter()
+        .filter(|s| s.kind == 0 && s.undefined())
+    {
+        if !stubs.contains_key(symbol.name)
+            && let Some(dependencies) = stubs
+                .get(object.imports[symbol.index as usize].name)
+                .cloned()
+        {
+            stubs.insert(symbol.name.to_owned(), dependencies);
+        }
+    }
+}
+
+/// LTO may create libcalls only after optimizing away their stub dependencies.
+pub fn preserve_runtime(
+    lto: &bald_wasm_lto::lto::Lto<'_>,
+    stubs: &mut HashMap<String, Vec<String>>,
+    roots: &mut Vec<String>,
+) -> anyhow::Result<bool> {
+    if stubs.is_empty() {
+        return Ok(false);
+    }
+    let before = roots.len();
+    for name in lto.runtime_libcalls(None)? {
+        if let Some(dependencies) = stubs.get_mut(&name) {
+            for dependency in dependencies.drain(..) {
+                if !roots.contains(&dependency) {
+                    roots.push(dependency);
+                }
+            }
+        }
+    }
+    Ok(roots.len() != before)
+}
+
+/// COMDAT ownership is decided when a module joins, before following its refs.
+pub fn comdat_order(
+    lto: &bald_wasm_lto::lto::Lto<'_>,
+    order: &[usize],
+    first: &mut HashMap<String, Option<usize>>,
+) {
+    let inputs: Vec<_> = lto.input_symbols().collect();
+    let mut seen = HashSet::new();
+    for &input in order {
+        for (name, flags) in inputs[input] {
+            if flags & bald_llvm_wasm_metadata::wasm_metadata::COMDAT != 0
+                && let Ok(name) = std::str::from_utf8(name)
+                && seen.insert(name)
+                && first.get(name).is_some_and(Option::is_some)
+            {
+                first.insert(name.to_owned(), Some(input));
+            }
+        }
+    }
+}

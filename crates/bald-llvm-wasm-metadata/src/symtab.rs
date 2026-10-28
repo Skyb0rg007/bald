@@ -1,7 +1,7 @@
 //! Checked reader for LLVM's serialized IRSymtab storage layout.
 //! This is LLVM's existing format number, not a Bald protocol version.
 use crate::wasm_metadata::Metadata;
-use anyhow::{ensure, Result};
+use anyhow::{Result, ensure};
 use bald_llvm_irsymtab::{has_symbol_layout, range, word};
 use bald_llvm_lto_types::ModuleMetadata;
 use std::borrow::Cow;
@@ -75,11 +75,7 @@ pub(super) fn read<'a>(
             let name = range(symbol, 0, strings, 1)?;
             let weak = flags & (1 << 4) != 0;
             let attributes = if flags & (1 << 3) != 0 {
-                if weak {
-                    0x500
-                } else {
-                    0x400
-                }
+                if weak { 0x500 } else { 0x400 }
             } else {
                 let definition = if flags & (1 << 5) != 0 {
                     0x200
@@ -96,7 +92,15 @@ pub(super) fn read<'a>(
                 };
                 definition | visibility
             };
-            metadata.symbols.push((Cow::Borrowed(name), attributes));
+            metadata.symbols.push((
+                Cow::Borrowed(name),
+                attributes
+                    | if word(symbol, 16)? != u32::MAX as usize {
+                        crate::wasm_metadata::COMDAT
+                    } else {
+                        0
+                    },
+            ));
         }
     }
     Ok(Some(metadata))
