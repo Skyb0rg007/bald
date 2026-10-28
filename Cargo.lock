@@ -12545,6 +12545,7 @@ name = "bald-reloc-scan"
 version = "1.0.0"
 dependencies = [
  "anyhow",
+ "bald-args-diagnostics",
  "bald-args-elf",
  "bald-elf-abi",
  "bald-elf-loongarch",
@@ -12719,6 +12720,7 @@ name = "bald-reloc-scan-riscv64"
 version = "1.0.0"
 dependencies = [
  "anyhow",
+ "bald-args-diagnostics",
  "bald-elf-abi",
  "bald-elf-types",
  "bald-input-types",
