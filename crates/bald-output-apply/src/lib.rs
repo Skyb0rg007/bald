@@ -331,9 +331,9 @@ fn apply_relocations_loop<
     let unallocated = obj.sections[shndx].sh_flags & bald_elf_types::SHF_ALLOC == 0;
     let tombstone = if unallocated {
         bald_output_apply_routing::discarded::tombstone(obj, shndx, layout.dead_reloc, layout.lld)
-            as i64
+            .map(|value| value as i64)
     } else {
-        0
+        None
     };
     let tls_offsets = LLD_DEBUG && unallocated && layout.lld;
     let debug_tombstones = if LLD_DEBUG {
@@ -437,18 +437,16 @@ fn apply_relocations_loop<
         if value == 0 && !is_merge {
             if symbol_flags[sym_idx] & bald_input_types::symbol_flags::DISCARDED != 0 {
                 if unallocated {
-                    match twins.find(sym_idx) {
-                        Some(twin) => value = twin,
-                        None if dtp_relocs.write_tombstone(rtype, dst, off, tombstone) => continue,
-                        None => a = narrow_tombstone(layout.arch, rtype, tombstone),
+                    if let Some(tombstone) = tombstone {
+                        match twins.find(sym_idx) {
+                            Some(twin) => value = twin,
+                            None if dtp_relocs.write_tombstone(rtype, dst, off, tombstone) => continue,
+                            None => a = narrow_tombstone(layout.arch, rtype, tombstone),
+                        }
                     }
                 } else {
                     bald_output_apply_routing::discarded_target(
-                        obj,
-                        shndx,
-                        sym_idx,
-                        rela.r_offset,
-                        layout.lld && layout.noinhibit_exec,
+                        obj, shndx, sym_idx, rela.r_offset, layout.lld && layout.noinhibit_exec,
                     )?;
                     if bald_output_apply_routing::opd_tombstone(obj, shndx) { a = 0; }
                 }
@@ -456,7 +454,6 @@ fn apply_relocations_loop<
                 obj, resolution, layout, job, sym_idx, rtype,
             ) {
                 continue;
-
             }
         }
         if tls_offsets && tls::absolute(layout.arch, rtype) {
