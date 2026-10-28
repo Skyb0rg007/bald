@@ -670,6 +670,30 @@ class Arguments(unittest.TestCase):
                     self.good('ld.lld',objects,['--plugin-opt=thinlto-index-only','--plugin-opt=thinlto-emit-index-files'],reference=reference,label=str(folder/'index'))
                     for obj in objects:self.assertTrue(Path(str(obj)+'.thinlto.bc').is_file())
 
+        # More than nine Thin tasks exposes lexical filename selection, and
+        # two regular partitions verify the reserved numeric task offset.
+        stress=self.root/'llvm-task-ids';stress.mkdir()
+        modules=[]
+        for index in range(11):
+            name='a' if index==10 else 'f'+str(index)
+            source=stress/(name+'.c');source.write_text('int '+name+'(void){return '+str(7 if name=='a' else index)+';}')
+            obj=source.with_suffix('.o')
+            self.assertEqual(self.tool(['clang','-O2','-flto=thin','-c',source,'-o',obj]).returncode,0)
+            modules.append(obj)
+        for partitions in [1,2]:
+            for reference in [True,False]:
+                folder=stress/(str(partitions)+'-'+str(reference));folder.mkdir()
+                bitcode=self.good('ld.lld',modules,['-r','-u','a','--plugin-opt=emit-llvm',
+                    '--thinlto-jobs=1','--lto-partitions='+str(partitions)],reference=reference,label=str(folder/'bitcode'))
+                executable=self.good('ld.lld',[start,bitcode],reference=True,label=str(folder/'executable'))
+                self.assertEqual(self.tool([executable]).returncode,7)
+                self.assertEqual(list(folder.glob('bitcode[0-9]*')),[])
+                original=bitcode.read_bytes()
+                malformed=folder/'malformed.o';malformed.write_bytes(b'BC\xc0\xde\x01')
+                result,_=self.link('ld.lld',[malformed],['-r','--plugin-opt=emit-llvm'],reference=reference,label=str(bitcode))
+                self.assertNotEqual(result.returncode,0)
+                self.assertEqual(bitcode.read_bytes(),original)
+
     def test_f1060_cref_uses_map_sink_or_stdout(self):
         main=self.obj('main','.globl _start\n_start:call foo;mov $60,%eax;xor %edi,%edi;syscall\n.section .note.GNU-stack,"",@progbits\n')
         provider=self.obj('provider','.globl foo\nfoo:ret\n.section .note.GNU-stack,"",@progbits\n')
