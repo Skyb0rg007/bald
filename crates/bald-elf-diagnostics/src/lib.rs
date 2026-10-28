@@ -3,7 +3,7 @@ use bald_address_domains::FileOffset;
 use bald_args_diagnostics::Diagnostics;
 use bald_dynamic::SharedObject;
 use bald_elf_driver_inputs::check_shlib_undefined;
-use bald_elf_reports::{MapLayout, render_map, report_symbol_uses};
+use bald_elf_reports::{MapLayout, render_map};
 use bald_input_types::FileRef;
 use bald_layout_dyn_common::needed::{NeededLibraries, closure};
 use bald_layout_merge_types::OutputSection;
@@ -152,7 +152,14 @@ pub fn check<'link>(
     {
         check_tls_symbols(layout.symtab, layout.dynamic, files, resolution)?;
     }
-    report_requested_symbol_uses(files, dsos, post_layout.symbol_uses);
+    let cross_reference = report_requested_symbol_uses(
+        files,
+        dsos,
+        needed,
+        layout.dynamic,
+        post_layout.symbol_uses,
+        post_layout.shared_objects.ld_lld,
+    );
     print_memory_usage(layout.script_regions, post_layout.print_memory_usage);
     check_exec_stack(
         files,
@@ -219,6 +226,7 @@ pub fn check<'link>(
         layout.map,
         post_layout.map,
         output_transaction,
+        &cross_reference,
     )
 }
 
@@ -260,19 +268,44 @@ fn check_tls_symbols(
 fn report_requested_symbol_uses(
     files: &[FileRef<'_>],
     dsos: &[SharedObject<'_>],
+    needed: &NeededLibraries<'_>,
+    dynamic: Option<&DynInfo>,
     options: SymbolUseOptions<'_>,
-) {
-    // -y/--trace-symbol and --cref share one input-symbol walk.
-    if !options.trace.is_empty() || options.cross_reference {
-        report_symbol_uses(files, options.trace, options.cross_reference);
-        for dso in dsos {
-            for name in options.trace {
-                if dso.defs.contains_key(name.as_bytes()) {
-                    eprintln!("bald: {}: definition of {name}", dso.name);
-                }
+    lld: bool,
+) -> Vec<u8> {
+    if options.trace.is_empty() && !options.cross_reference {
+        return Vec::new();
+    }
+    let retained: rustc_hash::FxHashSet<&[u8]> = dynamic
+        .into_iter()
+        .flat_map(|info| {
+            info.metadata.needed_off.iter().filter_map(|offset| {
+                let bytes = info.metadata.dynstr.get(offset.index()..)?;
+                Some(&bytes[..bytes.iter().position(|&byte| byte == 0)?])
+            })
+        })
+        .collect();
+    let kept = closure(
+        dsos,
+        |index| !dsos[index].as_needed || retained.contains(dsos[index].soname.as_slice()),
+        needed,
+    );
+    let libraries = kept.libraries(dsos, needed);
+    let output = bald_elf_cross_reference::render(
+        files,
+        &libraries,
+        options.trace,
+        options.cross_reference,
+        lld,
+    );
+    for dso in dsos {
+        for name in options.trace {
+            if dso.defs.contains_key(name.as_bytes()) {
+                eprintln!("bald: {}: definition of {name}", dso.name);
             }
         }
     }
+    output
 }
 
 fn print_memory_usage(regions: &[MemoryRegionUsage], requested: bool) {
@@ -697,13 +730,18 @@ fn write_map(
     layout: MapLayout<'_, '_>,
     options: MapOptions<'_>,
     output_transaction: &OutputTransaction,
+    cross_reference: &[u8],
 ) -> Result<()> {
     if options.path.is_none() && !options.print {
+        if !cross_reference.is_empty() {
+            std::io::Write::write_all(&mut std::io::stdout().lock(), cross_reference)?;
+        }
         return Ok(());
     }
     let map = [
         options.archive_members,
         &render_map(files, resolution, layout),
+        cross_reference,
     ]
     .concat();
     if let Some(path) = options.path {

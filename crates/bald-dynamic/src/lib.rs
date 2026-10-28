@@ -52,6 +52,11 @@ fn unsupported_machine(name: &str, machine: u16) -> anyhow::Error {
 }
 
 impl DsoSym<'_> {
+    /// An absolute exported version-node marker has no allocated DSO section.
+    pub fn is_absolute(self) -> bool {
+        self.shndx == bald_elf_types::SHN_ABS
+    }
+
     /// An IFUNC is a resolver-bearing definition in its defining DSO, but a
     /// consumer describes the undefined callable symbol as an ordinary FUNC.
     /// The runtime linker discovers IFUNC semantics from the provider.

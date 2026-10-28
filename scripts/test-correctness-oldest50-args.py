@@ -111,6 +111,69 @@ class Arguments(unittest.TestCase):
             result,_=self.link('ld.lld',[obj],['--require-defined=_start'],reference=reference)
             self.assertNotEqual(result.returncode,0)
 
+    def cref_rows(self, text):
+        text=text.decode() if isinstance(text,bytes) else text
+        table=text.split('Cross Reference Table',1)[1].splitlines()
+        result={};name=None
+        for line in table:
+            if line.startswith('Symbol') or not line.strip():continue
+            if line[:50].strip():name=line[:50].strip()
+            self.assertIsNotNone(name,line)
+            result.setdefault(name,[]).append(Path(line[50:].strip()).name)
+        return result
+
+    def test_f1060_cref_uses_map_sink_or_stdout(self):
+        main=self.obj('main','.globl _start\n_start:call foo;mov $60,%eax;xor %edi,%edi;syscall\n.section .note.GNU-stack,"",@progbits\n')
+        provider=self.obj('provider','.globl foo\nfoo:ret\n.section .note.GNU-stack,"",@progbits\n')
+        for flavor in ['ld','ld.lld']:
+            for reference in [True,False]:
+                mapfile=self.root/('reference.map' if reference else 'candidate.map')
+                result,_=self.link(flavor,[main,provider],['--cref','-Map='+str(mapfile)],reference=reference)
+                self.assertEqual(result.returncode,0,result.stderr)
+                self.assertEqual(result.stdout,b'')
+                mapped=self.cref_rows(mapfile.read_bytes())
+                self.assertEqual(mapped['foo'],['provider.o','main.o'])
+                result,_=self.link(flavor,[main,provider],['--cref'],reference=reference)
+                self.assertEqual(result.returncode,0,result.stderr)
+                self.assertEqual(self.cref_rows(result.stdout),mapped)
+                result,_=self.link(flavor,[main,provider],['--cref','-M'],reference=reference)
+                self.assertEqual(result.returncode,0,result.stderr)
+                self.assertEqual(result.stdout.count(b'Cross Reference Table'),1)
+                self.assertEqual(self.cref_rows(result.stdout),mapped)
+
+    def test_f1061_cref_dso_definers_versions_and_selection(self):
+        main=self.obj('main','.globl _start\n_start:call foo;mov $60,%eax;xor %edi,%edi;syscall\n.section .note.GNU-stack,"",@progbits\n')
+        plain=self.obj('plain','.globl _start\n_start:mov $60,%eax;xor %edi,%edi;syscall\n.section .note.GNU-stack,"",@progbits\n')
+        provider=self.obj('provider','.globl foo,unused\n.type foo,@function\nfoo:ret\n.type unused,@function\nunused:ret\n.section .note.GNU-stack,"",@progbits\n')
+        version=self.root/'v.map';version.write_text('V1 { global: foo; }; V2 { global: unused; } V1;\n')
+        library=self.root/'libcref.so'
+        result=self.tool(['/usr/bin/ld','-shared',provider,'--version-script='+str(version),'-soname','libcref.so','-o',library])
+        self.assertEqual(result.returncode,0,result.stderr)
+        for flavor in ['ld','ld.lld']:
+            for reference in [True,False]:
+                result,path=self.link(flavor,[main,library],['--cref','--dynamic-linker','/lib64/ld-linux-x86-64.so.2','-rpath',str(self.root)],reference=reference)
+                self.assertEqual(result.returncode,0,result.stderr)
+                self.assertEqual(self.tool([path]).returncode,0)
+                rows=self.cref_rows(result.stdout)
+                self.assertEqual(rows['foo'],['libcref.so','main.o'])
+                for name in ['unused','unused@V2','unused@@V2']:self.assertNotIn(name,rows)
+                for name in ['V1','V2','foo@V1','foo@@V1']:
+                    if flavor=='ld':self.assertEqual(rows[name],['libcref.so'])
+                    else:self.assertNotIn(name,rows)
+                result,_=self.link(flavor,[plain,'--as-needed',library],['--cref'],reference=reference)
+                self.assertEqual(result.returncode,0,result.stderr)
+                self.assertNotIn('V1',self.cref_rows(result.stdout))
+                self.assertNotIn('foo',self.cref_rows(result.stdout))
+        other=self.root/'libother.so'
+        result=self.tool(['/usr/bin/ld','-shared',provider,'-soname','libother.so','-o',other])
+        self.assertEqual(result.returncode,0,result.stderr)
+        for flavor in ['ld','ld.lld']:
+            for reference in [True,False]:
+                result,_=self.link(flavor,[main,library,other],['--cref'],reference=reference)
+                self.assertEqual(result.returncode,0,result.stderr)
+                expected=['libcref.so','libother.so','main.o'] if flavor=='ld' else ['libcref.so','main.o']
+                self.assertEqual(self.cref_rows(result.stdout)['foo'],expected)
+
     def test_f1064_lld_image_bases_and_low_section_addresses(self):
         for target,big,code,emulator in [
             ('x86_64-linux-gnu',False,'mov $60,%eax;mov $7,%edi;syscall',None),
