@@ -273,7 +273,7 @@ pub fn order_keys(
                 {
                     OrderKey::new(
                         nonalloc,
-                        sc.commands().len().saturating_sub(1) as i64,
+                        sc.commands().len() as i64 - 1,
                         1,
                         u32::from(o.rank),
                         oi,
