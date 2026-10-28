@@ -1,34 +1,91 @@
+use std::collections::{BTreeMap, VecDeque};
 use std::path::PathBuf;
-fn main() {
-    let mut output = String::new();
-    for driver in ["elf", "macho", "coff", "mingw"] {
-        let path = format!("src/{driver}.txt");
-        println!("cargo:rerun-if-changed={path}");
-        let source = std::fs::read_to_string(path).unwrap();
-        let mut blob = String::new();
-        let mut rows = Vec::new();
-        let mut prefixes = Vec::new();
+
+#[derive(Default)]
+struct Branch {
+    children: BTreeMap<u8, usize>,
+    exact: u8,
+    joined: u8,
+    separate: u8,
+}
+
+fn table(groups: &[(&str, bool)]) -> String {
+    let mut trie = vec![Branch::default()];
+    for (flavor, &(driver, coff)) in groups.iter().enumerate() {
+        let source = std::fs::read_to_string(format!("src/{driver}.txt")).unwrap();
         for line in source.lines().filter(|line| !line.starts_with('#')) {
             let (kind, name) = line.split_once(' ').unwrap();
             let kind: u8 = kind.parse().unwrap();
-            let start = u16::try_from(blob.len()).unwrap();
-            let size = u8::try_from(name.len()).unwrap();
-            blob.push_str(name);
-            let row = format!("({start},{size},{kind})");
-            rows.push(row.clone());
-            if matches!(kind, 2 | 3) && !name.ends_with(['=', ':']) {
-                prefixes.push((name.len(), row));
+            let mut index = 0;
+            for byte in name.bytes() {
+                index = if let Some(&child) = trie[index].children.get(&byte) {
+                    child
+                } else {
+                    let child = trie.len();
+                    trie.push(Branch::default());
+                    trie[index].children.insert(byte, child);
+                    child
+                };
+            }
+            let bit = 1 << flavor;
+            trie[index].exact |= bit;
+            if matches!(kind, 2 | 3)
+                && (!name.ends_with(['=', ':']) || name.ends_with(if coff { ':' } else { '=' }))
+            {
+                trie[index].joined |= bit;
+            }
+            if !coff && matches!(kind, 1 | 3) {
+                trie[index].separate |= bit;
             }
         }
-        prefixes.sort_by_key(|(length, _)| std::cmp::Reverse(*length));
-        let prefixes = prefixes
-            .into_iter()
-            .map(|(_, row)| row)
-            .collect::<Vec<_>>()
-            .join(",");
-        let name = driver.to_ascii_uppercase();
-        output.push_str(&format!("const {name}_NAMES:&str={blob:?};\nconst {name}_OPTIONS:&[(u16,u8,u8)]=&[{}];\nconst {name}_JOINED:&[(u16,u8,u8)]=&[{prefixes}];\n", rows.join(",")));
     }
+    // A double-array trie has only integers in read-only data: no per-option
+    // pointers, dynamic relocations, allocation or initialization at startup.
+    let mut slots = vec![(u16::MAX, 0u16, 0u8, 0u8, 0u8)];
+    let mut pending = VecDeque::from([(0, 0)]);
+    while let Some((branch, at)) = pending.pop_front() {
+        let node = &trie[branch];
+        let mut base = 0;
+        if !node.children.is_empty() {
+            base = 1;
+            while node.children.keys().any(|&byte| {
+                slots
+                    .get(base + byte as usize)
+                    .is_some_and(|slot| slot.0 != 0)
+            }) {
+                base += 1;
+            }
+            for (&byte, &child) in &node.children {
+                let next = base + byte as usize;
+                if next >= slots.len() {
+                    slots.resize(next + 1, (0, 0, 0, 0, 0));
+                }
+                slots[next].0 = u16::try_from(at + 1).unwrap();
+                pending.push_back((child, next));
+            }
+        }
+        slots[at].1 = u16::try_from(base).unwrap();
+        slots[at].2 = node.exact;
+        slots[at].3 = node.joined;
+        slots[at].4 = node.separate;
+    }
+    format!("&{slots:?}")
+}
+
+fn main() {
+    let mut output = String::new();
+    for driver in ["elf", "macho", "coff", "mingw"] {
+        println!("cargo:rerun-if-changed=src/{driver}.txt");
+        output.push_str(&format!(
+            "const {}:&[Node]={};\n",
+            driver.to_ascii_uppercase(),
+            table(&[(driver, driver == "coff")])
+        ));
+    }
+    output.push_str(&format!(
+        "const GNU:&[Node]={};\n",
+        table(&[("elf", false), ("macho", false), ("mingw", false)])
+    ));
     let path = PathBuf::from(std::env::var_os("OUT_DIR").unwrap()).join("schema.rs");
     std::fs::write(path, output).unwrap();
 }
