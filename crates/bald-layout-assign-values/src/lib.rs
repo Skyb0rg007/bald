@@ -630,7 +630,7 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
             }
             Definition::WeakUndef => {
                 if global.name == b"_DYNAMIC"
-                    && self.prep.arch == bald_elf_types::Arch::Aarch64
+                    && self.prep.arch.is_aarch64()
                     && self.layout.synthetic.dyn_info.is_some()
                 {
                     global.def = Definition::LinkerDefined;

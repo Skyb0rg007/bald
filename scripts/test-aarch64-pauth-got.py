@@ -263,6 +263,16 @@ class AuthGot(Audit):
             image=Elf(path)
             self.assertEqual(image.symbols()['_DYNAMIC'][0],image.sections['.dynamic'][3])
             self.compare('ld.lld',[reference,auth],flags)
+        beweak=self.obj('dynamic-weak-be','.weak _DYNAMIC\n.text\n.globl _start\n_start: ret\n.quad _DYNAMIC\n','aarch64_be-linux-gnu')
+        beauth=self.obj('dynamic-auth-be','.section .text.auth,"ax"\nadrp x8,:got:v\nldr x9,[x8,:got_lo12:v]\nret\n.data\n.hidden v\nv: .quad 3\n','aarch64_be-linux-gnu')
+        authenticate(beauth,ADDRESS)
+        path=self.good([beweak,beauth],flags)
+        beimage=Elf(path)
+        symbol=beimage.symbols()['_DYNAMIC']
+        self.assertEqual(symbol[0],beimage.sections['.dynamic'][3])
+        self.assertEqual(symbol[3],1) # The linker definition replaces the weak reference.
+        self.assertNotEqual(symbol[4],0)
+        self.compare('ld.lld',[beweak,beauth],flags)
         # Removing every authenticated section restores the ordinary strong diagnostic.
         result,_=self.link('ld.lld',[strong,auth],[*flags,'--gc-sections'])
         self.assertNotEqual(result.returncode,0)
