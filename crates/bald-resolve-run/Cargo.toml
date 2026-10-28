@@ -8,6 +8,7 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-resolve-bind-undefined = { path = "../bald-resolve-bind-undefined" }
 bald-script-gc-roots = { path = "../bald-script-gc-roots" }
 bald-elf-reserved-symbols = { path = "../bald-elf-reserved-symbols" }
 bald-resolve-wrap-metadata = { path = "../bald-resolve-wrap-metadata" }

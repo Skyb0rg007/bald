@@ -661,7 +661,7 @@ pub fn finish_link_expanded<'link>(
         }
     }
     drop(early_sparse_prepopulate);
-    let mut layout = layout::compute(
+    let mut layout = bald_elf_header_symbols::compute(
         diagnostics,
         input_context.cache_recorder(),
         layout::LayoutInputs {
@@ -676,8 +676,8 @@ pub fn finish_link_expanded<'link>(
         },
         &mut resolution,
         pre_core,
-    )
-    .map_err(bald_error::Error::into_anyhow)?;
+        args,
+    )?;
     timer.phase("layout");
     // After the objects' reports, which the property merge in layout gives.
     if arch.is_aarch64() {

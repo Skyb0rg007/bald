@@ -264,6 +264,7 @@ pub fn assign_addresses<'link>(
             shared: options.sections.shared,
             lld: options.sections.lld,
             gc_sections: options.sections.gc_sections,
+            headerless: options.sections.headerless,
             relocation_needed: &relocation_needed,
             script: options.sections.script,
             gnu_unique: options.finish.gnu_unique,

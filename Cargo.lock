@@ -1638,6 +1638,7 @@ dependencies = [
  "bald-elf-driver-inputs",
  "bald-elf-driver-state",
  "bald-elf-finish-resolution",
+ "bald-elf-header-symbols",
  "bald-elf-link-options",
  "bald-elf-memory",
  "bald-elf-partial-align",
@@ -1769,6 +1770,26 @@ dependencies = [
 [[package]]
 name = "bald-elf-hash"
 version = "1.0.0"
+
+[[package]]
+name = "bald-elf-header-symbols"
+version = "1.0.0"
+dependencies = [
+ "anyhow",
+ "bald-args-diagnostics",
+ "bald-args-elf",
+ "bald-elf-types",
+ "bald-error",
+ "bald-input-cache-state",
+ "bald-input-types",
+ "bald-layout",
+ "bald-layout-bin-names",
+ "bald-layout-bin-types",
+ "bald-layout-types",
+ "bald-resolve-bind-undefined",
+ "bald-resolve-run",
+ "bald-resolve-types",
+]
 
 [[package]]
 name = "bald-elf-i386"
@@ -12806,6 +12827,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-resolve-bind-undefined"
+version = "1.0.0"
+dependencies = [
+ "bald-args-elf",
+ "bald-byte-search",
+ "bald-dynamic",
+ "bald-elf-reserved-symbols",
+ "bald-elf-types",
+ "bald-input-types",
+ "bald-resolve-section-names",
+ "bald-resolve-shard-state",
+ "bald-resolve-types",
+ "bald-script-sections",
+ "rustc-hash",
+]
+
+[[package]]
 name = "bald-resolve-comdat"
 version = "1.0.0"
 dependencies = [
@@ -13180,6 +13218,7 @@ dependencies = [
  "bald-layout-bin-names",
  "bald-parallel-write",
  "bald-rayon",
+ "bald-resolve-bind-undefined",
  "bald-resolve-defsym",
  "bald-resolve-section-names",
  "bald-resolve-shard-state",

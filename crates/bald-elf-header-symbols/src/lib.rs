@@ -1,0 +1,152 @@
+//! GNU's optional ELF-header symbol follows actual load coverage.
+use anyhow::Result;
+use bald_args_elf::LinkArgs;
+use bald_layout::{LayoutInputs, compute as compute_layout};
+use bald_layout_types::Layout;
+use bald_resolve_types::{Definition, Resolution};
+const NAME: &[u8] = b"__ehdr_start";
+
+#[inline]
+pub fn compute<'link>(
+    diagnostics: &bald_args_diagnostics::Diagnostics,
+    cache: bald_input_cache_state::CacheRecorder<'link>,
+    inputs: LayoutInputs<'_, '_, 'link>,
+    resolution: &mut Resolution<'link>,
+    pre: Option<bald_layout_bin_types::PreLayout<'link>>,
+    args: &LinkArgs<'_, '_>,
+) -> Result<Layout<'link>> {
+    if args.elf.linking.ld_lld
+        || (!inputs.options.image.headerless && inputs.options.script.sections.is_none())
+    {
+        return compute_layout(diagnostics, cache, inputs, resolution, pre)
+            .map_err(bald_error::Error::into_anyhow);
+    }
+    compute_optional(diagnostics, cache, inputs, resolution, pre, args)
+}
+#[cold]
+fn compute_optional<'link>(
+    diagnostics: &bald_args_diagnostics::Diagnostics,
+    cache: bald_input_cache_state::CacheRecorder<'link>,
+    inputs: LayoutInputs<'_, '_, 'link>,
+    resolution: &mut Resolution<'link>,
+    pre: Option<bald_layout_bin_types::PreLayout<'link>>,
+    args: &LinkArgs<'_, '_>,
+) -> Result<Layout<'link>> {
+    let candidate = (!args.elf.linking.ld_lld
+        && (inputs.options.image.headerless || inputs.options.script.sections.is_some()))
+    .then(|| resolution.lookup_idx(NAME))
+    .flatten()
+    .filter(|id| {
+        matches!(
+            resolution.globals[id.index()].def,
+            Definition::LinkerDefined
+        )
+    })
+    .filter(|_| {
+        !args
+            .elf
+            .dynamic
+            .defsyms
+            .iter()
+            .any(|(name, _)| name.as_bytes() == NAME)
+            && !args
+                .elf
+                .dynamic
+                .defsym_aliases
+                .iter()
+                .any(|(name, _)| name.as_bytes() == NAME)
+            && !inputs
+                .options
+                .script
+                .sections
+                .is_some_and(|script| script.symbols().iter().any(|&(name, _, _)| name == NAME))
+    });
+    let layout = compute_layout(diagnostics, cache, inputs, resolution, pre)
+        .map_err(bald_error::Error::into_anyhow)?;
+    let Some(id) = candidate
+        .filter(|_| inputs.options.image.headerless || layout.loaded_header_address().is_none())
+    else {
+        return Ok(layout);
+    };
+    drop(layout);
+    rebind_missing(diagnostics, inputs, resolution, id, args, true)?;
+    compute_layout(diagnostics, cache, inputs, resolution, None)
+        .map_err(bald_error::Error::into_anyhow)
+}
+#[cold]
+pub fn rebind_missing<'link>(
+    diagnostics: &bald_args_diagnostics::Diagnostics,
+    inputs: LayoutInputs<'_, '_, 'link>,
+    resolution: &mut Resolution<'link>,
+    id: bald_input_types::GlobalId,
+    args: &LinkArgs<'_, '_>,
+    strict: bool,
+) -> Result<()> {
+    resolution.globals[id.index()].def = Definition::WeakUndef;
+    resolution.globals[id.index()].rank = bald_resolve_types::RANK_UNDEF;
+    resolution.globals[id.index()].value = bald_input_types::SymbolValue::ZERO;
+    let classification = bald_resolve_bind_undefined::classify::<false>(
+        &mut resolution.globals,
+        &[id],
+        bald_resolve_bind_undefined::Inputs {
+            script_layout: inputs.options.script.sections,
+            files: inputs.files,
+            dsos: inputs.dsos,
+            // BFD's unavailable optional header symbol is not an unresolved
+            // shared-output import, though a real DSO can still provide it.
+            shared: !strict && args.elf.output_kind.is_shared(),
+            dynamic: args.elf.output_kind.is_shared()
+                || args.elf.output_kind.is_pie()
+                || !inputs.dsos.is_empty(),
+            pic: args.elf.output_kind.is_shared() || args.elf.output_kind.is_pie(),
+            relocatable: false,
+            no_undefined: args.elf.linking.no_undefined,
+            unresolved: args.elf.linking.unresolved,
+            undef_action: args.elf.linking.undef_action,
+            symbols: args.elf.linking.z_flags.symbols,
+            phys_start_stop: false,
+            standard_symbols: true,
+        },
+    );
+    resolution
+        .strong_dynamic_references
+        .extend(classification.strong_dynamic_references);
+    // Recheck this newly missing optional definition, without repeating warnings
+    // already emitted for unrelated unresolved names during initial resolution.
+    let undefined = std::mem::replace(&mut resolution.undefined, vec![id]);
+    let tail = std::mem::replace(&mut resolution.undefined_tail, resolution.globals.len());
+    let result = bald_resolve_run::diagnose_live_undefined(
+        diagnostics,
+        resolution,
+        bald_resolve_run::UndefinedDiagnosticInputs {
+            script: inputs.options.script.sections,
+            discarded: inputs.discarded,
+            files: inputs.files,
+            unresolved: if strict {
+                bald_args_elf::Unresolved::ReportAll
+            } else {
+                args.elf.linking.unresolved
+            },
+            undef_action: if !strict
+                || args.elf.linking.undef_action == bald_args_elf::UndefAction::ReportOnly
+            {
+                args.elf.linking.undef_action
+            } else {
+                bald_args_elf::UndefAction::Fail
+            },
+            ignore_unresolved: &args.elf.linking.ignore_unresolved,
+            require_defined: &args.elf.dynamic.require_defined,
+            shared: !strict && args.elf.output_kind.is_shared(),
+            no_undefined: args.elf.linking.no_undefined,
+            ld_lld: false,
+            debug: bald_layout_bin_names::DebugOutput::new(args.common.strip_debug, false, false)
+                .with_gdb_only(args.common.strip_debug_gdb),
+        },
+    );
+    resolution.undefined = undefined;
+    resolution.undefined_tail = tail;
+    if id.index() < tail && !resolution.undefined.contains(&id) {
+        resolution.undefined.push(id);
+    }
+    result
+}

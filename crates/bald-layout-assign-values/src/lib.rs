@@ -49,6 +49,7 @@ pub struct GlobalResolveContext<'a, 'link> {
     lld: bool,
     gc_sections: bool,
     gnu_arrays: bool,
+    headerless: bool,
     relocation_needed: &'a [bool],
     linker_aliases: &'a [(&'a [u8], &'a [u8])],
     start_stop_renamed: &'a [(&'a [u8], &'a [u8])],
@@ -62,6 +63,7 @@ pub struct GlobalResolvePolicy<'a> {
     pub shared: bool,
     pub lld: bool,
     pub gc_sections: bool,
+    pub headerless: bool,
     pub relocation_needed: &'a [bool],
     pub script: Option<&'a bald_script_sections::Sections>,
     pub gnu_unique: bool,
@@ -110,6 +112,7 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
             lld: policy.lld,
             gc_sections: policy.gc_sections,
             gnu_arrays: !policy.lld && policy.script.is_none(),
+            headerless: policy.headerless,
             relocation_needed: policy.relocation_needed,
             linker_aliases: policy.linker_aliases,
             start_stop_renamed: policy.start_stop_renamed,
@@ -202,7 +205,6 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
         }
         STT_NOTYPE
     }
-
     /// Linker values follow script assignments and `--defsym` aliases.
     fn linker_value(&self, mut name: &'a [u8]) -> Result<u64> {
         for _ in 0..=self.linker_aliases.len() {
@@ -231,6 +233,7 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
             });
         }
         Ok(match name {
+            b"__ehdr_start" if !self.headerless => self.layout.loaded_header_address().unwrap_or(0),
             b"__ehdr_start" | b"__executable_start" | b"__dso_handle" => self.layout.image.base,
             b"__GNU_EH_FRAME_HDR" => self
                 .layout
@@ -323,7 +326,6 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
             None => (self.layout.image.base, self.layout.image.base),
         }
     }
-
     /// `array_bounds` for the section's load image (`--physical-image-base`).
     fn load_bounds(&self, name: &[u8]) -> (u64, u64) {
         self.symbols
@@ -335,25 +337,20 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
             })
             .unwrap_or((0, 0))
     }
-
     pub fn tls_vaddr(&self) -> u64 {
         self.prep.tls_vaddr
     }
-
     pub fn layout(&self) -> &'a PreparedLayout<'link> {
         self.layout
     }
-
     fn unused_discarded_copy(&self, index: usize, global: &Global<'_>) -> bool {
         (self.gc_sections || global.lost_copy != bald_resolve_types::LostCopy::None)
             && (global.strong_ref != Some(StrongReference::Forced) || self.gc_sections && self.lld)
             && self.relocation_needed.get(index).copied() != Some(true)
     }
-
     pub fn section_of_value(&self, value: u64) -> Option<u32> {
         bald_layout_symbol_range::section_of_value(&self.by_addr, value)
     }
-
     /// A script symbol's evaluated section, else the
     /// section its value falls in, absolute only when nothing contains it
     /// or the script says so.
@@ -368,7 +365,6 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
             SectionRef::Output(index) => Some(*index as usize),
         }
     }
-
     /// `(st_shndx, extended index)`, as `symbol_section` pairs them.
     fn script_symbol_shndx(&self, name: &[u8], value: u64) -> (u16, u32) {
         let by_value = || {
@@ -397,7 +393,6 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
             None => by_value(),
         }
     }
-
     /// Prefetch hints for `collect_global_records`: a global's defining
     /// symbol, then that symbol's section placement.
     #[inline(always)]
@@ -429,7 +424,6 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
             }
         }
     }
-
     pub fn resolve_general(
         &self,
         global_index: usize,
@@ -775,7 +769,9 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
                 let original = self
                     .rejected
                     .get(&GlobalId::from_usize_unchecked(global_index));
-                let (shndx, index) = if global.name == b"__ehdr_start" && !self.lld {
+                let (shndx, index) = if global.name == b"__ehdr_start"
+                    && !self.symbols.script_syms.contains_key(global.name)
+                {
                     self.layout
                         .sections
                         .order
@@ -842,11 +838,11 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
                         st_info: (original.map_or(
                             if script_hidden
                                 || toc
+                                || global.name == b"__ehdr_start"
+                                    && !self.symbols.script_syms.contains_key(global.name)
                                 || !self.lld
-                                    && (matches!(
-                                        global.name,
-                                        b"__ehdr_start" | b"__GNU_EH_FRAME_HDR"
-                                    ) || global.name.starts_with(b"__preinit_array_")
+                                    && (global.name == b"__GNU_EH_FRAME_HDR"
+                                        || global.name.starts_with(b"__preinit_array_")
                                         || global.name.starts_with(b"__init_array_")
                                         || global.name.starts_with(b"__fini_array_"))
                                     && !self.symbols.script_syms.contains_key(global.name)
@@ -890,7 +886,6 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
         };
         Ok(emitted)
     }
-
     pub fn resolve_fast<const RELAXED: bool>(
         &self,
         global_index: usize,
@@ -954,7 +949,6 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
         })
     }
 }
-
 /// The section `symbol` is defined in, for `.symtab` filtering.
 fn defining_section(files: &[FileRef], global: &Global) -> Option<InputSectionId> {
     let Definition::Section(origin) = global.def else {
@@ -964,7 +958,6 @@ fn defining_section(files: &[FileRef], global: &Global) -> Option<InputSectionId
     let section = object.sym_real_section(origin.sym.index())?;
     Some(InputSectionId::new(origin.file, section))
 }
-
 /// `.symtab` leaves out symbols defined in a section ICF folded into an
 /// identical copy, as Mold does: that copy's own symbols already name the
 /// address, and on Chrome release the folded duplicates were 387k symbols
@@ -981,7 +974,6 @@ pub fn defined_in_folded(
 ) -> bool {
     defining_section(files, global).is_some_and(|section| folded.contains(&section))
 }
-
 /// Final-output localization of hidden/internal, GOT and marked script records.
 /// Partial output preserves globals through a separate emission path.
 #[inline]
