@@ -5,6 +5,8 @@ pub mod cfi;
 #[derive(Clone)]
 pub struct Record {
     pub width: usize,
+    /// The converted pointer's numeric format; ranges keep that format too.
+    pub signed: bool,
     pub bytes: Vec<u8>,
     /// Insertions in input coordinates. Every original byte remains present.
     pub insertions: Vec<(usize, usize)>,
@@ -194,6 +196,7 @@ pub fn cie(bytes: &[u8], word: usize, big: bool) -> Result<Option<Cie>> {
     };
     let mut record = Record {
         width,
+        signed: relative & 8 != 0,
         bytes: bytes.to_vec(),
         insertions: Vec::new(),
         fields: Vec::new(),
@@ -267,6 +270,7 @@ pub fn fde(bytes: &[u8], cie: &Cie, big: bool) -> Result<Record> {
     fields.extend(cfi::locations(bytes, at, cie.width)?);
     let mut record = Record {
         width: cie.width,
+        signed: cie.record.signed,
         bytes: bytes.to_vec(),
         insertions: Vec::new(),
         fields,

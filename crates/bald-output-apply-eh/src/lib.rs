@@ -303,6 +303,7 @@ fn write_run<const BE: bool, const CLEAR_GAPS: bool>(
                 }
             };
             let converted = rewrite.is_some_and(|record| record.relative(rel)) && kind.absolute();
+            let converted_unsigned = converted && rewrite.is_some_and(|record| !record.signed);
             if converted {
                 kind = match kind.width() {
                     8 => EhReloc::Pc64,
@@ -392,16 +393,22 @@ fn write_run<const BE: bool, const CLEAR_GAPS: bool>(
                 EhReloc::Pc32 => write32(
                     out,
                     field,
-                    checked_signed32(absolute.wrapping_sub(p) as i64)?,
+                    if converted_unsigned {
+                        checked_unsigned32(absolute.wrapping_sub(p))?
+                    } else {
+                        checked_signed32(absolute.wrapping_sub(p) as i64)?
+                    },
                 ),
                 EhReloc::Pc16 => {
                     let value = absolute.wrapping_sub(p) as i64;
-                    let bound = if layout.lld || converted {
-                        0x8000
+                    let (minimum, maximum) = if converted_unsigned {
+                        (0, 0x1_0000)
+                    } else if layout.lld || converted {
+                        (-0x8000, 0x8000)
                     } else {
-                        0x1_0000
+                        (-0x1_0000, 0x1_0000)
                     };
-                    if !(-bound..bound).contains(&value) {
+                    if !(minimum..maximum).contains(&value) {
                         return Err(relocation_error());
                     }
                     bald_elf_byteorder::write(out, field, 2, BE, value as u64 & 0xffff);
@@ -900,7 +907,6 @@ pub fn write_eh_frame<'link>(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use bald_elf_types::{R_386_32, R_AARCH64_ABS32, R_RISCV_32, R_X86_64_32};
 
     #[test]
     fn fixed_width_encoders_reject_truncation() {
