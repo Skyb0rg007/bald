@@ -319,7 +319,7 @@ pub fn plan(
             &pinned,
             &elsewhere,
             &mut claimed,
-            (&image_globals, &imports),
+            (&image_globals, &imports, &image.elf),
             &in_old,
         )?);
     }
@@ -397,6 +397,7 @@ struct Definitions {
 type ImageNames<'m> = (
     &'m FxHashMap<Vec<u8>, bald_elf_replace_elf::Symbol>,
     &'m FxHashMap<Vec<u8>, bald_elf_replace_image::Import>,
+    &'m bald_elf_replace_elf::Elf<'m>,
 );
 
 fn definitions_of<'o>(
@@ -405,7 +406,7 @@ fn definitions_of<'o>(
     pinned: &FxHashMap<Vec<u8>, Pinned>,
     elsewhere: &dyn Fn(&[u8]) -> bool,
     claimed: &mut FxHashSet<&'o [u8]>,
-    (image_globals, imports): ImageNames<'_>,
+    (image_globals, imports, output): ImageNames<'_>,
     in_old: &dyn Fn(u64) -> bool,
 ) -> Result<Definitions, String> {
     // The globals each section defines that something may already use.
@@ -461,8 +462,28 @@ fn definitions_of<'o>(
                         other.value
                     ));
                 }
-                if other.binding() == STB_WEAK {
-                    return Err("a new weak definition may change input-order resolution".into());
+                // Input order picks between weak copies, but a COMDAT group's
+                // copies are one definition, whichever the link keeps.
+                let grouped = (object.groups.iter())
+                    .any(|group| group.comdat && group.members.contains(&section));
+                // So are identical copies, as rustc gives each codegen unit.
+                let identical = || {
+                    let mine = object.elf.bytes(section).and_then(|bytes| {
+                        let at = usize::try_from(symbol.value).ok()?;
+                        bytes.get(at..at.checked_add(usize::try_from(symbol.size).ok()?)?)
+                    });
+                    let theirs = (output.offset_of(other.value))
+                        .and_then(|at| bald_elf_replace_elf::span(output.data, at, other.size));
+                    symbol.size == other.size
+                        && mine.is_some()
+                        && mine == theirs
+                        && object.relocations_of(section).is_empty()
+                };
+                if other.binding() == STB_WEAK && !grouped && !identical() {
+                    return Err(format!(
+                        "a new weak definition of {} may change input-order resolution",
+                        String::from_utf8_lossy(name)
+                    ));
                 }
                 // A weak copy loses to the image's strong definition.
                 continue;

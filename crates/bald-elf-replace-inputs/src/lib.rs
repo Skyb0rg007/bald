@@ -423,11 +423,19 @@ impl Shelf<'_, '_> {
                         .filter(|hash| !unchanged.contains(hash)),
                 );
             } else if let Some(entry) = entry {
+                // A name the object defines in a group it had before was a
+                // definition then too, not a demand.
+                let grouped: FxHashSet<u64> = entry.sig.iter().map(|m| m.c).collect();
+                let defines: FxHashSet<u64> = (c.object.symbols.iter().enumerate())
+                    .filter(|(_, s)| s.binding() != STB_LOCAL && s.in_section())
+                    .map(|(i, _)| bald_input_name::name_confirm(self.keys, c.object.symbol_name(i)))
+                    .filter(|hash| grouped.contains(hash))
+                    .collect();
                 risky.extend(
                     entry
                         .meta
                         .iter()
-                        .filter(|m| !unchanged.contains(&m.c))
+                        .filter(|m| !unchanged.contains(&m.c) && !defines.contains(&m.c))
                         .map(|m| m.c),
                 );
             }
