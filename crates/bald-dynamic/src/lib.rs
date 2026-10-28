@@ -197,6 +197,7 @@ impl<'link> SharedObject<'link> {
     /// "dynamic common"), leaves the COMMON the output's own.
     pub fn displaces_common(&self, symbol: &DsoSym<'_>) -> bool {
         self.enlarges_common(symbol)
+            && (symbol.sym_type != STT_NOTYPE || symbol.size != 0)
             && (self.sections.get(usize::from(symbol.shndx)))
                 .is_none_or(|section| section.sh_type != SHT_NOBITS)
     }

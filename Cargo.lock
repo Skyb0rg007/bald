@@ -11949,6 +11949,7 @@ dependencies = [
  "anyhow",
  "bald-args-elf",
  "bald-dynamic",
+ "bald-elf-types",
  "bald-input-types",
  "bald-layout-dyn-select",
  "bald-resolve-types",

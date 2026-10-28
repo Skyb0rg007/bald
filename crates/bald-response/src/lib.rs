@@ -1,4 +1,3 @@
-//! Process argument loading and GNU response-file expansion.
 
 use anyhow::{Context, Result, bail};
 use bald_error::{ErrorKind, ResultExt as _};
@@ -120,11 +119,14 @@ impl Arguments {
         };
         #[cfg(not(target_os = "linux"))]
         let mut unexpanded = arguments.push_environment_args()?;
+        if unexpanded
+            .first()
+            .is_some_and(|&span| matches!(arguments.text(span), "-run" | "--run"))
+        {
+            arguments.expanded = unexpanded;
+            return Ok(arguments);
+        }
         let explicit_flavor = arguments.take_flavor(&mut unexpanded);
-        // lld-link's flavour reads response files with Windows quoting, as
-        // lld does: chosen by the program name (`lld-link`, `link.exe`), or
-        // by an lld-link output option on the command line or, failing
-        // those, in a response file (see `expand_response`).
         let program_is_link = arguments
             .program()
             .and_then(|program| std::path::Path::new(program).file_stem())

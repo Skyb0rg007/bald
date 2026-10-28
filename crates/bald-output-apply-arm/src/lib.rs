@@ -37,6 +37,19 @@ const THUMB_NOP_W: u32 = 0x8000_f3af;
 /// `nop` (Thumb, 16-bit).
 const THUMB_NOP: u32 = 0xbf00;
 
+/// LLD's place-relative value for an unbound undefined weak ARM symbol.
+pub fn undefined_relative_weak(rtype: u32, place: i64) -> Option<i64> {
+    match rtype {
+        R_ARM_THM_PC8 | R_ARM_THM_PC12 | R_ARM_THM_ALU_PREL_11_0 => Some(place & !3),
+        R_ARM_REL32
+        | R_ARM_MOVW_PREL_NC
+        | R_ARM_MOVT_PREL
+        | R_ARM_THM_MOVW_PREL_NC
+        | R_ARM_THM_MOVT_PREL => Some(place),
+        _ => None,
+    }
+}
+
 /// What a TLS descriptor sequence becomes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TlsDesc {

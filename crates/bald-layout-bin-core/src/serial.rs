@@ -30,6 +30,15 @@ pub(super) fn bin<'link, const COMMON: bool>(
     let strip_debug = opts.debug;
     let execstack = opts.notes.execstack();
     let relocatable = opts.mode.relocatable();
+    let execstack = if relocatable && !opts.mode.lld() {
+        files
+            .iter()
+            .filter_map(|obj| obj.section_features.stack_note())
+            .reduce(|a, b| a || b)
+            .or(execstack)
+    } else {
+        execstack
+    };
     let script = opts.script;
     let orphan_classes =
         script.map(|sc| bald_layout_script_flags::orphans::Classes::new(sc, files, discarded));
@@ -66,9 +75,6 @@ pub(super) fn bin<'link, const COMMON: bool>(
             )
         });
         let comdat_mask = discarded[file_idx].as_deref();
-        // Under -r, members of surviving section groups must remain whole
-        // sections so the re-emitted SHT_GROUP can reference them; bin them
-        // into their own (unmerged) output sections.
         let mut group_member = vec![false; obj.sections.len()];
         if relocatable {
             for (gsec, _) in obj
@@ -89,8 +95,6 @@ pub(super) fn bin<'link, const COMMON: bool>(
                 }
             }
         }
-        // Under -r a SHF_LINK_ORDER section bins after the one it describes:
-        // each output section it names keeps its own, as in ld and lld.
         let deferred = |&i: &usize| relocatable && obj.sections[i].sh_flags & SHF_LINK_ORDER != 0;
         let count = obj.sections.len();
         for shndx in (0..count)
@@ -99,16 +103,12 @@ pub(super) fn bin<'link, const COMMON: bool>(
         {
             let shdr = &obj.sections[shndx];
             let comdat_dropped = comdat_mask.is_some_and(|m| m[shndx]);
-            // Every placement starts out DROPPED; only kept sections write one.
             if name_irrelevant_type(shdr.sh_type)
                 || comdat_dropped
                 || !relocatable && dropped_final_metadata(obj, shndx, opts.mode.lld())?
             {
                 continue;
             }
-            // Legacy -gz=zlib-gnu sections decompress at parse; their output
-            // section carries the modern name (.zdebug_info → .debug_info),
-            // since the contents are no longer in the ZLIB-header format.
             let raw_name = obj.section_name(shdr);
             let in_name = match decompressed_debug_suffix(obj, shndx, raw_name) {
                 Some(suffix) => {

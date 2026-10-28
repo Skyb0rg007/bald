@@ -72,14 +72,13 @@ fn run(
     }
     let timing_start = std::time::Instant::now();
     bald_bumpalloc::configure_one_shot_process();
-    // Run mode owns the raw child argv, including response-file-looking names.
-    let first = std::env::args_os().nth(1);
-    bald_run_wrapper::exec_if_requested(first.as_ref().and_then(|arg| arg.to_str()))
-        .map_err(|error| CliFailure::categorized(ErrorKind::Environment, error, 1))?;
     // The expanded command line is both parsed and hashed (keying the
     // null-link fast path).
     let arguments = bald_response::Arguments::load()?;
     let argv: Vec<&str> = arguments.iter().collect();
+    // Arguments leaves a raw -run command untouched, before response expansion.
+    bald_run_wrapper::exec_if_requested(argv.first().copied())
+        .map_err(|error| CliFailure::categorized(ErrorKind::Environment, error, 1))?;
     if let Some(result) = bald_lto_index::maybe_run_worker(&argv) {
         if let Err(error) = result {
             eprintln!("bald: ThinLTO index backend: {error:#}");

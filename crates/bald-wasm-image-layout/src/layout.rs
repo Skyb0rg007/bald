@@ -447,6 +447,11 @@ pub fn prepare<'ctx, 'a>(mut input: Image<'ctx, 'a>) -> Result<(Image<'ctx, 'a>,
                 continue;
             }
             let size = custom_sizes.entry(custom.name.clone()).or_default();
+            if custom.name == "__llvm_covfun" {
+                *size = size
+                    .checked_next_multiple_of(8)
+                    .context("custom section overflow")?;
+            }
             custom_offsets.insert((oi, custom.section), *size);
             *size = size
                 .checked_add(custom.chunk.bytes.len().try_into()?)

@@ -35,6 +35,7 @@ pub struct ResolveOptions<'a> {
 
 #[derive(Clone, Copy)]
 pub struct GcOptions<'a> {
+    pub lld: bool,
     pub enabled: bool,
     pub entry: &'a [u8],
     pub keep_exported: bool,
@@ -223,6 +224,7 @@ pub fn run<'link>(
                 &discarded,
                 phase1,
                 bald_resolve_shards::ResolvePolicy {
+                    relocatable: resolve.relocatable,
                     allow_multiple_def: resolve.allow_multiple_definitions,
                     lld_duplicates: resolve.lld_duplicates,
                     demangle: diagnostics.demangles(),
@@ -580,6 +582,7 @@ fn gc_inputs<'a, 'link>(
     dynamic_globals: &'a [Option<bald_input_types::GlobalId>],
 ) -> bald_gc_mark::GcInputs<'a, 'link> {
     bald_gc_mark::GcInputs {
+        lld: options.lld,
         files,
         resolution,
         discarded,

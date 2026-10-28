@@ -444,6 +444,12 @@ fn classify_undefined<'link>(
     let rela = arch.is_none_or(Arch::uses_rela);
     for index in undefined {
         let global = &mut globals[index];
+        if inputs.symbols.ld_lld
+            && global.lost_copy == bald_resolve_types::LostCopy::Weak
+            && global.strong_ref != Some(StrongReference::Forced)
+        {
+            global.strong_ref = None;
+        }
         let index = GlobalId::from_usize_unchecked(index);
         let weak_unresolved = inputs.symbols.weak_unresolved;
         let weak_ref = global.strong_ref.is_none();
@@ -924,6 +930,12 @@ pub fn diagnose_live_undefined<'link>(
     let candidates = indices
         .filter_map(|index| {
             let global = &resolution.globals[index];
+            if inputs.ld_lld
+                && global.lost_copy == bald_resolve_types::LostCopy::Weak
+                && global.strong_ref != Some(StrongReference::Forced)
+            {
+                return None;
+            }
             // A shared link leaves a missing name to the loader, but not a
             // `--require-defined` one.
             let import = matches!(global.def,

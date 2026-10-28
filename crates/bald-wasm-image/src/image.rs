@@ -755,6 +755,10 @@ pub fn image(input: Image<'_, '_>) -> Result<Linked> {
                 if contents.is_empty() {
                     *contents = Cow::Owned(bytes);
                 } else {
+                    if custom.name == "__llvm_covfun" {
+                        let offset = custom_offsets[&(oi, custom.section)] as usize;
+                        contents.to_mut().resize(offset, 0);
+                    }
                     contents.to_mut().extend(bytes);
                 }
             }

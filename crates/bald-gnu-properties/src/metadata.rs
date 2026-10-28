@@ -38,14 +38,21 @@ pub fn read(
     big: bool,
     elf32: bool,
     sh_addralign: u64,
+    lld: bool,
     four_byte: impl Fn(u32) -> bool,
 ) -> Result<(Vec<(u32, u32)>, Metadata), String> {
-    let records =
-        bald_elf_property_read::read(data, big, elf32, sh_addralign, |kind, size| match kind {
+    let records = bald_elf_property_read::read_in(
+        data,
+        big,
+        elf32,
+        sh_addralign,
+        lld,
+        |kind, size| match kind {
             1 => size == if elf32 { 4 } else { 8 },
             2 => size == 0,
             _ => !four_byte(kind) || size == 4,
-        })?;
+        },
+    )?;
     let mut words = Vec::new();
     let mut metadata = Metadata::default();
     for (kind, bytes) in records {
@@ -124,6 +131,7 @@ mod tests {
                     big,
                     elf32,
                     if elf32 { 4 } else { 8 },
+                    false,
                     |_| false,
                 )
                 .unwrap()
@@ -134,6 +142,7 @@ mod tests {
                         big,
                         elf32,
                         if elf32 { 4 } else { 8 },
+                        false,
                         |_| false,
                     )
                     .unwrap()
@@ -159,8 +168,8 @@ mod tests {
     fn rejects_malformed_sizes_and_truncated_notes() {
         let mut data = note(false, false, 8, true);
         data[20..24].copy_from_slice(&4u32.to_le_bytes());
-        assert!(read(&data, false, false, 8, |_| false).is_err());
+        assert!(read(&data, false, false, 8, false, |_| false).is_err());
         let data = note(false, false, 8, true);
-        assert!(read(&data[..data.len() - 1], false, false, 8, |_| false).is_err());
+        assert!(read(&data[..data.len() - 1], false, false, 8, false, |_| false).is_err());
     }
 }
