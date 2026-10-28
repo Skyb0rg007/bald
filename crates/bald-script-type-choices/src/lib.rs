@@ -1,4 +1,5 @@
 //! Value-preserving expression choices, observed at the real assignment site.
+pub mod native;
 use bald_script_env::Env;
 use bald_script_expr::{AssignId, Expr};
 use bald_script_name::Name;

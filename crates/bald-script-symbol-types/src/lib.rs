@@ -20,6 +20,7 @@ use bald_resolve_types::{Definition, Resolution, ScriptSection, ScriptSymbol};
 use bald_script_expr::Expr;
 use bald_script_operators::BinOp;
 use bald_script_sections::{Command, SecCommand, Sections};
+use bald_script_type_choices::native::{Native, NativeTypes};
 use rustc_hash::FxHashMap;
 
 /// Assignments with inherited metadata, ascending by global.
@@ -211,33 +212,19 @@ fn assignment_types(
     let mut previous = (assigned.len() != last.len()).then(FxHashMap::default);
     let mut nondefault_history = false;
     let mut sources = Vec::with_capacity(assigned.len());
+    let mut native_types = NativeTypes::default();
     for (index, &(name, expr)) in assigned.iter().enumerate() {
         let source = |name: &[u8]| {
-            let global = resolution.lookup(name)?;
-            Some(match global.def {
-                Definition::Section(r) => TypeSource::Value((
-                    files[r.file.index()].symbols[r.sym.index()].sym_type(),
-                    global.visibility(),
-                )),
-                Definition::Dynamic { sym_type, .. } => {
-                    TypeSource::Value((sym_type, global.visibility()))
-                }
-                Definition::Common { .. } => TypeSource::Value((STT_OBJECT, global.visibility())),
-                Definition::LinkerDefined => previous
+            Some(match native_types.get(name, files, resolution)? {
+                Native::Value(value) => TypeSource::Value(value),
+                Native::Script(visibility) => previous
                     .as_ref()
                     .and_then(|previous| previous.get(name))
                     .or_else(|| last.get(name))
                     .copied()
-                    .map_or(
-                        TypeSource::Value((STT_NOTYPE, global.visibility())),
-                        |index| TypeSource::Assignment(index, global.visibility()),
-                    ),
-                Definition::Absolute { sym_type, .. } => {
-                    TypeSource::Value((sym_type, global.visibility()))
-                }
-                Definition::WeakUndef
-                | Definition::DeferredUndef
-                | Definition::DiscardedCommon { .. } => return None,
+                    .map_or(TypeSource::Value((STT_NOTYPE, visibility)), |index| {
+                        TypeSource::Assignment(index, visibility)
+                    }),
             })
         };
         let defined = |name: &[u8]| {
