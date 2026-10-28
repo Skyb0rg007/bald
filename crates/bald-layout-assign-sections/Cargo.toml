@@ -11,6 +11,7 @@ edition.workspace = true
 bald-layout-orphan-diagnostics = { path = "../bald-layout-orphan-diagnostics" }
 bald-layout-script-phdr = { path = "../bald-layout-script-phdr" }
 bald-address-domains = { path = "../bald-address-domains" }
+bald-layout-assign-addresses = { path = "../bald-layout-assign-addresses" }
 bald-layout-unloaded = { path = "../bald-layout-unloaded" }
 bald-script-early = { path = "../bald-script-early" }
 bald-relink-reuse = { path = "../bald-relink-reuse" }
@@ -28,7 +29,6 @@ bald-layout-control = { path = "../bald-layout-control" }
 bald-layout-builtin-order = { path = "../bald-layout-builtin-order" }
 bald-layout-gnu-notes = { path = "../bald-layout-gnu-notes" }
 bald-layout-user-placement = { path = "../bald-layout-user-placement" }
-bald-arithmetic = { path = "../bald-arithmetic" }
 bald-resolve-types = { path = "../bald-resolve-types" }
 anyhow.workspace = true
 bald-error = { path = "../bald-error" }
@@ -42,11 +42,9 @@ bald-layout-assign-state = { path = "../bald-layout-assign-state" }
 bald-layout-dyn = { path = "../bald-layout-dyn" }
 bald-layout-emit-relocs = { path = "../bald-layout-emit-relocs" }
 bald-layout-script-order = { path = "../bald-layout-script-order" }
-bald-layout-script-output = { path = "../bald-layout-script-output" }
 bald-layout-script-pass = { path = "../bald-layout-script-pass" }
 bald-layout-script-state = { path = "../bald-layout-script-state" }
 bald-layout-script-imports = { path = "../bald-layout-script-imports" }
-bald-script-expr = { path = "../bald-script-expr" }
 bald-layout-script-types = { path = "../bald-layout-script-types" }
 bald-layout-merge-types = { path = "../bald-layout-merge-types" }
 bald-script-sections = { path = "../bald-script-sections" }

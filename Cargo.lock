@@ -3733,6 +3733,42 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-layout-assign-addresses"
+version = "1.0.0"
+dependencies = [
+ "anyhow",
+ "bald-address-domains",
+ "bald-args-diagnostics",
+ "bald-args-elf",
+ "bald-arithmetic",
+ "bald-elf-types",
+ "bald-error",
+ "bald-layout-assign-state",
+ "bald-layout-bin-names",
+ "bald-layout-builtin-reuse",
+ "bald-layout-builtin-segments",
+ "bald-layout-control",
+ "bald-layout-merge-types",
+ "bald-layout-placement",
+ "bald-layout-script-imports",
+ "bald-layout-script-order",
+ "bald-layout-script-output",
+ "bald-layout-script-pass",
+ "bald-layout-script-segments",
+ "bald-layout-script-state",
+ "bald-layout-script-types",
+ "bald-layout-segments",
+ "bald-layout-unloaded",
+ "bald-relink-reuse",
+ "bald-resolve-types",
+ "bald-script-early",
+ "bald-script-expr",
+ "bald-script-sections",
+ "bald-script-symbol-types",
+ "rustc-hash",
+]
+
+[[package]]
 name = "bald-layout-assign-finish"
 version = "1.0.0"
 dependencies = [
@@ -3822,15 +3858,14 @@ name = "bald-layout-assign-sections"
 version = "1.0.0"
 dependencies = [
  "anyhow",
- "bald-address-domains",
  "bald-args-diagnostics",
  "bald-args-elf",
- "bald-arithmetic",
  "bald-arm-exidx",
  "bald-elf-types",
  "bald-error",
  "bald-folded-sections",
  "bald-input-types",
+ "bald-layout-assign-addresses",
  "bald-layout-assign-state",
  "bald-layout-bin-names",
  "bald-layout-bin-script",
@@ -3848,7 +3883,6 @@ dependencies = [
  "bald-layout-script-imports",
  "bald-layout-script-input-order",
  "bald-layout-script-order",
- "bald-layout-script-output",
  "bald-layout-script-pass",
  "bald-layout-script-phdr",
  "bald-layout-script-state",
@@ -3859,7 +3893,6 @@ dependencies = [
  "bald-relink-reuse",
  "bald-resolve-types",
  "bald-script-early",
- "bald-script-expr",
  "bald-script-sections",
  "rustc-hash",
 ]
