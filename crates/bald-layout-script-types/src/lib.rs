@@ -689,10 +689,10 @@ pub fn metadata_name(name: &[u8]) -> bool {
         )
 }
 
-/// SUBALIGN replaces input alignment in final and partial output headers.
+/// LLD applies SUBALIGN to output headers; GNU preserves natural alignment.
 #[inline]
-pub fn header_align(natural: u64, subalign: Option<u64>) -> u64 {
-    subalign.unwrap_or(natural).max(1)
+pub fn header_align(natural: u64, subalign: Option<u64>, lld: bool) -> u64 {
+    subalign.filter(|_| lld).unwrap_or(natural).max(1)
 }
 
 /// Attributes become allocated when script commands add actual storage.

@@ -230,9 +230,8 @@ pub fn declared_phdrs(inputs: &DeclaredPhdrInputs<'_>) -> Result<(Vec<Phdr>, Vec
         let mut mem_end = 0u64;
         // LOAD memory extents follow physical placement, including LMA holes.
         let mut lma_end = 0u128;
-        // Flags and alignment come from the sections that land in the
-        // segment; an empty one carries neither, as ld's does.
-        let mut flags = 0u32;
+        // LLD starts every segment readable; GNU derives empty flags from zero.
+        let mut flags = if lld { PF_R } else { 0 };
         let mut align = 0u64;
         for &si in secs {
             let o = &outsecs[si];
@@ -450,6 +449,7 @@ pub fn declared_phdrs(inputs: &DeclaredPhdrInputs<'_>) -> Result<(Vec<Phdr>, Vec
     // A segment of nothing but headers — `headers PT_PHDR PHDRS;` — is
     // where the LOAD that maps them puts them, and holds the table (and
     // the ELF header with FILEHDR) and nothing more.
+    headers_only.sort_by_key(|&index| decls[index].p_type != PT_LOAD);
     for index in headers_only {
         let d = &decls[index];
         let start = if d.filehdr { 0 } else { ehdr_size(arch) };
@@ -459,13 +459,13 @@ pub fn declared_phdrs(inputs: &DeclaredPhdrInputs<'_>) -> Result<(Vec<Phdr>, Vec
             ehdr_size(arch)
         };
         let load = out.iter().enumerate().find_map(|(other, header)| {
-            (!members[other].is_empty()
+            (other != index
                 && header.p_type == PT_LOAD
                 && header.p_offset <= start
                 && end <= header.p_offset + header.p_filesz)
                 .then_some(header)
         });
-        let fallback = if lld && d.p_type == PT_LOAD {
+        let fallback = if lld && matches!(d.p_type, PT_LOAD | PT_PHDR) {
             out.iter()
                 .enumerate()
                 .filter(|(other, header)| !members[*other].is_empty() && header.p_type == PT_LOAD)
@@ -495,6 +495,15 @@ pub fn declared_phdrs(inputs: &DeclaredPhdrInputs<'_>) -> Result<(Vec<Phdr>, Vec
         phdr.p_memsz = end - start;
     }
     if !lld {
+        for phdr in out.iter().filter(|header| header.p_type == PT_PHDR) {
+            anyhow::ensure!(
+                out.iter().any(|load| load.p_type == PT_LOAD
+                    && load.p_vaddr <= phdr.p_vaddr
+                    && u128::from(phdr.p_vaddr) + u128::from(phdr.p_memsz)
+                        <= u128::from(load.p_vaddr) + u128::from(load.p_memsz)),
+                "PHDR segment not covered by LOAD segment"
+            );
+        }
         for (index, declaration) in decls.iter().enumerate() {
             if declaration.p_type != bald_elf_types::PT_GNU_RELRO {
                 continue;

@@ -517,9 +517,7 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
                     output_alignment(self.eval(expression, self.dot)?, self.inputs.lld)?;
             }
             align = align.max(declared_align);
-            if self.inputs.lld || output.subalign.is_none() {
-                self.outsecs[section].align = self.outsecs[section].align.max(declared_align);
-            }
+            self.outsecs[section].align = self.outsecs[section].align.max(declared_align);
         }
         if let Some(Command::Output(output)) = cmd.and_then(|index| script.commands().get(index))
             && (output.addr.is_some()

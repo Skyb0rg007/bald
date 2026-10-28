@@ -508,7 +508,7 @@ pub fn prepare<'link>(
             extra_phdrs = extra_phdrs - attribute_phdrs + script::attribute_phdrs(&outsecs, arch)
                 - u64::from(relro_phdr && assigned.plan.relro.is_none());
             let mut plan = assigned.plan;
-            let slot = phdr && interp_phdr.is_none() && plan.phdrs.is_none();
+            let slot = phdr && (opts.lld || interp_phdr.is_none()) && plan.phdrs.is_none();
             let headers = (ehdr_size(arch), plan.headers_size);
             let unmapped = slot && header_segment(&plan.segments, headers.0, headers.1).is_none();
             plan.phnum -= u64::from(unmapped);
@@ -652,7 +652,7 @@ pub fn prepare<'link>(
     let base = headers_addr.unwrap_or(base);
     let unmapped_phdr = phdr_counted
         && phdr
-        && interp_phdr.is_none()
+        && (interp_phdr.is_none() || opts.lld && opts.script.is_some())
         && header_segment(&segments, ehdr_size(arch), headers_size).is_none();
     let (phdr, phnum) = (phdr && !unmapped_phdr, phnum - u64::from(unmapped_phdr));
     if let Some(physical) = opts.control.physical_image_base {
