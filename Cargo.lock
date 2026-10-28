@@ -2127,6 +2127,27 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-elf-replace-inputs"
+version = "1.0.0"
+dependencies = [
+ "aho-corasick",
+ "bald-elf-archive-patch",
+ "bald-elf-archive-units",
+ "bald-elf-replace",
+ "bald-elf-replace-elf",
+ "bald-elf-replace-old",
+ "bald-elf-replace-state",
+ "bald-elf-types",
+ "bald-fast-relink-plan",
+ "bald-input-cache-format",
+ "bald-input-cache-notes",
+ "bald-input-name",
+ "bald-rayon",
+ "memmap2",
+ "rustc-hash",
+]
+
+[[package]]
 name = "bald-elf-replace-object"
 version = "1.0.0"
 dependencies = [
@@ -2183,6 +2204,7 @@ dependencies = [
  "bald-elf-replace-churn",
  "bald-elf-replace-elf",
  "bald-elf-replace-image",
+ "bald-elf-replace-inputs",
  "bald-elf-replace-object",
  "bald-elf-replace-old",
  "bald-elf-replace-plan",

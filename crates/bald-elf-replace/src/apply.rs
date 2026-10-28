@@ -275,6 +275,16 @@ pub fn record(
         hash: changed.hash,
         ranges,
         names,
+        undefined: object
+            .symbols
+            .iter()
+            .enumerate()
+            .filter(|(_, s)| {
+                s.binding() != bald_elf_types::STB_LOCAL
+                    && s.shndx == u32::from(bald_elf_types::SHN_UNDEF)
+            })
+            .map(|(i, _)| object.symbol_name(i).to_vec())
+            .collect(),
         debug: if present.is_some() {
             changed.old.debug.clone()
         } else {

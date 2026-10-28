@@ -3,9 +3,9 @@
 //! a full link dropped it. And the globals the changed objects may stop
 //! defining, which nothing else uses.
 
-use crate::unchanged::Shelf;
 use bald_elf_replace::Changed;
 use bald_elf_replace_image::Image;
+use bald_elf_replace_inputs::Shelf;
 use bald_elf_replace_object::Object;
 use bald_elf_replace_old::{from_cache, from_state, stable};
 use bald_elf_replace_plan::Old;
@@ -141,6 +141,8 @@ pub fn complete<'a>(
     mut changed: Vec<Changed<'a>>,
     shelf: &'a Shelf<'_, '_>,
 ) -> Result<(Vec<Changed<'a>>, FxHashSet<Vec<u8>>), String> {
+    shelf.archive_transitions(&changed)?;
+    transitions(image, &changed, shelf)?;
     // The unchanged objects' symbols, read when a name first needs them.
     let mut tables = None;
     let mut unused = FxHashSet::default();
@@ -169,6 +171,12 @@ pub fn complete<'a>(
         for name in dropped.iter().filter(|name| fresh.contains(*name)) {
             if let Some(input) = &seen.incomplete {
                 return Err(format!("{} goes, and {input} is unreadable", lossy(name)));
+            }
+            if seen.defined.get(name).is_some_and(|&i| held[i].selected) {
+                return Err(format!(
+                    "{} goes, and an unchanged definition would replace it",
+                    lossy(name)
+                ));
             }
             if !seen.used.contains(name) {
                 unused.insert(name.clone());
@@ -229,4 +237,115 @@ pub fn complete<'a>(
             });
         }
     }
+}
+
+/// Changes to bindings outside the rewritten objects require a full link.
+fn transitions(
+    image: &Image<'_>,
+    changed: &[Changed<'_>],
+    shelf: &Shelf<'_, '_>,
+) -> Result<(), String> {
+    let mut new = FxHashSet::default();
+    let mut visible = FxHashSet::default();
+    let mut undefined = FxHashSet::default();
+    for c in changed.iter().filter(|c| c.old.present.is_none()) {
+        for (i, symbol) in c
+            .object
+            .symbols
+            .iter()
+            .enumerate()
+            .filter(|(_, s)| s.binding() != STB_LOCAL)
+        {
+            let name = c.object.symbol_name(i);
+            if symbol.in_section() && !c.old.globals.contains_key(name) {
+                new.insert(name.to_vec());
+                if symbol.visibility() == 0 {
+                    visible.insert(name.to_vec());
+                }
+            } else if symbol.shndx == u32::from(SHN_UNDEF) && !name.is_empty() {
+                undefined.insert(name.to_vec());
+            }
+        }
+    }
+    let known = if new.is_empty() {
+        FxHashMap::default()
+    } else {
+        image.globals(&new.iter().map(Vec::as_slice).collect())
+    };
+    new.retain(|name| !known.contains_key(name));
+    visible.retain(|name| new.contains(name));
+    let bounds: FxHashSet<&[u8]> = [
+        b"_edata".as_slice(),
+        b"edata",
+        b"_end",
+        b"end",
+        b"etext",
+        b"_etext",
+        b"__bss_start",
+        b"__data_start",
+    ]
+    .into_iter()
+    .collect();
+    let bounds = image.globals(&bounds);
+    let mut queried = new.clone();
+    queried.extend(bounds.keys().cloned());
+    if !queried.is_empty() {
+        let tables = shelf.tables();
+        let skip = changed
+            .iter()
+            .map(|c| c.object.elf.data.as_ptr() as usize)
+            .collect();
+        let (seen, _) = shelf.scan(&tables, &queried, &skip);
+        if seen.incomplete.is_some() {
+            return Err("an unchanged binding input is unreadable".into());
+        }
+        if let Some(name) = seen.used.iter().find(|n| queried.contains(*n)) {
+            return Err(format!("{} is bound in unchanged code", lossy(name)));
+        }
+        if let Some(table) = image.symtab {
+            for symbol in image
+                .elf
+                .symbols(table)
+                .ok_or("the image symbols are unreadable")?
+            {
+                if symbol.shndx == u32::from(SHN_UNDEF)
+                    && let Some(name) = image.elf.symbol_name(table, symbol)
+                    && new.contains(name)
+                {
+                    return Err(format!("{} previously resolved to undefined", lossy(name)));
+                }
+            }
+        }
+    }
+    let imports = image.imports(&undefined.iter().map(Vec::as_slice).collect());
+    let mut queried = undefined;
+    queried.extend(visible.iter().cloned());
+    if queried.is_empty() {
+        return Ok(());
+    }
+    let dsos = shelf.dsos(&queried)?;
+    for name in &visible {
+        if dsos.undefined.contains(name) {
+            return Err(format!(
+                "the image would export {} to a shared library",
+                lossy(name)
+            ));
+        }
+    }
+    for (name, version) in dsos.defined {
+        if let Some(import) = imports.get(&name) {
+            if image.import_version(import.index)? != version.as_deref() {
+                return Err(format!(
+                    "{} would bind to a different default version",
+                    lossy(&name)
+                ));
+            }
+        } else if queried.contains(&name) && !new.contains(&name) {
+            return Err(format!(
+                "{} would need a new shared-library import",
+                lossy(&name)
+            ));
+        }
+    }
+    Ok(())
 }

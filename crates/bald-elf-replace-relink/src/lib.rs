@@ -2,7 +2,6 @@
 //! objects changed, where they are in the image now, and the commit.
 
 mod complete;
-mod unchanged;
 
 use bald_args_elf::{LinkArgs, OutputKind};
 use bald_elf_replace::{Changed, Options};
@@ -216,7 +215,12 @@ pub fn run(
     if changed.iter().any(tls) {
         return Err("a changed object has thread-local data".into());
     }
-    let shelf = unchanged::Shelf::new(loaded, &attempt.changes, state.as_ref());
+    let shelf = bald_elf_replace_inputs::Shelf::new(
+        loaded,
+        &attempt.changes,
+        state.as_ref(),
+        cache.name_hash_keys().ok_or("no cache name keys")?,
+    );
     let parsed = bald_elf_replace_image::Image::parse(image)?;
     let named = changed.len();
     let (changed, mut unused) =

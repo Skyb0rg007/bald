@@ -117,6 +117,7 @@ pub fn resolve(
                 {
                     let value = match import {
                         Some(import) => Slot::Import(import.index),
+                        None if target.weak_undefined => Slot::Absolute(0),
                         None if target.absolute => Slot::Absolute(target.address),
                         None => Slot::Address(target.address),
                     };

@@ -166,6 +166,33 @@ pub fn plan(
     for (object, old) in objects {
         if old.present.is_none() {
             image.check_metadata(&object.elf)?;
+            for (i, section) in image.elf.sections.iter().enumerate() {
+                let name = image.elf.section_name(i).unwrap_or_default();
+                let identifier = !name.is_empty()
+                    && (name[0].is_ascii_alphabetic() || name[0] == b'_')
+                    && name.iter().all(|b| b.is_ascii_alphanumeric() || *b == b'_');
+                let ordered = matches!(
+                    section.kind,
+                    bald_elf_types::SHT_INIT_ARRAY
+                        | bald_elf_types::SHT_FINI_ARRAY
+                        | bald_elf_types::SHT_PREINIT_ARRAY
+                ) || name.starts_with(b".ctors")
+                    || name.starts_with(b".dtors")
+                    || name.starts_with(b".init")
+                    || name.starts_with(b".fini")
+                    || section.kind == SHT_NOTE;
+                if (ordered || identifier)
+                    && old.replaced().iter().any(|&(at, size, _)| {
+                        size != 0
+                            && at < section.addr.saturating_add(section.size)
+                            && section.addr < at.saturating_add(size)
+                    })
+                {
+                    return Err(
+                        "a removed contribution belongs to an ordered output section".into(),
+                    );
+                }
+            }
         }
         if let Some(i) = (0..object.elf.sections.len()).find(|&i| {
             let name = object.section_name(i);
@@ -645,7 +672,14 @@ fn lay_out(
                     && (section.flags & SHF_WRITE == 0 || segment.flags & bald_elf_types::PF_W != 0)
                     && (!executable || segment.flags & bald_elf_types::PF_X != 0)
             });
+            let owned = old.ranges.iter().any(|&(at, size, _)| {
+                at <= base
+                    && base
+                        .checked_add(section.size)
+                        .is_some_and(|end| end <= at.saturating_add(size))
+            });
             let fits = consistent
+                && owned
                 && base % section.align.max(1) == 0
                 && permits
                 && pinned_in[i]
