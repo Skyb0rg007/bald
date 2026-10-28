@@ -699,6 +699,11 @@ pub fn resolve_finish<'link>(
     let version_nodes = version_script
         .filter(|_| dynamic && !relocatable && !symbols.ld_lld)
         .map_or(&[][..], |script| script.nodes.as_slice());
+    let gnu_bounds = !relocatable
+        && !shared
+        && !symbols.ld_lld
+        && (standard_symbols
+            || script_layout.is_some_and(|script| script.default_overrides(b"_end")));
     // Bound pending insertions before filling the final global table.
     let spare = [
         defsyms.len(),
@@ -707,6 +712,7 @@ pub fn resolve_finish<'link>(
         script_reads.provides.len(),
         undefined_names.len(),
         defsym_aliases.len(),
+        if gnu_bounds { 3 } else { 0 },
         version_nodes
             .iter()
             .filter(|node| node.name.is_some())
@@ -745,13 +751,8 @@ pub fn resolve_finish<'link>(
             &mut globals,
         );
     }
-    if standard_symbols && !relocatable && !shared && !symbols.ld_lld {
-        for name in [b"_edata".as_slice(), b"__bss_start", b"_end"] {
-            if let Some(index) = lookup_gidx(&shards, name_hash_keys, name) {
-                globals[index.index()].def = Definition::LinkerDefined;
-            }
-        }
-    }
+    let default_bounds = gnu_bounds
+        .then(|| bald_resolve_defsym::default_bounds(&mut shards, &mut globals, name_hash_keys));
     let merged_len = globals.len();
     if symbols.ld_lld {
         bald_resolve_wrappers::intern(storage, name_hash_keys, &mut shards, &mut globals, wrap);
@@ -860,7 +861,7 @@ pub fn resolve_finish<'link>(
             standard_symbols,
         },
     );
-    let (linker_aliases, alias_globals) = bald_resolve_defsym::resolve_defsym_aliases(
+    let (mut linker_aliases, alias_globals) = bald_resolve_defsym::resolve_defsym_aliases(
         storage,
         name_hash_keys,
         bald_resolve_defsym::DefsymAliases {
@@ -874,6 +875,9 @@ pub fn resolve_finish<'link>(
         &mut start_stop_defined,
         &mut errors,
     );
+    if let Some(bounds) = default_bounds {
+        bounds.restore(&mut globals, &mut linker_aliases);
+    }
     tls_candidates.extend(dynamic_tls_candidates);
     if !tls_candidates.is_empty() {
         bald_resolve_tls::diagnose_tls_mismatches(

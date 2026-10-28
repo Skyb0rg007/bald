@@ -53,6 +53,35 @@ pub struct DefsymAliases<'a> {
 /// Aliases of names the linker makes, as `(alias, target)`.
 type LinkerAliases<'link> = Vec<(&'link [u8], &'link [u8])>;
 
+/// The GNU default script's unconditional assignments follow command-line
+/// definitions. Keep their IDs so the final restore needs no name lookups.
+pub struct DefaultBounds([GlobalId; 3]);
+
+pub fn default_bounds<'link>(
+    shards: &mut [Shard],
+    globals: &mut Vec<Global<'link>>,
+    keys: &NameHashKeys,
+) -> DefaultBounds {
+    DefaultBounds([b"_edata".as_slice(), b"__bss_start", b"_end"].map(|name| {
+        let id = intern_extra(shards, globals, keys, name);
+        globals[id.index()].def = Definition::LinkerDefined;
+        globals[id.index()].rank = RANK_STRONG;
+        id
+    }))
+}
+
+impl DefaultBounds {
+    /// Evaluate earlier aliases first, preserving their observations of an
+    /// explicit definition, then install the default's final bound value.
+    pub fn restore(self, globals: &mut [Global<'_>], aliases: &mut LinkerAliases<'_>) {
+        aliases.retain(|(name, _)| !self.0.iter().any(|id| globals[id.index()].name == *name));
+        for id in self.0 {
+            globals[id.index()].def = Definition::LinkerDefined;
+            globals[id.index()].rank = RANK_STRONG;
+        }
+    }
+}
+
 /// Bind assigned targets before their users even if an input already defines
 /// the target name. Merely retrying undefined targets captures the old input
 /// definition and its visibility. The iterative walk is linear for chains and
