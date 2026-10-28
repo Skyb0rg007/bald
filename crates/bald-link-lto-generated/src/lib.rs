@@ -180,7 +180,7 @@ impl ReportNames {
 
 #[derive(Default)]
 pub struct GeneratedObjects<'link> {
-    /// Prevailing IR names remain valid version-script definitions after LTO.
+    /// Known lazy and prevailing IR names remain valid after LTO.
     pub version_definitions: Vec<&'link [u8]>,
     pub start: usize,
     pub count: usize,
@@ -201,5 +201,27 @@ pub fn version_definitions<'link>(
         .into_iter()
         .flatten()
         .map(|name| storage.retain(name.clone()).as_slice())
+        .collect()
+}
+
+/// Archive selection must not erase known lazy definitions from version validation.
+pub fn lazy_version_definitions<'link>(raw: &[RawInput<'link>], enabled: bool) -> Vec<&'link [u8]> {
+    if !enabled {
+        return Vec::new();
+    }
+    raw.iter()
+        .filter_map(|unit| match unit {
+            RawInput::Lto(unit) if unit.lazy => unit.syms,
+            RawInput::Object(_) | RawInput::Member(_) | RawInput::Dso(_) | RawInput::Lto(_) => None,
+        })
+        .flatten()
+        .filter_map(|symbol| match symbol {
+            bald_input_types::LazySym::Def(name)
+            | bald_input_types::LazySym::StrongDef(name)
+            | bald_input_types::LazySym::Common(name) => Some(*name),
+            bald_input_types::LazySym::StrongUndef(_) | bald_input_types::LazySym::WeakUndef(_) => {
+                None
+            }
+        })
         .collect()
 }

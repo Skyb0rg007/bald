@@ -377,6 +377,7 @@ impl<'link> RunOutput<'link> {
         raw_inputs: Vec<RawInput<'link>>,
         trace: bald_elf_reports::symbol_trace::Deferred,
         history: Option<bald_lto_extraction_history::History<'link>>,
+        version_definitions: Vec<&'link [u8]>,
     ) -> Self {
         Self {
             history,
@@ -384,7 +385,10 @@ impl<'link> RunOutput<'link> {
             trace,
             plugin: None,
             excluded_symbols: ExcludedLtoSymbols::default(),
-            lto_objects: GeneratedObjects::default(),
+            lto_objects: GeneratedObjects {
+                version_definitions,
+                ..Default::default()
+            },
         }
     }
 }
@@ -471,6 +475,10 @@ pub fn run<'link: 'options, 'options>(
         },
         ..options
     };
+    let mut version_definitions = bald_link_lto_generated::lazy_version_definitions(
+        &raw,
+        options.symbols.extraction.ld_lld && options.symbols.version_script.is_some(),
+    );
     let mut trace = bald_elf_reports::symbol_trace::Deferred::default();
     let mut history = None;
     let (mut raw, selection) = select_archive_ir(
@@ -500,14 +508,24 @@ pub fn run<'link: 'options, 'options>(
             setup.plugin.cleanup()?;
         }
         bald_link_lto_plugin::finish_empty_assembly(options.plugin.arguments)?;
-        return Ok(RunOutput::unchanged(raw, trace, history));
+        return Ok(RunOutput::unchanged(
+            raw,
+            trace,
+            history,
+            version_definitions,
+        ));
     }
     if reconstructed.is_none() {
         plugins = load_plugins(input_context, &raw, options.plugin, &plugin_wrap)?;
     }
     if plugins.is_empty() {
         bald_link_lto_plugin::finish_empty_assembly(options.plugin.arguments)?;
-        return Ok(RunOutput::unchanged(raw, trace, history));
+        return Ok(RunOutput::unchanged(
+            raw,
+            trace,
+            history,
+            version_definitions,
+        ));
     }
     if !options.symbols.extraction.ld_lld {
         let libraries: Vec<usize> = raw
@@ -570,7 +588,12 @@ pub fn run<'link: 'options, 'options>(
             setup.plugin.cleanup()?;
         }
         bald_link_lto_plugin::finish_empty_assembly(options.plugin.arguments)?;
-        return Ok(RunOutput::unchanged(kept, trace, history));
+        return Ok(RunOutput::unchanged(
+            kept,
+            trace,
+            history,
+            version_definitions,
+        ));
     }
 
     if plugins.len() > 1 {
@@ -632,11 +655,11 @@ pub fn run<'link: 'options, 'options>(
         .extraction
         .ld_lld
         .then(|| bald_lto_symbols::order::prevailing(&claimed, &resolutions));
-    let version_definitions = bald_link_lto_generated::version_definitions(
+    version_definitions.extend(bald_link_lto_generated::version_definitions(
         storage,
         prevailing.as_ref(),
         options.symbols.version_script.is_some(),
-    );
+    ));
     let generated_at = if options.symbols.extraction.ld_lld {
         kept.len()
     } else {

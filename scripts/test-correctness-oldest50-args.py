@@ -430,6 +430,11 @@ class Arguments(unittest.TestCase):
                 # neither select the member nor retain it as emitted IR.
                 self.assertEqual(result.returncode,0,result.stderr)
                 self.assertNotIn('archive_unused',Elf(self.root/'out').symbols())
+            native_entry=self.obj('native_entry','.globl _start\n_start:mov $60,%eax;xor %edi,%edi;syscall\n.section .note.GNU-stack,"",@progbits\n')
+            for reference in [True,False]:
+                out=self.good('ld.lld',[native_entry,lazy_archive],['--version-script='+str(script)],reference=reference)
+                self.assertNotIn('archive_unused',Elf(out).symbols())
+                self.assertEqual(self.tool([out]).returncode,0)
             script.write_text('V1 { a1; }; V2 { local: a2; };')
             flags=['-shared','--version-script='+str(script)]
             retained=self.good('ld.lld',[obj],flags,label='retained',cache=True)
