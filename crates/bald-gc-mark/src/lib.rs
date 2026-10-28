@@ -426,12 +426,7 @@ where
     for &section in &pre.pinned {
         let object = &files[section.file().index()];
         let header = &object.sections[section.section().index()];
-        // A section pinned by its name or type is pinned for this link's
-        // flavour; one a CIE pins (the personality pointer) always is.
-        let name = object.section_name(header);
-        if bald_section_class::is_pinned(name, header)
-            && !bald_section_class::is_pinned_for(name, header, lld)
-        {
+        if !bald_section_class::keeps_pin(object.section_name(header), header, lld) {
             continue;
         }
         if live.mark(section) {

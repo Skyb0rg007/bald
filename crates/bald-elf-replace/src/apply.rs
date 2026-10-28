@@ -233,11 +233,21 @@ pub fn record(
 ) -> bald_elf_replace_state::Object {
     let laid = &plan.objects[k];
     let object = &changed.object;
+    // Thread-local zero-filled data is the template's, not the image's:
+    // its addresses are other sections' too.
+    let template = |i: usize| {
+        let section = object.elf.sections[i];
+        section.kind == SHT_NOBITS && section.flags & SHF_TLS != 0
+    };
+    let tls: Vec<(u64, u64)> = (0..object.elf.sections.len())
+        .filter(|&i| template(i))
+        .filter_map(|i| Some((laid.address[i]?, object.elf.sections[i].size)))
+        .collect();
     let mut ranges: Vec<(u64, u64, bool)> = (0..object.elf.sections.len())
         .filter_map(|i| {
             let address = laid.address[i].filter(|_| laid.live[i])?;
             let section = object.elf.sections[i];
-            (section.flags & SHF_ALLOC != 0).then_some((
+            (section.flags & SHF_ALLOC != 0 && !template(i)).then_some((
                 address,
                 section.size,
                 section.flags & SHF_EXECINSTR != 0,
@@ -263,7 +273,9 @@ pub fn record(
         let inside = |&(start, size, _): &(u64, u64, bool)| {
             start <= pinned.address && pinned.address < start + size.max(1)
         };
-        if !ranges.iter().any(inside) {
+        let thread_local = (tls.iter())
+            .any(|&(at, size)| at <= pinned.address && pinned.address < at + size.max(1));
+        if !ranges.iter().any(inside) && !thread_local {
             ranges.push((pinned.address, pinned.room, pinned.function));
         }
     }
