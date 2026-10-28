@@ -87,9 +87,15 @@ where
                     (None, _) => waiting.pop(),
                 };
                 let Some((at, position)) = next else {
+                    if let Some(arrivals) = &mut chosen.arrivals {
+                        arrivals.advance(live.len());
+                    }
                     return Ok(());
                 };
                 now = at;
+                if let Some(arrivals) = &mut chosen.arrivals {
+                    arrivals.advance(now);
+                }
                 // What the inputs read by then define is defined (lld reads
                 // an input's definitions before its references).
                 while let Some(&(input, state, value)) = read_definitions.get(defined)

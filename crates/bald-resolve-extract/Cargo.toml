@@ -8,9 +8,9 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-resolve-load-order = { path = "../bald-resolve-load-order" }
 bald-resolve-extract-expressions = { path = "../bald-resolve-extract-expressions" }
 bald-script-name = { path = "../bald-script-name" }
-bald-symbol-pattern = { path = "../bald-symbol-pattern" }
 rustc-hash.workspace = true
 bald-resolve-extract-worklist = { path = "../bald-resolve-extract-worklist" }
 bald-resolve-queries = { path = "../bald-resolve-queries" }

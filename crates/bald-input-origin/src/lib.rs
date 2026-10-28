@@ -13,7 +13,23 @@ pub struct Origin {
 
 impl Origin {
     pub fn extraction_order(self) -> u32 {
-        self.extraction_order
+        if self.extraction_order & 0x8000_0000 == 0 {
+            self.extraction_order
+        } else {
+            0
+        }
+    }
+    /// Exact arrival ordinal. Eager inputs retain extraction_order()==0.
+    pub fn load_order(self) -> u32 {
+        self.extraction_order & 0x7fff_ffff
+    }
+    /// The caller has proved that the native input count fits in 31 bits.
+    pub fn with_load_order(self, order: u32, extracted: bool) -> Self {
+        debug_assert!(order < 0x8000_0000);
+        Self {
+            extraction_order: order | if extracted { 0 } else { 0x8000_0000 },
+            ..self
+        }
     }
     pub fn with_extraction_order(self, extraction_order: u32) -> Self {
         Self {

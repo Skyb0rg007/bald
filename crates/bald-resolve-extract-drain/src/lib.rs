@@ -503,6 +503,9 @@ where
         return none;
     }
     live[member] = true;
+    if let Some(arrivals) = &mut chosen.arrivals {
+        arrivals.member(member);
+    }
     if !LLD {
         chosen.note_lld_pick(lazy, &entry, member);
     }

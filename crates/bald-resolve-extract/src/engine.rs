@@ -68,6 +68,7 @@ pub(super) fn select_live_inputs<'link, T: ExtractionInput<'link>>(
             live,
             order: Vec::new(),
             load_at: Vec::new(),
+            arrivals: None,
         });
     }
     let Roots {
@@ -301,7 +302,9 @@ pub(super) fn select_live_inputs<'link, T: ExtractionInput<'link>>(
             }
         })
     });
+    let chronology = pre.is_some() && bald_resolve_load_order::may_need(files);
     let link = Link {
+        chronology,
         storage,
         files,
         undefined,
@@ -317,7 +320,8 @@ pub(super) fn select_live_inputs<'link, T: ExtractionInput<'link>>(
         archive_bytes,
         on_parsed,
     };
-    let mut why = why;
+    let mut private_why = Vec::new();
+    let mut why = why.or_else(|| chronology.then_some(&mut private_why));
     let recorded = why.as_ref().map_or(0, |records| records.len());
     let topology = bald_pool_topology::TopologySnapshot::current();
     let compact = EXTRACTION.restart_on_conflict(
@@ -361,11 +365,22 @@ pub(super) fn select_live_inputs<'link, T: ExtractionInput<'link>>(
     // forward closures already have that order, including constructors.
     chosen.restart_on_conflict |= chosen.lld_watch;
     let selected = extract(&link, &lazy, live, &mut chosen, why.as_deref_mut())?;
-    // lld extracts in its own order, whatever GNU ld's scan would: depth
-    // first, as it reads the inputs. That differs from the breadth-first
-    // drain only where several members, or a later input, define a name the
-    // drain extracted a member for: drain again in lld's order then.
-    if ld_lld && chosen.lld_conflict() {
+    // LLD resolves depth first as it reads inputs. Replay where competing
+    // members or later regular definitions can change breadth-first ownership.
+    let ambiguous = chronology
+        && !chosen.in_order()
+        && !chosen.lld_order
+        && pre.is_some_and(|pre| {
+            bald_resolve_load_order::ambiguous(
+                storage,
+                files,
+                &selected.live,
+                pre,
+                why.as_deref().map_or(&[], Vec::as_slice),
+                ld_lld,
+            )
+        });
+    if ld_lld && (chosen.lld_conflict() || ambiguous) {
         lazy.reset_states();
         if let Some(records) = why.as_deref_mut() {
             records.truncate(recorded);
@@ -374,12 +389,11 @@ pub(super) fn select_live_inputs<'link, T: ExtractionInput<'link>>(
         chosen.lld_order = true;
         return extract(&link, &lazy, eager_inputs(files), &mut chosen, why);
     }
-    if ld_lld || chosen.in_order() || !chosen.contested() {
+    if ld_lld || chosen.in_order() || (!chosen.contested() && !ambiguous) {
         return Ok(selected);
     }
-    // A name more than one archive provides may have taken another
-    // provider than the one GNU ld's scan reaches first: start over in
-    // that order.
+    // Competing archives may have supplied a different provider than GNU's
+    // first read. Replay in that order.
     lazy.reset_states();
     if let Some(records) = why.as_deref_mut() {
         records.truncate(recorded);
@@ -390,6 +404,7 @@ pub(super) fn select_live_inputs<'link, T: ExtractionInput<'link>>(
 /// Every input but the archive members, which start out not live.
 /// What extraction reads besides the table.
 struct Link<'a, 'link, 'table, T, R> {
+    chronology: bool,
     storage: &'link bald_input_storage::LinkStorage,
     files: &'a [T],
     undefined: &'a [bald_script_name::Name],
@@ -419,6 +434,7 @@ where
     R: Fn(&[u8]) -> Option<&'link [u8]> + Sync,
 {
     let &Link {
+        chronology,
         storage,
         files,
         undefined,
@@ -438,6 +454,11 @@ where
     // Draining in scan order follows every reference's referrer.
     chosen.lld_omit_member_causes = why.is_none();
     let want_why = why.is_some() || chosen.in_order() || chosen.lld_order;
+    if chronology && chosen.lld_order {
+        chosen.arrivals = Some(Box::new(bald_resolve_load_order::Arrival::new(
+            live.clone(),
+        )));
+    }
     let mut worklist = Worklist {
         lazy,
         read_definitions: Vec::new(),
@@ -581,10 +602,28 @@ where
         }
         if chosen.needs_restart() || !released {
             chosen.reorder_weaks(lazy.order(), &mut worklist.order);
+            let arrivals = chosen
+                .arrivals
+                .take()
+                .map(|arrival| arrival.finish())
+                .or_else(|| {
+                    if chronology {
+                        chosen.visits.as_ref().map(|visits| {
+                            bald_resolve_load_order::gnu_order(
+                                &worklist.live,
+                                visits,
+                                &worklist.order,
+                            )
+                        })
+                    } else {
+                        None
+                    }
+                });
             return Ok(Selection {
                 live: worklist.live,
                 order: worklist.order,
                 load_at: std::mem::take(&mut chosen.load_at),
+                arrivals,
             });
         }
     }

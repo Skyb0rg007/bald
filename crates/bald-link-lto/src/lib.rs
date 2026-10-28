@@ -447,7 +447,7 @@ pub fn run<'link: 'options, 'options>(
         None
     };
     let expanded = (opaque && !options.symbols.undefined_globs.is_empty()).then(|| {
-        bald_resolve_extract::globs::expand(
+        bald_resolve_extract_globs::expand(
             options.symbols.undefined,
             options.symbols.undefined_globs,
             raw.iter().filter_map(|unit| match unit {

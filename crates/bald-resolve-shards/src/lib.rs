@@ -840,8 +840,8 @@ fn resolve_mid_exclusions<'link, const EXCLUDE: bool>(
                         && g.rank == RANK_WEAK
                         && matches!(g.def, Definition::Section(previous) if {
                             let previous = files[previous.file.index()];
-                            let current_order = obj.origin.extraction_order();
-                            let previous_order = previous.origin.extraction_order();
+                            let current_order = obj.origin.load_order();
+                            let previous_order = previous.origin.load_order();
                             current_order != 0 && previous_order != 0
                                 && current_order < previous_order
                         });

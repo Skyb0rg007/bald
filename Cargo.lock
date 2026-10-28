@@ -1359,6 +1359,7 @@ dependencies = [
  "bald-rayon",
  "bald-resolve-extract",
  "bald-resolve-extract-types",
+ "bald-resolve-load-order",
  "bald-resolve-scan-order",
  "bald-script-name",
  "bald-timing",
@@ -1376,6 +1377,7 @@ dependencies = [
  "bald-rayon",
  "bald-relink-reuse",
  "bald-resolve-extract-types",
+ "bald-resolve-load-order",
 ]
 
 [[package]]
@@ -1592,6 +1594,7 @@ dependencies = [
  "bald-performance-policy",
  "bald-resolve-defsym",
  "bald-resolve-extract",
+ "bald-resolve-extract-globs",
  "bald-resolve-types",
  "bald-script-name",
  "bald-script-targets",
@@ -4242,6 +4245,7 @@ dependencies = [
  "bald-elf-ppc64",
  "bald-elf-types",
  "bald-error",
+ "bald-got-types",
  "bald-input-name",
  "bald-input-storage",
  "bald-input-types",
@@ -6011,6 +6015,7 @@ dependencies = [
  "bald-rayon",
  "bald-resolve-extract",
  "bald-resolve-extract-demand",
+ "bald-resolve-extract-globs",
  "bald-script-name",
  "bald-script-sections",
  "bald-version-script",
@@ -13072,11 +13077,11 @@ dependencies = [
  "bald-resolve-extract-types",
  "bald-resolve-extract-worklist",
  "bald-resolve-lazy-table",
+ "bald-resolve-load-order",
  "bald-resolve-map-walk",
  "bald-resolve-queries",
  "bald-resolve-types",
  "bald-script-name",
- "bald-symbol-pattern",
  "rustc-hash",
 ]
 
@@ -13092,6 +13097,7 @@ dependencies = [
  "bald-resolve-extract-types",
  "bald-resolve-group-passes",
  "bald-resolve-lazy-table",
+ "bald-resolve-load-order",
  "bald-resolve-map-walk",
  "bald-resolve-scan-order",
  "bald-script-name",
@@ -13149,6 +13155,16 @@ dependencies = [
  "bald-resolve-extract-types",
  "bald-resolve-lazy-table",
  "bald-script-name",
+ "rustc-hash",
+]
+
+[[package]]
+name = "bald-resolve-extract-globs"
+version = "1.0.0"
+dependencies = [
+ "bald-input-types",
+ "bald-script-name",
+ "bald-symbol-pattern",
  "rustc-hash",
 ]
 
@@ -13322,6 +13338,19 @@ dependencies = [
  "bald-resolve-scan-order",
  "bald-resolve-types",
  "hashbrown 0.15.5",
+ "rustc-hash",
+]
+
+[[package]]
+name = "bald-resolve-load-order"
+version = "1.0.0"
+dependencies = [
+ "bald-elf-types",
+ "bald-input-materialize",
+ "bald-input-storage",
+ "bald-input-types",
+ "bald-resolve-extract-types",
+ "bald-resolve-scan-order",
  "rustc-hash",
 ]
 

@@ -1,7 +1,6 @@
 //! Archive-member reachability and extraction.
 
 mod engine;
-pub mod globs;
 
 use anyhow::Result;
 use bald_input_materialize::PreParsed;
@@ -14,6 +13,8 @@ pub struct Selection {
     pub order: Vec<usize>,
     /// Sparse backward-load positions; forward members join at their archive.
     pub load_at: Vec<(usize, usize)>,
+    /// Exact native input arrival, when an ordered drain supplied it.
+    pub arrivals: Option<Vec<usize>>,
 }
 
 #[derive(Clone, Copy, Default)]

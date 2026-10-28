@@ -309,7 +309,7 @@ pub fn expand_undefined_globs<'link>(
     undefined_globs: &[String],
     lazy_symbols: impl Iterator<Item = &'link [bald_input_types::LazySym<'link>]>,
 ) -> Vec<bald_script_name::Name> {
-    bald_resolve_extract::globs::expand(undefined, undefined_globs, lazy_symbols)
+    bald_resolve_extract_globs::expand(undefined, undefined_globs, lazy_symbols)
 }
 
 /// `.deplibs`: the libraries an object asks the link to include.

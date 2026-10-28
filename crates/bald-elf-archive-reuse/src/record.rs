@@ -12,10 +12,18 @@ pub(crate) fn encode(
     live: &[bool],
     order: &[usize],
     load_at: &[(usize, usize)],
+    arrivals: Option<&[usize]>,
     why: &[WhyExtract<'_>],
 ) -> Vec<u8> {
     let names: usize = why.iter().map(|why| why.symbol.len()).sum();
-    let mut out = Vec::with_capacity(12 + live.len() + 4 * order.len() + 13 * why.len() + names);
+    let mut out = Vec::with_capacity(
+        20 + 8 * load_at.len()
+            + live.len()
+            + 4 * order.len()
+            + arrivals.map_or(0, |events| 4 * events.len())
+            + 13 * why.len()
+            + names,
+    );
     word(&mut out, live.len() as u32);
     out.extend(live.iter().map(|&live| u8::from(live)));
     word(&mut out, order.len() as u32);
@@ -26,6 +34,15 @@ pub(crate) fn encode(
     for &(member, at) in load_at {
         word(&mut out, member as u32);
         word(&mut out, at as u32);
+    }
+    word(
+        &mut out,
+        arrivals.map_or(u32::MAX, |events| events.len() as u32),
+    );
+    if let Some(events) = arrivals {
+        for &input in events {
+            word(&mut out, input as u32);
+        }
     }
     word(&mut out, why.len() as u32);
     for why in why {
@@ -59,15 +76,16 @@ impl<'a> Reader<'a> {
     }
 }
 
+/// Decode a selection over `count` units, rejecting any malformed or
+/// out-of-range record; `copy` moves each symbol name into link storage.
 pub(crate) struct Decoded<'link> {
     pub live: Vec<bool>,
     pub order: Vec<usize>,
     pub load_at: Vec<(usize, usize)>,
+    pub arrivals: Option<Vec<usize>>,
     pub why: Vec<WhyExtract<'link>>,
 }
 
-/// Decode a selection over `count` units, rejecting any malformed or
-/// out-of-range record; `copy` moves each symbol name into link storage.
 pub(crate) fn decode<'link>(
     bytes: &[u8],
     count: usize,
@@ -84,23 +102,43 @@ pub(crate) fn decode<'link>(
         .collect::<Vec<_>>();
     let orders = read.word()? as usize;
     let mut order = Vec::with_capacity(orders.min(count));
+    let mut seen = vec![false; count];
     for _ in 0..orders {
         let id = read.file(count)? as usize;
-        if !live[id] {
+        if !live[id] || seen[id] {
             return None;
         }
+        seen[id] = true;
         order.push(id);
     }
     let loads = read.word()? as usize;
     let mut load_at = Vec::with_capacity(loads.min(count));
+    if loads > order.len() {
+        return None;
+    }
+    let mut anchored = vec![false; if loads == 0 { 0 } else { count }];
     for _ in 0..loads {
         let member = read.file(count)? as usize;
         let at = read.word()? as usize;
-        if !live[member] || at > count {
+        if !live[member] || !seen[member] || anchored[member] || at > count {
             return None;
         }
+        anchored[member] = true;
         load_at.push((member, at));
     }
+    let arrivals = match read.word()? {
+        u32::MAX => None,
+        len if (len as usize) <= count => {
+            let events = (0..len)
+                .map(|_| read.file(count).map(|id| id as usize))
+                .collect::<Option<Vec<_>>>()?;
+            if !bald_resolve_load_order::complete(&live, &events) {
+                return None;
+            }
+            Some(events)
+        }
+        _ => return None,
+    };
     let whys = read.word()? as usize;
     let mut why = Vec::with_capacity(whys.min(read.0.len() / 13));
     for _ in 0..whys {
@@ -124,6 +162,7 @@ pub(crate) fn decode<'link>(
         live,
         order,
         load_at,
+        arrivals,
         why,
     })
 }
@@ -146,23 +185,50 @@ mod tests {
                 symbol: b"",
             },
         ];
-        let bytes = encode(&[false, true, true], &[2, 1], &[(1, 3)], &why);
+        let bytes = encode(
+            &[false, true, true],
+            &[2, 1],
+            &[(1, 3)],
+            Some(&[2, 1]),
+            &why,
+        );
         let Decoded {
             live,
             order,
             load_at,
+            arrivals,
             why: decoded,
         } = decode(&bytes, 3, |s| s.to_vec().leak()).unwrap();
+        assert_eq!(load_at, [(1, 3)]);
         assert_eq!(live, [false, true, true]);
         assert_eq!(order, [2, 1]);
-        assert_eq!(load_at, [(1, 3)]);
+        assert_eq!(arrivals.unwrap(), [2, 1]);
         assert_eq!(decoded.len(), 2);
         assert_eq!(decoded[0].symbol, b"main");
         assert!(matches!(decoded[0].referrer, WhyReferrer::CommandLine));
         assert!(matches!(decoded[1].referrer, WhyReferrer::File(f) if f.get() == 2));
+        for invalid in [&[1, 1][..], &[1], &[0, 1], &[1, 3]] {
+            let bad = encode(&[false, true, true], &[2, 1], &[], Some(invalid), &[]);
+            assert!(decode(&bad, 3, |s| s.to_vec().leak()).is_none());
+        }
+        let fast = encode(&[false, true, true], &[2, 1], &[], None, &[]);
+        assert!(
+            decode(&fast, 3, |s| s.to_vec().leak())
+                .unwrap()
+                .arrivals
+                .is_none()
+        );
+        let mut legacy = fast.clone();
+        let arrival_word = 4 + 3 + 4 + 2 * 4 + 4;
+        legacy.drain(arrival_word..arrival_word + 4);
+        assert!(decode(&legacy, 3, |s| s.to_vec().leak()).is_none());
+        for invalid in [&[(1, 3), (1, 2)][..], &[(0, 1)], &[(1, 4)]] {
+            let bad = encode(&[false, true, true], &[2, 1], invalid, None, &[]);
+            assert!(decode(&bad, 3, |s| s.to_vec().leak()).is_none());
+        }
         // Another unit count, a dead ordered unit, truncation and trailing bytes.
         assert!(decode(&bytes, 4, |s| s.to_vec().leak()).is_none());
-        let dead = encode(&[false, true, true], &[0], &[], &[]);
+        let dead = encode(&[false, true, true], &[0], &[], None, &[]);
         assert!(decode(&dead, 3, |s| s.to_vec().leak()).is_none());
         assert!(decode(&bytes[..bytes.len() - 1], 3, |s| s.to_vec().leak()).is_none());
         let mut long = bytes.clone();

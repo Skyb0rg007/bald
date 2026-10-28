@@ -34,6 +34,7 @@ pub struct OrderedClaim(Claim);
 pub struct Chosen<'link> {
     /// Backward member loads: the input being read when they are extracted.
     pub load_at: Vec<(usize, usize)>,
+    pub arrivals: Option<Box<bald_resolve_load_order::Arrival>>,
     /// The owner will discard a conflicted speculative selection and replay
     /// it in order. Other drain callers still receive a complete selection.
     pub restart_on_conflict: bool,

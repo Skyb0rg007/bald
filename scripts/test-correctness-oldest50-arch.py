@@ -50,6 +50,60 @@ class Architecture(Audit):
                    'link':'.symtab','info':'.eh_frame','data':b'' if kind=='none' else relocation}]
         return elf_object(self.root/(name+'.o'),sections,symbols,bits=bits,machine=machine,flags=0x43 if machine==258 else 0)
 
+    def test_f531_weak_and_comdat_ownership_follow_actual_archive_arrival(self):
+        start=self.obj('arrival-start','.text\n.globl _start\n.weak f\n_start:call f\nmov %eax,%edi\nmov $60,%eax\nsyscall\n')
+        demand=self.obj('arrival-demand','.data\n.quad X\n')
+        for grouped in [False,True]:
+            section='.section .text.f,"axG",@progbits,sig,comdat' if grouped else '.text'
+            def weak_source(value,member=False):
+                return section+'\n.weak f\n.type f,@function\nf:mov $'+str(value)+',%eax\nret\n'+('.data\n.globl X\nX:.quad 0\n' if member else '')
+            member=self.obj('arrival-member',weak_source(21,True))
+            regular=self.obj('arrival-regular',weak_source(42))
+            archive=self.root/'arrival.a';self.checked(['ar','rcs',archive,member])
+            cases=[([archive,regular,demand],[],42),([demand,archive,regular],[],21),
+                   ([regular,archive,demand],[],42),([archive,regular],['-u','X'],21),
+                   ([archive,regular],['--require-defined=X'],21),
+                   ([archive,regular,demand],['--start-group'],None)]
+            # Group delimiters enclose the archive and its late referrer.
+            cases[-1]=(['--start-group',archive,regular,demand,'--end-group'],[],42)
+            for objects,flags,expected in cases:
+                for flavor in ['bald','ld.lld']:
+                    if flavor=='ld.lld' and '--require-defined=X' in flags: continue
+                    selected=objects if flavor=='ld.lld' or '--start-group' in objects else ['--start-group',*objects,'--end-group']
+                    for reference in [False,True]:
+                        result,path=self.link(flavor,[start,*selected],flags,reference=reference,warm=not reference)
+                        self.assertEqual(result.returncode,0,result.stderr)
+                        self.assertEqual(self.tool([path]).returncode,expected,(grouped,objects,flags,flavor,reference))
+                        if not reference:
+                            retained,_=self.link(flavor,[start,*selected],flags,warm=True)
+                            self.assertEqual(retained.returncode,0,retained.stderr)
+                            self.assertEqual(self.tool([path]).returncode,expected)
+                            fresh,cold=self.link(flavor,[start,*selected],[*flags,'--incremental'],output='arrival-fresh')
+                            self.assertEqual(fresh.returncode,0,fresh.stderr)
+                            self.assertEqual(path.read_bytes(),cold.read_bytes())
+            for objects,flavors in [([start,'--start-lib',member,'--end-lib',regular,demand],['ld.lld']),
+                                    ([start,'--whole-archive',archive,'--no-whole-archive',regular],['bald','ld.lld'])]:
+                for flavor in flavors:
+                    expected=42 if '--start-lib' in objects else 21
+                    for reference in [False,True]:
+                        result,path=self.link(flavor,objects,reference=reference)
+                        self.assertEqual(result.returncode,0,result.stderr)
+                        self.assertEqual(self.tool([path]).returncode,expected,(grouped,objects,flavor,reference))
+            # Same-symbol edit reuses archive selection metadata; ownership
+            # must survive its serialized complete chronology proof.
+            for flavor in ['bald','ld.lld']:
+                objects=[start,archive,regular,demand] if flavor=='ld.lld' else [start,'--start-group',archive,regular,demand,'--end-group']
+                prime,path=self.link(flavor,objects,warm=True)
+                self.assertEqual(prime.returncode,0,prime.stderr)
+                regular=self.obj('arrival-regular',weak_source(43))
+                changed,path=self.link(flavor,objects,warm=True)
+                self.assertEqual(changed.returncode,0,changed.stderr)
+                self.assertEqual(self.tool([path]).returncode,43)
+                fresh,cold=self.link(flavor,objects,['--incremental'],output='arrival-changed-fresh')
+                self.assertEqual(fresh.returncode,0,fresh.stderr)
+                self.assertEqual(path.read_bytes(),cold.read_bytes())
+                regular=self.obj('arrival-regular',weak_source(42))
+
     def test_f529_eh_header_deduplicates_stably_and_gnu_rejects_overlap(self):
         for duplicate in [False,True]:
             cie=struct.pack('<II',16,0)+b'\1zR\0\1\x78\x10\1\x1b'+bytes(3)

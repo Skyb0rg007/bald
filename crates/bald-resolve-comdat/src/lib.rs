@@ -34,6 +34,7 @@ pub fn dedup_comdats<'link>(
     // files in order, so the winner per signature is identical to the
     // serial scan's.
 
+    let file_order = chronological(files);
     // Phase A (parallel per shard): first occurrence wins, later ones lose.
     // Parse already built each file's stable shard partition while its group
     // descriptors were hot; this phase only streams the selected ranges.
@@ -52,8 +53,10 @@ pub fn dedup_comdats<'link>(
             let mut table: hashbrown::HashTable<(u64, u32), ArenaAlloc> =
                 hashbrown::HashTable::with_capacity_in(cap, ArenaAlloc::new(storage));
             let mut lost = Vec::new();
-            let mut ahead = prefetch_ahead().then(|| Lookahead::new(files, sh));
-            for (fi, obj) in files.iter().enumerate() {
+            let mut ahead =
+                (prefetch_ahead() && file_order.is_none()).then(|| Lookahead::new(files, sh));
+            for fi in (0..files.len()).map(|i| file_order.as_ref().map_or(i, |order| order[i])) {
+                let obj = files[fi];
                 let file = FileId::from_usize_unchecked(fi);
                 let (order, offsets) = (obj.comdat_order, obj.comdat_offsets);
                 for &gi in &order[offsets[sh] as usize..offsets[sh + 1] as usize] {
@@ -80,6 +83,9 @@ pub fn dedup_comdats<'link>(
                         }
                     }
                 }
+            }
+            if file_order.is_some() {
+                lost.sort_unstable_by_key(|group| group.file);
             }
             lost
         })
@@ -315,7 +321,9 @@ fn dedup_linkonce<'link>(
     let mut seen: FxHashSet<&'link [u8]> = FxHashSet::default();
     let mut owners: FxHashMap<(u64, u32), bool> = FxHashMap::default();
     let mut found = found.into_iter().peekable();
-    for (fi, obj) in files.iter().enumerate() {
+    let file_order = chronological(files);
+    for fi in (0..files.len()).map(|i| file_order.as_ref().map_or(i, |order| order[i])) {
+        let obj = files[fi];
         let lose = |masks: &mut [Option<Vec<bool>>], shndx: usize| {
             masks[fi].get_or_insert_with(|| vec![false; obj.sections.len()])[shndx] = true;
         };
@@ -353,4 +361,36 @@ fn dedup_linkonce<'link>(
         }
     }
     masks
+}
+
+/// Exact arrival is present only after an ordered native extraction. The
+/// common already-ordered case allocates no index and keeps its old walk.
+fn chronological(files: &[FileRef<'_>]) -> Option<Vec<usize>> {
+    let mut previous = 0;
+    if !files.iter().any(|file| {
+        let order = file.origin.load_order();
+        if order == 0 {
+            return false;
+        }
+        let backwards = order < previous;
+        previous = order;
+        backwards
+    }) {
+        return None;
+    }
+    let known: Vec<_> = files
+        .iter()
+        .enumerate()
+        .filter_map(|(i, file)| (file.origin.load_order() != 0).then_some(i))
+        .collect();
+    let mut sorted = known.clone();
+    sorted.sort_unstable_by_key(|&i| files[i].origin.load_order());
+    let mut order: Vec<_> = (0..files.len()).collect();
+    // Without complete arrival, only member/member precedence is known.
+    // Cross eager/member ambiguities already requested an exact replay.
+    // Keep unrelated eager boundaries instead of inventing their arrival.
+    for (position, file) in known.into_iter().zip(sorted) {
+        order[position] = file;
+    }
+    Some(order)
 }

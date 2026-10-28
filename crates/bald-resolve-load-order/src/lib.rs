@@ -80,18 +80,28 @@ pub fn may_need<'link, T: ExtractionInput<'link>>(files: &[T]) -> bool {
     for file in files {
         match file.extraction_view() {
             ExtractionView::Object(obj) => {
-                eager |= !obj.comdat_groups.is_empty();
-                for symbol in &obj.symbols[obj.first_global..] {
-                    eager |= !symbol.is_undef() && symbol.binding() == STB_WEAK;
-                    common |= symbol.is_common();
+                if !eager {
+                    eager = !obj.comdat_groups.is_empty();
+                    if !eager && !(common && dso) {
+                        for symbol in &obj.symbols[obj.first_global..] {
+                            if !symbol.is_undef() && symbol.binding() == STB_WEAK {
+                                eager = true;
+                                break;
+                            }
+                            common |= symbol.is_common();
+                        }
+                    }
                 }
             }
             ExtractionView::Summary { lazy: true, .. } => lazy = true,
             ExtractionView::Dso(_) => dso = true,
             ExtractionView::Summary { .. } => {}
         }
+        if lazy && (eager || (common && dso)) {
+            return true;
+        }
     }
-    lazy && (eager || (common && dso))
+    false
 }
 
 /// An extraction cause supplies a conservative latest arrival. If that
