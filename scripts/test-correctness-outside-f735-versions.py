@@ -112,10 +112,10 @@ printf("%ld %ld %ld %ld %d %ld %ld\\n",val(p),val(q),val(a),val(b),f?f():-2,val(
         output = self.tool([image]);self.assertEqual(output.returncode, 0, output.stderr)
         return symbols, sorted(definitions), needs, output.stdout
 
-    def compare(self, mode, keep=True, flags=(), extra=(), retained=False):
+    def compare(self, mode, keep=True, flags=(), extra=(), retained=False, candidate_flags=()):
         allow_rejection = mode == 'ld.lld' and any('--version-script' in flag for flag in flags)
         reference_image = self.link_gcc(mode, keep, flags, extra, True, allow_rejection=allow_rejection)
-        candidate_image = self.link_gcc(mode, keep, flags, extra, False, retained, allow_rejection)
+        candidate_image = self.link_gcc(mode, keep, [*flags, *candidate_flags], extra, False, retained, allow_rejection)
         if reference_image is None:
             if candidate_image is None:return None
             # The frozen baseline accepts this invalid LLD script. The GNU
@@ -136,7 +136,7 @@ printf("%ld %ld %ld %ld %d %ld %ld\\n",val(p),val(q),val(a),val(b),f?f():-2,val(
         candidate = self.facts(candidate_image)
         if retained:
             before = candidate_image.read_bytes()
-            fresh = self.link_gcc(mode, keep, flags, extra, False, False, allow_rejection, True)
+            fresh = self.link_gcc(mode, keep, [*flags, *candidate_flags], extra, False, False, allow_rejection, True)
             self.assertEqual(before, fresh.read_bytes(), (mode, 'retained/fresh bytes'))
         self.assertEqual(candidate, reference, (mode, keep, flags, extra))
         return candidate
@@ -173,6 +173,18 @@ printf("%ld %ld %ld %ld %d %ld %ld\\n",val(p),val(q),val(a),val(b),f?f():-2,val(
             self.compare(mode, flags=['-Wl,--defsym,V1=99'])
             (self.root / 'provide.ld').write_text('provided = 0x1234;')
             self.compare(mode)
+
+    def test_forced_full_prepare_restores_original_version_node_demand(self):
+        obj = self.obj('retry', '.globl V1\n.section .text.retry.a,"ax"\n.globl retry\nretry: jmp retry_next\n.section .text.retry.b,"ax"\n.globl retry_next\nretry_next: ret\n.section .note.GNU-stack,"",@progbits\n')
+        facts = self.compare('bald', keep=False, extra=[obj], candidate_flags=['-Wl,--optimize-bb-jumps'])
+        self.assertEqual(facts[3], b'9 9 6 6 9 0 0\n')
+        image = self.root / 'driver-bald' / 'image'
+        symbols = {}
+        for row in self.checked(['nm', '-n', image]).decode().splitlines():
+            fields = row.split()
+            if len(fields) == 3 and fields[2] in ['retry', 'retry_next']:
+                symbols[fields[2]] = int(fields[0], 16)
+        self.assertEqual(symbols['retry_next'] - symbols['retry'], 0)
 
     def test_GC_and_retained_default_version_transitions(self):
         for kind in ['default', 'default', 'default-v2', 'default-v2', 'nondefault', 'plain', 'default']:
