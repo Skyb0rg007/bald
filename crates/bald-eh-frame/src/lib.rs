@@ -54,7 +54,7 @@ struct CieKey<'link> {
 fn cie_fragment(key: &CieKey<'_>, rec: &Rec) -> Result<FragKind> {
     let relative_at = if rec.is_cie & 2 != 0 {
         parse_cie(key.bytes, if rec.pc_enc == 0x1b { 4 } else { 8 })?
-            .absolute_at
+            .absolute_at()
             .context("converted CIE lacks its absolute encoding")?
     } else {
         0
@@ -593,11 +593,11 @@ fn parse_records<'link>(
         if cie_ptr == 0 {
             let absptr = if obj.elf32 { 4 } else { 8 };
             let encoding = parse_cie(bytes, absptr)?;
-            let relative = policy.pic && !policy.lld && encoding.absolute_at.is_some();
+            let relative = policy.pic && !policy.lld && encoding.absolute_at().is_some();
             let pc_enc = if relative {
                 if obj.elf32 { 0x1b } else { 0x1c }
             } else {
-                encoding.fde
+                encoding.fde()
             };
             // CIE: dedup by content + resolved relocation targets.
             let mut relocs = Vec::new();
@@ -658,24 +658,39 @@ fn parse_records<'link>(
             if let Some(r) = pc_rela {
                 // Partial links neutralize discarded copies with symbol zero,
                 // including real PC-relative relocation types on RISC-V/LoongArch.
-                if r.sym() == 0
-                    || obj
-                        .symbols
-                        .get(r.sym() as usize)
-                        .is_some_and(|s| s.is_abs())
-                {
-                    continue;
-                }
-                if let Some((target, _)) =
-                    bald_eh_frame_policy::section_target(files, resolution, section.file(), r.sym())
-                {
-                    if placements[target.file().index()][target.section().index()].out_sec
-                        == DROPPED
+                let symbol = r.sym() as usize;
+                if symbol < obj.first_global {
+                    if let Some(target) = obj.sym_real_section(symbol) {
+                        if file_placements
+                            .get(target.index())
+                            .is_some_and(|p| p.out_sec == DROPPED)
+                        {
+                            continue;
+                        }
+                    } else if policy.lld
+                        || symbol == 0
+                        || obj.symbols.get(symbol).is_some_and(|s| s.is_abs())
                     {
                         continue;
                     }
-                } else if policy.lld {
-                    continue;
+                } else {
+                    if symbol == 0 || obj.symbols.get(symbol).is_some_and(|s| s.is_abs()) {
+                        continue;
+                    }
+                    if let Some((target, _)) = bald_eh_frame_policy::section_target(
+                        files,
+                        resolution,
+                        section.file(),
+                        r.sym(),
+                    ) {
+                        if placements[target.file().index()][target.section().index()].out_sec
+                            == DROPPED
+                        {
+                            continue;
+                        }
+                    } else if policy.lld {
+                        continue;
+                    }
                 }
             } else if policy.lld {
                 continue;

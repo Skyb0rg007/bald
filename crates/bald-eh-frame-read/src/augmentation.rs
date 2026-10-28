@@ -73,15 +73,43 @@ fn leb_error(error: Leb128Error, kind: &str, max: &str) -> anyhow::Error {
 /// Parse a CIE's augmentation data and return the FDE pointer encoding.
 /// `absptr` is the target's word size, which an absolute pointer occupies.
 pub fn parse_cie_fde_enc(cie_bytes: &[u8], absptr: usize) -> Result<u8> {
-    Ok(parse_cie(cie_bytes, absptr)?.fde)
+    Ok(parse_cie(cie_bytes, absptr)?.fde())
 }
 
-pub struct CieEncoding {
-    pub fde: u8,
-    /// The explicit absolute R encoding byte, relative to the CIE record.
-    pub absolute_at: Option<u32>,
+/// The encoding and optional byte site share one word, keeping the ordinary
+/// parser's Result in registers. Explicit augmentation sites are never zero.
+#[derive(Clone, Copy)]
+pub struct CieEncoding(u64);
+impl CieEncoding {
+    #[inline]
+    pub fn fde(self) -> u8 {
+        self.0 as u8
+    }
+    #[inline]
+    pub fn absolute_at(self) -> Option<u32> {
+        let offset = (self.0 >> 8) as u32;
+        (offset != 0).then_some(offset)
+    }
 }
 pub fn parse_cie(cie_bytes: &[u8], absptr: usize) -> Result<CieEncoding> {
+    // The ubiquitous version-1 zR prefix has two single-byte alignment LEBs
+    // and exactly one augmentation byte. These checks prove every read the
+    // full decoder would perform; CFA instructions remain untouched.
+    if let Some(prefix) = cie_bytes.get(8..17)
+        && prefix.starts_with(&[1, b'z', b'R', 0])
+        && prefix[4] & 0x80 == 0
+        && prefix[5] & 0x80 == 0
+        && prefix[7] == 1
+    {
+        return Ok(CieEncoding(if prefix[8] == 0 {
+            16 << 8
+        } else {
+            u64::from(prefix[8])
+        }));
+    }
+    parse_cie_full(cie_bytes, absptr)
+}
+fn parse_cie_full(cie_bytes: &[u8], absptr: usize) -> Result<CieEncoding> {
     // Skip length (4) + CIE id (4).
     let body = cie_bytes
         .get(8..)
@@ -140,15 +168,46 @@ pub fn parse_cie(cie_bytes: &[u8], absptr: usize) -> Result<CieEncoding> {
             }
         }
     }
-    Ok(CieEncoding {
-        fde: fde_enc,
-        absolute_at,
-    })
+    Ok(CieEncoding(
+        u64::from(fde_enc) | (u64::from(absolute_at.unwrap_or(0)) << 8),
+    ))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn common_prefix_retains_checked_decoder_semantics() {
+        for encoding in 0..=255u8 {
+            for code in [0, 1, 127] {
+                for data in [0, 0x40, 0x78, 0x7f] {
+                    let mut cie = vec![0; 8];
+                    cie.extend_from_slice(&[1, b'z', b'R', 0, code, data, 16, 1, encoding]);
+                    for word in [4, 8] {
+                        assert_eq!(
+                            parse_cie(&cie, word).unwrap().0,
+                            parse_cie_full(&cie, word).unwrap().0
+                        );
+                    }
+                }
+            }
+        }
+        let mut cie = vec![0; 8];
+        cie.extend_from_slice(&[1, b'z', b'R', 0, 1, 0x78, 16, 1, 0x1b]);
+        for length in 0..cie.len() {
+            assert!(parse_cie(&cie[..length], 8).is_err());
+        }
+        for body in [
+            &[1, b'z', b'R', 0, 0x81, 0, 0x78, 16, 1, 0x1b][..],
+            &[1, b'z', b'R', 0, 1, 0x80, 0, 16, 1, 0x1b][..],
+        ] {
+            let mut cie = vec![0; 8];
+            cie.extend_from_slice(body);
+            assert_eq!(parse_cie(&cie, 8).unwrap().fde(), 0x1b);
+        }
+        cie[15] = 0; // An empty augmentation cannot borrow the CFA byte as R.
+        assert!(parse_cie(&cie, 8).is_err());
+    }
     #[test]
     fn absolute_encoding_site_tracks_sized_and_inline_augmentations() {
         for sized in [false, true] {
@@ -161,10 +220,10 @@ mod tests {
             cie.extend_from_slice(&[0xff, 0]);
             let position = cie.len() - 1;
             let encoding = parse_cie(&cie, 8).unwrap();
-            assert_eq!(encoding.fde, 0);
-            assert_eq!(encoding.absolute_at, Some(position as u32));
+            assert_eq!(encoding.fde(), 0);
+            assert_eq!(encoding.absolute_at(), Some(position as u32));
             cie[position] = 0x1c;
-            assert!(parse_cie(&cie, 8).unwrap().absolute_at.is_none());
+            assert!(parse_cie(&cie, 8).unwrap().absolute_at().is_none());
         }
     }
     #[test]

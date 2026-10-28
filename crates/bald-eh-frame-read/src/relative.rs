@@ -16,7 +16,7 @@ pub fn pc_fields(bytes: &[u8], word: usize, big: bool) -> Result<Vec<u64>> {
         if record.is_cie() {
             cies.push((
                 record.offset(),
-                parse_cie(record.bytes(), word)?.absolute_at.is_some(),
+                parse_cie(record.bytes(), word)?.absolute_at().is_some(),
             ));
         } else {
             let owner = (record.offset() + 4)
