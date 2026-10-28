@@ -81,7 +81,7 @@ pub fn runtime_names(triple: &[u8], compiler_names: Option<Vec<Vec<u8>>>) -> FxH
 }
 #[cfg(test)]
 mod tests {
-    use super::profile;
+    use super::{profile, runtime_names};
     fn contains(triple: &[u8], name: &str) -> bool {
         let index = profile(triple).unwrap();
         let bits = include_str!("../runtime-data/membership.txt")
@@ -97,6 +97,23 @@ mod tests {
             .nth(index / 4)
             .and_then(|byte| (*byte as char).to_digit(16))
             .is_some_and(|bits| bits & (1 << (index % 4)) != 0)
+    }
+    #[test]
+    fn compiler_names_are_corrected_without_discarding_new_runtime_entries() {
+        let symbols = runtime_names(
+            b"x86_64-unknown-linux-gnu",
+            Some(vec![
+                b"__aeabi_dadd".to_vec(),
+                b"__new_compiler_runtime".to_vec(),
+            ]),
+        );
+        assert!(symbols.contains(b"memset".as_slice()));
+        assert!(symbols.contains(b"__udivti3".as_slice()));
+        assert!(symbols.contains(b"__new_compiler_runtime".as_slice()));
+        assert!(!symbols.contains(b"__aeabi_dadd".as_slice()));
+        let fallback = runtime_names(b"i686-pc-windows-msvc", None);
+        assert!(fallback.contains(b"memset".as_slice()));
+        assert!(!fallback.contains(b"___chkstk_ms".as_slice()));
     }
     #[test]
     fn target_membership_keeps_abi_overrides_out_of_other_targets() {
