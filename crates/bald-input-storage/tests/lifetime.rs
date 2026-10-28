@@ -61,12 +61,13 @@ fn arena_box_can_be_destroyed_by_a_different_thread() {
 #[test]
 fn lto_member_offsets_preserve_native_bytes_and_end_with_the_link() {
     let storage = LinkStorage::new();
-    let name = "display.a(member.o)".to_owned();
+    let name = "x.a(member.o)".to_owned();
     storage.note_native_name(&name, b"native-\xff.a(member.o)".to_vec(), 10);
-    storage.note_lto_archive_member(&name, 10, 88);
+    storage.note_lto_archive_member(&name, 3, 88);
     let metadata = bald_input_origin::native::get(&name).unwrap();
     assert_eq!(metadata.bytes, b"native-\xff.a(member.o)");
-    assert_eq!(metadata.lto_offset, Some(88));
+    assert_eq!(metadata.archive_len, 10);
+    assert_eq!(metadata.lto_member, Some((3, 88)));
     drop(metadata);
     drop(storage);
     assert!(bald_input_origin::native::get(&name).is_none());

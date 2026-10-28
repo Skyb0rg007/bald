@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 pub struct NativeName {
     pub bytes: Vec<u8>,
     pub archive_len: usize,
-    pub lto_offset: Option<usize>,
+    pub lto_member: Option<(usize, usize)>,
 }
 impl NativeName {
     pub fn parts(&self) -> (&[u8], Option<&[u8]>) {
@@ -30,20 +30,26 @@ pub fn register(name: &str, bytes: Vec<u8>, archive_len: usize) -> Registration 
     register_with_offset(name, bytes, archive_len, None)
 }
 pub fn register_lto_member(name: &str, archive_len: usize, offset: usize) -> Registration {
-    let bytes = get(name).map_or_else(|| name.as_bytes().to_vec(), |value| value.bytes.clone());
-    register_with_offset(name, bytes, archive_len, Some(offset))
+    let native = get(name);
+    let bytes = native
+        .as_ref()
+        .map_or_else(|| name.as_bytes().to_vec(), |value| value.bytes.clone());
+    let native_archive_len = native
+        .as_ref()
+        .map_or(archive_len, |value| value.archive_len);
+    register_with_offset(name, bytes, native_archive_len, Some((archive_len, offset)))
 }
 fn register_with_offset(
     name: &str,
     bytes: Vec<u8>,
     archive_len: usize,
-    lto_offset: Option<usize>,
+    lto_member: Option<(usize, usize)>,
 ) -> Registration {
     let key = (name.as_ptr() as usize, name.len());
     let value = Arc::new(NativeName {
         bytes,
         archive_len,
-        lto_offset,
+        lto_member,
     });
     table()
         .lock()
