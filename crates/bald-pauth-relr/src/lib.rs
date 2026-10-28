@@ -29,6 +29,7 @@ pub fn configure(
     }
     let mut state = State {
         packed: hints.packed,
+        fallback: hints.fallback,
         ..State::default()
     };
     if hints.packed != 0 {
@@ -55,6 +56,8 @@ pub fn configure(
                 .checked_sub(hints.packed)
                 .context("AUTH RELR exceeds packed relocation count")?;
         }
+    }
+    if hints.bytes != 0 {
         let section = outputs.get_sec(NAME, SHF_ALLOC, SHT_AARCH64_AUTH_RELR);
         outputs.secs[section].sh_type = SHT_AARCH64_AUTH_RELR;
         outputs.secs[section].size = hints.bytes;
@@ -102,6 +105,7 @@ fn got_view<'a, 'link>(
         placements: &layout.sections.placements,
         deletions: &layout.relocations.deletions,
         got: &layout.synthetic.got,
+        got_sec: layout.synthetic.got_sec,
         files,
         global_flags: &layout.relocations.global_flags,
         values: &layout.symbols.values,
@@ -129,6 +133,12 @@ pub fn plan<'link>(
     else {
         return Ok(None);
     };
+    if dynamic.layout.auth_relr.as_ref().unwrap().fallback {
+        return Ok(Some(Plan {
+            words: Vec::new(),
+            packed: 0,
+        }));
+    }
     let mut addresses = Vec::new();
     if let Some(sites) = &layout.relocations.auth_data_sites {
         data_view(files, resolution, layout)
@@ -140,13 +150,16 @@ pub fn plan<'link>(
                 Ok(())
             })?;
     }
+    let got = got_view(files, layout);
+    let got_backed = got.file_backed();
     write_dynamic(
         resolution,
-        got_view(files, layout),
+        got,
         &dynamic.metadata.dynsym_map,
         false,
         |record| {
-            if record.rtype() == R_AARCH64_AUTH_RELATIVE
+            if got_backed
+                && record.rtype() == R_AARCH64_AUTH_RELATIVE
                 && packable(record.r_offset, record.r_addend as u64)
             {
                 addresses.push(record.r_offset);
@@ -207,6 +220,9 @@ pub fn patch_and_write<'link>(
             big,
         )?;
     }
+    if state.fallback {
+        return Ok(());
+    }
     let mut patched = 0u64;
     if let Some(sites) = &layout.relocations.auth_data_sites {
         data_view(files, resolution, layout)
@@ -225,13 +241,15 @@ pub fn patch_and_write<'link>(
             })?;
     }
     let got = got_view(files, layout);
+    let got_backed = got.file_backed();
     write_dynamic(
         resolution,
         got,
         &dynamic.metadata.dynsym_map,
         false,
         |record| {
-            if record.rtype() == R_AARCH64_AUTH_RELATIVE
+            if got_backed
+                && record.rtype() == R_AARCH64_AUTH_RELATIVE
                 && packable(record.r_offset, record.r_addend as u64)
             {
                 let got_section = &layout.sections.outsecs

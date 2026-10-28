@@ -4,16 +4,57 @@
 .text
 .globl _start
 _start:
+ // Derive the load bias for the fixed-link-address and static-PIE carriers.
+ adr x26, _start
+ mov x27, #0x400000
+ sub x26, x26, x27
+ adr x19, __auth_relr_begin
+ adr x20, __auth_relr_end
+ mov x27, #0
+.Lpacked_next:
+ cmp x19, x20
+ b.eq .Lrela_begin
+ ldr x25, [x19], #8
+ tbnz x25, #0, .Lpacked_bitmap
+ add x21, x25, x26
+ ldr x23, [x21]
+ sxtw x22, w23
+ add x22, x22, x26
+ bl sign_one
+ str x22, [x21]
+ add x27, x21, #8
+ b .Lpacked_next
+.Lpacked_bitmap:
+ lsr x28, x25, #1
+ mov x21, x27
+.Lpacked_bit:
+ cbz x28, .Lpacked_done
+ tbz x28, #0, .Lpacked_skip
+ ldr x23, [x21]
+ sxtw x22, w23
+ add x22, x22, x26
+ bl sign_one
+ str x22, [x21]
+.Lpacked_skip:
+ lsr x28, x28, #1
+ add x21, x21, #8
+ b .Lpacked_bit
+.Lpacked_done:
+ add x27, x27, #504
+ b .Lpacked_next
+.Lrela_begin:
  adr x19, __sign_begin
  adr x20, __sign_end
 1:
  cmp x19, x20
  b.eq signed
  ldr x21, [x19]
+ add x21, x21, x26
  ldr w24, [x19, #8]
  ldr x22, [x19, #16]
  cmp w24, #1043
  b.eq descriptor
+ add x22, x22, x26
  cmp w24, #1044
  b.ne 2f
  blr x22

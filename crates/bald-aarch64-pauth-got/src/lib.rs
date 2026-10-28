@@ -7,7 +7,7 @@ use bald_aarch64_pauth::{
 use bald_elf_types::{STT_FUNC, STT_GNU_IFUNC};
 use bald_got_types::{GotEntry, GotTable, GotTarget};
 use bald_input_types::{FileRef, InputSymbolId, SymbolValue};
-use bald_layout_merge_types::OutputSection;
+use bald_layout_merge_types::{OutputSection, OutputSectionId};
 use bald_layout_placement::{Deletions, Placement};
 use bald_layout_types::{DynsymMap, IpltTable};
 use bald_resolve_types::{Definition, Resolution};
@@ -176,9 +176,19 @@ pub struct DynamicGot<'a, 'link> {
     pub iplt: &'a IpltTable,
     pub iplt_resolvers: &'a [u64],
     pub got_addr: u64,
+    pub got_sec: Option<OutputSectionId>,
     pub outsecs: &'a [OutputSection],
     pub placements: &'a [&'link mut [Placement]],
     pub deletions: &'a Deletions,
+}
+
+impl DynamicGot<'_, '_> {
+    /// Compressed signing needs an in-image word for its schema and addend.
+    /// Query once per cold authenticated phase, never for ordinary GOT entries.
+    pub fn file_backed(self) -> bool {
+        self.got_sec
+            .is_some_and(|section| !self.outsecs[section].is_nobits())
+    }
 }
 
 /// IFUNC records follow all ordinary symbol relocations so resolvers may use

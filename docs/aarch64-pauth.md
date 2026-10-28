@@ -36,8 +36,10 @@ and the three `DT_AARCH64_AUTH_RELR*` tags. Ordinary RELR remains separate.
 Even-addressed places can be encoded; bitmap steps are eight bytes.
 
 The upper 32 bits of each packed place retain its schema. The final relative
-addend must fit a signed 32-bit value; larger values stay in RELA. Address
-settlement recomputes this partition before emission. Script patterns, aliases,
+addend must fit a signed 32-bit value; larger values and NOBITS places stay in
+RELA. Address settlement recomputes this partition before emission. If script
+feedback invalidates an established partition, that link falls back permanently
+to RELA and removes the compressed table. Script patterns, aliases,
 and start/end assignments see the generated table's settled size. With all
 records packed, the output omits empty RELA dynamic tags.
 

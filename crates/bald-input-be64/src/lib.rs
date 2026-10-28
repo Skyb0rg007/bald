@@ -197,22 +197,47 @@ fn swap_image(out: &mut [u8], plan: &Plan) {
 /// A little-endian image of only the sections `keep` names, laid out one
 /// after another: the header, their contents and the section header table.
 /// Every other section keeps its header but no bytes (offset and size
-/// zero), and the program headers are dropped.
+/// zero). RELRO ranges and loader property notes keep their program headers.
 fn partial<'link>(
     storage: &'link LinkStorage,
     plan: &Plan,
     data: &[u8],
     keep: &[bool],
-) -> &'link [u8] {
+) -> Result<&'link [u8]> {
     let mut headers = plan.headers.clone();
-    let relro: Vec<_> = plan
+    let program: Vec<_> = plan
         .phdrs
         .as_ref()
         .into_iter()
         .flat_map(|range| data[range.clone()].as_chunks::<PHDR>().0)
-        .filter(|p| u32::from_be_bytes(p[..4].try_into().unwrap()) == bald_elf_types::PT_GNU_RELRO)
+        .filter(|p| {
+            matches!(
+                u32::from_be_bytes(p[..4].try_into().unwrap()),
+                bald_elf_types::PT_GNU_RELRO | bald_elf_types::PT_GNU_PROPERTY
+            )
+        })
         .collect();
-    let mut len = EHDR + relro.len() * PHDR;
+    let mut len = EHDR + program.len() * PHDR;
+    let mut properties = Vec::new();
+    for (index, header) in program.iter().enumerate() {
+        if u32::from_be_bytes(header[..4].try_into().unwrap()) != bald_elf_types::PT_GNU_PROPERTY {
+            continue;
+        }
+        let start =
+            usize::try_from(be64(*header, 8)).context("GNU property offset exceeds usize")?;
+        let size = usize::try_from(be64(*header, 32)).context("GNU property size exceeds usize")?;
+        let end = start
+            .checked_add(size)
+            .context("GNU property range overflows")?;
+        let bytes = data
+            .get(start..end)
+            .context("GNU property segment outside DSO")?;
+        len = len.next_multiple_of(8);
+        properties.push((index, len, bytes));
+        len = len
+            .checked_add(size)
+            .context("GNU property image size overflows")?;
+    }
     for (i, (h, range)) in headers.iter_mut().zip(&plan.contents).enumerate() {
         let Some(range) = range else {
             continue;
@@ -230,14 +255,26 @@ fn partial<'link>(
     let out = storage.with_arena(|arena| arena.alloc(shoff + headers.len() * SHDR));
     out[..EHDR].copy_from_slice(&data[..EHDR]);
     swap_records(&mut out[..EHDR], ELF64.ehdr);
-    out[32..40].copy_from_slice(&(if relro.is_empty() { 0u64 } else { EHDR as u64 }).to_le_bytes());
-    for (i, header) in relro.iter().enumerate() {
+    out[32..40].copy_from_slice(
+        &(if program.is_empty() {
+            0u64
+        } else {
+            EHDR as u64
+        })
+        .to_le_bytes(),
+    );
+    for (i, header) in program.iter().enumerate() {
         let bytes = &mut out[EHDR + i * PHDR..EHDR + (i + 1) * PHDR];
         bytes.copy_from_slice(*header);
         swap_records(bytes, ELF64.phdr);
     }
+    for (index, offset, bytes) in properties {
+        out[offset..offset + bytes.len()].copy_from_slice(bytes);
+        let at = EHDR + index * PHDR;
+        out[at + 8..at + 16].copy_from_slice(&(offset as u64).to_le_bytes());
+    }
     out[40..48].copy_from_slice(&(shoff as u64).to_le_bytes()); // e_shoff
-    out[56..58].copy_from_slice(&(relro.len() as u16).to_le_bytes());
+    out[56..58].copy_from_slice(&(program.len() as u16).to_le_bytes());
     for (i, h) in headers.iter().enumerate() {
         if let Some(range) = plan.contents[i].clone()
             && keep[i]
@@ -251,7 +288,7 @@ fn partial<'link>(
     out[shoff..].copy_from_slice(bytemuck::cast_slice(&headers));
     out[EI_DATA] = ELFDATA2LSB;
     out[EI_TRANSCODED_MSB] = ELFDATA2MSB;
-    out
+    Ok(out)
 }
 
 /// The `(sh_type, sh_link, named .gnu.lto_*)` of each section `partial`
@@ -284,7 +321,7 @@ pub fn transcode<'link>(
     let plan = plan(name, data)?;
     if plan.e_type == ET_DYN {
         let keep = keeps(&sections(&plan, data), plan.shstrndx, Partial::Library);
-        return Ok(partial(storage, &plan, data, &keep));
+        return partial(storage, &plan, data, &keep);
     }
     let ppc64_object = plan.machine == EM_PPC64 && plan.e_type == ET_REL;
     let grow = if ppc64_object {
@@ -317,7 +354,7 @@ pub fn summary<'link>(storage: &'link LinkStorage, name: &str, data: &[u8]) -> R
         return transcode(storage, name, data);
     }
     let keep = keeps(&sections(&plan, data), plan.shstrndx, Partial::Summary);
-    Ok(partial(storage, &plan, data, &keep))
+    partial(storage, &plan, data, &keep)
 }
 
 /// A big-endian 64-bit relocatable object that can be transcoded where it
@@ -391,8 +428,8 @@ fn transcode_in_place(buf: &mut [u8]) -> bool {
 #[derive(Clone, Copy, PartialEq)]
 pub enum Partial {
     /// A shared library to link against: `bald_dynamic` reads its dynamic
-    /// symbol table and strings, `.dynamic` and the version tables, and
-    /// nothing else — code, data, debug info, relocations, hash tables and
+    /// symbol table and strings, `.dynamic`, version tables and security notes;
+    /// other sections — code, data, debug info, relocations, hash tables and
     /// the static symbol table are the library's own business at run time,
     /// and copying (and converting) them was most of the cost of linking
     /// against a large big-endian or 32-bit library.
@@ -502,6 +539,36 @@ mod tests {
         put(&mut d, 60, 2, 6);
         put(&mut d, 62, 2, 5);
         d
+    }
+
+    #[test]
+    fn library_retains_loader_property_bytes_outside_any_section() {
+        let mut data = object(ET_DYN);
+        let offset = data.len();
+        data.extend_from_slice(b"loader note");
+        let phoff = data.len().next_multiple_of(8);
+        data.resize(phoff + PHDR, 0);
+        data[32..40].copy_from_slice(&(phoff as u64).to_be_bytes());
+        data[54..56].copy_from_slice(&(PHDR as u16).to_be_bytes());
+        data[56..58].copy_from_slice(&1u16.to_be_bytes());
+        data[phoff..phoff + 4].copy_from_slice(&bald_elf_types::PT_GNU_PROPERTY.to_be_bytes());
+        data[phoff + 8..phoff + 16].copy_from_slice(&(offset as u64).to_be_bytes());
+        data[phoff + 32..phoff + 40].copy_from_slice(&11u64.to_be_bytes());
+        data[phoff + 48..phoff + 56].copy_from_slice(&8u64.to_be_bytes());
+        let storage = LinkStorage::new();
+        let image = transcode(&storage, "library.so", &data).unwrap();
+        let header: Ehdr = bytemuck::pod_read_unaligned(&image[..EHDR]);
+        assert!(header.e_phnum == 1);
+        let at = header.e_phoff as usize;
+        let program: bald_elf_abi::Phdr = bytemuck::pod_read_unaligned(&image[at..at + PHDR]);
+        assert!(program.p_type == bald_elf_types::PT_GNU_PROPERTY);
+        let start = program.p_offset as usize;
+        assert_eq!(
+            &image[start..start + program.p_filesz as usize],
+            b"loader note"
+        );
+        data[phoff + 32..phoff + 40].copy_from_slice(&u64::MAX.to_be_bytes());
+        assert!(transcode(&storage, "bad-library.so", &data).is_err());
     }
 
     fn section(image: &[u8], i: usize) -> Shdr {

@@ -1159,6 +1159,7 @@ dependencies = [
  "bald-elf-abi",
  "bald-elf-types",
  "bald-error",
+ "bald-gnu-property-metadata",
  "bald-input-name",
  "bald-input-policy",
  "bald-input-storage",
@@ -4828,6 +4829,7 @@ dependencies = [
  "bald-input-types",
  "bald-layout-merge-types",
  "bald-layout-script-types",
+ "bald-layout-types",
  "bald-resolve-types",
 ]
 

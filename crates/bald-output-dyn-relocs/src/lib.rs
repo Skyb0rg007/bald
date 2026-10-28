@@ -35,6 +35,7 @@ pub struct RelocationLayout<'view, 'link> {
     pub placements: &'view [&'link mut [Placement]],
     pub got: &'view GotTable,
     pub got_addr: u64,
+    pub got_sec: Option<OutputSectionId>,
     pub iplt_resolvers: &'view [u64],
     pub iplt: &'view IpltTable,
     pub ifunc_sections: Option<IfuncSections>,
@@ -136,6 +137,7 @@ pub fn write_dynamic<'link>(
     write_tls(out, resolution, layout, dynamic, &mut symbolic_offset)?;
     let auth = bald_aarch64_pauth_got::DynamicGot {
         got: layout.got,
+        got_sec: layout.got_sec,
         files,
         global_flags: layout.global_flags,
         values: layout.values,
@@ -146,8 +148,9 @@ pub fn write_dynamic<'link>(
         placements: layout.placements,
         deletions: layout.deletions,
     };
+    let auth_got_backed = dynamic.auth_relr && auth.file_backed();
     bald_aarch64_pauth_got::write_dynamic(resolution, auth, dynamic.dynsym_map, false, |r| {
-        if dynamic.auth_relr
+        if auth_got_backed
             && r.rtype() == bald_aarch64_pauth::R_AARCH64_AUTH_RELATIVE
             && bald_aarch64_auth_relr::packable(r.r_offset, r.r_addend as u64)
         {

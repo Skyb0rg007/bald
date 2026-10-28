@@ -203,7 +203,11 @@ impl View<'_, '_> {
             file_offset: output.offset.get() + placement.offset + offset,
             addend,
             encoded,
-            alignment: bald_reloc::relr_input_alignment(output, obj.sections[section].sh_addralign),
+            alignment: if output.is_nobits() {
+                0
+            } else {
+                bald_reloc::relr_input_alignment(output, obj.sections[section].sh_addralign)
+            },
         })
     }
     pub fn visit(

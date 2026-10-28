@@ -30,6 +30,7 @@ impl SizeHints {
         auth_relr: bald_aarch64_auth_relr::Hints {
             bytes: 0,
             packed: 0,
+            fallback: false,
         },
     };
 }
@@ -62,9 +63,10 @@ pub fn settle<'link>(
             let available = state
                 .section
                 .map_or(0, |id| layout.sections.outsecs[id].size);
-            hints.auth_relr.bytes = available.max(plan.words.len() as u64 * 8);
-            hints.auth_relr.packed = plan.packed;
-            plan.packed == state.packed && plan.words.len() as u64 * 8 <= available
+            let (next, fits) =
+                state.next_hints(available, plan.words.len() as u64 * 8, plan.packed);
+            hints.auth_relr = next;
+            fits
         } else {
             true
         };

@@ -1,6 +1,8 @@
 //! The lifecycle and flag entries of `.dynamic`: DT_INIT, DT_FINI and
 //! their arrays, and DT_FLAGS/DT_FLAGS_1.
 
+pub mod table;
+
 use bald_elf_types::{
     DF_1_INITFIRST, DF_1_NODELETE, DF_1_NOOPEN, DF_1_NOW, DF_1_PIE, DF_BIND_NOW, DF_STATIC_TLS,
     DF_SYMBOLIC, SHF_ALLOC, SHT_PROGBITS,

@@ -1,4 +1,6 @@
 //! Generic GNU metadata: maximum stack requirement and no-copy constraint.
+pub mod elf;
+pub mod notes;
 pub mod pauth;
 use bald_layout_records::GnuProperty;
 use pauth::CoreInfo;

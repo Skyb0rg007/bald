@@ -24,6 +24,7 @@ pub struct DynamicLayout<'a, 'link> {
     pub merge: &'a [FragMap<'link>],
     pub got: &'a GotTable,
     pub got_addr: u64,
+    pub got_sec: Option<OutputSectionId>,
     pub ifuncs: (&'a IpltTable, &'a [u64]),
     pub ifunc_sections: Option<IfuncSections>,
     pub abs64_sites: &'a [Vec<SectionRelocationId>],
@@ -142,6 +143,7 @@ pub fn write_dynamic<'link>(
         placements: layout.placements,
         got: layout.got,
         got_addr: layout.got_addr,
+        got_sec: layout.got_sec,
         iplt_resolvers: layout.ifuncs.1,
         iplt: layout.ifuncs.0,
         ifunc_sections: layout.ifunc_sections,
@@ -160,7 +162,7 @@ pub fn write_dynamic<'link>(
         auth_relr: sections
             .auth_relr
             .as_ref()
-            .is_some_and(|state| state.section.is_some()),
+            .is_some_and(|state| state.section.is_some() && !state.fallback),
         rela_dyn_sec: sections.rela_dyn_sec,
         relr_dyn_sec: sections.relr_dyn_sec,
         rela_plt_sec: sections.rela_plt_sec,

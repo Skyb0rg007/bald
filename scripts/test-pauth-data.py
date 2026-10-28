@@ -13,7 +13,7 @@ SCHEMA = 0xF123456711223344
 
 class AuthenticatedData(Audit):
     def auth_object(self, name, definition='target: ret\n', *, big=False, schema=SCHEMA,
-                    addend=5, section='.data', leading='', tail='', entry='ret', auth_offsets=None):
+                    addend=5, section='.data', leading='', tail='', entry='ret', auth_offsets=None, auth_got=False):
         source = ('.text\n.globl _start\n_start: '+entry+'\n'+definition+
                   '\n.section '+section+',"'+('aw' if section.startswith('.data') else 'a')+'",@progbits\n'+leading+
                   '.globl holder\nholder: .quad '+str(schema)+'\n.reloc .-8,R_AARCH64_ABS64,target+'+str(addend)+'\n'+tail)
@@ -32,6 +32,8 @@ class AuthenticatedData(Audit):
                     info = struct.unpack_from(endian+'Q',data,at+8)[0]
                     offset = struct.unpack_from(endian+'Q',data,at)[0]
                     selected = changed == 0 if auth_offsets is None else offset in auth_offsets
+                    if auth_got and info & 0xffffffff in (311,312):
+                        struct.pack_into(endian+'Q',data,at+8,(info & ~0xffffffff)|{311:590,312:591}[info & 0xffffffff])
                     if info & 0xffffffff == 257 and selected:
                         struct.pack_into(endian+'Q',data,at+8,(info & ~0xffffffff)|AUTH_ABS64)
                         changed += 1
@@ -225,6 +227,91 @@ class AuthenticatedData(Audit):
                 self.assertEqual(value>>32,SCHEMA>>32)
                 self.assertEqual(value&0xffffffff,output['sections']['.text'][0][3]+9)
                 self.assertFalse(any(r[1]&0xffffffff==AUTH_RELATIVE for r in self.records(output)))
+
+    def test_packing_feedback_permanently_falls_back_without_empty_auth_tables(self):
+        # Retaining just AUTH_RELR's size is insufficient: restoring RELA may
+        # make its target packable again. Once the partition shrinks, fallback
+        # remains permanent for both forms of address-dependent script feedback.
+        targets=[('0x7ffffff8 + SIZEOF(.relr.auth.dyn)',0x7ffffff8),
+                 ('0x80000000 - SIZEOF(.rela.dyn)',0x7fffffe8)]
+        definition='.section .target,"aw",@progbits\n.globl target\ntarget: .quad 1\n'
+        for big in [False,True]:
+            obj=self.auth_object('feedback',definition,big=big,addend=0,leading='.p2align 3\n')
+            for expression,expected in targets:
+                script=self.root/'feedback.t'
+                script.write_text('SECTIONS { . = 0x400000; .text : { *(.text) } '
+                                  '.data : { *(.data) } .relr.auth.dyn : { *(.relr.auth.dyn) } '
+                                  '.rela.dyn : { *(.rela.dyn) } .target '+expression+
+                                  ' : { *(.target) } }')
+                for flavor in ['ld.lld','bald']:
+                    result,path=self.link(flavor,[obj],['-pie','--pack-dyn-relocs=relr','-T',script])
+                    self.assertEqual(result.returncode,0,(big,expression,flavor,result.stderr))
+                    output=elf(path)
+                    rows=self.records(output)
+                    self.assertEqual([(r[1],r[2]) for r in rows],[(AUTH_RELATIVE,expected)])
+                    self.assertEqual(output['sections']['.target'][0][3],expected)
+                    self.assertEqual(output['sections']['.data'][1],struct.pack(output['endian']+'Q',SCHEMA))
+                    self.assertNotIn('.relr.auth.dyn',output['sections'])
+                    tags=dict(struct.iter_unpack(output['endian']+'qQ',output['sections']['.dynamic'][1]))
+                    for tag in [0x70000012,0x70000011,0x70000013]:
+                        self.assertNotIn(tag,tags)
+                    self.assertEqual(tags[8],24)
+
+    def test_noload_data_and_got_keep_rela_and_never_patch_nonbacked_places(self):
+        def memory_word(image,address):
+            for ph in image['programs']:
+                if ph[0]==1 and ph[3]<=address and address+8<=ph[3]+ph[6]:
+                    offset=address-ph[3]
+                    count=min(8,max(0,ph[5]-offset))
+                    raw=image['data'][ph[2]+offset:ph[2]+offset+count]+bytes(8-count)
+                    return struct.unpack(image['endian']+'Q',raw)[0]
+            raise AssertionError('pointer absent from LOAD memory')
+        for big in [False,True]:
+            obj=self.auth_object('noload','.type target,@function\ntarget: ret\n',big=big,
+                                 leading='.p2align 3\n',auth_got=True,
+                                 entry='adrp x8,:got:target\nldr x9,[x8,:got_lo12:target]\nret',
+                                 tail='.section .debug_fool,"",@progbits\n.space 0x500000\n')
+            for data_noload,got_noload in [(True,True),(True,False),(False,True),(False,False)]:
+                script=self.root/'noload.t'
+                script.write_text('SECTIONS { . = 0x400000; .text : { *(.text) } '
+                                  '.dynamic : { *(.dynamic) } .relr.auth.dyn : { *(.relr.auth.dyn) } '
+                                  '.rela.dyn : { *(.rela.dyn) } .data '+('(NOLOAD)' if data_noload else '')+
+                                  ' : { *(.data) } .got '+('(NOLOAD)' if got_noload else '')+
+                                  ' : { *(.got) } .debug_fool 0 : { *(.debug_fool) } }')
+                for flavor in ['ld.lld','bald']:
+                    result,path=self.link(flavor,[obj],['-pie','--pack-dyn-relocs=relr','-T',script])
+                    self.assertEqual(result.returncode,0,(big,data_noload,got_noload,flavor,result.stderr))
+                    output=elf(path)
+                    data_address=output['sections']['.data'][0][3]
+                    got_address=output['sections']['.got'][0][3]
+                    noload={address for address,unbacked in [(data_address,data_noload),(got_address,got_noload)] if unbacked}
+                    relas=self.records(output)
+                    self.assertEqual({r[0] for r in relas},noload)
+                    self.assertTrue(all(r[1]==AUTH_RELATIVE for r in relas))
+                    packed=set()
+                    section=output['sections'].get('.relr.auth.dyn')
+                    if section:
+                        base=0
+                        for (word,) in struct.iter_unpack(output['endian']+'Q',section[1]):
+                            if word&1:
+                                packed.update(base+8*bit for bit in range(63) if word>>(bit+1)&1)
+                                base+=63*8
+                            else:
+                                packed.add(word)
+                                base=word+8
+                    self.assertEqual(packed,{data_address,got_address}-noload)
+                    for address in noload:
+                        self.assertEqual(memory_word(output,address),0)
+                    if not data_noload:
+                        self.assertEqual(memory_word(output,data_address)>>32,SCHEMA>>32)
+                    if not got_noload:
+                        self.assertEqual(memory_word(output,got_address)>>32,0x80000000)
+                # Explicit NOLOAD discards the source schemas before runtime;
+                # pinned LLD's uncompressed route gives the same zero places.
+                reference=self.linked([obj],['-pie','-T',script],reference=True)
+                for name,unbacked in [('.data',data_noload),('.got',got_noload)]:
+                    if unbacked:
+                        self.assertEqual(memory_word(reference,reference['sections'][name][0][3]),0)
 
     def test_emit_relocs_keeps_authentication_type_addend_and_schema(self):
         obj=self.auth_object('emit')

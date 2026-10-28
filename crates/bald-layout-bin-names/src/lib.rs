@@ -158,6 +158,7 @@ pub fn named_by_default_script(name: &[u8]) -> bool {
         b".plt",
         b".preinit_array",
         b".rela",
+        b".relr.auth.dyn",
         b".relr.dyn",
         b".rodata",
         b".rodata1",

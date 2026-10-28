@@ -456,6 +456,13 @@ pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
             0
         }
     });
+    let common = args.elf.linking.z_flags.common_page_size;
+    let page_size = args
+        .elf
+        .layout
+        .max_page_size
+        .unwrap_or_else(|| arch.default_max_page_size().max(common.unwrap_or(0)));
+    let common_page_size = common.unwrap_or(4096.min(page_size));
     let target = TargetOptions {
         aarch64_branch_range: tuning.aarch64_branch_range,
         ppc64_power10_stubs: arch.is_ppc64()
@@ -476,23 +483,8 @@ pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
         x86_call_nop: args.elf.linking.z_flags.call_nop,
         x86_no_reloc_overflow: args.elf.linking.z_flags.no_reloc_overflow,
         arm: args.elf.optimization.arm,
-        page_size: args.elf.layout.max_page_size.unwrap_or_else(|| {
-            arch.default_max_page_size()
-                .max(args.elf.linking.z_flags.common_page_size.unwrap_or(0))
-        }),
-        common_page_size: args
-            .elf
-            .linking
-            .z_flags
-            .common_page_size
-            .unwrap_or_else(|| {
-                4096.min(
-                    args.elf
-                        .layout
-                        .max_page_size
-                        .unwrap_or_else(|| arch.default_max_page_size()),
-                )
-            }),
+        page_size,
+        common_page_size,
         relax: args.elf.optimization.relax,
         relax_gp: args.elf.optimization.relax_gp,
         branch_to_branch: args.elf.optimization.branch_to_branch,

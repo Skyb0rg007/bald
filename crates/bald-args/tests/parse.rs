@@ -805,6 +805,8 @@ fn pe_explicit_exports_preserve_absolute_input_paths() {
 fn platform_version_is_parsed_and_validated() {
     assert_eq!(
         ok(&[
+            "-arch",
+            "x86_64",
             "-platform_version",
             "ios-simulator",
             "17.2",
@@ -815,8 +817,30 @@ fn platform_version_is_parsed_and_validated() {
         .platform_version,
         (7, (17 << 16) | (2 << 8), (18 << 16) | (1 << 8) | 3)
     );
-    assert!(p(&["-platform_version", "plan9", "1", "1", "o.o"]).is_err());
-    assert!(p(&["-platform_version", "macos", "14.256", "15", "o.o"]).is_err());
+    assert!(
+        p(&[
+            "-arch",
+            "x86_64",
+            "-platform_version",
+            "plan9",
+            "1",
+            "1",
+            "o.o"
+        ])
+        .is_err()
+    );
+    assert!(
+        p(&[
+            "-arch",
+            "x86_64",
+            "-platform_version",
+            "macos",
+            "14.256",
+            "15",
+            "o.o"
+        ])
+        .is_err()
+    );
 }
 
 #[test]

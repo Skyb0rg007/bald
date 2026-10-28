@@ -299,6 +299,7 @@ pub fn default_script_section(name: &[u8]) -> bool {
                 | b".dynsym"
                 | b".dynstr"
                 | b".relr.dyn"
+                | b".relr.auth.dyn"
                 | b".init"
                 | b".plt"
                 | b".plt.got"

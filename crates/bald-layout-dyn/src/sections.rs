@@ -1,13 +1,12 @@
 use crate::{DynamicOutputOptions, relocations::DynamicRelocCounts};
 use bald_elf_types::{
-    Arch, DF_TEXTREL, SHF_ALLOC, SHF_WRITE, SHT_ANDROID_RELR, SHT_DYNAMIC, SHT_DYNSYM,
-    SHT_GNU_HASH, SHT_GNU_VERDEF, SHT_GNU_VERNEED, SHT_GNU_VERSYM, SHT_HASH, SHT_REL, SHT_RELA,
-    SHT_RELR, SHT_STRTAB,
+    Arch, DF_TEXTREL, SHF_ALLOC, SHT_ANDROID_RELR, SHT_DYNSYM, SHT_GNU_HASH, SHT_GNU_VERDEF,
+    SHT_GNU_VERNEED, SHT_GNU_VERSYM, SHT_HASH, SHT_REL, SHT_RELA, SHT_RELR, SHT_STRTAB,
 };
 use bald_got_types::{GotTable, GotTarget};
 use bald_layout_dyn_got::IfuncRouting;
 use bald_layout_dyn_init::{configure_dynamic_flags, configure_init_fini, configure_interpreter};
-use bald_layout_dyn_plt::{PltLayout, PltProtection, configure_plt_relocations};
+use bald_layout_dyn_plt::{PltProtection, configure_plt_relocations};
 use bald_layout_merge_types::OutputSectionId;
 use bald_layout_placement::sym_size;
 use bald_layout_script_types::OutSecs;
@@ -157,12 +156,16 @@ pub(super) fn configure_dynamic_sections(
         opts.dt_flags | (u64::from(plan.counts.first_textrel.is_some()) * DF_TEXTREL),
         opts.dt_flags_1,
     );
-    let (dynamic, dyn_count) = configure_dynamic_table(
+    let (dynamic, dyn_count) = bald_layout_dyn_init::table::configure_dynamic_table(
         &metadata,
         outsecs,
-        symbols,
-        versions,
-        plt,
+        (symbols.hash, symbols.gnu_hash),
+        (
+            versions.symbol_versions,
+            versions.requirements,
+            versions.definitions,
+        ),
+        plt.sections.is_some(),
         dynamic_reloc_count,
         use_relr,
         init_fini.tag_count(),
@@ -392,75 +395,4 @@ fn configure_dynamic_relocations(
         None
     };
     RelocationSections { dynamic, relative }
-}
-
-#[expect(
-    clippy::too_many_arguments,
-    reason = "dynamic-table sizing keeps each independent count and policy explicit"
-)]
-fn configure_dynamic_table(
-    metadata: &DynamicMetadata,
-    outsecs: &mut OutSecs,
-    symbols: SymbolSections,
-    versions: VersionSections,
-    plt: PltLayout,
-    dynamic_reloc_count: u64,
-    use_relr: bool,
-    init_fini_tags: u64,
-    relacount: u64,
-    flags: (u64, bool),
-    dt_flags_1: u64,
-    word: u64,
-    shared: bool,
-    rodynamic: bool,
-    spare_dynamic_tags: u64,
-) -> (OutputSectionId, u64) {
-    let (dt_flags, legacy) = (flags.0, flags.1 && !metadata.lld);
-    let legacy_mask = if legacy {
-        bald_elf_types::DF_BIND_NOW | bald_elf_types::DF_SYMBOLIC
-    } else {
-        0
-    };
-    let dyn_count = metadata.needed_off.len() as u64
-        + 4
-        + u64::from(!shared && !rodynamic)
-        + u64::from(symbols.hash.is_some())
-        + u64::from(symbols.gnu_hash.is_some())
-        + u64::from(metadata.soname_off.is_some())
-        + u64::from(metadata.runpath_off.is_some())
-        + u64::from(metadata.audit_off.is_some())
-        + u64::from(metadata.depaudit_off.is_some())
-        + metadata.filter_offs.len() as u64
-        + metadata.auxiliary_offs.len() as u64
-        + init_fini_tags
-        + if dynamic_reloc_count > 0 { 3 } else { 0 }
-        + u64::from(relacount > 0)
-        + if use_relr { 3 } else { 0 }
-        + if plt.sections.is_some() { 4 } else { 0 }
-        + u64::from(versions.symbol_versions.is_some())
-        + if versions.requirements.is_some() {
-            2
-        } else {
-            0
-        }
-        + if versions.definitions.is_some() { 2 } else { 0 }
-        + u64::from(dt_flags_1 != 0)
-        + u64::from(dt_flags & !legacy_mask != 0)
-        + u64::from(legacy && dt_flags & bald_elf_types::DF_BIND_NOW != 0)
-        + u64::from(!metadata.lld && dt_flags & bald_elf_types::DF_SYMBOLIC != 0)
-        + u64::from(dt_flags & DF_TEXTREL != 0)
-        + 1
-        + spare_dynamic_tags;
-    // The writer reads a missing SHF_WRITE as "no DT_DEBUG", as mold does: the debugger's slot is a word it writes at run time.
-    let flags = if rodynamic {
-        SHF_ALLOC
-    } else {
-        SHF_ALLOC | SHF_WRITE
-    };
-    let dynamic = outsecs.get_sec(b".dynamic", flags, SHT_DYNAMIC);
-    let section = &mut outsecs.secs[dynamic];
-    let payload_alignment = word;
-    section.size = dyn_count * word * 2;
-    section.set_generated_alignment(payload_alignment);
-    (dynamic, dyn_count)
 }

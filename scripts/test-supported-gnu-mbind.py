@@ -205,6 +205,24 @@ class Mbind(unittest.TestCase):
         self.assertIn(b'invalid sh_info', result.stderr)
         self.assertNotIn(b'panicked', result.stderr)
 
+    def test_incremental_node_changes_match_fresh_output(self):
+        output = self.root / 'incremental-image'
+        fresh = self.root / 'fresh-image'
+        for node in [3, 5, 5, 1]:
+            obj = self.assemble('incremental', self.entry() + self.data().replace(
+                '@progbits,3', f'@progbits,{node}'))
+            flags = [ARGS.bald, '--no-fork', '--threads=1', '--stats', '--incremental',
+                     '--build-id=sha1', '-e', '_start', obj]
+            for destination, cache in [(output, str(self.root / 'cache')), (fresh, '0')]:
+                result = subprocess.run(list(map(str, [*flags, '-o', destination])),
+                                        cwd=self.root, capture_output=True, timeout=60,
+                                        env=dict(os.environ, BALD_CACHE=cache))
+                self.assertEqual(result.returncode, 0, result.stderr.decode(errors='replace'))
+            self.assertEqual(output.read_bytes(), fresh.read_bytes())
+            self.assertEqual({row[7] for _, row, _ in image(output)[0] if row[2] & FLAG},
+                             {0, node})
+            self.assertEqual(subprocess.run([output], timeout=10).returncode, 42)
+
     def test_merge_strings_keep_node_identity_and_deduplicate(self):
         objects = []
         for i in range(20):

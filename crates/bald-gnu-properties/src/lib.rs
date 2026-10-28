@@ -42,6 +42,10 @@ pub fn merge(
     target: Target,
 ) -> Result<Vec<GnuProperty>> {
     let Target { x86, aarch64, lld } = target;
+    anyhow::ensure!(
+        aarch64 || cet.pauth_report == CetReport::None,
+        "-z pauth-report only supported on AArch64"
+    );
     let riscv = files
         .iter()
         .any(|file| file.e_machine == bald_elf_types::EM_RISCV);
@@ -86,7 +90,7 @@ pub fn merge(
     // `--just-symbols` files are inputs too: GNU ld merges each one's notes
     // as an object's (and reports it), ld.lld reads none and counts each as
     // lacking every feature.
-    let just_symbols = just_symbols::read(just_symbols, lld, four_byte, diagnostics);
+    let just_symbols = just_symbols::read(just_symbols, lld, aarch64, four_byte, diagnostics)?;
     let code_files = code_files + just_symbols.len();
     let parsed = property_inputs
         .par_iter()
@@ -229,21 +233,22 @@ pub fn merge(
                 }
             }
         }
-        if pauth_inputs.is_empty() {
+        if pauth_inputs.is_empty() && just_symbols.iter().all(|donor| donor.pauth.is_none()) {
             None
         } else {
             let inputs = files
                 .iter()
                 .enumerate()
                 .filter(|(_, file)| has_code(file))
-                .map(|(index, file)| (file.name, pauth_inputs[index]))
-                .chain(just_symbols.iter().map(|(name, _)| (*name, None)));
+                .map(|(index, file)| (file.name, pauth_inputs.get(index).copied().flatten()))
+                .chain(just_symbols.iter().map(|donor| (donor.name, donor.pauth)));
             pauth::merge(inputs, cet.pauth_report, diagnostics)?
         }
     } else {
         None
     };
-    for (index, (_, properties)) in just_symbols.iter().enumerate() {
+    for (index, donor) in just_symbols.iter().enumerate() {
+        let properties = &donor.properties;
         let fi = std::num::NonZeroU32::new(u32::try_from(files.len() + index + 1)?)
             .expect("one more than an index");
         let (mut aarch64_value, mut feature_value) = (None, 0);
@@ -329,7 +334,7 @@ pub fn merge(
     }
     if report {
         let names = files.iter().map(|file| (file.name, has_code(file)));
-        let names = names.chain(just_symbols.iter().map(|(name, _)| (*name, true)));
+        let names = names.chain(just_symbols.iter().map(|donor| (donor.name, true)));
         let inputs = (names.zip(feature_bits))
             .filter_map(|((name, code), bits)| code.then_some((name, bits)));
         report_missing(diagnostics, inputs, &reports)?;
