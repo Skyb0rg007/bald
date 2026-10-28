@@ -52,6 +52,10 @@ pub enum GotEntry {
     DtpOff(GotTarget),
     /// The same offset for a GNU PPC64 reference with a nonzero addend.
     DtpOffAt(FileId, SectionRelocationId),
+    /// PAuth address slot; never aliases the ordinary address entry.
+    AuthAddr(GotTarget),
+    /// Descriptor whose resolver is authenticated with its slot address.
+    AuthTlsDesc(GotTarget),
 }
 
 // Hash ordinary global slots with one word. Derived enum hashing adds a
@@ -66,6 +70,8 @@ impl Hash for GotEntry {
             Self::TlsIndex(target) => (4, target),
             Self::TlsDesc(target) => (6, target),
             Self::DtpOff(target) => (7, target),
+            Self::AuthAddr(target) => (10, target),
+            Self::AuthTlsDesc(target) => (11, target),
             Self::AddrAt(file, site) | Self::DtpOffAt(file, site) | Self::TpOffAt(file, site) => {
                 let kind = if matches!(self, Self::AddrAt(..)) {
                     1u64
@@ -106,8 +112,12 @@ impl GotEntry {
             | GotEntry::TpOffAt(..)
             | GotEntry::NegTpOff(_)
             | GotEntry::DtpOff(_)
-            | GotEntry::DtpOffAt(..) => word,
-            GotEntry::TlsIndex(_) | GotEntry::TlsLdIndex | GotEntry::TlsDesc(_) => word * 2,
+            | GotEntry::DtpOffAt(..)
+            | GotEntry::AuthAddr(_) => word,
+            GotEntry::TlsIndex(_)
+            | GotEntry::TlsLdIndex
+            | GotEntry::TlsDesc(_)
+            | GotEntry::AuthTlsDesc(_) => word * 2,
         }
     }
 }
@@ -125,6 +135,12 @@ pub struct GotTable {
     pub word: u64,
     /// Allocated only for GNU PPC64 references with nonzero addends.
     pub addends: Option<Box<GotAddends>>,
+    /// Cold index avoids scanning ordinary slots for authenticated pointers.
+    #[expect(
+        clippy::box_collection,
+        reason = "ordinary GOT tables retain only a nullable pointer; authenticated links allocate the cold index"
+    )]
+    authenticated: Option<Box<Vec<(GotEntry, u64)>>>,
 }
 const _: [(); 16] = [(); std::mem::size_of::<GotEntry>()];
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
@@ -161,8 +177,16 @@ impl GotTable {
         if let Entry::Vacant(e) = self.offsets.entry(entry) {
             e.insert(self.size);
             self.entries.push((entry, self.size));
+            if matches!(entry, GotEntry::AuthAddr(_) | GotEntry::AuthTlsDesc(_)) {
+                self.authenticated
+                    .get_or_insert_with(Default::default)
+                    .push((entry, self.size));
+            }
             self.size += entry.size(self.word);
         }
+    }
+    pub fn authenticated(&self) -> &[(GotEntry, u64)] {
+        self.authenticated.as_deref().map_or(&[], Vec::as_slice)
     }
     /// Intern an addended PPC64 address without changing ordinary entry layout.
     pub fn add_address_at(&mut self, entry: GotEntry, target: GotTarget, addend: i64) {
@@ -186,7 +210,9 @@ impl GotTable {
             | GotEntry::TlsLdIndex
             | GotEntry::TlsDesc(_)
             | GotEntry::DtpOff(_)
-            | GotEntry::DtpOffAt(..) => None,
+            | GotEntry::DtpOffAt(..)
+            | GotEntry::AuthAddr(_)
+            | GotEntry::AuthTlsDesc(_) => None,
         }
     }
     pub fn tpoff_offset(&self, target: GotTarget, addend: i64) -> anyhow::Result<u64> {
@@ -223,7 +249,9 @@ impl GotTable {
             | GotEntry::TlsLdIndex
             | GotEntry::TlsDesc(_)
             | GotEntry::DtpOff(_)
-            | GotEntry::DtpOffAt(..) => None,
+            | GotEntry::DtpOffAt(..)
+            | GotEntry::AuthAddr(_)
+            | GotEntry::AuthTlsDesc(_) => None,
         }
     }
     pub fn dtpoff_entry(&self, entry: GotEntry) -> Option<(GotTarget, i64)> {
@@ -237,7 +265,9 @@ impl GotTable {
             | GotEntry::NegTpOff(_)
             | GotEntry::TlsIndex(_)
             | GotEntry::TlsLdIndex
-            | GotEntry::TlsDesc(_) => None,
+            | GotEntry::TlsDesc(_)
+            | GotEntry::AuthAddr(_)
+            | GotEntry::AuthTlsDesc(_) => None,
         }
     }
     pub fn dtpoff_offset(&self, target: GotTarget, addend: i64) -> anyhow::Result<u64> {
@@ -255,7 +285,7 @@ impl GotTable {
             .ok_or_else(missing_got_entry)
     }
     pub fn import_slot_count(&self, imports: &[GlobalId]) -> usize {
-        if self.addends.is_none() {
+        if self.addends.is_none() && self.authenticated.is_none() {
             return imports.len();
         }
         let imports: FxHashSet<_> = imports.iter().copied().collect();

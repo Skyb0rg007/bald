@@ -1,0 +1,198 @@
+//! Cold authenticated GOT consumers. Ordinary GOT tables have no entries here.
+use anyhow::{Context, Result};
+use bald_aarch64_pauth::{
+    R_AARCH64_AUTH_ABS64, R_AARCH64_AUTH_GLOB_DAT, R_AARCH64_AUTH_IRELATIVE,
+    R_AARCH64_AUTH_RELATIVE, Schema,
+};
+use bald_elf_types::{STT_FUNC, STT_GNU_IFUNC};
+use bald_got_types::{GotEntry, GotTable, GotTarget};
+use bald_input_types::{FileRef, SymbolValue};
+use bald_layout_types::{DynsymMap, IpltTable};
+use bald_resolve_types::{Definition, Resolution};
+
+#[derive(Clone, Copy)]
+struct Binding {
+    bound: bool,
+    undefined: bool,
+    absolute: bool,
+    function: bool,
+    ifunc: bool,
+}
+fn binding(
+    target: GotTarget,
+    resolution: &Resolution<'_>,
+    files: &[FileRef<'_>],
+    flags: &[u8],
+) -> Binding {
+    let (bound, undefined, absolute, kind) = match target {
+        GotTarget::Local(file, symbol) => {
+            let symbol = &files[file.index()].symbols[symbol.index()];
+            (false, symbol.is_undef(), symbol.is_abs(), symbol.sym_type())
+        }
+        GotTarget::Global(global) => {
+            let bound = flags[global.index()] & bald_reloc_scan::GF_INTERPOSABLE != 0;
+            let (undefined, absolute, kind) = match resolution.globals[global.index()].def {
+                Definition::Section(input) => {
+                    let symbol = &files[input.file.index()].symbols[input.sym.index()];
+                    (symbol.is_undef(), symbol.is_abs(), symbol.sym_type())
+                }
+                Definition::Dynamic { sym_type, .. } => (false, false, sym_type),
+                Definition::Absolute { sym_type, .. } => (false, true, sym_type),
+                Definition::WeakUndef | Definition::DeferredUndef => {
+                    (true, false, resolution.globals[global.index()].undef_type)
+                }
+                Definition::LinkerDefined => (
+                    false,
+                    false,
+                    resolution.script_symbol(global).map_or(0, |s| s.sym_type),
+                ),
+                Definition::Common { .. } | Definition::DiscardedCommon { .. } => (false, false, 0),
+            };
+            (bound, undefined, absolute, kind)
+        }
+    };
+    Binding {
+        bound,
+        undefined,
+        absolute,
+        function: matches!(kind, STT_FUNC | STT_GNU_IFUNC),
+        ifunc: kind == STT_GNU_IFUNC && !bound,
+    }
+}
+
+/// One dynamic record per defined/bound authenticated address. TLS records
+/// are counted with the ordinary TLS contributor traversal.
+pub fn count(
+    got: &GotTable,
+    resolution: &Resolution<'_>,
+    files: &[FileRef<'_>],
+    flags: &[u8],
+) -> u64 {
+    got.authenticated()
+        .iter()
+        .filter(|(entry, _)| {
+            let GotEntry::AuthAddr(target) = entry else {
+                return false;
+            };
+            let b = binding(*target, resolution, files, flags);
+            b.bound || !b.undefined
+        })
+        .count() as u64
+}
+
+/// Schema is target-endian data even though AArch64 instructions are always LE.
+pub fn write_schemas(
+    output: &mut [u8],
+    got: &GotTable,
+    section_offset: usize,
+    big: bool,
+    resolution: &Resolution<'_>,
+    files: &[FileRef<'_>],
+    flags: &[u8],
+) -> Result<()> {
+    for &(entry, offset) in got.authenticated() {
+        let (target, tls) = match entry {
+            GotEntry::AuthAddr(target) => (target, false),
+            GotEntry::AuthTlsDesc(target) => (target, true),
+            GotEntry::Addr(_)
+            | GotEntry::AddrAt(..)
+            | GotEntry::TpOff(_)
+            | GotEntry::TpOffAt(..)
+            | GotEntry::NegTpOff(_)
+            | GotEntry::TlsIndex(_)
+            | GotEntry::TlsLdIndex
+            | GotEntry::TlsDesc(_)
+            | GotEntry::DtpOff(_)
+            | GotEntry::DtpOffAt(..) => {
+                unreachable!("authenticated GOT index contains an ordinary key")
+            }
+        };
+        let b = binding(target, resolution, files, flags);
+        let schema = if !tls && b.undefined && !b.bound {
+            0
+        } else {
+            Schema::from_encoded(if tls || b.function {
+                1 << 63
+            } else {
+                (1 << 63) | (2 << 60)
+            })
+            .encoded()
+        };
+        let at = section_offset
+            .checked_add(usize::try_from(offset)?)
+            .context("authenticated GOT offset overflows")?;
+        let end = at
+            .checked_add(if tls { 16 } else { 8 })
+            .context("authenticated GOT extent overflows")?;
+        anyhow::ensure!(
+            end <= output.len(),
+            "authenticated GOT exceeds the output image"
+        );
+        bald_elf_byteorder::write(output, at, 8, big, schema);
+        if tls {
+            bald_elf_byteorder::write(output, at + 8, 8, big, (1 << 63) | (2 << 60));
+        }
+    }
+    Ok(())
+}
+
+#[derive(Clone, Copy)]
+pub struct DynamicGot<'a, 'link> {
+    pub got: &'a GotTable,
+    pub files: &'a [FileRef<'link>],
+    pub global_flags: &'a [u8],
+    pub values: &'a [&'link [SymbolValue]],
+    pub iplt: &'a IpltTable,
+    pub iplt_resolvers: &'a [u64],
+    pub got_addr: u64,
+}
+
+/// IFUNC records follow all ordinary symbol relocations so resolvers may use
+/// already-relocated data. The two traversals visit only the cold auth index.
+pub fn write_dynamic(
+    resolution: &Resolution<'_>,
+    layout: DynamicGot<'_, '_>,
+    dynsym: &DynsymMap,
+    ifuncs: bool,
+    mut emit: impl FnMut(bald_elf_abi::Rela) -> Result<()>,
+) -> Result<()> {
+    for &(entry, got_offset) in layout.got.authenticated() {
+        let GotEntry::AuthAddr(target) = entry else {
+            continue;
+        };
+        let b = binding(target, resolution, layout.files, layout.global_flags);
+        if b.undefined && !b.bound || b.ifunc != ifuncs {
+            continue;
+        }
+        let value = || bald_reloc::got_target_value(target, resolution, layout.values);
+        let (kind, symbol, addend) = if b.bound {
+            let GotTarget::Global(global) = target else {
+                unreachable!()
+            };
+            (
+                R_AARCH64_AUTH_GLOB_DAT,
+                u64::from(dynsym.index(global).get()),
+                0,
+            )
+        } else if b.ifunc {
+            let resolver = layout
+                .iplt
+                .slots
+                .get(&target)
+                .and_then(|slot| layout.iplt_resolvers.get(slot.index()))
+                .copied()
+                .unwrap_or_else(value);
+            (R_AARCH64_AUTH_IRELATIVE, 0, resolver as i64)
+        } else if b.absolute {
+            (R_AARCH64_AUTH_ABS64, 0, value() as i64)
+        } else {
+            (R_AARCH64_AUTH_RELATIVE, 0, value() as i64)
+        };
+        emit(bald_elf_abi::Rela {
+            r_offset: layout.got_addr + got_offset,
+            r_info: (symbol << 32) | u64::from(kind),
+            r_addend: addend,
+        })?;
+    }
+    Ok(())
+}

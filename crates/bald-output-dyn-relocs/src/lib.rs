@@ -132,6 +132,18 @@ pub fn write_dynamic(
     let mut symbolic_offset = rela_dyn.offset.get() as usize + dynamic.relacount as usize * stride;
     write_imports_and_ifuncs(out, resolution, layout, dynamic, &mut symbolic_offset)?;
     write_tls(out, resolution, layout, dynamic, &mut symbolic_offset)?;
+    let auth = bald_aarch64_pauth_got::DynamicGot {
+        got: layout.got,
+        files,
+        global_flags: layout.global_flags,
+        values: layout.values,
+        iplt: layout.iplt,
+        iplt_resolvers: layout.iplt_resolvers,
+        got_addr: layout.got_addr,
+    };
+    bald_aarch64_pauth_got::write_dynamic(resolution, auth, dynamic.dynsym_map, false, |r| {
+        layout.put(out, &mut symbolic_offset, r)
+    })?;
     let (symbolic, irelative, tp_words) = if layout.pie {
         if layout.cet.is_some() {
             write_pie_relative::<Track>(
@@ -188,6 +200,9 @@ pub fn write_dynamic(
         layout.put(out, &mut symbolic_offset, relocation)?;
     }
     write_ifunc_records(out, layout, dynamic, &mut symbolic_offset)?;
+    bald_aarch64_pauth_got::write_dynamic(resolution, auth, dynamic.dynsym_map, true, |r| {
+        layout.put(out, &mut symbolic_offset, r)
+    })?;
     Ok(())
 }
 
@@ -214,7 +229,7 @@ fn write_imports_and_ifuncs(
         let entry = GotEntry::Addr(GotTarget::global(global_index));
         match layout.got.offsets.get(&entry) {
             Some(&slot) => emit(global_index, slot, 0)?,
-            None if layout.got.addends.is_some() => {}
+            None if layout.got.addends.is_some() || !layout.got.authenticated().is_empty() => {}
             None => bail!(
                 "internal error: no GOT slot for import {}",
                 String::from_utf8_lossy(resolution.globals[global_index.index()].name)
@@ -414,7 +429,7 @@ fn write_tls(
                     r_addend: 0,
                 },
             )?,
-            GotEntry::TlsDesc(target) => {
+            GotEntry::TlsDesc(target) | GotEntry::AuthTlsDesc(target) => {
                 let (symbol, addend) = match bald_reloc::got_target_dynsym(
                     target,
                     layout.global_flags,
@@ -432,12 +447,17 @@ fn write_tls(
                     offset,
                     Rela {
                         r_offset: address,
-                        r_info: symbol | r_tlsdesc(layout.arch) as u64,
+                        r_info: symbol
+                            | if matches!(entry, GotEntry::AuthTlsDesc(_)) {
+                                u64::from(bald_aarch64_pauth::R_AARCH64_AUTH_TLSDESC)
+                            } else {
+                                r_tlsdesc(layout.arch) as u64
+                            },
                         r_addend: addend,
                     },
                 )?;
             }
-            GotEntry::Addr(_) | GotEntry::AddrAt(..) => {}
+            GotEntry::Addr(_) | GotEntry::AddrAt(..) | GotEntry::AuthAddr(_) => {}
         }
     }
     Ok(())

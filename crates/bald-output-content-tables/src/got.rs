@@ -138,6 +138,7 @@ pub fn write(output: &mut [u8], resolution: &Resolution, layout: GotLayout<'_, '
     for &(entry, got_offset) in &layout.got.entries {
         let write_size = match entry {
             GotEntry::TlsDesc(_) => continue,
+            GotEntry::AuthTlsDesc(_) => word * 2,
             GotEntry::TlsIndex(_) | GotEntry::TlsLdIndex => word
                 .checked_mul(2)
                 .context("GOT TLS-index width overflows usize")?,
@@ -147,7 +148,8 @@ pub fn write(output: &mut [u8], resolution: &Resolution, layout: GotLayout<'_, '
             | GotEntry::TpOffAt(..)
             | GotEntry::NegTpOff(_)
             | GotEntry::DtpOff(_)
-            | GotEntry::DtpOffAt(..) => word,
+            | GotEntry::DtpOffAt(..)
+            | GotEntry::AuthAddr(_) => word,
         };
         let offset = usize::try_from(got_offset).context("GOT entry offset exceeds usize")?;
         let end = offset
@@ -256,8 +258,17 @@ pub fn write(output: &mut [u8], resolution: &Resolution, layout: GotLayout<'_, '
                     put(output, output_offset(), 1);
                 }
             }
-            GotEntry::TlsDesc(_) => {}
+            GotEntry::TlsDesc(_) | GotEntry::AuthAddr(_) | GotEntry::AuthTlsDesc(_) => {}
         }
     }
+    bald_aarch64_pauth_got::write_schemas(
+        output,
+        layout.got,
+        section_start,
+        big,
+        resolution,
+        layout.files,
+        layout.global_flags,
+    )?;
     Ok(())
 }

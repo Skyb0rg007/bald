@@ -1,3 +1,4 @@
+use crate::{DynamicOutputOptions, relocations::DynamicRelocCounts};
 use bald_elf_types::{
     Arch, DF_TEXTREL, SHF_ALLOC, SHF_WRITE, SHT_ANDROID_RELR, SHT_DYNAMIC, SHT_DYNSYM,
     SHT_GNU_HASH, SHT_GNU_VERDEF, SHT_GNU_VERNEED, SHT_GNU_VERSYM, SHT_HASH, SHT_PROGBITS, SHT_REL,
@@ -12,11 +13,9 @@ use bald_layout_placement::sym_size;
 use bald_layout_script_types::OutSecs;
 use bald_layout_types::{DynInfo, DynamicLayout, DynamicMetadata, IpltTable};
 use bald_resolve_types::Resolution;
-
-use crate::{DynamicOutputOptions, relocations::DynamicRelocCounts};
-
 pub(super) struct DynamicSectionPlan<'a> {
     pub script: Option<&'a bald_script_sections::Sections>,
+    pub files: &'a [bald_input_types::FileRef<'a>],
     pub global_flags: &'a [u8],
     pub counts: DynamicRelocCounts,
     pub ifunc: IfuncRouting,
@@ -108,6 +107,7 @@ pub(super) fn configure_dynamic_sections(
             .count();
     let dynamic_reloc_count = (got.import_slot_count(&metadata.glob_dat) + copy_records) as u64
         + tls_reloc_count
+        + bald_aarch64_pauth_got::count(got, resolution, plan.files, plan.global_flags)
         + relacount
         + irelative_count
         + plan.counts.symbolic;

@@ -412,6 +412,7 @@ pub fn build_dynamic_shape(
             &got,
             &iplt,
             DynamicSectionPlan {
+                files,
                 script: opts.script,
                 global_flags: &global_flags,
                 counts,
