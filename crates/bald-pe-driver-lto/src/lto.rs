@@ -6,6 +6,7 @@ use bald_coff_types::{IMAGE_SYM_CLASS_EXTERNAL, IMAGE_SYM_CLASS_WEAK_EXTERNAL};
 use bald_llvm_lto::Session;
 use bald_llvm_lto::is_bitcode;
 use bald_llvm_lto_types::ModuleMetadata;
+use bald_pe_command_symbols::summary::object as summary_object;
 use rustc_hash::FxHashMap;
 use std::path::{Path, PathBuf};
 
@@ -57,6 +58,59 @@ struct Wrap {
     no_inline: Vec<String>,
 }
 impl<'ctx, 'link> Lto<'ctx, 'link> {
+    #[inline]
+    pub fn has_ir(&self) -> bool {
+        self.session.is_some()
+    }
+    /// Runtime definitions stay lazy unless this link has selected IR.
+    pub fn runtime_symbols(
+        &mut self,
+        objects: &[ParsedCoff<'_>],
+    ) -> Result<Option<rustc_hash::FxHashSet<Vec<u8>>>> {
+        if self.comdats.gnu_ld {
+            return Ok(None);
+        }
+        let Some(session) = &self.session else {
+            return Ok(None);
+        };
+        let selected: Vec<_> = objects
+            .iter()
+            .filter_map(|object| {
+                self.summaries
+                    .get(&(object.data.as_ptr() as usize))
+                    .and_then(|key| self.inputs.get(key))
+            })
+            .collect();
+        if selected.is_empty() {
+            return Ok(None);
+        }
+        let compiler = session.runtime_libcalls()?;
+        let mut triples = rustc_hash::FxHashSet::default();
+        let mut symbols = rustc_hash::FxHashSet::default();
+        for input in selected {
+            let metadata = input.bitcode.metadata(session)?;
+            if !triples.insert(metadata.triple.clone()) {
+                continue;
+            }
+            let names = bald_lto_runtime_symbols::runtime_names(&metadata.triple, compiler.clone());
+            symbols.extend(names.into_iter().map(|name| {
+                if let Some(escaped) = name.strip_prefix(b"\x01") {
+                    escaped.to_vec()
+                } else if input.machine == bald_coff_types::IMAGE_FILE_MACHINE_I386 {
+                    [b"_".as_slice(), name.as_slice()].concat()
+                } else {
+                    name
+                }
+            }));
+        }
+        self.visible.extend(
+            symbols
+                .iter()
+                .map(|name| std::str::from_utf8(name).map(str::to_owned))
+                .collect::<std::result::Result<Vec<_>, _>>()?,
+        );
+        Ok(Some(symbols))
+    }
     pub fn take_comdats(&mut self) -> crate::comdat::Selection {
         std::mem::take(&mut self.comdats)
     }
@@ -563,56 +617,4 @@ pub fn summary(machine: u16, metadata: &ModuleMetadata) -> Result<Vec<u8>> {
         symbols.push((name.as_slice(), section, value));
     }
     summary_object(machine, &metadata.linker_options, &symbols)
-}
-
-/// The resolver consumes only symbol and directive metadata from this object.
-/// These views are replaced before section layout or PDB collection.
-fn summary_object(
-    machine: u16,
-    directives: &[u8],
-    symbols: &[(&[u8], i16, u32)],
-) -> Result<Vec<u8>> {
-    let mut out = vec![0; 100];
-    out[..2].copy_from_slice(&machine.to_le_bytes());
-    out[2..4].copy_from_slice(&2u16.to_le_bytes());
-    out[20..25].copy_from_slice(b".text");
-    out[56..60].copy_from_slice(&0x60000020u32.to_le_bytes());
-    out[60..68].copy_from_slice(b".drectve");
-    out[76..80].copy_from_slice(&u32::try_from(directives.len())?.to_le_bytes());
-    out[80..84].copy_from_slice(&100u32.to_le_bytes());
-    out[96..100].copy_from_slice(&0x00100a00u32.to_le_bytes());
-    out.extend_from_slice(directives);
-    let symoff = u32::try_from(out.len())?;
-    out[8..12].copy_from_slice(&symoff.to_le_bytes());
-    // An i386 view stays in the link (for its directives) once compiled: an
-    // absolute @feat.00 with bit 0 marks it, which has no code, as
-    // /SAFESEH-compatible, as LLVM marks the object it generates.
-    let feature = (machine == bald_coff_types::IMAGE_FILE_MACHINE_I386).then_some((
-        &b"@feat.00"[..],
-        -1i16,
-        1u32,
-        3u8,
-    ));
-    let symbols = symbols
-        .iter()
-        .map(|&(name, section, value)| (name, section, value, IMAGE_SYM_CLASS_EXTERNAL))
-        .chain(feature);
-    let mut count = 0u32;
-    let mut strings = vec![0; 4];
-    for (name, section, value, class) in symbols {
-        out.extend_from_slice(&0u32.to_le_bytes());
-        out.extend_from_slice(&u32::try_from(strings.len())?.to_le_bytes());
-        strings.extend_from_slice(name);
-        strings.push(0);
-        out.extend_from_slice(&value.to_le_bytes());
-        out.extend_from_slice(&section.to_le_bytes());
-        out.extend_from_slice(&0u16.to_le_bytes());
-        out.extend_from_slice(&[class, 0]);
-        count += 1;
-    }
-    out[12..16].copy_from_slice(&count.to_le_bytes());
-    let len = u32::try_from(strings.len())?;
-    strings[..4].copy_from_slice(&len.to_le_bytes());
-    out.extend_from_slice(&strings);
-    Ok(out)
 }

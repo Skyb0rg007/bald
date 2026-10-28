@@ -20,8 +20,8 @@ use anyhow::{Context, Result};
 use bald_llvm_lto_adapter::adapter;
 use bald_llvm_lto_bridge::{Compiler, Select};
 use bald_llvm_lto_core::{
-    Lib, Module, LTO_SYMBOL_DEFINITION_MASK, LTO_SYMBOL_DEFINITION_UNDEFINED,
-    LTO_SYMBOL_DEFINITION_WEAKUNDEF,
+    LTO_SYMBOL_DEFINITION_MASK, LTO_SYMBOL_DEFINITION_UNDEFINED, LTO_SYMBOL_DEFINITION_WEAKUNDEF,
+    Lib, Module,
 };
 use bald_llvm_lto_types::{CompileOptions, ModuleMetadata, NativeSymbols, Resolutions};
 use native::{NativeInput, NativeLink};
@@ -188,6 +188,9 @@ impl Session {
 
     fn configure(&self, options: CompileOptions<'_>) -> Result<()> {
         self.lib.configure(options.backend)
+    }
+    pub fn runtime_libcalls(&self) -> Result<Option<Vec<Vec<u8>>>> {
+        self.lib.runtime_libcalls()
     }
     pub fn version(&self) -> Result<String> {
         Ok(self.runtime().version().to_owned())
