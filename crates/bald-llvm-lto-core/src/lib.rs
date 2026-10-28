@@ -205,6 +205,17 @@ impl<'session> Module<'session> {
         })
     }
 
+    /// Copy only the autolink string when the caller needs no symbol metadata.
+    pub fn linker_options(&self) -> Vec<u8> {
+        // SAFETY: this live module owns the library's NUL-terminated string.
+        let pointer = unsafe { (self.lib.module_linkeropts)(self.raw) };
+        if pointer.is_null() {
+            Vec::new()
+        } else {
+            unsafe { CStr::from_ptr(pointer) }.to_bytes().to_vec()
+        }
+    }
+
     pub fn metadata(&self) -> ModuleMetadata {
         let string = |get: ModuleString| {
             // SAFETY: the module and library remain live while the returned
@@ -225,7 +236,7 @@ impl<'session> Module<'session> {
         ModuleMetadata {
             adapter_symbols_ordered: false,
             triple: string(self.lib.module_target),
-            linker_options: string(self.lib.module_linkeropts),
+            linker_options: self.linker_options(),
             symbols,
         }
     }

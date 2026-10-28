@@ -51,9 +51,7 @@ impl<'input> NativeInput<'input> {
 
     pub fn linker_options(&self, session: &Session) -> Result<&[u8]> {
         if self.linker_options.get().is_none() {
-            let options = Module::parse_metadata_eager(&session.lib, self.bytes)?
-                .metadata()
-                .linker_options;
+            let options = Module::parse_metadata_eager(&session.lib, self.bytes)?.linker_options();
             let _ = self.linker_options.set(options);
         }
         Ok(self.linker_options.get().unwrap())
