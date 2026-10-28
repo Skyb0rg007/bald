@@ -146,7 +146,13 @@ pub fn compile(
         )?);
     }
     if !full.is_empty() {
-        objects.extend(compile_full(lib, handle, full, &keep(thin_undefined)?)?);
+        objects.extend(compile_full(
+            lib,
+            handle,
+            full,
+            &keep(thin_undefined)?,
+            options,
+        )?);
     }
     Ok(objects)
 }
@@ -293,6 +299,7 @@ fn compile_full(
     handle: &DynamicLibrary,
     modules: &[&[u8]],
     preserve: &[CString],
+    options: CompileOptions<'_>,
 ) -> Result<Vec<Vec<u8>>> {
     let module_create = symbol!(handle, "lto_module_create_from_memory", ModuleCreate);
     let module_dispose = symbol!(handle, "lto_module_dispose", ModuleDispose);
@@ -328,6 +335,7 @@ fn compile_full(
     );
     let diagnostics = Diagnostics::default();
     let generator = Owned { raw, dispose };
+    set_cpu(handle, raw, options, false)?;
     // SAFETY: the state outlives the generator and synchronizes callback threads.
     unsafe {
         set_diagnostic(
@@ -417,6 +425,7 @@ fn compile_thin(
         lib.err()
     );
     let generator = Owned { raw, dispose };
+    set_cpu(handle, raw, options, true)?;
     let length = |bytes: &[u8]| c_int::try_from(bytes.len()).context("ThinLTO input too large");
     // SAFETY: the generator is live; libLTO borrows the module buffers and
     // identifiers, which outlive it, and copies names and the cache path.
@@ -568,6 +577,33 @@ fn cache_path(
     std::fs::create_dir_all(&path)
         .with_context(|| format!("creating ThinLTO cache {}", path.display()))?;
     Ok(CString::new(path.as_os_str().as_encoded_bytes())?)
+}
+
+/// CPU selection is per generator; it need not mutate libLTO's global options.
+fn set_cpu(
+    handle: &DynamicLibrary,
+    generator: LtoCodeGen,
+    options: CompileOptions<'_>,
+    thin: bool,
+) -> Result<()> {
+    let Some(cpu) = options
+        .backend
+        .iter()
+        .rev()
+        .find_map(|arg| arg.strip_prefix("-mcpu="))
+    else {
+        return Ok(());
+    };
+    let cpu = CString::new(cpu).context("LTO CPU name contains NUL")?;
+    type SetCpu = unsafe extern "C" fn(LtoCodeGen, *const c_char);
+    let set = if thin {
+        symbol!(handle, "thinlto_codegen_set_cpu", SetCpu)
+    } else {
+        symbol!(handle, "lto_codegen_set_cpu", SetCpu)
+    };
+    // SAFETY: the live generator borrows the CPU only during this call.
+    unsafe { set(generator, cpu.as_ptr()) };
+    Ok(())
 }
 
 #[cfg(test)]

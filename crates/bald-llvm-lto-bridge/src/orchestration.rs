@@ -134,7 +134,8 @@ fn probe_request<'a>(request: &'a Request<'a>, module: usize) -> Request<'a> {
         | request_data::EMIT_INDEXES
         | request_data::EMIT_IMPORTS
         | request_data::EMIT_LLVM
-        | request_data::EMIT_ASM);
+        | request_data::EMIT_ASM
+        | request_data::SAVE_MACHO_OBJECTS);
     settings[4] = 1;
     let mut strings = request.strings;
     strings[0] = &[];

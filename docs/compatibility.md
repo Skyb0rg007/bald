@@ -1742,6 +1742,13 @@ its address.
 - arm64 and x86-64 executables, dylibs and relocatable objects. Stubs/GOT,
   non-lazy binds, compact unwind, ad-hoc code signatures. Universal inputs
   select the target slice. `MH_DYLIB_STUB` libraries are accepted as dependencies.
+- `-init_offsets` converts live constructor pointers into four-byte,
+  header-relative records in read-only `__TEXT,__init_offsets`. Initializer
+  order and dead-strip roots are retained; imported or coalescible targets
+  use stubs. The offset must fit in 32 bits. As in LLD, relocation addends
+  and references into the removed pointer table are errors. Such images
+  relink in full when inputs change. Existing `-init` LC_ROUTINES_64
+  semantics still run that routine before the constructor table.
 - Dynamic executables enter `_main` by default; `-static` enters `start`.
   `-e` overrides the entry. Dylibs and bundles have no implicit entry roots.
 - `-segprot` applies to `__TEXT` and custom segments as well as data segments;
@@ -2744,6 +2751,13 @@ and data exports, rebasing).
 - Mach-O `-object_path_lto PATH` keeps the native object (a directory of
   numbered objects when there are several). Unchanged links can reuse the
   output.
+- Mach-O `-mcpu CPU` selects the LTO CPU default for both full LTO and
+  ThinLTO, including the libLTO C API fallback. Per-function target
+  attributes remain LLVM's own. CPU selections participate in cache identity.
+  `-save-temps` uses the matching LLVM helper to save intermediate bitcode,
+  resolution reports, ThinLTO indexes and each native task's object next to
+  the requested output. Requested stages are regenerated after cache hits;
+  ordinary image-only null-link proofs do not skip these side outputs.
 - Options: `-mllvm OPTION` (also `/mllvm:OPTION` and `-mllvm:OPTION` on
   PE), `--lto-O0` to `--lto-O3` (`-lto-O0`…`-lto-O3` on Mach-O,
   `/OPT:LLDLTO=N` on PE, with `/OPT:LLDLTOCGO=N` for the code-generation

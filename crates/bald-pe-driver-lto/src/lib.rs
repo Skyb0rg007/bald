@@ -5,7 +5,6 @@ use std::sync::Arc;
 
 pub type ParsedCoff<'a> = Arc<coff::CoffObject<'a>>;
 pub mod comdat;
-pub mod emit;
 pub mod lto;
 pub mod roots;
 pub mod weak;

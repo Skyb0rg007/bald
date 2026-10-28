@@ -246,6 +246,8 @@ pub struct HeaderOptions {
     pub incremental: bool,
     /// `-no_pie` for x86-64: no MH_PIE, and so no rebases.
     pub no_pie: bool,
+    /// Initializer tables contain header-relative 32-bit offsets.
+    pub init_offsets: bool,
     /// `-no_data_in_code_info`: no LC_DATA_IN_CODE.
     pub no_data_in_code: bool,
     /// Commands holding only a string, as (cmd, string): LC_SUB_CLIENT,
@@ -286,7 +288,8 @@ impl HeaderOptions {
     /// Whether a later link may patch the image: not when these options
     /// lay it out or encode it in ways the patcher does not reproduce.
     pub fn patchable(&self) -> bool {
-        !self.no_pie
+        !self.init_offsets
+            && !self.no_pie
             && self.image_base == 0
             && !self.no_data_in_code
             && !self.export_dynamic

@@ -9,6 +9,8 @@ pub struct GnuProperty {
     pub value: u32,
     pub upper: u32,
     pub size: u32,
+    /// The second 64-bit word of a 16-byte property (AArch64 PAuth schema).
+    pub extra: u64,
 }
 
 impl GnuProperty {
@@ -19,6 +21,7 @@ impl GnuProperty {
             value,
             upper: 0,
             size: 4,
+            extra: 0,
         }
     }
 
@@ -34,7 +37,7 @@ impl GnuProperty {
         };
         out[..4].copy_from_slice(&word(self.kind));
         out[4..8].copy_from_slice(&word(self.size));
-        if self.size == 8 {
+        if self.size >= 8 {
             let (first, second) = if big {
                 (self.upper, self.value)
             } else {
@@ -42,6 +45,13 @@ impl GnuProperty {
             };
             out[8..12].copy_from_slice(&word(first));
             out[12..16].copy_from_slice(&word(second));
+            if self.size == 16 {
+                out[16..24].copy_from_slice(&if big {
+                    self.extra.to_be_bytes()
+                } else {
+                    self.extra.to_le_bytes()
+                });
+            }
         } else if self.size != 0 {
             out[8..12].copy_from_slice(&word(self.value));
         }
@@ -52,7 +62,7 @@ impl GnuProperty {
     }
 }
 
-const _: [(); 16] = [(); std::mem::size_of::<GnuProperty>()];
+const _: [(); 24] = [(); std::mem::size_of::<GnuProperty>()];
 
 /// One AArch64 range-extension veneer and its final branch target.
 #[repr(C)]

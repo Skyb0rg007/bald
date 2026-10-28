@@ -296,14 +296,51 @@ pub fn unsupported(name: &str) -> bool {
             | "lto-sample-profile"
             | "thinlto-distributor"
             | "thinlto-distributor-arg"
-            | "thinlto-emit-imports-files"
-            | "thinlto-index-only"
-            | "thinlto-object-suffix-replace"
-            | "thinlto-prefix-replace"
             | "thinlto-remote-compiler"
             | "thinlto-remote-compiler-arg"
             | "thinlto-remote-compiler-prepend-arg"
     )
+}
+
+/// Distributed ThinLTO controls already implemented by the shared helper.
+pub fn lto_option(name: &str, value: Option<&str>, pe: &mut PeArgs) -> Result<bool> {
+    match name {
+        "thinlto-index-only" => {
+            let thin = pe.lto_tuning.thin_lto.get_or_insert_with(Default::default);
+            thin.index_only = true;
+            thin.linked_objects = value.filter(|value| !value.is_empty()).map(Into::into);
+        }
+        "thinlto-emit-imports-files" => {
+            ensure!(value.is_none(), "unexpected value for /{name}");
+            pe.lto_tuning
+                .thin_lto
+                .get_or_insert_with(Default::default)
+                .emit_imports = true;
+        }
+        "thinlto-prefix-replace" | "thinlto-object-suffix-replace" => {
+            let value = value
+                .filter(|value| !value.is_empty())
+                .ok_or_else(|| anyhow::anyhow!("/{name} requires a value"))?;
+            let count = value.split(';').count();
+            ensure!(
+                count == 2 || name == "thinlto-prefix-replace" && count == 3,
+                "/{name} expects old;new{}",
+                if name == "thinlto-prefix-replace" {
+                    "[;native]"
+                } else {
+                    ""
+                }
+            );
+            let thin = pe.lto_tuning.thin_lto.get_or_insert_with(Default::default);
+            if name == "thinlto-prefix-replace" {
+                thin.prefix_replace = Some(value.into());
+            } else {
+                thin.suffix_replace = Some(value.into());
+            }
+        }
+        _ => return Ok(false),
+    }
+    Ok(true)
 }
 
 /// lld-link selects one stage per occurrence, or every stage with the bare flag.

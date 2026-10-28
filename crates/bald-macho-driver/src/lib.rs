@@ -154,6 +154,7 @@ fn link_inner(
     if macho_args.object_path_lto.is_none()
         && !index_only
         && !emit_llvm
+        && !lto.save_temps
         && macho_args.dependency_info.is_none()
         && !macho_args.warn_unused_dylibs
         && !macho_args.warn_duplicate_libraries
@@ -237,6 +238,7 @@ fn link_inner(
                     bald_macho_driver_load::hidden_archives(
                         input_context,
                         &LoadRequest {
+                            output,
                             inputs,
                             lib_dirs,
                             entry,
@@ -390,6 +392,7 @@ fn link_inner(
     } = load(
         input_context,
         LoadRequest {
+            output,
             inputs,
             lib_dirs,
             entry,
@@ -621,7 +624,8 @@ fn link_inner(
     };
     // A later link may patch this output only if the link writes nothing
     // a patch would leave stale, and folds no code by content.
-    let side_outputs = macho_args.object_path_lto.is_some()
+    let side_outputs = lto.save_temps
+        || macho_args.object_path_lto.is_some()
         || macho_args.dependency_info.is_some()
         || macho_args.warn_unused_dylibs
         || macho_args.warn_duplicate_libraries
@@ -696,6 +700,7 @@ fn link_inner(
             source_version: macho_args.source_version,
             incremental,
             no_pie: ld64.no_pie,
+            init_offsets: macho_args.init_offsets,
             no_data_in_code: macho_args.no_data_in_code,
             string_commands: ld64.string_commands,
             segment_protections: macho_args.segprot.clone(),

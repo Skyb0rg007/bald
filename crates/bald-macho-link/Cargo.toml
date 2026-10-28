@@ -8,6 +8,7 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-macho-reloc-target = { path = "../bald-macho-reloc-target" }
 bald-macho-aliases = { path = "../bald-macho-aliases" }
 bald-symbol-pattern = { path = "../bald-symbol-pattern" }
 

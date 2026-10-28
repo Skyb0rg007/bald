@@ -861,8 +861,8 @@ pub struct CetOptions {
     /// `-z pac-plt`: PLT entries authenticate their target, and the output
     /// is marked PAC.
     pub pac_plt: bool,
-    /// `-z bti-report=`; `None` when not given.
     pub bti_report: Option<CetReport>,
+    pub pauth_report: CetReport,
     /// `-z gcs=always` (`Some(true)`) or `never` (`Some(false)`); `implicit`
     /// keeps what every input agrees on.
     pub gcs: Option<bool>,

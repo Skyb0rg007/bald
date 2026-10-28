@@ -5,14 +5,14 @@ use bald_layout_records::GnuProperty;
 pub struct Metadata {
     stack: Option<u64>,
     no_copy: bool,
-    pub pauth: bool,
+    pub pauth: Option<bald_aarch64_build_attributes::CoreInfo>,
 }
 
 impl Metadata {
     pub fn merge(&mut self, other: Self) {
         self.stack = self.stack.into_iter().chain(other.stack).max();
         self.no_copy |= other.no_copy;
-        self.pauth |= other.pauth;
+        self.pauth = self.pauth.or(other.pauth);
     }
 
     pub fn append(self, properties: &mut Vec<GnuProperty>, elf32: bool) {
@@ -22,6 +22,7 @@ impl Metadata {
                 value: stack as u32,
                 upper: (stack >> 32) as u32,
                 size: if elf32 { 4 } else { 8 },
+                extra: 0,
             });
         }
         if self.no_copy {
@@ -30,6 +31,7 @@ impl Metadata {
                 value: 0,
                 upper: 0,
                 size: 0,
+                extra: 0,
             });
         }
     }
@@ -42,6 +44,7 @@ pub fn read(
     sh_addralign: u64,
     lld: bool,
     four_byte: impl Fn(u32) -> bool,
+    aarch64: bool,
 ) -> Result<(Vec<(u32, u32)>, Metadata), String> {
     let records = bald_elf_property_read::read_in(
         data,
@@ -58,7 +61,25 @@ pub fn read(
     let mut words = Vec::new();
     let mut metadata = Metadata::default();
     for (kind, bytes) in records {
-        metadata.pauth |= kind == 0xc000_0001;
+        if aarch64 && kind == bald_aarch64_build_attributes::PAUTH_PROPERTY {
+            if bytes.len() != 16 || metadata.pauth.is_some() {
+                return Err(
+                    "GNU_PROPERTY_AARCH64_FEATURE_PAUTH requires one 16-byte core-info record"
+                        .into(),
+                );
+            }
+            let word = |bytes: &[u8]| {
+                if big {
+                    u64::from_be_bytes(bytes.try_into().unwrap())
+                } else {
+                    u64::from_le_bytes(bytes.try_into().unwrap())
+                }
+            };
+            metadata.pauth = Some(bald_aarch64_build_attributes::CoreInfo {
+                platform: word(&bytes[..8]),
+                schema: word(&bytes[8..]),
+            });
+        }
         match kind {
             1 => {
                 let mut value = [0; 8];
@@ -72,7 +93,7 @@ pub fn read(
                 metadata.merge(Metadata {
                     stack: Some(stack),
                     no_copy: false,
-                    pauth: false,
+                    pauth: None,
                 });
             }
             2 => metadata.no_copy = true,
@@ -137,6 +158,7 @@ mod tests {
                     if elf32 { 4 } else { 8 },
                     false,
                     |_| false,
+                    false,
                 )
                 .unwrap()
                 .1;
@@ -148,6 +170,7 @@ mod tests {
                         if elf32 { 4 } else { 8 },
                         false,
                         |_| false,
+                        false,
                     )
                     .unwrap()
                     .1,
@@ -172,8 +195,19 @@ mod tests {
     fn rejects_malformed_sizes_and_truncated_notes() {
         let mut data = note(false, false, 8, true);
         data[20..24].copy_from_slice(&4u32.to_le_bytes());
-        assert!(read(&data, false, false, 8, false, |_| false).is_err());
+        assert!(read(&data, false, false, 8, false, |_| false, false).is_err());
         let data = note(false, false, 8, true);
-        assert!(read(&data[..data.len() - 1], false, false, 8, false, |_| false).is_err());
+        assert!(
+            read(
+                &data[..data.len() - 1],
+                false,
+                false,
+                8,
+                false,
+                |_| false,
+                false
+            )
+            .is_err()
+        );
     }
 }

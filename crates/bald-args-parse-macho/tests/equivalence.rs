@@ -16,6 +16,9 @@ fn frozen_macho_membership_messages_and_operand_consumption_agree() {
                 .all(|byte| byte.is_ascii_alphanumeric() || b"-_".contains(&byte))
     });
     for name in names {
+        if matches!(name, "-mcpu" | "-save-temps" | "-init_offsets") {
+            continue;
+        }
         for arg in [
             name.to_owned(),
             format!("-{}", name),

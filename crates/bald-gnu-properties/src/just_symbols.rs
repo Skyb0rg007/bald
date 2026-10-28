@@ -21,7 +21,7 @@ pub fn read<'a>(
                     .ok()
                     .and_then(|data| {
                         let (note, align, big, elf32) = property_note(&data)?;
-                        let read = metadata::read(note, big, elf32, align, false, four_byte);
+                        let read = metadata::read(note, big, elf32, align, false, four_byte, false);
                         Some(read.map(|(words, _)| words).unwrap_or_else(|corrupt| {
                             diagnostics.warn(format_args!("{path}: {corrupt}"));
                             Vec::new()

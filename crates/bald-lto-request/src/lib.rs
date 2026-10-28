@@ -20,6 +20,8 @@ pub const EMIT_LLVM: u32 = 512;
 pub const EMIT_ASM: u32 = 1024;
 /// Keep the first strong native IR definition when duplicates are permitted.
 pub const FORCE_MULTIPLE: u32 = 2048;
+/// Save Mach-O native objects under their original LLVM task numbers.
+pub const SAVE_MACHO_OBJECTS: u32 = 16384;
 const DISCARDED_COMDATS: u32 = 4096;
 #[derive(Default)]
 pub struct Config<'a> {
@@ -59,7 +61,7 @@ pub fn path(path: &Path) -> Result<&str> {
 }
 pub fn encode(config: &Config<'_>, modules: &[Module<'_>]) -> Result<Vec<u8>> {
     ensure!(
-        config.flags & !(254 | EMIT_LLVM | EMIT_ASM | FORCE_MULTIPLE) == 0,
+        config.flags & !(254 | EMIT_LLVM | EMIT_ASM | FORCE_MULTIPLE | SAVE_MACHO_OBJECTS) == 0,
         "invalid LTO flags"
     );
     ensure!(

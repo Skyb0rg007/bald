@@ -18,7 +18,17 @@ pub fn finish(
     let imports = request.settings[0] & EMIT_IMPORTS != 0;
     for module in &request.modules {
         if !indexed.contains(module.identifier) {
-            companions(module.identifier, &[], imports)?;
+            let mapped;
+            let name = if request.settings[0] & bald_lto_request::INDEX_ONLY != 0 {
+                mapped = module
+                    .identifier
+                    .strip_prefix(request.strings[4])
+                    .map(|suffix| [request.strings[5], suffix].concat());
+                mapped.as_deref().unwrap_or(module.identifier)
+            } else {
+                module.identifier
+            };
+            companions(name, &[], imports)?;
         }
     }
     let skipped = request.skipped_paths();
@@ -36,7 +46,14 @@ pub fn finish(
     Ok(())
 }
 fn companions(name: &[u8], index: &[u8], imports: bool) -> Result<()> {
-    write(&path(&[name, b".thinlto.bc"].concat())?, index)?;
+    let index_path = path(&[name, b".thinlto.bc"].concat())?;
+    if let Some(parent) = index_path
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+    {
+        fs::create_dir_all(parent).with_context(|| format!("creating {}", parent.display()))?;
+    }
+    write(&index_path, index)?;
     if imports {
         write(&path(&[name, b".imports"].concat())?, &[])?;
     }
@@ -92,6 +109,26 @@ pub fn save_prelink(
             .context("missing prelink task module name")?;
         let file = bald_llvm_lto_types::temporary_path(&output, &path(module)?, task, "obj");
         write(&file, bytes)?;
+    }
+    Ok(())
+}
+
+/// Mach-O saves each native LTO task next to the requested image.
+pub fn save_macho_objects(
+    request: &Request<'_>,
+    tasks: &std::collections::BTreeMap<u32, Vec<u8>>,
+) -> Result<()> {
+    if request.settings[0] & bald_lto_request::SAVE_MACHO_OBJECTS == 0 {
+        return Ok(());
+    }
+    let output = path(request.strings[0])?;
+    for (&task, bytes) in tasks {
+        let mut name = output.as_os_str().to_os_string();
+        if task != 0 {
+            name.push(task.to_string());
+        }
+        name.push(".lto.o");
+        write(Path::new(&name), bytes)?;
     }
     Ok(())
 }
