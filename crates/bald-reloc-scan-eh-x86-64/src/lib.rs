@@ -6,7 +6,7 @@ use bald_elf_types::{
 };
 use bald_elf_x86_64::rtype_name;
 use bald_reloc_scan_loop::demands::Demands;
-use bald_reloc_scan_loop::{EhField, FileCx, Site, eh_frame_relocation};
+use bald_reloc_scan_loop::{EhField, FileCx, Site, eh_frame_relocation, scan_eh_frame};
 
 // Preserve the batched local-symbol fast path. A GOT relocation, unlike a
 // direct FDE pointer, requires a slot even when its target is a local symbol.
@@ -18,18 +18,32 @@ pub fn scan(
     placements: &[bald_layout_placement::Placement],
 ) -> Result<()> {
     let relas = cx.obj.relas_for(shndx)?;
+    let got = match *relas {
+        bald_reloc_records::Relocations::Full(rows) => rows
+            .iter()
+            .fold(false, |got, row| got | (row.rtype() == R_X86_64_GOTPCREL)),
+        bald_reloc_records::Relocations::Compact(rows) => rows.iter().fold(false, |got, row| {
+            got | (row.decode().rtype() == R_X86_64_GOTPCREL)
+        }),
+    };
+    if !got {
+        return scan_eh_frame(cx, shndx, out, rtype_name, field);
+    }
     let mut dead = None;
-    let first_global = (cx.obj.first_global as u64) << 32;
+    let first_global = cx.obj.first_global as u32;
     for first in (0..relas.len()).step_by(16) {
         let end = (first + 16).min(relas.len());
-        let largest = relas.slice(first..end).iter().fold(0, |largest, rela| {
-            largest.max(if rela.rtype() == R_X86_64_GOTPCREL {
-                u64::MAX
-            } else {
-                rela.r_info
-            })
-        });
-        if largest < first_global {
+        let (largest, got) =
+            relas
+                .slice(first..end)
+                .iter()
+                .fold((0u32, false), |(largest, got), rela| {
+                    (
+                        largest.max(rela.sym()),
+                        got | (rela.rtype() == R_X86_64_GOTPCREL),
+                    )
+                });
+        if largest < first_global && !got {
             continue;
         }
         for index in first..end {
@@ -72,17 +86,26 @@ pub fn scan(
                     rela: &rela,
                     alloc: true,
                 });
-            } else if rela.r_info >= first_global {
-                let field = match rela.rtype() {
-                    R_X86_64_64 | R_X86_64_32 | R_X86_64_32S | R_X86_64_16 => EhField::Absolute,
-                    R_X86_64_PC16 | R_X86_64_PC32 | R_X86_64_PLT32 | R_X86_64_PC64 => {
-                        EhField::PcRelative
-                    }
-                    _ => EhField::Other,
-                };
-                eh_frame_relocation(cx, shndx, relas, index, field, rtype_name, out)?;
+            } else if rela.sym() >= first_global {
+                eh_frame_relocation(
+                    cx,
+                    shndx,
+                    relas,
+                    index,
+                    field(rela.rtype()),
+                    rtype_name,
+                    out,
+                )?;
             }
         }
     }
     Ok(())
+}
+
+fn field(kind: u32) -> EhField {
+    match kind {
+        R_X86_64_64 | R_X86_64_32 | R_X86_64_32S | R_X86_64_16 => EhField::Absolute,
+        R_X86_64_PC16 | R_X86_64_PC32 | R_X86_64_PLT32 | R_X86_64_PC64 => EhField::PcRelative,
+        _ => EhField::Other,
+    }
 }

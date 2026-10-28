@@ -746,6 +746,7 @@ fn parse_records<'link>(
     Ok(Some((out, keys)))
 }
 
+#[inline(always)]
 pub fn frag_bytes<'link>(files: &[FileRef<'link>], frag: &Frag) -> Result<&'link [u8]> {
     let data = files[frag.section.file().index()].section_bytes(frag.section.section().index())?;
     Ok(&data[frag.in_off as usize..(frag.in_off + frag.len) as usize])

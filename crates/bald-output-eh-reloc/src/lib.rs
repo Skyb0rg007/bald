@@ -27,10 +27,6 @@ pub enum EhReloc {
     Abs64,
     Pc64,
     Pc32,
-    /// x86-64 PC-relative two-byte field.
-    Pc16,
-    /// GNU x86-64 PC-relative address of a plain GOT slot.
-    GotPc32,
     Unsigned32,
     Abs32S,
     /// An absolute 32-bit field read either way, signed or unsigned.
@@ -43,6 +39,10 @@ pub enum EhReloc {
     PcWrap32,
     /// riscv read-modify-write of `w` bytes (Set6/Sub6 use the low 6 bits of 1).
     Rv(RvKind, usize),
+    /// x86-64 PC-relative two-byte field.
+    Pc16,
+    /// GNU x86-64 PC-relative address of a plain GOT slot.
+    GotPc32,
 }
 
 impl EhReloc {
@@ -80,12 +80,12 @@ impl EhReloc {
 /// Map a target's `.eh_frame` relocation type to its effect. Returns `None` for
 /// anything that should not appear there.
 #[inline]
-pub fn kind(arch: Arch, rt: u32, lld: bool) -> Option<EhReloc> {
+pub fn kind<const EXTENDED: bool>(arch: Arch, rt: u32, lld: bool) -> Option<EhReloc> {
     Some(match arch {
         Arch::X86_64 => match rt {
             R_X86_64_64 => EhReloc::Abs64,
-            R_X86_64_GOTPCREL if !lld => EhReloc::GotPc32,
-            R_X86_64_PC16 => EhReloc::Pc16,
+            R_X86_64_GOTPCREL if EXTENDED && !lld => EhReloc::GotPc32,
+            R_X86_64_PC16 if EXTENDED => EhReloc::Pc16,
             R_X86_64_PC64 => EhReloc::Pc64,
             R_X86_64_PC32 | R_X86_64_PLT32 => EhReloc::Pc32,
             R_X86_64_32 => EhReloc::Unsigned32,
@@ -207,20 +207,20 @@ mod tests {
     #[test]
     fn only_modulo_width_architectures_use_wrapping_abs32() {
         assert!(matches!(
-            kind(Arch::X86, R_386_32, false),
+            kind::<false>(Arch::X86, R_386_32, false),
             Some(EhReloc::Wrap32)
         ));
         assert!(matches!(
-            kind(Arch::Riscv64, R_RISCV_32, false),
+            kind::<false>(Arch::Riscv64, R_RISCV_32, false),
             Some(EhReloc::Wrap32)
         ));
         assert!(matches!(
-            kind(Arch::X86_64, R_X86_64_32, false),
+            kind::<false>(Arch::X86_64, R_X86_64_32, false),
             Some(EhReloc::Unsigned32)
         ));
         // AAELF64 checks ABS32 as -2^31 <= X < 2^32.
         assert!(matches!(
-            kind(Arch::Aarch64, R_AARCH64_ABS32, false),
+            kind::<false>(Arch::Aarch64, R_AARCH64_ABS32, false),
             Some(EhReloc::Abs32)
         ));
     }
