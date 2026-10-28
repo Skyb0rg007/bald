@@ -68,8 +68,7 @@ pub struct ScanPrepareOptions<'a> {
     /// A PIE with a named interpreter (`DynamicOutputOptions::pie_loader`).
     pub pie_loader: bool,
     pub pie: bool,
-    /// The linker script, whose assigned symbols are exported like any
-    /// other definition.
+    /// Script assignments export like object definitions.
     pub script: Option<&'a bald_script_sections::Sections>,
     /// `--gc-sections`: only relocations in live sections make imports.
     pub gc_sections: bool,

@@ -227,11 +227,6 @@ fn handle_option<'arg, I: Iterator<Item = &'arg str>>(
         "--enable-auto-image-base" => pe.auto_image_base = true,
         "--disable-auto-image-base" => pe.auto_image_base = false,
         "--disable-runtime-pseudo-reloc" => pe.runtime_pseudo_reloc = false,
-        //
-        // Remaining MinGW compatibility behaviors: export renaming/filtering
-        // and other niche
-        // output controls. Each would change the file bald writes, so
-        // each is refused by name rather than ignored.
         // GNU ld's long-format import libraries begin each DLL's lookup and
         // address lists with a null entry under this option. Bald's short
         // import members leave those lists to the client's linker, so

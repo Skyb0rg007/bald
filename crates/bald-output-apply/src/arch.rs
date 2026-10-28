@@ -5,7 +5,7 @@ use bald_input_types::{InputSymbolId, ObjectFile, SymbolId};
 use bald_output_apply_types::{DynamicLayout, Job, RelocationLayout};
 use bald_resolve_types::Resolution;
 
-use crate::reloc_err;
+use bald_output_apply_util::errors::reloc_err;
 
 pub(super) struct ApplyInput<'a, 'link> {
     pub job: &'a Job,

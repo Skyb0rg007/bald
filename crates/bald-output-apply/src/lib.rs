@@ -8,26 +8,11 @@ use bald_output_apply_merge::{self as merge, MergeState};
 use bald_output_apply_riscv64 as riscv64;
 use bald_output_apply_routing::{discarded, tls};
 use bald_output_apply_types::{Job, RelocationLayout};
+use bald_output_apply_util::errors::reloc_err;
 use bald_output_apply_util::{pc32_value, write32_at_off, write64_at_off};
 use bald_output_apply_x86_64 as x86_64;
 use bald_resolve_types::Resolution;
 use bald_veneer_routes::calls::{Backend, Visitor};
-/// Build relocation errors out of line, only when the hot loop fails.
-#[cold]
-#[inline(never)]
-pub(crate) fn reloc_err(obj: &ObjectFile, rtype: u32, sym_idx: usize, what: &str) -> anyhow::Error {
-    let name = match Arch::from_machine(obj.e_machine) {
-        Some(arch) => bald_elf_reloc_names::rtype_name(arch, rtype),
-        None => format!("type {rtype}"),
-    };
-    anyhow::anyhow!(
-        "{}: relocation {} against `{}` {}",
-        obj.name,
-        name,
-        obj.sym_display_name(sym_idx),
-        what
-    )
-}
 /// Read relaxation operands from pristine `src`, avoiding repeated section_bytes calls.
 pub fn apply_relocations<'link>(
     job: &Job,

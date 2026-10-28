@@ -736,12 +736,10 @@ pub fn finish_link_expanded<'link>(
                     check_undefined: args.elf.checks_shlib_undefined(),
                     dynamic_linker: opts.dynamic.interp,
                     gc_sections: args.elf.layout.gc_sections,
-                    // Both drivers retain output under --noinhibit-exec.
-                    warn: match args.elf.linking.undef_action {
-                        bald_args_elf::UndefAction::Warn => true,
-                        bald_args_elf::UndefAction::ReportOnly => true,
-                        bald_args_elf::UndefAction::Fail => false,
-                    },
+                    warn: matches!(
+                        args.elf.linking.undef_action,
+                        bald_args_elf::UndefAction::Warn | bald_args_elf::UndefAction::ReportOnly
+                    ),
                     ld_lld: args.elf.linking.ld_lld,
                 },
                 no_cross_refs: &args.elf.linking.no_cross_refs,

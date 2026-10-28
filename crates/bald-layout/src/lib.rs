@@ -134,7 +134,7 @@ pub fn compute<'link>(
         layout = compute_impl(diagnostics, cache, inputs, resolution, None, Some(&far))
             .with_kind(malformed)?;
     }
-    if inputs.options.symbols.noinhibit_exec && inputs.options.dynamic.lld_exports {
+    if inputs.options.image.noinhibit_exec && inputs.options.dynamic.lld_exports {
         bald_reloc_recovery::preflight::discarded(diagnostics, inputs.storage, files, &mut layout)
             .with_kind(malformed)?;
     }

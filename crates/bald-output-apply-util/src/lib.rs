@@ -1,4 +1,5 @@
 //! Low-level stores, range checks, and relocation widths.
+pub mod errors;
 
 pub mod riscv;
 use bald_elf_types::{

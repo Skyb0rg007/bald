@@ -139,9 +139,7 @@ impl<'a> InputContext<'a> {
             .map(|(_, position, dir)| (position, dir))
             .collect()
     }
-    /// Run `job` once the link has completed and its waiter was released,
-    /// after the relink cache is persisted. Jobs are best-effort: one that
-    /// never runs (a failed link, an early exit) must lose nothing but speed.
+    /// Best-effort work after completion, waiter release and cache persistence; never required for correctness.
     pub fn defer(&self, job: impl FnOnce(&InputContext<'a>) + Send + 'a) {
         self.deferred
             .lock_ignoring_poison()
@@ -170,8 +168,7 @@ impl<'a> InputContext<'a> {
             job(self);
         }
     }
-    /// Size the read-versus-map cutoff from the link's total input size and
-    /// worker-pool width.
+    /// Size the read-versus-map cutoff from total input bytes and worker count.
     pub fn with_read_cutoff(
         mut self,
         total_input_bytes: Option<u64>,
@@ -181,9 +178,7 @@ impl<'a> InputContext<'a> {
             bald_performance_policy::input::PRODUCTION.read_cutoff(total_input_bytes, workers);
         self
     }
-    /// Avoid computing racy digests above a consumer's inspection budget.
-    /// The consumer must reject these inputs before using content proofs;
-    /// their ledger stamps and parse keys remain explicitly untrusted.
+    /// Skip racy digests above the consumer's budget; it must reject their untrusted proofs.
     pub fn set_racy_hash_limit(&self, bytes: u64) {
         self.racy_hash_limit.store(
             usize::try_from(bytes).unwrap_or(usize::MAX),
@@ -646,9 +641,7 @@ fn mmap_input_meta_impl<'link, const REMAP: bool>(
     ))
 }
 
-/// `--remap-inputs`: a rule set that rewrites an input path just before it is
-/// opened. The result is still a logical path: `--chroot` rebases it only at
-/// the open, so dependency records and diagnostics keep the logical name.
+/// Apply positional remaps before opening; dependency/diagnostic names stay logical until chroot.
 fn remapped<'a>(context: &InputContext<'_>, path: &'a Path, position: usize) -> Cow<'a, Path> {
     match context
         .remap
@@ -665,9 +658,7 @@ fn remapped<'a>(context: &InputContext<'_>, path: &'a Path, position: usize) -> 
     }
 }
 
-/// Map `path` only to look at it, neither recording nor reporting it as an
-/// input: for choosing a tool by what later inputs hold. `None` on any error,
-/// which reading it as an input reports.
+/// Unrecorded tool-selection peek; input loading reports any error suppressed here.
 pub fn peek_input<R>(
     context: &InputContext<'_>,
     path: &Path,

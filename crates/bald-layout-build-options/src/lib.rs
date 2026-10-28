@@ -205,7 +205,7 @@ where
             lld: opts.dynamic.lld_exports,
         },
         info: bald_layout_dyn_info::DynInfoOptions {
-            noinhibit_exec: opts.symbols.noinhibit_exec,
+            noinhibit_exec: opts.image.noinhibit_exec,
             no_combreloc: opts.dynamic.no_combreloc,
             ignore_data_address_equality: opts.symbols.ignore_data_address_equality,
             ignore_function_address_equality: opts.symbols.ignore_function_address_equality,
