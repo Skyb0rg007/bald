@@ -127,9 +127,7 @@ pub fn link(
     }
     if let Some(path) = &opts.reproduce {
         let transaction = bald_output_io::OutputTransaction::default();
-        let mut argv: Vec<_> = opts.command_line.iter().map(String::as_str).collect();
-        // The replay output belongs to the extracted directory.
-        argv.extend(["-o", "reproduced.wasm"]);
+        let argv: Vec<_> = opts.command_line.iter().map(String::as_str).collect();
         bald_reproduce::write(
             path,
             &opts.output,

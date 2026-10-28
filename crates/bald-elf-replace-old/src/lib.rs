@@ -229,6 +229,10 @@ fn removed(
         for record in &state.objects {
             if record.key.starts_with(&stable_prefix) && !now.contains(&record.key) {
                 seen.insert(record.key.clone());
+                // A member an earlier patch found gone is gone already.
+                if record.ranges.is_empty() && record.names.is_empty() && record.debug.is_empty() {
+                    continue;
+                }
                 let old = from_state(state, &record.key).ok_or("no state record")?;
                 gone.push((record.key.clone(), old));
             }

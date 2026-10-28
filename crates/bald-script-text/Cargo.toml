@@ -9,3 +9,6 @@ description.workspace = true
 
 [lints]
 workspace = true
+
+[dependencies]
+bald-chroot = { path = "../bald-chroot" }

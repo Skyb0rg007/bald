@@ -61,9 +61,16 @@ pub fn link<'link>(
 ) -> Result<LinkedImage<'link>> {
     // Treat object aliases like -alias throughout resolution, GC, exports,
     // and emission. Objects without N_INDR need no extra symbol traversal.
-    let mut aliases = Vec::new();
+    // Command-line aliases enter the symbol table before object definitions.
+    let mut aliases = opts.aliases.to_vec();
+    let mut alias_positions = vec![0; aliases.len()];
     let mut hidden_aliases = Vec::new();
-    for object in objects.iter().filter(|object| object.has_indirect_symbols) {
+    let mut hidden_sources = Vec::new();
+    for (position, object) in objects
+        .iter()
+        .enumerate()
+        .filter(|(_, object)| object.has_indirect_symbols)
+    {
         for symbol in object.symbols.iter().filter(|symbol| {
             !symbol.is_stab()
                 && symbol.is_ext()
@@ -74,16 +81,50 @@ pub fn link<'link>(
             let name = std::str::from_utf8(object.sym_name(symbol))
                 .context("non-UTF-8 indirect alias name is unsupported")?;
             if symbol.is_private_ext() {
-                hidden_aliases.push(name.into());
+                hidden_sources.push((target.to_owned(), name.to_owned()));
             }
             aliases.push((target.to_owned(), name.to_owned()));
+            alias_positions.push(position + 1);
         }
     }
+    let input_aliases = aliases.len() != opts.aliases.len();
     let mut effective;
     let opts = if aliases.is_empty() {
         opts
     } else {
-        aliases.extend_from_slice(opts.aliases);
+        let mut definitions: rustc_hash::FxHashMap<&[u8], (bool, usize)> = Default::default();
+        for (position, object) in objects.iter().enumerate() {
+            for symbol in &object.symbols {
+                if !symbol.is_stab()
+                    && symbol.is_ext()
+                    && (symbol.is_defined_sect() || symbol.is_absolute())
+                {
+                    let weak = symbol.is_weak_def();
+                    let entry = definitions
+                        .entry(object.sym_name(symbol))
+                        .or_insert((weak, position + 1));
+                    if entry.0 && !weak {
+                        *entry = (weak, position + 1);
+                    }
+                }
+            }
+        }
+        let selected = bald_macho_aliases::strength::select(
+            &aliases,
+            &alias_positions,
+            |name| definitions.get(name.as_bytes()).copied(),
+            opts.demangle,
+        )?;
+        aliases = selected
+            .into_iter()
+            .map(|index| aliases[index].clone())
+            .collect();
+        hidden_aliases.extend(
+            hidden_sources
+                .into_iter()
+                .filter(|pair| aliases.contains(pair))
+                .map(|(_, name)| name.into()),
+        );
         effective = opts.clone();
         effective.aliases = &aliases;
         if !hidden_aliases.is_empty() {
@@ -91,7 +132,7 @@ pub fn link<'link>(
             effective.unexported_symbols = Some(&hidden_aliases);
         }
         // The patch format records command-line aliases, not N_INDR inputs.
-        effective.record_patch = false;
+        effective.record_patch &= !input_aliases;
         &effective
     };
     let Prepared {

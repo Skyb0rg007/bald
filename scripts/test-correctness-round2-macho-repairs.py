@@ -1,10 +1,14 @@
 #!/usr/bin/env python3
 """Exact Mach-O round-two witnesses, reference and candidate, fresh and retained."""
 import struct
+import json
+import os
+import subprocess
 import sys
 import unittest
 from pathlib import Path
 from correctness_completion_support import Audit, macho
+from reference_lld import rust_lld
 
 Audit.binary = Path(sys.argv.pop(1)).resolve()
 
@@ -293,6 +297,118 @@ class Repairs(Audit):
                 offset=struct.unpack_from('<Q',command,8)[0]
                 stub=image['sections'][('__TEXT','__stubs')]
                 self.assertTrue(stub[0] <= 0x100000000+offset < stub[0]+stub[1])
+
+
+    def test_F812_stub_platform_exemptions_keep_architecture_and_ownership(self):
+        for platform,target,child,child_target,expected in [
+            ('ios','arm64-apple-ios15','/usr/lib/system/libsystem_kernel.dylib','arm64-macos',True),
+            ('ios','arm64-apple-ios15','/private/libOther.dylib','arm64-macos',False),
+            ('mac-catalyst','arm64-apple-ios15-macabi','/private/libOther.dylib','arm64-macos',True),
+            ('mac-catalyst','arm64-apple-ios15-macabi','/private/libOther.dylib','x86_64-macos',False),
+        ]:
+            wanted='arm64-'+('maccatalyst' if platform=='mac-catalyst' else platform)
+            obj=self.obj('client','.data\n.globl _root\n_root: .quad _foo\n',target)
+            flags=['-dylib','-install_name','/round2','-arch','arm64','-platform_version',platform,'15','15','-L',self.root]
+            def document(install,arch,symbols=(),edges=()):
+                result=f'--- !tapi-tbd\ntbd-version: 4\ntargets: [ {arch} ]\ninstall-name: {install}\n'
+                if symbols:result+=f'exports:\n  - targets: [ {arch} ]\n    symbols: [ '+', '.join(symbols)+' ]\n'
+                if edges:result+=f'reexported-libraries:\n  - targets: [ {arch} ]\n    libraries: [ '+', '.join(edges)+' ]\n'
+                return result
+            for style in ['yaml','properties','json']:
+                for external in [False,True]:
+                    with self.subTest(platform=platform,child=child,arch=child_target,style=style,external=external):
+                        stub=self.root/'umbrella.tbd';dependency=self.root/(Path(child).stem+'.tbd')
+                        if style=='json':
+                            def library(name,arch,symbols=(),edges=()):
+                                return {'install_names':[{'name':name}],'target_info':[{'target':arch,'min_deployment':'13.0'}],
+                                        'exported_symbols':[{'targets':[arch],'data':{'global':list(symbols)}}],
+                                        'reexported_libraries':[{'targets':[arch],'names':list(edges)}]}
+                            main=library('/root',wanted,edges=[child]);dep=library(child,child_target,['_foo'])
+                            stub.write_text(json.dumps({'tapi_tbd_version':5,'main_library':main,'libraries':[] if external else [dep]}))
+                            dependency.write_text(json.dumps({'tapi_tbd_version':5,'main_library':dep}))
+                        else:
+                            main=document('/root',wanted,edges=[child]);dep=document(child,child_target,['_foo'])
+                            if style=='properties':main=main.replace('install-name: /root','install-name: &root /root');dep=dep.replace('install-name: '+child,'install-name: &child '+child)
+                            stub.write_text(main+(dep if not external else '')+'...\n');dependency.write_text(dep+'...\n')
+                        self.images([obj,stub],flags,expected)
+
+
+    def test_F898_alias_strength_precedes_all_consumers(self):
+        for arch in ['arm64','x86_64']:
+            a=self.obj('alias1','.globl _x\n_x = _w1\n',arch+'-apple-macos13')
+            b=self.obj('alias2','.globl _x\n_x = _w2\n',arch+'-apple-macos13')
+            for strong in [False,True]:
+                definitions=self.obj('defs','.text\n.globl _w1,_w2\n.weak_definition _w1\n'+('' if strong else '.weak_definition _w2\n')+'_w1: nop\nret\n_w2: nop\nnop\nret\n.subsections_via_symbols\n',arch+'-apple-macos13')
+                for objects,extra,winner in [([a,b,definitions],[],'_w2' if strong else '_w1'),([b,a,definitions],[],'_w2'),([a,definitions],['-alias','_w2','_x'],'_w2')]:
+                    for image_index,image in enumerate(self.images(objects,[*self.flags(arch),*extra])):
+                        self.assertEqual(image['symbols']['_x'][3],image['symbols'][winner][3],f'{arch} strong={strong} {objects} {extra} image={image_index}')
+                        self.assertEqual(bool(image['symbols']['_x'][2]&0x80),not (strong and winner=='_w2'))
+            call='bl' if arch=='arm64' else 'callq'
+            weak=self.obj('weak-global','.text\n.globl _x\n.weak_definition _x\n_x: '+call+' _missing\nret\n.subsections_via_symbols\n',arch+'-apple-macos13')
+            strong=self.obj('strong','.text\n.globl _s\n_s: ret\n.subsections_via_symbols\n',arch+'-apple-macos13')
+            for gc in [[],['-dead_strip']]:
+                self.images([weak,strong],[*self.flags(arch),'-alias','_s','_x',*gc])
+
+
+    def bitcode(self,name,body,arch='arm64'):
+        source=self.root/(name+'.ll');source.write_text('target datalayout = "e-m:o-i64:64-i128:128-n32:64-S128"\ntarget triple = "'+arch+'-apple-macosx13.0.0"\n'+body+'\n')
+        output=source.with_suffix('.bc');self.checked(['llvm-as',source,'-o',output]);return output
+
+    def lto_flags(self):
+        try:directory=subprocess.check_output([os.environ.get('LLVM_CONFIG','llvm-config'),'--libdir'],text=True).strip()
+        except (FileNotFoundError,subprocess.CalledProcessError):self.skipTest('LLVM SDK unavailable')
+        library=Path(directory)/('libLTO.dylib' if sys.platform=='darwin' else 'libLTO.so')
+        if not library.exists():self.skipTest('libLTO unavailable')
+        return ['-lto_library',library]
+
+    def test_F889_bitcode_autolinks_reach_native_and_bitcode_providers(self):
+        main=self.bitcode('root','declare i32 @foo()\ndefine i32 @root(){ %r = call i32 @foo()\nret i32 %r }\n!llvm.linker.options = !{!0}\n!0 = !{!"-lprovider"}')
+        native=self.obj('provider','.text\n.globl _foo\n_foo: ret\n','arm64-apple-macos13')
+        archive=self.root/'libprovider.a';self.checked(['llvm-ar','crs',archive,native])
+        for image in self.images([main],[*self.flags('arm64'),'-L',self.root,*self.lto_flags()]):self.assertIn('_foo',image['symbols'])
+        self.images([main],[*self.flags('arm64'),'-L',self.root,'-ignore_auto_link',*self.lto_flags()],False)
+        # The same option can load a bitcode provider, including a second LTO wave.
+        ir=self.bitcode('ir-provider','define i32 @foo(){ ret i32 3 }')
+        archive.unlink();self.checked(['llvm-ar','crs',archive,ir])
+        for image in self.images([main],[*self.flags('arm64'),'-L',self.root,*self.lto_flags()]):self.assertIn('_foo',image['symbols'])
+        framework=self.root/'Example.framework';framework.mkdir()
+        (framework/'Example.tbd').write_text('--- !tapi-tbd\ntbd-version: 4\ntargets: [ arm64-macos ]\ninstall-name: /Example.framework/Example\nexports:\n  - targets: [ arm64-macos ]\n    symbols: [ _foo ]\n...\n')
+        client=self.bitcode('framework-root','declare i32 @foo()\ndefine i32 @root(){ %r=call i32 @foo()\nret i32 %r }\n!llvm.linker.options = !{!0}\n!0 = !{!"-framework", !"Example"}')
+        for image in self.images([client],[*self.flags('arm64'),'-F',self.root,*self.lto_flags()]):
+            self.assertTrue(any(cmd==0xc and b'/Example.framework/Example\0' in row for cmd,row in image['commands']))
+        # A selected bitcode archive member can introduce the only library option.
+        member=self.bitcode('member','declare i32 @foo()\ndefine i32 @bar(){ %r = call i32 @foo()\nret i32 %r }\n!llvm.linker.options = !{!0}\n!0 = !{!"-lprovider"}')
+        members=self.root/'members.a';self.checked(['llvm-ar','crs',members,member])
+        client=self.obj('client','.text\n.globl _root\n_root: bl _bar\nret\n','arm64-apple-macos13')
+        self.images([client,members],[*self.flags('arm64'),'-L',self.root,*self.lto_flags()])
+
+    def test_F893_hidden_archive_mode_is_first_mention_and_survives_lto(self):
+        for ir in [False,True]:
+            provider=self.bitcode('hidden','define i32 @foo() noinline { call void asm sideeffect "", ""()\nret i32 7 }') if ir else self.obj('hidden','.text\n.globl _foo\n_foo: ret\n','arm64-apple-macos13')
+            archive=self.root/'hidden.a';archive.unlink(missing_ok=True);self.checked(['llvm-ar','crs',archive,provider])
+            client=self.bitcode('client','declare i32 @foo()\ndefine i32 @root(){ %r=call i32 @foo()\nret i32 %r }') if ir else self.obj('client','.text\n.globl _root\n_root: bl _foo\nret\n','arm64-apple-macos13')
+            for inputs,private in [([client,archive,'-load_hidden',archive],False),([client,'-load_hidden',archive,archive],True),([client,'-load_hidden',archive],True)]:
+                for image_index,image in enumerate(self.images(inputs,[*self.flags('arm64'),*self.lto_flags()])):
+                    self.assertIn('_foo',image['symbols'],f'ir={ir} {inputs} image={image_index} symbols={image["symbols"]}')
+                    self.assertEqual(bool(image['symbols']['_foo'][0]&1),not private,f'ir={ir} {inputs} image={image_index} symbol={image["symbols"]["_foo"]}')
+
+    def test_F902_llvm23_indexed_temporal_profile(self):
+        profdata=Path(os.environ.get('LLVM_PROFDATA',rust_lld().with_name('llvm-profdata')))
+        if not profdata.exists():self.skipTest('LLVM 23 llvm-profdata unavailable')
+        text=self.root/'temporal.txt';indexed=self.root/'temporal.profdata'
+        text.write_text(':ir\n:temporal_prof_traces\n1\n1\n1\nfoo,bar\n\nfoo\n0\n1\n1\n\nbar\n0\n1\n1\n')
+        self.checked([profdata,'merge',text,'-o',indexed])
+        self.assertEqual(struct.unpack_from('<Q',indexed.read_bytes(),8)[0]&0xffffffff,14)
+        obj=self.obj('profile','.text\n.globl _foo,_bar\n_foo: ret\n_bar: ret\n.subsections_via_symbols\n','arm64-apple-macos13')
+        for profile in [text,indexed]:
+            for image in self.images([obj],[*self.flags('arm64'),'--irpgo-profile='+str(profile),'--bp-startup-sort=function']):
+                self.assertTrue({'_foo','_bar'} <= set(image['symbols']))
+
+    def test_F901_bitcode_class_symbol_forces_objc_extraction(self):
+        provider=self.bitcode('objc-class','@"OBJC_CLASS_$_Foo" = global i8 0')
+        archive=self.root/'objc.a';self.checked(['llvm-ar','crs',archive,provider])
+        for image in self.images([archive],[*self.flags('arm64'),'-ObjC',*self.lto_flags()]):
+            self.assertIn('_OBJC_CLASS_$_Foo',image['symbols'])
 
 if __name__ == '__main__':
     unittest.main()

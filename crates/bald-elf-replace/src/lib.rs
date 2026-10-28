@@ -108,11 +108,9 @@ pub fn patch(
     let headers = headers::rewrite(&image, &mut state, first, &tables, symbols, &mut writes)?;
     for ((k, changed), debug) in changed.iter().enumerate().zip(debug) {
         state.objects.retain(|object| object.key != changed.key);
-        let record = apply::record(changed, &plan, k, debug);
-        // An object that went away leaves nothing to record.
-        if !(record.ranges.is_empty() && record.names.is_empty() && record.debug.is_empty()) {
-            state.objects.push(record);
-        }
+        // An object that went away leaves an empty record: the cache still
+        // has the one its full link made.
+        state.objects.push(apply::record(changed, &plan, k, debug));
     }
     let length = state.end().max(data.len() as u64);
     state.output_size = length;

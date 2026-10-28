@@ -229,7 +229,12 @@ pub fn redirect_wrapped_references(data: &[u8], wrap: &[String]) -> Option<Vec<u
         let name = &name[..name.iter().position(|&byte| byte == 0)?];
         if wrap.iter().any(|wrapped| wrapped.as_bytes() == name) {
             redirect.insert(index as u64, (symbol_count + names.len()) as u64);
-            names.push(name.to_vec());
+            names.push([b"__wrap_".as_slice(), name].concat());
+        } else if let Some(base) = name.strip_prefix(b"__real_")
+            && wrap.iter().any(|wrapped| wrapped.as_bytes() == base)
+        {
+            redirect.insert(index as u64, (symbol_count + names.len()) as u64);
+            names.push(base.to_vec());
         }
     }
     if redirect.is_empty() {
@@ -281,7 +286,6 @@ pub fn redirect_wrapped_references(data: &[u8], wrap: &[String]) -> Option<Vec<u
         // STB_GLOBAL, STT_NOTYPE; undefined.
         symbol[if layout.wide { 4 } else { 12 }] = 0x10;
         symbols.extend_from_slice(&symbol);
-        grown_strings.extend_from_slice(b"__wrap_");
         grown_strings.extend_from_slice(name);
         grown_strings.push(0);
     }
