@@ -232,7 +232,9 @@ pub fn attach_unwind(
                 info.metadata.arch,
                 bald_elf_types::Arch::X86_64 | bald_elf_types::Arch::X86
             )
-            && !eh.frags.is_empty()
+            // GNU also synthesizes PLT CFI from an input larger than its
+            // minimum unwind header after every function FDE was collected.
+            && (!eh.frags.is_empty() || eh.header_check)
     }) else {
         return Ok(());
     };
@@ -271,6 +273,8 @@ pub fn attach_unwind(
     } else {
         bald_plt_unwind::Kind::Ibt32
     };
+    // The synthetic-only payload still needs its ordinary terminator.
+    eh.size = eh.size.max(4);
     let plan = bald_plt_unwind::Plan::new(
         x64,
         eh.size - 4,

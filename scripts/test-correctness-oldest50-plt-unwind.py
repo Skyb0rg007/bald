@@ -144,16 +144,28 @@ class PltUnwind(Audit):
                             for offset,depth in [(0,2),(5,2),(6,3),(15,3),(16,1),(21,1),(22,1),(26,1),(27,2),(31,2)]:self.assertEqual(cfa(fde,plt+offset,bits),depth*word)
                         self.assertEqual(self.tool([path]).returncode,37)
                     if live:self.replay('bald',[user,library],base+extra)
-            # GNU's gate is a real input CIE, including a CIE whose function
-            # FDEs were collected. A zero terminator alone is insufficient.
+            # GNU retains eligibility after every function FDE was collected.
+            # A raw input larger than8bytes qualifies too; a short terminator doesn't.
             user,library,base=self.inputs(bits,False)
             cie=[20,0,0,0,0,0,0,0,1,122,82,0,1,120 if bits==64 else 124,16 if bits==64 else 8,1,27,12,7 if bits==64 else 4,bits//8,144 if bits==64 else 136,1,0,0]
             target='x86_64-linux-gnu'if bits==64 else'i386-linux-gnu'
             for source,extra,expected in [('.section .eh_frame,"a",@progbits\n.byte '+','.join(map(str,cie))+'\n',[],True),
                     ('.section .text.dead,"ax",@progbits\ndead: .cfi_startproc\nret\n.cfi_endproc\n',['--gc-sections','-e','_start'],True),
+                    ('.section .text.dead,"ax",@progbits\ndead: .cfi_startproc\nret\n.cfi_endproc\n',['--gc-sections','-e','_start','--no-eh-frame-hdr'],True),
+                    ('.section .text.dead,"ax",@progbits\ndead: .cfi_startproc\nret\n.cfi_endproc\n',['--gc-sections','-e','_start','--no-ld-generated-unwind-info'],False),
+                    ('.section .eh_frame,"a",@progbits\n.long 0,0,0\n',[],True),
                     ('.section .eh_frame,"a",@progbits\n.long 0\n',[],False)]:
                 auxiliary=self.obj('auxiliary'+str(bits),source+'.section .note.GNU-stack,"",@progbits\n',target)
-                for reference in self.references():self.assertEqual(bool(self.plt_frames(Elf(self.good('bald',[user,auxiliary,library],base+extra,reference)))[0][2]),expected)
+                for reference in self.references():
+                    path=self.good('bald',[user,auxiliary,library],base+extra,reference)
+                    image=Elf(path);regions=self.plt_frames(image);self.assertEqual(bool(regions[0][2]),expected,(bits,extra,source))
+                    self.assertEqual(self.tool([path]).returncode,37)
+                    if expected:
+                        self.assertEqual(len(frames(image)),1)  # Collected function FDEs stay absent.
+                        fde=regions[0][2][0];plt=regions[0][1][3]
+                        self.assertEqual((fde[0],fde[1]),(plt,regions[0][1][5]))
+                        for offset,depth in [(0,2),(6,3),(16,1)]:self.assertEqual(cfa(fde,plt+offset,bits),depth*(bits//8))
+                    if '--no-eh-frame-hdr'in extra:self.assertNotIn('.eh_frame_hdr',image.sections)
                 self.replay('bald',[user,auxiliary,library],base+extra)
             user,library,base=self.inputs(bits)
             for reference in self.references():
