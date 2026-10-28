@@ -705,6 +705,7 @@ dependencies = [
  "bald-layout-placement",
  "bald-layout-script-types",
  "bald-rayon",
+ "rustc-hash",
 ]
 
 [[package]]

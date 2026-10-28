@@ -239,10 +239,10 @@ pub fn bin_finish<'link>(inputs: BinInputs<'_, 'link>, core: BinCore<'link>) -> 
         diagnostics,
         files,
         deletions,
-        (&link_order_inputs, &script_plans),
+        (&link_order_inputs, &mut script_plans),
         &mut outsecs,
         &mut placements,
-        incremental,
+        (incremental, opts.lld),
     );
     if !relocatable {
         let (merge, plans) = (opts.arm_merge_exidx, &mut script_plans);
