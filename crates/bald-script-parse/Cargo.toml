@@ -19,6 +19,7 @@ bald-script-types = { path = "../bald-script-types" }
 
 
 [dev-dependencies]
+bald-script-env = { path = "../bald-script-env" }
 bald-script-sections = { path = "../bald-script-sections" }
 bald-script-append = { path = "../bald-script-append" }
 bald-script-fill-eval = { path = "../bald-script-fill-eval" }

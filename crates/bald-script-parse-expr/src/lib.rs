@@ -919,7 +919,13 @@ impl<'a> ExprParser for Parser<'a> {
                 self.expect(",")?;
                 let d = self.expr()?;
                 self.expect(")")?;
-                Ok(Expr::SegmentStart(segment, Box::new(d)))
+                // LLD forwards the default ExprValue, including its provenance
+                // and type, even when an explicit segment address exists.
+                if self.st.lld {
+                    Ok(d)
+                } else {
+                    Ok(Expr::SegmentStart(segment, Box::new(d)))
+                }
             }
             "ASSERT" => {
                 let (e, msg) = self.assert_call()?;

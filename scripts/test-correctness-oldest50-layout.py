@@ -384,7 +384,7 @@ class Layout(Audit):
                     if not REFERENCE_ONLY:self.assertEqual(facts(self.good(flavor,[obj],flags)),expected);self.replay(flavor,[obj],flags)
 
     def test_f1074_lld_pie_body_relocations_follow_expression_provenance(self):
-        expressions=['_start+4','ADDR(.text)','_start&~15','ALIGN(_start,16)','.','.-1','1?.:0','SIZEOF(.text)','CONSTANT(MAXPAGESIZE)','LOADADDR(.text)','MIN(_start,16)','-_start','_start*1','_start>>0','_start-ADDR(.text)','ABSOLUTE(.)','ABSOLUTE(_start)','ABSOLUTE(.+4)','MAX(_start,16)','!_start','_start==1','_start / 1','_start % 16','_start|3','_start^3','16+_start','_start - 4']
+        expressions=['_start+4','ADDR(.text)','_start&~15','ALIGN(_start,16)','.','.-1','1?.:0','SIZEOF(.text)','CONSTANT(MAXPAGESIZE)','LOADADDR(.text)','MIN(_start,16)','-_start','_start*1','_start>>0','_start-ADDR(.text)','ABSOLUTE(.)','ABSOLUTE(_start)','ABSOLUTE(.+4)','MAX(_start,16)','!_start','_start==1','_start / 1','_start % 16','_start|3','_start^3','16+_start','_start - 4','SEGMENT_START("text-segment",_start)','SEGMENT_START("text-segment",.)','SEGMENT_START("text-segment",ABSOLUTE(.))','SEGMENT_START("text-segment",1 ? _start : 0)']
         obj=self.obj('provenance','.globl _start\n_start: ret\n.data\n'+''.join(f'.quad s{i}\n'for i in range(len(expressions))))
         assignments=' '.join(f's{i} = {expr};'for i,expr in enumerate(expressions))
         script=self.script('SECTIONS { . = SIZEOF_HEADERS; .dynsym : { *(.dynsym) } .dynstr : { *(.dynstr) } .rela.dyn : { *(.rela*) } .text : { *(.text) '+assignments+' } . = ALIGN(4096); .dynamic : { *(.dynamic) } .data : { *(.data) } .got : { *(.got) } }')
