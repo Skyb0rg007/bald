@@ -26,10 +26,6 @@ impl RefFlags {
         self.0 |= bit;
     }
 
-    fn any(self) -> bool {
-        self.0 != 0
-    }
-
     pub fn direct(self) -> bool {
         self.0 & Self::DIRECT != 0
     }
@@ -86,7 +82,7 @@ impl ImportFlags {
     pub fn contains_key(&self, global: &GlobalId) -> bool {
         match self {
             Self::Sparse(flags) => flags.contains_key(global),
-            Self::Dense(flags) => flags.get(global.index()).is_some_and(|flags| flags.any()),
+            Self::Dense(flags) => flags.get(global.index()).is_some_and(|flags| flags.0 != 0),
         }
     }
 }
@@ -99,7 +95,7 @@ impl std::ops::Index<&GlobalId> for ImportFlags {
             Self::Sparse(flags) => &flags[global],
             Self::Dense(flags) => {
                 let flags = &flags[global.index()];
-                assert!(flags.any(), "global {} is not imported", global.index());
+                assert!(flags.0 != 0, "global {} is not imported", global.index());
                 flags
             }
         }
@@ -141,6 +137,7 @@ pub struct UnresolvedPolicy {
 
 #[derive(Clone, Copy)]
 pub struct SelectionOptions<'a> {
+    pub gc_sections: bool,
     pub order: InputOrder<'a>,
     pub unresolved: UnresolvedPolicy,
     /// Run as ld.lld: only the link's own references make an --as-needed

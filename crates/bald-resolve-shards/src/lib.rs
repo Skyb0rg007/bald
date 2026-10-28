@@ -801,6 +801,10 @@ fn resolve_mid_exclusions<'link, const EXCLUDE: bool>(
                     {
                         if allow_multiple_def
                             || same_absolute(files, g.def, obj, sym_idx, lld_duplicates)
+                            || lld_duplicates
+                                && bald_resolve_shard_state::glibc_thunk_duplicate(
+                                    files, g.def, obj, sym_idx,
+                                )
                         {
                             continue; // keep the first definition, ignore the rest
                         }

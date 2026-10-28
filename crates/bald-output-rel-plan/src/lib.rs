@@ -398,6 +398,10 @@ pub fn plan<'link>(
                             )
                         })?;
                     if p.out_sec == DROPPED {
+                        if options.lld {
+                            global_map.push(0);
+                            continue;
+                        }
                         (
                             g.defined_info(sym.st_info),
                             g.visibility(),

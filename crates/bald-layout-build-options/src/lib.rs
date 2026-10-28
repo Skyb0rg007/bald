@@ -167,6 +167,7 @@ where
     bald_layout_dyn::DynamicOptions {
         scan,
         selection: bald_layout_dyn_select::SelectionOptions {
+            gc_sections: opts.sections.gc_sections,
             order: bald_layout_dyn_select::InputOrder {
                 positional: opts.dynamic.positional_input_order,
                 file_positions: opts.dynamic.file_input_indices,

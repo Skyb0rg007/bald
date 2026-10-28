@@ -355,3 +355,42 @@ pub fn constrained_inputs(script: &Sections, files: &[FileRef]) -> Vec<(bool, Ve
     }
     met
 }
+
+/// Allocate the default COMMON block; LLD puts it before ordinary BSS inputs.
+pub fn allocate_block(
+    commons: &[(GlobalId, u64, u64)],
+    output: (
+        &mut bald_layout_merge_types::OutputSection,
+        bald_layout_merge_types::OutputSectionId,
+    ),
+    placements: &mut [&mut [bald_layout_placement::Placement]],
+    offsets: &mut Vec<(GlobalId, u64)>,
+    first: bool,
+) {
+    use bald_arithmetic::align_up_pow2 as align_up;
+    let (output, section) = output;
+    let input_align = output.align;
+    let input_size = if first {
+        std::mem::take(&mut output.size)
+    } else {
+        0
+    };
+    for &(global, size, align) in commons {
+        output.align = output.align.max(align);
+        output.size = align_up(output.size, align);
+        offsets.push((global, output.size));
+        output.size += size;
+    }
+    if input_size != 0 {
+        let shift = align_up(output.size, input_align);
+        output.size = shift + input_size;
+        for table in placements {
+            for placement in table
+                .iter_mut()
+                .filter(|p| p.out_sec.output_section() == Some(section))
+            {
+                placement.offset += shift;
+            }
+        }
+    }
+}

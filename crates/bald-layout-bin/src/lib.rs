@@ -392,13 +392,13 @@ pub fn bin_finish<'link>(inputs: BinInputs<'_, 'link>, core: BinCore<'link>) -> 
                 plan.items.push(ScriptItem::Commons { align, size });
             }
         } else {
-            for &(gidx, size, align) in &commons {
-                let osec = &mut outsecs.secs[bss];
-                osec.align = osec.align.max(align);
-                osec.size = align_up(osec.size, align);
-                common_offsets.push((gidx, osec.size));
-                osec.size += size;
-            }
+            bald_layout_common_storage::allocate_block(
+                &commons,
+                (&mut outsecs.secs[bss], bss),
+                &mut placements,
+                &mut common_offsets,
+                opts.lld,
+            );
         }
     }
     if !tls_commons.is_empty() {
