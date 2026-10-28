@@ -9,7 +9,8 @@
 //! references (see resolve::select_live).
 
 pub mod lto;
-use anyhow::{Context, Result, anyhow, bail};
+use anyhow::{Context, Result, anyhow};
+use bald_error::implementation::message as msg;
 use rayon::prelude::*;
 use std::borrow::Cow;
 use std::path::Path;
@@ -146,14 +147,20 @@ fn parse_archive_impl<'link, const UNIQUE_NAMES: bool>(
             // Remaining bytes belong to a member header, even if incomplete.
             Err(bald_ar::HeaderError::Truncated) if pos >= data.len() => break,
             Err(bald_ar::HeaderError::Truncated) => {
-                bail!("{archive_name}: truncated member header at offset {pos}");
+                return Err(msg(format!(
+                    "{archive_name}: truncated member header at offset {pos}"
+                )));
             }
             Err(bald_ar::HeaderError::InvalidTrailer) => {
-                bail!("{archive_name}: malformed member header at offset {pos}");
+                return Err(msg(format!(
+                    "{archive_name}: malformed member header at offset {pos}"
+                )));
             }
         };
         let Some(size) = dec_field(header.size_field()) else {
-            bail!("{archive_name}: bad member size at offset {pos}");
+            return Err(msg(format!(
+                "{archive_name}: bad member size at offset {pos}"
+            )));
         };
         let name_field = header.name_field();
         let body_start = header.body_start();
@@ -197,7 +204,8 @@ fn parse_archive_impl<'link, const UNIQUE_NAMES: bool>(
         // Thin members carry no inline body, so the next header follows
         // immediately.
         pos = if thin {
-            align2(body_start).ok_or_else(|| anyhow!("{archive_name}: member offset overflow"))?
+            align2(body_start)
+                .ok_or_else(|| msg(format!("{archive_name}: member offset overflow")))?
         } else {
             next_inline_member(data, body_start, size, archive_name)?
         };
@@ -217,7 +225,7 @@ fn parse_archive_impl<'link, const UNIQUE_NAMES: bool>(
         let hdr = &data[pos..pos + 60];
         let body_start = pos
             .checked_add(60)
-            .ok_or_else(|| anyhow!("{archive_name}: member offset overflow"))?;
+            .ok_or_else(|| msg(format!("{archive_name}: member offset overflow")))?;
         // BSD long names ("#1/<len>", written by macOS `ar`): the name is the
         // first <len> bytes of the BODY, NUL-padded, and those bytes are
         // counted in the member size — so the member's real contents start
@@ -233,13 +241,13 @@ fn parse_archive_impl<'link, const UNIQUE_NAMES: bool>(
             &raw[..end]
         } else {
             bald_ar::gnu_member_name(&hdr[..16], long_names)
-                .ok_or_else(|| anyhow!("{archive_name}: bad member name at offset {pos}"))?
+                .ok_or_else(|| msg(format!("{archive_name}: bad member name at offset {pos}")))?
         };
         let name = field_str(raw_name);
         let native_member = matches!(name, Cow::Owned(_));
         let body_start = body_start
             .checked_add(bsd_name_len)
-            .ok_or_else(|| anyhow!("{archive_name}: member offset overflow"))?;
+            .ok_or_else(|| msg(format!("{archive_name}: member offset overflow")))?;
         let size = size.saturating_sub(bsd_name_len);
         let (data, name) = if thin {
             // Thin archives store no member data; the name is a path
@@ -349,22 +357,25 @@ fn nested_member<'link>(
         .with_context(|| format!("{archive_name}: thin archive member"))?
         .0;
     if !nested.starts_with(ARCHIVE_MAGIC) {
-        bail!(
+        return Err(msg(format!(
             "{archive_name}: {}: only a regular archive's members can be nested",
             path.display()
-        );
+        )));
     }
     let header = bald_ar::Header::at(nested, origin)
         .ok()
         .filter(|_| origin >= ARCHIVE_MAGIC.len())
         .ok_or_else(|| {
-            anyhow!(
+            msg(format!(
                 "{archive_name}: no member of {} at {origin}",
                 path.display()
-            )
+            ))
         })?;
     let Some(size) = dec_field(header.size_field()) else {
-        bail!("{}: bad member size at offset {origin}", path.display());
+        return Err(msg(format!(
+            "{}: bad member size at offset {origin}",
+            path.display()
+        )));
     };
     member_body(nested, header.body_start(), size, archive_name)
 }
@@ -376,7 +387,7 @@ fn member_body<'link>(
     archive_name: &str,
 ) -> Result<&'link [u8]> {
     bald_ar::member_body(data, start, size)
-        .ok_or_else(|| anyhow!("{archive_name}: member data out of bounds"))
+        .ok_or_else(|| msg(format!("{archive_name}: member data out of bounds")))
 }
 
 fn next_inline_member(
@@ -387,7 +398,7 @@ fn next_inline_member(
 ) -> Result<usize> {
     member_body(data, body_start, size, archive_name)?;
     bald_ar::next_member(body_start, size)
-        .ok_or_else(|| anyhow!("{archive_name}: member offset overflow"))
+        .ok_or_else(|| msg(format!("{archive_name}: member offset overflow")))
 }
 
 /// Build the `archive(member)` display name directly in one exactly-sized

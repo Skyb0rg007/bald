@@ -3261,6 +3261,7 @@ version = "1.0.0"
 dependencies = [
  "anyhow",
  "bald-ar",
+ "bald-error",
  "bald-input-file-name",
  "bald-input-load",
  "bald-input-storage",
@@ -3500,6 +3501,7 @@ dependencies = [
  "bald-binary-read",
  "bald-elf-abi",
  "bald-elf-types",
+ "bald-error",
  "bald-input-storage",
  "miniz_oxide",
  "rustc-hash",
@@ -3859,6 +3861,7 @@ dependencies = [
  "bald-elf-abi",
  "bald-elf-crel",
  "bald-elf-types",
+ "bald-error",
  "bald-input-storage",
  "bald-reloc-records",
  "bytemuck",
@@ -6220,6 +6223,7 @@ version = "1.0.0"
 dependencies = [
  "anyhow",
  "bald-ar",
+ "bald-error",
  "bald-test-support-bitcode",
  "tempfile",
 ]

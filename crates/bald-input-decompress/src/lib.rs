@@ -1,8 +1,9 @@
 pub mod sections;
 
-use anyhow::{Context, Result, anyhow, bail};
+use anyhow::{Context, Result};
 use bald_elf_abi::Shdr;
 use bald_elf_types::{ELFCOMPRESS_ZLIB, ELFCOMPRESS_ZSTD, SHF_COMPRESSED, SHT_NOBITS};
+use bald_error::implementation::{literal, message as msg};
 use bald_input_storage::LinkStorage;
 
 /// Decompress one section's raw file contents. Modern form: an Elf64_Chdr
@@ -18,7 +19,7 @@ pub fn decompress_section<'link>(
     elf32: bool,
 ) -> Result<(&'link [u8], u64)> {
     if shdr.sh_type == SHT_NOBITS {
-        bail!("NOBITS sections cannot be compressed");
+        return Err(literal("NOBITS sections cannot be compressed"));
     }
     let (ch_type, size, align, stream) = if shdr.sh_flags & SHF_COMPRESSED != 0 && elf32 {
         let header = bald_binary_read::FixedRecord::<12>::at(raw, 0)
@@ -33,7 +34,7 @@ pub fn decompress_section<'link>(
         let header = bald_binary_read::FixedRecord::<24>::at(raw, 0)
             .context("truncated compression header")?;
         if header.u32_le::<4>() != 0 {
-            bail!("nonzero reserved compression-header field");
+            return Err(literal("nonzero reserved compression-header field"));
         }
         (
             header.u32_le::<0>(),
@@ -46,7 +47,7 @@ pub fn decompress_section<'link>(
         let Some(header) = bald_binary_read::FixedRecord::<12>::at(raw, 0)
             .filter(|header| &header.bytes()[..4] == b"ZLIB")
         else {
-            bail!("legacy .zdebug section without ZLIB header");
+            return Err(literal("legacy .zdebug section without ZLIB header"));
         };
         (
             ELFCOMPRESS_ZLIB,
@@ -56,7 +57,9 @@ pub fn decompress_section<'link>(
         )
     };
     if align > u64::from(u32::MAX) || (align != 0 && !align.is_power_of_two()) {
-        bail!("invalid decompressed section alignment {align}");
+        return Err(msg(format!(
+            "invalid decompressed section alignment {align}"
+        )));
     }
     let bytes = inflate(ch_type, size, stream)?;
     Ok((storage.retain(bytes), align))
@@ -66,16 +69,16 @@ pub fn decompress_section<'link>(
 /// bytes.
 pub fn inflate(ch_type: u32, size: u64, stream: &[u8]) -> Result<Vec<u8>> {
     if size > 1 << 32 {
-        bail!("implausible decompressed size {size}");
+        return Err(msg(format!("implausible decompressed size {size}")));
     }
     let bytes = match ch_type {
         ELFCOMPRESS_ZLIB => {
             miniz_oxide::inflate::decompress_to_vec_zlib_with_limit(stream, size as usize)
-                .map_err(|e| anyhow!("zlib: {e}"))?
+                .map_err(|e| msg(format!("zlib: {e}")))?
         }
         ELFCOMPRESS_ZSTD => {
             if stream.is_empty() {
-                bail!("missing zstd frame");
+                return Err(literal("missing zstd frame"));
             }
             use std::io::Read;
             let mut out = Vec::new();
@@ -94,23 +97,23 @@ pub fn inflate(ch_type: u32, size: u64, stream: &[u8]) -> Result<Vec<u8>> {
                     continue;
                 }
                 let dec = ruzstd::decoding::StreamingDecoder::new(&mut rest)
-                    .map_err(|e| anyhow!("zstd: {e}"))?;
+                    .map_err(|e| msg(format!("zstd: {e}")))?;
                 // Stop one byte beyond the declared size. `read_to_end`
                 // without this bound lets a malformed stream expand without
                 // limit before the size-mismatch check below rejects it.
                 dec.take(size + 1 - out.len() as u64)
                     .read_to_end(&mut out)
-                    .map_err(|e| anyhow!("zstd: {e}"))?;
+                    .map_err(|e| msg(format!("zstd: {e}")))?;
             }
             out
         }
-        other => bail!("unknown compression type {other}"),
+        other => return Err(msg(format!("unknown compression type {other}"))),
     };
     if bytes.len() as u64 != size {
-        bail!(
+        return Err(msg(format!(
             "decompressed size {} does not match header's {size}",
             bytes.len()
-        );
+        )));
     }
     Ok(bytes)
 }
@@ -122,7 +125,7 @@ pub fn section_data<'link>(
     name: &str,
 ) -> Result<&'link [u8]> {
     if idx >= sections.len() {
-        bail!("{name}: section index {idx} out of range");
+        return Err(msg(format!("{name}: section index {idx} out of range")));
     }
     let shdr = &sections[idx];
     if shdr.sh_type == SHT_NOBITS {

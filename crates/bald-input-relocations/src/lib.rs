@@ -3,11 +3,12 @@
 mod decoded;
 pub mod lazy;
 
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result};
 use bald_elf_abi::{Rela, Shdr};
 use bald_elf_types::{
     SHF_ALLOC, SHT_CREL, SHT_LLVM_CALL_GRAPH_PROFILE, SHT_REL, SHT_RELA, SHT_SYMTAB,
 };
+use bald_error::implementation::message as msg;
 use bald_input_storage::LinkStorage;
 use bald_reloc_records::Relocations;
 use lazy::LazyRelocations;
@@ -131,19 +132,23 @@ pub fn parse<'link>(
             let Some(target_header) = sections.get(target).filter(|header| {
                 target != 0 && !std::ptr::eq(*header, shdr) && !is_relocation_table(header.sh_type)
             }) else {
-                bail!("{name}: relocation section names invalid target section {target}");
+                return Err(msg(format!(
+                    "{name}: relocation section names invalid target section {target}"
+                )));
             };
             if slots[target] != 0 {
-                bail!(
+                return Err(msg(format!(
                     "{name}: multiple relocation sections for target section {target} are not supported"
-                );
+                )));
             }
             let linked = sections.get(shdr.sh_link as usize);
             if !linked.is_some_and(|linked| {
                 linked.sh_type == SHT_SYMTAB
                     && symbol_table.is_some_and(|table| std::ptr::eq(linked, table))
             }) {
-                bail!("{name}: relocation section does not link to the object's symbol table");
+                return Err(msg(format!(
+                    "{name}: relocation section does not link to the object's symbol table"
+                )));
             }
             if shdr.sh_type == SHT_REL {
                 // LLVM profiles use raw symbol pairs, decoded by the ordering
@@ -151,23 +156,27 @@ pub fn parse<'link>(
                 if target_header.sh_type != SHT_LLVM_CALL_GRAPH_PROFILE
                     || target_header.sh_flags & SHF_ALLOC != 0
                 {
-                    bail!("{name}: ELF64 REL relocations are not supported (use RELA or CREL)");
+                    return Err(msg(format!(
+                        "{name}: ELF64 REL relocations are not supported (use RELA or CREL)"
+                    )));
                 }
                 if shdr.sh_entsize != 16 {
-                    bail!("{name}: invalid call-graph profile REL entry size (expected 16)");
+                    return Err(msg(format!(
+                        "{name}: invalid call-graph profile REL entry size (expected 16)"
+                    )));
                 }
                 let bytes = bald_binary_read::slice_u64(data, shdr.sh_offset, shdr.sh_size)
                     .with_context(|| format!("{name}: bad call-graph profile REL section"))?;
-                anyhow::ensure!(
-                    bytes.len().is_multiple_of(16),
-                    "{name}: truncated profile REL record"
-                );
+                if !(bytes.len().is_multiple_of(16)) {
+                    return Err(msg(format!("{name}: truncated profile REL record")));
+                };
                 tables.install(slots, target, Relocations::Full(&[]));
                 if !bytes.is_empty() {
-                    anyhow::ensure!(
-                        nsyms != 0,
-                        "{name}: profile REL has no symbol table entries"
-                    );
+                    if !(nsyms != 0) {
+                        return Err(msg(format!(
+                            "{name}: profile REL has no symbol table entries"
+                        )));
+                    };
                     lazy.push(LazyRelocations::profile(target as u32, bytes, nsyms));
                 }
                 continue;
@@ -177,15 +186,15 @@ pub fn parse<'link>(
                 SHT_RELA => {
                     if shdr.sh_entsize != size_of::<Rela>() as u64 {
                         let size = shdr.sh_entsize;
-                        bail!(
+                        return Err(msg(format!(
                             "{name}: invalid RELA entry size {size} (expected {})",
                             size_of::<Rela>()
-                        );
+                        )));
                     }
                     let bytes = bald_binary_read::slice_u64(data, shdr.sh_offset, shdr.sh_size)
                         .with_context(|| format!("{name}: bad relocation section"))?;
                     if bytes.len() % size_of::<Rela>() != 0 {
-                        bail!("{name}: truncated RELA record");
+                        return Err(msg(format!("{name}: truncated RELA record")));
                     }
                     let relocations = match bytemuck::try_cast_slice(bytes) {
                         Ok(relocations) => relocations,
@@ -210,14 +219,14 @@ pub fn parse<'link>(
                     let (decoded, max_symbol) =
                         decoded::retained(storage, bytes, count).with_context(invalid)?;
                     if count > 0 && max_symbol >= nsyms && target_header.sh_flags & SHF_ALLOC != 0 {
-                        bail!(
+                        return Err(msg(format!(
                             "{name}: relocation references symbol {} but the table has {}",
                             decoded
                                 .iter()
                                 .find(|r| r.sym() >= nsyms)
                                 .map_or(max_symbol, |record| record.sym()),
                             nsyms
-                        );
+                        )));
                     }
                     (decoded, true)
                 }
@@ -255,15 +264,15 @@ pub fn parse<'link>(
                 {
                     let offset = bad.r_offset;
                     if offset > size {
-                        bail!(
+                        return Err(msg(format!(
                             "{name}: relocation offset {offset:#x} is outside its {size}-byte section"
-                        );
+                        )));
                     }
-                    bail!(
+                    return Err(msg(format!(
                         "{name}: relocation references symbol {} but the table has {}",
                         bad.sym(),
                         nsyms
-                    );
+                    )));
                 }
                 alloc_rela_count += secrelas.len();
             }
