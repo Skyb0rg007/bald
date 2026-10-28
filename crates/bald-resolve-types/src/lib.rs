@@ -424,6 +424,18 @@ pub struct CrossRefOwners {
     pub tls_common: Option<CrossRefTarget>,
 }
 
+/// Conditional assignments retain demand independently of their final value.
+#[derive(Default)]
+pub enum ProvideActivation<'link> {
+    /// Final LinkerDefined state is sufficient without an overriding assignment.
+    #[default]
+    Resolved,
+    /// No PROVIDE was demanded; skip all expression and lookup work.
+    Inactive,
+    /// Only names whose final definitions obscure their demand need a side table.
+    Overrides(Box<FxHashMap<&'link [u8], bool>>),
+}
+
 pub struct Resolution<'link> {
     pub lazy_definitions: Vec<&'link [u8]>,
     /// Key material shared with parse-time metadata and this link's cache.
@@ -481,7 +493,7 @@ pub struct Resolution<'link> {
     pub rejected_symbols: RejectedSymbols,
     /// Actual PROVIDE activation where another assignment obscures the final definition.
     /// Ordinary conditional declarations need no side table or hot Global growth.
-    pub active_script_provides: Option<Box<FxHashMap<&'link [u8], bool>>>,
+    pub active_script_provides: ProvideActivation<'link>,
     /// Definitions shadowed by script assignments, for their preceding reads and DEFINED tests.
     pub original_script_defs: FxHashMap<GlobalId, Definition>,
     pub undefined_assigned: Vec<GlobalId>,
@@ -493,14 +505,17 @@ pub struct Resolution<'link> {
 
 impl<'link> Resolution<'link> {
     pub fn active_provide(&self, name: &[u8]) -> bool {
-        self.active_script_provides
-            .as_ref()
-            .and_then(|names| names.get(name))
-            .copied()
-            .unwrap_or_else(|| {
-                self.lookup(name)
-                    .is_some_and(|g| matches!(g.def, Definition::LinkerDefined))
-            })
+        match &self.active_script_provides {
+            ProvideActivation::Inactive => return false,
+            ProvideActivation::Overrides(names) => {
+                if let Some(&active) = names.get(name) {
+                    return active;
+                }
+            }
+            ProvideActivation::Resolved => {}
+        }
+        self.lookup(name)
+            .is_some_and(|g| matches!(g.def, Definition::LinkerDefined))
     }
 
     pub fn lookup(&self, name: &[u8]) -> Option<&Global<'link>> {

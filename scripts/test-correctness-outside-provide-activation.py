@@ -136,6 +136,23 @@ class Provides(Audit):
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertEqual(candidate_names, self.names(oracle))
 
+    def test_partial_assignment_selection_and_final_gc(self):
+        for demanded in [False, True]:
+            for declaration in ['PROVIDE(alias = f); alias = 42;',
+                                'alias = 42; PROVIDE(alias = f);']:
+                obj = self.object('alias' if demanded else '')
+                script = self.script(declaration)
+                names = []
+                for reference in [True, False]:
+                    result, partial = self.link('ld.lld', [obj], ['-r', '-T', script],
+                                                 output='partial.o', reference=reference)
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    result, image = self.link('ld.lld', [partial], ['--gc-sections', '-e', '_start'],
+                                              reference=reference)
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    names.append(self.names(image))
+                self.assertEqual(*names)
+
 
 if __name__ == '__main__':
     program = unittest.main(exit=False)

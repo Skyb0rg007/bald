@@ -4,8 +4,8 @@ use bald_input_name::NameHashKeys;
 use bald_input_storage::LinkStorage;
 use bald_input_types::{FileRef, GlobalId, SymbolValue};
 use bald_resolve_types::{
-    Definition, Global, RANK_STRONG, RANK_UNDEF, Shard, intern_extra, lookup_gidx,
-    start_stop_target, tls_mismatch,
+    Definition, Global, ProvideActivation, RANK_STRONG, RANK_UNDEF, Shard, intern_extra,
+    lookup_gidx, start_stop_target, tls_mismatch,
 };
 use bald_script_gc_roots::ScriptReads;
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -13,7 +13,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 /// Conditional-definition activation is separate from a name's final value.
 pub struct Injected<'link> {
     pub originals: FxHashMap<GlobalId, Definition>,
-    pub provides: Option<Box<FxHashMap<&'link [u8], bool>>>,
+    pub provides: ProvideActivation<'link>,
 }
 
 /// A later unconditional assignment creates a name, but does not itself demand
@@ -284,7 +284,15 @@ pub fn inject<'link>(
             }
         }
     }
-    let provides = (!decisions.is_empty()).then(|| Box::new(decisions));
+    let provides = if !inputs.lld || inputs.script_reads.provides.is_empty() {
+        ProvideActivation::Resolved
+    } else if provides.is_none() {
+        ProvideActivation::Inactive
+    } else if decisions.is_empty() {
+        ProvideActivation::Resolved
+    } else {
+        ProvideActivation::Overrides(Box::new(decisions))
+    };
     Injected {
         originals,
         provides,
