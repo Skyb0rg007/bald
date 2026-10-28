@@ -3,13 +3,7 @@
 use anyhow::{Context, Result, bail};
 use bald_binary_write::{write_u32_le as write32, write_u64_le as write64};
 use bald_elf_abi::Rela;
-use bald_elf_types::{
-    Arch, R_386_32, R_386_PC32, R_386_PLT32, R_AARCH64_ABS32, R_AARCH64_ABS64, R_AARCH64_PREL32,
-    R_AARCH64_PREL64, R_RISCV_32, R_RISCV_32_PCREL, R_RISCV_64, R_RISCV_ADD8, R_RISCV_ADD16,
-    R_RISCV_ADD32, R_RISCV_ADD64, R_RISCV_SET6, R_RISCV_SET8, R_RISCV_SET16, R_RISCV_SET32,
-    R_RISCV_SUB6, R_RISCV_SUB8, R_RISCV_SUB16, R_RISCV_SUB32, R_RISCV_SUB64, R_X86_64_16,
-    R_X86_64_32, R_X86_64_32S, R_X86_64_64, R_X86_64_PC32, R_X86_64_PC64, R_X86_64_PLT32,
-};
+use bald_elf_types::Arch;
 use bald_input_cache_state as cache;
 use bald_input_cache_types::FdeOutputSlot;
 use bald_input_types::{FileRef, InputSectionId, ObjectFile, SymbolValue};
@@ -17,72 +11,11 @@ use bald_layout_merge_types::{FragMap, OutputSection, OutputSectionId};
 use bald_layout_placement::{MERGE_SEC, Placement};
 use bald_layout_script_types::{EhFrames, Frag};
 use bald_layout_types::Layout;
+use bald_output_eh_reloc::{EhReloc, RvKind, kind as eh_reloc_kind};
 use bald_reloc_records::Relocations;
 use bald_reloc_scan::GF_DYNAMIC;
 use bald_resolve_types::Resolution;
 use rayon::prelude::*;
-
-/// riscv in-place label-difference arithmetic used in `.eh_frame` CFI.
-#[derive(Clone, Copy)]
-enum RvKind {
-    Add,
-    Sub,
-    Set,
-    Set6,
-    Sub6,
-    /// LoongArch's low-6-bit add (DW_CFA_advance_loc deltas).
-    Add6,
-}
-
-/// The relocations that appear in `.eh_frame`, classified by effect so the
-/// per-arch type numbers collapse to one apply path.
-#[derive(Clone, Copy)]
-enum EhReloc {
-    Abs64,
-    Pc64,
-    Pc32,
-    Unsigned32,
-    Abs32S,
-    /// An absolute 32-bit field read either way, signed or unsigned.
-    Abs32,
-    Wrap32,
-    /// x86-64's `R_X86_64_16`: a udata2/sdata2 pointer, checked as either.
-    Abs16,
-    /// A 32-bit PC-relative field taken modulo 2^32, on the 32-bit targets
-    /// whose GNU ld and lld relocation checks no range.
-    PcWrap32,
-    /// riscv read-modify-write of `w` bytes (Set6/Sub6 use the low 6 bits of 1).
-    Rv(RvKind, usize),
-}
-
-impl EhReloc {
-    /// An absolute address, which a PIC image would have to relocate.
-    fn absolute(self) -> bool {
-        matches!(
-            self,
-            EhReloc::Abs64
-                | EhReloc::Unsigned32
-                | EhReloc::Abs32S
-                | EhReloc::Abs32
-                | EhReloc::Wrap32
-                | EhReloc::Abs16
-        )
-    }
-
-    fn width(self) -> usize {
-        match self {
-            EhReloc::Abs64 | EhReloc::Pc64 => 8,
-            EhReloc::Pc32
-            | EhReloc::PcWrap32
-            | EhReloc::Unsigned32
-            | EhReloc::Abs32S
-            | EhReloc::Abs32
-            | EhReloc::Wrap32 => 4,
-            EhReloc::Abs16 => 2,
-            EhReloc::Rv(_, w) => w,
-        }
-    }
-}
 
 /// Refuse an absolute field naming local symbol `si` of a section, which
 /// moves with a PIC image, as lld does.
@@ -112,130 +45,10 @@ fn unsigned32(value: u64) -> Option<u32> {
     u32::try_from(value).ok()
 }
 
-/// Map a target's `.eh_frame` relocation type to its effect. Returns `None` for
-/// anything that should not appear there.
-fn eh_reloc_kind(arch: Arch, rt: u32) -> Option<EhReloc> {
-    Some(match arch {
-        Arch::X86_64 => match rt {
-            R_X86_64_64 => EhReloc::Abs64,
-            R_X86_64_PC64 => EhReloc::Pc64,
-            R_X86_64_PC32 | R_X86_64_PLT32 => EhReloc::Pc32,
-            R_X86_64_32 => EhReloc::Unsigned32,
-            R_X86_64_32S => EhReloc::Abs32S,
-            R_X86_64_16 => EhReloc::Abs16,
-            _ => return None,
-        },
-        // i386's .eh_frame is PC-relative 32-bit throughout, and an absolute
-        // pointer where the CIE says so.
-        Arch::X86 => match rt {
-            R_386_32 => EhReloc::Wrap32,
-            R_386_PC32 | R_386_PLT32 => EhReloc::PcWrap32,
-            _ => return None,
-        },
-        // SH-4, as mold: DIR32 and REL32 (addends were read out of place).
-        Arch::Sh4 | Arch::Sh4Be => match rt {
-            bald_elf_sh4::R_SH_DIR32 => EhReloc::Wrap32,
-            bald_elf_sh4::R_SH_REL32 => EhReloc::PcWrap32,
-            _ => return None,
-        },
-        // m68k, as mold: PC32 throughout, R_68K_32 for an absolute pointer.
-        Arch::M68k => match rt {
-            bald_elf_m68k::R_68K_32 => EhReloc::Wrap32,
-            bald_elf_m68k::R_68K_PC32 => EhReloc::PcWrap32,
-            _ => return None,
-        },
-        Arch::Arm | Arch::ArmBe => match rt {
-            bald_elf_types::R_ARM_ABS32 => EhReloc::Wrap32,
-            bald_elf_arm::R_ARM_REL32 => EhReloc::PcWrap32,
-            _ => return None,
-        },
-        Arch::Aarch64 | Arch::Aarch64Be => match rt {
-            R_AARCH64_ABS64 => EhReloc::Abs64,
-            R_AARCH64_PREL64 => EhReloc::Pc64,
-            R_AARCH64_PREL32 => EhReloc::Pc32,
-            // [-2^31, 2^32), as the section writer and lld check it.
-            R_AARCH64_ABS32 => EhReloc::Abs32,
-            _ => return None,
-        },
-        Arch::S390x => match rt {
-            bald_elf_types::R_390_64 => EhReloc::Abs64,
-            bald_elf_s390x::R_390_PC64 => EhReloc::Pc64,
-            bald_elf_s390x::R_390_PC32 => EhReloc::Pc32,
-            bald_elf_s390x::R_390_32 => EhReloc::Unsigned32,
-            _ => return None,
-        },
-        // GCC's SPARC CFI is PC-relative 32-bit; the word forms come
-        // aligned or not.
-        Arch::Sparc64 => match bald_elf_sparc64::r_type(rt) {
-            bald_elf_sparc64::R_SPARC_64 | bald_elf_sparc64::R_SPARC_UA64 => EhReloc::Abs64,
-            bald_elf_sparc64::R_SPARC_DISP64 => EhReloc::Pc64,
-            bald_elf_sparc64::R_SPARC_DISP32 => EhReloc::Pc32,
-            bald_elf_sparc64::R_SPARC_32 | bald_elf_sparc64::R_SPARC_UA32 => EhReloc::Unsigned32,
-            _ => return None,
-        },
-        Arch::Riscv64 | Arch::Riscv32 | Arch::Riscv64Be | Arch::Riscv32Be => match rt {
-            R_RISCV_64 if !arch.is_32bit() => EhReloc::Abs64,
-            R_RISCV_32 => EhReloc::Wrap32,
-            R_RISCV_32_PCREL => EhReloc::Pc32,
-            R_RISCV_ADD8 => EhReloc::Rv(RvKind::Add, 1),
-            R_RISCV_SUB8 => EhReloc::Rv(RvKind::Sub, 1),
-            R_RISCV_SET8 => EhReloc::Rv(RvKind::Set, 1),
-            R_RISCV_SET6 => EhReloc::Rv(RvKind::Set6, 1),
-            R_RISCV_SUB6 => EhReloc::Rv(RvKind::Sub6, 1),
-            R_RISCV_ADD16 => EhReloc::Rv(RvKind::Add, 2),
-            R_RISCV_SUB16 => EhReloc::Rv(RvKind::Sub, 2),
-            R_RISCV_SET16 => EhReloc::Rv(RvKind::Set, 2),
-            R_RISCV_ADD32 => EhReloc::Rv(RvKind::Add, 4),
-            R_RISCV_SUB32 => EhReloc::Rv(RvKind::Sub, 4),
-            R_RISCV_SET32 => EhReloc::Rv(RvKind::Set, 4),
-            R_RISCV_ADD64 => EhReloc::Rv(RvKind::Add, 8),
-            R_RISCV_SUB64 => EhReloc::Rv(RvKind::Sub, 8),
-            _ => return None,
-        },
-        // LoongArch's CFI label differences are ADD/SUB pairs like riscv's,
-        // which relaxation keeps honest by moving the labels.
-        Arch::LoongArch64 | Arch::LoongArch32 => {
-            use bald_elf_loongarch::{
-                R_LARCH_32, R_LARCH_32_PCREL, R_LARCH_64, R_LARCH_64_PCREL, R_LARCH_ADD6,
-                R_LARCH_ADD8, R_LARCH_ADD16, R_LARCH_ADD32, R_LARCH_ADD64, R_LARCH_SUB6,
-                R_LARCH_SUB8, R_LARCH_SUB16, R_LARCH_SUB32, R_LARCH_SUB64,
-            };
-            match rt {
-                R_LARCH_64 => EhReloc::Abs64,
-                R_LARCH_32 => EhReloc::Wrap32,
-                R_LARCH_32_PCREL => EhReloc::Pc32,
-                R_LARCH_64_PCREL => EhReloc::Pc64,
-                R_LARCH_ADD6 => EhReloc::Rv(RvKind::Add6, 1),
-                R_LARCH_SUB6 => EhReloc::Rv(RvKind::Sub6, 1),
-                R_LARCH_ADD8 => EhReloc::Rv(RvKind::Add, 1),
-                R_LARCH_SUB8 => EhReloc::Rv(RvKind::Sub, 1),
-                R_LARCH_ADD16 => EhReloc::Rv(RvKind::Add, 2),
-                R_LARCH_SUB16 => EhReloc::Rv(RvKind::Sub, 2),
-                R_LARCH_ADD32 => EhReloc::Rv(RvKind::Add, 4),
-                R_LARCH_SUB32 => EhReloc::Rv(RvKind::Sub, 4),
-                R_LARCH_ADD64 => EhReloc::Rv(RvKind::Add, 8),
-                R_LARCH_SUB64 => EhReloc::Rv(RvKind::Sub, 8),
-                _ => return None,
-            }
-        }
-        Arch::Ppc64 | Arch::Ppc64Be | Arch::Ppc64V1 => match rt {
-            bald_elf_ppc64_abi::R_PPC64_ADDR64 => EhReloc::Abs64,
-            bald_elf_ppc64::R_PPC64_REL64 => EhReloc::Pc64,
-            bald_elf_ppc64::R_PPC64_REL32 => EhReloc::Pc32,
-            bald_elf_ppc64::R_PPC64_ADDR32 => EhReloc::Unsigned32,
-            _ => return None,
-        },
-        Arch::Ppc32 => match rt {
-            bald_elf_ppc32::R_PPC_ADDR32 => EhReloc::Wrap32,
-            bald_elf_ppc32::R_PPC_REL32 => EhReloc::PcWrap32,
-            _ => return None,
-        },
-    })
-}
-
 #[derive(Clone, Copy)]
 pub struct EhLayout<'a, 'link> {
     pub arch: Arch,
+    pub lld: bool,
     pub outsecs: &'a [OutputSection],
     pub eh_sec: Option<OutputSectionId>,
     pub eh_hdr_sec: Option<OutputSectionId>,
@@ -260,6 +73,7 @@ impl<'a, 'link> EhLayout<'a, 'link> {
         Self {
             deletions: &layout.relocations.deletions,
             arch: layout.target.arch,
+            lld: layout.target.lld,
             outsecs: &layout.sections.outsecs,
             eh_sec: layout.synthetic.eh_sec,
             eh_hdr_sec: layout.synthetic.eh_hdr_sec,
@@ -274,6 +88,28 @@ impl<'a, 'link> EhLayout<'a, 'link> {
             got_addr: layout.synthetic.got_addr,
             pic: layout.image.pie || layout.dynamic.shared,
         }
+    }
+
+    #[cold]
+    fn short_pc(
+        &self,
+        obj: &ObjectFile<'_>,
+        frag: &Frag,
+        relas: &Relocations<'_>,
+    ) -> Result<Option<u64>> {
+        let Some(rela) = relas.iter().find(|rela| {
+            rela.r_offset == u64::from(frag.in_off) + 8
+                && rela.rtype() == bald_elf_types::R_X86_64_PC16
+        }) else {
+            return Ok(None);
+        };
+        let si = rela.sym() as usize;
+        let value = self.values[frag.section.file().index()][si]
+            .get(self.symbol_flags[frag.section.file().index()][si])
+            .context("undefined symbol in .eh_frame PC16 relocation")?;
+        let (symbol, addend) =
+            self.section_target(obj, frag.section.file(), si, value, rela.r_addend)?;
+        Ok(Some(symbol.wrapping_add_signed(addend)))
     }
 
     /// Whether symbol `si` of `obj` is an import: its value is the
@@ -477,7 +313,7 @@ fn write_run<const BE: bool, const CLEAR_GAPS: bool>(
             // .eh_frame carries the same handful of pointer relocations on every
             // target, but with per-arch type numbers (and the same number means
             // different things across arches), so classify by (arch, type).
-            let Some(kind) = eh_reloc_kind(layout.arch, rela.rtype()) else {
+            let Some(kind) = eh_reloc_kind(layout.arch, rela.rtype(), layout.lld) else {
                 return Err(bald_error::unsupported(format!(
                     "{}: unsupported relocation {} in .eh_frame",
                     obj.name,
@@ -492,6 +328,26 @@ fn write_run<const BE: bool, const CLEAR_GAPS: bool>(
             };
             let field = dst_off + rel;
             let si = bald_input_types::SymbolId::from_u32(rela.sym()).index();
+            let p = frag_addr.wrapping_add(rel as u64);
+            if matches!(kind, EhReloc::GotPc32) {
+                let symbol = bald_input_types::InputSymbolId::new(
+                    frag.section.file(),
+                    bald_input_types::SymbolId::from_usize_unchecked(si),
+                );
+                let target = bald_reloc::got_target(obj, layout.resolution, symbol)?;
+                let slot = layout.got_addr.wrapping_add(
+                    layout
+                        .got
+                        .offset_of(bald_got_types::GotEntry::Addr(target))?,
+                );
+                let value = slot.wrapping_add_signed(rela.r_addend).wrapping_sub(p) as i64;
+                write32(
+                    out,
+                    field,
+                    signed32(value).ok_or_else(|| range_error(layout.arch, obj, &rela, si))?,
+                );
+                continue;
+            }
             let s = values[si]
                 .get(layout.symbol_flags[frag.section.file().index()][si])
                 .with_context(|| {
@@ -524,7 +380,6 @@ fn write_run<const BE: bool, const CLEAR_GAPS: bool>(
                 )));
             }
             let (s, a) = layout.section_target(obj, frag.section.file(), si, s, rela.r_addend)?;
-            let p = frag_addr.wrapping_add(rel as u64);
             let relocation_error = || range_error(layout.arch, obj, &rela, si);
             let checked_signed32 = |value| signed32(value).ok_or_else(relocation_error);
             let checked_unsigned32 = |value| unsigned32(value).ok_or_else(relocation_error);
@@ -547,6 +402,15 @@ fn write_run<const BE: bool, const CLEAR_GAPS: bool>(
                     field,
                     checked_signed32(absolute.wrapping_sub(p) as i64)?,
                 ),
+                EhReloc::Pc16 => {
+                    let value = absolute.wrapping_sub(p) as i64;
+                    let bound = if layout.lld { 0x8000 } else { 0x1_0000 };
+                    if !(-bound..bound).contains(&value) {
+                        return Err(relocation_error());
+                    }
+                    bald_elf_byteorder::write(out, field, 2, BE, value as u64 & 0xffff);
+                }
+                EhReloc::GotPc32 => unreachable!("GOT fields are applied before symbol values"),
                 EhReloc::PcWrap32 => write32(out, field, absolute.wrapping_sub(p) as u32),
                 EhReloc::Unsigned32 => write32(
                     out,
@@ -599,7 +463,7 @@ fn write_run<const BE: bool, const CLEAR_GAPS: bool>(
                 .context("FDE CIE pointer exceeds its 32-bit field")?;
             write32(out, dst_off + 4, delta);
 
-            let (pc, covers_nothing) = bald_eh_frame::decode_pc_begin_in(
+            let (mut pc, covers_nothing) = bald_eh_frame::decode_pc_begin_in(
                 &out[dst_off + 8..dst_off + bytes.len()],
                 pc_enc,
                 frag_addr + 8,
@@ -607,6 +471,11 @@ fn write_run<const BE: bool, const CLEAR_GAPS: bool>(
                 BE,
             )
             .with_context(|| format!("{}: bad FDE", obj.name))?;
+            // LLD indexes the relocated symbol, even if an unsigned two-byte
+            // field wraps a negative displacement; GNU indexes decoded bytes.
+            if pc_enc == 0x12 && layout.lld && layout.arch == Arch::X86_64 {
+                pc = layout.short_pc(obj, frag, &fragment_relas)?.unwrap_or(pc);
+            }
             let mut empty_fde = false;
             // x86 basic-block relaxation removes only a tail jump. Its FDE
             // range is a constant (unlike RISC-V label-difference relocations).
@@ -910,27 +779,6 @@ mod tests {
         assert_eq!(signed32(i64::from(i32::MIN)), Some(i32::MIN as u32));
         assert_eq!(signed32(i64::from(i32::MAX)), Some(i32::MAX as u32));
         assert_eq!(signed32(i64::from(i32::MAX) + 1), None);
-    }
-
-    #[test]
-    fn only_modulo_width_architectures_use_wrapping_abs32() {
-        assert!(matches!(
-            eh_reloc_kind(Arch::X86, R_386_32),
-            Some(EhReloc::Wrap32)
-        ));
-        assert!(matches!(
-            eh_reloc_kind(Arch::Riscv64, R_RISCV_32),
-            Some(EhReloc::Wrap32)
-        ));
-        assert!(matches!(
-            eh_reloc_kind(Arch::X86_64, R_X86_64_32),
-            Some(EhReloc::Unsigned32)
-        ));
-        // AAELF64 checks ABS32 as -2^31 <= X < 2^32.
-        assert!(matches!(
-            eh_reloc_kind(Arch::Aarch64, R_AARCH64_ABS32),
-            Some(EhReloc::Abs32)
-        ));
     }
 }
 

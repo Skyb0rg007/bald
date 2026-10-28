@@ -108,44 +108,9 @@ class NativeElf(Audit):
                 exe=self.executable('ld.lld',[main,'libclient.so','libprovider.so'],['-Wl,-rpath,'+str(self.root)],reference=True)
                 run=self.tool(['env','LD_LIBRARY_PATH='+str(self.root),exe]);self.assertEqual(run.returncode,6,run.stderr)
 
-    def test_f1145_uncommon_unwind_encodings_have_documented_refusal(self):
-        # The CIE's personality is an indirect GOTPCREL address.
-        got='''.text
-.globl _start,myper
-_start: ret
-myper: ret
-.section .eh_frame,"a",@progbits
-.Lcie:
-.long .Lcie_end-.Lcie-4
-.long 0
-.byte 1
-.asciz "zPR"
-.uleb128 1
-.sleb128 -8
-.byte 16
-.uleb128 6
-.byte 0x9b
-.long myper@GOTPCREL
-.byte 0x1b
-.balign 8
-.Lcie_end:
-.Lfde:
-.long .Lfde_end-.Lfde-4
-.long .Lfde+4-.Lcie
-.long _start-.
-.long 1
-.uleb128 0
-.balign 8
-.Lfde_end:
-'''
-        short=got.replace('"zPR"','"zR"').replace('.uleb128 6\n.byte 0x9b\n.long myper@GOTPCREL\n.byte 0x1b','.uleb128 1\n.byte 0x12').replace('.long _start-.\n.long 1','.short _start-.\n.short 1')
-        for name,source,kind in [('got',got,b'GOTPCREL'),('short',short,b'PC16')]:
-            obj=self.obj(name,source)
-            self.linked('bald',[obj],['--eh-frame-hdr'],True)
-            for flavor in ['bald','ld.lld']:
-                result,_=self.link(flavor,[obj],['--eh-frame-hdr'])
-                self.assertNotEqual(result.returncode,0)
-                self.assertIn(b'unsupported relocation R_X86_64_'+kind,result.stderr)
+    def test_f1145_gnu_unwind_got_and_short_pc_pointers(self):
+        from correctness_f1145 import basic
+        basic(self)
 
     def test_f1158_lld_rejects_writable_merge_sections(self):
         obj=self.obj('writable','.globl _start\n_start: ret\n.section .data.str,"awMS",@progbits,1\n.asciz "abc"\n')

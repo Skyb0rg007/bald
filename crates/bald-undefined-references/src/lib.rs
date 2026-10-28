@@ -73,6 +73,26 @@ pub fn collect(inputs: Inputs<'_, '_>) -> (FxHashMap<GlobalId, usize>, FxHashSet
                 let Ok(relocations) = object.relas_for(section) else {
                     continue;
                 };
+                let dead = dead
+                    || inputs.discarded[file_index].as_ref().is_some_and(|mask| {
+                        let name = object.section_name(sh);
+                        if name != b".eh_frame" && !name.starts_with(b".eh_frame.") {
+                            return false;
+                        }
+                        let ranges = bald_eh_frame_live::dead_ranges(
+                            object,
+                            section,
+                            relocations,
+                            |symbol| {
+                                object
+                                    .sym_real_section(symbol)
+                                    .is_some_and(|target| mask[target.index()])
+                            },
+                        );
+                        object
+                            .section_bytes(section)
+                            .is_ok_and(|bytes| bald_eh_frame_live::all_records_dead(bytes, &ranges))
+                    });
                 for relocation in relocations {
                     let symbol = bald_input_types::SymbolId::from_u32(relocation.sym()).index();
                     if symbol >= object.first_global
