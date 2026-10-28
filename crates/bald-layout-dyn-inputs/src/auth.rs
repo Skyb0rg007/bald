@@ -1,13 +1,11 @@
 //! Authenticated words always need a runtime signing relocation, even in ET_EXEC.
-use anyhow::{Result, bail};
 use bald_aarch64_pauth_relocs::{Kind, kind};
 use bald_elf_types::{SHF_ALLOC, SHT_RELA};
 use bald_got_types::{GotEntry, GotTable, GotTarget};
-use bald_input_types::{FileId, FileRef, InputSymbolId, SectionRelocationId, SymbolId};
-use bald_layout_placement::{DROPPED, Placement};
+use bald_input_types::{FileId, FileRef, SectionRelocationId};
+use bald_layout_placement::Placement;
 use bald_layout_script_types::OutSecs;
 use bald_layout_types::DynInfo;
-use bald_resolve_types::Resolution;
 
 pub fn record(
     got: &mut GotTable,
@@ -24,65 +22,14 @@ pub fn record(
         Kind::Absolute => auth.absolute.push((file, site)),
         Kind::Address => {
             auth.addresses.insert(target);
-            got.add(GotEntry::Addr(target));
+            got.add(GotEntry::AuthAddr(target));
         }
         Kind::Descriptor => {
             auth.descriptors.insert(target);
-            got.add(GotEntry::TlsDesc(target));
+            got.add(GotEntry::AuthTlsDesc(target));
         }
     }
     true
-}
-
-/// The ABI permits diagnosing mixed signed/unsigned slots. Like LLD, do so
-/// by the resolved symbol, across files and only in live allocated sections.
-#[cold]
-pub fn validate(
-    got: &GotTable,
-    files: &[FileRef],
-    resolution: &Resolution,
-    placements: &[&mut [Placement]],
-) -> Result<()> {
-    let auth = got.auth.as_ref().unwrap();
-    if auth.addresses.is_empty() && auth.descriptors.is_empty() {
-        return Ok(());
-    }
-    for (index, object) in files.iter().enumerate() {
-        for (section, header) in object.sections.iter().enumerate() {
-            if header.sh_flags & SHF_ALLOC == 0 || placements[index][section].out_sec == DROPPED {
-                continue;
-            }
-            let relocations = object.relas_for(section)?;
-            for i in 0..relocations.len() {
-                let relocation = relocations.at(i);
-                let rtype = relocation.rtype();
-                let address = matches!(rtype, 300..=313);
-                let descriptor = matches!(rtype, 560..=569);
-                if !address && !descriptor {
-                    continue;
-                }
-                let target = bald_reloc::got_target(
-                    object,
-                    resolution,
-                    InputSymbolId::new(
-                        FileId::from_usize_unchecked(index),
-                        SymbolId::from_u32(relocation.sym()),
-                    ),
-                )?;
-                if address && auth.addresses.contains(&target)
-                    || descriptor && auth.descriptors.contains(&target)
-                {
-                    let name = object.sym_name(&object.symbols[relocation.sym() as usize]);
-                    bail!(
-                        "both AUTH and non-AUTH {} entries for '{}' requested; the ABI requires a consistent slot signing schema",
-                        if address { "GOT" } else { "TLSDESC" },
-                        String::from_utf8_lossy(name)
-                    );
-                }
-            }
-        }
-    }
-    Ok(())
 }
 
 /// A dynamic link uses its normal .rela.dyn; a static executable still

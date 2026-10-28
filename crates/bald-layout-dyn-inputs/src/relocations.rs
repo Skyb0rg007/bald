@@ -273,13 +273,7 @@ pub fn count_got_relative_relocations(
             let Some((target, _)) = got.address_entry(entry) else {
                 return false;
             };
-            if got
-                .auth
-                .as_ref()
-                .is_some_and(|auth| auth.addresses.contains(&target))
-            {
-                return false;
-            }
+
             match target {
                 GotTarget::Global(gidx) => {
                     let loader_fills_slot = loader_slots.contains(&gidx);

@@ -192,9 +192,9 @@ pub fn apply_site<const BE: bool>(
                         resolution,
                         target,
                         if kind == bald_aarch64_pauth_relocs::Kind::Descriptor {
-                            GotEntry::TlsDesc
+                            GotEntry::AuthTlsDesc
                         } else {
-                            GotEntry::Addr
+                            GotEntry::AuthAddr
                         },
                     )?
                     .wrapping_add_signed(addend)

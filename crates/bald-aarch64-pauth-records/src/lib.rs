@@ -80,11 +80,19 @@ impl Context<'_, '_> {
             },
         }
     }
-    fn value(&self, target: GotTarget) -> u64 {
+    fn raw_value(&self, target: GotTarget) -> u64 {
         bald_reloc::got_target_value(target, self.resolution, self.values)
     }
-    fn ifunc(&self, target: GotTarget) -> Option<u64> {
-        let ty = match target {
+    fn value(
+        &self,
+        target: GotTarget,
+        aliases: &std::cell::OnceCell<rustc_hash::FxHashMap<u64, u64>>,
+    ) -> u64 {
+        self.canonical_ifunc(target, aliases)
+            .unwrap_or_else(|| self.raw_value(target))
+    }
+    fn symbol_type(&self, target: GotTarget) -> u8 {
+        match target {
             GotTarget::Local(file, sym) => self.files[file.index()].symbols[sym.index()].sym_type(),
             GotTarget::Global(global) => match self.resolution.globals[global.index()].def {
                 Definition::Section(site) => {
@@ -94,23 +102,50 @@ impl Context<'_, '_> {
                     sym_type
                 }
                 Definition::Common { .. }
-                | Definition::LinkerDefined
                 | Definition::WeakUndef
                 | Definition::DeferredUndef
                 | Definition::DiscardedCommon { .. } => 0,
+                Definition::LinkerDefined => self.resolution.script_symbol(global).map_or(
+                    self.resolution.globals[global.index()].undef_type,
+                    |symbol| symbol.sym_type,
+                ),
             },
-        };
-        if ty != STT_GNU_IFUNC || self.symbolic(target).is_some() {
+        }
+    }
+    fn canonical_ifunc(
+        &self,
+        target: GotTarget,
+        aliases: &std::cell::OnceCell<rustc_hash::FxHashMap<u64, u64>>,
+    ) -> Option<u64> {
+        if self.symbol_type(target) != STT_GNU_IFUNC || self.symbolic(target).is_some() {
             return None;
         }
-        Some(
-            self.iplt
-                .slots
-                .get(&target)
-                .and_then(|slot| self.resolvers.get(slot.index()))
-                .copied()
-                .unwrap_or_else(|| self.value(target)),
-        )
+        // Preserve each ordinary target's established canonical pointer.
+        if self.iplt.slots.contains_key(&target) {
+            return Some(self.raw_value(target));
+        }
+        // Different symbol names can share a resolver. Build this cold map
+        // once per planning call, only if an alias actually needs it.
+        let aliases = aliases.get_or_init(|| {
+            let mut aliases = rustc_hash::FxHashMap::default();
+            for (&other, &resolver) in self.iplt.keys.iter().zip(self.resolvers) {
+                let canonical = self.raw_value(other);
+                aliases.entry(resolver).or_insert(canonical);
+                aliases.entry(canonical).or_insert(canonical);
+            }
+            aliases
+        });
+        aliases.get(&self.raw_value(target)).copied()
+    }
+    fn ifunc(
+        &self,
+        target: GotTarget,
+        aliases: &std::cell::OnceCell<rustc_hash::FxHashMap<u64, u64>>,
+    ) -> Option<u64> {
+        (self.symbol_type(target) == STT_GNU_IFUNC
+            && self.symbolic(target).is_none()
+            && self.canonical_ifunc(target, aliases).is_none())
+        .then(|| self.raw_value(target))
     }
 }
 
@@ -128,6 +163,7 @@ pub fn collect(context: Context<'_, '_>) -> Result<Vec<Record>> {
         return Ok(Vec::new());
     };
     let mut records = Vec::with_capacity(auth.total_count() as usize);
+    let aliases = std::cell::OnceCell::new();
     let mut emit = |source, place, kind, symbol, addend| -> Result<()> {
         records.push(Record {
             source,
@@ -166,7 +202,7 @@ pub fn collect(context: Context<'_, '_>) -> Result<Vec<Record>> {
                 symbol,
                 relocation.r_addend,
             )?;
-        } else if let Some(resolver) = context.ifunc(target) {
+        } else if let Some(resolver) = context.ifunc(target, &aliases) {
             emit(
                 source,
                 address,
@@ -194,7 +230,7 @@ pub fn collect(context: Context<'_, '_>) -> Result<Vec<Record>> {
                     target_id,
                     relocation.r_addend,
                 );
-                context.value(target).wrapping_add_signed(addend)
+                context.value(target, &aliases).wrapping_add_signed(addend)
             };
             let kind = if context.absolute(target) {
                 R_AARCH64_AUTH_ABS64
@@ -207,7 +243,7 @@ pub fn collect(context: Context<'_, '_>) -> Result<Vec<Record>> {
     // GOT order is deterministic, unlike hash-set iteration order.
     for &(entry, slot) in &context.got.entries {
         match entry {
-            GotEntry::Addr(target) if auth.addresses.contains(&target) => {
+            GotEntry::AuthAddr(target) => {
                 let source = AuthSite::Address(target);
                 if auth.unsigned.contains_key(&source) {
                     continue;
@@ -215,7 +251,7 @@ pub fn collect(context: Context<'_, '_>) -> Result<Vec<Record>> {
                 let address = context.got_addr + slot;
                 if let Some(symbol) = context.symbolic(target) {
                     emit(source, address, R_AARCH64_AUTH_GLOB_DAT, symbol, 0)?;
-                } else if let Some(resolver) = context.ifunc(target) {
+                } else if let Some(resolver) = context.ifunc(target, &aliases) {
                     emit(
                         source,
                         address,
@@ -233,16 +269,18 @@ pub fn collect(context: Context<'_, '_>) -> Result<Vec<Record>> {
                             R_AARCH64_AUTH_RELATIVE
                         },
                         0,
-                        context.value(target) as i64,
+                        context.value(target, &aliases) as i64,
                     )?;
                 }
             }
-            GotEntry::TlsDesc(target) if auth.descriptors.contains(&target) => {
+            GotEntry::AuthTlsDesc(target) => {
                 let symbol = context.symbolic(target);
                 let addend = if symbol.is_some() {
                     0
                 } else {
-                    context.value(target).wrapping_sub(context.tls_base) as i64
+                    context
+                        .value(target, &aliases)
+                        .wrapping_sub(context.tls_base) as i64
                 };
                 emit(
                     AuthSite::Descriptor(target),

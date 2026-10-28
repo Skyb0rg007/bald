@@ -3940,7 +3940,8 @@ join `pauth-report`, matching LLD 23 and the ABI's dynamic-loader boundary.
 
 AArch64 authenticated pointers, GOT accesses, and TLS descriptors are supported,
 including `AUTH_IRELATIVE` resolver records and the newer authenticated TLS call
-relocation. `--pack-dyn-relocs=relr` and `-z pack-relative-relocs` emit
+relocation. Mixed signed and unsigned references to one symbol use distinct GOT
+and TLS descriptor slots, preserving function pointer identity. `--pack-dyn-relocs=relr` and `-z pack-relative-relocs` emit
 `.relr.auth.dyn` and the matching AArch64 dynamic tags; unaligned places and
 signed 32-bit addend overflow retain RELA records. Fixed absolute targets keep
 their address under PIE relocation, and statically unresolved weak pointers keep

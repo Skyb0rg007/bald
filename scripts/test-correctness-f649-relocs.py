@@ -368,6 +368,33 @@ weak_pointer:.quad weakdata+7@AUTH(db,65535,addr)
                         signatures.append(sorted(normalized))
                 self.assertEqual(signatures[0], signatures[1], (big, flags, signatures))
 
+    def test_script_function_alias_uses_instruction_key_schema(self):
+        source = '''.text
+.globl _start
+_start:
+ adrp x0,:got_auth:alias
+ ldr x0,[x0,:got_auth_lo12:alias]
+ ret
+.globl function
+.type function,@function
+function:ret
+'''
+        script = self.root / 'function-alias.t'
+        script.write_text('alias = function; SECTIONS {} INSERT AFTER .text;')
+        for big in [False, True]:
+            obj = self.obj(source, big)
+            for flags in [[], ['-pie'], ['-shared'], ['-shared', '-Bsymbolic']]:
+                for reference in [True, False]:
+                    image = elf(self.good(obj, [*flags, '-T', script], reference))
+                    rows = records(image)
+                    self.assertEqual(len(rows), 1)
+                    address, info, addend = rows[0]
+                    self.assertIn(info & 0xffffffff, [1041, 1042])
+                    self.assertEqual(struct.unpack(image['endian'] + 'Q', at_address(image, address))[0],
+                                     0x8000000000000000)
+                    if info & 0xffffffff == 1041:
+                        self.assertEqual(addend, symbols(image)['function'][0])
+
     def test_fixed_absolute_signing_never_acquires_load_bias(self):
         source = '''.text
 .globl _start
@@ -521,17 +548,30 @@ literal:
                 image = elf(self.good(saved, ['-shared'], reference))
                 self.assertEqual(sorted(info & 0xffffffff for _, info, _ in records(image)), [1042, 1042, 1043])
 
-    def test_mixed_signed_and_unsigned_slots_follow_the_abi_diagnostic(self):
+    def test_mixed_signed_and_unsigned_accesses_get_distinct_slots(self):
         for tls in [False, True]:
-            suffix = ('\n.text\n.tlsdesccall tls\nblr x1\n' if tls else
-                      '\n.text\nadrp x12,:got:data\nldr x12,[x12,:got_lo12:data]\n')
+            suffix = ('''\n.text
+adrp x12,:tlsdesc:tls
+ldr x13,[x12,:tlsdesc_lo12:tls]
+add x12,x12,:tlsdesc_lo12:tls
+.tlsdesccall tls
+blr x13
+''' if tls else '\n.text\nadrp x12,:got:data\nldr x12,[x12,:got_lo12:data]\n')
             obj = self.obj(GOT_SOURCE + suffix)
-            for flags in [[], ['-pie'], ['-shared']]:
-                for reference in [True, False]:
-                    result, output = self.link(obj, flags, reference)
-                    self.assertEqual(result.returncode, 1, result.stderr)
-                    self.assertIn(b'both AUTH and non-AUTH', result.stderr)
-                    self.assertFalse(output.exists())
+            image = elf(self.good(obj, ['-shared']))
+            rows = records(image)
+            ordinary_type, signed_type, width = (1031, 1043, 16) if tls else (1025, 1042, 8)
+            ordinary = [address for address, info, _ in rows if info & 0xffffffff == ordinary_type]
+            self.assertEqual(len(ordinary), 1)
+            signed = [address for address, info, _ in rows if info & 0xffffffff == signed_type]
+            self.assertTrue(signed)
+            for address in signed:
+                self.assertTrue(address + width <= ordinary[0] or ordinary[0] + width <= address)
+            # Pinned23 exercises the independent implementation limitation;
+            # the ABI expressly permits implementing the two-slot extension.
+            result, _ = self.link(obj, ['-shared'], True)
+            self.assertEqual(result.returncode, 1, result.stderr)
+            self.assertIn(b'both AUTH and non-AUTH', result.stderr)
 
     def test_qemu_authentication_and_tls_through_standard_signing_records(self):
         source = (Path(__file__).parent / 'fixtures/aarch64-pauth-runtime.s').read_text()

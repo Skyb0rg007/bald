@@ -14,9 +14,11 @@ different address does not move the absolute target.
 
 All published authenticated GOT instruction forms, including MOVW/GOTOFF forms,
 are supported. Signed TLS descriptors keep their authenticated resolver sequence;
-the linker also accepts the newer `AUTH_TLSDESC_CALL` relocation. A symbol cannot
-share one GOT or TLS descriptor slot between signed and unsigned accesses: Bald
-diagnoses this combination as permitted by the ABI and as LLVM LLD does.
+the linker also accepts the newer `AUTH_TLSDESC_CALL` relocation. A symbol can be
+accessed through both signed and unsigned GOT or TLS descriptor references:
+Bald allocates separate slots with the required schemas. When ordinary IFUNC
+references already establish a canonical IPLT pointer, its signed counterpart
+uses the same pointer, preserving identity after authentication.
 
 `--pack-dyn-relocs=relr` and `-z pack-relative-relocs` compress representable signed
 relative records in `.relr.auth.dyn`, with the `SHT_AARCH64_AUTH_RELR` section type
@@ -43,7 +45,9 @@ The independent tests are in `scripts/test-correctness-f649-relocs.py` and
 `scripts/test-correctness-f649-metadata.py`. LLVM 23.1.1 provides an oracle for its
 implemented forms. Its packed big-endian addend encoding, absolute-target base
 relocations, and unresolved weak signing predate the corrections covered by
-Bald's ABI and execution regressions; those cases use independent checks.
+Bald's ABI and execution regressions; those cases use independent checks. LLD23
+also refuses mixed signed/unsigned slots, which Bald exercises with separate
+slots and runtime pointer comparisons.
 
 The format and relocation definitions are in the
 [Arm PAuth ELF ABI](https://github.com/ARM-software/abi-aa/blob/main/pauthabielf64/pauthabielf64.rst)
