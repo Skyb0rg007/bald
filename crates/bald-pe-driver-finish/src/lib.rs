@@ -669,8 +669,8 @@ pub fn finish<'link>(
     {
         bald_output_io::write_artifact(
             path,
-            &if pe_args.lld_link {
-                let mingw = pe_args.stdcall.mingw;
+            &if pe_args.lld_link || ld_lld {
+                let mingw = pe_args.stdcall.mingw || ld_lld;
                 lld_link_import_library(opts.machine, &import_name, &linked.exports, mingw)?
             } else {
                 let modules =

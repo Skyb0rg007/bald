@@ -139,8 +139,9 @@ pub fn kill_at_bytes(name: &[u8]) -> Option<&[u8]> {
         return None;
     }
     let name = name.strip_prefix(b"@").unwrap_or(name);
-    let at = name.iter().rposition(|&b| b == b'@')?;
+    let at = name.iter().position(|&b| b == b'@')?;
     let (plain, size) = (&name[..at], &name[at + 1..]);
+    let size = size.strip_prefix(b"@").unwrap_or(size);
     (!plain.is_empty() && !size.is_empty() && size.iter().all(u8::is_ascii_digit)).then_some(plain)
 }
 
@@ -301,6 +302,9 @@ impl ExportSymbol {
 /// they are boxed.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
 pub struct ExportRenames {
+    /// Import libraries use the C name after `--kill-at`, regardless of the
+    /// decorated definition retained for image address resolution.
+    pub killed: bool,
     /// EXPORTAS (lld-link 23), or a GNU-style `.def` file's
     /// `name == other`: the name the export table lists instead, and the
     /// one import libraries import.
@@ -532,6 +536,7 @@ mod tests {
     fn kill_at_drops_stdcall_and_fastcall_decoration() {
         assert_eq!(kill_at("mul@8"), Some("mul"));
         assert_eq!(kill_at("@fm@8"), Some("fm"));
+        assert_eq!(kill_at("vfa@@4"), Some("vfa"));
         assert_eq!(kill_at("add"), None);
         assert_eq!(kill_at("?f@@YAXXZ"), None);
         assert_eq!(kill_at("a@b"), None);

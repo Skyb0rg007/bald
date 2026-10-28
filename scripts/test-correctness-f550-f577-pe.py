@@ -81,6 +81,45 @@ class Policies(unittest.TestCase):
         self.assertEqual(maps[0], maps[1])
         self.assertEqual(maps[0], {'cf':5,'gv':6,'pr':7,'sf':2})
 
+    def test_f553_kill_at_import_members_use_killed_c_names(self):
+        obj = self.obj('conventions', 'int __stdcall sf(int a,int b){return a+b;} int __fastcall ff(int a,int b){return a-b;} int __vectorcall vf(int a,int b){return a*b;}', 'i686-pc-windows-msvc')
+        client = self.obj('client', 'int sf(int,int);int ff(int,int);int vf(int,int);int x2(int,int);int mainCRTStartup(void){return sf(1,2)+ff(3,4)+vf(5,6)+x2(7,8);}', 'i686-pc-windows-msvc')
+        for mingw in [False,True]:
+            for reference in [False,True]:
+                tool = reference_lld('lld-link') if reference else self.root / 'lld-link'
+                library = self.root / 'k.lib'
+                self.tool([tool,'/dll','/noentry','/nodefaultlib','/machine:x86',*(['/lldmingw'] if mingw else []),obj,'-kill-at','/export:sf','/export:ff','/export:vf','/export:x2=sf','/out:'+str(self.root/'k.dll'),'/implib:'+str(library)])
+                symbols=self.tool(['llvm-nm-18',library]).stdout
+                for name in [b'_sf',b'_ff',b'_vf',b'_x2',b'__imp__sf',b'__imp__ff',b'__imp__vf']:
+                    self.assertRegex(symbols,rb'(?m) [TID] '+name+rb'$')
+                self.tool([reference_lld('lld-link'),'/nodefaultlib','/entry:mainCRTStartup','/subsystem:console',client,library,'/out:'+str(self.root/'client.exe')])
+
+    def test_f553_gnu_and_lld_mingw_kill_at_implib(self):
+        obj = self.obj('stdcall', '__declspec(dllexport) int __stdcall sf(int a,int b){return a+b;}int DllMainCRTStartup(void){return 1;}', 'i686-w64-windows-gnu')
+        client = self.obj('client', 'int sf(int,int);int mainCRTStartup(void){return sf(1,2);}', 'i686-pc-windows-msvc')
+        for flavor in ['ld','ld.lld']:
+            library=self.root/'gnu.lib'
+            self.tool([self.root/flavor,'-m','i386pe','--shared','-e','DllMainCRTStartup',obj,'--kill-at','--out-implib',library,'-o',self.root/'gnu.dll'])
+            symbols=self.tool(['llvm-nm-18',library]).stdout
+            self.assertRegex(symbols,rb'(?m) [TID] _sf$')
+            self.assertNotIn(b'_sf@8',symbols)
+            self.tool([reference_lld('lld-link'),'/nodefaultlib','/entry:mainCRTStartup','/subsystem:console',client,library,'/out:'+str(self.root/'client.exe')])
+
+    def test_f560_vectorcall_suffix_is_stripped_completely(self):
+        obj=self.obj('vectorcall','__declspec(dllexport) int __vectorcall vfa(int a){return a;} int DllMainCRTStartup(void){return 1;}','i686-w64-windows-gnu')
+        for flag in ['--kill-at']:
+            tables=[]
+            for reference in ([False,True] if flag == '--kill-at' else [False]):
+                if flag == '--add-stdcall-alias':
+                    output=self.root/'alias.dll'
+                    self.tool([self.root/'ld','-m','i386pe','-e','DllMainCRTStartup','--shared',flag,obj,'-o',output])
+                else:
+                    output=self.link([obj],['--shared',flag],reference=reference,mode='i386pe',entry='DllMainCRTStartup')
+                tables.append(self.exports(output))
+            if len(tables)==2:self.assertEqual(tables[0],tables[1])
+            self.assertIn('vfa',tables[0])
+            self.assertNotIn('vfa@',tables[0])
+
     def test_f555_bare_objects_search_library_paths(self):
         directory = self.root / 'dd'
         directory.mkdir()
