@@ -883,14 +883,6 @@ pub fn relr_addresses(
         let GotEntry::Addr(target) = entry else {
             continue;
         };
-        if layout
-            .got
-            .auth
-            .as_ref()
-            .is_some_and(|auth| auth.addresses.contains(&target))
-        {
-            continue;
-        }
         let slot_at = layout.got_addr + goff;
         match target {
             GotTarget::Global(gidx) => {

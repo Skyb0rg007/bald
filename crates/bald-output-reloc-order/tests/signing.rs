@@ -15,7 +15,9 @@ fn signing_resolvers_follow_the_slots_they_can_read_for_both_data_orders() {
         }
         sort(&mut bytes, arch, &[], true, true);
         let kinds: Vec<_> = bytes
-            .as_chunks::<24>().0.iter()
+            .as_chunks::<24>()
+            .0
+            .iter()
             .map(|row| u64::from_le_bytes(row[8..16].try_into().unwrap()) as u32)
             .collect();
         assert_eq!(kinds, [1027, 1042, 1041, 257, 1044, 1032]);

@@ -9,6 +9,14 @@ const COMMON: &[Slot] = &[
     GotEntry::TlsIndex,
     GotEntry::TlsDesc,
 ];
+const AARCH64: &[Slot] = &[
+    GotEntry::Addr,
+    GotEntry::TpOff,
+    GotEntry::TlsIndex,
+    GotEntry::TlsDesc,
+    GotEntry::AuthAddr,
+    GotEntry::AuthTlsDesc,
+];
 /// Only the i386 scanner creates negated TP offsets.
 const X86: &[Slot] = &[
     GotEntry::Addr,
@@ -29,7 +37,9 @@ const PPC64: &[Slot] = &[
 /// module-wide `TlsLdIndex` is bound separately, and PPC64 addend sites
 /// (`AddrAt`, `DtpOffAt`) are bound by the scope's completed proof.
 pub fn per_target(arch: Arch) -> &'static [Slot] {
-    if arch == Arch::X86 {
+    if matches!(arch, Arch::Aarch64 | Arch::Aarch64Be) {
+        AARCH64
+    } else if arch == Arch::X86 {
         X86
     } else if arch.is_ppc64() {
         PPC64

@@ -159,6 +159,7 @@ dependencies = [
  "bald-layout-placement",
  "bald-layout-types",
  "bald-reloc",
+ "bald-reloc-scan",
  "bald-resolve-types",
  "rustc-hash",
 ]
@@ -4690,6 +4691,7 @@ name = "bald-layout-dyn"
 version = "1.0.0"
 dependencies = [
  "anyhow",
+ "bald-aarch64-pauth-records",
  "bald-android-relocs",
  "bald-args-elf",
  "bald-dynamic",

@@ -323,7 +323,8 @@ weak_pointer:.quad weakdata+7@AUTH(db,65535,addr)
 '''
         for big in [False, True]:
             obj = self.obj(source, big)
-            for flags in [[], ['-static'], ['-pie'], ['-shared'], ['-pie', '--pack-dyn-relocs=relr']]:
+            for flags in [[], ['-static'], ['-pie'], ['-shared'], ['-pie', '--pack-dyn-relocs=relr'],
+                          ['-pie', '-z', 'dynamic-undefined-weak']]:
                 signatures = []
                 for reference in [True, False]:
                     with self.subTest(big=big, flags=flags, reference=reference):
@@ -352,11 +353,133 @@ weak_pointer:.quad weakdata+7@AUTH(db,65535,addr)
                             schema = struct.unpack(image['endian'] + 'Q', at_address(image, address))[0] >> 32
                             if address in [names['strong_pointer'][0], names['weak_pointer'][0]]:
                                 field = 'strong' if address == names['strong_pointer'][0] else 'weak'
+                                if field == 'weak' and info >> 32 == 0:
+                                    # Pinned23 predates LLVM#194636: newer LLVM
+                                    # and Bald preserve unsigned A without a record.
+                                    if not reference:
+                                        self.fail('statically unresolved weak pointer has a signing record')
+                                    continue
                                 if field == 'strong' and info & 0xffffffff == 1041:
                                     addend -= names['data'][0]
                                 normalized.append((field, info & 0xffffffff, dynnames.get(info >> 32, ''), addend, schema))
+                        if not reference and not any(row[0] == 'weak' for row in normalized):
+                            self.assertEqual(struct.unpack(image['endian'] + 'Q',
+                                at_address(image, names['weak_pointer'][0]))[0], 7)
                         signatures.append(sorted(normalized))
                 self.assertEqual(signatures[0], signatures[1], (big, flags, signatures))
+
+    def test_script_function_alias_uses_instruction_key_schema(self):
+        source = '''.text
+.globl _start
+_start:
+ adrp x0,:got_auth:alias
+ ldr x0,[x0,:got_auth_lo12:alias]
+ ret
+.globl function
+.type function,@function
+function:ret
+'''
+        script = self.root / 'function-alias.t'
+        script.write_text('alias = function; SECTIONS {} INSERT AFTER .text;')
+        for big in [False, True]:
+            obj = self.obj(source, big)
+            for flags in [[], ['-pie'], ['-shared'], ['-shared', '-Bsymbolic']]:
+                for reference in [True, False]:
+                    image = elf(self.good(obj, [*flags, '-T', script], reference))
+                    rows = records(image)
+                    self.assertEqual(len(rows), 1)
+                    address, info, addend = rows[0]
+                    self.assertIn(info & 0xffffffff, [1041, 1042])
+                    self.assertEqual(struct.unpack(image['endian'] + 'Q', at_address(image, address))[0],
+                                     0x8000000000000000)
+                    if info & 0xffffffff == 1041:
+                        self.assertEqual(addend, symbols(image)['function'][0])
+
+    def test_fixed_absolute_signing_never_acquires_load_bias(self):
+        source = '''.text
+.globl _start
+_start:
+ adrp x0,:got_auth:absolute
+ ldr x0,[x0,:got_auth_lo12:absolute]
+ ret
+.hidden absolute
+.data
+.p2align 3
+.globl pointer
+pointer:.quad absolute+7@AUTH(da,42,addr)
+'''
+        for big in [False, True]:
+            for definition in ['--defsym', 'object', 'script']:
+                extra = []
+                text = source
+                if definition == '--defsym': extra = ['--defsym=absolute=4660']
+                elif definition == 'object': pass
+                else:
+                    script = self.root / 'absolute.t'
+                    script.write_text('absolute = ABSOLUTE(4660); SECTIONS {} INSERT AFTER .data;')
+                    extra = ['-T', script]
+                obj = self.obj(text, big)
+                if definition == 'object':
+                    # Avoid LLVM assembler folding an absolute GOT operand
+                    # before the linker allocates that operand's slot.
+                    image = elf(obj)
+                    header, rows = image['sections']['.symtab']
+                    strings = image['sections']['.strtab'][1]
+                    data = bytearray(obj.read_bytes())
+                    for at in range(0, len(rows), 24):
+                        name = struct.unpack_from(image['endian'] + 'I', rows, at)[0]
+                        if strings[name:].split(b'\0', 1)[0] == b'absolute':
+                            struct.pack_into(image['endian'] + 'H', data, header[4] + at + 6, 0xfff1)
+                            struct.pack_into(image['endian'] + 'Q', data, header[4] + at + 8, 4660)
+                    obj.write_bytes(data)
+                for flags in [['-pie'], ['-shared'], ['-pie', '--pack-dyn-relocs=relr'], ['-pie', '-s']]:
+                    image = elf(self.good(obj, [*flags, *extra]))
+                    rows = records(image)
+                    self.assertEqual(sorted((info, addend) for _, info, addend in rows), [(580, 4660), (580, 4667)])
+                    self.assertNotIn('.relr.auth.dyn', image['sections'])
+
+    def test_symbol_zero_literal_is_a_fixed_absolute_signing_target(self):
+        source = '''.text
+.globl _start
+_start:ret
+.data
+.p2align 3
+.globl literal
+literal:
+.reloc ., R_AARCH64_AUTH_ABS64, 4660
+.quad 0xa000002a00000000
+'''
+        for big in [False, True]:
+            obj = self.obj(source, big)
+            for flags in [[], ['-pie'], ['-shared'], ['-pie', '--pack-dyn-relocs=relr']]:
+                image = elf(self.good(obj, flags))
+                address = symbols(image)['literal'][0]
+                self.assertEqual(records(image), [(address, 580, 4660)])
+                self.assertEqual(struct.unpack(image['endian'] + 'Q', at_address(image, address))[0],
+                                 0xa000002a00000000)
+
+    def test_statically_unresolved_weak_readonly_addends_do_not_need_textrel(self):
+        for hidden in [False, True]:
+            source = '.text\n.globl _start\n_start:ret\n.weak missing\n'
+            if hidden: source += '.hidden missing\n'
+            source += '.section .rodata,"a",@progbits\n.p2align 3\n'
+            for addend in [0, 7, 37]:
+                source += f'.globl p{addend}\np{addend}:.quad missing+{addend}@AUTH(db,65535,addr)\n'
+            for big in [False, True]:
+                obj = self.obj(source, big)
+                for flags in [[], ['-pie'], ['-shared', '-z', 'nodynamic-undefined-weak'],
+                              ['-pie', '--pack-dyn-relocs=relr']]:
+                    image = elf(self.good(obj, [*flags, '-z', 'text']))
+                    self.assertEqual(records(image), [])
+                    names = symbols(image)
+                    for addend in [0, 7, 37]:
+                        value = struct.unpack(image['endian'] + 'Q', at_address(image, names[f'p{addend}'][0]))[0]
+                        self.assertEqual(value, addend)
+                    dynamic = image['sections'].get('.dynamic')
+                    if dynamic:
+                        entries = dict(struct.iter_unpack(image['endian'] + 'qQ', dynamic[1]))
+                        self.assertNotIn(22, entries)
+                        self.assertEqual(entries.get(30, 0) & 4, 0)
 
     def test_signing_readonly_words_respects_z_text_and_dynamic_flags(self):
         source = '.text\n.globl _start\n_start:ret\n.section .rodata,"a",@progbits\n'
@@ -425,17 +548,30 @@ weak_pointer:.quad weakdata+7@AUTH(db,65535,addr)
                 image = elf(self.good(saved, ['-shared'], reference))
                 self.assertEqual(sorted(info & 0xffffffff for _, info, _ in records(image)), [1042, 1042, 1043])
 
-    def test_mixed_signed_and_unsigned_slots_follow_the_abi_diagnostic(self):
+    def test_mixed_signed_and_unsigned_accesses_get_distinct_slots(self):
         for tls in [False, True]:
-            suffix = ('\n.text\n.tlsdesccall tls\nblr x1\n' if tls else
-                      '\n.text\nadrp x12,:got:data\nldr x12,[x12,:got_lo12:data]\n')
+            suffix = ('''\n.text
+adrp x12,:tlsdesc:tls
+ldr x13,[x12,:tlsdesc_lo12:tls]
+add x12,x12,:tlsdesc_lo12:tls
+.tlsdesccall tls
+blr x13
+''' if tls else '\n.text\nadrp x12,:got:data\nldr x12,[x12,:got_lo12:data]\n')
             obj = self.obj(GOT_SOURCE + suffix)
-            for flags in [[], ['-pie'], ['-shared']]:
-                for reference in [True, False]:
-                    result, output = self.link(obj, flags, reference)
-                    self.assertEqual(result.returncode, 1, result.stderr)
-                    self.assertIn(b'both AUTH and non-AUTH', result.stderr)
-                    self.assertFalse(output.exists())
+            image = elf(self.good(obj, ['-shared']))
+            rows = records(image)
+            ordinary_type, signed_type, width = (1031, 1043, 16) if tls else (1025, 1042, 8)
+            ordinary = [address for address, info, _ in rows if info & 0xffffffff == ordinary_type]
+            self.assertEqual(len(ordinary), 1)
+            signed = [address for address, info, _ in rows if info & 0xffffffff == signed_type]
+            self.assertTrue(signed)
+            for address in signed:
+                self.assertTrue(address + width <= ordinary[0] or ordinary[0] + width <= address)
+            # Pinned23 exercises the independent implementation limitation;
+            # the ABI expressly permits implementing the two-slot extension.
+            result, _ = self.link(obj, ['-shared'], True)
+            self.assertEqual(result.returncode, 1, result.stderr)
+            self.assertIn(b'both AUTH and non-AUTH', result.stderr)
 
     def test_qemu_authentication_and_tls_through_standard_signing_records(self):
         source = (Path(__file__).parent / 'fixtures/aarch64-pauth-runtime.s').read_text()
@@ -448,11 +584,12 @@ weak_pointer:.quad weakdata+7@AUTH(db,65535,addr)
 .tdata : { __tls_image = .; *(.tdata*) } }''')
         for threads in [1, 4]:
             for packed in [False, True]:
-                flags = ['-static', '-T', script, f'--threads={threads}']
+                flags = ['-static', '-T', script, f'--threads={threads}', '--defsym=absolute=4660']
                 if packed:
                     flags += ['-pie', '--no-dynamic-linker', '--pack-dyn-relocs=relr']
                 output = self.good(obj, flags)
                 if packed:
+                    self.assertEqual(struct.unpack_from('<H', output.read_bytes(), 16)[0], 3)
                     self.assertGreater(len(elf(output)['sections']['.relr.auth.dyn'][1]), 0)
                 result = self.tool([ARGS.qemu, '-cpu', 'max', output])
                 self.assertEqual(result.returncode, 0, (threads, packed, result.stderr))
