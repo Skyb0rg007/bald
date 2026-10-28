@@ -248,7 +248,7 @@ fn settle(
     options: ResolutionOptions<'_>,
 ) -> Result<FxHashMap<Vec<u8>, Winner>> {
     let symbol_name = |name: &[u8]| -> String {
-        bald_args_diagnostics::symbol_name(name, options.demangle).into_owned()
+        bald_args_diagnostics::symbol_name(name, options.demangle, options.lld).into_owned()
     };
     let mut errors = Vec::new();
     // The strongest IR definition per name, the first one among equals.
@@ -424,7 +424,7 @@ fn settle_unique_history<'a>(
         if collision && !options.allow_multiple_definitions {
             bail!(
                 "duplicate symbol: {} defined in both {} and {}",
-                bald_args_diagnostics::symbol_name(name, options.demangle),
+                bald_args_diagnostics::symbol_name(name, options.demangle, options.lld),
                 losing_unique.unwrap_or(previous.file),
                 current.file
             );

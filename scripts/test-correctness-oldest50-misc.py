@@ -87,6 +87,20 @@ class Miscellaneous(Audit):
                 if not reference:
                     self.compare('wasm-ld', [obj], flags)
 
+    def test_f1066_wasm_undefined_diagnostics_use_llvm_names(self):
+        for name, readable in [('_ZTVN4llvm4PassE', 'vtable for llvm::Pass'),
+                               ('_ZN4llvm15AnalysisManagerINS_6ModuleEJEE3fooEv',
+                                'llvm::AnalysisManager<llvm::Module>::foo()')]:
+            obj = self.wasm_object('names', 'extern int value __asm__("' + name + '"); '
+                                    'int _start(void){return value;}')
+            for demangle in [True, False]:
+                flags = ['--no-entry', '--export=_start',
+                         '--demangle' if demangle else '--no-demangle']
+                for reference in [True, False]:
+                    result, _ = self.link('wasm-ld', [obj], flags, reference=reference)
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertIn((readable if demangle else name).encode(), result.stderr)
+
 
 if __name__ == '__main__':
     unittest.main()

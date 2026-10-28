@@ -830,7 +830,7 @@ fn resolve_mid_exclusions<'link, const EXCLUDE: bool>(
                         };
                         errors.push(format!(
                             "duplicate symbol: {}\n>>> defined in {}\n>>> defined in {}",
-                            bald_args_diagnostics::symbol_name(name, demangle),
+                            bald_args_diagnostics::symbol_name(name, demangle, lld_duplicates),
                             prev,
                             obj.name
                         ));

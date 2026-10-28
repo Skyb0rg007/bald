@@ -729,7 +729,7 @@ pub fn resolve_finish<'link>(
             &globals,
             &file_globals,
             &tls_candidates,
-            diagnostics.demangles(),
+            diagnostics,
             &mut errors,
         );
     }

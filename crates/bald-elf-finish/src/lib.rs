@@ -323,7 +323,7 @@ pub fn finish_link_expanded<'link>(
                 dsos: &dsos,
                 resolution: &resolution,
                 comdat_discarded,
-                demangle: diagnostics.demangles(),
+                diagnostics,
             },
         )?;
     }
