@@ -40,13 +40,16 @@ pub fn default_lto_wrapper() -> Option<PathBuf> {
 pub fn default_llvm_plugin<'a>(
     bitcode: impl Iterator<Item = &'a [u8]>,
     verbose: bool,
+    minimum: Option<u32>,
 ) -> anyhow::Result<Option<String>> {
     let found = installed_llvm_plugin();
     // Reading each file's producer is one block at its start.
-    let Some(producer) = bitcode.filter_map(bald_llvm_irsymtab::producer_major).max() else {
+    let producer = bitcode.filter_map(bald_llvm_irsymtab::producer_major).max();
+    let Some(required) = producer.into_iter().chain(minimum).max() else {
         return Ok(found);
     };
-    let mut selection = Selection::new(Some(producer));
+    let producer = producer.unwrap_or(required);
+    let mut selection = Selection::new(Some(required));
     let found_major = found
         .as_deref()
         .and_then(|path| bald_llvm_locate::major_of_file(Path::new(path)));
@@ -69,6 +72,13 @@ pub fn default_llvm_plugin<'a>(
         return Ok(Some(newer.path.display().to_string()));
     }
     let found = selection.found_description();
+    if minimum.is_some_and(|version| producer < version) {
+        anyhow::bail!(
+            "--lto requires LLVM {required} or newer's gold plugin, but {found}; \
+                       install llvm-{required}-linker-tools, put clang-{required} on PATH, \
+                       or pass -plugin <LLVMgold.so>"
+        );
+    }
     anyhow::bail!(
         "LLVM {producer} wrote this bitcode, which needs LLVMgold.so from LLVM {producer} or \
          newer, but {found}; install LLVM {producer}'s gold plugin (on Debian and Ubuntu, \

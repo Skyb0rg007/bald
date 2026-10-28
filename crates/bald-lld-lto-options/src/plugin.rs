@@ -12,7 +12,10 @@ use std::ffi::{c_char, c_uint, c_void};
 /// `LLVMGetVersion` must implement the LLVM C API's exact signature.
 pub unsafe fn prepare<'a>(handle: *mut c_void, options: &'a [String]) -> Result<Cow<'a, [String]>> {
     let selection = Selection::read(options)?;
-    if selection.sections != Some("labels") && selection.map.is_none() {
+    if selection.sections != Some("labels")
+        && selection.map.is_none()
+        && selection.unified.is_none()
+    {
         return Ok(Cow::Borrowed(options));
     }
     // SAFETY: the caller retains the dlopen handle through this function.
@@ -29,8 +32,13 @@ pub unsafe fn prepare<'a>(handle: *mut c_void, options: &'a [String]) -> Result<
     };
     let Some(major) = major else {
         bail!(
-            "basic-block address maps require an identifiable LLVM gold plugin through \
-             LLVMGetVersion or the LLVM 14/15 shared ABI; cannot safely choose this plugin's spelling"
+            "{} require an identifiable LLVM gold plugin through LLVMGetVersion or the LLVM 14/15 \
+             shared ABI; cannot safely choose this plugin's spelling",
+            if selection.unified.is_some() {
+                "unified LTO modes"
+            } else {
+                "basic-block address maps"
+            }
         );
     };
     selection.adapt(options, major)
@@ -66,6 +74,7 @@ unsafe fn legacy_major(handle: *mut c_void) -> Option<c_uint> {
 struct Selection<'a> {
     sections: Option<&'a str>,
     map: Option<bool>,
+    unified: Option<&'a str>,
 }
 
 fn backend_name(option: &str) -> &str {
@@ -80,6 +89,10 @@ impl<'a> Selection<'a> {
         let mut selection = Self::default();
         let mut options = options.iter();
         while let Some(option) = options.next() {
+            if let Some(mode) = option.strip_prefix("bald-unified-lto=") {
+                selection.unified = Some(mode);
+                continue;
+            }
             let option = backend_name(option);
             if let Some(value) = option.strip_prefix("basic-block-sections=") {
                 selection.sections = Some(value);
@@ -99,6 +112,12 @@ impl<'a> Selection<'a> {
     }
 
     fn adapt(&self, options: &'a [String], major: c_uint) -> Result<Cow<'a, [String]>> {
+        if self.unified.is_some() && major < 20 {
+            bail!(
+                "--lto requires LLVM 20 or newer's gold plugin; selected LLVM {major}: \
+                   install a newer plugin or pass -plugin <LLVMgold.so>"
+            );
+        }
         if major <= 19 && self.map.is_none() {
             return Ok(Cow::Borrowed(options));
         }
@@ -115,6 +134,12 @@ impl<'a> Selection<'a> {
         let mut options = options.iter();
         while let Some(option) = options.next() {
             let name = backend_name(option);
+            if self.unified.is_some()
+                && (option.starts_with("bald-unified-lto=")
+                    || matches!(option.as_str(), "unifiedlto" | "thinlto"))
+            {
+                continue;
+            }
             if name == "basic-block-sections" {
                 options.next();
             } else if name != "basic-block-address-map"
@@ -134,6 +159,12 @@ impl<'a> Selection<'a> {
                 adapted.push("-basic-block-address-map".into());
             }
         }
+        if let Some(mode) = self.unified {
+            adapted.push("unifiedlto".into());
+            if mode == "thin" {
+                adapted.push("thinlto".into());
+            }
+        }
         Ok(Cow::Owned(adapted))
     }
 }
@@ -150,6 +181,35 @@ mod tests {
             .adapt(&options, major)
             .unwrap()
             .into_owned()
+    }
+
+    #[test]
+    fn unified_mode_uses_final_choice_and_preserves_other_options() {
+        assert_eq!(
+            map(
+                20,
+                &["jobs=2", "bald-unified-lto=full", "bald-unified-lto=thin"]
+            ),
+            ["jobs=2", "unifiedlto", "thinlto"]
+        );
+        assert_eq!(
+            map(23, &["bald-unified-lto=thin", "bald-unified-lto=full"]),
+            ["unifiedlto"]
+        );
+        assert_eq!(
+            map(
+                23,
+                &["bald-unified-lto=full", "-basic-block-sections=labels"]
+            ),
+            ["-basic-block-address-map", "unifiedlto"]
+        );
+        let options = ["bald-unified-lto=full".into()];
+        assert!(
+            Selection::read(&options)
+                .unwrap()
+                .adapt(&options, 19)
+                .is_err()
+        );
     }
 
     #[test]
