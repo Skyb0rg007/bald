@@ -9,6 +9,9 @@ edition.workspace = true
 rust-version.workspace = true
 
 [dependencies]
+bald-script-name = { path = "../bald-script-name" }
+anyhow.workspace = true
+bald-resolve-types = { path = "../bald-resolve-types" }
 bald-args-elf = { path = "../bald-args-elf" }
 bald-elf-types = { path = "../bald-elf-types" }
 bald-symbol-pattern = { path = "../bald-symbol-pattern" }

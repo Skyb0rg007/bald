@@ -310,6 +310,7 @@ pub fn finish_link_expanded<'link>(
             gc_work,
         },
     )?;
+    bald_elf_partial_policy::validate_gc_roots(args, &resolution, &undefined)?;
     if let Some(comdat_discarded) = &comdat_discarded {
         bald_elf_reports::dependencies::print_dependencies(
             bald_elf_reports::dependencies::DependencyInputs {

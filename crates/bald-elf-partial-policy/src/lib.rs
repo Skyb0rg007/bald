@@ -28,3 +28,34 @@ pub fn compression(
         }
     }
 }
+
+/// GNU partial collection requires a root that actually names a definition.
+pub fn validate_gc_roots(
+    args: &bald_args_elf::LinkArgs<'_, '_>,
+    resolution: &bald_resolve_types::Resolution<'_>,
+    undefined: &[bald_script_name::Name],
+) -> anyhow::Result<()> {
+    if args.elf.output_kind.is_relocatable()
+        && args.elf.layout.gc_sections
+        && !args.elf.linking.ld_lld
+        && !args.elf.linking.gc_keep_exported
+    {
+        let defined = |name: &[u8]| {
+            resolution.lookup(name).is_some_and(|global| {
+                matches!(
+                    global.def,
+                    bald_resolve_types::Definition::Section(_)
+                        | bald_resolve_types::Definition::Common { .. }
+                        | bald_resolve_types::Definition::Absolute { .. }
+                        | bald_resolve_types::Definition::LinkerDefined
+                )
+            })
+        };
+        let entry_root = (args.common.entry_explicit || args.common.entry_from_script)
+            && defined(args.common.entry_name());
+        if !entry_root && !undefined.iter().any(|name| defined(name.as_bytes())) {
+            anyhow::bail!("--gc-sections requires a defined symbol root specified by -e or -u");
+        }
+    }
+    Ok(())
+}

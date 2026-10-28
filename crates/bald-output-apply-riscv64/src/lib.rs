@@ -1,7 +1,6 @@
 //! RISC-V relocation application, for both widths: RV32 differs only in the
 //! load an initial-exec rewrite uses (`lw` for `ld`), since its scan never
 //! lets a 64-bit field through.
-//!
 //! The distinctive riscv wrinkle is the split PC-relative addressing pair:
 //! `auipc` carries an `R_RISCV_PCREL_HI20` against the real target, and the
 //! following `addi`/load/store carries an `R_RISCV_PCREL_LO12_I/S` whose
@@ -44,10 +43,9 @@ use bald_elf_types::{
 };
 use bald_input_types::{InputSymbolId, ObjectFile, SymbolId, SymbolValue};
 
-use bald_resolve_types::Resolution;
-
 use bald_output_apply_routing::tls;
 use bald_output_apply_types::{Job, RelocationLayout};
+use bald_resolve_types::Resolution;
 
 // Most function sections contain one PC-relative pair. Keep that index inline;
 // larger sections allocate their complete index once, without repeated growth.
@@ -790,7 +788,11 @@ pub fn apply_section<'link, const BE: bool>(
             // difference they cannot hold, or a negative one, is refused (GNU ld).
             R_RISCV_SET_ULEB128 | R_RISCV_SUB_ULEB128 => {
                 let (cur, len) = read_uleb128(dst, off)?;
-                let v = sa(rela.sym(), rela.r_addend)? as u64;
+                let v = if unallocated && rela.sym() == 0 {
+                    0
+                } else {
+                    sa(rela.sym(), rela.r_addend)? as u64
+                };
                 let out = if rtype == R_RISCV_SET_ULEB128 {
                     uleb_set = (off, v);
                     v

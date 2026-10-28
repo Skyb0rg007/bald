@@ -427,7 +427,8 @@ impl DependentLibraries {
         mut source: Option<&[RawInput<'link>]>,
     ) -> Result<usize> {
         let original_len = raw.len();
-        if !args.elf.linking.dependent_libraries
+        if args.elf.output_kind.is_relocatable()
+            || !args.elf.linking.dependent_libraries
             || !(input_context.storage().has_dependent_libraries()
                 || source.unwrap_or(raw).iter().any(|unit| match unit {
                     RawInput::Object(object) => object.has_deplibs,

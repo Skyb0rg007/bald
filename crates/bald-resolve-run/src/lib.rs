@@ -454,7 +454,9 @@ fn classify_undefined<'link>(
             global.def = Definition::LinkerDefined;
         } else if start_stop_target(global.name).is_some_and(&mut have_section) {
             global.def = Definition::LinkerDefined;
-            global.visibility = marker_visibility(global.visibility);
+            if !inputs.relocatable {
+                global.visibility = marker_visibility(global.visibility);
+            }
             start_stop_defined.push(index);
         } else if inputs.symbols.start_stop_all
             && let Some(suffix) = start_stop_suffix(global.name)
@@ -465,7 +467,9 @@ fn classify_undefined<'link>(
         {
             // Diagnose collected markers too; only identifier sections are GC roots.
             global.def = Definition::LinkerDefined;
-            global.visibility = marker_visibility(global.visibility);
+            if !inputs.relocatable {
+                global.visibility = marker_visibility(global.visibility);
+            }
             start_stop_defined.push(index);
             if section != suffix {
                 start_stop_renamed.push((suffix, section));

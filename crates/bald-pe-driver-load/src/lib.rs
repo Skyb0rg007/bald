@@ -1,15 +1,14 @@
 use bald_pe_driver_directives as directives;
 use bald_pe_driver_extract::{auto_import, stdcall};
 use bald_pe_driver_lto::lto;
+use bald_pe_driver_paths::entry::mangled_entry;
 use bald_pe_driver_types::LinkRequest;
 
 use anyhow::{Context, Result, bail};
 use bald_args_common::InputKind;
 use bald_coff as coff;
 use bald_coff_archive as coff_archive;
-use bald_coff_types::{
-    IMAGE_FILE_MACHINE_AMD64, IMAGE_FILE_MACHINE_UNKNOWN, IMAGE_SYM_CLASS_EXTERNAL,
-};
+use bald_coff_types::{IMAGE_FILE_MACHINE_AMD64, IMAGE_FILE_MACHINE_UNKNOWN};
 use bald_input_format::is_module_definition_input;
 use bald_input_load::{InputContext, mmap_input};
 use bald_input_storage::CompactArena;
@@ -682,7 +681,7 @@ pub fn load<'link>(
         // lld-link's /entry:name, with no `_name`, may be a decorated one.
         if pe_args.lld_link
             && !pe_args.no_entry
-            && !defaulted_entry
+            && (!defaulted_entry || dll)
             && let Some(mangled) = mangled_entry(&entry, i386, &extraction_cache)
         {
             entry = mangled;
@@ -724,6 +723,11 @@ pub fn load<'link>(
                 format!("_{startup}")
             } else {
                 startup.to_owned()
+            };
+            let startup = if pe_args.lld_link {
+                mangled_entry(&startup, i386, &extraction_cache).unwrap_or(startup)
+            } else {
+                startup
             };
             if entry != startup {
                 entry = startup;
@@ -812,7 +816,11 @@ pub fn load<'link>(
                         datas[slot] = object;
                     } else {
                         generated_slots.push(datas.len());
-                        paths.push(format!("<lto:{i}>").into());
+                        paths.push(if i == 0 {
+                            format!("{}.lto.obj", output.display()).into()
+                        } else {
+                            format!("{}.lto.{i}.obj", output.display()).into()
+                        });
                         datas.push(object);
                     }
                 }
@@ -868,6 +876,10 @@ pub fn load<'link>(
         None
     };
     drop(extraction_cache);
+    let objects: Vec<_> = objects
+        .into_iter()
+        .filter(|object| !lto.is_summary(object.data))
+        .collect();
     let lto_emitted = lto.take_emitted();
     let mut comdats = lto.take_comdats();
     // The final selection sees these as decided: warn of them as it would.
@@ -931,36 +943,6 @@ pub fn load<'link>(
         },
         compact_arena,
     ))
-}
-/// lld-link's findMangle() of an undefined entry, among the symbols defined
-/// eagerly or by a library's index: on i386 the first stdcall, fastcall,
-/// vectorcall or C++ function of its name, elsewhere the C++ one.
-fn mangled_entry(
-    entry: &str,
-    i386: bool,
-    cache: &bald_pe_extract_types::ExtractionCache<'_>,
-) -> Option<String> {
-    let eager = cache.object_slots.iter().flat_map(|&slot| {
-        let object = &cache.objects[&(slot, u64::MAX)];
-        object
-            .symbols
-            .iter()
-            .filter(|symbol| {
-                symbol.storage_class == IMAGE_SYM_CLASS_EXTERNAL && symbol.section_number > 0
-            })
-            .map(|symbol| object.symbol_name(symbol))
-    });
-    let indexed = cache
-        .names
-        .iter()
-        .filter(|&(id, _)| cache.definers.get(id).is_some_and(Option::is_some))
-        .map(|(_, name)| name);
-    let names: Vec<&[u8]> = eager.chain(indexed).collect();
-    if names.contains(&entry.as_bytes()) {
-        return None;
-    }
-    bald_pe_write_types::find_mangle(entry, i386, false, names)
-        .map(|name| String::from_utf8_lossy(name).into_owned())
 }
 /// lld-link's subsystem for an image without /SUBSYSTEM: a DLL is a GUI
 /// image; otherwise `main` or `wmain` makes a console one, `WinMain` or

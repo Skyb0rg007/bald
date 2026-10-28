@@ -753,7 +753,29 @@ pub fn plan<'link>(
                     bail!("{}: relocation references bad symbol index {si}", obj.name);
                 };
                 // `None` neutralizes a reference to discarded code.
-                let target = if si == 0 {
+                let discarded_local = si != 0
+                    && si < obj.first_global
+                    && obj
+                        .sym_real_section(si)
+                        .is_some_and(|section| placements[fi][section.index()].out_sec == DROPPED);
+                let discarded_alloc =
+                    !options.lld && discarded_local && input_section.sh_flags & SHF_ALLOC != 0;
+                if discarded_alloc
+                    && !matches!(
+                        obj.section_name(input_section),
+                        b".eh_frame" | b".gcc_except_table"
+                    )
+                {
+                    bail!(
+                        "{}: symbol `{}` referenced in section `{}` is defined in a discarded section",
+                        obj.name,
+                        String::from_utf8_lossy(obj.sym_name(sym)),
+                        String::from_utf8_lossy(obj.section_name(input_section))
+                    );
+                }
+                let target = if discarded_alloc {
+                    None
+                } else if si == 0 {
                     Some((0, 0))
                 } else if si < obj.first_global {
                     if sym.sym_type() == STT_SECTION {

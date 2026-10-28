@@ -142,12 +142,15 @@ fn literal_name_map<S: AsRef<str>>(
 }
 
 fn module_name(opts: &crate::Options) -> &str {
-    opts.soname.as_deref().unwrap_or_else(|| {
-        opts.output
-            .file_name()
-            .and_then(|s| s.to_str())
-            .unwrap_or("")
-    })
+    opts.soname
+        .as_deref()
+        .filter(|name| !name.is_empty())
+        .unwrap_or_else(|| {
+            opts.output
+                .file_name()
+                .and_then(|s| s.to_str())
+                .unwrap_or("")
+        })
 }
 
 pub fn names<S: AsRef<str> + Sync>(

@@ -211,13 +211,8 @@ pub fn section_at_rva(
         .map(|(index, _)| bald_pe_write_types::OutputSectionId::from_usize_unchecked(index))
 }
 
-/// Bounds-check a relocation field before any arm reads or writes it.
-///
-/// `field` is derived from the relocation's VirtualAddress, which a malformed
-/// object controls, so it can point anywhere — including past the image. The
-/// check is by WIDTH rather than a single worst-case guard at the top: an
-/// image whose last 4 bytes hold a legitimate 4-byte relocation must still
-/// link, so demanding 8 bytes everywhere would reject valid input.
+/// Check the actual field width so valid narrow fields at the image end fit.
+/// The relocation offset is untrusted and may point past the image.
 fn output_field<const N: usize>(file: &mut [u8], offset: usize) -> Result<Field<'_, N>> {
     let file_len = file.len();
     Field::at(file, offset).with_context(|| {
@@ -315,8 +310,13 @@ fn apply_shared(
             let value = i128::from(output.read_signed_le())
                 + i128::from(target_rva)
                 + i128::from(image_base);
-            write_checked_u32(output, value, format_args!("{machine} ADDR32"))?;
-            base_relocs.push((site_rva, IMAGE_REL_BASED_HIGHLOW));
+            // LLD applies ADDR32 modulo 2^32, including the image base.
+            // GNU overflow diagnostics are checked by bald_pe_gnu_reach.
+            let mut output = output;
+            output.write_le(value as u32);
+            if !arm64 {
+                base_relocs.push((site_rva, IMAGE_REL_BASED_HIGHLOW));
+            }
         }
         SharedForm::Addr64 => {
             let mut output = output_field::<8>(file, field)?;

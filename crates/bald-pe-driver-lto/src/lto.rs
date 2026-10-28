@@ -57,6 +57,9 @@ struct Wrap {
     no_inline: Vec<String>,
 }
 impl<'ctx, 'link> Lto<'ctx, 'link> {
+    pub fn is_summary(&self, data: &[u8]) -> bool {
+        self.summaries.contains_key(&(data.as_ptr() as usize))
+    }
     pub fn take_comdats(&mut self) -> crate::comdat::Selection {
         std::mem::take(&mut self.comdats)
     }

@@ -1864,8 +1864,11 @@ dependencies = [
 name = "bald-elf-partial-policy"
 version = "1.0.0"
 dependencies = [
+ "anyhow",
  "bald-args-elf",
  "bald-elf-types",
+ "bald-resolve-types",
+ "bald-script-name",
  "bald-symbol-pattern",
 ]
 
@@ -9493,6 +9496,7 @@ dependencies = [
  "bald-input-storage",
  "bald-llvm-lto",
  "bald-pe-extract-types",
+ "bald-pe-write-types",
  "bald-rayon",
  "bald-symbol-pattern",
  "bald-test-support-codecs",
