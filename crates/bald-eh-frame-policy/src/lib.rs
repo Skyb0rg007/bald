@@ -173,6 +173,20 @@ impl HeaderPlanBuilder {
         }
     }
 
+    /// Retain the raw upper-bound count and defer uncertain coordinates to the
+    /// actual relocated writer. Layout settlement will refine the table size.
+    pub fn finish(self) -> HeaderPlan {
+        if self.omitted {
+            return self.omit();
+        }
+        HeaderPlan {
+            table: Table::All,
+            count: self.count,
+            spans: self.spans,
+            exact: self.exact || self.unordered,
+        }
+    }
+
     /// Replay is requested only when coordinates were repeated or reordered.
     pub fn finish_with(
         self,
@@ -528,6 +542,36 @@ mod tests {
         assert!(plan.table == Table::All);
         assert_eq!(plan.count, 3);
         assert_eq!((plan.spans[1].low, plan.spans[1].high), (4, 9));
+    }
+
+    #[test]
+    fn conservative_finish_defers_duplicates_and_keeps_raw_count() {
+        let mut plan = HeaderPlanBuilder::new();
+        for offset in [9, 4, 9] {
+            plan.push_known(0, offset, false);
+        }
+        let plan = plan.finish();
+        assert!(plan.table == Table::All);
+        assert_eq!(plan.count, 3);
+        assert!(plan.exact);
+        let mut plan = HeaderPlanBuilder::new();
+        plan.push_unknown();
+        plan.push_omit();
+        let plan = plan.finish();
+        assert!(plan.table == Table::Omit);
+        assert_eq!(plan.count, 0);
+    }
+
+    #[test]
+    fn conservative_finish_preserves_trusted_monotonic_spans() {
+        let mut plan = HeaderPlanBuilder::new();
+        plan.push_known(1, 2, false);
+        plan.push_known(1, 8, false);
+        let plan = plan.finish();
+        assert!(plan.table == Table::All);
+        assert_eq!(plan.count, 2);
+        assert!(!plan.exact);
+        assert_eq!((plan.spans[1].low, plan.spans[1].high), (2, 8));
     }
 
     #[test]
