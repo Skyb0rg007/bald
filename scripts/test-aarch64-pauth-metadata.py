@@ -167,13 +167,13 @@ def output_attributes(path, big, required=False):
 
 
 class Runner:
-    def __init__(self, name, binary, folder, report, big):
+    def __init__(self, name, binary, folder, report, big, flavor="lld"):
         self.name, self.folder, self.report, self.big = name, folder, report, big
         folder.mkdir(parents=True, exist_ok=True)
         self.reference = name == 'reference'
         self.binary = binary
         if not self.reference:
-            self.binary = folder / 'ld.lld'
+            self.binary = folder / ('ld' if flavor == 'gnu' else 'ld.lld')
             if self.binary.is_symlink():
                 self.binary.unlink()
             self.binary.symlink_to(binary.resolve())
@@ -325,6 +325,64 @@ def required_attribute_cases(runner, obj):
     runner.link('partial_invalid_final', [partial], expected=(0, 0), require_attributes=True)
 
 
+def donor_cases(runner, obj, gnu=False):
+    # GNU consumes donor metadata; LLD treats every donor as unmarked, even
+    # when ignored sections have incompatible or malformed PAuth identities.
+    if gnu:
+        for name in ['note_small', 'attrs_small', 'both_small']:
+            runner.link('gnu_donor_' + name, [obj['plain_before']],
+                        flags=['--just-symbols=' + str(obj[name])], expected=SMALL)
+        for name in ['schema_bad', 'attrs_wide_b', 'both_bad']:
+            runner.link('gnu_donor_conflict_' + name, [obj['note_small']],
+                        flags=['--just-symbols=' + str(obj[name])], success=False,
+                        fragments=['AArch64 PAuth'])
+        runner.link('gnu_donor_full_width', [obj['plain_before']],
+                    flags=['--just-symbols=' + str(obj['attrs_wide'])], expected=WIDE)
+        runner.link('gnu_donor_invalid_normalized', [obj['invalid_note']],
+                    flags=['--just-symbols=' + str(obj['invalid_attrs'])], expected=(0, 0))
+        return
+    for name in ['schema_bad', 'attrs_wide_b', 'plain_after', 'double', 'required_vendor']:
+        flags = ['--just-symbols=' + str(obj[name])]
+        runner.link('lld_donor_ignored_' + name, [obj['note_small']], flags=flags, expected=SMALL)
+        runner.link('lld_donor_missing_' + name, [obj['note_small']],
+                    flags=[*flags, '-z', 'pauth-report=error'], success=False,
+                    fragments=['pauth-report:', obj[name].name])
+    runner.link('lld_only_donor_marked_no_core', [obj['plain_before']],
+                flags=['--just-symbols=' + str(obj['note_small']), '-z', 'pauth-report=error'])
+
+
+def dso_cases(runner, obj):
+    providers = []
+    for name, expected in [('schema_bad', (1, 8)), ('plain_after', None)]:
+        provider, _ = runner.link('dso_provider_' + name, [obj[name]], expected=expected)
+        providers.append(provider)
+        for main in ['note_small', 'plain_before']:
+            runner.link('dso_independent_' + name + '_' + main, [obj[main], provider],
+                        flags=['-z', 'pauth-report=error'], expected=SMALL if main == 'note_small' else None)
+    original = providers[0].read_bytes()
+    endian = '>' if runner.big else '<'
+    phoff = struct.unpack_from(endian + 'Q', original, 32)[0]
+    phsize, phnum = struct.unpack_from(endian + 'HH', original, 54)
+    header = next(phoff + i * phsize for i in range(phnum)
+                  if struct.unpack_from(endian + 'I', original, phoff + i * phsize)[0] == 0x6474e553)
+    for case, payload in [('short', note_bytes(SMALL, endian, malformed='short')),
+                           ('duplicate', note_bytes(SMALL, endian, duplicate=True))]:
+        # The loader note deliberately lives outside all sections. A section
+        # note parser alone would incorrectly accept the original valid note.
+        data = bytearray(original)
+        data.extend(bytes((-len(data)) % 8))
+        offset = len(data)
+        data.extend(payload)
+        struct.pack_into(endian + 'Q', data, header + 8, offset)
+        struct.pack_into(endian + 'QQQ', data, header + 32, len(payload), len(payload), 8)
+        corrupt = runner.folder / ('loader_' + case + '.so')
+        corrupt.write_bytes(data)
+        for needed in [False, True]:
+            runner.link('dso_loader_' + case + ('_unused' if needed else '_needed'),
+                        [obj['plain_before'], *(['--as-needed'] if needed else []), corrupt],
+                        success=False, fragments=['PAUTH'])
+
+
 def partial_replay(runner, obj):
     if runner.reference:
         partial, _ = runner.link('partial_note_wide', [obj['note_wide']], partial=True, expected=WIDE)
@@ -389,7 +447,12 @@ def main():
             abi_exceptions(runner, obj)
             required_attribute_cases(runner, obj)
             partial_replay(runner, obj)
+            donor_cases(runner, obj)
+            dso_cases(runner, obj)
             print(name + (' BE' if big else ' LE') + ': metadata/frontend cases PASS', flush=True)
+        for name, binary in binaries.items():
+            runner = Runner(name + '-gnu', binary, args.work / (name + '-gnu') / ('be' if big else 'le'), report, big, flavor='gnu')
+            donor_cases(runner, obj, gnu=True)
     x86 = object_file(args.work, 'x86', False, x86=True)
     for name, binary in [('reference', reference), *binaries.items()]:
         runner = Runner(name, binary, args.work / name / 'x86', report, False)

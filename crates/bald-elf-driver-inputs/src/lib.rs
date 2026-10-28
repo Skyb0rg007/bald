@@ -669,6 +669,76 @@ mod just_symbols_tests {
     }
 
     #[test]
+    fn staged_big_endian_donors_preserve_their_source_target() {
+        use bald_input_cache_state::CacheHandles;
+        use bald_input_load::{InputContext, mmap_input};
+        use bald_input_storage::LinkStorage;
+        let mut data = symbols_elf();
+        data[5] = 2;
+        data[16..18].copy_from_slice(&1u16.to_le_bytes());
+        data[18..20].copy_from_slice(&183u16.to_le_bytes());
+        data[20..24].copy_from_slice(&1u32.to_le_bytes());
+        data[52..54].copy_from_slice(&64u16.to_le_bytes());
+        for (at, width) in [
+            (16, 2),
+            (18, 2),
+            (20, 4),
+            (40, 8),
+            (52, 2),
+            (58, 2),
+            (60, 2),
+        ] {
+            data[at..at + width].reverse();
+        }
+        for index in 0..3 {
+            for (field, width) in [
+                (0, 4),
+                (4, 4),
+                (8, 8),
+                (16, 8),
+                (24, 8),
+                (32, 8),
+                (40, 4),
+                (44, 4),
+                (48, 8),
+                (56, 8),
+            ] {
+                let at = 64 + index * 64 + field;
+                data[at..at + width].reverse();
+            }
+        }
+        for index in 0..2 {
+            for (field, width) in [(0, 4), (6, 2), (8, 8), (16, 8)] {
+                let at = 264 + index * 24 + field;
+                data[at..at + width].reverse();
+            }
+        }
+        let path = std::env::temp_dir().join(format!("bald-be-donor-{}.o", std::process::id()));
+        std::fs::write(&path, data).unwrap();
+        let storage = LinkStorage::new();
+        let context = InputContext::new(
+            &storage,
+            CacheHandles::new(None).recorder(),
+            false,
+            false,
+            None,
+        );
+        // The small-input reader transcodes before donor construction sees it.
+        let staged = mmap_input(&context, &path).unwrap();
+        assert_eq!(staged[5], 1);
+        assert_eq!(staged[bald_elf_types::EI_TRANSCODED_MSB], 2);
+        let file = super::donors::object(&context, path.to_str().unwrap(), true, None)
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            (file.e_machine, file.elf32, file.big_endian),
+            (183, false, true)
+        );
+        assert_eq!(file.gsym_meta_all().len(), 1);
+        std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
     fn preserves_non_utf8_symbol_names() {
         assert_eq!(
             parse_just_symbols("symbols", &symbols_elf(), false).unwrap(),

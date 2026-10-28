@@ -266,6 +266,13 @@ class AuthenticatedData(Audit):
                     raw=image['data'][ph[2]+offset:ph[2]+offset+count]+bytes(8-count)
                     return struct.unpack(image['endian']+'Q',raw)[0]
             raise AssertionError('pointer absent from LOAD memory')
+        def got_place(image):
+            header,code=image['sections']['.text']
+            # AArch64 instructions retain little-endian encoding in BE ELF.
+            page,load=struct.unpack_from('<II',code)
+            delta=((page>>29)&3)|(((page>>5)&0x7ffff)<<2)
+            if delta&(1<<20): delta-=1<<21
+            return (header[3]&~4095)+(delta<<12)+(((load>>10)&0xfff)*8)
         for big in [False,True]:
             obj=self.auth_object('noload','.type target,@function\ntarget: ret\n',big=big,
                                  leading='.p2align 3\n',auth_got=True,
@@ -283,10 +290,10 @@ class AuthenticatedData(Audit):
                     self.assertEqual(result.returncode,0,(big,data_noload,got_noload,flavor,result.stderr))
                     output=elf(path)
                     data_address=output['sections']['.data'][0][3]
-                    got_address=output['sections']['.got'][0][3]
+                    got_address=got_place(output)
                     noload={address for address,unbacked in [(data_address,data_noload),(got_address,got_noload)] if unbacked}
                     relas=self.records(output)
-                    self.assertEqual({r[0] for r in relas},noload)
+                    self.assertEqual({r[0] for r in relas},noload,(big,data_noload,got_noload,flavor,relas,got_address,data_address))
                     self.assertTrue(all(r[1]==AUTH_RELATIVE for r in relas))
                     packed=set()
                     section=output['sections'].get('.relr.auth.dyn')
@@ -311,7 +318,7 @@ class AuthenticatedData(Audit):
                 reference=self.linked([obj],['-pie','-T',script],reference=True)
                 for name,unbacked in [('.data',data_noload),('.got',got_noload)]:
                     if unbacked:
-                        self.assertEqual(memory_word(reference,reference['sections'][name][0][3]),0)
+                        self.assertEqual(memory_word(reference,got_place(reference) if name=='.got' else reference['sections'][name][0][3]),0)
 
     def test_emit_relocs_keeps_authentication_type_addend_and_schema(self):
         obj=self.auth_object('emit')
