@@ -25,6 +25,15 @@ use bald_output_apply_util::field_fits;
 use bald_resolve_types::Resolution;
 #[cold]
 #[inline(never)]
+fn range_error(input: ApplyInput<'_, '_>, what: &str) -> Result<()> {
+    bald_elf_error_policy::report(
+        input.layout.report_errors,
+        input.layout.lld,
+        reloc_err(input.obj, input.rtype, input.sym_idx, what),
+    )
+}
+#[cold]
+#[inline(never)]
 fn reloc_err(obj: &ObjectFile, rtype: u32, sym_idx: usize, what: &str) -> anyhow::Error {
     anyhow::anyhow!(
         "{}: relocation {} against `{}` {}",
@@ -98,8 +107,6 @@ pub struct ApplyInput<'a, 'link> {
 }
 #[inline(always)]
 pub fn apply(dst: &mut [u8], input: ApplyInput<'_, '_>) -> Result<bool> {
-    // Every x86-64 arm writes at most 8 bytes. Only tail relocations need the
-    // precise width lookup, keeping that table load off the hot path.
     if !field_fits(dst, input.off, input.rtype) {
         return Err(reloc_err(
             input.obj,

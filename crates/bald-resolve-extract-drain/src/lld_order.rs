@@ -121,8 +121,16 @@ where
             on_extract,
             None,
         )?;
-        if extracted.is_none() {
+        let Some(extracted) = extracted else {
             continue;
+        };
+        let at = if now < live.len() {
+            lazy.order().archive_start(now)
+        } else {
+            now
+        };
+        if at > lazy.order().archive_start(extracted) {
+            chosen.load_at.push((extracted, at));
         }
         // The member's references, in symbol order, come first.
         let first = stack.len();

@@ -65,6 +65,7 @@ pub fn streaming_write_workers(
 
 /// Inputs for materializing a completed ELF layout.
 pub struct WriteRequest<'a, 'link> {
+    pub report_errors: Option<(&'a bald_args_diagnostics::Diagnostics, bool)>,
     pub storage: &'link LinkStorage,
     pub output_transaction: &'a OutputTransaction,
     pub cache: cache::CacheRecorder<'link>,
@@ -99,6 +100,7 @@ pub struct WriteRequest<'a, 'link> {
 }
 
 struct ParallelWriteInputs<'a, 'link> {
+    report_errors: Option<(&'a bald_args_diagnostics::Diagnostics, bool)>,
     reuse: Option<&'a bald_elf_reuse::Reuse>,
     cache: cache::CacheRecorder<'link>,
     files: &'a [FileRef<'link>],
@@ -157,6 +159,7 @@ fn write_parallel(request: ParallelWriteRequest<'_, '_>) -> Result<ParallelWrite
         out,
         inputs:
             ParallelWriteInputs {
+                report_errors,
                 reuse,
                 cache,
                 files,
@@ -279,7 +282,8 @@ fn write_parallel(request: ParallelWriteRequest<'_, '_>) -> Result<ParallelWrite
                             layout,
                             files,
                             apply_dynamic_relocs,
-                        ),
+                        )
+                        .with_error_reports(report_errors),
                     },
                     plan: bald_output_content::CopyPlan {
                         jobs: content_plan.jobs,
@@ -568,6 +572,7 @@ fn write_inner(
     reuse: Option<&bald_elf_reuse::Reuse>,
 ) -> Result<Option<bald_output_unmap::PendingUnmap>> {
     let WriteRequest {
+        report_errors,
         output_transaction,
         storage,
         cache,
@@ -730,7 +735,7 @@ fn write_inner(
         shoff + shnum * shdr_size(layout.target.arch)
     };
     let compare_reused = bald_output_compare_policy::enabled(total_size as usize, reused);
-    bald_output_content::prepare_input_hashes(
+    bald_output_content_tables::input_hash::prepare(
         cache,
         files,
         &jobs,
@@ -797,6 +802,7 @@ fn write_inner(
     } = write_parallel(ParallelWriteRequest {
         out,
         inputs: ParallelWriteInputs {
+            report_errors,
             reuse,
             cache,
             files,

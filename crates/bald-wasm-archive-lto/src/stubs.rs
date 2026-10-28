@@ -7,6 +7,7 @@ use hashbrown::{HashMap, HashSet};
 #[allow(clippy::too_many_arguments)]
 pub fn activate(
     stubs: &mut HashMap<String, Vec<String>>,
+    wrapped: &[String],
     weak: &HashSet<usize>,
     roots: &mut Vec<String>,
     names: &mut Names<'_>,
@@ -23,7 +24,12 @@ pub fn activate(
             .iter()
             .chain(weak.iter().filter(|&&id| !native.is_defined(id)))
         {
-            if let Some(pending) = stubs.get_mut(names.get(id)) {
+            let name = names.get(id);
+            let name = name
+                .strip_prefix("__real_")
+                .filter(|name| wrapped.iter().any(|wrapped| wrapped == name))
+                .unwrap_or(name);
+            if let Some(pending) = stubs.get_mut(name) {
                 dependencies.append(pending);
             }
         }

@@ -66,7 +66,6 @@ pub fn apply_dynamic_relocs(args: &LinkArgs<'_, '_>, arch: Arch) -> bool {
             Arch::Riscv64 | Arch::Riscv64Be | Arch::Sparc64
         ))
 }
-
 /// PT_INTERP: an explicit path, no path after `--no-dynamic-linker`, or the
 /// target's glibc loader inferred as GCC does, rather than GNU ld's defaults.
 fn dynamic_linker<'a>(args: &'a LinkArgs<'_, '_>, arch: Arch, e_flags: u32) -> &'a str {
@@ -532,6 +531,7 @@ pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
         )
     });
     let image = ImageOptions {
+        noinhibit_exec: args.elf.linking.noinhibit_exec,
         entry: args.common.entry_name(),
         thumb_entry: args.common.thumb_entry,
         // GNU warns only for requested entries: -e in shared links, or the

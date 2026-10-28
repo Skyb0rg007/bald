@@ -146,7 +146,7 @@ pub fn image(input: Image<'_, '_>) -> Result<Linked> {
         )
         .collect();
     let call_imports = if opts.shared {
-        bald_wasm_import_names::weak_call_indices(objects, &symbols, &imports)
+        bald_wasm_import_names::weak_call_indices(opts, objects, &symbols, &imports)
     } else {
         hashbrown::HashMap::new()
     };
@@ -905,6 +905,7 @@ pub fn image(input: Image<'_, '_>) -> Result<Linked> {
         synthetic_global_ids,
         timer,
         tls_id,
+        tls_base,
         values,
         weak_functions,
         weak_start,

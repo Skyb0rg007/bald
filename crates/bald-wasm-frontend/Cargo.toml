@@ -12,6 +12,7 @@ rust-version.workspace = true
 fuzzing = []
 
 [dependencies]
+bald-cache-path-policy = { path = "../bald-cache-path-policy" }
 bald-subprocess = { path = "../bald-subprocess" }
 bald-error = { path = "../bald-error" }
 bald-wasm-incr-state = { path = "../bald-wasm-incr-state" }

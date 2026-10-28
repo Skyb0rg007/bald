@@ -46,38 +46,6 @@ pub fn link(
 
 use bald_native_types::help_for;
 
-/// An input named on the command line by path (not a `-l` search, which
-/// GNU ld exempts) that is the existing output file, which the link would
-/// overwrite.
-fn input_named_as_output(
-    parsed: &Args<'_>,
-    output: &bald_special_output::OutputFile,
-) -> Option<String> {
-    let root = parsed.common.chroot.as_deref();
-    let files = parsed
-        .common
-        .inputs
-        .iter()
-        .filter_map(|input| match &input.kind {
-            bald_args_common::InputKind::File(path) => Some(path.as_ref()),
-            bald_args_common::InputKind::NativeFile(_)
-            | bald_args_common::InputKind::ScriptFile(_)
-            | bald_args_common::InputKind::Lib(_)
-            | bald_args_common::InputKind::Framework(_) => None,
-        });
-    let resolve = |name| bald_chroot::resolve(root, std::path::Path::new(name));
-    // An input through a symbolic link of another name is caught as the ELF
-    // link opens it (`bald_input_load`), without a lookup of every input
-    // here; --just-symbols names few.
-    let mut files = files
-        .filter(|&name| output.is_named_like(&resolve(name)))
-        .chain(
-            (parsed.elf.linking.just_symbols.iter().map(String::as_str))
-                .filter(|&name| output.is(&resolve(name))),
-        );
-    files.next().map(str::to_owned)
-}
-
 fn run(
     argv: &[&str],
     invocation: Invocation,
@@ -187,7 +155,7 @@ fn run(
         .flatten();
     if let Some(input) = existing_output
         .as_ref()
-        .and_then(|output| input_named_as_output(&parsed, output))
+        .and_then(|output| bald_cache_path_policy::input_named_as_output(&parsed, output))
     {
         return Err(CliFailure::categorized(
             ErrorKind::InvalidInvocation,
@@ -228,6 +196,12 @@ fn run(
         cache_mode = bald_env::default_cache_path(&parsed.common.output_name)
             .map_or(bald_env::CacheMode::Disabled, bald_env::CacheMode::Path);
     }
+    let cache_paths = bald_cache_path_policy::native(&parsed, &cache_mode)
+        .map_err(|error| CliFailure::categorized(ErrorKind::InvalidInvocation, error, 1))?;
+    let mut failure_cleanup = bald_cache_path_policy::FailedOutput::new(
+        (!lld && redirect.is_none()).then_some(named_output.as_path()),
+        &cache_mode,
+    );
     let hash_arguments = !matches!(cache_mode, bald_env::CacheMode::Disabled);
     let exe_arg_identity = hash_arguments
         .then(bald_relink_args::exe_identity)
@@ -659,6 +633,7 @@ fn run(
         .with_sysroot(parsed.elf.linking.sysroot.as_deref())
         .with_chroot(parsed.common.chroot.as_deref())
         .with_output(existing_output)
+        .with_cache_paths(cache_paths)
         .with_read_cutoff(
             full_input_bytes,
             initial_pool
@@ -853,6 +828,9 @@ fn run(
         }
         Ok(handoff)
     })();
+    if linked.is_ok() {
+        failure_cleanup.commit();
+    }
     linked.map_err(|failure| match lld_hint {
         true => failure.with_note(LLD_HINT),
         false => failure,
@@ -881,7 +859,9 @@ fn dispatch<'arg: 'link, 'link>(
 }
 
 fn validate_format_options(args: &Args<'_>, input_format: InputFormat) -> bald_error::Result<()> {
-    if !args.elf.script.script_targets.is_empty() && input_format != InputFormat::Elf {
+    if !args.elf.script.script_targets.is_empty()
+        && !matches!(input_format, InputFormat::Elf | InputFormat::Coff)
+    {
         return Err(bald_error::message(
             ErrorKind::UnsupportedFeature,
             format!(
@@ -890,7 +870,9 @@ fn validate_format_options(args: &Args<'_>, input_format: InputFormat) -> bald_e
         ));
     }
     let script = &args.elf.script;
-    if script.script_sections.is_some() && !script.defsyms_only && input_format != InputFormat::Elf
+    if script.script_sections.is_some()
+        && !script.defsyms_only
+        && !matches!(input_format, InputFormat::Elf | InputFormat::Coff)
     {
         return Err(bald_error::message(
             ErrorKind::UnsupportedFeature,

@@ -32,6 +32,7 @@ fn load_shard(key: &impl std::hash::Hash) -> usize {
 /// Per-invocation state needed specifically while opening inputs.
 pub struct InputContext<'a> {
     lld: bool,
+    cache_paths: Option<Box<bald_cache_path_policy::CachePaths>>,
     script_pages: Option<Box<(Option<u64>, Option<u64>)>>,
     script_memory: Option<Box<bald_script_types::memory::Order>>,
     pub script_format: bald_script_targets::InputFormatPolicy,
@@ -78,6 +79,7 @@ impl<'a> InputContext<'a> {
     ) -> Self {
         Self {
             lld: false,
+            cache_paths: None,
             script_pages: None,
             script_memory: None,
             script_format: bald_script_targets::InputFormatPolicy::default(),
@@ -106,6 +108,10 @@ impl<'a> InputContext<'a> {
             racy_hash_limit: AtomicUsize::new(usize::MAX),
             deferred: Mutex::new(Vec::new()),
         }
+    }
+    pub fn with_cache_paths(mut self, paths: Option<bald_cache_path_policy::CachePaths>) -> Self {
+        self.cache_paths = paths.map(Box::new);
+        self
     }
     pub fn native_sources(&self) -> &bald_input_cache_notes::native_paths::Registry {
         &self.native_sources
@@ -532,6 +538,9 @@ fn mmap_input_meta_impl<'link, const REMAP: bool>(
         Cow::Borrowed(path)
     };
     let path = &*mapped;
+    if let Some(paths) = &context.cache_paths {
+        paths.check(&context.resolve(path))?;
+    }
     if let Some(name) = path.to_str()
         && let Some(hit) = context
             .cache_read()

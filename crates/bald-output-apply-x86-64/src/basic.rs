@@ -1,4 +1,4 @@
-use crate::{ApplyInput, preemptible_plt_target, reloc_err};
+use crate::{ApplyInput, preemptible_plt_target, range_error};
 use anyhow::Result;
 use bald_input_types::{InputSymbolId, SymbolId};
 use bald_output_apply_util::{check_i32, pc32_value, write32_at_off, write64_at_off};
@@ -32,6 +32,20 @@ pub(crate) fn apply(dst: &mut [u8], input: ApplyInput<'_, '_>, kind: Kind) -> Re
         place: p,
         ..
     } = input;
+    if matches!(
+        kind,
+        Kind::PcRelative32 | Kind::PcRelative64 | Kind::PcRelative16 | Kind::PcRelative8
+    ) && rtype != bald_elf_types::R_X86_64_PLT32
+        && layout.shared
+        && layout.lld
+        && layout.report_errors.is_some()
+        && sym_idx.checked_sub(obj.first_global).is_some_and(|index| {
+            let global = resolution.file_globals[job.section.file().index()][index];
+            layout.global_flags[global.index()] & bald_reloc_scan::GF_INTERPOSABLE != 0
+        })
+    {
+        return Ok(());
+    }
     // SAFETY for unchecked stores: apply validated the relocation field before dispatch.
     match kind {
         Kind::Absolute64 => unsafe { write64_at_off(dst, off, s.wrapping_add(a) as u64) },
@@ -45,19 +59,15 @@ pub(crate) fn apply(dst: &mut [u8], input: ApplyInput<'_, '_>, kind: Kind) -> Re
                 s.wrapping_add(a)
             };
             if v as u64 > u32::MAX as u64 {
-                return Err(reloc_err(
-                    obj,
-                    rtype,
-                    sym_idx,
-                    "out of range for R_X86_64_32",
-                ));
+                range_error(input, "out of range for R_X86_64_32")?;
             }
             unsafe { write32_at_off(dst, off, v as u32) };
         }
         Kind::Signed32 => {
             let v = s.wrapping_add(a);
-            check_i32(v)
-                .map_err(|_| reloc_err(obj, rtype, sym_idx, "out of range for R_X86_64_32S"))?;
+            if check_i32(v).is_err() {
+                range_error(input, "out of range for R_X86_64_32S")?;
+            }
             unsafe { write32_at_off(dst, off, v as u32) };
         }
         Kind::PcRelative32 => {
@@ -69,14 +79,12 @@ pub(crate) fn apply(dst: &mut [u8], input: ApplyInput<'_, '_>, kind: Kind) -> Re
                 unsafe { write32_at_off(dst, off, 0) };
                 return Ok(());
             }
-            let s = if s == 0 && rtype == bald_elf_types::R_X86_64_PLT32 && !layout.shared {
+            let s = if s == 0 && rtype == bald_elf_types::R_X86_64_PLT32 {
                 bald_output_apply_routing::plt_address(obj, resolution, layout, job, sym_idx)
                     .unwrap_or(s)
             } else {
                 s
             };
-            // A shared library's preemptible exports route through L so
-            // the loader can interpose them. Other imports already carry L.
             let sv = preemptible_plt_target(
                 s,
                 sym_idx,
@@ -85,7 +93,6 @@ pub(crate) fn apply(dst: &mut [u8], input: ApplyInput<'_, '_>, kind: Kind) -> Re
                 shared_dyn,
                 layout.outsecs,
             );
-            // Only thread PLT32 branches; preserve PC32 address references.
             if rtype == bald_elf_types::R_X86_64_PLT32
                 && let Some(routes) = input.branch_routes
             {
@@ -106,21 +113,19 @@ pub(crate) fn apply(dst: &mut [u8], input: ApplyInput<'_, '_>, kind: Kind) -> Re
                     }
                 }
             }
-            let v = pc32_value(sv, a, p)
-                .map_err(|_| reloc_err(obj, rtype, sym_idx, "out of range (target too far)"))?;
+            let v = match pc32_value(sv, a, p) {
+                Ok(value) => value,
+                Err(_) => {
+                    range_error(input, "out of range (target too far)")?;
+                    sv.wrapping_add(a).wrapping_sub(p) as u32
+                }
+            };
             unsafe { write32_at_off(dst, off, v) };
         }
-        // GNU ld's bitfield check also accepts -2^16..-2^15 (and wraps
-        // PC16 within it, Y6-5); lld takes the signed or unsigned range.
         Kind::Absolute16 => {
             let v = s.wrapping_add(a);
             if !(if layout.lld { -0x8000 } else { -0x1_0000 }..0x1_0000).contains(&v) {
-                return Err(reloc_err(
-                    obj,
-                    rtype,
-                    sym_idx,
-                    "out of range for R_X86_64_16",
-                ));
+                range_error(input, "out of range for R_X86_64_16")?;
             }
             dst[off..off + 2].copy_from_slice(&(v as u16).to_le_bytes());
         }
@@ -132,45 +137,29 @@ pub(crate) fn apply(dst: &mut [u8], input: ApplyInput<'_, '_>, kind: Kind) -> Re
                 (-0x1_0000, 0x1_0000)
             };
             if !(low..high).contains(&v) {
-                return Err(reloc_err(
-                    obj,
-                    rtype,
-                    sym_idx,
-                    "out of range for R_X86_64_PC16",
-                ));
+                range_error(input, "out of range for R_X86_64_PC16")?;
             }
             dst[off..off + 2].copy_from_slice(&(v as i16).to_le_bytes());
         }
         Kind::Absolute8 => {
             let v = s.wrapping_add(a);
             if !(if layout.lld { -0x80 } else { -0x100 }..0x100).contains(&v) {
-                return Err(reloc_err(
-                    obj,
-                    rtype,
-                    sym_idx,
-                    "out of range for R_X86_64_8",
-                ));
+                range_error(input, "out of range for R_X86_64_8")?;
             }
             dst[off] = v as u8;
         }
         Kind::PcRelative8 => {
             let v = s.wrapping_add(a).wrapping_sub(p);
             if v < i8::MIN as i64 || v > i8::MAX as i64 {
-                return Err(reloc_err(
-                    obj,
-                    rtype,
-                    sym_idx,
-                    "out of range for R_X86_64_PC8",
-                ));
+                range_error(input, "out of range for R_X86_64_PC8")?;
             }
             dst[off] = v as i8 as u8;
         }
-        // Z + A, or 0 under the loader's symbolic record (as lld writes).
-        // GNU takes unsigned bits; LLD retains its signed check.
         Kind::Size32 => {
             let v = size(input).map_or(0, |size| (size as i64).wrapping_add(a));
-            bald_output_apply_util::check_word32(v, layout.lld)
-                .map_err(|_| reloc_err(obj, rtype, sym_idx, "out of range for R_X86_64_SIZE32"))?;
+            if bald_output_apply_util::check_word32(v, layout.lld).is_err() {
+                range_error(input, "out of range for R_X86_64_SIZE32")?;
+            }
             unsafe { write32_at_off(dst, off, v as u32) };
         }
         Kind::Size64 => unsafe {
@@ -183,9 +172,6 @@ pub(crate) fn apply(dst: &mut [u8], input: ApplyInput<'_, '_>, kind: Kind) -> Re
     }
     Ok(())
 }
-/// The symbol's size, unless a dynamic record supplies it at load time.
-/// The call takes the pieces, not `input`: passing that would make every
-/// relocation of the loop build it in memory.
 #[inline(always)]
 fn size(input: ApplyInput<'_, '_>) -> Option<u64> {
     let section = input.job.section.section().index();

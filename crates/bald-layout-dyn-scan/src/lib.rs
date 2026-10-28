@@ -89,6 +89,7 @@ pub struct ScanPrepareOptions<'a> {
 
 #[derive(Clone, Copy)]
 pub struct ScanOptions<'a> {
+    pub noinhibit_exec: bool,
     pub arch: Arch,
     pub pie: bool,
     pub pack_relative_relocs: bool,
@@ -740,6 +741,7 @@ pub fn scan_pre(
         inputs: ScanInputs {
             files,
             common: ScanCommonInputs {
+                report_errors: opts.prepare.diagnostics.filter(|_| opts.noinhibit_exec),
                 resolution,
                 section_flags: sec_flags,
                 global_flags: &gflags,

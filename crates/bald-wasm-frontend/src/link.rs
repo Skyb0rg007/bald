@@ -30,6 +30,28 @@ pub fn link(
     if let Some(seed) = bald_input_storage::CompactArenaSeed::reserve(storage.clone(), 1) {
         seed.install_worker(0);
     }
+    let cache_paths = bald_cache_path_policy::CachePaths::explicit(&bald_env::cache(false));
+    if let Some(paths) = &cache_paths {
+        paths.check(&opts.output)?;
+        for path in [
+            opts.map.as_ref(),
+            opts.why_extract.as_ref(),
+            opts.time_trace.as_ref(),
+            opts.reproduce.as_ref(),
+            opts.lto_object.as_ref(),
+        ]
+        .into_iter()
+        .flatten()
+        {
+            paths.check(path)?;
+        }
+        for (path, _) in &opts.inputs {
+            paths.check(path)?;
+        }
+        for path in &opts.aux_files {
+            paths.check(path)?;
+        }
+    }
     let session = crate::relink::open(&storage, opts, argv);
     let cache = bald_input_cache_state::CacheHandles::new(session.as_ref());
     // Inputs are opened one at a time, as a narrow pool would: map all but
@@ -41,7 +63,8 @@ pub fn link(
         opts.verbose,
         None,
     )
-    .with_read_cutoff(None, Some(1));
+    .with_read_cutoff(None, Some(1))
+    .with_cache_paths(cache_paths);
     let mut timer = bald_timing::Timer::new(
         opts.time || opts.stats,
         opts.time_trace.is_some(),

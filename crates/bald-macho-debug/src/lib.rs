@@ -12,12 +12,53 @@ use std::path::{Path, PathBuf};
 /// context; relative inputs resolve the current directory once through
 /// this resolver and propagate a failed lookup rather than writing a broken
 /// map.
-#[derive(Default)]
 pub struct OsoPathResolver {
     cwd: Option<PathBuf>,
+    zero_dates: bool,
+}
+impl Default for OsoPathResolver {
+    fn default() -> Self {
+        Self {
+            cwd: None,
+            zero_dates: bald_env::macho_zero_ar_date(),
+        }
+    }
 }
 
 impl OsoPathResolver {
+    /// The source object's mtime, or the archive member's ar_date.
+    pub fn timestamp(&self, name: &str) -> std::io::Result<u64> {
+        if self.zero_dates {
+            return Ok(0);
+        }
+        if let Some((archive, member)) = name.rsplit_once('(')
+            && let Some(member) = member.strip_suffix(')')
+        {
+            let bytes = std::fs::read(bald_input_file_name::path(archive))?;
+            let mut offset = 8;
+            let mut names = &[][..];
+            while let Ok(header) = bald_ar::Header::at(&bytes, offset) {
+                let Some(found) = header.regular_member(&bytes, &mut names) else {
+                    break;
+                };
+                if found.name == Some(bald_input_file_name::restore(member.as_bytes()).as_ref()) {
+                    return Ok(std::str::from_utf8(&bytes[offset + 16..offset + 28])
+                        .ok()
+                        .and_then(|value| value.trim().parse().ok())
+                        .unwrap_or(0));
+                }
+                offset = found.next;
+            }
+            return Err(std::io::Error::other("debug-map archive member is missing"));
+        }
+        let metadata = std::fs::metadata(bald_input_file_name::path(name))?;
+        Ok(metadata
+            .modified()?
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_secs())
+    }
+
     pub fn resolve(&mut self, name: &str) -> std::io::Result<Vec<u8>> {
         self.resolve_with(name, std::env::current_dir)
     }

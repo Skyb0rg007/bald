@@ -32,6 +32,7 @@ use bald_script_sections::Sections;
 use rustc_hash::FxHashMap;
 #[derive(Clone, Copy)]
 pub struct SectionOptions<'a> {
+    pub noinhibit_exec: bool,
     pub no_cross_refs: bool,
     pub early_defined: Option<&'a Vec<bald_script_early::Defined>>,
     pub arch: Arch,
@@ -698,8 +699,12 @@ pub fn prepare<'link>(
     if !opts.lld && script.script_phdrs.is_none() {
         bald_layout_segments::validate_tls_adjacent_in(&outsecs, &order, opts.script.is_some())?;
     }
-    if opts.lld && opts.script.is_none_or(|script| script.insert().is_some()) {
-        bald_elf_section_contracts::validate_image_base(&outsecs, &order, requested_image_base)?;
+    if opts.lld
+        && opts.script.is_none_or(|script| script.insert().is_some())
+        && let Err(error) =
+            bald_elf_section_contracts::validate_image_base(&outsecs, &order, requested_image_base)
+    {
+        bald_elf_error_policy::report(opts.noinhibit_exec.then_some(diagnostics), true, error)?;
     }
     let got_addr = got_sec.map(|section| outsecs[section].addr).unwrap_or(0);
     let got_base = if matches!(arch, Arch::X86 | Arch::X86_64) || arch.is_sh4() {

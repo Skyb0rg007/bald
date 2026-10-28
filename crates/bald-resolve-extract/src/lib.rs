@@ -12,6 +12,8 @@ use bald_resolve_extract_types::WhyExtract;
 pub struct Selection {
     pub live: Vec<bool>,
     pub order: Vec<usize>,
+    /// Sparse backward-load positions; forward members join at their archive.
+    pub load_at: Vec<(usize, usize)>,
 }
 
 #[derive(Clone, Copy, Default)]

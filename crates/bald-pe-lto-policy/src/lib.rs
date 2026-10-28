@@ -1,0 +1,169 @@
+//! Definition-order and pre-codegen unresolved checks for PE bitcode.
+use anyhow::{Result, bail};
+use bald_coff::CoffObject;
+use bald_coff_types::{IMAGE_SYM_CLASS_EXTERNAL, IMAGE_SYM_CLASS_WEAK_EXTERNAL};
+use rustc_hash::{FxHashMap, FxHashSet};
+
+#[derive(Default)]
+pub struct Selection {
+    losers: FxHashMap<usize, Vec<usize>>,
+    pub rejected: Vec<(usize, Vec<u8>)>,
+    pub ir_winners: FxHashSet<Vec<u8>>,
+    pub warnings: Vec<String>,
+}
+impl Selection {
+    pub fn apply(&self, object: &mut CoffObject<'_>) {
+        if let Some(losers) = self.losers.get(&(object.data.as_ptr() as usize)) {
+            for &index in losers {
+                object.symbols[index].section_number = 0;
+                object.symbols[index].value = 0;
+            }
+        }
+    }
+}
+/// `modules` maps each summary's address to its module and strong IR names.
+pub fn select(
+    objects: &[&CoffObject<'_>],
+    modules: &FxHashMap<usize, (usize, FxHashSet<Vec<u8>>)>,
+) -> Result<Selection> {
+    let mut selection = Selection::default();
+    let mut winners = FxHashMap::<Vec<u8>, (Option<usize>, String)>::default();
+    for object in objects {
+        let address = object.data.as_ptr() as usize;
+        let ir = modules.get(&address);
+        let roles = if ir.is_none() {
+            bald_pe_comdat::comdat_info(object)?
+        } else {
+            Vec::new()
+        };
+        for (index, symbol) in object.symbols.iter().enumerate() {
+            if symbol.storage_class != IMAGE_SYM_CLASS_EXTERNAL || symbol.section_number <= 0 {
+                continue;
+            }
+            let name = object.symbol_name(symbol);
+            if ir.is_some_and(|(_, strong)| !strong.contains(name))
+                || roles
+                    .get(symbol.section_number as usize - 1)
+                    .is_some_and(Option::is_some)
+            {
+                continue;
+            }
+            let module = ir.map(|(module, _)| *module);
+            if let Some((first, first_name)) = winners.get(name) {
+                if module.is_none() && first.is_none() {
+                    continue;
+                }
+                selection.warnings.push(format!(
+                    "duplicate symbol: {} in {} and {}",
+                    String::from_utf8_lossy(name),
+                    first_name,
+                    object.name
+                ));
+                if let Some(module) = module {
+                    selection
+                        .rejected
+                        .push((module, [b"\0".as_slice(), name].concat()));
+                } else {
+                    selection.losers.entry(address).or_default().push(index);
+                }
+            } else {
+                if module.is_some() {
+                    selection.ir_winners.insert(name.to_vec());
+                }
+                winners.insert(name.to_vec(), (module, object.name.clone()));
+            }
+        }
+    }
+    Ok(selection)
+}
+
+/// LLD diagnoses strong IR undefineds before dead-code elimination. Native
+/// inputs and aliases/imports participate even if their sections will be GC'd.
+pub fn undefined(
+    objects: &[&CoffObject<'_>],
+    summaries: &FxHashSet<usize>,
+    imports: &[bald_coff_archive::ShortImport],
+) -> Result<()> {
+    let mut defined: FxHashSet<Vec<u8>> = objects
+        .iter()
+        .flat_map(|object| {
+            object
+                .symbols
+                .iter()
+                .filter(|s| {
+                    (s.storage_class == IMAGE_SYM_CLASS_EXTERNAL
+                        && (s.section_number != 0 || s.value != 0))
+                        || s.storage_class == IMAGE_SYM_CLASS_WEAK_EXTERNAL
+                })
+                .map(|s| object.symbol_name(s).to_vec())
+        })
+        .collect();
+    for import in imports {
+        defined.insert(import.name.to_vec());
+        defined.insert([b"__imp_".as_slice(), &import.name].concat());
+    }
+    let aliases = bald_coff::alternate_names(objects.iter().copied())?;
+    loop {
+        let before = defined.len();
+        for &(from, to) in &aliases {
+            if defined.contains(to) {
+                defined.insert(from.to_vec());
+            }
+        }
+        if before == defined.len() {
+            break;
+        }
+    }
+    let mut seen = FxHashSet::default();
+    for object in objects {
+        if !summaries.contains(&(object.data.as_ptr() as usize)) {
+            continue;
+        }
+        for symbol in &object.symbols {
+            if symbol.storage_class != IMAGE_SYM_CLASS_EXTERNAL
+                || symbol.section_number != 0
+                || symbol.value != 0
+            {
+                continue;
+            }
+            let name = object.symbol_name(symbol);
+            if defined.contains(name) || synthetic(name) || !seen.insert(name) {
+                continue;
+            }
+            let message = format!(
+                "undefined symbol `{}` referenced by {}",
+                String::from_utf8_lossy(name),
+                object.name
+            );
+            bail!("{message}");
+        }
+    }
+    Ok(())
+}
+fn synthetic(name: &[u8]) -> bool {
+    let name = name.strip_prefix(b"__imp_").unwrap_or(name);
+    matches!(
+        name,
+        b"__ImageBase"
+            | b"___ImageBase"
+            | b"__image_base__"
+            | b"__guard_fids_count"
+            | b"__guard_fids_table"
+            | b"__guard_flags"
+            | b"__guard_iat_count"
+            | b"__guard_iat_table"
+            | b"__guard_longjmp_count"
+            | b"__guard_longjmp_table"
+            | b"__guard_eh_cont_table"
+            | b"__guard_eh_cont_count"
+            | b"__enclave_config"
+            | b"__CTOR_LIST__"
+            | b"___CTOR_LIST__"
+            | b"__DTOR_LIST__"
+            | b"___DTOR_LIST__"
+            | b"__RUNTIME_PSEUDO_RELOC_LIST__"
+            | b"___RUNTIME_PSEUDO_RELOC_LIST__"
+            | b"__RUNTIME_PSEUDO_RELOC_LIST_END__"
+            | b"___RUNTIME_PSEUDO_RELOC_LIST_END__"
+    )
+}

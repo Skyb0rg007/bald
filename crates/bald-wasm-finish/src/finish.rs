@@ -37,6 +37,7 @@ pub struct Finish<'ctx, 'a> {
     pub synthetic_global_ids: hashbrown::HashMap<String, u32>,
     pub timer: &'ctx mut bald_timing::Timer,
     pub tls_id: Option<u32>,
+    pub tls_base: u64,
     pub values: bald_wasm_values::values::SymbolValues,
     pub weak_functions: Vec<bald_wasm_object::object::Stub>,
     pub weak_start: u32,
@@ -76,6 +77,7 @@ pub fn finish(input: Finish<'_, '_>) -> Result<Linked> {
         synthetic_global_ids,
         timer,
         tls_id,
+        tls_base,
         values,
         weak_functions,
         weak_start,
@@ -333,7 +335,11 @@ pub fn finish(input: Finish<'_, '_>) -> Result<Linked> {
                     crate::reports::Location::Data {
                         segment: index,
                         offset,
-                        address: value,
+                        address: if s.flags & 0x100 != 0 {
+                            value.wrapping_sub(tls_base)
+                        } else {
+                            value
+                        },
                     }
                 } else {
                     crate::reports::Location::Index(value)

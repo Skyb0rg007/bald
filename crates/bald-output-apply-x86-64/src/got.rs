@@ -1,4 +1,4 @@
-use crate::{ApplyInput, got_addr_offset, preemptible_plt_target, reloc_err};
+use crate::{ApplyInput, got_addr_offset, preemptible_plt_target, range_error};
 use anyhow::Result;
 use bald_elf_types::R_X86_64_CODE_4_GOTPCRELX;
 use bald_elf_types::SHF_EXECINSTR;
@@ -39,8 +39,9 @@ pub(crate) fn apply(dst: &mut [u8], input: ApplyInput<'_, '_>, kind: Kind) -> Re
     match kind {
         Kind::GotPc32 => {
             let v = sap(layout.got_base as i64, a, p);
-            check_i32(v)
-                .map_err(|_| reloc_err(obj, rtype, sym_idx, "out of range for R_X86_64_GOTPC32"))?;
+            if check_i32(v).is_err() {
+                range_error(input, "out of range for R_X86_64_GOTPC32")?;
+            }
             unsafe { write32_at_off(dst, off, v as u32) };
         }
         Kind::GotPc64 => unsafe {
@@ -55,8 +56,9 @@ pub(crate) fn apply(dst: &mut [u8], input: ApplyInput<'_, '_>, kind: Kind) -> Re
                 .wrapping_add(got_addr_offset(obj, resolution, layout, target)?)
                 .wrapping_sub(layout.got_base) as i64)
                 .wrapping_add(a);
-            check_i32(v)
-                .map_err(|_| reloc_err(obj, rtype, sym_idx, "out of range for R_X86_64_GOT32"))?;
+            if check_i32(v).is_err() {
+                range_error(input, "out of range for R_X86_64_GOT32")?;
+            }
             unsafe { write32_at_off(dst, off, v as u32) };
         }
         Kind::Got64 => {
@@ -75,7 +77,7 @@ pub(crate) fn apply(dst: &mut [u8], input: ApplyInput<'_, '_>, kind: Kind) -> Re
             unsafe { write64_at_off(dst, off, sap(slot as i64, a, p) as u64) };
         }
         Kind::PltOffset64 => {
-            let sv = if s == 0 && !layout.shared {
+            let sv = if s == 0 {
                 layout
                     .dynamic
                     .as_ref()
@@ -183,7 +185,9 @@ pub(crate) fn apply(dst: &mut [u8], input: ApplyInput<'_, '_>, kind: Kind) -> Re
                     .got_addr
                     .wrapping_add(got_addr_offset(obj, resolution, layout, target)?);
                 let v = sap(got_entry as i64, a, p);
-                check_i32(v).map_err(|_| reloc_err(obj, rtype, sym_idx, "GOT out of range"))?;
+                if check_i32(v).is_err() {
+                    range_error(input, "GOT out of range")?;
+                }
                 unsafe { write32_at_off(dst, off, v as u32) };
             }
         }

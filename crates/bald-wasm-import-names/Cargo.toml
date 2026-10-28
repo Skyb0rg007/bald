@@ -8,6 +8,8 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-wasm-options = { path = "../bald-wasm-options" }
+bald-wasm-wrap = { path = "../bald-wasm-wrap" }
 anyhow.workspace = true
 bald-input-archive = { path = "../bald-input-archive" }
 bald-wasm-definitions = { path = "../bald-wasm-definitions" }

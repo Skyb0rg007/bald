@@ -74,6 +74,7 @@ pub fn collect(
     };
     got.size = reserved * got.word;
     let mut iplt = IpltTable::default();
+    let mut ifunc_aliases = FxHashMap::default();
     for scan in &per_file_got {
         if let Some(targets) = &scan.canonical_ifuncs {
             for &target in targets.iter() {
@@ -170,6 +171,27 @@ pub fn collect(
             }
         }
         for target in scan.ifunc_targets {
+            if !scan_options.prepare.lld_exports
+                && let bald_got_types::GotTarget::Global(global) = target
+                && let Definition::Section(reference) = resolution.globals[global.index()].def
+            {
+                let object = &files[reference.file.index()];
+                let symbol = &object.symbols[reference.sym.index()];
+                let identity = (
+                    reference.file,
+                    object.sym_real_section(reference.sym.index()),
+                    symbol.st_value,
+                );
+                if let Some(&slot) = ifunc_aliases.get(&identity) {
+                    iplt.slots.insert(target, slot);
+                    continue;
+                }
+                if !iplt.try_add(target) {
+                    return Err(bald_error::unsupported("too many IPLT slots"));
+                }
+                ifunc_aliases.insert(identity, iplt.slots[&target]);
+                continue;
+            }
             if !iplt.try_add(target) {
                 return Err(bald_error::unsupported("too many IPLT slots"));
             }

@@ -120,6 +120,7 @@ pub struct GlobalPrepRequest<'a, 'link> {
     /// GNU ld's riscv scripts compute it from the small-data sections.
     pub script_gp: Option<u64>,
     pub incremental_recording: bool,
+    pub pac_iplt: bool,
     pub lld: bool,
 }
 
@@ -145,6 +146,7 @@ pub fn prepare_globals(request: GlobalPrepRequest<'_, '_>) -> GlobalPrep {
         tls,
         script_gp,
         incremental_recording,
+        pac_iplt,
         lld,
     } = request;
     // The traditional end symbols mark positions in the section order, as
@@ -361,6 +363,8 @@ pub fn prepare_globals(request: GlobalPrepRequest<'_, '_>) -> GlobalPrep {
         ifunc_descriptors: arch == Arch::Ppc64V1,
         iplt_stride: if arch == Arch::Ppc32 {
             bald_elf_ppc32::PLT_ENTRY_SIZE
+        } else if arch.is_aarch64() && pac_iplt {
+            24
         } else {
             IPLT_ENTRY_SIZE
         },

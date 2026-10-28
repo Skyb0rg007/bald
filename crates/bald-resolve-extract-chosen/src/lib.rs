@@ -32,6 +32,8 @@ pub struct OrderedClaim(Claim);
 /// table entry, and how; kept across the drain's rounds.
 #[derive(Default)]
 pub struct Chosen<'link> {
+    /// Backward member loads: the input being read when they are extracted.
+    pub load_at: Vec<(usize, usize)>,
     /// The owner will discard a conflicted speculative selection and replay
     /// it in order. Other drain callers still receive a complete selection.
     pub restart_on_conflict: bool,
@@ -58,6 +60,8 @@ pub struct Chosen<'link> {
     pub lld_watch: bool,
     lld_picks: FxHashMap<usize, usize>,
     lld_conflict: AtomicBool,
+    /// Monotone forward loads agree with LLD's read order without replay.
+    last_lld_load: Option<usize>,
     /// The names an input defines after their first provider, by table key:
     /// lld finds one defined from when it reads that input.
     pub lld_shadowed: FxHashSet<usize>,
@@ -308,7 +312,14 @@ impl<'tracking> Chosen<'tracking> {
     #[inline]
     pub fn note_lld_pick(&mut self, lazy: &LazyTable, entry: &QueueEntry<'_>, member: usize) {
         let name = entry.entry;
-        if !self.lld_watch || entry.upgrade_common {
+        if !self.lld_watch {
+            return;
+        }
+        if entry.after_provider || self.last_lld_load.is_some_and(|last| member < last) {
+            *self.lld_conflict.get_mut() = true;
+        }
+        self.last_lld_load = Some(member);
+        if entry.upgrade_common {
             return;
         }
         // An input defining the name after its first provider may have

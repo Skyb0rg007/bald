@@ -201,28 +201,30 @@ fn apply_section(
                 object.symbols.len()
             )
         })?;
-        let mut target = match resolve_target(object, symbol, reloc.symbol, &context) {
-            // GCC retains ordinary jump tables and unwind sections belonging
-            // to losing COMDAT copies. Their dead edges keep their input
-            // fields, as with lld-link's MinGW mode and GNU ld.
-            Err(_)
-                if opts.mingw
-                    && symbol.section_number > 0
-                    && placements
-                        .get(symbol.section_number as usize - 1)
-                        .is_some_and(|placement| placement.dropped)
-                    && symbol.storage_class != bald_coff_types::IMAGE_SYM_CLASS_EXTERNAL
-                    && symbol.storage_class != bald_coff_types::IMAGE_SYM_CLASS_WEAK_EXTERNAL =>
-            {
-                continue;
-            }
-            // Debug information about code COMDAT selection or GC dropped
-            // names address zero, as in GNU ld.
-            Err(_) if dwarf && symbol.section_number > 0 => {
-                continue;
-            }
-            target => target?,
-        };
+        let mut target =
+            match resolve_target(object, symbol, reloc.symbol, &context, opts.mingw || dwarf) {
+                // GCC retains ordinary jump tables and unwind sections belonging
+                // to losing COMDAT copies. Their dead edges keep their input
+                // fields, as with lld-link's MinGW mode and GNU ld.
+                Err(_)
+                    if opts.mingw
+                        && symbol.section_number > 0
+                        && placements
+                            .get(symbol.section_number as usize - 1)
+                            .is_some_and(|placement| placement.dropped)
+                        && symbol.storage_class != bald_coff_types::IMAGE_SYM_CLASS_EXTERNAL
+                        && symbol.storage_class
+                            != bald_coff_types::IMAGE_SYM_CLASS_WEAK_EXTERNAL =>
+                {
+                    continue;
+                }
+                // Debug information about code COMDAT selection or GC dropped
+                // names address zero, as in GNU ld.
+                Err(_) if dwarf && symbol.section_number > 0 => {
+                    continue;
+                }
+                target => target?,
+            };
         let gnu_unresolved = opts.gnu && target.absolute && {
             let out = placements[job.section].out;
             bald_pe_gnu_reach::bind_unresolved(

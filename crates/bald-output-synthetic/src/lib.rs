@@ -203,6 +203,8 @@ fn write_iplt(out: &mut [u8], layout: IpltLayout<'_>) -> Result<(), Elf32RangeEr
     // ppc32's stubs are PLT entries; everyone else's fit in 16 bytes.
     let stride = if layout.arch == Arch::Ppc32 {
         bald_elf_ppc32::PLT_ENTRY_SIZE
+    } else if sections.pac {
+        24
     } else {
         16
     };
@@ -286,12 +288,32 @@ fn write_iplt(out: &mut [u8], layout: IpltLayout<'_>) -> Result<(), Elf32RangeEr
             let ldr = 0xf940_0211 | ((((slot_addr & 0xfff) >> 3) as u32) << 10); // ldr x17,[x16,#lo12]
             let add = 0x9100_0210 | (((slot_addr & 0xfff) as u32) << 10); // add x16,x16,#lo12
             let br = 0xd61f_0220; // br x17
-            let words = if layout.ibt {
-                [bald_aarch64_encoding::BTI_C, adrp, ldr, br]
+            let words = if sections.pac {
+                if layout.ibt {
+                    [
+                        bald_aarch64_encoding::BTI_C,
+                        adrp,
+                        ldr,
+                        add,
+                        bald_aarch64_encoding::AUTIA1716,
+                        br,
+                    ]
+                } else {
+                    [
+                        adrp,
+                        ldr,
+                        add,
+                        bald_aarch64_encoding::AUTIA1716,
+                        br,
+                        bald_aarch64_encoding::NOP,
+                    ]
+                }
+            } else if layout.ibt {
+                [bald_aarch64_encoding::BTI_C, adrp, ldr, br, 0, 0]
             } else {
-                [adrp, ldr, add, br]
+                [adrp, ldr, add, br, 0, 0]
             };
-            for (k, word) in words.into_iter().enumerate() {
+            for (k, word) in words.into_iter().take((stride / 4) as usize).enumerate() {
                 write32(out, stub + k * 4, word);
             }
         } else if layout.arch == Arch::S390x {
@@ -507,7 +529,7 @@ fn write_veneers(out: &mut [u8], layout: VeneerLayout<'_>) -> anyhow::Result<()>
         write32(out, o, bald_aarch64_encoding::patch_adr(0x9000_0010, page)); // adrp x16
         write32(out, o + 4, 0x9100_0210 | (((target & 0xfff) as u32) << 10)); // add x16,x16,#lo12
         write32(out, o + 8, 0xd61f_0200); // br x16
-        write32(out, o + 12, 0xd503_201f); // nop (pad to 16)
+        write32(out, o + 12, bald_aarch64_encoding::NOP); // nop (pad to 16)
     }
     // --- Cortex-A53 erratum stubs: each site's relocated instruction moves
     // to its stub, followed by a branch back, and the site branches there.
@@ -824,7 +846,15 @@ mod tests {
             .iter()
             .map(|word| u32::from_le_bytes(*word))
             .collect();
-        assert_eq!(words, [0xb000_0010, 0x9100_0210, 0xd61f_0200, 0xd503_201f]);
+        assert_eq!(
+            words,
+            [
+                0xb000_0010,
+                0x9100_0210,
+                0xd61f_0200,
+                bald_aarch64_encoding::NOP
+            ]
+        );
         assert!(bytes[16..].iter().all(|&byte| byte == 0xa5));
     }
 

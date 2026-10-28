@@ -6,4 +6,3 @@ use bald_wasm_object::object;
 use bald_wasm_options::Options;
 use bald_wasm_types::types;
 use bald_wasm_values::values;
-use bald_wasm_wrap::wrap;

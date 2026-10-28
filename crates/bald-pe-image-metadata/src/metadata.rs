@@ -295,6 +295,7 @@ pub fn pdb(
                 import_slot_rvas: &imports.slots,
                 thunk_rvas: &imports.thunks,
             },
+            true,
         )
         .ok()
     };

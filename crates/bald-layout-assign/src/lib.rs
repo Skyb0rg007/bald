@@ -177,6 +177,10 @@ pub fn assign_addresses<'link>(
             .get(b"__global_pointer$".as_slice())
             .copied(),
         incremental_recording,
+        pac_iplt: layout
+            .synthetic
+            .ifunc_sections
+            .is_some_and(|sections| sections.pac),
         lld: options.sections.lld,
     });
     // Check once per link, outside the per-global loop. Moving the Vec neither

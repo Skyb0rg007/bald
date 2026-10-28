@@ -8,6 +8,7 @@ use std::collections::VecDeque;
 
 #[derive(Default)]
 pub struct Selection {
+    pub strong: bald_pe_lto_policy::Selection,
     pub weak: crate::weak::Selection,
     pub native: FxHashMap<usize, VecDeque<Vec<Option<bool>>>>,
     /// A GNU-style (MinGW) link: see `select_comdats`.

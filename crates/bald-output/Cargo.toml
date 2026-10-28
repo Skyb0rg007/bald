@@ -8,6 +8,8 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-output-content-tables = { path = "../bald-output-content-tables" }
+bald-args-diagnostics = { path = "../bald-args-diagnostics" }
 bald-pauth-relr = { path = "../bald-pauth-relr" }
 bald-android-relocs = { path = "../bald-android-relocs" }
 bald-execution = { path = "../bald-execution" }

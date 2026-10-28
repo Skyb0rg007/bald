@@ -737,7 +737,25 @@ pub fn resolve_finish<'link>(
         // Shards resolve in parallel, so duplicate-symbol diagnostics can be
         // produced in any order; sort for a stable, reproducible message.
         errors.sort();
-        bail!("{}", diagnostics.apply_error_limit(errors).join("\n"));
+        if undef_action == UndefAction::ReportOnly {
+            errors.retain(|error| {
+                if error.starts_with("duplicate symbol:")
+                    || error.starts_with("multiple definition of")
+                {
+                    let _ = bald_elf_error_policy::report(
+                        Some(diagnostics),
+                        symbols.ld_lld,
+                        anyhow::anyhow!("{error}"),
+                    );
+                    false
+                } else {
+                    true
+                }
+            });
+        }
+        if !errors.is_empty() {
+            bail!("{}", diagnostics.apply_error_limit(errors).join("\n"));
+        }
     }
 
     Ok(Resolution {
