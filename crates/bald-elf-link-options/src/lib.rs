@@ -451,7 +451,7 @@ pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
     };
     // Like BFD, one GNU input extension marks the output's GNU symbol ABI.
     let osabi = args.elf.optimization.osabi.unwrap_or_else(|| {
-        if files.iter().any(|f| f.gnu_osabi) {
+        if files.iter().any(|f| f.gnu.osabi()) {
             bald_elf_types::ELFOSABI_GNU
         } else {
             0

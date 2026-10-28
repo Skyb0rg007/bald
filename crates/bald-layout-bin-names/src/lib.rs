@@ -5,6 +5,7 @@ use bald_elf_types::{
     SHF_ALLOC, SHF_EXCLUDE, SHF_EXECINSTR, SHT_CREL, SHT_GROUP, SHT_LLVM_ADDRSIG, SHT_NULL,
     SHT_PROGBITS, SHT_REL, SHT_RELA, SHT_STRTAB, SHT_SYMTAB, SHT_SYMTAB_SHNDX,
 };
+use bald_input_policy::{is_linker_ir_section, warnings::Sections as WarningSections};
 use bald_input_storage::LinkStorage;
 use bald_input_types::{ObjectFile, SectionId, incremental_slot_of};
 use bald_layout_types::LinkWarning;
@@ -363,11 +364,6 @@ pub fn init_priority(in_name: &[u8], out_name: &[u8], lld: bool) -> InitPriority
 
 /// Linker-owned intermediate-representation sections that are never copied
 /// into a final output.
-#[inline]
-pub fn is_linker_ir_section(name: &[u8]) -> bool {
-    name.starts_with(b".gnu.lto_") || name == b".llvmbc" || name == b".llvmcmd"
-}
-
 /// Which non-allocated debug inputs reach the output.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum DebugOutput {
@@ -463,8 +459,18 @@ pub fn section_disposition<'link>(
     debug: DebugOutput,
     lld: bool,
 ) -> SectionDisposition<'link> {
+    section_disposition_in(shdr, name, debug, WarningSections::for_input(true, lld))
+}
+
+#[inline]
+pub fn section_disposition_in<'link>(
+    shdr: &Shdr,
+    name: &'link [u8],
+    debug: DebugOutput,
+    warnings: WarningSections,
+) -> SectionDisposition<'link> {
     debug_assert!(!name_irrelevant_type(shdr.sh_type) || name == b".stabstr");
-    if !lld
+    if warnings == WarningSections::Gnu
         && name.get(1) == Some(&b'g')
         && let Some(symbol) = name.strip_prefix(b".gnu.warning.".as_slice())
     {
@@ -479,7 +485,9 @@ pub fn section_disposition<'link>(
     if shdr.sh_flags & SHF_EXCLUDE != 0 {
         return SectionDisposition::Dropped;
     }
-    if let Some(symbol) = name.strip_prefix(b".gnu.warning.".as_slice()) {
+    if warnings != WarningSections::Absent
+        && let Some(symbol) = name.strip_prefix(b".gnu.warning.".as_slice())
+    {
         return SectionDisposition::LinkWarning(symbol);
     }
     let dropped = match debug {
@@ -957,7 +965,12 @@ pub fn classified_name<'link>(
         }
         None => raw_name,
     };
-    match section_disposition(shdr, in_name, strip_debug, naming.lld) {
+    match section_disposition_in(
+        shdr,
+        in_name,
+        strip_debug,
+        WarningSections::for_input(obj.gnu.warnings(), naming.lld),
+    ) {
         SectionDisposition::Placed => {}
         SectionDisposition::LinkWarning(symbol) => {
             warning_secs.push((

@@ -72,6 +72,7 @@ struct SectionScan<'link> {
     relocation_tables: usize,
     has_rewrites: bool,
     has_lto: bool,
+    may_have_gnu_warning: bool,
     section_features: bald_section_class::features::SectionFeatures,
     name_facts: bald_section_class::features::NameFacts,
     has_deplibs: bool,
@@ -202,6 +203,7 @@ fn scan_sections<'link>(
         relocation_tables: 0,
         has_rewrites: false,
         has_lto: false,
+        may_have_gnu_warning: false,
         section_features: Default::default(),
         name_facts: Default::default(),
         has_deplibs: false,
@@ -231,11 +233,14 @@ fn scan_sections<'link>(
         scan.name_facts.observe(shdr, nm);
         // Prehashed globals can also come from a declined LTO archive
         // member. Reusing hashes must not bypass slim-LTO rejection.
-        if nm.starts_with(b".gnu.lto_") {
-            if options.probe_lto {
-                return Ok(None);
+        if nm.get(1) == Some(&b'g') {
+            if nm.starts_with(b".gnu.lto_") {
+                if options.probe_lto {
+                    return Ok(None);
+                }
+                scan.has_lto = true;
             }
-            scan.has_lto = true;
+            scan.may_have_gnu_warning |= nm.starts_with(b".gnu.warning.");
         }
         if shdr.sh_flags & SHF_COMPRESSED != 0 || nm.starts_with(b".zdebug_") {
             scan.has_rewrites = true;
@@ -850,7 +855,10 @@ fn object_parse_impl<'link>(
             big_endian: headers.ehdr.e_ident[EI_TRANSCODED_MSB] == ELFDATA2MSB,
             e_flags: headers.ehdr.e_flags,
             origin: bald_input_origin::Origin::default().with_native(storage.has_native_name(name)),
-            gnu_osabi: headers.ehdr.e_ident[EI_OSABI] == ELFOSABI_GNU,
+            gnu: bald_input_types::gnu::Features::new(
+                headers.ehdr.e_ident[EI_OSABI] == ELFOSABI_GNU,
+                scan.may_have_gnu_warning,
+            ),
             section_features: scan
                 .section_features
                 .with_large_common(symbols.has_large_common),

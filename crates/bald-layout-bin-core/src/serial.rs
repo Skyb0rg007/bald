@@ -5,14 +5,14 @@ use bald_elf_types::{
     SHF_ALLOC, SHF_EXCLUDE, SHF_EXECINSTR, SHF_LINK_ORDER, SHF_MERGE, SHF_TLS, SHF_WRITE,
     SHT_GROUP, SHT_NOBITS, SHT_PROGBITS,
 };
+use bald_input_policy::{is_linker_ir_section, warnings::Sections as WarningSections};
 use bald_input_storage::LinkStorage;
 use bald_input_types::{FileRef, InputSectionId};
 use bald_layout_bin_classify::dropped_final_metadata;
 use bald_layout_bin_names::{
     SectionDisposition, decompressed_debug_suffix, incremental_pad_eligible, incremental_slot,
-    is_eh_frame_section, is_gnu_property_section, is_linker_ir_section,
-    is_riscv_attributes_section, merge_class_name, named_by_default_script, scripted_orphan_name,
-    section_disposition,
+    is_eh_frame_section, is_gnu_property_section, is_riscv_attributes_section, merge_class_name,
+    named_by_default_script, scripted_orphan_name, section_disposition_in,
 };
 use bald_layout_bin_script::{Contrib, ContribRank, apply_script_order};
 use bald_layout_bin_types::BinCore;
@@ -67,6 +67,7 @@ pub(super) fn bin<'link, const COMMON: bool>(
     let mut placements = Vec::with_capacity(files.len());
     let mut has_eh_frame = false;
     for (file_idx, obj) in files.iter().enumerate() {
+        let warnings = WarningSections::for_input(obj.gnu.warnings(), opts.mode.lld());
         let file_placements = storage.with_arena(|arena| {
             arena.slice(
                 obj.sections.len(),
@@ -130,7 +131,7 @@ pub(super) fn bin<'link, const COMMON: bool>(
             if naming.discarded(obj, in_name) {
                 continue;
             }
-            let disposition = section_disposition(shdr, in_name, strip_debug, opts.mode.lld());
+            let disposition = section_disposition_in(shdr, in_name, strip_debug, warnings);
             match disposition {
                 SectionDisposition::Placed => {}
                 SectionDisposition::LinkWarning(symbol) => {

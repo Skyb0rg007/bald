@@ -1,3 +1,4 @@
+pub mod gnu;
 use anyhow::{Context, Result, bail};
 
 use bald_elf_abi::{Shdr, Sym};
@@ -490,7 +491,7 @@ pub struct ObjectFile<'link> {
     /// Archive source identity independent of display-name punctuation.
     pub origin: bald_input_origin::Origin,
     /// The GNU ABI flag required by UNIQUE and IFUNC inputs.
-    pub gnu_osabi: bool,
+    pub gnu: gnu::Features,
     /// Parse-time summary of legacy COMDAT, split-stack, exclusion,
     /// call-graph-profile and GNU stack markers; final-link checks skip
     /// objects without the relevant sections without a second header walk.

@@ -205,7 +205,6 @@ pub fn bin_core<'link>(
         }
         Ok(core)
     }?;
-    // A script places sections itself; its output sections stay whole.
     if opts.zero_to_bss && opts.script.is_none() {
         bald_layout_zero_to_bss::split_nobits(&mut core, files, deletions);
     }
