@@ -27,6 +27,7 @@ pub struct ResolveInputs<'a, 'link> {
     pub dsos: &'a [bald_dynamic::SharedObject<'link>],
     pub shared: bool,
     pub dynamic: bool,
+    pub eh_frame_hdr: bool,
     pub pic: bool,
     pub relocatable: bool,
     /// Commons get their slots in this link (`-d` under `-r`).
@@ -62,6 +63,7 @@ struct UndefinedBindingInputs<'a, 'link> {
     dsos: &'a [bald_dynamic::SharedObject<'link>],
     shared: bool,
     dynamic: bool,
+    eh_frame_hdr: bool,
     pic: bool,
     relocatable: bool,
     no_undefined: bool,
@@ -269,7 +271,17 @@ fn classify_undefined<'link>(
         let index = GlobalId::from_usize_unchecked(index);
         let weak_unresolved = inputs.symbols.weak_unresolved;
         let weak_ref = global.strong_ref.is_none();
-        if reserved.defines_image(global.name, inputs.dynamic, inputs.shared, inputs.pic) {
+        if (global.name == b"__GNU_EH_FRAME_HDR"
+            && !inputs.symbols.ld_lld
+            && !inputs.relocatable
+            && inputs.eh_frame_hdr
+            && inputs.files.iter().any(|file| {
+                file.sections.iter().any(|section| {
+                    section.sh_size != 0 && file.section_name(section) == b".eh_frame"
+                })
+            }))
+            || reserved.defines_image(global.name, inputs.dynamic, inputs.shared, inputs.pic)
+        {
             global.def = Definition::LinkerDefined;
             if global.name == b"__tdata_start" && global.visibility == 0 {
                 global.visibility = 2;
@@ -517,6 +529,7 @@ pub fn resolve_finish<'link>(
         dsos,
         shared,
         dynamic,
+        eh_frame_hdr,
         pic,
         relocatable,
         allocate_common,
@@ -698,6 +711,7 @@ pub fn resolve_finish<'link>(
             dsos,
             shared,
             dynamic,
+            eh_frame_hdr,
             pic,
             relocatable,
             no_undefined,

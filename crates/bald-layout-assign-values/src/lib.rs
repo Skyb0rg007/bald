@@ -249,6 +249,7 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
                 sdata => sdata + 0x8000,
             },
             b"_DYNAMIC" => self.array_bounds(b".dynamic").0,
+            b"__GNU_EH_FRAME_HDR" => self.array_bounds(b".eh_frame_hdr").0,
             b"__init_array_start" => self.init_array_bounds(b".init_array").0,
             b"__init_array_end" => self.init_array_bounds(b".init_array").1,
             b"__fini_array_start" => self.init_array_bounds(b".fini_array").0,
@@ -858,10 +859,7 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
                             if script_hidden
                                 || toc
                                 || !self.lld
-                                    && (global.name == b"__ehdr_start"
-                                        || global.name.starts_with(b"__preinit_array_")
-                                        || global.name.starts_with(b"__init_array_")
-                                        || global.name.starts_with(b"__fini_array_"))
+                                    && bald_elf_reserved_symbols::local_symbol(global.name)
                                     && !self.symbols.script_syms.contains_key(global.name)
                             {
                                 STB_LOCAL

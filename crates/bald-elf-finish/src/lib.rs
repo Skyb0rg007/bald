@@ -242,6 +242,7 @@ pub fn finish_link_expanded<'link>(
                 ),
                 shared: args.elf.output_kind.is_shared() || args.elf.output_kind.is_relocatable(),
                 pic: args.elf.output_kind.is_shared() || args.elf.output_kind.is_pie(),
+                eh_frame_hdr: args.elf.dynamic.eh_frame_hdr,
                 relocatable: args.elf.output_kind.is_relocatable(),
                 allocate_common: (!args.elf.output_kind.is_relocatable()
                     || args.elf.linking.force_common)

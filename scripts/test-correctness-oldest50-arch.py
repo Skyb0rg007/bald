@@ -21,6 +21,32 @@ def got_addresses(image):
 
 
 class Architecture(Audit):
+    def test_f629_gnu_eh_frame_header_symbol_is_local_and_conditional(self):
+        for weak in [False,True]:
+            for frames in [False,True]:
+                source=('.globl _start\n_start:\n'+('.cfi_startproc\n' if frames else '')+'ret\n'+
+                        ('.cfi_endproc\n' if frames else '')+('.weak __GNU_EH_FRAME_HDR\n' if weak else '')+
+                        '.data\n.quad __GNU_EH_FRAME_HDR\n')
+                obj=self.obj('header-symbol',source)
+                for flavor in ['bald','ld.lld']:
+                    for header in [False,True]:
+                        flags=['--eh-frame-hdr' if header else '--no-eh-frame-hdr']
+                        defined=frames and header and flavor=='bald'
+                        for reference in [False,True]:
+                            result,path=self.link(flavor,[obj],flags,reference=reference)
+                            self.assertEqual(result.returncode==0,defined or weak,(weak,frames,flavor,header,result.stderr))
+                            if result.returncode: continue
+                            image=elf(path);_,data=image['sections']['.data']
+                            actual=struct.unpack_from('<Q',data)[0]
+                            if defined:
+                                self.assertEqual(actual,image['sections']['.eh_frame_hdr'][0][3])
+                                _,records=image['sections']['.symtab'];_,names=image['sections']['.strtab']
+                                chosen=[struct.unpack_from('<IBBHQQ',records,i) for i in range(0,len(records),24)
+                                        if names[struct.unpack_from('<I',records,i)[0]:].split(b'\0',1)[0]==b'__GNU_EH_FRAME_HDR']
+                                self.assertEqual(len(chosen),1)
+                                self.assertEqual((chosen[0][1],chosen[0][4]),(0,actual))
+                            else: self.assertEqual(actual,0)
+
     def test_f534_dso_common_upgrade_and_later_weak_definition(self):
         common=self.obj('common','.comm s1,8,8\n')
         start=self.obj('common-start','.text\n.globl _start\n_start:mov s1(%rip),%edi\nmov $60,%eax\nsyscall\n')

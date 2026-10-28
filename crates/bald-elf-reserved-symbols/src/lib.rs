@@ -147,3 +147,11 @@ pub fn is_linker_defined(name: &[u8]) -> bool {
             | b"__exidx_end"
     )
 }
+
+/// GNU synthetic definitions that stay local in the static symbol table.
+pub fn local_symbol(name: &[u8]) -> bool {
+    matches!(name, b"__ehdr_start" | b"__GNU_EH_FRAME_HDR")
+        || name.starts_with(b"__preinit_array_")
+        || name.starts_with(b"__init_array_")
+        || name.starts_with(b"__fini_array_")
+}
