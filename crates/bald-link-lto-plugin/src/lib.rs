@@ -1,5 +1,6 @@
 //! Plugin selection, compiler child setup and lifetime management for ELF LTO.
 #![cfg_attr(windows, allow(dead_code))]
+pub mod generated;
 pub mod runtime;
 use anyhow::{Context, Result, bail};
 use bald_gcc_lto_discovery::{default_llvm_plugin, default_lto_wrapper, default_plugin};

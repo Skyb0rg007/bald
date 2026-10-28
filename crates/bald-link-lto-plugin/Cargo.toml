@@ -9,6 +9,8 @@ edition.workspace = true
 
 [dependencies]
 bald-input-archive = { path = "../bald-input-archive" }
+bald-input-storage = { path = "../bald-input-storage" }
+bald-lto-resolution = { path = "../bald-lto-resolution" }
 bald-lto-runtime-symbols = { path = "../bald-lto-runtime-symbols" }
 rustc-hash.workspace = true
 bald-script-name = { path = "../bald-script-name" }

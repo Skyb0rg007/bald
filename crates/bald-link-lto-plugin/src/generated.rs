@@ -1,0 +1,67 @@
+//! Metadata carried only by a completed LTO compilation.
+use bald_input_storage::LinkStorage;
+use bald_lto_abi::{
+    LDPR_PREVAILING_DEF, LDPR_PREVAILING_DEF_IRONLY, LDPR_PREVAILING_DEF_IRONLY_EXP,
+};
+use bald_lto_resolution::{ClaimedFile, Resolutions};
+use rustc_hash::FxHashMap;
+
+#[derive(Default)]
+pub struct Objects<'link> {
+    pub start: usize,
+    pub count: usize,
+    pub metadata: Option<Box<Metadata<'link>>>,
+}
+pub struct Metadata<'link> {
+    /// Names claimed IR referenced strongly.
+    pub references: Vec<String>,
+    /// Those names no claimed IR defines.
+    pub undefined: Vec<bald_script_name::Name>,
+    /// Definitions checked before internalization by LLD's version scripts.
+    pub version_definitions: Vec<&'link [u8]>,
+}
+impl<'link> Objects<'link> {
+    #[inline]
+    pub fn references(&self) -> &[String] {
+        self.metadata.as_ref().map_or(&[], |m| &m.references)
+    }
+    #[inline]
+    pub fn undefined(&self) -> &[bald_script_name::Name] {
+        self.metadata.as_ref().map_or(&[], |m| &m.undefined)
+    }
+    #[inline]
+    pub fn version_definitions(&self) -> &[&'link [u8]] {
+        self.metadata
+            .as_ref()
+            .map_or(&[], |m| &m.version_definitions)
+    }
+}
+pub fn version_definitions<'link>(
+    storage: &'link LinkStorage,
+    claimed: &[ClaimedFile<'_>],
+    resolutions: &Resolutions,
+) -> Vec<&'link [u8]> {
+    let values: FxHashMap<_, _> = resolutions
+        .values
+        .iter()
+        .map(|(handle, values)| (*handle, values.as_slice()))
+        .collect();
+    claimed
+        .iter()
+        .flat_map(|claim| {
+            claim
+                .symbols
+                .iter()
+                .zip(values[&claim.handle])
+                .filter(|(_, resolution)| {
+                    matches!(
+                        **resolution,
+                        LDPR_PREVAILING_DEF
+                            | LDPR_PREVAILING_DEF_IRONLY
+                            | LDPR_PREVAILING_DEF_IRONLY_EXP
+                    )
+                })
+                .map(|(symbol, _)| storage.retain(symbol.name.clone()).as_slice())
+        })
+        .collect()
+}

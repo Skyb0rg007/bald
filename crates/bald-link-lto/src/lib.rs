@@ -11,6 +11,9 @@ use bald_input_origin::archive_member_is_excluded;
 use bald_input_parse::{parse_object, parse_relocatable_lto_object};
 use bald_input_storage::LinkStorage;
 use bald_input_types::RawInput;
+use bald_link_lto_plugin::generated::{
+    Metadata as GeneratedMetadata, Objects as GeneratedObjects, version_definitions,
+};
 use bald_link_lto_plugin::runtime::ArchiveSelection;
 use bald_link_lto_plugin::{
     BackendShape, OutputKind, PluginOptions, PluginSetup, Plugins, finish_plugin, load_plugins,
@@ -463,7 +466,7 @@ pub struct RunOutput<'link> {
     pub raw_inputs: Vec<RawInput<'link>>,
     pub plugin: Option<Plugins<'link>>,
     pub excluded_symbols: ExcludedLtoSymbols,
-    pub lto_objects: GeneratedObjects,
+    pub lto_objects: GeneratedObjects<'link>,
     pub trace: bald_elf_reports::symbol_trace::Deferred,
 }
 impl<'link> RunOutput<'link> {
@@ -480,16 +483,6 @@ impl<'link> RunOutput<'link> {
             lto_objects: GeneratedObjects::default(),
         }
     }
-}
-/// Where the plugin's objects joined the inputs, for the extraction pass.
-#[derive(Default)]
-pub struct GeneratedObjects {
-    pub start: usize,
-    pub count: usize,
-    /// The names the claimed IR referenced strongly.
-    pub references: Vec<String>,
-    /// Those of them no claimed IR defines.
-    pub undefined: Vec<bald_script_name::Name>,
 }
 
 fn text(name: &[u8]) -> String {
@@ -704,6 +697,12 @@ pub fn run<'link: 'options, 'options>(
             dynamic_list: options.symbols.dynamic_list,
         },
     )?;
+    let version_definitions =
+        if options.symbols.extraction.ld_lld && options.symbols.version_script.is_some() {
+            version_definitions(storage, &claimed, &resolutions)
+        } else {
+            Vec::new()
+        };
     let generated_at = if options.symbols.extraction.ld_lld {
         kept.len()
     } else {
@@ -813,8 +812,11 @@ pub fn run<'link: 'options, 'options>(
         lto_objects: GeneratedObjects {
             start: generated_at,
             count: generated_count + held,
-            references: lto_references.into_iter().map(text).collect(),
-            undefined: lto_undefined.into_iter().map(Into::into).collect(),
+            metadata: Some(Box::new(GeneratedMetadata {
+                references: lto_references.into_iter().map(text).collect(),
+                undefined: lto_undefined.into_iter().map(Into::into).collect(),
+                version_definitions,
+            })),
         },
     })
 }

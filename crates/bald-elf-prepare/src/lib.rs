@@ -123,6 +123,7 @@ pub fn prepare_link_expanded<'link>(
             || !expression_plan.reads.is_empty()
             || !expression_plan.provides.is_empty(),
     );
+    let mut lazy_ir_definitions = Vec::new();
     let lto::RunOutput {
         raw_inputs: raw,
         plugin: lto,
@@ -133,6 +134,28 @@ pub fn prepare_link_expanded<'link>(
         .iter()
         .any(|unit| matches!(unit, input_types::RawInput::Lto(_)))
     {
+        // Selection retires unclaimed IR members before the final raw scan.
+        // LLD's version checker still sees their pre-LTO lazy definitions.
+        if args.elf.linking.ld_lld && args.elf.dynamic.version_script.is_some() {
+            lazy_ir_definitions =
+                raw.iter()
+                    .filter_map(|unit| match unit {
+                        input_types::RawInput::Lto(unit) if unit.lazy => unit.syms,
+                        input_types::RawInput::Object(_)
+                        | input_types::RawInput::Dso(_)
+                        | input_types::RawInput::Member(_)
+                        | input_types::RawInput::Lto(_) => None,
+                    })
+                    .flatten()
+                    .filter_map(|symbol| match symbol {
+                        input_types::LazySym::Def(name)
+                        | input_types::LazySym::StrongDef(name)
+                        | input_types::LazySym::Common(name) => Some(*name),
+                        input_types::LazySym::StrongUndef(_)
+                        | input_types::LazySym::WeakUndef(_) => None,
+                    })
+                    .collect();
+        }
         let mut raw = raw;
         loop {
             let mut lto_roots = bald_elf_driver_inputs::expand_undefined_globs(
@@ -329,8 +352,8 @@ pub fn prepare_link_expanded<'link>(
             lto: bald_resolve_extract::LtoObjects {
                 start: lto_objects.start,
                 count: lto_objects.count,
-                references: &lto_objects.references,
-                undefined: &lto_objects.undefined,
+                references: lto_objects.references(),
+                undefined: lto_objects.undefined(),
             },
         },
         reports: ExtractionReports {
@@ -352,7 +375,9 @@ pub fn prepare_link_expanded<'link>(
     // is cheap, while LTO units need the plugin/fallback materialization path.
     // LLD's exact version-name checks consider lazy definitions present,
     // without extracting their members or exporting the definitions.
-    let lazy_definitions = if args.elf.linking.ld_lld && args.elf.dynamic.version_script.is_some() {
+    let mut lazy_definitions: Vec<&[u8]> = if args.elf.linking.ld_lld
+        && args.elf.dynamic.version_script.is_some()
+    {
         raw.iter()
             .filter_map(|unit| match unit {
                 input_types::RawInput::Member(member) => Some(member.syms),
@@ -372,6 +397,8 @@ pub fn prepare_link_expanded<'link>(
     } else {
         Vec::new()
     };
+    lazy_definitions.extend(lazy_ir_definitions);
+    lazy_definitions.extend_from_slice(lto_objects.version_definitions());
     let raw_members = raw
         .iter()
         .filter(|unit| matches!(unit, input_types::RawInput::Member(_)))

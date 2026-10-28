@@ -321,24 +321,60 @@ fn select_bitcode_archive_members(
         .iter()
         .map(|(_, module)| intern_lto_module_symbols(&mut names, lto, module))
         .collect::<Result<_>>()?;
-    if objc {
-        for module in &symbols {
-            for &name in &module.defined {
-                if names[name].starts_with(b"_OBJC_CLASS_$_") {
-                    live.reference(name);
+    let forced = if objc {
+        symbols
+            .iter()
+            .zip(&state.bitcode_members)
+            .map(|(symbols, (_, module))| {
+                if symbols
+                    .defined
+                    .iter()
+                    .any(|&name| names[name].starts_with(b"_OBJC_CLASS_$_"))
+                {
+                    Ok(true)
+                } else {
+                    lto.has_objc(module.bytes())
                 }
-            }
+            })
+            .collect::<Result<Vec<_>>>()?
+    } else {
+        Vec::new()
+    };
+    let selected = if objc {
+        select_lto_members::<true, _>(&symbols, &forced, &mut live)
+    } else {
+        select_lto_members::<false, _>(&symbols, &forced, &mut live)
+    };
+    for ((name, input), selected) in std::mem::take(&mut state.bitcode_members)
+        .into_iter()
+        .zip(selected)
+    {
+        if selected {
+            state.bitcode.push(input);
+        } else {
+            state.bitcode_members.push((name, input));
         }
     }
-    let mut selected = vec![false; state.bitcode_members.len()];
+    Ok(())
+}
+
+// Select the rare force-load policy once, keeping ordinary LTO archive scans
+// free of per-member Objective-C flag or vector bounds checks.
+fn select_lto_members<const OBJC: bool, S: std::hash::BuildHasher + Default>(
+    symbols: &[LtoModuleSymbols],
+    forced: &[bool],
+    live: &mut bald_archive_providers::SymbolState<NameId, S>,
+) -> Vec<bool> {
+    let mut selected = vec![false; symbols.len()];
     loop {
         let mut progress = false;
         for (index, symbols) in symbols.iter().enumerate() {
             if selected[index]
-                || !symbols
-                    .defined
-                    .iter()
-                    .any(|name| live.references().contains(name) && !live.is_defined(name))
+                || !(OBJC && forced[index])
+                    && !symbols
+                        .defined
+                        .iter()
+                        .any(|name| live.references().contains(name) && !live.is_defined(name))
             {
                 continue;
             }
@@ -353,17 +389,7 @@ fn select_bitcode_archive_members(
             break;
         }
     }
-    for ((name, input), selected) in std::mem::take(&mut state.bitcode_members)
-        .into_iter()
-        .zip(selected)
-    {
-        if selected {
-            state.bitcode.push(input);
-        } else {
-            state.bitcode_members.push((name, input));
-        }
-    }
-    Ok(())
+    selected
 }
 
 struct LtoPreserveSet {

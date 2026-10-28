@@ -1,12 +1,12 @@
 pub mod cache;
 pub mod runtime;
 mod runtime_symbols;
-use anyhow::{bail, Result};
+use anyhow::{Result, bail};
 use bald_dynamic_library::library::DynamicLibrary;
 use bald_llvm_lto_types::ModuleMetadata;
 use runtime::Runtime;
 use std::{
-    ffi::{c_char, c_void, CStr},
+    ffi::{CStr, c_char, c_void},
     path::Path,
 };
 /// A symbol's visibility, as libLTO reports it.
@@ -37,6 +37,14 @@ pub struct Lib {
 }
 
 impl Lib {
+    pub fn has_objc(&self, data: &[u8]) -> Result<bool> {
+        let _operation = runtime::operation()?;
+        type Check = unsafe extern "C" fn(*const c_void, usize) -> bool;
+        let check =
+            bald_dynamic_library::symbol!(self.handle(), "lto_module_has_objc_category", Check);
+        // SAFETY: llvm-c/lto.h API20 reads this live buffer for the call's duration.
+        Ok(unsafe { check(data.as_ptr().cast(), data.len()) })
+    }
     pub fn runtime_libcalls(&self) -> Result<Option<Vec<Vec<u8>>>> {
         runtime_symbols::query(self)
     }

@@ -20,8 +20,8 @@ use anyhow::{Context, Result};
 use bald_llvm_lto_adapter::adapter;
 use bald_llvm_lto_bridge::{Compiler, Select};
 use bald_llvm_lto_core::{
-    Lib, Module, LTO_SYMBOL_DEFINITION_MASK, LTO_SYMBOL_DEFINITION_UNDEFINED,
-    LTO_SYMBOL_DEFINITION_WEAKUNDEF,
+    LTO_SYMBOL_DEFINITION_MASK, LTO_SYMBOL_DEFINITION_UNDEFINED, LTO_SYMBOL_DEFINITION_WEAKUNDEF,
+    Lib, Module,
 };
 use bald_llvm_lto_types::{CompileOptions, ModuleMetadata, NativeSymbols, Resolutions};
 use native::{NativeInput, NativeLink};
@@ -213,6 +213,10 @@ impl Session {
         })
     }
 
+    /// Whether this bitcode buffer contains Objective-C class or category metadata.
+    pub fn has_objc(&self, data: &[u8]) -> Result<bool> {
+        self.lib.has_objc(data)
+    }
     /// Copy the metadata needed for format-specific symbol resolution.
     pub fn metadata(&self, data: &[u8]) -> Result<ModuleMetadata> {
         Ok(Module::parse_metadata(&self.lib, data)?.metadata())
