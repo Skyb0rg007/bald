@@ -48,7 +48,7 @@ pub fn plan<'link>(
     resolution: &Resolution<'link>,
     bin: &Bin<'link>,
     script_symbols: Option<ScriptSymbols<'_>>,
-    options: SymbolOptions,
+    (options, alignment_padding): (SymbolOptions, &[bald_elf_partial_align::Padding]),
     reuse: Option<&bald_relink_reuse::Session>,
 ) -> Result<RelPlan> {
     let outsecs = &bin.outsecs.secs;
@@ -709,6 +709,18 @@ pub fn plan<'link>(
     // sections (legacy linkonce) carry their key in their name.
     // Built on the first miss only, since most links discard nothing.
     let mut out_relas: Vec<Vec<Rela>> = vec![Vec::new(); n_content];
+    for padding in alignment_padding {
+        let placement =
+            bin.placements[padding.input.file().index()][padding.input.section().index()];
+        out_relas[placement.out_sec.output_index()].push(Rela {
+            r_offset: placement
+                .offset
+                .checked_sub(padding.bytes)
+                .context("partial alignment padding precedes section")?,
+            r_info: u64::from(padding.relocation),
+            r_addend: i64::try_from(padding.bytes)?,
+        });
+    }
     let noload: FxHashSet<_> = bin
         .script_plans
         .iter()
@@ -912,6 +924,11 @@ pub fn plan<'link>(
             })
             .collect()
     });
+    if !alignment_padding.is_empty() {
+        for entries in &mut out_relas {
+            entries.sort_by_key(|entry| entry.r_offset);
+        }
+    }
     Ok(RelPlan {
         n_groups,
         n_content,

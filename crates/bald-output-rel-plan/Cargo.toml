@@ -8,6 +8,7 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-elf-partial-align = { path = "../bald-elf-partial-align" }
 bald-elf-partial-reuse = { path = "../bald-elf-partial-reuse" }
 bald-relink-reuse = { path = "../bald-relink-reuse" }
 bald-output-rel-metadata = { path = "../bald-output-rel-metadata" }

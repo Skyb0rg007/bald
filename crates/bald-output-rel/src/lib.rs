@@ -340,6 +340,7 @@ fn layout_output(
 /// script data prepared before the destination can be mutated.
 #[derive(Clone, Copy)]
 pub struct RelocatableOutput<'a, 'cache> {
+    pub alignment_padding: &'a [bald_elf_partial_align::Padding],
     pub cache: bald_input_cache_state::CacheRecorder<'cache>,
     pub stats: bool,
     pub compression_reuse: bool,
@@ -823,6 +824,7 @@ pub fn write<'link>(
     let reuse = bald_relink_reuse::Session::open_derived(output.cache.read(), "elf-partial");
     let (stats, output_machine, osabi) = (output.stats, output.output_machine, output.osabi);
     let compression_cache = (output.cache.read(), output.stats, output.compression_reuse);
+    let alignment_padding = output.alignment_padding;
     let (symbols, mut options) = (output.script_symbols, output.symbols);
     options.elf32 = arch.is_32bit();
     let mut plan = plan_relocatable(
@@ -831,7 +833,7 @@ pub fn write<'link>(
         resolution,
         bin,
         symbols,
-        options,
+        (options, output.alignment_padding),
         reuse.as_deref(),
     )?;
     let layout = layout_output(&bin.outsecs.secs, &mut plan, arch, output.stack_note)?;
@@ -847,6 +849,7 @@ pub fn write<'link>(
         (arch, options.lld),
         &mut output,
     )?;
+    bald_elf_partial_align::fill(alignment_padding, arch, bin, &layout.sections, &mut output)?;
     plan.write_tombstones(arch, &bin.outsecs.secs, &layout.sections, &mut output)?;
     if !options.lld {
         merge_sframe(bin, &mut plan, &layout, arch, &mut output)?;

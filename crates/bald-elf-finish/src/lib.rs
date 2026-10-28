@@ -73,7 +73,6 @@ pub fn finish_link_expanded<'link>(
         && files.len() >= 1024
         && total_file_bytes >= 2 << 30
     {
-        // Archive expansion exposes inputs the early estimate could not count.
         let estimate = (total_file_bytes / 4 + (48 << 20)).min(2 << 30) as usize;
         layout_prepopulate = LayoutPrepopulate::start(
             output_transaction.staging(),
@@ -121,7 +120,6 @@ pub fn finish_link_expanded<'link>(
         },
     );
     let mut discarded = discarded?;
-    // Mask discarded definitions before resolution's second phase reads them.
     if !args.elf.layout.content.discard_sections.is_empty() {
         bald_elf_section_edits::discard_sections(
             &files,
@@ -137,15 +135,11 @@ pub fn finish_link_expanded<'link>(
         .then(|| discarded.clone());
     let phase1 = phase1?;
     let gc_work = gc_work?;
-    // With neither section GC nor ICF, COMDAT dedup above is the last pass that can discard ordinary input sections. Price that exact live set now and start the sparse mapping while resolve and layout are still ahead. Other links retain the post-GC route below.
-    //
-    // Settle any prepared output here, not after resolution: on Linux 6.17 preparation runs at about 6.5 GB/s, and libmergedlo debug reached 1.3 GB of its 802 MB image by the later settle, 850 MB by this one. Truncating the excess held its write. A held reservation (Godot's debug archives, small archive links) also stops waiting here.
     let exact_early_liveness = (automatic_sparse_candidate || layout_prepopulate.is_some())
         && !args.elf.output_kind.is_relocatable()
         && !args.elf.linking.incremental
         && !args.elf.layout.gc_sections
         && args.common.icf == IcfArg::None;
-    // In-place --gdb-index omits GNU pubnames, most of libmergedlo debug.
     let target = files
         .iter()
         .find_map(|f| bald_elf_types::Arch::from_ident(f.e_machine, f.elf32, f.big_endian));
@@ -430,6 +424,8 @@ pub fn finish_link_expanded<'link>(
             &discarded,
             None,
         )?;
+        let alignment_padding =
+            bald_elf_partial_align::prepare(&files, &mut bin, arch, args.elf.linking.ld_lld)?;
         let script = args.elf.script.script_sections.as_deref();
         let script_reuse = bald_relink_reuse::Session::open_derived(
             input_context.cache_read(),
@@ -479,8 +475,6 @@ pub fn finish_link_expanded<'link>(
         );
         let compress = args.elf.layout.compress_debug != bald_args_elf::DebugCompress::None
             || !args.elf.layout.compress_rules.is_empty();
-        // Data expressions can emit lazy warnings. Resolve them before opening
-        // an existing output so --fatal-warnings preserves its bytes.
         let script_data = if let Some(sc) = script.filter(|_| !bin.script_data.is_empty()) {
             let mut objects = bald_layout_script_state::object_symbols(
                 Some(sc),
@@ -529,6 +523,7 @@ pub fn finish_link_expanded<'link>(
         bald_output_rel::write(
             input_context.storage(),
             bald_output_rel::RelocatableOutput {
+                alignment_padding: &alignment_padding,
                 script_data: &script_data,
                 output_machine: opts.target.output_machine,
                 osabi: opts.target.osabi,
@@ -553,7 +548,6 @@ pub fn finish_link_expanded<'link>(
             arch,
             e_flags,
         )?;
-        // glibc uses partial-link maps for its dynamic loader.
         if args.common.map_file.is_some() || args.elf.diagnostics.print_map {
             let order: Vec<_> = (0..bin.outsecs.secs.len())
                 .map(bald_layout_merge_types::OutputSectionId::from_usize_unchecked)
@@ -602,15 +596,7 @@ pub fn finish_link_expanded<'link>(
         }
         return Ok(());
     }
-    // GC has fixed the live input: prepare as far as the copied bytes predict, and no further. A held reservation continues; one priced from
-    // all input stops early (libmergedlo reserves 768 MiB for a 190 MiB
-    // image, and truncating the excess ran alone for 17 ms).
     if let Some(prepared) = &layout_prepopulate {
-        // A giant image outgrows its first reservation (TensorFlow's debug
-        // link prepared all 2 GiB of a 10 GiB output 300 ms before the
-        // write). Extend it to what the unmergeable input alone will fill,
-        // less a sixteenth for .eh_frame and relaxation; folding,
-        // compression, stripping and --gdb-index (which omits pubnames) shrink that input.
         if args.common.icf == IcfArg::None
             && args.elf.layout.compress_debug == Default::default()
             && !(args.common.strip_debug || args.common.strip_all)
