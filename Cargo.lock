@@ -1693,6 +1693,7 @@ dependencies = [
  "bald-elf-common-policy",
  "bald-elf-driver-inputs",
  "bald-elf-reports",
+ "bald-elf-reserved-symbols",
  "bald-elf-section-edits",
  "bald-elf-types",
  "bald-gc-mark",
@@ -2455,8 +2456,12 @@ dependencies = [
 name = "bald-elf-reserved-symbols"
 version = "1.0.0"
 dependencies = [
+ "anyhow",
  "bald-elf-types",
+ "bald-input-types",
+ "bald-resolve-shards",
  "bald-resolve-types",
+ "bald-script-sections",
 ]
 
 [[package]]

@@ -452,6 +452,7 @@ pub fn assign_addresses<'link>(
                 continue;
             }
             let section = match global.name {
+                b"__GNU_EH_FRAME_HDR" => layout.synthetic.eh_hdr_sec,
                 b"_end" | b"end" => prep.crossref_bounds[0],
                 b"_edata" | b"edata" => prep.crossref_bounds[1],
                 b"__bss_start" => prep.crossref_bounds[2],

@@ -232,6 +232,11 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
         }
         Ok(match name {
             b"__ehdr_start" | b"__executable_start" | b"__dso_handle" => self.layout.image.base,
+            b"__GNU_EH_FRAME_HDR" => self
+                .layout
+                .synthetic
+                .eh_hdr_sec
+                .map_or(0, |section| self.layout.sections.outsecs[section].addr),
             b"_edata" | b"edata" => self.prep.file_backed_end,
             b"etext" | b"_etext" | b"__etext" => self.prep.exec_end,
             b"__bss_start" if self.lld => self.array_bounds(b".bss").0,
@@ -780,6 +785,14 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
                             symbol_section(self.prep.sec_shndx.get(s.index()).copied().unwrap_or(0))
                         })
                         .unwrap_or((SHN_ABS, 0))
+                } else if global.name == b"__GNU_EH_FRAME_HDR"
+                    && !self.symbols.script_syms.contains_key(global.name)
+                {
+                    self.layout
+                        .synthetic
+                        .eh_hdr_sec
+                        .map(|section| symbol_section(self.prep.sec_shndx[section.index()]))
+                        .unwrap_or((SHN_ABS, 0))
                 } else if self.lld
                     && global.name == b"__bss_start"
                     && !self.symbols.script_syms.contains_key(global.name)
@@ -830,8 +843,10 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
                             if script_hidden
                                 || toc
                                 || !self.lld
-                                    && (global.name == b"__ehdr_start"
-                                        || global.name.starts_with(b"__preinit_array_")
+                                    && (matches!(
+                                        global.name,
+                                        b"__ehdr_start" | b"__GNU_EH_FRAME_HDR"
+                                    ) || global.name.starts_with(b"__preinit_array_")
                                         || global.name.starts_with(b"__init_array_")
                                         || global.name.starts_with(b"__fini_array_"))
                                     && !self.symbols.script_syms.contains_key(global.name)

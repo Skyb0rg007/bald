@@ -128,7 +128,6 @@ pub fn run<'link>(
         mut discarded,
         gc_work,
     } = request;
-    // Decide each whole ONLY_IF_RO/ONLY_IF_RW description before placement.
     if let Some(sections) = resolve.script {
         if let Some(first) = files.first() {
             bald_layout_bin_names::bind_linker_file(sections, first.origin.source(first.name));
@@ -149,7 +148,6 @@ pub fn run<'link>(
         .script
         .map(|sections| sections.symbols())
         .unwrap_or_default();
-    // `--section-order`'s `!SYMBOL`s are defined as script assignments are, valued by layout.
     script_symbols.extend(
         resolve
             .layout_control
@@ -171,8 +169,17 @@ pub fn run<'link>(
             script_reads.always.push(gc.entry);
         }
     }
-    let finish =
+    let mut finish =
         |mid: bald_resolve_shards::ResolveMid<'link>| -> Result<resolve_types::Resolution<'link>> {
+            if resolve.synthetic.eh_frame_hdr() {
+                bald_elf_reserved_symbols::eh_frame_hdr(
+                    &mid,
+                    files,
+                    resolve.script,
+                    &mut script_symbols,
+                    resolve.allow_multiple_definitions,
+                )?;
+            }
             let rejected = resolve
                 .script
                 .filter(|script| script.has_dropped())

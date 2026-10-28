@@ -923,7 +923,7 @@ fn prepare<'link>(
     eh.wide_hdr = hints.wide_eh_frame_hdr;
     let jump_sites = jump_sites?;
     (shape.eh_sec, shape.eh_hdr_sec) =
-        bald_layout_dyn::attach_eh_frame(&mut bin.outsecs, &eh, eh_frame_hdr);
+        bald_layout_dyn::attach_eh_frame(&mut bin.outsecs, &eh, eh_frame_hdr, resolution);
     // GNU ld describes the x86-64 PLT it writes in `.sframe`; none writes
     // a retpoline one.
     let plt = (shape.dyn_info.as_ref())

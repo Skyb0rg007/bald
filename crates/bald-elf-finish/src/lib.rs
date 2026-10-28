@@ -237,6 +237,11 @@ pub fn finish_link_expanded<'link>(
                         || args.elf.output_kind.is_pie()
                         || !dsos.is_empty(),
                     args.elf.layout.build_id.is_some(),
+                )
+                .with_eh_frame_hdr(
+                    !args.elf.linking.ld_lld
+                        && args.elf.layout.eh_frame_hdr
+                        && !args.elf.output_kind.is_relocatable(),
                 ),
                 shared: args.elf.output_kind.is_shared() || args.elf.output_kind.is_relocatable(),
                 pic: args.elf.output_kind.is_shared() || args.elf.output_kind.is_pie(),

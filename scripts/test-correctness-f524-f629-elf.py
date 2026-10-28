@@ -11,7 +11,7 @@ class Elf(Audit):
     def both(self,flavor,objects,flags=(),success=True):
         for reference in [False,True]:
             result,out=self.link(flavor,objects,flags,reference=reference)
-            self.assertEqual(result.returncode==0,success,result.stderr.decode(errors='replace'))
+            self.assertEqual(result.returncode==0,success,(flavor,reference,flags,result.stderr.decode(errors='replace')))
             yield out,result
 
     def test_f526_icf_tombstones_only_debug_or_explicit_rules(self):
@@ -43,6 +43,49 @@ class Elf(Audit):
                         expected=(1,1) if name=='.debug_ranges' else (0,0) if name.startswith('.debug') else (42,42) if rule and name=='.foo' else (5,7)
                         self.assertEqual(values,expected,(triple,name,rule))
                     if triple.startswith(('x86','i386')):self.assertEqual(self.tool([out]).returncode,0)
+
+    def test_f629_gnu_header_marker_live_and_empty_cfi(self):
+        start = '.text\n.globl _start\n_start: movabs $__GNU_EH_FRAME_HDR,%rax\nmovzbl (%rax),%edi\nmov $60,%eax\nsyscall\n'
+        cfi = '.section .text.cfi,"ax",@progbits\n.globl f\nf: .cfi_startproc\nret\n.cfi_endproc\n'
+        for weak in [False,True]:
+            obj=self.obj('marker',('.weak __GNU_EH_FRAME_HDR\n' if weak else '')+start+cfi)
+            for flags in [['--eh-frame-hdr'],['--eh-frame-hdr','-static'],['--eh-frame-hdr','--gc-sections']]:
+                for out,_ in self.both('bald',[obj],flags):
+                    image=elf(out); hdr=image['sections']['.eh_frame_hdr']
+                    self.assertEqual(hdr[1][0],1)
+                    row=re.search(r'([0-9a-f]+)\s+0\s+NOTYPE\s+LOCAL\s+DEFAULT\s+(\d+) __GNU_EH_FRAME_HDR',self.checked(['readelf','-sW',out]).decode())
+                    self.assertIsNotNone(row)
+                    self.assertEqual(int(row[1],16),hdr[0][3])
+                    self.assertEqual(list(image['sections']).index('.eh_frame_hdr'),int(row[2]))
+                    if '--gc-sections' in flags:self.assertEqual(len(hdr[1]),12)
+                    self.assertEqual(self.tool([out]).returncode,1)
+
+    def test_f629_header_marker_gates_and_input_definitions(self):
+        start='.text\n.globl _start\n_start: mov $60,%eax\nxor %edi,%edi\nsyscall\n.section .data,"aw",@progbits\n.quad __GNU_EH_FRAME_HDR\n'
+        cfi='.text\nf: .cfi_startproc\nret\n.cfi_endproc\n'
+        for flavor,flags,frame in [('bald',[],True),('bald',['--eh-frame-hdr'],False),('ld.lld',['--eh-frame-hdr'],True)]:
+            obj=self.obj('gated',start+(cfi if frame else ''))
+            list(self.both(flavor,[obj],flags,success=False))
+        obj=self.obj('pic',start+cfi)
+        for flags in [['--eh-frame-hdr','-pie','--no-undefined'],['--eh-frame-hdr','-shared','--no-undefined']]:
+            for out,_ in self.both('bald',[obj],flags):
+                image=elf(out)
+                self.assertIn('.eh_frame_hdr',image['sections'])
+                self.assertRegex(self.checked(['readelf','-sW',out]).decode(),r'NOTYPE\s+LOCAL\s+DEFAULT\s+\d+ __GNU_EH_FRAME_HDR')
+                self.assertNotIn('__GNU_EH_FRAME_HDR',self.checked(['readelf','--dyn-syms','-W',out]).decode())
+        for out,_ in self.both('bald',[obj],['--eh-frame-hdr','-r']):
+            self.assertNotIn('.eh_frame_hdr',elf(out)['sections'])
+            self.assertRegex(self.checked(['readelf','-sW',out]).decode(),r'GLOBAL\s+DEFAULT\s+UND __GNU_EH_FRAME_HDR')
+        for binding in ['.weak','.globl']:
+            obj=self.obj('defined',binding+' __GNU_EH_FRAME_HDR\n'+start+cfi+'.section .rodata\n__GNU_EH_FRAME_HDR: .byte 9\n')
+            for out,_ in self.both('bald',[obj],['--eh-frame-hdr'],success=binding=='.weak'):
+                if binding=='.weak':
+                    image=elf(out); row=self.checked(['readelf','-sW',out]).decode()
+                    self.assertRegex(row,r'NOTYPE\s+LOCAL\s+DEFAULT\s+\d+ __GNU_EH_FRAME_HDR')
+        obj=self.obj('weak-no-header','.weak __GNU_EH_FRAME_HDR\n'+start)
+        for out,_ in self.both('bald',[obj],['--eh-frame-hdr']):
+            self.assertNotIn('.eh_frame_hdr',elf(out)['sections'])
+            self.assertEqual(self.tool([out]).returncode,0)
 
 if __name__=='__main__':
     Elf.binary=Path(sys.argv.pop(1)).resolve()

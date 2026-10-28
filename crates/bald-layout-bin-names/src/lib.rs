@@ -576,6 +576,12 @@ pub fn bind_linker_file(
 #[derive(Clone, Copy)]
 pub struct SyntheticPolicy(u8);
 impl SyntheticPolicy {
+    pub fn with_eh_frame_hdr(self, enabled: bool) -> Self {
+        Self(self.0 | (u8::from(enabled) << 4))
+    }
+    pub fn eh_frame_hdr(self) -> bool {
+        self.0 & 16 != 0
+    }
     pub fn is_dynamic(self) -> bool {
         self.0 & 4 != 0
     }
