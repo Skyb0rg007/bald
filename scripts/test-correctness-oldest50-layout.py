@@ -38,6 +38,115 @@ class Layout(Audit):
         return self.obj('base'+str(bits),'.globl _start\n.text\n_start: ret\n.section .text.a,"ax"\n.byte 1,2,3\n.section .rodata,"a"\n.byte 7\n.data\n.globl d\nd: .'+('quad'if bits==64 else'long')+' d\n.bss\n.zero 16\n',
                         'x86_64-linux-gnu'if bits==64 else'i386-linux-gnu')
 
+    def anchor_object(self,bits=64,weak=False,dead=False):
+        return self.obj('ehdr'+str(bits)+str(weak)+str(dead),
+            ('.weak __ehdr_start\n'if weak else'')+'.globl _start\n.text\n_start: ret\n'+
+            ('.section .data.dead,"aw"\n'if dead else'.data\n')+'.globl ptr\nptr: .'+('quad'if bits==64 else'long')+' __ehdr_start\n',
+            'x86_64-linux-gnu'if bits==64 else'i386-linux-gnu')
+
+    def test_f540_header_mapping_symbol_metadata_and_lld_modes(self):
+        for bits in [32,64]:
+            obj=self.anchor_object(bits)
+            machine=['-m','elf_i386']if bits==32 else[]
+            unmapped=self.script('SECTIONS { .text 0x10000 : { *(.text) } .data : { *(.data) } }','unmapped.ld')
+            mapped=self.script('SECTIONS { . = 0x10000 + SIZEOF_HEADERS; .text : { *(.text) } .data : { *(.data) } }','mapped.ld')
+            declared=self.script('PHDRS { image PT_LOAD FILEHDR PHDRS FLAGS(7); } SECTIONS { . = 0x10000 + SIZEOF_HEADERS; .text : { *(.text) } :image .data : { *(.data) } :image }','declared.ld')
+            for flavor in ['bald','ld.lld']:
+                cases=[[],['-T',mapped],['-T',declared]]
+                if flavor=='ld.lld':cases += [['-T',unmapped],['-N'],['-n'],['--image-base=0x90000'],['--image-base=0x90000','-T',unmapped]]
+                for flags in cases:
+                    flags=machine+flags
+                    ref=Elf(self.good(flavor,[obj],flags,True,output='ref'))
+                    expected=ref.symbols()['__ehdr_start']
+                    self.assertEqual(expected[2:4],(0,0));self.assertNotEqual(expected[4],0xfff1)
+                    self.assertEqual(expected[5],2 if flavor=='ld.lld'else 0)
+                    ptr=ref.symbols()['ptr'][0]
+                    self.assertEqual(int.from_bytes(ref.bytes_at(ptr,bits//8),'little'),expected[0])
+                    if not REFERENCE_ONLY:
+                        candidate=Elf(self.good(flavor,[obj],flags))
+                        self.assertEqual(candidate.symbols()['__ehdr_start'],expected)
+                        self.assertEqual(int.from_bytes(candidate.bytes_at(candidate.symbols()['ptr'][0],bits//8),'little'),expected[0])
+                        self.replay(flavor,[obj],flags)
+
+    def test_f540_gnu_unmapped_strong_weak_raw_gc_and_overrides(self):
+        for bits in [32,64]:
+            strong=self.anchor_object(bits);weak=self.anchor_object(bits,True)
+            machine=['-m','elf_i386']if bits==32 else[]
+            script=self.script('SECTIONS { .text 0x10000 : { *(.text) } .data : { *(.data) } }')
+            for mode in [[],['-shared']]:
+                flags=machine+['-T',script]+mode
+                for policy in [[],['--warn-unresolved-symbols'],['--unresolved-symbols=ignore-all']]:
+                    for reference in self.both():
+                        result,_=self.link('bald',[strong],flags+policy,reference=reference)
+                        self.assertNotEqual(result.returncode,0);self.assertIn(b'__ehdr_start',result.stderr)
+                for obj,extra in [(weak,[]),(strong,['--noinhibit-exec'])]:
+                    for reference in self.both():
+                        image=Elf(self.good('bald',[obj],flags+extra,reference,output='ref'if reference else'out'))
+                        self.assertNotIn('__ehdr_start',image.symbols());self.assertNotIn('__ehdr_start',image.symbols(True))
+                        self.assertEqual(image.bytes_at(image.symbols()['ptr'][0],bits//8),bytes(bits//8))
+                        if obj==weak:
+                            for name,row in image.sections.items():
+                                if row[1]in(4,9):
+                                    word='Q'if bits==64 else'I';mask=0xffffffff if bits==64 else 0xff
+                                    for at in range(row[4],row[4]+row[5],row[9]):self.assertEqual(struct.unpack_from('<'+word,image.data,at+bits//8)[0]&mask,0)
+                    if not REFERENCE_ONLY:self.replay('bald',[obj],flags+extra)
+            for magic in ['-N','-n']:
+                flags=machine+[magic]
+                for reference in self.both():
+                    result,_=self.link('bald',[strong],flags,reference=reference)
+                    self.assertNotEqual(result.returncode,0);self.assertIn(b'__ehdr_start',result.stderr)
+                    image=Elf(self.good('bald',[weak],flags,reference,output='ref'if reference else'out'))
+                    self.assertNotIn('__ehdr_start',image.symbols());self.assertEqual(image.bytes_at(image.symbols()['ptr'][0],bits//8),bytes(bits//8))
+                if not REFERENCE_ONLY:self.replay('bald',[weak],flags)
+            for form in ['binary','ihex','srec']:
+                flags=machine+['--oformat='+form,'-T',script]
+                for reference in self.both():
+                    result,_=self.link('bald',[strong],flags,reference=reference)
+                    self.assertNotEqual(result.returncode,0);self.assertIn(b'__ehdr_start',result.stderr)
+                    path=self.good('bald',[weak],flags,reference,output='ref'if reference else'out')
+                    if form=='binary':self.assertEqual(path.read_bytes(),b'\xc3'+bytes(bits//8))
+                    else:
+                        raw=self.root/('decoded'+str(reference))
+                        self.checked(['objcopy','-I',form,'-O','binary',path,raw]);self.assertEqual(raw.read_bytes(),b'\xc3'+bytes(bits//8))
+                if not REFERENCE_ONLY:self.replay('bald',[weak],flags)
+            # A collected strong relocation does not create an undefined reference.
+            dead=self.anchor_object(bits,False,True);flags=machine+['-T',script,'--gc-sections','-e','_start']
+            for reference in self.both():self.good('bald',[dead],flags,reference,output='ref'if reference else'out')
+            # A forced undefined name without a live relocation is not a GNU error.
+            no_ref=self.obj('forced'+str(bits),'.globl _start\n.text\n_start: ret\n','x86_64-linux-gnu'if bits==64 else'i386-linux-gnu')
+            flags=machine+['-T',script,'-u','__ehdr_start']
+            for reference in self.both():self.assertNotIn('__ehdr_start',Elf(self.good('bald',[no_ref],flags,reference,output='ref'if reference else'out')).symbols())
+            # Explicit definitions keep their ordinary metadata and win over the anchor.
+            for flavor in ['bald','ld.lld']:
+                for definition,value in [('0x1234',0x1234),('_start',0x10000)]:
+                    flags=machine+['-T',script,'--defsym=__ehdr_start='+definition]
+                    ref=Elf(self.good(flavor,[strong],flags,True,output='ref')).symbols()['__ehdr_start']
+                    self.assertEqual(ref[0],value)
+                    if not REFERENCE_ONLY:self.assertEqual(Elf(self.good(flavor,[strong],flags)).symbols()['__ehdr_start'],ref);self.replay(flavor,[strong],flags)
+
+    def test_f540_raw_lld_and_header_mapping_edits(self):
+        for bits in [32,64]:
+            machine=['-m','elf_i386']if bits==32 else[]
+            for weak in [False,True]:
+                obj=self.anchor_object(bits,weak)
+                for source in [None,'OUTPUT_FORMAT(binary)','SECTIONS { .text 0x10000 : { *(.text) } .data : { *(.data) } }']:
+                    flags=machine+['--oformat=binary']+([]if source is None else['-T',self.script(source)])
+                    expected=self.good('ld.lld',[obj],flags,True,output='ref').read_bytes()
+                    if not REFERENCE_ONLY:self.assertEqual(self.good('ld.lld',[obj],flags).read_bytes(),expected);self.replay('ld.lld',[obj],flags)
+            weak=self.anchor_object(bits,True)
+            script=self.script('')
+            for flavor in ['bald','ld.lld']:
+                for mapped in [True,False,True]:
+                    script.write_text('SECTIONS { '+('. = 0x10000 + SIZEOF_HEADERS; .text : 'if mapped else'.text 0x10000 : ')+'{ *(.text) } .data : { *(.data) } }')
+                    flags=machine+['-T',script,'-shared']
+                    reference=Elf(self.good(flavor,[weak],flags,True,output='ref'))
+                    if not REFERENCE_ONLY:
+                        self.compare(flavor,[weak],flags)
+                        actual=Elf(self.root/'out')
+                        self.assertEqual(actual.symbols().get('__ehdr_start'),reference.symbols().get('__ehdr_start'))
+                        self.assertEqual(actual.bytes_at(actual.symbols()['ptr'][0],bits//8),reference.bytes_at(reference.symbols()['ptr'][0],bits//8))
+                        self.replay(flavor,[weak],flags)
+
     def test_f541_lld_raw_default_layout_and_format_script(self):
         obj=self.basic()
         for script in [None,self.script('OUTPUT_FORMAT(binary)')]:

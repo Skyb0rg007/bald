@@ -41,3 +41,28 @@ pub fn is_local_record(symbol: &Sym, name: &[u8]) -> bool {
             || (name.len() == 21 && name == b"_GLOBAL_OFFSET_TABLE_"))
             && !symbol.is_undef())
 }
+
+/// The default GNU script supplies an absent array at its normal output rank.
+pub fn array_fallback(
+    name: &[u8],
+    outsecs: &[bald_layout_merge_types::OutputSection],
+    image_end: u64,
+) -> u64 {
+    let rank = bald_layout_script_order::rank::section_rank(
+        name,
+        bald_elf_types::SHF_ALLOC
+            | bald_elf_types::SHF_WRITE
+            | if name == b".tdata" {
+                bald_elf_types::SHF_TLS
+            } else {
+                0
+            },
+        bald_elf_types::SHT_PROGBITS,
+    );
+    outsecs
+        .iter()
+        .filter(|s| s.flags & bald_elf_types::SHF_ALLOC != 0 && u32::from(s.rank) >= rank)
+        .map(|s| s.addr)
+        .min()
+        .unwrap_or(image_end)
+}

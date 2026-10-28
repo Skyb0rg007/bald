@@ -116,17 +116,25 @@ fn compute_impl<'link>(
     mut pre: Option<PreLayout<'link>>,
     far_got: Option<&rustc_hash::FxHashSet<bald_got_types::GotTarget>>,
 ) -> Result<Layout<'link>> {
-    bald_script_type_choices::settle(
-        inputs.options.script.sections,
+    bald_elf_reserved_symbols::headers::settle(
         resolution,
-        |resolution, before| {
-            bald_layout_build_options::binding_policy(inputs.options).script_types_change_scan(
-                inputs.files,
+        inputs.options.dynamic.lld_exports,
+        inputs.options.image.headerless,
+        inputs.options.script.sections,
+        inputs.options.target.arch,
+        |resolution| {
+            bald_script_type_choices::settle(
+                inputs.options.script.sections,
                 resolution,
-                before,
+                |resolution, before| {
+                    bald_layout_build_options::binding_policy(inputs.options)
+                        .script_types_change_scan(inputs.files, resolution, before)
+                },
+                |resolution| {
+                    compute_untyped(diagnostics, cache, inputs, resolution, pre.take(), far_got)
+                },
             )
         },
-        |resolution| compute_untyped(diagnostics, cache, inputs, resolution, pre.take(), far_got),
     )
 }
 fn compute_untyped<'link>(
