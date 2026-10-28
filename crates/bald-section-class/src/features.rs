@@ -411,7 +411,7 @@ mod tests {
 }
 
 #[cfg(test)]
-mod tests {
+mod flag_independence {
     use super::{NameFacts, SectionFeatures};
     use bald_elf_abi::Shdr;
     use bald_elf_types::SHF_ALLOC;
