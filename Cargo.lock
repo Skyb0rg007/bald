@@ -873,6 +873,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-build-runtime"
+version = "1.0.0"
+
+[[package]]
 name = "bald-bumpalloc"
 version = "1.0.0"
 dependencies = [
@@ -1161,6 +1165,7 @@ version = "1.0.0"
 name = "bald-elf"
 version = "1.0.0"
 dependencies = [
+ "bald-build-runtime",
  "bald-bumpalloc",
  "bald-elf-frontend",
  "bald-lto",
@@ -5977,6 +5982,7 @@ version = "1.0.0"
 name = "bald-macho"
 version = "1.0.0"
 dependencies = [
+ "bald-build-runtime",
  "bald-bumpalloc",
  "bald-lto-built",
  "bald-macho-frontend",
@@ -9440,6 +9446,7 @@ dependencies = [
 name = "bald-pe"
 version = "1.0.0"
 dependencies = [
+ "bald-build-runtime",
  "bald-bumpalloc",
  "bald-lto-built",
  "bald-native-process",

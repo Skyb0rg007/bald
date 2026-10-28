@@ -24,3 +24,6 @@ workspace = true
 [dev-dependencies]
 tempfile.workspace = true
 bald-test-support-lld = { path = "../bald-test-support-lld" }
+
+[build-dependencies]
+bald-build-runtime = { path = "../bald-build-runtime" }

@@ -20,3 +20,6 @@ bald-bumpalloc = { path = "../bald-bumpalloc" }
 
 [lints]
 workspace = true
+
+[build-dependencies]
+bald-build-runtime = { path = "../bald-build-runtime" }
