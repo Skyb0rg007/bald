@@ -189,8 +189,6 @@ fn load_linker_script(path: &str, state: &mut LinkerScriptState<'_, '_>) -> Resu
     *state.aux_hash = state.aux_hash.rotate_left(9) ^ fnv1a(&bytes);
     let text = bytes;
     let dirs = state.lib_dirs.clone();
-    // Replay earlier INCLUDEs in source order when joining INSERT scripts.
-    let replay = std::cell::RefCell::new(Vec::<Vec<u8>>::new().into_iter());
     let texts = std::cell::RefCell::new(Vec::<Vec<u8>>::new());
     let included_files = std::cell::RefCell::new(std::collections::BTreeMap::<
         std::ffi::OsString,
@@ -198,9 +196,6 @@ fn load_linker_script(path: &str, state: &mut LinkerScriptState<'_, '_>) -> Resu
     >::new());
     let include_hash = std::cell::Cell::new(*state.aux_hash);
     let load = |name: &Path| -> bald_error::Result<Vec<u8>> {
-        if let Some(text) = replay.borrow_mut().next() {
-            return Ok(text);
-        }
         let direct = name.to_path_buf();
         let found = if chroot(root, &direct).exists() {
             direct
@@ -272,7 +267,7 @@ fn load_linker_script(path: &str, state: &mut LinkerScriptState<'_, '_>) -> Resu
     if let Some(name) = script.invalid_target.as_ref() {
         bail!("{path}: unsupported script target `{name}`");
     }
-    let mut includes = texts.take();
+    let includes = texts.take();
     (state.warnings).extend(script.warnings.drain(..).map(|w| format!("{path}: {w}")));
     state.aux_files.extend(
         included_files
@@ -286,38 +281,13 @@ fn load_linker_script(path: &str, state: &mut LinkerScriptState<'_, '_>) -> Resu
             .insert()
             .is_some_and(|insert| !insert.section.is_empty())
     };
-    let mut text = text;
-    let full = script.sections.as_ref().is_some_and(|new| !inserting(new));
     state.search_dirs.1 |= !script.sections.as_ref().is_some_and(inserting);
-    if !state.insert_text.text.is_empty()
-        && state
-            .sections
-            .as_ref()
-            .is_some_and(|old| inserting(old) || full)
-        && script.sections.is_some()
-    {
-        // GNU ld applies each script's INSERTs in turn: the scripts read
-        // as one, each INSERT moving the commands since the last, into
-        // the built-in layout or into the SECTIONS of a script after them.
-        let earlier = std::mem::take(state.insert_text);
-        text = [earlier.text, vec![b'\n'], text].concat();
-        includes = [earlier.includes, includes].concat();
-        *replay.borrow_mut() = includes.clone().into_iter();
-        let joined = bald_script_parse::parse_linking_bytes_with_memory(
-            &text,
-            Some(&load),
-            state.linker_version,
-            state.lld,
-            state.pages,
-            state.default_max_page_size,
-            replay_memory.as_ref(),
-        )
-        .with_context(|| format!("failed to parse linker script {path}"))?;
-        script.sections = joined.sections;
-        if full && let Some(sections) = script.sections.as_mut() {
-            splice_inserts(sections).with_context(|| format!("linker script {path}"))?;
-        }
-        *state.sections = None;
+    if let Some(new) = script.sections.take() {
+        script.sections = Some(match state.sections.take() {
+            Some(old) => bald_script_append::combine(old, new, state.lld)
+                .with_context(|| format!("linker script {path}"))?,
+            None => new,
+        });
     }
     let initial_output = script.take_initial_output(state.lld, !state.inputs.is_empty());
     for dir in script.search_dirs {
@@ -394,60 +364,6 @@ fn load_linker_script(path: &str, state: &mut LinkerScriptState<'_, '_>) -> Resu
         }
     }
     Ok(inputs)
-}
-/// Move each INSERT's commands into the SECTIONS of the script after
-/// them, which `sections` holds from the last INSERT on, as GNU ld does.
-fn splice_inserts(sections: &mut Sections) -> Result<()> {
-    let inserts = std::mem::take(&mut sections.inserts);
-    let mut moved = sections.edit_commands(std::mem::take);
-    let mut base = moved.split_off(inserts.last().map_or(0, |insert| insert.end));
-    let mut moved = moved.into_iter();
-    let mut start = 0;
-    for insert in &inserts {
-        let group: Vec<Command> = moved.by_ref().take(insert.end - start).collect();
-        start = insert.end;
-        let at = insert_position(&base, insert)?;
-        base.splice(at..at, group);
-    }
-    sections.replace_commands(base);
-    Ok(())
-}
-/// Where GNU ld puts an INSERT's commands: after the named description, or
-/// after the one before it for BEFORE; past the symbol assignments there,
-/// but ahead of a `.` assignment, which positions what follows it.
-fn insert_position(commands: &[Command], insert: &bald_script_decls::Insert) -> Result<usize> {
-    let output = |command: &Command| matches!(command, Command::Output(_) | Command::Discard(_));
-    let named =
-        |command: &Command| matches!(command, Command::Output(os) if os.name == insert.section);
-    if insert.section.is_empty() {
-        return Ok(commands.len());
-    }
-    let Some(found) = commands.iter().position(named) else {
-        bail!("{} not found for insert", insert.section);
-    };
-    let (from, mut ignore_dot) = match insert.after {
-        true => (found + 1, false),
-        false => match commands[..found].iter().rposition(output) {
-            Some(before) => (before + 1, false),
-            // Before the first description: past the `.` assignment that
-            // starts the script, which GNU ld's walk passes over.
-            None => (0, true),
-        },
-    };
-    let mut dot = None;
-    for (at, command) in commands.iter().enumerate().skip(from) {
-        match command {
-            Command::Assign(assign) if dot.is_none() && assign.is_dot() => {
-                if !ignore_dot {
-                    dot = Some(at);
-                }
-                ignore_dot = false;
-            }
-            Command::Assign(_) | Command::Assert(..) => {}
-            Command::Output(_) | Command::Discard(_) => return Ok(dot.unwrap_or(at)),
-        }
-    }
-    Ok(commands.len())
 }
 fn push_script_inputs<'arg>(
     entries: Vec<bald_script_types::ScriptInput>,
@@ -860,7 +776,7 @@ fn replace_layout(
             {
                 previous.inserts.retain(|insert| !insert.section.is_empty());
             }
-            layout = bald_script_append::append(previous, layout);
+            layout = bald_script_append::combine(previous, layout, elf.linking.ld_lld)?;
         } else {
             let assigns = previous
                 .commands()

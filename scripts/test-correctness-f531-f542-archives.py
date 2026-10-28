@@ -71,6 +71,20 @@ class ArchiveCases(unittest.TestCase):
             for reference in [False,True]:
                 options=[main,*([] if lld else ['--start-group']),a,b,*([] if lld else ['--end-group'])]
                 self.execute(self.link(options,reference=reference,lld=lld),42)
+    def test_f542_insert_scripts_apply_to_combined_explicit_layout(self):
+        obj=self.obj('sections','.text\n.globl _start\n_start:ret\n.data\n.byte 2\n')
+        full=self.root/'full.ld';full.write_text('SECTIONS { . = 0x100000; .text : { *(.text) } .data : { *(.data) } }')
+        insert=self.root/'insert.ld';insert.write_text('SECTIONS { .foo : { BYTE(1) } } INSERT AFTER .text;')
+        for flags in [['-T',full,'-T',insert],['-T',insert,'-T',full],['-T',full,obj,insert],['-T',insert,obj,full]]:
+            for reference in [False,True]:
+                output=self.link([obj] if obj not in flags else [],flags,reference,lld=True)
+                sections=elf(output)['sections']
+                self.assertEqual([sections[n][0][3] for n in ['.text','.foo','.data']],[0x100000,0x100001,0x100002])
+                self.assertEqual([sections[n][1] for n in ['.text','.foo','.data']],[b'\xc3',b'\x01',b'\x02'])
+                tool='/usr/bin/ld.bfd' if reference else self.root/'ld'
+                rejected=flags[1] == full
+                result=self.command([tool,*flags,*([obj] if obj not in flags else []),'-o',self.root/'bad'],not rejected)
+                if rejected:self.assertIn('.text not found for insert',result.stderr)
     def test_f534_nobits_and_weak_dsos_allow_common_archive_upgrade(self):
         main=self.obj('main','.text\n.globl _start\n.weak s1\n_start:mov s1(%rip),%rdi\nmov $60,%eax\nsyscall\n')
         common=self.obj('common','.comm s1,8,8\n')
