@@ -115,14 +115,6 @@ where
         },
     }
 }
-/// Layout entry. With `-z pack-relative-relocs`, relative dynamic relocations
-/// pack into `.relr.dyn`, whose encoded size depends on the addresses its own
-/// size shifts. Pass 1 sizes it 0; later passes lay out again until the
-/// encoding fits. Aligned sections absorb the shift unevenly, so the count can
-/// change and even oscillate: as in lld, the section only grows and the writer
-/// pads it with no-op bitmap words. The size hint is explicit pass state, so
-/// the shared `LayoutInputs` stays immutable and independent layout
-/// computations cannot interfere. Without RELR it is one `compute_inner` call.
 pub fn compute<'link>(
     diagnostics: &Diagnostics,
     cache: CacheRecorder<'link>,
@@ -206,7 +198,6 @@ fn compute_impl<'link>(
     let relr = relr.filter(|_| pack_relative_relocs);
     settle(diagnostics, cache, &plan, resolution, l0, relr)
 }
-/// Size `.relr.dyn` and `.eh_frame_hdr` from `layout`'s addresses, laying
 /// out again (from scratch: pass 1 consumed `pre`) until they fit.
 fn settle<'link>(
     diagnostics: &Diagnostics,
@@ -231,10 +222,8 @@ fn compute_inner<'link>(
 ) -> Result<Layout<'link>> {
     let files = plan.build_inputs.files;
     let retry = plan.retry;
-    // Fast path: lay out once, with no relaxation or range-extension thunks.
-    // The vast majority of links (and every x86-64 link) end here. Only this
-    // first pass may consume precomputed layout work (built concurrently
-    // with resolution in main) — relax/thunk re-layouts change its inputs.
+    // Only this first, usually final pass can consume precomputed layout work;
+    // relaxation and thunk retries change those inputs.
     let prepared = prepare(
         diagnostics,
         cache,
@@ -258,10 +247,8 @@ fn compute_inner<'link>(
             .sum::<u64>()
             .saturating_mul(2)
             >= retry.aarch64_branch_range.unsigned_abs();
-    // Erratum stubs take another build whenever a site exists, and possibly
-    // several, so a long link keeps its copy of the binning and copies it
-    // each time. A short one bins again only once a scan finds a site: most
-    // find none, and copying for them cost more than the scan.
+    // Long erratum retries clone binning; short links re-bin only on finding
+    // a site, avoiding an otherwise unnecessary clone.
     let errata = errata::selected(retry.arch, retry.errata, retry.cortex_a8);
     // The relaxed layout re-bins only code, into a copy of this binning.
     let rebin = ((retry.arch.is_riscv() && retry.relax) || retry.loongarch.is_some())
@@ -282,9 +269,7 @@ fn compute_inner<'link>(
         prepared: (long || rebin.is_some()).then(|| prepared.duplicate(plan.build_inputs.storage)),
         keep: errata.any(),
     };
-    // A layout retained for thunk planning only needs addresses; the
-    // thunked (or, without out-of-range calls, repeated) build emits the
-    // symbol tables.
+    // Retained thunk planning only needs addresses; the final build emits symbols.
     let layout = finish(
         diagnostics,
         cache,
@@ -879,7 +864,17 @@ fn prepare<'link>(
                 serial,
                 || {
                     if has_eh_frame {
-                        bald_eh_frame::collect(diagnostics, files, resolution, &bin.placements)
+                        bald_eh_frame::collect_with_policy(
+                            diagnostics,
+                            files,
+                            resolution,
+                            &bin.placements,
+                            bald_eh_frame_policy::Policy {
+                                lld: dynamic_options.output.lld,
+                                pic: dynamic_options.output.pie || dynamic_options.output.shared,
+                                header: eh_frame_hdr,
+                            },
+                        )
                     } else {
                         Ok(Default::default())
                     }
@@ -923,7 +918,7 @@ fn prepare<'link>(
     eh.wide_hdr = hints.wide_eh_frame_hdr;
     let jump_sites = jump_sites?;
     (shape.eh_sec, shape.eh_hdr_sec) =
-        bald_layout_dyn::attach_eh_frame(&mut bin.outsecs, &eh, eh_frame_hdr, resolution);
+        bald_layout_unwind::attach_eh_frame(&mut bin.outsecs, &eh, eh_frame_hdr, resolution);
     // GNU ld describes the x86-64 PLT it writes in `.sframe`; none writes
     // a retpoline one.
     let plt = (shape.dyn_info.as_ref())

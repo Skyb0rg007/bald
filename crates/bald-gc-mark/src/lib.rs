@@ -1,5 +1,5 @@
 //! Staged ELF section-liveness marking and sweeping.
-use bald_elf_types::{SHF_ALLOC, SHF_LINK_ORDER, STT_OBJECT};
+use bald_elf_types::{SHF_ALLOC, STT_OBJECT};
 use bald_gc_edges::{GcEdge, GcEdgeTarget, GcFileEdges};
 use bald_gc_pre::{GcPre, dense_idx, script_keep_roots};
 use bald_gc_start_stop::StartStop;
@@ -12,67 +12,8 @@ use rayon::prelude::*;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use bald_gc_state::{Live, definition_section, group_ring, merge_roots_from_pre, sweep_pre};
-/// One .eh_frame FDE's conditional edge: a live function keeps its LSDA
-/// (and what the LSDA references) alive, but never the reverse.
-struct Fde {
-    func: InputSectionId,
-    lsda_start: u32,
-    lsda_len: u32,
-}
-struct ArmedFdeGroup {
-    fdes: Vec<Fde>,
-    lsdas: Vec<InputSectionId>,
-}
-#[derive(Default)]
-struct ArmedFdes {
-    groups: Vec<ArmedFdeGroup>,
-}
-fn arm_fdes<F>(pre: &GcPre, files: &[FileRef], target_of: &F) -> ArmedFdes
-where
-    F: Fn(FileId, SymbolId) -> Option<InputSectionId> + Sync,
-{
-    let arm_group = |file: FileId, fdes: &[(SymbolId, &[SymbolId])]| {
-        let mut out = ArmedFdeGroup {
-            fdes: Vec::with_capacity(fdes.len()),
-            lsdas: Vec::new(),
-        };
-        let symbols = files
-            .get(file.index())
-            .map_or(&[][..], |object| object.symbols);
-        for (index, &(func_sym, lsda_syms)) in fdes.iter().enumerate() {
-            // The function symbol eight FDEs ahead: its section index is
-            // the first, scattered, load `target_of` takes.
-            if let Some(&(ahead, _)) = fdes.get(index + 8)
-                && let Some(symbol) = symbols.get(ahead.index())
-            {
-                prefetch_read(symbol);
-            }
-            let Some(func) = target_of(file, func_sym) else {
-                continue;
-            };
-            let start = out.lsdas.len();
-            out.lsdas
-                .extend(lsda_syms.iter().filter_map(|&sym| target_of(file, sym)));
-            out.fdes.push(Fde {
-                func,
-                lsda_start: start as u32,
-                lsda_len: (out.lsdas.len() - start) as u32,
-            });
-        }
-        out
-    };
-    let groups: Vec<ArmedFdeGroup> = pre
-        .fde_groups
-        .par_iter()
-        .map(|&group| {
-            arm_group(
-                group.file(),
-                &pre.fdes[group.file().index()][group.start()..group.end()],
-            )
-        })
-        .collect();
-    ArmedFdes { groups }
-}
+use bald_gc_unwind::{ArmedFdeGroup, ArmedFdes, Fde, arm_fdes, link_order_edges};
+
 /// Exported default/protected definitions are shared-library roots, even without
 /// input references. Hidden/internal and version-localized names use reachability.
 pub fn exported_section_roots(
@@ -170,6 +111,7 @@ pub struct GcEarly<'link> {
     targets: Vec<&'link [GcTarget]>,
     rings: Vec<Vec<u32>>,
     fdes: ArmedFdes,
+    lld: bool,
 }
 
 /// A resolved global edge target. Zero means unresolved; non-zero words pack
@@ -436,6 +378,7 @@ where
         targets,
         rings,
         fdes: ArmedFdes::default(),
+        lld,
     }
 }
 
@@ -621,18 +564,20 @@ pub fn gc_drain(early: &mut GcEarly<'_>, files: &[FileRef<'_>]) {
         targets,
         rings,
         fdes,
+        lld,
     } = early;
     let pre: &GcPre = pre;
     let graph = GcGraphView::new(pre, targets, rings, files);
     let (armed, ()) = rayon::join(
-        || arm(pre, targets, files),
+        || arm(pre, targets, files, *lld),
         || drain_pre(graph, live, worklist),
     );
+    worklist.extend(armed.roots.iter().copied().filter(|&root| live.mark(root)));
     *fdes = armed;
     fde_fixpoint(graph, live, fdes, worklist);
 }
 
-fn arm(pre: &GcPre<'_>, targets: &[&[GcTarget]], files: &[FileRef<'_>]) -> ArmedFdes {
+fn arm(pre: &GcPre<'_>, targets: &[&[GcTarget]], files: &[FileRef<'_>], lld: bool) -> ArmedFdes {
     let tof = |file: FileId, symbol: SymbolId| -> Option<InputSectionId> {
         let obj = &files[file.index()];
         let i = symbol.index();
@@ -648,56 +593,10 @@ fn arm(pre: &GcPre<'_>, targets: &[&[GcTarget]], files: &[FileRef<'_>]) -> Armed
         let di = dense_idx(pre.referenced[f], pre.rank[f], i) as usize;
         targets[f].get(di).and_then(|target| target.section())
     };
-    let mut armed = arm_fdes(pre, files, &tof);
+    let mut armed = arm_fdes(pre, files, &tof, lld);
     armed.groups.extend(link_order_edges(files));
     armed
 }
-/// SHF_LINK_ORDER sections (`__patchable_function_entries`, 32-bit ARM's
-/// `.ARM.exidx`) hang off the section they describe the way an LSDA hangs
-/// off an FDE: a live section keeps its dependents (and what they refer
-/// to) alive, and a dependent alone keeps nothing — as in lld, whose
-/// `__start_`/`__stop_` roots skip them too.
-fn link_order_edges(files: &[FileRef]) -> Vec<ArmedFdeGroup> {
-    const SHT_ARM_EXIDX: u32 = 0x7000_0001;
-    files
-        .par_iter()
-        .enumerate()
-        // The parse noted which files have any; old ARM objects may leave
-        // `.ARM.exidx` without the flag.
-        .filter(|(_, obj)| obj.may_have_link_order || obj.e_machine == bald_elf_types::EM_ARM)
-        .filter_map(|(fi, obj)| {
-            let file = FileId::from_usize_unchecked(fi);
-            let mut group = ArmedFdeGroup {
-                fdes: Vec::new(),
-                lsdas: Vec::new(),
-            };
-            for (index, section) in obj.sections.iter().enumerate() {
-                // The dense class answers for the (many) unallocated
-                // sections without their headers.
-                if obj.sec_class.get(index).is_some_and(|class| !class.alloc()) {
-                    continue;
-                }
-                let link = section.sh_link as usize;
-                let dependent =
-                    section.sh_flags & SHF_LINK_ORDER != 0 || section.sh_type == SHT_ARM_EXIDX;
-                if !dependent || link == 0 || link >= obj.sections.len() {
-                    continue;
-                }
-                group.fdes.push(Fde {
-                    func: InputSectionId::new(file, SectionId::from_usize_unchecked(link)),
-                    lsda_start: group.lsdas.len() as u32,
-                    lsda_len: 1,
-                });
-                group.lsdas.push(InputSectionId::new(
-                    file,
-                    SectionId::from_usize_unchecked(index),
-                ));
-            }
-            (!group.fdes.is_empty()).then_some(group)
-        })
-        .collect()
-}
-
 /// Inputs used to apply final-resolution roots and sweep the compact mark.
 pub struct GcInputs<'a, 'link> {
     pub lld: bool,
@@ -896,6 +795,7 @@ pub fn gc_finish<'link>(
         mut targets,
         rings,
         mut fdes,
+        lld: _,
     } = early;
     let alias_edges = bald_script_gc_roots::edges(script, resolution, files);
     for name in std::iter::once(entry)

@@ -335,3 +335,5 @@ mod tests {
         assert_eq!(records(&bytes).count(), 1);
     }
 }
+
+pub mod augmentation;

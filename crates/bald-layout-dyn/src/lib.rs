@@ -3,7 +3,6 @@ mod sections;
 use anyhow::Result;
 #[cfg(test)]
 use bald_elf_hash::{elf_hash, gnu_hash};
-use bald_elf_types::{SHF_ALLOC, SHT_PROGBITS};
 use bald_input_types::{DsoId, FileRef, SectionRelocationId};
 #[cfg(test)]
 use bald_layout_dyn_common::dynamic_symbol_hashes;
@@ -116,6 +115,7 @@ impl DynShape {
                 base: self.eh.base,
                 unsorted: self.eh.unsorted.clone(),
                 wide_hdr: self.eh.wide_hdr,
+                table: self.eh.table,
             },
             eh_sec: self.eh_sec,
             eh_hdr_sec: self.eh_hdr_sec,
@@ -472,42 +472,6 @@ pub fn build_dynamic_shape(
 }
 fn dynamic_sections_disabled(has_dsos: bool, shared: bool, pie: bool) -> bool {
     !shared && !pie && !has_dsos
-}
-
-/// Place rebuilt `.eh_frame` and, with `hdr`, its search table and PT_GNU_EH_FRAME.
-/// `--no-eh-frame-hdr` keeps the frames without the table or its program header.
-pub fn attach_eh_frame(
-    outsecs: &mut OutSecs,
-    eh: &EhFrames,
-    hdr: bool,
-    resolution: &bald_resolve_types::Resolution<'_>,
-) -> (Option<OutputSectionId>, Option<OutputSectionId>) {
-    let empty_header = hdr
-        && eh.size == 0
-        && resolution
-            .lookup(b"__GNU_EH_FRAME_HDR")
-            .is_some_and(|global| {
-                matches!(global.def, bald_resolve_types::Definition::LinkerDefined)
-            });
-    if eh.size == 0 && !empty_header {
-        return (None, None);
-    }
-    let sec = outsecs.get_sec(b".eh_frame", SHF_ALLOC, SHT_PROGBITS);
-    let osec = &mut outsecs.secs[sec];
-    let payload_alignment = 8;
-    osec.size = eh.size;
-    osec.set_generated_alignment(payload_alignment);
-    if !hdr || (eh.frags.is_empty() && !empty_header) {
-        return (Some(sec), None);
-    }
-    let table = outsecs.get_sec(b".eh_frame_hdr", SHF_ALLOC, SHT_PROGBITS);
-    let osec = &mut outsecs.secs[table];
-    let payload_alignment = 4;
-    // version/enc bytes (4) + eh_frame_ptr + fde_count (4) + table pairs.
-    let width = if eh.wide_hdr { 8 } else { 4 };
-    osec.size = 8 + width + eh.fde_count as u64 * 2 * width;
-    osec.set_generated_alignment(payload_alignment);
-    (Some(sec), Some(table))
 }
 
 #[cfg(test)]

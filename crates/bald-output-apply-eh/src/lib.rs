@@ -818,6 +818,27 @@ pub fn write_eh_frame<'link>(
     };
     let hdr = &layout.outsecs[hdr_sec];
     let width = if layout.eh.wide_hdr { 8 } else { 4 };
+    bald_bucket_sort::sort_by_position(&mut fde_table, |&(pc, _)| pc);
+    if layout.eh.table == bald_eh_frame_policy::Table::Unique {
+        fde_table.dedup_by_key(|entry| entry.0);
+    }
+    if layout.eh.table == bald_eh_frame_policy::Table::Omit {
+        let start = usize::try_from(hdr.offset).context(".eh_frame_hdr offset exceeds usize")?;
+        let bytes = &mut out[start..start + 4 + width];
+        bytes[..4].copy_from_slice(&[1, if width == 8 { 0x1c } else { 0x1b }, 0xff, 0xff]);
+        let pointer = (osec.addr + layout.eh.base).wrapping_sub(hdr.addr + 4);
+        let pointer = if layout.arch.big_endian() {
+            pointer.to_be_bytes()
+        } else {
+            pointer.to_le_bytes()
+        };
+        bytes[4..].copy_from_slice(if layout.arch.big_endian() {
+            &pointer[8 - width..]
+        } else {
+            &pointer[..width]
+        });
+        return Ok(());
+    }
     let header_size = fde_table
         .len()
         .checked_mul(2 * width)
@@ -836,7 +857,6 @@ pub fn write_eh_frame<'link>(
     let eh_pointer = eh_addr.wrapping_sub(hdr.addr.wrapping_add(4));
     let fde_count =
         u32::try_from(fde_table.len()).context(".eh_frame_hdr contains more than u32::MAX FDEs")?;
-    bald_bucket_sort::sort_by_position(&mut fde_table, |&(pc, _)| pc);
     let big = layout.arch.big_endian();
     if layout.eh.wide_hdr {
         header[1] = 0x1c; // DW_EH_PE_pcrel | sdata8

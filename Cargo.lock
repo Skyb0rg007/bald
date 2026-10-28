@@ -1217,6 +1217,7 @@ dependencies = [
  "anyhow",
  "bald-args-diagnostics",
  "bald-binary-read",
+ "bald-eh-frame-policy",
  "bald-eh-frame-read",
  "bald-elf-abi",
  "bald-error",
@@ -1234,10 +1235,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-eh-frame-policy"
+version = "1.0.0"
+dependencies = [
+ "anyhow",
+ "bald-input-types",
+ "bald-resolve-types",
+ "rustc-hash",
+]
+
+[[package]]
 name = "bald-eh-frame-read"
 version = "1.0.0"
 dependencies = [
+ "anyhow",
  "bald-binary-read",
+ "bald-error",
 ]
 
 [[package]]
@@ -2726,6 +2739,7 @@ dependencies = [
  "bald-gc-pre",
  "bald-gc-start-stop",
  "bald-gc-state",
+ "bald-gc-unwind",
  "bald-input-storage",
  "bald-input-types",
  "bald-layout-merge-types",
@@ -2793,6 +2807,17 @@ dependencies = [
  "bald-parallel-write",
  "bald-rayon",
  "bald-resolve-types",
+]
+
+[[package]]
+name = "bald-gc-unwind"
+version = "1.0.0"
+dependencies = [
+ "bald-elf-types",
+ "bald-gc-pre",
+ "bald-input-types",
+ "bald-parallel-write",
+ "bald-rayon",
 ]
 
 [[package]]
@@ -3908,6 +3933,7 @@ dependencies = [
  "bald-branch-chain",
  "bald-dynamic",
  "bald-eh-frame",
+ "bald-eh-frame-policy",
  "bald-elf-arm",
  "bald-elf-types",
  "bald-error",
@@ -3936,6 +3962,7 @@ dependencies = [
  "bald-layout-script-regions",
  "bald-layout-settle",
  "bald-layout-types",
+ "bald-layout-unwind",
  "bald-layout-veneer",
  "bald-layout-veneer-view",
  "bald-output-io",
@@ -5613,6 +5640,7 @@ dependencies = [
 name = "bald-layout-script-types"
 version = "1.0.0"
 dependencies = [
+ "bald-eh-frame-policy",
  "bald-elf-types",
  "bald-gnu-section-policy",
  "bald-id",
@@ -5775,6 +5803,17 @@ dependencies = [
  "bald-arithmetic",
  "bald-elf-types",
  "bald-layout-merge-types",
+]
+
+[[package]]
+name = "bald-layout-unwind"
+version = "1.0.0"
+dependencies = [
+ "bald-eh-frame-policy",
+ "bald-elf-types",
+ "bald-layout-merge-types",
+ "bald-layout-script-types",
+ "bald-resolve-types",
 ]
 
 [[package]]
@@ -8413,6 +8452,7 @@ dependencies = [
  "bald-binary-write",
  "bald-bucket-sort",
  "bald-eh-frame",
+ "bald-eh-frame-policy",
  "bald-eh-personality",
  "bald-elf-abi",
  "bald-elf-arm",

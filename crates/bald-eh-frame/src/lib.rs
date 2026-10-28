@@ -19,7 +19,7 @@ use rustc_hash::FxHashMap;
 use std::collections::hash_map::Entry;
 
 use bald_args_diagnostics::Diagnostics;
-use bald_binary_read::leb128::Leb128Error;
+use bald_eh_frame_read::augmentation::parse_cie_fde_enc;
 use bald_input_types::{FileId, FileRef, InputSectionId, ObjectFile, SymbolId};
 use bald_layout_placement::{DROPPED, EH_FRAME_SEC, Placement};
 use bald_layout_script_types::{EhFrameFragmentId, EhFrames, Frag, FragKind};
@@ -28,12 +28,10 @@ use bald_resolve_types::Resolution;
 
 // DW_EH_PE pointer encodings
 const DW_EH_PE_ABSPTR: u8 = 0x00;
-const DW_EH_PE_ULEB128: u8 = 0x01;
 const DW_EH_PE_UDATA2: u8 = 0x02;
 const DW_EH_PE_UDATA4: u8 = 0x03;
 const DW_EH_PE_UDATA8: u8 = 0x04;
 const DW_EH_PE_SIGNED: u8 = 0x08;
-const DW_EH_PE_SLEB128: u8 = 0x09;
 const DW_EH_PE_SDATA2: u8 = 0x0a;
 const DW_EH_PE_SDATA4: u8 = 0x0b;
 const DW_EH_PE_SDATA8: u8 = 0x0c;
@@ -49,117 +47,6 @@ struct CieKey<'link> {
     // and symbols can still have different rules
     // (for example, R_RISCV_ADD8 versus R_RISCV_SUB8).
     relocs: Vec<(u64, GotTarget, i64)>,
-}
-
-struct Reader<'a>(bald_binary_read::Cursor<'a>);
-
-impl<'a> Reader<'a> {
-    fn new(data: &'a [u8]) -> Self {
-        Reader(bald_binary_read::Cursor::new(data))
-    }
-    fn u8(&mut self) -> Result<u8> {
-        self.0.read_u8().context("eh_frame: truncated")
-    }
-    fn uleb(&mut self) -> Result<u64> {
-        self.0
-            .read_uleb128()
-            .map_err(|error| leb_error(error, "unsigned", "u64"))
-    }
-    fn sleb(&mut self) -> Result<i64> {
-        self.0
-            .read_sleb128()
-            .map_err(|error| leb_error(error, "signed", "i64"))
-    }
-    fn skip(&mut self, n: usize) -> Result<()> {
-        self.0.skip(n).context("eh_frame: truncated")
-    }
-    fn bytes(&mut self, n: usize) -> Result<&'a [u8]> {
-        self.0.take(n).context("eh_frame: truncated")
-    }
-    fn skip_cstr(&mut self) -> Result<&'a [u8]> {
-        let rest = self.0.remaining();
-        let len = rest
-            .iter()
-            .position(|&b| b == 0)
-            .context("eh_frame: truncated")?;
-        self.skip(len + 1)?;
-        Ok(&rest[..len])
-    }
-    /// `absptr` is the width of DW_EH_PE_absptr: the target's word.
-    fn skip_encoded_ptr(&mut self, enc: u8, absptr: usize) -> Result<()> {
-        match enc & 0x0f {
-            DW_EH_PE_ABSPTR | DW_EH_PE_SIGNED => self.skip(absptr),
-            DW_EH_PE_UDATA8 | DW_EH_PE_SDATA8 => self.skip(8),
-            DW_EH_PE_UDATA4 | DW_EH_PE_SDATA4 => self.skip(4),
-            DW_EH_PE_UDATA2 | DW_EH_PE_SDATA2 => self.skip(2),
-            DW_EH_PE_ULEB128 | DW_EH_PE_SLEB128 => self.uleb().map(|_| ()),
-            f => Err(bald_error::unsupported(format!(
-                "eh_frame: unsupported pointer encoding 0x{f:02x}"
-            ))),
-        }
-    }
-}
-
-fn leb_error(error: Leb128Error, kind: &str, max: &str) -> anyhow::Error {
-    match error {
-        Leb128Error::Truncated => anyhow::anyhow!("eh_frame: truncated"),
-        Leb128Error::Overflow => anyhow::anyhow!("eh_frame: {kind} LEB128 exceeds {max}"),
-        Leb128Error::TooLong => anyhow::anyhow!("eh_frame: {kind} LEB128 is too long"),
-    }
-}
-
-/// Parse a CIE's augmentation data and return the FDE pointer encoding.
-/// `absptr` is the target's word size, which an absolute pointer occupies.
-pub fn parse_cie_fde_enc(cie_bytes: &[u8], absptr: usize) -> Result<u8> {
-    // Skip length (4) + CIE id (4).
-    let body = cie_bytes
-        .get(8..)
-        .context("eh_frame: CIE is shorter than its header")?;
-    let mut r = Reader::new(body);
-    let version = r.u8()?;
-    if version != 1 && version != 3 {
-        return Err(bald_error::unsupported(format!(
-            "eh_frame: unsupported CIE version {version}"
-        )));
-    }
-    let aug = r.skip_cstr()?;
-    r.uleb()?; // code alignment factor
-    r.sleb()?; // data alignment factor
-    if version == 1 {
-        r.u8()?; // return address register
-    } else {
-        r.uleb()?;
-    }
-    let mut fde_enc = DW_EH_PE_ABSPTR;
-    // Without the 'z' length prefix the data follows inline, as LLD reads it.
-    let sized = aug.first() == Some(&b'z');
-    let mut augmentation = if sized {
-        let augmentation_len = usize::try_from(r.uleb()?)
-            .context("eh_frame: augmentation data length exceeds usize")?;
-        Reader::new(r.bytes(augmentation_len)?)
-    } else {
-        r
-    };
-    for &c in &aug[usize::from(sized)..] {
-        match c {
-            b'L' => {
-                augmentation.u8()?; // LSDA encoding
-            }
-            b'P' => {
-                let enc = augmentation.u8()?;
-                augmentation.skip_encoded_ptr(enc, absptr)?; // personality pointer
-            }
-            b'R' => fde_enc = augmentation.u8()?,
-            b'S' | b'B' | b'G' => {}
-            c => {
-                return Err(bald_error::unsupported(format!(
-                    "eh_frame: unsupported augmentation character {:?}",
-                    c as char
-                )));
-            }
-        }
-    }
-    Ok(fde_enc)
 }
 
 /// One parsed record, in input order. Everything here is derivable from the
@@ -193,6 +80,21 @@ pub fn collect<'link>(
     resolution: &Resolution<'link>,
     placements: &[&'link mut [Placement]],
 ) -> Result<EhFrames> {
+    collect_with_policy(
+        diagnostics,
+        files,
+        resolution,
+        placements,
+        Default::default(),
+    )
+}
+pub fn collect_with_policy<'link>(
+    diagnostics: &Diagnostics,
+    files: &[FileRef<'link>],
+    resolution: &Resolution<'link>,
+    placements: &[&'link mut [Placement]],
+    policy: bald_eh_frame_policy::Policy,
+) -> Result<EhFrames> {
     let sections: Vec<InputSectionId> = bald_parallel_write::par_flatten(
         placements
             .par_iter()
@@ -211,7 +113,7 @@ pub fn collect<'link>(
         .par_iter()
         .map(|&section| {
             let obj = &files[section.file().index()];
-            parse_section(diagnostics, resolution, placements, section, obj)
+            parse_section(files, resolution, placements, section, obj, policy)
                 .with_context(|| format!("{}: bad .eh_frame", obj.name))
         })
         .collect();
@@ -240,6 +142,63 @@ pub fn collect<'link>(
         eh.size = 4;
     }
     eh.unsorted = unsorted;
+    if policy.header {
+        let mut cursor = (None, 0usize);
+        let unsorted = &eh.unsorted;
+        let locations = eh
+            .frags
+            .iter()
+            .filter(|f| matches!(f.kind, FragKind::Fde { .. }))
+            .map(move |frag| {
+                let object = &files[frag.section.file().index()];
+                let relocations = object.relas_for(frag.section.section().index())?;
+                let offset = u64::from(frag.in_off) + 8;
+                let relocation = if unsorted.binary_search(&frag.section).is_ok() {
+                    relocations.iter().find(|r| r.r_offset == offset)
+                } else {
+                    if cursor.0 != Some(frag.section) {
+                        cursor = (Some(frag.section), 0);
+                    }
+                    while relocations
+                        .get(cursor.1)
+                        .is_some_and(|r| r.r_offset < offset)
+                    {
+                        cursor.1 += 1;
+                    }
+                    relocations.get(cursor.1).filter(|r| r.r_offset == offset)
+                };
+                let Some(relocation) = relocation else {
+                    return Ok(None);
+                };
+                if !policy.lld && object.symbols[relocation.sym() as usize].is_undef() {
+                    return Ok(None);
+                }
+                let Some((target, value)) = bald_eh_frame_policy::section_target(
+                    files,
+                    resolution,
+                    frag.section.file(),
+                    relocation.sym(),
+                ) else {
+                    return Ok(None);
+                };
+                let placement = placements[target.file().index()][target.section().index()];
+                Ok(placement.out_sec.output_section().map(|section| {
+                    (
+                        section.index(),
+                        placement
+                            .offset
+                            .wrapping_add(value)
+                            .wrapping_add_signed(relocation.r_addend),
+                    )
+                }))
+            });
+        (eh.table, eh.fde_count) = bald_eh_frame_policy::header_plan(locations, policy.lld)?;
+        if eh.table == bald_eh_frame_policy::Table::Omit {
+            diagnostics.warn(format_args!(
+                "error in .eh_frame; no .eh_frame_hdr table will be created"
+            ));
+        }
+    }
     Ok(eh)
 }
 
@@ -521,14 +480,15 @@ fn collect_serial<'link>(
 /// The third field says the section's relocations were out of offset order
 /// (`EhFrames::unsorted`).
 fn parse_section<'link>(
-    diagnostics: &Diagnostics,
+    files: &[FileRef<'link>],
     resolution: &Resolution<'link>,
     placements: &[&'link mut [Placement]],
     section: InputSectionId,
     obj: &ObjectFile<'link>,
+    policy: bald_eh_frame_policy::Policy,
 ) -> Result<Parsed<'link>> {
     let relas = obj.relas_for(section.section().index())?;
-    let parse = |relas| parse_records(diagnostics, resolution, placements, section, obj, relas);
+    let parse = |relas| parse_records(files, resolution, placements, section, obj, relas, policy);
     if let Some((recs, keys)) = parse(relas)? {
         return Ok((recs, keys, false));
     }
@@ -543,12 +503,13 @@ type Parsed<'link> = (Vec<Rec>, Vec<CieKey<'link>>, bool);
 /// `parse_section` over relocations in offset order, which the record walk
 /// relies on: `None` if they turn out not to be.
 fn parse_records<'link>(
-    _diagnostics: &Diagnostics,
+    files: &[FileRef<'link>],
     resolution: &Resolution<'link>,
     placements: &[&'link mut [Placement]],
     section: InputSectionId,
     obj: &ObjectFile<'link>,
     relas: &Relocations<'_>,
+    policy: bald_eh_frame_policy::Policy,
 ) -> Result<Option<(Vec<Rec>, Vec<CieKey<'link>>)>> {
     let data = obj.section_bytes(section.section().index())?;
     // The end of the records walked so far. In offset order, every
@@ -674,25 +635,30 @@ fn parse_records<'link>(
             let pc_rela = record_relas
                 .iter()
                 .find(|rela| rela.r_offset as usize == pc_start);
-            if let Some(r) = pc_rela
-                && let Some(sym) = obj.symbols.get(r.sym() as usize)
-            {
-                if sym.is_undef() {
-                    // A relocatable link turns the reference of an FDE
-                    // whose function it discarded (a duplicate COMDAT copy)
-                    // into R_*_NONE against no symbol, type zero
-                    // everywhere: GNU ld and lld drop the FDE.
-                    if r.rtype() == 0 {
-                        continue;
-                    }
-                } else {
-                    let pl = obj
-                        .sym_real_section(r.sym() as usize)
-                        .and_then(|x| placements[section.file().index()].get(x.index()));
-                    if pl.is_some_and(|p| p.out_sec == DROPPED) {
-                        continue;
-                    }
+            if let Some(r) = pc_rela {
+                // Partial links neutralize discarded copies with symbol zero,
+                // including real PC-relative relocation types on RISC-V/LoongArch.
+                if r.sym() == 0
+                    || obj
+                        .symbols
+                        .get(r.sym() as usize)
+                        .is_some_and(|s| s.is_abs())
+                {
+                    continue;
                 }
+                if let Some((target, _)) =
+                    bald_eh_frame_policy::section_target(files, resolution, section.file(), r.sym())
+                {
+                    if placements[target.file().index()][target.section().index()].out_sec
+                        == DROPPED
+                    {
+                        continue;
+                    }
+                } else if policy.lld {
+                    continue;
+                }
+            } else if policy.lld {
+                continue;
             }
 
             out.push(Rec {
@@ -829,19 +795,6 @@ mod tests {
     fn truncated_pc_begin_is_an_error() {
         let error = decode_pc_begin_in(&[0; 3], DW_EH_PE_UDATA4, 0, 8, false).unwrap_err();
         assert!(error.to_string().contains("truncated pc_begin"));
-    }
-
-    #[test]
-    fn rejects_leb128_values_wider_than_the_destination() {
-        let mut unsigned = [0x80; 10];
-        unsigned[9] = 0x02;
-        let error = Reader::new(&unsigned).uleb().unwrap_err();
-        assert!(error.to_string().contains("exceeds u64"), "{error}");
-
-        let mut signed = [0x80; 10];
-        signed[9] = 0x01;
-        let error = Reader::new(&signed).sleb().unwrap_err();
-        assert!(error.to_string().contains("exceeds i64"), "{error}");
     }
 
     #[test]

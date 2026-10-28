@@ -611,6 +611,7 @@ pub struct EhFrames {
     pub unsorted: Vec<InputSectionId>,
     /// `.eh_frame_hdr` uses sdata8 pointers: one is out of sdata4's reach.
     pub wide_hdr: bool,
+    pub table: bald_eh_frame_policy::Table,
 }
 
 impl EhFrames {

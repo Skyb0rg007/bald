@@ -1,4 +1,5 @@
-use bald_eh_frame::{decode_pc_begin_in, parse_cie_fde_enc};
+use bald_eh_frame::decode_pc_begin_in;
+use bald_eh_frame_read::augmentation::parse_cie_fde_enc;
 
 #[test]
 fn signed_native_personality_uses_the_target_word() {
