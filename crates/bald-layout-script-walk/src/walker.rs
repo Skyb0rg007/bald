@@ -957,7 +957,7 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
             self.replay,
             self.outsecs,
             self.commons_base,
-            &absorbed,
+            &self.absorbed,
             self.inputs.linker_made,
         )?;
         let laid = bald_layout_script_segments::finish(
