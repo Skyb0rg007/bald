@@ -12,7 +12,7 @@ pub struct ModuleDefinition {
     pub heap: Option<(u64, Option<u64>)>,
     pub image_version: Option<(u16, u16)>,
     pub exports: Vec<ExportRequest>,
-    pub excluded_symbols: Vec<BString>,
+    pub excluded_symbols: Vec<Vec<u8>>,
     pub directives: Vec<String>,
     pub imports: Vec<DefImport>,
 }
@@ -70,5 +70,23 @@ impl ModuleDefinition {
             });
         }
         Some(result)
+    }
+}
+
+/// Apply DEF sizes, preserving GNU explicit zero commits.
+pub fn override_sizes(
+    sizes: Option<(u64, Option<u64>)>,
+    reserve: &mut u64,
+    commit: &mut u64,
+    zero_commit: bool,
+) {
+    let Some((new_reserve, new_commit)) = sizes else {
+        return;
+    };
+    if new_reserve != 0 {
+        *reserve = new_reserve;
+    }
+    if let Some(new_commit) = new_commit.filter(|&value| zero_commit || value != 0) {
+        *commit = new_commit;
     }
 }

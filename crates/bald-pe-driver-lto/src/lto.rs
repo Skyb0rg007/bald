@@ -381,6 +381,7 @@ impl<'ctx, 'link> Lto<'ctx, 'link> {
             let filter = bald_pe_auto_export::filter::AutoExportFilter {
                 lld: roots.filter.lld,
                 symbols: roots.filter.symbols,
+                excluded_bytes: roots.filter.excluded_bytes,
                 version_script: roots.filter.version_script,
                 i386: roots.filter.i386,
                 no_default_excludes: roots.filter.no_default_excludes,

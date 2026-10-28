@@ -9551,6 +9551,7 @@ dependencies = [
  "bald-output-io",
  "bald-pdb-linker",
  "bald-pe-auto-export",
+ "bald-pe-definition-types",
  "bald-pe-driver-directives",
  "bald-pe-driver-relink-commit",
  "bald-pe-driver-types",

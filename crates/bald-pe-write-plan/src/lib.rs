@@ -278,7 +278,7 @@ pub struct PeOptions {
     /// LLD MinGW: split output names at dots as well as COFF `$` suffixes.
     pub mingw_section_names: bool,
     /// GNU `--disable-long-section-names`: no long section name at all.
-    pub short_section_names: bool,
+    pub short_section_names: Option<bool>,
     /// lld-link's `/STUB`: the DOS program in place of Bald's own.
     pub dos_stub: Option<Vec<u8>>,
     /// lld-link's `/SECTIONLAYOUT`: output section names to place first.
@@ -350,6 +350,7 @@ pub struct PeOptions {
     pub stdcall: bald_pe_write_types::StdcallExports,
     pub auto_export_eager_members: FxHashSet<String>,
     pub excluded_symbols: Vec<String>,
+    pub excluded_bytes: Vec<Vec<u8>>,
     pub excluded_libraries: Vec<String>,
     pub excluded_modules: Vec<String>,
     /// GNU ld's `--version-script`, which hides automatic exports.
@@ -419,7 +420,7 @@ impl Default for PeOptions {
             coff_symbols: false,
             warn_long_section_names: false,
             mingw_section_names: false,
-            short_section_names: false,
+            short_section_names: None,
             dos_stub: None,
             section_layout: Vec::new(),
             duplicate_weak: None,
@@ -466,6 +467,7 @@ impl Default for PeOptions {
             stdcall: bald_pe_write_types::StdcallExports::default(),
             auto_export_eager_members: FxHashSet::default(),
             excluded_symbols: Vec::new(),
+            excluded_bytes: Vec::new(),
             excluded_libraries: Vec::new(),
             excluded_modules: Vec::new(),
             version_script: None,

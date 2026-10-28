@@ -840,6 +840,9 @@ pub fn load<'link>(
                         lld: pe_args.lld_link || request.ld_lld,
                         eager_members: Some(&eager_exports),
                         symbols: &pe_args.excluded_symbols,
+                        excluded_bytes: module_definition
+                            .as_ref()
+                            .map_or(&[], |def| &def.excluded_symbols),
                         libraries: &pe_args.excluded_libraries,
                         modules: &pe_args.excluded_modules,
                         version_script: request.version_script,
