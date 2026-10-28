@@ -298,9 +298,18 @@ class PAuthRelocations(unittest.TestCase):
 .target 0x7ffffff8 + SIZEOF(.relr.auth.dyn) : { *(.target) } }''')
         image = elf(self.good(obj, ['-pie', '--pack-dyn-relocs=relr', '-T', script]))
         names = symbols(image)
-        self.assertEqual(names['target'][0], 0x80000000)
-        rows = records(image)
-        self.assertEqual(rows, [(names['pointer'][0], 1041, 0x80000000)])
+        # Fallback removes the packed table; SIZEOF in the user's expression
+        # observes its final size, rather than obsolete eight-byte padding.
+        packed_section = image['sections'].get('.relr.auth.dyn')
+        packed_size = packed_section[0][5] if packed_section else 0
+        target = 0x7ffffff8 + packed_size
+        self.assertEqual(names['target'][0], target)
+        self.assertIsNone(packed_section)
+        dynamic = dict(struct.iter_unpack('<qQ', image['sections']['.dynamic'][1]))
+        for tag in [0x70000011, 0x70000012, 0x70000013]:
+            self.assertNotIn(tag, dynamic)
+        rows = list(struct.iter_unpack('<QQq', image['sections']['.rela.dyn'][1]))
+        self.assertEqual(rows, [(names['pointer'][0], 1041, target)])
         schema = struct.unpack('<Q', at_address(image, names['pointer'][0]))[0]
         self.assertEqual(schema, 0xb000002a00000000)
 
@@ -355,8 +364,23 @@ weak_pointer:.quad weakdata+7@AUTH(db,65535,addr)
                                 if field == 'strong' and info & 0xffffffff == 1041:
                                     addend -= names['data'][0]
                                 normalized.append((field, info & 0xffffffff, dynnames.get(info >> 32, ''), addend, schema))
+                        if not reference and '-shared' not in flags:
+                            # PAuthABI's nonpreemptible undefined-weak rule is
+                            # nullptr, regardless of the input addend or schema.
+                            self.assertEqual(struct.unpack(image['endian'] + 'Q',
+                                at_address(image, names['weak_pointer'][0]))[0], 0)
+                            self.assertNotIn(names['weak_pointer'][0],
+                                             [address for address, _, _ in records(image)])
                         signatures.append(sorted(normalized))
-                self.assertEqual(signatures[0], signatures[1], (big, flags, signatures))
+                if '-shared' in flags:
+                    self.assertEqual(signatures[0], signatures[1], (big, flags, signatures))
+                else:
+                    expected = [('strong', 1041, '', 9, 0xa000002a)]
+                    self.assertEqual(signatures[1], expected, (big, flags, signatures))
+                    # Pinned LLD23 incorrectly signs the unbound weak symbol's
+                    # addend7; retain that oracle limitation explicitly.
+                    self.assertEqual(signatures[0],
+                                     [*expected, ('weak', 1041, '', 7, 0xb000ffff)])
 
     def test_signing_readonly_words_respects_z_text_and_dynamic_flags(self):
         source = '.text\n.globl _start\n_start:ret\n.section .rodata,"a",@progbits\n'
