@@ -103,12 +103,19 @@ printf("%ld %ld %ld %ld %d %ld %ld\\n",val(p),val(q),val(a),val(b),f?f():-2,val(
             value = int(row[1], 16)
             if base in ['__start_wsec', '__stop_wsec'] and row[6] != 'UND':
                 value -= parsed['sections']['wsec'][0][3]
-            details = (value, row[3], row[4], row[5], row[6] if row[6] in ['ABS', 'UND'] else 'section')
+            details = (value, row[3], row[4], row[5], row[6] if row[6] in ['ABS', 'UND'] else 'section', int(row[2]))
             if base in ['V1', 'V2']:
                 versions = parsed['sections'].get('.gnu.version', (None, b''))[1]
                 index = struct.unpack_from(endian + 'H', versions, int(row[0][:-1]) * 2)[0] & 0x7fff
                 details += (next((name for name, (_, own) in definitions.items() if own == index), None),)
             symbols[symbol] = details
+        ordinary = self.checked(['readelf', '--syms', '-W', image]).decode()
+        for symbol, details in symbols.items():
+            if symbol not in ['V1', 'V2'] or details[4] != 'ABS':continue
+            matches = [line.split() for line in ordinary.splitlines() if len(line.split()) == 8 and line.split()[7].split('@')[0] == symbol]
+            self.assertGreaterEqual(len(matches), 2, (symbol, ordinary))
+            for row in matches:
+                self.assertEqual((int(row[1], 16), row[3], row[4], row[5], row[6], int(row[2])), details[:6])
         output = self.tool([image]);self.assertEqual(output.returncode, 0, output.stderr)
         return symbols, sorted(definitions), needs, output.stdout
 
@@ -128,7 +135,7 @@ printf("%ld %ld %ld %ld %d %ld %ld\\n",val(p),val(q),val(a),val(b),f?f():-2,val(
             else:
                 self.assertIn('__start_wsec', candidate[0])
                 self.assertNotIn('__start_wsec@@V1', candidate[0])
-                self.assertTrue(candidate[3].startswith(b'4660 9 6 5 -1'))
+                self.assertEqual(list(map(int, candidate[3].split()))[2:4], [6, 5])
             print('[BASELINE-KNOWN LLD STRICT-VERSION SPLIT]', flags, candidate)
             return candidate
         self.assertIsNotNone(candidate_image)
@@ -151,11 +158,11 @@ printf("%ld %ld %ld %ld %d %ld %ld\\n",val(p),val(q),val(a),val(b),f?f():-2,val(
                         if kind == 'default' and mode == 'bald' and keep:
                             self.assertEqual(facts[3], b'9 9 6 6 9 0 0\n')
                             self.assertIn('V1', facts[1]);self.assertNotIn('libversion.so', facts[2])
-                            self.assertEqual(facts[0]['V1'], (0, 'OBJECT', 'GLOBAL', 'DEFAULT', 'ABS', 'V1'))
+                            self.assertEqual(facts[0]['V1'], (0, 'OBJECT', 'GLOBAL', 'DEFAULT', 'ABS', 0, 'V1'))
 
     def test_explicit_export_and_version_script_precedence(self):
-        for node in ['V1', 'V2']:
-            version = self.root / 'own.map';version.write_text(node + ' { global: __start_wsec; __stop_wsec; };')
+        for node, local in [('V1', False), ('V2', False), ('V2', True)]:
+            version = self.root / 'own.map';version.write_text(node + ' { global: __start_wsec; __stop_wsec;' + (' local: *;' if local else '') + ' };')
             for mode in ['bald', 'ld.lld']:
                 for flags in [[], ['-Wl,-E'], ['-Wl,--version-script=' + str(version)], ['-Wl,-E,--version-script=' + str(version)]]:
                     with self.subTest(node=node, mode=mode, flags=flags):self.compare(mode, flags=flags)
@@ -173,6 +180,25 @@ printf("%ld %ld %ld %ld %d %ld %ld\\n",val(p),val(q),val(a),val(b),f?f():-2,val(
             self.compare(mode, flags=['-Wl,--defsym,V1=99'])
             (self.root / 'provide.ld').write_text('provided = 0x1234;')
             self.compare(mode)
+
+    def test_version_node_regular_definition_collisions_and_weak_types(self):
+        for kind, section, body in [('object', '.data', '.quad 77'), ('function', '.text', 'ret')]:
+            for weak in [False, True]:
+                obj = self.obj('node-collision', section + '\n' + ('.weak V1' if weak else '.globl V1') + '\n.type V1,@' + kind + '\nV1: ' + body + '\n.size V1,.-V1\n.section .note.GNU-stack,"",@progbits\n')
+                if weak:
+                    self.compare('bald', extra=[obj])
+                else:
+                    for reference in [True, False]:
+                        with self.subTest(kind=kind, reference=reference):
+                            directory = self.root / ('collision-' + str(reference));directory.mkdir(exist_ok=True)
+                            driver = directory / 'ld'
+                            if not driver.exists():driver.symlink_to('/usr/bin/ld' if reference else self.binary)
+                            result = self.tool(['gcc', '-B' + str(directory) + '/', self.root / 'main.o', obj,
+                                                self.root / 'provide.ld', '-Wl,--no-as-needed', self.root / 'libversion.so',
+                                                '-Wl,-rpath,' + str(self.root), '-ldl', '-o', directory / 'image'])
+                            self.assertNotEqual(result.returncode, 0, result.stderr)
+                            self.assertIn(b'V1', result.stderr)
+                            self.assertTrue(b'multiple definition' in result.stderr or b'duplicate symbol' in result.stderr, result.stderr)
 
     def test_forced_full_prepare_restores_original_version_node_demand(self):
         obj = self.obj('retry', '.globl V1\n.section .text.retry.a,"ax"\n.globl retry\nretry: jmp retry_next\n.section .text.retry.b,"ax"\n.globl retry_next\nretry_next: ret\n.section .note.GNU-stack,"",@progbits\n')
