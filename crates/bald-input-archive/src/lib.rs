@@ -37,7 +37,19 @@ pub fn parse_archive<'link>(
     data: &'link [u8],
     thin: bool,
 ) -> Result<Vec<Member<'link>>> {
-    parse_archive_impl::<false>(context, archive_path, data, thin, true, false, (None, 0))
+    parse_archive_impl::<false, true>(context, archive_path, data, thin, true, false, (None, 0))
+        .map(|archive| archive.members)
+}
+
+/// Read exactly the same members for format detection, without registering
+/// ThinLTO identities in a throwaway storage context that cannot compile them.
+pub fn parse_archive_for_detection<'link>(
+    context: &InputContext<'link>,
+    archive_path: &'link str,
+    data: &'link [u8],
+    thin: bool,
+) -> Result<Vec<Member<'link>>> {
+    parse_archive_impl::<false, false>(context, archive_path, data, thin, true, false, (None, 0))
         .map(|archive| archive.members)
 }
 
@@ -50,7 +62,7 @@ pub fn parse_archive_at_path<'link>(
     data: &'link [u8],
     thin: bool,
 ) -> Result<Vec<Member<'link>>> {
-    parse_archive_impl::<false>(context, name, data, thin, true, false, (Some(path), 0))
+    parse_archive_impl::<false, true>(context, name, data, thin, true, false, (Some(path), 0))
         .map(|archive| archive.members)
 }
 
@@ -64,7 +76,7 @@ pub fn parse_archive_at_path_with_stats<'link>(
     thin: bool,
     position: usize,
 ) -> Result<ExpandedArchive<'link>> {
-    parse_archive_impl::<false>(
+    parse_archive_impl::<false, true>(
         context,
         name,
         data,
@@ -84,7 +96,7 @@ pub fn parse_archive_with_unique_names<'link>(
     data: &'link [u8],
     thin: bool,
 ) -> Result<Vec<Member<'link>>> {
-    parse_archive_impl::<true>(context, archive_path, data, thin, true, false, (None, 0))
+    parse_archive_impl::<true, true>(context, archive_path, data, thin, true, false, (None, 0))
         .map(|archive| archive.members)
 }
 
@@ -97,7 +109,7 @@ pub fn parse_archive_with_unique_names_serial<'link>(
     data: &'link [u8],
     thin: bool,
 ) -> Result<Vec<Member<'link>>> {
-    parse_archive_impl::<true>(context, archive_path, data, thin, false, false, (None, 0))
+    parse_archive_impl::<true, true>(context, archive_path, data, thin, false, false, (None, 0))
         .map(|archive| archive.members)
 }
 
@@ -111,7 +123,7 @@ pub fn parse_archive_with_unique_names_at_path<'link>(
     thin: bool,
     allow_parallel: bool,
 ) -> Result<Vec<Member<'link>>> {
-    parse_archive_impl::<true>(
+    parse_archive_impl::<true, true>(
         context,
         archive_name,
         data,
@@ -123,7 +135,7 @@ pub fn parse_archive_with_unique_names_at_path<'link>(
     .map(|archive| archive.members)
 }
 
-fn parse_archive_impl<'link, const UNIQUE_NAMES: bool>(
+fn parse_archive_impl<'link, const UNIQUE_NAMES: bool, const LTO_IDENTIFIERS: bool>(
     context: &InputContext<'link>,
     archive_name: &'link str,
     data: &'link [u8],
@@ -313,7 +325,8 @@ fn parse_archive_impl<'link, const UNIQUE_NAMES: bool>(
                 .storage()
                 .note_native_name(name, bytes, archive_bytes.len());
         }
-        if !UNIQUE_NAMES
+        if LTO_IDENTIFIERS
+            && !UNIQUE_NAMES
             && (data.starts_with(b"BC\xc0\xde") || data.starts_with(&[0xde, 0xc0, 0x17, 0x0b]))
         {
             context

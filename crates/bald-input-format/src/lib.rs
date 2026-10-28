@@ -152,7 +152,9 @@ fn archive_input_format<'input>(
     .with_chroot(root)
     .with_lld(lld);
     let mut saw_bitcode = false;
-    if let Ok(members) = archive::parse_archive(&input_context, archive_path, data, thin) {
+    if let Ok(members) =
+        archive::parse_archive_for_detection(&input_context, archive_path, data, thin)
+    {
         for member in members {
             match header_evidence(member.data) {
                 HeaderEvidence::Recognized(format) => {
