@@ -10,6 +10,7 @@ edition.workspace = true
 [dependencies]
 bald-reloc-recovery-records = { path = "../bald-reloc-recovery-records" }
 
+bald-eh-frame-types = { path = "../bald-eh-frame-types" }
 bald-aarch64-auth-relr = { path = "../bald-aarch64-auth-relr" }
 bald-arm-attributes = { path = "../bald-arm-attributes" }
 bald-comdat-twins = { path = "../bald-comdat-twins" }

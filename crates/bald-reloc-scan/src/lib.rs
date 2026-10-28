@@ -181,7 +181,15 @@ pub fn scan_eh_frame_absolute(
             continue;
         }
         let si = SymbolId::from_u32(rela.sym()).index();
-        if pic {
+        let rewritten = pic
+            && !common.lld
+            && bald_eh_frame_rewrite::field(
+                obj.section_bytes(shndx)?,
+                rela.r_offset as usize,
+                if obj.elf32 { 4 } else { 8 },
+                obj.big_endian,
+            )?;
+        if pic && !rewritten {
             return Err(bald_error::unsupported(format!(
                 "{}: an absolute pointer to `{}` in .eh_frame needs a dynamic relocation, which \
                  bald does not emit there; recompile with -fPIC",

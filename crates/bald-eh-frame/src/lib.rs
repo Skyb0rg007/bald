@@ -10,6 +10,7 @@
 //!      via PT_GNU_EH_FRAME) requires knowing every FDE's pc_begin anyway.
 //!
 //! Both mold and wild parse and rebuild .eh_frame for the same reasons.
+use bald_eh_frame_types::{EhFrameFragmentId, EhFrames, Frag, FragKind};
 
 use anyhow::{Context, Result, bail};
 use bald_got_types::GotTarget;
@@ -22,7 +23,7 @@ use bald_args_diagnostics::Diagnostics;
 use bald_binary_read::leb128::Leb128Error;
 use bald_input_types::{FileId, FileRef, InputSectionId, ObjectFile};
 use bald_layout_placement::{DROPPED, EH_FRAME_SEC, Placement};
-use bald_layout_script_types::{EhFrameFragmentId, EhFrames, Frag, FragKind};
+
 use bald_parallel_write::prefetch_read;
 use bald_resolve_types::Resolution;
 

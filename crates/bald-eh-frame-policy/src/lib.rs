@@ -5,6 +5,8 @@ use bald_elf_types::Arch;
 use bald_got_types::GotTarget;
 use bald_input_types::{FileId, FileRef, InputSectionId, ObjectFile, SymbolId};
 pub mod header;
+pub mod relocation;
+pub mod rewrite;
 use bald_layout_placement::{DROPPED, Placement};
 use bald_resolve_types::{Definition, Resolution};
 use std::sync::atomic::{AtomicBool, Ordering};

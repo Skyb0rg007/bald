@@ -8,6 +8,7 @@ license-file.workspace = true
 description.workspace = true
 
 [dependencies]
+bald-eh-frame-types = { path = "../bald-eh-frame-types" }
 bald-args-diagnostics = { path = "../bald-args-diagnostics" }
 bald-input-parse = { path = "../bald-input-parse" }
 bald-input-storage = { path = "../bald-input-storage" }

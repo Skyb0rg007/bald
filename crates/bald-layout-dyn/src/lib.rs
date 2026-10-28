@@ -1,3 +1,4 @@
+use bald_eh_frame_types::{EhFrames};
 use bald_got_types::GotTable;
 mod sections;
 use anyhow::Result;
@@ -9,7 +10,7 @@ use bald_layout_dyn_scan::{ScanOptions, ScanPre};
 use bald_layout_dyn_select::SelectionOptions;
 use bald_layout_merge_types::OutputSectionId;
 use bald_layout_placement::{Deletions, Placement};
-use bald_layout_script_types::{EhFrames, OutSecs};
+use bald_layout_script_types::{OutSecs};
 use bald_layout_types::{DynInfo, DynamicMetadata, GlobalSet, IfuncSections, IpltTable};
 use inputs::DynamicInputs;
 use relocations::{
@@ -115,6 +116,7 @@ impl DynShape {
                 fde_count: self.eh.fde_count,
                 header_count: self.eh.header_count,
                 header_check: self.eh.header_check,
+                rewrites: self.eh.rewrites.clone(),
                 base: self.eh.base,
                 unsorted: self.eh.unsorted.clone(),
                 wide_hdr: self.eh.wide_hdr,

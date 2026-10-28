@@ -219,9 +219,12 @@ pub fn attach_unwind(
     files: &[bald_input_types::FileRef<'_>],
     outsecs: &[bald_layout_merge_types::OutputSection],
     info: Option<&bald_layout_types::DynInfo>,
-    eh: &mut bald_layout_script_types::EhFrames,
-    enabled: bool,
+    eh: &mut bald_eh_frame_types::EhFrames,
+    (enabled, convert): (bool, bool),
 ) -> anyhow::Result<()> {
+    if convert {
+        bald_eh_frame_policy::rewrite::prepare(files, eh)?;
+    }
     let Some(info) = info.filter(|info| {
         enabled
             && !info.metadata.lld
@@ -240,7 +243,11 @@ pub fn attach_unwind(
     let standard = bald_plt_unwind::cie(x64);
     let mut reusable = None;
     for frag in &eh.frags {
-        if matches!(frag.kind, bald_layout_script_types::FragKind::Cie)
+        if matches!(frag.kind, bald_eh_frame_types::FragKind::Cie)
+            && eh
+                .rewrites
+                .as_deref()
+                .is_none_or(|plan| plan.record(frag.out_off).is_none())
             && bald_eh_frame::frag_bytes(files, frag)? == standard
         {
             let file = &files[frag.section.file().index()];

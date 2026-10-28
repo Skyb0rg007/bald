@@ -283,6 +283,7 @@ pub fn select(
     relocations: &[Rela],
     section_of: &dyn Fn(&Rela) -> Option<usize>,
     live: &dyn Fn(usize) -> bool,
+    pic: bool,
 ) -> Result<Selected, String> {
     let frames = parse(data)?;
     // `R_X86_64_NONE` relocates nothing.
@@ -311,6 +312,9 @@ pub fn select(
         at
     };
     for fde in &frames.fdes {
+        if pic && fde.encoding & 0x70 == 0 {
+            return Err("absolute FDE conversion requires a full PIC layout".into());
+        }
         // A full link keeps an FDE whose initial location is a constant;
         // nothing ties it to a function a patch places.
         let Some(rela) = by_offset.get(&(fde.begin as u64)) else {

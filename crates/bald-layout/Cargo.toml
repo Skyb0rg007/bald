@@ -11,7 +11,6 @@ edition.workspace = true
 bald-reloc-recovery = { path = "../bald-reloc-recovery" }
 bald-layout-dyn-plt = { path = "../bald-layout-dyn-plt" }
 bald-elf-reserved-symbols = { path = "../bald-elf-reserved-symbols" }
-bald-script-type-choices = { path = "../bald-script-type-choices" }
 bald-layout-dyn-version-nodes = { path = "../bald-layout-dyn-version-nodes" }
 bald-layout-script-regions = { path = "../bald-layout-script-regions" }
 bald-gnu-properties = { path = "../bald-gnu-properties" }

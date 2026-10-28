@@ -1,6 +1,7 @@
 //! Layout data model shared by the binning, dynamic-shape, address, and
 //! output crates: output sections, placements, GOT/IPLT tables, DynInfo,
 //! the merged-fragment maps, and the final Layout.
+use bald_eh_frame_types::{EhFrames};
 
 use bald_elf_abi::{Phdr, Rela, Sym};
 use bald_elf_types::Arch;
@@ -10,7 +11,7 @@ use bald_input_types::{
 use bald_layout_merge_types::{
     FragMap, LinkOrderTarget, MergeWritePlan, OutputSection, OutputSectionId,
 };
-use bald_layout_script_types::{EhFrames, MemoryRegionUsage, ScriptWrite};
+use bald_layout_script_types::{MemoryRegionUsage, ScriptWrite};
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use bald_layout_placement::{Deletions, Placement, Segment};

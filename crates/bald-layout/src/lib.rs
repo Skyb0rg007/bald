@@ -213,10 +213,9 @@ fn compute_inner<'link>(
 ) -> Result<Layout<'link>> {
     let files = plan.build_inputs.files;
     let retry = plan.retry;
-    // Fast path: lay out once, with no relaxation or range-extension thunks.
-    // The vast majority of links (and every x86-64 link) end here. Only this
-    // first pass may consume precomputed layout work (built concurrently
-    // with resolution in main) — relax/thunk re-layouts change its inputs.
+    // Most links, including every x86-64 link, finish this first pass.
+    // Only it consumes precomputed layout work built beside resolution:
+    // relaxation and thunk retries change those inputs.
     let prepared = prepare(
         diagnostics,
         cache,
@@ -227,8 +226,7 @@ fn compute_inner<'link>(
         pre,
         hints,
     )?;
-    // Thunk retries reuse binning and shape. Only an image at least half a
-    // branch range long can contain an out-of-range call.
+    // Thunk retries reuse binning/shape; shorter than half a branch range fits.
     let long = retry.arch.calls_need_thunks()
         && prepared
             .bin
@@ -838,8 +836,7 @@ fn prepare<'link>(
     dynamic_options.output.arm_thumb = bin.metadata.arm_thumb(dynamic_options.output.arch);
     dynamic_options.info.diagnostics = Some(diagnostics);
     let shape_pre = Some(scan_res?);
-    // Imported version nodes need exclusive access before read-only scans.
-    // Otherwise dynamic sizing and unwind/jump scans run in parallel.
+    // Inherited version nodes require exclusive resolution before parallel scans.
     let scans = |state: &Resolution| {
         bald_layout_settle::scans::collect(
             diagnostics,
@@ -908,15 +905,17 @@ fn prepare<'link>(
         &bin.outsecs.secs,
         shape.dyn_info.as_ref(),
         &mut eh,
-        options.ld_generated_unwind_info,
+        (
+            options.ld_generated_unwind_info,
+            !dynamic_options.output.lld && (options.image.pie || options.dynamic.shared),
+        ),
     )?;
     eh.wide_hdr = hints.wide_eh_frame_hdr;
     eh.header_count = hints.eh_header_count;
     let jump_sites = jump_sites?;
     (shape.eh_sec, shape.eh_hdr_sec) =
         bald_layout_dyn::attach_eh_frame(&mut bin.outsecs, &eh, eh_frame_hdr);
-    // GNU ld describes the x86-64 PLT it writes in `.sframe`; none writes
-    // a retpoline one.
+    // GNU x86-64 .sframe describes its PLT, excluding retpolines.
     let plt = (shape.dyn_info.as_ref())
         .and_then(|info| info.layout.plt.entries().filter(|plt| !plt.retpoline));
     if let (Some(sframe), Some(plt)) = (bin.metadata.sframe.as_mut(), plt)
@@ -926,8 +925,7 @@ fn prepare<'link>(
         (sframe.value).add_x86_64_plt(plt.code, size, plt.header_size, plt.entry_size, plt.ibt);
         bin.outsecs.secs[sframe.section].size = sframe.value.size();
     }
-    // Every linker-made section is sized now: inputs of the same name go
-    // after its contents.
+    // Inputs follow the now-sized linker contents of their output sections.
     bald_layout_bin::hosted::place_after(&mut bin);
     shape.eh = eh;
     Ok(Prepared {
@@ -964,12 +962,10 @@ fn finish<'link>(
         bald_arm_exidx::reserve_thunks(inputs.files, &mut bin, &groups);
         stubs.islands.apply(&mut bin);
     }
-    // --icf: every phase so far treated folded sections as discarded (no
-    // copy jobs, no GOT/PLT demands, duplicate FDEs dropped). From here on
-    // their symbols must resolve INTO the representative: overwrite each
-    // folded placement with its representative's, so address assignment,
-    // symbol values, and the symtab writers need no fold awareness at all.
-    // Representatives are never themselves folded, so order is free.
+    // Earlier phases discard ICF-folded sections, including copies, demands
+    // and duplicate FDEs. Alias their placements to representatives now so
+    // address assignment and symbol writers need no fold awareness.
+    // Representatives are never folded themselves; order is immaterial.
     bald_layout_placement::apply_folds(&mut bin.placements, inputs.folds);
     let mut layout = assign_addresses(
         bald_layout_assign::AssignInputs {

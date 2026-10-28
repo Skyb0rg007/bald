@@ -9,6 +9,7 @@ edition.workspace = true
 
 [dependencies]
 bald-elf-error-policy = { path = "../bald-elf-error-policy" }
+bald-eh-frame-types = { path = "../bald-eh-frame-types" }
 bald-layout-dyn-version-nodes = { path = "../bald-layout-dyn-version-nodes" }
 bald-aarch64-auth-relr = { path = "../bald-aarch64-auth-relr" }
 bald-pauth-relr = { path = "../bald-pauth-relr" }

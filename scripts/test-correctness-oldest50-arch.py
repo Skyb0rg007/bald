@@ -50,6 +50,132 @@ class Architecture(Audit):
                    'link':'.symtab','info':'.eh_frame','data':b'' if kind=='none' else relocation}]
         return elf_object(self.root/(name+'.o'),sections,symbols,bits=bits,machine=machine,flags=0x43 if machine==258 else 0)
 
+    def test_f522_gnu_pic_converts_absolute_fde_schemas_without_text_relocations(self):
+        for big,machine,rtype in [(False,62,1),(True,183,257)]:
+            endian='>' if big else '<'
+            for explicit in [False,True]:
+                body=bytes(4)+b'\1'+(b'zR\0' if explicit else b'\0')+b'\1\x78\x10'+(b'\1\0' if explicit else b'')+b'\x0c\7\10\x90\1'
+                body+=bytes((-len(body)-4)%4);cie=struct.pack(endian+'I',len(body))+body
+                # One set_loc relocation follows the initial-location and
+                # range fields, so both schema conversion and moved CFI are read.
+                body=struct.pack(endian+'IQQ',len(cie)+4,0,8)+(b'\0' if explicit else b'')+b'\1'+bytes(8)+b'\x0e\x10'
+                body+=bytes((-len(body)-4)%4);fde=struct.pack(endian+'I',len(body))+body
+                pointer=len(cie)+8+16+int(explicit)+1
+                relas=struct.pack(endian+'QQq',len(cie)+8,(1<<32)|rtype,0)+struct.pack(endian+'QQq',pointer,(1<<32)|rtype,1)
+                obj=elf_object(self.root/'absolute-frames.o',[
+                    {'name':'.text','type':1,'flags':6,'data':b'\xc3'*16},
+                    {'name':'.eh_frame','type':1,'flags':2,'align':8,'data':cie+fde+bytes(4)},
+                    {'name':'.rela.eh_frame','type':4,'align':8,'entsize':24,'link':'.symtab','info':'.eh_frame','data':relas}],
+                    [{'name':'_start','section':'.text','type':2,'visibility':2}],big=big,machine=machine)
+                for mode in [[],['-pie'],['-shared']]:
+                    flags=[*mode,'--eh-frame-hdr','--emit-relocs',*(['--no-ld-generated-unwind-info'] if not big else [])]
+                    for reference in [False,True]:
+                        if reference and big:
+                            path=self.root/'be-absolute-reference';result=self.tool(['aarch64-linux-gnu-ld','-EB',*flags,obj,'-o',path])
+                        else:result,path=self.link('bald',[obj],flags,reference=reference,warm=not reference)
+                        self.assertEqual(result.returncode,0,(big,explicit,mode,result.stderr))
+                        image=elf(path);eh,data=image['sections']['.eh_frame'];hdr,table=image['sections']['.eh_frame_hdr']
+                        size=struct.unpack_from(endian+'I',data)[0]+4
+                        entry=size
+                        # Read the CIE encoding through readelf as a second,
+                        # independent parser; actual target/range are read here.
+                        report=self.tool(['readelf','-wf',path]);self.assertEqual(report.returncode,0,report.stderr)
+                        if mode or explicit:self.assertIn(b'Augmentation data:     '+(b'1c' if mode else b'00'),report.stdout)
+                        else:self.assertIn(b'Augmentation:          \"\"',report.stdout)
+                        raw,extent=struct.unpack_from(endian+'qQ',data,entry+8)
+                        pc=eh[3]+entry+8+raw if mode else raw
+                        self.assertEqual((pc,extent),(image['sections']['.text'][0][3],8))
+                        start=entry+24+(int(explicit) if not mode else 1)
+                        # BFD 2.42/2.44 adjusts set_loc before inserting the
+                        # implicit FDE augmentation length and overwrites its
+                        # opcode. Keep the candidate's stronger valid-CFI proof.
+                        if not (reference and not explicit and mode):
+                            self.assertEqual(data[start],1,(big,explicit,mode,reference,data.hex(),entry,start))
+                            setloc=struct.unpack_from(endian+'q',data,start+1)[0]
+                            self.assertEqual((eh[3]+start+1+setloc) if mode else setloc,pc+1)
+                        self.assertEqual(struct.unpack_from(endian+'I',table,8)[0],1)
+                        if mode:
+                            if not reference and '.dynamic' in image['sections']:
+                                self.assertNotIn(22,[tag for tag,value in struct.iter_unpack(endian+'QQ',image['sections']['.dynamic'][1])])
+                            for name,(section,rows) in image['sections'].items():
+                                if name.startswith('.rela'):
+                                    self.assertNotIn(rtype,[info&0xffffffff for off,info,add in struct.iter_unpack(endian+'QQq',rows)])
+                        if not reference:
+                            retained,path=self.link('bald',[obj],flags,warm=True);self.assertEqual(retained.returncode,0,retained.stderr)
+                            fresh,cold=self.link('bald',[obj],[*flags,'--incremental'],output='absolute-fresh')
+                            self.assertEqual(fresh.returncode,0,fresh.stderr);self.assertEqual(path.read_bytes(),cold.read_bytes())
+                    # LLD preserves the absolute form for static output and
+                    # keeps its specified diagnostic for position independence.
+                    for reference in [False,True]:
+                        result,path=self.link('ld.lld',[obj],mode,reference=reference)
+                        self.assertEqual(result.returncode==0,not mode,(mode,result.stderr))
+                # A partial link does not change the input CIE/FDE schema.
+                result,path=self.link('bald',[obj],['-r'])
+                self.assertEqual(result.returncode,0,result.stderr)
+                partial=elf(path);rows=partial['sections']['.rela.eh_frame'][1]
+                self.assertEqual([info&0xffffffff for off,info,add in struct.iter_unpack(endian+'QQq',rows)],[rtype,rtype])
+                report=self.tool(['readelf','-wf',path]);self.assertNotIn(b'Augmentation data:     1c',report.stdout)
+
+    def test_f522_converted_frames_unwind_at_runtime_and_recover_after_cfi_edit(self):
+        code=self.obj('absolute-runtime',r"""
+.text
+.globl _start,foo,foo_end
+_start:call foo
+mov seen(%rip),%edi
+mov $60,%eax
+syscall
+foo:push %rbp
+mov %rsp,%rbp
+call trace
+leave
+ret
+foo_end:
+.section .eh_frame,"a",@progbits
+.Lcie:.long .Lcie_end-.-4
+.long 0
+.byte 1
+.asciz "zR"
+.uleb128 1
+.sleb128 -8
+.byte 16,1,0
+.byte 0x0c,7,8,0x90,1
+.balign 4
+.Lcie_end:
+.Lfde:.long .Lfde_end-.-4
+.long .-.Lcie
+.quad foo
+.quad foo_end-foo
+.uleb128 0
+.byte 0x41,0x0e,16,0x86,2,0x43,0x0d,6
+.balign 4
+.Lfde_end:
+.long 0
+""")
+        source=r"""#include <unwind.h>
+extern char foo[],foo_end[]; int seen;
+static _Unwind_Reason_Code visit(struct _Unwind_Context *c,void *p) {
+  (void)p;unsigned long ip=_Unwind_GetIP(c);
+  if(ip>(unsigned long)foo && ip<=(unsigned long)foo_end){seen=7;return _URC_END_OF_STACK;}
+  return _URC_NO_REASON;
+}
+void trace(void){_Unwind_Backtrace(visit,0);}
+"""
+        trace=self.obj('trace-runtime',source,flags=['-x','c','-O2','-fPIC','-fno-stack-protector'])
+        library=Path(self.checked(['gcc','-print-file-name=libgcc_s.so.1']).decode().strip())
+        flags=['-pie','--eh-frame-hdr','--no-ld-generated-unwind-info','--dynamic-linker=/lib64/ld-linux-x86-64.so.2']
+        for reference in [False,True]:
+            result,path=self.link('bald',[code,trace,library],flags,reference=reference,warm=not reference)
+            self.assertEqual(result.returncode,0,result.stderr);self.assertEqual(self.tool([path]).returncode,7)
+        # An equal-size CFA body edit must preserve converted fields or take a
+        # full rewrite. The raw-absolute CFI must never overwrite a pcrel image.
+        data=bytearray(code.read_bytes());section=elf(code)['sections']['.eh_frame'][0]
+        offset=data.find(bytes([0x41,0x0e,16,0x86,2,0x43,0x0d,6]),section[4],section[4]+section[5])
+        self.assertGreater(offset,0);data[offset]=0x42;code.write_bytes(data)
+        retained,path=self.link('bald',[code,trace,library],flags,warm=True)
+        self.assertEqual(retained.returncode,0,retained.stderr);self.assertEqual(self.tool([path]).returncode,7)
+        fresh,cold=self.link('bald',[code,trace,library],[*flags,'--incremental'],output='absolute-runtime-fresh')
+        self.assertEqual(fresh.returncode,0,fresh.stderr);self.assertEqual(path.read_bytes(),cold.read_bytes())
+
     def test_f524_gnu_stabs_strings_and_chunk_headers_survive_final_and_partial_links(self):
         def source(file,function):
             return '.stabs "'+file+'",100,0,0,.L0\n.text\n.L0:\n.globl '+function+'\n'+function+':ret\n.stabs "'+function+':F1",36,0,0,'+function+'\n.stabs "shared:t1",128,0,0,0\n'

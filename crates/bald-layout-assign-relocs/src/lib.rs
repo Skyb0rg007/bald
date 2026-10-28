@@ -22,10 +22,7 @@ pub struct EmitRelocInputs<'a, 'link> {
     pub files: &'a [FileRef<'link>],
     pub resolution: &'a Resolution<'link>,
     pub deletions: &'a Deletions,
-    pub eh: (
-        Option<OutputSectionId>,
-        &'a bald_layout_script_types::EhFrames,
-    ),
+    pub eh: (Option<OutputSectionId>, &'a bald_eh_frame_types::EhFrames),
     pub emit_reloc_secs: &'a [OutputRelocationPlan],
     pub emit_symtab: bool,
     pub outsecs: &'a [OutputSection],
@@ -267,7 +264,13 @@ pub fn build<'link>(inputs: EmitRelocInputs<'_, 'link>) -> Result<EmitRelocOutpu
                                 let gidx = resolution.file_globals[fi][si - obj.first_global];
                                 resolution.globals[gidx.index()].value() == Some(0)
                             }));
-                    if discarded {
+                    if discarded
+                        || rebuilt
+                            && eh.1.rewritten_field(
+                                InputSectionId::from_usize_unchecked(fi, shndx),
+                                rela.r_offset,
+                            )
+                    {
                         buckets[slot].push(Rela {
                             r_offset: sec_addr + p.offset + r_offset,
                             r_info: 0,

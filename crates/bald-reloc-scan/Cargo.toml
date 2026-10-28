@@ -8,6 +8,7 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-eh-frame-rewrite = { path = "../bald-eh-frame-rewrite" }
 bald-args-diagnostics = { path = "../bald-args-diagnostics" }
 bald-x86-got-relax = { path = "../bald-x86-got-relax" }
 bald-got-types = { path = "../bald-got-types" }
