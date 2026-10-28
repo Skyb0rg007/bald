@@ -451,7 +451,7 @@ class Arguments(unittest.TestCase):
                 self.assertNotIn('archive_unused',Elf(out).symbols())
                 self.assertEqual(self.tool([out]).returncode,0)
             script.write_text('V1 { a1; }; V2 { local: a2; };')
-            flags=['-shared','--version-script='+str(script)]
+            flags=['-shared','-soname','libversions.so','--version-script='+str(script)]
             retained=self.good('ld.lld',[obj],flags,label='retained',cache=True)
             result,_=self.link('ld.lld',[obj],flags,label='retained',cache=True)
             self.assertEqual(result.returncode,0,result.stderr)
@@ -593,7 +593,7 @@ class Arguments(unittest.TestCase):
                     self.assertEqual(result.returncode,0,result.stderr);members.append(obj)
                 archive=folder/'objc.a'
                 self.assertEqual(self.tool(['llvm-ar','rcs',archive,*members]).returncode,0)
-                base=['-arch',arch,'-platform_version','macos','11','11','-dylib','-no_uuid',stub]
+                base=['-arch',arch,'-platform_version','macos','11','11','-dylib','-install_name','/objc.dylib','-no_uuid',stub]
                 for reference in [True,False]:
                     for mode in [[],['-ObjC'],['-all_load']]:
                         flags=[*base,*mode,*([] if reference else ['--lto-library='+library])]
@@ -651,7 +651,15 @@ class Arguments(unittest.TestCase):
                 for name,code in [('a','extern int b(void);int a(void){return b()+1;}'),('b','int b(void){return 6;}')]:
                     source=folder/(name+'.c');source.write_text(code);obj=source.with_suffix('.o')
                     result=self.tool(['clang','-O2','-flto=thin' if thin else '-flto','-c',source,'-o',obj]);self.assertEqual(result.returncode,0,result.stderr);objects.append(obj)
-                bitcode=self.good('ld.lld',objects,['-r','-u','a','--plugin-opt=emit-llvm'],reference=reference,label=str(folder/'bitcode'))
+                llvm_inputs=objects
+                if thin:
+                    # LLD23 writes each ThinLTO module to the same emit-llvm
+                    # destination. One unit gives a well-defined round trip.
+                    combined=folder/'combined.c';combined.write_text('int b(void){return 6;} int a(void){return b()+1;}')
+                    combined_object=combined.with_suffix('.o')
+                    self.assertEqual(self.tool(['clang','-O2','-flto=thin','-c',combined,'-o',combined_object]).returncode,0)
+                    llvm_inputs=[combined_object]
+                bitcode=self.good('ld.lld',llvm_inputs,['-r','-u','a','--plugin-opt=emit-llvm'],reference=reference,label=str(folder/'bitcode'))
                 self.assertTrue(bitcode.read_bytes().startswith(b'BC\xc0\xde'))
                 executable=self.good('ld.lld',[start,bitcode],reference=True,label=str(folder/'executable'))
                 self.assertEqual(self.tool([executable]).returncode,7)
