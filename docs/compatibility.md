@@ -3938,5 +3938,10 @@ or duplicate core information. Their signing contracts remain independent:
 they neither select nor conflict with the regular-object contract and do not
 join `pauth-report`, matching LLD 23 and the ABI's dynamic-loader boundary.
 
-AArch64 PAuth ABI relocations require separate authentication relocation
-support; accepting their metadata alone does not implement those relocations.
+Authenticated AArch64 pointers, GOT accesses and TLS descriptors retain their
+signing schemas and produce PAuth ABI signing relocations, including IFUNC
+resolver records. With relative relocation packing enabled, eligible signed
+32-bit addends use `.relr.auth.dyn` and the `DT_AARCH64_AUTH_RELR` tags;
+unaligned sites and overflowing addends remain in RELA. Big-endian images
+retain their data byte order. Runtime signing belongs to a compatible loader
+or static startup routine; linking does not sign pointers with the linker's keys.
