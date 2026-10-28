@@ -25,14 +25,10 @@
 //! walk of an archive's map may take another of the members providing a
 //! name than the drain, and for a reference an input makes back into its
 //! group, which GNU ld takes up on the group's next pass.
-//! Large queues are drained speculatively instead: whether a reference
-//! extracts depends only on which members are live, so a segment's
-//! first reference to each member that is not live claims it, exactly as
-//! serially. The claimed members' references are found against the state
-//! at the segment start, and those that a member claimed no later in the
-//! segment defines are dropped, as the serial drain never queues them. The
-//! live set, `--why-extract` records and extraction order are those of the
-//! serial drain.
+//! Speculation preserves serial live sets and order by dropping references
+//! to names earlier claims define. Recorded command-line roots stay serial:
+//! their map reason may be an earlier member's reference to a later claim,
+//! which speculation omits.
 
 use anyhow::Result;
 use bald_resolve_extract_waiting::scan::Waiting;
@@ -281,7 +277,11 @@ where
             .iter()
             .position(|entry| entry.upgrade_common)
             .map_or(end, |offset| *head + offset);
-        if segment_end - *head < speculation_min.max(1) {
+        let map_roots = want_why
+            && causes[*head..segment_end]
+                .iter()
+                .any(|cause| matches!(cause.1, WhyReferrer::CommandLine));
+        if segment_end - *head < speculation_min.max(1) || map_roots {
             let stop = segment_end.max(*head + 1).min(end);
             while *head < stop && !chosen.needs_restart() {
                 serial_step::<false, _, _, _>(
