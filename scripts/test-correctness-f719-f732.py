@@ -5,6 +5,8 @@ Usage: test-correctness-f719-f732.py PATH/TO/BALD [unittest selectors]
 The binary can be universal; these tests select each personality by argv[0].
 """
 from pathlib import Path
+import os
+import shutil
 import struct
 import sys
 import unittest
@@ -12,6 +14,27 @@ import unittest
 from correctness_completion_support import Audit, elf, macho
 
 Audit.binary = Path(sys.argv.pop(1)).resolve()
+
+
+def pe_image(path):
+    data = path.read_bytes()
+    start = struct.unpack_from('<I', data, 60)[0]
+    opt = start+24
+    wide = struct.unpack_from('<H', data, opt)[0] == 0x20b
+    base = struct.unpack_from('<Q' if wide else '<I', data, opt+(24 if wide else 28))[0]
+    count = struct.unpack_from('<H', data, start+6)[0]
+    size = struct.unpack_from('<H', data, start+20)[0]
+    sections = {}
+    for i in range(count):
+        name, extent, rva, raw, at = struct.unpack_from('<8sIIII', data, opt+size+i*40)
+        sections[name.rstrip(b'\0').decode()] = (rva, extent, data[at:at+raw])
+    def word(address):
+        for rva, _, content in sections.values():
+            offset = address-base-rva
+            if 0 <= offset <= len(content)-8:
+                return struct.unpack_from('<Q', content, offset)[0]
+        raise AssertionError(f'VA {address:x} outside initialized image')
+    return base, sections, word
 
 
 class Repairs(Audit):
@@ -191,6 +214,117 @@ _start: ret
                 parsed = elf(self.successful(flavor, [obj], ['-static'], reference))
                 header, data = parsed['sections']['.data']
                 self.assertEqual(struct.unpack_from('<QQQ', data, 8), (header[3]+header[5],)*3)
+
+    def pe_link(self, mode, objects, reference=False, flags=()):
+        if mode == 'lld-link':
+            return self.successful(mode, objects, ['/nodefaultlib', '/entry:mainCRTStartup', '/subsystem:console', *flags], reference)
+        options = ['-m', 'i386pep', '-e', 'mainCRTStartup', '--subsystem', 'console', *flags]
+        if mode == 'gnu-pe' and reference:
+            image = self.root/'gnu.exe'
+            self.checked(['x86_64-w64-mingw32-ld', *options, *objects, '-o', image])
+            return image
+        return self.successful('bald' if mode == 'gnu-pe' else mode, objects, options, reference)
+
+    def test_F723_weak_pe_linker_symbols_precede_fallbacks(self):
+        names = ['__ImageBase', '__CTOR_LIST__', '__DTOR_LIST__', '__RUNTIME_PSEUDO_RELOC_LIST__']
+        for mode in ['lld-link', 'ld.lld', 'gnu-pe']:
+            selected = (names if mode != 'lld-link' else names[:1]) + (['__data_start__', '__major_os_version__'] if mode == 'gnu-pe' else [])
+            source = self.root/'weak.c'
+            source.write_text(''.join(f'extern char {name} __attribute__((weak));\n' for name in selected)
+                              +'void *v[]={'+','.join('&'+name for name in selected)+'};\nint mainCRTStartup(void){return 0;}\n')
+            obj = self.root/'weak.obj'
+            self.checked(['clang', '--target=x86_64-windows-msvc', '-c', source, '-o', obj])
+            for reference in [True, False]:
+                image = self.pe_link(mode, [obj], reference)
+                base, sections, word = pe_image(image)
+                values = struct.unpack_from('<'+str(len(selected))+'Q', sections['.data'][2])
+                self.assertEqual(values[0], base, (mode, reference))
+                for address in values[1:3]:
+                    self.assertGreaterEqual(address, base, (mode, reference))
+                    self.assertEqual(word(address), (1 << 64)-1)
+                if len(values) > 3:
+                    self.assertGreaterEqual(values[3], base)
+                if mode == 'gnu-pe':
+                    self.assertEqual(values[-2], base+sections['.data'][0])
+                    self.assertGreater(values[-1], 0)
+
+    def test_F724_mingw_data_and_bss_contribution_bounds(self):
+        obj = self.obj('data-bounds', '''.text
+.globl mainCRTStartup
+mainCRTStartup: ret
+.data
+.quad 1
+.quad __data_start__, __data_end__, __bss_start__, __bss_end__
+.bss
+.zero 24
+''', 'x86_64-windows-gnu')
+        for mode, flags in [('ld.lld', []), ('lld-link', ['-lldmingw'])]:
+            for reference in [True, False]:
+                base, sections, _ = pe_image(self.pe_link(mode, [obj], reference, flags))
+                address = base+sections['.data'][0]
+                values = struct.unpack_from('<4Q', sections['.data'][2], 8)
+                self.assertEqual(values, (address, address+40, address+40, address+64), (mode, reference))
+        source = self.root/'common.c'
+        source.write_text('int common[6]; extern char __bss_start__,__bss_end__; void *v[]={&__bss_start__,&__bss_end__,common}; int mainCRTStartup(void){return 0;}')
+        common = self.root/'common.obj'
+        self.checked(['clang', '--target=x86_64-windows-gnu', '-fcommon', '-c', source, '-o', common])
+        for reference in [True, False]:
+            base, sections, _ = pe_image(self.pe_link('ld.lld', [common], reference))
+            address = base+sections['.data'][0]
+            self.assertEqual(struct.unpack_from('<3Q', sections['.data'][2]), (address+24, address+56, address+32))
+
+    def test_F725_gnu_empty_iat_and_etext(self):
+        for name in ['etext', '__IAT_start__', '__IAT_end__']:
+            obj = self.obj('empty-iat', f'.text\n.globl mainCRTStartup\nmainCRTStartup: ret\n.data\n.quad {name}\n', 'x86_64-windows-gnu')
+            for reference in [True, False]:
+                base, sections, _ = pe_image(self.pe_link('gnu-pe', [obj], reference))
+                pointer = struct.unpack_from('<Q', sections['.data'][2])[0]
+                if name == 'etext':
+                    expected = base+sections['.text'][0]+sections['.text'][1]
+                else:
+                    expected = base+sections['.idata'][0]+sections['.idata'][1]
+                self.assertEqual(pointer, expected, (name, reference))
+    @unittest.skipUnless(os.environ.get('BALD_REFERENCE_GNU_PE32') or shutil.which('i686-w64-mingw32-ld'), 'requires GNU PE32 reference linker')
+    def test_F725_i386_empty_iat(self):
+        obj = self.obj('iat32', '.text\n.globl mainCRTStartup\nmainCRTStartup: ret\n.data\n.long __IAT_start__,__IAT_end__\n', 'i686-windows-gnu')
+        reference = self.root/'iat32-ref.exe'
+        self.checked([os.environ.get('BALD_REFERENCE_GNU_PE32') or shutil.which('i686-w64-mingw32-ld'), '-m', 'i386pe', '-e', 'mainCRTStartup', obj, '-o', reference])
+        candidate = self.successful('bald', [obj], ['-m', 'i386pe', '-e', 'mainCRTStartup'])
+        for image in [reference, candidate]:
+            base, sections, _ = pe_image(image)
+            value = base+sections['.idata'][0]+sections['.idata'][1]
+            self.assertEqual(struct.unpack_from('<2I', sections['.data'][2]), (value, value))
+
+    def test_F723_F730_retained_synthetic_bindings(self):
+        source = self.root/'retained.s'
+        source.write_text('.text\n.globl mainCRTStartup\nmainCRTStartup: ret\n.weak __ImageBase\n.data\n.quad __ImageBase,__imp___guard_flags\n.long 1\n')
+        obj = self.root/'retained.obj'
+        flags = ['/nodefaultlib', '/entry:mainCRTStartup', '/subsystem:console', '-lldmingw']
+        for value in [1, 2]:
+            source.write_text(source.read_text().replace(f'.long {value-1}', f'.long {value}'))
+            self.checked(['clang', '--target=x86_64-windows-msvc', '-c', source, '-o', obj])
+            self.compare('lld-link', [obj], flags)
+            image, _ = self.compare('lld-link', [obj], flags)
+            base, sections, word = pe_image(image)
+            image_base, slot = struct.unpack_from('<2Q', sections['.data'][2])
+            self.assertEqual(image_base, base)
+            self.assertEqual(word(slot), 0)
+
+    def test_F730_local_imports_of_synthetic_symbols(self):
+        for name in ['__ImageBase', '__guard_flags', '__enclave_config', '__CTOR_LIST__', '__RUNTIME_PSEUDO_RELOC_LIST__']:
+            obj = self.obj('local-import', f'.text\n.globl mainCRTStartup\nmainCRTStartup: ret\n.data\n.quad __imp_{name}\n', 'x86_64-windows-msvc')
+            for reference in [True, False]:
+                image = self.pe_link('lld-link', [obj], reference, ['-lldmingw'])
+                base, sections, word = pe_image(image)
+                slot = struct.unpack_from('<Q', sections['.data'][2])[0]
+                self.assertGreaterEqual(slot, base)
+                address = word(slot)
+                if name == '__ImageBase':
+                    self.assertEqual(address, base)
+                elif name in ['__guard_flags', '__enclave_config']:
+                    self.assertEqual(address, 0)
+                else:
+                    self.assertGreaterEqual(address, base)
 
     def test_F729_pic_linker_names_are_not_synthesized(self):
         for mode, name, succeeds in [('-pie', '__global_base', False),

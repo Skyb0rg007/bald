@@ -103,7 +103,6 @@ fn order_sections(
             order.sort_by_key(|section| keys[section.index()]);
             bald_layout_script_order::drop_absorbed(sc, outsecs, &fed, &mut order);
         }
-        // INSERT moves script sections after ordinary ranking.
         script => {
             order.sort_by_key(|id| bald_layout_builtin_order::key(&outsecs[*id], opts.lld));
             if !opts.lld {

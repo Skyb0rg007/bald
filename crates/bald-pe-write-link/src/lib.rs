@@ -201,6 +201,7 @@ fn link_output<'a>(
         )
     };
     phase("pe-sections");
+    bald_pe_gnu_symbols::reserve(&mut prepared, objects, opts);
     // GNU ld's `-N`: a `.text` the program may write.
     if opts.writable_text {
         for section in &mut prepared.outsecs {
@@ -237,16 +238,15 @@ fn link_output<'a>(
         (!opts.dll || opts.require_entry).then_some(opts.entry.as_str()),
         opts.force_unresolved,
     );
-    let mut symbols = symbols::resolve(objects, opts, &prepared)?;
+    let import_addresses = symbols::import_addresses(&prepared);
+    let mut symbols = symbols::resolve_with_synthetics(objects, opts, &prepared, |symbols| {
+        bald_pe_gnu_symbols::define_all(symbols, objects, &prepared, &import_addresses, opts);
+        security.resolve(objects, &prepared, symbols, &import_addresses)
+    })?;
     let mut warnings = std::mem::take(&mut prepared.warnings);
     warnings.append(&mut symbols.warnings);
     phase("pe-symbol-resolve");
-    let import_addresses = symbols::import_addresses(&prepared);
     let pseudo_owned = pseudo_relocs.ownership(&symbols, opts.gnu_symbols);
-    if opts.gnu_symbols {
-        bald_pe_gnu_symbols::define(&mut symbols, objects, &prepared, &import_addresses, opts);
-    }
-    security.resolve(objects, &prepared, &mut symbols, &import_addresses)?;
     let mut ignored = Vec::new();
     let local_warnings = if opts.ignore_local_imports {
         &mut ignored

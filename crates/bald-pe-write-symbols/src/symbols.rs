@@ -54,7 +54,11 @@ pub fn plan<'a>(
     prefer_nonzero_weak: bool,
 ) -> Result<SymbolPlan<'a>> {
     let (mut defined, references_ctor_list, references_dtor_list, absolute_names) =
-        collect_definitions(objects, &sections.placements);
+        collect_definitions(
+            objects,
+            &sections.placements,
+            !stdcall.msvc || stdcall.mingw,
+        );
     let mut directive_aliases = bald_coff::alternate_names(objects)?;
     let mut choices = bald_pe_weak::Selection::default();
     for (oi, object) in objects.iter().enumerate() {
@@ -154,6 +158,7 @@ pub fn constant_import_aliases<'a>(
 fn collect_definitions<'a>(
     objects: &'a [CoffObject<'a>],
     placements: &[Vec<Placement>],
+    weak_lists: bool,
 ) -> (NameMap<'a, ()>, bool, bool, FxHashSet<&'a [u8]>) {
     let scanned: Vec<_> = objects
         .par_iter()
@@ -164,7 +169,10 @@ fn collect_definitions<'a>(
             let mut dtor = false;
             let mut absolutes = Vec::new();
             for symbol in &object.symbols {
-                if symbol.storage_class != IMAGE_SYM_CLASS_EXTERNAL {
+                if symbol.storage_class != IMAGE_SYM_CLASS_EXTERNAL
+                    && !(weak_lists
+                        && symbol.storage_class == bald_coff_types::IMAGE_SYM_CLASS_WEAK_EXTERNAL)
+                {
                     continue;
                 }
                 if symbol.section_number > 0 {
@@ -176,7 +184,8 @@ fn collect_definitions<'a>(
                     absolutes.push(object.symbol_name(symbol));
                 } else if symbol.section_number == IMAGE_SYM_UNDEFINED {
                     // i386 spells the C names with one more underscore.
-                    match object.symbol_name(symbol) {
+                    let name = object.symbol_name(symbol);
+                    match name.strip_prefix(b"__imp_").unwrap_or(name) {
                         b"__CTOR_LIST__" | b"___CTOR_LIST__" => ctor = true,
                         b"__DTOR_LIST__" | b"___DTOR_LIST__" => dtor = true,
                         _ => {}

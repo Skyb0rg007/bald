@@ -12,6 +12,116 @@ use bald_pe_write_plan::{Def, PeOptions};
 use bald_pe_write_prepare::Prepared;
 use bald_pe_write_types::OutputSectionId;
 
+/// GNU's empty IAT still has a script location when a program names it.
+/// Ordinary import-free images that never name it need no extra table.
+pub fn reserve(prepared: &mut Prepared<'_>, objects: &[CoffObject<'_>], opts: &PeOptions) {
+    if !opts.gnu_symbols
+        || prepared.idata_section.is_some()
+        || !objects.iter().any(|object| {
+            object.symbols.iter().any(|symbol| {
+                symbol.name_len >= 11
+                    && symbol.section_number == 0
+                    && matches!(
+                        object.symbol_name(symbol),
+                        b"__IAT_start__" | b"__IAT_end__"
+                    )
+            })
+        })
+    {
+        return;
+    }
+    if prepared.out_index.contains_key(b".idata".as_slice()) {
+        return;
+    }
+    let id = OutputSectionId::from_usize_unchecked(prepared.outsecs.len());
+    prepared.outsecs.push(bald_pe_write_plan::OutSec {
+        name: b".idata".to_vec(),
+        chars: 0xc0000040,
+        align: 4,
+        size: if prepared.i386 { 20 } else { 24 },
+        rva: 0,
+        file_off: 0,
+        has_raw: true,
+    });
+    prepared.out_index.insert(b".idata", id);
+    prepared.order.push(id);
+}
+
+/// Install linker-provided symbols before COFF weak aliases choose fallbacks.
+pub fn define_all<'a>(
+    symbols: &mut Symbols<'a>,
+    objects: &'a [CoffObject<'a>],
+    prepared: &Prepared<'a>,
+    addresses: &ImportAddresses,
+    opts: &PeOptions,
+) {
+    if opts.gnu_symbols {
+        define(symbols, objects, prepared, addresses, opts);
+    } else if opts.mingw_section_names && !prepared.i386 {
+        mingw_bounds(symbols, objects, prepared);
+    }
+}
+
+fn mingw_bounds<'a>(
+    symbols: &mut Symbols<'a>,
+    objects: &'a [CoffObject<'a>],
+    prepared: &Prepared<'a>,
+) {
+    let data = named(prepared, b".data");
+    for (section, start, end) in [
+        (
+            b".data".as_slice(),
+            b"__data_start__".as_slice(),
+            b"__data_end__".as_slice(),
+        ),
+        (b".bss", b"__bss_start__", b"__bss_end__"),
+    ] {
+        let mut range: Option<(u64, u64, OutputSectionId)> = None;
+        for (oi, object) in objects.iter().enumerate() {
+            for (si, header) in object.sections.iter().enumerate() {
+                let name = object.section_name_at(si);
+                if name != section
+                    && !(name.starts_with(section) && name.get(section.len()) == Some(&b'$'))
+                {
+                    continue;
+                }
+                let placement = prepared.placements[oi][si];
+                if placement.dropped {
+                    continue;
+                }
+                let rva = prepared.outsecs[placement.out.index()].rva + placement.off;
+                let finish = rva + u64::from(header.size_of_raw_data);
+                range = Some(range.map_or((rva, finish, placement.out), |(lo, hi, id)| {
+                    (lo.min(rva), hi.max(finish), id)
+                }));
+            }
+        }
+        if section == b".bss"
+            && let Some(out) = prepared.common_out
+        {
+            for &(offset, size) in &prepared.common_spans {
+                let rva = prepared.outsecs[out.index()].rva + offset;
+                range = Some(range.map_or((rva, rva + size, out), |(lo, hi, id)| {
+                    (lo.min(rva), hi.max(rva + size), id)
+                }));
+            }
+        }
+        let fallback = data.map(|id| {
+            let output = &prepared.outsecs[id.index()];
+            let at = output.rva + if section == b".bss" { output.size } else { 0 };
+            (at, at, id)
+        });
+        if let Some((lo, hi, out)) = range.or(fallback) {
+            symbols
+                .definitions
+                .insert_if_absent(start, Def::synthetic(lo, out));
+            symbols
+                .definitions
+                .insert_if_absent(end, Def::synthetic(hi, out));
+        }
+    }
+}
+
 /// The output section whose range `[start, end]` holds `rva`, first in
 /// layout order.
 fn section_at(prepared: &Prepared<'_>, rva: u64) -> Option<OutputSectionId> {
@@ -61,6 +171,22 @@ pub fn define<'a>(
     {
         defined.push((b"__IAT_start__", iat, id));
         defined.push((b"__IAT_end__", iat + iat_size, id));
+    } else if let Some(id) = named(prepared, b".idata") {
+        let section = &prepared.outsecs[id.index()];
+        let at = section.rva + section.size;
+        defined.push((b"__IAT_start__", at, id));
+        defined.push((b"__IAT_end__", at, id));
+    }
+    if objects.iter().any(|object| {
+        object.symbols.iter().any(|symbol| {
+            symbol.name_len == 5
+                && symbol.section_number == 0
+                && object.symbol_name(symbol) == b"etext"
+        })
+    }) && let Some(id) = named(prepared, b".text")
+    {
+        let output = &prepared.outsecs[id.index()];
+        defined.push((b"etext", output.rva + output.size, id));
     }
     // `.CRT`'s groups in script order; an empty group's markers stand
     // where the previous group ended.

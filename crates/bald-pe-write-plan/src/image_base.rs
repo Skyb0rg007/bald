@@ -46,3 +46,7 @@ mod tests {
         );
     }
 }
+/// Header-relative names are strong linker definitions, including weak uses.
+pub fn is_symbol(name: &[u8]) -> bool {
+    matches!(name, b"__ImageBase" | b"___ImageBase" | b"__image_base__")
+}

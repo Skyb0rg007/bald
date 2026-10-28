@@ -105,7 +105,8 @@ pub fn record(inputs: &Inputs<'_, '_>, states: &[ObjectState]) -> Option<Proofs>
     let prefer = inputs.options.duplicate_weak.is_none();
     for (key, rows) in groups {
         let name = spellings.remove(&key)?;
-        let strong = absolutes.contains(&key)
+        let strong = bald_pe_write_plan::image_base::is_symbol(&name)
+            || absolutes.contains(&key)
             || inputs.definitions.get(name.as_slice()).is_some_and(|def| {
                 def.source().is_none_or(|(oi, si)| {
                     let object = &inputs.objects[oi];
