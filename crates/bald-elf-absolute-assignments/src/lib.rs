@@ -92,9 +92,10 @@ pub fn absolute_assignments(
     let mut aliases = FxHashMap::default();
     let shared: Vec<_> = nodes
         .iter()
+        .take(if lld { nodes.len() } else { 0 })
         .enumerate()
         .map(|(index, &(expr, section))| {
-            if !lld || section.is_some() {
+            if section.is_some() {
                 return None;
             }
             let mut expr = expr;
@@ -274,7 +275,7 @@ impl Probe<'_, '_> {
         if let Some(ref known) = self.values.borrow()[root] {
             return known.as_ref().map(|value| value.0);
         }
-        if let Some(first) = self.shared[root] {
+        if let Some(first) = self.shared.get(root).copied().flatten() {
             let known = self.values.borrow()[first].clone();
             if let Some(value) = known {
                 let number = value.as_ref().map(|value| value.0);
