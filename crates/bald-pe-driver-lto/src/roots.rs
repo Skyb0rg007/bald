@@ -86,7 +86,7 @@ impl Roots<'_> {
             export(value.clone(), false)?;
         }
         for object in objects {
-            for value in object.export_directives(!self.filter.lld) {
+            for value in object.export_directives(false) {
                 export(parse_export(value, &object.name)?, true)?;
             }
         }

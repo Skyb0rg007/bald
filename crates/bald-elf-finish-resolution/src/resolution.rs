@@ -6,9 +6,9 @@ use bald_resolve_run as resolve_run;
 use bald_resolve_types as resolve_types;
 use bald_script_sections::{Command, Sections};
 use rayon::prelude::*;
-
 #[derive(Clone, Copy)]
 pub struct ResolveOptions<'a> {
+    pub lto_undefined: &'a [bald_script_name::Name],
     pub shared: bool,
     pub pic: bool,
     pub relocatable: bool,
@@ -31,7 +31,6 @@ pub struct ResolveOptions<'a> {
     pub layout_control: &'a bald_layout_control::LayoutControl,
     pub synthetic: bald_layout_bin_names::SyntheticPolicy,
 }
-
 #[derive(Clone, Copy)]
 pub struct GcOptions<'a> {
     pub lld: bool,
@@ -50,7 +49,6 @@ pub struct GcOptions<'a> {
     /// GNU DT_NEEDED closure libraries whose names executables export too.
     pub needed: &'a [bald_dynamic::SharedObject<'a>],
 }
-
 #[derive(Clone, Copy)]
 pub struct PreLayoutOptions<'a> {
     pub enabled: bool,
@@ -60,7 +58,6 @@ pub struct PreLayoutOptions<'a> {
     pub script: Option<&'a bald_script_sections::Sections>,
     pub keep_text_section_prefix: bool,
 }
-
 pub struct ResolutionRequest<'a, 'link> {
     pub resolve: ResolveOptions<'a>,
     pub gc: GcOptions<'a>,
@@ -79,13 +76,11 @@ pub struct ResolutionRequest<'a, 'link> {
     pub discarded: Vec<Option<Vec<bool>>>,
     pub gc_work: GcWork<'link>,
 }
-
 /// Prepared GC work, with disabled/ready states making phase order explicit.
 pub enum GcWork<'link> {
     Disabled,
     Ready(bald_gc_pre::GcPre<'link>),
 }
-
 enum ResolveArm<'link> {
     WithoutGc(bald_resolve_shards::ResolveMid<'link>),
     GcAfterResolve(
@@ -98,14 +93,12 @@ enum ResolveArm<'link> {
         early: bald_gc_mark::GcEarly<'link>,
     },
 }
-
 pub struct ResolutionOutput<'link> {
     pub discarded: Vec<Option<Vec<bool>>>,
     pub resolution: resolve_types::Resolution<'link>,
     pub merge_roots: Option<Vec<bald_layout_merge_types::MergeRoot>>,
     pub pre_core: Option<bald_layout_bin_types::PreLayout<'link>>,
 }
-
 pub fn run<'link>(
     input_context: &bald_input_load::InputContext<'link>,
     diagnostics: &bald_args_diagnostics::Diagnostics,
@@ -493,6 +486,19 @@ pub fn run<'link>(
         resolve.script,
         resolve.symbols.ld_lld,
         resolve.relocatable,
+    )?;
+    bald_elf_lto_diagnostics::check(
+        diagnostics,
+        &resolution,
+        files,
+        resolve.lto_undefined,
+        bald_elf_lto_diagnostics::Policy {
+            unresolved: resolve.unresolved,
+            action: resolve.undef_action,
+            shared: resolve.shared,
+            no_undefined: resolve.no_undefined,
+            ignored: resolve.ignore_unresolved,
+        },
     )?;
     resolve_run::diagnose_live_undefined(
         diagnostics,

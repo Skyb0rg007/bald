@@ -229,6 +229,7 @@ pub fn signature_conflicts(
 /// A side module exports its weak body, while calls use the loader's winner.
 /// wasm-ld applies this even under -Bsymbolic.
 pub fn weak_calls<'a>(
+    opts: &bald_wasm_options::Options,
     objects: &[Object<'a>],
     symbols: &[(usize, usize)],
     _called: &HashSet<(usize, usize)>,
@@ -243,7 +244,7 @@ pub fn weak_calls<'a>(
             imports.push((
                 Import {
                     module: "env",
-                    name: s.name,
+                    name: bald_wasm_wrap::wrap::output_name(opts, s.name),
                     ty: 0,
                 },
                 ty,
@@ -258,6 +259,7 @@ fn preemptible(s: &bald_wasm_object::object::Symbol<'_>) -> bool {
 }
 
 pub fn weak_call_indices(
+    opts: &bald_wasm_options::Options,
     objects: &[Object<'_>],
     symbols: &[(usize, usize)],
     imports: &[(Import<'_>, u32)],
@@ -273,7 +275,11 @@ pub fn weak_call_indices(
         .filter_map(|&r| {
             let s = &objects[r.0].symbols[r.1];
             preemptible(s)
-                .then(|| names.get(s.name).map(|&index| (r, index)))
+                .then(|| {
+                    names
+                        .get(bald_wasm_wrap::wrap::output_name(opts, s.name))
+                        .map(|&index| (r, index))
+                })
                 .flatten()
         })
         .collect()

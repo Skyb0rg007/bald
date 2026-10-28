@@ -33,6 +33,19 @@ impl NativeBackend for Backend {
         let lld = args.pe.lld_link || args.pe.lld_mingw || args.elf.linking.ld_lld;
         let version_script = args.elf.dynamic.version_script.as_ref().filter(|_| !lld);
         let mut request = bald_pe_driver_types::LinkRequest {
+            script_sections: args
+                .elf
+                .script
+                .script_sections
+                .as_deref()
+                .filter(|_| !args.elf.script.defsyms_only),
+            script_targets: &args.elf.script.script_targets,
+            script_arch: args.elf.script.script_output_arch.as_deref(),
+            ignore_ir_undefined: matches!(
+                args.elf.linking.unresolved,
+                bald_args_elf::Unresolved::IgnoreAll
+                    | bald_args_elf::Unresolved::IgnoreInObjectFiles
+            ),
             stats: args.common.stats,
             retry_archive_selection: false,
             ld_lld: args.elf.linking.ld_lld,

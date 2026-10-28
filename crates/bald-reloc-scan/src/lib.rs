@@ -222,6 +222,7 @@ pub struct ScanInputs<'a> {
 /// Inputs every architecture-specific relocation scanner consumes.
 #[derive(Clone, Copy)]
 pub struct ScanCommonInputs<'a> {
+    pub report_errors: Option<&'a bald_args_diagnostics::Diagnostics>,
     pub resolution: &'a Resolution<'a>,
     pub section_flags: &'a [u64],
     pub global_flags: &'a [u8],

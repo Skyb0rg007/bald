@@ -31,6 +31,7 @@ pub fn finish_link_expanded<'link>(
     prepared: PreparedLink<'link>,
 ) -> Result<()> {
     let PreparedLink {
+        lto_undefined,
         lazy_definitions,
         early_defined,
         undefined,
@@ -231,6 +232,7 @@ pub fn finish_link_expanded<'link>(
         diagnostics,
         resolution::ResolutionRequest {
             resolve: resolution::ResolveOptions {
+                lto_undefined: &lto_undefined,
                 synthetic: bald_layout_bin_names::SyntheticPolicy::new(
                     arch,
                     args.elf.output_kind.is_shared()
@@ -669,7 +671,6 @@ pub fn finish_link_expanded<'link>(
     )
     .map_err(bald_error::Error::into_anyhow)?;
     timer.phase("layout");
-    // After the objects' reports, which the property merge in layout gives.
     if arch.is_aarch64() {
         bald_gnu_properties::report_dynamic(
             diagnostics,
@@ -710,7 +711,6 @@ pub fn finish_link_expanded<'link>(
                     requested: args.elf.layout.execstack,
                     missing: opts.image.missing_stack_note,
                     explicit: args.elf.diagnostics.warn_execstack_explicit,
-                    // `-z execstack-if-needed` asked for exactly this.
                     warn: args.elf.diagnostics.warn_execstack
                         && !args.elf.linking.z_flags.execstack_if_needed,
                     error: args.elf.diagnostics.error_execstack,
@@ -813,7 +813,6 @@ pub fn finish_link_expanded<'link>(
         }
     }
     bald_pool_topology::TopologySnapshot::enter_output_placement();
-    // Phase 4: parallel copy + relocate into the output mmap.
     let write_workers = output::streaming_write_workers(
         layout.image.file_data_end,
         &layout.sections.merge_writes,
@@ -826,11 +825,15 @@ pub fn finish_link_expanded<'link>(
     let write = || {
         bald_elf_replan::write(
             output::WriteRequest {
+                report_errors: args
+                    .elf
+                    .linking
+                    .noinhibit_exec
+                    .then_some((diagnostics, opts.dynamic.text)),
                 image_edits: bald_output_image_edits::ImageEdits {
                     record_a53: opts.target.errata.a53_843419 || opts.target.errata.a53_835769,
                     rewrite_endbr: args.elf.linking.z_flags.cet.rewrite_endbr,
                     arm_exidx: arch.is_arm(),
-                    // Link options allow a big-endian ARM image only as BE8.
                     arm_be8: arch == bald_elf_types::Arch::ArmBe,
                 },
                 apply_dynamic_relocs: bald_elf_link_options::apply_dynamic_relocs(args, arch),

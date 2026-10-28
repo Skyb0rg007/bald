@@ -19,7 +19,7 @@ use bald_resolve_types::{Definition, Resolution};
 
 pub fn sort_init_priority(
     files: &[FileRef],
-    (relocatable, scripted, lld): (bool, bool, bool),
+    (relocatable, scripted, lld, sort_names): (bool, bool, bool, bool),
     deletions: &Deletions,
     priority_inputs: &[InputSectionId],
     outsecs: &mut OutSecs,
@@ -82,7 +82,9 @@ pub fn sort_init_priority(
                 contribs.sort_by(|&(a, pa), &(b, pb)| {
                     pa.cmp(&pb)
                         .then_with(|| {
-                            if pa == init_priority(b".init_array", b".init_array", false) {
+                            if !sort_names
+                                && pa == init_priority(b".init_array", b".init_array", false)
+                            {
                                 std::cmp::Ordering::Equal
                             } else {
                                 let (a, b) = (name(a), name(b));

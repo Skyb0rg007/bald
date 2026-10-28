@@ -119,6 +119,11 @@ fn branch_range_value(value: Option<i64>) -> i64 {
         .unwrap_or(AARCH64_BRANCH_RANGE)
 }
 
+/// ld64's reproducible debug-map timestamps; only the exact value `0` opts out.
+pub fn macho_zero_ar_date() -> bool {
+    std::env::var_os("ZERO_AR_DATE").is_none_or(|value| value != "0")
+}
+
 /// Whether a PE relink may re-place changed objects. Tests set
 /// `BALD_INTERNAL_TEST_PE_REPLACE=0` to prove the in-place patch alone.
 pub fn pe_replace() -> bool {

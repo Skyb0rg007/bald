@@ -448,8 +448,8 @@ pub fn record(
         let mut relocs = Vec::new();
         if editable {
             for r in o.relocs(si) {
-                let target =
-                    resolve_target(o, o.symbols.get(r.symbol.index())?, r.symbol, &targets).ok()?;
+                let symbol = o.symbols.get(r.symbol.index())?;
+                let target = resolve_target(o, symbol, r.symbol, &targets, true).ok()?;
                 let (offset, number) = if let Some(id) = target.out {
                     (
                         Some(target.rva.checked_sub(p.outsecs[id.index()].rva)?),

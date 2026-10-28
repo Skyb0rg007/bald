@@ -22,3 +22,15 @@ fn lld_matching_exports_override_exclusion_but_gnu_and_local_patterns_do_not() {
         assert!(!script.overrides_archive_exclusion(b"unmatched"));
     }
 }
+
+#[test]
+fn symver_node_presence_does_not_override_archive_exclusion() {
+    let hidden =
+        VersionScript::parse_with("V1 { global: top; local: *; }; V2 {} V1;", true).unwrap();
+    for name in [b"api@V1".as_slice(), b"api@@V2"] {
+        assert!(!hidden.overrides_archive_exclusion(name));
+    }
+    let explicit =
+        VersionScript::parse_with("V1 { global: api; local: *; }; V2 {} V1;", true).unwrap();
+    assert!(explicit.overrides_archive_exclusion(b"api@@V2"));
+}

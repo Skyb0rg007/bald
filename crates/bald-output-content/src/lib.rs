@@ -1,19 +1,17 @@
 mod copy;
-use bald_output_content_tables::{digest, got, merge, validate};
-
 use anyhow::Result;
 use bald_input_types::{FileRef, InputSectionId};
 use bald_layout_merge_types::{MergeWritePlan, OutputSectionId};
 use bald_layout_types::{Layout, MetadataSection};
 use bald_output_apply_types::{Job, JobGap, JobSpan, RelocationLayout, UnappliedPlaces};
 use bald_output_build::DebugBlob;
+use bald_output_content_tables::{digest, got, merge, validate};
 use bald_output_digest::DigestPartial;
 use bald_output_synthetic::{
     IpltLayout, NoteLayout, SectionValue, VeneerLayout, write as write_synthetic,
 };
 use bald_parallel_write::SharedMut;
 use bald_resolve_types::Resolution;
-
 pub struct ContentRequest<'a, 'link> {
     pub copy: CopyRequest<'a, 'link>,
     pub debug_blobs: &'a [DebugBlob],
@@ -52,6 +50,14 @@ pub struct ContentLayout<'a, 'link> {
 }
 
 impl<'a, 'link> ContentLayout<'a, 'link> {
+    pub fn with_error_reports(
+        mut self,
+        reports: Option<(&'a bald_args_diagnostics::Diagnostics, bool)>,
+    ) -> Self {
+        self.relocation.report_errors = reports.map(|(diagnostics, _)| diagnostics);
+        self.relocation.suppress_textrel = reports.is_some_and(|(_, text)| text);
+        self
+    }
     pub fn from_layout(
         layout: &'a Layout<'link>,
         files: &'a [FileRef<'link>],
@@ -326,15 +332,4 @@ pub fn write_content(request: ContentRequest<'_, '_>, output: &mut [u8]) -> Resu
         );
     }
     Ok(())
-}
-
-/// Bind deferred input digests to actual ordinary copy jobs before writers
-/// observe any data. Alternate writers and absent jobs seal their digest now.
-pub fn prepare_input_hashes<'link>(
-    cache: bald_input_cache_state::CacheRecorder<'link>,
-    files: &[FileRef<'link>],
-    jobs: &[Job],
-    fused: bool,
-) {
-    bald_output_content_tables::input_hash::prepare(cache, files, jobs, fused);
 }

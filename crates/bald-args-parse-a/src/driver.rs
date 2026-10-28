@@ -77,8 +77,13 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
         s if s.starts_with("-b") && s.len() > 2 => {
             state.input.binary_format = input_format_checked(&s[2..], state.common.lld)?
         }
+        "-l" if state.macho.ld64_syntax => state.input.push(InputKind::Lib(String::new())),
         "-l" | "--library" => state.input.push(InputKind::Lib(next("-l")?.to_string())),
         "--stats" => state.common.stats = true,
+        "-s" if state.macho.ld64_syntax => state
+            .macho
+            .warnings
+            .push("Option `-s' is obsolete. Please modernize your usage.".into()),
         "-s" | "--strip-all" => state.common.strip_all = true,
         // GNU ld and lld keep one strip mode: a later -S undoes -s. ld64
         // ignores its obsolete -s anyway.
@@ -145,7 +150,7 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
             }
             state.elf_layout.pie = true;
             state.macho.no_pie = false;
-            if !state.common.lld {
+            if !state.common.lld && !state.macho.ld64_syntax {
                 state.common.shared = false;
             }
         }

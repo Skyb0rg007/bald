@@ -135,6 +135,7 @@ pub fn bin_finish<'link>(inputs: BinInputs<'_, 'link>, core: BinCore<'link>) -> 
             relocatable && !core_options.relocatable_merge_sections,
             scripted,
             opts.lld,
+            *opts.section_order == bald_args_elf::SectionOrder::SortByName,
         ),
         deletions,
         &priority_inputs,

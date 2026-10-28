@@ -359,6 +359,7 @@ impl Patcher<'_, '_> {
             }
             if (matches!(r.kind, 21 | 25)
                 || (opts.shared_memory
+                    && !debug
                     && !matches!(r.kind, 7 | 13)
                     && target.is_some_and(|t| {
                         let s = &objects[t.0].symbols[t.1];

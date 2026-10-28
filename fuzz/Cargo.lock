@@ -663,6 +663,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-cache-path-policy"
+version = "1.0.0"
+dependencies = [
+ "anyhow",
+ "bald-args-common",
+ "bald-args-types",
+ "bald-chroot",
+ "bald-env",
+ "bald-input-cache-io",
+ "bald-input-name",
+ "bald-special-output",
+ "libc",
+]
+
+[[package]]
 name = "bald-call-graph-types"
 version = "1.0.0"
 
@@ -1405,6 +1420,7 @@ dependencies = [
  "anyhow",
  "bald-args-common",
  "bald-args-gnu-defaults",
+ "bald-cache-path-policy",
  "bald-chroot",
  "bald-elf-types",
  "bald-execution",
@@ -3485,6 +3501,7 @@ version = "1.0.0"
 dependencies = [
  "anyhow",
  "bald-args-diagnostics",
+ "bald-cache-path-policy",
  "bald-env",
  "bald-error",
  "bald-fast-relink-cache",
@@ -3717,7 +3734,9 @@ dependencies = [
  "bald-input-archive",
  "bald-wasm-definitions",
  "bald-wasm-object",
+ "bald-wasm-options",
  "bald-wasm-resolution",
+ "bald-wasm-wrap",
  "hashbrown 0.15.5",
 ]
 

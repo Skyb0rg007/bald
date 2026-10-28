@@ -24,22 +24,14 @@ pub fn deduplicate_objects(
     modes: &mut Vec<InputMode>,
     duplicates: &[(usize, usize)],
 ) {
-    let relative = paths.iter().any(|path| path.is_relative());
-    let aliases = paths
-        .iter()
-        .any(|path| matches!(path.components().next(), Some(std::path::Component::CurDir)))
-        || relative && paths.iter().any(|path| path.is_absolute());
-    let extra = if aliases {
-        path_aliases(paths)
-    } else {
-        Vec::new()
-    };
+    let extra = bald_pe_input_policy::identity_aliases(paths, data);
     if duplicates.is_empty() && extra.is_empty() {
         return;
     }
     let mut keep = vec![true; paths.len()];
     for &(first, again) in duplicates.iter().chain(&extra) {
-        if bald_coff::is_coff(data[again]) || bald_llvm_lto::is_bitcode(data[again]) {
+        {
+            modes[first].whole |= modes[again].whole;
             keep[again] = false;
             modes[first].lazy &= modes[again].lazy;
         }
@@ -62,25 +54,6 @@ pub fn deduplicate_objects(
         at += 1;
         yes
     });
-}
-
-/// Resolve spelling aliases without new filesystem metadata reads. Ordinary
-/// uniformly relative/absolute input lists avoid this allocation entirely.
-#[cold]
-fn path_aliases(paths: &[PathBuf]) -> Vec<(usize, usize)> {
-    let mut seen = rustc_hash::FxHashMap::default();
-    let mut duplicates = Vec::new();
-    for (index, path) in paths.iter().enumerate() {
-        let Ok(path) = std::path::absolute(path) else {
-            continue;
-        };
-        if let Some(&first) = seen.get(&path) {
-            duplicates.push((first, index));
-        } else {
-            seen.insert(path, index);
-        }
-    }
-    duplicates
 }
 
 /// Replace each whole archive's members by eager inputs, named

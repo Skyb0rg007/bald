@@ -293,6 +293,7 @@ pub fn run<'ctx, 'a>(input: ResolvedInputs<'ctx, 'a>) -> Result<Option<Resolved<
             }
             bald_wasm_archive_lto::stubs::activate(
                 &mut stubs,
+                &wraps.wrapped,
                 &weak_stubs,
                 &mut roots,
                 &mut names,

@@ -850,6 +850,12 @@ pub fn load<'link>(
                         no_default_excludes: pe_args.no_default_excludes,
                     },
                 },
+                (
+                    &imports,
+                    pe_args.force_unresolved
+                        || request.noinhibit_exec
+                        || request.ignore_ir_undefined,
+                ),
             )? {
                 let empty = directives::object(objects[0].header.machine, &[])?;
                 let empty = input_context.storage().retain(empty).as_slice();
@@ -932,8 +938,9 @@ pub fn load<'link>(
         .collect();
     let lto_emitted = lto.take_emitted();
     let mut comdats = lto.take_comdats();
-    if pe_args.force_multiple {
+    if pe_args.force_multiple || request.allow_multiple_definition {
         warnings.append(&mut comdats.duplicates);
+        warnings.append(&mut comdats.strong.warnings);
     }
     let thin_paths = lto.into_thin_paths();
     let objects: Vec<_> = objects
@@ -948,27 +955,22 @@ pub fn load<'link>(
             {
                 object.selected_comdats = selected;
             }
+            comdats.strong.apply(&mut object);
             comdats.weak.apply(&mut object);
             object
         })
         .collect();
-    if pe_args.stdcall.fixup_warnings && !stdcall_fixups.made.is_empty() {
-        for (name, target) in &stdcall_fixups.made {
-            let resolving = if pe_args.lld_link {
-                "Resolving"
-            } else {
-                "resolving"
-            };
-            warnings.push(format!("{resolving} {name} by linking to {target}"));
-        }
-        if !pe_args.lld_link {
-            warnings.push(
-                "use --enable-stdcall-fixup to disable these warnings, \
-                 --disable-stdcall-fixup to disable these fixups"
-                    .to_owned(),
-            );
-        }
-    }
+    stdcall_fixups.append_warnings(
+        pe_args.stdcall.fixup_warnings,
+        pe_args.lld_link,
+        &mut warnings,
+    );
+    bald_pe_input_policy::script(
+        request.script_targets,
+        request.script_arch,
+        request.script_sections,
+        &objects,
+    )?;
     timer.phase("pe-parse");
     Ok((
         LoadedInputs {

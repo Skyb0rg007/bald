@@ -3,18 +3,15 @@
 pub mod fat;
 mod summaries;
 use anyhow::{Context, Result};
-use bald_args_common::{Input, InputKind};
 use bald_dynamic::DsoRefKind;
-use bald_input::expand_inputs;
 use bald_input_load::InputContext;
 use bald_input_origin::archive_member_is_excluded;
-use bald_input_parse::{parse_object, parse_relocatable_lto_object};
 use bald_input_storage::LinkStorage;
 use bald_input_types::RawInput;
+use bald_link_lto_generated::{LibraryOptions, integrate_generated};
 use bald_link_lto_plugin::runtime::ArchiveSelection;
 use bald_link_lto_plugin::{
-    BackendShape, OutputKind, PluginOptions, PluginSetup, Plugins, finish_plugin, load_plugins,
-    module_name,
+    BackendShape, PluginOptions, PluginSetup, Plugins, finish_plugin, load_plugins, module_name,
 };
 use bald_lto::GeneratedInputs;
 use bald_lto_abi::{LDPK_COMMON, LDPK_DEF, LDPK_WEAKDEF};
@@ -22,11 +19,8 @@ use bald_lto_comdat::{Place, Selection};
 use bald_lto_resolution::{
     ClaimedFile, NativeSymbols, ResolutionOptions, build_resolutions, strong_references,
 };
-use bald_lto_wrap::{redirect_wrapped_references, strengthen_references};
-use rayon::prelude::*;
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::ffi::c_int;
-use std::path::PathBuf;
 pub type ExcludedLtoSymbols = FxHashSet<Vec<u8>>;
 #[derive(Clone, Copy)]
 pub struct SymbolOptions<'a> {
@@ -49,12 +43,6 @@ pub struct SymbolOptions<'a> {
     pub dynamic_list: Option<&'a bald_version_script::DynamicList>,
     pub needed: &'a [bald_dynamic::SharedObject<'a>],
     pub extraction: bald_resolve_extract::Roots<'a>,
-}
-#[derive(Clone, Copy)]
-pub struct LibraryOptions<'a> {
-    pub directories: &'a [PathBuf],
-    pub link_static: bool,
-    pub static_output: bool,
 }
 #[derive(Clone, Copy)]
 pub struct RunOptions<'a> {
@@ -158,84 +146,7 @@ fn select_archive_ir<'link>(
     }
     Ok((kept, Some(kept_selection)))
 }
-fn integrate_generated<'link>(
-    input_context: &InputContext<'link>,
-    mut kept: Vec<RawInput<'link>>,
-    generated_at: usize,
-    generated: GeneratedInputs,
-    output_kind: OutputKind,
-    library_options: LibraryOptions<'_>,
-    (redirect_wrap, strong, gcc_objects): (&[String], &FxHashSet<&[u8]>, &FxHashSet<PathBuf>),
-) -> Result<Vec<RawInput<'link>>> {
-    let GeneratedInputs {
-        objects,
-        libraries,
-        library_paths: extra_paths,
-    } = generated;
-    let storage = input_context.storage();
-    let parse_generated = |path: &PathBuf| -> Result<RawInput<'link>> {
-        let mut data = bald_input_load::mmap_host_input(input_context, path)
-            .with_context(|| format!("reading LTO-generated object {}", path.display()))?;
-        if !gcc_objects.contains(path)
-            && let Some(rewritten) = redirect_wrapped_references(data, redirect_wrap)
-        {
-            data = storage.retain(rewritten).as_slice();
-        }
-        if !strong.is_empty()
-            && let Some(rewritten) = strengthen_references(data, |name| strong.contains(name))
-        {
-            data = storage.retain(rewritten).as_slice();
-        }
-        let name = storage
-            .retain(bald_input_file_name::of_path(path).into_owned())
-            .as_str();
-        Ok(RawInput::Object(if output_kind.is_relocatable() {
-            parse_relocatable_lto_object(storage, name, data)?
-        } else {
-            parse_object(storage, name, data)?
-        }))
-    };
-    let generated: Vec<RawInput<'link>> =
-        if bald_performance_policy::lto::PRODUCTION.parse_generated_in_parallel(objects.len()) {
-            objects
-                .par_iter()
-                .map(parse_generated)
-                .collect::<Result<_>>()?
-        } else {
-            objects.iter().map(parse_generated).collect::<Result<_>>()?
-        };
-    kept.splice(generated_at..generated_at, generated);
-    input_context.forget_dependencies(&objects);
-    if !libraries.is_empty() && !output_kind.is_relocatable() {
-        let mut library_dirs = library_options.directories.to_vec();
-        library_dirs.extend(extra_paths);
-        let inputs = libraries
-            .iter()
-            .map(|library| Input {
-                weak: false,
-                kind: InputKind::Lib(library.trim_start_matches("-l").to_string()),
-                direct: false,
-                script_applied: false,
-                as_needed: true,
-                copy_needed: false,
-                whole_archive: false,
-                link_static: library_options.link_static,
-                binary: false,
-                lazy: false,
-                group: 0,
-            })
-            .collect::<Vec<_>>();
-        let added = expand_inputs(
-            input_context,
-            &inputs,
-            &library_dirs,
-            library_options.static_output,
-            &mut kept,
-        )?;
-        kept.extend(added);
-    }
-    Ok(kept)
-}
+
 struct ClaimedInputs<'link, 'names> {
     kept: Vec<RawInput<'link>>,
     kept_positions: Vec<usize>,
@@ -582,6 +493,10 @@ pub fn run<'link: 'options, 'options>(
             &mut history,
         ),
     )?;
+    let report_names = options
+        .plugin
+        .lld
+        .then(|| bald_link_lto_generated::ReportNames::capture(&raw));
     let archive_live = selection
         .as_ref()
         .map(|selection| selection.live.as_slice());
@@ -688,7 +603,22 @@ pub fn run<'link: 'options, 'options>(
             }
         }
     }
-    let (lto_references, lto_undefined) = strong_references(&claimed);
+    let (lto_references, mut lto_undefined) = strong_references(&claimed);
+    if options.symbols.extraction.ld_lld {
+        for name in options.symbols.wrap {
+            if claimed.iter().any(|file| {
+                file.symbols
+                    .iter()
+                    .any(|symbol| symbol.kind == LDPK_DEF && symbol.name == name.as_bytes())
+            }) {
+                lto_undefined.push(
+                    storage
+                        .retain(format!("__wrap_{name}").into_bytes())
+                        .as_slice(),
+                );
+            }
+        }
+    }
     let resolutions = build_resolutions(
         &claimed,
         &native,
@@ -780,7 +710,12 @@ pub fn run<'link: 'options, 'options>(
         kept,
         generated_at,
         generated,
-        options.plugin.kind,
+        (
+            options.plugin.kind,
+            report_names
+                .as_ref()
+                .map(|names| (options.plugin.output, names)),
+        ),
         options.libraries,
         (
             options.symbols.wrap,

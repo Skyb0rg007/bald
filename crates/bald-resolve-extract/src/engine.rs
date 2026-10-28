@@ -67,6 +67,7 @@ pub(super) fn select_live_inputs<'link, T: ExtractionInput<'link>>(
         return Ok(Selection {
             live,
             order: Vec::new(),
+            load_at: Vec::new(),
         });
     }
     let Roots {
@@ -81,12 +82,7 @@ pub(super) fn select_live_inputs<'link, T: ExtractionInput<'link>>(
         skip_backward,
         skip_backward_from_dsos,
     } = roots;
-    let mut wrap_rename = bald_resolve_types::build_wrap_rename(storage, wrap);
-    if ld_lld {
-        for name in wrap {
-            wrap_rename.remove(name.as_bytes());
-        }
-    }
+    let wrap_rename = bald_resolve_types::build_wrap_rename(storage, wrap);
     let rename = |name: &[u8]| wrap_rename.get(name).copied();
     let mut wrap_queries = Vec::new();
     if ld_lld && !wrap.is_empty() {
@@ -347,11 +343,12 @@ pub(super) fn select_live_inputs<'link, T: ExtractionInput<'link>>(
         )
     };
     let direct_gnu = !ld_lld
-        && lazy.is_partitioned()
-        && EXTRACTION.ordered_gnu(
-            live.iter().filter(|&&is_live| !is_live).count(),
-            files.len(),
-        );
+        && (!forced.is_empty()
+            || lazy.is_partitioned()
+                && EXTRACTION.ordered_gnu(
+                    live.iter().filter(|&&is_live| !is_live).count(),
+                    files.len(),
+                ));
     let mut chosen = if direct_gnu {
         ordered_gnu()
     } else {
@@ -360,6 +357,9 @@ pub(super) fn select_live_inputs<'link, T: ExtractionInput<'link>>(
             compact || lazy.is_partitioned() || !forced.is_empty() || conditional,
         )
     };
+    // Nonmonotone or backward LLD loads replay in read order; monotone
+    // forward closures already have that order, including constructors.
+    chosen.restart_on_conflict |= chosen.lld_watch;
     let selected = extract(&link, &lazy, live, &mut chosen, why.as_deref_mut())?;
     // lld extracts in its own order, whatever GNU ld's scan would: depth
     // first, as it reads the inputs. That differs from the breadth-first
@@ -584,6 +584,7 @@ where
             return Ok(Selection {
                 live: worklist.live,
                 order: worklist.order,
+                load_at: std::mem::take(&mut chosen.load_at),
             });
         }
     }

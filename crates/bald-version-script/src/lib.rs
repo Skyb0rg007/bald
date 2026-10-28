@@ -453,7 +453,8 @@ impl VersionScript {
     /// LLD's matching script exports override archive exclusion.
     /// Unmatched symbols and GNU scripts retain ordinary exclusion policy.
     pub fn overrides_archive_exclusion(&self, name: &[u8]) -> bool {
-        self.lld && matches!(self.classify(name), Some(ExportVersion::Node(_)))
+        let base = name.split(|&byte| byte == b'@').next().unwrap_or(name);
+        self.lld && matches!(self.classify(base), Some(ExportVersion::Node(_)))
     }
     /// Resolve a defined global's fate: `Some` if the symbol is exported,
     /// distinguishing the base version from a named script node; `None` if it

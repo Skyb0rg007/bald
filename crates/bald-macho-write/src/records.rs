@@ -177,7 +177,7 @@ fn debug_object<'data>(
         n_type: N_OSO,
         n_sect: 0,
         n_desc: 1,
-        n_value: 0,
+        n_value: oso_paths.timestamp(&object.name)?,
     });
     let mut symbols = Vec::new();
     for (index, sym) in object

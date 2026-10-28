@@ -297,7 +297,6 @@ fn apply_relocations_loop<
         return Ok(());
     }
     let values = &layout.values[job.section.file().index()];
-    // Equal table lengths let one symbol-index check bound both loads.
     let symbol_flags = &layout.symbol_flags[job.section.file().index()][..values.len()];
     let tp = layout.tp_addr as i64;
     let shared_dyn = layout.dynamic.as_ref().filter(|dynamic| dynamic.shared);
@@ -381,7 +380,6 @@ fn apply_relocations_loop<
                 dst.len()
             );
         }
-        // R_X86_64_NONE and R_386_NONE are both zero.
         if rtype == R_X86_64_NONE {
             continue;
         }
@@ -390,7 +388,6 @@ fn apply_relocations_loop<
             continue;
         }
         let sym_idx = bald_input_types::SymbolId::from_u32(rela.sym()).index();
-        // The shared symbol-count bound guards both values and symbol_flags.
         if sym_idx >= values.len() {
             bail!(
                 "{}: relocation references bad symbol index {sym_idx}",
@@ -506,9 +503,6 @@ fn apply_relocations_loop<
             };
             continue;
         }
-        // All symbol, merge and discarded-target checks above still apply.
-        // Absolute fields need no GOT/TLS/branch-site setup; use the same
-        // arithmetic and bounds/range checks as the complete AArch64 applier.
         if A64
             && backend.absolute_fields()
             && matches!(
@@ -542,8 +536,17 @@ fn apply_relocations_loop<
                 .get_mut(off..)
                 .and_then(|tail| tail.get_mut(..4))
                 .ok_or_else(|| reloc_err(obj, rtype, sym_idx, "has out-of-bounds offset"))?;
-            let value = pc32_value(s, a, p)
-                .map_err(|_| reloc_err(obj, rtype, sym_idx, "out of range (target too far)"))?;
+            let value = match pc32_value(s, a, p) {
+                Ok(value) => value,
+                Err(_) => {
+                    bald_elf_error_policy::report(
+                        layout.report_errors,
+                        layout.lld,
+                        reloc_err(obj, rtype, sym_idx, "out of range (target too far)"),
+                    )?;
+                    s.wrapping_add(a).wrapping_sub(p) as u32
+                }
+            };
             field.copy_from_slice(&value.to_le_bytes());
             continue;
         }

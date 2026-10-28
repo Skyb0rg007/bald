@@ -403,6 +403,13 @@ where
         if let Some(visits) = &mut chosen.visits {
             visits[extracted] = visit;
         }
+        if visit.group_pass().1 != 0 {
+            let at = (0..order.inputs())
+                .rev()
+                .find(|&input| order.read(input).group_pass().0 == visit.group_pass().0)
+                .unwrap_or(extracted);
+            chosen.load_at.push((extracted, at));
+        }
         if let Some((symbols, metadata, entries)) = members(extracted) {
             chosen
                 .map_walk
@@ -499,7 +506,13 @@ where
     if !LLD {
         chosen.note_lld_pick(lazy, &entry, member);
     }
-    on_extract(member, causes.get(position).copied());
+    let cause = causes.get(position).copied();
+    let cause = if matches!(cause, Some((_, WhyReferrer::CommandLine))) {
+        map_cause(lazy, members, member, queue, causes).or(cause)
+    } else {
+        cause
+    };
+    on_extract(member, cause);
     if let Some(symbols) = members(member) {
         if claims {
             chosen.note_lld_definitions(member, symbols);
@@ -532,6 +545,44 @@ where
         )?;
     }
     Ok(Some(member))
+}
+
+/// When the archive reads several undefined names for the same member,
+/// its first lazy definition supplies the extraction reason. A command-line
+/// root must not hide an earlier definition referenced by a loaded member.
+#[cold]
+fn map_cause<'a, 'link: 'a, 'table: 'a, M>(
+    lazy: &LazyTable,
+    members: &M,
+    member: usize,
+    queue: &[QueueEntry<'table>],
+    causes: &[Cause<'link>],
+) -> Option<Cause<'link>>
+where
+    M: Fn(usize) -> Option<MemberSymbols<'a, 'link, 'table>>,
+{
+    let (symbols, _, entries) = members(member)?;
+    queue
+        .iter()
+        .zip(causes)
+        .enumerate()
+        .filter_map(|(position, (entry, &cause))| {
+            if entry.target() != member
+                || entry.settled(lazy)
+                || matches!(cause.1, WhyReferrer::File(file) if file.index() > member)
+            {
+                return None;
+            }
+            let symbol = symbols.iter().zip(entries).position(|(symbol, target)| {
+                matches!(
+                    symbol,
+                    LazySym::Def(_) | LazySym::StrongDef(_) | LazySym::Common(_)
+                ) && target.is_some_and(|target| target.key() == entry.entry.key())
+            })?;
+            Some(((symbol, position), cause))
+        })
+        .min_by_key(|&(key, _)| key)
+        .map(|(_, cause)| cause)
 }
 
 /// Workers for the drain's parallel steps. The link pool is busy parsing

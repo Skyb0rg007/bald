@@ -6,6 +6,8 @@ use bald_args_elf::{ArmOptions, CallNop};
 /// option here whenever applying a relocation starts consulting it.
 #[derive(Clone, Copy)]
 pub struct RelocationOptions<'a> {
+    pub suppress_textrel: bool,
+    pub report_errors: bool,
     pub lld: bool,
     pub arm: ArmOptions,
     pub arm_cpu_arch: u64,
@@ -19,6 +21,8 @@ impl<'a> RelocationOptions<'a> {
     pub fn of(layout: RelocationLayout<'a, '_>) -> Self {
         // Exhaustive classification makes any added layout field require a cache-proof review.
         let RelocationLayout {
+            suppress_textrel,
+            report_errors,
             icf_folded: _,
             arch: _,
             outsecs: _,
@@ -58,6 +62,8 @@ impl<'a> RelocationOptions<'a> {
             dead_reloc,
         } = layout;
         Self {
+            suppress_textrel,
+            report_errors: report_errors.is_some(),
             lld,
             arm,
             arm_cpu_arch,
@@ -72,6 +78,8 @@ impl<'a> RelocationOptions<'a> {
     /// every transformed section, including non-ARM sections.
     pub fn words(self) -> [u64; 2] {
         let Self {
+            suppress_textrel,
+            report_errors,
             lld,
             arm,
             arm_cpu_arch,
@@ -100,6 +108,8 @@ impl<'a> RelocationOptions<'a> {
                 | u64::from(pie) << 2
                 | u64::from(x86_relax) << 3
                 | u64::from(suffix) << 4
+                | u64::from(report_errors) << 5
+                | u64::from(suppress_textrel) << 6
                 | u64::from(byte) << 8,
             u64::from(target1_rel)
                 | target2.map_or(0, |v| v as u64 + 1) << 1

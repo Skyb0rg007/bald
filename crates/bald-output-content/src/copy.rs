@@ -103,6 +103,16 @@ impl<'link> JobWriter<'_, 'link> {
                 &self.layout,
                 source,
             )?;
+            if self.layout.suppress_textrel && self.layout.lld {
+                bald_output_apply_inspection::restore_text_fields(
+                    destination,
+                    source,
+                    job,
+                    object,
+                    self.resolution,
+                    &self.layout,
+                )?;
+            }
             let placement = self.layout.placements[job.section.file().index()][section_index];
             let output = &self.layout.outsecs[placement.out_sec.output_index()];
             if let Some(array) = bald_layout_placement::legacy::Array::for_section(

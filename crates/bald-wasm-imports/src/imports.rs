@@ -10,6 +10,7 @@ use bald_wasm_import_names::{check_tls_signature, import_names, signature_confli
 use bald_wasm_metadata::metadata::display_name;
 use bald_wasm_resolution::link::function_type_index;
 use bald_wasm_select::select::{add_export, function_signature_is};
+use bald_wasm_wrap::wrap::{import_spelling, output_name};
 use hashbrown::{HashMap, HashSet};
 use std::collections::{BTreeMap, BTreeSet};
 pub struct ImportsInputs<'ctx, 'a> {
@@ -302,10 +303,11 @@ pub fn run<'ctx, 'a>(input: ImportsInputs<'ctx, 'a>) -> Result<Imports<'a>> {
         if !s.undefined() {
             continue;
         }
-        let shared = shared_definitions.get(s.name);
+        let external = output_name(opts, s.name);
+        let shared = shared_definitions.get(external);
         if let Some(&index) = shared {
             let library = &libraries[index];
-            let export = &library.exports[s.name];
+            let export = &library.exports[external];
             ensure!(
                 s.kind != 1 || (s.flags ^ export.flags) & 0x100 == 0,
                 "TLS attribute mismatch for {} in {}",
@@ -461,13 +463,13 @@ pub fn run<'ctx, 'a>(input: ImportsInputs<'ctx, 'a>) -> Result<Imports<'a>> {
             (5, _) => {
                 let allowed = shared.is_some()
                     || allow_undefined_other
-                    || opts.allowed_undefined.contains(s.name)
+                    || opts.allowed_undefined.contains(external)
                     || s.flags & 0x40 != 0;
                 if !(allowed || dynamic) {
                     unresolved_errors.extend(undefined(*r));
                 }
                 check_dynamic(s, *r, allowed);
-                if allowed && !opts.allowed_undefined.contains(s.name) && s.flags & 0x40 == 0 {
+                if allowed && !opts.allowed_undefined.contains(external) && s.flags & 0x40 == 0 {
                     warn(s, *r);
                 }
             }
@@ -478,9 +480,9 @@ pub fn run<'ctx, 'a>(input: ImportsInputs<'ctx, 'a>) -> Result<Imports<'a>> {
                     || (!dynamic
                         && (opts.ignore_undefined
                             || warn_unresolved
-                            || opts.allowed_undefined.contains(s.name))) =>
+                            || opts.allowed_undefined.contains(external))) =>
             {
-                if !opts.allowed_undefined.contains(s.name) {
+                if !opts.allowed_undefined.contains(external) {
                     warn(s, *r);
                 }
                 if dynamic {
@@ -492,14 +494,14 @@ pub fn run<'ctx, 'a>(input: ImportsInputs<'ctx, 'a>) -> Result<Imports<'a>> {
                 check_dynamic(
                     s,
                     *r,
-                    shared.is_some() || opts.allowed_undefined.contains(s.name),
+                    shared.is_some() || opts.allowed_undefined.contains(external),
                 );
                 let key = ("GOT.mem", s.name);
                 let index = *global_import_ids.entry(key).or_insert_with(|| {
                     let index = global_imports.len() as u32;
                     global_imports.push(Import {
                         module: "GOT.mem",
-                        name: s.name,
+                        name: external,
                         ty: 0x100 | u32::from(pointer_type),
                     });
                     index
@@ -515,8 +517,8 @@ pub fn run<'ctx, 'a>(input: ImportsInputs<'ctx, 'a>) -> Result<Imports<'a>> {
                 if (weak(s) && (!opts.pic() || (s.flags & 4 != 0 && shared.is_none())))
                     || (((opts.ignore_undefined && !dynamic) || warn_unresolved)
                         && !opts.allow_undefined
-                        && !opts.allowed_undefined.contains(s.name)
-                        && !stubs.contains_key(s.name)
+                        && !opts.allowed_undefined.contains(external)
+                        && !stubs.contains_key(external)
                         && s.flags & 0x40 == 0) =>
             {
                 warn(s, *r);
@@ -530,8 +532,8 @@ pub fn run<'ctx, 'a>(input: ImportsInputs<'ctx, 'a>) -> Result<Imports<'a>> {
             (0, _)
                 if dynamic
                     || opts.allow_undefined
-                    || opts.allowed_undefined.contains(s.name)
-                    || stubs.contains_key(s.name)
+                    || opts.allowed_undefined.contains(external)
+                    || stubs.contains_key(external)
                     || s.flags & 0x40 != 0 =>
             {
                 check_dynamic(
@@ -539,8 +541,8 @@ pub fn run<'ctx, 'a>(input: ImportsInputs<'ctx, 'a>) -> Result<Imports<'a>> {
                     *r,
                     shared.is_some()
                         || opts.allow_undefined
-                        || opts.allowed_undefined.contains(s.name)
-                        || stubs.contains_key(s.name)
+                        || opts.allowed_undefined.contains(external)
+                        || stubs.contains_key(external)
                         || s.flags & 0x40 != 0,
                 );
                 if opts.pic()
@@ -560,7 +562,7 @@ pub fn run<'ctx, 'a>(input: ImportsInputs<'ctx, 'a>) -> Result<Imports<'a>> {
                     }
                     index
                 } else {
-                    let import = spelling(&import_names, s.name, import);
+                    let import = import_spelling(opts, spelling(&import_names, s.name, import));
                     let index = *import_ids
                         .entry((import.module, import.name, ty))
                         .or_insert_with(|| {
@@ -572,12 +574,11 @@ pub fn run<'ctx, 'a>(input: ImportsInputs<'ctx, 'a>) -> Result<Imports<'a>> {
                 };
                 values.insert(*r, u64::from(index));
             }
-            // Globals, tags and tables follow the function policy: only an
-            // explicit import name (not a module alone) exempts them.
+            // Explicit import names, rather than modules alone, exempt globals and tags.
             (2 | 4, _)
                 if dynamic
                     || allow_undefined_other
-                    || opts.allowed_undefined.contains(s.name)
+                    || opts.allowed_undefined.contains(external)
                     || s.flags & 0x40 != 0 =>
             {
                 check_dynamic(
@@ -585,10 +586,10 @@ pub fn run<'ctx, 'a>(input: ImportsInputs<'ctx, 'a>) -> Result<Imports<'a>> {
                     *r,
                     shared.is_some()
                         || allow_undefined_other
-                        || opts.allowed_undefined.contains(s.name)
+                        || opts.allowed_undefined.contains(external)
                         || s.flags & 0x40 != 0,
                 );
-                if !opts.allowed_undefined.contains(s.name) && s.flags & 0x40 == 0 {
+                if !opts.allowed_undefined.contains(external) && s.flags & 0x40 == 0 {
                     warn(s, *r);
                 }
                 if s.kind == 2 {
@@ -603,7 +604,7 @@ pub fn run<'ctx, 'a>(input: ImportsInputs<'ctx, 'a>) -> Result<Imports<'a>> {
                         );
                         index
                     } else {
-                        let import = spelling(&import_names, s.name, import);
+                        let import = import_spelling(opts, spelling(&import_names, s.name, import));
                         let key = (import.module, import.name, ty);
                         let index = *global_symbol_ids.entry(key).or_insert_with(|| {
                             global_imports.push(Import {
@@ -627,7 +628,7 @@ pub fn run<'ctx, 'a>(input: ImportsInputs<'ctx, 'a>) -> Result<Imports<'a>> {
                         );
                         index
                     } else {
-                        let import = spelling(&import_names, s.name, import);
+                        let import = import_spelling(opts, spelling(&import_names, s.name, import));
                         let key = (import.module, import.name, ty);
                         let index = *tag_import_ids.entry(key).or_insert_with(|| {
                             tag_imports.push((import.clone(), ty));
@@ -768,19 +769,15 @@ pub fn run<'ctx, 'a>(input: ImportsInputs<'ctx, 'a>) -> Result<Imports<'a>> {
             let s = &objects[r.0].symbols[r.1];
             if !s.undefined() {
                 // Even --no-export-dynamic must expose definitions needed by GOT lookup.
-                add_export(
-                    &mut exports,
-                    crate::wrap::output_name(opts, s.name).into(),
-                    r,
-                )?;
+                add_export(&mut exports, output_name(opts, s.name).into(), r)?;
             }
             let module = if s.kind == 0 { "GOT.func" } else { "GOT.mem" };
             let index = *global_import_ids
-                .entry((module, s.name))
+                .entry((module, output_name(opts, s.name)))
                 .or_insert_with(|| {
                     global_imports.push(Import {
                         module,
-                        name: s.name,
+                        name: output_name(opts, s.name),
                         ty: 0x100 | u32::from(pointer_type),
                     });
                     global_imports.len() as u32 - 1
@@ -807,11 +804,11 @@ pub fn run<'ctx, 'a>(input: ImportsInputs<'ctx, 'a>) -> Result<Imports<'a>> {
                     continue;
                 }
                 let index = *global_import_ids
-                    .entry(("GOT.func", s.name))
+                    .entry(("GOT.func", output_name(opts, s.name)))
                     .or_insert_with(|| {
                         global_imports.push(Import {
                             module: "GOT.func",
-                            name: s.name,
+                            name: output_name(opts, s.name),
                             ty: 0x100 | u32::from(pointer_type),
                         });
                         global_imports.len() as u32 - 1
@@ -954,6 +951,7 @@ pub fn run<'ctx, 'a>(input: ImportsInputs<'ctx, 'a>) -> Result<Imports<'a>> {
     };
     if opts.shared {
         bald_wasm_import_names::weak_calls(
+            opts,
             &objects,
             &symbols,
             called_directly(),

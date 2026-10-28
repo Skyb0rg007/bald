@@ -206,7 +206,7 @@ pub fn finish<'link>(
         );
     }
     let mut warnings = load_warnings;
-    lld_options::option_warnings(&objects, pe_args, &mut warnings);
+    bald_pe_option_warnings::collect(&objects, pe_args, ld_lld, &mut warnings);
     let resource_data = resources::build(
         &resource_paths,
         &mut objects,

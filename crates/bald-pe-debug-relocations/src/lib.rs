@@ -239,6 +239,7 @@ pub fn record_missing(
                 object.symbols.get(index)?,
                 relocation.symbol,
                 context,
+                true,
             )
             .ok()?;
             let out = target

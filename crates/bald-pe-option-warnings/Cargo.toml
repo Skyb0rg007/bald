@@ -1,0 +1,16 @@
+[package]
+name = "bald-pe-option-warnings"
+include.workspace = true
+license.workspace = true
+license-file.workspace = true
+description.workspace = true
+version = "1.0.0"
+edition.workspace = true
+
+[dependencies]
+bald-args-pe = { path = "../bald-args-pe" }
+bald-coff = { path = "../bald-coff" }
+bald-pe-write-symbols = { path = "../bald-pe-write-symbols" }
+
+[lints]
+workspace = true

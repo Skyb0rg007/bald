@@ -48,9 +48,9 @@ pub fn resolve_target(
     sym: &Symbol,
     idx: SymbolId,
     context: &RelocTargetContext<'_, '_>,
+    allow_discarded_local: bool,
 ) -> Result<RelocTarget> {
-    // Bound the parallel local-symbol table independently rather than assume
-    // it stayed in lockstep with the object's symbol table.
+    // Bound the parallel local-symbol table independently.
     let rva = *context.local_rvas.get(idx.index()).with_context(|| {
         format!(
             "{}: relocation names symbol {} but the table has {}",
@@ -89,7 +89,7 @@ pub fn resolve_target(
         && sym.storage_class != bald_coff_types::IMAGE_SYM_CLASS_EXTERNAL
         && sym.storage_class != bald_coff_types::IMAGE_SYM_CLASS_WEAK_EXTERNAL
     {
-        if let Some(target) = discarded::resolve(o, sym, context)? {
+        if allow_discarded_local && let Some(target) = discarded::resolve(o, sym, context)? {
             return Ok(target);
         }
         bail!(

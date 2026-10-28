@@ -119,6 +119,24 @@ pub fn walk<'ctx, 'a>(prepared: Prepared<'ctx, 'a>) -> Result<Live<'a>> {
             bald_wasm_resolution::link::resolve(&selection.objects, &selection.defs, r)
         })
     };
+    // Wrapping redirects references, while object exports keep the original body.
+    let original_export = |r: (usize, usize)| {
+        let s = &selection.objects[r.0].symbols[r.1];
+        s.name
+            .strip_prefix("__wrap_")
+            .filter(|name| opts.wrap.contains(*name))
+            .and_then(|name| {
+                selection
+                    .defs
+                    .get(format!("__real_{name}").as_str())
+                    .copied()
+            })
+            .filter(|&alias| {
+                !s.undefined()
+                    && alias.0 == r.0
+                    && selection.objects[alias.0].symbols[alias.1].index == s.index
+            })
+    };
     // Static output orders functions, symbols and data independently of GC
     // discovery. Keep the ordered representation for PIC diagnostics/GOTs and
     // small links, whose sparse lists are cheaper than scanning all slots.
@@ -163,7 +181,8 @@ pub fn walk<'ctx, 'a>(prepared: Prepared<'ctx, 'a>) -> Result<Live<'a>> {
                         && !opts.shared)))
                 && !s.undefined()
                 && !s.local()
-                && ((s.flags & 0x20 != 0 && resolve((i, si)) == (i, si))
+                && ((s.flags & 0x20 != 0
+                    && (original_export((i, si)).is_some() || resolve((i, si)) == (i, si)))
                     || opts.export_all
                     || (opts.export_dynamic && {
                         // Export the chosen definition's visibility, rather
@@ -179,7 +198,10 @@ pub fn walk<'ctx, 'a>(prepared: Prepared<'ctx, 'a>) -> Result<Live<'a>> {
             if !export && !keep {
                 continue;
             }
-            let r = dynamic_definition.unwrap_or_else(|| resolve((i, si)));
+            let original = original_export((i, si));
+            let r = original
+                .or(dynamic_definition)
+                .unwrap_or_else(|| resolve((i, si)));
             // A --wrap'ed definition now names a wrapper that may be missing.
             // As in wasm-ld, which exports only definitions, that does not
             // export or pull in the undefined wrapper.
@@ -199,7 +221,15 @@ pub fn walk<'ctx, 'a>(prepared: Prepared<'ctx, 'a>) -> Result<Live<'a>> {
             if export && !renamed {
                 add_export(
                     &mut selection.exports,
-                    bald_wasm_wrap::wrap::output_name(opts, s.name).into(),
+                    bald_wasm_wrap::wrap::output_name(
+                        opts,
+                        if original.is_some() {
+                            winner.name
+                        } else {
+                            s.name
+                        },
+                    )
+                    .into(),
                     r,
                 )?;
             }
@@ -221,16 +251,13 @@ pub fn walk<'ctx, 'a>(prepared: Prepared<'ctx, 'a>) -> Result<Live<'a>> {
                 // Signature recovery may remove this body and its old index.
                 continue;
             };
-            let r = resolve((i, si));
-            if r != (i, si) {
+            let original = original_export((i, si));
+            let r = original.unwrap_or_else(|| resolve((i, si)));
+            if r != (i, si) && original.is_none() {
                 // Explicit export names belong to the prevailing body.
                 continue;
             }
-            add_export(
-                &mut selection.exports,
-                bald_wasm_wrap::wrap::export_name(opts, name),
-                r,
-            )?;
+            add_export(&mut selection.exports, (*name).to_owned(), r)?;
             queue.push(r);
         }
         for (_, element) in o.runtime_elements() {
@@ -482,7 +509,11 @@ pub fn walk<'ctx, 'a>(prepared: Prepared<'ctx, 'a>) -> Result<Live<'a>> {
                     };
                 if live {
                     live_symbols.insert(r);
-                    add_export(&mut selection.exports, symbol.name.to_owned(), r)?;
+                    add_export(
+                        &mut selection.exports,
+                        bald_wasm_wrap::wrap::output_name(opts, symbol.name).to_owned(),
+                        r,
+                    )?;
                 }
             }
         }

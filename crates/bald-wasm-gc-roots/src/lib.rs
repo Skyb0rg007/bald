@@ -40,8 +40,16 @@ pub fn prepare<'ctx, 'a>(input: LiveInputs<'ctx, 'a>) -> Result<Prepared<'ctx, '
             member(&object.name)
         );
     }
-    // wasm-ld selects the ABI table width from the output target.
-    let table64 = memory64;
+    // Older wasm64 objects use i32 call_indirect operands. Preserve an
+    // explicitly declared table32 ABI; otherwise default to the target width.
+    let table64 = memory64
+        && !objects.iter().enumerate().any(|(i, o)| {
+            active[i]
+                && o.tables
+                    .iter()
+                    .enumerate()
+                    .any(|(ti, table)| table.name == INDIRECT && !o.table_types[ti].wide)
+        });
     for library in &libraries {
         ensure!(
             library.memory64 == memory64,
@@ -57,11 +65,19 @@ pub fn prepare<'ctx, 'a>(input: LiveInputs<'ctx, 'a>) -> Result<Prepared<'ctx, '
             ("__table_base", 2),
             (INDIRECT, 5),
         ] {
-            let synthesized = name != INDIRECT
-                || objects
+            let synthesized = if name == INDIRECT {
+                objects
                     .iter()
                     .enumerate()
-                    .any(|(i, o)| active[i] && o.tables.iter().any(|table| table.name == INDIRECT));
+                    .any(|(i, o)| active[i] && o.tables.iter().any(|table| table.name == INDIRECT))
+            } else if matches!(name, "__memory_base" | "__table_base") {
+                opts.pic()
+                    || objects.iter().enumerate().any(|(i, o)| {
+                        active[i] && o.symbols.iter().any(|s| s.name == name && s.kind == 2)
+                    })
+            } else {
+                true
+            };
             if synthesized && let Some(&(oi, si)) = defs.get(name) {
                 ensure!(
                     objects[oi].symbols[si].kind == kind,

@@ -8,6 +8,7 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-link-lto-generated = { path = "../bald-link-lto-generated" }
 bald-lto-extraction-history = { path = "../bald-lto-extraction-history" }
 bald-resolve-extract-types = { path = "../bald-resolve-extract-types" }
 bald-elf-expression-demand = { path = "../bald-elf-expression-demand" }

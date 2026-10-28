@@ -212,7 +212,13 @@ pub fn append_debug_map(
         let oso = oso_paths
             .resolve(&obj.name)
             .with_context(|| format!("cannot resolve debug object path {}", obj.name))?;
-        syms.push(stab(N_OSO, strtab.intern(&oso)?, 0, 1, 0));
+        syms.push(stab(
+            N_OSO,
+            strtab.intern(&oso)?,
+            0,
+            1,
+            oso_paths.timestamp(&obj.name)?,
+        ));
 
         // One entry per defined symbol, mapping it to where it landed. A
         // function needs its SIZE too, as a second N_FUN with an empty name.

@@ -28,7 +28,9 @@ pub fn validate_lld(
     // ordinary links out of the indexed validation path entirely.
     if !files.iter().any(|file| {
         file.sections.iter().any(|section| {
-            section.sh_flags & SHF_TLS != 0
+            section.sh_flags
+                & (SHF_TLS | bald_elf_types::SHF_MERGE | bald_elf_types::SHF_LINK_ORDER)
+                != 0
                 || section.sh_type >= 0x6000_0000
                     && !bald_layout_bin_names::name_irrelevant_type(section.sh_type)
         })
@@ -49,6 +51,28 @@ pub fn validate_lld(
                 continue;
             }
             let name = file.section_name(section);
+            if section.sh_flags & (bald_elf_types::SHF_MERGE | bald_elf_types::SHF_WRITE)
+                == bald_elf_types::SHF_MERGE | bald_elf_types::SHF_WRITE
+            {
+                bail!(
+                    "{}: ({}): writable SHF_MERGE section is not supported",
+                    file.name,
+                    String::from_utf8_lossy(name)
+                );
+            }
+            if !relocatable
+                && section.sh_flags & bald_elf_types::SHF_LINK_ORDER != 0
+                && let Some(target) = file.sections.get(section.sh_link as usize)
+                && (target.sh_flags & bald_elf_types::SHF_MERGE != 0
+                    || bald_layout_bin_names::is_eh_frame_section(file.section_name(target)))
+            {
+                bail!(
+                    "a section {} with SHF_LINK_ORDER should not refer a non-regular section: {}:({})",
+                    String::from_utf8_lossy(name),
+                    file.name,
+                    String::from_utf8_lossy(file.section_name(target))
+                );
+            }
             let place = script.and_then(|script| {
                 script.place(file.origin.source(file.name), name, section.sh_flags)
             });
