@@ -6,6 +6,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 #[derive(Clone, Default)]
 pub struct AuthPlan {
     pub absolute: Vec<(FileId, SectionRelocationId)>,
+    pub unsigned: FxHashMap<AuthSite, u64>,
     pub addresses: FxHashSet<GotTarget>,
     pub descriptors: FxHashSet<GotTarget>,
     /// The ordinary dynamic table, or a signing table in a static executable.
@@ -15,7 +16,8 @@ pub struct AuthPlan {
 }
 impl AuthPlan {
     pub fn total_count(&self) -> u64 {
-        (self.absolute.len() + self.addresses.len() + self.descriptors.len()) as u64
+        (self.absolute.len() + self.addresses.len() + self.descriptors.len() - self.unsigned.len())
+            as u64
     }
     pub fn count(&self) -> u64 {
         self.total_count()

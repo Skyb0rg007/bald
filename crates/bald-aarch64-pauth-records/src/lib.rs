@@ -1,4 +1,6 @@
 //! Dynamic signing records are separate from unsigned RELATIVE/RELR records.
+pub mod unsigned;
+
 use anyhow::Result;
 use bald_aarch64_pauth_relocs::{
     R_AARCH64_AUTH_ABS64, R_AARCH64_AUTH_GLOB_DAT, R_AARCH64_AUTH_IRELATIVE,
@@ -19,6 +21,7 @@ pub struct Context<'a, 'link> {
     pub files: &'a [FileRef<'link>],
     pub resolution: &'a Resolution<'link>,
     pub got: &'a GotTable,
+    pub global_flags: &'a [u8],
     pub got_addr: u64,
     pub outsecs: &'a [OutputSection],
     pub placements: &'a [&'link mut [Placement]],
@@ -37,6 +40,7 @@ impl Context<'_, '_> {
         };
         let dynamic = self.dynamic?;
         if dynamic.metadata.preemptible.contains(&global)
+            || self.global_flags[global.index()] & bald_reloc_scan::GF_INTERPOSABLE != 0
             || matches!(
                 self.resolution.globals[global.index()].def,
                 Definition::Dynamic { .. }
@@ -51,11 +55,44 @@ impl Context<'_, '_> {
             None
         }
     }
-    fn value(&self, target: GotTarget) -> u64 {
+    fn absolute(&self, target: GotTarget) -> bool {
+        match target {
+            GotTarget::Local(file, symbol) => {
+                symbol.index() == 0 || self.files[file.index()].symbols[symbol.index()].is_abs()
+            }
+            GotTarget::Global(global) => match self.resolution.globals[global.index()].def {
+                Definition::Section(site) => {
+                    self.files[site.file.index()].symbols[site.sym.index()].is_abs()
+                }
+                Definition::Absolute { .. } => true,
+                Definition::LinkerDefined => {
+                    self.resolution
+                        .script_sections
+                        .as_ref()
+                        .and_then(|sections| sections.get(&global))
+                        == Some(&bald_resolve_types::SCRIPT_ABSOLUTE)
+                }
+                Definition::Common { .. }
+                | Definition::WeakUndef
+                | Definition::DeferredUndef
+                | Definition::Dynamic { .. }
+                | Definition::DiscardedCommon { .. } => false,
+            },
+        }
+    }
+    fn raw_value(&self, target: GotTarget) -> u64 {
         bald_reloc::got_target_value(target, self.resolution, self.values)
     }
-    fn ifunc(&self, target: GotTarget) -> Option<u64> {
-        let ty = match target {
+    fn value(
+        &self,
+        target: GotTarget,
+        aliases: &std::cell::OnceCell<rustc_hash::FxHashMap<u64, u64>>,
+    ) -> u64 {
+        self.canonical_ifunc(target, aliases)
+            .unwrap_or_else(|| self.raw_value(target))
+    }
+    fn symbol_type(&self, target: GotTarget) -> u8 {
+        match target {
             GotTarget::Local(file, sym) => self.files[file.index()].symbols[sym.index()].sym_type(),
             GotTarget::Global(global) => match self.resolution.globals[global.index()].def {
                 Definition::Section(site) => {
@@ -65,23 +102,50 @@ impl Context<'_, '_> {
                     sym_type
                 }
                 Definition::Common { .. }
-                | Definition::LinkerDefined
                 | Definition::WeakUndef
                 | Definition::DeferredUndef
                 | Definition::DiscardedCommon { .. } => 0,
+                Definition::LinkerDefined => self.resolution.script_symbol(global).map_or(
+                    self.resolution.globals[global.index()].undef_type,
+                    |symbol| symbol.sym_type,
+                ),
             },
-        };
-        if ty != STT_GNU_IFUNC || self.symbolic(target).is_some() {
+        }
+    }
+    fn canonical_ifunc(
+        &self,
+        target: GotTarget,
+        aliases: &std::cell::OnceCell<rustc_hash::FxHashMap<u64, u64>>,
+    ) -> Option<u64> {
+        if self.symbol_type(target) != STT_GNU_IFUNC || self.symbolic(target).is_some() {
             return None;
         }
-        Some(
-            self.iplt
-                .slots
-                .get(&target)
-                .and_then(|slot| self.resolvers.get(slot.index()))
-                .copied()
-                .unwrap_or_else(|| self.value(target)),
-        )
+        // Preserve each ordinary target's established canonical pointer.
+        if self.iplt.slots.contains_key(&target) {
+            return Some(self.raw_value(target));
+        }
+        // Different symbol names can share a resolver. Build this cold map
+        // once per planning call, only if an alias actually needs it.
+        let aliases = aliases.get_or_init(|| {
+            let mut aliases = rustc_hash::FxHashMap::default();
+            for (&other, &resolver) in self.iplt.keys.iter().zip(self.resolvers) {
+                let canonical = self.raw_value(other);
+                aliases.entry(resolver).or_insert(canonical);
+                aliases.entry(canonical).or_insert(canonical);
+            }
+            aliases
+        });
+        aliases.get(&self.raw_value(target)).copied()
+    }
+    fn ifunc(
+        &self,
+        target: GotTarget,
+        aliases: &std::cell::OnceCell<rustc_hash::FxHashMap<u64, u64>>,
+    ) -> Option<u64> {
+        (self.symbol_type(target) == STT_GNU_IFUNC
+            && self.symbolic(target).is_none()
+            && self.canonical_ifunc(target, aliases).is_none())
+        .then(|| self.raw_value(target))
     }
 }
 
@@ -99,6 +163,7 @@ pub fn collect(context: Context<'_, '_>) -> Result<Vec<Record>> {
         return Ok(Vec::new());
     };
     let mut records = Vec::with_capacity(auth.total_count() as usize);
+    let aliases = std::cell::OnceCell::new();
     let mut emit = |source, place, kind, symbol, addend| -> Result<()> {
         records.push(Record {
             source,
@@ -111,6 +176,9 @@ pub fn collect(context: Context<'_, '_>) -> Result<Vec<Record>> {
     };
     for &(file, site) in &auth.absolute {
         let source = AuthSite::Absolute(file, site);
+        if auth.unsigned.contains_key(&source) {
+            continue;
+        }
         let object = context.files[file.index()];
         let input_section = site.section().index();
         let relocation = object
@@ -134,7 +202,7 @@ pub fn collect(context: Context<'_, '_>) -> Result<Vec<Record>> {
                 symbol,
                 relocation.r_addend,
             )?;
-        } else if let Some(resolver) = context.ifunc(target) {
+        } else if let Some(resolver) = context.ifunc(target, &aliases) {
             emit(
                 source,
                 address,
@@ -162,20 +230,28 @@ pub fn collect(context: Context<'_, '_>) -> Result<Vec<Record>> {
                     target_id,
                     relocation.r_addend,
                 );
-                context.value(target).wrapping_add_signed(addend)
+                context.value(target, &aliases).wrapping_add_signed(addend)
             };
-            emit(source, address, R_AARCH64_AUTH_RELATIVE, 0, value as i64)?;
+            let kind = if context.absolute(target) {
+                R_AARCH64_AUTH_ABS64
+            } else {
+                R_AARCH64_AUTH_RELATIVE
+            };
+            emit(source, address, kind, 0, value as i64)?;
         }
     }
     // GOT order is deterministic, unlike hash-set iteration order.
     for &(entry, slot) in &context.got.entries {
         match entry {
-            GotEntry::Addr(target) if auth.addresses.contains(&target) => {
+            GotEntry::AuthAddr(target) => {
                 let source = AuthSite::Address(target);
+                if auth.unsigned.contains_key(&source) {
+                    continue;
+                }
                 let address = context.got_addr + slot;
                 if let Some(symbol) = context.symbolic(target) {
                     emit(source, address, R_AARCH64_AUTH_GLOB_DAT, symbol, 0)?;
-                } else if let Some(resolver) = context.ifunc(target) {
+                } else if let Some(resolver) = context.ifunc(target, &aliases) {
                     emit(
                         source,
                         address,
@@ -187,18 +263,24 @@ pub fn collect(context: Context<'_, '_>) -> Result<Vec<Record>> {
                     emit(
                         source,
                         address,
-                        R_AARCH64_AUTH_RELATIVE,
+                        if context.absolute(target) {
+                            R_AARCH64_AUTH_ABS64
+                        } else {
+                            R_AARCH64_AUTH_RELATIVE
+                        },
                         0,
-                        context.value(target) as i64,
+                        context.value(target, &aliases) as i64,
                     )?;
                 }
             }
-            GotEntry::TlsDesc(target) if auth.descriptors.contains(&target) => {
+            GotEntry::AuthTlsDesc(target) => {
                 let symbol = context.symbolic(target);
                 let addend = if symbol.is_some() {
                     0
                 } else {
-                    context.value(target).wrapping_sub(context.tls_base) as i64
+                    context
+                        .value(target, &aliases)
+                        .wrapping_sub(context.tls_base) as i64
                 };
                 emit(
                     AuthSite::Descriptor(target),
@@ -234,6 +316,7 @@ impl<'a, 'link> Context<'a, 'link> {
             files,
             resolution,
             got: &layout.synthetic.got,
+            global_flags: &layout.relocations.global_flags,
             got_addr: layout.synthetic.got_addr,
             outsecs: &layout.sections.outsecs,
             placements: &layout.sections.placements,

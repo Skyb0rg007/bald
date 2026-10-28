@@ -1049,8 +1049,16 @@ fn native_pe_cmake_image_options() {
     assert_eq!(ok(&["/SAFESEH", "a.obj"]).pe.safe_seh, Some(true));
     assert_eq!(ok(&["/MACHINE:X86", "a.obj"]).pe.machine, Some(0x14c));
     // lld-link 23 takes any other warning number and ignores it.
-    assert!(!ok(&["/IGNORE:9999,4075", "a.obj"]).pe.ignore_local_imports());
-    assert!(ok(&["/IGNORE:9999,4217", "a.obj"]).pe.ignore_local_imports());
+    assert!(
+        !ok(&["/IGNORE:9999,4075", "a.obj"])
+            .pe
+            .ignore_local_imports()
+    );
+    assert!(
+        ok(&["/IGNORE:9999,4217", "a.obj"])
+            .pe
+            .ignore_local_imports()
+    );
     assert_eq!(ok(&["/VERSION:7.42", "a.obj"]).pe.image_version, (7, 42));
     assert!(p(&["/VERSION:4294967296.0", "a.obj"]).is_err());
     for (flag, id) in [

@@ -42,7 +42,11 @@ fn snapshot(
                     ],
                     // Import-library naming annotations do not change the
                     // export table or the original merge-policy contract.
-                    r.renames.map(|mut renames| { renames.killed = false; renames })
+                    r.renames
+                        .map(|mut renames| {
+                            renames.killed = false;
+                            renames
+                        })
                         .filter(|renames| **renames != ExportRenames::default()),
                 )
             })

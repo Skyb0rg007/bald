@@ -161,10 +161,6 @@ pub fn collect(
         }
     }
 
-    if got.auth.is_some() {
-        crate::auth::validate(&got, files, resolution, placements)?;
-    }
-
     // Strong undefined symbol-table entries can retain as-needed providers
     // even when no relocation names them. Keep them separate from imports
     // carrying concrete reference flags. Under --gc-sections only a live

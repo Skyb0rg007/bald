@@ -107,6 +107,24 @@ impl Reuse {
                 key.bytes(bytemuck::cast_slice(&rows));
             }
         }
+        if let Some(auth) = &layout.got.auth {
+            for (index, relocation) in relas.iter().enumerate() {
+                if relocation.rtype() == 580 {
+                    let source = bald_got_types::auth::AuthSite::Absolute(
+                        job.section.file(),
+                        bald_input_types::SectionRelocationId::from_usize_unchecked(section, index),
+                    );
+                    key.bytes(b"pauth-source-plan-v1");
+                    key.word(index as u64);
+                    key.optional(auth.unsigned.get(&source).copied());
+                    key.optional(
+                        auth.packing
+                            .as_ref()
+                            .and_then(|plan| plan.addends.get(&source).map(|&value| value as u64)),
+                    );
+                }
+            }
+        }
         if relas.is_empty() {
             return Some(key.finish());
         }

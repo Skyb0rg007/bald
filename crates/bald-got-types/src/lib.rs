@@ -53,6 +53,10 @@ pub enum GotEntry {
     DtpOff(GotTarget),
     /// The same offset for a GNU PPC64 reference with a nonzero addend.
     DtpOffAt(FileId, SectionRelocationId),
+    /// A signed AArch64 address; distinct from an unsigned slot for the same target.
+    AuthAddr(GotTarget),
+    /// A signed AArch64 TLS descriptor; distinct from the unsigned descriptor.
+    AuthTlsDesc(GotTarget),
 }
 
 // Hash ordinary global slots with one word. Derived enum hashing adds a
@@ -67,6 +71,8 @@ impl Hash for GotEntry {
             Self::TlsIndex(target) => (4, target),
             Self::TlsDesc(target) => (6, target),
             Self::DtpOff(target) => (7, target),
+            Self::AuthAddr(target) => (10, target),
+            Self::AuthTlsDesc(target) => (11, target),
             Self::AddrAt(file, site) | Self::DtpOffAt(file, site) | Self::TpOffAt(file, site) => {
                 let kind = if matches!(self, Self::AddrAt(..)) {
                     1u64
@@ -107,8 +113,12 @@ impl GotEntry {
             | GotEntry::TpOffAt(..)
             | GotEntry::NegTpOff(_)
             | GotEntry::DtpOff(_)
-            | GotEntry::DtpOffAt(..) => word,
-            GotEntry::TlsIndex(_) | GotEntry::TlsLdIndex | GotEntry::TlsDesc(_) => word * 2,
+            | GotEntry::DtpOffAt(..)
+            | GotEntry::AuthAddr(_) => word,
+            GotEntry::TlsIndex(_)
+            | GotEntry::TlsLdIndex
+            | GotEntry::TlsDesc(_)
+            | GotEntry::AuthTlsDesc(_) => word * 2,
         }
     }
 }
@@ -198,6 +208,8 @@ impl GotTable {
             | GotEntry::NegTpOff(_)
             | GotEntry::TlsIndex(_)
             | GotEntry::TlsLdIndex
+            | GotEntry::AuthAddr(_)
+            | GotEntry::AuthTlsDesc(_)
             | GotEntry::TlsDesc(_)
             | GotEntry::DtpOff(_)
             | GotEntry::DtpOffAt(..) => None,
@@ -235,6 +247,8 @@ impl GotTable {
             | GotEntry::NegTpOff(_)
             | GotEntry::TlsIndex(_)
             | GotEntry::TlsLdIndex
+            | GotEntry::AuthAddr(_)
+            | GotEntry::AuthTlsDesc(_)
             | GotEntry::TlsDesc(_)
             | GotEntry::DtpOff(_)
             | GotEntry::DtpOffAt(..) => None,
@@ -251,6 +265,8 @@ impl GotTable {
             | GotEntry::NegTpOff(_)
             | GotEntry::TlsIndex(_)
             | GotEntry::TlsLdIndex
+            | GotEntry::AuthAddr(_)
+            | GotEntry::AuthTlsDesc(_)
             | GotEntry::TlsDesc(_) => None,
         }
     }
@@ -270,12 +286,17 @@ impl GotTable {
     }
     pub fn import_slot_count(&self, imports: &[GlobalId]) -> usize {
         if self.addends.is_none() {
-            return self.auth.as_ref().map_or(imports.len(), |auth| {
+            return if self.auth.is_none() {
+                imports.len()
+            } else {
                 imports
                     .iter()
-                    .filter(|&&global| !auth.addresses.contains(&GotTarget::Global(global)))
+                    .filter(|&&global| {
+                        self.offsets
+                            .contains_key(&GotEntry::Addr(GotTarget::Global(global)))
+                    })
                     .count()
-            });
+            };
         }
         let imports: FxHashSet<_> = imports.iter().copied().collect();
         self.entries.iter().filter(|(entry, _)| {
