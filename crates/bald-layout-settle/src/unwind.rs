@@ -11,12 +11,15 @@ pub(super) fn needed(layout: &Layout<'_>) -> bool {
     if layout.synthetic.eh_hdr_sec.is_none() || eh.table == Table::Omit {
         return false;
     }
-    if eh.header_exact || eh.table == Table::Unique || !layout.relocations.deletions.is_empty() {
+    let Some(proof) = &eh.header_proof else {
+        return eh.fde_count != 0;
+    };
+    if proof.exact || eh.table == Table::Unique || !layout.relocations.deletions.is_empty() {
         return true;
     }
     let mut first = None;
     let mut intervals = Vec::new();
-    for span in &eh.header_spans {
+    for span in &proof.spans {
         if span.section == usize::MAX {
             continue;
         }

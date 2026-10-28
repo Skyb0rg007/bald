@@ -178,8 +178,10 @@ pub fn plan<'link>(
     let plan = bald_eh_frame_policy::header_plan(locations)?;
     eh.table = plan.table;
     eh.fde_count = plan.count;
-    eh.header_spans = plan.spans;
-    eh.header_exact = plan.exact;
+    eh.header_proof = Some(Box::new(bald_eh_frame_policy::HeaderProof {
+        spans: plan.spans,
+        exact: plan.exact,
+    }));
     if eh.table == bald_eh_frame_policy::Table::Omit {
         diagnostics.warn(format_args!(
             "error in .eh_frame; no .eh_frame_hdr table will be created"

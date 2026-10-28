@@ -964,7 +964,9 @@ fn finish<'link>(
         jump_sites,
     } = prepared;
     if let Some(stubs) = stubs {
-        shape.eh.header_exact = true;
+        if let Some(proof) = &mut shape.eh.header_proof {
+            proof.exact = true;
+        }
         stubs.patches.apply(inputs.files, &mut bin);
         // Before the islands go in: their positions are island-free.
         let mut groups = stubs.islands.groups();

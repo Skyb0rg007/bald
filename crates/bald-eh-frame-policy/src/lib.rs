@@ -66,6 +66,12 @@ pub struct HeaderPlan {
     pub spans: Vec<Span>,
     pub exact: bool,
 }
+/// Cold layout proof, retained only when an unwind search table is requested.
+#[derive(Clone)]
+pub struct HeaderProof {
+    pub spans: Vec<Span>,
+    pub exact: bool,
+}
 /// Streaming coordinates need no per-FDE storage while each section is monotonic.
 #[derive(Default)]
 pub struct HeaderPlanBuilder {
