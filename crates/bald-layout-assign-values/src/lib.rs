@@ -233,7 +233,12 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
             });
         }
         Ok(match name {
-            b"__ehdr_start" if !self.headerless => self.layout.loaded_header_address().unwrap_or(0),
+            b"__ehdr_start" if !self.headerless => bald_layout_types::loaded_header_address(
+                self.layout.script.script_phdrs.as_deref(),
+                &self.layout.image.segments,
+                self.prep.arch.word_size(),
+            )
+            .unwrap_or(0),
             b"__ehdr_start" | b"__executable_start" | b"__dso_handle" => self.layout.image.base,
             b"__GNU_EH_FRAME_HDR" => self
                 .layout

@@ -63,9 +63,15 @@ fn compute_optional<'link>(
     });
     let layout = compute_layout(diagnostics, cache, inputs, resolution, pre)
         .map_err(bald_error::Error::into_anyhow)?;
-    let Some(id) = candidate
-        .filter(|_| inputs.options.image.headerless || layout.loaded_header_address().is_none())
-    else {
+    let Some(id) = candidate.filter(|_| {
+        inputs.options.image.headerless
+            || bald_layout_types::loaded_header_address(
+                layout.script.script_phdrs.as_deref(),
+                &layout.image.segments,
+                layout.target.arch.word_size(),
+            )
+            .is_none()
+    }) else {
         return Ok(layout);
     };
     drop(layout);

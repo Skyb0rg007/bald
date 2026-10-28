@@ -965,27 +965,22 @@ pub const BUILD_ID_LEN: usize = 20;
 /// `--build-id=sha256`'s descriptor, a real SHA-256 of the output.
 pub const SHA256_BUILD_ID_LEN: usize = 32;
 
-impl Layout<'_> {
-    /// Address of the ELF header when an actual LOAD covers its file bytes.
-    pub fn loaded_header_address(&self) -> Option<u64> {
-        let size = if self.target.arch.word_size() == 8 {
-            64
-        } else {
-            52
-        };
-        if let Some(headers) = &self.script.script_phdrs {
-            headers
-                .iter()
-                .find(|p| {
-                    p.p_type == bald_elf_types::PT_LOAD && p.p_offset == 0 && p.p_filesz >= size
-                })
-                .map(|p| p.p_vaddr)
-        } else {
-            self.image
-                .segments
-                .iter()
-                .find(|p| p.offset == 0 && p.filesz >= size)
-                .map(|p| p.vaddr)
-        }
+/// Address of the ELF header when an actual LOAD covers its file bytes.
+pub fn loaded_header_address(
+    headers: Option<&[Phdr]>,
+    segments: &[Segment],
+    word_size: u64,
+) -> Option<u64> {
+    let size = if word_size == 8 { 64 } else { 52 };
+    if let Some(headers) = headers {
+        headers
+            .iter()
+            .find(|p| p.p_type == bald_elf_types::PT_LOAD && p.p_offset == 0 && p.p_filesz >= size)
+            .map(|p| p.p_vaddr)
+    } else {
+        segments
+            .iter()
+            .find(|p| p.offset == 0 && p.filesz >= size)
+            .map(|p| p.vaddr)
     }
 }
