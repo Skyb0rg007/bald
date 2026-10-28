@@ -681,7 +681,6 @@ pub fn resolve_finish<'link>(
         defsyms,
         defsym_aliases,
         undefined: undefined_names,
-        wrap,
         no_undefined,
         unresolved,
         undef_action,
