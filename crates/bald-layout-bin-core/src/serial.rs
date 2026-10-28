@@ -34,7 +34,8 @@ pub(super) fn bin<'link, const COMMON: bool>(
         files
             .iter()
             .filter_map(|obj| obj.section_features.stack_note())
-            .reduce(|a, b| a || b)
+            .any(|exec| exec)
+            .then_some(true)
             .or(execstack)
     } else {
         execstack

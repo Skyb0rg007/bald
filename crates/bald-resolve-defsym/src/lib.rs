@@ -40,10 +40,10 @@ type LinkerAliases<'link> = Vec<(&'link [u8], &'link [u8])>;
 /// the target name. Merely retrying undefined targets captures the old input
 /// definition and its visibility. The iterative walk is linear for chains and
 /// does not consume the call stack. Seeded cycles retain assignment order;
-/// the resolver below still diagnoses cycles without a defining seed.
-fn alias_order(aliases: &[(String, String)]) -> Vec<usize> {
+/// GNU diagnoses an earlier forward use of an otherwise unseeded cycle.
+fn alias_order(aliases: &[(String, String)]) -> (Vec<usize>, Vec<bool>) {
     if aliases.len() < 2 {
-        return (0..aliases.len()).collect();
+        return ((0..aliases.len()).collect(), vec![false; aliases.len()]);
     }
     // Repeated assignments use the script evaluator before resolution, so
     // each alias has exactly one assignment on this direct route.
@@ -52,8 +52,13 @@ fn alias_order(aliases: &[(String, String)]) -> Vec<usize> {
         .enumerate()
         .map(|(index, (name, _))| (name.as_str(), index))
         .collect();
+    let mut first_use = FxHashMap::default();
+    for (index, (_, target)) in aliases.iter().enumerate() {
+        first_use.entry(target.as_str()).or_insert(index);
+    }
+    let mut gnu_zeroable = vec![false; aliases.len()];
     let mut state = vec![0u8; aliases.len()];
-    let mut path = Vec::new();
+    let mut path: Vec<usize> = Vec::new();
     let mut order = Vec::with_capacity(aliases.len());
     for start in 0..aliases.len() {
         let mut next = Some(start);
@@ -64,7 +69,14 @@ fn alias_order(aliases: &[(String, String)]) -> Vec<usize> {
                     let at = path.iter().position(|&item| item == index).unwrap();
                     let cycle = &mut path[at..];
                     cycle.sort_unstable();
+                    // GNU can seed a cycle with zero only before a forward user
+                    // outside that cycle has required its still-undefined value.
+                    let zeroable = cycle.len() > 1
+                        && cycle
+                            .iter()
+                            .all(|&item| first_use[aliases[item].0.as_str()] >= cycle[0]);
                     for &item in cycle.iter() {
+                        gnu_zeroable[item] = zeroable;
                         state[item] = 2;
                         order.push(item);
                     }
@@ -82,7 +94,7 @@ fn alias_order(aliases: &[(String, String)]) -> Vec<usize> {
             order.push(index);
         }
     }
-    order
+    (order, gnu_zeroable)
 }
 
 /// Resolve --defsym alias chains to a fixed point after all direct values are
@@ -113,7 +125,7 @@ pub fn resolve_defsym_aliases<'link>(
             let name = arena.aligned_copy(alias.as_bytes());
             intern_extra(shards, globals, name_hash_keys, name);
         }
-        let mut pending = alias_order(aliases);
+        let (mut pending, gnu_zeroable) = alias_order(aliases);
         while !pending.is_empty() {
             let previous_len = pending.len();
             let mut unresolved = Vec::new();
@@ -135,7 +147,7 @@ pub fn resolve_defsym_aliases<'link>(
                     if source == bald_resolve_types::DynamicSource::UNRESOLVED))
                 {
                     if aliases.iter().any(|(assigned, _)| assigned == target)
-                        && (!inherit_visibility || alias != target)
+                        && (!inherit_visibility || gnu_zeroable[index])
                     {
                         definition = Definition::Absolute {
                             value: 0,

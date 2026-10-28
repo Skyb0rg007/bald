@@ -194,7 +194,8 @@ pub fn check_shlib_undefined<'link>(
                     }
             ) || (lld && g.strong_reference().is_none())
                 || (!gc_sections
-                    && matches!(g.strong_reference(), Some(resolve::StrongReference::Forced)))
+                    && (matches!(g.strong_reference(), Some(resolve::StrongReference::Forced))
+                        || (!lld && g.strong_reference().is_some())))
         }) || providers.iter().any(|d| d.defs.contains_key(name))
             || (lld
                 && resolution
