@@ -218,6 +218,36 @@ impl SectionRelocations<'_> {
     }
 }
 
+// Probe each input table once, outside the chunk/render writer. Typed slice
+// reductions let the ordinary all-false case vectorize without decoding rows.
+#[inline(never)]
+fn has_extensions(files: &[FileRef<'_>], placements: &[&mut [Placement]]) -> bool {
+    let extended = |kind: u32| {
+        matches!(
+            kind,
+            bald_elf_types::R_X86_64_GOTPCREL | bald_elf_types::R_X86_64_PC16
+        )
+    };
+    placements.iter().enumerate().any(|(file, placements)| {
+        placements.iter().enumerate().any(|(section, placement)| {
+            if placement.out_sec != bald_layout_placement::EH_FRAME_SEC {
+                return false;
+            }
+            let Ok(relas) = files[file].relas_for(section) else {
+                return true;
+            };
+            match *relas {
+                Relocations::Full(rows) => rows
+                    .iter()
+                    .fold(false, |found, row| found | extended(row.rtype())),
+                Relocations::Compact(rows) => rows
+                    .iter()
+                    .fold(false, |found, row| found | extended(row.decode().rtype())),
+            }
+        })
+    })
+}
+
 /// Copy and relocate one ascending run of records. `run` begins at output
 /// `.eh_frame` offset `base` and contains every byte of those records.
 /// `BE`: the target is big-endian, and so is every field written here.
@@ -636,34 +666,7 @@ pub fn write_eh_frame<'link>(
     } else {
         runs.push((frags, 0, eh_out));
     }
-    let extended = layout.arch == Arch::X86_64
-        && layout
-            .placements
-            .iter()
-            .enumerate()
-            .any(|(file, placements)| {
-                placements.iter().enumerate().any(|(section, placement)| {
-                    if placement.out_sec != bald_layout_placement::EH_FRAME_SEC {
-                        return false;
-                    }
-                    let Ok(relas) = files[file].relas_for(section) else {
-                        return true;
-                    };
-                    (0..relas.len()).step_by(256).any(|first| {
-                        relas
-                            .slice(first..(first + 256).min(relas.len()))
-                            .iter()
-                            .fold(false, |found, rela| {
-                                found
-                                    | matches!(
-                                        rela.rtype(),
-                                        bald_elf_types::R_X86_64_GOTPCREL
-                                            | bald_elf_types::R_X86_64_PC16
-                                    )
-                            })
-                    })
-                })
-            });
+    let extended = layout.arch == Arch::X86_64 && has_extensions(files, layout.placements);
     let context = FragContext {
         files,
         layout: &layout,

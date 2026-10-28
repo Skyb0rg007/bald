@@ -19,17 +19,20 @@ pub fn scan(
 ) -> Result<()> {
     let relas = cx.obj.relas_for(shndx)?;
     let mut dead = None;
-    let first_global = (cx.obj.first_global as u64) << 32;
+    let first_global = cx.obj.first_global as u32;
     for first in (0..relas.len()).step_by(16) {
         let end = (first + 16).min(relas.len());
-        let largest = relas.slice(first..end).iter().fold(0, |largest, rela| {
-            largest.max(if rela.rtype() == R_X86_64_GOTPCREL {
-                u64::MAX
-            } else {
-                rela.r_info
-            })
-        });
-        if largest < first_global {
+        let (largest, got) =
+            relas
+                .slice(first..end)
+                .iter()
+                .fold((0u32, false), |(largest, got), rela| {
+                    (
+                        largest.max(rela.sym()),
+                        got | (rela.rtype() == R_X86_64_GOTPCREL),
+                    )
+                });
+        if largest < first_global && !got {
             continue;
         }
         for index in first..end {
@@ -72,7 +75,7 @@ pub fn scan(
                     rela: &rela,
                     alloc: true,
                 });
-            } else if rela.r_info >= first_global {
+            } else if rela.sym() >= first_global {
                 let field = match rela.rtype() {
                     R_X86_64_64 | R_X86_64_32 | R_X86_64_32S | R_X86_64_16 => EhField::Absolute,
                     R_X86_64_PC16 | R_X86_64_PC32 | R_X86_64_PLT32 | R_X86_64_PC64 => {
