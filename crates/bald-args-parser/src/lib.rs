@@ -32,6 +32,7 @@ pub fn parse_options<'arg, I: Iterator<Item = &'arg str> + Clone>(
     state.macho.ld64_syntax = driver == Driver::Macho;
     state.pe.lld_link = driver == Driver::Coff;
     let mut empty_input = false;
+    let mut mingw_build_id = pe_lld::BuildId::default();
     while let Some(arg) = argv.next() {
         if state.input.native_argv.active() && bald_args_native::handle(&mut state, arg)? {
             continue;
@@ -99,7 +100,7 @@ pub fn parse_options<'arg, I: Iterator<Item = &'arg str> + Clone>(
             canonical_option(arg, lld)
         };
         let arg = canonical.as_deref().unwrap_or(arg);
-        if pe_gnu && lld && pe_lld::handle(arg, original_arg)? {
+        if pe_gnu && lld && pe_lld::handle(arg, original_arg, &mut mingw_build_id)? {
             continue;
         }
         if let Some((name, _)) = bald_args_spelling::targets::option(arg) {
@@ -271,6 +272,14 @@ pub fn parse_options<'arg, I: Iterator<Item = &'arg str> + Clone>(
         "-shared and -pie may not be used together"
     );
     slash::finish(&mut state, pe_flags)?;
+    if pe_gnu && lld {
+        // The MinGW driver adds -build-id by default, including with a
+        // PDB; stripping suppresses only that default, not an explicit ID.
+        state.pe.build_id = mingw_build_id.finish(
+            !state.common.strip_all && !state.common.strip_debug || state.pe.pdb.is_some(),
+            diagnostics,
+        );
+    }
     if driver == Driver::Coff && state.common.fatal_warnings && diagnostics.warnings() != 0 {
         bail!("warnings being treated as errors");
     }

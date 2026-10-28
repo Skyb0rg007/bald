@@ -1,5 +1,7 @@
 //! LLD's defined-symbol wrapping creates the wrapper reference before binding.
-use bald_resolve_types::{Definition, Global, Shard, StrongReference, intern_extra, lookup_gidx};
+use bald_resolve_types::{
+    Definition, Global, RANK_WEAK, Shard, StrongReference, intern_extra, lookup_gidx,
+};
 pub fn intern<'link>(
     storage: &'link bald_input_storage::LinkStorage,
     keys: &bald_input_name::NameHashKeys,
@@ -25,9 +27,19 @@ pub fn intern<'link>(
                 | Definition::Absolute { .. }
                 | Definition::DiscardedCommon { .. } => global.strong_reference(),
             };
+            // LLD transfers the resolved original binding, even when a strong
+            // reference selected a weak definition. Direct wrapper demands stay.
+            let reference = if global.rank == RANK_WEAK {
+                None
+            } else {
+                reference
+            };
             let name = arena.aligned_copy(format!("__wrap_{name}").as_bytes());
             let wrapper = intern_extra(shards, globals, keys, name);
             globals[wrapper.index()].strong_ref = globals[wrapper.index()].strong_ref.or(reference);
         }
     });
 }
+
+#[cfg(test)]
+mod tests;

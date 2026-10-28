@@ -10,8 +10,8 @@ use bald_elf_replace_plan::{Areas, Old, Plan, Slot};
 use bald_elf_replace_reloc::{Context, Dynamic};
 use bald_elf_replace_state::{Area, Name, State};
 use bald_elf_types::{
-    R_X86_64_64, R_X86_64_GLOB_DAT, R_X86_64_RELATIVE, SHF_ALLOC, SHF_EXECINSTR, SHF_WRITE,
-    SHT_NOBITS,
+    R_X86_64_64, R_X86_64_GLOB_DAT, R_X86_64_RELATIVE, SHF_ALLOC, SHF_EXECINSTR, SHF_TLS,
+    SHF_WRITE, SHT_NOBITS,
 };
 
 pub struct Applied {
@@ -70,6 +70,7 @@ pub fn apply(
     let context = Context {
         pie: options.pie,
         relax: options.relax,
+        tls_end: image.tls.map(|tls| tls.end),
     };
     let mut spans = [
         Span::new(state.code, areas.code.next, 0xcc),
@@ -118,6 +119,11 @@ pub fn apply(
             if section.flags & SHF_ALLOC == 0 {
                 continue;
             }
+            // Thread-local zero-filled data is in no file: each thread's
+            // block starts zeroed past the template.
+            if section.kind == SHT_NOBITS && section.flags & SHF_TLS != 0 {
+                continue;
+            }
             // Zero-filled data is zero where it goes: an image's own or a
             // patch segment's space no patch used before.
             if section.kind == SHT_NOBITS {
@@ -145,7 +151,7 @@ pub fn apply(
                 .ok_or("a section is malformed")?
                 .to_vec();
             let executable = section.flags & SHF_EXECINSTR != 0;
-            for rela in object.relocations_of(i) {
+            for rela in object.applied_relocations_of(i) {
                 let target = laid
                     .targets
                     .get(rela.sym as usize)

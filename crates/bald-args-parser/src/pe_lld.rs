@@ -1,7 +1,43 @@
 //! MinGW ld.lld has its own option table, separate from GNU PE and ELF.
 use anyhow::{Result, bail};
 
-pub fn handle(arg: &str, original: &str) -> Result<bool> {
+#[derive(Default)]
+pub enum BuildId {
+    #[default]
+    Implicit,
+    Enabled,
+    Disabled,
+    Style(String),
+}
+impl BuildId {
+    pub fn finish(self, default: bool, diagnostics: &bald_args_diagnostics::Diagnostics) -> bool {
+        match self {
+            Self::Implicit => default,
+            Self::Enabled => true,
+            Self::Disabled => false,
+            Self::Style(style) => {
+                diagnostics.warn(format_args!(
+                    "unsupported build id hashing: {style}, using default hashing."
+                ));
+                true
+            }
+        }
+    }
+}
+
+pub fn handle(arg: &str, original: &str, build_id: &mut BuildId) -> Result<bool> {
+    if arg == "--build-id" {
+        *build_id = BuildId::Enabled;
+        return Ok(true);
+    }
+    if let Some(style) = arg.strip_prefix("--build-id=") {
+        *build_id = if style == "none" {
+            BuildId::Disabled
+        } else {
+            BuildId::Style(style.to_owned())
+        };
+        return Ok(true);
+    }
     let name = arg.split('=').next().unwrap_or(arg);
     let original_name = original.split('=').next().unwrap_or(original);
     if matches!(

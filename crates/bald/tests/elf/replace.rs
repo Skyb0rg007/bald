@@ -757,3 +757,123 @@ fn a_member_still_demanded_stays_selected() {
     let (_, log) = link(&t, &inputs, false);
     assert_runs_like_fresh(&t, &inputs, &log, "replace");
 }
+
+/// An edit to code using thread-local variables, in each access model: the
+/// variables stay where the full link put them, and each access becomes
+/// local-exec, as a full link relaxes it. A thread of its own sees fresh
+/// values. A new variable would change the template, so links in full.
+#[test]
+fn thread_local_accesses_are_re_placed() {
+    if !elf_x86_64_host() {
+        return;
+    }
+    let main = r#"
+#include <pthread.h>
+#include <stdio.h>
+int value(int x);
+const char *greet(void);
+static void *run(void *arg) { return (void *)(long)value((int)(long)arg); }
+int main(int argc, char **argv) {
+    pthread_t thread;
+    void *other;
+    int here = value(argc);
+    pthread_create(&thread, 0, run, (void *)5L);
+    pthread_join(thread, &other);
+    printf("%s %d %d %d\n", greet(), here, (int)(long)other, value(argc));
+    return 0;
+}
+"#;
+    let lib = |body: &str, extra: &str| {
+        format!(
+            "__thread int counter = 3;\n__thread int zeroed;\n{extra}\
+             int helped(int);\nint value(int x) {{ {body} }}\n\
+             const char *greet(void) {{ return \"hi\"; }}\n"
+        )
+    };
+    for model in [
+        "global-dynamic",
+        "local-dynamic",
+        "initial-exec",
+        "local-exec",
+    ] {
+        let mut t = TestDir::new();
+        let flag = format!("-ftls-model={model}");
+        let flags: Vec<&str> = FLAGS.iter().copied().chain(["-fPIC", &flag]).collect();
+        let main = t.obj("main.c", main, &flags);
+        let helper = t.obj(
+            "helper.c",
+            "extern __thread int counter;\nint helped(int x) { return counter + x; }\n",
+            &flags,
+        );
+        t.obj(
+            "lib.c",
+            &lib(
+                "counter += x; zeroed += 2; return helped(counter) * 10 + zeroed;",
+                "",
+            ),
+            &flags,
+        );
+        let inputs = [main, t.path("lib.o"), helper];
+        let mut command = driver(&t, "cc");
+        command
+            .args(LINK)
+            .arg("-pthread")
+            .arg("-o")
+            .arg(t.path("out"))
+            .args(&inputs);
+        command.env("BALD_CACHE", t.path("cache"));
+        let out = command.output().unwrap();
+        assert_success(&out);
+        assert_eq!(route(&String::from_utf8_lossy(&out.stderr)), "full");
+        let relink = |t: &TestDir| {
+            let mut command = driver(t, "cc");
+            command
+                .args(LINK)
+                .arg("-pthread")
+                .arg("-o")
+                .arg(t.path("out"))
+                .args(&inputs);
+            command.env("BALD_CACHE", t.path("cache"));
+            let out = command.output().unwrap();
+            assert_success(&out);
+            let mut fresh = driver(t, "cc");
+            fresh
+                .args(LINK)
+                .arg("-pthread")
+                .arg("-o")
+                .arg(t.path("fresh"))
+                .args(&inputs);
+            fresh.env("BALD_CACHE", "0");
+            assert_success(&fresh.output().unwrap());
+            for args in [&[][..], &["a", "b"]] {
+                assert_eq!(
+                    stdout(&t.path("out"), args),
+                    stdout(&t.path("fresh"), args),
+                    "{model}"
+                );
+            }
+            String::from_utf8_lossy(&out.stderr).into_owned()
+        };
+        t.obj(
+            "lib.c",
+            &lib(
+                "static int calls = 1; calls += x; counter += x * 2; zeroed += 3; \
+                 return helped(counter + calls) * 100 + zeroed;",
+                "",
+            ),
+            &flags,
+        );
+        let log = relink(&t);
+        assert_eq!(route(&log), "replace", "{model}: {log}");
+        t.obj(
+            "lib.c",
+            &lib(
+                "extra += x; counter += x; return helped(counter) + extra;",
+                "__thread int extra = 9;\n",
+            ),
+            &flags,
+        );
+        let log = relink(&t);
+        assert_eq!(route(&log), "full", "{model}: {log}");
+    }
+}

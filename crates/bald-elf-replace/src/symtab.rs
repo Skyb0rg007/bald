@@ -7,7 +7,7 @@ use bald_elf_replace_image::Image;
 use bald_elf_replace_object::Object;
 use bald_elf_replace_plan::{Old, Plan, replaced};
 use bald_elf_replace_state::State;
-use bald_elf_types::{STB_LOCAL, STT_FILE, STT_SECTION};
+use bald_elf_types::{STB_LOCAL, STT_FILE, STT_SECTION, STT_TLS};
 
 pub fn rewrite(
     image: &Image<'_>,
@@ -43,7 +43,8 @@ pub fn rewrite(
             continue;
         }
         let mut kept = *symbol;
-        if kept.in_section() {
+        // A thread-local symbol's value is an offset in the template.
+        if kept.in_section() && kept.kind() != STT_TLS {
             kept.shndx = section_of(kept.value);
         }
         if i < first_global {
@@ -55,7 +56,9 @@ pub fn rewrite(
     for (k, (object, _)) in objects.iter().enumerate() {
         let laid = &plan.objects[k];
         for (i, symbol) in object.symbols.iter().enumerate().skip(1) {
-            if !symbol.in_section() || matches!(symbol.kind(), STT_FILE | STT_SECTION) {
+            // A changed object's thread-locals stay where they were, and so
+            // do their entries.
+            if !symbol.in_section() || matches!(symbol.kind(), STT_FILE | STT_SECTION | STT_TLS) {
                 continue;
             }
             let name = object.symbol_name(i);

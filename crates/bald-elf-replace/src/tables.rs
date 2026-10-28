@@ -95,6 +95,7 @@ pub fn rewrite(
     let context = Context {
         pie: image.pie,
         relax: false,
+        tls_end: None,
     };
     for laid in &plan.objects {
         let Some(selected) = &laid.eh else {

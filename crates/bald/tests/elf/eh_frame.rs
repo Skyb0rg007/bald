@@ -570,3 +570,76 @@ fn a_note_section_of_its_own_name_preserves_the_script_input_order() {
         b"\x04\0\0\0\x14\0\0\0\x03\0\0\0GNU\0"
     );
 }
+
+/// clang types `.eh_frame` `SHT_X86_64_UNWIND`; gcc's startup files type it
+/// `SHT_PROGBITS`. Both are one output section.
+#[test]
+fn clang_unwind_sections_join_gcc_ones() {
+    if !x86_64_host() {
+        return;
+    }
+    let t = TestDir::new();
+    let source = t.path("a.c");
+    std::fs::write(&source, "int main(void) { return 7; }\n").unwrap();
+    let object = t.path("a.o");
+    let mut clang = Command::new("clang");
+    clang.args(["-c", "-fasynchronous-unwind-tables", "-o"]);
+    if clang.arg(&object).arg(&source).output().is_err() {
+        return;
+    }
+    assert!(readelf_stdout(&["-SW"], &object).contains("X86_64_UNWIND"));
+    let mut link = driver(&t, "cc");
+    let out = link
+        .arg("-o")
+        .arg(t.path("out"))
+        .arg(&object)
+        .output()
+        .unwrap();
+    assert_success(&out);
+    assert_eq!(run(&t.path("out")).status.code(), Some(7));
+}
+
+/// A CIE names its personality routine through a `DW.ref.*` pointer in a
+/// section nothing else names: `--gc-sections` keeps it, or the first throw
+/// jumps to a dead address.
+#[test]
+fn personality_pointers_survive_section_collection() {
+    if !x86_64_host() {
+        return;
+    }
+    let t = TestDir::new();
+    let source = t.path("e.cc");
+    std::fs::write(
+        &source,
+        "struct D { ~D(); };\nD::~D() { __builtin_printf(\"dropped\\n\"); }\n\
+         int f(int x) { D d; if (x > 1) throw x; return x; }\n\
+         int main(int c, char **) { try { return f(c); } catch (int e) { \
+         __builtin_printf(\"caught %d\\n\", e); return 0; } }\n",
+    )
+    .unwrap();
+    let object = t.path("e.o");
+    output_ok(
+        Command::new("c++")
+            .args([
+                "-O1",
+                "-fPIE",
+                "-ffunction-sections",
+                "-fdata-sections",
+                "-c",
+                "-o",
+            ])
+            .arg(&object)
+            .arg(&source),
+        "compile C++",
+    );
+    let mut link = driver(&t, "c++");
+    let out = link
+        .args(["-pie", "-Wl,--gc-sections", "-o"])
+        .arg(t.path("out"))
+        .arg(&object)
+        .output()
+        .unwrap();
+    assert_success(&out);
+    let ran = Command::new(t.path("out")).arg("x").output().unwrap();
+    assert_eq!(String::from_utf8_lossy(&ran.stdout), "dropped\ncaught 2\n");
+}

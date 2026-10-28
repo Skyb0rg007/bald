@@ -483,7 +483,8 @@ def summarize(log):
         print(f"{len(relinks)} relinks {routes}: median {ratios[len(ratios) // 2]:.2f} of cold, "
               f"total {cached / 1e3:.1f} s against {cold / 1e3:.1f} s cold ({cached / cold:.2f}), "
               f"{sum(x > 1 for x in ratios)} slower than cold, "
-              f"behaviour {'the same' if all(r.get('smoke_same', True) for r in relinks) else 'DIFFERENT'}")
+              f"behaviour {'the same' if all(r.get('smoke_same', True) for r in relinks) else 'DIFFERENT'}"
+              + (", outputs CRASHED" if any(r.get('smoke_crashed') for r in relinks) else ""))
 
 
 if __name__ == "__main__":

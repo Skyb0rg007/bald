@@ -5,6 +5,8 @@
 //! An lld option the plugin has no counterpart for stays an error.
 
 pub mod cache_policy;
+#[cfg(unix)]
+pub mod plugin;
 
 use anyhow::{Result, bail};
 
@@ -88,6 +90,7 @@ pairs!(
     flags,
     [
         ("--disable-verify", "disable-verify"),
+        ("--lto-basic-block-address-map", "-basic-block-address-map"),
         ("--lto-emit-asm", "emit-asm"),
         ("--lto-emit-llvm", "emit-llvm"),
         ("--lto-cs-profile-generate", "cs-profile-generate"),
@@ -367,6 +370,10 @@ mod tests {
 
     #[test]
     fn lld_options_become_plugin_options() {
+        assert_eq!(
+            map(&["--lto-basic-block-address-map"]).unwrap().unwrap(),
+            ["-basic-block-address-map"]
+        );
         assert_eq!(map(&["--thinlto-jobs=4"]).unwrap().unwrap(), ["jobs=4"]);
         // LLVMgold's own name; LLVM has no `-disable-llvm-verifier` option.
         assert_eq!(

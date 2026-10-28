@@ -141,7 +141,6 @@ pub fn load<'link>(
     // `-l<name>` searched as `<name>.lib` / `lib<name>.a` in the -L dirs.
     let mut paths: Vec<std::path::PathBuf> = Vec::new();
     let mut modes = Vec::new();
-    let mut resource_paths = Vec::new();
     let mut module_definition: Option<ModuleDefinition> = None;
     for input in inputs {
         match &input.kind {
@@ -202,11 +201,6 @@ pub fn load<'link>(
                         data,
                         !pe_args.lld_link && !request.ld_lld,
                     )?);
-                } else if path
-                    .extension()
-                    .is_some_and(|ext| ext.eq_ignore_ascii_case("res"))
-                {
-                    resource_paths.push(path);
                 } else {
                     paths.push(path);
                     modes.push(InputMode {
@@ -316,7 +310,6 @@ pub fn load<'link>(
             .iter()
             .chain(&pe_args.stub)
             .chain(&pe_args.section_layout)
-            .chain(&resource_paths)
         {
             mmap_input(input_context, path)?;
         }
@@ -347,11 +340,14 @@ pub fn load<'link>(
     let mut dlls = Vec::new();
     let mut type_server_inputs = Vec::new();
     let mut dll_cdecl = rustc_hash::FxHashSet::default();
+    let mut resource_paths = Vec::new();
     for ((path, data), mode) in paths.into_iter().zip(datas).zip(modes) {
         if pe_args.lld_link && data.starts_with(b"Microsoft C/C++ MSF 7.00") {
             let server = bald_pdb_type_server::type_server::Server::read(data)?;
             type_server_inputs.push((server.guid, path));
         } else if coff::is_resource(data) {
+            // CMake/windres also names COFF objects `.res`; only resource
+            // stream magic selects conversion, after the shared input read.
             resource_paths.push(path);
         } else if (!pe_args.lld_link || pe_args.lld_mingw) && bald_pe_dll_import::is_dll(data) {
             // GNU ld imports from a DLL after loading every other input, so

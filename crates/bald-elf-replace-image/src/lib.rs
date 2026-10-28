@@ -18,6 +18,17 @@ pub struct Image<'a> {
     pub pie: bool,
     pub ibt: bool,
     pub dynamic: Option<Dynamic>,
+    pub tls: Option<Tls>,
+}
+
+/// The thread-local template: where it starts, where its initialized part
+/// ends, and the thread pointer, past its aligned end (x86-64's variant II).
+/// A thread-local symbol's value is an offset from `start`.
+#[derive(Clone, Copy, Debug)]
+pub struct Tls {
+    pub start: u64,
+    pub initialized: u64,
+    pub end: u64,
 }
 
 /// `.dynamic`: its entries, and where each lives in the file.
@@ -99,8 +110,16 @@ impl<'a> Image<'a> {
                     .iter()
                     .any(|&(kind, value)| kind == 0xc0000002 && value & 1 != 0)
             });
+        let tls = (elf.segments.iter())
+            .find(|s| s.kind == bald_elf_types::PT_TLS)
+            .map(|s| Tls {
+                start: s.vaddr,
+                initialized: s.vaddr + s.filesz,
+                end: s.vaddr + s.memsz.next_multiple_of(s.align.max(1)),
+            });
         Ok(Self {
             elf,
+            tls,
             ibt,
             symtab,
             dynsym,
@@ -139,6 +158,7 @@ impl<'a> Image<'a> {
                 continue;
             };
             if names.contains(name) {
+                let symbol = self.addressed(symbol);
                 found
                     .entry(name.to_vec())
                     .and_modify(|seen| *seen = None)
@@ -146,6 +166,43 @@ impl<'a> Image<'a> {
             }
         }
         found
+    }
+
+    /// `symbol` with a thread-local one's value its address.
+    pub fn addressed(&self, mut symbol: Symbol) -> Symbol {
+        if symbol.kind() == bald_elf_types::STT_TLS
+            && let Some(tls) = self.tls
+        {
+            symbol.value = tls.start.wrapping_add(symbol.value);
+        }
+        symbol
+    }
+
+    /// The address of each of `names` that names one thread-local symbol of
+    /// `.symtab`, local or global.
+    pub fn thread_locals(&self, names: &FxHashSet<&[u8]>) -> FxHashMap<Vec<u8>, u64> {
+        let (Some(table), Some(tls)) = (self.symtab, self.tls) else {
+            return FxHashMap::default();
+        };
+        let symbols = self.elf.symbols(table).unwrap_or_default();
+        let strings = (self.elf.sections.get(table))
+            .and_then(|s| self.elf.bytes(usize::try_from(s.link).ok()?))
+            .unwrap_or_default();
+        let mut found: FxHashMap<Vec<u8>, Option<u64>> = FxHashMap::default();
+        for symbol in symbols
+            .iter()
+            .filter(|s| s.kind() == bald_elf_types::STT_TLS)
+        {
+            if let Some(name) = string(strings, symbol.name).filter(|n| names.contains(n)) {
+                found
+                    .entry(name.to_vec())
+                    .and_modify(|seen| *seen = None)
+                    .or_insert(Some(tls.start.wrapping_add(symbol.value)));
+            }
+        }
+        (found.into_iter())
+            .filter_map(|(name, at)| Some((name, at?)))
+            .collect()
     }
 
     /// The names `.dynsym` imports.

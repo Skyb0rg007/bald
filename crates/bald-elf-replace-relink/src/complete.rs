@@ -22,6 +22,15 @@ fn lossy(name: &[u8]) -> String {
     String::from_utf8_lossy(name).into_owned()
 }
 
+/// Whether symbol `index` of `object` is `__tls_get_addr`, and only calls
+/// a local-exec access drops use it.
+fn tls_runtime(object: &Object<'_>, index: usize) -> bool {
+    object.symbol_name(index) == b"__tls_get_addr"
+        && !(0..object.elf.sections.len()).any(|section| {
+            (object.applied_relocations_of(section).iter()).any(|r| r.sym as usize == index)
+        })
+}
+
 /// Names that go, and names needed with whether only weakly.
 type Missing = (Vec<Vec<u8>>, Vec<(Vec<u8>, bool)>);
 
@@ -39,7 +48,10 @@ fn missing(image: &Image<'_>, changed: &[Changed<'_>]) -> Missing {
             let name = c.object.symbol_name(i);
             if symbol.in_section() {
                 defined.insert(name);
-            } else if symbol.shndx == u32::from(SHN_UNDEF) && !name.is_empty() {
+            } else if symbol.shndx == u32::from(SHN_UNDEF)
+                && !name.is_empty()
+                && !tls_runtime(&c.object, i)
+            {
                 undefined.push((name, symbol.binding() == STB_WEAK));
             }
         }
@@ -128,7 +140,7 @@ fn reached<'a>(changed: &'a [Changed<'_>], wanted: &FxHashSet<&[u8]>, memo: &mut
             if !roots.is_empty() {
                 let live = object.live(roots.clone(), &present);
                 for section in (0..live.len()).filter(|&i| live[i]) {
-                    for rela in object.relocations_of(section) {
+                    for rela in object.applied_relocations_of(section) {
                         let index = rela.sym as usize;
                         let Some(symbol) = object.symbols.get(index) else {
                             continue;
@@ -281,7 +293,10 @@ fn transitions<'s>(
                 if symbol.visibility() == 0 {
                     visible.insert(name.to_vec());
                 }
-            } else if symbol.shndx == u32::from(SHN_UNDEF) && !name.is_empty() {
+            } else if symbol.shndx == u32::from(SHN_UNDEF)
+                && !name.is_empty()
+                && !tls_runtime(&c.object, i)
+            {
                 undefined.insert(name.to_vec());
             }
         }
