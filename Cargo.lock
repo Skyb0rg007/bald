@@ -3998,7 +3998,6 @@ dependencies = [
  "bald-input-types",
  "bald-layout-assign-state",
  "bald-layout-assign-symbols",
- "bald-layout-assign-values",
  "bald-layout-placement",
  "bald-parallel-write",
  "bald-rayon",
