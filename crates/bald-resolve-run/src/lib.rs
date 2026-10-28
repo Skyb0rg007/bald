@@ -1,7 +1,6 @@
 //! Parallel final ELF symbol resolution.
 use anyhow::{Context, Result, bail};
 use bald_args_elf::{UndefAction, Unresolved};
-use bald_elf_types::STT_TLS;
 use bald_input_storage::LinkStorage;
 use bald_input_types::{FileId, FileRef, GlobalId};
 use bald_parallel_write::UninitVec;
@@ -14,7 +13,6 @@ use bald_resolve_types::{
 };
 use bald_script_gc_roots::ScriptReads;
 use rayon::prelude::*;
-use rustc_hash::FxHashSet;
 /// Inputs consumed by the merge-and-classify tail of symbol resolution.
 #[derive(Clone, Copy)]
 pub struct ResolveInputs<'a, 'link> {

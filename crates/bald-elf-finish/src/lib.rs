@@ -676,7 +676,6 @@ pub fn finish_link_expanded<'link>(
         args,
     )?;
     timer.phase("layout");
-    // After the objects' reports, which the property merge in layout gives.
     if arch.is_aarch64() {
         bald_gnu_properties::report_dynamic(
             diagnostics,
@@ -741,7 +740,6 @@ pub fn finish_link_expanded<'link>(
                     check_undefined: args.elf.checks_shlib_undefined(),
                     dynamic_linker: opts.dynamic.interp,
                     gc_sections: args.elf.layout.gc_sections,
-                    // Both drivers retain output under --noinhibit-exec.
                     warn: match args.elf.linking.undef_action {
                         bald_args_elf::UndefAction::Warn => true,
                         bald_args_elf::UndefAction::ReportOnly => true,
