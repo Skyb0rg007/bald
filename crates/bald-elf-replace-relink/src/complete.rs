@@ -5,7 +5,7 @@
 
 use bald_elf_replace::Changed;
 use bald_elf_replace_image::Image;
-use bald_elf_replace_inputs::Shelf;
+use bald_elf_replace_inputs::{Shelf, Tables};
 use bald_elf_replace_object::Object;
 use bald_elf_replace_old::{from_cache, from_state, stable};
 use bald_elf_replace_plan::Old;
@@ -141,10 +141,10 @@ pub fn complete<'a>(
     mut changed: Vec<Changed<'a>>,
     shelf: &'a Shelf<'_, '_>,
 ) -> Result<(Vec<Changed<'a>>, FxHashSet<Vec<u8>>), String> {
-    shelf.archive_transitions(&changed)?;
-    transitions(image, &changed, shelf)?;
-    // The unchanged objects' symbols, read when a name first needs them.
-    let mut tables = None;
+    // The unchanged objects' symbols, read once, when first needed.
+    let tables = std::cell::OnceCell::new();
+    shelf.archive_transitions(&changed, &tables)?;
+    transitions(image, &changed, shelf, &tables)?;
     let mut unused = FxHashSet::default();
     let mut asked: FxHashSet<Vec<u8>> = FxHashSet::default();
     loop {
@@ -165,7 +165,7 @@ pub fn complete<'a>(
         let skip: FxHashSet<usize> = (changed.iter())
             .map(|c| c.object.elf.data.as_ptr() as usize)
             .collect();
-        let tables = tables.get_or_insert_with(|| shelf.tables());
+        let tables = tables.get_or_init(|| shelf.tables());
         let (seen, held) = shelf.scan(tables, &fresh, &skip);
         let mut pulled: Vec<usize> = Vec::new();
         for name in dropped.iter().filter(|name| fresh.contains(*name)) {
@@ -240,10 +240,11 @@ pub fn complete<'a>(
 }
 
 /// Changes to bindings outside the rewritten objects require a full link.
-fn transitions(
+fn transitions<'s>(
     image: &Image<'_>,
     changed: &[Changed<'_>],
-    shelf: &Shelf<'_, '_>,
+    shelf: &'s Shelf<'_, '_>,
+    tables: &std::cell::OnceCell<Tables<'s>>,
 ) -> Result<(), String> {
     let mut new = FxHashSet::default();
     let mut visible = FxHashSet::default();
@@ -296,12 +297,12 @@ fn transitions(
     }
     let queried: FxHashSet<Vec<u8>> = bounds.keys().cloned().collect();
     if !queried.is_empty() {
-        let tables = shelf.tables();
+        let tables = tables.get_or_init(|| shelf.tables());
         let skip = changed
             .iter()
             .map(|c| c.object.elf.data.as_ptr() as usize)
             .collect();
-        let (seen, _) = shelf.scan(&tables, &queried, &skip);
+        let (seen, _) = shelf.scan(tables, &queried, &skip);
         if seen.incomplete.is_some() {
             return Err("an unchanged binding input is unreadable".into());
         }

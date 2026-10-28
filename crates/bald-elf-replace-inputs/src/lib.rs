@@ -371,9 +371,10 @@ impl Shelf<'_, '_> {
     /// Removing an old archive demand (or defining it in the edit) can unselect
     /// a member. Cached keyed name identities let ordinary body edits avoid
     /// reconstructing whole archive selection graphs.
-    pub fn archive_transitions(
-        &self,
+    pub fn archive_transitions<'s>(
+        &'s self,
         changed: &[bald_elf_replace::Changed<'_>],
+        tables: &std::cell::OnceCell<Tables<'s>>,
     ) -> Result<(), String> {
         let mut risky = FxHashSet::default();
         let entries: FxHashMap<String, _> = (self.loaded.index.iter())
@@ -443,7 +444,7 @@ impl Shelf<'_, '_> {
         if risky.is_empty() {
             return Ok(());
         }
-        let tables = self.tables();
+        let tables = tables.get_or_init(|| self.tables());
         if tables.incomplete.is_some() {
             return Err("an archive selection input is unreadable".into());
         }
@@ -466,7 +467,7 @@ impl Shelf<'_, '_> {
                     continue;
                 }
                 if selected.is_none() {
-                    selected = Some(selection::selected(&tables, changed)?);
+                    selected = Some(selection::selected(tables, changed)?);
                 }
                 if selected.as_ref().is_some_and(|s| !s.contains(&k)) {
                     return Err(format!(
