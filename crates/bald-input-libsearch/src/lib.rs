@@ -185,7 +185,7 @@ impl<'a> LibrarySearch<'a> {
             path.display()
         );
         // Replacing it may make it compatible: it is a dependency.
-        let _ = bald_input_load::record_file_probe(input_context, path);
+        let _ = bald_input_probe::record_file_probe(input_context, path);
         false
     }
 

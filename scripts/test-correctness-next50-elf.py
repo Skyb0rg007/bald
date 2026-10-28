@@ -221,6 +221,12 @@ static int g(void){return 1;}static int f(void){return 2;}static void*r(void){re
         for reference in [True,False]:
             output=self.executable('ld.lld',[archive,loose,later],reference=reference)
             self.assertEqual(self.tool([output]).returncode,0)
+        expected=None
+        for warm in [False,True,True]:
+            output=self.executable('ld.lld',[archive,loose,later],['-Wl,--incremental'],warm=warm)
+            self.assertEqual(self.tool([output]).returncode,0)
+            if expected is None:expected=output.read_bytes()
+            self.assertEqual(output.read_bytes(),expected)
 
         c=self.cc('c','extern int b;int c;__attribute__((constructor))static void init(void){b=b*10+3;}')
         branch=self.root/'branch.a';self.checked(['ar','rcs',branch,a,b,c])

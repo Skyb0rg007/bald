@@ -1,5 +1,5 @@
 //! Cache files occupy a private namespace and must never replace link artifacts.
-use anyhow::{Result, bail};
+use anyhow::{Context as _, Result, bail};
 use bald_env::CacheMode;
 use std::path::{Component, Path, PathBuf};
 
@@ -7,6 +7,9 @@ use std::path::{Component, Path, PathBuf};
 pub struct CachePaths {
     base: PathBuf,
     temporary: PathBuf,
+    base_name: Vec<u8>,
+    temporary_name: Vec<u8>,
+    identities: Vec<(u64, u64)>,
 }
 impl CachePaths {
     /// Explicit cache paths reserve their basename and every derived side-file.
@@ -14,35 +17,120 @@ impl CachePaths {
         let CacheMode::Path(path) = mode else {
             return None;
         };
+        let base = normalized(path);
+        let temporary = base.with_extension(format!("bald-cache.tmp.{}", std::process::id()));
+        let name = |path: &Path| {
+            path.file_name()
+                .map_or_else(Vec::new, |name| name.as_encoded_bytes().to_vec())
+        };
+        let identities = [&base, &temporary]
+            .into_iter()
+            .filter_map(|path| bald_input_cache_io::stat_path(path))
+            .map(|(_, identity)| (identity.device, identity.inode))
+            .collect();
         Some(Self {
-            base: normalized(path),
-            temporary: normalized(
-                &path.with_extension(format!("bald-cache.tmp.{}", std::process::id())),
-            ),
+            identities,
+            base_name: name(&base),
+            temporary_name: name(&temporary),
+            base,
+            temporary,
         })
     }
+    #[inline]
     pub fn check(&self, path: &Path) -> Result<()> {
-        // Different basenames cannot be replaced by this cache namespace.
-        // Most inputs stop here without a path lookup or allocation.
-        let Some(name) = path.file_name() else {
-            return Ok(());
-        };
-        let Some(base_name) = self.base.file_name() else {
-            return Ok(());
-        };
-        let name = name.as_encoded_bytes();
-        let base_name = base_name.as_encoded_bytes();
-        if name != base_name
-            && !name
-                .strip_prefix(base_name)
+        // Cache basenames are prepared once. Ordinary inputs need only a tail
+        // scan, with no component iterator, allocation, or filesystem lookup.
+        let bytes = path.as_os_str().as_encoded_bytes();
+        let name = bytes
+            .iter()
+            .rposition(|&byte| byte == b'/' || cfg!(windows) && byte == b'\\')
+            .map_or(bytes, |at| &bytes[at + 1..]);
+        if name == self.base_name
+            || name
+                .strip_prefix(self.base_name.as_slice())
                 .is_some_and(|tail| tail.starts_with(b"."))
-            && self
-                .temporary
-                .file_name()
-                .is_none_or(|temporary| temporary.as_encoded_bytes() != name)
+            || name == self.temporary_name
         {
-            return Ok(());
+            return self.check_namespace(path);
         }
+        Ok(())
+    }
+    /// Reuse an already opened input's identity; ordinary inputs incur no stat.
+    pub fn check_opened(
+        &self,
+        path: &Path,
+        file: Option<&std::fs::File>,
+        metadata: Option<&std::fs::Metadata>,
+    ) -> Result<()> {
+        #[cfg(unix)]
+        let identity = {
+            let _ = file;
+            metadata.map(bald_input_cache_io::stat_id)
+        };
+        #[cfg(windows)]
+        let identity = match (file, metadata) {
+            (Some(file), Some(metadata)) => bald_input_name::file_identity(file, metadata),
+            _ => bald_input_cache_io::stat_path(path).map(|(_, identity)| identity),
+        };
+        if identity
+            .is_some_and(|identity| self.identities.contains(&(identity.device, identity.inode)))
+        {
+            bail!(
+                "BALD_CACHE namespace conflicts with input file {}",
+                path.display()
+            );
+        }
+        Ok(())
+    }
+    /// No-follow changes no ordinary open. A final-name symlink is resolved
+    /// only on that uncommon path, so aliases of derived cache files are safe.
+    pub fn open_input(&self, path: &Path) -> Result<(std::fs::File, Option<std::fs::Metadata>)> {
+        self.open_protected(path)
+            .with_context(|| format!("cannot open {}", path.display()))
+    }
+    fn open_protected(&self, path: &Path) -> Result<(std::fs::File, Option<std::fs::Metadata>)> {
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt as _;
+            match std::fs::OpenOptions::new()
+                .read(true)
+                .custom_flags(libc::O_NOFOLLOW)
+                .open(path)
+            {
+                Ok(file) => return Ok((file, None)),
+                Err(error) if error.raw_os_error() == Some(libc::ELOOP) => {}
+                Err(error) => return Err(error.into()),
+            }
+        }
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::{MetadataExt as _, OpenOptionsExt as _};
+            let file = std::fs::OpenOptions::new()
+                .read(true)
+                .custom_flags(0x00200000)
+                .open(path)?;
+            let metadata = file.metadata()?;
+            if metadata.file_attributes() & 0x400 == 0 {
+                return Ok((file, Some(metadata)));
+            }
+        }
+        let target = std::fs::canonicalize(path)?;
+        self.check(&target)?;
+        Ok((std::fs::File::open(path)?, None))
+    }
+    /// Declared side files are few and may intentionally swallow later I/O errors.
+    pub fn check_declared(&self, path: &Path) -> Result<()> {
+        self.check(path)?;
+        if let Ok(target) = std::fs::canonicalize(path) {
+            self.check(&target)?;
+        }
+        if let Some((metadata, _)) = bald_input_cache_io::stat_path(path) {
+            self.check_opened(path, None, Some(&metadata))?;
+        }
+        Ok(())
+    }
+    #[cold]
+    fn check_namespace(&self, path: &Path) -> Result<()> {
         let path = normalized(path);
         let base = self.base.as_os_str().as_encoded_bytes();
         let name = path.as_os_str().as_encoded_bytes();
@@ -60,6 +148,7 @@ impl CachePaths {
         Ok(())
     }
 }
+
 fn normalized(path: &Path) -> PathBuf {
     let absolute = if path.is_absolute() {
         path.to_owned()
@@ -91,10 +180,24 @@ pub fn native(args: &bald_args_types::Args<'_>, mode: &CacheMode) -> Result<Opti
     let Some(paths) = CachePaths::explicit(mode) else {
         return Ok(None);
     };
-    paths.check(&args.common.output)?;
-    paths.check(&args.common.output_name)?;
+    paths.check_declared(&args.common.output)?;
+    if args.common.output_name != args.common.output {
+        paths.check_declared(&args.common.output_name)?;
+    }
+    for path in args
+        .pe
+        .natvis
+        .iter()
+        .chain(&args.pe.manifest_inputs)
+        .chain(args.pe.pdb_streams.iter().map(|(_, path)| path))
+    {
+        paths.check_declared(path)?;
+    }
+    for path in args.macho.ast_paths.iter().map(Path::new) {
+        paths.check_declared(path)?;
+    }
     for path in &args.common.aux_files {
-        paths.check(path)?;
+        paths.check_declared(path)?;
     }
     for path in [
         args.common.map_file.as_deref(),
@@ -103,6 +206,8 @@ pub fn native(args: &bald_args_types::Args<'_>, mode: &CacheMode) -> Result<Opti
         args.common.reproduce.as_deref(),
         args.macho.dependency_info.as_deref(),
         args.macho.object_path_lto.as_deref(),
+        args.macho.bundle_loader.as_deref(),
+        args.pe.stub.as_deref(),
         args.pe.pdb.as_deref(),
         args.pe.map.as_deref(),
         args.pe.lld_map.as_deref(),
@@ -115,7 +220,7 @@ pub fn native(args: &bald_args_types::Args<'_>, mode: &CacheMode) -> Result<Opti
     .into_iter()
     .flatten()
     {
-        paths.check(path)?;
+        paths.check_declared(path)?;
     }
     for input in &args.common.inputs {
         let path = match &input.kind {

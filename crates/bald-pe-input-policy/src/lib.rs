@@ -57,6 +57,7 @@ pub fn identity_aliases(paths: &[PathBuf], data: &[&[u8]]) -> Vec<(usize, usize)
     }
     let mut samples = rustc_hash::FxHashMap::<(usize, [u8; 32]), usize>::default();
     let mut next = vec![usize::MAX; paths.len()];
+    let mut identities = rustc_hash::FxHashMap::default();
     let mut aliases = Vec::new();
     for (i, bytes) in data.iter().enumerate() {
         let mut sample = [0; 32];
@@ -71,8 +72,10 @@ pub fn identity_aliases(paths: &[PathBuf], data: &[&[u8]]) -> Vec<(usize, usize)
         let head = samples.entry((bytes.len(), sample)).or_insert(usize::MAX);
         let mut candidate = *head;
         while candidate != usize::MAX {
-            if bytes == &data[candidate] && same_file(&paths[i], &paths[candidate]) {
-                aliases.push((candidate, i));
+            if bytes == &data[candidate] {
+                if let Some(first) = equal_file(&mut identities, paths, candidate, i) {
+                    aliases.push((first, i));
+                }
                 break;
             }
             candidate = next[candidate];
@@ -84,17 +87,42 @@ pub fn identity_aliases(paths: &[PathBuf], data: &[&[u8]]) -> Vec<(usize, usize)
     }
     aliases
 }
-fn same_file(left: &std::path::Path, right: &std::path::Path) -> bool {
-    let identity = |path: &std::path::Path| {
+/// Equal content shares one identity table, so distinct empty objects cost
+/// one metadata query each rather than pairwise probes against earlier files.
+#[cold]
+fn equal_file(
+    groups: &mut rustc_hash::FxHashMap<usize, rustc_hash::FxHashMap<(u64, u64), usize>>,
+    paths: &[PathBuf],
+    representative: usize,
+    input: usize,
+) -> Option<usize> {
+    if paths[representative] == paths[input] {
+        return Some(representative);
+    }
+    let identities = groups.entry(representative).or_insert_with(|| {
+        file_identity(&paths[representative])
+            .into_iter()
+            .map(|identity| (identity, representative))
+            .collect()
+    });
+    let identity = file_identity(&paths[input])?;
+    match identities.entry(identity) {
+        std::collections::hash_map::Entry::Occupied(first) => Some(*first.get()),
+        std::collections::hash_map::Entry::Vacant(first) => {
+            first.insert(input);
+            None
+        }
+    }
+}
+fn file_identity(path: &std::path::Path) -> Option<(u64, u64)> {
+    #[cfg(windows)]
+    let identity = {
         let file = std::fs::File::open(path).ok()?;
-        let metadata = file.metadata().ok()?;
-        #[cfg(windows)]
-        let identity = bald_input_name::file_identity(&file, &metadata)?;
-        #[cfg(not(windows))]
-        let identity = bald_input_name::metadata_identity(&metadata);
-        Some((identity.device, identity.inode))
+        bald_input_name::file_identity(&file, &file.metadata().ok()?)?
     };
-    identity(left).is_some_and(|left| identity(right) == Some(left))
+    #[cfg(not(windows))]
+    let identity = bald_input_name::metadata_identity(&std::fs::metadata(path).ok()?);
+    Some((identity.device, identity.inode))
 }
 
 pub fn script(

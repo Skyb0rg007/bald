@@ -8,6 +8,8 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+anyhow.workspace = true
+bald-input-load = { path = "../bald-input-load" }
 bald-input-cache-state = { path = "../bald-input-cache-state" }
 
 [lints]

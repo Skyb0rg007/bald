@@ -989,7 +989,11 @@ dependencies = [
  "bald-args-types",
  "bald-chroot",
  "bald-env",
+ "bald-input-cache-io",
+ "bald-input-name",
  "bald-special-output",
+ "libc",
+ "tempfile",
 ]
 
 [[package]]
@@ -3531,6 +3535,7 @@ dependencies = [
  "bald-input-cache-state",
  "bald-input-file-name",
  "bald-input-load",
+ "bald-input-probe",
  "bald-input-storage",
  "bald-script-targets",
  "bald-script-types",
@@ -3728,7 +3733,9 @@ dependencies = [
 name = "bald-input-probe"
 version = "1.0.0"
 dependencies = [
+ "anyhow",
  "bald-input-cache-state",
+ "bald-input-load",
 ]
 
 [[package]]
@@ -6726,6 +6733,7 @@ dependencies = [
  "bald-args-macho",
  "bald-error",
  "bald-input-load",
+ "bald-input-probe",
  "bald-llvm-irsymtab",
  "bald-llvm-lto",
  "bald-llvm-lto-adapter",

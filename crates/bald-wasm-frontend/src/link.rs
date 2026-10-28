@@ -32,24 +32,26 @@ pub fn link(
     }
     let cache_paths = bald_cache_path_policy::CachePaths::explicit(&bald_env::cache(false));
     if let Some(paths) = &cache_paths {
-        paths.check(&opts.output)?;
+        paths.check_declared(&opts.output)?;
         for path in [
             opts.map.as_ref(),
             opts.why_extract.as_ref(),
             opts.time_trace.as_ref(),
             opts.reproduce.as_ref(),
             opts.lto_object.as_ref(),
+            opts.lto_library.as_ref(),
+            opts.lto_backend.as_ref(),
         ]
         .into_iter()
         .flatten()
         {
-            paths.check(path)?;
+            paths.check_declared(path)?;
         }
         for (path, _) in &opts.inputs {
             paths.check(path)?;
         }
         for path in &opts.aux_files {
-            paths.check(path)?;
+            paths.check_declared(path)?;
         }
     }
     let session = crate::relink::open(&storage, opts, argv);

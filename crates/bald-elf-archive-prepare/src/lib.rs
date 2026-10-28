@@ -439,7 +439,9 @@ fn prepare_population<'link, P: ArchivePopulation<'link>>(
         None,
     );
     let mut loaded_at: Vec<usize> = Vec::new();
-    if !order.is_empty() {
+    // A monotone forward closure already has population order. Only actual
+    // reordering or backward loads need archive identities and placement keys.
+    if !load_at.is_empty() || !order.is_sorted() {
         loaded_at.reserve(live.len());
         let mut previous = None;
         for (input, unit) in population.units().iter().enumerate() {

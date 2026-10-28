@@ -508,7 +508,7 @@ impl<'ctx, 'link> Lto<'ctx, 'link> {
             self.worker.as_deref(),
             true,
             self.context.verbose(),
-            |path| bald_input_load::record_file_probe(self.context, path),
+            |path| bald_input_probe::record_file_probe(self.context, path),
         )?;
         let mut native_positions = FxHashMap::default();
         let mut module_positions = FxHashMap::default();

@@ -219,6 +219,34 @@ exports:
             self.assertIn('BALD_CACHE', result.stderr.decode())
             self.assertEqual(wasm.read_bytes(), before)
 
+    def test_f1171_alias_inputs_and_optional_pe_paths_are_protected(self):
+        obj = self.obj('entry', '.globl _start\n_start:mov $60,%eax\nxor %edi,%edi\nsyscall\n')
+        original = obj.read_bytes()
+        for label, derived, hard in [('symlink', False, False), ('hardlink', False, True), ('derived-symlink', True, False)]:
+            cache = self.root / (label + '-record')
+            target = self.root / (cache.name + '.elf-render-reuse') if derived else cache
+            target.write_bytes(original)
+            alias = self.root / (label + '-alias.o')
+            if hard:
+                os.link(target, alias)
+            else:
+                alias.symlink_to(target)
+            result = self.run_env([self.root / 'bald', '--no-fork', '--threads=1', alias, '-o', self.root / 'out'], BALD_CACHE=str(cache))
+            self.assertNotEqual(result.returncode, 0, result.stderr.decode())
+            self.assertIn('BALD_CACHE', result.stderr.decode())
+            self.assertEqual(alias.read_bytes(), original)
+            self.assertEqual(target.read_bytes(), original)
+        pe = self.source('pe', 'void mainCRTStartup(void){}', 'x86_64-pc-windows-msvc')
+        natvis = self.root / 'debug-record'
+        original_xml = b'<AutoVisualizer xmlns="http://schemas.microsoft.com/vstudio/debugger/natvis/2010"/>'
+        natvis.write_bytes(original_xml)
+        alias = self.root / 'visualizers.natvis'
+        alias.symlink_to(natvis)
+        result = self.run_env([self.root / 'lld-link', '--no-fork', '--threads=1', pe, '/entry:mainCRTStartup', '/subsystem:console', '/nodefaultlib', '/incremental', '/opt:noref', '/debug', '/pdb:' + str(self.root / 'program.pdb'), '/natvis:' + str(alias), '/out:' + str(self.root / 'program.exe')], BALD_CACHE=str(natvis))
+        self.assertNotEqual(result.returncode, 0, result.stderr.decode())
+        self.assertIn('BALD_CACHE', result.stderr.decode())
+        self.assertEqual(natvis.read_bytes(), original_xml)
+
     def test_f1172_new_aliases_share_one_function_address(self):
         main = self.gcc_object('main', '#include <stdio.h>\nint f(int),g(int),h(int);int main(void){printf("%d %d %d %d\\n",f(2),g(2),h(2),f==g);}')
         obj = self.gcc_object('part', 'int f(int x){return x*3;}int g(int x){return x*5;}int h(int x){return x*7;}', '-falign-functions=16')

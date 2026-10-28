@@ -11,7 +11,7 @@ import struct
 import subprocess
 from bench_env import controlled_environment
 
-p=argparse.ArgumentParser();p.add_argument('baseline',type=Path);p.add_argument('candidate',type=Path);p.add_argument('--output',type=Path,required=True);p.add_argument('--samples',type=int,default=15);p.add_argument('--cpu',type=int,default=max(os.sched_getaffinity(0)));a=p.parse_args()
+p=argparse.ArgumentParser();p.add_argument('baseline',type=Path);p.add_argument('candidate',type=Path);p.add_argument('--output',type=Path,required=True);p.add_argument('--samples',type=int,default=15);p.add_argument('--cpu',type=int,default=max(os.sched_getaffinity(0)));p.add_argument('--case', action='append', help='run only named cases');a=p.parse_args()
 root=a.output.resolve();root.mkdir(parents=True,exist_ok=True)
 os.sched_setaffinity(0,{a.cpu});env=controlled_environment();env['BALD_CACHE']='off'
 binaries={name:path.resolve() for name,path in [('baseline',a.baseline),('candidate',a.candidate)]}
@@ -31,6 +31,12 @@ for i in range(256):
  src=root/f'part{i}.s';src.write_text(f'.text\n.globl function{i}\nfunction{i}:mov ${i},%eax\nret\n')
  out=src.with_suffix('.obj');run(['llvm-mc','-triple=x86_64-windows-msvc','-filetype=obj',src,'-o',out]);objects.append(out)
 fixtures['many-objects']=objects
+empty=root/'empty.s';empty.write_text('.text\n')
+run(['llvm-mc','-triple=x86_64-windows-msvc','-filetype=obj',empty,'-o','empty.obj'])
+empty_bytes=(root/'empty.obj').read_bytes();empty_objects=[]
+for i in range(256):
+ out=root/f'empty{i}.obj';out.write_bytes(empty_bytes);empty_objects.append(out)
+fixtures['identical-empty-objects']=[root/'main.obj',*empty_objects]
 src=root/'relocations.s';src.write_text(start.read_text()+'.data\n.globl target\ntarget:.quad 7\n'+'.quad target\n'*8192)
 run(['llvm-mc','-triple=x86_64-windows-msvc','-filetype=obj',src,'-o','relocations.obj'])
 fixtures['dense-relocations']=[root/'relocations.obj']
@@ -52,6 +58,7 @@ def fact(path):
 report={'cpu':a.cpu,'counter':'instructions:u','samples':a.samples,'artifacts':{arm:{'path':str(binary),'sha256':hashlib.sha256(binary.read_bytes()).hexdigest()} for arm,binary in binaries.items()},'rows':[]}
 for mode in ['lld-link','ld.lld']:
  for case,objects in fixtures.items():
+  if a.case and case not in a.case: continue
   values={arm:[] for arm in binaries};facts={}
   for sample in range(a.samples):
    for arm in (['baseline','candidate'] if sample%2==0 else ['candidate','baseline']):

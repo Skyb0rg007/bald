@@ -138,7 +138,7 @@ pub fn run_lto<'link>(
             .with_adapter_options(settings.adapter.clone());
         let explicit = request.options.lto_adapter.as_deref();
         let worker = match compilation.adapter(explicit, true, input_context.verbose(), |path| {
-            bald_input_load::record_file_probe(input_context, path)
+            bald_input_probe::record_file_probe(input_context, path)
         }) {
             Ok(worker) => Some(worker),
             // No helper can be built for Xcode's libLTO (Apple ships its LLVM

@@ -471,20 +471,6 @@ impl<'a> InputContext<'a> {
     }
 }
 
-/// Record both present candidates and failed probes during tool discovery.
-/// Rejected tools are dependencies too: replacing one may make it compatible.
-pub fn record_file_probe(context: &InputContext<'_>, path: &Path) -> Result<()> {
-    // A full link may change only its compiler, leaving parsed-object records
-    // unchanged. Refresh the ledger rather than retaining the old tool proof.
-    cache::mark_cache_stale(context.cache_recorder());
-    if path.is_file() {
-        mmap_input(context, path)?;
-    } else {
-        cache::note_miss(context.cache_recorder(), path);
-    }
-    Ok(())
-}
-
 /// Parse-cache identity, including whether timestamps can prove the read.
 #[derive(Clone, Copy)]
 pub struct InputTime {
@@ -547,6 +533,9 @@ fn mmap_input_meta_impl<'link, const REMAP: bool>(
             .input_snapshots()
             .and_then(|p| p.read(name, &context.resolve(path)))
     {
+        if let Some(paths) = &context.cache_paths {
+            paths.check_opened(&context.resolve(path), None, Some(&hit.metadata))?;
+        }
         if named
             && context
                 .output
@@ -577,12 +566,22 @@ fn mmap_input_meta_impl<'link, const REMAP: bool>(
         );
         return Ok((data, InputTime { time, racy: false }));
     }
-    let file = File::open(context.resolve(path))
-        .with_context(|| format!("cannot open {}", path.display()))?;
-    // Reuse cache/large-file metadata; tiny uncached inputs stay stat-free.
-    let meta = (context.cache_recorder().is_enabled() || prefer_known_len)
-        .then(|| file.metadata().ok())
-        .flatten();
+    let (file, guarded_meta) = match &context.cache_paths {
+        Some(paths) => paths.open_input(&context.resolve(path))?,
+        None => (
+            File::open(context.resolve(path))
+                .with_context(|| format!("cannot open {}", path.display()))?,
+            None,
+        ),
+    };
+    let meta = guarded_meta.or_else(|| {
+        (context.cache_recorder().is_enabled() || prefer_known_len)
+            .then(|| file.metadata().ok())
+            .flatten()
+    });
+    if let Some(paths) = &context.cache_paths {
+        paths.check_opened(&context.resolve(path), Some(&file), meta.as_ref())?;
+    }
     if let Some(output) = context.output.as_ref().filter(|_| named)
         && output.is_opened(&context.resolve(path), &file, meta.as_ref())
     {
