@@ -238,11 +238,14 @@ fn visit_local<'a, 'link, const CURSOR: bool>(
                 SymbolId::from_usize_unchecked(index),
             ))
         {
-            canonical_ifunc = context.prep.lld
-                && iplt.canonical.contains(&GotTarget::local(
+            canonical_ifunc = context.prep.canonical_ifunc(
+                symbol,
+                iplt,
+                GotTarget::local(
                     FileId::from_usize_unchecked(file_index),
                     SymbolId::from_usize_unchecked(index),
-                ));
+                ),
+            );
             record_value = (!canonical_ifunc).then_some(value);
             *value_slot = SymbolValue::resolved(context.prep.ifunc_address(
                 slot,
@@ -281,9 +284,10 @@ fn visit_local<'a, 'link, const CURSOR: bool>(
         return None;
     }
     let (shndx, index) = if canonical_ifunc {
-        symbol_section(
-            context.prep.sec_shndx[context.layout.synthetic.ifunc_sections?.iplt.index()],
-        )
+        context
+            .prep
+            .ifunc_section(context.layout.synthetic.ifunc_sections)
+            .ok()?
     } else if symbol.is_abs() {
         (SHN_ABS, 0)
     } else {

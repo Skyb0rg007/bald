@@ -476,21 +476,13 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
                             )
                         })?
                 };
-                let canonical_ifunc =
-                    symbol.sym_type() == STT_GNU_IFUNC
-                        && self.lld
-                        && iplt.canonical.contains(&GotTarget::global(
-                            GlobalId::from_usize_unchecked(global_index),
-                        ));
+                let ifunc_target = GotTarget::global(GlobalId::from_usize_unchecked(global_index));
+                let canonical_ifunc = self.prep.canonical_ifunc(symbol, iplt, ifunc_target);
                 global.value = SymbolValue::resolved(value);
                 // Referenced IFUNCs get a canonical .iplt stub address; the
                 // raw resolver address feeds the IRELATIVE record instead.
                 if symbol.sym_type() == STT_GNU_IFUNC
-                    && let Some(&slot) =
-                        iplt.slots
-                            .get(&GotTarget::global(GlobalId::from_usize_unchecked(
-                                global_index,
-                            )))
+                    && let Some(&slot) = iplt.slots.get(&ifunc_target)
                 {
                     global.value = SymbolValue::resolved(self.prep.ifunc_address(
                         slot,
@@ -502,15 +494,8 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
                     None
                 } else {
                     let (shndx, index) = if canonical_ifunc {
-                        symbol_section(
-                            self.prep.sec_shndx[self
-                                .layout
-                                .synthetic
-                                .ifunc_sections
-                                .context("canonical IFUNC has no IPLT section")?
-                                .iplt
-                                .index()],
-                        )
+                        self.prep
+                            .ifunc_section(self.layout.synthetic.ifunc_sections)?
                     } else if symbol.is_abs() {
                         (SHN_ABS, 0)
                     } else {

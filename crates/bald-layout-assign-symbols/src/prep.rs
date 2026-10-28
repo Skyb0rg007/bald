@@ -43,6 +43,30 @@ pub struct GlobalPrep {
 }
 
 impl GlobalPrep {
+    /// A directly referenced lld IFUNC exposes the canonical stub as FUNC.
+    #[inline]
+    pub fn canonical_ifunc(
+        &self,
+        symbol: &Sym,
+        table: &bald_layout_types::IpltTable,
+        target: bald_got_types::GotTarget,
+    ) -> bool {
+        symbol.sym_type() == bald_elf_types::STT_GNU_IFUNC
+            && self.lld
+            && table.canonical.contains(&target)
+    }
+    pub fn ifunc_section(
+        &self,
+        sections: Option<bald_layout_types::IfuncSections>,
+    ) -> anyhow::Result<(u16, u32)> {
+        let section = sections.ok_or_else(|| {
+            bald_error::implementation::missing("canonical IFUNC has no IPLT section")
+        })?;
+        Ok(bald_layout_placement::symbol_section(
+            self.sec_shndx[section.iplt.index()],
+        ))
+    }
+
     /// A TLS symbol's `.symtab` value. ld.lld cannot give one without a TLS
     /// segment, as when an STT_TLS symbol sits in an ordinary section, and
     /// refuses the link; GNU ld does not.
