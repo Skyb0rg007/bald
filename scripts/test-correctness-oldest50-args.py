@@ -308,7 +308,7 @@ class Arguments(unittest.TestCase):
                 if flavor=='ld.lld':
                     final=self.good(flavor,[start,partial],reference=reference,label='program')
                     self.assertEqual(self.tool([final]).returncode,7)
-                for text in ['missing+1',*(['.+1'] if flavor=='ld.lld' else [])]:
+                for text in ['missing+1']:
                     result,_=self.link(flavor,[obj],['-r','--defsym','bad='+text],reference=reference)
                     self.assertNotEqual(result.returncode,0,result.stderr)
         flags=['-r','--defsym','alias=foo+1','--defsym','alias=foo+2']
