@@ -408,6 +408,18 @@ class Arguments(unittest.TestCase):
             for reference in [True,False]:
                 out=self.good('ld.lld',[native,weak_obj],['-shared','--version-script='+str(script)],reference=reference)
                 self.assertNotIn('a2',Elf(out).symbols(dynamic=True))
+            archive_source=self.root/'archive_unused.c';archive_source.write_text('int archive_unused(void){return 9;}')
+            archived=self.root/'archive_unused.o'
+            self.assertEqual(self.tool(['clang','-O2','-flto=thin' if thin else '-flto','-c',archive_source,'-o',archived]).returncode,0)
+            lazy_archive=self.root/'unselected.a'
+            self.assertEqual(self.tool(['llvm-ar','rcs',lazy_archive,archived]).returncode,0)
+            script.write_text('V1 { local: archive_unused; };')
+            for reference in [True,False]:
+                result,_=self.link('ld.lld',[obj,lazy_archive],['-shared','--version-script='+str(script)],reference=reference)
+                # LLD validates known lazy names, but the version rule must
+                # neither select the member nor retain it as emitted IR.
+                self.assertEqual(result.returncode,0,result.stderr)
+                self.assertNotIn('archive_unused',Elf(self.root/'out').symbols())
             script.write_text('V1 { a1; }; V2 { local: a2; };')
             flags=['-shared','--version-script='+str(script)]
             retained=self.good('ld.lld',[obj],flags,label='retained',cache=True)
@@ -502,6 +514,22 @@ class Arguments(unittest.TestCase):
             self.assertEqual(result.returncode,0,result.stderr)
             self.assertNotIn(b'null-link:',result.stderr)
             self.assertEqual(self.tool([out]).returncode,expected)
+
+        # The universal frontend's initial format probe must leave the stream
+        # untouched: reopening after a short probe can consume a generation.
+        dispatcher=self.root/'universal';dispatcher.mkdir()
+        (dispatcher/'ld.lld').symlink_to(ARGS.bin_dir/'bald')
+        previous=self.drivers
+        try:
+            self.drivers=dispatcher
+            for payload,expected in [(obj.read_bytes(),7),(large.read_bytes(),9)]:
+                writer=feed(payload)
+                result,out=self.link('ld.lld',[fifo],label='universal-retained',cache=True)
+                writer.join(2);self.assertFalse(writer.is_alive())
+                self.assertEqual(result.returncode,0,result.stderr)
+                self.assertNotIn(b'null-link:',result.stderr)
+                self.assertEqual(self.tool([out]).returncode,expected)
+        finally:self.drivers=previous
 
     def test_f612_objc_extracts_bitcode_classes_and_categories_only(self):
         library='/usr/lib/llvm-18/lib/libLTO.so'
