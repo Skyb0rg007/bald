@@ -495,7 +495,13 @@ pub fn scan_prepare(
     explicit_ver.retain(|_, (version, _)| !version.is_empty());
 
     if let Some(script) = version_script {
-        bald_layout_version_checks::check(script, resolution, no_undefined_version, &explicit_ver, diagnostics)?;
+        bald_layout_version_checks::check(
+            script,
+            resolution,
+            no_undefined_version,
+            &explicit_ver,
+            diagnostics,
+        )?;
     }
 
     // GNU emits version-node ABS symbols even without --export-dynamic.
@@ -665,8 +671,18 @@ pub fn scan_prepare(
         &preemptible,
         loader_weak,
         shared || lld_exports,
-        !lld_exports && !shared && files.iter().find(|file| file.e_machine != 0)
-            .is_some_and(|file| matches!(file.e_machine, bald_elf_types::EM_386 | bald_elf_types::EM_X86_64)),
+        !lld_exports
+            && !shared
+            && dynamic_undefined_weak != Some(true)
+            && files
+                .iter()
+                .find(|file| file.e_machine != 0)
+                .is_some_and(|file| {
+                    matches!(
+                        file.e_machine,
+                        bald_elf_types::EM_386 | bald_elf_types::EM_X86_64
+                    )
+                }),
     );
     // A fully static link has no interposable symbol anywhere; the scan's
     // fast path skips import collection wholesale on that basis.

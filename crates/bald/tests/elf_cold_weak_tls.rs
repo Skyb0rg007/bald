@@ -98,7 +98,12 @@ int main(void) {
                     Command::new("cc")
                         .env("BALD_CACHE", "off")
                         .arg(format!("-B{}", driver.display()))
-                        .args([pie, "-Wl,--no-fork", &format!("-Wl,{threads}")])
+                        .args([
+                            pie,
+                            "-Wl,--no-fork",
+                            "-Wl,-z,dynamic-undefined-weak",
+                            &format!("-Wl,{threads}"),
+                        ])
                         .arg(&main)
                         .arg(&getter)
                         .args(["-pthread", "-ldl", "-o"])
@@ -227,6 +232,8 @@ fn cross_target_weak_tls_slots_name_the_runtime_symbol() {
                     "--no-fork",
                     "-pie",
                     "--dynamic-linker=/runtime/loader",
+                    "-z",
+                    "dynamic-undefined-weak",
                     "-e",
                     "get",
                 ])

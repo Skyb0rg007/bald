@@ -283,7 +283,14 @@ pub fn apply_section<'link>(
                 let callee = calls.callee(file.index(), obj, rela, sym, s as u64);
                 write32_be(dst, off, (callee.unwrap_or(0) as i64 + a - p) as u32);
             }
-            R_PPC_DTPREL32 => write32_be(dst, off, (s + a - dtp) as u32),
+            R_PPC_DTPREL32 => {
+                let value = if !layout.lld && weak_undef() {
+                    a
+                } else {
+                    s + a - dtp
+                };
+                write32_be(dst, off, value as u32);
+            }
             // An executable's own thread-pointer offset and module ID.
             R_PPC_TPREL32 => write32_be(dst, off, (s + a - tp) as u32),
             R_PPC_DTPMOD32 => write32_be(dst, off, 1),

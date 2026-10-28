@@ -57,6 +57,35 @@ fn instruction(image: &Path, address: u64, big: bool) -> u32 {
     }
 }
 
+fn addressed_slot(image: &Path, target: &str, offsets: (u64, u64), pcadd: bool) -> u64 {
+    let (high, low) = offsets;
+    let get = sym_addr(image, "get");
+    match target {
+        "powerpc" => {
+            let bytes = read_at_va(image, get + high, 2).try_into().unwrap();
+            sym_addr(image, "_GLOBAL_OFFSET_TABLE_")
+                .wrapping_add_signed(i16::from_be_bytes(bytes) as i64)
+        }
+        "sparc64" => {
+            let hi = instruction(image, get + high, true);
+            let lo = instruction(image, get + low, true);
+            sym_addr(image, "_GLOBAL_OFFSET_TABLE_")
+                + u64::from(((hi & 0x3f_ffff) << 10) | (lo & 0x3ff))
+        }
+        _ => {
+            let hi = instruction(image, get + high, false);
+            let lo = instruction(image, get + low, false);
+            let base = if pcadd {
+                get + high
+            } else {
+                (get + high) & !0xfff
+            };
+            base.wrapping_add_signed(((hi << 7) as i32 >> 12) as i64 * 4096)
+                .wrapping_add_signed(((lo << 10) as i32 >> 20) as i64)
+        }
+    }
+}
+
 fn check(target: &str) {
     if !available("clang") {
         eprintln!("skipping: clang required for cross-target TLS instructions");
@@ -171,45 +200,23 @@ fn check(target: &str) {
                 let slot =
                     u64::from_str_radix(slot_row.split_whitespace().next().unwrap(), 16).unwrap();
                 let get = sym_addr(&image, "get");
-                let actual = match target {
-                    "powerpc" => {
-                        let bytes = read_at_va(&image, get + high, 2).try_into().unwrap();
-                        sym_addr(&image, "_GLOBAL_OFFSET_TABLE_")
-                            .wrapping_add_signed(i16::from_be_bytes(bytes) as i64)
-                    }
-                    "sparc64" => {
-                        let hi = instruction(&image, get + high, true);
-                        let lo = instruction(&image, get + low, true);
-                        if gd && mode != "-shared" {
-                            let call = relocation_offset(&object, "R_SPARC_TLS_GD_CALL");
-                            assert_eq!(
-                                instruction(&image, get + call + 4, true),
-                                0x9001_c008,
-                                "GD -> IE must replace the resolver call and add TP"
-                            );
-                        }
-                        sym_addr(&image, "_GLOBAL_OFFSET_TABLE_")
-                            + u64::from(((hi & 0x3f_ffff) << 10) | (lo & 0x3ff))
-                    }
-                    _ => {
-                        let hi = instruction(&image, get + high, false);
-                        let lo = instruction(&image, get + low, false);
-                        let base = if pcadd {
-                            get + high
-                        } else {
-                            (get + high) & !0xfff
-                        };
-                        base.wrapping_add_signed(((hi << 7) as i32 >> 12) as i64 * 4096)
-                            .wrapping_add_signed(((lo << 10) as i32 >> 20) as i64)
-                    }
-                };
+                if target == "sparc64" && gd && mode != "-shared" {
+                    let call = relocation_offset(&object, "R_SPARC_TLS_GD_CALL");
+                    assert_eq!(
+                        instruction(&image, get + call + 4, true),
+                        0x9001_c008,
+                        "GD -> IE must replace the resolver call and add TP"
+                    );
+                }
+                let actual = addressed_slot(&image, target, (high, low), pcadd);
                 assert_eq!(
                     actual, slot,
                     "{target}/{model}/{mode}/{threads}: instructions must reach hook's loader-filled slot"
                 );
             }
         }
-        // Locally bound weak TLS retains the existing unpatched convention.
+        // Local IE/GD accesses must still reach their zero-valued GOT slots;
+        // SPARC relaxes a local GD sequence to LE instead.
         for policy in ["-z", "--no-dynamic-linker"] {
             let image = t.path("local");
             let mut command = Command::new(bald_executable());
@@ -233,15 +240,48 @@ fn check(target: &str) {
                     .any(|line| line.split_whitespace().nth(4) == Some("hook")),
                 "{records}"
             );
-            let original = sym_addr(&object, "get");
-            let get = sym_addr(&image, "get");
-            // PPC relocations name the halfword, the other targets whole instructions.
-            let width = if target == "powerpc" { 2 } else { 4 };
-            for offset in [high, low] {
+            if gd && target == "sparc64" {
+                let call = relocation_offset(&object, "R_SPARC_TLS_GD_CALL");
                 assert_eq!(
-                    read_at_va(&image, get + offset, width),
-                    read_at_va(&object, original + offset, width)
+                    instruction(&image, sym_addr(&image, "get") + call, true),
+                    0x0100_0000
                 );
+            } else {
+                let slot = addressed_slot(&image, target, (high, low), pcadd);
+                let (_, start, size) = bald_test_support_elf::elf_script::section_table(&image)
+                    .into_iter()
+                    .find(|(name, _, _)| name == ".got")
+                    .unwrap();
+                let width = if matches!(target, "powerpc" | "loongarch32") {
+                    4
+                } else {
+                    8
+                };
+                assert!(slot >= start && slot + width as u64 <= start + size);
+                let bytes = read_at_va(&image, slot, width);
+                if gd {
+                    let module = if target == "powerpc" {
+                        u32::from_be_bytes(bytes.try_into().unwrap()) as u64
+                    } else if width == 4 {
+                        u32::from_le_bytes(bytes.try_into().unwrap()) as u64
+                    } else {
+                        u64::from_le_bytes(bytes.try_into().unwrap())
+                    };
+                    assert_eq!(module, u64::from(policy != "-z"));
+                    if module == 0 {
+                        assert!(
+                            records.lines().any(|line| line.contains("DTPMOD")
+                                && line
+                                    .split_whitespace()
+                                    .next()
+                                    .and_then(|offset| u64::from_str_radix(offset, 16).ok())
+                                    == Some(slot)),
+                            "{records}"
+                        );
+                    }
+                } else {
+                    assert_eq!(bytes, vec![0; width]);
+                }
             }
         }
     }
