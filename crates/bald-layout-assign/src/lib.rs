@@ -369,6 +369,13 @@ pub fn assign_addresses<'link>(
     if !resolution.script_symbols.is_empty() {
         script_symbol_records(&mut global_records, resolution, &resolve_context);
     }
+    if !resolve_context.layout().synthetic.iplt.canonical.is_empty() {
+        bald_layout_assign_records::canonical_ifunc_records(
+            &mut global_records,
+            resolution,
+            &resolve_context,
+        );
+    }
     if let Some(copies) = &bulk_copies {
         bulk_copy_records(&mut global_records, resolution, &resolve_context, copies);
     }

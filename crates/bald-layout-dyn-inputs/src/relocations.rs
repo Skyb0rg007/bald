@@ -73,7 +73,7 @@ pub fn count_abs64_dynamic_relocations<const SCRIPTED: bool>(
     resolution: &Resolution,
     dynamic_present: bool,
     preemptible: &GlobalSet,
-    global_flags: &[u8],
+    (global_flags, iplt): (&[u8], &bald_layout_types::IpltTable),
     abs64_sites: &[Vec<SectionRelocationId>],
     pic: bool,
     relr_word: Option<u64>,
@@ -118,7 +118,7 @@ pub fn count_abs64_dynamic_relocations<const SCRIPTED: bool>(
                 let base_relative = base_relative_site(
                     object,
                     resolution,
-                    global_flags,
+                    (global_flags, Some(&iplt.canonical)),
                     target,
                     arch,
                     (rela.rtype(), rela.r_addend),
@@ -175,7 +175,13 @@ pub fn count_abs64_dynamic_relocations<const SCRIPTED: bool>(
                         arch,
                         bald_elf_types::Arch::X86 | bald_elf_types::Arch::X86_64
                     )
-                    && irelative_site(object, resolution, global_flags, target).is_some()
+                    && irelative_site(
+                        object,
+                        resolution,
+                        (global_flags, Some(&iplt.canonical)),
+                        target,
+                    )
+                    .is_some()
                 {
                     // An x86 IRELATIVE record, after the RELATIVE prefix.
                     counts.symbolic += 1;

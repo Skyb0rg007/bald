@@ -643,7 +643,6 @@ fn scan_relocations<'a, A: RelocScan, const IFUNCS: bool>(
                         out.ifunc_targets.push(t);
                         if cx.common.lld
                             && alloc
-                            && matches!(t, GotTarget::Global(_))
                             && bald_reloc_scan::canonical_ifunc_address(
                                 cx.obj.e_machine,
                                 rela.rtype(),

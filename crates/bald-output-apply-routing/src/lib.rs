@@ -312,8 +312,12 @@ pub fn ifunc_address_slot(
     layout: &RelocationLayout<'_, '_>,
     target: bald_input_types::InputSymbolId,
 ) -> anyhow::Result<Option<u64>> {
-    let Some(ifunc) = bald_reloc::irelative_site(obj, resolution, layout.global_flags, target)
-    else {
+    let Some(ifunc) = bald_reloc::irelative_site(
+        obj,
+        resolution,
+        (layout.global_flags, Some(&layout.iplt.canonical)),
+        target,
+    ) else {
         return Ok(None);
     };
     let slot = layout.iplt.slots.get(&ifunc).ok_or_else(|| {

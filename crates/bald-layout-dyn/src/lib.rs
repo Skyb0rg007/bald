@@ -362,7 +362,7 @@ pub fn build_dynamic_shape(
         resolution,
         dynamic.metadata().is_some(),
         dynamic.preemptible(),
-        &global_flags,
+        (&global_flags, &iplt),
         &abs64_sites,
         pic,
         relr.enabled.then(|| opts.output.arch.word_size()),

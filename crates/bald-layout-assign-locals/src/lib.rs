@@ -273,7 +273,7 @@ fn visit_local<'a, 'link, const CURSOR: bool>(
     {
         return None;
     }
-    let (shndx, index) = if symbol.is_abs() {
+    let (shndx, extended) = if symbol.is_abs() {
         (SHN_ABS, 0)
     } else {
         let (_, placement) = placed?;
@@ -284,27 +284,38 @@ fn visit_local<'a, 'link, const CURSOR: bool>(
             context.prep.sec_shndx[placement.out_sec.output_index()]
         })
     };
-    Some((
-        Sym {
-            st_name: index,
-            st_info: plain_binding(symbol.st_info, context.gnu_unique),
-            st_other: symbol.st_other & context.prep.other_mask,
-            st_shndx: shndx,
-            st_value: if symbol_type == STT_TLS {
-                (context.prep).local_tls_offset(symbol, value_slot.resolved_value(), file_index)
-            } else {
-                record_value.unwrap_or_else(|| value_slot.resolved_value())
-            },
-            st_size: placed.map_or(symbol.st_size, |(section, _)| {
-                context.deletions.remap_size(
-                    InputSectionId::new(FileId::from_usize_unchecked(file_index), section),
-                    symbol.st_value,
-                    symbol.st_size,
-                )
-            }),
+    let mut record = Sym {
+        st_name: extended,
+        st_info: plain_binding(symbol.st_info, context.gnu_unique),
+        st_other: symbol.st_other & context.prep.other_mask,
+        st_shndx: shndx,
+        st_value: if symbol_type == STT_TLS {
+            (context.prep).local_tls_offset(symbol, value_slot.resolved_value(), file_index)
+        } else {
+            record_value.unwrap_or_else(|| value_slot.resolved_value())
         },
-        object.sym_name(symbol),
-    ))
+        st_size: placed.map_or(symbol.st_size, |(section, _)| {
+            context.deletions.remap_size(
+                InputSectionId::new(FileId::from_usize_unchecked(file_index), section),
+                symbol.st_value,
+                symbol.st_size,
+            )
+        }),
+    };
+    if symbol_type == STT_GNU_IFUNC
+        && iplt.canonical.contains(&GotTarget::local(
+            FileId::from_usize_unchecked(file_index),
+            SymbolId::from_usize_unchecked(index),
+        ))
+    {
+        record.st_info = (record.st_info & 0xf0) | bald_elf_types::STT_FUNC;
+        record.st_value = value_slot.resolved_value();
+        if let Some(sections) = context.layout.synthetic.ifunc_sections {
+            (record.st_shndx, record.st_name) =
+                symbol_section(context.prep.sec_shndx[sections.iplt.index()]);
+        }
+    }
+    Some((record, object.sym_name(symbol)))
 }
 
 /// Local symbol `index`'s scattered reads, fetched `LOCAL_AHEAD` symbols

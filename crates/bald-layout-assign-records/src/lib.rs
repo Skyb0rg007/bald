@@ -203,3 +203,22 @@ pub fn localize_script_records(
         }
     }
 }
+
+/// LLD's canonical IFUNC is a function symbol naming its IPLT stub.
+pub fn canonical_ifunc_records(
+    records: &mut GlobalRecords<'_>,
+    resolution: &Resolution<'_>,
+    context: &GlobalResolveContext<'_, '_>,
+) {
+    for &target in &context.layout().synthetic.iplt.canonical {
+        if let GotTarget::Global(global) = target
+            && let Some(record) = record_mut(records, global.index())
+        {
+            record.st_info = (record.st_info & 0xf0) | STT_FUNC;
+            record.st_value = resolution.globals[global.index()].value.resolved_value();
+            if let Some(section) = context.section_of_value(record.st_value) {
+                (record.st_shndx, record.st_name) = symbol_section(section);
+            }
+        }
+    }
+}

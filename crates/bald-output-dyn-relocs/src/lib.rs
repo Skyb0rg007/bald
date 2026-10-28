@@ -567,7 +567,7 @@ fn pie_file_relocations<C: Capture>(
         if bald_reloc::base_relative_site(
             object,
             resolution,
-            layout.global_flags,
+            (layout.global_flags, Some(&layout.iplt.canonical)),
             target,
             layout.arch,
             (relocation.rtype(), relocation.r_addend),
@@ -649,8 +649,12 @@ fn pie_file_relocations<C: Capture>(
                 .tp_words
                 .push((address, value.wrapping_sub(layout.tls_base) as i64));
         } else if matches!(layout.arch, Arch::X86 | Arch::X86_64)
-            && let Some(ifunc) =
-                bald_reloc::irelative_site(object, resolution, layout.global_flags, target)
+            && let Some(ifunc) = bald_reloc::irelative_site(
+                object,
+                resolution,
+                (layout.global_flags, Some(&layout.iplt.canonical)),
+                target,
+            )
         {
             let resolver = layout.iplt.slots.get(&ifunc).map(|slot| slot.index());
             let resolver = resolver
@@ -826,7 +830,7 @@ fn non_pie_file_symbolic(
         if bald_reloc::base_relative_site(
             object,
             resolution,
-            layout.global_flags,
+            (layout.global_flags, Some(&layout.iplt.canonical)),
             target,
             layout.arch,
             (relocation.rtype(), relocation.r_addend),

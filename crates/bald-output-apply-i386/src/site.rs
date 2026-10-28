@@ -41,7 +41,14 @@ pub fn apply_site(
     // resolver's answer (R_386_IRELATIVE), the canonical stub being no use
     // to a caller in another module; a GOT load reuses the `.igot` slot.
     let ifunc = (layout.pie && matches!(rtype, R_386_32 | R_386_GOT32 | R_386_GOT32X))
-        .then(|| irelative_site(obj, resolution, layout.global_flags, target))
+        .then(|| {
+            irelative_site(
+                obj,
+                resolution,
+                (layout.global_flags, Some(&layout.iplt.canonical)),
+                target,
+            )
+        })
         .flatten()
         .map(|ifunc| ifunc_slot(&site, ifunc))
         .transpose()?;

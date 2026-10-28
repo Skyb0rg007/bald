@@ -8,7 +8,7 @@ use bald_elf_types::{
     Arch, R_386_PC32, R_386_SIZE32, R_AARCH64_JUMP26, R_X86_64_PC32, R_X86_64_PLT32,
     R_X86_64_SIZE32, R_X86_64_SIZE64, SHF_EXECINSTR, SHF_WRITE, STT_GNU_IFUNC, STT_SECTION,
 };
-use bald_got_types::{GotEntry, GotTable, GotTarget};
+use bald_got_types::{GotEntry, GotTarget};
 use bald_input_types::{
     DynamicSymbolId, FileId, FileRef, GlobalId, InputSectionId, InputSymbolId, ObjectFile,
     SectionRelocationId, SymbolId, SymbolValue,
@@ -22,7 +22,7 @@ use bald_reloc_scan::{
 };
 use bald_resolve_types::{Definition, Resolution};
 use rayon::prelude::*;
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 #[derive(Clone, Copy)]
 pub struct BaseRelativeDynamic<'a> {
     pub preemptible: &'a GlobalSet,
@@ -243,7 +243,7 @@ pub fn base_relative_target_cached(
 pub fn base_relative_site(
     obj: &ObjectFile,
     resolution: &Resolution,
-    global_flags: &[u8],
+    (global_flags, canonical): (&[u8], Option<&FxHashSet<GotTarget>>),
     target: InputSymbolId,
     arch: Arch,
     (rtype, addend): (u32, i64),
@@ -252,7 +252,7 @@ pub fn base_relative_site(
     if i >= obj.symbols.len()
         || bald_reloc_scan::tp_word(arch, rtype)
         || matches!(arch, Arch::X86 | Arch::X86_64)
-            && irelative_site(obj, resolution, global_flags, target).is_some()
+            && irelative_site(obj, resolution, (global_flags, canonical), target).is_some()
             && addend == 0
     {
         return false;
@@ -284,7 +284,7 @@ pub fn got_address_site(arch: Arch, rtype: u32) -> bool {
 pub fn irelative_site(
     obj: &ObjectFile,
     resolution: &Resolution,
-    global_flags: &[u8],
+    (global_flags, canonical): (&[u8], Option<&FxHashSet<GotTarget>>),
     target: InputSymbolId,
 ) -> Option<GotTarget> {
     let i = target.sym.index();
@@ -294,8 +294,11 @@ pub fn irelative_site(
         let flags = global_flags[gidx.index()];
         (flags & GF_IFUNC != 0 && flags & GF_BASE_REL != 0).then(|| GotTarget::global(gidx))
     } else {
-        (sym.sym_type() == STT_GNU_IFUNC && !sym.is_undef())
-            .then(|| GotTarget::local(target.file, target.sym))
+        (sym.sym_type() == STT_GNU_IFUNC
+            && !sym.is_undef()
+            && !canonical
+                .is_some_and(|set| set.contains(&GotTarget::local(target.file, target.sym))))
+        .then(|| GotTarget::local(target.file, target.sym))
     }
 }
 /// Does a reference to this global bind through the loader: its definition
@@ -610,8 +613,7 @@ pub fn got_target(
 pub struct RelrLayout<'view, 'link> {
     pub outsecs: &'view [OutputSection],
     pub placements: &'view [&'link mut [Placement]],
-    pub got: &'view GotTable,
-    pub got_addr: u64,
+    pub synthetic: &'view bald_layout_types::SyntheticLayout,
     pub abs64_sites: &'view [Vec<SectionRelocationId>],
     pub global_flags: &'view [u8],
     pub glob_dat: &'view [GlobalId],
@@ -712,8 +714,7 @@ pub fn relr_words(
         RelrLayout {
             outsecs: &layout.sections.outsecs,
             placements: &layout.sections.placements,
-            got: &layout.synthetic.got,
-            got_addr: layout.synthetic.got_addr,
+            synthetic: &layout.synthetic,
             abs64_sites: &layout.relocations.abs64_sites,
             global_flags: &layout.relocations.global_flags,
             glob_dat: &dynamic.metadata.glob_dat,
@@ -780,7 +781,7 @@ fn relr_input_addresses<const RELAXED: bool, const CAPPED: bool>(
                         && base_relative_site(
                             obj,
                             resolution,
-                            layout.global_flags,
+                            (layout.global_flags, Some(&layout.synthetic.iplt.canonical)),
                             InputSymbolId::new(
                                 FileId::from_usize_unchecked(fi),
                                 SymbolId::from_u32(rela.sym()),
@@ -834,7 +835,7 @@ fn relr_sparse_addresses<const RELAXED: bool, const CAPPED: bool>(
             && base_relative_site(
                 obj,
                 resolution,
-                layout.global_flags,
+                (layout.global_flags, Some(&layout.synthetic.iplt.canonical)),
                 InputSymbolId::new(
                     FileId::from_usize_unchecked(fi),
                     SymbolId::from_u32(rela.sym()),
@@ -879,11 +880,11 @@ pub fn relr_addresses(
         }
     };
     // GOT `Addr` slots holding base-relative addresses (any PIC output).
-    for &(entry, goff) in &layout.got.entries {
+    for &(entry, goff) in &layout.synthetic.got.entries {
         let GotEntry::Addr(target) = entry else {
             continue;
         };
-        let slot_at = layout.got_addr + goff;
+        let slot_at = layout.synthetic.got_addr + goff;
         match target {
             GotTarget::Global(gidx) => {
                 if !layout.glob_dat.contains(&gidx)

@@ -114,9 +114,17 @@ pub fn collect(
             if scan_options.prepare.lld_exports
                 && (scan_options.pie || scan_options.prepare.shared)
                 && scan_options.arch == bald_elf_types::Arch::X86_64
-                && let bald_got_types::GotEntry::Addr(bald_got_types::GotTarget::Global(global)) =
-                    key
-                && global_flags[global.index()] & bald_reloc_scan::GF_IFUNC != 0
+                && let bald_got_types::GotEntry::Addr(target) = key
+                && match target {
+                    bald_got_types::GotTarget::Global(global) => {
+                        global_flags[global.index()] & bald_reloc_scan::GF_IFUNC != 0
+                    }
+                    bald_got_types::GotTarget::Local(file, symbol) => {
+                        files[file.index()].symbols[symbol.index()].sym_type()
+                            == bald_elf_types::STT_GNU_IFUNC
+                            && !iplt.canonical.contains(&target)
+                    }
+                }
             {
                 continue;
             }
