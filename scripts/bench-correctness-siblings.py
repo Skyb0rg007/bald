@@ -32,6 +32,128 @@ def digest(path):
     return value.hexdigest()
 
 
+def normalize_gnu_image_bounds(data):
+    """Remove only GNU's complete BSS-free default image-end symbol triple."""
+    if len(data) < 64 or data[:6] != b'\x7fELF\x02\x01':
+        return data
+    ehdr = struct.unpack_from('<HHIQQQIHHHHHH', data, 16)
+    if ehdr[1] != 62:
+        return data
+    etype, _, version, _, phoff, shoff, _, ehsize, phsize, phnum, shsize, shnum, names = ehdr
+    if (version, ehsize, shsize) != (1, 64, 64) or not 0 < names < shnum:
+        raise RuntimeError('unsupported ELF section-table layout for output comparison')
+    if shoff + shnum * 64 != len(data):
+        raise RuntimeError('unexpected bytes outside final ELF section table')
+    headers = [struct.unpack_from('<IIQQQQIIQQ', data, shoff + i * 64) for i in range(shnum)]
+    tables = [i for i, h in enumerate(headers) if h[1] == 2]
+    if not tables:
+        return data
+    if len(tables) != 1:
+        raise RuntimeError('multiple ELF symbol tables in output comparison')
+    symindex = tables[0]
+    symtab = headers[symindex]
+    if not 0 < symtab[6] < shnum or symtab[9] != 24 or symtab[5] % 24:
+        raise RuntimeError('unsupported ELF symbol-table geometry')
+    strindex, strtab = symtab[6], headers[symtab[6]]
+    if strtab[1] != 3 or strtab[4] + strtab[5] > shoff or symtab[4] + symtab[5] > shoff:
+        raise RuntimeError('invalid static symbol/string table range')
+    strings = data[strtab[4]:strtab[4] + strtab[5]]
+    if not strings or strings[0] != 0 or strings[-1] != 0:
+        raise RuntimeError('invalid static symbol string table')
+    wanted = {b'__bss_start', b'_edata', b'_end'}
+    symbols, found = [], {}
+    for i in range(symtab[5] // 24):
+        at = symtab[4] + i * 24
+        row = struct.unpack_from('<IBBHQQ', data, at)
+        start = row[0]
+        if start >= len(strings):
+            raise RuntimeError('symbol name outside string table')
+        end = strings.find(0, start)
+        if end < 0:
+            raise RuntimeError('unterminated symbol name')
+        name = bytes(strings[start:end])
+        symbols.append((at, row, start, end + 1))
+        if name in wanted:
+            if name in found:
+                raise RuntimeError('duplicate GNU image-bound symbol')
+            found[name] = i
+    if not found:
+        return data
+    if set(found) != wanted:
+        raise RuntimeError('incomplete GNU image-bound symbol triple')
+    if etype != 2 or symtab[2:4] != (0, 0) or strtab[2:4] != (0, 0):
+        raise RuntimeError('GNU bounds normalization requires static nonallocated metadata')
+    if symtab[8] != 8 or strtab[8:] != (1, 0):
+        raise RuntimeError('unexpected static symbol/string table alignment')
+    allowed = {b'', b'.text', b'.rodata', b'.data', b'.bss', b'.comment', b'.symtab', b'.strtab', b'.shstrtab'}
+    nametab = headers[names]
+    section_names = data[nametab[4]:nametab[4] + nametab[5]]
+    for i, h in enumerate(headers):
+        end = section_names.find(0, h[0])
+        if end < 0 or bytes(section_names[h[0]:end]) not in allowed:
+            raise RuntimeError('unknown section layout for GNU bounds comparison')
+        if h[1] not in (0, 1, 2, 3, 8) or h[6] == symindex:
+            raise RuntimeError('section may require symbol-index rewriting')
+        if h[1] == 8 and h[2] & 2 and h[5]:
+            raise RuntimeError('GNU bounds normalization requires BSS-free output')
+        if h[1] != 8 and h[4] + h[5] > shoff:
+            raise RuntimeError('section payload overlaps final section table')
+    payloads = sorted((h[4], h[4] + h[5]) for h in headers if h[1] != 8 and h[5])
+    if any(a[1] > b[0] for a, b in zip(payloads, payloads[1:])):
+        raise RuntimeError('overlapping ELF section payloads')
+    bounds = [symbols[i][1] for i in found.values()]
+    section = bounds[0][3]
+    image_end = max(h[3] + h[5] for h in headers if h[2] & 2)
+    if not 0 < section < shnum or not headers[section][2] & 2 or image_end >= 1 << 64:
+        raise RuntimeError('GNU bounds lack an allocated image-end section')
+    if headers[section][3] + headers[section][5] != image_end:
+        raise RuntimeError('GNU bounds do not identify the final allocated section')
+    for i in found.values():
+        _, row, _, _ = symbols[i]
+        if row[1:] != (16, 0, section, image_end, 0) or i < symtab[7]:
+            raise RuntimeError('unexpected GNU image-bound symbol value or attributes')
+    removed_names = sorted((symbols[i][2], symbols[i][3]) for i in found.values())
+    if sum(end - start for start, end in removed_names) != 24 or any(a[1] > b[0] for a, b in zip(removed_names, removed_names[1:])):
+        raise RuntimeError('GNU image-bound names overlap or have unexpected bytes')
+    removed_rows = {symtab[4] + i * 24 for i in found.values()}
+    for at, _, start, end in symbols:
+        if at not in removed_rows and any(start < stop and begin < end for begin, stop in removed_names):
+            raise RuntimeError('another symbol references removed GNU bound name bytes')
+    removals = sorted([(at, at + 24) for at in removed_rows] + [(strtab[4] + start, strtab[4] + end) for start, end in removed_names])
+    if any(a[1] > b[0] for a, b in zip(removals, removals[1:])):
+        raise RuntimeError('overlapping GNU bounds metadata ranges')
+    if phnum and (phsize != 56 or phoff + phnum * phsize > removals[0][0]):
+        raise RuntimeError('unsupported ELF program-header table geometry')
+    for i in range(phnum):
+        phdr = struct.unpack_from('<IIQQQQQQ', data, phoff + i * phsize)
+        if phdr[2] + phdr[5] > removals[0][0]:
+            raise RuntimeError('GNU bounds metadata overlaps a program-header payload')
+    for i, h in enumerate(headers):
+        if i not in (symindex, strindex) and h[1] != 8 and any(h[4] < end and start < h[4] + h[5] for start, end in removals):
+            raise RuntimeError('GNU bounds metadata overlaps another section')
+
+    def remap(offset, ranges):
+        if any(start < offset < end for start, end in ranges):
+            raise RuntimeError('ELF metadata offset points into removed bytes')
+        return offset - sum(end - start for start, end in ranges if end <= offset)
+
+    data = bytearray(data)
+    for at, _, start, _ in symbols:
+        if at not in removed_rows:
+            struct.pack_into('<I', data, at, remap(start, removed_names))
+    struct.pack_into('<Q', data, 40, remap(shoff, removals))
+    for i, h in enumerate(headers):
+        struct.pack_into('<Q', data, shoff + i * 64 + 24, remap(h[4], removals))
+        if i in (symindex, strindex):
+            struct.pack_into('<Q', data, shoff + i * 64 + 32, h[5] - (72 if i == symindex else 24))
+    pieces, begin = [], 0
+    for start, end in removals:
+        pieces.append(data[begin:start])
+        begin = end
+    pieces.append(data[begin:])
+    return b''.join(pieces)
+
+
 def comparison_digest(path):
     data = bytearray(path.read_bytes())
     if data[:6] == b'\x7fELF\x02\x01' and struct.unpack_from('<H', data, 18)[0] == 62:
@@ -44,7 +166,7 @@ def comparison_digest(path):
                 if alignment not in (0, 16):
                     raise RuntimeError(f'unexpected GNU_STACK alignment {alignment}')
                 struct.pack_into('<Q', data, header+48, 0)
-    return hashlib.sha256(data).hexdigest()
+    return hashlib.sha256(normalize_gnu_image_bounds(data)).hexdigest()
 
 
 def checked(command, **kwargs):
@@ -173,7 +295,8 @@ def main():
                    'wall_ms times a separate direct pinned link with its own output/cache; concurrent host work may affect timing.',
                    'One linker thread, pinned CPU; default shipping allocator and features.',
                    'Timing and instruction runs use distinct output basenames/caches; each compares bytes across arms.',
-                   'Only ELF64/x86-64 PT_GNU_STACK p_align0/16 is normalized for intentional F359; raw per-arm hashes retained.',
+                   'ELF64/x86-64 GNU_STACK p_align0/16 is normalized for intentional F359; raw per-arm hashes retained.',
+                   'The full GNU default __bss_start/_edata/_end triple is removed only for verified BSS-free static outputs: exact global/default/NOTYPE/zero-size image-end definitions, unshared name bytes, no symbol-index consumers; all other payloads and flags remain byte compared.',
                    'ELF null controls request four spare program headers in both arms, matching the new incremental default while preserving equal output policy.'],
         'environment': {key: environment.get(key) for key in ['BALD_CACHE', 'LD_PRELOAD', 'MALLOC_CONF', 'LANG', 'LC_ALL', 'TZ']},
         'binaries': {}, 'input_sha256': {}, 'cells': [], 'schedule': [],
