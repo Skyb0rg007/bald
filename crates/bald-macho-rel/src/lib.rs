@@ -32,12 +32,10 @@
 //! ld64 folds some of it, but that needs proof nothing depends on two
 //! constants having distinct addresses, and a partial object is exactly the
 //! input a later link might take such a difference from.
-
 use bald_symbol_pattern::bytes::BytePattern;
 mod layout;
 mod reachability;
 mod relocations;
-
 use anyhow::{Context, Result};
 use bald_macho_core::validate_architecture;
 use bald_macho_input::MachoObject;
@@ -54,9 +52,36 @@ pub fn hide_unexported(
     objects: &mut [MachoObject],
     exported: Option<&[BytePattern]>,
     unexported: Option<&[BytePattern]>,
-) {
+) -> Result<()> {
     if exported.is_none() && unexported.is_none() {
-        return;
+        return Ok(());
+    }
+    if let Some(patterns) = exported {
+        let defined: rustc_hash::FxHashSet<&[u8]> = objects
+            .iter()
+            .flat_map(|object| {
+                object
+                    .symbols
+                    .iter()
+                    .filter(|symbol| {
+                        symbol.is_ext()
+                            && !symbol.is_stab()
+                            && (symbol.is_defined_sect()
+                                || symbol.is_absolute()
+                                || symbol.is_common())
+                    })
+                    .map(|symbol| object.sym_name(symbol))
+            })
+            .collect();
+        for name in patterns
+            .iter()
+            .filter(|name| !name.bytes().any(|byte| b"*?[".contains(&byte)))
+        {
+            anyhow::ensure!(
+                defined.contains(name.as_bytes()),
+                "undefined symbol {name}, referenced from -exported_symbol(s_list)"
+            );
+        }
     }
     for object in objects {
         let hidden: Vec<usize> = (object.symbols.iter().enumerate())
@@ -77,6 +102,7 @@ pub fn hide_unexported(
             object.symbols[index].n_type |= bald_macho_types::N_PEXT;
         }
     }
+    Ok(())
 }
 
 pub fn build_reusing(

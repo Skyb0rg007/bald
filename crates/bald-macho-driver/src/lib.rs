@@ -17,7 +17,6 @@ use bald_output_io::{OutputMode, OutputTransaction, write_artifact, write_file};
 use bald_timing::Timer;
 use rustc_hash::FxHashSet;
 use std::path::{Path, PathBuf};
-
 pub struct LinkRequest<'view, 'arg> {
     pub inputs: &'view [Input<'arg>],
     pub lib_dirs: &'view [PathBuf],
@@ -50,7 +49,6 @@ pub struct LinkRequest<'view, 'arg> {
     /// `--incremental`: see `HeaderOptions::incremental`.
     pub incremental: bool,
 }
-
 /// Whether `objects` laid out with incremental room stay within an arm64
 /// branch's reach (when `arm64`) and the image size the writer takes.
 fn incremental_fits(objects: &[bald_macho_input::MachoObject<'_>], arm64: bool) -> bool {
@@ -76,7 +74,6 @@ fn incremental_fits(objects: &[bald_macho_input::MachoObject<'_>], arm64: bool) 
     let code = code + code / 8;
     !(arm64 && code > 120 << 20) && code + image < 448 << 20
 }
-
 #[cfg(unix)]
 fn ensure_executable(path: &Path) -> Result<()> {
     use std::os::unix::fs::PermissionsExt;
@@ -450,6 +447,9 @@ fn link_inner(
     bald_macho_coalesce::merge_objc_image_info(&mut objects).map_err(anyhow::Error::msg)?;
     // Partial links use their own writer.
     if relocatable {
+        macho_args
+            .validate_partial_options()
+            .map_err(anyhow::Error::msg)?;
         if explicit_dylibs > 0 {
             diagnostics.warn(format_args!(
                 "-r ignores dynamic libraries on the command line"
@@ -459,7 +459,7 @@ fn link_inner(
             &mut objects,
             macho_args.exported_symbols.as_deref(),
             macho_args.unexported_symbols.as_deref(),
-        );
+        )?;
         let reuse =
             bald_relink_reuse::Session::open_derived(input_context.cache_read(), "macho-partial");
         let image = bald_macho_rel::build_reusing(

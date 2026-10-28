@@ -559,3 +559,21 @@ impl MachoArgs {
             .filter(|name| !name.iter().any(|byte| b"*?[".contains(byte)))
     }
 }
+
+impl MachoArgs {
+    /// Do not silently drop final-image transformations from an MH_OBJECT.
+    pub fn validate_partial_options(&self) -> Result<(), String> {
+        if !self.aliases.is_empty()
+            || !self.sectcreate.is_empty()
+            || !self.empty_sections.is_empty()
+            || self.order_file.is_some()
+            || !self.section_renames.is_empty()
+            || !self.segment_renames.is_empty()
+        {
+            return Err(
+                "Mach-O -r does not support aliases, created sections, ordering or renames".into(),
+            );
+        }
+        Ok(())
+    }
+}

@@ -70,6 +70,15 @@ pub fn tbd_for_install_name(
     install: &str,
     mut exists: impl FnMut(&Path) -> bool,
 ) -> Option<PathBuf> {
+    if !install.starts_with(['/', '@']) {
+        let path = PathBuf::from(install);
+        if let Some(found) = [path.with_extension("tbd"), path]
+            .into_iter()
+            .find(|p| exists(p))
+        {
+            return Some(found);
+        }
+    }
     let roots = if syslibroot.is_empty() {
         &[PathBuf::from("/")][..]
     } else {
@@ -345,9 +354,14 @@ fn parse_uncached(request: DylibRequest<'_, '_>, closed: &AtomicBool) -> Result<
                     .rev()
                     .find(|(name, _)| name == &install_name)
                     .map(|(_, path)| path.clone());
-                let explicit = replacement.is_some();
                 let exists =
                     |path: &Path| bald_input_probe::exists(input_context.cache_recorder(), path);
+                let replacement = replacement.filter(|path| {
+                    if path.is_file() && std::fs::File::open(path).is_ok() { return true; }
+                    eprintln!("bald: warning: ignoring -dylib_file option {install_name}:{}: cannot open replacement", path.display());
+                    false
+                });
+                let explicit = replacement.is_some();
                 let Some(stub) = replacement
                     .or_else(|| {
                         let search = bald_macho_driver_paths::Search {
