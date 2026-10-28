@@ -178,16 +178,21 @@ pub fn render_map(inputs: &MapInputs<'_>) -> String {
             }
         }
     }
-    for CommonSymbol { name, address, .. } in common_syms {
-        let size = out_secs
-            .iter()
-            .find(|s| s.sectname == "__common")
-            .map_or(0, |s| s.addr + s.size - address);
+    let common_end = out_secs
+        .iter()
+        .find(|s| s.sectname == "__common")
+        .map_or(0, |s| s.addr + s.size);
+    let mut common_order: Vec<_> = common_syms.iter().collect();
+    common_order.sort_unstable_by_key(|symbol| symbol.address);
+    for (index, symbol) in common_order.iter().enumerate() {
+        let end = common_order
+            .get(index + 1)
+            .map_or(common_end, |next| next.address);
         syms.push((
-            *address,
-            size,
+            symbol.address,
+            end.saturating_sub(symbol.address),
             0,
-            String::from_utf8_lossy(&names[*name]).into_owned(),
+            String::from_utf8_lossy(&names[symbol.name]).into_owned(),
         ));
     }
     let owner = |name: NameId| {

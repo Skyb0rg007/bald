@@ -9,9 +9,25 @@ from correctness_completion_support import Audit, macho
 from reference_lld import reference_lld
 
 Audit.binary = Path(sys.argv.pop(1)).resolve()
+SPLIT = '--split' in sys.argv
+if SPLIT: sys.argv.remove('--split')
 
 
 class Mixed(Audit):
+    def setUp(self):
+        super().setUp()
+        if SPLIT:
+            for flavor, backend in [('bald', 'bald-elf'), ('ld.lld', 'bald-elf'), ('ld64.lld', 'bald-macho'), ('lld-link', 'bald-pe'), ('wasm-ld', 'bald-wasm')]:
+                (self.root / flavor).unlink()
+                (self.root / flavor).symlink_to(self.binary.parent / backend)
+
+    def link(self, flavor, objects, flags=(), **kwargs):
+        if SPLIT and flavor == 'bald':
+            pe = any(str(flag) in ['i386pe', 'i386pep'] for flag in flags)
+            (self.root / 'bald').unlink()
+            (self.root / 'bald').symlink_to(self.binary.parent / ('bald-pe' if pe else 'bald-elf'))
+        return super().link(flavor, objects, flags, **kwargs)
+
     def write(self, name, text):
         path = self.root / name
         path.write_text(text)
@@ -75,6 +91,12 @@ exports:
                     self.assertIn(item, text)
                 self.assertGreater(text.index('_lit'), text.index('# Dead Stripped Symbols:'))
                 self.assertIn(str(self.root / 'libSystem.tbd'), text)
+            commons = self.obj('commons', '.comm _one,8,3\n.comm _two,16,3\n', arch + '-apple-macos13')
+            path = self.root / 'commons.map'
+            result, _ = self.link('ld64.lld', [commons], self.flags(arch, '-dylib', '-map', path))
+            self.assertEqual(result.returncode, 0, result.stderr.decode())
+            sizes = {row.split()[-1]: int(row.split()[1], 16) for row in path.read_text().splitlines() if row.startswith('0x') and row.split()[-1] in ['_one', '_two']}
+            self.assertEqual(sizes, {'_one': 8, '_two': 16})
 
     def relocs(self, path):
         data = bytearray(path.read_bytes())
