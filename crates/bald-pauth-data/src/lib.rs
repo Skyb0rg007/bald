@@ -33,6 +33,10 @@ pub struct Binding<'a, 'link> {
 }
 impl Binding<'_, '_> {
     pub fn classify(self, target: InputSymbolId) -> Kind {
+        // STN_UNDEF denotes a literal addend, unlike a named weak undefined.
+        if target.sym.index() == 0 {
+            return Kind::Absolute;
+        }
         let obj = &self.files[target.file.index()];
         let symbol = &obj.symbols[target.sym.index()];
         let definition = if target.sym.index() >= obj.first_global {
@@ -50,9 +54,17 @@ impl Binding<'_, '_> {
                 Definition::WeakUndef | Definition::DeferredUndef => return Kind::Null,
                 Definition::Absolute { .. } => return Kind::Absolute,
                 Definition::Section(origin) => origin,
-                Definition::Common { .. }
-                | Definition::LinkerDefined
-                | Definition::DiscardedCommon { .. } => return Kind::Relative,
+                Definition::LinkerDefined
+                    if self
+                        .resolution
+                        .absolute_assigned
+                        .binary_search(&global)
+                        .is_ok() =>
+                {
+                    return Kind::Absolute;
+                }
+                Definition::Common { .. } | Definition::LinkerDefined => return Kind::Relative,
+                Definition::DiscardedCommon { .. } => return Kind::Absolute,
                 Definition::Dynamic { .. } => unreachable!(),
             }
         } else {
