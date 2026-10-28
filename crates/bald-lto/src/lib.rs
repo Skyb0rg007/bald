@@ -601,13 +601,13 @@ impl<'link> LtoPlugin<'link> {
             _input_lifetime: std::marker::PhantomData,
             _session: session,
         };
-        let onload_name = CString::new("onload")?;
         // SAFETY: both the library and the NUL-terminated name are live.
-        let onload = unsafe { libc::dlsym(dl, onload_name.as_ptr()) };
+        let onload = unsafe { libc::dlsym(dl, c"onload".as_ptr()) };
         if onload.is_null() {
             bail!("{path}: no onload entry point");
         }
-
+        // SAFETY: the live plugin handle and LLVM's C ABI satisfy the check.
+        unsafe { bald_lld_lto_options::plugin::check(dl, options)? };
         let mut tv: Vec<LdPluginTv> = Vec::new();
         let push_val = |tv: &mut Vec<LdPluginTv>, tag, v: c_int| {
             tv.push(LdPluginTv {
