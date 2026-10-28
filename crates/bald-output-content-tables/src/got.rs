@@ -86,6 +86,9 @@ pub fn write(output: &mut [u8], resolution: &Resolution, layout: GotLayout<'_, '
         .outsecs
         .get(got_section.index())
         .context("GOT output-section index is out of range")?;
+    if output_section.is_nobits() {
+        return Ok(());
+    }
     let tls_base = layout.tls_base;
     let target_value = |target: GotTarget| -> Result<u64> {
         Ok(match target {
