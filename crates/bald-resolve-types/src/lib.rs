@@ -463,6 +463,8 @@ pub struct Resolution<'link> {
     /// that does not move with the image (`x = 0x5000;`, `--defsym
     /// x=a-b`), ascending: nothing relocates a pointer to one.
     pub absolute_assigned: Vec<GlobalId>,
+    /// Script values invariant under address movement, independently of SHN_ABS provenance.
+    pub fixed_assigned: Vec<GlobalId>,
     /// The type and section of the globals a script assigns outside
     /// SECTIONS (`--defsym x=f+1` among them) where the reference linker
     /// gives them other than a plain script symbol's, ascending by global.

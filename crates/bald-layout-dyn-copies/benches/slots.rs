@@ -112,6 +112,7 @@ fn main() {
         positional_history: Vec::new(),
         strong_dynamic_references: Vec::new(),
         absolute_assigned: Vec::new(),
+        fixed_assigned: Vec::new(),
         script_symbols: Vec::new(),
         dso_name_globals: Vec::new(),
         rejected_symbols: RejectedSymbols::default(),
