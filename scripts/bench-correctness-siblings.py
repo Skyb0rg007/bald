@@ -294,7 +294,7 @@ def main():
                    'Filesystem and executable pages are warmed; cold means Bald cache disabled.',
                    'wall_ms times a separate direct pinned link with its own output/cache; concurrent host work may affect timing.',
                    'One linker thread, pinned CPU; default shipping allocator and features.',
-                   'Timing and instruction runs use distinct output basenames/caches; each compares bytes across arms.',
+                   'Timing and instruction runs use distinct output paths/caches; each compares bytes across arms. Mach-O paths share basename out to pin the codesign identifier in both arms.',
                    'ELF64/x86-64 GNU_STACK p_align0/16 is normalized for intentional F359; raw per-arm hashes retained.',
                    'The full GNU default __bss_start/_edata/_end triple is removed only for verified BSS-free static outputs: exact global/default/NOTYPE/zero-size image-end definitions, unshared name bytes, no symbol-index consumers; all other payloads and flags remain byte compared.',
                    'Mach-O install-name leaf out matches the output basename, pinning old/new F1084 code-signature identity while retaining full-byte comparison and signing.',
@@ -322,7 +322,9 @@ def main():
                 commands[arm] = [str(directory/binary), *flags, *matched_headers,
                                  *(['--incremental'] if route == 'null' else []), '-o', str(folder/'out')]
                 envs[arm] = dict(environment, BALD_CACHE=str(folder/'cache') if route == 'null' else 'off')
-                wall_commands[arm] = [*commands[arm][:-1], str(folder/'wall-out')]
+                wall_output = folder/'wall'/'out' if 'macho-' in name else folder/'wall-out'
+                wall_output.parent.mkdir(parents=True, exist_ok=True)
+                wall_commands[arm] = [*commands[arm][:-1], str(wall_output)]
                 wall_envs[arm] = dict(environment, BALD_CACHE=str(folder/'wall-cache') if route == 'null' else 'off')
                 for _ in range(args.warmups+1):
                     checked(wall_commands[arm], env=wall_envs[arm])
@@ -367,9 +369,9 @@ def main():
                         raise RuntimeError(f'{name}/{arm}: incorrect direct-wall route: {wall_stderr}')
                     output_hash = digest(folder/'out')
                     rows[arm].append({'sample': sample, 'wall_ms': wall_elapsed, 'perf_launcher_wall_ms': elapsed, 'instructions': instructions,
-                                      'output_sha256': output_hash, 'wall_output_sha256': digest(folder/'wall-out'),
+                                      'output_sha256': output_hash, 'wall_output_sha256': digest(Path(wall_commands[arm][-1])),
                                       'comparison_sha256': comparison_digest(folder/'out'),
-                                      'wall_comparison_sha256': comparison_digest(folder/'wall-out'), 'null_route': null, 'wall_null_route': wall_null,
+                                      'wall_comparison_sha256': comparison_digest(Path(wall_commands[arm][-1])), 'null_route': null, 'wall_null_route': wall_null,
                                       'stderr': stderr, 'wall_stderr': wall_stderr, 'perf_stat': perf_text})
             if any(len({row[key] for row in samples}) != 1 for samples in rows.values()
                    for key in ['output_sha256', 'wall_output_sha256']):
