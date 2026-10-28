@@ -22,12 +22,7 @@ pub fn restore(
     if bound.is_empty() {
         return;
     }
-    let position = |unit: usize| {
-        input
-            .load_order
-            .and_then(|ranks| ranks.get(unit))
-            .map_or(unit as u64 + 1, |&rank| u64::from(rank))
-    };
+    let position = |unit: usize| unit as u64 + 1;
     let mut events: FxHashMap<usize, Vec<(u64, Event)>> = bound
         .iter()
         .map(|&(global, provider, _)| {

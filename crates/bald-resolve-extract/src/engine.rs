@@ -306,7 +306,9 @@ pub(super) fn select_live_inputs<'link, T: ExtractionInput<'link>>(
             }
         })
     });
+    let load_order = bald_resolve_load_order::needed(files, &file_seeds, !ld_lld);
     let link = Link {
+        load_order,
         storage,
         files,
         undefined,
@@ -340,7 +342,6 @@ pub(super) fn select_live_inputs<'link, T: ExtractionInput<'link>>(
             &file_seeds,
         )
     };
-    let load_order = bald_resolve_load_order::needed(files);
     let direct_gnu = !ld_lld
         && (load_order
             || lazy.is_partitioned()
@@ -389,9 +390,9 @@ pub(super) fn select_live_inputs<'link, T: ExtractionInput<'link>>(
     let mut chosen = ordered_gnu();
     extract(&link, &lazy, eager_inputs(files), &mut chosen, why)
 }
-/// Every input but the archive members, which start out not live.
 /// What extraction reads besides the table.
 struct Link<'a, 'link, 'table, T, R> {
+    load_order: bool,
     storage: &'link bald_input_storage::LinkStorage,
     files: &'a [T],
     undefined: &'a [bald_script_name::Name],
@@ -421,6 +422,7 @@ where
     R: Fn(&[u8]) -> Option<&'link [u8]> + Sync,
 {
     let &Link {
+        load_order,
         storage,
         files,
         undefined,
@@ -437,7 +439,6 @@ where
         on_parsed,
     } = link;
     let name_hash_keys = storage.name_hash().keys();
-    // Draining in scan order follows every reference's referrer.
     chosen.lld_omit_member_causes = why.is_none();
     let want_why = why.is_some() || chosen.in_order() || chosen.lld_order;
     let mut worklist = Worklist {
@@ -583,7 +584,7 @@ where
         }
         if chosen.needs_restart() || !released {
             chosen.reorder_weaks(lazy.order(), &mut worklist.order);
-            let load_order = if bald_resolve_load_order::needed(files) {
+            let load_order = if load_order {
                 Some(bald_resolve_load_order::ranks(
                     &worklist.live,
                     &worklist.order,

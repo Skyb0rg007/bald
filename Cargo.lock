@@ -1690,6 +1690,7 @@ dependencies = [
  "bald-relative-report",
  "bald-relink-reuse",
  "bald-resolve-comdat",
+ "bald-resolve-load-order",
  "bald-resolve-shards",
  "bald-resolve-types",
  "bald-script-object-values",
@@ -13174,6 +13175,7 @@ dependencies = [
  "anyhow",
  "bald-elf-types",
  "bald-input-types",
+ "bald-resolve-extract-seeds",
  "bald-resolve-extract-types",
  "bald-resolve-scan-order",
 ]

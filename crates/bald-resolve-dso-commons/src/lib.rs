@@ -9,7 +9,6 @@ mod replay;
 pub struct CommonInputs<'a> {
     pub file_positions: &'a [usize],
     pub dso_positions: &'a [usize],
-    pub load_order: Option<&'a [u32]>,
     pub discarded: &'a [Option<Vec<bool>>],
 }
 

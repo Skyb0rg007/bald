@@ -6,8 +6,13 @@ use bald_resolve_scan_order::Visit;
 /// Standard object-then-library links retain speculative extraction. A lazy
 /// input preceding an eager weak/common/COMDAT/linkonce definition can change
 /// equal-rank ownership across that eager input and needs its exact frontier.
-pub fn needed<'link>(files: &[impl ExtractionInput<'link>]) -> bool {
+pub fn needed<'link>(
+    files: &[impl ExtractionInput<'link>],
+    seeds: &[bald_resolve_extract_seeds::FileSeed<'_, '_>],
+    gnu: bool,
+) -> bool {
     let mut archive = false;
+    let mut commons = None;
     for file in files {
         match file.extraction_view() {
             ExtractionView::Summary { lazy: true, .. } => archive = true,
@@ -29,6 +34,18 @@ pub fn needed<'link>(files: &[impl ExtractionInput<'link>]) -> bool {
                     .iter()
                     .any(|symbol| matches!(symbol, LazySym::Def(_) | LazySym::Common(_)))
                 {
+                    return true;
+                }
+            }
+            ExtractionView::Dso(_) if gnu && archive => {
+                // A later DSO can turn COMMON into a dynamic definition before a
+                // rescan extracts an earlier archive's weak definition. Use the
+                // existing COMMON query metadata, not another symbol scan.
+                if *commons.get_or_insert_with(|| {
+                    seeds
+                        .iter()
+                        .any(|seed| seed.queue.iter().any(|entry| entry.upgrade_common))
+                }) {
                     return true;
                 }
             }
@@ -105,4 +122,16 @@ pub fn group_files(files: &[FileRef<'_>]) -> Option<Vec<usize>> {
         order[slot] = member;
     }
     Some(order)
+}
+
+/// Dynamic dependency selection needs the same native load moments as binding.
+/// Convert the existing per-link position vectors; physical layout stays put.
+pub fn positions(ranks: Option<Vec<u32>>, files: &mut [usize], dsos: &mut [usize]) {
+    if let Some(ranks) = ranks {
+        for position in files.iter_mut().chain(dsos) {
+            *position = ranks
+                .get(*position)
+                .map_or(ranks.len() + *position, |&rank| rank as usize);
+        }
+    }
 }

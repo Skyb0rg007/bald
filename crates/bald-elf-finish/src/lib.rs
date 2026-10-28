@@ -40,7 +40,7 @@ pub fn finish_link_expanded<'link>(
         excluded_lto_symbols,
         mut file_indices,
         dsos,
-        dso_indices,
+        mut dso_indices,
         load_order,
         needed,
         merge_pipeline,
@@ -139,6 +139,7 @@ pub fn finish_link_expanded<'link>(
         .then(|| discarded.clone());
     let phase1 = phase1?;
     let gc_work = gc_work?;
+    bald_resolve_load_order::positions(load_order, &mut file_indices, &mut dso_indices);
     let exact_early_liveness = (automatic_sparse_candidate || layout_prepopulate.is_some())
         && !args.elf.output_kind.is_relocatable()
         && !args.elf.linking.incremental
@@ -311,7 +312,6 @@ pub fn finish_link_expanded<'link>(
             force_undefined: force_undefined.as_deref().unwrap_or(&undefined),
             file_indices: &file_indices,
             dso_indices: &dso_indices,
-            load_order: load_order.as_deref(),
             merge_pipeline: merge_pipeline.as_ref(),
             bin_options: bald_layout_build_options::bin_options(&opts),
             phase1,

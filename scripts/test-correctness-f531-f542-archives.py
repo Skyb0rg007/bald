@@ -110,6 +110,33 @@ class ArchiveCases(unittest.TestCase):
         self.env['BALD_CACHE']=str(self.root/'weak-cache')
         for iteration in range(2):
             self.execute(self.link([main,library,common,archive],flags),42)
+    def test_f534_weak_archive_reloaded_after_later_dso(self):
+        main=self.obj('main','.text\n.globl _start\n.weak s1\n_start:mov s1(%rip),%rdi\nmov $60,%eax\nsyscall\n')
+        common=self.obj('common','.comm s1,8,8\n')
+        weak=self.obj('weak','.data\n.weak s1\n.type s1,@object\n.size s1,8\ns1:.quad 42\n.text\n.globl helper\nhelper:ret\n')
+        archive=self.archive('weak',[weak]);trigger=self.obj('trigger','.data\n.globl trigger\ntrigger:.quad helper\n')
+        libobj=self.obj('library','.data\n.globl s1\n.type s1,@object\n.size s1,8\ns1:.quad 1\n')
+        path=self.link([libobj],['-shared','-soname','libtarget.so'],True);library=self.root/'libtarget.so';library.write_bytes(path.read_bytes())
+        flags=['-pie','--dynamic-linker=/lib64/ld-linux-x86-64.so.2','-rpath',str(self.root)]
+        options=[main,common,'--start-group',archive,library,trigger,'--end-group']
+        for reference in [False,True]:
+            self.execute(self.link(options,flags,reference),42)
+            self.execute(self.link(options,[*flags,'--gc-sections'],reference),42)
+            output=self.link(options,[*flags,'--as-needed'],reference);self.execute(output,42)
+            self.assertIn('libtarget.so',self.command(['readelf','-dW',output]).stdout)
+            self.execute(self.link([main,trigger,archive,library,common],flags,reference),0)
+            self.execute(self.link([main,common,'--start-group',archive,trigger,'--end-group'],[],reference),0)
+        # Cross the parser/GC pipeline threshold: its slots use raw input
+        # indices, so dependency-order remapping must happen after precompute.
+        padding=self.obj('padding','.section .padding,"",@progbits\n.skip 9437184\n')
+        large=self.archive('large',[weak,padding]);large_options=[large if p == archive else p for p in options]
+        self.env['RAYON_NUM_THREADS']='8'
+        self.execute(self.link(large_options,[*flags,'--gc-sections','--threads=8']),42)
+        self.env['RAYON_NUM_THREADS']='4'
+        self.env['BALD_CACHE']=str(self.root/'delayed-weak-cache')
+        for iteration in range(2):self.execute(self.link(options,flags),42)
+        self.obj('trigger','.data\n.globl trigger\ntrigger:.quad helper\n.quad 7\n')
+        self.execute(self.link(options,flags),42)
     def test_f534_nobits_and_weak_dsos_allow_common_archive_upgrade(self):
         main=self.obj('main','.text\n.globl _start\n.weak s1\n_start:mov s1(%rip),%rdi\nmov $60,%eax\nsyscall\n')
         common=self.obj('common','.comm s1,8,8\n')

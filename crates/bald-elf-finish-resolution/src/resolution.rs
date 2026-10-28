@@ -67,7 +67,6 @@ pub struct ResolutionRequest<'a, 'link> {
     /// Literal option/EXTERN names, before --wrap's GC-root redirection.
     pub force_undefined: &'a [bald_script_name::Name],
     pub file_indices: &'a [usize],
-    pub load_order: Option<&'a [u32]>,
     pub dso_indices: &'a [usize],
     pub merge_pipeline: Option<&'a bald_layout_bin_merge_scan::MergePipeline<'link>>,
     pub bin_options: bald_layout_bin_core::BinOptions<'a>,
@@ -115,7 +114,6 @@ pub fn run<'link>(
         force_undefined,
         file_indices,
         dso_indices,
-        load_order,
         merge_pipeline,
         bin_options,
         phase1,
@@ -238,7 +236,6 @@ pub fn run<'link>(
                     bald_resolve_dso_commons::CommonInputs {
                         file_positions: file_indices,
                         dso_positions: dso_indices,
-                        load_order,
                         discarded: &discarded,
                     },
                     resolve.symbols.ld_lld,
