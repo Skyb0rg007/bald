@@ -77,19 +77,36 @@ class Layout(Audit):
 
     def test_f1046_elf32_wrapping_addresses_and_real_overflow(self):
         obj=self.basic(32)
-        scripts=[('SECTIONS { .text 0xc0000000 : AT(ADDR(.text)-0xc0001000) { *(.text*) } .data : { *(.data) } }',['bald','ld.lld']),
-                 ('SECTIONS { . = -0x40000000; .text : { *(.text*) } .data : { *(.data) } }',['bald'])]
+        phdrs='PHDRS { code PT_LOAD FLAGS(5); data PT_LOAD FLAGS(6); } '
+        body=' { *(.text*) *(.rodata) } :code .data : { *(.data) } :data .bss : { *(.bss) } :data }'
+        scripts=[(phdrs+'SECTIONS { .text 0xc0000000 : AT(ADDR(.text)-0xc0001000)'+body,['bald','ld.lld']),
+                 (phdrs+'SECTIONS { .text 0xc0000000 : AT(0xfffff000)'+body,['bald','ld.lld']),
+                 (phdrs+'SECTIONS { . = -0x40000000; .text :'+body,['bald'])]
         for text,flavors in scripts:
             script=self.script(text);flags=['-m','elf_i386','-T',script]
             for flavor in flavors:
                 ref=elf(self.good(flavor,[obj],flags,True,output='ref'))
-                self.assertTrue(any(p[0]==1 and p[4]>=0xfffff000 for p in ref['programs'])or ref['sections']['.text'][0][3]==0xc0000000)
                 if not REFERENCE_ONLY:
                     own=elf(self.good(flavor,[obj],flags))
-                    for name in ['.text','.data']:
-                        self.assertEqual(own['sections'][name][0][3],ref['sections'][name][0][3])
-                    self.assertEqual([(p[3],p[4],p[5],p[6])for p in own['programs']if p[0]==1],[(p[3],p[4],p[5],p[6])for p in ref['programs']if p[0]==1])
+                    self.assertEqual(self.facts(self.root/'out',['.text','.data','.bss']),self.facts(self.root/'ref',['.text','.data','.bss']))
+                    self.assertEqual([(p[1],p[3],p[4],p[5],p[6])for p in own['programs']if p[0]==1],[(p[1],p[3],p[4],p[5],p[6])for p in ref['programs']if p[0]==1])
                     self.replay(flavor,[obj],flags)
+        # Implicit LLD LOADs intentionally coalesce shared-page permissions in
+        # bald. Keep that existing runtime policy, but verify every section's
+        # actual physical byte mapping against the oracle, wrapped and literal.
+        def mapped(path):
+            image=elf(path);result={}
+            for name in ['.text','.data']:
+                section=image['sections'][name][0];address,size=section[3],section[5]
+                load=next(p for p in image['programs']if p[0]==1 and p[3]<=address and address+size<=p[3]+p[5])
+                offset=load[2]+address-load[3]
+                result[name]=(address,(load[4]+address-load[3])&0xffffffff,image['data'][offset:offset+size])
+            return result
+        for at in ['ADDR(.text)-0xc0001000','0xfffff000']:
+            script=self.script('SECTIONS { .text 0xc0000000 : AT('+at+') { *(.text*) } .data : { *(.data) } }')
+            for flavor in ['bald','ld.lld']:
+                flags=['-m','elf_i386','-T',script];reference=mapped(self.good(flavor,[obj],flags,True,output='ref'))
+                if not REFERENCE_ONLY:self.assertEqual(mapped(self.good(flavor,[obj],flags)),reference)
         overflow=self.script('SECTIONS { .text 0xffffffff : { *(.text*) } }')
         for flavor in ['bald','ld.lld']:
             for reference in self.both():
