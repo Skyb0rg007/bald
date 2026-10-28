@@ -226,6 +226,34 @@ class Plt(Audit):
                 self.assertEqual(set(rows),set((frame['start'],frame['address']) for frame in decoded))
                 self.assertIn(0x90000000,[pc for pc,_ in rows])
 
+    def test_retained_toggle_matches_fresh_and_invalidates_null_reuse(self):
+        obj,lib,base=self.setup_objects()
+        for phase,enabled in enumerate([True,False,True]):
+            toggle='--ld-generated-unwind-info' if enabled else '--no-ld-generated-unwind-info'
+            flags=[*base,'--eh-frame-hdr',toggle]
+            expected=2 if enabled else 1
+            for repeat in range(2):
+                result,out=self.link('bald',[obj,lib],flags,warm=True,output='retained')
+                self.assertEqual(result.returncode,0,result.stderr.decode())
+                image=elf(out);self.assertEqual(len(frames(image)),expected)
+                header=image['sections']['.eh_frame_hdr'][1]
+                self.assertEqual(int.from_bytes(header[8:12],'little'),expected)
+                self.assertEqual(self.tool([out]).returncode,0)
+                cache=self.root/'cache'
+                self.assertTrue(cache.is_file() and cache.stat().st_size>0)
+                trace=result.stderr.decode()
+                if repeat:self.assertIn('null-link:',trace)
+                elif phase:
+                    self.assertNotIn('null-link:',trace)
+                    self.assertIn('command line changed',trace)
+                product=out.read_bytes()
+                # Every fresh output has a new path and disabled persistent cache.
+                result,fresh=self.link('bald',[obj,lib],[*flags,'--incremental','--stats'],output='fresh-'+str(phase)+'-'+str(repeat))
+                self.assertEqual(result.returncode,0,result.stderr.decode())
+                self.assertNotIn('null-link:',result.stderr.decode())
+                self.assertEqual(product,fresh.read_bytes())
+                self.assertEqual(self.tool([fresh]).returncode,0)
+
     def test_signal_backtrace_through_lazy_plt_instruction_states(self):
         _,lib,_=self.setup_objects()
         source=self.root/'unwind.c'
