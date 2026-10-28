@@ -59,6 +59,31 @@ pub struct Tuning {
     /// Directory for split DWARF files emitted by the LTO backend.
     pub dwo_dir: Option<PathBuf>,
     pub save_temps: Option<SaveTemps>,
+    /// Mach-O -save-temps retains each native task's original number.
+    pub save_macho_objects: bool,
+    /// Distributed ThinLTO controls allocate state only when selected.
+    pub thin_lto: Option<Box<ThinLto>>,
+    pub profiles: Option<Box<Profiles>>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ThinLto {
+    pub index_only: bool,
+    pub emit_imports: bool,
+    pub linked_objects: Option<PathBuf>,
+    pub prefix_replace: Option<String>,
+    pub suffix_replace: Option<String>,
+    pub native_object: Option<PathBuf>,
+}
+
+/// Paths are inputs except a generated CS profile's runtime output name.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Profiles {
+    pub sample: Option<PathBuf>,
+    pub cs_profile: Option<PathBuf>,
+    pub generate_cs: bool,
+    /// Set after the driver records and hashes the actual profile inputs.
+    pub fingerprint: Option<[u8; 32]>,
 }
 
 /// Saved LTO stages, named from the link's output and original module paths.

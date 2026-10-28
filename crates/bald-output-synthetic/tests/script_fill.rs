@@ -7,6 +7,7 @@ use bald_output_synthetic::write_auxiliary;
 
 fn section(nobits: bool) -> OutputSection {
     OutputSection {
+        mbind_node: 0,
         name: b".out".as_slice().into(),
         flags: 0,
         sh_type: if nobits { SHT_NOBITS } else { SHT_PROGBITS },

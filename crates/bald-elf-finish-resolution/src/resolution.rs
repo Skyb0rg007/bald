@@ -223,7 +223,10 @@ pub fn run<'link>(
                 resolve_types::redirect_wrapped_definitions(files, &mut result, resolve.wrap);
             }
             bald_script_rejected::install(rejected, &mut result);
-            if let Some(policy) = resolve.archive_visibility {
+            if let Some(policy) = resolve
+                .archive_visibility
+                .filter(|_| !resolve.symbols.ld_lld || !resolve.relocatable)
+            {
                 bald_elf_common_policy::hide_excluded(
                     files,
                     &mut result,
@@ -570,10 +573,8 @@ fn decide_constraints(sections: &Sections, files: &[FileRef<'_>], options: Resol
     sections.decide_constraints(&met);
 }
 
-/// The global each name input shared libraries reference or define
-/// resolves to: their regular definitions an executable exports, and so
-/// keeps. Empty when the link keeps every export anyway or has no shared
-/// library. The dynamic export scan later reuses the lookups.
+/// Globals named by shared libraries, reused by GC and dynamic export scans.
+/// Empty when GC retains every export or there are no shared libraries.
 fn gc_dynamic_globals(
     gc: GcOptions<'_>,
     dsos: &[bald_dynamic::SharedObject<'_>],

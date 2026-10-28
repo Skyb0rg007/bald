@@ -536,6 +536,9 @@ pub fn aarch64_attributes(properties: &[GnuProperty], big: bool) -> Vec<u8> {
     for tag in 0..3u8 {
         out.extend_from_slice(&[tag, u8::from(bits & 1 << tag != 0)]);
     }
+    if let Some((platform, version)) = aarch64_pauth(properties) {
+        pauth::append_attributes(&mut out, CoreInfo { platform, version }, big);
+    }
     out
 }
 

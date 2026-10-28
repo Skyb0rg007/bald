@@ -30,7 +30,7 @@ pub fn function_padding(
         Some(u32::MAX) => {
             // lld-link's hot-patch padding: x86's `mov edi, edi` is 5.
             if arm64 {
-                8
+                bail!("/functionpadmin: invalid argument for this machine");
             } else if machine == bald_coff_types::IMAGE_FILE_MACHINE_I386 {
                 5
             } else {
@@ -190,4 +190,37 @@ pub fn pdb_environment(
         bald_pe_write_types::pdb_absolute_path(&base, &bald_input_file_name::of_path(pdb)),
         command,
     ]
+}
+
+/// Diagnostics lld-link emits even when the output otherwise links.
+pub fn option_warnings(objects: &[CoffObject<'_>], pe: &PeArgs, warnings: &mut Vec<String>) {
+    if !pe.lld_link {
+        return;
+    }
+    if pe.section_alignment_given() && !pe.driver {
+        warnings.push("/align specified without /driver; image may not run".into());
+    }
+    if pe.warn_incremental_ref() {
+        warnings.push("ignoring '/incremental' because REF is enabled".into());
+    }
+    for directive in &pe.directives {
+        let Some(value) = directive.strip_prefix("/aligncomm:") else {
+            continue;
+        };
+        let Some((name, _)) = bald_pe_write_symbols::symbols::common_alignment(value.as_bytes())
+        else {
+            continue;
+        };
+        if !objects.iter().any(|object| {
+            object.symbols.iter().any(|symbol| {
+                object.symbol_name(symbol) == name
+                    && (symbol.section_number != 0 || symbol.value != 0)
+            })
+        }) {
+            warnings.push(format!(
+                "/aligncomm symbol {} not found",
+                String::from_utf8_lossy(name)
+            ));
+        }
+    }
 }

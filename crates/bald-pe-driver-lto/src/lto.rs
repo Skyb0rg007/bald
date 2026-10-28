@@ -41,7 +41,7 @@ pub struct Lto<'ctx, 'link> {
     /// `/lldemit:llvm` or `/lldemit:asm`: the image's path, and once LTO
     /// has run, the files it emitted instead (see `crate::emit`).
     output: PathBuf,
-    emitted: Option<Vec<(PathBuf, Vec<u8>)>>,
+    emitted: Option<bald_pe_lto_support::emit::Files>,
 }
 /// `--wrap` as it applies to bitcode: the summaries' undefined references
 /// are renamed as an object's are, the names stay out of internalisation
@@ -125,7 +125,10 @@ impl<'ctx, 'link> Lto<'ctx, 'link> {
     }
     /// What `/lldemit:llvm` or `/lldemit:asm` emitted, to write instead of
     /// linking an image.
-    pub fn take_emitted(&mut self) -> Option<Vec<(PathBuf, Vec<u8>)>> {
+    pub fn take_emitted(&mut self) -> Option<bald_pe_lto_support::emit::Files> {
+        if bald_pe_lto_support::index_only(&self.tuning) && self.emitted.is_none() {
+            return Some(Vec::new());
+        }
         self.emitted.take()
     }
     pub fn into_thin_paths(self) -> Vec<PathBuf> {
@@ -251,6 +254,8 @@ impl<'ctx, 'link> Lto<'ctx, 'link> {
                 producers.add(bytes);
                 self.find_library(producers).context("LLVM bitcode requires libLTO; pass --lto-library with the compiler's LTO library")?
             };
+            // Profile inputs affect code and recorded cache dependencies.
+            bald_pe_lto_support::profiles(self.context, &mut self.tuning)?;
             // The compiler library affects generated code and is a real cache dependency.
             mmap_input(self.context, &library)?;
             let session = Session::open_with_options(&library, &self.backend)?;
@@ -488,10 +493,7 @@ impl<'ctx, 'link> Lto<'ctx, 'link> {
             tuning: Some(&self.tuning),
         };
         let mut compilation = session.native_link(&modules, options).with_adapter_options(
-            bald_llvm_lto_adapter::adapter::Options {
-                force_multiple: self.comdats.force_multiple,
-                ..Default::default()
-            },
+            bald_pe_lto_support::adapter(&self.tuning, self.comdats.force_multiple),
         );
         let worker = compilation.adapter(
             self.worker.as_deref(),
@@ -565,8 +567,12 @@ impl<'ctx, 'link> Lto<'ctx, 'link> {
                 &mut select,
             )?
         };
+        if bald_pe_lto_support::index_only(&self.tuning) {
+            self.emitted = Some(Vec::new());
+            return Ok(None);
+        }
         if self.tuning.emit_llvm || self.tuning.emit_asm {
-            self.emitted = Some(crate::emit::files(
+            self.emitted = Some(bald_pe_lto_support::emit::files(
                 &self.output,
                 generated,
                 self.tuning.emit_asm,

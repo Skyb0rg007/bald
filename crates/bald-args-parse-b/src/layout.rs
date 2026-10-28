@@ -3,7 +3,6 @@ use super::{
     OptimizationState, Result, bail, parse_hash_style, parse_section_address, parse_section_start,
     parse_unresolved, read_remap_file,
 };
-
 pub(super) struct State<'state> {
     pub common: &'state mut CommonState,
     pub diagnostics: &'state mut DiagnosticsState,
@@ -24,6 +23,9 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
         // --unique=PATTERN: every input section matching the pattern
         // gets an output section of its own.
         s if s.starts_with("--unique=") => {
+            if state.common.lld {
+                bail!("unknown argument: {s}");
+            }
             state.elf_layout.unique = Some(s["--unique=".len()..].to_string())
         }
         // Mold's layout controls. Their `=` spellings reach these arms split
@@ -93,10 +95,14 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
             .elf_dynamic
             .undefined_glob
             .push(s["--undefined-glob=".len()..].to_string()),
-        "--error-limit" => set_error_limit(next(arg)?, state.diagnostics, diagnostics)?,
-        s if s.starts_with("--error-limit=") => {
-            set_error_limit(&s["--error-limit=".len()..], state.diagnostics, diagnostics)?
+        "--error-limit" => {
+            bald_args_values::set_error_limit(next(arg)?, state.diagnostics, diagnostics)?
         }
+        s if s.starts_with("--error-limit=") => bald_args_values::set_error_limit(
+            &s["--error-limit=".len()..],
+            state.diagnostics,
+            diagnostics,
+        )?,
         // ---- semantics bald can carry out
         "--no-allow-multiple-definition" => state.elf_link.z.allow_multiple_def = false,
         "--no-nmagic" => state.elf_layout.magic = Magic::Normal,
@@ -113,19 +119,12 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
         "--save-temps" | "-plugin-save-temps" | "--plugin-save-temps" => {
             state.diagnostics.save_temps = true
         }
+        s if state.common.lld && s.starts_with("--save-temps=") => {
+            let stage = &s["--save-temps=".len()..];
+            bald_args_values::check_save_temps_stage(stage)?;
+            state.diagnostics.save_temps = true;
+        }
         _ => return Ok(false),
     }
     Ok(true)
-}
-
-fn set_error_limit(
-    text: &str,
-    state: &mut DiagnosticsState,
-    diagnostics: &bald_args_diagnostics::Diagnostics,
-) -> Result<()> {
-    let value = bald_args_spelling::numbers::llvm_signed(text, 10)
-        .ok_or_else(|| anyhow::anyhow!("--error-limit: number expected, but got {text}"))?;
-    state.error_limit = value as usize;
-    diagnostics.set_error_limit(state.error_limit);
-    Ok(())
 }

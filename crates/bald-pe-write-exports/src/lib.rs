@@ -606,6 +606,13 @@ fn stdcall_names(
             ..request
         });
     }
+    if stdcall.kill_at {
+        for request in requests.values_mut() {
+            if !request.forwarder && kill_at(&request.target).is_some() {
+                request.renames.get_or_insert_default().killed = true;
+            }
+        }
+    }
     stdcall.kill_at && !decorated.is_empty()
 }
 

@@ -88,6 +88,19 @@ pub enum IcfArg {
     All,
 }
 
+impl IcfArg {
+    /// LLD's partial links cannot fold inputs or emit a final-image GDB index.
+    pub fn check_partial(self, gdb_index: bool) -> Result<(), &'static str> {
+        if gdb_index {
+            return Err("-r and --gdb-index may not be used together");
+        }
+        if self != Self::None {
+            return Err("-r and --icf may not be used together");
+        }
+        Ok(())
+    }
+}
+
 /// Original option tokens omitted from the relink identity. Most links have
 /// only `--no-fork`; keep that token inline, including when options are cloned.
 #[derive(Clone, Default)]

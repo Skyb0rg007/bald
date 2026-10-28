@@ -681,7 +681,7 @@ pub fn write_tail(
                 // The arrays are tables of pointers, and ld says so:
                 // an entry size of one word is what a reader uses to walk one.
                 SHT_INIT_ARRAY | SHT_FINI_ARRAY | SHT_PREINIT_ARRAY => (0, 0, word),
-                _ => (0, 0, osec.entsize),
+                _ => (0, u32::from(osec.mbind_node), osec.entsize),
             };
             // SHF_LINK_ORDER survives into the output, pointing at the
             // output section this one describes — the header a reader
@@ -689,6 +689,11 @@ pub fn write_tail(
             let (sh_flags, sh_link) = match links.order_target {
                 Some(target) => (osec.flags | SHF_LINK_ORDER, target),
                 None => (osec.flags, sh_link),
+            };
+            let sh_info = if osec.flags & 0x0100_0000 != 0 {
+                u32::from(osec.mbind_node)
+            } else {
+                sh_info
             };
             let sh_flags = match osec.sh_type {
                 SHT_RELA | SHT_REL if sh_info != 0 => sh_flags | SHF_INFO_LINK,

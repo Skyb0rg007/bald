@@ -13,6 +13,7 @@ static GLOBAL: bald_bumpalloc::Bump = bald_bumpalloc::Bump;
 
 fn section(name: &[u8], flags: u64, sh_type: u32, size: u64, align: u64) -> OutputSection {
     OutputSection {
+        mbind_node: 0,
         name: name.into(),
         flags,
         sh_type,

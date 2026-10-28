@@ -8,6 +8,7 @@ mod header_reference;
 
 fn section(i: usize, kind: usize, geometry: usize, len: usize) -> OutputSection {
     OutputSection {
+        mbind_node: 0,
         name: format!(".s{i}").into_bytes().into_boxed_slice(),
         flags: if kind & 1 == 0 { SHF_ALLOC } else { 0 },
         size: if kind & 2 == 0 { 16 } else { 0 },

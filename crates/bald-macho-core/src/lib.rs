@@ -1,12 +1,8 @@
 //! Shared Mach-O linking model: target arch, output kinds, output
 //! sections and placements, import tables, stub emission, and the
 //! byte-level read/write helpers every Mach-O crate shares.
-
 use anyhow::{Context, Result};
 use bald_binary_write::write_u32_le as write32;
-use bald_symbol_pattern::bytes::BytePattern;
-use rustc_hash::{FxHashMap, FxHashSet};
-
 use bald_macho_ids::{AtomId, InputSectionId, InputSymbolId, ObjectId, OutputSectionId};
 use bald_macho_names::NameId;
 use bald_macho_types::{
@@ -16,7 +12,8 @@ use bald_macho_types::{
     LC_LOAD_DYLIB, LC_LOAD_UPWARD_DYLIB, LC_LOAD_WEAK_DYLIB, LC_REEXPORT_DYLIB, LC_RPATH,
     X86_64_RELOC_BRANCH, X86_64_RELOC_GOT, X86_64_RELOC_GOT_LOAD, X86_64_RELOC_TLV,
 };
-
+use bald_symbol_pattern::bytes::BytePattern;
+use rustc_hash::{FxHashMap, FxHashSet};
 const PAGEZERO_SIZE: u64 = 0x1_0000_0000;
 pub const SYMTAB_CMD_SIZE: u32 = 24;
 pub const DYSYMTAB_CMD_SIZE: u32 = 80;
@@ -29,13 +26,11 @@ pub const ARM_THREAD_STATE64: u32 = 6;
 pub const ARM_THREAD_STATE64_COUNT: u32 = 68; // 34 u64 registers, counted in u32s
 pub const X86_THREAD_STATE64: u32 = 4;
 pub const X86_THREAD_STATE64_COUNT: u32 = 42; // 21 u64 registers, counted in u32s
-
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Arch {
     Arm64,
     X86_64,
 }
-
 impl Arch {
     pub fn from_cputype(ct: i32) -> Option<Arch> {
         match ct {
@@ -71,7 +66,6 @@ impl Arch {
         }
     }
 }
-
 /// Validate a non-empty set of Mach-O input names and CPU types.
 pub fn validate_architecture<'a>(mut inputs: impl Iterator<Item = (&'a str, i32)>) -> Result<Arch> {
     let (_, first_cputype) = inputs
@@ -89,7 +83,6 @@ pub fn validate_architecture<'a>(mut inputs: impl Iterator<Item = (&'a str, i32)
     }
     Ok(arch)
 }
-
 /// What kind of Mach-O image to produce.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum OutputKind {
@@ -101,7 +94,6 @@ pub enum OutputKind {
     /// dlopen'd rather than linked against, so it carries no LC_ID_DYLIB.
     Bundle,
 }
-
 /// Fully resolved Mach-O image mode.
 ///
 /// `OutputKind::Executable` is a command-line choice; whether it uses dyld is
@@ -115,7 +107,6 @@ pub enum OutputMode {
     Dylib,
     Bundle,
 }
-
 impl OutputKind {
     pub fn from_flags(shared: bool, bundle: bool) -> Self {
         if bundle {
@@ -126,7 +117,6 @@ impl OutputKind {
             Self::Executable
         }
     }
-
     /// The linker-defined symbol at the image's Mach-O header.
     pub const fn header_symbol(self) -> &'static [u8] {
         match self {
@@ -136,7 +126,6 @@ impl OutputKind {
         }
     }
 }
-
 impl OutputMode {
     /// See [`OutputKind::header_symbol`].
     pub const fn header_symbol(self) -> &'static [u8] {
@@ -147,7 +136,6 @@ impl OutputMode {
         }
         .header_symbol()
     }
-
     #[inline]
     pub const fn resolve(kind: OutputKind, has_dependencies: bool) -> Self {
         match kind {
@@ -157,31 +145,25 @@ impl OutputMode {
             OutputKind::Bundle => Self::Bundle,
         }
     }
-
     #[inline]
     pub const fn is_dylib_like(self) -> bool {
         matches!(self, Self::Dylib | Self::Bundle)
     }
-
     #[inline]
     pub const fn is_bundle(self) -> bool {
         matches!(self, Self::Bundle)
     }
-
     #[inline]
     pub const fn is_dynamic_executable(self) -> bool {
         matches!(self, Self::DynamicExecutable)
     }
-
     #[inline]
     pub const fn has_dyld(self) -> bool {
         !matches!(self, Self::StaticExecutable)
     }
 }
-
 /// LC_SOURCE_VERSION: cmd, cmdsize and a packed version.
 pub const SOURCE_VERSION_CMD_SIZE: u32 = 16;
-
 /// Whether Apple `ld` would use chained fixups for this target by
 /// default: from macOS 12 on arm64 and 13 on x86_64, iOS, tvOS and Mac
 /// Catalyst 15, watchOS 8, and on every newer platform. An older dyld
@@ -198,7 +180,6 @@ pub fn chained_fixups_by_default(arch: Arch, (platform, minos, _): (u32, u32, u3
         _ => true,
     }
 }
-
 /// Entry spellings, in preference order. Defaults name the ABI entry exactly.
 pub fn entry_candidates(entry: &str, static_executable: bool) -> Vec<String> {
     if entry.is_empty() {
@@ -211,7 +192,6 @@ pub fn entry_candidates(entry: &str, static_executable: bool) -> Vec<String> {
         vec![entry.to_string(), format!("_{entry}")]
     }
 }
-
 /// How the output loads one dylib, as the command line named it.
 #[derive(Clone, Copy, Default, PartialEq, Eq, Debug)]
 pub struct DylibUse {
@@ -236,6 +216,10 @@ pub struct DylibUse {
 /// Header flags and optional load commands chosen on the command line.
 #[derive(Clone, Default, Debug)]
 pub struct HeaderOptions {
+    pub encryptable: bool,
+    pub platform_variant: Option<(u32, u32, u32)>,
+    pub keep_icf_stabs: bool,
+    pub cpu_subtype: Option<i32>,
     /// `-application_extension`: MH_APP_EXTENSION_SAFE.
     pub app_extension_safe: bool,
     /// `-mark_dead_strippable_dylib`: MH_DEAD_STRIPPABLE_DYLIB.
@@ -262,6 +246,8 @@ pub struct HeaderOptions {
     pub incremental: bool,
     /// `-no_pie` for x86-64: no MH_PIE, and so no rebases.
     pub no_pie: bool,
+    /// Initializer tables contain header-relative 32-bit offsets.
+    pub init_offsets: bool,
     /// `-no_data_in_code_info`: no LC_DATA_IN_CODE.
     pub no_data_in_code: bool,
     /// Commands holding only a string, as (cmd, string): LC_SUB_CLIENT,
@@ -288,6 +274,8 @@ impl HeaderOptions {
     /// Load commands these add to the fixed set, less those they remove.
     pub fn command_count_change(&self, mode: OutputMode) -> i32 {
         i32::from(matches!(mode, OutputMode::Dylib) && self.umbrella.is_some())
+            + i32::from(self.platform_variant.is_some())
+            + i32::from(self.encryptable)
             + i32::try_from(self.string_commands.len()).unwrap_or(i32::MAX)
             - i32::from(self.no_data_in_code)
             - i32::from(self.no_uuid)
@@ -300,7 +288,8 @@ impl HeaderOptions {
     /// Whether a later link may patch the image: not when these options
     /// lay it out or encode it in ways the patcher does not reproduce.
     pub fn patchable(&self) -> bool {
-        !self.no_pie
+        !self.init_offsets
+            && !self.no_pie
             && self.image_base == 0
             && !self.no_data_in_code
             && !self.export_dynamic

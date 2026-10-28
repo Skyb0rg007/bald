@@ -54,6 +54,7 @@ fn main() {
     let sections: Vec<_> = geometry
         .iter()
         .map(|&[flags, addr, size]| OutputSection {
+            mbind_node: 0,
             name: Box::default(),
             flags,
             addr,

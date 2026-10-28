@@ -381,13 +381,13 @@ pub struct LinkingArgs {
     pub static_mode: bool,
     /// Positional library-search mode after the final argument, for late inputs.
     pub late_static: bool,
-    /// What an undefined reference does: fail (the default),
-    /// `--warn-unresolved-symbols`, or `--noinhibit-exec`.
+    /// Undefined references: fail (default), warn, or keep output.
     pub undef_action: UndefAction,
+    /// Explicit `--noinhibit-exec`, independent of diagnostic severity.
+    pub noinhibit_exec: bool,
     /// `--verbose`: report the version and every file the link opens.
     pub verbose: bool,
-    /// `--gc-keep-exported`: keep exported symbols alive under
-    /// `--gc-sections` even when the output is an executable.
+    /// `--gc-keep-exported`: retain executable exports under `--gc-sections`.
     pub gc_keep_exported: bool,
     /// `--ignore-unresolved-symbol=SYM`: this name being undefined is not an
     /// error and not a warning.
@@ -859,7 +859,6 @@ pub struct CetOptions {
     pub force_bti: bool,
     /// `-z pac-plt`: authenticate PLT targets; legacy outputs carry the PAC bit.
     pub pac_plt: bool,
-    /// `-z bti-report=`; `None` when not given.
     pub bti_report: Option<CetReport>,
     /// Report unmarked objects when any input carries AArch64 PAuth core info.
     pub pauth_report: CetReport,

@@ -9,7 +9,7 @@ use bald_layout_dyn_common::needed::{NeededLibraries, closure};
 use bald_layout_merge_types::OutputSection;
 use bald_layout_placement::{Placement, Segment};
 use bald_layout_script_types::MemoryRegionUsage;
-use bald_layout_types::{DynInfo, LinkWarning};
+use bald_layout_types::{DynInfo, LinkWarning, SymtabPlan};
 use bald_output_io::OutputTransaction;
 use bald_resolve_types::Resolution;
 use rayon::prelude::*;
@@ -124,6 +124,7 @@ pub struct PostLayoutView<'a, 'link> {
     /// A script's PHDRS table, written in place of `segments`.
     pub script_phdrs: Option<&'a [bald_elf_abi::Phdr]>,
     pub dynamic: Option<&'a DynInfo>,
+    pub symtab: &'a SymtabPlan<'link>,
     pub link_warnings: &'a [LinkWarning<'link>],
     pub map: MapLayout<'a, 'link>,
 }
@@ -141,6 +142,15 @@ pub fn check<'link>(
         needed,
         resolution,
     } = checks;
+    if post_layout.shared_objects.ld_lld
+        && layout.script_phdrs.is_some_and(|headers| {
+            !headers
+                .iter()
+                .any(|header| header.p_type == bald_elf_types::PT_TLS)
+        })
+    {
+        check_tls_symbols(layout.symtab, layout.dynamic, files, resolution)?;
+    }
     report_requested_symbol_uses(files, dsos, post_layout.symbol_uses);
     print_memory_usage(layout.script_regions, post_layout.print_memory_usage);
     check_exec_stack(
@@ -201,6 +211,41 @@ pub fn check<'link>(
         post_layout.map,
         output_transaction,
     )
+}
+
+/// Only an explicit PHDRS table can suppress an otherwise present TLS segment.
+/// Inspect emitted symbols here so stripping still permits unobserved TLS data.
+#[cold]
+fn check_tls_symbols(
+    symtab: &SymtabPlan<'_>,
+    dynamic: Option<&DynInfo>,
+    files: &[FileRef<'_>],
+    resolution: &Resolution<'_>,
+) -> Result<()> {
+    let is_tls = |symbol: &bald_elf_abi::Sym| {
+        symbol.sym_type() == bald_elf_types::STT_TLS && !symbol.is_abs() && !symbol.is_undef()
+    };
+    let static_tls = symtab
+        .local_chunks
+        .iter()
+        .flat_map(|chunk| chunk.iter())
+        .chain(symtab.global_syms.iter())
+        .any(|(symbol, _)| is_tls(symbol));
+    let dynamic_tls = dynamic.is_some_and(|info| {
+        info.metadata.dynsyms.iter().any(|&index| {
+            if let bald_resolve_types::Definition::Section(origin) =
+                resolution.globals[index.index()].def
+            {
+                is_tls(&files[origin.file.index()].symbols[origin.sym.index()])
+            } else {
+                false
+            }
+        })
+    });
+    if static_tls || dynamic_tls {
+        anyhow::bail!("STT_TLS symbol requires a PT_TLS program header");
+    }
+    Ok(())
 }
 
 fn report_requested_symbol_uses(

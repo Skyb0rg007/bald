@@ -15,6 +15,7 @@ use std::{
 
 fn section(offset: u64, nobits: bool) -> OutputSection {
     OutputSection {
+        mbind_node: 0,
         name: b".fixture".as_slice().into(),
         flags: 0,
         sh_type: if nobits { SHT_NOBITS } else { SHT_PROGBITS },

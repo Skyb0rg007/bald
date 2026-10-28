@@ -19,7 +19,7 @@ pub(crate) fn check(
     let flags = u32::from_le_bytes(image.head[24..28].try_into().unwrap_or_default());
     let dylib_like = request.symbols.header_symbol != b"__mh_execute_header";
     let flat = dylib_like && flags & 0x80 == 0;
-    if !flat && (flags & 0x8000 == 0 || (!dylib_like && !state.has_weak_dylib_exports)) {
+    if !flat && flags & 0x8000 == 0 {
         return Ok(());
     }
     let existing_got: FxHashSet<_> = if flat || flags & 0x10000 != 0 {
@@ -71,11 +71,6 @@ pub(crate) fn check(
                 }
             }
         }
-    }
-    if !dylib_like && !weak.is_empty() {
-        let dependencies =
-            bald_macho_incr_imports::weak_exports(request.context, image, &request.dylibs)?;
-        weak.retain(|name| dependencies.contains(name));
     }
     if weak.is_empty() {
         Ok(())

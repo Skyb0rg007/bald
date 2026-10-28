@@ -34,6 +34,7 @@ pub struct Split {
 }
 /// The changed objects, ready to relocate.
 pub struct Mini {
+    pub dead_strip: bool,
     pub arch: bald_macho_core::Arch,
     pub objects: Vec<MachoObject<'static>>,
     /// Which recorded object each replaces; one past the state's objects is
@@ -436,6 +437,17 @@ pub fn prepare(
             }
         }
     }
+    if split.dead_strip {
+        bald_macho_incr_live::imports::retain_live(
+            &mut imports,
+            &objects,
+            &names,
+            &object_names,
+            &live,
+            required,
+        );
+        weak_imports.retain(|name| imports.names.contains(name));
+    }
     let mut out_secs: Vec<OutSec> = (0..state.section_count())
         .map(|index| {
             let section = state.section(index);
@@ -767,6 +779,7 @@ pub fn prepare(
         return fail("two moved functions are too close for their thunks");
     }
     Ok(Mini {
+        dead_strip: split.dead_strip,
         arch,
         objects,
         old,

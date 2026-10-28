@@ -31,8 +31,6 @@ type MergeStreams<'link> = Vec<(OutputSectionId, Vec<MergeWrite<'link>>)>;
 /// Deduplicated-fragment liveness for one content shard, keyed by canonical
 /// output name and old shard-local offset, owned by its shard's worker.
 enum ShardLiveness {
-    /// One bit per shard-local byte offset. Atomic words let every worker
-    /// mark any shard, so marking runs per input section.
     Dense(Vec<Vec<AtomicU64>>),
     Sparse(FxHashSet<(MergeNameId, u32)>),
 }
@@ -111,7 +109,6 @@ impl ShardLiveness {
         }
     }
 
-    /// Mark a dense shard from any worker.
     fn mark(&self, name: MergeNameId, offset: u32) {
         if let Self::Dense(names) = self {
             names[name.index()][offset as usize / 64]
@@ -172,14 +169,9 @@ fn gc_merge_fragments<'link, const SHARDS: usize, const OFFSETS: usize>(
         files.len(),
         (merge_inputs.iter()).map(|s| (s.file().index(), s.section().index())),
     );
-    // A name is wholly live only when every contributing input is retained:
-    // deduplicated fragments can share owners across those inputs.
     let mut wholly_live_names = vec![true; pd.names.len()];
     let mut needs_symbol_roots = vec![false; files.len()];
 
-    // Non-allocated merge sections are debug/string-table material, not part
-    // of the section-GC graph. Retain them exactly as before. Explicit KEEP
-    // and SHF_GNU_RETAIN likewise mean the whole input section, not merely
     // the fragments for which an ordinary relocation happens to survive.
     const SHF_GNU_RETAIN: u64 = 1 << 21;
     let mut whole_inputs = vec![false; merge_inputs.len()];
@@ -748,8 +740,13 @@ pub fn finish_merge_dedup<'link, const SHARDS: usize, const OFFSETS: usize>(
     // order.
     let mut osec_of: Vec<OutputSectionId> = Vec::with_capacity(names.len());
     for (ni, &nm) in names.iter().enumerate() {
-        let (fl, ty) = name_meta[ni];
-        let idx = outsecs.get_sec(nm, fl, ty);
+        let meta = name_meta[ni];
+        let (fl, ty) = (meta.flags, meta.kind);
+        let idx = if meta.mbind == 0 {
+            outsecs.get_sec(nm, fl, ty)
+        } else {
+            bald_layout_mbind::merge_section(outsecs, nm, fl, ty, meta.mbind)
+        };
         outsecs.secs[idx].flags |= fl & (SHF_ALLOC | SHF_EXECINSTR);
         outsecs.secs[idx].align = outsecs.secs[idx].align.max(name_align[ni]);
         osec_of.push(idx);

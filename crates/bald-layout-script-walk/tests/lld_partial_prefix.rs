@@ -23,6 +23,7 @@ fn preplacement_dot_values_are_offsets_and_later_reads_follow_the_owner() {
             .position(|c| matches!(c, Command::Output(_)))
             .unwrap();
         let mut outputs = vec![OutputSection {
+            mbind_node: 0,
             name: b".text".to_vec().into_boxed_slice(),
             flags: 6,
             sh_type: 1,

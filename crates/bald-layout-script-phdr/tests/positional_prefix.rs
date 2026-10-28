@@ -6,6 +6,7 @@ use bald_layout_script_phdr::apply_at_padding;
 
 fn output(name: &[u8], address: u64, lma: u64, offset: u64, command: Option<u32>) -> OutputSection {
     OutputSection {
+        mbind_node: 0,
         name: name.to_vec().into_boxed_slice(),
         flags: if name == b".text" { 6 } else { 3 },
         sh_type: 1,

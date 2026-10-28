@@ -861,6 +861,8 @@ pub struct RelocationLayout {
 }
 
 pub struct ImageLayout {
+    /// Normal paging policy, independent of an explicitly one-byte max page.
+    pub paged: bool,
     pub segments: Vec<Segment>,
     /// Image base address (0 for PIE).
     pub base: u64,
@@ -926,7 +928,7 @@ pub struct MetadataLayout {
     /// Build-ID note and the descriptor to write into it (kind + length).
     pub build_id: Option<MetadataSection<bald_args_elf::BuildId>>,
     /// `.note.package` and the distribution JSON it carries.
-    pub package: Option<MetadataSection<String>>,
+    pub package: Option<MetadataSection<Vec<u8>>>,
     /// `.note.android.memtag` and the descriptor the loader reads.
     pub memtag: Option<MetadataSection<u32>>,
     /// Merged `.note.gnu.property` and its `(pr_type, value)` contents.

@@ -1,5 +1,8 @@
 //! Validated, borrowed decoding shared by all helper callers.
-use crate::{DISCARDED_COMDATS, EMIT_ASM, EMIT_LLVM, FORCE_MULTIPLE, MAGIC, NATIVE};
+use crate::{
+    CS_PROFILE_GENERATE, DISCARDED_COMDATS, EMIT_ASM, EMIT_LLVM, FORCE_MULTIPLE, MAGIC, NATIVE,
+    SAVE_MACHO_OBJECTS, STRING_COUNT,
+};
 use anyhow::{Context, Result, ensure};
 use std::collections::BTreeMap;
 
@@ -14,7 +17,7 @@ pub struct DecodedModule<'a> {
 pub struct Request<'a> {
     pub discarded_comdats: Vec<(usize, Vec<u8>)>,
     pub settings: [u32; 5],
-    pub strings: [&'a [u8]; 10],
+    pub strings: [&'a [u8]; STRING_COUNT],
     /// Skipped inputs, native definitions, visible names, interposable names.
     pub lists: [Vec<&'a [u8]>; 4],
     pub modules: Vec<DecodedModule<'a>>,
@@ -56,13 +59,21 @@ pub fn decode(bytes: &[u8]) -> Result<Request<'_>> {
         *value = r.u32()?;
     }
     ensure!(
-        settings[0] & !(510 | EMIT_LLVM | EMIT_ASM | FORCE_MULTIPLE | DISCARDED_COMDATS) == 0
+        settings[0]
+            & !(510
+                | EMIT_LLVM
+                | EMIT_ASM
+                | FORCE_MULTIPLE
+                | DISCARDED_COMDATS
+                | SAVE_MACHO_OBJECTS
+                | CS_PROFILE_GENERATE)
+            == 0
             && settings[1] <= 3
             && settings[2] <= 3
             && settings[4] != 0,
         "invalid LTO request settings"
     );
-    let mut strings = [&[][..]; 10];
+    let mut strings = [&[][..]; STRING_COUNT];
     for value in &mut strings {
         *value = r.bytes()?;
     }

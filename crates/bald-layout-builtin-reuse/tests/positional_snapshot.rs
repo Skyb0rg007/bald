@@ -9,6 +9,7 @@ use bald_layout_merge_types::{OutputSection, OutputSectionId};
 
 fn section(name: &[u8], flags: u64) -> OutputSection {
     OutputSection {
+        mbind_node: 0,
         name: name.into(),
         flags,
         sh_type: 1,

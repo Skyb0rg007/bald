@@ -28,6 +28,7 @@ impl LtoSettings {
             || options.prefix_replace.is_some()
             || options.suffix_replace.is_some()
             || options.debug_pass_manager
+            || options.save_temps
             || options.emit_llvm
     }
 }
@@ -52,6 +53,11 @@ pub fn settings(args: &MachoArgs) -> Result<LtoSettings> {
                 "debug-pass-manager" => adapter.debug_pass_manager = true,
                 "disable-verify" => settings.backend.push("-disable-llvm-verifier".into()),
                 "emit-llvm" => adapter.emit_llvm = true,
+                "save-temps" => adapter.save_temps = true,
+                "-mcpu" => {
+                    settings.backend.retain(|arg| !arg.starts_with("-mcpu="));
+                    settings.backend.push(option.clone());
+                }
                 "lto-partitions" => adapter.partitions = value.parse().ok(),
                 "cache-policy" => policies.push(value),
                 "jobs" if value == "all" => {

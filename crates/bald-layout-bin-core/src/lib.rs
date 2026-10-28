@@ -92,7 +92,11 @@ pub fn bin_core<'link>(
     let parallel = bald_performance_policy::merge::PRODUCTION.parallel_bin(total_sections);
     // `--unique`, with a pattern or bare, is a serial-walk policy: the parallel packer names chunks by output name alone.
     let unique = opts.unique.is_some() || opts.unique_orphans;
-    let mut core = if !opts.mode.relocatable() && parallel && !unique {
+    let mbind = !opts.mode.lld()
+        && files
+            .iter()
+            .any(|file| file.section_features.has_gnu_mbind());
+    let mut core = if !opts.mode.relocatable() && parallel && !unique && !mbind {
         match (prescanned, pre) {
             (Some(MergePreparation::Deduplicated(mut ps, Some(gc))), Some(pre)) => {
                 // GC only reads dropped identity (classification, discard mask, property/attributes), so it runs beside packing.

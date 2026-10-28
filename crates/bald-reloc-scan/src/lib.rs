@@ -762,3 +762,12 @@ pub fn canonical_ifunc_address(machine: u16, kind: u32) -> bool {
                 | R_X86_64_PC8
         )
 }
+
+#[cold]
+pub fn refuse_ifunc(object: &ObjectFile<'_>, symbol: usize, arch: &str) -> anyhow::Error {
+    bald_error::unsupported(format!(
+        "{}: GNU ifunc symbol `{}` is not supported on {arch}",
+        object.name,
+        object.sym_display_name(symbol)
+    ))
+}

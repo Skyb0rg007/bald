@@ -21,17 +21,14 @@ pub fn sort(bytes: &mut [u8], arch: Arch, symbols: &[Sym], lld: bool, combine: b
         lld,
         combine,
     };
-    // A constant decoder width and byte order keep architecture decisions out
-    // of the repeatedly evaluated key and let LLVM use direct integer loads.
-    match (arch.reloc_entry_size(), arch.big_endian()) {
-        (8, false) => records::<8, 4, false>(bytes, &order),
-        (8, true) => records::<8, 4, true>(bytes, &order),
-        (12, false) => records::<12, 4, false>(bytes, &order),
-        (12, true) => records::<12, 4, true>(bytes, &order),
-        (16, false) => records::<16, 8, false>(bytes, &order),
-        (16, true) => records::<16, 8, true>(bytes, &order),
-        (24, false) => records::<24, 8, false>(bytes, &order),
-        (24, true) => records::<24, 8, true>(bytes, &order),
+    // Dynamic records are staged little-endian, even for a big-endian target;
+    // their owner swaps the complete table after ordering. Constant widths let
+    // LLVM use direct integer loads in the repeatedly evaluated key.
+    match arch.reloc_entry_size() {
+        8 => records::<8, 4, false>(bytes, &order),
+        12 => records::<12, 4, false>(bytes, &order),
+        16 => records::<16, 8, false>(bytes, &order),
+        24 => records::<24, 8, false>(bytes, &order),
         _ => unreachable!("ELF relocation record size"),
     }
 }

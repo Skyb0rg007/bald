@@ -1,0 +1,228 @@
+//! Publish LLVMgold's assembly after its successful, process-ending callback.
+use anyhow::{Context, Result, ensure};
+use std::path::{Path, PathBuf};
+use std::sync::{
+    Arc,
+    atomic::{AtomicBool, Ordering},
+};
+
+pub const STATUS_HOOK: bool = cfg!(all(target_os = "linux", target_env = "gnu"));
+
+pub struct Registration(Arc<AtomicBool>);
+impl Drop for Registration {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::Relaxed);
+    }
+}
+
+/// No borrowed compiler state survives across the C process-exit boundary.
+pub struct Publication {
+    pub directory: PathBuf,
+    pub files: Vec<(PathBuf, PathBuf)>,
+}
+
+struct Replacement {
+    target: PathBuf,
+    prepared: tempfile::TempPath,
+    backup: Option<tempfile::TempPath>,
+    moved_old: bool,
+    installed: bool,
+}
+
+fn temporary(target: &Path) -> Result<tempfile::TempPath> {
+    let parent = target
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or(Path::new("."));
+    Ok(tempfile::Builder::new()
+        .prefix(".bald-lto-assembly-")
+        .tempfile_in(parent)?
+        .into_temp_path())
+}
+
+impl Publication {
+    pub fn publish(&self) -> Result<()> {
+        self.publish_with(|source, target| std::fs::rename(source, target))
+    }
+
+    fn publish_with(
+        &self,
+        mut install: impl FnMut(&Path, &Path) -> std::io::Result<()>,
+    ) -> Result<()> {
+        let mut replacements = Vec::new();
+        // Stage every replacement before touching any existing output. A bad
+        // destination or missing directory cannot leave a partially published set.
+        for (source, target) in &self.files {
+            if !source.is_file() {
+                continue;
+            }
+            let prepared = temporary(target)
+                .with_context(|| format!("preparing LTO assembly {}", target.display()))?;
+            match std::fs::rename(source, &prepared) {
+                Err(error) if error.kind() == std::io::ErrorKind::CrossesDevices => {
+                    std::fs::copy(source, &prepared)?;
+                    std::fs::set_permissions(&prepared, source.metadata()?.permissions())?;
+                }
+                result => result?,
+            }
+            let backup = match std::fs::symlink_metadata(target) {
+                Ok(metadata) => {
+                    ensure!(
+                        !metadata.is_dir(),
+                        "LTO assembly target {} is a directory",
+                        target.display()
+                    );
+                    Some(temporary(target)?)
+                }
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+                Err(error) => return Err(error.into()),
+            };
+            replacements.push(Replacement {
+                target: target.clone(),
+                prepared,
+                backup,
+                moved_old: false,
+                installed: false,
+            });
+        }
+        ensure!(
+            !replacements.is_empty(),
+            "LLVMgold produced no assembly outputs"
+        );
+        let result = (|| -> Result<()> {
+            for replacement in &mut replacements {
+                if let Some(backup) = &replacement.backup {
+                    std::fs::rename(&replacement.target, backup)?;
+                    replacement.moved_old = true;
+                }
+            }
+            for replacement in &mut replacements {
+                install(&replacement.prepared, &replacement.target).with_context(|| {
+                    format!("publishing LTO assembly {}", replacement.target.display())
+                })?;
+                replacement.installed = true;
+            }
+            Ok(())
+        })();
+        if let Err(error) = result {
+            let mut recovery = Vec::new();
+            for replacement in replacements.iter_mut().rev() {
+                if replacement.installed {
+                    let _ = std::fs::remove_file(&replacement.target);
+                }
+                if replacement.moved_old {
+                    let backup = replacement.backup.take().expect("moved output has backup");
+                    if std::fs::rename(&backup, &replacement.target).is_err() {
+                        recovery.push(backup.to_path_buf());
+                        // Preserve the recovery copy when rollback permissions fail.
+                        std::mem::forget(backup);
+                    }
+                }
+            }
+            if !recovery.is_empty() {
+                return Err(error.context(format!("old assembly retained at {recovery:?}")));
+            }
+            return Err(error);
+        }
+        Ok(())
+    }
+}
+
+/// glibc's status-aware hook is only used immediately before a one-shot
+/// LLVMgold assembly finish. There is no global state and no second compiler.
+#[cfg(all(target_os = "linux", target_env = "gnu"))]
+pub fn register(publication: Publication) -> Result<Option<Registration>> {
+    use std::ffi::{c_int, c_void};
+    unsafe extern "C" {
+        fn on_exit(
+            callback: unsafe extern "C" fn(c_int, *mut c_void),
+            argument: *mut c_void,
+        ) -> c_int;
+    }
+    struct Completion {
+        publication: Publication,
+        active: Arc<AtomicBool>,
+    }
+    unsafe extern "C" fn complete(status: c_int, argument: *mut c_void) {
+        let result = std::panic::catch_unwind(|| {
+            // SAFETY: registration transfers this sole owned Box to the hook.
+            let completion = unsafe { Box::from_raw(argument.cast::<Completion>()) };
+            let result = if status == 0 && completion.active.load(Ordering::Relaxed) {
+                completion.publication.publish()
+            } else {
+                Ok(())
+            };
+            let _ = std::fs::remove_dir_all(&completion.publication.directory);
+            result
+        });
+        if !matches!(result, Ok(Ok(()))) {
+            let message = match result {
+                Ok(Err(error)) => format!("bald: cannot publish LTO assembly: {error:#}\n"),
+                Err(_) => "bald: panic while publishing LTO assembly\n".to_owned(),
+                Ok(Ok(())) => unreachable!(),
+            };
+            // SAFETY: stderr accepts these live bytes; no Rust unwinding or
+            // remaining exit callbacks may turn a failed publication into success.
+            unsafe {
+                libc::write(2, message.as_ptr().cast(), message.len());
+                libc::_exit(1);
+            }
+        }
+    }
+    let active = Arc::new(AtomicBool::new(true));
+    let argument = Box::into_raw(Box::new(Completion {
+        publication,
+        active: active.clone(),
+    }));
+    // SAFETY: glibc retains the owned context until complete receives it once.
+    let status = unsafe { on_exit(complete, argument.cast()) };
+    if status != 0 {
+        // SAFETY: failed registration retains ownership in this call.
+        unsafe {
+            drop(Box::from_raw(argument));
+        }
+        return Err(std::io::Error::last_os_error())
+            .context("registering LLVMgold assembly completion");
+    }
+    Ok(Some(Registration(active)))
+}
+
+/// Other hosts retain the isolated worker compatibility path.
+#[cfg(not(all(target_os = "linux", target_env = "gnu")))]
+pub fn register(_publication: Publication) -> Result<Option<Registration>> {
+    Ok(None)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Publication;
+
+    #[test]
+    fn a_later_install_failure_restores_every_previous_output() {
+        let directory = tempfile::tempdir().unwrap();
+        let mut files = Vec::new();
+        for index in 0..2 {
+            let source = directory.path().join(format!("new{index}"));
+            let target = directory.path().join(format!("old{index}"));
+            std::fs::write(&source, b"new").unwrap();
+            std::fs::write(&target, b"old").unwrap();
+            files.push((source, target));
+        }
+        let publication = Publication {
+            directory: directory.path().to_owned(),
+            files,
+        };
+        let mut installs = 0;
+        let result = publication.publish_with(|source, target| {
+            installs += 1;
+            if installs == 2 {
+                return Err(std::io::ErrorKind::PermissionDenied.into());
+            }
+            std::fs::rename(source, target)
+        });
+        assert!(result.is_err());
+        for (_, target) in &publication.files {
+            assert_eq!(std::fs::read(target).unwrap(), b"old");
+        }
+    }
+}

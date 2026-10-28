@@ -40,7 +40,14 @@ fn snapshot(
                         r.private,
                         r.constant,
                     ],
-                    r.renames,
+                    // Import-library naming annotations do not change the
+                    // export table or the original merge-policy contract.
+                    r.renames
+                        .map(|mut renames| {
+                            renames.killed = false;
+                            renames
+                        })
+                        .filter(|renames| **renames != ExportRenames::default()),
                 )
             })
             .collect(),
@@ -191,6 +198,7 @@ fn keys_flags_diagnostics_and_encoded_tables_match_original() {
                         import_name: (value & 512 != 0)
                             .then(|| format!("import_{}", value % 3).into()),
                         mangled_from: None,
+                        killed: false,
                         unprefixed: value & 1024 != 0,
                     }));
                 }

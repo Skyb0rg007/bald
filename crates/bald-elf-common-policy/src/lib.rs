@@ -49,6 +49,8 @@ pub fn hide_excluded(
     if libraries.is_empty() && lto_symbols.is_empty() {
         return;
     }
+    let common_owners = (lld && resolution.has_common)
+        .then(|| bald_layout_common_storage::owners(files, resolution));
     for (index, file) in files.iter().enumerate() {
         if !archive_member_is_excluded(file.name, file.origin.archive_name_len(), libraries, lld) {
             continue;
@@ -62,9 +64,17 @@ pub fn hide_excluded(
                 // With --allow-multiple-definition, a rejected strong
                 // definition has no effect. Weak and COMMON declarations
                 // still constrain the merged symbol's visibility.
-                if !symbol.is_common()
-                    && symbol.binding() != STB_WEAK
+                if (lld || (!symbol.is_common() && symbol.binding() != STB_WEAK))
                     && matches!(global.def, Definition::Section(def) if def.file.index() != index)
+                {
+                    continue;
+                }
+                if lld
+                    && matches!(global.def, Definition::Common { .. })
+                    && common_owners
+                        .as_ref()
+                        .and_then(|owners| owners.get(&id))
+                        .is_none_or(|owner| owner.file.index() != index)
                 {
                     continue;
                 }

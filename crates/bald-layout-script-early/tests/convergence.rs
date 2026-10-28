@@ -16,6 +16,7 @@ fn arithmetic_error() -> bald_error::Error {
 #[test]
 fn forward_zero_defers_but_settled_zero_remains_an_error() {
     let output = OutputSection {
+        mbind_node: 0,
         name: b".data".to_vec().into_boxed_slice(),
         flags: 3,
         sh_type: 1,

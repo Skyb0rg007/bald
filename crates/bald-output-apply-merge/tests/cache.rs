@@ -66,6 +66,7 @@ fn exercise<const PREPARED: bool>(base: u64, shift: u32) {
     ];
     let placements = [&mut placements[..]];
     let sections = [OutputSection {
+        mbind_node: 0,
         name: b".debug_str".to_vec().into_boxed_slice(),
         flags: 0,
         sh_type: 1,

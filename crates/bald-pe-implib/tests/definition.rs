@@ -47,6 +47,7 @@ fn symbol(i: usize, name: &str) -> ExportSymbol {
                 }),
                 import_name: Some(format!("import_{i}").into()),
                 mangled_from: Some(format!("original_{i}").into()),
+                killed: false,
                 unprefixed: i.is_multiple_of(2),
             })
         }),

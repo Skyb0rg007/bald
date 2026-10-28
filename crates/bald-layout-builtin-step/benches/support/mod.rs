@@ -31,6 +31,7 @@ fn session(path: &Path) -> Arc<Session> {
 }
 fn section() -> OutputSection {
     OutputSection {
+        mbind_node: 0,
         name: Box::default(),
         flags: SHF_ALLOC,
         sh_type: SHT_PROGBITS,

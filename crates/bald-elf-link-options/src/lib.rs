@@ -9,7 +9,6 @@ use bald_layout_options::{
     TargetOptions, Tuning,
 };
 use rustc_hash::FxHashSet;
-
 pub struct LinkOptionsInputs<'a> {
     pub diagnostics: &'a bald_args_diagnostics::Diagnostics,
     pub early_defined: Option<&'a Vec<bald_script_early::Defined>>,
@@ -487,11 +486,23 @@ pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
         x86_call_nop: args.elf.linking.z_flags.call_nop,
         x86_no_reloc_overflow: args.elf.linking.z_flags.no_reloc_overflow,
         arm: args.elf.optimization.arm,
-        page_size: args
+        page_size: args.elf.layout.max_page_size.unwrap_or_else(|| {
+            arch.default_max_page_size()
+                .max(args.elf.linking.z_flags.common_page_size.unwrap_or(0))
+        }),
+        common_page_size: args
             .elf
-            .layout
-            .max_page_size
-            .unwrap_or_else(|| arch.default_max_page_size()),
+            .linking
+            .z_flags
+            .common_page_size
+            .unwrap_or_else(|| {
+                4096.min(
+                    args.elf
+                        .layout
+                        .max_page_size
+                        .unwrap_or_else(|| arch.default_max_page_size()),
+                )
+            }),
         relax: args.elf.optimization.relax,
         relax_gp: args.elf.optimization.relax_gp,
         branch_to_branch: args.elf.optimization.branch_to_branch,
@@ -508,6 +519,18 @@ pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
             stm32l4xx: args.elf.optimization.arm.stm32l4xx,
         },
     };
+    if args.elf.linking.ld_lld
+        && !relocatable
+        && args.elf.layout.execstack != Some(true)
+        && let Some(file) = files
+            .iter()
+            .find(|file| file.section_features.stack_note() == Some(true))
+    {
+        anyhow::bail!(
+            "{}: requires an executable stack, but -z execstack is not specified",
+            file.name
+        );
+    }
     // GNU ld reduces the inputs' stack notes itself, with a missing note
     // counting on most targets; ld.lld ignores them by default.
     let gnu_stack = (!args.elf.linking.ld_lld && args.elf.layout.execstack.is_none()).then(|| {
@@ -623,7 +646,11 @@ pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
         gc_sections: args.elf.layout.gc_sections,
         unique_orphans: args.elf.optimization.unique_orphans,
         emit_relocs: args.elf.optimization.emit_relocs,
-        eh_frame_hdr: args.elf.layout.eh_frame_hdr,
+        eh_frame_hdr: args.elf.layout.eh_frame_hdr
+            && !bald_layout_bin_names::discarded_note(
+                args.elf.script.script_sections.as_deref(),
+                b".eh_frame_hdr",
+            ),
         zero_to_bss: args.elf.layout.content.zero_to_bss,
         relocatable_merge_sections: args.elf.layout.content.relocatable_merge_sections,
         discard_sections: &args.elf.layout.content.discard_sections,

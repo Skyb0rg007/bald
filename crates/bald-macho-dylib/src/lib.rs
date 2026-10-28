@@ -5,23 +5,21 @@ use anyhow::{Context, Result, bail};
 use bald_error::{ErrorKind, ResultExt as _};
 use bald_macho_tbd_syntax::schema::SymbolKey as Key;
 use std::path::Path;
-
 mod reexports;
 mod tbd_v5;
-use bald_macho_tbd_syntax::{tbd_list, tbd_records, tbd_unquote};
-
 use bald_macho_fat::{fat_slice_for, is_fat};
 use bald_macho_read::{array_bounds, command_iter, filetype, read_at, validate_string_table};
+use bald_macho_tbd_syntax::{tbd_list, tbd_records, tbd_unquote};
 use bald_macho_types::{
     DyldInfoCommand, DylibCommand, LC_DYLD_EXPORTS_TRIE, LC_DYLD_INFO, LC_DYLD_INFO_ONLY,
     LC_ID_DYLIB, LC_REEXPORT_DYLIB, LC_SUB_CLIENT, LC_SYMTAB, LinkeditDataCommand, MH_BUNDLE,
     MH_DYLIB, MH_DYLIB_STUB, MH_EXECUTE, MachHeader64, Nlist64, SymtabCommand,
 };
-
 /// A shared library on the link line: its install name (recorded as an
 /// `LC_LOAD_DYLIB` dependency) and the set of symbols it exports.
 #[derive(Default)]
 pub struct MachoDylib {
+    pub dead_strippable: bool,
     pub install_name: String,
     pub exports: Vec<Vec<u8>>,
     /// Weak definitions, wanted or not, require MH_WEAK_DEFINES for coalescing.
@@ -39,7 +37,6 @@ pub struct MachoDylib {
     /// Explicit clients permitted to link this library directly.
     pub allowable_clients: Vec<String>,
 }
-
 /// A library inlined in a text stub, as a later document.
 #[derive(Clone, Debug, Default)]
 pub struct Inlined {
@@ -54,7 +51,6 @@ pub struct Inlined {
     /// It names allowable clients, which ld64 never links implicitly.
     pub allowable_clients: bool,
 }
-
 use bald_macho_tbd_syntax::objc_name;
 
 pub fn parse_dylib_bytes(
@@ -247,6 +243,7 @@ fn parse_dylib_bytes_impl(
     }
 
     Ok(MachoDylib {
+        dead_strippable: hdr.flags & bald_macho_types::MH_DEAD_STRIPPABLE_DYLIB != 0,
         thread_local_exports,
         install_name,
         own_exports: exports.len(),
@@ -676,6 +673,7 @@ fn parse_yaml_records<const EXPORTS: bool>(
     let install_name =
         install_name.ok_or_else(|| anyhow::anyhow!("text stub has no install-name"))?;
     let mut dylib = MachoDylib {
+        dead_strippable: false,
         thread_local_exports,
         reexported: root_reexported,
         install_name,

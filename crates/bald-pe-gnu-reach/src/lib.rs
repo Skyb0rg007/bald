@@ -1,6 +1,7 @@
 //! GNU ld's (BFD's) overflow checks on x86 PE relocation fields, which
 //! lld-link and LLD's MinGW driver do not make: they truncate.
 
+use anyhow::{Result, bail};
 use bald_coff_types::{
     IMAGE_FILE_MACHINE_AMD64, IMAGE_FILE_MACHINE_I386, IMAGE_REL_AMD64_ADDR32,
     IMAGE_REL_AMD64_ADDR32NB, IMAGE_REL_AMD64_REL32, IMAGE_REL_AMD64_REL32_5, IMAGE_REL_I386_REL32,
@@ -89,6 +90,107 @@ pub fn truncated(field: Field) -> Option<String> {
         0 => "IMAGE_REL_AMD64_REL32".to_owned(),
         extra => format!("IMAGE_REL_AMD64_REL32_{extra}"),
     })
+}
+
+/// BFD's `--noinhibit-exec` undefined relocation uses its output section.
+#[inline]
+pub fn bind_unresolved(
+    target: &mut bald_pe_write_plan::RelocTarget,
+    section: (u64, bald_pe_write_types::OutputSectionId),
+) -> bool {
+    if target.rva != u64::MAX {
+        return false;
+    }
+    *target = bald_pe_write_plan::RelocTarget {
+        absolute: false,
+        rva: section.0,
+        out: Some(section.1),
+    };
+    true
+}
+
+#[inline]
+pub fn section_value(
+    value: u64,
+    image_base: u64,
+    unresolved: bool,
+    machine: u16,
+    first: Option<&bald_pe_write_plan::OutSec>,
+) -> u64 {
+    if !unresolved {
+        return value;
+    }
+    // coff-i386's undefined section number zero walks to the input's first
+    // section; coff-x86_64 finds no section and subtracts zero instead.
+    if machine == IMAGE_FILE_MACHINE_I386 {
+        value.wrapping_sub(first.map_or(0, |section| section.rva)) as u32 as u64
+    } else {
+        image_base.wrapping_add(value) as u32 as u64
+    }
+}
+
+/// GNU ld refuses a field out of reach (see `bald_pe_gnu_reach`), where
+/// lld-link and LLD's MinGW driver truncate it.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the diagnostic names the site, the symbol and the value"
+)]
+#[inline]
+pub fn check(
+    file: &[u8],
+    object: &bald_coff::CoffObject<'_>,
+    section: usize,
+    reloc: bald_coff_types::Reloc,
+    symbol: &bald_coff_types::Symbol,
+    (machine, image_base): (u16, u64),
+    site_rva: u64,
+    target: u64,
+    absolute: bool,
+) -> Result<()> {
+    let at = reloc.virtual_address as usize;
+    let Some(&addend) = file.get(at..).and_then(<[u8]>::first_chunk::<4>) else {
+        return Ok(());
+    };
+    // An unresolved weak reference reaches its absolute fallback (BFD's undefweak).
+    let undefined_weak = absolute
+        && (object.weak_fallback_index(reloc.symbol))
+            .and_then(|fallback| object.symbols.get(fallback.index()))
+            .is_some_and(|fallback| {
+                fallback.section_number == bald_coff_types::IMAGE_SYM_ABSOLUTE
+                    && u64::from(fallback.value) == target
+            });
+    let Some(name) = truncated(Field {
+        machine,
+        rtype: reloc.rtype,
+        addend: i32::from_le_bytes(addend),
+        target,
+        absolute,
+        undefined_weak,
+        site_rva,
+        image_base,
+    }) else {
+        return Ok(());
+    };
+    let mut symbol_name = object.symbol_name(symbol);
+    if machine == bald_coff_types::IMAGE_FILE_MACHINE_I386 {
+        symbol_name = symbol_name.strip_prefix(b"_").unwrap_or(symbol_name);
+    }
+    let symbol_name = String::from_utf8_lossy(symbol_name);
+    let against = if undefined_weak {
+        format!("undefined symbol `{symbol_name}'")
+    } else if absolute {
+        format!("symbol `{symbol_name}' defined in *ABS* section")
+    } else if symbol.storage_class == bald_coff_types::IMAGE_SYM_CLASS_EXTERNAL {
+        format!("symbol `{symbol_name}'")
+    } else {
+        format!("`{symbol_name}'")
+    };
+    bail!(
+        "{}:({}+{:#x}): relocation truncated to fit: {name} against {against}",
+        object.name,
+        String::from_utf8_lossy(object.section_name_at(section)),
+        reloc.virtual_address,
+    )
 }
 
 #[cfg(test)]

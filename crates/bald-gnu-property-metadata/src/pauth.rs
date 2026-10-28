@@ -99,7 +99,7 @@ pub fn reconcile(note: Option<CoreInfo>, attributes: Option<CoreInfo>) -> Result
 }
 
 /// Decode only the standard PAuth numeric subsection, borrowing all framing.
-/// Unknown vendors remain opaque. Empty or absent core tags mean no marking.
+/// Unknown optional data stays opaque; required data must be understood.
 pub fn attributes(data: &[u8], big: bool) -> Result<Option<CoreInfo>, AttributeError> {
     let Some(mut data) = data.strip_prefix(b"A") else {
         return Ok(None);
@@ -126,9 +126,26 @@ pub fn attributes(data: &[u8], big: bool) -> Result<Option<CoreInfo>, AttributeE
         };
         let (section, rest) = data.split_at(size);
         data = rest;
-        let Some(body) = section[4..].strip_prefix(b"aeabi_pauthabi\0") else {
-            continue;
+        let vendor = &section[4..];
+        let Some(end) = vendor.iter().position(|&byte| byte == 0) else {
+            return Err(AttributeError {
+                fatal: result.is_some(),
+                message: "unterminated AArch64 build-attribute vendor".into(),
+            });
         };
+        let (name, body) = (&vendor[..end], &vendor[end + 1..]);
+        if name != b"aeabi_pauthabi" {
+            if name != b"aeabi_feature_and_bits" && body.first() == Some(&0) {
+                return Err(AttributeError {
+                    fatal: true,
+                    message: format!(
+                        "unknown required AArch64 build-attribute subsection {}",
+                        String::from_utf8_lossy(name)
+                    ),
+                });
+            }
+            continue;
+        }
         if body.first().is_none_or(|&flag| flag > 1) {
             return Err(attribute_error(
                 "invalid AArch64 PAuth build attribute comprehension",
@@ -171,6 +188,12 @@ pub fn attributes(data: &[u8], big: bool) -> Result<Option<CoreInfo>, AttributeE
                     core.version = value;
                     version_seen = true;
                 }
+                _ if body[0] == 0 => {
+                    return Err(AttributeError {
+                        fatal: true,
+                        message: format!("unknown required AArch64 PAuth attribute {tag}"),
+                    });
+                }
                 _ => {}
             }
         }
@@ -208,3 +231,31 @@ impl std::fmt::Display for AttributeError {
     }
 }
 impl std::error::Error for AttributeError {}
+
+/// Add the required signing-schema attributes when an output attributes blob
+/// is already needed. GNU invalid (0,0) has attribute representation (0,1).
+pub fn append_attributes(out: &mut Vec<u8>, mut core: CoreInfo, big: bool) {
+    if core.platform == 0 && core.version == 0 {
+        core.version = 1;
+    }
+    let start = out.len();
+    out.extend_from_slice(&[0; 4]);
+    out.extend_from_slice(b"aeabi_pauthabi\0\0\0");
+    for (tag, mut value) in [(1, core.platform), (2, core.version)] {
+        out.push(tag);
+        loop {
+            let byte = value as u8 & 127;
+            value >>= 7;
+            out.push(byte | if value == 0 { 0 } else { 128 });
+            if value == 0 {
+                break;
+            }
+        }
+    }
+    let length = u32::try_from(out.len() - start).expect("two ULEB64 attributes fit u32");
+    out[start..start + 4].copy_from_slice(&if big {
+        length.to_be_bytes()
+    } else {
+        length.to_le_bytes()
+    });
+}

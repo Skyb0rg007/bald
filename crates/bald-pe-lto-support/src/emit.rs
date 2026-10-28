@@ -2,6 +2,7 @@
 //! output, and no image is linked.
 
 use std::path::{Path, PathBuf};
+pub type Files = Vec<(PathBuf, Vec<u8>)>;
 
 /// The files to write for `emitted`, LTO's outputs in task order, as
 /// lld-link names them: the bitcode is the output (lld-link writes each

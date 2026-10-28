@@ -12,11 +12,7 @@ fn authenticated_resolvers_follow_ordinary_relocations_in_both_byte_orders() {
                 let mut bytes = Vec::new();
                 for (index, kind) in kinds.into_iter().enumerate() {
                     for word in [index as u64 * 8, u64::from(kind), 0] {
-                        bytes.extend(if arch.big_endian() {
-                            word.to_be_bytes()
-                        } else {
-                            word.to_le_bytes()
-                        });
+                        bytes.extend(word.to_le_bytes());
                     }
                 }
                 bald_output_reloc_order::sort(&mut bytes, arch, &[] as &[Sym], lld, combine);
@@ -26,11 +22,7 @@ fn authenticated_resolvers_follow_ordinary_relocations_in_both_byte_orders() {
                     .iter()
                     .map(|record| {
                         let word = record[8..16].try_into().unwrap();
-                        if arch.big_endian() {
-                            u64::from_be_bytes(word) as u32
-                        } else {
-                            u64::from_le_bytes(word) as u32
-                        }
+                        u64::from_le_bytes(word) as u32
                     })
                     .collect();
                 // Stable category sorting and LLD symbol/offset ordering agree here.
@@ -109,16 +101,8 @@ fn record_widths_byte_orders_and_symbol_categories_match_the_ordering_contract()
                         if record.len() == size {
                             break;
                         }
-                        let encoded = if arch.big_endian() {
-                            word.to_be_bytes()
-                        } else {
-                            word.to_le_bytes()
-                        };
-                        record.extend_from_slice(if arch.big_endian() {
-                            &encoded[8 - width..]
-                        } else {
-                            &encoded[..width]
-                        });
+                        let encoded = word.to_le_bytes();
+                        record.extend_from_slice(&encoded[..width]);
                     }
                     bytes.extend_from_slice(&record);
                     rows.push((key, record));

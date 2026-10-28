@@ -70,6 +70,10 @@ impl SectionFeatures {
         self.0 & ORDERED_RELOCATIONS != 0
     }
 
+    pub fn has_gnu_mbind(self) -> bool {
+        self.0 & (1 << 15) != 0
+    }
+
     pub fn with_just_symbols(mut self) -> Self {
         self.0 |= 1 << 14;
         self
@@ -89,6 +93,7 @@ impl SectionFeatures {
     #[inline]
     pub fn observe(&mut self, header: &Shdr, tail: &[u8]) {
         self.0 |= excluded_modes(header, tail);
+        self.0 |= u16::from(header.sh_flags & 0x0100_0000 != 0) << 15;
         if tail.starts_with(b".note.GNU-split-stack\0") {
             self.0 |= u16::from(SPLIT_STACK);
         }

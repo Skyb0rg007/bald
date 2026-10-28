@@ -19,7 +19,7 @@ class MachoCases(unittest.TestCase):
         self.addCleanup(temp.cleanup)
         self.root = Path(temp.name)
         (self.root/'ld64.lld').symlink_to(BINARY)
-        (self.root/'libSystem.tbd').write_text('--- !tapi-tbd\ntbd-version: 4\ntargets: [ arm64-macos, x86_64-macos ]\ninstall-name: /usr/lib/libSystem.B.dylib\nexports:\n  - targets: [ arm64-macos, x86_64-macos ]\n    symbols: [ dyld_stub_binder, __tlv_bootstrap ]\n...\n')
+        (self.root/'libSystem.tbd').write_text('--- !tapi-tbd\ntbd-version: 4\ntargets: [ arm64-macos, x86_64-macos, arm64-maccatalyst, x86_64-maccatalyst ]\ninstall-name: /usr/lib/libSystem.B.dylib\nexports:\n  - targets: [ arm64-macos, x86_64-macos, arm64-maccatalyst, x86_64-maccatalyst ]\n    symbols: [ dyld_stub_binder, __tlv_bootstrap ]\n...\n')
         self.env = dict(os.environ, BALD_CACHE='0', RAYON_NUM_THREADS='1')
     def run_cmd(self, args, success=True):
         result = subprocess.run(list(map(str,args)), cwd=self.root, env=self.env, capture_output=True, text=True, timeout=90)
@@ -30,9 +30,9 @@ class MachoCases(unittest.TestCase):
         path=self.root/(name+'.c');path.write_text(text)
         self.run_cmd(['clang-18','-target',arch+'-apple-macos13','-O1',*(['-g'] if debug else []),'-c',path,'-o',path.with_suffix('.o')])
         return path.with_suffix('.o')
-    def link(self, objects, flags=(), reference=False, success=True, arch='arm64'):
+    def link(self, objects, flags=(), reference=False, success=True, arch='arm64', platform=('macos','13','13')):
         output=self.root/('ref' if reference else 'out')
-        self.run_cmd([reference_lld('ld64.lld') if reference else self.root/'ld64.lld','-arch',arch,'-platform_version','macos','13','13','-no_uuid','-L.', '-lSystem',*objects,*flags,'-o',output],success)
+        self.run_cmd([reference_lld('ld64.lld') if reference else self.root/'ld64.lld','-arch',arch,'-platform_version',*platform,'-no_uuid','-L.', '-lSystem',*objects,*flags,'-o',output],success)
         return output
     def test_ordinary_strong_exports_are_preserved(self):
         obj=self.obj('int public_data=7; int public_fn(void){return public_data;}')
@@ -80,6 +80,151 @@ class MachoCases(unittest.TestCase):
                 command=next(data for kind,data in image['commands'] if kind==0xd)
                 offset=struct.unpack_from('<I',command,8)[0]
                 self.assertEqual(command[offset:].split(b'\0',1)[0].decode(),expected)
+    def test_f579_dependency_info_records_library_and_framework_search_misses(self):
+        obj=self.obj('int main(void){return 0;}')
+        (self.root/'missing').mkdir();(self.root/'real').mkdir()
+        stub=(self.root/'libSystem.tbd').read_text().replace('/usr/lib/libSystem.B.dylib','/usr/lib/libf.dylib')
+        (self.root/'real/libf.tbd').write_text(stub)
+        framework=self.root/'real/Good.framework';framework.mkdir()
+        (framework/'Good.tbd').write_text(stub.replace('libf.dylib','Good.framework/Good'))
+        for reference in [False,True]:
+            self.link([obj],['-Lmissing','-Lreal','-lf','-Fmissing','-Freal','-framework','Good','-dependency_info','dep'],reference)
+            data=(self.root/'dep').read_bytes();at=0;records=[]
+            while at<len(data):
+                opcode=data[at];end=data.index(0,at+1)
+                records.append((opcode,data[at+1:end].decode()));at=end+1
+            misses=[path for kind,path in records if kind==0x11]
+            self.assertIn('missing/libf.tbd',misses)
+            self.assertIn('missing/Good.framework/Good.tbd',misses)
+            self.assertTrue(any(kind==0x10 for kind,_ in records))
+            self.assertTrue(any(kind==0x40 for kind,_ in records))
+    def test_f601_unused_dead_strippable_library_drops_unless_needed(self):
+        provider=self.obj('int provided(void){return 7;}','arm64','provider')
+        library=self.root/'libdead.dylib'
+        shutil.copyfile(self.link([provider],['-dylib','-install_name','/usr/lib/libdead.dylib','-mark_dead_strippable_dylib'],True),library)
+        for used,needed in [(False,False),(True,False),(False,True)]:
+            main=self.obj('int provided(void); int main(void){return '+('provided()' if used else '0')+';}','arm64','main')
+            for reference in [False,True]:
+                output=self.link([main,*([] if needed else [library])],['-needed_library',library] if needed else [],reference)
+                image=macho(output)
+                loads=[]
+                for kind,command in image['commands']:
+                    if kind in [0xc,0x80000018,0x8000001f,0x80000023]:
+                        offset=struct.unpack_from('<I',command,8)[0]
+                        loads.append(command[offset:].split(b'\0',1)[0].decode())
+                self.assertEqual('/usr/lib/libdead.dylib' in loads,used or needed)
+    def test_f603_folded_functions_have_no_duplicate_debug_map_by_default(self):
+        obj=self.obj('__attribute__((noinline)) int f1(int x){return x*3+1;} __attribute__((noinline)) int f2(int x){return x*3+1;} static int f3(int x){return x*3+1;} int(*p3)(int)=f3; int main(int x){return f1(x)+f2(x+1)+p3(x+2);}',debug=True)
+        for keep in [False,True]:
+            for reference in [False,True]:
+                image=self.link([obj],['--icf=all',*(['--keep-icf-stabs'] if keep else [])],reference)
+                symbols=macho(image)['symbols']
+                self.assertEqual(symbols['_f1'][3],symbols['_f2'][3])
+                self.assertEqual(symbols['_f1'][3],symbols['_f3'][3])
+                functions=[name for name in self.stabs(image) if name in ['_f1','_f2','_f3']]
+                self.assertEqual(len(functions),3 if keep else 1,functions)
+    def test_f582_zippered_platforms_keep_both_versions_and_accept_both_inputs(self):
+        macos=self.obj('int macos_symbol;')
+        source=self.root/'catalyst.c';source.write_text('int catalyst_symbol;')
+        catalyst=source.with_suffix('.o')
+        self.run_cmd(['clang-18','-target','arm64-apple-ios14-macabi','-c',source,'-o',catalyst])
+        for reverse in [False,True]:
+            versions=[['-platform_version','macos','11','12'],['-platform_version','mac-catalyst','14','15']]
+            if reverse:versions.reverse()
+            for mode in ['-dylib','-bundle']:
+                for reference in [False,True]:
+                    output=self.link([macos],[mode,*sum(versions,[])],reference)
+                    commands=[struct.unpack_from('<III',data,8) for kind,data in macho(output)['commands'] if kind==0x32]
+                    self.assertEqual(commands,[(1,11<<16,12<<16),(6,14<<16,15<<16)])
+            # The requested compatibility policy accepts either platform.
+            # Pinned LLD23 currently checks native object platforms against macOS only.
+            self.link([macos,catalyst],['-dylib',*sum(versions,[])])
+        for reference in [False,True]:
+            self.link([macos],['-dylib','-platform_version','ios','16','16'],reference,success=False)
+            self.link([macos],['-execute','-platform_version','mac-catalyst','14','15'],reference,success=False)
+            output=self.link([macos],['-dylib','-platform_version','macos','11','12','-platform_version','macos','12','13'],reference)
+            commands=[struct.unpack_from('<III',data,8) for kind,data in macho(output)['commands'] if kind==0x32]
+            self.assertEqual(commands,[(1,12<<16,13<<16)])
+    def test_f585_device_encryption_ranges_and_last_option_win(self):
+        original=self.obj('int main(void){return 0;}')
+        object_bytes=original.read_bytes()
+        platforms=[('ios',2,'16','arm64-ios',True),('tvos',3,'16','arm64-tvos',True),('watchos',4,'9','arm64-watchos',True),('xros',11,'1','arm64-xros',True),('ios-simulator',7,'16','arm64-ios-simulator',False),('macos',1,'13','arm64-macos',False)]
+        for platform,identifier,minimum,target,default in platforms:
+            raw=bytearray(object_bytes);at=32
+            for _ in range(struct.unpack_from('<I',raw,16)[0]):
+                command,size=struct.unpack_from('<II',raw,at)
+                if command==0x32:struct.pack_into('<III',raw,at+8,identifier,int(minimum)<<16,int(minimum)<<16)
+                at+=size
+            original.write_bytes(raw)
+            (self.root/'libSystem.tbd').write_text(f'--- !tapi-tbd\ntbd-version: 4\ntargets: [ {target} ]\ninstall-name: /usr/lib/libSystem.B.dylib\nexports:\n  - targets: [ {target} ]\n    symbols: [ dyld_stub_binder ]\n...\n')
+            for mode in [[],['-dylib']]:
+                for options,present in [([],default),(['-no_encryption'],False),(['-no_encryption','-encryptable'],True),(['-encryptable','-no_encryption'],False)]:
+                    for reference in [False,True]:
+                        output=self.link([original],[*mode,*options],reference,platform=(platform,minimum,minimum))
+                        image=macho(output)
+                        commands=[data for kind,data in image['commands'] if kind==0x2c]
+                        self.assertEqual(len(commands),int(present),(platform,mode,options))
+                        text=image['sections'][('__TEXT','__text')]
+                        self.assertEqual(text[3][:8],bytes.fromhex('00008052c0035fd6'))
+                        if present:
+                            cryptoff,cryptsize,cryptid,pad=struct.unpack_from('<IIII',commands[0],8)
+                            segment=next(data for kind,data in image['commands'] if kind==0x19 and data[8:24].split(b'\0',1)[0]==b'__TEXT')
+                            base,_,fileoff,filesize=struct.unpack_from('<QQQQ',segment,24)
+                            self.assertEqual(cryptoff,16384)
+                            self.assertEqual(cryptoff+cryptsize,fileoff+filesize)
+                            self.assertEqual(cryptsize%16384,0)
+                            self.assertEqual((cryptid,pad),(0,0))
+                            self.assertGreaterEqual(text[0]-base,cryptoff)
+    def test_f578_x86_dynamic_executable_sets_lib64(self):
+        obj=self.obj('int main(void){return 0;}','x86_64')
+        for flags,expected in [([],0x80000003),(['-no_pie'],0x80000003),(['-dylib'],3),(['-platform_version','macos','10.4','10.4'],3)]:
+            for reference in [False,True]:
+                image=self.link([obj],flags,reference,arch='x86_64')
+                self.assertEqual(struct.unpack_from('<I',image.read_bytes(),8)[0],expected)
+    def test_f580_export_list_unhides_auto_hidden_but_not_private_weak(self):
+        assembly=self.root/'weak.s'
+        assembly.write_text('.text\n.globl _x\n.weak_def_can_be_hidden _x\n_x: ret\n.globl _private\n.private_extern _private\n.weak_definition _private\n_private: ret\n')
+        obj=assembly.with_suffix('.o')
+        self.run_cmd(['clang-18','-target','arm64-apple-macos13','-c',assembly,'-o',obj])
+        for reference in [False,True]:
+            hidden=self.link([obj],['-dylib'],reference)
+            exports=self.run_cmd(['llvm-objdump','--macho','--exports-trie',hidden]).stdout
+            self.assertNotIn('_x',exports)
+            exposed=self.link([obj],['-dylib','-exported_symbol','_x','-exported_symbol','_private'],reference)
+            exports=self.run_cmd(['llvm-objdump','--macho','--exports-trie',exposed]).stdout
+            self.assertIn('_x',exports);self.assertNotIn('_private',exports)
+            self.assertTrue(struct.unpack_from('<I',exposed.read_bytes(),24)[0]&0x8000)
+    def test_f583_tlv_offsets_obey_maximum_template_alignment(self):
+        for arch in ['arm64','x86_64']:
+            obj=self.obj('_Thread_local int ti=5; _Thread_local long double tb __attribute__((aligned(32))); void *p(void){return &tb;} int *q(void){return &ti;}',arch)
+            for reference in [False,True]:
+                image=macho(self.link([obj],['-dylib'],reference,arch=arch))
+                for kind,command in image['commands']:
+                    if kind==0x19:
+                        for i in range(struct.unpack_from('<I',command,64)[0]):
+                            at=72+80*i
+                            if struct.unpack_from('<I',command,at+64)[0]&0xff in [0x11,0x12]:
+                                self.assertGreaterEqual(struct.unpack_from('<I',command,at+52)[0],5)
+                variables=image['sections'][('__DATA','__thread_vars')]
+                template=image['sections'][('__DATA','__thread_data')][0]
+                zero=image['sections'][('__DATA','__thread_bss')][0]
+                self.assertEqual((zero-template)%32,0)
+                for name,alignment in [('_ti',4),('_tb',32)]:
+                    start=image['symbols'][name][3]-variables[0]
+                    offset=struct.unpack_from('<Q',variables[3],start+16)[0]
+                    self.assertEqual(offset%alignment,0)
+    def test_f604_explicit_arch_does_not_upgrade_with_one_special_object(self):
+        for arch,special,expected in [('arm64','arm64e',0),('x86_64','x86_64h',0x80000003)]:
+            ordinary=self.obj('int global; void *ptr=&global; int main(void){return global;}',arch,'main')
+            extra=self.obj('int extra(void){return 1;}',special,'extra')
+            for reference in [False,True]:
+                output=self.link([ordinary,extra],reference=reference,arch=arch)
+                self.assertEqual(struct.unpack_from('<I',output.read_bytes(),8)[0],expected)
+        for arch in ['i386','armv7','arm64_32','foo']:
+            for reference in [False,True]:
+                self.link([ordinary],reference=reference,arch=arch,success=False)
+        for reference in [False,True]:
+            self.run_cmd([reference_lld('ld64.lld') if reference else self.root/'ld64.lld','-dylib',ordinary,'-o','noarch'],False)
     @staticmethod
     def stabs(path):
         data=path.read_bytes();at=32;result=[]

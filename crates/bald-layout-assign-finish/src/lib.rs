@@ -38,6 +38,7 @@ pub struct FinishOptions<'a> {
     pub lld: bool,
     pub arm: bald_args_elf::ArmOptions,
     pub no_section_headers: bool,
+    pub paged: bool,
     pub gnu_stack: Option<u64>,
     pub dead_reloc: &'a [(String, u64)],
     pub android_relr_tags: bool,
@@ -353,6 +354,7 @@ pub fn finish<'link>(inputs: FinishInputs<'_, 'link>) -> Result<Layout<'link>> {
             relr: None,
         },
         image: ImageLayout {
+            paged: opts.paged,
             segments,
             base,
             page,

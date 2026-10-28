@@ -18,6 +18,7 @@ fn section(
     addr: u64,
 ) -> OutputSection {
     OutputSection {
+        mbind_node: 0,
         name: name.into(),
         flags,
         sh_type,

@@ -8,8 +8,14 @@ pub(crate) fn namespace(
     fingerprints: [[u8; 32]; 2],
     request: &Request<'_>,
 ) -> anyhow::Result<PathBuf> {
+    let profile_root = request
+        .options
+        .profiles
+        .as_deref()
+        .map(|profile| bald_lto_profile::namespace(root, profile))
+        .transpose()?;
     codegen_namespace(
-        root,
+        profile_root.as_deref().unwrap_or(root),
         fingerprints,
         CodegenOptions {
             optimize: request.optimize,

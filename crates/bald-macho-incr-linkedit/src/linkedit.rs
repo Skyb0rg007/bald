@@ -303,6 +303,7 @@ pub fn rebuild(
         })
         .collect();
     let input = bald_macho_write_inputs::SymtabInputs {
+        folded: None,
         out_secs: &mini.out_secs,
         sec_order: &sec_order,
         placements: &mini.placements,

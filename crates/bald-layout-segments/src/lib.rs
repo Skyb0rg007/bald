@@ -487,10 +487,23 @@ pub fn validate_section_addresses(
 /// template — with nothing else between them, or ld's "TLS sections are not
 /// adjacent". Only a script can arrange otherwise.
 pub fn validate_tls_adjacent(outsecs: &[OutputSection], order: &[OutputSectionId]) -> Result<()> {
-    let placed = order.iter().map(|section| &outsecs[*section]).filter(|s| {
-        s.flags & SHF_ALLOC != 0 && (s.size != 0 || s.flags & SHF_TLS != 0 && s.inputs.any())
-    });
-    let is_tls = |s: &&OutputSection| s.flags & SHF_TLS != 0;
+    validate_tls_adjacent_in(outsecs, order, false)
+}
+
+/// Script order owns TBSS overlap; the default GNU map also checks moved sections.
+pub fn validate_tls_adjacent_in(
+    outsecs: &[OutputSection],
+    order: &[OutputSectionId],
+    script_order: bool,
+) -> Result<()> {
+    let placed = order
+        .iter()
+        .map(|section| &outsecs[*section])
+        .enumerate()
+        .filter(|(_, s)| {
+            s.flags & SHF_ALLOC != 0 && (s.size != 0 || s.flags & SHF_TLS != 0 && s.inputs.any())
+        });
+    let is_tls = |(_, s): &(usize, &OutputSection)| s.flags & SHF_TLS != 0;
     let mut tail = placed.clone().skip_while(|s| !is_tls(s));
     let Some(mut previous) = tail.next() else {
         return Ok(());
@@ -502,7 +515,7 @@ pub fn validate_tls_adjacent(outsecs: &[OutputSection], order: &[OutputSectionId
     {
         return Err(bald_error::invalid_invocation(format!(
             "TLS sections are not adjacent: non-TLS section {} lies between them",
-            String::from_utf8_lossy(&intruder.name)
+            String::from_utf8_lossy(&intruder.1.name)
         )));
     }
     // Nor between them in memory: a `--section-start=.tbss=` placed apart
@@ -511,17 +524,21 @@ pub fn validate_tls_adjacent(outsecs: &[OutputSection], order: &[OutputSectionId
     // non-TLS sections for repeated memory-overlap searches.
     let mut memory_sections = None;
     for next in run {
-        let end = previous.addr + previous.size;
-        if next.addr > end.next_multiple_of(next.align.max(1))
-            && let Some(intruder) =
-                tls_gap_intruder(placed.clone(), &mut memory_sections, end..=next.addr)
+        let end = previous.1.addr + previous.1.size;
+        if next.1.addr > end.next_multiple_of(next.1.align.max(1))
+            && let Some(intruder) = tls_gap_intruder(
+                placed.clone(),
+                &mut memory_sections,
+                end..next.1.addr.saturating_add(u64::from(!script_order)),
+                if script_order { next.0 } else { usize::MAX },
+            )
         {
             return Err(bald_error::invalid_invocation(format!(
                 "TLS sections are not adjacent: non-TLS section {} lies between {} and {} \
                      in memory",
                 String::from_utf8_lossy(&intruder.name),
-                String::from_utf8_lossy(&previous.name),
-                String::from_utf8_lossy(&next.name)
+                String::from_utf8_lossy(&previous.1.name),
+                String::from_utf8_lossy(&next.1.name)
             )));
         }
         previous = next;
@@ -532,19 +549,23 @@ pub fn validate_tls_adjacent(outsecs: &[OutputSection], order: &[OutputSectionId
 // `placed` already excludes empty non-TLS sections. Fuse the first search
 // with building the list: an early error need not materialize the whole image.
 fn tls_gap_intruder<'a>(
-    placed: impl Iterator<Item = &'a OutputSection>,
-    cached: &mut Option<Vec<&'a OutputSection>>,
-    gap: std::ops::RangeInclusive<u64>,
+    placed: impl Iterator<Item = (usize, &'a OutputSection)>,
+    cached: &mut Option<Vec<(usize, &'a OutputSection)>>,
+    gap: std::ops::Range<u64>,
+    before: usize,
 ) -> Option<&'a OutputSection> {
     if let Some(sections) = cached {
-        return sections.iter().copied().find(|s| gap.contains(&s.addr));
+        return sections
+            .iter()
+            .find(|(at, s)| *at < before && gap.contains(&s.addr))
+            .map(|(_, s)| *s);
     }
     let mut sections = Vec::new();
-    for section in placed.filter(|s| s.flags & SHF_TLS == 0) {
-        if gap.contains(&section.addr) {
+    for (at, section) in placed.filter(|(_, s)| s.flags & SHF_TLS == 0) {
+        if at < before && gap.contains(&section.addr) {
             return Some(section);
         }
-        sections.push(section);
+        sections.push((at, section));
     }
     *cached = Some(sections);
     None
@@ -772,6 +793,33 @@ fn script_note_contiguous(
     }
 }
 
+/// LLD spans the file-backed sections preceding the template's last member.
+/// A later section may reuse TBSS's addresses without becoming TLS content.
+pub fn tls_file_size(
+    outsecs: &[OutputSection],
+    order: &[OutputSectionId],
+    last: OutputSectionId,
+    start: u64,
+    end: u64,
+) -> u64 {
+    let Some(last) = order.iter().position(|&section| section == last) else {
+        return 0;
+    };
+    order[..=last]
+        .iter()
+        .map(|&section| &outsecs[section])
+        .filter(|section| {
+            !section.is_nobits()
+                && section.flags & SHF_ALLOC != 0
+                && section.addr >= start
+                && section.addr < end
+        })
+        .map(|section| (section.addr + section.size).min(end))
+        .max()
+        .unwrap_or(start)
+        .saturating_sub(start)
+}
+
 #[cfg(test)]
 mod tests {
     use bald_address_domains::FileOffset;
@@ -788,6 +836,7 @@ mod tests {
         use bald_elf_types::{SHF_ALLOC, SHF_TLS, SHF_WRITE, SHT_NOBITS, SHT_PROGBITS};
         use bald_layout_merge_types::{OutputSection, OutputSectionId};
         let section = |name: &[u8], tls: bool, sh_type: u32, addr: u64| OutputSection {
+            mbind_node: 0,
             name: name.into(),
             flags: SHF_ALLOC | SHF_WRITE | if tls { SHF_TLS } else { 0 },
             sh_type,
@@ -829,6 +878,7 @@ mod tests {
         use bald_layout_merge_types::OutputSection;
         // `.section .tdbg,"T"`: GNU ld and lld put PT_TLS at 0.
         let outsecs = [OutputSection {
+            mbind_node: 0,
             name: b".tdbg".as_slice().into(),
             flags: SHF_TLS,
             sh_type: SHT_PROGBITS,
@@ -856,6 +906,7 @@ mod tests {
         use bald_elf_types::{Arch, SHF_ALLOC, SHF_EXECINSTR, SHT_PROGBITS};
         use bald_layout_merge_types::{OutputSection, OutputSectionId};
         let section = |name: &[u8], addr: u64, size: u64| OutputSection {
+            mbind_node: 0,
             name: name.into(),
             flags: SHF_ALLOC | SHF_EXECINSTR,
             sh_type: SHT_PROGBITS,

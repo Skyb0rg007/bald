@@ -931,3 +931,35 @@ pub fn power10_stubs(arg: &str) -> anyhow::Result<Option<Option<bool>>> {
     };
     Ok(Some(mode))
 }
+
+/// Apply a diagnostic limit using LLVM's signed integer option grammar.
+pub fn set_error_limit(
+    text: &str,
+    state: &mut bald_args_state::DiagnosticsState,
+    diagnostics: &bald_args_diagnostics::Diagnostics,
+) -> Result<()> {
+    let value = bald_args_spelling::numbers::llvm_signed(text, 10)
+        .ok_or_else(|| anyhow::anyhow!("--error-limit: number expected, but got {text}"))?;
+    state.error_limit = value as usize;
+    diagnostics.set_error_limit(state.error_limit);
+    Ok(())
+}
+
+/// Validate LLD's selective LTO temporary-stage spelling.
+pub fn check_save_temps_stage(stage: &str) -> Result<()> {
+    if !matches!(
+        stage,
+        "prelink"
+            | "resolution"
+            | "preopt"
+            | "promote"
+            | "internalize"
+            | "import"
+            | "opt"
+            | "precodegen"
+            | "combinedindex"
+    ) {
+        bail!("unknown --save-temps value: {stage}");
+    }
+    Ok(())
+}

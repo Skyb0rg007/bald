@@ -14,8 +14,8 @@ pub struct PeArgs {
     /// lld-link's `-lldmingw`, which lld's MinGW driver passes: MinGW
     /// semantics (auto-import, and a DLL without exports exports all).
     pub lld_mingw: bool,
-    /// `/IGNORE:4217`: no LNK4217 warning for a locally defined import.
-    pub ignore_local_imports: bool,
+    /// Packed warning-policy state; use the named accessors below.
+    pub warning_flags: u8,
     /// GNU ld's i386 stdcall export options (`--kill-at`,
     /// `--add-stdcall-alias`, `--disable-stdcall-fixup`).
     pub stdcall: bald_pe_write_types::StdcallExports,
@@ -234,9 +234,49 @@ pub struct PeArgs {
 }
 
 impl PeArgs {
+    #[inline]
+    pub fn ignore_warning(&mut self, code: &str) {
+        self.warning_flags |= match code {
+            "4037" => 1,
+            "4099" => 2,
+            "4217" => 16,
+            _ => 0,
+        };
+    }
+    #[inline]
+    pub fn ignore_local_imports(&self) -> bool {
+        self.warning_flags & 16 != 0
+    }
+    #[inline]
+    pub fn ignore_missing_order(&self) -> bool {
+        self.warning_flags & 1 != 0
+    }
+    #[inline]
+    pub fn ignore_missing_debug(&self) -> bool {
+        self.warning_flags & 2 != 0
+    }
+    #[inline]
+    pub fn note_section_alignment(&mut self) {
+        self.warning_flags |= 4;
+    }
+    #[inline]
+    pub fn section_alignment_given(&self) -> bool {
+        self.warning_flags & 4 != 0
+    }
+    #[inline]
+    pub fn note_incremental_ref(&mut self, on: bool) {
+        self.warning_flags |= u8::from(on) << 3;
+    }
+    #[inline]
+    pub fn warn_incremental_ref(&self) -> bool {
+        self.warning_flags & 8 != 0
+    }
     /// lld-link's parseManifestUAC(): `NO`, or `level=` and `uiAccess=`
     /// settings separated by spaces. An unknown setting is the error.
     pub fn set_manifest_uac(&mut self, value: &str) -> Result<(), String> {
+        self.manifest_uac = true;
+        self.manifest_level = "\"asInvoker\"".to_owned();
+        self.manifest_ui_access = "\"false\"".to_owned();
         if value.eq_ignore_ascii_case("no") {
             self.manifest_uac = false;
             return Ok(());
@@ -265,7 +305,7 @@ impl Default for PeArgs {
             auto_import: false,
             auto_import_disabled: false,
             lld_mingw: false,
-            ignore_local_imports: false,
+            warning_flags: 0,
             stdcall: bald_pe_write_types::StdcallExports::default(),
             auto_image_base: false,
             auto_image_base_start: None,

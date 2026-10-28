@@ -213,7 +213,7 @@ pub fn write(
             NT_FDO_PACKAGING_METADATA,
             big,
         )?;
-        copy(out, at + 16, metadata.value.as_bytes())?;
+        copy(out, at + 16, &metadata.value)?;
     }
     if let Some(metadata) = &bin.metadata.memtag
         && !suppressed(bin, metadata.section)

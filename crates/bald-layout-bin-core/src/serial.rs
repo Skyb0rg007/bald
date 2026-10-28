@@ -45,6 +45,7 @@ pub(super) fn bin<'link, const COMMON: bool>(
         script.map(|sc| bald_layout_script_flags::orphans::Classes::new(sc, files, discarded));
     let naming = opts.naming();
     let mut outsecs = OutSecs::default();
+    let mut mbind = bald_layout_mbind::Groups::default();
     let bindings = bald_layout_script_types::ScriptBindings::new(opts.script);
     let mut merge_inputs = Vec::new();
     let mut property_inputs = Vec::new();
@@ -152,17 +153,7 @@ pub(super) fn bin<'link, const COMMON: bool>(
             if script_place == Some(bald_script_sections::Place::Discard) {
                 continue;
             }
-            bald_layout_bin_classify::check_mbind(obj, shndx, opts.mode.lld())?;
-            // A section a script explicitly routed is placed where the
-            // script put it, whole: the dedup machinery names output
-            // sections for itself, deep inside a parallel scan that never
-            // sees the script, and its fragments would land at the end of
-            // the output section rather than between the specs that asked
-            // for them — inside any symbols the script wrapped around them.
-            // An INSERT script's unnamed sections still deduplicate (keeping
-            // its `.rodata` small); a replacing script's keep their names.
-            // The SHF_MERGE test comes first so the rest skip fetching
-            // section bytes and relocations.
+            // Explicit script inputs stay whole in their requested position.
             if !relocatable
                 && (script_place, naming.replacing_script) == (None, false)
                 && shdr.sh_flags & SHF_MERGE != 0
@@ -253,23 +244,31 @@ pub(super) fn bin<'link, const COMMON: bool>(
                 if script.is_some() {
                     script_place.is_none()
                 } else {
-                    !named_by_default_script(in_name)
+                    opts.mode.lld() || !named_by_default_script(in_name)
                 }
             };
-            let idx = if (group_member[shndx] && rank.spec().is_none())
+            let unique = (group_member[shndx] && rank.spec().is_none())
                 || (opts.unique_orphans && orphan())
-                || opts.unique.as_ref().is_some_and(|p| p.matches(in_name))
-            {
-                outsecs.add_unique(in_name, shdr.sh_flags, shdr.sh_type)
-            } else if let Some(target) = (deferred(&shndx) && rank.spec().is_none())
+                || opts.unique.as_ref().is_some_and(|p| p.matches(in_name));
+            let linked = (deferred(&shndx) && rank.spec().is_none())
                 .then(|| {
                     file_placements
                         .get(shdr.sh_link as usize)?
                         .out_sec
                         .output_section()
                 })
-                .flatten()
-            {
+                .flatten();
+            let idx = if !opts.mode.lld() && shdr.sh_flags & bald_layout_mbind::FLAG != 0 {
+                mbind.section(
+                    &mut outsecs,
+                    name,
+                    shdr,
+                    rank.spec().and_then(|spec| bindings.command(spec)),
+                    (unique, relocatable, linked),
+                )?
+            } else if unique {
+                outsecs.add_unique(in_name, shdr.sh_flags, shdr.sh_type)
+            } else if let Some(target) = linked {
                 *link_order_secs
                     .entry((name, target))
                     .or_insert_with(|| outsecs.add_another(name, shdr.sh_flags, shdr.sh_type))

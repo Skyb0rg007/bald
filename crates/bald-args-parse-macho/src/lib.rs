@@ -3,7 +3,6 @@
 //! `-macos_version_min` as an `-m` emulation, `-oso_prefix` as `-o`.
 
 mod more;
-mod obsolete;
 
 use anyhow::{Context as _, Result, bail};
 use bald_args_macho::MachoArgs;
@@ -68,7 +67,11 @@ pub fn handle<'arg, I: Iterator<Item = &'arg str>>(
         // The target is inferred from the inputs; this selects the slice of
         // universal inputs.
         "-arch" => {
-            state.macho.arch = Some(next(arg)?.to_string());
+            let arch = next(arg)?;
+            if !matches!(arch, "arm64" | "arm64e" | "x86_64" | "x86_64h") {
+                bail!("missing or unsupported -arch {arch}");
+            }
+            state.macho.arch = Some(arch.to_string());
             state.macho.ld64_syntax = true;
         }
         "-platform_version" => {
@@ -78,8 +81,7 @@ pub fn handle<'arg, I: Iterator<Item = &'arg str>>(
             let minos =
                 parse_deployment_version(next(arg)?).context("-platform_version minimum")?;
             let sdk = parse_deployment_version(next(arg)?).context("-platform_version SDK")?;
-            state.macho.platform_version = (platform, minos, sdk);
-            state.macho.explicit_platform_version = true;
+            state.macho.set_platform_version((platform, minos, sdk))?;
         }
         "-soname" | "-h" | "--soname" => state.common.soname = Some(next(arg)?.to_string()),
         "-E" | "--export-dynamic" | "-export-dynamic" => state.elf_link.export_dynamic = true,

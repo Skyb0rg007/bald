@@ -25,6 +25,7 @@ fn lld_retains_only_the_empty_overlay_lead_header_while_gnu_and_ordinary_empty_s
                 vec![],
             );
             let output = OutputSection {
+                mbind_node: 0,
                 name: b".one".to_vec().into_boxed_slice(),
                 flags: SHF_ALLOC,
                 sh_type: SHT_PROGBITS,

@@ -13,7 +13,7 @@ SCHEMA = 0xF123456711223344
 
 class AuthenticatedData(Audit):
     def auth_object(self, name, definition='target: ret\n', *, big=False, schema=SCHEMA,
-                    addend=5, section='.data', leading='', tail='', entry='ret'):
+                    addend=5, section='.data', leading='', tail='', entry='ret', auth_offsets=None):
         source = ('.text\n.globl _start\n_start: '+entry+'\n'+definition+
                   '\n.section '+section+',"'+('aw' if section.startswith('.data') else 'a')+'",@progbits\n'+leading+
                   '.globl holder\nholder: .quad '+str(schema)+'\n.reloc .-8,R_AARCH64_ABS64,target+'+str(addend)+'\n'+tail)
@@ -30,10 +30,12 @@ class AuthenticatedData(Audit):
             if row[1] == 4:
                 for at in range(row[4],row[4]+row[5],24):
                     info = struct.unpack_from(endian+'Q',data,at+8)[0]
-                    if info & 0xffffffff == 257 and changed == 0:
+                    offset = struct.unpack_from(endian+'Q',data,at)[0]
+                    selected = changed == 0 if auth_offsets is None else offset in auth_offsets
+                    if info & 0xffffffff == 257 and selected:
                         struct.pack_into(endian+'Q',data,at+8,(info & ~0xffffffff)|AUTH_ABS64)
                         changed += 1
-        self.assertEqual(changed,1)
+        self.assertEqual(changed,1 if auth_offsets is None else len(auth_offsets))
         obj.write_bytes(data)
         return obj
 
@@ -143,6 +145,42 @@ class AuthenticatedData(Audit):
                 if not mixed:
                     self.assertNotIn('.iplt',output['sections'])
                     self.assertFalse(any(r[1]&0xffffffff==1032 for r in self.records(output)))
+
+    def test_mixed_dynamic_records_sort_before_final_big_endian_table_swap(self):
+        # IFUNC authentication follows the ABI beyond pinned LLD23's subset.
+        # Check the finished ELF, not just the little-endian staging buffer.
+        definition=('.globl target\n.hidden target\n.type target,@gnu_indirect_function\n'
+                    'target: ret\n.type bound,@object\nbound: .quad 99\n')
+        tail=('.quad bound\n.quad external\n.quad '+str(SCHEMA)+
+              '\n.reloc .-8,R_AARCH64_ABS64,bound+7\n.quad '+str(SCHEMA)+
+              '\n.reloc .-8,R_AARCH64_ABS64,external+11\n')
+        for big in [False,True]:
+            obj=self.auth_object('mixed-order',definition,big=big,tail=tail,auth_offsets=(0,24,32))
+            for flags in [[],['-z','nocombreloc']]:
+                output=self.linked([obj],['-shared',*flags])
+                rows=self.records(output)
+                kinds=[row[1]&0xffffffff for row in rows]
+                self.assertEqual(kinds[0],1027,(big,flags,kinds))  # DT_RELACOUNT prefix.
+                self.assertEqual(kinds[-1],AUTH_IRELATIVE)
+                self.assertCountEqual(kinds,[1027,257,AUTH_RELATIVE,AUTH_ABS64,AUTH_IRELATIVE])
+                data_address=output['sections']['.data'][0][3]
+                by_place={row[0]-data_address: row for row in rows}
+                self.assertEqual({place: row[1]&0xffffffff for place,row in by_place.items()},
+                                 {0:AUTH_IRELATIVE,8:1027,16:257,24:AUTH_RELATIVE,32:AUTH_ABS64})
+                text=output['sections']['.text'][0][3]
+                self.assertEqual(by_place[0][2],text+9)
+                self.assertEqual(by_place[8][2],text+8)
+                self.assertEqual(by_place[24][2],text+15)
+                self.assertEqual(by_place[16][1]>>32,by_place[32][1]>>32)
+                self.assertGreater(by_place[32][1]>>32,0)
+                self.assertEqual(by_place[32][2],11)
+                for offset in [0,24,32]:
+                    self.assertEqual(struct.unpack_from(output['endian']+'Q',
+                                     output['sections']['.data'][1],offset)[0],SCHEMA)
+                tags=dict(struct.iter_unpack(output['endian']+'qQ',output['sections']['.dynamic'][1]))
+                self.assertEqual(tags[0x6ffffff9],1)
+                self.assertEqual(tags[8],5*24)
+                self.assertEqual(tags[9],24)
 
     def test_relocatable_link_retains_schema_and_auth_relocation(self):
         obj=self.auth_object('partial')

@@ -20,6 +20,10 @@ pub const EMIT_LLVM: u32 = 512;
 pub const EMIT_ASM: u32 = 1024;
 /// Keep the first strong native IR definition when duplicates are permitted.
 pub const FORCE_MULTIPLE: u32 = 2048;
+/// Save Mach-O native objects under their original LLVM task numbers.
+pub const SAVE_MACHO_OBJECTS: u32 = 16384;
+pub const CS_PROFILE_GENERATE: u32 = 8192;
+pub const STRING_COUNT: usize = 13;
 const DISCARDED_COMDATS: u32 = 4096;
 #[derive(Default)]
 pub struct Config<'a> {
@@ -30,8 +34,8 @@ pub struct Config<'a> {
     pub threads: u32,
     pub partitions: u32,
     /// temps, linked_objects, cache, cache_policy, old_prefix,
-    /// new_prefix, native_prefix, suffix_replace, dwo_dir, save_temps_stages, in that wire order.
-    pub strings: [&'a str; 10],
+    /// new_prefix, native_prefix, suffix_replace, dwo_dir, save_temps_stages, sample_profile, cs_profile, native_object, in that wire order.
+    pub strings: [&'a str; STRING_COUNT],
     pub skipped: &'a [String],
     pub visible: &'a [String],
     pub interposable: &'a [String],
@@ -59,7 +63,14 @@ pub fn path(path: &Path) -> Result<&str> {
 }
 pub fn encode(config: &Config<'_>, modules: &[Module<'_>]) -> Result<Vec<u8>> {
     ensure!(
-        config.flags & !(254 | EMIT_LLVM | EMIT_ASM | FORCE_MULTIPLE) == 0,
+        config.flags
+            & !(254
+                | EMIT_LLVM
+                | EMIT_ASM
+                | FORCE_MULTIPLE
+                | SAVE_MACHO_OBJECTS
+                | CS_PROFILE_GENERATE)
+            == 0,
         "invalid LTO flags"
     );
     ensure!(

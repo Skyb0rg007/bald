@@ -570,14 +570,16 @@ pub fn bin_finish<'link>(inputs: BinInputs<'_, 'link>, core: BinCore<'link>) -> 
     let package = opts
         .package_metadata
         .filter(|_| !discarded(b".note.package"))
-        .map(|json| {
+        .map(|json| -> Result<_> {
+            let json = bald_args_package_metadata::descriptor(json, opts.lld)?;
             let s = outsecs.get_sec(b".note.package", SHF_ALLOC, SHT_NOTE);
             let osec = &mut outsecs.secs[s];
             osec.set_metadata_alignment(4);
             // namesz/descsz/type + "FDO\0" + the JSON with its terminator.
             osec.size = 16 + align_up(json.len() as u64 + 1, 4);
-            MetadataSection::new(s, json.to_owned())
-        });
+            Ok(MetadataSection::new(s, json))
+        })
+        .transpose()?;
     // --- Android's memory-tagging note: four bytes telling the loader which
     // mode to run this program in, and whether to tag the heap and stack.
     // LLD 23 writes it only into an AArch64 image.

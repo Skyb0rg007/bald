@@ -3,6 +3,7 @@ use bald_macho_dylib::{Inlined, MachoDylib};
 
 fn row() -> MachoDylib {
     MachoDylib {
+        dead_strippable: true,
         install_name: "/usr/lib/libouter.dylib".into(),
         exports: [
             b"_a".as_slice(),
@@ -40,6 +41,7 @@ fn rows_preserve_versions_weak_tls_ownership_and_clients() {
     let bytes = wire::encode(&expected, 17, &[3; 32]);
     let parsed = wire::decode(&bytes, 17, &[3; 32]).unwrap();
     assert_eq!(wire::encode(&parsed, 17, &[3; 32]), bytes);
+    assert!(parsed.dead_strippable);
     assert_eq!(parsed.exports, expected.exports);
     assert_eq!(parsed.weak_exports, expected.weak_exports);
     assert_eq!(parsed.thread_local_exports, expected.thread_local_exports);

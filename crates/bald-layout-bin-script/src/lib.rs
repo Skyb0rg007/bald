@@ -525,12 +525,13 @@ pub fn apply_script_order(
         {
             inherited_flags = output.flags & (SHF_ALLOC | SHF_WRITE);
         }
-        // GNU rounds SUBALIGN up to a power of two.
+        // GNU rounds SUBALIGN; LLD requires a power of two.
         let subalign = match &os.subalign {
-            Some(e) => Some(power_of_two(
+            Some(e) => Some(output_alignment(
                 bald_script_expr::eval(e, &cenv)
                     .map_err(|e| anyhow::anyhow!("{}: SUBALIGN: {e}", os.name))?,
-            )),
+                lld,
+            )?),
             None => None,
         };
         if let Some(align) = subalign {
@@ -604,7 +605,7 @@ pub fn apply_script_order(
                     let run = &contribs[spec_range(spec.rank)];
                     kept_inputs |= spec.keep && !run.is_empty();
                     for c in run {
-                        sec_align = sec_align.max(header_align(c.align, subalign));
+                        sec_align = sec_align.max(header_align(c.align, subalign, lld));
                         items.push(ScriptItem::Input {
                             section: c.section,
                             align: c.align,
@@ -716,7 +717,7 @@ pub fn apply_script_order(
                     == SHT_NOBITS,
             });
             let osec = &mut outsecs.secs[osec_i];
-            osec.align = osec.align.max(header_align(c.align, plan.subalign));
+            osec.align = osec.align.max(header_align(c.align, plan.subalign, lld));
         }
         plan.order_groups
             .push(ScriptOrderGroup::Unsorted(begin..plan.items.len()));
@@ -874,7 +875,7 @@ pub fn apply_backend_inputs(
             host.align = host.align.max(if input.size == 0 {
                 input.align
             } else {
-                header_align(input.align, plan.subalign)
+                header_align(input.align, plan.subalign, lld)
             });
             host.flags |= input.flags;
             if input.size != 0
