@@ -45,11 +45,12 @@ impl SectionClass {
         if shdr.sh_flags & SHF_MERGE != 0 {
             class |= Self::MERGE;
         }
-        // Without GC_NAMED, GC_PINNED records an intrinsic ungrouped note.
-        if shdr.sh_type == bald_elf_types::SHT_NOTE
-            && shdr.sh_flags & bald_elf_types::SHF_GROUP == 0
-        {
-            class |= Self::GC_PINNED;
+        if shdr.sh_type == bald_elf_types::SHT_NOTE {
+            std::hint::cold_path();
+            // Without GC_NAMED, GC_PINNED records an intrinsic ungrouped note.
+            if shdr.sh_flags & bald_elf_types::SHF_GROUP == 0 {
+                class |= Self::GC_PINNED;
+            }
         }
         Self(class)
     }

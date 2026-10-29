@@ -3,10 +3,10 @@ use bald_dynamic::SharedObject;
 use bald_elf_types::{STB_WEAK, STT_FUNC, STT_GNU_IFUNC, STT_NOTYPE, STT_OBJECT, STT_TLS};
 use bald_input_types::{FileRef, GlobalId};
 use bald_resolve_types::{
-    Definition, PositionalHistory, RANK_COMMON, RANK_STRONG, RANK_WEAK, Resolution,
-    merge_visibility,
+    Definition, RANK_COMMON, RANK_STRONG, RANK_WEAK, Resolution, merge_visibility,
 };
 use rustc_hash::{FxHashMap, FxHashSet};
+mod history;
 mod lookups;
 
 #[derive(Clone, Copy)]
@@ -132,25 +132,6 @@ fn apply(
     if shared && !native_tls && !libraries.iter().any(|library| library.has_tls_definitions) {
         return Ok(());
     }
-    let history: FxHashSet<_> = resolution
-        .positional_history
-        .iter()
-        .filter_map(|event| {
-            let global = match event {
-                PositionalHistory::WeakDefinition { global, .. }
-                | PositionalHistory::CommonDefinition { global, .. } => *global,
-                PositionalHistory::Demand { .. } => return None,
-            };
-            // Only surviving native winners can be export nominations.
-            // Imported COMMONs need no native replay; cross-DSO TLS checks
-            // independently select their candidates below.
-            matches!(
-                resolution.globals[global.index()].def,
-                Definition::Section(_) | Definition::Common { .. } | Definition::Absolute { .. }
-            )
-            .then_some(global)
-        })
-        .collect();
     let (mut cache, regular) = if shared {
         (Vec::new(), false)
     } else {
@@ -175,6 +156,11 @@ fn apply(
         resolution.dso_name_globals = cache;
         return Ok(());
     }
+    let history = if shared {
+        FxHashMap::default()
+    } else {
+        history::collect(resolution, files, &cache)
+    };
     let mut candidates = Vec::new();
     let mut names = FxHashMap::default();
     let mut offset = 0;
@@ -211,7 +197,9 @@ fn apply(
                         } else {
                             conflict(kind, symbol.sym_type)
                         }
-                    }) || history.contains(&id)
+                    }) || history
+                        .get(&id)
+                        .is_some_and(|&kinds| history::requires_replay(kinds, symbol.sym_type))
                 });
             if (collision || tls_collision || native_tls_collision) && !names.contains_key(name) {
                 names.insert(name, candidates.len());

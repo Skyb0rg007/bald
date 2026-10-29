@@ -63,6 +63,7 @@ pub fn collect(
         per_file_got,
     } = pre;
     let mut got = GotTable::new(scan_options.arch);
+    got.no_relaxable_addresses = true;
     let reserved = if !scan_options.prepare.lld_exports && scan_options.arch.is_arm() {
         3
     } else if !scan_options.prepare.lld_exports && scan_options.arch.is_loongarch() {
@@ -120,6 +121,7 @@ pub fn collect(
             .has_excluded(scan_options.prepare.lld_exports)
     });
     for (file, mut scan) in per_file_got.into_iter().enumerate() {
+        got.no_relaxable_addresses &= !scan.relaxable_got;
         crate::eligibility::retain_local_targets(
             files[file],
             placements[file],

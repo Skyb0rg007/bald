@@ -104,6 +104,18 @@ const SPLIT_LOCALS: usize = 1 << 15;
 pub fn build_file_symbols<'link>(
     context: &FileSymbolContext<'_, 'link, '_>,
 ) -> Vec<FileSymbols<'link>> {
+    if context.prep.arch == bald_elf_types::Arch::X86_64
+        && !context.layout.synthetic.got.no_relaxable_addresses
+    {
+        build_file_symbols_with_wide::<true>(context)
+    } else {
+        build_file_symbols_with_wide::<false>(context)
+    }
+}
+
+fn build_file_symbols_with_wide<'link, const WIDE: bool>(
+    context: &FileSymbolContext<'_, 'link, '_>,
+) -> Vec<FileSymbols<'link>> {
     // RISC-V and LoongArch relaxation repeats assignment between serial
     // planning passes. Batch short file tasks so idle workers do not
     // repeatedly steal tiny jobs. Leave at least one batch per worker and
@@ -127,9 +139,9 @@ pub fn build_file_symbols<'link>(
                 && object.first_global >= 4096
                 && !context.deletions.is_empty()
             {
-                build_object_symbols::<true>(context, file_index, object)
+                build_object_symbols::<true, WIDE>(context, file_index, object)
             } else {
-                build_object_symbols::<false>(context, file_index, object)
+                build_object_symbols::<false, WIDE>(context, file_index, object)
             }
         })
         .collect()
@@ -146,7 +158,7 @@ type SectionCursor<'a> = Option<(
 /// walks: as a call it reloaded the layout's tables for every symbol, 1% of
 /// a single-threaded mold link.
 #[inline(always)]
-fn visit_local<'a, 'link, const CURSOR: bool, const IFUNCS: bool>(
+fn visit_local<'a, 'link, const CURSOR: bool, const IFUNCS: bool, const WIDE: bool>(
     context: &FileSymbolContext<'a, 'link, '_>,
     file_index: usize,
     object: FileRef<'link>,
@@ -271,7 +283,8 @@ fn visit_local<'a, 'link, const CURSOR: bool, const IFUNCS: bool>(
         }
     }
     merge_slot.write(
-        flags | (u8::from(value_slot.resolved_value() >= SMALL_ADDRESS_LIMIT) * WIDE_ADDRESS),
+        flags
+            | (u8::from(WIDE && value_slot.resolved_value() >= SMALL_ADDRESS_LIMIT) * WIDE_ADDRESS),
     );
     if !context.prep.emit_symtab
         || context.discard_locals
@@ -372,20 +385,26 @@ const LOCAL_AHEAD: usize = 16;
 
 // Select the existing per-object IFUNC fact before the local-symbol walk.
 #[inline]
-fn build_object_symbols<'a, 'link, const CURSOR: bool>(
+fn build_object_symbols<'a, 'link, const CURSOR: bool, const WIDE: bool>(
     context: &FileSymbolContext<'a, 'link, '_>,
     file_index: usize,
     object: FileRef<'link>,
 ) -> FileSymbols<'link> {
     if object.symbol_features.has_ifunc() {
-        build_object_symbols_inner::<CURSOR, true>(context, file_index, object)
+        build_object_symbols_inner::<CURSOR, true, WIDE>(context, file_index, object)
     } else {
-        build_object_symbols_inner::<CURSOR, false>(context, file_index, object)
+        build_object_symbols_inner::<CURSOR, false, WIDE>(context, file_index, object)
     }
 }
 
 #[inline]
-fn build_object_symbols_inner<'a, 'link, const CURSOR: bool, const IFUNCS: bool>(
+fn build_object_symbols_inner<
+    'a,
+    'link,
+    const CURSOR: bool,
+    const IFUNCS: bool,
+    const WIDE: bool,
+>(
     context: &FileSymbolContext<'a, 'link, '_>,
     file_index: usize,
     object: FileRef<'link>,
@@ -420,7 +439,7 @@ fn build_object_symbols_inner<'a, 'link, const CURSOR: bool, const IFUNCS: bool>
             let mut flag = MaybeUninit::uninit();
             let record = file_local
                 .then(|| {
-                    visit_local::<CURSOR, IFUNCS>(
+                    visit_local::<CURSOR, IFUNCS, WIDE>(
                         context,
                         file_index,
                         object,
@@ -449,7 +468,10 @@ fn build_object_symbols_inner<'a, 'link, const CURSOR: bool, const IFUNCS: bool>
             });
             return FileSymbols {
                 values,
-                symbol_flags: match (file_local, value.resolved_value() >= SMALL_ADDRESS_LIMIT) {
+                symbol_flags: match (
+                    file_local,
+                    WIDE && value.resolved_value() >= SMALL_ADDRESS_LIMIT,
+                ) {
                     (true, true) => &[0, 0, WIDE_ADDRESS],
                     (true, false) => &[0, 0, 0],
                     (false, true) => &[0, WIDE_ADDRESS],
@@ -526,7 +548,7 @@ fn build_object_symbols_inner<'a, 'link, const CURSOR: bool, const IFUNCS: bool>
                 {
                     let index = first + offset;
                     prefetch(index + LOCAL_AHEAD);
-                    if let Some((sym, name)) = visit_local::<CURSOR, IFUNCS>(
+                    if let Some((sym, name)) = visit_local::<CURSOR, IFUNCS, WIDE>(
                         context,
                         file_index,
                         object,
@@ -565,7 +587,7 @@ fn build_object_symbols_inner<'a, 'link, const CURSOR: bool, const IFUNCS: bool>
         (0..LOCAL_AHEAD).for_each(prefetch);
         for index in 0..local_capacity {
             prefetch(index + LOCAL_AHEAD);
-            let Some(record) = visit_local::<CURSOR, IFUNCS>(
+            let Some(record) = visit_local::<CURSOR, IFUNCS, WIDE>(
                 context,
                 file_index,
                 object,
@@ -647,7 +669,8 @@ fn build_object_symbols_inner<'a, 'link, const CURSOR: bool, const IFUNCS: bool>
                 symbol_type == STT_SECTION
                     && placed.is_some_and(|(_, placement)| placement.out_sec == MERGE_SEC),
             ) * MERGE)
-                | (u8::from(global.value.resolved_value() >= SMALL_ADDRESS_LIMIT) * WIDE_ADDRESS)
+                | (u8::from(WIDE && global.value.resolved_value() >= SMALL_ADDRESS_LIMIT)
+                    * WIDE_ADDRESS)
                 | (u8::from(discarded) * DISCARDED)
                 | (u8::from(symbol_type == STT_TLS) * TLS)
                 | (u8::from(matches!(

@@ -438,8 +438,9 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
                     });
                 // Collected definitions have no symbol-table record.
                 if placed.is_some_and(|(_, placement)| {
-                    placement.out_sec.output_section().is_none()
-                        && discarded_special(placement, merge, symbol.st_value)
+                    placement.out_sec == DROPPED
+                        || (placement.out_sec.output_section().is_none()
+                            && discarded_special(placement, merge, symbol.st_value))
                 }) {
                     global.value = SymbolValue::ZERO;
                     return Ok(None);

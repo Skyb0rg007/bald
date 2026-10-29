@@ -574,11 +574,7 @@ pub fn precompute<'link>(
                 let mut collectable_bits = PackedBitmapMut::new(collectable, nsec);
                 for si in 0..nsec {
                     offset_writer.begin_section(edge_writer.len());
-                    // Allocated sections and intrinsic notes supply graph edges;
-                    // only allocated sections are swept. Test the compact flag
-                    // before touching the section-name
-                    // table; debug-heavy links otherwise rebuild a name slice for
-                    // every non-alloc section merely to skip it below.
+                    // Compact flags skip unneeded metadata before decoding names.
                     if !obj.sec_class[si].gc_source() {
                         continue;
                     }
@@ -732,54 +728,55 @@ pub fn precompute<'link>(
                     // Exact comparisons retain colliding edges. Each section
                     // needs its own edges, whichever section eventually lives.
                     let mut filter = EdgeFilter::new();
-                    for rela in relas {
-                        if !class.alloc() && rela.rtype() == 0 {
-                            continue;
-                        }
-                        let sym_idx = SymbolId::from_u32(rela.sym()).index();
-                        if obj.symbols.get(sym_idx).is_none() {
-                            continue;
-                        }
-                        let global = sym_idx >= obj.first_global;
-                        let edge = if global {
-                            GcEdge::global_symbol(SymbolId::from_usize_unchecked(sym_idx))
-                        } else if let Some(x) = obj.sym_real_section(sym_idx) {
-                            // A local symbol's section is always in the OWNING
-                            // file — the expander knows which file it is walking,
-                            // so direct edges carry only the section index. That
-                            // also makes the per-file edge tables independent of
-                            // file order, which the warm-relink cache requires.
-                            if obj.sec_class[x.index()].merge() {
-                                // Fragment GC needs the offset as well as the
-                                // container section. Preserve it in this edge
-                                // while the relocation and local symbol are hot;
-                                // the ordinary mark still reads `x` from it.
-                                // An S+A that is not an input offset is no
-                                // fragment root; the container edge remains.
-                                match merge_offset(&obj.symbols[sym_idx], rela.r_addend) {
-                                    Some(offset) => GcEdge::merge(x, offset),
-                                    None => GcEdge::local(x),
+                    macro_rules! scan_relas {
+                        ($note:literal) => {
+                            for rela in relas {
+                                if $note && rela.rtype() == 0 {
+                                    continue;
                                 }
-                            } else {
-                                GcEdge::local(x)
+                                let sym_idx = SymbolId::from_u32(rela.sym()).index();
+                                if obj.symbols.get(sym_idx).is_none() {
+                                    continue;
+                                }
+                                let global = sym_idx >= obj.first_global;
+                                let edge = if global {
+                                    GcEdge::global_symbol(SymbolId::from_usize_unchecked(sym_idx))
+                                } else if let Some(x) = obj.sym_real_section(sym_idx) {
+                                    // Local section IDs preserve file-order-independent cache edges.
+                                    if obj.sec_class[x.index()].merge() {
+                                        // Preserve the fragment offset while hot; an invalid
+                                        // S+A keeps only the ordinary container edge.
+                                        match merge_offset(&obj.symbols[sym_idx], rela.r_addend) {
+                                            Some(offset) => GcEdge::merge(x, offset),
+                                            None => GcEdge::local(x),
+                                        }
+                                    } else {
+                                        GcEdge::local(x)
+                                    }
+                                } else {
+                                    continue;
+                                };
+                                if !filter.insert(edge) {
+                                    continue;
+                                }
+                                if global {
+                                    referenced_bits.mark(sym_idx);
+                                }
+                                if let Some((target_section, offset)) = edge.merge_parts() {
+                                    merge_refs.push(MergeRef {
+                                        source: SectionId::from_usize_unchecked(si),
+                                        target_section,
+                                        offset: offset.get(),
+                                    });
+                                }
+                                edge_writer.push(edge);
                             }
-                        } else {
-                            continue;
                         };
-                        if !filter.insert(edge) {
-                            continue;
-                        }
-                        if global {
-                            referenced_bits.mark(sym_idx);
-                        }
-                        if let Some((target_section, offset)) = edge.merge_parts() {
-                            merge_refs.push(MergeRef {
-                                source: SectionId::from_usize_unchecked(si),
-                                target_section,
-                                offset: offset.get(),
-                            });
-                        }
-                        edge_writer.push(edge);
+                    }
+                    if class.alloc() {
+                        scan_relas!(false);
+                    } else {
+                        scan_relas!(true);
                     }
                 }
                 let n = edge_writer.len();
