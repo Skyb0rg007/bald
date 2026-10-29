@@ -25,6 +25,7 @@ def main():
     parser.add_argument('--frontend', choices=['native', 'universal'], required=True)
     parser.add_argument('--out', type=Path, required=True)
     parser.add_argument('--pairs', type=int, default=15)
+    parser.add_argument('--oracle-only', '--semantic-only', dest='semantic_only', action='store_true')
     parser.add_argument('--cpu', type=int, default=31)
     args = parser.parse_args()
     os.sched_setaffinity(0, {args.cpu})
@@ -54,7 +55,8 @@ def main():
     (root / 'fixture.py').write_bytes(fixture.read_bytes())
     (root / 'benchmark.py').write_bytes(Path(__file__).read_bytes())
     arms = {'baseline': args.baseline.resolve(), 'candidate': args.candidate.resolve()}
-    report = {'counter': 'instructions:u', 'cpu': args.cpu, 'pairs': args.pairs,
+    report = {'counter': None if args.semantic_only else 'instructions:u', 'cpu': args.cpu, 'pairs': 0 if args.semantic_only else args.pairs,
+              'phase': 'semantic-smoke' if args.semantic_only else 'performance',
               'frontend': args.frontend, 'strict_limit_percent': 1, 'configuration': ['--no-insert-timestamp', '--build-id=none'],
               'harness_sha256': digest(__file__), 'fixture_sha256': digest(fixture),
               'artifacts': {name: {'path': str(path), 'sha256': digest(path)} for name, path in arms.items()},
@@ -123,13 +125,15 @@ def main():
                         # perf changes PATH; PE includes PATH in its argument identity.
                         # Seed through the same launcher before timing null/edit routes.
                         seed_env = dict(os.environ, BALD_CACHE=str(arm_root / 'cache'), DEBUGINFOD_URLS='')
-                        seed = subprocess.run(['perf', 'stat', '-x,', '-e', 'instructions:u', '-o', str(cell / (arm + '-seed.perf')), '--', *commands[arm]],
+                        seed_command = commands[arm] if args.semantic_only else ['perf', 'stat', '-x,', '-e', 'instructions:u', '-o', str(cell / (arm + '-seed.perf')), '--', *commands[arm]]
+                        seed = subprocess.run(seed_command,
                                               cwd=arm_root, env=seed_env, capture_output=True, timeout=120)
                         (cell / (arm + '-seed.stderr')).write_bytes(seed.stderr)
                         assert seed.returncode == 0, seed.stderr.decode(errors='replace')
                     proof(image, kind, arm)
                 routes = {name: [] for name in arms}
-                for pair in range(args.pairs):
+                iterations = (2 if kind == 'retained-loser-edit' else 1) if args.semantic_only else args.pairs
+                for pair in range(iterations):
                     shuffled = list(arms); rng.shuffle(shuffled)
                     if kind == 'retained-loser-edit':
                         shutil.copy2(root / ('a64.o' if pair % 2 == 0 else 'a96.o'), root / 'a.o')
@@ -138,12 +142,14 @@ def main():
                         environment = dict(os.environ, BALD_CACHE=str(arm_root / 'cache') if warm else 'off', DEBUGINFOD_URLS='')
                         stem = f'{pair}-{arm}'
                         perf = cell / (stem + '.perf')
-                        result = subprocess.run(['perf', 'stat', '-x,', '-e', 'instructions:u', '-o', str(perf), '--', *commands[arm]],
+                        command = commands[arm] if args.semantic_only else ['perf', 'stat', '-x,', '-e', 'instructions:u', '-o', str(perf), '--', *commands[arm]]
+                        result = subprocess.run(command,
                                                 cwd=arm_root, env=environment, capture_output=True, timeout=120)
                         (cell / (stem + '.stderr')).write_bytes(result.stderr)
                         assert result.returncode == 0, result.stderr.decode(errors='replace')
-                        count = int(re.search(r'^(\d+),[^\n]*instructions:u', perf.read_text(), re.M)[1])
-                        counts[arm].append(count)
+                        if not args.semantic_only:
+                            count = int(re.search(r'^(\d+),[^\n]*instructions:u', perf.read_text(), re.M)[1])
+                            counts[arm].append(count)
                         is_null = b'bald: null-link:' in result.stderr
                         if warm:
                             assert is_null == (kind == 'null-link'), (kind, arm, result.stderr)
@@ -157,13 +163,13 @@ def main():
                             if arm == 'candidate' or kind == 'ordinary':
                                 execute(image, cell / f'{pair}-{arm}-wine')
                                 facts[arm]['wine_catches'] = 6; facts[arm]['wine_dtors'] = 6
-                baseline, candidate = (statistics.median(counts[name]) for name in arms)
-                change = (candidate / baseline - 1) * 100
+                baseline, candidate = (statistics.median(counts[name]) for name in arms) if not args.semantic_only else (None, None)
+                change = (candidate / baseline - 1) * 100 if not args.semantic_only else None
                 report['rows'].append({'case': kind, 'flavor': flavor, 'samples': counts, 'commands': commands,
-                                       'facts': facts, 'routes': routes, 'percent_change': change, 'pass': change < 1})
+                                       'facts': facts, 'routes': routes, 'percent_change': change, 'pass': change < 1 if not args.semantic_only else None, 'semantic_pass': True})
                 (root / 'report.json').write_text(json.dumps(report, indent=2) + '\n')
                 print(args.frontend, kind, flavor, change, flush=True)
-        report['cells'] = len(report['rows']); report['all_pass'] = all(row['pass'] for row in report['rows'])
+        report['cells'] = len(report['rows']); report['all_pass'] = all(row['semantic_pass'] if args.semantic_only else row['pass'] for row in report['rows'])
         (root / 'report.json').write_text(json.dumps(report, indent=2) + '\n')
     finally:
         helper.doCleanups()

@@ -125,7 +125,12 @@ pub(super) fn select_live_inputs<'link, T: ExtractionInput<'link>>(
         .then(|| bald_resolve_extract_types::wrap::real_roots(forced, wrap))
         .flatten();
     let forced = real_forced.as_deref().unwrap_or(forced);
-    let wrap_rename = bald_resolve_types::build_wrap_rename(storage, wrap);
+    let mut wrap_rename = bald_resolve_types::build_wrap_rename(storage, wrap);
+    if ld_lld {
+        for name in wrap {
+            wrap_rename.remove(name.as_bytes());
+        }
+    }
 
     let rename = |name: &[u8]| wrap_rename.get(name).copied();
     let mut wrap_queries = Vec::new();

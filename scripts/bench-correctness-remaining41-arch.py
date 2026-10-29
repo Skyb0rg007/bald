@@ -19,6 +19,7 @@ def main():
     p.add_argument('--candidate', type=Path, required=True)
     p.add_argument('--out', type=Path, required=True)
     p.add_argument('--pairs', type=int, default=15)
+    p.add_argument('--oracle-only', action='store_true')
     p.add_argument('--cpu', type=int, default=31)
     p.add_argument('--cases')
     a = p.parse_args(); os.sched_setaffinity(0, {a.cpu})
@@ -117,7 +118,8 @@ def main():
                 delta = (raw - (1 << 26) if raw & (1 << 25) else raw) * 4
                 assert base + i * 4 + delta == target
         return facts
-    report = {'counter': 'instructions:u', 'pairs': a.pairs, 'cpu': a.cpu, 'strict_limit_percent': 1,
+    report = {'counter': None if a.oracle_only else 'instructions:u', 'pairs': 0 if a.oracle_only else a.pairs, 'cpu': a.cpu,
+              'phase': 'semantic-smoke' if a.oracle_only else 'performance', 'strict_limit_percent': 1,
               'harness_sha256': hashlib.sha256(Path(__file__).read_bytes()).hexdigest(),
               'artifacts': {k: {'path': str(v), 'sha256': hashlib.sha256(v.read_bytes()).hexdigest()} for k, v in arms.items()},
               'inputs': {str(p.name): hashlib.sha256(p.read_bytes()).hexdigest() for p in root.iterdir() if p.suffix in ['.s', '.o', '.ld', '.c', '.so']},
@@ -126,25 +128,26 @@ def main():
         if case not in wanted: continue
         for flavor in flavors:
             counts = {k: [] for k in arms}; facts = {}; commands = {}
-            for pair in range(a.pairs):
+            for pair in range(1 if a.oracle_only else a.pairs):
                 order = list(arms); rng.shuffle(order)
                 for arm_name in order:
                     alias = root / flavor; alias.unlink(missing_ok=True); alias.symlink_to(arms[arm_name])
                     output = root / (case + '-' + flavor + '-' + arm_name)
                     command = [alias, '--no-fork', '--threads=1', *flags, *objects, '-o', output]
                     commands[arm_name] = list(map(str, command))
-                    if pair == 0: run(command)
+                    if pair == 0 and not a.oracle_only: run(command)
                     log = root / f'{case}-{flavor}-{pair}-{arm_name}.perf'
-                    result = run(['perf', 'stat', '-x,', '-e', 'instructions:u', '-o', log, '--', *command])
+                    result = run(command if a.oracle_only else ['perf', 'stat', '-x,', '-e', 'instructions:u', '-o', log, '--', *command])
                     (root / f'{case}-{flavor}-{pair}-{arm_name}.stderr').write_bytes(result.stderr)
-                    counts[arm_name].append(int(re.search(r'^(\d+),[^\n]*instructions:u', log.read_text(), re.M)[1]))
+                    if not a.oracle_only:
+                        counts[arm_name].append(int(re.search(r'^(\d+),[^\n]*instructions:u', log.read_text(), re.M)[1]))
                     facts[arm_name] = verify(output, kind, arm_name)
-            baseline, candidate = (statistics.median(counts[k]) for k in ['baseline', 'candidate'])
-            change = (candidate / baseline - 1) * 100
-            report['rows'].append({'case': case, 'flavor': flavor, 'samples': counts, 'percent_change': change, 'pass': change < 1, 'facts': facts, 'commands': commands})
+            baseline, candidate = (statistics.median(counts[k]) for k in ['baseline', 'candidate']) if not a.oracle_only else (None, None)
+            change = (candidate / baseline - 1) * 100 if not a.oracle_only else None
+            report['rows'].append({'case': case, 'flavor': flavor, 'samples': counts, 'percent_change': change, 'pass': change < 1 if not a.oracle_only else None, 'semantic_pass': True, 'facts': facts, 'commands': commands})
             (root / 'report.json').write_text(json.dumps(report, indent=2) + '\n')
             print(case, flavor, change, flush=True)
-    report['cells'] = len(report['rows']); report['all_pass'] = all(x['pass'] for x in report['rows'])
+    report['cells'] = len(report['rows']); report['all_pass'] = all(x['semantic_pass'] if a.oracle_only else x['pass'] for x in report['rows'])
     (root / 'report.json').write_text(json.dumps(report, indent=2) + '\n')
 
 
