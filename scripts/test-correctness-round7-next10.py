@@ -97,6 +97,26 @@ int main(void){printf("%d %d\\n",readtv(),lib_call());}
                 if not symbolic or symbolic == ['-Bsymbolic-functions']:
                     self.assertEqual(expected, b'1 5\n')
 
+    def test_f1348_ignored_x86_undefineds_do_not_become_loader_imports(self):
+        (self.root / 'ld').symlink_to(self.binary)
+        source = self.root / 'ignored.c'
+        source.write_text('int missing_fn(void); int main(int c,char**v){if(c>1)return missing_fn();return 0;}')
+        for compile_flags in [[], ['-fPIC'], ['-fPIE']]:
+            self.checked(['gcc', '-O1', *compile_flags, '-c', source, '-o', 'ignored.o'])
+            for mode in [[], ['-no-pie']]:
+                for policy in ['--unresolved-symbols=ignore-all', '--unresolved-symbols=ignore-in-object-files',
+                               '--warn-unresolved-symbols', '-z,undefs', '--noinhibit-exec']:
+                    self.checked(['gcc', '-B' + str(self.root), 'ignored.o', *mode,
+                                  '-Wl,-z,now', '-Wl,' + policy, '-o', 'client'])
+                    e = Elf(self.root / 'client')
+                    self.assertNotIn('missing_fn', e.symbols(dynamic=True))
+                    self.checked([self.root / 'client'])
+
+        riscv = self.obj('riscv-ignored', '.globl _start\n_start: call missing_fn@plt\n', 'riscv64-linux-gnu')
+        e = self.linked('bald', [riscv], ['-pie', '--dynamic-linker=/lib/ld-linux-riscv64-lp64d.so.1',
+                                        '--unresolved-symbols=ignore-all'])
+        self.assertIn('missing_fn', e.symbols(dynamic=True))
+
 
 if __name__ == '__main__':
     Round7.binary = str(Path(sys.argv.pop(1)).resolve())
