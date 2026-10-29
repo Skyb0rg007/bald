@@ -36,7 +36,12 @@ pub fn option<'a>(
 
 pub fn finish(state: &mut ParseState<'_>) {
     if !state.common.output_explicit {
-        state.common.output = "a.exe".into();
+        state.common.output = if state.common.lld && state.common.shared {
+            "a.dll"
+        } else {
+            "a.exe"
+        }
+        .into();
     }
     state.pe.gnu_dll_only &= !state.common.shared_seen;
     if state.common.lld && state.pe.mingw_numeric_subsystem {
@@ -58,6 +63,6 @@ pub fn search_paths(state: &mut ParseState<'_>, program: Option<&std::ffi::OsStr
         state
             .input
             .lib_dirs
-            .push(format!("=/usr/{triple}/lib").into());
+            .push(format!("/usr/{triple}/lib").into());
     }
 }

@@ -61,6 +61,7 @@ fn plan(bytes: &[u8], gc: bool, safe_seh: bool) -> anyhow::Result<(u64, usize, u
                     dropped: false,
                     collected: false,
                     folded: false,
+                    local_only: false,
                 })
                 .collect(),
         ],

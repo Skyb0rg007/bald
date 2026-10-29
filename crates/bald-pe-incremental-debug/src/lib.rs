@@ -594,7 +594,7 @@ fn encode(c: &Context) -> Vec<u8> {
             s.placement.out.index(),
             s.placement.off as usize,
             usize::from(s.placement.dropped),
-            usize::from(s.placement.folded),
+            usize::from(s.placement.folded) | usize::from(s.placement.local_only) << 1,
             s.len,
             s.capacity,
             usize::from(s.editable),
@@ -703,12 +703,19 @@ fn decode(bytes: &[u8]) -> Option<Context> {
         if out >= outputs.len() {
             return None;
         }
+        let off = c.num()? as u64;
+        let dropped = c.flag()?;
+        let flags = c.num()?;
+        if flags > 3 {
+            return None;
+        }
         let placement = Placement {
             out: OutputSectionId::from_u32(u32::try_from(out).ok()?),
-            off: c.num()? as u64,
-            dropped: c.flag()?,
+            off,
+            dropped,
             collected: false,
-            folded: c.flag()?,
+            folded: flags & 1 != 0,
+            local_only: flags & 2 != 0,
         };
         let len = c.num()?;
         let capacity = c.num()?;

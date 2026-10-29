@@ -808,6 +808,10 @@ pub fn gc_finish<'link>(
         drain_pre(graph, &live, &mut worklist);
         fde_fixpoint(graph, &live, &fdes, &mut worklist);
     }
+    if !lld {
+        bald_gc_state::sweep_metadata(&live, files, resolution, discarded)
+            .expect("GC metadata relocations were validated during input parsing");
+    }
     sweep_pre(&pre, &live, files, discarded);
     bald_gc_state::sweep_link_order(files, discarded);
     let mut roots = merge_roots_from_pre(&pre, discarded);

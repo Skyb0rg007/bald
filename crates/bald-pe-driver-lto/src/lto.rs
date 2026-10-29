@@ -175,7 +175,11 @@ impl<'ctx, 'link> Lto<'ctx, 'link> {
     pub fn with_wrap(mut self, wrap: &[String], i386: bool) -> Self {
         let prefix = if i386 { "_" } else { "" };
         self.wrap = Wrap {
-            renames: bald_pe_command_symbols::wrap_renames(wrap, i386),
+            renames: bald_pe_command_symbols::import_wrap::renames(
+                wrap,
+                i386,
+                !self.comdats.gnu_ld,
+            ),
             definitions: bald_pe_command_symbols::redirect::wrapped_definitions(wrap, i386),
             visible: wrap
                 .iter()

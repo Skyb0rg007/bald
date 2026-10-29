@@ -119,6 +119,7 @@ pub fn update(
                 dropped: false,
                 collected: false,
                 folded: false,
+                local_only: false,
             };
             let header = &object.sections[p.section];
             let size = if header.characteristics & IMAGE_SCN_CNT_UNINITIALIZED_DATA != 0 {

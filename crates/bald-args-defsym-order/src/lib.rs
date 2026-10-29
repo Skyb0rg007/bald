@@ -79,7 +79,13 @@ pub fn order_against_script(
             provide: false,
             hidden: false,
         };
-        if index < before[slot] {
+        if index < before[slot]
+            || (!lld
+                && script
+                    .inserts
+                    .iter()
+                    .any(|insert| !insert.section.is_empty()))
+        {
             preceding.push(assign);
         } else {
             assigns.push(assign);

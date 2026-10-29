@@ -140,7 +140,7 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
                 &s["--remap-inputs-file=".len()..],
                 &mut state.optimization.remap_inputs,
                 &mut state.common.aux_hash,
-                position,
+                (position, state.common.lld),
             )?
         }
         s if s.starts_with("--split-by-file=") || s.starts_with("--split-by-reloc=") => {

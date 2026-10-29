@@ -155,6 +155,7 @@ pub fn discover<'a>(
                     dropped: false,
                     collected: false,
                     folded: false,
+                    local_only: false,
                 };
                 let input = InputSectionRef::from_indices_unchecked(oi, si);
                 if !folds.contains_key(&input) {

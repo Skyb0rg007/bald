@@ -176,9 +176,10 @@ pub fn retain_reachable_reusing<'a>(
                     let name = object.symbol_name(symbol);
                     if symbol.section_number > 0 {
                         let si = symbol.section_number as usize - 1;
-                        if *kept[oi]
-                            .get(si)
-                            .context("COFF definition names a missing input section")?
+                        if !matches!(roles[oi][si], Some(Comdat::LocalOnly))
+                            && *kept[oi]
+                                .get(si)
+                                .context("COFF definition names a missing input section")?
                         {
                             definitions.push((
                                 name,

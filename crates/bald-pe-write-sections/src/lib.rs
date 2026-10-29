@@ -1,7 +1,7 @@
 //! Coordinate COMDAT selection, reachability, folding and section placement.
 use anyhow::Result;
 use bald_coff::CoffObject;
-use bald_pe_comdat::{comdat_info, select_comdats};
+use bald_pe_comdat::{Comdat, comdat_info, select_with_displaced};
 use bald_pe_section_gc::gc::{self, GcOptions};
 use bald_pe_section_icf::{IcfOptions, addrsig, icf};
 use bald_pe_section_plan::{CallGraphOptions, DefaultMerges, SectionPlan};
@@ -19,7 +19,7 @@ pub fn plan_with_security_timed<'a>(
     phase: &mut dyn FnMut(&str),
 ) -> Result<SectionPlan<'a>> {
     let total_sections: usize = objects.iter().map(|object| object.sections.len()).sum();
-    let comdat_info: Vec<_> =
+    let mut comdat_info: Vec<_> =
         if total_sections >= PARALLEL_COMDAT_MIN_SECTIONS && rayon::current_num_threads() > 1 {
             let classified: Vec<Result<_>> = objects.par_iter().map(comdat_info).collect();
             classified.into_iter().collect::<Result<_>>()?
@@ -37,9 +37,9 @@ pub fn plan_with_security_timed<'a>(
             &mut gnu_warnings,
         )?
     } else {
-        select_comdats(
+        select_with_displaced(
             objects,
-            &comdat_info,
+            &mut comdat_info,
             discovery.mingw,
             discovery.force_multiple.then_some(&mut warnings),
         )?
@@ -123,6 +123,11 @@ pub fn plan_with_security_timed<'a>(
         &folds,
         discovery,
     );
+    for (placements, roles) in discovered.placements.iter_mut().zip(&comdat_info) {
+        for (placement, role) in placements.iter_mut().zip(roles) {
+            placement.local_only = matches!(role, Some(Comdat::LocalOnly));
+        }
+    }
     phase("pe-section-discovery");
     discovered.contributions = bald_pe_section_order::order(
         objects,

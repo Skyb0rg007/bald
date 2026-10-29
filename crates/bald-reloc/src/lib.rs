@@ -107,7 +107,11 @@ pub fn build_global_flags(
                     }
                 }
                 // A script's fixed value is fixed like --defsym's.
-                Definition::LinkerDefined if absolute_assigned(resolution, g) => {}
+                Definition::LinkerDefined
+                    if resolution
+                        .fixed_assigned
+                        .binary_search(&GlobalId::from_usize_unchecked(g))
+                        .is_ok() => {}
                 Definition::Common { .. } | Definition::LinkerDefined => {
                     f |= GF_BASE_REL;
                     if !preempt {
@@ -194,7 +198,7 @@ pub fn base_relative_global(
     }
     match resolution.globals[gidx.index()].def {
         Definition::Section(r) => !files[r.file.index()].symbols[r.sym.index()].is_abs(),
-        Definition::LinkerDefined => !absolute_assigned(resolution, gidx.index()),
+        Definition::LinkerDefined => resolution.fixed_assigned.binary_search(&gidx).is_err(),
         Definition::Common { .. } => true,
         // An absolute --defsym value is fixed, like SHN_ABS: not base-relative.
         Definition::Absolute { .. }
@@ -260,7 +264,11 @@ pub fn base_relative_site(
     let relative = if i >= obj.first_global {
         let gidx = resolution.file_globals[target.file.index()][i - obj.first_global];
         let flags = global_flags[gidx.index()];
-        flags & GF_BASE_REL != 0 && (flags & GF_DYNAMIC == 0 || !loader_type_site(arch, rtype))
+        flags & GF_BASE_REL != 0
+            // GNU SHN_ABS expression results keep absolute *data words*,
+            // while a GOT slot still holds their moving address.
+            && (resolution.absolute_assigned.is_empty() || !absolute_assigned(resolution, gidx.index()))
+            && (flags & GF_DYNAMIC == 0 || !loader_type_site(arch, rtype))
     } else {
         let sym = &obj.symbols[i];
         !sym.is_undef() && !sym.is_abs()

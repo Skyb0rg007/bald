@@ -15,9 +15,8 @@ pub fn fold_literals(objects: &[MachoObject<'_>]) -> Folds {
 
 /// Output literal namespace used by ld64's default and explicit separate mode.
 pub fn literal_names<'a>(segment: &'a str, section: &'a str, separate: bool) -> (&'a str, &'a str) {
-    if !separate && segment == "__TEXT" && matches!(section, "__objc_classname" | "__objc_methtype")
-    {
-        (segment, "__cstring")
+    if !separate && section != "__objc_methname" {
+        ("__TEXT", "__cstring")
     } else {
         (segment, section)
     }

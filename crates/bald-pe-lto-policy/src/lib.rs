@@ -127,7 +127,13 @@ pub fn undefined(
                 continue;
             }
             let name = object.symbol_name(symbol);
-            if defined.contains(name) || synthetic(name) || !seen.insert(name) {
+            if defined.contains(name)
+                || name
+                    .strip_prefix(b"__imp_")
+                    .is_some_and(|local| defined.contains(local))
+                || synthetic(name)
+                || !seen.insert(name)
+            {
                 continue;
             }
             let message = format!(

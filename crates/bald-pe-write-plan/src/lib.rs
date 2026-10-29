@@ -805,6 +805,8 @@ pub struct Placement {
     pub collected: bool,
     /// Symbols stay live, but the representative owns the bytes and relocations.
     pub folded: bool,
+    /// A displaced earlier COMDAT retains local addresses, not external definitions.
+    pub local_only: bool,
 }
 
 #[derive(Clone, Copy)]

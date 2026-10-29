@@ -173,6 +173,23 @@ impl Selection {
     pub fn ir_lost(&self, input: usize, symbol: usize) -> bool {
         self.lost_ir[input][symbol]
     }
+    /// Native groups already beaten by prevailing IR must not claim ownership
+    /// again merely because backend objects are appended for physical layout.
+    pub fn native_ir_mask(&self, object: FileRef<'_>) -> Option<Vec<bool>> {
+        let mut mask = None;
+        for group in object.comdat_groups.iter().filter(|group| group.comdat) {
+            if matches!(
+                self.owners[&(group.confirm, group.sig_len)].origin,
+                Origin::Ir { .. }
+            ) {
+                let mask = mask.get_or_insert_with(|| vec![false; object.sections.len()]);
+                for member in group.members {
+                    mask[member.index()] = true;
+                }
+            }
+        }
+        mask
+    }
     pub fn native_lost(&self, file: &NativeInput<'_>) -> bool {
         file.object
             .comdat_groups

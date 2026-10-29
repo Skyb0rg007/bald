@@ -196,6 +196,32 @@ pub fn preserve<'link, 'keys>(
     let Some(selection) = selection else {
         return Ok(0);
     };
+    for (index, unit) in raw.iter_mut().enumerate() {
+        if generated.contains(&index) {
+            continue;
+        }
+        let RawInput::Object(object) = unit else {
+            continue;
+        };
+        let Some(mask) = selection.native_ir_mask(object) else {
+            continue;
+        };
+        let Some(bytes) = bald_lto_wrap::discard_groups(object.data, &mask) else {
+            continue;
+        };
+        let bytes = storage.retain(bytes);
+        let parsed = parse_object(storage, object.name, bytes)?;
+        let origin = object.origin;
+        *unit = storage.with_arena(|arena| {
+            // SAFETY: both parsed metadata and original origin are link-owned.
+            RawInput::Object(unsafe {
+                arena.boxed_borrowed(bald_input_types::ObjectFile {
+                    origin,
+                    ..parsed.clone()
+                })
+            })
+        });
+    }
     let objects: Vec<_> = raw[generated.clone()]
         .iter()
         .filter_map(|unit| match unit {

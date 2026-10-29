@@ -48,6 +48,9 @@ fn fresh<'a, const EMPTY: bool>(
             )));
             break;
         };
+        if placement.local_only && symbol.storage_class == IMAGE_SYM_CLASS_EXTERNAL {
+            continue;
+        }
         if placement.dropped {
             if placement.collected && symbol.storage_class == IMAGE_SYM_CLASS_EXTERNAL {
                 events.push(Definition::Collected(object.symbol_name(symbol)));

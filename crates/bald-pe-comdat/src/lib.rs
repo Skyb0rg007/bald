@@ -19,6 +19,8 @@ use rustc_hash::FxHashMap;
 pub enum Comdat<'a> {
     /// Rejected by pre-LTO selection; never reconsider after optimization.
     Discarded,
+    /// An earlier winner displaced later: local symbols still address its bytes.
+    LocalOnly,
     Leader {
         key: &'a [u8],
         selection: u8,
@@ -412,7 +414,7 @@ pub fn select_comdats(
     mingw: bool,
     force_multiple: Option<&mut Vec<String>>,
 ) -> Result<Vec<Vec<bool>>> {
-    select_comdats_policy(objects, info, mingw, force_multiple, None)
+    select_comdats_policy(objects, info, mingw, force_multiple, None, None)
 }
 /// GNU ld keeps the first copy and warns on size/content mismatches.
 pub fn select_comdats_gnu(
@@ -421,14 +423,44 @@ pub fn select_comdats_gnu(
     force_multiple: Option<&mut Vec<String>>,
     warnings: &mut Vec<String>,
 ) -> Result<Vec<Vec<bool>>> {
-    select_comdats_policy(objects, info, true, force_multiple, Some(warnings))
+    select_comdats_policy(objects, info, true, force_multiple, Some(warnings), None)
 }
+/// LLD preserves local identities of contributions that won when read and
+/// were displaced later. Their external definitions still bind the final winner.
+pub fn select_with_displaced<'a>(
+    objects: &[CoffObject<'a>],
+    info: &mut [Vec<Option<Comdat<'a>>>],
+    mingw: bool,
+    force_multiple: Option<&mut Vec<String>>,
+) -> Result<Vec<Vec<bool>>> {
+    let mut displaced = Vec::new();
+    let mut kept = select_comdats_policy(
+        objects,
+        info,
+        mingw,
+        force_multiple,
+        None,
+        Some(&mut displaced),
+    )?;
+    for input in displaced {
+        let oi = input.object().index();
+        let si = input.section().index();
+        info[oi][si] = Some(Comdat::LocalOnly);
+        kept[oi][si] = true;
+    }
+    for ((object, roles), selected) in objects.iter().zip(info).zip(&mut kept) {
+        resolve_comdat_associations(object, roles, selected)?;
+    }
+    Ok(kept)
+}
+
 fn select_comdats_policy(
     objects: &[CoffObject],
     info: &[Vec<Option<Comdat>>],
     mingw: bool,
     force_multiple: Option<&mut Vec<String>>,
     gnu: Option<&mut Vec<String>>,
+    displaced: Option<&mut Vec<InputSectionRef>>,
 ) -> Result<Vec<Vec<bool>>> {
     let mut kept: Vec<Vec<bool>> = info
         .par_iter()
@@ -466,6 +498,7 @@ fn select_comdats_policy(
     let error = std::sync::Mutex::new(None::<((usize, usize), anyhow::Error)>);
     let forced = std::sync::Mutex::new(Vec::new());
     let force = force_multiple.is_some();
+    let displaced_inputs = std::sync::Mutex::new(Vec::new());
     let winners = names::NameMap::from_groups(&groups, |previous, candidate| {
         if gnu.is_some()
             && previous.selection != IMAGE_COMDAT_SELECT_NODUPLICATES
@@ -503,6 +536,7 @@ fn select_comdats_policy(
             }
             return;
         }
+        let old_input = previous.input;
         if let Err(failure) = merge_comdat(previous, candidate, objects, info, mingw) {
             let position = (
                 candidate.input.object().index(),
@@ -516,6 +550,9 @@ fn select_comdats_policy(
             if error.as_ref().is_none_or(|(old, _)| position < *old) {
                 *error = Some((position, failure));
             }
+        }
+        if displaced.is_some() && previous.input != old_input {
+            displaced_inputs.lock().unwrap().push(old_input);
         }
     });
     if let Some((_, error)) = error.into_inner().unwrap() {
@@ -556,6 +593,9 @@ fn select_comdats_policy(
         .collect();
     for result in resolved {
         result?;
+    }
+    if let Some(displaced) = displaced {
+        *displaced = displaced_inputs.into_inner().unwrap();
     }
     Ok(kept)
 }

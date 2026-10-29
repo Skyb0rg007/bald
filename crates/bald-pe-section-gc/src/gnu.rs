@@ -19,6 +19,7 @@ pub(super) fn keep(name: &[u8]) -> bool {
             | b".idata$2"
             | b".idata$3"
             | b".idata$4"
+            | b".idata$5"
             | b".idata$6"
             | b".idata$7"
     ) || name.starts_with(b".ctors.")
@@ -42,12 +43,12 @@ mod tests {
             b".rdata$zzz",
             b".text$unused",
             b".bss$x",
-            b".idata$5",
         ] {
             assert!(!keep(name));
         }
         for name in [
             b".CRT$XCU".as_slice(),
+            b".idata$5",
             b".tls$AAA",
             b".ctors.10",
             b".rsrc$01",
