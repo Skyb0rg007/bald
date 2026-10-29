@@ -27,13 +27,13 @@ pub fn roots<'a, 'link>(
             dynamic_list: None,
         });
     };
-    let active = options.dynamic.lld_exports
-        || options.image.shared
-        || options.image.pie
-        || options.image.relocatable
-        || options.dynamic.interp.is_empty()
-        || dsos.iter().any(|dso| !dso.as_needed)
-        || !dsos.is_empty() && needed(options, files, dsos, resolution)?;
+    let active = !options.image.relocatable
+        && (options.dynamic.lld_exports
+            || options.image.shared
+            || options.image.pie
+            || options.dynamic.interp.is_empty()
+            || dsos.iter().any(|dso| !dso.as_needed)
+            || !dsos.is_empty() && needed(options, files, dsos, resolution)?);
     Ok(Roots {
         keep_exported: keep_exported && active,
         dynamic_list: active.then_some(options.symbols.dynamic_list).flatten(),

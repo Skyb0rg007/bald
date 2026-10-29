@@ -92,6 +92,18 @@ class ExportGc(Audit):
                     expected = self.reference('bald', [entry, export], options)
                     if not REFERENCE_ONLY:
                         self.verify('bald', [entry, export], options, expected)
+            # Relocatable outputs have no dynamic export roots. Explicit GNU
+            # --gc-keep-exported remains independent of loader metadata.
+            entry, export = self.fixture(bits)
+            for flavor in ['bald', 'ld.lld']:
+                for selector in selectors:
+                    if flavor == 'ld.lld' and selector in [['-E'], ['--gc-keep-exported']]:
+                        continue
+                    flags = ['-r', '--gc-sections', '-u', '_start', *selector]
+                    expected = self.reference(flavor, [entry, export], flags)
+                    self.assertEqual(expected[0], selector == ['--gc-keep-exported'])
+                    if not REFERENCE_ONLY:
+                        self.verify(flavor, [entry, export], flags, expected, executable=False)
             if not REFERENCE_ONLY:
                 # The same retained output must follow changes in dependency
                 # presence, then return through a real null link after each edit.
