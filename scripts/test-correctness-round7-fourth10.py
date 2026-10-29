@@ -133,6 +133,29 @@ class Round7(Audit):
                     comparison = (self.linked(flavor, [obj], ['--incremental', '-T', script], output='fresh/out') if warm else expected)
                     self.assertEqual(actual.symbols()['sidata'][0], comparison.symbols()['sidata'][0], (flavor, previous, warm))
 
+    def test_f1373_shared_comdat_keeps_procedures_and_lines(self):
+        (self.root / 'common.h').write_text('inline int shared_inline(int x){return x*3+1;}')
+        for name, source in [('a', '#include "common.h"\nint fa(int x){return shared_inline(x)+2;}'),
+                             ('b', '#include "common.h"\nint fb(int x){return shared_inline(x)+5;}'),
+                             ('main', 'int fa(int); int fb(int); extern "C" int mainCRTStartup(){return fa(1)+fb(2);}')]:
+            (self.root / (name + '.cpp')).write_text(source)
+            self.checked(['clang++', '--target=x86_64-pc-windows-msvc', '-g', '-gcodeview', '-O0',
+                          '-c', name + '.cpp', '-o', name + '.obj'])
+        flags = ['/nologo', '/nodefaultlib', '/entry:mainCRTStartup', '/subsystem:console', '/debug',
+                 '/incremental', '/pdb:' + str(self.root / 'k.pdb')]
+        for changed in [False, True, True]:
+            if changed:
+                (self.root / 'a.cpp').write_text('int fa(int x){return x+2;}')
+                self.checked(['clang++', '--target=x86_64-pc-windows-msvc', '-g', '-gcodeview', '-O0',
+                              '-c', 'a.cpp', '-o', 'a.obj'])
+            result, _ = self.link('lld-link', ['main.obj', 'a.obj', 'b.obj'], flags, output='k.exe', warm=True)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            symbols = self.checked(['llvm-pdbutil', 'dump', '-symbols', 'k.pdb'])
+            self.assertIn(b'shared_inline', symbols)
+            self.assertIn(b'S_GPROC32', symbols)
+            lines = self.checked(['llvm-pdbutil', 'dump', '-l', 'k.pdb'])
+            self.assertIn(b'common.h', lines)
+
 
 if __name__ == '__main__':
     Round7.binary = str(Path(sys.argv.pop(1)).resolve())
