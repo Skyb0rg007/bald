@@ -67,6 +67,36 @@ class Round7(Audit):
                     result, _ = self.link('ld.lld', [obj], ['--defsym=far=_start+' + str(value)])
                     self.assertNotEqual(result.returncode, 0)
 
+    def test_f1347_gnu_lists_preserve_tls_and_ifunc_interposition(self):
+        (self.root / 'library.c').write_text('''__thread int tv=5;
+int readtv(void){return tv;}
+static int impl(void){return 7;} static void *resolve(void){return impl;}
+int status(void) __attribute__((ifunc("resolve")));
+int lib_call(void){return status();} int other(void){return 0;}
+''')
+        (self.root / 'main.c').write_text('''#include <stdio.h>
+__thread int tv=1; int status(void){return 5;}
+int readtv(void); int lib_call(void);
+int main(void){printf("%d %d\\n",readtv(),lib_call());}
+''')
+        self.checked(['gcc', '-fPIC', '-O1', '-c', 'library.c', '-o', 'library.o'])
+        self.checked(['gcc', '-c', 'main.c', '-o', 'main.o'])
+        listing = self.root / 'dynamic.list'
+        listing.write_text('{ other; };')
+        for options in [['--dynamic-list=' + str(listing)], ['--dynamic-list-data'],
+                        ['--dynamic-list-cpp-typeinfo'], ['--dynamic-list-cpp-new']]:
+            for symbolic in [[], ['-Bsymbolic-functions'], ['-Bsymbolic']]:
+                flags = ['-shared', *options, *symbolic]
+                self.checked(['ld', *flags, 'library.o', '-o', 'libprobe.so'])
+                self.checked(['gcc', 'main.o', '-L.', '-lprobe', '-Wl,-rpath,' + str(self.root),
+                              '-rdynamic', '-o', 'client'])
+                expected = self.checked([self.root / 'client'])
+                result, _ = self.link('bald', [self.root / 'library.o'], flags, output='libprobe.so')
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(self.checked([self.root / 'client']), expected, (options, symbolic))
+                if not symbolic or symbolic == ['-Bsymbolic-functions']:
+                    self.assertEqual(expected, b'1 5\n')
+
 
 if __name__ == '__main__':
     Round7.binary = str(Path(sys.argv.pop(1)).resolve())
