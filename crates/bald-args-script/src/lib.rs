@@ -295,8 +295,14 @@ fn load_linker_script(path: &str, state: &mut LinkerScriptState<'_, '_>) -> Resu
             .is_some_and(|insert| !insert.section.is_empty())
     };
     let mut text = text;
-    let full = script.sections.as_ref().is_some_and(|new| !inserting(new))
-        || state.sections.as_ref().is_some_and(|old| !inserting(old));
+    let full = script
+        .sections
+        .as_ref()
+        .is_some_and(|new| new.inserts.is_empty())
+        || state
+            .sections
+            .as_ref()
+            .is_some_and(|old| old.inserts.is_empty());
     state.search_dirs.1 |= !script.sections.as_ref().is_some_and(inserting);
     if !state.insert_text.text.is_empty()
         && state.sections.as_ref().is_some()

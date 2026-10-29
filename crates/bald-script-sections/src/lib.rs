@@ -484,6 +484,9 @@ impl Sections {
     pub fn replace_commands(&mut self, commands: Vec<Command>) {
         self.edit_commands(|current| *current = commands);
     }
+    pub fn replace_spec_flags(&mut self, flags: Vec<(bool, SortKind, FileSort)>) {
+        self.spec_flags = flags;
+    }
     /// Seed the generated-name selection from the walk that numbered these
     /// commands (see `bald_script_assignments::commands::Commands::seed`).
     pub fn seed_assignments(&mut self, parsed: bald_script_assignments::parsed::Parsed) {

@@ -56,7 +56,7 @@ pub fn snapshot(sections: &Option<Sections>, state: &mut ElfDynamicState) {
     }
     if definitions || !order.memory.is_empty() {
         order.original_sections.clone_from(sections);
-    } else {
+    } else if sections.is_none() {
         state.cli_script_order = None;
     }
 }
@@ -132,6 +132,24 @@ pub fn prepare(elf: &mut ElfArgs, scripts: &[ImplicitScript]) -> Result<Option<O
     let Some(mut order) = elf.script.cli_script_order.take() else {
         return Ok(None);
     };
+    // With no CLI definitions, finalization leaves the command program intact.
+    // Snapshot it only when input expansion actually discovers a positional
+    // script, rather than cloning every ordinary explicit script at parse time.
+    if order.original_sections.is_none()
+        && order.events.iter().any(|(_, event)| {
+            matches!(
+                event,
+                CliScriptEvent::Script(_) | CliScriptEvent::DeferredScript(_)
+            )
+        })
+        && scripts.iter().any(|script| {
+            !script.assignments.is_empty()
+                || script.sections.is_some()
+                || script.command_fragment.is_some()
+        })
+    {
+        order.original_sections = elf.script.script_sections.as_deref().cloned();
+    }
     if unchanged_numeric(&order, &elf.dynamic.defsyms, scripts) {
         return Ok(None);
     }
@@ -381,6 +399,11 @@ pub fn finish(elf: &mut ElfArgs, ordered: Option<OrderedCommands>) {
         }
     }
     let mut next = 0;
+    let mut flags = Vec::new();
+    let mut renumber_input = |input: &mut bald_script_sections::InputSpec| {
+        input.rank = bald_script_sections::InputSpecId::from_usize_unchecked(flags.len());
+        flags.push((input.keep, input.sort, input.file_sort));
+    };
     let mut renumber = |assign: &mut Assign| {
         assign.id = AssignId::from_u32(next);
         next += 1;
@@ -392,12 +415,16 @@ pub fn finish(elf: &mut ElfArgs, ordered: Option<OrderedCommands>) {
                 for command in &mut output.body {
                     if let SecCommand::Assign(assign) = command {
                         renumber(assign);
+                    } else if let SecCommand::Input(input) = command {
+                        renumber_input(input);
                     }
                 }
             }
-            Command::Discard(_) | Command::Assert(..) => {}
+            Command::Discard(inputs) => inputs.iter_mut().for_each(&mut renumber_input),
+            Command::Assert(..) => {}
         }
     }
+    sections.replace_spec_flags(flags);
     sections.replace_commands(ordered.commands);
     sections.cli_defined = ordered.cli_defined;
     sections.lld = elf.linking.ld_lld;

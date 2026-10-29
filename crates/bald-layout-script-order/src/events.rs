@@ -206,6 +206,23 @@ pub fn events(
                 .map(|&(ci, _)| Event::Command(ci)),
         );
     }
+    // Without a replacing SECTIONS block, LLD prepends the complete orphan
+    // layout (including INSERT outputs) to its top-level assignment program.
+    if sections.lld && sections.insert().is_some() {
+        let mut assignments = Vec::new();
+        result.retain(|event| {
+            if let Event::Command(index) = event
+                && matches!(commands[*index], Command::Assign(_))
+            {
+                assignments.push(*index);
+                false
+            } else {
+                true
+            }
+        });
+        assignments.sort_unstable();
+        result.extend(assignments.into_iter().map(Event::Command));
+    }
     bald_layout_script_body_index::forward::order(sections, &mut result);
     result
 }
