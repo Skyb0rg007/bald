@@ -485,6 +485,15 @@ pub fn resolve_finish<'link>(
             &mut errors,
         );
     }
+    // Explicit LLD aliases retain input visibility, not the automatic anchor's
+    // provisional hidden visibility assigned during undefined classification.
+    let header_alias_visibility = (symbols.ld_lld
+        && defsym_aliases
+            .iter()
+            .any(|(name, _)| name.as_bytes() == b"__ehdr_start"))
+    .then(|| lookup_gidx(&shards, name_hash_keys, b"__ehdr_start"))
+    .flatten()
+    .map(|index| (index, globals[index.index()].visibility));
     let UndefinedClassification {
         mut start_stop_defined,
         strong_dynamic_references,
@@ -510,6 +519,9 @@ pub fn resolve_finish<'link>(
             standard_symbols,
         },
     );
+    if let Some((index, visibility)) = header_alias_visibility {
+        globals[index.index()].visibility = visibility;
+    }
     let (mut linker_aliases, alias_globals) = bald_resolve_defsym::resolve_defsym_aliases(
         storage,
         name_hash_keys,

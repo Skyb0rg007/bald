@@ -189,15 +189,13 @@ impl<'link> SharedObject<'link> {
         if log2 > 31 { 1 } else { 1 << log2 }
     }
 
-    /// Whether `symbol` takes a name over from a regular object's COMMON, as
-    /// in GNU ld's `_bfd_elf_merge_symbol`: only a strong data definition
-    /// with file contents does. A weak or function one, or one in NOBITS (a
-    /// "dynamic common"), leaves the COMMON the output's own.
+    /// Strong initialized data, including typed zero-sized labels, displaces
+    /// COMMON. Nonempty NOBITS definitions only enlarge its storage.
     pub fn displaces_common(&self, symbol: &DsoSym<'_>) -> bool {
         self.enlarges_common(symbol)
             && (symbol.sym_type != STT_NOTYPE || symbol.size != 0)
             && (self.sections.headers.get(usize::from(symbol.shndx)))
-                .is_none_or(|section| section.sh_type != SHT_NOBITS)
+                .is_none_or(|section| symbol.size == 0 || section.sh_type != SHT_NOBITS)
     }
 
     /// GNU dynamic commons enlarge regular COMMON storage without taking
