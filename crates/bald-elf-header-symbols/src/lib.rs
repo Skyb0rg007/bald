@@ -16,7 +16,9 @@ pub fn compute<'link>(
     args: &LinkArgs<'_, '_>,
 ) -> Result<Layout<'link>> {
     if args.elf.linking.ld_lld
-        || (!inputs.options.image.headerless && inputs.options.script.sections.is_none())
+        || (!inputs.options.image.headerless
+            && inputs.options.script.sections.is_none()
+            && inputs.options.image.magic == bald_args_elf::Magic::Normal)
     {
         return compute_layout(diagnostics, cache, inputs, resolution, pre)
             .map_err(bald_error::Error::into_anyhow);
@@ -32,35 +34,36 @@ fn compute_optional<'link>(
     pre: Option<bald_layout_bin_types::PreLayout<'link>>,
     args: &LinkArgs<'_, '_>,
 ) -> Result<Layout<'link>> {
-    let candidate = (!args.elf.linking.ld_lld
-        && (inputs.options.image.headerless || inputs.options.script.sections.is_some()))
-    .then(|| resolution.lookup_idx(NAME))
-    .flatten()
-    .filter(|id| {
-        matches!(
-            resolution.globals[id.index()].def,
-            Definition::LinkerDefined
-        )
-    })
-    .filter(|_| {
-        !args
-            .elf
-            .dynamic
-            .defsyms
-            .iter()
-            .any(|(name, _)| name.as_bytes() == NAME)
-            && !args
-                .elf
-                .dynamic
-                .defsym_aliases
-                .iter()
-                .any(|(name, _)| name.as_bytes() == NAME)
-            && !inputs
-                .options
-                .script
-                .sections
-                .is_some_and(|script| script.symbols().iter().any(|&(name, _, _)| name == NAME))
-    });
+    let candidate =
+        (!args.elf.linking.ld_lld
+            && (inputs.options.image.headerless
+                || inputs.options.script.sections.is_some()
+                || inputs.options.image.magic != bald_args_elf::Magic::Normal))
+            .then(|| resolution.lookup_idx(NAME))
+            .flatten()
+            .filter(|id| {
+                matches!(
+                    resolution.globals[id.index()].def,
+                    Definition::LinkerDefined
+                )
+            })
+            .filter(|_| {
+                !args
+                    .elf
+                    .dynamic
+                    .defsyms
+                    .iter()
+                    .any(|(name, _)| name.as_bytes() == NAME)
+                    && !args
+                        .elf
+                        .dynamic
+                        .defsym_aliases
+                        .iter()
+                        .any(|(name, _)| name.as_bytes() == NAME)
+                    && !inputs.options.script.sections.is_some_and(|script| {
+                        script.symbols().iter().any(|&(name, _, _)| name == NAME)
+                    })
+            });
     let layout = compute_layout(diagnostics, cache, inputs, resolution, pre)
         .map_err(bald_error::Error::into_anyhow)?;
     let Some(id) = candidate.filter(|_| {

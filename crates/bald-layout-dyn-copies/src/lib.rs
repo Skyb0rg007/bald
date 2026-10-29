@@ -27,7 +27,7 @@ pub fn displaced_commons(
     }
     let commons: FxHashSet<GlobalId> = (resolution.positional_history.iter())
         .filter_map(|history| match *history {
-            PositionalHistory::CommonDefinition { global } => Some(global),
+            PositionalHistory::CommonDefinition { global, .. } => Some(global),
             PositionalHistory::Demand { .. } | PositionalHistory::WeakDefinition { .. } => None,
         })
         .collect();
@@ -59,6 +59,11 @@ pub fn allocate(
     if copies.is_empty() {
         return Ok(());
     }
+    let common_alignments = if displaced.is_empty() {
+        FxHashMap::default()
+    } else {
+        copy_alignments(&resolution.positional_history)
+    };
     // The slot each copy shares, by library address, and each copy's
     // size; the first copy of an address leads its slot.
     let mut by_source = FxHashMap::default();
@@ -90,6 +95,14 @@ pub fn allocate(
         });
         copy.readonly = symbol.is_some_and(|s| s.readonly);
         let solitary = displaced.contains(&global_index).then_some(index);
+        let alignment = if solitary.is_some() && !common_alignments.is_empty() {
+            common_alignments
+                .get(&global_index)
+                .copied()
+                .unwrap_or(alignment)
+        } else {
+            alignment
+        };
         let slot = *by_source
             .entry((dso, source_value, solitary))
             .or_insert_with(|| {
@@ -162,4 +175,43 @@ enum Largest {
     Copy(usize),
     /// One of the address's other names, by index in the aliases.
     Alias(usize),
+}
+
+// Existing COMMON-history padding carries exact alignment only for the rare
+// early weak/NOBITS provider case. Ordinary copies do not construct this map.
+fn copy_alignments(history: &[PositionalHistory]) -> FxHashMap<GlobalId, u64> {
+    history
+        .iter()
+        .filter_map(|entry| match *entry {
+            PositionalHistory::CommonDefinition {
+                global,
+                copy_alignment,
+            } => (copy_alignment != 0).then(|| (global, 1u64 << (copy_alignment - 1))),
+            PositionalHistory::Demand { .. } | PositionalHistory::WeakDefinition { .. } => None,
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod common_alignment_tests {
+    use super::copy_alignments;
+    use bald_input_types::GlobalId;
+    use bald_resolve_types::PositionalHistory;
+    #[test]
+    fn common_copy_alignment_uses_existing_history_padding() {
+        let ids = [0, 1, 2, 3].map(GlobalId::from_usize_unchecked);
+        let history = std::iter::zip(ids, [0, 1, 7, 64])
+            .map(
+                |(global, copy_alignment)| PositionalHistory::CommonDefinition {
+                    global,
+                    copy_alignment,
+                },
+            )
+            .collect::<Vec<_>>();
+        let overrides = copy_alignments(&history);
+        assert_eq!(overrides.get(&ids[0]), None);
+        assert_eq!(overrides.get(&ids[1]), Some(&1));
+        assert_eq!(overrides.get(&ids[2]), Some(&64));
+        assert_eq!(overrides.get(&ids[3]), Some(&(1u64 << 63)));
+    }
 }

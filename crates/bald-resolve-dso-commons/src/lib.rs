@@ -38,11 +38,14 @@ pub fn bind(
     for (index, global) in resolution.globals.iter().enumerate() {
         if global.visibility == 0 && matches!(global.def, Definition::Common { .. }) {
             for (provider, dso) in dsos.iter().enumerate() {
-                if dso
-                    .defs
-                    .get(global.name)
-                    .is_some_and(|symbol| dso.enlarges_common(symbol))
-                {
+                if dso.defs.get(global.name).is_some_and(|symbol| {
+                    dso.enlarges_common(symbol)
+                        || symbol.weak
+                            && !matches!(
+                                symbol.sym_type,
+                                bald_elf_types::STT_FUNC | bald_elf_types::STT_GNU_IFUNC
+                            )
+                }) {
                     candidates.push((index, provider));
                 }
             }
@@ -78,7 +81,7 @@ pub fn bind(
     } else {
         None
     };
-    let mut bound = Vec::new();
+    let mut bound: Vec<(usize, usize, Definition)> = Vec::new();
     for (index, provider) in candidates {
         let global = &mut resolution.globals[index];
         if !matches!(global.def, Definition::Common { .. })
@@ -94,17 +97,31 @@ pub fn bind(
         let dso = &dsos[provider];
         let symbol = &dso.defs[global.name];
         if !dso.displaces_common(symbol) {
-            if let Definition::Common { size, align } = &mut global.def {
+            if dso.enlarges_common(symbol)
+                && let Definition::Common { size, align } = &mut global.def
+            {
                 *size = (*size).max(symbol.size);
                 *align = (*align).max(dso.copy_alignment(symbol));
             }
+            // An early weak/NOBITS provider is still a dynamic definition
+            // when COMMON arrives. Let replay distinguish it from a late one.
+            if let Some(previous) = bound.last_mut().filter(|entry| entry.0 == index) {
+                previous.2 = global.def;
+            } else {
+                bound.push((index, provider, global.def));
+            }
             continue;
         }
-        bound.push((index, provider, global.def));
+        if bound.last().is_none_or(|entry| entry.0 != index) {
+            bound.push((index, provider, global.def));
+        }
         let index = GlobalId::from_usize_unchecked(index);
         resolution
             .positional_history
-            .push(PositionalHistory::CommonDefinition { global: index });
+            .push(PositionalHistory::CommonDefinition {
+                global: index,
+                copy_alignment: 0,
+            });
         global.def = Definition::Dynamic {
             source: DynamicSource::provider(DsoId::from_usize_unchecked(provider)),
             // A sized NOTYPE provider displaced an OBJECT common. Preserve
@@ -114,7 +131,7 @@ pub fn bind(
             } else {
                 symbol.import_type()
             },
-            size: symbol.size,
+            size: replay::import_size(global.def, symbol.size, true),
             weak: false,
         };
         global.rank = RANK_UNDEF;

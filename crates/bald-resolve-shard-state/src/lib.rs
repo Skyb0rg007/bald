@@ -61,6 +61,7 @@ impl UnrebasedPositionalHistory {
             },
             Self::CommonDefinition { global } => PositionalHistory::CommonDefinition {
                 global: global.rebase(base),
+                copy_alignment: 0,
             },
         }
     }

@@ -265,8 +265,15 @@ pub enum PositionalHistory {
     WeakDefinition { global: GlobalId, file: FileId },
     /// A winning COMMON definition was later displaced by a strong one.
     /// COMMON does not retain a source symbol; its file is recovered lazily.
-    CommonDefinition { global: GlobalId },
+    CommonDefinition {
+        global: GlobalId,
+        /// A displaced COMMON copy's alignment: log2 + 1, or zero when its
+        /// initialized provider determines alignment. Fits existing padding.
+        copy_alignment: u8,
+    },
 }
+
+const _: () = assert!(std::mem::size_of::<PositionalHistory>() == 12);
 
 impl<'link> Global<'link> {
     #[inline]
