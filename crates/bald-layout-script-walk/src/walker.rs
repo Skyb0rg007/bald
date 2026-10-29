@@ -758,6 +758,12 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
         )?;
         let last = self.loads.last[region_slot(vma_region)]
             .filter(|_| !self.inputs.lld || self.loads.previous == Some((declared, None)));
+        pass::warn_inherited_backwards(
+            script,
+            (&self.outsecs[section], output),
+            &self.overlay,
+            (at_value, lma_region, last),
+        );
         let lma = pass::load_address(
             (&self.outsecs[section], output),
             &self.overlay,
@@ -781,21 +787,13 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
         } else {
             (self.load_lmas.as_mut()).map_or(lma, |groups| groups.place(section, address, lma))
         });
-        if !script.lld
-            && allocated
-            && self.plan(section).is_some_and(|plan| {
-                plan.items
-                    .iter()
-                    .any(|item| matches!(item, ScriptItem::Input { .. }))
-            })
-        {
-            pass::note_load(
-                &mut self.loads,
-                (vma_region, tracking_region, lma_region),
-                (address, lma),
-                !is_tbss(&self.outsecs[section]),
-            );
-        }
+        pass::note_input_load(
+            (script, self.plan(section)),
+            &mut self.loads,
+            &self.outsecs[section],
+            (vma_region, tracking_region, lma_region),
+            (address, lma),
+        );
         if self
             .inputs
             .restore_empty_cursor(section, &self.outsecs[section], |id| {

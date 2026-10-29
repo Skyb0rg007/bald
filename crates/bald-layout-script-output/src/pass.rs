@@ -321,3 +321,51 @@ pub fn finish_empty_load(
     }
     backend
 }
+
+/// Input descriptions (including zero-sized ones) retain GNU load history.
+pub fn note_input_load(
+    (script, plan): (
+        &bald_script_sections::Sections,
+        Option<&bald_layout_script_types::ScriptSecPlan>,
+    ),
+    loads: &mut bald_script_symbol_types::snapshots::LoadTracking,
+    section: &OutputSection,
+    regions: (Option<usize>, Option<usize>, Option<usize>),
+    addresses: (u64, u64),
+) {
+    if !script.lld
+        && section.flags & SHF_ALLOC != 0
+        && plan.is_some_and(|plan| {
+            plan.items
+                .iter()
+                .any(|item| matches!(item, bald_layout_script_types::ScriptItem::Input { .. }))
+        })
+    {
+        note_load(loads, regions, addresses, !crate::is_tbss(section));
+    }
+}
+
+/// GNU reports a backwards inherited placement even when it can reset its LMA.
+pub fn warn_inherited_backwards(
+    script: &bald_script_sections::Sections,
+    (section, output): (&OutputSection, Option<&bald_script_sections::OutputSection>),
+    overlay: &Overlay,
+    (at, region, last): (Option<u64>, Option<usize>, Option<(u64, u64)>),
+) {
+    if !script.lld
+        && section.flags & SHF_ALLOC != 0
+        && at.is_none()
+        && region.is_none()
+        && !output
+            .and_then(|output| output.overlay)
+            .is_some_and(|group| overlay.group == Some(group))
+        && last.is_some_and(|(previous, _)| {
+            section.addr < previous && section.size != 0 && section.addr + section.size <= previous
+        })
+    {
+        script.lazy_warnings.push_once(format!(
+            "dot moved backwards before `{}'",
+            String::from_utf8_lossy(&section.name)
+        ));
+    }
+}

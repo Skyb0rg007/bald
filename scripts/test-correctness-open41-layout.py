@@ -221,5 +221,85 @@ class Layout(Audit):
                         self.replay(flavor, [code, data], ['-T', script])
 
 
+    def overlay_object(self, bits, data_size=1):
+        code = self.entry(bits)
+        data = self.obj('overlay', '.section .ov1,"ax"\n.space 3,1\n.section .ov2,"ax"\n'
+                        '.space 5,2\n.section .ov3,"ax"\n.byte 3\n.data\n.space ' +
+                        str(data_size) + ',9\n',
+                        target='x86_64-linux-gnu' if bits == 64 else 'i386-linux-gnu')
+        return [code, data]
+
+    def test_f1271_lld_overlay_region_cursor_uses_the_largest_member(self):
+        for bits in [32, 64]:
+            objects = self.overlay_object(bits)
+            for address in ['', '0x600000']:
+                for length in [6, 0x1000]:
+                    script = self.script('MEMORY { ROM : ORIGIN = 0x400000, LENGTH = 0x1000 '
+                                         'RAM : ORIGIN = 0x600000, LENGTH = ' + str(length) + ' } '
+                                         'SECTIONS { .text : { *(.text) } >ROM OVERLAY ' + address +
+                                         ' : AT(0x500000) { .o1 { *(.ov1) } .o2 { *(.ov2) } '
+                                         '.o3 { *(.ov3) } } >RAM .data : { *(.data) } >RAM }')
+                    expected = None
+                    for reference in self.arms():
+                        path = self.good('ld.lld', objects, ['-T', script], reference)
+                        image = Elf(path)
+                        self.assertEqual(image.sections['.data'][3], 0x600005)
+                        facts = {name: (image.sections[name][3], image.sections[name][5])
+                                 for name in ['.o1', '.o2', '.o3', '.data']}
+                        if reference:
+                            expected = facts
+                        else:
+                            self.assertEqual(facts, expected)
+                        self.assertEqual(self.tool([path]).returncode, 7)
+                    self.replay('ld.lld', objects, ['-T', script])
+                script = self.script('MEMORY { ROM : ORIGIN = 0x400000, LENGTH = 0x1000 '
+                                     'RAM : ORIGIN = 0x600000, LENGTH = 4 } SECTIONS { '
+                                     '.text : { *(.text) } >ROM OVERLAY ' + address +
+                                     ' : { .o1 { *(.ov1) } .o2 { *(.ov2) } .o3 { *(.ov3) } } >RAM }')
+                for reference in self.arms():
+                    result, _ = self.link('ld.lld', objects, ['-T', script], reference=reference)
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertIn('region', result.stderr.decode())
+
+    def test_f1272_gnu_post_overlay_lma_observes_backwards_history(self):
+        for bits in [32, 64]:
+            for size in [1, 4]:
+                objects = self.overlay_object(bits, size)
+                for memory in [False, True]:
+                    for at in ['', 'AT(0x500000)', 'AT(0x700000)']:
+                        prefix = 'MEMORY { RAM : ORIGIN = 0x600000, LENGTH = 0x1000 }' if memory else ''
+                        region = '>RAM' if memory else ''
+                        script = self.script(prefix + ' SECTIONS { .text 0x400000 : { *(.text) } '
+                                             'OVERLAY 0x600000 : ' + at + ' { .o1 { *(.ov1) } '
+                                             '.o2 { *(.ov2) } .o3 { *(.ov3) } } ' + region +
+                                             ' .data : { *(.data) } ' + region +
+                                             ' lx = LOADADDR(.data); }')
+                        expected = None
+                        for reference in self.arms():
+                            result, path = self.link('bald', objects, ['-T', script], reference=reference)
+                            # The aligned backend orphan creates the backwards
+                            # relation for a one-byte tail on x86-64. ELF32 has
+                            # its own four-byte alignment, checked by its oracle.
+                            if reference:
+                                expected = (result.returncode == 0, self.lmas(path) if not result.returncode else None)
+                            else:
+                                self.assertEqual(result.returncode == 0, expected[0], result.stderr)
+                            if result.returncode:
+                                self.assertIn('overlap', result.stderr.decode())
+                            else:
+                                actual = {name: self.lmas(path)[name] for name in ['.o1', '.o2', '.o3', '.data']}
+                                if not reference:
+                                    self.assertEqual(actual, {name: expected[1][name] for name in actual})
+                                self.assertEqual(Elf(path).symbols()['lx'][0], actual['.data'][1])
+                                if bits == 64 and size == 1:
+                                    self.assertEqual(actual['.data'][0], actual['.data'][1])
+                                    self.assertIn('dot moved backwards', result.stderr.decode())
+                                self.assertEqual(self.tool([path]).returncode, 7)
+                        if expected[0]:
+                            self.replay('bald', objects, ['-T', script])
+                        elif not REFERENCE_ONLY:
+                            self.compare('bald', objects, ['-T', script], success=False)
+
+
 if __name__ == '__main__':
     unittest.main()
