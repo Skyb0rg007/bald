@@ -61,8 +61,8 @@ pub fn collect(
         mut global_flags,
         per_file_got,
     } = pre;
-
     let mut got = GotTable::new(scan_options.arch);
+    got.no_relaxable_addresses = true;
     // ppc64's `.TOC.` word and s390x's three psABI words head the GOT.
     let reserved = if !scan_options.prepare.lld_exports && scan_options.arch.is_arm() {
         3
@@ -112,7 +112,6 @@ pub fn collect(
     let mut notoc_plt = false;
     let mut toc_base = false;
     let mut relaxed_imports = Vec::new();
-
     let folded = bald_folded_sections::FoldedSections::new(
         folds,
         files.iter().map(|object| object.sections.len()),
@@ -122,6 +121,7 @@ pub fn collect(
             .has_excluded(scan_options.prepare.lld_exports)
     });
     for (file, mut scan) in per_file_got.into_iter().enumerate() {
+        got.no_relaxable_addresses &= !scan.relaxable_got;
         crate::eligibility::retain_local_targets(
             files[file],
             placements[file],

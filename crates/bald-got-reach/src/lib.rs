@@ -54,6 +54,7 @@ pub fn extend_far_targets(
         _ => return Ok(false),
     };
     if !relax
+        || layout.target.arch == Arch::X86_64 && layout.synthetic.got.no_relaxable_addresses
         || !long_image(layout, reach)
             && !(layout.target.arch == Arch::X86_64
                 && layout

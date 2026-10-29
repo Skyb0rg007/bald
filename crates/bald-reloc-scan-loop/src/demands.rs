@@ -11,6 +11,7 @@ use bald_reloc_scan::{ScanResult, TlsForm, pic_error, readonly_word_import, tls_
 /// One file's demands, in relocation order.
 pub struct Demands {
     pub got: Vec<GotEntry>,
+    pub relaxable_got: bool,
     pub ifunc_targets: Vec<GotTarget>,
     pub canonical_ifuncs: Option<Box<Vec<GotTarget>>>,
     pub imports: Vec<(GlobalId, ImportKind)>,
@@ -34,6 +35,7 @@ impl Demands {
     pub fn new() -> Self {
         Demands {
             got: Vec::new(),
+            relaxable_got: false,
             ifunc_targets: Vec::new(),
             canonical_ifuncs: None,
             imports: Vec::new(),
@@ -52,6 +54,7 @@ impl Demands {
     }
     pub fn extend(&mut self, other: Demands) {
         self.got.extend(other.got);
+        self.relaxable_got |= other.relaxable_got;
         self.ifunc_targets.extend(other.ifunc_targets);
         if let Some(targets) = other.canonical_ifuncs {
             self.canonical_ifuncs
@@ -70,6 +73,7 @@ impl Demands {
     pub fn finish(self) -> ScanResult {
         ScanResult {
             got: self.got,
+            relaxable_got: self.relaxable_got,
             ifunc_targets: self.ifunc_targets,
             canonical_ifuncs: self.canonical_ifuncs,
             imports: self.imports,

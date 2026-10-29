@@ -849,6 +849,7 @@ impl X86<'_> {
             | R_X86_64_CODE_4_GOTPCRELX
             | R_X86_64_CODE_5_GOTPCRELX
             | R_X86_64_CODE_6_GOTPCRELX) => {
+                out.relaxable_got = true;
                 let relaxable = !(s.cx.common.lld && relocation_type == R_X86_64_GOTPCREL)
                     && (s.gidx.is_some() || s.si < obj.first_global)
                     && gotpcrel_relaxable(

@@ -25,6 +25,7 @@ pub fn target_of(gidx: Option<GlobalId>, target: InputSymbolId) -> GotTarget {
 /// Per-file demands discovered while streaming allocated relocations.
 pub struct ScanResult {
     pub got: Vec<GotEntry>,
+    pub relaxable_got: bool,
     pub ifunc_targets: Vec<GotTarget>,
     pub canonical_ifuncs: Option<Box<Vec<GotTarget>>>,
     pub imports: Vec<(GlobalId, ImportKind)>,

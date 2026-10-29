@@ -142,6 +142,9 @@ pub struct GotTable {
     pub word: u64,
     /// GNU ppc32 GOT anchor; zero on other targets.
     pub ppc32_base: u64,
+    /// A full relocation scan proved there are no relaxable address loads.
+    /// Default false keeps cached or manually constructed tables conservative.
+    pub no_relaxable_addresses: bool,
     /// Allocated only for GNU PPC64 references with nonzero addends.
     pub addends: Option<Box<GotAddends>>,
     /// Cold index avoids scanning ordinary slots for authenticated pointers.
