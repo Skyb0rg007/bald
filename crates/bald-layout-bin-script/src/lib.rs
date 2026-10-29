@@ -532,6 +532,12 @@ pub fn apply_script_order(
                 outsecs.get_script_sec(os.name.as_bytes(), flags, if relocatable && first == b".note.gnu.property" { bald_elf_types::SHT_NOTE } else { linker_made_type(first) }, ci)
             }
         };
+        if let Some(header) = class_header
+            && !outsecs.secs[idx].backend_metadata.produced()
+        {
+            outsecs.secs[idx].backend_metadata =
+                bald_output_section_bits::BackendMetadata::metadata(header.align, false);
+        }
         outsecs.secs[idx].inputs.set_boundary(
             empty_sets.contains(os.name.as_bytes()) || retained || class_header.is_some(),
         );

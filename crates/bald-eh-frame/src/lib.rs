@@ -50,14 +50,8 @@ struct CieKey<'link> {
     // (for example, R_RISCV_ADD8 versus R_RISCV_SUB8).
     relocs: Vec<(u64, GotTarget, i64)>,
 }
-fn cie_fragment(key: &CieKey<'_>, rec: &Rec) -> Result<FragKind> {
-    let relative_at = if rec.is_cie & 2 != 0 {
-        parse_cie(key.bytes, if rec.pc_enc == 0x1b { 4 } else { 8 })?
-            .absolute_at()
-            .ok_or_else(|| missing("converted CIE lacks its absolute encoding"))?
-    } else {
-        0
-    };
+fn cie_fragment(_key: &CieKey<'_>, rec: &Rec) -> Result<FragKind> {
+    let relative_at = if rec.is_cie & 2 != 0 { u32::MAX } else { 0 };
     Ok(FragKind::Cie { relative_at })
 }
 /// One parsed record, in input order. Everything here is derivable from the
@@ -78,7 +72,6 @@ struct Rec {
     is_cie: u8,
 }
 const _: [(); 16] = [(); std::mem::size_of::<Rec>()];
-
 /// Parse and lay out all input .eh_frame sections.
 ///
 /// Record parsing is per-section and runs in parallel; CIE dedup, fragment
@@ -118,7 +111,6 @@ pub fn collect_with_policy<'link>(
             })
             .collect(),
     );
-
     let parsed: Vec<Result<Parsed<'link>>> = sections
         .par_iter()
         .map(|&section| {
@@ -139,11 +131,11 @@ pub fn collect_with_policy<'link>(
     let mut header = policy
         .header
         .then(Box::<bald_eh_frame_policy::HeaderPlanBuilder>::default);
-    let mut input = false;
+    let mut input = 0u8;
     let parsed: Vec<_> = parsed
         .into_iter()
         .map(|(recs, keys, flags, proof)| {
-            input |= flags & 2 != 0;
+            input |= flags & 6;
             if let Some(proof) = proof {
                 header.as_mut().unwrap().append((*proof).finish());
             }
@@ -166,9 +158,12 @@ pub fn collect_with_policy<'link>(
         eh.size = 4;
     }
     eh.unsorted = unsorted;
-    eh.input = bald_eh_frame_policy::input(usize::from(input), policy.lld);
+    eh.input = bald_eh_frame_policy::input(usize::from(input & 2 != 0), policy.lld);
     if policy.header {
         bald_eh_frame_plan::plan(diagnostics, &mut eh, *header.unwrap())?;
+    }
+    if input & 4 != 0 {
+        bald_eh_frame_convert::prepare(files, &mut eh)?;
     }
     Ok(eh)
 }
@@ -582,11 +577,18 @@ fn parse_records<'link, const HEADER: bool>(
         if cie_ptr == 0 {
             let absptr = if obj.elf32 { 4 } else { 8 };
             let encoding = parse_cie(bytes, absptr)?;
-            let relative = policy.pic && !policy.lld && encoding.absolute_at().is_some();
-            let pc_enc = if relative {
-                if obj.elf32 { 0x1b } else { 0x1c }
+            let raw = encoding.fde();
+            let relative = policy.pic
+                && !policy.lld
+                && raw & 0x70 == 0
+                && matches!(raw & 15, 0 | 2 | 3 | 4 | 8 | 10 | 11 | 12);
+            *flags |= u8::from(relative) << 2;
+            let pc_enc = if !relative {
+                raw
+            } else if raw & 0x7f == 0 {
+                (raw & 0x80) | if obj.elf32 { 0x1b } else { 0x1c }
             } else {
-                encoding.fde()
+                raw | 0x10
             };
             // CIE: dedup by content + resolved relocation targets.
             let mut relocs = Vec::new();
@@ -677,14 +679,13 @@ fn parse_records<'link, const HEADER: bool>(
                                 {
                                     return false;
                                 }
-                            } else if policy.lld
-                                || symbol == 0
-                                || obj.symbols.get(symbol).is_some_and(|s| s.is_abs())
-                            {
+                            } else if policy.lld || symbol == 0 {
                                 return false;
                             }
                         } else {
-                            if symbol == 0 || obj.symbols.get(symbol).is_some_and(|s| s.is_abs()) {
+                            if symbol == 0
+                                || policy.lld && obj.symbols.get(symbol).is_some_and(|s| s.is_abs())
+                            {
                                 return false;
                             }
                             if let Some((target, _)) = bald_eh_frame_policy::section_target(

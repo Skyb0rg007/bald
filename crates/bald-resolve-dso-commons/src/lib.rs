@@ -49,10 +49,7 @@ pub fn bind(
         }
     }
     // DSO selection is only needed when an eligible provider is as-needed.
-    let selection = if candidates
-        .iter()
-        .any(|&(_, provider)| dsos[provider].as_needed)
-    {
+    let selection = if !candidates.is_empty() && dsos.iter().any(|dso| dso.as_needed) {
         Some(bald_layout_dyn_select::select_dynamic_inputs(
             files,
             dsos,
@@ -123,6 +120,6 @@ pub fn bind(
         global.rank = RANK_UNDEF;
         resolution.strong_dynamic_references.push(index);
     }
-    replay::restore(resolution, files, &input, &bound);
+    replay::restore(resolution, files, dsos, selection.as_ref(), &input, &bound);
     Ok(())
 }

@@ -1240,6 +1240,7 @@ dependencies = [
  "anyhow",
  "bald-args-diagnostics",
  "bald-binary-read",
+ "bald-eh-frame-convert",
  "bald-eh-frame-plan",
  "bald-eh-frame-policy",
  "bald-eh-frame-read",
@@ -1255,6 +1256,18 @@ dependencies = [
  "bald-reloc-records",
  "bald-resolve-types",
  "bald-test-support-eh-frame",
+ "rustc-hash",
+]
+
+[[package]]
+name = "bald-eh-frame-convert"
+version = "1.0.0"
+dependencies = [
+ "anyhow",
+ "bald-eh-frame-rewrite",
+ "bald-error",
+ "bald-input-types",
+ "bald-layout-script-types",
  "rustc-hash",
 ]
 
@@ -1293,6 +1306,7 @@ version = "1.0.0"
 dependencies = [
  "anyhow",
  "bald-eh-frame-read",
+ "bald-eh-frame-rewrite",
  "bald-elf-abi",
  "bald-elf-reloc-names",
  "bald-elf-types",
@@ -5932,15 +5946,18 @@ name = "bald-layout-script-types"
 version = "1.0.0"
 dependencies = [
  "bald-eh-frame-policy",
+ "bald-eh-frame-rewrite",
  "bald-elf-types",
  "bald-gnu-section-policy",
  "bald-id",
  "bald-input-types",
  "bald-layout-merge-types",
  "bald-layout-section-init",
+ "bald-output-section-bits",
  "bald-plt-unwind-types",
  "bald-script-expr",
  "bald-script-name",
+ "bald-script-parse",
  "bald-script-sections",
  "bald-script-sort-kind",
  "hashbrown 0.15.5",

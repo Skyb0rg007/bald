@@ -2,6 +2,7 @@
 
 use anyhow::Result;
 use bald_binary_write::{signed32, unsigned32, write_u32_le as write32, write_u64_le as write64};
+use bald_eh_frame_policy::errors::{absolute_in_pic, range_error};
 use bald_elf_abi::Rela;
 use bald_elf_types::Arch;
 use bald_error::implementation::anyhow_context_message as context_error;
@@ -21,24 +22,6 @@ use bald_reloc_records::Relocations;
 use bald_reloc_scan::GF_DYNAMIC;
 use bald_resolve_types::Resolution;
 use rayon::prelude::*;
-/// Refuse an absolute field naming local symbol `si` of a section, which
-/// moves with a PIC image, as lld does.
-#[cold]
-#[inline(never)]
-fn absolute_in_pic(arch: Arch, obj: &ObjectFile<'_>, rtype: u32, si: usize) -> Result<()> {
-    let symbol = &obj.symbols[si];
-    if symbol.is_abs() || symbol.is_undef() {
-        return Ok(());
-    }
-    Err(bald_error::unsupported(format!(
-        "{}: {} against `{}` cannot be used in a position-independent output; recompile \
-         with -fPIC",
-        obj.name,
-        bald_elf_reloc_names::rtype_name(arch, rtype),
-        obj.sym_display_name(si),
-    )))
-}
-
 #[derive(Clone, Copy)]
 pub struct EhLayout<'a, 'link> {
     pub arch: Arch,
@@ -194,25 +177,6 @@ fn write_extended_suffix<const BE: bool, const CLEAR_GAPS: bool, const REPLAY: b
     written.slots.append(&mut tail.slots);
     Ok(written)
 }
-/// A field out of its relocation's reach: a user-facing range error naming
-/// where it is, as GNU ld's "relocation truncated to fit" does.
-#[cold]
-#[inline(never)]
-fn range_error(arch: Arch, obj: &ObjectFile<'_>, rela: &Rela, si: usize) -> anyhow::Error {
-    let target = format!("`{}`", obj.sym_display_name(si));
-    bald_error::message(
-        bald_error::ErrorKind::MalformedInput,
-        format!(
-            "{}:(.eh_frame+{:#x}): {} against {target} is out of range: the unwind \
-             table cannot reach it from where the layout put it",
-            obj.name,
-            { rela.r_offset },
-            bald_elf_reloc_names::rtype_name(arch, rela.rtype()),
-        ),
-    )
-    .into_anyhow()
-}
-
 #[inline(always)]
 fn put32<const BE: bool>(out: &mut [u8], at: usize, value: u32) {
     write32(out, at, if BE { value.swap_bytes() } else { value });
@@ -220,6 +184,26 @@ fn put32<const BE: bool>(out: &mut [u8], at: usize, value: u32) {
 #[inline(always)]
 fn put64<const BE: bool>(out: &mut [u8], at: usize, value: u64) {
     write64(out, at, if BE { value.swap_bytes() } else { value });
+}
+
+#[inline]
+fn write_mapped<const BE: bool, const CLEAR: bool>(
+    context: &FragContext<'_, '_, '_>,
+    frags: &[Frag],
+    base: usize,
+    run: &mut [u8],
+) -> Result<WrittenRun> {
+    if context
+        .layout
+        .eh
+        .header_proof
+        .as_ref()
+        .is_some_and(|p| p.rewrites.is_some())
+    {
+        write_run::<BE, CLEAR, false, true>(context, frags, base, run)
+    } else {
+        write_run::<BE, CLEAR, false, false>(context, frags, base, run)
+    }
 }
 
 enum SectionRelocations<'a> {
@@ -292,7 +276,13 @@ fn write_run<const BE: bool, const CLEAR_GAPS: bool, const REPLAY: bool, const E
         let relas = section_relas
             .as_ref()
             .map_or_else(Relocations::default, |(_, relas)| relas.view());
-        let bytes = &input_bytes[frag.in_off as usize..(frag.in_off + frag.len) as usize];
+        let original = &input_bytes[frag.in_off as usize..(frag.in_off + frag.len) as usize];
+        let rewrite = if EXTENDED {
+            layout.eh.rewrite_record(frag.out_off)
+        } else {
+            None
+        };
+        let bytes = rewrite.map_or(original, |r| r.bytes.as_slice());
         let dst_off = if REPLAY {
             0
         } else {
@@ -371,7 +361,7 @@ fn write_run<const BE: bool, const CLEAR_GAPS: bool, const REPLAY: bool, const E
             // A relocation can still overrun the end of its record; reject
             // anything that would write out of bounds.
             let rel = match rela.r_offset.checked_sub(frag.in_off as u64) {
-                Some(r) if (r as usize) + kind.width() <= bytes.len() => r as usize,
+                Some(r) if (r as usize) + kind.width() <= original.len() => r as usize,
                 _ => {
                     return Err(message(format!(
                         "{}: .eh_frame relocation offset out of range",
@@ -379,6 +369,17 @@ fn write_run<const BE: bool, const CLEAR_GAPS: bool, const REPLAY: bool, const E
                     )));
                 }
             };
+            let converted = rewrite.is_some_and(|r| r.relative(rel)) && kind.absolute();
+            let unsigned = converted && rewrite.is_some_and(|r| !r.signed);
+            if converted {
+                kind = match kind.width() {
+                    8 => EhReloc::Pc64,
+                    4 if layout.arch.is_32bit() => EhReloc::PcWrap32,
+                    4 => EhReloc::Pc32,
+                    _ => EhReloc::Pc16,
+                };
+            }
+            let rel = rewrite.map_or(rel, |r| r.offset(rel));
             let field = dst_off + rel;
             let si = bald_input_types::SymbolId::from_u32(rela.sym()).index();
             if EXTENDED && matches!(kind, EhReloc::GotPc32) {
@@ -468,15 +469,25 @@ fn write_run<const BE: bool, const CLEAR_GAPS: bool, const REPLAY: bool, const E
                 EhReloc::Pc32 => write32(
                     out,
                     field,
-                    checked_signed32(absolute.wrapping_sub(p) as i64)?,
+                    if unsigned {
+                        checked_unsigned32(absolute.wrapping_sub(p))?
+                    } else {
+                        checked_signed32(absolute.wrapping_sub(p) as i64)?
+                    },
                 ),
                 EhReloc::Pc16 => {
                     if !EXTENDED {
                         return Err(literal("internal .eh_frame extension dispatch mismatch"));
                     }
                     let value = absolute.wrapping_sub(p) as i64;
-                    let bound = if layout.lld { 0x8000 } else { 0x1_0000 };
-                    if !(-bound..bound).contains(&value) {
+                    let (minimum, maximum) = if unsigned {
+                        (0, 0x1_0000)
+                    } else if layout.lld || converted {
+                        (-0x8000, 0x8000)
+                    } else {
+                        (-0x1_0000, 0x1_0000)
+                    };
+                    if !(minimum..maximum).contains(&value) {
                         return Err(relocation_error());
                     }
                     bald_elf_byteorder::write(out, field, 2, BE, value as u64 & 0xffff);
@@ -522,6 +533,28 @@ fn write_run<const BE: bool, const CLEAR_GAPS: bool, const REPLAY: bool, const E
                     bald_elf_byteorder::write(out, field, w, BE, res);
                 }
             };
+        }
+        if let Some(record) = rewrite {
+            for &input in &record.fields {
+                if fragment_relas
+                    .iter()
+                    .any(|r| r.r_offset == u64::from(frag.in_off) + input as u64 && r.rtype() != 0)
+                {
+                    continue;
+                }
+                let field = record.offset(input);
+                let value = bald_elf_byteorder::read(out, dst_off + field, record.width, BE)
+                    .ok_or_else(|| missing("converted EH pointer exceeds its record"))?;
+                if value != 0 || input == 8 {
+                    bald_elf_byteorder::write(
+                        out,
+                        dst_off + field,
+                        record.width,
+                        BE,
+                        value.wrapping_sub(frag_addr + field as u64),
+                    );
+                }
+            }
         }
         if let bald_layout_script_types::FragKind::Fde { cie, pc_enc } = frag.kind {
             // Rewrite the CIE pointer: distance from this field back to the
@@ -593,7 +626,7 @@ fn write_run<const BE: bool, const CLEAR_GAPS: bool, const REPLAY: bool, const E
             {
                 written.fdes.push((pc, frag_addr));
             }
-            if recording {
+            if recording && rewrite.is_none() {
                 written.slots.push((
                     frag.section.file().index(),
                     FdeOutputSlot::new(
@@ -635,7 +668,7 @@ pub fn fde_locations<'link>(
         .frags
         .iter()
         .filter(|frag| matches!(frag.kind, FragKind::Fde { .. }))
-        .map(|frag| frag.len as usize)
+        .map(|frag| layout.eh.output_len(frag) as usize)
         .max()
         .unwrap_or(0);
     let mut scratch = vec![0; largest];
@@ -700,12 +733,12 @@ pub fn write_eh_frame<'link>(
         && frags.windows(2).all(|pair| {
             pair[0]
                 .out_off
-                .checked_add(u64::from(pair[0].len))
+                .checked_add(layout.eh.output_len(&pair[0]))
                 .is_some_and(|end| end <= pair[1].out_off)
         })
         && frags.last().is_none_or(|frag| {
             frag.out_off
-                .checked_add(u64::from(frag.len))
+                .checked_add(layout.eh.output_len(frag))
                 .is_some_and(|end| end <= layout.eh.size)
         });
     let compare_runs = preserve && disjoint;
@@ -722,7 +755,7 @@ pub fn write_eh_frame<'link>(
             let first = chunk[0].out_off as usize;
             let end = chunk
                 .last()
-                .map(|frag| frag.out_off as usize + frag.len as usize)
+                .map(|frag| frag.out_off as usize + layout.eh.output_len(frag) as usize)
                 .unwrap_or(first);
             let (gap, tail) = std::mem::take(&mut rest).split_at_mut(first - base);
             if preserve {
@@ -749,16 +782,10 @@ pub fn write_eh_frame<'link>(
         .into_par_iter()
         .map(|(chunk, base, run)| -> Result<WrittenRun> {
             let render = |bytes: &mut [u8]| match (layout.arch.big_endian(), compare_runs) {
-                (true, true) => write_run::<true, true, false, false>(&context, chunk, base, bytes),
-                (false, true) => {
-                    write_run::<false, true, false, false>(&context, chunk, base, bytes)
-                }
-                (true, false) => {
-                    write_run::<true, false, false, false>(&context, chunk, base, bytes)
-                }
-                (false, false) => {
-                    write_run::<false, false, false, false>(&context, chunk, base, bytes)
-                }
+                (true, true) => write_mapped::<true, true>(&context, chunk, base, bytes),
+                (false, true) => write_mapped::<false, true>(&context, chunk, base, bytes),
+                (true, false) => write_mapped::<true, false>(&context, chunk, base, bytes),
+                (false, false) => write_mapped::<false, false>(&context, chunk, base, bytes),
             };
             if compare_runs
                 && let Some(written) = bald_output_compare::scratch::materialize(run, render)?

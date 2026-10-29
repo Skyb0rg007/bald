@@ -100,8 +100,13 @@ fn select_archive_ir<'link>(
         }
         return Ok((raw, None));
     }
-    let Some(selected) =
-        bald_link_lto_plugin::runtime::select(input_context, &raw, roots, plugin_path, report.0)?
+    let Some(selected) = bald_link_lto_plugin::runtime::select(
+        input_context,
+        &raw,
+        roots,
+        plugin_path,
+        report.0 || roots.ld_lld && bald_lto_index::skipped::enabled(index_options),
+    )?
     else {
         return Ok((raw, None));
     };

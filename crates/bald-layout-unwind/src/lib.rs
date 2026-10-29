@@ -22,7 +22,8 @@ pub fn attach_eh_frame(
         };
     }
     let empty_header = hdr
-        && eh.size == 0
+        && eh.frags.is_empty()
+        && eh.generated.is_none()
         && resolution
             .lookup(b"__GNU_EH_FRAME_HDR")
             .is_some_and(|global| {

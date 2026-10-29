@@ -307,6 +307,7 @@ pub fn plan(
         eh.fde_count = 0;
     }
     eh.header_proof = Some(Box::new(bald_eh_frame_policy::HeaderProof {
+        rewrites: None,
         spans: plan.spans,
         exact: plan.exact,
     }));

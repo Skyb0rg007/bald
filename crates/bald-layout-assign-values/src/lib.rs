@@ -734,10 +734,11 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
                 })
             }
             Definition::LinkerDefined => {
+                // The outer header pass rebinds real providers and diagnoses missing anchors.
                 if self.headers.missing(
                     global,
                     self.relocation_needed.get(global_index) == Some(&true),
-                    true,
+                    false,
                 )? {
                     global.value = SymbolValue::ZERO;
                     return Ok(None);

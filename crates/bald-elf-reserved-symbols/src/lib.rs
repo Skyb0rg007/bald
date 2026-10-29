@@ -171,9 +171,9 @@ pub fn eh_frame_hdr(
             file.sections.iter().enumerate().any(|(index, section)| {
                 section.sh_size != 0
                     && file.section_name(section) == b".eh_frame"
-                    && file
-                        .section_bytes(index)
-                        .is_ok_and(|bytes| bytes.get(..4).is_some_and(|length| length != [0; 4]))
+                    && file.section_bytes(index).is_ok_and(|bytes| {
+                        bytes.len() > 8 || bytes.get(..4).is_some_and(|length| length != [0; 4])
+                    })
                     && script.and_then(|s| {
                         s.place(
                             file.origin.source(file.name),

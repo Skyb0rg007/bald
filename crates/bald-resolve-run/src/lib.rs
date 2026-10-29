@@ -44,6 +44,7 @@ pub struct ResolveInputs<'a, 'link> {
     /// `--physical-image-base` defines `__phys_start_X`/`__phys_stop_X`.
     pub phys_start_stop: bool,
     pub allow_multiple_definitions: bool,
+    pub noinhibit_exec: bool,
     pub lld_duplicates: bool,
     /// No replacing SECTIONS script: define the standard image bounds.
     pub standard_symbols: bool,
@@ -336,6 +337,7 @@ pub fn resolve_finish<'link>(
         version_script,
         wrap,
         allow_multiple_definitions,
+        noinhibit_exec,
         lld_duplicates,
         standard_symbols,
     } = inputs;
@@ -409,7 +411,7 @@ pub fn resolve_finish<'link>(
         &mut globals,
         name_hash_keys,
         bald_resolve_defsym::explicit::Inputs {
-            duplicate_warnings: (undef_action == UndefAction::ReportOnly).then_some(diagnostics),
+            duplicate_warnings: noinhibit_exec.then_some(diagnostics),
             lld: symbols.ld_lld,
             aliases: defsym_aliases,
             dsos,
@@ -469,8 +471,7 @@ pub fn resolve_finish<'link>(
             &mut globals,
             &mut file_globals,
             bald_resolve_symver::SymverInputs {
-                duplicate_warnings: (undef_action == UndefAction::ReportOnly)
-                    .then_some(diagnostics),
+                duplicate_warnings: noinhibit_exec.then_some(diagnostics),
                 files,
                 shards: &mut shards,
                 name_hash_keys,
@@ -542,7 +543,7 @@ pub fn resolve_finish<'link>(
         // Shards resolve in parallel, so duplicate-symbol diagnostics can be
         // produced in any order; sort for a stable, reproducible message.
         errors.sort();
-        if undef_action == UndefAction::ReportOnly {
+        if noinhibit_exec {
             errors.retain(|error| {
                 if error.starts_with("duplicate symbol:")
                     || error.starts_with("multiple definition of")

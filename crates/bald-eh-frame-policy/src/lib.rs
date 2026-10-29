@@ -1,4 +1,5 @@
 //! Personality rules for FDE targets and unwind search tables.
+pub mod errors;
 use anyhow::Result;
 use bald_input_types::{FileId, FileRef, GlobalId, InputSectionId};
 use bald_resolve_types::{Definition, Global, Resolution};
@@ -112,8 +113,9 @@ pub struct HeaderPlan {
     pub exact: bool,
 }
 /// Cold layout proof, retained only when an unwind search table is requested.
-#[derive(Clone)]
+#[derive(Clone, Default)]
 pub struct HeaderProof {
+    pub rewrites: Option<Box<bald_eh_frame_rewrite::Plan>>,
     pub spans: Vec<Span>,
     pub exact: bool,
 }
@@ -377,7 +379,7 @@ pub fn converted_field(
         return Ok(false);
     }
     if fields.is_none() {
-        *fields = Some(bald_eh_frame_read::relative::pc_fields(
+        *fields = Some(bald_eh_frame_rewrite::fields(
             object.section_bytes(section)?,
             if object.elf32 { 4 } else { 8 },
             object.big_endian,

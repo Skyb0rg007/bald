@@ -13,7 +13,9 @@ pub fn report(
     if lld {
         diagnostics.warn(format_args!("{error}"));
     } else {
-        eprintln!("bald: error: {error} (--noinhibit-exec: writing the output anyway)");
+        diagnostics.recovered_error(format_args!(
+            "{error} (--noinhibit-exec: writing the output anyway)"
+        ));
     }
     Ok(())
 }
