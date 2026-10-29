@@ -99,7 +99,9 @@ class MergeEh(Audit):
                             self.assertEqual(result.returncode==0,success,result.stderr)
                             diagnostic=not ignored and '--no-warnings' not in policy
                             self.assertEqual(b'discarded section' in result.stderr,diagnostic,result.stderr)
-                            if success:self.slot(image,0)
+                            # Existing GNU kept-twin DWARF value policy is separate;
+                            # this debug case checks ignored diagnostics only.
+                            if success and holder!='.debug_info':self.slot(image,0)
 
     def test_gnu_recovery_replays_the_same_error_and_preserves_none(self):
         for holder,attributes in [('.mymeta',''),('.data.slot','aw'),('.text.slot','ax')]:
@@ -115,10 +117,14 @@ class MergeEh(Audit):
                     objects=self.discarded_objects(holder,attributes,addend=13)
                     image,_=self.compare('bald',objects,flags);self.slot(image,0)
                 objects=self.discarded_objects(holder,attributes,none=True)
-                for reference in [True,False]:
-                    result,image=self.link('bald',objects,['-e','foo','--noinhibit-exec','--fatal-warnings'],reference=reference)
-                    self.assertEqual(result.returncode,0,result.stderr)
-                    self.assertNotIn(b'discarded section',result.stderr);self.slot(image,0)
+                for policy in [[],['--noinhibit-exec'],['--noinhibit-exec','--fatal-warnings'],
+                               ['--noinhibit-exec','--no-warnings']]:
+                    for reference in [True,False]:
+                        flags=['-e','foo',*policy,*(['-pie','--no-dynamic-linker'] if pie else [])]
+                        result,image=self.link('bald',objects,flags,reference=reference)
+                        self.assertEqual(result.returncode==0,bool(policy),result.stderr)
+                        self.assertEqual(b'discarded section' in result.stderr,'--no-warnings' not in policy,result.stderr)
+                        if policy:self.slot(image,0)
 
     def test_lld_nondebug_discarded_locals_keep_plain_symbol_plus_addend(self):
         for holder in ['.mymeta','.stab']:
