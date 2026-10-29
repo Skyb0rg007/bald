@@ -242,9 +242,10 @@ pub(super) fn assign(
             .map(|(index, section)| {
                 (addresses[index].is_some()
                     || builtin_addresses[index] != section.addr
-                    || section
-                        .script_index()
-                        .is_some_and(|command| script.command_owns_address(command)))
+                    || section.script_index().is_some_and(|command| {
+                        script.command_owns_address(command)
+                            || bald_script_inserts::dot_owns_address(script, command)
+                    }))
                 .then_some(section.addr)
             })
             .collect();

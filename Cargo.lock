@@ -4284,6 +4284,7 @@ dependencies = [
  "bald-resolve-types",
  "bald-script-early",
  "bald-script-expr",
+ "bald-script-inserts",
  "bald-script-sections",
  "bald-script-symbol-types",
  "rustc-hash",
@@ -5815,6 +5816,7 @@ dependencies = [
  "bald-relink-reuse",
  "bald-script-early",
  "bald-script-expr",
+ "bald-script-inserts",
  "bald-script-linker-made",
  "bald-script-relro-types",
  "bald-script-sections",
@@ -5882,6 +5884,7 @@ dependencies = [
  "bald-layout-script-types",
  "bald-script-env",
  "bald-script-expr",
+ "bald-script-inserts",
  "bald-script-sections",
  "bald-script-symbol-types",
 ]

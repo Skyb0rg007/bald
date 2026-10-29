@@ -135,6 +135,28 @@ std::cout<<std::regex_match(s,r)<<ss.str()<<std::get<std::string>(v)<<"\\n";}
                           '-Wl,--threads=4', *flags, '-o', 'program'])
             self.assertEqual(self.checked([self.root / 'program']), b'17aaa\n')
 
+    def test_f1340_gnu_insert_dot_places_the_following_section(self):
+        obj = self.obj('insert', '.globl _start\n.text\n_start: ret\n'
+                       '.section .rodata,"a"\n.quad 1,2\n.section .foo,"a"\n.long 1\n'
+                       '.section .bar,"aw"\n.long 2\n')
+        for body, names in [('. = ALIGN(0x1000); __mystart = .; .myins : { *(.foo) } __myend = .;', ['.myins']),
+                            ('.a1 : { *(.foo) } . = ALIGN(0x100); .a2 : { *(.bar) }', ['.a1', '.a2']),
+                            ('. = . + 0x37; .myins : { *(.foo) }', ['.myins'])]:
+            script = self.root / 'insert.ld'
+            script.write_text('SECTIONS { ' + body + ' } INSERT AFTER .rodata;')
+            self.checked(['ld', '-T', script, obj, '-o', 'reference'])
+            expected = Elf(self.root / 'reference')
+            for warm in [False, True, True]:
+                result, image = self.link('bald', [obj], ['-T', script], warm=warm)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                actual = Elf(image)
+                for name in names:
+                    self.assertEqual(actual.sections[name][3], expected.sections[name][3])
+                if '__mystart' in actual.symbols():
+                    self.assertEqual(actual.symbols()['__mystart'][0], actual.sections['.myins'][3])
+                    self.assertEqual(actual.symbols()['__myend'][0], actual.sections['.myins'][3] + 4)
+
+
 
 if __name__ == '__main__':
     Round7.binary = str(Path(sys.argv.pop(1)).resolve())

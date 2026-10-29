@@ -71,8 +71,7 @@ pub fn assign_addresses(
 ) -> Result<AssignedAddresses> {
     if script_plan.is_none()
         && inputs.script.is_some_and(|script| {
-            script.insert().is_some()
-                && (script.has_output_addresses() || !script.regions().is_empty())
+            script.insert().is_some() && bald_script_inserts::needs_reflow(script)
         })
     {
         return insert::assign(
