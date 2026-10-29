@@ -278,12 +278,15 @@ class Architecture(Audit):
             self.checked(['llvm-mc', '-triple=loongarch64', '-filetype=obj', source, '-o', obj])
             for flavor in ['ld', 'ld.lld']:
                 for reference in [False, True]:
-                    # GNU has no local LoongArch BFD backend; LLD is the range oracle.
+                    # LLD range-checks weak zero targets; GNU B16/B21/B26 branch to self (F1374).
                     mode = 'ld.lld' if reference else flavor
                     far = '0x3000000010' if 'CALL36' in instruction else '0x30000010'
                     result, _ = self.link(mode, [obj], ['-static', '--image-base=0x10000', '-Ttext=' + far], reference=reference or REFERENCE_ONLY)
-                    self.assertNotEqual(result.returncode, 0, (instruction, flavor))
-                    self.assertIn(b'range', result.stderr)
+                    if not (reference or REFERENCE_ONLY) and flavor == 'ld' and 'CALL36' not in instruction:
+                        self.assertEqual(result.returncode, 0, result.stderr)
+                    else:
+                        self.assertNotEqual(result.returncode, 0, (instruction, flavor))
+                        self.assertIn(b'range', result.stderr)
                     out, _ = self.linked(mode, [obj], ['-static', '--image-base=0x1000', '-Ttext=0x1000'], reference=reference)
                     image = Elf(out)
                     self.assertEqual(image.symbols()['w'][0], 0)
@@ -300,8 +303,11 @@ class Architecture(Audit):
             for flavor in ['ld', 'ld.lld']:
                 for reference in [False, True]:
                     result, _ = self.link('ld.lld' if reference else flavor, [obj], ['-static', '--image-base=0x1000', '-Ttext=0x1000'], reference=reference or REFERENCE_ONLY)
-                    self.assertNotEqual(result.returncode, 0)
-                    self.assertRegex(result.stderr, b'align')
+                    if not (reference or REFERENCE_ONLY) and flavor == 'ld' and kind != 'CALL36':
+                        self.assertEqual(result.returncode, 0, result.stderr)
+                    else:
+                        self.assertNotEqual(result.returncode, 0)
+                        self.assertRegex(result.stderr, b'align')
 
     def tagged(self, tag, relaxable=False, local=False):
         self.tagged_relaxable = relaxable

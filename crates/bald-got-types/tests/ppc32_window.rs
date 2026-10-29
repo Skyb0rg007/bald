@@ -22,7 +22,7 @@ fn signed_window_remaps_dense_and_sparse_slots_without_splitting_tls() {
         // Only 32760 bytes precede the header: the 8-byte TLS entry would cross it.
         assert_eq!(got.ppc32_base, 32764);
         assert_eq!(got.size, old_size + 12);
-        for (i, key) in keys.into_iter().enumerate() {
+        for (i, key) in keys.iter().copied().enumerate() {
             assert_eq!(got.offset_of(key).unwrap(), i as u64 * 4);
         }
         assert_eq!(got.offset_of(GotEntry::TlsLdIndex).unwrap(), 32776);

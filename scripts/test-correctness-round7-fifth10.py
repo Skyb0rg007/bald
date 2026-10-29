@@ -2,6 +2,7 @@
 """Round seven F1374--F1383 reference and runtime regressions."""
 from pathlib import Path
 import struct
+import os
 import sys
 import unittest
 from correctness_completion_support import Audit
@@ -35,7 +36,7 @@ class Round7(Audit):
         self.assertEqual(min(p[3] for p in image.segments if p[0] == 1), 0x120000000)
 
     def test_f1376_relaxation_retains_gnu_text_groups(self):
-        cases = [('riscv64-linux-gnu', '.option rvc\n', 'tail bar', 3000, 'li a7,93\necall'),
+        cases = [('riscv64-linux-gnu', '.option rvc\n', 'tail bar', 3000, 'li a0,42\nli a7,93\necall'),
                  ('loongarch64-linux-gnu', '', 'la.local $a0,bar', 3000000, 'ret')]
         for target, prefix, call, gap, tail in cases:
             obj = self.obj('order', prefix + '.text\n.globl _start\n_start:\n' + call + '\n.space ' + str(gap) + '\n.section .text.unlikely,"ax",@progbits\n.globl bar\nbar:\n' + tail + '\n', target)
@@ -43,16 +44,21 @@ class Round7(Audit):
                 image = self.linked('bald', [obj], flags)
                 names = image.symbols()
                 self.assertLess(names['bar'][0], names['_start'][0])
+                if target.startswith('riscv') and os.environ.get('BALD_QEMU_RISCV'):
+                    result = self.tool([os.environ['BALD_QEMU_RISCV'], self.root / 'out'])
+                    self.assertEqual(result.returncode, 42, result.stderr)
             self.linked('ld.lld', [obj])
 
     def test_f1377_ppc32_got_uses_signed_window(self):
         count = 12000
-        obj = self.obj('got', '.globl _start\n_start:\n' + ''.join(f'lwz 3,v{i}@got(30)\n' for i in range(count)) + 'blr\n.data\n.long _GLOBAL_OFFSET_TABLE_\n' + ''.join(f'.globl v{i}\nv{i}: .long {i}\n' for i in range(count)), 'powerpc-linux-gnu')
+        obj = self.obj('got', '.globl _start\n_start:\nbl _GLOBAL_OFFSET_TABLE_-4\nmflr 30\n' + ''.join(f'lwz 3,v{i}@got(30)\n' for i in range(count)) + 'lwz 3,0(3)\nli 0,1\nsc\n.data\n.long _GLOBAL_OFFSET_TABLE_\n' + ''.join(f'.globl v{i}\nv{i}: .long {i}\n' for i in range(count)), 'powerpc-linux-gnu')
         for flags in [[], ['-pie'], ['-shared']]:
             image = self.linked('bald', [obj], flags)
             got = image.sections['.got']; base = image.symbols()['_GLOBAL_OFFSET_TABLE_'][0]
             self.assertEqual(base - got[3], 0x8000)
-            words = struct.unpack('>' + 'I' * count, image.section_bytes(image.sections['.text'])[:count * 4])
+            self.assertTrue(got[2] & 4)
+            self.assertEqual(image.bytes_at(base - 4, 4), bytes.fromhex('4e800021'))
+            words = struct.unpack('>' + 'I' * count, image.bytes_at(image.symbols()['_start'][0] + 8, count * 4))
             targets = set()
             symbols = image.symbols()
             for index, word in enumerate(words):
@@ -64,6 +70,9 @@ class Round7(Audit):
             self.assertEqual(len(targets), count)
             self.assertTrue(any(address < base for address in targets))
             self.assertTrue(any(address > base for address in targets))
+            if not flags and os.environ.get('BALD_QEMU_PPC'):
+                result = self.tool([os.environ['BALD_QEMU_PPC'], self.root / 'out'])
+                self.assertEqual(result.returncode, (count - 1) & 255, result.stderr)
 
     def test_f1378_arm_untyped_script_symbols_preserve_state_and_data(self):
         for branch in ['bl rom_entry', 'b.w rom_entry', 'beq.w rom_entry']:
@@ -88,6 +97,13 @@ class Round7(Audit):
         for flavor in ['bald', 'ld.lld']:
             actual = self.linked(flavor, [obj], flags)
             self.assertEqual(actual.section_bytes(actual.sections['.text']), expected.section_bytes(expected.sections['.text']))
+        if os.environ.get('BALD_QEMU_ARM'):
+            obj = self.obj('runtime-thumb', '.syntax unified\n.arch armv7-a\n.thumb\n.globl _start\n.thumb_func\n_start: movs r0,#0\nbl rom_entry\nmovs r7,#1\nsvc #0\n.section .rom,"ax",%progbits\n.thumb\nadds r0,#42\nbx lr\n', 'thumbv7a-linux-gnueabihf')
+            script = self.root / 'runtime.ld'; script.write_text('ENTRY(_start) SECTIONS { .text 0x10000 : { *(.text) } .rom 0x20000 : { *(.rom) } rom_entry = ADDR(.rom); }')
+            for flavor in ['bald', 'ld.lld']:
+                self.linked(flavor, [obj], ['-T', script])
+                result = self.tool([os.environ['BALD_QEMU_ARM'], self.root / 'out'])
+                self.assertEqual(result.returncode, 42, result.stderr)
         obj = self.obj('literal', '.syntax unified\n.arch armv7-a\n.thumb\n.globl _start\n.thumb_func\n_start:\nldrb.w r0,flagbyte\nbx lr\n.byte 1,2,3,4\n', 'thumbv7a-linux-gnueabihf')
         flags = ['-Ttext=0x10000', '--defsym=flagbyte=0x10009']
         expected = self.linked('ld.lld', [obj], flags, True)
@@ -121,6 +137,14 @@ class Round7(Audit):
                 path = self.executable([main, lib, own], reference)
                 self.assertNotIn('status', {k:v for k,v in Elf(path).symbols(True).items() if v[4]})
                 self.assertEqual(self.checked([path]), (b'0 7\n' if flags else b'5 7\n'))
+        main = self.compile('main', '#include <stdio.h>\nint status(void); int lib_call(void); int main(){printf("%d %d\\n",status(),lib_call());}')
+        for attribute in ['', '__attribute__((weak)) ']:
+            own = self.compile('own', attribute + 'int status(void){return 5;}')
+            lib = self.library('object', versioned=True)
+            for reference in [True, False]:
+                path = self.executable([main, lib, own], reference)
+                self.assertNotIn('status', {k:v for k,v in Elf(path).symbols(True).items() if v[4]})
+                self.assertEqual(self.checked([path]), b'5 7\n')
 
     def test_f1380_late_common_dso_only_function_reference(self):
         main = self.compile('main', '#include <stdio.h>\nint lib_call(void); int main(){printf("%d\\n",lib_call());}')
@@ -132,6 +156,12 @@ class Round7(Audit):
                     path = self.executable(objects, reference)
                     self.assertEqual(self.checked([path]), b'7\n')
                     self.assertNotIn('status', {k:v for k,v in Elf(path).symbols(True).items() if v[4]})
+        # A regular reference retains GNU's export for an unversioned provider.
+        main = self.compile('ref', 'extern int status; int lib_call(void); void *volatile keep=(void*)lib_call; int main(){return status;}')
+        lib = self.library()
+        for reference in [True, False]:
+            path = self.executable([main, lib, own], reference)
+            self.assertNotEqual(Elf(path).symbols(True)['status'][4], 0)
 
     def test_f1381_strong_untyped_dso_displaces_common(self):
         obj = self.obj('data', '.data\n.globl x\nx: .quad 7\n.section .note.GNU-stack,"",@progbits\n')
@@ -156,6 +186,12 @@ class Round7(Audit):
                 path = self.executable([main, own, lib], reference)
                 self.assertEqual(self.checked([path]), b'5 5\n', (kind, reference))
                 self.assertNotEqual(Elf(path).symbols(True)['status'][4], 0)
+        lib = self.library('ifunc')
+        for source in ['__attribute__((weak)) int status(void){return 5;}', None]:
+            own = self.compile('own', source) if source else self.obj('notype', '.globl status\nstatus: mov $5,%eax; ret\n.section .note.GNU-stack,"",@progbits\n')
+            for reference in [True, False]:
+                path = self.executable([main, own, lib], reference)
+                self.assertEqual(self.checked([path]), b'5 5\n')
 
     def test_f1383_implicit_search_dirs_expand_sysroot(self):
         root = self.root / 'sysroot'; (root / 'opt/lib').mkdir(parents=True)
