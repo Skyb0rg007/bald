@@ -329,7 +329,7 @@ fn dedup_linkonce<'link>(
     // order owns the name, exactly as with a group signature. A key's owner
     // is a linkonce section (true) or a group (false).
     let mut seen: FxHashSet<&'link [u8]> = FxHashSet::default();
-    let mut owners: FxHashMap<(u64, u32), Vec<(usize, SectionId, bool)>> = FxHashMap::default();
+    let mut owners = LinkonceOwners::default();
     let mut symbol_sets = SymbolSets::default();
     let read_order = bald_resolve_load_order::group_files(files);
     if let Some(order) = &read_order {
@@ -397,8 +397,11 @@ fn dedup_linkonce<'link>(
 
 /// GNU compares names, binding, type and visibility, excluding section symbols.
 /// Build each candidate once, only when both constructions actually collide.
+type LinkonceOwners = FxHashMap<(u64, u32), Vec<(usize, SectionId, bool)>>;
+type SectionSymbols<'a> = FxHashMap<(usize, SectionId), Vec<(&'a [u8], u8, u8)>>;
+
 #[derive(Default)]
-struct SymbolSets<'a>(FxHashMap<(usize, SectionId), Vec<(&'a [u8], u8, u8)>>);
+struct SymbolSets<'a>(SectionSymbols<'a>);
 impl<'a> SymbolSets<'a> {
     fn matches(
         &mut self,
