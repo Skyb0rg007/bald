@@ -5037,6 +5037,7 @@ dependencies = [
  "bald-layout-script-types",
  "bald-output-section-bits",
  "bald-script-expr",
+ "bald-script-parse",
  "bald-script-sections",
  "rustc-hash",
 ]

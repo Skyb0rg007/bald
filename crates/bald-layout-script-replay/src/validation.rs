@@ -30,21 +30,23 @@ pub fn validate(
             )));
         }
     }
-    let mut ordered = vec![false; outsecs.len()];
+    // Order and replay ownership are independent facts of the same output ID.
+    // One indexed byte records both without hashing each plan on every pass.
+    let mut seen = vec![0u8; outsecs.len()];
     for output in inputs.layout.order {
         let section = output.index();
-        let slot = ordered.get_mut(section).ok_or_else(|| {
+        let slot = seen.get_mut(section).ok_or_else(|| {
             bald_error::internal(format!(
                 "internal error: script order names missing output section {section}"
             ))
         })?;
-        if std::mem::replace(slot, true) {
+        if *slot & 1 != 0 {
             return Err(bald_error::internal(format!(
                 "internal error: output section {section} occurs twice in script order"
             )));
         }
+        *slot |= 1;
     }
-    let mut planned = rustc_hash::FxHashSet::default();
     for plan in inputs.plans {
         let output = plan.out_sec.index();
         if output >= outsecs.len() {
@@ -52,11 +54,12 @@ pub fn validate(
                 "internal error: script plan names missing output section {output}"
             )));
         }
-        if !planned.insert(plan.out_sec) {
+        if seen[output] & 2 != 0 {
             return Err(bald_error::internal(format!(
                 "internal error: output section {output} has multiple script replay plans"
             )));
         }
+        seen[output] |= 2;
         for item in &plan.items {
             let bald_layout_script_types::ScriptItem::Input { section, .. } = item else {
                 continue;
