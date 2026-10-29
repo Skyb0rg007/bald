@@ -2,8 +2,10 @@
 //! settle archive names before the drain, the references that queue
 //! lookups, and the definitions that follow an archive's provider.
 
+pub mod activation;
 pub mod shadows;
 
+use bald_resolve_extract_shadows::common_names::Names;
 use bald_resolve_lazy_providers::MemberIndex;
 use rayon::prelude::*;
 use rustc_hash::FxHashMap;
@@ -97,7 +99,7 @@ pub fn collect_eager_seeds<'link, 'table, T, R>(
     rename: &R,
     has_wrap: bool,
     want_why: bool,
-    demand: Option<&DemandScan>,
+    (demand, commons): (Option<&DemandScan>, &Names),
 ) -> Vec<FileSeed<'link, 'table>>
 where
     T: ExtractionInput<'link>,
@@ -169,7 +171,15 @@ where
                 ExtractionView::Dso(dso) => {
                     seed.dso = true;
                     seed.as_needed = dso.as_needed;
-                    collect_dso_definitions(name_hash_keys, dso, file_index, lazy, lld, &mut seed);
+                    collect_dso_definitions(
+                        name_hash_keys,
+                        dso,
+                        file_index,
+                        lazy,
+                        lld,
+                        commons,
+                        &mut seed,
+                    );
                     // GNU ld extracts archive members for what a shared
                     // library needs defined, as for an object's references.
                     // A versioned need never extracts a plain definition.
@@ -308,15 +318,12 @@ fn settle_late_commons<'link, 'table, T: ExtractionInput<'link>>(
     }
     drop_overridden_upgrades(files, seeds, &mut late);
     for (file, _, target, name, upgrade) in late {
+        // The COMMON settles plain references even when a later strong member upgrades it.
+        seeds[file].shadows.push(target);
         if let Some((_, member)) = upgrade {
             // The archive's first member to define the name strongly.
             let member = lazy.pick_strong(target, member);
             upgrade_common(lazy, target, member, name, want_why, &mut seeds[file]);
-        } else {
-            // A member GNU ld's next pass over the common's group extracts
-            // finds the name defined: the drain takes the common as a
-            // definition in the group (`Chosen::group_shadow`).
-            seeds[file].shadows.push(target);
         }
     }
 }
@@ -722,9 +729,19 @@ fn collect_dso_definitions<'link, 'table>(
     file_index: usize,
     lazy: &'table LazyTable,
     lld: bool,
+    commons: &Names,
     seed: &mut FileSeed<'link, 'table>,
 ) {
-    let mut record = |target: EntryRef<'table>, displaces_common: bool| {
+    let mut record = |target: EntryRef<'table>, name: &[u8]| {
+        if !lld
+            && commons.contains(target.key())
+            && dso
+                .defs
+                .get(name)
+                .is_some_and(|symbol| dso.displaces_common(symbol))
+        {
+            seed.strong_shadows.push(target);
+        }
         // A later DSO does not suppress an earlier archive's provider, only
         // the references that follow it. GNU ld drops an --as-needed
         // library's definitions until something before it needs one, so
@@ -733,21 +750,15 @@ fn collect_dso_definitions<'link, 'table>(
         // ld's scan reaches it first. A library call LTO code generation
         // adds is read after every input and binds to either, as in lld.
         if (!dso.as_needed || lld) && file_index < target.as_match(lazy).member.index() {
+            // Ordinary DSO references are settled by any shared definition.
+            // COMMON upgrades use the visibility/activation-aware sidecar.
             seed.definitions.push(DefinitionSeed::shared(
                 lazy,
                 target,
-                if lld || displaces_common {
-                    REAL_DEF
-                } else {
-                    WEAK_DEF
-                },
+                if lld { REAL_DEF } else { WEAK_DEF },
             ));
         } else if !dso.as_needed || lld {
-            if !lld && displaces_common {
-                seed.strong_shadows.push(target);
-            } else {
-                seed.shadows.push(target);
-            }
+            seed.shadows.push(target);
         } else {
             seed.codegen_shadows.push(target);
         }
@@ -763,16 +774,16 @@ fn collect_dso_definitions<'link, 'table>(
             .with_min_len(1024)
             .filter_map(|name| {
                 lazy.entry_by_name(name_hash_keys, name)
-                    .map(|entry| (entry, lld || dso.displaces_common(dso.defs[name])))
+                    .map(|target| (target, *name))
             })
             .collect();
-        for (target, displaces) in targets {
-            record(target, displaces);
+        for (target, name) in targets {
+            record(target, name);
         }
     } else {
         for name in dso.defs.keys() {
             if let Some(target) = lazy.entry_by_name(name_hash_keys, name) {
-                record(target, lld || dso.displaces_common(dso.defs[name]));
+                record(target, name);
             }
         }
     }

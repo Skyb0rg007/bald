@@ -7,6 +7,7 @@ import sys
 import unittest
 from correctness_completion_support import Audit, elf, elf_object, elf_symbols
 from correctness_elf_support import Elf
+from correctness_f1145 import source as unwind_source
 
 
 class Layout(Audit):
@@ -38,17 +39,25 @@ class Layout(Audit):
                     self.assertEqual(Elf(candidate).symbols(True)['vfn'][5], Elf(ref).symbols(True)['vfn'][5])
 
     def test_f1215_gnu_bss_end_padding_and_explicit_script_control(self):
-        for count in [1, 5, 8, 9]:
+        for count in [0, 1, 5, 8, 9]:
             obj = self.obj('bss', f'.globl _start\n_start: ret\n.data\n.byte 1\n.quad _end\n.bss\n.skip {count}\n')
             for flavor in ['bald', 'ld.lld']:
                 images = [Elf(self.linked(flavor, [obj], reference=ref, output=f'x{ref}')) for ref in [True, False]]
-                self.assertEqual(images[0].sections['.bss'][5], images[1].sections['.bss'][5])
+                self.assertEqual(images[0].sections.get('.bss', [0] * 6)[5], images[1].sections.get('.bss', [0] * 6)[5])
                 if flavor == 'bald':
                     self.assertEqual(images[0].symbols()['_end'][0], images[1].symbols()['_end'][0])
+                    self.assertEqual(images[0].symbols()['_end'][4], images[1].symbols()['_end'][4])
                     self.assertEqual(images[1].symbols()['_end'][0] % 8, 0)
             flags = self.script('SECTIONS { .text 0x10000 : { *(.text) } .data : { *(.data) } .bss : { *(.bss) } _end = .; }')
             explicit = Elf(self.linked('bald', [obj], flags))
-            self.assertEqual(explicit.sections['.bss'][5], count)
+            self.assertEqual(explicit.sections.get('.bss', [0] * 6)[5], count)
+
+        alias = self.obj('alias-end', '.globl _start\n_start:ret\n.data\n.byte 1\n.quad _end\n')
+        for reference in [True, False]:
+            parsed = Elf(self.linked('bald', [alias], ['--defsym=end=_start'], reference))
+            symbols = parsed.symbols()
+            self.assertEqual(symbols['end'][0], symbols['_start'][0])
+            self.assertEqual(symbols['end'][4], symbols['_start'][4])
 
     def test_f1216_lld_first_input_osabi_and_explicit_emulation(self):
         original = self.obj('abi', '.globl _start\n_start: ret\n')
@@ -68,6 +77,18 @@ class Layout(Audit):
             for reference in [True, False]:
                 image = self.linked('ld.lld', [path], ['-m', 'elf_x86_64'], reference)
                 self.assertEqual(image.read_bytes()[7], 0)
+
+        # DSO-only and mixed input order use the same first nonzero ELF ABI.
+        shared = self.linked('ld.lld', [original], ['-shared'], reference=True, output='provider.so')
+        data = bytearray(shared.read_bytes())
+        data[7] = 9
+        shared.write_bytes(data)
+        other = self.root / 'abi12.o'
+        for objects, expected in [([shared], 9), ([shared, original], 9),
+                                  ([other, shared], 12), ([shared, other], 9)]:
+            for reference in [True, False]:
+                image = self.linked('ld.lld', objects, ['-shared'], reference, output='mixed.so')
+                self.assertEqual(image.read_bytes()[7], expected)
 
     def test_f1217_bare_arm_and_aarch64_layout(self):
         for target, machine, emulation, text, page in [
@@ -105,6 +126,23 @@ class Layout(Audit):
             self.checked([alias, '--no-fork', '--threads=1', *(['--be8'] if target.startswith('armeb') else []), obj, '-o', output])
             self.assertEqual(Elf(output).sections['.text'][3], text)
 
+            insert = self.script('SECTIONS { .extra : { BYTE(0) } } INSERT AFTER .text;')
+            extra_flags = ['-m', emulation, *(['--be8'] if target.startswith('armeb') else [])]
+            self.checked(['aarch64-linux-gnu-ld', *extra_flags, *insert, obj, '-o', reference])
+            inserted = Elf(self.linked('bald', [obj], [*extra_flags, *insert]))
+            expected = Elf(reference)
+            self.assertEqual(inserted.entry, expected.entry)
+            self.assertEqual(inserted.sections['.text'][3], text)
+
+            for mode in ['-shared', '-pie']:
+                self.checked(['aarch64-linux-gnu-ld', *extra_flags, mode, obj, '-o', reference])
+                dynamic = Elf(self.linked('bald', [obj], [*extra_flags, mode]))
+                actual_load = next(p for p in dynamic.segments if p[0] == 1)
+                expected_load = next(p for p in Elf(reference).segments if p[0] == 1)
+                self.assertEqual(actual_load[2:4], expected_load[2:4], (target, mode))
+                self.assertEqual(actual_load[2:4], (0, 0))
+                self.assertEqual(actual_load[7], page)
+
     def test_f1223_gnu_partial_unwind_alignment_keeps_later_fdes(self):
         first = self.root / 'first.cc'
         first.write_text('template<int N> struct T{__attribute__((noinline)) static int f(){return N;}};\n'
@@ -126,6 +164,17 @@ class Layout(Audit):
             executable = self.root / 'exception'
             self.checked(['g++', '-no-pie', main, partial, '-o', executable])
             self.checked([executable])
+
+        # An explicitly terminated input may be fully aligned already. Its
+        # terminator belongs inside the preceding record before concatenation.
+        text = unwind_source(personality=False).replace('.balign 4\n.Lfde_end:', '.balign 8\n.Lfde_end:\n.long 0\n.long 0')
+        terminated = self.obj('terminated', text)
+        later = self.obj('later', '.globl later\nlater:\n.cfi_startproc\nret\n.cfi_endproc\n')
+        for reference in [True, False]:
+            partial = self.linked('bald', [terminated, later], ['-r'], reference)
+            records = self.checked(['readelf', '-wf', partial])
+            self.assertGreaterEqual(records.count(b' FDE '), 2)
+            self.assertNotIn(b'ZERO terminator', records)
 
     def test_f1224_partial_gc_init_and_fini_defined_roots(self):
         obj = self.obj('gc', '.globl foo,bar\n.section .text.foo,"ax"\nfoo: ret\n.section .text.bar,"ax"\nbar: ret\n')
@@ -184,6 +233,22 @@ class Layout(Audit):
                 self.assertNotIn('local_extra', symbols)
                 self.checked(['ld', '-r', image, '-o', self.root / 'again.o'])
 
+        for binding in ['.local', '.globl']:
+            grouped = self.obj('grouped', '.globl root\nroot:ret\n.section .groupdata,"aG",@progbits,signature,comdat\n' + binding + ' signature\nsignature:.quad 42\n')
+            for flavor in ['bald']:
+                for reference in [True, False]:
+                    image = self.linked(flavor, [grouped], ['-r', '--retain-symbols-file=' + str(names)], reference)
+                    parsed = Elf(image)
+                    self.assertIn('signature', parsed.symbols())
+                    self.assertTrue(all(h[7] != 0 for h in parsed.headers if h[1] == 17))
+                    self.checked(['ld', '-r', image, '-o', self.root / 'group-again.o'])
+
+            image = self.linked('ld.lld', [grouped], ['-r', '--retain-symbols-file=' + str(names)])
+            # LLD23 strips this signature and writes sh_info=0. Preserve the
+            # required group identity in Bald, as GNU does, for downstream COMDAT.
+            self.assertIn('signature', Elf(image).symbols())
+            self.checked(['ld', '-r', image, '-o', self.root / 'lld-group-again.o'])
+
     def test_f1235_lld_partial_ignores_memory_regions(self):
         obj = self.obj('mem', '.globl _start\n_start: ret\n.data\n.quad 1\n')
         flags = self.script('MEMORY { rom (rx) : ORIGIN = 0x8000, LENGTH = 1 ram (rw) : ORIGIN = 0x20000000, LENGTH = 1 } '
@@ -231,7 +296,7 @@ class Layout(Audit):
 
     def test_f1237_gnu_nonalloc_discarded_local_is_diagnosed(self):
         first = self.obj('first', '.section .text.foo,"axG",@progbits,foo,comdat\n.globl foo\nfoo: ret\n')
-        for holder in ['.mymeta', '.debug_info', '.stab', '.gcc_except_table']:
+        for holder in ['.mymeta', '.debug_info', '.stab', '.gcc_except_table', '.line', '.gdb_index', '.gnu.linkonce.wi.test', '.gnu.debuglto_.debug_info']:
             second = self.obj('second', '.section .text.foo,"axG",@progbits,foo,comdat\n.globl foo\nfoo: ret\nlocal: nop\n.section ' + holder + ',""\n.quad local\n')
             for partial in [[], ['-r']]:
                 for reference in [True, False]:

@@ -1,0 +1,264 @@
+//! Definitions binding archive references after their input is read.
+use bald_resolve_extract_queue::QueueEntry;
+use bald_resolve_scan_order::ScanOrder;
+use rustc_hash::{FxHashMap, FxHashSet};
+pub mod common_names;
+pub mod commons;
+use bald_resolve_lazy_providers::MemberIndex;
+use bald_resolve_lazy_table::{EntryRef, LazyTable};
+#[derive(Clone)]
+pub struct ConditionalProvider {
+    libraries: Vec<usize>,
+    unique_member: Option<MemberIndex>,
+}
+use std::ops::Range;
+/// Where a shared library or an object defines a name after an archive that
+/// provides it. GNU ld scans an archive only at its position, and lld lets
+/// the later definition replace the lazy one: either way a reference read
+/// after the input binds to it rather than extracting the earlier member.
+/// One read before still extracts the member it picked if GNU ld's scan
+/// reaches that first; otherwise GNU ld binds it to the definition, and so
+/// does bald. Keyed by table entry, valued by the first such input's index.
+#[derive(Clone, Default)]
+pub struct DsoShadows {
+    pub first: FxHashMap<usize, usize>,
+    after_group: FxHashMap<usize, usize>,
+    active_inputs: Vec<usize>,
+    /// The same for objects alone: a hidden reference binds to no shared
+    /// library's definition.
+    pub regular: FxHashMap<usize, usize>,
+    /// The LTO plugin's objects. They sit where the first IR file did, but
+    /// a reference codegen added (a library call) is read after every
+    /// input, as GNU ld's rescan and lld read it.
+    pub lto_objects: Range<usize>,
+    /// Entries the IR referenced itself; those keep the objects' position.
+    pub lto_references: FxHashSet<usize>,
+    /// Entries an --as-needed shared library defines after their first
+    /// archive provider, which only a reference codegen added binds to.
+    /// Filled only when there are LTO objects.
+    pub codegen: FxHashSet<usize>,
+    /// The same entries, valued by each such library in input order: a
+    /// reference read before one binds to the first, and so needs it, where
+    /// GNU ld's scan reaches it before the member the reference picked.
+    pub needed: FxHashMap<usize, ConditionalProvider>,
+}
+
+impl DsoShadows {
+    pub fn activate(&mut self, input: usize, entries: impl Iterator<Item = usize>) {
+        for key in entries {
+            self.first
+                .entry(key)
+                .and_modify(|old| *old = (*old).min(input))
+                .or_insert(input);
+        }
+    }
+
+    pub fn activate_after_group(&mut self, boundary: usize, entries: impl Iterator<Item = usize>) {
+        for key in entries {
+            self.after_group
+                .entry(key)
+                .and_modify(|old| *old = (*old).min(boundary))
+                .or_insert(boundary);
+        }
+    }
+    pub fn record_active(&mut self, input: usize) {
+        if !self.active_inputs.contains(&input) {
+            self.active_inputs.push(input);
+        }
+    }
+    pub fn is_active(&self, input: usize) -> bool {
+        self.active_inputs.contains(&input)
+    }
+    /// Preserve replay for compacted duplicate or version-alias providers.
+    pub fn conditional(
+        &mut self,
+        lazy: &LazyTable,
+        entry: EntryRef<'_>,
+        library: usize,
+        unaliased: bool,
+    ) {
+        let unique = unaliased && !entry.dup() && !entry.multi();
+        let provider = self
+            .needed
+            .entry(entry.key())
+            .or_insert_with(|| ConditionalProvider {
+                libraries: Vec::new(),
+                unique_member: unique.then(|| entry.as_match(lazy).member),
+            });
+        if !unique {
+            provider.unique_member = None;
+        }
+        provider.libraries.push(library);
+    }
+    pub fn selected_conditional_provider(&self, selected: &[bool]) -> bool {
+        self.needed
+            .values()
+            .any(|provider| match provider.unique_member {
+                None => true,
+                Some(member) => {
+                    selected[member.index()]
+                        && provider
+                            .libraries
+                            .iter()
+                            .any(|&library| library < member.index())
+                }
+            })
+    }
+    pub fn shared_before_member(&self, key: usize, member: usize) -> bool {
+        self.first
+            .get(&key)
+            .is_some_and(|&input| input < member && self.is_active(input))
+            || self.after_group.get(&key).is_some_and(|&end| end < member)
+    }
+    pub fn regular_definition(&mut self, key: usize, position: usize) {
+        self.first
+            .entry(key)
+            .and_modify(|at| *at = (*at).min(position))
+            .or_insert(position);
+        self.regular
+            .entry(key)
+            .and_modify(|at| *at = (*at).min(position))
+            .or_insert(position);
+    }
+    /// No input defines a name after its first provider.
+    #[inline]
+    pub fn is_empty(&self) -> bool {
+        self.first.is_empty() && self.needed.is_empty() && self.after_group.is_empty()
+    }
+
+    /// Whether a plain reference from input `file` binds to a later input.
+    #[inline]
+    pub fn hides(&self, entry: &QueueEntry<'_>, file: usize, order: &ScanOrder) -> bool {
+        if entry.local {
+            return self.hides_regular(entry, file, order);
+        }
+        // `codegen` holds only `needed`'s entries.
+        if (self.first.is_empty() && self.needed.is_empty() && self.after_group.is_empty())
+            || entry.upgrade_common
+        {
+            return false;
+        }
+        let key = entry.entry.key();
+        if self
+            .after_group
+            .get(&key)
+            .is_some_and(|&boundary| file > boundary || entry.target() > boundary)
+        {
+            return true;
+        }
+        let added_by_codegen =
+            || self.lto_objects.contains(&file) && !self.lto_references.contains(&key);
+        let hidden = match self.first.get(&key) {
+            Some(&library) => read_first(order, library, entry, file) || added_by_codegen(),
+            None => self.codegen.contains(&key) && added_by_codegen(),
+        };
+        // GNU ld reads the first such library after the reference with the
+        // name still undefined, so keeps it and its definition.
+        hidden
+            || self.needed.get(&key).is_some_and(|libraries| {
+                libraries
+                    .libraries
+                    .iter()
+                    .find(|&&library| conditional_first(order, library, entry, file))
+                    .is_some_and(|&library| read_first(order, library, entry, file))
+            })
+    }
+
+    /// Conditional providers need an activation decision for DSO references;
+    /// a shared reference alone may not keep a provider named in DT_NEEDED.
+    pub fn has_conditional(&self) -> bool {
+        !self.needed.is_empty()
+    }
+
+    pub fn conditional_for(
+        &self,
+        entry: &QueueEntry<'_>,
+        file: usize,
+        order: &ScanOrder,
+    ) -> Vec<usize> {
+        if entry.local
+            || entry.upgrade_common
+            || self
+                .first
+                .get(&entry.entry.key())
+                .is_some_and(|&definer| read_first(order, definer, entry, file))
+        {
+            return Vec::new();
+        }
+        self.needed
+            .get(&entry.entry.key())
+            .into_iter()
+            .flat_map(|provider| &provider.libraries)
+            .copied()
+            .filter(|&definer| definer > file && read_first(order, definer, entry, file))
+            .collect()
+    }
+
+    /// Whether an --as-needed library defines entry `key` after an archive
+    /// provider (see [`Self::needed_by_object`]).
+    #[inline]
+    pub fn as_needed_definer(&self, key: usize) -> bool {
+        self.needed.contains_key(&key)
+    }
+
+    /// Whether object `file`'s plain reference makes an --as-needed library
+    /// defining its name needed before GNU ld's scan reaches the member it
+    /// would extract: a command-line root for the name then finds it
+    /// defined, as the object does.
+    pub fn needed_by_object(&self, entry: &QueueEntry<'_>, file: usize, order: &ScanOrder) -> bool {
+        !entry.local
+            && !entry.upgrade_common
+            && (self.needed.get(&entry.entry.key())).is_some_and(|libraries| {
+                (libraries
+                    .libraries
+                    .iter()
+                    .find(|&&library| conditional_first(order, library, entry, file)))
+                .is_some_and(|&library| read_first(order, library, entry, file))
+            })
+    }
+
+    /// The inputs inside a group that define a name after its first
+    /// provider, by entry key, and whether each is an object (a hidden
+    /// reference binds to no shared library's definition): a member of an
+    /// archive before such an input in its group, extracted on a later pass
+    /// over the group, finds the name defined.
+    pub fn grouped(&self, order: &ScanOrder) -> impl Iterator<Item = (usize, usize, bool)> {
+        let any = self.first.iter().map(|(&key, &input)| (key, input, false));
+        let regular = self.regular.iter().map(|(&key, &input)| (key, input, true));
+        any.chain(regular)
+            .filter(|&(_, input, _)| order.grouped(input))
+    }
+
+    /// Whether a non-default-visibility reference from input `file` binds to
+    /// a later object.
+    fn hides_regular(&self, entry: &QueueEntry<'_>, file: usize, order: &ScanOrder) -> bool {
+        self.regular
+            .get(&entry.entry.key())
+            .is_some_and(|&object| read_first(order, object, entry, file))
+    }
+}
+
+/// Whether GNU ld reads the input at `definer`, the first after the name's
+/// first provider to define it, before the member a reference from input
+/// `file` extracts: it is read already, or comes first in the scan from
+/// `file`, or the scan never reaches the member (where lld takes it).
+#[inline]
+fn read_first(order: &ScanOrder, definer: usize, entry: &QueueEntry<'_>, file: usize) -> bool {
+    let member = entry.target();
+    definer < file
+        || order.backward(member, file)
+        || order.key(definer, file) < order.key(member, file)
+}
+
+// A DSO preceding its referrer inside a group is next read on the rescan.
+// It binds before a later group's/archive's provider, not before a member
+// reached during the current pass of its own group.
+fn conditional_first(
+    order: &ScanOrder,
+    library: usize,
+    entry: &QueueEntry<'_>,
+    file: usize,
+) -> bool {
+    library > file
+        || order.grouped(library) && order.key(library, file) < order.key(entry.target(), file)
+}

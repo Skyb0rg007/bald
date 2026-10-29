@@ -358,7 +358,7 @@ pub struct GsymMeta {
 impl GsymMeta {
     /// The name spells a default version, `foo@@V`.
     pub const DEFAULT_VERSION: u32 = 1;
-    /// A hidden, internal or protected undefined reference.
+    /// A hidden, internal or protected global declaration or definition.
     pub const LOCAL_REFERENCE: u32 = 2;
     /// Group selection, rather than weak precedence, chooses this definition.
     pub const GROUPED_DEFINITION: u32 = 4;

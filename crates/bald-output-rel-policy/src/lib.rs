@@ -66,19 +66,19 @@ pub fn retained_globals(
     resolution: &bald_resolve_types::Resolution<'_>,
     bin: &Bin<'_>,
     deletions: &Deletions,
-    names: Option<&[Vec<u8>]>,
+    names: Option<&rustc_hash::FxHashSet<&[u8]>>,
+    groups: &[Vec<bald_input_types::SectionId>],
 ) -> Result<Vec<bool>> {
     let Some(names) = names else {
         return Ok(Vec::new());
     };
-    let names: rustc_hash::FxHashSet<&[u8]> = names.iter().map(Vec::as_slice).collect();
     let mut keep = bald_output_rel_metadata::needed_globals(files, resolution, bin, deletions)?;
     for (index, global) in resolution.globals.iter().enumerate() {
         keep[index] |= names.contains(global.name);
     }
     for (file, object) in files.iter().enumerate() {
-        for section in object.sections.iter().filter(|s| s.sh_type == 17) {
-            let symbol = section.sh_info as usize;
+        for group in &groups[file] {
+            let symbol = object.sections[group.index()].sh_info as usize;
             if let Some(global) = symbol
                 .checked_sub(object.first_global)
                 .and_then(|i| resolution.file_globals[file].get(i))

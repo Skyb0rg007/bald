@@ -102,7 +102,11 @@ pub fn check(
         let versioned = |separator: &[u8]| {
             version.is_some_and(|version| has(&[name, separator, version.as_ref()].concat()))
         };
-        if strict && !(assigned && has(name)) && !versioned(b"@") && !versioned(b"@@") {
+        if strict
+            && !(assigned && (if script.lld { has(name) } else { plain(name) }))
+            && !versioned(b"@")
+            && !versioned(b"@@")
+        {
             return Err(missing(name));
         }
     }

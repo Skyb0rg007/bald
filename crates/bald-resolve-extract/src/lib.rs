@@ -15,6 +15,7 @@ pub struct Selection {
 /// The names extraction starts from besides the inputs' own references.
 #[derive(Clone, Copy, Default)]
 pub struct Roots<'a> {
+    pub excluded_libraries: &'a [String],
     pub expressions: Option<&'a bald_resolve_extract_types::expressions::Plan>,
     pub undefined: &'a [bald_script_name::Name],
     pub definitions: &'a [(Vec<u8>, usize, bool)],

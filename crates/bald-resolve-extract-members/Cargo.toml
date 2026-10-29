@@ -8,6 +8,8 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-input-materialize = { path = "../bald-input-materialize" }
+bald-resolve-extract-shadows = { path = "../bald-resolve-extract-shadows" }
 anyhow.workspace = true
 bald-error = { path = "../bald-error" }
 bald-resolve-extract-chosen = { path = "../bald-resolve-extract-chosen" }

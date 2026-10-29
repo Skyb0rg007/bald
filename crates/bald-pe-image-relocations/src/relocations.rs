@@ -321,6 +321,12 @@ fn apply_section(
             && !debug_target
             && bald_pe_gnu_reach::checked(opts.machine, reloc.rtype, target_absolute)
         {
+            if !target_absolute
+                && opts.machine == bald_coff_types::IMAGE_FILE_MACHINE_AMD64
+                && bald_pe_gnu_reach::apply_relative(file, reloc, (target_rva, site_rva))
+            {
+                continue;
+            }
             bald_pe_gnu_reach::check(
                 file,
                 object,

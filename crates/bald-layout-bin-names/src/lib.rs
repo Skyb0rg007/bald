@@ -434,7 +434,7 @@ fn non_gdb_debug_section(name: &[u8]) -> bool {
 
 /// The non-allocated sections BFD flags SEC_DEBUGGING, all of which GNU ld's
 /// `-S` drops; ld.lld's drops `.debug*`.
-fn gnu_debugging_section(name: &[u8]) -> bool {
+pub fn gnu_debugging_section(name: &[u8]) -> bool {
     const PREFIXES: [&[u8]; 4] = [b".debug", b".zdebug", b".line", b".stab"];
     PREFIXES.iter().any(|p| name.starts_with(p))
         || name.starts_with(b".gnu.linkonce.wi.")

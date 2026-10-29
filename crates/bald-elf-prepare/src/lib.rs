@@ -84,6 +84,7 @@ pub fn prepare_link_expanded<'link>(
         input_context,
         args,
         bald_resolve_extract::Roots {
+            excluded_libraries: &args.elf.dynamic.exclude_libs,
             expressions: Some(&expression_plan),
             undefined: &extract_only,
             definitions: &definitions,
@@ -221,6 +222,7 @@ pub fn prepare_link_expanded<'link>(
                         dynamic_list: args.elf.dynamic.dynamic_list.as_ref(),
                         needed: &needed.libraries,
                         extraction: bald_resolve_extract::Roots {
+                            excluded_libraries: &args.elf.dynamic.exclude_libs,
                             expressions: Some(&expression_plan),
                             undefined: &lto_roots,
                             definitions: &definitions,
@@ -252,6 +254,7 @@ pub fn prepare_link_expanded<'link>(
                     input_context,
                     args,
                     bald_resolve_extract::Roots {
+                        excluded_libraries: &args.elf.dynamic.exclude_libs,
                         expressions: Some(&expression_plan),
                         undefined: &extract_only,
                         definitions: &definitions,
@@ -350,6 +353,7 @@ pub fn prepare_link_expanded<'link>(
             gc: args.elf.layout.gc_sections && !args.elf.output_kind.is_relocatable(),
         },
         roots: bald_elf_archive_prepare::Roots {
+            excluded_libraries: &args.elf.dynamic.exclude_libs,
             expressions: Some(&expression_plan),
             undefined: &args.elf.dynamic.undefined,
             definitions: &definitions,
@@ -664,6 +668,7 @@ fn copy_needed<'link>(
             input_context.storage(),
             &raw,
             bald_resolve_extract::Roots {
+                excluded_libraries: &args.elf.dynamic.exclude_libs,
                 expressions: Some(expression_plan),
                 undefined: &roots,
                 forced: &args.elf.dynamic.undefined,

@@ -6,6 +6,7 @@
 //! an edge from the referring section, not a root, so a dead section's
 //! reference keeps nothing.
 
+pub mod exports;
 use bald_args_elf::Unresolved;
 use bald_elf_types::{SHF_ALLOC, SHF_LINK_ORDER};
 use bald_gc_edges::GcEdgeTarget;
@@ -459,6 +460,7 @@ impl<'a> StartStop<'a> {
         files: &[FileRef],
         resolution: &Resolution,
         pre: &GcPre,
+        weak_only: bool,
     ) -> Vec<(InputSectionId, u32)> {
         if self.is_empty() {
             return Vec::new();
@@ -475,6 +477,11 @@ impl<'a> StartStop<'a> {
                     while bits != 0 {
                         let symbol = word_index * 64 + bits.trailing_zeros() as usize;
                         bits &= bits - 1;
+                        if weak_only && obj.symbols[symbol].st_info >> 4 != bald_elf_types::STB_WEAK
+                        {
+                            rank += 1;
+                            continue;
+                        }
                         let name = (symbol.checked_sub(obj.first_global))
                             .and_then(|local| globals.get(local))
                             .and_then(|&gi| self.marker(gi));

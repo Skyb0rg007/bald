@@ -1,7 +1,6 @@
 #!/usr/bin/env python3
 """Independent PE witnesses for F1189..F1228 in the next fifty slice."""
 from pathlib import Path
-import json
 import os
 import struct
 import sys
@@ -128,6 +127,16 @@ class PE(Audit):
         for flags in [['--dll', '--export-all-symbols'], ['--shared', '--dll'], ['--dll', '--shared']]:
             image, _ = self.ok([obj], [*flags, '-e', 'DllMainCRTStartup'], 'bald')
             self.assertIn('Name: foo', self.exports(image))
+        if not REFERENCE_ONLY:
+            # The native GNU oracle above also controls LTO's pre-codegen roots:
+            # keeping the old shared-mode roots would unnecessarily preserve foo.
+            for mode in ['full', 'thin']:
+                bitcode = self.cobj(mode, 'int DllMainCRTStartup(void*a,unsigned b,void*c){return 1;} int foo(void){return 3;}',
+                                    target='x86_64-w64-mingw32', flags=['-flto=' + mode])
+                for flags, exported in [(['--dll'], False), (['--shared'], True),
+                                        (['--dll', '--export-all-symbols'], True)]:
+                    image, _ = self.ok([bitcode], [*flags, '-e', 'DllMainCRTStartup'], 'bald')
+                    self.assertEqual('Name: foo' in self.exports(image), exported, (mode, flags))
 
     def test_F1200_Mingw_LLD_debug_strip_wins_in_either_order(self):
         obj = self.cobj('entry', 'int value=7; int mainCRTStartup(void){return value;}', target='x86_64-w64-mingw32', flags=['-g'])
@@ -159,6 +168,13 @@ class PE(Audit):
                 self.assertGreater(target - rva, 1 << 31)
                 self.assertEqual(struct.unpack_from('<I', text, 3)[0], (target - rva - 7) & 0xffffffff)
                 self.assertLess(len(facts['data']), 16384)
+        if not REFERENCE_ONLY:
+            # The shared field writer must keep GNU's signed-reach check for
+            # real section targets as well as the absolute-symbol oracle below.
+            result, _ = self.link('bald', [obj, huge], ['-m', 'i386pep', '-e', 'mainCRTStartup',
+                                                     '--Xlink=-sectionlayout:' + str(layout)])
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn('truncated', result.stderr.decode())
         absolute = self.obj('absolute', '.text\n.globl mainCRTStartup,far\nmainCRTStartup:lea far(%rip),%rax\nret\n', self.target)
         raw = bytearray(absolute.read_bytes())
         table, count = struct.unpack_from('<2I', raw, 8)
@@ -289,8 +305,13 @@ __attribute__((section(".tls$AAA"),used)) int tls_root=99;
         _, route = self.ok([annotated], warm=True)
         self.assertEqual(Path(str(image) + '.manifest').read_bytes(), expected)
         self.assertIn('null-link', route)
-        with open(os.environ.get('BALD_COMPLETION_ROUTES', '/dev/null'), 'a') as record:
-            record.write(json.dumps({'manifest_restored': True, 'null': True}) + '\n')
+        bitcode = self.cobj('retained-directive', '#pragma comment(linker, "\\\"/manifestdependency:' + dependency + '\\\"")\nint mainCRTStartup(void){return 7;}', flags=['-flto=thin'])
+        for _ in range(2):
+            # LTO may require a full retained link; its late-emitted directives
+            # still have to recreate the implicit side output correctly.
+            image, _ = self.ok([bitcode], output='bitcode.exe', warm=True)
+            self.assertEqual(Path(str(image) + '.manifest').read_bytes(), expected)
+            Path(str(image) + '.manifest').unlink()
 
     def test_F1220_empty_Mingw_LLD_entry_is_noentry(self):
         for text in ['int foo(void){return 3;}', 'int DllMainCRTStartup(void*a,unsigned b,void*c){return 1;}']:

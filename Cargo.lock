@@ -4412,6 +4412,7 @@ dependencies = [
  "bald-layout-symbol-range",
  "bald-layout-types",
  "bald-parallel-write",
+ "bald-resolve-defsym",
  "bald-resolve-types",
  "bald-script-env",
  "bald-script-expr",
@@ -4955,11 +4956,13 @@ dependencies = [
 name = "bald-layout-dyn-common"
 version = "1.0.0"
 dependencies = [
+ "anyhow",
  "bald-args-elf",
  "bald-byte-search",
  "bald-dynamic",
  "bald-elf-hash",
  "bald-elf-types",
+ "bald-error",
  "bald-input-origin",
  "bald-input-types",
  "bald-resolve-types",
@@ -5981,6 +5984,8 @@ version = "1.0.0"
 dependencies = [
  "bald-elf-abi",
  "bald-elf-types",
+ "bald-layout-script-types",
+ "bald-script-env",
 ]
 
 [[package]]
@@ -8952,6 +8957,7 @@ dependencies = [
  "bald-got-types",
  "bald-i386-tls",
  "bald-input-types",
+ "bald-layout-bin-names",
  "bald-layout-placement",
  "bald-output-apply-m68k",
  "bald-output-apply-sh4",
@@ -13370,6 +13376,7 @@ dependencies = [
 name = "bald-resolve-defsym"
 version = "1.0.0"
 dependencies = [
+ "anyhow",
  "bald-dynamic",
  "bald-elf-types",
  "bald-input-name",
@@ -13415,6 +13422,7 @@ dependencies = [
  "bald-resolve-extract-members",
  "bald-resolve-extract-queue",
  "bald-resolve-extract-seeds",
+ "bald-resolve-extract-shadows",
  "bald-resolve-extract-types",
  "bald-resolve-extract-worklist",
  "bald-resolve-lazy-table",
@@ -13436,6 +13444,7 @@ dependencies = [
  "bald-rayon",
  "bald-resolve-extract-queue",
  "bald-resolve-extract-seeds",
+ "bald-resolve-extract-shadows",
  "bald-resolve-extract-types",
  "bald-resolve-group-passes",
  "bald-resolve-lazy-table",
@@ -13505,6 +13514,7 @@ version = "1.0.0"
 dependencies = [
  "anyhow",
  "bald-error",
+ "bald-input-materialize",
  "bald-input-name",
  "bald-input-types",
  "bald-performance-policy",
@@ -13512,6 +13522,7 @@ dependencies = [
  "bald-resolve-extract-chosen",
  "bald-resolve-extract-queue",
  "bald-resolve-extract-seeds",
+ "bald-resolve-extract-shadows",
  "bald-resolve-extract-types",
  "bald-resolve-lazy-table",
  "bald-resolve-queries",
@@ -13539,6 +13550,25 @@ dependencies = [
  "bald-performance-policy",
  "bald-rayon",
  "bald-resolve-extract-demand",
+ "bald-resolve-extract-queue",
+ "bald-resolve-extract-shadows",
+ "bald-resolve-extract-types",
+ "bald-resolve-lazy-providers",
+ "bald-resolve-lazy-table",
+ "bald-resolve-scan-order",
+ "bald-resolve-types",
+ "rustc-hash",
+]
+
+[[package]]
+name = "bald-resolve-extract-shadows"
+version = "1.0.0"
+dependencies = [
+ "bald-dynamic",
+ "bald-input-name",
+ "bald-input-origin",
+ "bald-input-storage",
+ "bald-input-types",
  "bald-resolve-extract-queue",
  "bald-resolve-extract-types",
  "bald-resolve-lazy-providers",
@@ -13583,6 +13613,7 @@ dependencies = [
  "bald-resolve-extract-drain",
  "bald-resolve-extract-queue",
  "bald-resolve-extract-seeds",
+ "bald-resolve-extract-shadows",
  "bald-resolve-extract-types",
  "bald-resolve-lazy-table",
  "bald-resolve-types",

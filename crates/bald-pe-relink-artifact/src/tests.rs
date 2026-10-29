@@ -173,3 +173,89 @@ fn pdb_replay_refreshes_a_new_inode_only_after_verifying_its_bytes() {
         }
     }
 }
+
+#[test]
+fn a_deleted_implicit_manifest_requires_its_sealed_generation() {
+    for sealed in [false, true] {
+        let directory = tempfile::tempdir().unwrap();
+        let output = directory.path().join("app.exe");
+        let manifest = directory.path().join("app.exe.manifest");
+        let cache_path = directory.path().join("cache");
+        std::fs::write(&output, b"image generation").unwrap();
+        std::fs::write(&manifest, b"dependency generation").unwrap();
+        let storage = LinkStorage::new();
+        let (metadata, identity) = bald_input_cache_io::stat_path(&output).unwrap();
+        let mut bytes = vec![0; CacheHeader::data_offset(0).unwrap()];
+        CacheHeader {
+            code_root: [0; 16],
+            generation: [0x31; 16],
+            entry_count: 0,
+            args_hash: 7,
+            rename_args_hash: 8,
+            output: CacheOutputIdentity::of(&metadata, identity),
+            notes_offset: 0,
+            notes_len: 0,
+            build_id_offset: 0,
+            build_id_len: 0,
+            build_id_kind: 0,
+            incremental: true,
+            recent_relink: false,
+            size_relocations: false,
+        }
+        .encode_into(storage.name_hash().keys(), &mut bytes);
+        std::fs::write(&cache_path, bytes).unwrap();
+        let session = open_for_output(
+            &storage,
+            &CacheMode::Path(cache_path.clone()),
+            &output,
+            7,
+            8,
+            0,
+            true,
+        )
+        .unwrap();
+        let handles = CacheHandles::new(Some(&session));
+        note_input(
+            handles.recorder(),
+            "input.obj",
+            b"input generation",
+            NoteTime {
+                mtime_ns: 10,
+                stamp: 1,
+            },
+            false,
+            None,
+        );
+        let cache = handles.recorder().read();
+        let paths = vec![manifest.clone()];
+        save_bytes(&proof_path(cache).unwrap(), &output_proof(&paths).unwrap()).unwrap();
+        if sealed {
+            let payload = encode(&capture(&paths, &cache_path).unwrap(), 7).unwrap();
+            bald_relink_artifact::save_payload(
+                &cache_path,
+                &output,
+                &payload,
+                bald_relink_artifact::input_manifest(cache).unwrap(),
+            )
+            .unwrap();
+        }
+        std::fs::remove_file(&manifest).unwrap();
+        let transaction = OutputTransaction::default();
+        let diagnostics = Diagnostics::default();
+        let options = PeArgs {
+            lld_link: true,
+            ..Default::default()
+        };
+        let request = request(&output, &transaction, &options, &diagnostics);
+        assert_eq!(request.cache_side_outputs(), paths);
+        let proof = Proof::read(cache, &request);
+        assert_eq!(proof.is_some(), sealed);
+        if let Some(proof) = proof {
+            assert!(proof.rewrite_maps);
+            proof.stage(&request).unwrap();
+            transaction.publish().unwrap();
+            assert_eq!(std::fs::read(&manifest).unwrap(), b"dependency generation");
+            assert!(proof.finish(cache, &request, Update::Null));
+        }
+    }
+}

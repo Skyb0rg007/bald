@@ -26,13 +26,13 @@ class Drivers(Audit):
                 (self.root / alias).symlink_to(self.binary.parent / backend)
 
     def named(self, name, kind, reference=False):
-        path = self.root / ('reference' if reference else 'candidate') / name
+        path = self.root / ('reference' if reference else 'candidate') / kind / name
         path.parent.mkdir(parents=True, exist_ok=True)
         if not path.exists():
             if reference:
-                target = Path(shutil.which('ld')) if kind == 'gnu' else reference_lld(kind)
+                target = Path(shutil.which('ld')) if kind.startswith('gnu') else reference_lld(kind)
             else:
-                backend = {'gnu': 'bald-elf', 'ld.lld': 'bald-elf', 'lld-link': 'bald-pe', 'ld64.lld': 'bald-macho', 'wasm-ld': 'bald-wasm'}[kind]
+                backend = {'gnu': 'bald-elf', 'gnu-pe': 'bald-pe', 'ld.lld': 'bald-elf', 'lld-link': 'bald-pe', 'ld64.lld': 'bald-macho', 'wasm-ld': 'bald-wasm'}[kind]
                 target = self.binary.parent / backend if SPLIT else self.binary
             path.symlink_to(Path(target).resolve())
         return path
@@ -166,10 +166,10 @@ class Drivers(Audit):
         coff = self.cobj('coff', 'int mainCRTStartup(void){return 7;}')
         for reference in [True, False]:
             out = self.root / 'pe-choice'
-            result = self.invoke(self.named('ld', 'gnu', reference), ['-melf_x86_64', '-mi386pep', '-e', 'mainCRTStartup', coff], out, 'gnu', reference)
+            result = self.invoke(self.named('ld', 'gnu-pe', reference), ['-melf_x86_64', '-mi386pep', '-e', 'mainCRTStartup', coff], out, 'gnu', reference)
             self.assertEqual(result.returncode, 0, result.stderr.decode())
             self.assertEqual(self.pe_facts(out)['subsystem'], 3)
-        result = self.invoke(self.named('ld', 'gnu'), ['-mi386pep', '-melf_x86_64', '-e', 'mainCRTStartup', coff], self.root / 'unsupported', 'gnu')
+        result = self.invoke(self.named('ld', 'gnu-pe'), ['-mi386pep', '-melf_x86_64', '-e', 'mainCRTStartup', coff], self.root / 'unsupported', 'gnu')
         self.assertNotEqual(result.returncode, 0)
         self.assertIn('cannot convert COFF inputs to ELF', result.stderr.decode())
         for flags in [['-m', 'elf_x86_64', '-m', 'i386pep'], ['-m', 'i386pep', '-m', 'elf_x86_64']]:
@@ -180,14 +180,14 @@ class Drivers(Audit):
     def test_f1209_legacy_target_and_actual_clang_ld_path(self):
         obj = self.cobj('darwin', 'int main(void){return 7;}', 'x86_64-apple-macos11')
         lib = self.stub('x86_64')
-        driver = self.named('ld', 'ld64.lld')
+        driver = self.named('ld64.lld', 'ld64.lld')
         out = self.root / 'legacy'
         for options in [['-macosx_version_min', '11', '-sdk_version', '12'], ['-sdk_version', '12', '-macosx_version_min', '11']]:
             for _ in range(2):
                 result = self.invoke(driver, ['-arch', 'x86_64', *options, obj, lib], out, 'ld64.lld', warm=True)
                 self.assertEqual(result.returncode, 0, result.stderr.decode())
                 self.assertEqual(self.deployment(out), (1, 11 << 16, 12 << 16))
-        command = ['clang', '--target=x86_64-apple-macos11', '--ld-path=' + str(driver), '-isysroot', self.root / 'sdk', obj, '-o', out]
+        command = ['clang', '--target=x86_64-apple-macos11', '--ld-path=' + str(self.named('ld', 'ld64.lld')), '-isysroot', self.root / 'sdk', obj, '-o', out]
         result = self.tool(command)
         self.assertEqual(result.returncode, 0, result.stderr.decode())
         self.assertEqual(self.deployment(out)[:2], (1, 11 << 16))
@@ -201,7 +201,7 @@ class Drivers(Audit):
                 if reference:
                     flags = ['-m', 'i386pep', *flags]
                 out = self.root / 'tooldir.exe'
-                result = self.invoke(self.named(name, 'gnu', reference), flags, out, 'gnu', reference)
+                result = self.invoke(self.named(name, 'gnu-pe', reference), flags, out, 'gnu', reference)
                 self.assertEqual(result.returncode, 0, result.stderr.decode())
                 facts = self.pe_facts(out)
                 self.assertEqual((facts['subsystem'], facts['stack'], facts['base']), (2, 0x400000, 0x150000000))
@@ -246,6 +246,60 @@ class Drivers(Audit):
                 self.assertEqual(result.returncode, 0, result.stderr.decode())
                 symbol = macho(partial)['symbols']['_cm']
                 self.assertEqual((symbol[2] >> 8 & 15, symbol[3]), (10, 1000))
+
+
+    def test_f1221_lld_builtin_addresses_precede_defaults_and_retain(self):
+        source = self.root / 'layout.c'
+        source.write_text('int g=1; const int r=5; char bss[3]; const long probeR __attribute__((section(".probeR"),used))=9; long probeW __attribute__((section(".probeW"),used))=11; void _start(void){__asm__("mov $60,%eax; mov g(%rip),%edi; add r(%rip),%edi; syscall");}\n')
+        obj = source.with_suffix('.o')
+        self.checked(['gcc', '-O1', '-fcf-protection=branch', '-fno-asynchronous-unwind-tables', '-c', source, '-o', obj])
+        cases = [
+            ['-Ttext=0x500000', '-Tdata=0x600000'],
+            ['-Tdata=0x800000'], ['-Tbss=0x800000'], ['-Ttext=0x500000'],
+            ['-Ttext=0x600000', '-Tdata=0x500000'],
+            ['--section-start=.probeR=0x800000'], ['--section-start=.probeW=0x800000'],
+            ['-Tdata=0x600000', '-Tbss=0x700000'],
+            ['--image-base=0x10000', '-Tdata=0x20000'],
+        ]
+        def facts(path):
+            image = elf(path)
+            sections = {name: (header[3], header[4], header[5]) for name, (header, _) in image['sections'].items() if header[2] & 2}
+            raw = path.read_bytes()
+            phoff = struct.unpack_from('<Q', raw, 32)[0]
+            count = struct.unpack_from('<H', raw, 56)[0]
+            loads = [struct.unpack_from('<IIQQQQQQ', raw, phoff + index * 56) for index in range(count) if struct.unpack_from('<I', raw, phoff + index * 56)[0] == 1]
+            # NOBITS-only LOADs name no file bytes. Check congruence and
+            # compare their memory mapping while retaining Bald's objcopy-safe offset.
+            for load in loads:
+                self.assertEqual(load[2] % max(1, load[7]), load[3] % max(1, load[7]))
+            loads = [(*load[:2], 0, *load[3:]) if load[5] == 0 else load for load in loads]
+            return sections, loads, struct.unpack_from('<Q', raw, 24)[0]
+        for flags in cases:
+            reference = self.root / 'reference-layout'
+            linked = self.invoke(reference_lld('ld.lld'), [*flags, obj], reference, 'ld.lld', True)
+            self.assertEqual(linked.returncode, 0, linked.stderr.decode())
+            expected = facts(reference)
+            for _ in range(2):
+                image = self.root / 'retained-layout'
+                linked = self.invoke(self.named('ld.lld', 'ld.lld'), [*flags, obj], image, 'ld.lld', warm=True)
+                self.assertEqual(linked.returncode, 0, (flags, linked.stderr.decode()))
+                self.assertEqual(facts(image), expected, flags)
+                self.assertEqual(self.tool([image]).returncode, 6, flags)
+
+        for flags in [['--section-start=.probeW=0x10000', '-Tdata=0x20000'], ['-Tbss=0x10000'], ['-Ttext=0x1000']]:
+            for reference in [True, False]:
+                driver = reference_lld('ld.lld') if reference else self.named('ld.lld', 'ld.lld')
+                refused = self.invoke(driver, [*flags, obj], self.root / 'low-refused', 'ld.lld', reference)
+                self.assertNotEqual(refused.returncode, 0, (flags, refused.stderr.decode()))
+                self.assertIn('image base', refused.stderr.decode())
+            reference_image = self.root / 'low-reference'
+            linked = self.invoke(reference_lld('ld.lld'), ['--noinhibit-exec', *flags, obj], reference_image, 'ld.lld', True)
+            self.assertEqual(linked.returncode, 0, linked.stderr.decode())
+            for _ in range(2):
+                image = self.root / 'low-inspection'
+                linked = self.invoke(self.named('ld.lld', 'ld.lld'), ['--noinhibit-exec', *flags, obj], image, 'ld.lld', warm=True)
+                self.assertEqual(linked.returncode, 0, (flags, linked.stderr.decode()))
+                self.assertEqual(facts(image), facts(reference_image), flags)
 
 
 if __name__ == '__main__':

@@ -10,6 +10,7 @@ edition.workspace = true
 [dependencies]
 bald-error = { path = "../bald-error" }
 bald-resolve-load-order = { path = "../bald-resolve-load-order" }
+bald-resolve-extract-shadows = { path = "../bald-resolve-extract-shadows" }
 bald-resolve-extract-expressions = { path = "../bald-resolve-extract-expressions" }
 bald-script-name = { path = "../bald-script-name" }
 bald-symbol-pattern = { path = "../bald-symbol-pattern" }

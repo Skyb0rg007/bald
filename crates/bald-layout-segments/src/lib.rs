@@ -21,7 +21,7 @@ pub fn build_load_segments(
     rosegment: bool,
     section_start: &[(String, u64)],
     (execute_only, lld): (bool, bool),
-    (scripted, gnu_insert): (bool, Option<&bald_script_sections::Sections>),
+    (scripted, gnu_insert, scriptless): (bool, Option<&bald_script_sections::Sections>, bool),
 ) -> (Vec<Segment>, bool) {
     let one_segment =
         magic == bald_args_elf::Magic::OMagic || !lld && magic == bald_args_elf::Magic::NMagic;
@@ -75,7 +75,7 @@ pub fn build_load_segments(
                 .any(|(n, _)| n.as_bytes() == name.as_ref());
             let resumes = std::mem::replace(
                 &mut after_orphan,
-                bald_layout_builtin_segments::orphan_placement(name, section_start),
+                !lld && bald_layout_builtin_segments::orphan_placement(name, section_start),
             );
             // File contents after a NOBITS section start a LOAD of their
             // own, as in lld: the segment's file image cannot skip the
@@ -92,7 +92,7 @@ pub fn build_load_segments(
                     if (seg.flags == perm
                         || gnu_insert.is_some() && segment_perm == grouping_perm
                         || !rosegment && (segment_perm | grouping_perm) & PF_W == 0)
-                        && !placed
+                        && (!placed || lld && scriptless)
                         && !resumes
                         && !after_bss =>
                 {

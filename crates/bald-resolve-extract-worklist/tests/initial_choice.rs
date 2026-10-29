@@ -1,4 +1,4 @@
-use super::*;
+use bald_resolve_extract_worklist::initial_choice;
 
 #[test]
 fn ordered_common_contests_do_not_cancel_as_needed_activation() {

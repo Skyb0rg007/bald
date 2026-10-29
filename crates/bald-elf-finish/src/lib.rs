@@ -322,7 +322,7 @@ pub fn finish_link_expanded<'link>(
             gc_work,
         },
     )?;
-    bald_elf_partial_policy::validate_gc_roots(args, &resolution, &undefined)?;
+    bald_elf_partial_policy::validate(args, &resolution, &undefined, arch)?;
     resolution.lazy_definitions = lazy_definitions;
     if let Some(comdat_discarded) = &comdat_discarded {
         bald_elf_reports::dependencies::print_dependencies(
@@ -736,17 +736,10 @@ pub fn finish_link_expanded<'link>(
                     error: args.elf.diagnostics.error_rwx_segments,
                     output: &args.common.output_name,
                 },
-                shared_objects: bald_elf_diagnostics::SharedObjectOptions {
-                    check_undefined: args.elf.checks_shlib_undefined(),
-                    dynamic_linker: opts.dynamic.interp,
-                    gc_sections: args.elf.layout.gc_sections,
-                    warn: match args.elf.linking.undef_action {
-                        bald_args_elf::UndefAction::Warn => true,
-                        bald_args_elf::UndefAction::ReportOnly => true,
-                        bald_args_elf::UndefAction::Fail => false,
-                    },
-                    ld_lld: args.elf.linking.ld_lld,
-                },
+                shared_objects: bald_elf_diagnostics::SharedObjectOptions::from_args(
+                    args.elf,
+                    opts.dynamic.interp,
+                ),
                 no_cross_refs: &args.elf.linking.no_cross_refs,
                 map: bald_elf_diagnostics::MapOptions {
                     path: args.common.map_file.as_deref(),

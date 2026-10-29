@@ -24,7 +24,7 @@ pub struct Field {
 }
 
 /// Whether GNU ld checks `rtype`'s reach on `machine` for a target that is
-/// (or is not) absolute: AMD64's RVA and displacements to absolute symbols,
+/// (or is not) absolute: AMD64's RVA fields and relative displacements,
 /// and every i386 displacement.
 #[inline]
 pub fn checked(machine: u16, rtype: u16, absolute: bool) -> bool {
@@ -33,6 +33,35 @@ pub fn checked(machine: u16, rtype: u16, absolute: bool) -> bool {
             && ((absolute && rtype == IMAGE_REL_AMD64_ADDR32NB)
                 || (IMAGE_REL_AMD64_REL32..=IMAGE_REL_AMD64_REL32_5).contains(&rtype)))
         || (machine == IMAGE_FILE_MACHINE_I386 && rtype == IMAGE_REL_I386_REL32)
+}
+
+/// Apply an ordinary AMD64 REL32 field with BFD's two signed-reach checks.
+/// The caller has selected GNU diagnostics and a nonabsolute AMD64 target.
+/// Larger address domains and failing fields retain the full diagnostic path.
+#[inline]
+pub fn apply_relative(
+    file: &mut [u8],
+    relocation: bald_coff_types::Reloc,
+    (target, site): (u64, u64),
+) -> bool {
+    if !(IMAGE_REL_AMD64_REL32..=IMAGE_REL_AMD64_REL32_5).contains(&relocation.rtype)
+        || (target | site) > u64::from(u32::MAX)
+    {
+        return false;
+    }
+    let Some(field) = file
+        .get_mut(relocation.virtual_address as usize..)
+        .and_then(<[u8]>::first_chunk_mut::<4>)
+    else {
+        return false;
+    };
+    let a = target as i64 - site as i64 - 4 - i64::from(relocation.rtype - IMAGE_REL_AMD64_REL32);
+    let value = a + i64::from(i32::from_le_bytes(*field));
+    if i32::try_from(a).is_err() || i32::try_from(value).is_err() {
+        return false;
+    }
+    *field = (value as u32).to_le_bytes();
+    true
 }
 
 /// BFD's name of the relocation when GNU ld refuses `field`, as
@@ -194,13 +223,69 @@ pub fn check(
 
 #[cfg(test)]
 mod tests {
-    use super::{Field, truncated};
+    use super::{Field, apply_relative, truncated};
     use bald_coff_types::{
         IMAGE_FILE_MACHINE_AMD64, IMAGE_FILE_MACHINE_I386, IMAGE_REL_AMD64_ADDR32NB,
         IMAGE_REL_AMD64_REL32, IMAGE_REL_I386_REL32,
     };
 
     const BASE: u64 = 0x1_4000_0000;
+
+    #[test]
+    fn ordinary_rel32_writer_matches_bfd_at_both_signed_boundaries() {
+        for kind in IMAGE_REL_AMD64_REL32..=IMAGE_REL_AMD64_REL32 + 5 {
+            for (target, site) in [
+                (0x1000, 0x2000),
+                (0x8000_1004, 0x1000),
+                (0x8000_1005, 0x1000),
+                (0x1000, 0x8000_1000),
+            ] {
+                for addend in [i32::MIN, -1, 0, 1, i32::MAX] {
+                    let mut bytes = addend.to_le_bytes();
+                    let before = bytes;
+                    let field = Field {
+                        machine: IMAGE_FILE_MACHINE_AMD64,
+                        rtype: kind,
+                        target,
+                        site_rva: site,
+                        addend,
+                        absolute: false,
+                        undefined_weak: false,
+                        image_base: BASE,
+                    };
+                    let applied = apply_relative(
+                        &mut bytes,
+                        bald_coff_types::Reloc {
+                            virtual_address: 0,
+                            symbol: bald_coff_types::SymbolId::from_u32(0),
+                            rtype: kind,
+                        },
+                        (target, site),
+                    );
+                    assert_eq!(applied, truncated(field).is_none());
+                    if applied {
+                        let expected = target as i64
+                            - site as i64
+                            - 4
+                            - i64::from(kind - IMAGE_REL_AMD64_REL32)
+                            + i64::from(addend);
+                        assert_eq!(i32::from_le_bytes(bytes) as i64, expected);
+                    } else {
+                        assert_eq!(bytes, before);
+                    }
+                }
+            }
+        }
+        let mut bytes = [0; 4];
+        let relocation = bald_coff_types::Reloc {
+            virtual_address: 0,
+            symbol: bald_coff_types::SymbolId::from_u32(0),
+            rtype: IMAGE_REL_AMD64_REL32,
+        };
+        assert!(!apply_relative(&mut bytes, relocation, (1 << 32, 0)));
+        assert!(!apply_relative(&mut bytes[..3], relocation, (0, 0)));
+        assert_eq!(bytes, [0; 4]);
+    }
 
     fn amd64(rtype: u16, target: u64, addend: i32, undefined_weak: bool) -> Option<String> {
         truncated(Field {

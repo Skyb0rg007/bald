@@ -9,6 +9,7 @@ edition.workspace = true
 
 [dependencies]
 bald-pool-topology = { path = "../bald-pool-topology" }
+bald-resolve-extract-shadows = { path = "../bald-resolve-extract-shadows" }
 bald-script-name = { path = "../bald-script-name" }
 bald-resolve-extract-demand = { path = "../bald-resolve-extract-demand" }
 bald-input-name = { path = "../bald-input-name" }

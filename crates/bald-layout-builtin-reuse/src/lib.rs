@@ -43,6 +43,7 @@ fn proof(i: &BuiltinLayout<'_, '_>) -> [u8; 16] {
         i.bss_word,
         i.relro_enabled as u64,
         i.headerless as u64,
+        i.scriptless as u64,
         i.headers_apart as u64,
         i.ld_relro as u64,
         *i.vaddr,
@@ -158,6 +159,7 @@ pub fn layout(mut input: BuiltinLayout<'_, '_>, session: Option<&Session>) -> an
             magic: input.magic,
             now: input.now,
             script_addresses: input.script_addresses,
+            scriptless: input.scriptless,
             base: input.base,
             page: input.page,
             bss_word: input.bss_word,
@@ -243,7 +245,7 @@ pub fn positional_snapshot(
         rosegment,
         section_start,
         (execute_only, lld),
-        (false, None),
+        (false, None, true),
     );
     let apart = magic == bald_args_elf::Magic::Normal
         && !headerless
@@ -252,7 +254,7 @@ pub fn positional_snapshot(
             &segments,
             outsecs,
             order,
-            (section_start, control, rosegment),
+            (section_start, control, rosegment, true),
             base,
             page,
         );
@@ -313,6 +315,7 @@ pub fn positional_snapshot(
             magic,
             now,
             script_addresses: None,
+            scriptless: true,
             base: &mut base,
             page,
             bss_word: if control.ld_lld {

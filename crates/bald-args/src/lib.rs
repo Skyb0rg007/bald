@@ -228,6 +228,15 @@ fn finalize_state(diagnostics: &Diagnostics, state: &mut ParseState<'_>) -> Resu
         bail!("unknown --orphan-handling mode: discard");
     }
     state.finish_output_format()?;
+    if state.common.relocatable
+        && !state.common.lld
+        && state.optimization.oformat.is_none()
+        && let Some(format) = &state.common.information.output_format
+    {
+        // GNU's CLI target replaces the script target; retain it for -r validation.
+        state.script.script_targets.clear();
+        state.script.script_targets.push(format.clone());
+    }
     if state.common.relocatable {
         // A partial link cannot consume a shared library, even after -Bdynamic.
         for input in &mut state.input.inputs {

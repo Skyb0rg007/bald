@@ -52,6 +52,7 @@ pub struct ResolveInputs<'a, 'link> {
 
 #[derive(Clone, Copy)]
 pub struct UndefinedDiagnosticInputs<'a, 'link> {
+    pub relocatable: bool,
     pub script: Option<&'a bald_script_sections::Sections>,
     pub discarded: &'a [Option<Vec<bool>>],
     pub files: &'a [FileRef<'link>],
@@ -490,6 +491,7 @@ pub fn resolve_finish<'link>(
         &undefined,
         bald_resolve_bind_undefined::Inputs {
             script_layout,
+            script_symbols,
             files,
             dsos,
             shared,
@@ -602,6 +604,13 @@ pub fn diagnose_live_undefined<'link>(
     let candidates = indices
         .filter_map(|index| {
             let global = &resolution.globals[index];
+            if inputs.relocatable
+                && resolution
+                    .start_stop_defined
+                    .contains(&GlobalId::from_usize_unchecked(index))
+            {
+                return None;
+            }
             if inputs.ld_lld
                 && global.lost_copy == bald_resolve_types::LostCopy::Weak
                 && global.strong_ref != Some(StrongReference::Forced)

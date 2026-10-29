@@ -69,7 +69,11 @@ impl<'a> BindingPolicy<'a> {
         let global = &resolution.globals[id.index()];
         // Protection applies to every definition, including COMMON whose
         // storage has not yet been assigned to an input section.
-        if global.visibility() == 3 {
+        if global.visibility() == 3
+            || !self.lld
+                && matches!(global.def, Definition::LinkerDefined)
+                && resolution.start_stop_defined.contains(&id)
+        {
             return false;
         }
         let symbol = match global.def {

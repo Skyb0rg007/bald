@@ -390,7 +390,14 @@ pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
     let osabi = bald_elf_target_defaults::osabi(args, files, dsos, file_indices, dso_indices);
     let bare = !args.elf.linking.ld_lld
         && args.elf.optimization.arm.bare_metal
-        && args.elf.script.script_sections.is_none();
+        && args
+            .elf
+            .script
+            .script_sections
+            .as_ref()
+            .is_none_or(|s| s.insert().is_some());
+    let bare_image =
+        bare && !relocatable && !args.elf.output_kind.is_shared() && !args.elf.output_kind.is_pie();
     let common = args.elf.linking.z_flags.common_page_size;
     let page_size = args.elf.layout.max_page_size.unwrap_or_else(|| {
         (if bare && arch.is_arm() {
@@ -524,7 +531,7 @@ pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
         // A re-placing patch turns spare headers into its segments.
         spare_program_headers: (args.elf.layout.spare_program_headers)
             .unwrap_or(if args.elf.linking.incremental { 4 } else { 0 }),
-        headerless: args.elf.optimization.oformat.is_some() || bare,
+        headerless: args.elf.optimization.oformat.is_some() || bare_image,
         memtag: args.elf.optimization.memtag,
         cet: args.elf.linking.z_flags.cet,
         property_stack_size: args.elf.linking.z_flags.stack_size.unwrap_or(0),
@@ -542,7 +549,7 @@ pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
         image_base: args
             .common
             .image_base
-            .or_else(|| bare.then_some(if arch.is_arm() { 0x8000 } else { 0x400000 })),
+            .or_else(|| bare_image.then_some(if arch.is_arm() { 0x8000 } else { 0x400000 })),
         check_sections: args.elf.optimization.check_sections,
         control: &args.elf.layout.control,
     };

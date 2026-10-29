@@ -213,8 +213,15 @@ pub fn empty_sets<'a, 'link: 'a>(
         })
         .chain(script.symbol_refs())
         .filter_map(|name| {
-            name.strip_prefix(b"__start_")
-                .or_else(|| name.strip_prefix(b"__stop_"))
+            let suffix = name
+                .strip_prefix(b"__start_")
+                .or_else(|| name.strip_prefix(b"__stop_"))?;
+            // Script definitions have values without synthesizing set boundaries.
+            (!script
+                .symbols()
+                .iter()
+                .any(|&(assigned, _, _)| assigned == name))
+            .then_some(suffix)
         })
         .filter(|name| {
             name.first()

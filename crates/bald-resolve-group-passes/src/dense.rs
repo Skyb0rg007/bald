@@ -1,7 +1,7 @@
 //! Immutable name lookup plus mutable, dense group-rescan state.
 use bald_input_name::{NameHashKeys, name_confirm};
 use bald_input_types::{GsymMeta, LazySym};
-use bald_resolve_group_growing::{DEFINED, EagerName, SEEN, note_reference};
+use bald_resolve_group_growing::{DEFINED, EagerName, SEEN, WEAK_ONLY, note_reference};
 use bald_resolve_lazy_table::{EntryRef, LazyTable};
 use bald_resolve_scan_order::Visit;
 use hashbrown::HashTable;
@@ -136,7 +136,9 @@ impl<'link> DensePasses<'link> {
             if let Some(id) = self.find(confirm, name) {
                 let flags = &mut self.states[id].flags;
                 let common = matches!(symbol, LazySym::Common(_));
-                if (common || entry.is_none_or(|entry| entry.definition_state(lazy) == 0))
+                if (common
+                    || *flags & WEAK_ONLY != 0
+                    || entry.is_none_or(|entry| entry.definition_state(lazy) == 0))
                     && note_reference(flags, u8::from(common))
                 {
                     self.changed.insert(visit.group_pass());
@@ -184,7 +186,9 @@ impl<'link> DensePasses<'link> {
         for &(id, symbol, common) in &actions.references {
             if let Some(entry) = entries.get(symbol) {
                 let flags = &mut self.states[id].flags;
-                if (common || entry.is_none_or(|entry| entry.definition_state(lazy) == 0))
+                if (common
+                    || *flags & WEAK_ONLY != 0
+                    || entry.is_none_or(|entry| entry.definition_state(lazy) == 0))
                     && note_reference(flags, u8::from(common))
                 {
                     grew = true;

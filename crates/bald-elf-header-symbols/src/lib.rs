@@ -91,11 +91,18 @@ pub fn rebind_missing<'link>(
     resolution.globals[id.index()].def = Definition::WeakUndef;
     resolution.globals[id.index()].rank = bald_resolve_types::RANK_UNDEF;
     resolution.globals[id.index()].value = bald_input_types::SymbolValue::ZERO;
+    let script_symbols = inputs
+        .options
+        .script
+        .sections
+        .map(|s| s.symbols())
+        .unwrap_or_default();
     let classification = bald_resolve_bind_undefined::classify::<false>(
         &mut resolution.globals,
         &[id],
         bald_resolve_bind_undefined::Inputs {
             script_layout: inputs.options.script.sections,
+            script_symbols: &script_symbols,
             files: inputs.files,
             dsos: inputs.dsos,
             // BFD's unavailable optional header symbol is not an unresolved
@@ -125,6 +132,7 @@ pub fn rebind_missing<'link>(
         diagnostics,
         resolution,
         bald_resolve_run::UndefinedDiagnosticInputs {
+            relocatable: false,
             script: inputs.options.script.sections,
             discarded: inputs.discarded,
             files: inputs.files,

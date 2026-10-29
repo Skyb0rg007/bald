@@ -86,8 +86,7 @@ enum ResolveArm<'link> {
     WithoutGc(ResolveMid<'link>),
     GcAfterResolve(ResolveMid<'link>, GcPre<'link>),
     GcOverlapped {
-        // Boxed: the other arms carry the much smaller pre-resolution state.
-        resolution: Box<Resolution<'link>>,
+        resolution: Box<Resolution<'link>>, // Other arms hold smaller pre-resolution state.
         early: bald_gc_mark::GcEarly<'link>,
     },
 }
@@ -564,6 +563,7 @@ pub fn run<'link>(
     };
     check(diag, &resolution, files, resolve.lto_undefined, policy)?;
     let diagnostic_inputs = resolve_run::UndefinedDiagnosticInputs {
+        relocatable: resolve.relocatable,
         script: resolve.script,
         files,
         discarded: &discarded,

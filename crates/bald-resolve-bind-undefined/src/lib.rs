@@ -13,6 +13,7 @@ use rustc_hash::FxHashSet;
 #[derive(Clone, Copy)]
 pub struct Inputs<'a, 'link> {
     pub script_layout: Option<&'a bald_script_sections::Sections>,
+    pub script_symbols: &'a [(&'a [u8], bool, bool)],
     pub files: &'a [FileRef<'link>],
     pub dsos: &'a [bald_dynamic::SharedObject<'link>],
     pub shared: bool,
@@ -119,13 +120,24 @@ pub fn classify<'link, const HEADER_START: bool>(
             {
                 global.visibility = 2;
             }
-        } else if start_stop_target(global.name).is_some_and(&mut have_section) {
+        } else if start_stop_target(global.name).is_some_and(&mut have_section)
+            && !(inputs.symbols.ld_lld
+                && inputs
+                    .script_symbols
+                    .iter()
+                    .any(|&(name, _, _)| name == global.name))
+        {
             global.def = Definition::LinkerDefined;
             if !inputs.relocatable {
                 global.visibility = marker_visibility(global.visibility);
             }
             start_stop_defined.push(index);
         } else if inputs.symbols.start_stop_all
+            && !(inputs.symbols.ld_lld
+                && inputs
+                    .script_symbols
+                    .iter()
+                    .any(|&(name, _, _)| name == global.name))
             && let Some(suffix) = start_stop_suffix(global.name)
             && let Some(&section) = output_names
                 .get_or_insert_with(|| alloc_output_names(inputs.files))

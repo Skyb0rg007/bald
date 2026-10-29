@@ -8,6 +8,7 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-resolve-extract-shadows = { path = "../bald-resolve-extract-shadows" }
 bald-resolve-extract-seeds = { path = "../bald-resolve-extract-seeds" }
 bald-script-name = { path = "../bald-script-name" }
 bald-resolve-map-walk = { path = "../bald-resolve-map-walk" }

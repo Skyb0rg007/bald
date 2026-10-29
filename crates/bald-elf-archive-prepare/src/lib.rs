@@ -29,6 +29,7 @@ pub struct PipelineOptions {
 
 #[derive(Clone, Copy)]
 pub struct Roots<'a> {
+    pub excluded_libraries: &'a [String],
     pub expressions: Option<&'a bald_resolve_extract_types::expressions::Plan>,
     pub undefined: &'a [bald_script_name::Name],
     pub definitions: &'a [(Vec<u8>, usize, bool)],
@@ -290,6 +291,7 @@ fn prepare_population<'link, P: ArchivePopulation<'link>>(
                 definitions: options.roots.definitions,
                 forced: options.roots.undefined,
                 wrap: options.roots.wrap,
+                excluded_libraries: options.roots.excluded_libraries,
                 lto: options.roots.lto,
                 ld_lld: options.roots.ld_lld,
                 keep_commons: options.roots.keep_commons,

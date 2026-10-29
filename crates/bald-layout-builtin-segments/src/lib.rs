@@ -68,6 +68,7 @@ pub struct BuiltinLayout<'a, 'opts> {
     pub now: bool,
     /// INSERT address replay keeps GNU's default-script segment boundaries.
     pub script_addresses: Option<&'opts [Option<u64>]>,
+    pub scriptless: bool,
     /// The image base, lowered when the headers' segment has to move below
     /// a `-Ttext` (or other `--section-start`) address on its page.
     pub base: &'a mut u64,
@@ -104,6 +105,7 @@ pub fn layout_reusing(
         magic,
         now,
         script_addresses,
+        scriptless,
         base,
         page,
         bss_word,
@@ -158,12 +160,19 @@ pub fn layout_reusing(
                 })
         })
         .collect();
+    let address_first = control.ld_lld && scriptless && placed.first().is_some_and(Option::is_some);
+    let separate = if address_first && control.separate_code.is_none() {
+        SeparateCode::Off
+    } else {
+        separate
+    };
     // A section GNU ld's default script does not name, placed by
     // `--section-start`, leaves the rest of the layout where it was: ld puts
     // such an orphan's statement ahead of the script.
     let detached: Vec<bool> = (0..segments.len())
         .map(|seg_idx| {
-            seg_idx > 0
+            !address_first
+                && seg_idx > 0
                 && !(script_addresses.is_some()
                     && outsecs[order[segments[seg_idx].first]]
                         .script_index()
@@ -217,7 +226,7 @@ pub fn layout_reusing(
         };
         (*vaddr, *off, *base) = (initial_vaddr, initial_off, initial_base);
         (*relro_start, *relro_end) = initial_relro;
-        let mut headers_taken = false;
+        let mut headers_taken = address_first && !headerless;
         let mut resume = false;
         let mut prev_flags = 0;
         let mut previous_inserted = false;
@@ -231,6 +240,13 @@ pub fn layout_reusing(
                     .iter()
                     .all(|id| outsecs[*id].script_index().is_some());
             let flags = segments[seg_idx].flags;
+            if address_first && visit > 0 && placed[seg_idx].is_none() {
+                let alignment = outsecs[order[segments[seg_idx].first]].align.max(1);
+                *vaddr = bald_arithmetic::checked_align_up_pow2(*vaddr, alignment)
+                    .context("section segment address alignment overflows")?;
+                *off = bald_arithmetic::checked_align_up_pow2(*off, alignment)
+                    .context("section segment file alignment overflows")?;
+            }
             if visit == 0 && headers_apart && placed[seg_idx].is_none() {
                 headers_taken = true;
                 *vaddr = align_up(*vaddr, page);
@@ -333,7 +349,8 @@ pub fn layout_reusing(
             // code), the lowest, carries the headers as GNU ld maps them:
             // on its own page when they fit below the code there, on the
             // page below it otherwise, rather than at an unmapped base.
-            let placed_first = visit == 0
+            let placed_first = !address_first
+                && visit == 0
                 && seg_idx == 0
                 && placed_addr
                     .is_some_and(|addr| placed.iter().flatten().all(|&other| other >= addr));
@@ -343,9 +360,14 @@ pub fn layout_reusing(
             // Under -N/-n GNU ld maps no headers there: the code follows them
             // in the file, with no page to keep its offset congruent on.
             let unpaged = placed_first && !headerless && magic != Magic::Normal;
+            let lld_carrier = address_first && visit == 0 && !headers_apart && !headerless;
             if let Some(addr) = placed_addr {
                 let in_page = addr & (page - 1);
-                *off = if let Some(offset) = shared_offset {
+                *off = if lld_carrier {
+                    addr.checked_sub(*base).context(
+                        "section address is smaller than image base; specify --image-base",
+                    )?
+                } else if let Some(offset) = shared_offset {
                     offset
                 } else if unpaged {
                     *off
@@ -369,13 +391,22 @@ pub fn layout_reusing(
             }
             // Apart, the headers' own LOAD maps them below the code instead.
             let carrier = placed_first || named_low == Some(seg_idx);
-            let leads_headers = !compact
-                && (takes_headers && !(headers_apart && carrier)
-                    || (seg_idx == 0 && placed_addr.is_none() && !headerless && !headers_taken));
+            let leads_headers = lld_carrier
+                || !compact
+                    && (takes_headers && !(headers_apart && carrier)
+                        || (seg_idx == 0
+                            && placed_addr.is_none()
+                            && !headerless
+                            && !headers_taken));
             // A section aligned beyond the page (`_Alignas(1 << 20)`) keeps that
             // alignment at run time only if p_align says so, and the loader then
             // wants the offset congruent to the address modulo it, as lld lays
             // it out. -N/-n images promise no alignment at all.
+            if address_first && !leads_headers {
+                let aligned = align_up(*vaddr, outsecs[order[seg.first]].align.max(1));
+                *off += aligned - *vaddr;
+                *vaddr = aligned;
+            }
             let widest = order[seg.first..=seg.last]
                 .iter()
                 .map(|section| outsecs[*section].align)
@@ -419,6 +450,22 @@ pub fn layout_reusing(
                     );
                     *off = seg_off + (*vaddr - seg_vaddr);
                 }
+                if address_first
+                    && position > seg.first
+                    && let Some(address) = section_start.iter().find_map(|(name, address)| {
+                        (name.as_bytes() == outsecs[sec].name.as_ref()).then_some(*address)
+                    })
+                {
+                    let gap = address
+                        .checked_sub(*vaddr)
+                        .context("explicit section address overlaps an earlier section")?;
+                    if !outsecs[sec].is_nobits() {
+                        *off = off
+                            .checked_add(gap)
+                            .context("explicit section file offset overflows")?;
+                    }
+                    *vaddr = address;
+                }
                 let section = &outsecs[sec];
                 let relro = relro_enabled
                     && !raw_lld
@@ -428,8 +475,13 @@ pub fn layout_reusing(
                     );
                 let section = &mut outsecs[sec];
                 if bss == Some(sec.index()) {
-                    let start = align_up(*vaddr, section.align);
-                    section.size = align_up(start + bss_size, bss_word) - start;
+                    let start = bald_arithmetic::checked_align_up_pow2(*vaddr, section.align)
+                        .context("GNU BSS start alignment overflow")?;
+                    let end = start
+                        .checked_add(bss_size)
+                        .and_then(|end| bald_arithmetic::checked_align_up_pow2(end, bss_word))
+                        .context("GNU BSS end alignment overflow")?;
+                    section.size = end - start;
                 }
                 bald_layout_builtin_step::place(
                     bald_layout_builtin_step::Step {
@@ -518,7 +570,12 @@ pub fn layout_reusing(
     );
     // The loader wants the LOADs in ascending address order, which an
     // orphan placed below the image breaks in layout order.
-    segments.sort_by_key(|seg| seg.vaddr);
+    segments.sort_by_key(|seg| {
+        (
+            address_first && headers_apart && seg.first <= seg.last,
+            seg.vaddr,
+        )
+    });
     if magic == Magic::Normal && script_addresses.is_none() {
         check_pages(outsecs, order, segments, page)?;
     }
@@ -557,7 +614,7 @@ pub fn headers_apart(
     segments: &[Segment],
     outsecs: &[OutputSection],
     order: &[OutputSectionId],
-    (section_start, control, rosegment): (&[(String, u64)], &LayoutControl, bool),
+    (section_start, control, rosegment, scriptless): (&[(String, u64)], &LayoutControl, bool, bool),
     base: u64,
     page: u64,
 ) -> bool {
@@ -574,6 +631,18 @@ pub fn headers_apart(
             && segments
                 .first()
                 .is_some_and(|segment| segment.flags & PF_X != 0);
+    }
+    if control.ld_lld
+        && scriptless
+        && let Some(first) = segments.first()
+    {
+        let section = &outsecs[order[first.first]];
+        if section_start
+            .iter()
+            .any(|(name, _)| name.as_bytes() == section.name.as_ref())
+        {
+            return first.flags & PF_W != 0 || rosegment && first.flags & PF_X != 0;
+        }
     }
     let name = |seg: &Segment| &outsecs[order[seg.first].index()].name;
     let placed: Vec<Option<u64>> = (segments.iter())

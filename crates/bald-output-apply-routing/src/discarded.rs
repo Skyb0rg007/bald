@@ -118,9 +118,7 @@ pub fn folded_target(
 
 /// GNU's ignored metadata references may follow a kept COMDAT twin or tombstone.
 pub fn gnu_ignored(name: &[u8]) -> bool {
-    name.starts_with(b".debug")
-        || name.starts_with(b".zdebug")
-        || name.starts_with(b".stab")
+    bald_layout_bin_names::gnu_debugging_section(name)
         || matches!(name, b".eh_frame" | b".gcc_except_table")
 }
 
