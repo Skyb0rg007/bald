@@ -113,6 +113,24 @@ class Round7(Audit):
             self.assertEqual(rela_start, rel_end)
             self.assertEqual(rela_start, rela_end)
 
+    def test_f1360_partial_sframe_tolerates_losing_comdat_references(self):
+        objects = []
+        for name in ['a', 'b']:
+            source = self.root / (name + '.cc')
+            source.write_text('inline int foo(int x) { return x+1; } extern "C" int ' + name + '(int x) { return foo(x); }')
+            obj = source.with_suffix('.o')
+            self.checked(['g++', '-O1', '-fno-inline', '-fno-exceptions', '-fno-omit-frame-pointer',
+                          '-Wa,--gsframe', '-c', source, '-o', obj])
+            objects.append(obj)
+        for flavor in ['bald', 'ld.lld']:
+            result, image = self.link(flavor, objects, ['-r'])
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn('.sframe', Elf(image).sections)
+            partial = self.root / 'partial.o'
+            partial.write_bytes(image.read_bytes())
+            result, image = self.link(flavor, [partial], ['-shared'])
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertTrue({'a', 'b', '_Z3fooi'} <= set(Elf(image).symbols()))
 
 
 if __name__ == '__main__':
