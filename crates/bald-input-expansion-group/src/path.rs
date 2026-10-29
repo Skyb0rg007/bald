@@ -1,6 +1,5 @@
 //! Link-retained native and textual opening paths.
 use bald_args_common::{Input, InputKind};
-use bald_input_libsearch::Target;
 use bald_input_load::InputContext;
 use bald_input_storage::LinkStorage;
 use std::path::{Path, PathBuf};
@@ -65,30 +64,6 @@ pub fn trailing_object_floor(
     } else {
         None
     }
-}
-
-/// The target `-l` libraries must suit: the first directly named ELF
-/// file's. Searches without one take whatever they find.
-pub fn library_target(input_context: &InputContext<'_>, inputs: &[Input<'_>]) -> Option<Target> {
-    if !inputs
-        .iter()
-        .any(|input| matches!(input.kind, InputKind::Lib(_)))
-    {
-        return None;
-    }
-    inputs.iter().enumerate().find_map(|(position, input)| {
-        let path = match &input.kind {
-            InputKind::File(path) => Path::new(&**path),
-            InputKind::NativeFile(path) => path,
-            InputKind::ScriptFile(file) if !file.producer => file.path.as_path(),
-            InputKind::ScriptFile(_) | InputKind::Lib(_) | InputKind::Framework(_) => return None,
-        };
-        let mut head = [0u8; 20];
-        let mapped = input_context.remap_path_at(path, position);
-        let mut file = std::fs::File::open(input_context.resolve(&mapped)).ok()?;
-        std::io::Read::read_exact(&mut file, &mut head).ok()?;
-        Target::of(&head)
-    })
 }
 
 /// Searched DSOs without DT_SONAME retain the library basename in DT_NEEDED.

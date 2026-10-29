@@ -291,7 +291,7 @@ impl<'a> LibrarySearch<'a> {
 }
 
 /// The target `-l` libraries must suit: the first directly named ELF
-/// file's. Searches without one take whatever they find.
+/// file's (including archive members), unless GNU names an explicit target.
 pub fn library_target(input_context: &InputContext<'_>, inputs: &[Input<'_>]) -> Option<Target> {
     if !inputs
         .iter()
@@ -299,14 +299,34 @@ pub fn library_target(input_context: &InputContext<'_>, inputs: &[Input<'_>]) ->
     {
         return None;
     }
-    inputs.iter().find_map(|input| {
-        let InputKind::File(path) = &input.kind else {
-            return None;
+    if !input_context.lld()
+        && let Some(arch) = input_context
+            .script_format
+            .get()
+            .0
+            .and_then(bald_script_targets::format_arch)
+    {
+        let machine = if arch.big_endian() {
+            arch.e_machine().to_be_bytes()
+        } else {
+            arch.e_machine().to_le_bytes()
         };
-        let mut head = [0u8; 20];
-        let mut file = std::fs::File::open(input_context.resolve(Path::new(&**path))).ok()?;
-        std::io::Read::read_exact(&mut file, &mut head).ok()?;
-        Target::of(&head)
+        return Some(Target([
+            if arch.is_32bit() { 1 } else { 2 },
+            if arch.big_endian() { 2 } else { 1 },
+            machine[0],
+            machine[1],
+        ]));
+    }
+    inputs.iter().enumerate().find_map(|(position, input)| {
+        let path = match &input.kind {
+            InputKind::File(path) => Path::new(&**path),
+            InputKind::NativeFile(path) => path,
+            InputKind::ScriptFile(file) if !file.producer => file.path.as_path(),
+            InputKind::ScriptFile(_) | InputKind::Lib(_) | InputKind::Framework(_) => return None,
+        };
+        let mapped = input_context.remap_path_at(path, position);
+        Target::of_file(&input_context.resolve(&mapped))
     })
 }
 

@@ -5,13 +5,11 @@ use bald_error::{ErrorKind, ResultExt as _};
 use bald_input_elf32 as elf32;
 use bald_input_expansion_group::RawGroup;
 use bald_input_expansion_group::opening::GroupEnds;
-use bald_input_expansion_group::path::{
-    FilePath, library_target, retain_file_path, searched_library,
-};
+use bald_input_expansion_group::path::{FilePath, retain_file_path, searched_library};
 use bald_input_expansion_group::registry::Registry;
 use bald_input_expansion_units::kind::{Kind, detect_kind};
 use bald_input_expansion_units::{binary_input, expand_object, lazy_object, lto_unit};
-use bald_input_libsearch::{LibrarySearch, probe};
+use bald_input_libsearch::{LibrarySearch, library_target, probe};
 use bald_input_load::{InputContext, mmap_input, mmap_input_meta_mode};
 use bald_input_scan::scan_member_retained;
 use bald_input_script::ImplicitScript;
