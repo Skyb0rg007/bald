@@ -8,6 +8,7 @@ use bald_resolve_types::{
 };
 use rayon::prelude::*;
 use rustc_hash::{FxHashMap, FxHashSet};
+use std::sync::atomic::{AtomicBool, Ordering};
 
 #[derive(Clone, Copy)]
 enum Event {
@@ -109,14 +110,11 @@ fn apply(
     shared: bool,
 ) -> anyhow::Result<()> {
     let libraries: Vec<_> = dsos.iter().chain(needed).collect();
-    let mut cache = if shared {
-        Vec::new()
-    } else {
-        bald_dynamic::export_candidate_names(dsos, needed)
-            .par_iter()
-            .map(|name| resolution.lookup_idx(name))
-            .collect::<Vec<_>>()
-    };
+    // Shared output exports all its definitions; only cross-library TLS
+    // collisions need this policy pass there.
+    if shared && libraries.len() < 2 {
+        return Ok(());
+    }
     let history: FxHashSet<_> = resolution
         .positional_history
         .iter()
@@ -126,6 +124,36 @@ fn apply(
             PositionalHistory::Demand { .. } => None,
         })
         .collect();
+    let regular = AtomicBool::new(false);
+    let mut cache = if shared {
+        Vec::new()
+    } else {
+        bald_dynamic::export_candidate_names(dsos, needed)
+            .par_iter()
+            .map(|name| {
+                let id = resolution.lookup_idx(name);
+                if id.is_some_and(|id| {
+                    matches!(
+                        resolution.globals[id.index()].def,
+                        Definition::Section(_)
+                            | Definition::Common { .. }
+                            | Definition::Absolute { .. }
+                    ) || history.contains(&id)
+                }) {
+                    regular.store(true, Ordering::Relaxed);
+                }
+                id
+            })
+            .collect::<Vec<_>>()
+    };
+    let regular = regular.into_inner();
+    // Most DSO-heavy links only import these names. The lookup already proves
+    // there is no regular definition/history to replay, and a single library
+    // cannot have the cross-library TLS conflict checked below.
+    if !regular && libraries.len() < 2 {
+        resolution.dso_name_globals = cache;
+        return Ok(());
+    }
     let mut candidates = Vec::new();
     let mut names = FxHashMap::default();
     let mut offset = 0;
@@ -143,7 +171,7 @@ fn apply(
             } else {
                 cache[offset + ordinal]
             };
-            let collision = !shared
+            let collision = regular
                 && global.is_some_and(|id| {
                     kind(files, resolution, id).is_some_and(|kind| conflict(kind, symbol.sym_type))
                         || history.contains(&id)
