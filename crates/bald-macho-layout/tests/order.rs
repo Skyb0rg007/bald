@@ -4,6 +4,7 @@ use bald_input_cache_state::{CacheHandles, open_for_output};
 use bald_input_storage::LinkStorage;
 use bald_macho_core::{Arch, HeaderOptions, OutSec, OutputMode};
 use bald_macho_layout::{ImageLayout, LayoutOptions, LayoutRequest, layout_reusing};
+use bald_macho_section_renames::Routing;
 use bald_macho_types::{
     S_ATTR_PURE_INSTRUCTIONS, S_THREAD_LOCAL_REGULAR, S_THREAD_LOCAL_ZEROFILL, S_ZEROFILL,
 };
@@ -41,6 +42,18 @@ fn section(name: &str, flags: u32, text: bool) -> OutSec {
         reserved2: 0,
         parts: Vec::new(),
     }
+}
+// Production routes input names before merging them into output sections.
+// Layout receives these names and must not apply a second rename.
+fn routed_inputs(mut sections: Vec<OutSec>, header: &HeaderOptions) -> Vec<OutSec> {
+    let routing = Routing::new(header).unwrap();
+    for section in &mut sections {
+        let (segment, name) = routing.input(&section.segname, &section.sectname);
+        let names = (segment.to_owned(), name.to_owned());
+        section.segname = names.0;
+        section.sectname = names.1;
+    }
+    sections
 }
 fn run(
     mut sections: Vec<OutSec>,
@@ -328,11 +341,14 @@ fn section_then_segment_rename_accepts_an_absent_source() {
                     .insert(0, ("__absent".into(), "__CUSTOM".into()));
             }
             let (_, sections) = run(
-                vec![section("__original", 0, false), {
-                    let mut empty = section("__data", 0, false);
-                    empty.size = 0;
-                    empty
-                }],
+                routed_inputs(
+                    vec![section("__original", 0, false), {
+                        let mut empty = section("__data", 0, false);
+                        empty.size = 0;
+                        empty
+                    }],
+                    &header,
+                ),
                 &header,
                 arch,
                 OutputMode::Dylib,
@@ -357,10 +373,10 @@ fn explicit_section_placement_overrides_automatic_const_data() {
             "__DATA".into(),
             "__const".into(),
         ]);
-        // Identity renames are explicitly rejected; use a distinct target.
+        // A distinct target proves the explicit placement was applied.
         header.section_renames[0][3] = "__placed".into();
         let (_, sections) = run(
-            vec![section(name, 0, false)],
+            routed_inputs(vec![section(name, 0, false)], &header),
             &header,
             Arch::Arm64,
             OutputMode::Dylib,
@@ -380,7 +396,7 @@ fn explicit_section_placement_overrides_automatic_const_data() {
         "__const".into(),
     ]);
     let (_, sections) = run(
-        vec![section("__original", 0, false)],
+        routed_inputs(vec![section("__original", 0, false)], &header),
         &header,
         Arch::Arm64,
         OutputMode::Dylib,

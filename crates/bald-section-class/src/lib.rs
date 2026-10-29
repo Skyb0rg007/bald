@@ -241,7 +241,7 @@ pub fn is_pinned_for(name: &[u8], shdr: &Shdr, lld: bool) -> bool {
         || one(b".init_array")
         || one(b".ctors")
         || one(b".dtors")
-        || (!lld && (one(b".fini_array") || name == b".preinit_array" || name == b".stapsdt.base"))
+        || (!lld && (one(b".fini_array") || name == b".preinit_array"))
 }
 
 /// Header counterpart of the compact graph-source classifier.

@@ -29,7 +29,9 @@ fn ungrouped_note_edges_root_code_only_under_the_matching_personality() {
         sh_flags: bald_elf_types::SHF_EXCLUDE,
         ..Shdr::zeroed()
     };
-    assert!(!SectionClass::of(&excluded).gc_candidate(&excluded));
+    // Input graphs retain E-note edges for -r; final marking filters E pins.
+    assert!(SectionClass::of(&excluded).gc_candidate(&excluded));
+    assert!(SectionClass::of(&excluded).gc_graph());
     assert!(!is_pinned_for(b".custom", &excluded, false));
     let unallocated = Shdr {
         sh_type: SHT_NOTE,
@@ -42,6 +44,7 @@ fn ungrouped_note_edges_root_code_only_under_the_matching_personality() {
     };
     assert!(!SectionClass::of(&data).gc_candidate(&data));
     assert!(!SectionClass::of(&data).gc_graph());
-    assert!(is_pinned_for(b".stapsdt.base", &data, false));
+    // GNU keeps bases referenced by kept probe notes, not unused standalone data.
+    assert!(!is_pinned_for(b".stapsdt.base", &data, false));
     assert!(!is_pinned_for(b".stapsdt.base", &data, true));
 }
