@@ -188,6 +188,7 @@ def main():
                                 expected_slots = 2 if name == 'gnu-import-512-gc' and arm == 'baseline' else 512
                                 assert imports == [('gc.dll', 512, expected_slots)], (case, arm, imports)
                                 facts[arm]['imports'] = imports
+                                facts[arm]['iat_equals_ilt'] = expected_slots == 512
                 editable.write_bytes(original)
                 delta = None if args.oracle_only else (statistics.median(counts['candidate']) / statistics.median(counts['baseline']) - 1) * 100
                 row = {'case': case, 'flavor': flavor, 'samples': counts, 'commands': {arm: list(map(str, command)) for arm, command in commands.items()},

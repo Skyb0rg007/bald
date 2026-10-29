@@ -92,7 +92,14 @@ pub fn discover<'a>(
                     continue;
                 }
                 let name = o.section_name_at(si);
-                let (cn, mut key) = if mingw_names {
+                // Traditional import members repeat these exact-width names.
+                // Their canonical name and complete sort key are already known.
+                let (cn, mut key) = if name.len() == 8 && name.starts_with(b".idata$") {
+                    (
+                        b".idata".as_slice(),
+                        u64::from_be_bytes(name.try_into().unwrap()),
+                    )
+                } else if mingw_names {
                     let end = name
                         .iter()
                         .enumerate()

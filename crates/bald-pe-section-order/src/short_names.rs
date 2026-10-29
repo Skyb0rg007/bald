@@ -33,32 +33,79 @@ pub(super) fn sort(
             rank * 3 + usize::from(*role)
         })
         .collect();
-    let group = |&(_, _, key): &Contribution, object: usize| {
-        if matches!(
-            key,
-            super::IDATA_2_KEY | super::IDATA_4_KEY | super::IDATA_5_KEY
-        ) {
-            order[object]
-        } else {
-            0
-        }
-    };
-    let group_key = |value: &Contribution| group(value, value.0.object().index());
-    let first = group_key(&contributions[0]);
+    let mut scratch = vec![contributions[0]; contributions.len()];
+    let first = contributions[0].1.get();
     let difference = contributions[1..]
         .iter()
-        .fold(0, |diff, value| diff | (group_key(value) ^ first));
-    let mut scratch = vec![contributions[0]; contributions.len()];
-    for shift in (0..usize::BITS).step_by(8) {
+        .fold(0, |diff, value| diff | (value.1.get() ^ first));
+    for shift in (0..32).step_by(8) {
         if (difference >> shift) as u8 != 0 {
             super::radix_pass(contributions, &mut scratch, |value| {
-                (group_key(value) >> shift) as u8
+                (value.1.get() >> shift) as u8
             });
             std::mem::swap(contributions, &mut scratch);
         }
     }
-    super::stable_radix_sort_reusing(contributions, &mut scratch);
+    // Partition outputs before comparing names. A few .text inputs must not
+    // make all high name bytes vary throughout thousands of .idata entries.
+    let mut start = 0;
+    while start < contributions.len() {
+        let mut end = start + 1;
+        while end < contributions.len() && contributions[end].1 == contributions[start].1 {
+            end += 1;
+        }
+        sort_names(
+            &mut contributions[start..end],
+            &mut scratch[..end - start],
+            &order,
+        );
+        start = end;
+    }
     true
+}
+
+fn group(value: &Contribution, order: &[usize]) -> usize {
+    if matches!(
+        value.2,
+        super::IDATA_2_KEY | super::IDATA_4_KEY | super::IDATA_5_KEY
+    ) {
+        order[value.0.object().index()]
+    } else {
+        0
+    }
+}
+fn sort_names(values: &mut [Contribution], scratch: &mut [Contribution], order: &[usize]) {
+    if values.len() < 2 {
+        return;
+    }
+    let first_group = group(&values[0], order);
+    let first_name = values[0].2;
+    let (mut groups, mut names) = (0, 0);
+    for value in &values[1..] {
+        groups |= group(value, order) ^ first_group;
+        names |= value.2 ^ first_name;
+    }
+    let (mut source, mut destination) = (values, scratch);
+    let mut flipped = false;
+    for shift in (0..usize::BITS).step_by(8) {
+        if (groups >> shift) as u8 != 0 {
+            super::radix_pass(source, destination, |value| {
+                (group(value, order) >> shift) as u8
+            });
+            std::mem::swap(&mut source, &mut destination);
+            flipped = !flipped;
+        }
+    }
+    for shift in (0..64).step_by(8) {
+        if (names >> shift) as u8 != 0 {
+            super::radix_pass(source, destination, |value| (value.2 >> shift) as u8);
+            std::mem::swap(&mut source, &mut destination);
+            flipped = !flipped;
+        }
+    }
+    if flipped {
+        destination.copy_from_slice(source);
+    }
 }
 
 #[cfg(test)]

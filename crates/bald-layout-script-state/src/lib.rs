@@ -530,10 +530,11 @@ impl BaseEnv for LayoutEnv<'_> {
                 .map(|index| self.outsecs[index].align);
         }
         let made = self.empty.made_align(name);
+        let defaults = self.sc.default_precedes || self.sc.insert().is_some();
         self.outsecs
             .iter()
             .find(|o| o.name.as_ref() == name)
-            .map(|o| bald_layout_script_bounds::alignment(o, made, self.sc.default_precedes))
+            .map(|o| bald_layout_script_bounds::alignment(o, made, defaults))
             .or_else(|| {
                 self.empty
                     .listed

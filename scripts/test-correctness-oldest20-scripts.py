@@ -5,6 +5,8 @@ import sys
 import re
 import shutil
 import struct
+import os
+import json
 import unittest
 from correctness_completion_support import Audit
 from correctness_elf_support import Elf
@@ -12,6 +14,11 @@ from correctness_elf_support import Elf
 
 class Scripts(Audit):
     reference_only = False
+
+    def record(self, row):
+        if os.environ.get('BALD_OLDEST20_SCRIPT_CASES'):
+            with open(os.environ['BALD_OLDEST20_SCRIPT_CASES'], 'a') as stream:
+                stream.write(json.dumps({'test': self.id(), **row}) + '\n')
 
     def script(self, text, name='script.ld'):
         path = self.root / name
@@ -135,6 +142,7 @@ class Scripts(Audit):
                 listing = self.checked([reference, *emulation, *mode, '--verbose']).decode()
                 names = list(dict.fromkeys(re.findall(r'^\s*(\.[\w.-]+)\s+(?:0\s+|ALIGN[^\n]*\s+)?(?::|\(INFO\))', listing, re.M)))
                 self.assertGreater(len(names), 60)
+                self.record({'kind': 'canonical-list', 'arch': arch, 'mode': mode, 'reference': reference, 'names': names})
                 for name in names:
                     script = self.script('qa = ADDR(' + name + '); ql = LOADADDR(' + name + '); qs = SIZEOF(' + name + '); qn = ALIGNOF(' + name + '); qt = ADDR(.text); qh = SIZEOF_HEADERS;')
                     parsed = []
@@ -163,6 +171,9 @@ class Scripts(Audit):
                     if len(parsed) != 2:
                         continue
                     expected, actual = parsed
+                    self.record({'kind': 'canonical-query', 'arch': arch, 'mode': mode, 'section': name,
+                                 'reference_values': expected[1], 'candidate_values': actual[1],
+                                 'candidate_program_headers': actual[0].segments})
                     with self.subTest(arch=arch, mode=mode, name=name):
                         self.assertEqual(actual[1]['qn'], expected[1]['qn'])
                         if arch in ['x86_64', 'i386'] and not mode:
@@ -227,6 +238,31 @@ class Scripts(Audit):
                             self.assertEqual(ql, qa)
                             normalized.append((qa - base, ql - base, qs, qn))
                         self.assertEqual(normalized[1], normalized[0])
+                        self.record({'kind': 'headerless-query', 'format': kind, 'section': section,
+                                     'normalized_values': normalized, 'image_bytes': list(map(len, images)),
+                                     'data_offsets': [len(image) - 32 for image in images]})
+
+    def test_f1300_insert_scripts_keep_default_query_descriptions(self):
+        entry = self.obj('insert-query', '.globl _start\n.text\n_start:ret\n'
+                         '.section .foo,"a"\n.long 1\n.bss\n.zero 1\n')
+        queries = ('qa = ADDR(.gnu.build.attributes); ql = LOADADDR(.gnu.build.attributes); '
+                   'qs = SIZEOF(.gnu.build.attributes); qn = ALIGNOF(.gnu.build.attributes); '
+                   'qb = ADDR(.bss); qz = SIZEOF(.bss);')
+        for body in ['.inserted : { *(.foo) }',
+                     '.inserted 0x403000 : { *(.foo) }',
+                     '. = ALIGN(0x1000); .inserted : { *(.foo) }']:
+            script = self.script('SECTIONS { ' + body + ' ' + queries + ' } INSERT AFTER .text;')
+            with self.subTest(body=body):
+                names = ['qa', 'ql', 'qs', 'qn', 'qb', 'qz']
+                actual, expected = self.pair('bald', [entry], ['-T', script], names)
+                self.record({'kind': 'insert-query', 'body': body,
+                             'reference_values': {name: expected.symbols()[name][0] for name in names},
+                             'candidate_values': {name: actual.symbols()[name][0] for name in names}})
+        replacement = self.script('SECTIONS { .text : { *(.text) } ' + queries + ' }')
+        for oracle in [False, True]:
+            result, _ = self.link('bald', [entry], ['-T', replacement],
+                                  reference=oracle or self.reference_only)
+            self.assertNotEqual(result.returncode, 0)
 
     def test_f1300_retained_default_query_edits_match_fresh_and_null(self):
         if self.reference_only:

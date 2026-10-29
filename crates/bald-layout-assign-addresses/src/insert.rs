@@ -174,6 +174,16 @@ pub(super) fn assign(
             ),
         };
         let builtin_addresses: Vec<_> = outputs.iter().map(|output| output.addr).collect();
+        bald_layout_default_queries::finish_empty(
+            outputs,
+            input.order,
+            (
+                input.arch,
+                input.page,
+                input.control.script_separate_code(input.arch),
+            ),
+            input.magic,
+        );
         let settled = bald_layout_script_pass::symbols(
             input.arch,
             ScriptLayoutInputs {
