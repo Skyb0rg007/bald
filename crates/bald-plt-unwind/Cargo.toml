@@ -19,3 +19,7 @@ anyhow.workspace = true
 
 [lints]
 workspace = true
+
+[dev-dependencies]
+bald-address-domains = { path = "../bald-address-domains" }
+bald-output-section-bits = { path = "../bald-output-section-bits" }

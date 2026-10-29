@@ -12865,12 +12865,14 @@ name = "bald-plt-unwind"
 version = "1.0.0"
 dependencies = [
  "anyhow",
+ "bald-address-domains",
  "bald-eh-frame-policy",
  "bald-elf-types",
  "bald-error",
  "bald-layout-merge-types",
  "bald-layout-script-types",
  "bald-layout-types",
+ "bald-output-section-bits",
  "bald-plt-unwind-types",
 ]
 

@@ -330,7 +330,7 @@ pub fn without_textrel(
         pic,
         relr_word,
         placed,
-        (arch, true, iplt),
+        (arch, true),
         deletions,
     )
 }
