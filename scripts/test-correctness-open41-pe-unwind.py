@@ -51,13 +51,18 @@ class DiscardedUnwind(Audit):
         if not path.exists():path.symlink_to('/usr/bin/i686-w64-mingw32-ld' if reference and flavor=='gnu' else reference_lld('ld.lld') if reference else self.binary)
         return path
 
-    def pe_link(self,flavor,objects,reference=False,warm=False,output='program.exe'):
+    def pe_link(self,flavor,objects,reference=False,warm=False,output='program.exe',fresh_cache=False,strip_debug=False):
         path=self.root/output
         command=[self.driver(flavor,reference),'-m','i386pe','-e','start','--subsystem','console','--image-base','0x400000','--no-insert-timestamp']
+        if strip_debug:command+=['--strip-debug']
         if not reference:
             command+=['--no-fork','--threads=1']
             if warm:command+=['--incremental','--stats']
-        result=self.tool([*command,*objects,'-o',path],cache=warm)
+        full_command=[*command,*objects,'-o',path]
+        if fresh_cache:
+            cache=self.root/('empty-cache-'+flavor);self.assertFalse(cache.exists())
+            result=subprocess.run(list(map(str,full_command)),cwd=self.root,env=dict(os.environ,BALD_CACHE=str(cache)),capture_output=True,timeout=90)
+        else:result=self.tool(full_command,cache=warm)
         self.assertEqual(result.returncode,0,result.stderr);return path,result
 
     def inspect(self,path,section,flavor):
@@ -100,13 +105,18 @@ class DiscardedUnwind(Audit):
     def test_f1279_retained_edit_and_fresh_link_preserve_ignored_edges(self):
         winner=self.winner();loser=self.loser('retained','.section .rdata,"dr"','.long .Lbegin\n.long localinner\n.long .Lbegin+7\n.long _cf\n.long _cf+7')
         for flavor in ['gnu','lld']:
-            path,_=self.pe_link(flavor,[winner,loser],warm=True);self.inspect(path,'.rdata',flavor);before=path.read_bytes()
-            path,result=self.pe_link(flavor,[winner,loser],warm=True);self.inspect(path,'.rdata',flavor);self.assertEqual(before,path.read_bytes())
+            path,_=self.pe_link(flavor,[winner,loser],warm=True,strip_debug=True);self.inspect(path,'.rdata',flavor);before=path.read_bytes()
+            path,result=self.pe_link(flavor,[winner,loser],warm=True,strip_debug=True);self.inspect(path,'.rdata',flavor);self.assertEqual(before,path.read_bytes())
             self.assertIn(b'null-link',result.stderr)
             winner=self.winner('0x91')
-            path,_=self.pe_link(flavor,[winner,loser],warm=True);self.inspect(path,'.rdata',flavor)
-            fresh,_=self.pe_link(flavor,[winner,loser],output='fresh.exe');self.assertEqual(path.read_bytes(),fresh.read_bytes())
-            self.pe_link(flavor,[winner,loser],warm=True)
+            path,_=self.pe_link(flavor,[winner,loser],warm=True,strip_debug=True);self.inspect(path,'.rdata',flavor)
+            # Strip the default LLD CodeView record explicitly in this data-only
+            # control. Default unstripped EH/debug and full C++ outputs are
+            # checked above/below; F645 separately checks GUID policy. Keep
+            # identical reserved geometry and force an independent empty cache.
+            edited=path.read_bytes()
+            fresh,_=self.pe_link(flavor,[winner,loser],warm=True,fresh_cache=True,strip_debug=True);self.assertEqual(edited,fresh.read_bytes())
+            self.pe_link(flavor,[winner,loser],warm=True,strip_debug=True)
             self.winner('0x90')
 
     def test_f1279_cpp_mixed_optimization_exceptions_destroy_all_guards(self):
