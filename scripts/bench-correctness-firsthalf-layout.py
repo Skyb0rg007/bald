@@ -54,7 +54,7 @@ def main():
         ('ro-insert-initialized-data', '.data\n.quad 17\n', '.zero 8\n', 'AFTER', '.data', ''),
         ('ro-insert-custom-data', '.section .custom,"aw"\n.quad 17\n', '', 'AFTER', '.data', ''),
         ('ro-insert-before-data1', '', '.zero 8\n', 'BEFORE', '.data1', ''),
-        ('ro-insert-low-after-bss', '', '', 'AFTER', '.bss', '0x2000'),
+        ('ro-insert-low-after-bss', '', '', 'AFTER', '.bss', '0x200800'),
     ]:
         source = obj(name, entry + data + '.data\n.section .data1,"aw"\n'
                      + '.section .extra,"a"\n.byte 19\n.bss\n.p2align 12\n' + bss)
