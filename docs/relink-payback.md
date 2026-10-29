@@ -21,8 +21,11 @@ credited, making the initial model conservative. Cold-only advisory recording
 costs are included in observed cold execution.
 
 Only a potentially profitable prediction triggers another input inspection.
-This bounded pass reads file metadata and 20-byte ELF headers, never payloads.
-More than 128 objects must have changed size. Unchanged work is limited to
+This bounded pass reads file metadata and 20-byte ELF headers. More than 128
+objects must have changed size or recorded metadata. A same-size candidate
+with a known preceding content hash and at most 64 KiB is sampled once; an
+unchanged sample abstains so timestamp churn retains its null opportunity.
+The sample is bounded independently of total input size. Unchanged work is limited to
 64 KiB including file weights; merge-scan data, archives, DSOs, bitcode and
 unknown replacements abstain. Workloads whose size changed by more than a
 factor of two also abstain. An unprofitable inspection has an eight-link
@@ -32,11 +35,13 @@ A cold choice invalidates both loaded-cache argument keys before constructing
 the input context with disabled cache handles. If invalidation fails, ordinary
 recording remains enabled. Lookup, derived recording and refresh are omitted
 throughout the cold invocation; the old cache cannot claim the new output.
-A successful cold link stores an advisory size summary: 16 bytes per input
-plus a 24-byte header, bounded to 65,536 inputs. Its checksum is bound into the
+A successful cold link stores an advisory identity summary: 32 bytes per input
+plus a 40-byte header, bounded to 65,536 inputs. It includes input times and
+the optional sample hash, so subsequent edits compare with the last cold
+invocation rather than the old cache. Its checksum is bound into the
 history record; its output metadata must still match before use. Consecutive
-broad resizes can therefore remain cold, including edits returning to the old
-cache's input sizes. Null and localized edits prepare again. Missing, stale or
+broad edits can therefore remain cold, including edits returning to the old
+cache's input sizes or bytes. Null and localized edits prepare again. Missing, stale or
 corrupt summaries also prepare. The summary never authorizes reuse.
 
 A recovery full link is a censored fast opportunity: the policy caused the

@@ -144,8 +144,8 @@ fn edits_a_re_placing_patch_cannot_place_link_in_full() {
     let inputs = [main, lib];
     assert_eq!(route(&link(&t, &inputs, false).1), "full");
     let debug = [FLAGS, &["-g"]].concat();
-    // Each refused edit links in full; each return to the base adds back
-    // what it took away, which a patch can.
+    // Shape changes may re-place; adding or removing the last reference to
+    // an import rebuilds the dynamic symbol table with a full link.
     for (edit, flags, verdict) in [
         // A global nothing else uses goes away.
         (
@@ -162,7 +162,8 @@ fn edits_a_re_placing_patch_cannot_place_link_in_full() {
             FLAGS,
             "full",
         ),
-        (base.clone(), FLAGS, "replace"),
+        // Returning to the base removes the last reference to getenv.
+        (base.clone(), FLAGS, "full"),
         // An image without debug sections has none to add to; one with
         // them empties the units that go.
         (base.clone(), &debug[..], "full"),

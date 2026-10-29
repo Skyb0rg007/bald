@@ -18,7 +18,7 @@ Environment:
                 compared too
   HIST_ORDER    odd: link cold first
   HIST_KEEP_LOG keep the cached link's stderr in the row
-  HIST_CAPTURE  dir: hard-link each logged link's inputs and argv under
+  HIST_CAPTURE  dir: copy each logged link's inputs and argv under
                 dir/<HIST_COMMIT>, for replay with rp.py
 """
 import hashlib, json, os, re, subprocess, sys, tempfile, time
@@ -94,7 +94,7 @@ def normalize(text, binary):
 
 
 def capture(d):
-    """Snapshot the inputs (hard links) and argv, inputs as LIVE/<name>."""
+    """Snapshot inputs without changing their identities; argv uses LIVE/<name>."""
     import shutil
     shutil.rmtree(d, ignore_errors=True)
     os.makedirs(d)
@@ -108,10 +108,9 @@ def capture(d):
         if prev != "-o" and not a.startswith("-") and os.path.isfile(a) and a.endswith((".o", ".rlib", ".a")):
             if a not in names:
                 names[a] = f"{len(names):04d}-{os.path.basename(a)}"
-                try:
-                    os.link(a, os.path.join(d, names[a]))
-                except OSError:
-                    shutil.copy2(a, os.path.join(d, names[a]))
+                # Adding a hard link changes the source's ctime. That makes
+                # unchanged libraries look edited to the link being timed.
+                shutil.copy2(a, os.path.join(d, names[a]))
             symbols = "/rustc" in a and "symbols.o" in a
             new.append(("LIVE/rustcSYMBOL/" if symbols else "LIVE/") + names[a])
             continue

@@ -1,6 +1,7 @@
 //! The re-placing ELF patch in a relink (`docs/elf-incremental.md`): which
 //! objects changed, where they are in the image now, and the commit.
 
+mod capacity;
 mod complete;
 
 use bald_args_elf::{LinkArgs, OutputKind};
@@ -112,6 +113,14 @@ pub fn prepare(
         ));
     }
     let mut required = rustc_hash::FxHashSet::default();
+    if matches!(
+        miss,
+        FastRelinkMiss::InspectionBytePolicy { .. }
+            | FastRelinkMiss::InspectionFilePolicy { .. }
+            | FastRelinkMiss::ResizeCountPolicy { .. }
+    ) {
+        capacity::image_supported(context.cache_read()).map_err(Some)?;
+    }
     required.insert(args.common.entry_name().to_vec());
     for name in args.common.init.iter().chain(elf.linking.fini.iter()) {
         required.insert(name.as_bytes().to_vec());
@@ -185,6 +194,7 @@ pub fn run(
     // patch reads it before it writes anything.
     let map = unsafe { memmap2::Mmap::map(&file) }.map_err(|_| "the output cannot be mapped")?;
     let image: &[u8] = &map;
+    capacity::check(image, state.as_ref(), &attempt.changes, attempt.gc)?;
     let (inputs, verified) =
         bald_elf_replace_old::changed_objects(loaded, image, state.as_ref(), &attempt.changes)?;
     timer.phase("replace-inputs");

@@ -126,7 +126,7 @@ impl<'link> Strategy<'link> {
             let census = if history.skipped && previous.is_none() {
                 None
             } else {
-                broad_resize(cache, previous.as_deref())
+                broad_edit(cache, previous.as_deref())
             };
             let probe_cost = probe.elapsed();
             history.record_probe(work, probe_cost);
@@ -303,10 +303,10 @@ fn cached_work(cache: CacheCommit<'_>) -> Option<u64> {
     Some(work(bytes, count))
 }
 
-/// Bounded metadata and 20-byte header inspection, never payload hashing.
-/// All but a tiny fixed entry object must have resized; unchanged expensive
+/// Bounded metadata, headers and at most one 64 KiB same-size content sample.
+/// All but a tiny fixed entry object must have changed; unchanged expensive
 /// work, archives, scripts, DSOs and newly introduced bitcode abstain.
-fn broad_resize(
+fn broad_edit(
     cache: CacheCommit<'_>,
     previous: Option<&[inputs::Record]>,
 ) -> Option<(u64, u64, Vec<inputs::Record>)> {
@@ -318,6 +318,7 @@ fn broad_resize(
     let mut changed = 0;
     let mut unchanged = 0u64;
     let mut total = 0u64;
+    let mut sample = None;
     let mut current = Vec::with_capacity(notes.counts.notes);
     for index in 0..notes.counts.notes {
         let note = notes.cursor.next_note()?;
@@ -330,16 +331,28 @@ fn broad_resize(
             return None;
         }
         total = total.checked_add(meta.len())?;
-        let record = inputs::Record::new(note.path, meta.len());
+        let time = bald_input_name::note_time(&meta);
+        let record = inputs::Record::new(note.path, meta.len(), time);
         let before = previous.and_then(|records| records.get(index));
         if before.is_some_and(|before| !before.matches_path(record)) {
             return None;
         }
         current.push(record);
-        // File-size changes are sufficient to reject null reuse without any
-        // timestamp or content assumptions. A cheap class check protects the
-        // cold estimate when an object was replaced by another input format.
-        if meta.len() != before.map_or(note.size, |record| record.size) {
+        // Metadata changes are advisory evidence of an edit, never permission
+        // to reuse bytes. Same-size broad edits can also make preparing a
+        // cache unprofitable after a measured run of full links. An unknown
+        // recorded stamp alone is not evidence that an input changed.
+        let old_time = before.map_or(
+            bald_input_name::NoteTime {
+                mtime_ns: note.mtime_ns,
+                stamp: note.stamp,
+            },
+            |record| record.time,
+        );
+        if meta.len() != before.map_or(note.size, |record| record.size)
+            || time.mtime_ns != old_time.mtime_ns
+            || (old_time.stamp != 0 && time.stamp != old_time.stamp)
+        {
             let mut header = [0; 20];
             std::fs::File::open(note.path)
                 .ok()?
@@ -349,9 +362,15 @@ fn broad_resize(
                 return None;
             }
             changed += 1;
+            let expected = before.map_or(note.content_hash, |record| record.sample_hash);
+            if meta.len() == before.map_or(note.size, |record| record.size)
+                && meta.len() <= 65536
+                && expected != 0
+            {
+                sample.get_or_insert((index, note.path, meta.len(), expected));
+            }
         } else {
-            // Same-size changes can still permit valuable localized patches.
-            // Charge all such input work conservatively, including null links.
+            // Unchanged inputs can make a localized patch or null link valuable.
             unchanged = unchanged.checked_add(work(meta.len(), 1))?;
             if unchanged > 65536 {
                 return None;
@@ -362,9 +381,27 @@ fn broad_resize(
     // when the workload's scale changed enough to invalidate learned rates.
     let old = cached_work(cache)?;
     let current_work = work(total, notes.counts.notes);
-    (changed > 128 && current_work >= old / 2 && current_work <= old.saturating_mul(2)).then_some((
-        unchanged,
-        current_work,
-        current,
-    ))
+    if changed <= 128 || current_work < old / 2 || current_work > old.saturating_mul(2) {
+        return None;
+    }
+    // Timestamp-only churn should still get its null proof. One unchanged
+    // sample abstains conservatively, without hashing the whole workload.
+    // After a cold choice compare against that invocation, not the old cache.
+    if let Some((index, path, size, expected)) = sample {
+        let mut bytes = Vec::with_capacity(size as usize + 1);
+        std::fs::File::open(path)
+            .ok()?
+            .take(size + 1)
+            .read_to_end(&mut bytes)
+            .ok()?;
+        if bytes.len() as u64 != size {
+            return None;
+        }
+        let hash = bald_input_fingerprint::probe_hash(&bytes);
+        if hash == expected {
+            return None;
+        }
+        current[index].sample_hash = hash;
+    }
+    Some((unchanged, current_work, current))
 }

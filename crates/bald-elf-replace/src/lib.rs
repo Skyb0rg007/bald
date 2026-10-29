@@ -4,7 +4,7 @@
 
 mod apply;
 use bald_elf_replace_headers as headers;
-mod layout;
+pub mod layout;
 mod symtab;
 mod tables;
 

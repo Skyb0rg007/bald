@@ -1,0 +1,138 @@
+//! Capacity refusals must precede expensive proofs without losing reuse of
+//! large pinned contributions that need no room in the patch segments.
+use bald_test_support_incremental::{checked, compile_asm};
+use std::path::Path;
+use std::process::Command;
+
+fn link(dir: &Path, cold: bool, inputs: &[&str]) -> String {
+    checked(
+        Command::new(env!("CARGO_BIN_EXE_bald"))
+            .current_dir(dir)
+            .env("BALD_CACHE", if cold { "0" } else { "cache" })
+            .args([
+                "--no-fork",
+                "--threads=1",
+                "--incremental",
+                "--stats",
+                "--build-id=none",
+                "--eh-frame-hdr",
+                "-e",
+                "entry",
+                "-o",
+                if cold { "fresh" } else { "out" },
+            ])
+            .args(inputs),
+    )
+}
+
+fn broad_local_data(unwind: bool) {
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    compile_asm(
+        dir,
+        "x86_64-linux-gnu",
+        "entry",
+        &format!(
+            ".text\n.globl entry\nentry: {}\n.section .note.GNU-stack,\"\",@progbits\n",
+            if unwind {
+                ".cfi_startproc\nret\n.cfi_endproc"
+            } else {
+                "ret"
+            }
+        ),
+    );
+    for (name, value) in [("base", 1), ("body", 2), ("next", 3)] {
+        compile_asm(
+            dir,
+            "x86_64-linux-gnu",
+            name,
+            &format!(
+                ".data\n.local payload\npayload: .quad entry\n.fill 16384,1,{value}\n.section .note.GNU-stack,\"\",@progbits\n"
+            ),
+        );
+    }
+    let inputs: Vec<_> = (0..129).map(|i| format!("input-{i}.o")).collect();
+    std::fs::write(dir.join("inputs.rsp"), inputs.join("\n")).unwrap();
+    for variant in ["base", "body"] {
+        for path in &inputs {
+            std::fs::copy(dir.join(format!("{variant}.o")), dir.join(path)).unwrap();
+        }
+        let log = link(dir, false, &["entry.o", "@inputs.rsp"]);
+        if variant == "body" {
+            let reason = if unwind {
+                "remaining patch segment capacity"
+            } else {
+                "no unwind tables for re-placement"
+            };
+            assert!(log.contains(reason), "{log}");
+            if !unwind {
+                assert!(!log.contains("replace-prove:"), "{log}");
+            }
+            assert!(
+                !log.contains("replace-inputs:") && !log.contains("replace-scan:"),
+                "{log}"
+            );
+        }
+    }
+    link(dir, true, &["entry.o", "@inputs.rsp"]);
+    assert_eq!(
+        std::fs::read(dir.join("out")).unwrap(),
+        std::fs::read(dir.join("fresh")).unwrap()
+    );
+    assert!(link(dir, false, &["entry.o", "@inputs.rsp"]).contains("null-link"));
+    std::fs::copy(dir.join("next.o"), dir.join(&inputs[0])).unwrap();
+    let log = link(dir, false, &["entry.o", "@inputs.rsp"]);
+    assert!(log.contains("patch-link"), "{log}");
+    link(dir, true, &["entry.o", "@inputs.rsp"]);
+    assert_eq!(
+        std::fs::read(dir.join("out")).unwrap(),
+        std::fs::read(dir.join("fresh")).unwrap()
+    );
+}
+
+#[test]
+fn broad_local_data_declines_before_old_placements_and_binding_scans() {
+    broad_local_data(true);
+}
+
+#[test]
+fn unsupported_output_declines_before_foreign_input_proof() {
+    broad_local_data(false);
+}
+
+#[test]
+fn pinned_data_larger_than_patch_capacity_still_replaces_in_place() {
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    compile_asm(
+        dir,
+        "x86_64-linux-gnu",
+        "entry",
+        ".text\n.globl entry\nentry: .cfi_startproc\nmovzbl payload(%rip),%edi\nmov $60,%eax\nsyscall\n.cfi_endproc\n.section .note.GNU-stack,\"\",@progbits\n",
+    );
+    for (name, value, alias) in [
+        ("base", 1, ""),
+        ("body", 2, ".globl alias\n.set alias,payload\n"),
+    ] {
+        compile_asm(
+            dir,
+            "x86_64-linux-gnu",
+            name,
+            &format!(
+                ".data\n.globl payload\npayload: .fill 1048576,1,{value}\n{alias}.section .note.GNU-stack,\"\",@progbits\n"
+            ),
+        );
+    }
+    std::fs::copy(dir.join("base.o"), dir.join("input.o")).unwrap();
+    link(dir, false, &["entry.o", "input.o"]);
+    std::fs::copy(dir.join("body.o"), dir.join("input.o")).unwrap();
+    let log = link(dir, false, &["entry.o", "input.o"]);
+    assert!(log.contains("replace-link"), "{log}");
+    link(dir, true, &["entry.o", "input.o"]);
+    for output in ["out", "fresh"] {
+        assert_eq!(
+            Command::new(dir.join(output)).status().unwrap().code(),
+            Some(2)
+        );
+    }
+}

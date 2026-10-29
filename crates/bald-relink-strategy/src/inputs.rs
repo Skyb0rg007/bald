@@ -2,20 +2,26 @@
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::io::Read;
 use std::path::{Path, PathBuf};
-const MAX_LEN: usize = 24 + 16 * 65536;
-const MAGIC: &[u8; 8] = b"BALDRSI2";
-#[derive(Clone, Copy)]
+const RECORD_LEN: usize = 32;
+const HEADER_LEN: usize = 40;
+const MAX_LEN: usize = HEADER_LEN + RECORD_LEN * 65536;
+const MAGIC: &[u8; 8] = b"BALDRSI3";
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct Record {
     path: u64,
     pub size: u64,
+    pub time: bald_input_name::NoteTime,
+    pub sample_hash: u64,
 }
 impl Record {
-    pub fn new(path: &str, size: u64) -> Self {
+    pub fn new(path: &str, size: u64, time: bald_input_name::NoteTime) -> Self {
         let mut hash = DefaultHasher::new();
         path.hash(&mut hash);
         Self {
             path: hash.finish(),
             size,
+            time,
+            sample_hash: 0,
         }
     }
     pub fn matches_path(self, other: Self) -> bool {
@@ -29,12 +35,24 @@ pub(super) fn path(history: &Path) -> PathBuf {
 }
 pub(super) fn encode(records: &[Record], output: &Path) -> Option<Vec<u8>> {
     let identity = output_identity(output)?;
-    let mut data = Vec::with_capacity(24 + records.len() * 16);
+    let mut data = Vec::with_capacity(HEADER_LEN + records.len() * RECORD_LEN);
     data.extend_from_slice(MAGIC);
     data.extend_from_slice(&(records.len() as u64).to_le_bytes());
     data.extend_from_slice(&identity.to_le_bytes());
+    let (index, hash) = records
+        .iter()
+        .enumerate()
+        .find(|(_, record)| record.sample_hash != 0)
+        .map_or((u64::MAX, 0), |(i, record)| (i as u64, record.sample_hash));
+    data.extend_from_slice(&index.to_le_bytes());
+    data.extend_from_slice(&hash.to_le_bytes());
     for record in records {
-        for word in [record.path, record.size] {
+        for word in [
+            record.path,
+            record.size,
+            record.time.mtime_ns,
+            u64::from(record.time.stamp),
+        ] {
             data.extend_from_slice(&word.to_le_bytes());
         }
     }
@@ -67,25 +85,94 @@ pub(super) fn read(
     if expected == 0 || !(129..=65536).contains(&count) {
         return None;
     }
-    let mut data = Vec::with_capacity(24 + count * 16 + 1);
+    let mut data = Vec::with_capacity(HEADER_LEN + count * RECORD_LEN + 1);
     std::fs::File::open(path(history))
         .ok()?
         .take((MAX_LEN + 1) as u64)
         .read_to_end(&mut data)
         .ok()?;
-    if data.len() != 24 + count * 16 || data.get(..8)? != MAGIC || checksum(&data) != expected {
+    if data.len() != HEADER_LEN + count * RECORD_LEN
+        || data.get(..8)? != MAGIC
+        || checksum(&data) != expected
+    {
         return None;
     }
     let word = |offset: usize| u64::from_le_bytes(data[offset..offset + 8].try_into().unwrap());
     if word(8) != count as u64 || word(16) != output_identity(output)? {
         return None;
     }
-    Some(
-        (0..count)
-            .map(|i| Record {
-                path: word(24 + i * 16),
-                size: word(32 + i * 16),
+    let sampled = word(24);
+    let hash = word(32);
+    if (hash == 0 && sampled != u64::MAX) || (hash != 0 && sampled >= count as u64) {
+        return None;
+    }
+    (0..count)
+        .map(|i| {
+            Some(Record {
+                path: word(HEADER_LEN + i * RECORD_LEN),
+                size: word(HEADER_LEN + 8 + i * RECORD_LEN),
+                time: bald_input_name::NoteTime {
+                    mtime_ns: word(HEADER_LEN + 16 + i * RECORD_LEN),
+                    stamp: u32::try_from(word(HEADER_LEN + 24 + i * RECORD_LEN)).ok()?,
+                },
+                sample_hash: if i as u64 == sampled { hash } else { 0 },
             })
-            .collect(),
-    )
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{HEADER_LEN, Record, checksum, encode, path, read};
+    use bald_input_name::NoteTime;
+
+    #[test]
+    fn summary_preserves_metadata_and_the_bounded_content_sample() {
+        let dir = tempfile::tempdir().unwrap();
+        let output = dir.path().join("out");
+        std::fs::write(&output, b"output").unwrap();
+        let file = std::fs::File::open(&output).unwrap();
+        file.set_modified(
+            std::time::UNIX_EPOCH + std::time::Duration::new(1_700_000_001, 123_456_789),
+        )
+        .unwrap();
+        let records: Vec<_> = (0..129)
+            .map(|i| {
+                let mut record = Record::new(
+                    &format!("{i}.o"),
+                    1024 + i,
+                    NoteTime {
+                        mtime_ns: 456 + i,
+                        stamp: i as u32 + 1,
+                    },
+                );
+                if i == 3 {
+                    record.sample_hash = 789;
+                }
+                record
+            })
+            .collect();
+        let data = encode(&records, &output).unwrap();
+        let history = dir.path().join("policy");
+        std::fs::write(path(&history), &data).unwrap();
+        assert_eq!(
+            read(&history, checksum(&data), records.len(), &output),
+            Some(records)
+        );
+        // Even with a matching checksum, invalid optional-sample indices and
+        // stamps, and the old wire format, must fall back to preparing.
+        for (at, bytes) in [
+            (24, 129u64.to_le_bytes()),
+            (HEADER_LEN + 24, (1u64 << 40).to_le_bytes()),
+            (0, *b"BALDRSI2"),
+        ] {
+            let mut bad = data.clone();
+            bad[at..at + 8].copy_from_slice(&bytes);
+            std::fs::write(path(&history), &bad).unwrap();
+            assert!(read(&history, checksum(&bad), 129, &output).is_none());
+        }
+        std::fs::write(path(&history), &data).unwrap();
+        std::fs::write(&output, b"a different output").unwrap();
+        assert!(read(&history, checksum(&data), 129, &output).is_none());
+    }
 }

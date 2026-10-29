@@ -183,7 +183,14 @@ fn cold_omits_all_recording_then_rearms_null_and_patch() {
 }
 #[test]
 fn corrupt_or_wrong_scope_advice_prepares_and_unknown_inputs_abstain() {
-    for mode in ["corrupt", "arguments", "executable", "archive", "same-size"] {
+    for mode in [
+        "corrupt",
+        "arguments",
+        "executable",
+        "archive",
+        "unchanged",
+        "timestamp-only",
+    ] {
         let temp = fixture();
         let dir = temp.path();
         train(dir);
@@ -203,7 +210,9 @@ fn corrupt_or_wrong_scope_advice_prepares_and_unknown_inputs_abstain() {
             _ => {}
         }
         std::fs::write(path, bytes).unwrap();
-        stage(dir, "base");
+        if mode != "unchanged" {
+            stage(dir, "base");
+        }
         if mode == "archive" {
             checked(Command::new("llvm-ar").current_dir(dir).args([
                 "rcs",
@@ -211,7 +220,7 @@ fn corrupt_or_wrong_scope_advice_prepares_and_unknown_inputs_abstain() {
                 "base.o",
             ]));
             std::fs::copy(dir.join("replacement.a"), dir.join("input-0.o")).unwrap();
-        } else if mode == "same-size" {
+        } else if mode == "timestamp-only" {
             stage(dir, "resize");
         }
         let log = link(dir, false, &[]);
@@ -219,6 +228,29 @@ fn corrupt_or_wrong_scope_advice_prepares_and_unknown_inputs_abstain() {
         fresh_equal(dir);
         assert!(link(dir, false, &[]).contains("null-link"), "{mode}");
     }
+}
+
+#[test]
+fn measured_broad_same_size_edits_stay_cold_then_recover_local_reuse() {
+    let temp = fixture();
+    let dir = temp.path();
+    stage(dir, "base");
+    link(dir, false, &[]);
+    train(dir);
+    // The advisory summary must remember times as well as sizes: both these
+    // generations have exactly the same sizes as the cached objects.
+    for variant in ["local", "base", "local", "base"] {
+        stage(dir, variant);
+        let log = link(dir, false, &[]);
+        assert!(log.contains("cache preparation deferred"), "{log}");
+        fresh_equal(dir);
+    }
+    assert!(!link(dir, false, &[]).contains("cold execution"));
+    assert!(link(dir, false, &[]).contains("null-link"));
+    std::fs::copy(dir.join("local.o"), dir.join("input-0.o")).unwrap();
+    let log = link(dir, false, &[]);
+    assert!(log.contains("patch-link"), "{log}");
+    fresh_equal(dir);
 }
 #[test]
 fn valuable_compression_and_disabled_cache_do_not_enter_policy() {
