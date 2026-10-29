@@ -15,6 +15,7 @@ use bald_elf_types::{
     SHT_GROUP, SHT_LLVM_CALL_GRAPH_PROFILE, SHT_PROGBITS, SHT_REL, SHT_RELA, SHT_STRTAB,
     SHT_SYMTAB, SHT_SYMTAB_SHNDX,
 };
+use bald_error::implementation::io_context_message as io_msg;
 use bald_input_storage::LinkStorage;
 use bald_input_types::FileRef;
 use bald_layout_bin_types::Bin;
@@ -303,8 +304,12 @@ fn create_output(output: &RelocatableOutput<'_, '_>, size: u64) -> Result<(std::
         file.set_len(0)?;
     }
     file.set_len(size)?;
-    let map = unsafe { memmap2::MmapMut::map_mut(&file) }
-        .with_context(|| format!("cannot mmap output file {}", output.path.display()))?;
+    let map = unsafe { memmap2::MmapMut::map_mut(&file) }.map_err(|error| {
+        io_msg(
+            error,
+            format!("cannot mmap output file {}", output.path.display()),
+        )
+    })?;
     Ok((file, Image::new(map, sparse)))
 }
 

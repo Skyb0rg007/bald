@@ -1,5 +1,6 @@
 //! Distributed backend companions for lazy bitcode the link did not select.
-use anyhow::{Context, Result};
+use anyhow::Result;
+use bald_error::implementation::io_context_message as io_msg;
 use std::path::Path;
 
 // An unabbreviated LLVM bitstream: MODULE(version=2), GLOBALVAL_SUMMARY
@@ -42,15 +43,15 @@ pub fn emit(name: &str, options: &[String]) -> Result<()> {
         .filter(|path| !path.as_os_str().is_empty())
     {
         std::fs::create_dir_all(parent)
-            .with_context(|| format!("creating {}", parent.display()))?;
+            .map_err(|error| io_msg(error, format!("creating {}", parent.display())))?;
     }
-    std::fs::write(&path, SKIP_INDEX).with_context(|| format!("writing {path}"))?;
+    std::fs::write(&path, SKIP_INDEX).map_err(|error| io_msg(error, format!("writing {path}")))?;
     if options
         .iter()
         .any(|option| option == "thinlto-emit-imports-files")
     {
         let path = format!("{name}.imports");
-        std::fs::write(&path, []).with_context(|| format!("writing {path}"))?;
+        std::fs::write(&path, []).map_err(|error| io_msg(error, format!("writing {path}")))?;
     }
     Ok(())
 }

@@ -480,6 +480,7 @@ dependencies = [
  "bald-args-state",
  "bald-args-values",
  "bald-driver-options",
+ "bald-error",
  "bald-lld-lto-options",
  "bald-symbol-pattern",
 ]
@@ -2177,6 +2178,7 @@ dependencies = [
  "bald-dwarf-read",
  "bald-elf-section-table",
  "bald-elf-types",
+ "bald-error",
  "bald-input-cache-state",
  "bald-input-decompress",
  "bald-input-storage",
@@ -3696,6 +3698,7 @@ dependencies = [
  "bald-chroot",
  "bald-elf-types",
  "bald-env",
+ "bald-error",
  "bald-execution",
  "bald-input-be64",
  "bald-input-cache-notes",
@@ -6135,6 +6138,7 @@ dependencies = [
  "bald-args-diagnostics",
  "bald-dynamic",
  "bald-elf-reports",
+ "bald-error",
  "bald-gcc-lto-discovery",
  "bald-input",
  "bald-input-file-name",
@@ -6521,6 +6525,7 @@ name = "bald-lto-index"
 version = "1.0.0"
 dependencies = [
  "anyhow",
+ "bald-error",
  "bald-llvm-irsymtab",
  "bald-llvm-lto-types",
  "bald-lto",
@@ -9791,6 +9796,7 @@ dependencies = [
  "bald-elf-byteorder",
  "bald-elf-partial-align",
  "bald-elf-types",
+ "bald-error",
  "bald-input-cache-state",
  "bald-input-storage",
  "bald-input-types",
@@ -15610,6 +15616,7 @@ name = "bald-wasm-output"
 version = "1.0.0"
 dependencies = [
  "anyhow",
+ "bald-error",
  "bald-output-bytes",
  "bald-output-stage",
  "bald-special-output",

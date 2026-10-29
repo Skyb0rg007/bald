@@ -1,5 +1,6 @@
 //! Publish LLVMgold's assembly after its successful, process-ending callback.
 use anyhow::{Context, Result};
+use bald_error::implementation::io_context as io_lit;
 use bald_error::implementation::{io_context_message, literal, message};
 use std::path::{Path, PathBuf};
 use std::sync::{
@@ -186,7 +187,7 @@ pub fn register(publication: Publication) -> Result<Option<Registration>> {
             drop(Box::from_raw(argument));
         }
         return Err(std::io::Error::last_os_error())
-            .context("registering LLVMgold assembly completion");
+            .map_err(|error| io_lit(error, "registering LLVMgold assembly completion"));
     }
     Ok(Some(Registration(active)))
 }

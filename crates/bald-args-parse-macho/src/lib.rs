@@ -10,6 +10,7 @@ use bald_args_state::{CommonState, ElfLinkState};
 use bald_args_values::{
     fnv1a, parse_deployment_version, parse_dylib_version, parse_macho_platform, parse_prot,
 };
+use bald_error::implementation::io_context_message as io_msg;
 use std::path::PathBuf;
 
 pub struct State<'state> {
@@ -276,7 +277,7 @@ pub fn handle<'arg, I: Iterator<Item = &'arg str>>(
             // Hash exactly the snapshot the backend emits. Reopening the
             // file there could cache output made from a different version.
             let bytes = std::fs::read(&path)
-                .with_context(|| format!("cannot read {arg} {}", path.display()))?;
+                .map_err(|error| io_msg(error, format!("cannot read {arg} {}", path.display())))?;
             state.common.aux_hash = state.common.aux_hash.rotate_left(15) ^ fnv1a(&bytes);
             state.macho.sectcreate_paths.push(path.clone());
             state.common.aux_files.push(path);
@@ -473,8 +474,8 @@ fn read_name_list(
     rotate: u32,
 ) -> Result<Vec<String>> {
     common.aux_files.push(path.into());
-    let text =
-        std::fs::read_to_string(path).with_context(|| format!("cannot read {option} {path}"))?;
+    let text = std::fs::read_to_string(path)
+        .map_err(|error| io_msg(error, format!("cannot read {option} {path}")))?;
     common.aux_hash = common.aux_hash.rotate_left(rotate) ^ fnv1a(text.as_bytes());
     Ok(text
         .lines()
@@ -497,7 +498,8 @@ fn read_symbol_list(
 ) -> Result<Vec<bald_symbol_pattern::bytes::BytePattern>> {
     let path = PathBuf::from(file);
     common.aux_files.push(path.clone());
-    let bytes = std::fs::read(&path).with_context(|| format!("cannot read {flag} {file}"))?;
+    let bytes = std::fs::read(&path)
+        .map_err(|error| io_msg(error, format!("cannot read {flag} {file}")))?;
     common.aux_hash = common.aux_hash.rotate_left(rotate) ^ fnv1a(&bytes);
     Ok(bytes
         .split(|&b| b == b'\n')

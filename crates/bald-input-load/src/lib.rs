@@ -1,5 +1,6 @@
-use anyhow::{Context, Result};
+use anyhow::Result;
 use bald_elf_types::Arch;
+use bald_error::implementation::io_context_message as io_msg;
 use bald_input_cache_state as cache;
 #[cfg(windows)]
 use bald_input_io::chunks::{READ_CHUNK, read_in_chunks};
@@ -570,7 +571,7 @@ fn mmap_input_meta_impl<'link, const REMAP: bool>(
         Some(paths) => paths.open_input(&context.resolve(path))?,
         None => (
             File::open(context.resolve(path))
-                .with_context(|| format!("cannot open {}", path.display()))?,
+                .map_err(|error| io_msg(error, format!("cannot open {}", path.display())))?,
             None,
         ),
     };
@@ -670,13 +671,13 @@ pub fn mmap_input<'link>(context: &InputContext<'link>, path: &Path) -> Result<&
     }
     let path = &*remapped(context, path);
     let file = File::open(context.resolve(path))
-        .with_context(|| format!("cannot open {}", path.display()))?;
+        .map_err(|error| io_msg(error, format!("cannot open {}", path.display())))?;
     mmap_opened(context, path, &file, None, None)
 }
-
 /// Linker-owned compiler output uses host paths and is not an input dependency.
 pub fn mmap_host_input<'link>(context: &InputContext<'link>, path: &Path) -> Result<&'link [u8]> {
-    let file = File::open(path).with_context(|| format!("cannot open {}", path.display()))?;
+    let file = File::open(path)
+        .map_err(|error| io_msg(error, format!("cannot open {}", path.display())))?;
     mmap_opened(context, path, &file, None, None)
 }
 
@@ -755,7 +756,7 @@ fn mmap_opened_hinted<'link>(
                 let mut reader = file;
                 reader.read_to_end(&mut bytes).map(|_| bytes)
             }
-            .with_context(|| format!("cannot read {}", path.display()))?;
+            .map_err(|error| io_msg(error, format!("cannot read {}", path.display())))?;
             anyhow::ensure!(bytes.len() == len, "input changed size while being read");
             return Ok((context.storage().retain(bytes), None, true));
         }
@@ -803,7 +804,7 @@ fn mmap_opened_hinted<'link>(
     match staged {
         Ok(Some(staged)) => return Ok((staged.0, staged.1, true)),
         Ok(None) => {}
-        Err(e) => return Err(e).with_context(|| format!("cannot read {}", path.display())),
+        Err(error) => return Err(io_msg(error, format!("cannot read {}", path.display()))),
     }
     #[cfg(target_os = "linux")]
     let discovered = if _metadata.is_none() {
@@ -864,7 +865,7 @@ fn map_large<'link>(
         Some(len) => unsafe { memmap2::MmapOptions::new().len(len).map(file) },
         None => unsafe { Mmap::map(file) },
     }
-    .with_context(|| format!("cannot mmap {}", path.display()))?;
+    .map_err(|error| io_msg(error, format!("cannot mmap {}", path.display())))?;
     // No per-file advice. WILLNEED/POPULATE was measured slower, and
     // MADV_RANDOM more so: each call takes mmap_lock for write, and with
     // uncached inputs it turns every fault into a synchronous 4 KiB read.

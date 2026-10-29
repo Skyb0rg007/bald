@@ -1,8 +1,9 @@
 //! Claim IR, settle plugin symbols and integrate generated native objects.
 #![cfg_attr(windows, allow(dead_code))]
 mod summaries;
-use anyhow::{Context, Result};
+use anyhow::Result;
 use bald_dynamic::DsoRefKind;
+use bald_error::implementation::{io_context as io_lit, io_context_message as io_msg};
 use bald_input_load::InputContext;
 use bald_input_origin::archive_member_is_excluded;
 use bald_input_storage::LinkStorage;
@@ -187,7 +188,7 @@ fn claim_inputs<'link: 'names, 'names>(
                 tempfile::Builder::new()
                     .prefix("bald-lto-in-")
                     .tempdir()
-                    .context("cannot create LTO temporary directory")?,
+                    .map_err(|error| io_lit(error, "cannot create LTO temporary directory"))?,
             );
         }
         let path = temporary_directory
@@ -195,8 +196,12 @@ fn claim_inputs<'link: 'names, 'names>(
             .expect("temporary directory was just created")
             .path()
             .join(format!("m{index}.o"));
-        std::fs::write(&path, data)
-            .with_context(|| format!("cannot write LTO temporary {}", path.display()))?;
+        std::fs::write(&path, data).map_err(|error| {
+            io_msg(
+                error,
+                format!("cannot write LTO temporary {}", path.display()),
+            )
+        })?;
         Ok(bald_input_file_name::of_path(&path).into_owned())
     };
     let raw_count = raw.len();

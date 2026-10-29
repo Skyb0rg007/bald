@@ -6,6 +6,7 @@
 //! retain the isolated worker so each module gets its LLD output name.
 pub mod skipped;
 use anyhow::{Context, Result, bail, ensure};
+use bald_error::implementation::io_context as io_lit;
 use bald_lto::{InputFdPolicy, LtoPlugin};
 use std::ffi::c_int;
 use std::io::Write;
@@ -158,7 +159,7 @@ impl<'link> Plan<'link> {
             .arg(WORKER)
             .arg(&path)
             .status()
-            .context("starting ThinLTO index backend")?;
+            .map_err(|error| io_lit(error, "starting ThinLTO index backend"))?;
         ensure!(status.success(), "ThinLTO index backend failed: {status}");
         if self.assembly {
             self.finish_assembly(&output)?;
@@ -265,7 +266,8 @@ impl<'a> Reader<'a> {
 }
 
 fn worker(path: &Path) -> Result<()> {
-    let data = std::fs::read(path).context("reading ThinLTO index request")?;
+    let data =
+        std::fs::read(path).map_err(|error| io_lit(error, "reading ThinLTO index request"))?;
     let mut request = Reader(&data);
     ensure!(
         request.bytes(MAGIC.len())? == MAGIC,
