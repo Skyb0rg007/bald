@@ -621,6 +621,7 @@ pub struct ScriptArgs {
     /// FORMAT constraints and the final recognized GNU ARCH declaration.
     pub script_targets: Vec<String>,
     pub format_events: Vec<bald_script_types::OutputFormatEvent>,
+    pub input_format_events: Vec<(usize, bool)>,
     pub script_output_arch: Option<String>,
     /// `--force-group-allocation` or `FORCE_GROUP_ALLOCATION`: a relocatable
     /// output's group members become ordinary sections.

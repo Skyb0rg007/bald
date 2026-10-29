@@ -35,6 +35,7 @@ pub struct ImplicitScript {
     pub bindings: Option<registration::Bindings>,
     pub output: Option<std::path::PathBuf>,
     pub target_constraints: Vec<String>,
+    pub input_target: Option<bool>,
     pub output_format: Option<(bool, bald_script_types::OutputFormat)>,
     pub startup: Option<std::path::PathBuf>,
     pub version: Vec<Vec<u8>>,
@@ -169,6 +170,7 @@ pub fn directives(path: &str, script: &mut Script) -> Result<ImplicitScript> {
         bindings: None,
         output: script.output.take(),
         target_constraints: std::mem::take(&mut script.target_constraints),
+        input_target: script.input_target,
         output_format: script
             .output_formats
             .first()

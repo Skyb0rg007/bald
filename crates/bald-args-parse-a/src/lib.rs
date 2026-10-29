@@ -19,6 +19,7 @@ use bald_args_values::{
 
 pub struct State<'state, 'arg> {
     pub input: &'state mut InputState<'arg>,
+    pub formats: &'state mut Vec<(usize, bool)>,
     pub common: &'state mut CommonState,
     pub elf_layout: &'state mut ElfLayoutState,
     pub elf_link: &'state mut ElfLinkState,
@@ -57,6 +58,7 @@ pub fn handle<'arg, I: Iterator<Item = &'arg str>>(
         argv,
         driver::State {
             input: &mut *state.input,
+            formats: state.formats,
             common: &mut *state.common,
             elf_layout: &mut *state.elf_layout,
             macho: &mut *state.macho,

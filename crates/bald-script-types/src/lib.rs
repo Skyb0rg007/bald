@@ -79,6 +79,7 @@ pub struct Script {
     pub output_formats: Vec<OutputFormatEvent>,
     /// Final GNU OUTPUT_ARCH, separate from OUTPUT_FORMAT.
     pub output_arch: Option<String>,
+    pub input_target: Option<bool>,
     /// Unknown GNU TARGET name, diagnosed only for explicitly applied scripts.
     pub invalid_target: Option<String>,
     /// GNU format names containing commas cannot use the encoded triple.

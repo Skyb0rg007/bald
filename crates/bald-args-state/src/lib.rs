@@ -600,7 +600,9 @@ pub struct ScriptState {
     pub explicit_script: bool,
     pub script_sections: Option<bald_script_sections::Sections>,
     pub script_targets: Vec<String>,
+    pub target_output: Option<(usize, bool)>,
     pub format_events: Vec<bald_script_types::OutputFormatEvent>,
+    pub input_format_events: Vec<(usize, bool)>,
     pub script_output_arch: Option<String>,
     pub startup_file: Option<PathBuf>,
     pub output_from_script: Option<PathBuf>,
@@ -648,6 +650,9 @@ impl ParseState<'_> {
         use bald_args_elf_formats::RawFormat;
         let targets = &mut self.script.script_targets;
         let mut raw = targets.iter().find_map(|name| RawFormat::from_name(name));
+        if !self.common.lld && self.script.target_output == Some((self.input.inputs.len(), true)) {
+            raw = Some(RawFormat::Binary);
+        }
         targets.retain(|name| RawFormat::from_name(name).is_none());
         // Both frontends take only the first raw/native script OUTPUT_FORMAT.
         let mut first = None;

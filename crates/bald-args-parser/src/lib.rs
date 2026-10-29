@@ -239,6 +239,7 @@ pub fn parse_options<'arg, I: Iterator<Item = &'arg str> + Clone>(
             arg,
             argv,
             bald_args_parse_a::State {
+                formats: &mut state.script.input_format_events,
                 input: &mut state.input,
                 common: &mut state.common,
                 elf_layout: &mut state.elf_layout,

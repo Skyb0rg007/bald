@@ -54,6 +54,34 @@ class Round7(Audit):
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertIn(name, Elf(image).symbols('.dynsym'))
 
+    def test_f1357_positional_target_controls_later_inputs(self):
+        f = self.obj('f', '.globl f\nf: ret\n')
+        g = self.obj('g', '.globl g\ng: ret\n')
+        (self.root / 'mode.ld').write_text('TARGET(binary)')
+        (self.root / 'blob.bin').write_bytes(b'blob')
+        for files in [[f, 'mode.ld', 'g.o'], [f, 'mode.ld', 'blob.bin'],
+                      [f, 'mode.ld', '-b', 'elf64-x86-64', 'g.o']]:
+            for reference in [True, False]:
+                result, image = self.link('bald', files, ['-shared'], reference=reference)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                names = Elf(image).symbols()
+                if '-b' in files:
+                    self.assertIn('g', names)
+                    self.assertNotIn('_binary_g_o_start', names)
+                else:
+                    self.assertNotIn('g', names)
+                    self.assertIn('_binary_' + str(files[-1]).replace('.', '_') + '_start', names)
+        (self.root / 'raw.ld').write_text('TARGET(binary) SECTIONS { .text : { *(.text) } }')
+        for reference in [True, False]:
+            result, image = self.link('bald', [f, '-T', 'raw.ld'], reference=reference)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(image.read_bytes(), b'\xc3', reference)
+        (self.root / 'raw.ld').write_text('TARGET(binary) OUTPUT_FORMAT(elf64-x86-64) SECTIONS { .text : { *(.text) } }')
+        result, image = self.link('bald', [f], ['-T', 'raw.ld'])
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(image.read_bytes()[:4], b'\x7fELF')
+
+
 
 if __name__ == '__main__':
     Round7.binary = str(Path(sys.argv.pop(1)).resolve())

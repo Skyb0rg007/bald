@@ -3,19 +3,18 @@ use super::{
     check_input_format,
 };
 use bald_args_state::{ParseAction, PrintRequest};
-
 pub(super) struct State<'state, 'arg> {
     pub input: &'state mut InputState<'arg>,
+    pub formats: &'state mut Vec<(usize, bool)>,
     pub common: &'state mut CommonState,
     pub elf_layout: &'state mut ElfLayoutState,
     pub macho: &'state mut MachoArgs,
     pub elf_dynamic: &'state mut bald_args_state::ElfDynamicState,
 }
-
 pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
     arg: &str,
     argv: &mut I,
-    state: State<'_, 'arg>,
+    mut state: State<'_, 'arg>,
 ) -> Result<ParseAction> {
     let mut next = |flag: &str| bald_args_values::required_value(argv, flag);
     let macho = state.common.cross_driver_options || state.macho.ld64_syntax;
@@ -60,23 +59,15 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
                 ..state.input.input(kind, false)
             });
         }
-        // than silently ignored.
-        "-b" | "--format" => {
-            state.input.binary_format = input_format_checked(next(arg)?, state.common.lld)?
-        }
+        "-b" | "--format" => set_input_format(&mut state, next(arg)?)?,
         // This exact ld64 option must precede the joined `-bFORMAT`
         // spelling below, or `-bundle` is misread as `-b undle`.
         "-bundle" if macho => {
             state.common.shared = true;
             state.macho.bundle = true;
         }
-        s if s.starts_with("--format=") => {
-            state.input.binary_format =
-                input_format_checked(&s["--format=".len()..], state.common.lld)?
-        }
-        s if s.starts_with("-b") && s.len() > 2 => {
-            state.input.binary_format = input_format_checked(&s[2..], state.common.lld)?
-        }
+        s if s.starts_with("--format=") => set_input_format(&mut state, &s[9..])?,
+        s if s.starts_with("-b") && s.len() > 2 => set_input_format(&mut state, &s[2..])?,
         "-l" if state.macho.ld64_syntax => state.input.push(InputKind::Lib(String::new())),
         "-l" | "--library" => state.input.push(InputKind::Lib(next("-l")?.to_string())),
         "--stats" => state.common.stats = true,
@@ -290,7 +281,6 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
     }
     Ok(ParseAction::Handled)
 }
-
 fn thread_count(value: &str, decimal: bool) -> Result<usize> {
     bald_args_spelling::numbers::llvm_unsigned(value, if decimal { 10 } else { 0 })
         .and_then(|n| usize::try_from(n).ok())
@@ -301,6 +291,13 @@ fn thread_count(value: &str, decimal: bool) -> Result<usize> {
                 bald_pool_policy::MAX_THREADS
             )
         })
+}
+fn set_input_format(state: &mut State<'_, '_>, name: &str) -> Result<()> {
+    state.input.binary_format = input_format_checked(name, state.common.lld)?;
+    state
+        .formats
+        .push((state.input.inputs.len(), state.input.binary_format));
+    Ok(())
 }
 
 fn input_format_checked(name: &str, lld: bool) -> Result<bool> {

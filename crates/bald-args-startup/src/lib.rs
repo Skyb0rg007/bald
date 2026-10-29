@@ -36,6 +36,9 @@ pub fn prepend(state: &mut bald_args_state::ParseState<'_>) {
         if let Some(position) = &mut state.script.script_position {
             *position += 1;
         }
+        for (position, _) in &mut state.script.input_format_events {
+            *position += 1;
+        }
         for event in &mut state.script.format_events {
             event.before_input += 1;
         }

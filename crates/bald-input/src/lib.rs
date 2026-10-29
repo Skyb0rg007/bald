@@ -211,7 +211,34 @@ fn expand_inputs_mode<'arg: 'link, 'link>(
     let mut script_dirs = input_context.script_search_dirs();
     let mut memory = context.memory.cloned();
     let mut memory_cursor = 0;
+    let mut target = None;
+    let mut mode_events = input_context.script_format.modes().iter().peekable();
     for (index, group) in groups.iter_mut().enumerate() {
+        if !input_context.lld() && after.is_none() {
+            while mode_events.peek().is_some_and(|event| event.0 <= index) {
+                mode_events.next();
+                target = None;
+            }
+            if let Some(binary) = target.filter(|&binary| binary != inputs[index].binary) {
+                *group =
+                    resolve((&inputs[index], &ranks[index]), &libraries).and_then(|mut input| {
+                        input.binary = binary;
+                        expand_path(
+                            input,
+                            &ExpansionContext {
+                                remap_position: index,
+                                dependency_group: (context.dependency_group.0, index),
+                                ..context
+                            },
+                            0,
+                            &mut { input.rank },
+                        )
+                    });
+            }
+            if let Ok(group) = &group {
+                target = group.input_target().or(target);
+            }
+        }
         if let Some(order) = input_context.script_memory() {
             order
                 .advance(&mut memory_cursor, index, &mut memory)

@@ -21,6 +21,15 @@ pub enum RawGroup<'link> {
 }
 
 impl<'link> RawGroup<'link> {
+    pub fn input_target(&self) -> Option<bool> {
+        match self {
+            Self::Script(_, _, scripts, _) => {
+                scripts.iter().filter_map(|s| s.input_target).next_back()
+            }
+            Self::One(..) | Self::Many(..) => None,
+        }
+    }
+
     pub fn search_dirs_redundant(
         &self,
         base: &[std::path::PathBuf],
