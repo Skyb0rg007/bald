@@ -747,7 +747,7 @@ fn prepare<'link>(
         dsos,
         discarded,
         merge_roots,
-        folds: _,
+        folds,
     } = *inputs;
     let bin_core = options.bin_core;
     let bin_finish = options.bin_finish;
@@ -864,7 +864,7 @@ fn prepare<'link>(
             dsos,
             access,
             &mut bin.outsecs,
-            &bin.placements,
+            (&bin.placements, folds),
             dynamic_options,
             hints.relr,
             hints.auth_relr,

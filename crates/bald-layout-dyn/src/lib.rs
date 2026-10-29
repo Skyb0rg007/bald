@@ -3,7 +3,7 @@ use bald_got_types::GotTable;
 mod sections;
 use anyhow::Result;
 use bald_elf_types::{SHF_ALLOC, SHT_PROGBITS};
-use bald_input_types::{DsoId, FileRef, SectionRelocationId};
+use bald_input_types::{DsoId, FileRef, SectionFold, SectionRelocationId};
 use bald_layout_dyn_got::{IfuncRouting, configure_got_section, configure_ifunc_sections};
 use bald_layout_dyn_inputs::{inputs, relocations};
 use bald_layout_dyn_scan::{ScanOptions, ScanPre};
@@ -192,7 +192,7 @@ pub fn build_dynamic_shape(
     dsos: &[bald_dynamic::SharedObject],
     mut access: bald_layout_dyn_version_nodes::ResolutionAccess<'_, '_>,
     outsecs: &mut OutSecs,
-    placements: &[&mut [Placement]],
+    (placements, folds): (&[&mut [Placement]], &[SectionFold]),
     opts: DynamicOptions<'_>,
     relr_size_hint: u64,
     auth_hints: bald_aarch64_auth_relr::Hints,
@@ -224,7 +224,7 @@ pub fn build_dynamic_shape(
         dsos,
         access.get(),
         outsecs,
-        placements,
+        (placements, folds),
         opts.scan,
         pre,
     )?;

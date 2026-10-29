@@ -2,7 +2,7 @@ use anyhow::Result;
 use bald_got_types::GotTable;
 use rustc_hash::FxHashMap;
 
-use bald_input_types::{FileRef, GlobalId, SectionRelocationId};
+use bald_input_types::{FileId, FileRef, GlobalId, SectionFold, SectionRelocationId};
 use bald_layout_dyn_scan::{ScanOptions, ScanPre, scan_pre};
 use bald_layout_dyn_select::{ImportFlags, RefFlags};
 use bald_layout_placement::Placement;
@@ -38,7 +38,7 @@ pub fn collect(
     dsos: &[bald_dynamic::SharedObject],
     resolution: &Resolution,
     outsecs: &OutSecs,
-    placements: &[&mut [Placement]],
+    (placements, folds): (&[&mut [Placement]], &[SectionFold]),
     scan_options: ScanOptions<'_>,
     pre: Option<ScanPre>,
 ) -> Result<DynamicInputs> {
@@ -110,7 +110,18 @@ pub fn collect(
     let mut toc_base = false;
     let mut relaxed_imports = Vec::new();
 
+    let folded = bald_folded_sections::FoldedSections::new(
+        folds,
+        files.iter().map(|object| object.sections.len()),
+    );
     for (file, mut scan) in per_file_got.into_iter().enumerate() {
+        crate::eligibility::retain_local_targets(
+            &files[file],
+            placements[file],
+            FileId::from_usize_unchecked(file),
+            &folded,
+            &mut scan.absolute_sites,
+        )?;
         if scan.has_auth_data {
             let mut authenticated = Vec::new();
             let obj = &files[file];
