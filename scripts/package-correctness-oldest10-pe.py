@@ -84,6 +84,7 @@ def main():
         raw.append(archive(directory, output / f'{label}-{frontend}-performance.tar.gz'))
         functional = Path(f'/tmp/bald-oldest10-pe-{label}-{frontend}-routes.jsonl')
         records = [json.loads(line) for line in functional.read_text().splitlines()]
+        assert {row['harness_sha256'] for row in records} == {digest(Path(__file__).with_name('test-correctness-oldest10-pe.py'))}
         retained = [row for row in records if row['test'].endswith('test_F1302_null_retained_edit_and_high_word_change_match_fresh')]
         assert len(retained) == 22 and all(row['status'] == 0 for row in retained)
         assert sum('bald: null-link:' in row['stderr'] for row in retained) == 6
@@ -125,7 +126,8 @@ def main():
                           'path': destination.name, 'sha256': digest(destination)})
     if args.shipping >= 4:
         for frontend in ['native', 'universal']:
-            path = Path(f'/tmp/bald-oldest10-pe-{label}-prior-insert-leading-{frontend}.log')
+            suffix = 'elf-native' if frontend == 'native' else frontend
+            path = Path(f'/tmp/bald-oldest10-pe-{label}-prior-insert-leading-{suffix}.log')
             text = path.read_text()
             assert 'Ran 2 tests' in text and text.rstrip().endswith('OK')
             destination = output / (path.name + '.gz')
@@ -148,7 +150,9 @@ def main():
     save(output / (label + '-counter-audit.json'), {'observations': observations, 'route_counts': counts, 'all_unmultiplexed': True})
     save(output / (label + '-functional-route-audit.json'), routes_audit)
     save(output / (label + '-all-five-audit.json'), binaries)
-    save(output / (label + '-qualification.json'), {'status': 'passed' if all(row['strict_1_percent_pass'] for row in cells) else 'failed',
+    artifacts = {path.name: {'sha256': digest(path), 'bytes': path.stat().st_size} for path in output.iterdir()
+                 if path.is_file() and label in path.name and not path.name.endswith('-qualification.json')}
+    save(output / (label + '-qualification.json'), {'artifacts': artifacts, 'status': 'passed' if all(row['strict_1_percent_pass'] for row in cells) else 'failed',
          'ids': ['F1302'], 'performance_cells': cells, 'observations': len(observations),
          'maximum_percent_change': max(row['percent_change'] for row in cells), 'raw_archives': raw,
          'manifests': binaries, 'functional_method_count_per_frontend': 8, 'prior_regressions': prior,

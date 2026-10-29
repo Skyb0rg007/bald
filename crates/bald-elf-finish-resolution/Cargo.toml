@@ -8,6 +8,7 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-gc-edges = { path = "../bald-gc-edges" }
 bald-elf-lto-diagnostics = { path = "../bald-elf-lto-diagnostics" }
 bald-layout-script-constraints = { path = "../bald-layout-script-constraints" }
 bald-elf-reserved-symbols = { path = "../bald-elf-reserved-symbols" }

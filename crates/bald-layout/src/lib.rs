@@ -12,7 +12,7 @@ use bald_layout_build_options::retry::RetryOptions;
 use bald_layout_build_options::{BuildOptions, build_options};
 use bald_layout_errata as errata;
 use bald_layout_errata::ErrataLayout;
-use bald_layout_merge_types::{MergeRoot, OutputSectionId};
+use bald_layout_merge_types::OutputSectionId;
 use bald_layout_options::Options;
 use bald_layout_placement::Deletions;
 use bald_layout_relax as relax;
@@ -30,7 +30,7 @@ pub struct LayoutInputs<'a, 'opts, 'link> {
     pub dsos: &'a [bald_dynamic::SharedObject<'link>],
     pub discarded: &'a [Option<Vec<bool>>],
     pub options: &'a Options<'opts>,
-    pub merge_roots: Option<&'a [MergeRoot]>,
+    pub merge_roots: Option<&'a [bald_gc_edges::merge::MergeRoot]>,
     pub folds: &'a [SectionFold],
 }
 #[derive(Clone, Copy)]
@@ -40,7 +40,7 @@ struct BuildInputs<'a, 'link> {
     files: &'a [FileRef<'link>],
     dsos: &'a [bald_dynamic::SharedObject<'link>],
     discarded: &'a [Option<Vec<bool>>],
-    merge_roots: Option<&'a [MergeRoot]>,
+    merge_roots: Option<&'a [bald_gc_edges::merge::MergeRoot]>,
     folds: &'a [SectionFold],
 }
 struct LayoutPlan<'a, 'link> {

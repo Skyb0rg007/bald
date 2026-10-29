@@ -5,7 +5,6 @@ use bald_address_domains::{FileOffset, Lma};
 use bald_elf_types::{PF_R, PF_W, PF_X, SHF_EXECINSTR, SHF_WRITE, SHT_NOBITS};
 use bald_error::InternalErrorExt as _;
 use bald_input_storage::LinkStorage;
-use bald_input_types::{FileId, SectionId};
 use bald_merge_radix::{BLOCK_BUCKETS, FRAG_BUCKET_SHIFT, PreparedOffsetMap};
 use bald_output_section_bits::{BackendMetadata, HostedInputs, ScriptInputPolicy};
 use bald_parallel_write::SeededOnce;
@@ -63,37 +62,6 @@ pub struct LinkOrderTarget {
 }
 
 const _: [(); std::mem::size_of::<(u32, u32)>()] = [(); std::mem::size_of::<LinkOrderTarget>()];
-
-/// A relocation root for one input fragment of an SHF_MERGE section.
-///
-/// Section GC discovers these while it is already streaming relocations.
-/// The source pair is retained until binning so COMDAT/GC/ICF-discarded
-/// relocation sites can be filtered against the final placements.
-#[derive(Clone, Copy)]
-pub struct MergeRoot {
-    /// Owning file for both the relocation site and local target symbol.
-    pub file: FileId,
-    pub source_section: SectionId,
-    pub target_section: SectionId,
-    pub offset: u32,
-}
-
-impl MergeRoot {
-    /// A whole input retained by a live encapsulation-marker reference.
-    /// No valid source section has the reserved u32::MAX index.
-    pub fn whole(section: bald_input_types::InputSectionId) -> Self {
-        Self {
-            file: section.file(),
-            source_section: SectionId::from_u32(u32::MAX),
-            target_section: section.section(),
-            offset: 0,
-        }
-    }
-    pub fn is_whole(&self) -> bool {
-        self.source_section.get() == u32::MAX
-    }
-}
-const _: [(); 16] = [(); std::mem::size_of::<MergeRoot>()];
 
 bald_id::id_indexes!(OutputSectionId => OutputSection);
 

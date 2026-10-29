@@ -1,12 +1,12 @@
 //! Staged ELF section-liveness marking and sweeping.
 use bald_elf_types::SHF_ALLOC;
+use bald_gc_edges::merge::MergeRoot;
 use bald_gc_edges::{GcEdge, GcEdgeTarget, GcFileEdges};
 use bald_gc_pre::{GcPre, dense_idx, script_keep_roots};
 use bald_gc_start_stop::StartStop;
 use bald_gc_start_stop::exports::{dynamic_list_roots, dynamic_reference_roots};
 use bald_input_storage::LinkStorage;
 use bald_input_types::{FileId, FileRef, GlobalId, InputSectionId, SectionId, SymbolId};
-use bald_layout_merge_types::MergeRoot;
 use bald_parallel_write::prefetch_read;
 use bald_resolve_types::{Definition, Resolution};
 use rayon::prelude::*;
@@ -838,13 +838,23 @@ pub fn gc_finish<'link>(
     sweep_pre(&pre, &live, files, discarded);
     bald_gc_state::sweep_link_order(files, discarded);
     let mut roots = merge_roots_from_pre(&pre, discarded);
+    roots.extend(bald_gc_state::global_merge::collect(
+        &pre,
+        files,
+        resolution,
+        discarded,
+        |file, index| targets[file].get(index).and_then(|target| target.section()),
+    ));
     roots.extend(explicit_merge_roots);
     if let Some(markers) = &start_stop {
         for section in markers.targets.iter().flatten().copied() {
             if files[section.file().index()].sec_class[section.section().index()].merge()
                 && !live.get(section)
                 && !roots.iter().any(|root| {
-                    root.file == section.file() && root.target_section == section.section()
+                    root.global_symbol().is_none()
+                        && !root.needs_global_scan()
+                        && root.file == section.file()
+                        && root.target_section == section.section()
                 })
             {
                 let fi = section.file().index();

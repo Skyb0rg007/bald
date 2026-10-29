@@ -31,7 +31,7 @@ def main():
     audit_path = root / label / 'counter-audit.json'
     audit = json.loads(audit_path.read_text())
     assert audit['pass'] and audit['source_commit'] == source
-    assert audit['cells'] == audit['passing_cells'] == 398
+    assert audit['cells'] == audit['passing_cells'] == 408
     artifacts = {}
     for arm, name in [('baseline', 'baseline-artifacts.json'), ('candidate', label + '-artifacts.json')]:
         path = root / name
@@ -45,17 +45,17 @@ def main():
         artifacts[arm] = {'manifest': name, 'manifest_sha256': digest(path),
                           'binaries_after_qualification': verified}
     proof_paths = {'root': f'root/{label}/summary.json', 'elf': f'elf/{label}/qualification.json',
-                   'formats': f'formats/{label}-qualification.json', 'pe': f'pe/{label}-qualification.json',
-                   'prior_scripts': f'prior-scripts/{label}/summary.json'}
+                   'formats': f'formats/{label}/summary.json', 'pe': f'pe/{label}-qualification.json',
+                   'prior_scripts': f'prior-scripts/{label}/summary.json',
+                   'incoming_named_merge': f'incoming-named-merge/{label}/summary.json',
+                   'pe_icf': f'pe-icf/{label}/summary.json'}
     proofs = {}
     for partition, name in proof_paths.items():
         path = root / name
         data = json.loads(path.read_text())
         assert data['status'] == 'passed', name
-        if partition in ['root', 'prior_scripts']:
+        if partition in ['root', 'prior_scripts', 'formats']:
             bound_source = data['manifests']['candidate']['data']['source_commit']
-        elif partition == 'formats':
-            bound_source = data['producer_commit']
         elif partition == 'pe':
             bound_source = data['manifests']['candidate']['source_commit']
         else:
@@ -83,14 +83,14 @@ def main():
     result = {'status': 'passed', 'source_commit': source, 'scope': scope['ids'], 'agents': 4,
               'artifacts': artifacts, 'partition_proofs': proofs,
               'coverage': {'path': 'coverage.json', 'sha256': digest(root / 'coverage.json')},
-              'performance': {'cells': 398, 'pairs_per_cell': 15, 'positive_observations': 11940,
+              'performance': {'cells': 408, 'pairs_per_cell': 15, 'positive_observations': 12240,
                               'strict_limit_percent': 1, 'maximum_change_percent': audit['maximum_change_percent'],
                               'counter_audit': {'path': str(audit_path.relative_to(root)), 'sha256': digest(audit_path)}},
               'checks': {'path': checks.name, 'sha256': digest(checks)},
               'ci_dispatched_or_rerun': False,
               'source_equivalence': {'qualified_production_source': source, 'command': command, 'exit_status': 0}}
     (root / 'qualification.json').write_text(json.dumps(result, indent=2) + '\n')
-    print('Qualified all ten findings and 398 instruction gates at', source)
+    print('Qualified all ten findings and 408 instruction gates at', source)
 
 
 if __name__ == '__main__':

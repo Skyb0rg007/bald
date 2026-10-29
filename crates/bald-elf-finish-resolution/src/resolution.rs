@@ -95,7 +95,7 @@ enum ResolveArm<'link> {
 pub struct ResolutionOutput<'link> {
     pub discarded: Vec<Option<Vec<bool>>>,
     pub resolution: Resolution<'link>,
-    pub merge_roots: Option<Vec<bald_layout_merge_types::MergeRoot>>,
+    pub merge_roots: Option<Vec<bald_gc_edges::merge::MergeRoot>>,
     pub pre_core: Option<PreLayout<'link>>,
 }
 pub fn run<'link>(

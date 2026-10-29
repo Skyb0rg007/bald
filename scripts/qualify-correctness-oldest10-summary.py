@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build the unchanged 398-cell audit plan from archived oldest-ten evidence."""
+"""Build the complete frozen audit plan from archived oldest-ten evidence."""
 import argparse
 import json
 from pathlib import Path
@@ -30,14 +30,23 @@ def main():
         entries.append({'partition': partition, 'path': str(report), 'cpu': data['cpu'],
                         'cells': cells, 'raw_archive': str(archive), 'raw_prefix': prefix.rstrip('/') + '/'})
 
-    for partition in ['root', 'prior_scripts']:
-        directory = root / ('root' if partition == 'root' else 'prior-scripts') / label
+    for partition in ['root', 'prior_scripts', 'formats', 'incoming_named_merge', 'pe_icf']:
+        directory = root / {'root': 'root', 'prior_scripts': 'prior-scripts', 'formats': 'formats',
+                            'incoming_named_merge': 'incoming-named-merge', 'pe_icf': 'pe-icf'}[partition] / label
         summary = json.loads((directory / 'summary.json').read_text())
-        assert summary['manifests']['candidate']['data']['source_commit'] == manifest['source_commit']
+        bound_source = (summary['manifests']['candidate']['data']['source_commit']
+                        if 'manifests' in summary else summary['source_commit'])
+        assert bound_source == manifest['source_commit']
+        leaves = directory / 'raw-leaves.json'
+        if leaves.exists():
+            for entry in json.loads(leaves.read_text())['reports']:
+                add(partition, Path(entry['path']), Path(entry['raw_archive']), entry['raw_prefix'])
+            continue
         archive = directory / 'raw.tar.gz'
         with tarfile.open(archive, 'r:gz') as stream:
             reports = [member.name for member in stream.getmembers()
-                       if member.isfile() and member.name.endswith('/report.json')]
+                       if member.isfile() and member.name.endswith('/report.json')
+                       and 'counter' in json.loads(stream.extractfile(member).read())]
         for member in reports:
             report = directory / member
             data = json.loads(report.read_text())
@@ -49,17 +58,14 @@ def main():
     for leaf in qualification['performance_leafs']:
         add('elf', elf / leaf['path'], elf / leaf['raw_archive'], leaf['raw_member'])
     for frontend in ['native', 'universal']:
-        formats = root / 'formats'
-        add('formats', formats / f'{label}-{frontend}-report.json',
-            formats / (label + '-raw.tar.gz'), f'bald-oldest10-formats-{label}/performance-{frontend}')
         pe = root / 'pe'
         add('pe', pe / f'{label}-{frontend}-performance-report.json',
             pe / f'{label}-{frontend}-performance.tar.gz', f'bald-oldest10-pe-{label}-{frontend}-performance')
     totals = {name: sum(entry['cells'] for entry in entries if entry['partition'] == name)
               for name in frozen['partitions']}
     assert totals == {name: row['cells'] for name, row in frozen['partitions'].items()}, totals
-    assert sum(totals.values()) == frozen['expected_cells'] == 398
-    plan = {'source_commit': manifest['source_commit'], 'expected_cells': 398,
+    assert sum(totals.values()) == frozen['expected_cells'] == 408
+    plan = {'source_commit': manifest['source_commit'], 'expected_cells': frozen['expected_cells'],
             'partitions': totals, 'reports': entries}
     path = args.output / 'counter-plan.json'
     path.write_text(json.dumps(plan, indent=2) + '\n')
