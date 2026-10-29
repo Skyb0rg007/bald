@@ -3,11 +3,12 @@
 //! lookups, and the definitions that follow an archive's provider.
 
 pub mod activation;
+pub mod commons;
 pub mod shadows;
 
 use bald_resolve_lazy_providers::MemberIndex;
 use rayon::prelude::*;
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 
 use bald_dynamic::{DsoRef, DsoRefKind};
 use bald_elf_abi::Sym;
@@ -98,7 +99,7 @@ pub fn collect_eager_seeds<'link, 'table, T, R>(
     rename: &R,
     has_wrap: bool,
     want_why: bool,
-    demand: Option<&DemandScan>,
+    (demand, commons): (Option<&DemandScan>, &FxHashSet<usize>),
 ) -> Vec<FileSeed<'link, 'table>>
 where
     T: ExtractionInput<'link>,
@@ -170,7 +171,15 @@ where
                 ExtractionView::Dso(dso) => {
                     seed.dso = true;
                     seed.as_needed = dso.as_needed;
-                    collect_dso_definitions(name_hash_keys, dso, file_index, lazy, lld, &mut seed);
+                    collect_dso_definitions(
+                        name_hash_keys,
+                        dso,
+                        file_index,
+                        lazy,
+                        lld,
+                        commons,
+                        &mut seed,
+                    );
                     // GNU ld extracts archive members for what a shared
                     // library needs defined, as for an object's references.
                     // A versioned need never extracts a plain definition.
@@ -720,10 +729,12 @@ fn collect_dso_definitions<'link, 'table>(
     file_index: usize,
     lazy: &'table LazyTable,
     lld: bool,
+    commons: &FxHashSet<usize>,
     seed: &mut FileSeed<'link, 'table>,
 ) {
     let mut record = |target: EntryRef<'table>, name: &[u8]| {
         if !lld
+            && commons.contains(&target.key())
             && dso
                 .defs
                 .get(name)

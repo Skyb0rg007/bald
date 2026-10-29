@@ -235,6 +235,58 @@ impl Records<'_> {
     }
 }
 
+/// Framing needed when folding inter-input padding into the last record.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct RecordSpan {
+    pub offset: usize,
+    pub end: usize,
+    pub format: Format,
+}
+
+/// Find the last record without decoding every CIE/FDE identifier or copying
+/// complete records. Exceptional encodings keep the checked iterator's errors.
+pub fn last_record_span(bytes: &[u8], big: bool) -> Result<Option<RecordSpan>, Error> {
+    let mut reader = records_in(bytes, big);
+    let mut last = None;
+    loop {
+        let start = reader.offset;
+        if start == bytes.len() {
+            return Ok(last);
+        }
+        if let Some(length) = reader.u32(start)
+            && (4..0xffff_fff0).contains(&length)
+            && let Some(end) = usize::try_from(length)
+                .ok()
+                .and_then(|length| {
+                    length
+                        .checked_add(4)
+                        .and_then(|total| start.checked_add(total))
+                })
+                .filter(|&end| end <= bytes.len())
+        {
+            reader.offset = end;
+            last = Some(RecordSpan {
+                offset: start,
+                end,
+                format: Format::Dwarf32,
+            });
+            continue;
+        }
+        match reader.next() {
+            Some(Ok(Entry::Record(record))) => {
+                last = Some(RecordSpan {
+                    offset: record.offset(),
+                    end: record.end(),
+                    format: record.format(),
+                })
+            }
+            Some(Ok(Entry::Terminator { .. })) => {}
+            Some(Err(error)) => return Err(error),
+            None => return Ok(last),
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -333,5 +385,59 @@ mod tests {
     fn ignores_short_zero_alignment_tail() {
         let bytes = [4, 0, 0, 0, 0, 0, 0, 0, 0, 0];
         assert_eq!(records(&bytes).count(), 1);
+    }
+    #[test]
+    fn last_span_preserves_framing_errors_and_terminal_padding() {
+        for big in [false, true] {
+            let mut stream = Vec::new();
+            for i in 0u32..96 {
+                let length = 4 + i % 19;
+                stream.extend_from_slice(&if big {
+                    length.to_be_bytes()
+                } else {
+                    length.to_le_bytes()
+                });
+                stream.extend_from_slice(&[0, 0, 0, 0]);
+                stream.extend(std::iter::repeat_n(i as u8, length as usize - 4));
+                if i % 11 == 0 {
+                    stream.extend_from_slice(&[0; 4]);
+                }
+            }
+            stream.extend_from_slice(&u32::MAX.to_le_bytes());
+            stream.extend_from_slice(&if big {
+                8u64.to_be_bytes()
+            } else {
+                8u64.to_le_bytes()
+            });
+            stream.extend_from_slice(&[0; 8]);
+            stream.extend_from_slice(&[0; 7]);
+            let expected = |bytes: &[u8]| -> Result<Option<RecordSpan>, Error> {
+                let mut last = None;
+                for entry in records_in(bytes, big) {
+                    if let Entry::Record(r) = entry? {
+                        last = Some(RecordSpan {
+                            offset: r.offset(),
+                            end: r.end(),
+                            format: r.format(),
+                        });
+                    }
+                }
+                Ok(last)
+            };
+            for end in 0..=stream.len() {
+                assert_eq!(
+                    last_record_span(&stream[..end], big),
+                    expected(&stream[..end]),
+                    "{big}/{end}"
+                );
+            }
+            for malformed in [
+                vec![1, 2, 3],
+                0xffff_fff0u32.to_le_bytes().to_vec(),
+                u32::MAX.to_le_bytes().to_vec(),
+            ] {
+                assert_eq!(last_record_span(&malformed, big), expected(&malformed));
+            }
+        }
     }
 }

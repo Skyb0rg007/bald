@@ -49,11 +49,22 @@ impl Proof {
                 args_hash: 0,
             });
         }
-        let args_hash = bald_input_cache_state::args_identity(cache)?.args_hash();
         let sides = SideOutputs::read(&requested)?;
         let old = read_bounded(&proof_path(cache)?, 1 << 20)?;
-        let paths: Vec<&Path> = requested.iter().map(PathBuf::as_path).collect();
         let intact = old == sides.proof();
+        if intact && sides.all_missing() {
+            return Some(Self {
+                empty: false,
+                sealed: true,
+                sides,
+                maps: Vec::new(),
+                rewrite_maps: false,
+                restore: Vec::new(),
+                args_hash: 0,
+            });
+        }
+        let args_hash = bald_input_cache_state::args_identity(cache)?.args_hash();
+        let paths: Vec<&Path> = requested.iter().map(PathBuf::as_path).collect();
         let mut sealed = false;
         let maps = if let Some(data) = bald_relink_artifact::load(cache).and_then(|bytes| {
             decode(&bytes, &paths, args_hash, cache.cache_path()?, |path| {

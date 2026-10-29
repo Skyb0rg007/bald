@@ -61,6 +61,13 @@ impl DsoShadows {
     pub fn is_active(&self, input: usize) -> bool {
         self.active_inputs.contains(&input)
     }
+    /// Every activated provider that can remove a member must precede it,
+    /// including a provider whose group ends before the member.
+    pub fn conditional_before_member(&self, key: usize, member: usize) -> bool {
+        self.needed
+            .get(&key)
+            .is_some_and(|providers| providers.iter().any(|&library| library < member))
+    }
     pub fn shared_before_member(&self, key: usize, member: usize) -> bool {
         self.first
             .get(&key)

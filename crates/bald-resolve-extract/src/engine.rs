@@ -158,6 +158,7 @@ pub(super) fn select_live_inputs<'link, T: ExtractionInput<'link>>(
         lazy.keep_commons();
     }
     let mut scan = DemandScan::for_candidates(name_hash_keys, files, &lazy);
+    let common_names = bald_resolve_extract_seeds::commons::potential(name_hash_keys, files, &lazy);
     let mut file_seeds = collect_eager_seeds(
         name_hash_keys,
         files,
@@ -165,7 +166,7 @@ pub(super) fn select_live_inputs<'link, T: ExtractionInput<'link>>(
         &rename,
         !wrap_rename.is_empty(),
         why.is_some(),
-        scan.as_ref(),
+        (scan.as_ref(), &common_names),
     );
     if let Some(plan) = expressions {
         bald_resolve_extract_expressions::seed(
@@ -385,7 +386,15 @@ pub(super) fn select_live_inputs<'link, T: ExtractionInput<'link>>(
     }
     // A newly extracted member can activate a DSO before later references.
     // Rebind its complete definition set and replay only when activation grows.
-    if !ld_lld && bald_resolve_extract_seeds::activation::pending(&file_seeds, &active) {
+    if !ld_lld
+        && bald_resolve_extract_seeds::activation::pending(&file_seeds, &active)
+        && bald_resolve_extract_members::metadata::conditional_definitions(
+            files,
+            &selected.order,
+            &resolved,
+            &shadows,
+        )
+    {
         let mut active = active;
         let mut activated = shadows.clone();
         let mut activation_scan = scan.clone();

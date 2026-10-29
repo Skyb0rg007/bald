@@ -284,8 +284,7 @@ pub fn retain_reachable_reusing<'a>(
                 next[oi][si] = first[oi][parent.index()];
                 first[oi][parent.index()] = si as u32;
             } else if role.is_none()
-                && (!options.gnu_ld
-                    || crate::gnu::keep(objects[oi].section_name(&objects[oi].sections[si])))
+                && (!options.gnu_ld || crate::gnu::keep(objects[oi].section_name_at(si)))
             {
                 enqueue(
                     InputSectionRef::from_indices_unchecked(oi, si),

@@ -1,5 +1,8 @@
 //! Input roots from GNU PE's built-in script; associative COMDATs keep owners.
 pub(super) fn keep(name: &[u8]) -> bool {
+    if name.starts_with(b".text") {
+        return false;
+    }
     matches!(
         name,
         b".init"

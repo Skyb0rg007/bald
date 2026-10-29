@@ -65,3 +65,33 @@ pub fn shadowed_definitions<'link, T: ExtractionInput<'link>>(
             })
     })
 }
+
+/// Prove an activation replay irrelevant before building its demand state.
+/// Default-version aliases retain the conservative path because one symbol
+/// can resolve to more than its literal table entry.
+pub fn conditional_definitions<'link, T: ExtractionInput<'link>>(
+    files: &[T],
+    selected: &[usize],
+    resolved: &super::ResolvedMembers<'_, 'link, '_>,
+    shadows: &bald_resolve_extract_shadows::DsoShadows,
+) -> bool {
+    selected.iter().any(|&member| {
+        let ExtractionView::Summary {
+            syms, lazy: true, ..
+        } = files[member].extraction_view()
+        else {
+            return false;
+        };
+        syms.iter()
+            .zip(resolved.member(member))
+            .any(|(symbol, entry)| {
+                let name = match symbol {
+                    LazySym::Def(name) | LazySym::StrongDef(name) | LazySym::Common(name) => name,
+                    LazySym::StrongUndef(_) | LazySym::WeakUndef(_) => return false,
+                };
+                name.windows(2).any(|part| part == b"@@")
+                    || entry
+                        .is_some_and(|entry| shadows.conditional_before_member(entry.key(), member))
+            })
+    })
+}

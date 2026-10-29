@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Matched DSO/COMMON/archive controls for the F1186--F1237 ELF repairs."""
 import argparse
+import contextlib
 import hashlib
 import json
 import os
@@ -31,6 +32,8 @@ def main():
     parser.add_argument('--out', type=Path, required=True)
     parser.add_argument('--runs', type=int, default=15)
     parser.add_argument('--cpu', type=int, default=29)
+    parser.add_argument('--cases', default='eager,dropped,group,common')
+    parser.add_argument('--fixture-dir', type=Path)
     options = parser.parse_args()
     os.sched_setaffinity(0, {options.cpu})
     options.out = options.out.resolve()
@@ -39,7 +42,12 @@ def main():
     environment = dict(os.environ, BALD_CACHE='off', DEBUGINFOD_URLS='')
     randomizer = random.Random(12041196)
     rows, summary = [], {}
-    with tempfile.TemporaryDirectory(prefix='bald-batch50-dso-', dir='/dev/shm') as directory:
+    if options.fixture_dir:
+        options.fixture_dir = options.fixture_dir.resolve()
+        options.fixture_dir.mkdir(parents=True, exist_ok=True)
+    context = contextlib.nullcontext(str(options.fixture_dir)) if options.fixture_dir else tempfile.TemporaryDirectory(prefix='bald-batch50-dso-', dir='/dev/shm')
+    commands = {}
+    with context as directory:
         root = Path(directory)
         def assemble(name, text):
             source = root / (name + '.s')
@@ -56,7 +64,8 @@ def main():
         duplicate_archive = root / 'duplicates.a'
         run(['ar', 'rcs', duplicate_archive, duplicates], root, environment)
         archives = {}
-        for commons in [False, True]:
+        cases = options.cases.split(',')
+        for commons in ([False, True] if 'common' in cases else [False]):
             objects = []
             for index in range(256):
                 text = f'.text\n.globl f{index}\nf{index}: '
@@ -74,7 +83,7 @@ def main():
                 code += 'call used@PLT; cmp $42,%eax; jne bad; '
             code += 'call f0; mov $42,%edi; mov $60,%eax; syscall\nbad: ud2\n'
             mains[active] = assemble(f'main-{active}', code)
-        for case in ['eager', 'dropped', 'group', 'common']:
+        for case in cases:
             active = case != 'dropped'
             inputs = [mains[active], '--as-needed', library, archives[case == 'common'], duplicate_archive]
             if case == 'group':
@@ -82,6 +91,7 @@ def main():
             flags = ['-dynamic-linker', '/lib64/ld-linux-x86-64.so.2', '-rpath', root]
             for flavor in ['ld', 'ld.lld']:
                 key = f'{flavor}-{case}'
+                commands[key] = ['--no-fork','--threads=1',*map(str,flags),*map(str,inputs),'-o',str(root/'image')]
                 reference = 'ld' if flavor == 'ld' else reference_lld('ld.lld')
                 image = root / 'image'
                 run([reference, *flags, *inputs, '-o', image], root, environment)
@@ -112,6 +122,7 @@ def main():
               'gate_percent': 1, 'sha256': {arm: hashlib.sha256(path.read_bytes()).hexdigest()
               for arm, path in arms.items()}, 'summary': summary, 'rows': rows}
     (options.out / 'report.json').write_text(json.dumps(report, indent=2) + '\n')
+    (options.out / 'commands.json').write_text(json.dumps(commands, indent=2) + '\n')
 
 
 if __name__ == '__main__':

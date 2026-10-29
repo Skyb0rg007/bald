@@ -83,6 +83,8 @@ def main():
                            '--samples', '15']
                 if kind != 'lto':
                     command += ['--cpu', str(a.cpu)]
+                if kind == 'elf-cache':
+                    command += ['--allow-gnu-end-padding']
                 perf.append((label, command, work))
             name = 'bald-wasm' if frontend == 'native' else 'bald'
             label = 'wasm-' + frontend

@@ -1,6 +1,6 @@
 //! Partial links retain EH records only for code that survived collection.
 use anyhow::{Context, Result};
-use bald_eh_frame_read::{Entry, Format, records_in};
+use bald_eh_frame_read::{Entry, Format, last_record_span, records_in};
 use bald_input_types::{FileRef, InputSectionId, ObjectFile};
 use bald_layout_placement::{Deletions, SectionDels};
 use bald_resolve_types::{Definition, Resolution};
@@ -192,17 +192,13 @@ pub fn bridge(
         let object = files[file];
         let id = InputSectionId::from_usize_unchecked(file, input);
         let data = bytes(object, input, id, deletions)?;
-        let mut last_record = None;
-        for entry in records_in(&data, object.big_endian) {
-            if let Entry::Record(record) = entry? {
-                last_record = Some(record);
-            }
-        }
-        let Some(record) = last_record else { continue };
+        let Some(record) = last_record_span(&data, object.big_endian)? else {
+            continue;
+        };
         let (last, end, format, big) = (
-            record.offset() as u64,
-            record.end() as u64,
-            record.format(),
+            record.offset as u64,
+            record.end as u64,
+            record.format,
             object.big_endian,
         );
         if start + end == next {

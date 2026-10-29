@@ -64,7 +64,10 @@ def main():
     for index in range(512):
         body += f'.section .text$f{index},"xr"\n.globl function{index}\nfunction{index}:ret\n'
     gc = assemble('all-reachable', body)
-    relative = assemble('relative', start + '.rept 8192\ncall target\n.endr\n.globl target\ntarget:ret\n')
+    relative = assemble('relative', start + '.rept 8192\ncall target\n.endr\n.section .text$target,"xr"\n.globl target\ntarget:ret\n')
+    relative_bytes = relative.read_bytes()
+    assert struct.unpack_from('<H', relative_bytes, 20 + 32)[0] == 8192
+    assert struct.unpack_from('<H', gc.read_bytes(), 20 + 32)[0] == 512
     dependencies = ["/manifestdependency:type='win32' name='Fixture.Dependency" + str(index)
                     + "' version='6.0.0.0'" for index in range(64)]
     cases = {
