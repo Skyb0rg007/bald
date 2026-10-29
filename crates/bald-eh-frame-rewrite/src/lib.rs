@@ -331,6 +331,64 @@ pub fn field(section: &[u8], offset: usize, word: usize, big: bool) -> Result<bo
     Ok(false)
 }
 
+/// All absolute pointer fields converted in a section, in original coordinates.
+/// Called only by the lazy absolute-relocation scanner; normal CFI never visits it.
+pub fn fields(section: &[u8], word: usize, big: bool) -> Result<Vec<u64>> {
+    let read = |at: usize| -> Option<u32> {
+        let raw: [u8; 4] = section.get(at..at + 4)?.try_into().ok()?;
+        Some(if big {
+            u32::from_be_bytes(raw)
+        } else {
+            u32::from_le_bytes(raw)
+        })
+    };
+    let mut cies = Vec::new();
+    let mut fields = Vec::new();
+    let mut at = 0usize;
+    while let Some(size) = read(at) {
+        if size == 0 || size == u32::MAX {
+            break;
+        }
+        let end = at
+            .checked_add(size as usize + 4)
+            .ok_or_else(|| bald_error::implementation::missing("EH record bounds overflow"))?;
+        let bytes = section
+            .get(at..end)
+            .ok_or_else(|| bald_error::implementation::missing("EH record exceeds section"))?;
+        let id = read(at + 4)
+            .ok_or_else(|| bald_error::implementation::missing("EH record lacks id"))?;
+        if id == 0 {
+            let parsed = cie(bytes, word, big)?;
+            if let Some(parsed) = &parsed {
+                fields.extend(
+                    parsed
+                        .record
+                        .fields
+                        .iter()
+                        .map(|&field| (at + field) as u64),
+                );
+            }
+            cies.push((at, parsed));
+        } else {
+            let parent = (at + 4)
+                .checked_sub(id as usize)
+                .ok_or_else(|| bald_error::implementation::missing("EH CIE pointer underflows"))?;
+            if let Ok(index) = cies.binary_search_by_key(&parent, |row| row.0)
+                && let Some(parent) = &cies[index].1
+            {
+                fields.extend(
+                    fde(bytes, parent, big)?
+                        .fields
+                        .iter()
+                        .map(|&field| (at + field) as u64),
+                );
+            }
+        }
+        at = end;
+    }
+    Ok(fields)
+}
+
 #[cfg(test)]
 mod tests {
     use super::{cie, fde, field};

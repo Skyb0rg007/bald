@@ -135,6 +135,18 @@ pub fn missing(section: &[u8]) -> Result<()> {
     )))
 }
 
+/// Partial LLD keeps MEMORY expressions but ignores placement memberships.
+pub fn declared_in(
+    inputs: &bald_layout_script_state::PassInputs<'_>,
+    regions: &[Region],
+    output: &bald_script_sections::OutputSection,
+) -> Result<Option<usize>> {
+    if inputs.relocatable && inputs.lld {
+        return Ok(None);
+    }
+    bald_layout_script_state::declared_region(inputs.layout.sections, regions, output)
+}
+
 /// The first MEMORY filter matching an allocated or memory-eligible output.
 pub fn implicit_region(
     script: &bald_script_sections::Sections,
@@ -320,6 +332,9 @@ pub fn orphan_in(
     regions: &[Region],
     (section, current, implicit): (usize, Option<usize>, Option<usize>),
 ) -> Result<Option<usize>> {
+    if inputs.relocatable && inputs.lld {
+        return Ok(None);
+    }
     orphan_region(
         inputs.layout.sections,
         regions,

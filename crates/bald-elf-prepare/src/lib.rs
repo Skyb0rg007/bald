@@ -119,7 +119,7 @@ pub fn prepare_link_expanded<'link>(
     // Archive IR is selected before the plugin runs, so it needs every root
     // the ordinary extraction below starts from.
     if args.elf.linking.fat_lto_objects {
-        lto::fat::extract(input_context.storage(), &mut raw)?;
+        bald_link_lto_plugin::fat::extract(input_context.storage(), &mut raw)?;
     }
     let original_positions = positions::capture(
         &raw,
@@ -128,6 +128,7 @@ pub fn prepare_link_expanded<'link>(
             || !expression_plan.reads.is_empty()
             || !expression_plan.provides.is_empty(),
     );
+    let mut lazy_ir_definitions = Vec::new();
     let lto::RunOutput {
         history,
         raw_inputs: raw,
@@ -139,6 +140,28 @@ pub fn prepare_link_expanded<'link>(
         .iter()
         .any(|unit| matches!(unit, input_types::RawInput::Lto(_)))
     {
+        // Selection retires unclaimed IR members before the final raw scan.
+        // LLD's version checker still sees their pre-LTO lazy definitions.
+        if args.elf.linking.ld_lld && args.elf.dynamic.version_script.is_some() {
+            lazy_ir_definitions =
+                raw.iter()
+                    .filter_map(|unit| match unit {
+                        input_types::RawInput::Lto(unit) if unit.lazy => unit.syms,
+                        input_types::RawInput::Object(_)
+                        | input_types::RawInput::Dso(_)
+                        | input_types::RawInput::Member(_)
+                        | input_types::RawInput::Lto(_) => None,
+                    })
+                    .flatten()
+                    .filter_map(|symbol| match symbol {
+                        input_types::LazySym::Def(name)
+                        | input_types::LazySym::StrongDef(name)
+                        | input_types::LazySym::Common(name) => Some(*name),
+                        input_types::LazySym::StrongUndef(_)
+                        | input_types::LazySym::WeakUndef(_) => None,
+                    })
+                    .collect();
+        }
         let mut raw = raw;
         loop {
             let mut lto_roots = bald_elf_driver_inputs::expand_undefined_globs(
@@ -321,7 +344,7 @@ pub fn prepare_link_expanded<'link>(
     }
     timer.phase("lto");
     let archive_options = bald_elf_archive_prepare::PreparationOptions {
-        history: history.as_ref(),
+        history: history.as_deref(),
         trace_symbols: &args.elf.diagnostics.trace_symbols,
         trace_inputs: lto.as_ref().map(|_| (lto_objects.start, lto_objects.count)),
         pipelines: bald_elf_archive_prepare::PipelineOptions {
@@ -349,8 +372,8 @@ pub fn prepare_link_expanded<'link>(
             lto: bald_resolve_extract::LtoObjects {
                 start: lto_objects.start,
                 count: lto_objects.count,
-                references: &lto_objects.references,
-                undefined: &lto_objects.undefined,
+                references: lto_objects.references(),
+                undefined: lto_objects.undefined(),
             },
         },
         reports: ExtractionReports {
@@ -372,7 +395,7 @@ pub fn prepare_link_expanded<'link>(
     // is cheap, while LTO units need the plugin/fallback materialization path.
     // LLD's exact version-name checks consider lazy definitions present,
     // without extracting their members or exporting the definitions.
-    let mut lazy_definitions: Vec<_> = if args.elf.linking.ld_lld
+    let mut lazy_definitions: Vec<&[u8]> = if args.elf.linking.ld_lld
         && args.elf.dynamic.version_script.is_some()
     {
         raw.iter()
@@ -394,7 +417,8 @@ pub fn prepare_link_expanded<'link>(
     } else {
         Vec::new()
     };
-    lazy_definitions.extend(lto_objects.version_definitions);
+    lazy_definitions.extend(lazy_ir_definitions);
+    lazy_definitions.extend_from_slice(lto_objects.version_definitions());
     let raw_members = raw
         .iter()
         .filter(|unit| matches!(unit, input_types::RawInput::Member(_)))
@@ -414,6 +438,9 @@ pub fn prepare_link_expanded<'link>(
             lto,
             layout_prepopulate,
         )?;
+        if !args.elf.output_kind.is_relocatable() {
+            prepared.lto_undefined = lto_objects.metadata.map_or_else(Vec::new, |m| m.undefined);
+        }
         early::record(
             input_context.storage(),
             args,
@@ -448,7 +475,7 @@ pub fn prepare_link_expanded<'link>(
         layout_prepopulate,
     )?;
     if !args.elf.output_kind.is_relocatable() {
-        prepared.lto_undefined = lto_objects.undefined;
+        prepared.lto_undefined = lto_objects.metadata.map_or_else(Vec::new, |m| m.undefined);
     }
     early::record(
         input_context.storage(),

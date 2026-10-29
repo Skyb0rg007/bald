@@ -1,6 +1,7 @@
 //! Decode each CU independently; all identities remain absolute DIE offsets.
 use super::{Node, Read, names};
 use anyhow::{Context, Result, bail};
+use bald_error::implementation::integer_context as int_context;
 use bald_output_gdb_units::Unit;
 use gimli::{AttributeValue, DebugInfoOffset, Dwarf, UnitType};
 
@@ -58,7 +59,8 @@ pub(super) fn decode<'a>(dwarf: &Dwarf<Read<'a>>, requested: &Unit) -> Result<Pa
     let mut stack: Vec<usize> = Vec::new();
     let mut root = false;
     while let Some(entry) = entries.next_dfs()? {
-        let depth = usize::try_from(entry.depth()).context("negative DWARF DIE depth")?;
+        let depth = usize::try_from(entry.depth())
+            .map_err(|e| int_context(e, "negative DWARF DIE depth"))?;
         if depth > stack.len() || (root && depth == 0) {
             bail!("malformed Rust DWARF DIE tree");
         }

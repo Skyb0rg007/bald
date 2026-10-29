@@ -51,6 +51,7 @@ fn fixed_vma_keeps_frontend_memory_eligibility_and_explicit_region_controls() {
                         &mut outputs,
                         &mut [],
                         &PassInputs {
+                            empty_retention: Default::default(),
                             reuse: None,
                             layout: ScriptLayoutInputs {
                                 early_defined: None,

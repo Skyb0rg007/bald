@@ -1,30 +1,24 @@
 //! LLVM bitcode's IR symbol table ("irsymtab"), read without LLVM.
 //! LLVM 5+ embeds linker symbols beside each module, with names in STRTAB_BLOCK.
 //! Reading them before plugins gives bitcode native archive selection semantics.
-
 use anyhow::{Context, Result};
-
 pub mod bitstream;
-
 /// Bytes in storage::Header.
 pub const HEADER_SIZE: usize = 76;
 /// Bytes in one storage::Symbol.
 pub const SYMBOL_SIZE: usize = 24;
-
 /// Versions 3 and 4 share the header, module and symbol fields read here.
 /// Version 4 adds COMDAT selection kinds; these readers do not decode COMDATs.
 /// Other versions must still go through LLVM's reconstruction path.
 pub fn has_symbol_layout(table: &[u8]) -> bool {
     table.len() >= HEADER_SIZE && matches!(word(table, 0), Ok(3 | 4))
 }
-
 // storage::Symbol::FlagBits.
 const FB_UNDEFINED: u32 = 1 << 3;
 const FB_WEAK: u32 = 1 << 4;
 const FB_COMMON: u32 = 1 << 5;
 const FB_GLOBAL: u32 = 1 << 10;
 const FB_FORMAT_SPECIFIC: u32 = 1 << 11;
-
 /// The little-endian word at `offset`.
 pub fn word(bytes: &[u8], offset: usize) -> Result<usize> {
     let bytes = bytes
@@ -37,7 +31,6 @@ pub fn word(bytes: &[u8], offset: usize) -> Result<usize> {
         .context("truncated LLVM symbol table")?;
     Ok(u32::from_le_bytes(bytes.try_into().unwrap()) as usize)
 }
-
 /// The storage::Range or storage::Str at `offset` of `header`, as a slice of
 /// `data` with `stride`-byte elements.
 pub fn range<'a>(header: &[u8], offset: usize, data: &'a [u8], stride: usize) -> Result<&'a [u8]> {
@@ -53,10 +46,8 @@ pub fn range<'a>(header: &[u8], offset: usize, data: &'a [u8], stride: usize) ->
     )
     .context("LLVM symbol table range out of bounds")
 }
-
 /// One global name of a bitcode module, borrowed from the file.
 pub type Symbol<'a> = (&'a [u8], SymbolKind);
-
 /// How a bitcode module uses one global name.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SymbolKind {
@@ -66,14 +57,12 @@ pub enum SymbolKind {
     Undefined,
     WeakUndefined,
 }
-
 /// The global, non-intrinsic symbols of bitcode `data`, in table order, with
 /// names borrowed from it. `None` when the file carries no symbol table this
 /// reader understands: callers must then treat the module as opaque.
 pub fn linker_symbols(data: &[u8]) -> Option<Vec<Symbol<'_>>> {
     linker_symbols_with_dependencies(data).map(|(symbols, _)| symbols)
 }
-
 /// Decode symbols and dependent-library presence in one bitstream traversal.
 pub fn linker_symbols_with_dependencies(data: &[u8]) -> Option<(Vec<Symbol<'_>>, bool)> {
     let tables = bitstream::extract(data).ok()?;
@@ -84,7 +73,6 @@ pub fn linker_symbols_with_dependencies(data: &[u8]) -> Option<(Vec<Symbol<'_>>,
     }
     Some((symbols, !dependencies.is_empty()))
 }
-
 /// The target triple bitcode `data` was compiled for, from its symbol table
 /// header. `None` when the file carries no table this reader understands.
 pub fn target_triple(data: &[u8]) -> Option<&[u8]> {
@@ -94,7 +82,6 @@ pub fn target_triple(data: &[u8]) -> Option<&[u8]> {
     }
     range(tables.symbols, 44, tables.strings, 1).ok()
 }
-
 /// The major version of the LLVM release that wrote bitcode `data`, from
 /// its IDENTIFICATION block (`LLVM23.1.4`), else its symbol table's
 /// producer (`23.1.4`). LLVM reads bitcode from its own and older releases
@@ -123,7 +110,6 @@ pub fn producer_major(data: &[u8]) -> Option<u32> {
     }
     std::str::from_utf8(&version[..digits]).ok()?.parse().ok()
 }
-
 /// Apple bitcode may contain target extensions absent from upstream LLVM,
 /// including Darwin's arm64 stack-probe lowering. Its release numbering is
 /// independent of upstream LLVM, so a newer numbered SDK is not a substitute.
@@ -133,7 +119,6 @@ pub fn apple_producer(data: &[u8]) -> bool {
         .flatten()
         .is_some_and(|producer| producer.starts_with(b"APPLE_"))
 }
-
 /// The newest [`producer_major`] among the bitcode members of a regular
 /// `ar` archive: what libLTO must read if the link extracts them all. `None`
 /// for a thin archive (its members are other files), anything else, or an

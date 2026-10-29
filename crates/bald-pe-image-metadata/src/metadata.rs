@@ -4,6 +4,7 @@ use bald_coff_archive::ShortImport;
 use bald_coff_types::{
     IMAGE_SCN_CNT_CODE, IMAGE_SCN_CNT_UNINITIALIZED_DATA, IMAGE_SCN_MEM_EXECUTE,
 };
+use bald_error::implementation::integer_context as int_context;
 use bald_pe_export as export;
 use bald_pe_pdb as pdb;
 use bald_pe_resolve_target::{RelocTargetContext, resolve_name};
@@ -93,7 +94,8 @@ pub fn write_exports(
     } else {
         std::sync::Arc::from(export::write(plan, section.rva, &rvas)?)
     };
-    let at = usize::try_from(section.file_off).context("PE export file offset exceeds usize")?;
+    let at = usize::try_from(section.file_off)
+        .map_err(|e| int_context(e, "PE export file offset exceeds usize"))?;
     let end = at
         .checked_add(bytes.len())
         .context("PE export output range overflows usize")?;
@@ -133,7 +135,8 @@ pub fn exception_directory(
         .get(index.index())
         .filter(|reserve| reserve.1 != 0)
         .map_or(prepared.original_size(index), |reserve| reserve.0);
-    let section_size = usize::try_from(size).context("PE .pdata size exceeds usize")?;
+    let section_size =
+        usize::try_from(size).map_err(|e| int_context(e, "PE .pdata size exceeds usize"))?;
     if prepared.i386 {
         // x86 has no x64 RUNTIME_FUNCTION format. Preserve the input table
         // and advertise its range as LLD does, without sorting x64 records.
@@ -151,7 +154,8 @@ pub fn exception_directory(
         return Ok([0, 0]);
     }
     let count = section_size / record_size;
-    let base = usize::try_from(section.file_off).context("PE .pdata file offset exceeds usize")?;
+    let base = usize::try_from(section.file_off)
+        .map_err(|e| int_context(e, "PE .pdata file offset exceeds usize"))?;
     let end = count
         .checked_mul(record_size)
         .and_then(|size| base.checked_add(size));
@@ -413,10 +417,12 @@ pub fn pdb(
                     ),
                 };
                 contributions.push(bald_pdb_model::Contribution {
-                    module: u16::try_from(module).context("PDB module index exceeds u16")?,
+                    module: u16::try_from(module)
+                        .map_err(|e| int_context(e, "PDB module index exceeds u16"))?,
                     section: number,
-                    offset: u32::try_from(placement.off)
-                        .context("PDB contribution offset exceeds u32")?,
+                    offset: u32::try_from(placement.off).map_err(|error| {
+                        int_context(error, "PDB contribution offset exceeds u32")
+                    })?,
                     size,
                     characteristics: section.characteristics,
                     data_crc,

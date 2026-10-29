@@ -2,6 +2,7 @@
 #![forbid(unsafe_code)]
 use bald_args_elf::OrphanHandling;
 use bald_elf_types::{Arch, SHF_ALLOC};
+use bald_error::implementation::message;
 use bald_layout_merge_types::OutputSection;
 use bald_script_sections::{Command, Sections};
 
@@ -146,10 +147,11 @@ pub fn report_default(
             }
         }
     }
-    anyhow::ensure!(
-        handling != OrphanHandling::Error || count == 0,
-        "{count} orphan section(s) the default script does not name (--orphan-handling=error)"
-    );
+    if handling == OrphanHandling::Error && count != 0 {
+        return Err(message(format!(
+            "{count} orphan section(s) the default script does not name (--orphan-handling=error)"
+        )));
+    }
     Ok(())
 }
 

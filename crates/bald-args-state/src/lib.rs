@@ -294,7 +294,8 @@ pub struct ElfLayoutState {
     pub spare_program_headers: Option<u64>,
     pub rosegment: bool,
     pub eh_frame_hdr: bool,
-    pub ld_generated_unwind_info: bool,
+    pub no_ld_generated_unwind_info: bool,
+    /// Whether `--[no-]eh-frame-hdr` was given.
     pub eh_frame_hdr_explicit: bool,
     pub hash_style: HashStyle,
     pub compress_debug: DebugCompress,
@@ -368,10 +369,8 @@ impl ElfLinkState {
         self.plugin_opts.push(option);
     }
 
-    /// `--unresolved-symbols=MODE` also decides shared libraries' references,
-    /// replacing an earlier `--(no-)allow-shlib-undefined`, as in GNU ld.
-    /// The later of it and `--no-undefined`/`-z defs` wins, as in both
-    /// GNU ld and ld.lld.
+    /// `--unresolved-symbols` replaces the shlib policy; it and `-z defs` are last-wins.
+    /// GNU and LLD both apply command-line order.
     pub fn set_unresolved(&mut self, mode: Unresolved) {
         self.unresolved = mode;
         if matches!(
@@ -805,7 +804,7 @@ impl Default for ElfLayoutState {
             spare_program_headers: None,
             rosegment: true,
             eh_frame_hdr: false,
-            ld_generated_unwind_info: true,
+            no_ld_generated_unwind_info: false,
             eh_frame_hdr_explicit: false,
             hash_style: HashStyle::Both,
             compress_debug: DebugCompress::None,

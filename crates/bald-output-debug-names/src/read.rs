@@ -2,6 +2,7 @@ use super::{Attr, Entry, Index, Name};
 use anyhow::{Context, Result, bail, ensure};
 use bald_binary_read::endian::Endian;
 use bald_dwarf_read::Reader;
+use bald_error::implementation::integer_context as int_context;
 use rustc_hash::FxHashMap;
 
 #[derive(Clone)]
@@ -134,8 +135,8 @@ pub(super) fn unit<'a>(
     } else if out.augmentation != augmentation {
         out.augmentation.clear();
     }
-    let base_cu =
-        u32::try_from(out.units.len()).context("too many .debug_names compilation units")?;
+    let base_cu = u32::try_from(out.units.len())
+        .map_err(|e| int_context(e, "too many .debug_names compilation units"))?;
     let endian = reader.endian;
     out.units.extend(
         words(reader, cu_count)?

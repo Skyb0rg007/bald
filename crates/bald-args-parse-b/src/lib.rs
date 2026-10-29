@@ -17,7 +17,6 @@ use bald_args_values::{
     parse_unresolved, push_defsym,
 };
 use std::path::PathBuf;
-
 pub struct State<'state, 'arg> {
     pub input: &'state mut InputState<'arg>,
     pub input_stack: &'state mut Vec<SavedInputState>,
@@ -30,7 +29,6 @@ pub struct State<'state, 'arg> {
     pub optimization: &'state mut OptimizationState,
     pub pe: &'state mut PeArgs,
 }
-
 pub fn handle<'arg, I: Iterator<Item = &'arg str>>(
     diagnostics: &bald_args_diagnostics::Diagnostics,
     arg: &str,

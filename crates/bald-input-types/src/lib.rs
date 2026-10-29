@@ -1,5 +1,8 @@
 pub mod symbol_features;
 use anyhow::{Context, Result, bail};
+use bald_error::implementation::{
+    anyhow_context_message as context_error, integer_context as integer,
+};
 
 use bald_elf_abi::{Shdr, Sym};
 use bald_elf_types::{Arch, SHN_LORESERVE, SHN_UNDEF, SHN_XINDEX, SHT_NOBITS, SHT_NULL};
@@ -365,6 +368,9 @@ impl GsymMeta {
     /// Addressless SPARC reservation; not an archive extraction demand.
     pub const REGISTER_REFERENCE: u32 = 16;
     pub const JUST_SYMBOLS_SECTION: u32 = 32;
+    /// First archive-summary row certifies an ordinary, all-strong native member.
+    /// Optimization only; consumers must not interpret it as a symbol property.
+    pub const PLAIN_NATIVE_MEMBER: u32 = 128;
 }
 
 /// Shared width of the name-route partitions used by resolution and COMDAT.
@@ -490,8 +496,8 @@ pub struct ObjectFile<'link> {
     pub e_flags: u32,
     /// Archive source identity independent of display-name punctuation.
     pub origin: bald_input_origin::Origin,
-    /// The GNU ABI flag required by UNIQUE and IFUNC inputs.
-    pub gnu_osabi: bool,
+    /// GNU ABI and warning facts packed into one byte.
+    pub name_flags: bald_section_class::features::NameFlags,
     /// Parse-time summary of legacy COMDAT, split-stack, exclusion,
     /// call-graph-profile and GNU stack markers; final-link checks skip
     /// objects without the relevant sections without a second header walk.
@@ -587,7 +593,7 @@ pub fn aligned_slice<'link, T: bytemuck::Pod>(
     count: usize,
     what: &str,
 ) -> Result<&'link [T]> {
-    let offset = usize::try_from(offset).context("file offset is too large")?;
+    let offset = usize::try_from(offset).map_err(|e| integer(e, "file offset is too large"))?;
     let Some(end) = bald_binary_read::array_end(data, offset, count, std::mem::size_of::<T>())
     else {
         bail!(
@@ -779,7 +785,7 @@ impl<'link> ObjectFile<'link> {
         let count = (shdr.sh_size / 4) as usize;
         let content =
             aligned_slice::<u32>(storage, self.data, shdr.sh_offset, count, "section group")
-                .with_context(|| format!("{}: bad section group", self.name))?;
+                .map_err(|e| context_error(e, format!("{}: bad section group", self.name)))?;
         let (&flags, members) = content
             .split_first()
             .with_context(|| format!("{}: empty section group", self.name))?;
@@ -807,7 +813,7 @@ impl<'link> ObjectFile<'link> {
         match self.lazy_relas_for(idx) {
             Some(lazy) if relas.is_empty() => lazy
                 .decoded(self.storage)
-                .with_context(|| format!("{}: section {idx}", self.name)),
+                .map_err(|e| context_error(e, format!("{}: section {idx}", self.name))),
             _ => Ok(relas),
         }
     }
@@ -819,7 +825,7 @@ impl<'link> ObjectFile<'link> {
         match self.lazy_relas_for(idx) {
             Some(lazy) if relas.is_empty() => lazy
                 .scratch()
-                .with_context(|| format!("{}: section {idx}", self.name)),
+                .map_err(|e| context_error(e, format!("{}: section {idx}", self.name))),
             _ => Ok(ScratchRelocations::Kept(relas)),
         }
     }
@@ -903,6 +909,8 @@ pub struct ExpandedInputs<'link> {
 pub struct LtoUnit<'link> {
     pub name: &'link str,
     pub archive_name_len: u32,
+    /// Physical member-header position, separate from its diagnostic path.
+    pub archive_offset: Option<std::num::NonZeroU64>,
     /// The input's place in the archive scan, as `Origin::rank`.
     pub rank: u32,
     pub data: &'link [u8],

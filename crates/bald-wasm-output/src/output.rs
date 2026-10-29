@@ -1,5 +1,6 @@
 //! Stage large literal data in the destination filesystem before atomic publication.
-use anyhow::{Context, Result};
+use anyhow::Result;
+use bald_error::implementation::{io_context as io_lit, io_context_message as io_msg};
 use std::io::Write;
 use std::path::Path;
 
@@ -60,7 +61,7 @@ pub fn temporary(parent: &Path) -> Result<tempfile::NamedTempFile> {
     let builder = &mut builder;
     builder
         .tempfile_in(parent)
-        .context("creating WebAssembly output")
+        .map_err(|error| io_lit(error, "creating WebAssembly output"))
 }
 
 /// Rename a finished temporary output to `path` without renaming over the
@@ -69,7 +70,7 @@ pub fn temporary(parent: &Path) -> Result<tempfile::NamedTempFile> {
 pub fn publish(temporary: tempfile::NamedTempFile, path: &Path) -> Result<()> {
     let temporary = temporary.into_temp_path();
     let previous = bald_output_stage::publish(&temporary, path)
-        .with_context(|| format!("writing {}", path.display()))?;
+        .map_err(|error| io_msg(error, format!("writing {}", path.display())))?;
     // Published: the temporary name now holds the previous output, if any.
     let _ = temporary.keep();
     if let Some(previous) = previous {

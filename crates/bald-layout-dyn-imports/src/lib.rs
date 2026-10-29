@@ -24,13 +24,13 @@ struct ImportCandidate<'a> {
 
 #[derive(Clone, Copy)]
 pub struct ImportPolicy<'a> {
-    pub noinhibit_exec: bool,
     pub ignore_data_address_equality: bool,
     pub ignore_function_address_equality: bool,
     pub arch: Arch,
     pub shared: bool,
     pub pie: bool,
     pub lld: bool,
+    pub noinhibit_exec: bool,
     pub diagnostics: Option<&'a bald_args_diagnostics::Diagnostics>,
 }
 
@@ -197,6 +197,22 @@ pub fn classify(
                             "symbol '{}' cannot be preempted; recompile with -fPIE",
                             String::from_utf8_lossy(global.name)
                         )
+                    }
+                    Slot::Copy
+                        if policy.lld
+                            && policy.noinhibit_exec
+                            && !policy.ignore_data_address_equality
+                            && protected_dso(dsos, resolution, effective, global_index)
+                                .is_some() =>
+                    {
+                        recover_direct(
+                            policy,
+                            flags,
+                            format!(
+                                "cannot preempt protected data symbol `{}`",
+                                String::from_utf8_lossy(global.name)
+                            ),
+                        )?
                     }
                     Slot::Plt { canonical: true } => canonical_unless_protected(
                         dsos,

@@ -2,6 +2,7 @@
 //! files in the DBI file-info substream, and new strings in `/names`.
 use anyhow::{Context, Result, ensure};
 use bald_codeview_types::{u16_at, u32_at};
+use bald_error::implementation::integer_context as int_context;
 use bald_pdb_model::{hash_string_v1, push16, push32};
 use rustc_hash::FxHashMap;
 use std::borrow::Cow;
@@ -35,7 +36,8 @@ pub fn extend_names<'a>(
         if name.is_empty() || ids.contains_key(name.as_bytes()) {
             continue;
         }
-        let id = u32::try_from(buffer.len()).context("PDB name table exceeds 4 GiB")?;
+        let id = u32::try_from(buffer.len())
+            .map_err(|e| int_context(e, "PDB name table exceeds 4 GiB"))?;
         ids.insert(name.as_bytes(), id);
         let bytes = buffer.to_mut();
         bytes.extend_from_slice(name.as_bytes());
@@ -169,7 +171,8 @@ impl FileInfo {
         let mut out = Vec::new();
         push16(
             &mut out,
-            u16::try_from(self.counts.len()).context("PDB module count exceeds u16")?,
+            u16::try_from(self.counts.len())
+                .map_err(|e| int_context(e, "PDB module count exceeds u16"))?,
         );
         push16(&mut out, self.ids.len().min(usize::from(u16::MAX)) as u16);
         for index in 0..self.counts.len() {
@@ -205,8 +208,9 @@ pub fn add_file_info(dbi: &mut Vec<u8>, sources: &[&[String]], before_last: bool
     let mut info = FileInfo::read(dbi)?;
     let last = before_last.then(|| info.counts.pop()).flatten();
     for module in sources {
-        info.counts
-            .push(u16::try_from(module.len()).context("too many source files")?);
+        info.counts.push(
+            u16::try_from(module.len()).map_err(|e| int_context(e, "too many source files"))?,
+        );
         for source in module.iter() {
             let offset = info.name(source)?;
             info.offsets.push(offset);
@@ -265,7 +269,8 @@ pub fn replace_file_info(dbi: &mut Vec<u8>, changed: &[(usize, &[String])]) -> R
     // Later modules first, so earlier modules' first files stay put.
     edits.sort_unstable_by_key(|&(module, _)| std::cmp::Reverse(module));
     for (module, sources) in edits {
-        let count = u16::try_from(sources.len()).context("too many source files")?;
+        let count =
+            u16::try_from(sources.len()).map_err(|e| int_context(e, "too many source files"))?;
         let mut files = Vec::with_capacity(sources.len());
         for source in sources {
             files.push(info.name(source)?);

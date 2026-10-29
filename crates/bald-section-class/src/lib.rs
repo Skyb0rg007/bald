@@ -48,6 +48,24 @@ impl SectionClass {
         Self(class)
     }
 
+    /// GNU stabs tables are payload. Only objects needing a rewritten view
+    /// call this cold pass; ordinary section classification stays unchanged.
+    #[cold]
+    pub fn mark_stabstr(classes: &mut [Self], headers: &[Shdr], names: &[u8]) -> u64 {
+        let mut bytes = 0u64;
+        for (class, header) in classes.iter_mut().zip(headers) {
+            if header.sh_type == bald_elf_types::SHT_STRTAB
+                && names
+                    .get(header.sh_name as usize..)
+                    .is_some_and(|name| name.starts_with(b".stabstr\0"))
+            {
+                class.0 |= Self::COPIED | Self::NAMED;
+                bytes = bytes.saturating_add(header.sh_size);
+            }
+        }
+        bytes
+    }
+
     /// GNU stabs strings are owned debug payload, unlike linker string tables.
     #[inline]
     pub fn for_input(shdr: &Shdr, names: &[u8], lld: bool) -> Self {
@@ -164,14 +182,19 @@ pub fn is_pinned(name: &[u8], shdr: &Shdr) -> bool {
 /// Whether a link of this flavour keeps a section GC pinned: one pinned by
 /// its name or type if `is_pinned_for` says so, one a CIE pins (the
 /// personality pointer) always.
-pub fn keeps_pin(name: &[u8], shdr: &Shdr, lld: bool) -> bool {
+pub fn keeps_pin(name: &[u8], shdr: &Shdr, lld: bool, replacing: bool) -> bool {
+    if replacing && !lld && is_pinned(name, shdr) {
+        return shdr.sh_flags & SHF_GNU_RETAIN != 0
+            || shdr.sh_type == bald_elf_types::SHT_NOTE
+                && shdr.sh_flags & bald_elf_types::SHF_GROUP == 0;
+    }
     !is_pinned(name, shdr) || is_pinned_for(name, shdr, lld)
 }
 
 /// A replacing GNU script supplies its own KEEP roots; flags and notes stay intrinsic.
 pub fn keeps_pin_with_script(name: &[u8], shdr: &Shdr, lld: bool, builtin: bool) -> bool {
     if lld || builtin {
-        return keeps_pin(name, shdr, lld);
+        return keeps_pin(name, shdr, lld, !builtin);
     }
     !is_pinned(name, shdr)
         || shdr.sh_flags & SHF_GNU_RETAIN != 0

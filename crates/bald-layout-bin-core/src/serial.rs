@@ -5,14 +5,14 @@ use bald_elf_types::{
     SHF_ALLOC, SHF_EXCLUDE, SHF_EXECINSTR, SHF_LINK_ORDER, SHF_MERGE, SHF_TLS, SHF_WRITE,
     SHT_GROUP, SHT_NOBITS, SHT_PROGBITS,
 };
+use bald_input_policy::{is_linker_ir_section, warnings::Sections as WarningSections};
 use bald_input_storage::LinkStorage;
 use bald_input_types::{FileRef, InputSectionId};
 use bald_layout_bin_classify::dropped_final_metadata;
 use bald_layout_bin_names::{
     SectionDisposition, decompressed_debug_suffix, incremental_pad_eligible, incremental_slot,
-    is_eh_frame_section, is_gnu_property_section, is_linker_ir_section,
-    is_riscv_attributes_section, merge_class_name, name_irrelevant_section,
-    named_by_default_script, scripted_orphan_name, section_disposition,
+    is_eh_frame_section, is_gnu_property_section, is_riscv_attributes_section, merge_class_name,
+    named_by_default_script, orphan_output_name, scripted_orphan_name, section_disposition_in,
 };
 use bald_layout_bin_script::{Contrib, ContribRank, apply_script_order};
 use bald_layout_bin_types::BinCore;
@@ -73,6 +73,7 @@ pub(super) fn bin<'link, const COMMON: bool>(
             0
         };
     for (file_idx, obj) in files.iter().enumerate() {
+        let warnings = WarningSections::for_input(obj.name_flags.gnu_warnings(), opts.mode.lld());
         let file_placements = storage.with_arena(|arena| {
             arena.slice(
                 obj.sections.len(),
@@ -111,7 +112,7 @@ pub(super) fn bin<'link, const COMMON: bool>(
         {
             let shdr = &obj.sections[shndx];
             let comdat_dropped = comdat_mask.is_some_and(|m| m[shndx]);
-            if name_irrelevant_section(obj, shdr, opts.mode.lld())
+            if !obj.sec_class[shndx].named()
                 || comdat_dropped
                 || relocatable && opts.mode.lld() && shdr.sh_type == 0x6fff_4c0c
                 || !relocatable && dropped_final_metadata(obj, shndx, opts.mode.lld())?
@@ -136,23 +137,27 @@ pub(super) fn bin<'link, const COMMON: bool>(
             if naming.discarded(obj, in_name) {
                 continue;
             }
-            let disposition = section_disposition(shdr, in_name, strip_debug, opts.mode.lld());
-            if let SectionDisposition::LinkWarning(symbol) = disposition {
-                link_warnings.push(LinkWarning {
-                    symbol,
-                    text: obj.section_bytes(shndx)?,
-                });
-            }
-            if !matches!(disposition, SectionDisposition::Placed)
-                && !(opts.mode.shared()
-                    && matches!(disposition, SectionDisposition::LinkWarning(_))
-                    && shdr.sh_flags & SHF_EXCLUDE == 0)
-                && !(relocatable
-                    && (is_linker_ir_section(in_name)
-                        || shdr.sh_flags & SHF_EXCLUDE != 0
-                        || in_name.starts_with(b".gnu.warning.")))
-            {
-                continue;
+            let disposition = section_disposition_in(shdr, in_name, strip_debug, warnings);
+            match disposition {
+                SectionDisposition::Placed => {}
+                SectionDisposition::LinkWarning(symbol) => {
+                    link_warnings.push(LinkWarning {
+                        symbol,
+                        text: obj.section_bytes(shndx)?,
+                    });
+                    if !relocatable && !(opts.mode.shared() && shdr.sh_flags & SHF_EXCLUDE == 0) {
+                        continue;
+                    }
+                }
+                SectionDisposition::Dropped => {
+                    if !(relocatable
+                        && (is_linker_ir_section(in_name)
+                            || shdr.sh_flags & SHF_EXCLUDE != 0
+                            || in_name.starts_with(b".gnu.warning.")))
+                    {
+                        continue;
+                    }
+                }
             }
             let script_place =
                 bald_layout_bin_classify::script_placement::<COMMON>(script, obj, shndx, in_name)?;
@@ -204,7 +209,7 @@ pub(super) fn bin<'link, const COMMON: bool>(
                     shdr.sh_addralign,
                 )
             } else {
-                bald_layout_bin_names::orphan_output_name(obj.name, in_name, false, opts.mode.lld())
+                orphan_output_name(obj.name, in_name, false, opts.mode.lld())
             };
             if !relocatable && !opts.mode.lld() && script.is_none() && name == b".text" {
                 let group = bald_layout_bin_classify::gnu_text::group(in_name);
@@ -226,12 +231,7 @@ pub(super) fn bin<'link, const COMMON: bool>(
                 let init_name = if !relocatable {
                     name
                 } else {
-                    bald_layout_bin_names::orphan_output_name(
-                        obj.name,
-                        in_name,
-                        false,
-                        opts.mode.lld(),
-                    )
+                    orphan_output_name(obj.name, in_name, false, opts.mode.lld())
                 };
                 if matches!(init_name, b".init_array" | b".fini_array")
                     || opts.mode.lld() && matches!(init_name, b".ctors" | b".dtors")

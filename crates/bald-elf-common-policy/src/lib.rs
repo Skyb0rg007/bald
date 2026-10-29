@@ -7,7 +7,7 @@ use bald_elf_types::{SHF_ALLOC, SHN_UNDEF, STB_WEAK};
 use bald_input_origin::archive_member_is_excluded;
 use bald_input_types::FileRef;
 use bald_resolve_types::{Definition, Resolution, merge_visibility};
-use bald_script_sections::{Place, Sections};
+use bald_script_sections::{Command, Place, SecCommand, Sections};
 use rustc_hash::FxHashSet;
 
 /// GNU executable defaults replace input definitions before COMMON allocation
@@ -127,10 +127,11 @@ pub fn collect(
                     .is_some()
             });
         let kept = roots.script.is_some_and(|script| {
-            matches!(
-                script.common_place_for(Some(file.origin.source(file.name))),
-                Some(Place::Into { keep: true, .. })
-            )
+            let source = file.origin.source(file.name);
+            let place = script.common_place_for(Some(source));
+            !matches!(place, Some(Place::Discard)) && (matches!(place, Some(Place::Into { keep: true, .. }))
+                || script.commands().iter().any(|c| matches!(c, Command::Output(o) if o.body.iter().any(|c|
+                    matches!(c, SecCommand::Input(s) if s.keep && s.common && s.matches_common_file(source) && s.matches_flags(0))))))
         });
         if exported || kept {
             live[owner.file.index()] = true;

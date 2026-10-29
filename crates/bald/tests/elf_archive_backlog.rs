@@ -256,7 +256,7 @@ fn common_group_upgrades_require_new_undefined_names_and_a_fresh_map_walk() {
 }
 
 #[test]
-fn gnu_common_binds_only_strong_initialized_shared_data() {
+fn gnu_common_binding_matches_provider_kind_and_input_order() {
     if !elf_x86_64_host() {
         return;
     }
@@ -287,32 +287,44 @@ fn gnu_common_binds_only_strong_initialized_shared_data() {
         );
         for as_needed in [false, true] {
             for before in [false, true] {
-                let image = t.path("dso-common.out");
-                let mut cmd = Command::new(bald_executable());
-                cmd.env("BALD_CACHE", "off").args([
-                    "--no-fork",
-                    "-dynamic-linker",
-                    "/lib64/ld-linux-x86-64.so.2",
-                ]);
-                if as_needed {
-                    cmd.arg("--as-needed");
+                // GNU's early weak-provider rule differs from a later weak
+                // provider; compare both orders rather than assuming only
+                // initialized strong definitions can supply COMMON storage.
+                let mut expected = None;
+                for reference in [true, false] {
+                    let image = t.path(if reference {
+                        "dso-common-reference.out"
+                    } else {
+                        "dso-common.out"
+                    });
+                    let mut cmd = if reference {
+                        Command::new("ld")
+                    } else {
+                        let mut candidate = Command::new(bald_executable());
+                        candidate.arg("--no-fork");
+                        candidate
+                    };
+                    cmd.env("BALD_CACHE", "off")
+                        .args(["-dynamic-linker", "/lib64/ld-linux-x86-64.so.2"]);
+                    if as_needed {
+                        cmd.arg("--as-needed");
+                    }
+                    if before {
+                        cmd.arg(&shared).arg(&main);
+                    } else {
+                        cmd.arg(&main).arg(&shared);
+                    }
+                    output_ok(cmd.arg("-o").arg(&image), "COMMON DSO link");
+                    let actual = Command::new(&image).status().unwrap().code();
+                    if reference {
+                        expected = Some(actual.expect("GNU-linked fixture terminated by signal"));
+                    } else {
+                        assert_eq!(
+                            actual, expected,
+                            "{kind} as_needed={as_needed} before={before}"
+                        );
+                    }
                 }
-                if before {
-                    cmd.arg(&shared).arg(&main);
-                } else {
-                    cmd.arg(&main).arg(&shared);
-                }
-                output_ok(cmd.arg("-o").arg(&image), "COMMON DSO link");
-                let expected = if kind == "strong" && (!as_needed || !before) {
-                    19
-                } else {
-                    0
-                };
-                assert_eq!(
-                    Command::new(&image).status().unwrap().code(),
-                    Some(expected),
-                    "{kind} as_needed={as_needed} before={before}"
-                );
             }
         }
     }

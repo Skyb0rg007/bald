@@ -7,6 +7,7 @@ use anyhow::{Context, Result, bail};
 use bald_coff::CoffObject;
 use bald_coff_archive::ShortImport;
 use bald_coff_types::{IMAGE_SYM_ABSOLUTE, IMAGE_SYM_CLASS_EXTERNAL};
+use bald_error::implementation::integer_context as int_context;
 use bald_pe_image_layout::symbols::{ImportAddresses, Symbols, import_addresses};
 use bald_pe_resolve_target::{RelocTargetContext, resolve_name};
 use bald_pe_write_plan::{Def, IMAGE_REL_BASED_DIR64, IMAGE_REL_BASED_HIGHLOW};
@@ -276,7 +277,8 @@ impl<'a> LocalImports<'a> {
             };
             let at = usize::try_from(section.file_off + offset)?;
             let (bytes, kind) = if prepared.i386 {
-                let address = u32::try_from(address).context("i386 address exceeds 32 bits")?;
+                let address = u32::try_from(address)
+                    .map_err(|e| int_context(e, "i386 address exceeds 32 bits"))?;
                 (address.to_le_bytes().to_vec(), IMAGE_REL_BASED_HIGHLOW)
             } else {
                 (address.to_le_bytes().to_vec(), IMAGE_REL_BASED_DIR64)

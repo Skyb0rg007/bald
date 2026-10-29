@@ -19,21 +19,13 @@ impl Tombstones {
             return None;
         }
         let name = obj.section_name(&obj.sections[section]);
-        if !bald_output_apply_routing::discarded::uses_tombstone(
-            obj,
-            section,
-            layout.dead_reloc,
-            true,
-        ) {
-            return None;
-        }
         Some(Self {
             value: bald_output_apply_routing::discarded::tombstone(
                 obj,
                 section,
                 layout.dead_reloc,
                 true,
-            ),
+            )?,
             folded: !layout.icf_folded.is_empty()
                 && !matches!(name, b".debug_line" | b".zdebug_line"),
             arch: layout.arch,

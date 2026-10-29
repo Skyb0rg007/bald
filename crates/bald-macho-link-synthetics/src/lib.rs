@@ -1,6 +1,9 @@
 mod created;
 use crate::common::Definition as CommonDefinition;
 use anyhow::{Context, Result};
+use bald_error::implementation::{
+    integer_context as int_context, integer_context_message as int_context_message,
+};
 use rustc_hash::FxHashMap;
 
 use bald_macho_core::{Arch, OutSec, checked_align_up};
@@ -95,9 +98,15 @@ fn push_section(out_secs: &mut Vec<OutSec>, section: OutSec) -> OutputSectionId 
 }
 
 fn table_size(count: usize, entry_size: usize, name: &str) -> Result<u64> {
-    let count = u64::try_from(count).with_context(|| format!("Mach-O {name} count exceeds u64"))?;
-    let entry_size = u64::try_from(entry_size)
-        .with_context(|| format!("Mach-O {name} entry size exceeds u64"))?;
+    let count = u64::try_from(count).map_err(|conversion_error| {
+        int_context_message(conversion_error, format!("Mach-O {name} count exceeds u64"))
+    })?;
+    let entry_size = u64::try_from(entry_size).map_err(|conversion_error| {
+        int_context_message(
+            conversion_error,
+            format!("Mach-O {name} entry size exceeds u64"),
+        )
+    })?;
     count
         .checked_mul(entry_size)
         .with_context(|| format!("Mach-O {name} size exceeds u64"))
@@ -110,7 +119,8 @@ fn validate_output_section_capacity(current: usize, requested: usize) -> Result<
     let final_section_bound = current
         .checked_add(maximum_additions)
         .context("Mach-O output-section count overflows usize")?;
-    u32::try_from(final_section_bound).context("Mach-O output-section count exceeds u32")?;
+    u32::try_from(final_section_bound)
+        .map_err(|e| int_context(e, "Mach-O output-section count exceeds u32"))?;
     Ok(())
 }
 
@@ -196,7 +206,8 @@ pub fn add(request: SyntheticRequest<'_>) -> Result<SyntheticSections> {
             "__unwind_info",
             S_REGULAR,
             2,
-            u64::try_from(unwind_size).context("Mach-O unwind section exceeds u64")?,
+            u64::try_from(unwind_size)
+                .map_err(|e| int_context(e, "Mach-O unwind section exceeds u64"))?,
         ),
     );
     let objc_info = routing.synthetic("__DATA", "__objc_imageinfo");
@@ -238,8 +249,9 @@ pub fn add(request: SyntheticRequest<'_>) -> Result<SyntheticSections> {
                 "__objc_methname",
                 S_CSTRING_LITERALS,
                 0,
-                u64::try_from(objc_methname_size)
-                    .context("Mach-O Objective-C method-name section exceeds u64")?,
+                u64::try_from(objc_methname_size).map_err(|error| {
+                    int_context(error, "Mach-O Objective-C method-name section exceeds u64")
+                })?,
             )?,
             append_objc(
                 out_secs,
@@ -273,7 +285,8 @@ pub fn add(request: SyntheticRequest<'_>) -> Result<SyntheticSections> {
         out_secs,
         !stub_names.is_empty() || incremental,
         OutSec {
-            reserved2: u32::try_from(stub_size).context("Mach-O stub size exceeds u32")?,
+            reserved2: u32::try_from(stub_size)
+                .map_err(|e| int_context(e, "Mach-O stub size exceeds u32"))?,
             ..section(
                 "__TEXT",
                 "__stubs",

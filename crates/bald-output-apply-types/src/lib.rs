@@ -293,6 +293,7 @@ pub struct RelocationLayout<'a, 'link> {
     /// x86-64 GOT-load relaxation (off under `--no-relax`).
     pub x86_relax: bool,
     pub lld: bool,
+    pub noinhibit_exec: bool,
     /// 32-bit ARM's TARGET1/TARGET2 readings and instruction rewrites.
     pub arm: bald_args_elf::ArmOptions,
     pub arm_cpu_arch: u64,
@@ -360,6 +361,7 @@ impl<'a, 'link> RelocationLayout<'a, 'link> {
             x86_call_nop: layout.target.x86_call_nop,
             x86_relax: layout.target.x86_relax,
             lld: layout.target.lld,
+            noinhibit_exec: layout.image.noinhibit_exec,
             arm: layout.target.arm,
             arm_cpu_arch: layout.target.arm_cpu_arch,
             dead_reloc: &layout.image.dead_reloc,

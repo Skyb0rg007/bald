@@ -44,9 +44,9 @@ pub(super) fn filter_sites(
             retain = bald_reloc::base_relative_site(
                 object,
                 resolution,
-                flags,
+                (flags, None),
                 InputSymbolId::new(file, SymbolId::from_u32(relocation.sym())),
-                (options.arch, None),
+                options.arch,
                 (relocation.rtype(), relocation.r_addend),
             );
         }

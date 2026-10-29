@@ -183,3 +183,44 @@ fn empty_dynamic_string_tables_allow_only_the_null_name() {
         }
     }
 }
+
+#[test]
+fn typed_zero_sized_nobits_definitions_displace_common_without_changing_weak_or_function_policy() {
+    use bald_elf_types::{
+        SHT_NOBITS, SHT_PROGBITS, STB_GLOBAL, STB_WEAK, STT_FUNC, STT_GNU_IFUNC, STT_NOTYPE,
+        STT_OBJECT,
+    };
+    for (kind, binding, sym_type, size, displaces) in [
+        (SHT_NOBITS, STB_GLOBAL, STT_OBJECT, 0, true),
+        (SHT_NOBITS, STB_GLOBAL, STT_OBJECT, 8, false),
+        (SHT_PROGBITS, STB_GLOBAL, STT_OBJECT, 8, true),
+        (SHT_NOBITS, STB_GLOBAL, STT_NOTYPE, 0, false),
+        (SHT_NOBITS, STB_GLOBAL, STT_NOTYPE, 8, false),
+        (SHT_PROGBITS, STB_GLOBAL, STT_NOTYPE, 8, true),
+        (SHT_NOBITS, STB_WEAK, STT_OBJECT, 0, false),
+        (SHT_NOBITS, STB_GLOBAL, STT_FUNC, 0, false),
+        (SHT_NOBITS, STB_GLOBAL, STT_GNU_IFUNC, 0, false),
+    ] {
+        let mut bytes = image(None, 0);
+        let mut section = Shdr::zeroed();
+        section.sh_type = kind;
+        section.sh_offset = 384;
+        section.sh_size = 8;
+        section.sh_addralign = 8;
+        bytes[256..320].copy_from_slice(bytemuck::bytes_of(&section));
+        bytes.extend_from_slice(&[0; 8]);
+        let mut symbol = bytemuck::pod_read_unaligned::<Sym>(&bytes[360..384]);
+        symbol.st_shndx = 3;
+        symbol.st_info = binding << 4 | sym_type;
+        symbol.st_size = size;
+        bytes[360..384].copy_from_slice(bytemuck::bytes_of(&symbol));
+        let storage = LinkStorage::new();
+        let dso =
+            SharedObject::parse(&storage, "common.so".into(), "common.so", &bytes, false).unwrap();
+        assert_eq!(
+            dso.displaces_common(dso.defs[b"foo".as_slice()]),
+            displaces,
+            "kind={kind} binding={binding} type={sym_type} size={size}"
+        );
+    }
+}

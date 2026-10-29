@@ -1,4 +1,5 @@
 use anyhow::{Context, Result};
+use bald_error::implementation::integer_context as int_context;
 use rayon::prelude::*;
 use rustc_hash::{FxHashMap, FxHashSet};
 
@@ -63,7 +64,8 @@ pub(super) fn build(
         .and_then(|count| count.checked_add(inputs.participating_naked.len()))
         .and_then(|count| count.checked_add(1))
         .context("dynamic-symbol count overflows usize")?;
-    u32::try_from(final_symbol_count).context("dynamic-symbol count exceeds u32")?;
+    u32::try_from(final_symbol_count)
+        .map_err(|e| int_context(e, "dynamic-symbol count exceeds u32"))?;
     let canonical_dynsyms = canonical_imports.len() as u32;
     let order: Vec<GlobalId> = undefined_imports
         .iter()

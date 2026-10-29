@@ -4,6 +4,7 @@ pub mod preview;
 
 use anyhow::{Context, Result};
 use bald_error::InternalErrorExt as _;
+use bald_error::implementation::integer_context as int_context;
 use rayon::prelude::*;
 
 use bald_elf_abi::{Ehdr, Ehdr32, Phdr, Phdr32};
@@ -85,7 +86,8 @@ pub fn write_elf_headers(
     // is decided.
     let arch = layout.arch;
     let (ehdr_len, phdr_len) = (ehdr_size(arch), phdr_size(arch));
-    let phnum = u16::try_from(layout.phnum).context("too many ELF program headers")?;
+    let phnum =
+        u16::try_from(layout.phnum).map_err(|e| int_context(e, "too many ELF program headers"))?;
     let (header_shnum, header_shstrndx) = encoded_section_counts(shnum)?;
     if (shnum == 0) != (shoff == 0) {
         return Err(bald_error::internal(
@@ -109,11 +111,13 @@ pub fn write_elf_headers(
         e_phoff: if phnum == 0 { 0 } else { ehdr_len },
         e_shoff: shoff,
         e_flags: layout.e_flags,
-        e_ehsize: u16::try_from(ehdr_len).context("ELF header size exceeds u16")?,
+        e_ehsize: u16::try_from(ehdr_len)
+            .map_err(|e| int_context(e, "ELF header size exceeds u16"))?,
         e_phentsize: if phnum == 0 {
             0
         } else {
-            u16::try_from(phdr_len).context("program-header size exceeds u16")?
+            u16::try_from(phdr_len)
+                .map_err(|e| int_context(e, "program-header size exceeds u16"))?
         },
         e_phnum: phnum,
         // With no section header table there is nothing to describe: the
@@ -122,7 +126,8 @@ pub fn write_elf_headers(
         e_shentsize: if shnum == 0 {
             0
         } else {
-            u16::try_from(shdr_size(arch)).context("section-header size exceeds u16")?
+            u16::try_from(shdr_size(arch))
+                .map_err(|e| int_context(e, "section-header size exceeds u16"))?
         },
         e_shnum: header_shnum,
         e_shstrndx: header_shstrndx,
@@ -141,7 +146,8 @@ pub fn write_elf_headers(
     }
     // PT_PHDR and PT_INTERP must precede the LOADs.
     let mut phdrs: Vec<Phdr> = Vec::with_capacity(
-        usize::try_from(layout.phnum).context("program-header count exceeds address space")?,
+        usize::try_from(layout.phnum)
+            .map_err(|e| int_context(e, "program-header count exceeds address space"))?,
     );
     let interp = layout.dynamic.and_then(|dynamic| dynamic.interp);
     if layout.phdr {
@@ -356,7 +362,9 @@ pub fn write_elf_headers(
         .phnum
         .checked_sub(layout.spare_program_headers)
         .context("spare program-header count exceeds total count")?;
-    if u64::try_from(phdrs.len()).context("program-header count exceeds u64")? != real_phnum {
+    if u64::try_from(phdrs.len()).map_err(|e| int_context(e, "program-header count exceeds u64"))?
+        != real_phnum
+    {
         return Err(bald_error::internal(
             "internal error: planned and emitted real program-header counts differ",
         ));
@@ -446,16 +454,17 @@ fn encoded_section_counts(shnum: u64) -> Result<(u16, u16)> {
         return Ok((0, 0));
     }
     let shstrndx = shnum - 1;
-    u32::try_from(shnum).context("too many ELF section headers")?;
+    u32::try_from(shnum).map_err(|e| int_context(e, "too many ELF section headers"))?;
     let header_shnum = if shnum >= u64::from(SHN_LORESERVE) {
         0
     } else {
-        u16::try_from(shnum).context("ELF section count exceeds u16")?
+        u16::try_from(shnum).map_err(|e| int_context(e, "ELF section count exceeds u16"))?
     };
     let header_shstrndx = if shstrndx >= u64::from(SHN_LORESERVE) {
         SHN_XINDEX
     } else {
-        u16::try_from(shstrndx).context("section-name table index exceeds u16")?
+        u16::try_from(shstrndx)
+            .map_err(|e| int_context(e, "section-name table index exceeds u16"))?
     };
     Ok((header_shnum, header_shstrndx))
 }
@@ -481,7 +490,9 @@ fn write_headers(
         ehdr.e_type = ET_EXEC;
     }
     let ehdr = &ehdr;
-    if u64::try_from(phdrs.len()).context("program-header count exceeds u64")? != expected_phnum {
+    if u64::try_from(phdrs.len()).map_err(|e| int_context(e, "program-header count exceeds u64"))?
+        != expected_phnum
+    {
         return Err(bald_error::internal(
             "internal error: planned and emitted program-header counts differ",
         ));
@@ -503,8 +514,8 @@ fn write_headers(
     } else {
         bytemuck::cast_slice(phdrs)
     };
-    let header_len =
-        usize::try_from(ehdr_size(arch)).context("ELF header exceeds address space")?;
+    let header_len = usize::try_from(ehdr_size(arch))
+        .map_err(|e| int_context(e, "ELF header exceeds address space"))?;
     if ehdr_bytes.len() != header_len {
         return Err(bald_error::internal(
             "internal error: ELF header width does not match its class",

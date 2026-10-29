@@ -1,5 +1,6 @@
 mod reuse;
 use anyhow::{Context, Result};
+use bald_error::implementation::integer_context as int_context;
 use bald_macho_core::{
     ARM_THREAD_STATE64_COUNT, Arch, BUILD_VERSION_CMD_SIZE, DYLD_INFO_CMD_SIZE, DYSYMTAB_CMD_SIZE,
     LINKEDIT_DATA_CMD_SIZE, MAIN_CMD_SIZE, OutSec, OutputMode, SYMTAB_CMD_SIZE, SegOut,
@@ -67,7 +68,7 @@ pub struct LayoutRequest<'a> {
 
 fn segment_command_size(section_count: usize) -> Result<u32> {
     u32::try_from(section_count)
-        .context("Mach-O segment section count exceeds u32")?
+        .map_err(|e| int_context(e, "Mach-O segment section count exceeds u32"))?
         .checked_mul(80)
         .and_then(|size| size.checked_add(72))
         .context("Mach-O segment command size exceeds u32")
@@ -84,7 +85,7 @@ fn validate_output_segment_capacity(dylib: bool, data_segments: usize) -> Result
             .checked_add(data_segments)
             .context("Mach-O output-segment count overflows usize")?,
     )
-    .context("Mach-O output-segment count exceeds u8")?;
+    .map_err(|e| int_context(e, "Mach-O output-segment count exceeds u8"))?;
     Ok(())
 }
 
@@ -424,7 +425,7 @@ fn layout_regions(
         let explicit = opts.headerpad.unwrap_or(DEFAULT_HEADERPAD);
         let max = if opts.headerpad_max {
             let names = u64::try_from(dylibs.len())
-                .context("Mach-O dependency count exceeds u64")?
+                .map_err(|e| int_context(e, "Mach-O dependency count exceeds u64"))?
                 .checked_add(u64::from(dylib && !bundle))
                 .context("Mach-O install-name count exceeds u64")?;
             names
@@ -524,8 +525,8 @@ fn layout_regions(
             .addr
             .checked_sub(base)
             .context("Mach-O text section precedes the image base")?;
-        out_secs[i].offset =
-            u32::try_from(offset).context("Mach-O text-section file offset exceeds u32")?;
+        out_secs[i].offset = u32::try_from(offset)
+            .map_err(|e| int_context(e, "Mach-O text-section file offset exceeds u32"))?;
     }
     let data_fileoff = text_filesize;
     let mut fileoff = data_fileoff;
@@ -544,8 +545,9 @@ fn layout_regions(
                 .checked_sub(vmaddr)
                 .and_then(|offset| fileoff.checked_add(offset))
                 .context("Mach-O data-section file offset exceeds u64")?;
-            out_secs[i].offset =
-                u32::try_from(offset).context("Mach-O data-section file offset exceeds u32")?;
+            out_secs[i].offset = u32::try_from(offset).map_err(|error| {
+                int_context(error, "Mach-O data-section file offset exceeds u32")
+            })?;
         }
         // The CONTENT size, not the vm size: the file backs only the
         // initialised part and dyld zero-fills the rest.

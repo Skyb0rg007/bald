@@ -1,6 +1,7 @@
 //! The Mach-O output string table: one offset per distinct string.
 
 use anyhow::{Context, Result};
+use bald_error::implementation::integer_context as int_context;
 use hashbrown::HashTable;
 
 /// One offset per distinct name in the string table.
@@ -73,14 +74,16 @@ pub fn intern_hashed(
     if let Some(offset) = names.find(hash, name, |start, len| &strtab[start..start + len]) {
         return Ok(offset);
     }
-    let offset = u32::try_from(strtab.len()).context("Mach-O string table exceeds 4 GiB")?;
-    let name_len = u32::try_from(name.len()).context("Mach-O symbol name exceeds 4 GiB")?;
+    let offset = u32::try_from(strtab.len())
+        .map_err(|e| int_context(e, "Mach-O string table exceeds 4 GiB"))?;
+    let name_len = u32::try_from(name.len())
+        .map_err(|e| int_context(e, "Mach-O symbol name exceeds 4 GiB"))?;
     let new_size = strtab
         .len()
         .checked_add(name.len())
         .and_then(|size| size.checked_add(1))
         .context("Mach-O string-table size overflows usize")?;
-    u32::try_from(new_size).context("Mach-O string table exceeds 4 GiB")?;
+    u32::try_from(new_size).map_err(|e| int_context(e, "Mach-O string table exceeds 4 GiB"))?;
     strtab.extend_from_slice(name);
     strtab.push(0);
     names.insert(hash, offset, name_len);
@@ -130,12 +133,14 @@ pub fn intern_deferred<'s>(
     if let Some(offset) = names.find(hash, name, |start, len| pending.bytes(strtab, start, len)) {
         return Ok(offset);
     }
-    let offset = u32::try_from(pending.end).context("Mach-O string table exceeds 4 GiB")?;
-    let name_len = u32::try_from(name.len()).context("Mach-O symbol name exceeds 4 GiB")?;
+    let offset = u32::try_from(pending.end)
+        .map_err(|e| int_context(e, "Mach-O string table exceeds 4 GiB"))?;
+    let name_len = u32::try_from(name.len())
+        .map_err(|e| int_context(e, "Mach-O symbol name exceeds 4 GiB"))?;
     let end = (pending.end)
         .checked_add(name.len() + 1)
         .context("Mach-O string-table size overflows usize")?;
-    u32::try_from(end).context("Mach-O string table exceeds 4 GiB")?;
+    u32::try_from(end).map_err(|e| int_context(e, "Mach-O string table exceeds 4 GiB"))?;
     pending.end = end;
     pending.strings.push((offset, name));
     if record {

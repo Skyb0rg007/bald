@@ -10,7 +10,7 @@ impl<'arg> LinkConfiguration<'_, 'arg> {
         }
     }
 }
-use anyhow::{Context, Result};
+use anyhow::{Context as _, Result};
 use bald_args_common::{Input, InputKind};
 use bald_args_defsym_order::append_assignments;
 use bald_args_values::fnv1a;

@@ -1,0 +1,95 @@
+//! Address aliases between distinct script output sections only exist after layout.
+use anyhow::{Result, bail};
+use bald_eh_frame_policy::Table;
+use bald_input_types::FileRef;
+use bald_layout_types::Layout;
+use bald_resolve_types::Resolution;
+use rustc_hash::FxHashSet;
+
+pub(super) fn needed(layout: &Layout<'_>) -> bool {
+    let eh = &layout.synthetic.eh;
+    if layout.synthetic.eh_hdr_sec.is_none() || eh.table == Table::Omit {
+        return false;
+    }
+    let Some(proof) = &eh.header_proof else {
+        return eh.fde_count != 0;
+    };
+    if proof.exact || eh.table == Table::Unique || !layout.relocations.deletions.is_empty() {
+        return true;
+    }
+    let mut first = None;
+    let mut intervals = Vec::new();
+    for span in &proof.spans {
+        if span.section == usize::MAX {
+            continue;
+        }
+        let section = &layout.sections.outsecs[span.section];
+        let address = section.addr;
+        // Script replay may change input offsets. Proven in-input coordinates
+        // remain inside the final output, including its end boundary.
+        if section.flags & bald_elf_types::SHF_ALLOC == 0 {
+            return true;
+        }
+        let (low, high) = if section.script_command.is_some() || section.backend_metadata.produced()
+        {
+            (0, section.size)
+        } else {
+            (span.low, span.high)
+        };
+        let (Some(low), Some(high)) = (address.checked_add(low), address.checked_add(high)) else {
+            return true;
+        };
+        if layout.target.arch.is_32bit() && high > u64::from(u32::MAX) {
+            return true;
+        }
+        if let Some(old) = first {
+            if intervals.is_empty() {
+                intervals.push(old);
+            }
+            intervals.push((low, high));
+        } else {
+            first = Some((low, high));
+        }
+    }
+    if let Some(plan) = &eh.generated {
+        let pc = layout.sections.outsecs[plan.section].addr;
+        if let Some(old) = first {
+            if intervals.is_empty() {
+                intervals.push(old);
+            }
+            intervals.push((pc, pc));
+        }
+    }
+    intervals.sort_unstable();
+    let mut high = None;
+    for (low, end) in intervals {
+        if high.is_some_and(|previous| low <= previous) {
+            return true;
+        }
+        high = Some(end);
+    }
+    false
+}
+
+pub(super) fn count<'link>(
+    files: &[FileRef<'link>],
+    resolution: &Resolution<'link>,
+    layout: &Layout<'link>,
+) -> Result<Option<usize>> {
+    if layout.synthetic.eh_hdr_sec.is_none() || layout.synthetic.eh.table == Table::Omit {
+        return Ok(None);
+    }
+    let mut seen =
+        FxHashSet::with_capacity_and_hasher(layout.synthetic.eh.fde_count, Default::default());
+    bald_output_apply_eh::fde_locations(
+        files,
+        bald_output_apply_eh::EhLayout::new(layout, resolution),
+        |pc, _| {
+            if !seen.insert(pc) && !layout.target.lld {
+                bail!("overlapping FDEs in .eh_frame");
+            }
+            Ok(())
+        },
+    )?;
+    Ok(Some(seen.len()))
+}

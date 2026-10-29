@@ -1,9 +1,9 @@
 //! Zero-copy COFF (Windows object) definitions and reader.
 //!
 //! Mapped headers use Pod; packed symbols/relocations are decoded without unaligned references.
-
 use anyhow::{Context, Result, bail};
 use bald_binary_read::FixedRecord;
+use bald_error::implementation::integer_context as int_context;
 use bald_error::{ErrorKind, ResultExt as _};
 use std::collections::HashMap;
 
@@ -273,7 +273,7 @@ impl<'a> CoffObject<'a> {
                     memchr::memchr(0, &data[string_table_off + offset..string_table_end])
                         .expect("validated string terminator"),
                 )
-                .context("COFF symbol name exceeds u32")?;
+                .map_err(|e| int_context(e, "COFF symbol name exceeds u32"))?;
             } else {
                 sym.name_len = sym.name_raw.iter().position(|&byte| byte == 0).unwrap_or(8) as u32;
             }

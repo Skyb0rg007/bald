@@ -4,7 +4,6 @@
 use crate::lld::Pending;
 use bald_args_state::ParseState;
 use std::path::{Path, PathBuf};
-
 pub fn add_search_paths(pending: &Pending, state: &mut ParseState<'_>) {
     // Without a VC toolchain lld-link adds none of these paths.
     let vc = match (&pending.win_sysroot, &pending.vc_tools_dir) {
@@ -69,7 +68,6 @@ pub fn add_search_paths(pending: &Pending, state: &mut ParseState<'_>) {
     }
     state.input.lib_dirs.extend(paths);
 }
-
 /// The Windows SDK directory and version named on the command line.
 fn windows_sdk(pending: &Pending) -> Option<(PathBuf, String)> {
     let version = pending.win_sdk_version.clone();
@@ -88,7 +86,6 @@ fn windows_sdk(pending: &Pending) -> Option<(PathBuf, String)> {
     let version = version.or_else(|| highest_version(&path.join("Include")))?;
     Some((path, version))
 }
-
 /// The directory entry with the highest dotted numeric name.
 fn highest_version(dir: &Path) -> Option<String> {
     std::fs::read_dir(dir)

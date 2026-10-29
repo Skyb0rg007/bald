@@ -1,7 +1,10 @@
 //! Parallel final ELF symbol resolution.
-use anyhow::{Context, Result, bail};
+use anyhow::{Result, bail};
 use bald_cardinality::Cardinality;
 use bald_elf_types::{SHF_TLS, STB_WEAK, STT_NOTYPE, STT_TLS};
+use bald_error::implementation::{
+    integer_context as int_context, integer_context_message as int_context_message,
+};
 use bald_input_name::NameHashKeys;
 use bald_input_storage::{ArenaAlloc, LinkStorage};
 use bald_input_types::{FileId, FileRef, InputSymbolId};
@@ -18,7 +21,6 @@ use bald_resolve_types::{
 };
 use rayon::prelude::*;
 use std::sync::atomic::{AtomicU8, Ordering};
-
 /// Phase 1 reads symbols only, allowing concurrent COMDAT dedup; phase 2 reads discard masks.
 pub struct Phase1<'link> {
     per_file: Vec<FileOccurrences<'link>>,
@@ -29,14 +31,11 @@ pub struct Phase1<'link> {
     /// sketch them.
     distinct: Option<[usize; NSHARDS]>,
 }
-
 const SKETCH_REGISTERS: usize = 512;
-
 /// One HyperLogLog register set per resolution shard, shared by the phase-1
 /// workers. Registers saturate after a few hundred names, so nearly every
 /// update is a shared read.
 struct NameSketches(Box<[AtomicU8]>);
-
 impl NameSketches {
     fn new() -> Self {
         Self(
@@ -45,7 +44,6 @@ impl NameSketches {
                 .collect(),
         )
     }
-
     #[inline]
     fn insert(&self, shard: usize, confirm: u64) {
         let (index, value) = Cardinality::register_of(confirm);
@@ -54,7 +52,6 @@ impl NameSketches {
             register.fetch_max(value, Ordering::Relaxed);
         }
     }
-
     fn estimates(&self) -> [usize; NSHARDS] {
         std::array::from_fn(|shard| {
             let registers = &self.0[shard * SKETCH_REGISTERS..][..SKETCH_REGISTERS];
@@ -65,7 +62,6 @@ impl NameSketches {
         })
     }
 }
-
 /// Phase 1 (parallel per file): resolve each global symbol's final name
 /// (after --wrap) and route it, preserving symbol order. Parse already
 /// supplied the normal names' route and keyed identity metadata.
@@ -76,7 +72,6 @@ impl NameSketches {
 /// identical to a single-list scan.
 /// Symbols ahead of the --wrap rename scan whose names are fetched.
 const WRAP_NAME_AHEAD: usize = 8;
-
 pub fn resolve_phase1<'link>(
     storage: &'link LinkStorage,
     files: &[FileRef<'link>],
@@ -89,13 +84,17 @@ pub fn resolve_phase1<'link>(
     // normally. LinkStorage retains the derived names for the symbol-name
     // lifetime.
     let wrap_rename = build_wrap_rename(storage, wrap);
-
     // Establish representation bounds before the parallel counting/scatter.
-    u32::try_from(files.len()).context("regular input-file count exceeds u32")?;
+    u32::try_from(files.len())
+        .map_err(|e| int_context(e, "regular input-file count exceeds u32"))?;
     let mut occurrences = 0usize;
     for obj in files {
-        u32::try_from(obj.symbols.len())
-            .with_context(|| format!("{}: symbol count exceeds u32", obj.name))?;
+        u32::try_from(obj.symbols.len()).map_err(|conversion_error| {
+            int_context_message(
+                conversion_error,
+                format!("{}: symbol count exceeds u32", obj.name),
+            )
+        })?;
         let global_count = obj.symbols.len() - obj.first_global.min(obj.symbols.len());
         if obj.gsym_meta_all().len() != global_count {
             bail!("{}: global-symbol metadata count is inconsistent", obj.name);
@@ -106,7 +105,6 @@ pub fn resolve_phase1<'link>(
         .sketch_shard_names(occurrences)
         .then(NameSketches::new);
     let sketches = sketches.as_ref();
-
     let per_file = files
         .par_iter()
         .map(|obj| {
@@ -230,7 +228,6 @@ pub fn resolve_phase1<'link>(
         distinct,
     })
 }
-
 /// Prefix sums of per-shard counts: shard `s` owns `offsets[s]..offsets[s + 1]`.
 #[inline]
 fn shard_offsets(counts: &[u32; NSHARDS]) -> [u32; NSHARDS + 1] {
@@ -240,7 +237,6 @@ fn shard_offsets(counts: &[u32; NSHARDS]) -> [u32; NSHARDS + 1] {
     }
     offsets
 }
-
 /// Record the history a new winner displaces from `g`.
 fn record_displaced(
     history: &mut Vec<UnrebasedPositionalHistory>,
@@ -266,7 +262,6 @@ fn record_displaced(
         _ => {}
     }
 }
-
 /// Resolution state at the phase2/merge boundary. Every OBJECT-file
 /// definition is final here — the finish tail only refines undefined
 /// names into DSO imports, linker-defined values, or --defsym absolutes,
@@ -278,7 +273,6 @@ pub struct ResolveMid<'link> {
     pub file_globals: Vec<&'link mut [ShardedGlobalId]>,
     pub errors: Vec<String>,
 }
-
 impl ResolveMid<'_> {
     /// The phase-2 definition of `symbols[first_global + local_idx]` of
     /// `file`, decoded through the shard-encoded per-file table.
@@ -287,7 +281,6 @@ impl ResolveMid<'_> {
         let v = self.file_globals[file][local_idx];
         &self.shard_out[v.shard()].globals[v.local().index()].def
     }
-
     /// Where the phase-2 definition `peek_def` returns lives: its shard and
     /// its index in that shard's `globals`.
     #[inline]
@@ -299,16 +292,8 @@ impl ResolveMid<'_> {
     /// Phase-2 lookup by name (shard-local probe). Section definitions are
     /// final; anything else may still be refined by the finish tail.
     pub fn lookup_def(&self, name: &[u8]) -> Option<&Definition> {
-        let h = name_hash(name);
-        let c = name_confirm(self.name_hash_keys, name);
-        let s = shard_of_hash(h);
-        self.shard_out[s]
-            .map
-            .find(c, |entry| entry.matches(c, name.len()))
-            .map(|entry| {
-                &self.shard_out[s].globals[ShardGlobalId::from_u32(entry.global_index()).index()]
-                    .def
-            })
+        bald_resolve_shard_state::lookup_global(self.name_hash_keys, &self.shard_out, name)
+            .map(|g| &g.def)
     }
 }
 
@@ -440,9 +425,9 @@ fn common_align(value: u64) -> u64 {
 /// live in `resolve_finish` so a gc mark can run between (and concurrent
 /// with) them.
 pub struct ResolvePolicy<'a> {
-    pub duplicate_warnings: Option<&'a bald_args_diagnostics::Diagnostics>,
     pub relocatable: bool,
     pub allow_multiple_def: bool,
+    pub duplicate_warnings: Option<&'a bald_args_diagnostics::Diagnostics>,
     pub lld_duplicates: bool,
     pub demangle: bool,
 }
@@ -473,9 +458,9 @@ fn resolve_mid_exclusions<'link, const EXCLUDE: bool>(
     policy: ResolvePolicy<'_>,
 ) -> ResolveMid<'link> {
     let ResolvePolicy {
-        duplicate_warnings,
         relocatable: _,
         allow_multiple_def,
+        duplicate_warnings,
         lld_duplicates,
         demangle,
     } = policy;
@@ -774,6 +759,7 @@ fn resolve_mid_exclusions<'link, const EXCLUDE: bool>(
                         && g.rank == RANK_WEAK
                         && g.unique != UniqueState::SELECTED
                         && obj.origin.extraction_order() == 0
+                        && !matches!(g.def, Definition::Section(previous) if obj.origin.loaded_before(files[previous.file.index()].origin))
                     {
                         if g.unique == UniqueState::NONE {
                             g.unique = UniqueState::lost(file_idx);
@@ -828,22 +814,26 @@ fn resolve_mid_exclusions<'link, const EXCLUDE: bool>(
                                 | Definition::DiscardedCommon { .. } => "<internal>",
                             }
                         };
-                        bald_args_diagnostics::report_duplicate(duplicate_warnings, &mut errors, format!(
+                        let report = format!(
                             "duplicate symbol: {}\n>>> defined in {}\n>>> defined in {}",
                             bald_args_diagnostics::symbol_name(name, demangle, lld_duplicates),
                             prev,
                             obj.name
-                        ), lld_duplicates);
+                        );
+                        if let Some(diagnostics) = duplicate_warnings {
+                            let _ = bald_elf_error_policy::report(
+                                Some(diagnostics),
+                                lld_duplicates,
+                                anyhow::Error::msg(report),
+                            );
+                        } else { errors.push(report); }
                         continue;
                     }
                     let earlier_weak = rank == RANK_WEAK
                         && g.rank == RANK_WEAK
                         && matches!(g.def, Definition::Section(previous) if {
                             let previous = files[previous.file.index()];
-                            let current_order = obj.origin.load_order();
-                            let previous_order = previous.origin.load_order();
-                            current_order != 0 && previous_order != 0
-                                && current_order < previous_order
+                            obj.origin.loaded_before(previous.origin)
                         });
                     if unique
                         && g.rank == RANK_WEAK

@@ -3,6 +3,7 @@
 //! byte-level read/write helpers every Mach-O crate shares.
 use anyhow::{Context, Result};
 use bald_binary_write::write_u32_le as write32;
+use bald_error::implementation::integer_context_message as int_context_message;
 use bald_macho_ids::{AtomId, InputSectionId, InputSymbolId, ObjectId, OutputSectionId};
 use bald_macho_names::NameId;
 use bald_macho_types::{
@@ -850,8 +851,9 @@ fn align_u32(v: u32, a: u32) -> u32 {
 /// writer boundary. The byte emitters can then stay simple without allowing
 /// an oversized user-provided path to wrap the command size.
 pub fn command_string_size(value: &str, header_size: u32, field: &str) -> Result<u32> {
-    let string_size =
-        u32::try_from(value.len()).with_context(|| format!("Mach-O {field} exceeds 4 GiB"))?;
+    let string_size = u32::try_from(value.len()).map_err(|conversion_error| {
+        int_context_message(conversion_error, format!("Mach-O {field} exceeds 4 GiB"))
+    })?;
     let unaligned = header_size
         .checked_add(string_size)
         .and_then(|size| size.checked_add(1))

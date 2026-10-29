@@ -1,8 +1,4 @@
-use std::mem::size_of;
-use std::num::NonZeroU32;
-
-use anyhow::{Context, Result, bail};
-
+use anyhow::{Context, Result};
 use bald_dynamic::validate_elf_string_table;
 use bald_elf_abi::{Ehdr, Shdr, Sym};
 use bald_elf_types::{
@@ -13,10 +9,12 @@ use bald_elf_types::{
     SHT_SYMTAB_SHNDX, STT_SECTION,
 };
 use bald_elf64_view::Elf64View;
+use bald_error::implementation::anyhow_context_message as context_error;
+use bald_error::implementation::{literal, message as msg};
 use bald_input_cache_format::Key;
 use bald_input_cache_state::{CacheRead, CacheRecorder};
 use bald_input_cache_store::{CachedParseTables, ParsedFileRecord, lookup, record};
-use bald_input_decompress::{decompress_section, section_data};
+use bald_input_decompress::section_data;
 use bald_input_elf32 as elf32;
 use bald_input_fingerprint::probe_hash;
 use bald_input_name::{NameHashKeys, c_str, c_str_hash2};
@@ -27,13 +25,12 @@ use bald_input_types::{
     SectionNameLength, aligned_slice,
 };
 use bald_section_class::SectionClass;
-use rustc_hash::FxHashMap;
-
+use std::mem::size_of;
+use std::num::NonZeroU32;
 #[inline]
 fn name_at(strtab: &[u8], offset: u32) -> &[u8] {
     strtab.get(offset as usize..).unwrap_or(&[])
 }
-
 /// Cold and diagnostic section_name callers still perform a bounded NUL scan.
 #[inline]
 fn section_name_is_lazy(sh_type: u32) -> bool {
@@ -42,7 +39,6 @@ fn section_name_is_lazy(sh_type: u32) -> bool {
         SHT_NULL | SHT_SYMTAB | SHT_STRTAB | SHT_RELA | SHT_CREL | SHT_GROUP | SHT_LLVM_ADDRSIG
     )
 }
-
 /// How one object is parsed. With `probe_lto`, parsing stops as soon as a
 /// `.gnu.lto_*` section name is seen — the caller hands the raw bytes to the
 /// linker plugin instead of linking them.
@@ -55,7 +51,6 @@ struct ParseOptions<'link> {
     cache_key: Option<Key<'link>>,
     prehashed_globals: Option<&'link [GsymMeta]>,
 }
-
 #[derive(Clone, Copy)]
 struct Headers<'link> {
     data: &'link [u8],
@@ -63,20 +58,19 @@ struct Headers<'link> {
     sections: &'link [Shdr],
     shstrtab: &'link [u8],
 }
-
 struct SectionScan<'link> {
     symtab: Option<(usize, &'link Shdr)>,
     shndx_ext: Option<&'link Shdr>,
     groups: Vec<SectionId>,
     relocation_tables: usize,
-    has_compressed: bool,
+    has_rewrites: bool,
     has_lto: bool,
+    may_have_gnu_warning: bool,
     section_features: bald_section_class::features::SectionFeatures,
     name_facts: bald_section_class::features::NameFacts,
     has_deplibs: bool,
     attributes_section: Option<NonZeroU32>,
 }
-
 #[derive(Clone, Copy)]
 struct SymbolTables<'link> {
     symbols: &'link [Sym],
@@ -87,32 +81,29 @@ struct SymbolTables<'link> {
     has_merge_symbol: bool,
     has_large_common: bool,
 }
-
 #[derive(Clone, Copy)]
 struct CacheLookup<'link> {
     tables: Option<CachedParseTables<'link>>,
     probe: u64,
 }
-
 struct ComdatTables<'link> {
     groups: &'link [ComdatGroup<'link>],
     order: &'link [ComdatGroupId],
     offsets: &'link [u32; NAME_SHARDS + 1],
     signatures: &'link [GsymMeta],
 }
-
 enum ObjectParse<'link> {
     Object(&'link mut ObjectFile<'link>),
     Lto,
 }
-
 fn require_object<'link>(parsed: ObjectParse<'link>) -> Result<&'link mut ObjectFile<'link>> {
     match parsed {
         ObjectParse::Object(object) => Ok(object),
-        ObjectParse::Lto => bail!("object parsing unexpectedly stopped at the LTO probe"),
+        ObjectParse::Lto => Err(literal(
+            "object parsing unexpectedly stopped at the LTO probe",
+        )),
     }
 }
-
 fn parse_headers<'link>(
     storage: &'link LinkStorage,
     name: &str,
@@ -127,10 +118,10 @@ fn parse_headers<'link>(
     // Validate the capacity of compact IDs and name lengths before hot loops.
     const MAX_ID_BACKED_OBJECT_SIZE: u64 = u32::MAX as u64 - 1;
     if data.len() as u64 > MAX_ID_BACKED_OBJECT_SIZE {
-        bail!(
+        return Err(msg(format!(
             "{name}: ELF object exceeds the supported {}-byte size limit",
             MAX_ID_BACKED_OBJECT_SIZE
-        );
+        )));
     }
     let view = match Elf64View::parse(data) {
         Ok(view) => view,
@@ -140,12 +131,14 @@ fn parse_headers<'link>(
                 "{name}: only 64-bit little-endian ELF is supported"
             )));
         }
-        Err(error) => return Err(anyhow::anyhow!("{name}: {error}")),
+        Err(error) => return Err(msg(format!("{name}: {error}"))),
     };
     let ehdr: &Ehdr = &aligned_slice::<Ehdr>(storage, data, 0, 1, "ELF header")?[0];
     if ehdr.e_type != ET_REL {
         let e_type = ehdr.e_type;
-        bail!("{name}: not a relocatable object file (e_type={e_type})");
+        return Err(msg(format!(
+            "{name}: not a relocatable object file (e_type={e_type})"
+        )));
     }
     if ehdr.e_machine != 0 && Arch::from_machine(ehdr.e_machine).is_none() {
         let machine = ehdr.e_machine;
@@ -154,7 +147,6 @@ fn parse_headers<'link>(
             Arch::SUPPORTED_MACHINES
         )));
     }
-
     let shnum = view.section_count();
     if storage.is_one_shot()
         && (data.len() >= 16 << 20
@@ -169,13 +161,15 @@ fn parse_headers<'link>(
         shnum,
         "section headers",
     )
-    .with_context(|| format!("{name}: bad section header table"))?;
+    .map_err(|e| context_error(e, format!("{name}: bad section header table")))?;
     if ehdr.e_machine == 0
         && sections
             .iter()
             .any(|s| s.sh_size != 0 && matches!(s.sh_type, SHT_REL | SHT_RELA | SHT_CREL))
     {
-        bail!("{name}: EM_NONE object cannot contain relocations");
+        return Err(msg(format!(
+            "{name}: EM_NONE object cannot contain relocations"
+        )));
     }
     let shstrtab = view.section_name_table();
     Ok(Headers {
@@ -185,7 +179,6 @@ fn parse_headers<'link>(
         shstrtab,
     })
 }
-
 /// One fused walk over the section headers: bounds validation, the symtab
 /// search, the LTO and compressed-name probes, and RELA/GROUP mapping read
 /// each header once and each section name at most once.
@@ -199,8 +192,9 @@ fn scan_sections<'link>(
         shndx_ext: None,
         groups: Vec::new(),
         relocation_tables: 0,
-        has_compressed: false,
+        has_rewrites: false,
         has_lto: false,
+        may_have_gnu_warning: false,
         section_features: Default::default(),
         name_facts: Default::default(),
         has_deplibs: false,
@@ -230,14 +224,17 @@ fn scan_sections<'link>(
         scan.name_facts.observe(shdr, nm);
         // Prehashed globals can also come from a declined LTO archive
         // member. Reusing hashes must not bypass slim-LTO rejection.
-        if nm.starts_with(b".gnu.lto_") {
-            if options.probe_lto {
-                return Ok(None);
+        if nm.get(1) == Some(&b'g') {
+            if nm.starts_with(b".gnu.lto_") {
+                if options.probe_lto {
+                    return Ok(None);
+                }
+                scan.has_lto = true;
             }
-            scan.has_lto = true;
+            scan.may_have_gnu_warning |= nm.starts_with(b".gnu.warning.");
         }
         if shdr.sh_flags & SHF_COMPRESSED != 0 || nm.starts_with(b".zdebug_") {
-            scan.has_compressed = true;
+            scan.has_rewrites = true;
         }
         match shdr.sh_type {
             SHT_NULL | SHT_NOBITS => continue,
@@ -256,6 +253,7 @@ fn scan_sections<'link>(
             }
             SHT_REL | SHT_RELA | SHT_CREL => scan.relocation_tables += 1,
             SHT_LLVM_CALL_GRAPH_PROFILE => scan.section_features.note_cg_profile(),
+            SHT_STRTAB if !options.lld && nm.starts_with(b".stabstr\0") => scan.has_rewrites = true,
             SHT_LLVM_DEPENDENT_LIBRARIES => scan.has_deplibs = true,
             SHT_AARCH64_ATTRIBUTES if scan.attributes_section.is_none() => {
                 scan.attributes_section = u32::try_from(i).ok().and_then(NonZeroU32::new);
@@ -274,29 +272,29 @@ fn scan_sections<'link>(
             bald_binary_read::slice_u64(headers.data, shdr.sh_offset, shdr.sh_size).is_some();
         if !fits {
             let (off, size) = (shdr.sh_offset, shdr.sh_size);
-            bail!(
+            return Err(msg(format!(
                 "{name}: section {i} extends past the file (offset {off}, size {size}, file size {})",
                 headers.data.len()
-            );
+            )));
         }
     }
     scan.section_features.finish_names(scan.name_facts);
     Ok(Some(scan))
 }
-
 #[cold]
 #[inline(never)]
 fn bad_section_header(name: &str, i: usize, shdr: &Shdr, names: usize) -> anyhow::Error {
     let (offset, align) = (shdr.sh_name, shdr.sh_addralign);
     if offset as usize >= names {
-        anyhow::anyhow!(
+        msg(format!(
             "{name}: section {i} name offset {offset} is outside the section-name string table"
-        )
+        ))
     } else {
-        anyhow::anyhow!("{name}: section {i} alignment {align} is too large or not a power of two")
+        msg(format!(
+            "{name}: section {i} alignment {align} is too large or not a power of two"
+        ))
     }
 }
-
 fn parse_symbol_tables<'link, const LLD: bool>(
     storage: &'link LinkStorage,
     name: &str,
@@ -313,21 +311,25 @@ fn parse_symbol_tables<'link, const LLD: bool>(
     if let Some((_, shdr)) = scan.symtab {
         if shdr.sh_entsize != size_of::<Sym>() as u64 {
             let size = shdr.sh_entsize;
-            bail!(
+            return Err(msg(format!(
                 "{name}: invalid symbol table entry size {size} (expected {})",
                 size_of::<Sym>()
-            );
+            )));
         }
         if !shdr.sh_size.is_multiple_of(size_of::<Sym>() as u64) {
-            bail!("{name}: symbol table is not a whole number of entries");
+            return Err(msg(format!(
+                "{name}: symbol table is not a whole number of entries"
+            )));
         }
         let count = (shdr.sh_size / size_of::<Sym>() as u64) as usize;
         symbols =
             aligned_slice::<Sym>(storage, headers.data, shdr.sh_offset, count, "symbol table")
-                .with_context(|| format!("{name}: bad symbol table"))?;
+                .map_err(|e| context_error(e, format!("{name}: bad symbol table")))?;
         first_global = shdr.sh_info as usize;
         if first_global > count {
-            bail!("{name}: symbol table first-global index out of range");
+            return Err(msg(format!(
+                "{name}: symbol table first-global index out of range"
+            )));
         }
         // Extended section indices (>64k sections): a u32 per symtab
         // entry; symbols whose st_shndx is SHN_XINDEX take their real
@@ -335,7 +337,9 @@ fn parse_symbol_tables<'link, const LLD: bool>(
         // be bounds-checked here, making sym_shndx() infallible.
         if let Some(xh) = scan.shndx_ext {
             if xh.sh_entsize != 4 || xh.sh_size % 4 != 0 {
-                bail!("{name}: invalid SHT_SYMTAB_SHNDX entry size or length");
+                return Err(msg(format!(
+                    "{name}: invalid SHT_SYMTAB_SHNDX entry size or length"
+                )));
             }
             let count = (xh.sh_size / 4) as usize;
             let tab = aligned_slice::<u32>(
@@ -345,9 +349,11 @@ fn parse_symbol_tables<'link, const LLD: bool>(
                 count,
                 "extended section indices",
             )
-            .with_context(|| format!("{name}: bad SHT_SYMTAB_SHNDX"))?;
+            .map_err(|e| context_error(e, format!("{name}: bad SHT_SYMTAB_SHNDX")))?;
             if tab.len() < symbols.len() {
-                bail!("{name}: SHT_SYMTAB_SHNDX shorter than the symbol table");
+                return Err(msg(format!(
+                    "{name}: SHT_SYMTAB_SHNDX shorter than the symbol table"
+                )));
             }
             shndx_ext = tab;
         }
@@ -357,7 +363,9 @@ fn parse_symbol_tables<'link, const LLD: bool>(
             .with_context(|| format!("{name}: bad symbol-table string-table link"))?;
         if strtab_hdr.sh_type != SHT_STRTAB {
             let sh_type = strtab_hdr.sh_type;
-            bail!("{name}: symbol string table has type {sh_type} (expected SHT_STRTAB)");
+            return Err(msg(format!(
+                "{name}: symbol string table has type {sh_type} (expected SHT_STRTAB)"
+            )));
         }
         strtab = section_data(headers.data, headers.sections, shdr.sh_link as usize, name)?;
         strtab = validate_elf_string_table(name, strtab, "symbol string table")?;
@@ -370,7 +378,9 @@ fn parse_symbol_tables<'link, const LLD: bool>(
             symbol_features.observe(symbol);
             if symbol.st_name as usize >= strtab.len() {
                 let offset = symbol.st_name;
-                bail!("{name}: symbol {i} name offset {offset} is outside its string table");
+                return Err(msg(format!(
+                    "{name}: symbol {i} name offset {offset} is outside its string table"
+                )));
             }
             let section_out_of_range = if symbol.st_shndx == SHN_XINDEX {
                 shndx_ext
@@ -393,10 +403,10 @@ fn parse_symbol_tables<'link, const LLD: bool>(
                 } else {
                     st_shndx.to_string()
                 };
-                bail!(
+                return Err(msg(format!(
                     "{name}: symbol {i} section index {section_index} exceeds {} sections",
                     headers.sections.len()
-                );
+                )));
             }
             // Merge-fragment GC roots fragments at such symbols; a file
             // with none skips that symbol walk.
@@ -429,7 +439,6 @@ fn parse_symbol_tables<'link, const LLD: bool>(
         has_merge_symbol,
     })
 }
-
 fn reject_slim_lto(
     name: &str,
     symbols: SymbolTables<'_>,
@@ -448,50 +457,13 @@ fn reject_slim_lto(
             .iter()
             .any(|s| c_str(symbols.strtab, s.st_name) == b"__gnu_lto_slim")
     {
-        bail!(
+        return Err(msg(format!(
             "{name}: GCC LTO object with no machine code (slim LTO), which only GCC's \
              liblto_plugin.so can compile; link with gcc, or recompile with -ffat-lto-objects"
-        );
+        )));
     }
     Ok(())
 }
-
-type DecompressedSections<'link> = FxHashMap<u32, (&'link [u8], u64)>;
-
-fn parse_compressed_sections<'link>(
-    storage: &'link LinkStorage,
-    name: &str,
-    headers: Headers<'link>,
-    has_compressed: bool,
-) -> Result<Option<&'link DecompressedSections<'link>>> {
-    // Decompress SHF_COMPRESSED sections (compiled with -gz) up front so
-    // every downstream consumer — sizing, copying, relocation offsets —
-    // sees the uncompressed content the relocations were computed against.
-    let mut decompressed = FxHashMap::default();
-    if has_compressed {
-        // Widening keeps an ELFCLASS32 file's 12-byte Elf32_Chdr.
-        let elf32 = headers.ehdr.e_ident[EI_WIDENED_ELF32] == ELFCLASS32;
-        for (i, shdr) in headers.sections.iter().enumerate() {
-            let is_zdebug = name_at(headers.shstrtab, shdr.sh_name).starts_with(b".zdebug_");
-            if shdr.sh_flags & SHF_COMPRESSED == 0 && !is_zdebug {
-                continue;
-            }
-            let raw = section_data(headers.data, headers.sections, i, name)?;
-            let (bytes, align) = decompress_section(storage, raw, shdr, is_zdebug, elf32)
-                .with_context(|| {
-                    format!(
-                        "{name}: cannot decompress section {}",
-                        String::from_utf8_lossy(c_str(headers.shstrtab, shdr.sh_name))
-                    )
-                })?;
-            decompressed.insert(i as u32, (bytes, align));
-        }
-    }
-    // SAFETY: metadata teardown drops owned containers without reading borrowed input.
-    Ok((!decompressed.is_empty())
-        .then(|| storage.with_arena(|arena| &*unsafe { arena.boxed_borrowed(decompressed) })))
-}
-
 fn lookup_cache<'link>(
     cache_session: CacheRead<'link>,
     headers: Headers<'link>,
@@ -611,21 +583,27 @@ fn parse_comdat_tables<'link>(
             count,
             "section group",
         )
-        .with_context(|| format!("{name}: bad section group"))?;
+        .map_err(|e| context_error(e, format!("{name}: bad section group")))?;
         let Some((&flags, members)) = content.split_first() else {
             continue;
         };
         let last = headers.sections.len() - 1;
         if members.iter().any(|&m| m.wrapping_sub(1) as usize >= last) {
-            bail!("{name}: section group references a missing section");
+            return Err(msg(format!(
+                "{name}: section group references a missing section"
+            )));
         }
         let sig_idx = shdr.sh_info as usize;
         if sig_idx >= symbols.symbols.len() {
-            bail!("{name}: group signature symbol index out of range");
+            return Err(msg(format!(
+                "{name}: group signature symbol index out of range"
+            )));
         }
         let st_name = symbols.symbols[sig_idx].st_name as usize;
         if st_name >= symbols.strtab.len() {
-            bail!("{name}: group signature name offset out of range");
+            return Err(msg(format!(
+                "{name}: group signature name offset out of range"
+            )));
         }
         // Row n of the cached table IS the n-th emitted group — the emission
         // order is a pure function of the file bytes the validators pinned down.
@@ -768,7 +746,22 @@ fn object_parse_impl<'link>(
     )?;
     scan.section_features
         .note_ordered_relocations(allocated_ordered);
-    let decompressed = parse_compressed_sections(storage, name, headers, scan.has_compressed)?;
+    let decompressed = if scan.has_rewrites {
+        bald_input_decompress::sections::parse(
+            storage,
+            name,
+            bald_input_decompress::sections::Inputs {
+                data: headers.data,
+                headers: headers.sections,
+                names: headers.shstrtab,
+                elf32: headers.ehdr.e_ident[EI_WIDENED_ELF32] == ELFCLASS32,
+                lld: options.lld,
+                has_rewrites: scan.has_rewrites,
+            },
+        )?
+    } else {
+        None
+    };
     let lookup = lookup_cache(options.cache.read(), headers, symbols, options.cache_key);
     let gsym_meta = global_symbol_metadata(
         storage,
@@ -798,20 +791,25 @@ fn object_parse_impl<'link>(
     // COMDAT also drops link-order dependents without GC. Record all section
     // types here, including non-allocated metadata such as .stack_sizes.
     let mut may_have_link_order = false;
+    let name_flags = bald_section_class::features::NameFlags::new(
+        headers.ehdr.e_ident[EI_OSABI] == ELFOSABI_GNU,
+    )
+    .with_gnu_warnings(scan.may_have_gnu_warning);
     for ((class, shdr), length) in sec_class
         .iter_mut()
         .zip(headers.sections)
         .zip(sec_name_lens)
     {
-        *class = SectionClass::for_input(shdr, headers.shstrtab, options.lld);
+        *class = SectionClass::of(shdr);
         may_have_link_order |= shdr.sh_flags & bald_elf_types::SHF_LINK_ORDER != 0;
         if options.lld
             && shdr.sh_flags & bald_elf_types::SHF_LINK_ORDER != 0
             && shdr.sh_link as usize >= headers.sections.len()
         {
-            bail!("{name}: SHF_LINK_ORDER section has invalid sh_link {}", {
-                shdr.sh_link
-            });
+            return Err(msg(format!(
+                "{name}: SHF_LINK_ORDER section has invalid sh_link {}",
+                { shdr.sh_link }
+            )));
         }
         if gc_names && class.gc_candidate(shdr) {
             let start = shdr.sh_name as usize;
@@ -827,6 +825,13 @@ fn object_parse_impl<'link>(
                 merge_bytes = merge_bytes.saturating_add(shdr.sh_size);
             }
         }
+    }
+    if scan.has_rewrites && !options.lld {
+        copied_bytes = copied_bytes.saturating_add(SectionClass::mark_stabstr(
+            sec_class,
+            headers.sections,
+            headers.shstrtab,
+        ));
     }
     let sec_class: &'link [SectionClass] = sec_class;
     let cache_record = if let Some(key) = options.cache_key
@@ -862,7 +867,7 @@ fn object_parse_impl<'link>(
             big_endian: headers.ehdr.e_ident[EI_TRANSCODED_MSB] == ELFDATA2MSB,
             e_flags: headers.ehdr.e_flags,
             origin: bald_input_origin::Origin::default().with_native(storage.has_native_name(name)),
-            gnu_osabi: headers.ehdr.e_ident[EI_OSABI] == ELFOSABI_GNU,
+            name_flags,
             section_features: scan
                 .section_features
                 .with_large_common(symbols.has_large_common),
@@ -918,7 +923,7 @@ pub fn parse_object_or_lto<'link>(
         prehashed_globals: None,
     };
     let parsed = object_parse_impl(storage, name, data, options)
-        .with_context(|| format!("failed to parse {name}"))?;
+        .map_err(|e| context_error(e, format!("failed to parse {name}")))?;
     Ok(match parsed {
         ObjectParse::Object(object) => Some(object),
         ObjectParse::Lto => None,
@@ -961,7 +966,7 @@ fn parse_non_lto<'link>(
     };
     object_parse_impl(storage, name, data, options)
         .and_then(require_object)
-        .with_context(|| format!("failed to parse {name}"))
+        .map_err(|e| context_error(e, format!("failed to parse {name}")))
 }
 
 /// Parse the slim LTO object emitted by GCC's plugin for a relocatable link.
@@ -983,9 +988,8 @@ pub fn parse_relocatable_lto_object<'link>(
     };
     object_parse_impl(storage, name, data, options)
         .and_then(require_object)
-        .with_context(|| format!("failed to parse relocatable LTO output {name}"))
+        .map_err(|e| context_error(e, format!("failed to parse relocatable LTO output {name}")))
 }
-
 pub fn parse_object_prehashed<'link>(
     storage: &'link LinkStorage,
     name: &'link str,

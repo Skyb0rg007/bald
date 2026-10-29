@@ -1,12 +1,13 @@
 //! GNU x86-64 unwind demands, including GOT references to local symbols.
-use anyhow::{Result, bail};
+use anyhow::Result;
 use bald_elf_types::{
     R_X86_64_16, R_X86_64_32, R_X86_64_32S, R_X86_64_64, R_X86_64_GOTPCREL, R_X86_64_PC16,
     R_X86_64_PC32, R_X86_64_PC64, R_X86_64_PLT32,
 };
 use bald_elf_x86_64::rtype_name;
+use bald_error::implementation::message;
 use bald_reloc_scan_loop::demands::Demands;
-use bald_reloc_scan_loop::{EhField, FileCx, Site, eh_frame_relocation, scan_eh_frame};
+use bald_reloc_scan_loop::{EhField, FileCx, Site, eh_frame_relocation};
 
 // Preserve the batched local-symbol fast path. A GOT relocation, unlike a
 // direct FDE pointer, requires a slot even when its target is a local symbol.
@@ -18,18 +19,8 @@ pub fn scan(
     placements: &[bald_layout_placement::Placement],
 ) -> Result<()> {
     let relas = cx.obj.relas_for(shndx)?;
-    let got = match *relas {
-        bald_reloc_records::Relocations::Full(rows) => rows
-            .iter()
-            .fold(false, |got, row| got | (row.rtype() == R_X86_64_GOTPCREL)),
-        bald_reloc_records::Relocations::Compact(rows) => rows.iter().fold(false, |got, row| {
-            got | (row.decode().rtype() == R_X86_64_GOTPCREL)
-        }),
-    };
-    if !got {
-        return scan_eh_frame(cx, shndx, out, rtype_name, field);
-    }
     let mut dead = None;
+    let mut relative_fields = None;
     let first_global = cx.obj.first_global as u32;
     for first in (0..relas.len()).step_by(16) {
         let end = (first + 16).min(relas.len());
@@ -50,19 +41,26 @@ pub fn scan(
             let rela = relas.at(index);
             if rela.rtype() == R_X86_64_GOTPCREL {
                 let dead = dead.get_or_insert_with(|| {
-                    if !placements
-                        .iter()
-                        .any(|placement| placement.out_sec == bald_layout_placement::DROPPED)
+                    if cx.common.eh.is_none()
+                        && !placements
+                            .iter()
+                            .any(|placement| placement.out_sec == bald_layout_placement::DROPPED)
                     {
                         return false;
                     }
                     let ranges = bald_eh_frame_live::dead_ranges(cx.obj, shndx, relas, |symbol| {
-                        cx.obj
-                            .sym_real_section(symbol)
-                            .and_then(|section| placements.get(section.index()))
-                            .is_some_and(|placement| {
-                                placement.out_sec == bald_layout_placement::DROPPED
-                            })
+                        if let Some(eh) = cx.common.eh {
+                            return eh.dead_target(cx.common.resolution, cx.file, symbol as u32);
+                        }
+                        // Without link-wide context only a local target can be proven dead.
+                        symbol < cx.obj.first_global
+                            && cx
+                                .obj
+                                .sym_real_section(symbol)
+                                .and_then(|section| placements.get(section.index()))
+                                .is_some_and(|placement| {
+                                    placement.out_sec == bald_layout_placement::DROPPED
+                                })
                     });
                     cx.obj
                         .section_bytes(shndx)
@@ -72,11 +70,11 @@ pub fn scan(
                     continue;
                 }
                 if rela.sym() as usize >= cx.obj.symbols.len() {
-                    bail!(
+                    return Err(message(format!(
                         "{}: .eh_frame relocation references bad symbol index {}",
                         cx.obj.name,
                         rela.sym()
-                    );
+                    )));
                 }
                 out.got_address(&Site {
                     cx,
@@ -92,7 +90,7 @@ pub fn scan(
                     shndx,
                     relas,
                     index,
-                    field(rela.rtype()),
+                    (field(rela.rtype()), &mut relative_fields),
                     rtype_name,
                     out,
                 )?;

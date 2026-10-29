@@ -416,19 +416,24 @@ pub fn emit(input: Input<'_, '_>) -> Result<usize> {
         }
         section(output, 6, p);
     }
-    export_rows.sort_by_key(|(name, kind, index)| {
-        let wrapped =
-            *kind == 0 && !wrapper_ids.is_empty() && wrapper_ids.values().any(|id| id == index);
-        let rank = if *kind == 2 {
+    let export_rank = |(name, kind, _): &(String, u8, u32)| {
+        if *kind == 2 {
             (0, 0, 0)
         } else {
             export_ranks
                 .get(name)
                 .copied()
                 .unwrap_or_else(|| order.rank(name))
-        };
-        (wrapped, rank)
-    });
+        }
+    };
+    if wrapper_ids.is_empty() {
+        export_rows.sort_by_key(export_rank);
+    } else {
+        export_rows.sort_by_key(|row| {
+            let wrapped = row.1 == 0 && wrapper_ids.values().any(|id| *id == row.2);
+            (wrapped, export_rank(row))
+        });
+    }
     // As in wasm-ld, a module that exports nothing has no export section.
     if !export_rows.is_empty() {
         p.clear();

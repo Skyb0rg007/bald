@@ -1,5 +1,4 @@
 //! Group GDB pubnames by symbol without serializing all name hashing.
-
 pub mod table;
 pub mod units;
 use anyhow::{Result, bail};
@@ -10,7 +9,6 @@ use rayon::prelude::*;
 use rustc_hash::{FxHashMap, FxHasher};
 use std::hash::Hasher;
 use units::Units;
-
 /// One relocated GNU pubnames/pubtypes entry.
 #[derive(Clone, Copy)]
 pub struct Pub<'a> {
@@ -18,11 +16,8 @@ pub struct Pub<'a> {
     pub flags: u8,
     pub unit_offset: u64,
 }
-
 const SHARDS: usize = 256;
-
 type Symbol<'a> = (usize, &'a [u8], CuVector);
-
 /// One occurrence with its name hash, CU-vector value, and position among
 /// its batch's occurrences.
 #[derive(Clone, Copy)]

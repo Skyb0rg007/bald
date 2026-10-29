@@ -388,3 +388,57 @@ fn positional_raw_format_blocks_later_native_constraints() {
     assert!(elf.script.script_targets.is_empty());
     assert!(elf.optimization.oformat.is_some());
 }
+
+#[test]
+fn numeric_cli_definition_survives_positional_provide_reconstruction() {
+    use bald_script_expr::Expr;
+    use bald_script_sections::Command;
+    for lld in [false, true] {
+        let ControlFlow::Continue(args) = parse_with_diagnostics_and_program(
+            &Diagnostics::default(),
+            ["main.o", "provide.ld", "libversion.so", "--defsym=V1=99"].into_iter(),
+            Some(OsStr::new(if lld { "ld.lld" } else { "ld" })),
+        )
+        .unwrap() else {
+            panic!("unexpected informational option")
+        };
+        let script =
+            bald_script::parse_linking_for("PROVIDE(provided = 0x1234);", None, false, lld)
+                .unwrap();
+        let (_, elf) = apply(
+            &args,
+            vec![ImplicitScript {
+                path: "provide.ld".into(),
+                position: 1,
+                assignments: script
+                    .sections
+                    .unwrap()
+                    .into_commands()
+                    .into_iter()
+                    .map(|command| match command {
+                        Command::Assign(assign) => assign,
+                        Command::Output(_) | Command::Discard(_) | Command::Assert(..) => {
+                            panic!("unexpected command")
+                        }
+                    })
+                    .collect(),
+                ..Default::default()
+            }],
+        )
+        .unwrap()
+        .unwrap();
+        let sections = elf.script.script_sections.as_ref().unwrap();
+        let index = sections.commands().iter().position(|command| matches!(command,
+            Command::Assign(assign) if assign.name.as_bytes() == b"V1" && matches!(assign.expr, Expr::Num(99))
+        )).expect("the numeric CLI assignment is still evaluated");
+        assert!(
+            sections
+                .insert_groups()
+                .any(|(_, range)| range.contains(&index))
+                || sections.insert_trailing().contains(&index),
+            "lld={lld} index={index} inserts={:?} commands={:?}",
+            sections.inserts,
+            sections.commands()
+        );
+    }
+}

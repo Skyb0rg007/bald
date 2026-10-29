@@ -120,6 +120,13 @@ pub fn layout_reusing(
         relro_start,
         relro_end,
     } = inputs;
+    // LLD raw images pack segments at each section's natural alignment.
+    // Keep the real page size outside this placement loop for script constants.
+    let page = if headerless && control.ld_lld {
+        1
+    } else {
+        page
+    };
     let bss = (bss_word != 0)
         .then(|| {
             outsecs
@@ -427,12 +434,14 @@ pub fn layout_reusing(
             seg.vaddr = seg_vaddr;
             seg.paddr = seg_vaddr;
             seg.offset = seg_off;
-            seg.align = if control.ld_lld && magic == Magic::NMagic
-                || magic == Magic::Normal
-                    && widest > page
-                    && seg_vaddr.wrapping_sub(seg_off) & (widest - 1) == 0
-            {
+            seg.align = if control.ld_lld && magic == Magic::NMagic {
                 widest
+            } else if magic == Magic::Normal {
+                if seg_vaddr.wrapping_sub(seg_off) & widest.wrapping_sub(1) == 0 {
+                    widest
+                } else {
+                    page
+                }
             } else {
                 0
             };

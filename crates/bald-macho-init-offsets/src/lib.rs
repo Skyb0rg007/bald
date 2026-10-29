@@ -1,5 +1,6 @@
 //! Convert live constructor pointers to read-only, header-relative offsets.
-use anyhow::{Context, Result, ensure};
+use anyhow::Result;
+use bald_error::implementation::{message, missing};
 use bald_macho_core::{Arch, Imports};
 use bald_macho_ids::{AtomId, InputSymbolId, SymbolId};
 use bald_macho_input::MachoObject;
@@ -72,12 +73,13 @@ pub fn convert(
                             bald_macho_ids::ObjectId::from_usize_unchecked(oi),
                             object.sym_sect[relocation.symbolnum() as usize],
                         );
-                        ensure!(
-                            !removed.contains(&target),
-                            "{}: cannot reference {} defined in __mod_init_func when -init_offsets is used",
-                            object.name,
-                            String::from_utf8_lossy(object.sym_name(symbol))
-                        );
+                        if removed.contains(&target) {
+                            return Err(message(format!(
+                                "{}: cannot reference {} defined in __mod_init_func when -init_offsets is used",
+                                object.name,
+                                String::from_utf8_lossy(object.sym_name(symbol))
+                            )));
+                        }
                     }
                 }
             }
@@ -91,36 +93,41 @@ pub fn convert(
         let si = atom.section().index();
         let section = &object.sections[si];
         let bytes = object.section_bytes(section);
-        ensure!(
-            bytes.len().is_multiple_of(8),
-            "{}: initializer table size is not a multiple of 8",
-            object.name
-        );
+        if !bytes.len().is_multiple_of(8) {
+            return Err(message(format!(
+                "{}: initializer table size is not a multiple of 8",
+                object.name
+            )));
+        }
         let mut relocations = section.relocs.clone();
         relocations.sort_by_key(|relocation| relocation.r_address);
         for (i, relocation) in relocations.iter().enumerate() {
-            ensure!(
-                relocation.r_type() == 0 && relocation.field_width() == 8 && !relocation.pcrel(),
-                "{}: unsupported initializer relocation type {}",
-                object.name,
-                relocation.r_type()
-            );
-            ensure!(
-                relocation.is_extern(),
-                "{}: unexpected section relocation in __mod_init_func",
-                object.name
-            );
-            ensure!(
-                relocation.r_address as usize == i * 8,
-                "{}: initializer relocations do not form a dense pointer table",
-                object.name
-            );
+            if relocation.r_type() != 0 || relocation.field_width() != 8 || relocation.pcrel() {
+                return Err(message(format!(
+                    "{}: unsupported initializer relocation type {}",
+                    object.name,
+                    relocation.r_type()
+                )));
+            }
+            if !relocation.is_extern() {
+                return Err(message(format!(
+                    "{}: unexpected section relocation in __mod_init_func",
+                    object.name
+                )));
+            }
+            if relocation.r_address as usize != i * 8 {
+                return Err(message(format!(
+                    "{}: initializer relocations do not form a dense pointer table",
+                    object.name
+                )));
+            }
             let at = relocation.r_address as usize;
-            ensure!(
-                bytes[at..at + 8] == [0; 8],
-                "{}: relocation addend is not representable in __init_offsets",
-                object.name
-            );
+            if bytes[at..at + 8] != [0; 8] {
+                return Err(message(format!(
+                    "{}: relocation addend is not representable in __init_offsets",
+                    object.name
+                )));
+            }
         }
         for (symbol, &section) in object.symbols.iter_mut().zip(&object.sym_sect) {
             if symbol.is_defined_sect() && section == atom.section() {
@@ -135,7 +142,7 @@ pub fn convert(
         section.flags = (section.flags & !SECTION_TYPE) | S_INIT_FUNC_OFFSETS;
         section.size = u64::try_from(relocations.len())?
             .checked_mul(4)
-            .context("initializer table size overflow")?;
+            .ok_or_else(|| missing("initializer table size overflow"))?;
         section.align_pow2 = 2;
         section.alignment_offset = 0;
         section.rewritten = Some(vec![0; section.size as usize]);
@@ -203,11 +210,11 @@ impl Plan {
                 let offset = target
                     .checked_sub(base)
                     .and_then(|value| u32::try_from(value).ok())
-                    .context("offset to initializer does not fit in 32 bits")?;
+                    .ok_or_else(|| missing("offset to initializer does not fit in 32 bits"))?;
                 let at = destination + i * 4;
                 output
                     .get_mut(at..at + 4)
-                    .context("initializer record outside output")?
+                    .ok_or_else(|| missing("initializer record outside output"))?
                     .copy_from_slice(&offset.to_le_bytes());
             }
         }

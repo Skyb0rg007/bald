@@ -29,10 +29,8 @@ fn fragment_owners_follow_cie_keys_and_input_order() {
                 let fixture = Fixture::new(cies, fdes, shape);
                 pool.install(|| {
                     fixture.with_inputs(|diagnostics, files, resolution, placements| {
-                        fixture.check(
-                            &collect(diagnostics, files, resolution, placements, (false, false))
-                                .unwrap(),
-                        );
+                        fixture
+                            .check(&collect(diagnostics, files, resolution, placements).unwrap());
                     })
                 });
             }

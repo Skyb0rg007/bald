@@ -1,7 +1,7 @@
 //! Layout data model shared by the binning, dynamic-shape, address, and
 //! output crates: output sections, placements, GOT/IPLT tables, DynInfo,
 //! the merged-fragment maps, and the final Layout.
-use bald_eh_frame_types::EhFrames;
+use bald_layout_script_types::EhFrames;
 
 use bald_elf_abi::{Phdr, Rela, Sym};
 use bald_elf_types::Arch;
@@ -885,6 +885,7 @@ pub struct ImageLayout {
     pub note_segs: Vec<bald_layout_records::NoteSegment>,
     /// -z nosectionheader: the output carries no section header table.
     pub no_section_headers: bool,
+    pub noinhibit_exec: bool,
     /// PT_GNU_STACK's p_memsz (`-z stack-size=N`); None: `-z nognustack`.
     pub gnu_stack: Option<u64>,
     /// `-z dead-reloc-in-nonalloc=GLOB=VALUE` rules, in order.
@@ -974,3 +975,23 @@ pub const BUILD_ID_LEN: usize = 20;
 
 /// `--build-id=sha256`'s descriptor, a real SHA-256 of the output.
 pub const SHA256_BUILD_ID_LEN: usize = 32;
+
+/// Address of the ELF header when an actual LOAD covers its file bytes.
+pub fn loaded_header_address(
+    headers: Option<&[Phdr]>,
+    segments: &[Segment],
+    word_size: u64,
+) -> Option<u64> {
+    let size = if word_size == 8 { 64 } else { 52 };
+    if let Some(headers) = headers {
+        headers
+            .iter()
+            .find(|p| p.p_type == bald_elf_types::PT_LOAD && p.p_offset == 0 && p.p_filesz >= size)
+            .map(|p| p.p_vaddr)
+    } else {
+        segments
+            .iter()
+            .find(|p| p.offset == 0 && p.filesz >= size)
+            .map(|p| p.vaddr)
+    }
+}

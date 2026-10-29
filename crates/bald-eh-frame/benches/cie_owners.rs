@@ -20,7 +20,7 @@ fn main() {
         .build()
         .unwrap();
     pool.install(|| fixture.with_inputs(|diagnostics, files, resolution, placements| {
-        let run = || collect(diagnostics, files, resolution, placements, (false, false)).unwrap();
+        let run = || collect(diagnostics, files, resolution, placements).unwrap();
         let fingerprint = fixture.check(&run());
         black_box(run());
         let start = Instant::now();

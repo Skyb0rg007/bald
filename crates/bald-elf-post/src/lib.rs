@@ -3,6 +3,9 @@ use bald_args_diagnostics::Diagnostics;
 use bald_binary_read::endian::Endian;
 use bald_elf_section_table::format::Format;
 use bald_elf_types::SHF_COMPRESSED;
+use bald_error::implementation::{
+    anyhow_context_message as context_error, io_context as io_lit, io_context_message as io_msg,
+};
 use bald_input_storage::LinkStorage;
 use bald_output_debug_split as debug_split;
 use bald_output_gdb_inputs::InputPubs;
@@ -64,7 +67,7 @@ fn debug_section<'a>(image: &'a [u8], name: &[u8]) -> Result<Option<Cow<'a, [u8]
         .context("truncated compression header")?;
     Ok(Some(Cow::Owned(
         bald_input_decompress::inflate(ch_type, size, payload)
-            .with_context(|| format!("cannot inflate {}", name.escape_ascii()))?,
+            .map_err(|e| context_error(e, format!("cannot inflate {}", name.escape_ascii())))?,
     )))
 }
 
@@ -194,13 +197,22 @@ fn add_gdb_index_in_place(
         .read(true)
         .write(true)
         .open(output)
-        .with_context(|| format!("cannot open {} to add .gdb_index", output.display()))?;
+        .map_err(|error| {
+            io_msg(
+                error,
+                format!("cannot open {} to add .gdb_index", output.display()),
+            )
+        })?;
     // SAFETY: this read-only mapping is never written through, and the index
     // is written only past every section body it reads (see
     // `add_section_tail`). The linker owns the output, so no other writer can
     // concurrently resize it.
-    let image = unsafe { memmap2::MmapOptions::new().map(&file) }
-        .with_context(|| format!("cannot map {} to build .gdb_index", output.display()))?;
+    let image = unsafe { memmap2::MmapOptions::new().map(&file) }.map_err(|error| {
+        io_msg(
+            error,
+            format!("cannot map {} to build .gdb_index", output.display()),
+        )
+    })?;
     let format = Format::parse(&image)?;
     let prepared = prepare_index_pages(&file, &image, input_pubs)?;
     // Extend the prepared range as the builder learns how large the index
@@ -241,7 +253,7 @@ fn add_gdb_index_in_place(
         drop(image);
         if file.metadata()?.len() > end {
             file.set_len(end)
-                .with_context(|| format!("cannot resize {}", output.display()))?;
+                .map_err(|error| io_msg(error, format!("cannot resize {}", output.display())))?;
         }
         return Ok(());
     };
@@ -253,8 +265,12 @@ fn add_gdb_index_in_place(
         .at
         .checked_add(u64::try_from(tail_len).context("rewritten ELF tail size exceeds u64")?)
         .context("rewritten ELF size overflows u64")?;
-    file.set_len(length)
-        .with_context(|| format!("cannot resize {} after .gdb_index", output.display()))?;
+    file.set_len(length).map_err(|error| {
+        io_msg(
+            error,
+            format!("cannot resize {} after .gdb_index", output.display()),
+        )
+    })?;
     // Map just the new tail and serialize the index straight into it: a
     // separate buffer cost Chrome debug 415 MB of zeroed pages and a 68 ms
     // copy.
@@ -270,7 +286,12 @@ fn add_gdb_index_in_place(
             .len(skip + tail_len)
             .map_mut(&file)
     }
-    .with_context(|| format!("cannot map {} to write .gdb_index", output.display()))?;
+    .map_err(|error| {
+        io_msg(
+            error,
+            format!("cannot map {} to write .gdb_index", output.display()),
+        )
+    })?;
     let (head, rest) = map[skip..].split_at_mut(tail.head.len());
     head.copy_from_slice(&tail.head);
     let (body, trailer) = rest.split_at_mut(tail.body_len);
@@ -282,22 +303,34 @@ fn add_gdb_index_in_place(
         format.header_updates(tail.section_headers, tail.section_count, tail.section_names)?
     {
         file.seek(SeekFrom::Start(offset))
-            .context("cannot seek to an ELF header field")?;
-        file.write_all(&bytes)
-            .with_context(|| format!("cannot update the ELF header in {}", output.display()))?;
+            .map_err(|error| io_lit(error, "cannot seek to an ELF header field"))?;
+        file.write_all(&bytes).map_err(|error| {
+            io_msg(
+                error,
+                format!("cannot update the ELF header in {}", output.display()),
+            )
+        })?;
     }
     if let Some(build_id) = build_id {
         let descriptor = build_id.descriptor as u64;
         // SAFETY: as above; every write to the file is finished.
-        let image = unsafe { memmap2::MmapOptions::new().map(&file) }
-            .with_context(|| format!("cannot map {} to rehash it", output.display()))?;
+        let image = unsafe { memmap2::MmapOptions::new().map(&file) }.map_err(|error| {
+            io_msg(
+                error,
+                format!("cannot map {} to rehash it", output.display()),
+            )
+        })?;
         let at = usize::try_from(tail.at).context("ELF tail offset exceeds usize")?;
         let digest = build_id.redigest(&image, at);
         drop(image);
         file.seek(SeekFrom::Start(descriptor))
-            .context("cannot seek to the build ID")?;
-        file.write_all(&digest)
-            .with_context(|| format!("cannot update the build ID in {}", output.display()))?;
+            .map_err(|error| io_lit(error, "cannot seek to the build ID"))?;
+        file.write_all(&digest).map_err(|error| {
+            io_msg(
+                error,
+                format!("cannot update the build ID in {}", output.display()),
+            )
+        })?;
     }
     Ok(())
 }
@@ -396,8 +429,12 @@ pub fn post_process_debug(
     if add_gdb_index && !args.diagnostics.debug_names && separate_debug_file.is_none() {
         return add_gdb_index_in_place(diagnostics, output, input_pubs, build_id, reuse, storage);
     }
-    let mut image = std::fs::read(output)
-        .with_context(|| format!("cannot re-read {} to post-process it", output.display()))?;
+    let mut image = std::fs::read(output).map_err(|error| {
+        io_msg(
+            error,
+            format!("cannot re-read {} to post-process it", output.display()),
+        )
+    })?;
     let mut rewritten = false;
     if args.diagnostics.debug_names
         && let Some(merged) = names::merge(&image, args, (cache, stats))?
@@ -437,13 +474,13 @@ pub fn post_process_debug(
                 .unwrap_or_default();
             let (debug_bytes, program) = debug_split::split(&image, &name)?;
             bald_output_io::write_artifact(debug, &debug_bytes, output_transaction)
-                .with_context(|| format!("cannot write {}", debug.display()))?;
+                .map_err(|e| context_error(e, format!("cannot write {}", debug.display())))?;
             std::fs::write(output, &program)
-                .with_context(|| format!("cannot rewrite {}", output.display()))?;
+                .map_err(|error| io_msg(error, format!("cannot rewrite {}", output.display())))?;
         }
         None if rewritten => {
             std::fs::write(output, &image)
-                .with_context(|| format!("cannot rewrite {}", output.display()))?;
+                .map_err(|error| io_msg(error, format!("cannot rewrite {}", output.display())))?;
         }
         None => {
             // The writer may retain the previous output's longer tail for an
@@ -454,7 +491,9 @@ pub fn post_process_debug(
                     .write(true)
                     .open(output)?
                     .set_len(end)
-                    .with_context(|| format!("cannot resize {}", output.display()))?;
+                    .map_err(|error| {
+                        io_msg(error, format!("cannot resize {}", output.display()))
+                    })?;
             }
         }
     }

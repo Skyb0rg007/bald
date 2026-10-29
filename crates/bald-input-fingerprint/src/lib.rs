@@ -391,7 +391,9 @@ pub fn eh_records(sec: &[u8]) -> Option<EhRecords> {
             let enc = match encoding {
                 Some((previous, enc)) if previous == cie => enc,
                 _ => {
-                    let enc = bald_eh_frame::parse_cie_fde_enc(sec.get(cie..)?, 8).ok()?;
+                    let enc =
+                        bald_eh_frame_read::augmentation::parse_cie_fde_enc(sec.get(cie..)?, 8)
+                            .ok()?;
                     encoding = Some((cie, enc));
                     enc
                 }

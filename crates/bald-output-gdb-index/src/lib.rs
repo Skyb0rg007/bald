@@ -18,6 +18,9 @@
 use anyhow::{Context, Result, bail};
 use bald_binary_read::endian::Endian;
 use bald_dwarf_read::{Reader, short};
+use bald_error::implementation::{
+    integer_context as int_context, integer_context_message as int_context_message,
+};
 use bald_output_gdb_inputs::InputPubs;
 use bald_output_gdb_symbols::table;
 use bald_output_gdb_units::{DebugSections, Unit, units};
@@ -46,13 +49,14 @@ pub fn read_pubs(section: &[u8], endian: Endian) -> Result<Vec<PubUnit<'_>>> {
         if length == 0 {
             break;
         }
-        let end = reader
-            .bytes
-            .position()
-            .checked_add(
-                usize::try_from(length).context("DWARF pubnames unit length exceeds usize")?,
-            )
-            .ok_or_else(short)?;
+        let end =
+            reader
+                .bytes
+                .position()
+                .checked_add(usize::try_from(length).map_err(|error| {
+                    int_context(error, "DWARF pubnames unit length exceeds usize")
+                })?)
+                .ok_or_else(short)?;
         chunks.push((
             section
                 .get(start..end)
@@ -194,7 +198,9 @@ pub fn prepare_reusing<'a>(
         .map(|(i, u)| {
             Ok((
                 u.offset,
-                u32::try_from(i).context(".gdb_index compilation-unit index exceeds u32")?,
+                u32::try_from(i).map_err(|error| {
+                    int_context(error, ".gdb_index compilation-unit index exceeds u32")
+                })?,
             ))
         })
         .collect::<Result<_>>()?;
@@ -209,7 +215,9 @@ pub fn prepare_reusing<'a>(
                 .context(".gdb_index type-unit index overflows usize")?;
             Ok((
                 u.offset,
-                u32::try_from(index).context(".gdb_index type-unit index exceeds u32")?,
+                u32::try_from(index).map_err(|error| {
+                    int_context(error, ".gdb_index type-unit index exceeds u32")
+                })?,
             ))
         })
         .collect::<Result<_>>()?;
@@ -222,8 +230,9 @@ pub fn prepare_reusing<'a>(
                 .enumerate()
                 .map(|(i, unit)| -> Result<Vec<(u64, u64, u32)>> {
                     let merged = bald_output_gdb_units::reuse::ranges(sections, unit, reuse)?;
-                    let cu = u32::try_from(i)
-                        .context(".gdb_index compilation-unit index exceeds u32")?;
+                    let cu = u32::try_from(i).map_err(|error| {
+                        int_context(error, ".gdb_index compilation-unit index exceeds u32")
+                    })?;
                     Ok(merged
                         .into_iter()
                         .map(|(low, high)| (low, high, cu))
@@ -283,7 +292,12 @@ pub fn prepare_reusing<'a>(
         .context(".gdb_index size overflows usize")?;
     size_hint(total_size);
     let offset_u32 = |offset, what| {
-        u32::try_from(offset).with_context(|| format!(".gdb_index {what} offset exceeds u32"))
+        u32::try_from(offset).map_err(|conversion_error| {
+            int_context_message(
+                conversion_error,
+                format!(".gdb_index {what} offset exceeds u32"),
+            )
+        })
     };
 
     let mut units = Vec::with_capacity(addr_offset);

@@ -34,6 +34,7 @@ fn partial_overlay_load_addresses_follow_each_frontend_phase() {
             &mut outputs,
             &mut [],
             &PassInputs {
+                empty_retention: Default::default(),
                 reuse: None,
                 layout: ScriptLayoutInputs {
                     early_defined: None,

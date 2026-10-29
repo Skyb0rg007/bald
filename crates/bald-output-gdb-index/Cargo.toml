@@ -8,6 +8,7 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-error = { path = "../bald-error" }
 bald-output-gdb-cu-vector = { path = "../bald-output-gdb-cu-vector" }
 bald-output-gdb-pub-reuse = { path = "../bald-output-gdb-pub-reuse" }
 bald-relink-reuse = { path = "../bald-relink-reuse" }

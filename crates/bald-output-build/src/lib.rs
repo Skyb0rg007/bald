@@ -1,10 +1,9 @@
 //! Copy-job construction and debug-section compression.
-
 pub mod symbol_metadata;
-
 use anyhow::{Context, Result, bail};
 use bald_address_domains::FileOffset;
 use bald_error::InternalErrorExt as _;
+use bald_error::implementation::integer_context as int_context;
 use rayon::prelude::*;
 
 use bald_elf_abi::Chdr;
@@ -818,8 +817,10 @@ fn check_job(
         .offset
         .checked_add(relative_end)
         .internal_context("internal error: copy-job output range overflows")?;
-    usize::try_from(output.offset).context("copy-job output offset exceeds address space")?;
-    usize::try_from(output_end).context("copy-job output end exceeds address space")?;
+    usize::try_from(output.offset)
+        .map_err(|e| int_context(e, "copy-job output offset exceeds address space"))?;
+    usize::try_from(output_end)
+        .map_err(|e| int_context(e, "copy-job output end exceeds address space"))?;
     output
         .addr
         .checked_add(placement.offset)

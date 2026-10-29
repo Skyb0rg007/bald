@@ -5,7 +5,7 @@ use bald_elf_types::{
     R_X86_64_PC8, R_X86_64_PC16, R_X86_64_PC32, R_X86_64_PC64, R_X86_64_TPOFF32, R_X86_64_TPOFF64,
     SHF_ALLOC, SHF_WRITE,
 };
-use bald_error::implementation::{integer_context, missing};
+use bald_error::implementation::{integer_context as int_context, missing};
 use bald_input_types::ObjectFile;
 use bald_output_apply_types::{Job, RelocationLayout};
 use bald_reloc_scan::{GF_BASE_REL, GF_DYNAMIC, GF_INTERPOSABLE};
@@ -112,10 +112,8 @@ pub fn restore_fields(
             }
             _ => continue,
         };
-        let offset = layout.deletions.remap(job.section, rela.r_offset);
-        let offset = usize::try_from(offset).map_err(|error| {
-            integer_context(error, "inspection relocation offset exceeds usize")
-        })?;
+        let offset = usize::try_from(layout.deletions.remap(job.section, rela.r_offset))
+            .map_err(|e| int_context(e, "inspection relocation offset exceeds usize"))?;
         let original = src
             .get(rela.r_offset as usize..)
             .and_then(|tail| tail.get(..width))

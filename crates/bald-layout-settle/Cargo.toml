@@ -6,7 +6,7 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
-bald-eh-frame-types = { path = "../bald-eh-frame-types" }
+bald-eh-frame-policy = { path = "../bald-eh-frame-policy" }
 bald-output-apply-eh = { path = "../bald-output-apply-eh" }
 bald-pauth-relr = { path = "../bald-pauth-relr" }
 bald-aarch64-auth-relr = { path = "../bald-aarch64-auth-relr" }
@@ -14,6 +14,7 @@ bald-args-diagnostics = { path = "../bald-args-diagnostics" }
 bald-join = { path = "../bald-join" }
 bald-layout-placement = { path = "../bald-layout-placement" }
 rayon.workspace = true
+rustc-hash.workspace = true
 anyhow.workspace = true
 bald-eh-frame = { path = "../bald-eh-frame" }
 bald-elf-types = { path = "../bald-elf-types" }

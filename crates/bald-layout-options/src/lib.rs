@@ -26,6 +26,9 @@ pub struct TargetOptions {
     pub x86_call_nop: bald_args_elf::CallNop,
     pub x86_no_reloc_overflow: bool,
     pub arm: bald_args_elf::ArmOptions,
+    /// Placement uses the effective maximum; only an explicit maximum raises
+    /// the advertised LOAD alignment independently of natural section alignment.
+    pub max_page_size_explicit: bool,
     pub page_size: u64,
     pub common_page_size: u64,
     pub relax: bool,
@@ -36,6 +39,9 @@ pub struct TargetOptions {
     /// AArch64 Cortex-A53 errata to work around.
     pub errata: bald_aarch64_errata_types::Errata,
 }
+
+#[cfg(target_pointer_width = "64")]
+const _: () = assert!(std::mem::size_of::<TargetOptions>() == 64);
 
 /// Whole-image and program-header policy.
 pub struct ImageOptions<'a> {
@@ -101,7 +107,7 @@ pub struct SectionOptions<'a> {
     pub unique_orphans: bool,
     pub emit_relocs: bool,
     pub eh_frame_hdr: bool,
-    pub ld_generated_unwind_info: bool,
+    pub no_ld_generated_unwind_info: bool,
     /// `--zero-to-bss`, `--relocatable-merge-sections`, `--discard-section`.
     pub zero_to_bss: bool,
     pub relocatable_merge_sections: bool,
@@ -134,7 +140,6 @@ pub struct DynamicOptions<'a> {
     pub mark_plt: bool,
     pub hash_style: bald_args_elf::HashStyle,
     pub file_input_indices: &'a [usize],
-    pub input_arrivals: Option<&'a [u32]>,
     pub dso_input_indices: &'a [usize],
     pub positional_input_order: bool,
     pub unresolved: bald_args_elf::Unresolved,

@@ -1,9 +1,10 @@
 use super::{
     CommonState, DiagnosticsState, ElfLayoutState, IcfArg, OptimizationState, PathBuf, Result,
-    bail, check_oformat, fnv1a,
+    check_oformat, fnv1a,
 };
 use anyhow::Context as _;
 use bald_call_graph_types::CallGraphProfileSort;
+use bald_error::implementation::{io_context_message, literal, message};
 pub(super) struct State<'state> {
     pub input_position: usize,
     pub common: &'state mut CommonState,
@@ -37,10 +38,10 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
         s if s == "--bp-compression-sort-section"
             || s.starts_with("--bp-compression-sort-section=") =>
         {
-            bail!(
+            return Err(literal(
                 "--bp-compression-sort-section is not implemented: bald's balanced \
-                 partitioning groups sections only by --bp-compression-sort's kinds"
-            )
+                 partitioning groups sections only by --bp-compression-sort's kinds",
+            ));
         }
         s if s == "--bp-compression-sort" || s.starts_with("--bp-compression-sort=") => {
             use bald_balanced_order_types::Compression;
@@ -53,7 +54,11 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
                 "function" => Compression::Function,
                 "data" => Compression::Data,
                 "both" => Compression::Both,
-                _ => bail!("--bp-compression-sort expects none, function, data, or both"),
+                _ => {
+                    return Err(literal(
+                        "--bp-compression-sort expects none, function, data, or both",
+                    ));
+                }
             };
         }
         s if s == "--bp-startup-sort" || s.starts_with("--bp-startup-sort=") => {
@@ -64,7 +69,7 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
             state.optimization.balanced_order.startup = match value {
                 "none" => false,
                 "function" => true,
-                _ => bail!("--bp-startup-sort expects none or function"),
+                _ => return Err(literal("--bp-startup-sort expects none or function")),
             };
         }
         s if s == "--irpgo-profile" || s.starts_with("--irpgo-profile=") => {
@@ -75,7 +80,7 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
             state.common.aux_files.push(path.into());
             let root = state.common.chroot.as_deref();
             let bytes = std::fs::read(bald_chroot::resolve(root, path.as_ref()))
-                .with_context(|| format!("cannot read {path}"))?;
+                .map_err(|error| io_context_message(error, format!("cannot read {path}")))?;
             state.common.aux_hash = state.common.aux_hash.rotate_left(5) ^ fnv1a(&bytes);
             state.optimization.balanced_order.traces = Some(
                 bald_temporal_profile::read(&bytes)
@@ -98,7 +103,9 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
                     "hfsort" | "c3" => CallGraphProfileSort::Hfsort,
                     "cdsort" => CallGraphProfileSort::Cdsort,
                     other => {
-                        bail!("--call-graph-profile-sort={other}: expected none, hfsort or cdsort")
+                        return Err(message(format!(
+                            "--call-graph-profile-sort={other}: expected none, hfsort or cdsort"
+                        )));
                     }
                 }
         }
@@ -137,11 +144,11 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
             )?
         }
         s if s.starts_with("--split-by-file=") || s.starts_with("--split-by-reloc=") => {
-            bail!(
+            return Err(message(format!(
                 "{s} is not implemented: it splits an output section once it \
                      exceeds a size or relocation count, for targets whose relocation \
                      tables cannot address more, and none of bald's can"
-            )
+            )));
         }
         s if s.starts_with("--hash-size=") => {
             if !state.common.lld
@@ -149,7 +156,7 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
                     .0
                     .is_some_and(|n| n != 0)
             {
-                bail!("--hash-size needs a numeric argument");
+                return Err(literal("--hash-size needs a numeric argument"));
             }
         }
         "--oformat" => {
@@ -165,7 +172,7 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
                     .oformat
                     .is_some_and(|format| format != bald_args_elf_formats::RawFormat::Binary)
             {
-                bail!("unknown output format: {name}");
+                return Err(message(format!("unknown output format: {name}")));
             }
             state.optimization.oformat_explicit = true;
             state.common.information.output_format = Some(name.to_string());
@@ -183,7 +190,7 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
                     .oformat
                     .is_some_and(|format| format != bald_args_elf_formats::RawFormat::Binary)
             {
-                bail!("unknown output format: {name}");
+                return Err(message(format!("unknown output format: {name}")));
             }
             state.optimization.oformat_explicit = true;
             state.common.information.output_format = Some(name.to_string());
@@ -210,7 +217,7 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
                 "all" => IcfArg::All,
                 "safe" => IcfArg::Safe,
                 "none" => IcfArg::None,
-                other => bail!("unknown --icf mode: {other}"),
+                other => return Err(message(format!("unknown --icf mode: {other}"))),
             }
         }
         "--no-gc-sections" => state.elf_layout.gc_sections = false,
@@ -228,7 +235,7 @@ pub fn call_graph_file(
         common.chroot.as_deref(),
         path.as_ref(),
     ))
-    .with_context(|| format!("cannot read {path}"))?;
+    .map_err(|error| io_context_message(error, format!("cannot read {path}")))?;
     common.aux_hash = common.aux_hash.rotate_left(5) ^ fnv1a(&text);
     for (n, line) in text.split(|&byte| byte == b'\n').enumerate() {
         let space = |b: &u8| b.is_ascii_whitespace() || *b == 0x0b;
@@ -243,11 +250,11 @@ pub fn call_graph_file(
         match (parts.next(), parts.next(), parts.next(), parts.next()) {
             (Some(from), Some(to), Some(count), None) if !from.is_empty() && !to.is_empty() => {
                 let weight = profile_count(count).ok_or_else(|| {
-                    anyhow::anyhow!(
+                    message(format!(
                         "{path}:{}: bad count {:?}",
                         n + 1,
                         String::from_utf8_lossy(count)
-                    )
+                    ))
                 })?;
                 optimization
                     .call_graph_order
@@ -257,7 +264,12 @@ pub fn call_graph_file(
                         weight,
                     ));
             }
-            _ => bail!("{path}:{}: expected `<caller> <callee> <count>`", n + 1),
+            _ => {
+                return Err(message(format!(
+                    "{path}:{}: expected `<caller> <callee> <count>`",
+                    n + 1
+                )));
+            }
         }
     }
     Ok(())

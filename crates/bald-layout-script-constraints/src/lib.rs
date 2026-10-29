@@ -44,7 +44,7 @@ pub fn decide(
         })
         .collect();
     met.extend(bald_layout_common_storage::constrained_inputs(
-        sections, files,
+        sections, files, None,
     ));
     met.extend(bald_layout_bin_names::synthetic_constraints(
         sections,

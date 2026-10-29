@@ -1,6 +1,7 @@
 //! The COFF archive container of an import library, as llvm-lib and
 //! lld-link /implib lay it out.
 use anyhow::{Context, Result, bail};
+use bald_error::implementation::integer_context as int_context;
 
 /// A COFF archive as llvm-lib and lld-link /implib write one: the first
 /// (big-endian, member order) and second (little-endian, sorted) linker
@@ -23,10 +24,10 @@ pub fn write_named(
     names: &[(usize, String)],
     index_symbols: &[(Vec<u8>, usize)],
 ) -> Result<Vec<u8>> {
-    let symbol_count =
-        u32::try_from(index_symbols.len()).context("PE import-library symbol count exceeds u32")?;
-    let member_count =
-        u32::try_from(members.len()).context("PE import-library member count exceeds u32")?;
+    let symbol_count = u32::try_from(index_symbols.len())
+        .map_err(|e| int_context(e, "PE import-library symbol count exceeds u32"))?;
+    let member_count = u32::try_from(members.len())
+        .map_err(|e| int_context(e, "PE import-library member count exceeds u32"))?;
     let mut max_member = 0;
     let names_size = index_symbols
         .iter()
@@ -71,8 +72,11 @@ pub fn write_named(
     }
     let mut member_offsets = Vec::with_capacity(members.len());
     for member in members {
-        member_offsets
-            .push(u32::try_from(cursor).context("PE import-library member offset exceeds u32")?);
+        member_offsets.push(
+            u32::try_from(cursor).map_err(|error| {
+                int_context(error, "PE import-library member offset exceeds u32")
+            })?,
+        );
         cursor = cursor
             .checked_add(padded(member.len()))
             .context("PE import-library member range overflows usize")?;

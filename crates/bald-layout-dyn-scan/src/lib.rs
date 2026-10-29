@@ -695,6 +695,8 @@ pub fn scan_pre(
     // Scan relocations per file, then merge GOT demands in input order for
     // deterministic slot assignment. Indexed collect + serial unwrap preserves
     // diagnostic order; see `par_collect_ok`.
+    // SAFETY: scan_pre's placement slices stay valid; only offsets may change concurrently.
+    let eh = unsafe { bald_reloc_scan::EhInputs::new(files, placements) };
     let scan_context = ScanContext {
         diagnostics: opts.prepare.diagnostics,
         arch: opts.arch,
@@ -702,6 +704,7 @@ pub fn scan_pre(
         inputs: ScanInputs {
             files,
             common: ScanCommonInputs {
+                eh: Some(&eh),
                 report_errors: opts.prepare.diagnostics.filter(|_| opts.noinhibit_exec),
                 resolution,
                 section_flags: sec_flags,

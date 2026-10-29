@@ -11,6 +11,7 @@ use bald_elf_types::{
     SHF_ALLOC, SHN_LORESERVE, SHN_XINDEX, SHT_GROUP, SHT_REL, SHT_RELA, SHT_SYMTAB,
     SHT_SYMTAB_SHNDX,
 };
+use bald_error::implementation::integer_context as int_context;
 
 /// New contents for the sections a rewrite changes, by old index, with the
 /// symbol table's new `sh_info` (its first non-local symbol).
@@ -90,7 +91,7 @@ pub fn rewrite_symbols(
                 section.and_then(|s| new_index.get(s).copied())
             };
             renumbered[index] = u32::try_from(new_symbols.len() / symbol_size)
-                .context("ELF symbol count exceeds u32")?;
+                .map_err(|e| int_context(e, "ELF symbol count exceeds u32"))?;
             if (index as u64) < u64::from(sh.sh_info) {
                 locals += 1;
             }
@@ -100,7 +101,8 @@ pub fn rewrite_symbols(
             match (shndx, moved) {
                 (SHN_XINDEX, Some(to)) => new_xindex = to,
                 (_, Some(to)) => {
-                    let to = u16::try_from(to).context("ELF section index exceeds u16")?;
+                    let to = u16::try_from(to)
+                        .map_err(|e| int_context(e, "ELF section index exceeds u16"))?;
                     new_symbols[start + shndx_at..start + shndx_at + 2]
                         .copy_from_slice(&endian.bytes16(to));
                 }
@@ -174,7 +176,8 @@ pub fn rewrite_symbols(
                 if format.is64 {
                     reloc[at..at * 2].copy_from_slice(&endian.bytes64(info));
                 } else {
-                    let info = u32::try_from(info).context("ELF32 field exceeds u32")?;
+                    let info = u32::try_from(info)
+                        .map_err(|e| int_context(e, "ELF32 field exceeds u32"))?;
                     reloc[at..at * 2].copy_from_slice(&endian.bytes32(info));
                 }
             }

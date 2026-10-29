@@ -1,5 +1,5 @@
 //! Command-line argument parsing.
-use anyhow::{Context, Result, bail};
+use anyhow::{Result, bail};
 use bald_args_build_elf::{ElfBuildStates, build_elf_args};
 use bald_args_common::{CommonArgs, Input};
 use bald_args_diagnostics::Diagnostics;
@@ -9,6 +9,7 @@ use bald_args_spelling::{names_ld_lld, names_lld_link_or_ld64};
 use bald_args_state::{CommonState, InputState, ParseState, PrintRequest};
 use bald_args_types::Args;
 use bald_args_values::{expand_sysroot_path, print_text};
+use bald_error::implementation::anyhow_context as context_error_literal;
 use bald_error::{ErrorKind, ResultExt as _};
 use std::ops::ControlFlow;
 use std::path::PathBuf;
@@ -270,7 +271,7 @@ fn finalize_state(diagnostics: &Diagnostics, state: &mut ParseState<'_>) -> Resu
                 &state.elf_dynamic.version_text,
                 state.common.lld,
             )
-            .context("version script")?,
+            .map_err(|e| context_error_literal(e, "version script"))?,
         );
     }
     if state.elf_link.default_symver {

@@ -4,6 +4,7 @@ mod discarded;
 use anyhow::{Context, Result, bail};
 use bald_coff::CoffObject;
 use bald_coff_types::{IMAGE_SYM_ABSOLUTE, Symbol, SymbolId};
+use bald_error::implementation::integer_context_message as int_context_message;
 use bald_pe_write_plan::{Def, NO_RVA, Placement, RelocTarget};
 use bstr::BString;
 use rustc_hash::FxHashMap;
@@ -47,8 +48,12 @@ pub fn resolve_target(
         )
     })?;
     if rva != NO_RVA {
-        let input = usize::try_from(sym.section_number - 1)
-            .with_context(|| format!("{}: local relocation target has no section", o.name))?;
+        let input = usize::try_from(sym.section_number - 1).map_err(|conversion_error| {
+            int_context_message(
+                conversion_error,
+                format!("{}: local relocation target has no section", o.name),
+            )
+        })?;
         let placement = context.placements.get(input).with_context(|| {
             format!(
                 "{}: relocation target names section {} but the object has {}",

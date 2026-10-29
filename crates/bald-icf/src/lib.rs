@@ -22,6 +22,7 @@
 use anyhow::{Context, Result};
 use bald_args_diagnostics::Diagnostics;
 use bald_elf_types::Arch;
+use bald_error::implementation::integer_context as int_context;
 use bald_icf_candidates::{
     AddressSignificance, CandidateContext, GlobalTargets, RelocationContext, build_candidate,
     collect_candidates,
@@ -450,7 +451,7 @@ fn single_output(
 
 #[inline]
 fn validate_candidate_capacity(count: usize) -> Result<()> {
-    u32::try_from(count).context("ICF candidate count exceeds u32")?;
+    u32::try_from(count).map_err(|e| int_context(e, "ICF candidate count exceeds u32"))?;
     Ok(())
 }
 

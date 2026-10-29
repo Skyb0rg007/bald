@@ -18,7 +18,6 @@ pub struct LinkOptionsInputs<'a> {
     pub dsos: &'a [SharedObject<'a>],
     pub needed: &'a bald_layout_dyn_common::needed::NeededLibraries<'a>,
     pub file_indices: &'a [usize],
-    pub native_arrivals: Option<&'a [u32]>,
     pub dso_indices: &'a [usize],
     pub excluded_lto_symbols: &'a FxHashSet<Vec<u8>>,
     pub has_lto: bool,
@@ -79,7 +78,6 @@ pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
         needed,
         file_indices,
         dso_indices,
-        native_arrivals,
         excluded_lto_symbols,
         has_lto,
         rpath,
@@ -410,11 +408,12 @@ pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
         bare && !relocatable && !args.elf.output_kind.is_shared() && !args.elf.output_kind.is_pie();
     let common = args.elf.linking.z_flags.common_page_size;
     let page_size = args.elf.layout.max_page_size.unwrap_or_else(|| {
-        if bare && arch.is_arm() {
+        (if bare && arch.is_arm() {
             4096
         } else {
             arch.default_max_page_size()
-        }
+        })
+        .max(common.filter(|_| !args.elf.linking.ld_lld).unwrap_or(0))
     });
     if !args.elf.linking.ld_lld
         && args.elf.layout.max_page_size.is_some()
@@ -450,6 +449,7 @@ pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
         x86_call_nop: args.elf.linking.z_flags.call_nop,
         x86_no_reloc_overflow: args.elf.linking.z_flags.no_reloc_overflow,
         arm: args.elf.optimization.arm,
+        max_page_size_explicit: args.elf.layout.max_page_size.is_some(),
         page_size,
         common_page_size,
         relax: args.elf.optimization.relax,
@@ -608,12 +608,12 @@ pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
         gc_sections: args.elf.layout.gc_sections,
         unique_orphans: args.elf.optimization.unique_orphans,
         emit_relocs: args.elf.optimization.emit_relocs,
-        ld_generated_unwind_info: args.elf.layout.ld_generated_unwind_info,
         eh_frame_hdr: args.elf.layout.eh_frame_hdr
             && !bald_layout_bin_names::discarded_note(
                 args.elf.script.script_sections.as_deref(),
                 b".eh_frame_hdr",
             ),
+        no_ld_generated_unwind_info: args.elf.layout.no_ld_generated_unwind_info,
         zero_to_bss: args.elf.layout.content.zero_to_bss,
         relocatable_merge_sections: args.elf.layout.content.relocatable_merge_sections,
         discard_sections: &args.elf.layout.content.discard_sections,
@@ -647,7 +647,6 @@ pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
         hash_style: args.elf.layout.hash_style,
         file_input_indices: file_indices,
         dso_input_indices: dso_indices,
-        input_arrivals: native_arrivals,
         positional_input_order: !has_lto && !args.elf.linking.ld_lld,
         unresolved: args.elf.linking.unresolved,
         no_undefined: args.elf.linking.no_undefined,

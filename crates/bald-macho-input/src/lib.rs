@@ -6,6 +6,9 @@
 //! section; we flatten that into one section list.
 
 use anyhow::{Context, Result, bail};
+use bald_error::implementation::{
+    integer_context as int_context, integer_context_message as int_context_message,
+};
 use bald_error::{ErrorKind, ResultExt as _};
 
 use bald_macho_ids::{InputSectionId, SymbolId};
@@ -374,8 +377,8 @@ fn parse_bytes_impl(name: String, data: &[u8]) -> Result<MachoObject<'_>> {
             bald_macho_types::LC_BUILD_VERSION => {
                 let version: bald_macho_types::BuildVersionCommand =
                     read_at(command, 0, "LC_BUILD_VERSION")?;
-                platform =
-                    u8::try_from(version.platform).context("unrecognized Mach-O platform")?;
+                platform = u8::try_from(version.platform)
+                    .map_err(|e| int_context(e, "unrecognized Mach-O platform"))?;
             }
             0x24 | 0x25 | 0x2f | 0x30 => {
                 let _: u32 = read_at(command, 12, "LC_VERSION_MIN SDK")?;
@@ -411,8 +414,12 @@ fn parse_bytes_impl(name: String, data: &[u8]) -> Result<MachoObject<'_>> {
                         S_ZEROFILL | S_THREAD_LOCAL_ZEROFILL
                     );
                     if !zerofill && sc.size != 0 {
-                        let size = usize::try_from(sc.size)
-                            .with_context(|| format!("{name}: section size exceeds memory"))?;
+                        let size = usize::try_from(sc.size).map_err(|conversion_error| {
+                            int_context_message(
+                                conversion_error,
+                                format!("{name}: section size exceeds memory"),
+                            )
+                        })?;
                         let end = array_bounds(data, sc.offset as usize, size, 1, "section data")?;
                         if sc.flags & SECTION_TYPE == bald_macho_types::S_CSTRING_LITERALS
                             && data[end - 1] != 0
@@ -449,7 +456,8 @@ fn parse_bytes_impl(name: String, data: &[u8]) -> Result<MachoObject<'_>> {
                         flags: sc.flags,
                         alignment_offset: 0,
                         input_section: InputSectionId::from_u32(
-                            u32::try_from(sections.len()).context("too many Mach-O sections")?,
+                            u32::try_from(sections.len())
+                                .map_err(|e| int_context(e, "too many Mach-O sections"))?,
                         ),
                         relocs,
                         rewritten: None,
@@ -587,8 +595,10 @@ fn parse_bytes_impl(name: String, data: &[u8]) -> Result<MachoObject<'_>> {
     // relocation's symbolnum indexes `symbols`, a non-extern one names a
     // 1-based section. The relocation-application fast paths index these
     // without bounds checks, so a malformed object must be rejected now.
-    let nsyms = u32::try_from(symbols.len()).context("too many Mach-O symbols")?;
-    let nsects = u32::try_from(sections.len()).context("too many Mach-O sections")?;
+    let nsyms =
+        u32::try_from(symbols.len()).map_err(|e| int_context(e, "too many Mach-O symbols"))?;
+    let nsects =
+        u32::try_from(sections.len()).map_err(|e| int_context(e, "too many Mach-O sections"))?;
     if has_symtab {
         let strtab_end = strtab_off + strtab_len;
         validate_string_table(name.as_str(), &data[strtab_off..strtab_end], "string table")?;
@@ -605,8 +615,12 @@ fn parse_bytes_impl(name: String, data: &[u8]) -> Result<MachoObject<'_>> {
         }
         if sym.n_type_field() == N_INDR {
             has_indirect_symbols |= !sym.is_stab() && sym.is_ext();
-            let target = usize::try_from(sym.n_value)
-                .with_context(|| format!("{name}: indirect symbol {index} target is too large"))?;
+            let target = usize::try_from(sym.n_value).map_err(|conversion_error| {
+                int_context_message(
+                    conversion_error,
+                    format!("{name}: indirect symbol {index} target is too large"),
+                )
+            })?;
             if target == 0 || target >= strtab_len {
                 bail!(
                     "{name}: indirect symbol {index} target offset {} is outside its string table",

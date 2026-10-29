@@ -1,8 +1,9 @@
 use super::{
     CommonState, DiagnosticsState, ElfDynamicState, ElfLayoutState, ElfLinkState, Magic,
-    OptimizationState, Result, bail, parse_hash_style, parse_section_address, parse_section_start,
+    OptimizationState, Result, parse_hash_style, parse_section_address, parse_section_start,
     parse_unresolved,
 };
+use bald_error::implementation::{literal, message};
 pub(super) struct State<'state> {
     pub input_position: usize,
     pub common: &'state mut CommonState,
@@ -27,7 +28,7 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
     match arg {
         s if s.starts_with("--unique=") => {
             if state.common.lld {
-                bail!("unknown argument: {s}");
+                return Err(message(format!("unknown argument: {s}")));
             }
             state.elf_layout.unique = Some(s["--unique=".len()..].to_string())
         }
@@ -50,9 +51,11 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
             state.elf_layout.control.filler = Some(bald_layout_control::parse_filler(next(arg)?)?)
         }
         "--unique" => state.optimization.unique_orphans = true,
-        "--lto" => bail!(
-            "--lto is not implemented: silently discarding an LTO code-generation policy can change the program"
-        ),
+        "--lto" => {
+            return Err(literal(
+                "--lto is not implemented: silently discarding an LTO code-generation policy can change the program",
+            ));
+        }
         "--plugin-opt" | "-plugin-opt" => state
             .elf_link
             .push_plugin_option(next(arg)?.to_string(), state.common.lld),
@@ -63,7 +66,7 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
                     .0
                     .is_some_and(|n| n != 0)
             {
-                bail!("--hash-size needs a numeric argument");
+                return Err(literal("--hash-size needs a numeric argument"));
             }
         }
         "--max-cache-size" => {
@@ -89,9 +92,11 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
                 state.common.lld,
             );
         }
-        s if s.starts_with("--no-lto-") => bail!(
-            "{s} is not implemented: silently discarding an LTO policy can change the program"
-        ),
+        s if s.starts_with("--no-lto-") => {
+            return Err(message(format!(
+                "{s} is not implemented: silently discarding an LTO policy can change the program"
+            )));
+        }
         "--hash-style" => state.elf_layout.hash_style = parse_hash_style(next(arg)?)?,
         "--section-start" => state.elf_layout.set_section_start(
             parse_section_start(next(arg)?, state.common.lld)?,

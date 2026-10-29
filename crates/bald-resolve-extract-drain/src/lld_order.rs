@@ -1,19 +1,21 @@
 //! The drain in lld's order, for bald run as ld.lld.
 //!
-//! LLD reads inputs in command-line order. A reference extracts an already
-//! read member immediately, settling its references in symbol order before
-//! continuing; references to later members wait until those members are read.
-//! A name defined by then, including by an earlier extracted member, needs
-//! nothing. Thus the first reachable provider wins, where breadth-first
-//! extraction could report competing definitions. Later regular definitions
-//! take effect when read, including for references from later loaded members.
-
+//! lld reads the inputs in command-line order and settles each reference
+//! when it reads it: one to a name an archive member read before provides
+//! extracts that member at once, and the member's own references are
+//! settled, in symbol order, before the next reference; one to a name only
+//! a later member provides waits until lld reads that member. Either finds
+//! nothing to do where the name is defined by then, by a member extracted
+//! for an earlier reference too. So of two members defining a name, the
+//! one the first reference reaches keeps the other out, where the
+//! breadth-first drain extracted both and reported them colliding. An
+//! input that defines a name after its first provider defines it from when
+//! lld reads it, for a reference a member extracted later makes too.
 use anyhow::Result;
-use bald_resolve_extract_waiting::Waiting;
-
 use bald_resolve_extract_chosen::{Chosen, MemberSymbols};
 use bald_resolve_extract_queue::{Cause, QueueEntry};
 use bald_resolve_extract_types::WhyReferrer;
+use bald_resolve_extract_waiting::Waiting;
 use bald_resolve_lazy_table::{LazyTable, raise_definition_state};
 
 use crate::{ReadDefinition, serial_step};
@@ -39,11 +41,13 @@ where
     R: Fn(&[u8]) -> Option<&'link [u8]>,
     E: FnMut(usize, Option<Cause<'link>>),
 {
-    // Settle when both input `at` and its reference's target have been read.
+    // When lld takes up a reference made when it read input `at`: then, if
+    // it has read the member the reference extracts, or when it reads it.
     let when = |entry: &QueueEntry<'_>, at: usize| entry.target().max(at);
     // Entry and script roots follow inputs; explicit -u roots precede them.
     let end = live.len();
-    // Sort many initial references once; defer others in stable input queues.
+    // The references queued so far, by when lld takes them up (sorted once:
+    // there are many), and deferred references in stable per-input queues.
     let mut read: Vec<(usize, usize)> = (queue.iter().enumerate().skip(*head))
         .map(|(position, entry)| {
             let referrer = if entry.early {
@@ -81,15 +85,9 @@ where
                     (None, _) => waiting.pop(),
                 };
                 let Some((at, position)) = next else {
-                    if let Some(arrivals) = &mut chosen.arrivals {
-                        arrivals.advance(live.len());
-                    }
                     return Ok(());
                 };
                 now = at;
-                if let Some(arrivals) = &mut chosen.arrivals {
-                    arrivals.advance(now);
-                }
                 // What the inputs read by then define is defined (lld reads
                 // an input's definitions before its references).
                 while let Some(&(input, state, value)) = read_definitions.get(defined)
@@ -122,16 +120,19 @@ where
             on_extract,
             None,
         )?;
-        let Some(extracted) = extracted else {
+        let Some(member) = extracted else {
             continue;
         };
+        if let Some(frontiers) = &mut chosen.lld_frontiers {
+            frontiers[member] = now;
+        }
         let at = if now < live.len() {
             lazy.order().archive_start(now)
         } else {
             now
         };
-        if at > lazy.order().archive_start(extracted) {
-            chosen.load_at.push((extracted, at));
+        if at > lazy.order().archive_start(member) {
+            chosen.load_at.push((member, at));
         }
         // The member's references, in symbol order, come first.
         let first = stack.len();

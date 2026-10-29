@@ -8,6 +8,8 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-eh-frame-policy = { path = "../bald-eh-frame-policy" }
+bald-resolve-types = { path = "../bald-resolve-types" }
 bald-eh-frame-live = { path = "../bald-eh-frame-live" }
 rayon.workspace = true
 rustc-hash.workspace = true

@@ -1,7 +1,8 @@
 //! GNU version-node globals created only after actual marker exports settle.
-use anyhow::{Result, bail};
+use anyhow::Result;
 use bald_dynamic::SharedObject;
 use bald_elf_types::STT_OBJECT;
+use bald_error::implementation::message;
 use bald_input_storage::LinkStorage;
 use bald_input_types::{FileRef, GlobalId};
 use bald_layout_dyn_select::DynamicSelection;
@@ -152,10 +153,9 @@ fn append<'link>(
                     files[reference.file.index()].symbols[reference.sym.index()].st_size;
             }
             if let Some(error) = bind_just_symbol(global, &borrowed, files, true) {
-                bail!(
-                    "{}",
-                    error.replace("a --just-symbols file", "an inherited version node")
-                );
+                return Err(message(
+                    error.replace("a --just-symbols file", "an inherited version node"),
+                ));
             }
             if let Definition::Section(reference) = global.def {
                 let symbol = &files[reference.file.index()].symbols[reference.sym.index()];

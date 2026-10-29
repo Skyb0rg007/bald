@@ -33,13 +33,16 @@ class NoInhibit(Audit):
             found[label] = (value, size, section)
         return found
 
-    def kept(self, flavor, objects, flags, reference):
+    def kept(self, flavor, objects, flags, reference, *, gnu_error=True):
         failed, _ = self.link(flavor, objects, flags, output='refused', reference=reference)
         self.assertNotEqual(failed.returncode, 0, failed.stderr.decode())
         result, image = self.link(flavor, objects, [*flags, '--noinhibit-exec'], output='kept', reference=reference)
         self.assertEqual(result.returncode, 0, result.stderr.decode())
         self.assertTrue(image.is_file())
-        self.assertIn('warning' if flavor == 'ld.lld' else 'error' if not reference else '', result.stderr.decode())
+        if flavor == 'ld.lld':
+            self.assertIn('warning', result.stderr.decode())
+        elif not reference and gnu_error:
+            self.assertIn('error', result.stderr.decode())
         return image, result.stderr.decode()
 
     def test_duplicate_definitions_keep_first_runtime_definition(self):
@@ -48,7 +51,9 @@ class NoInhibit(Audit):
         later = self.obj('later', '.globl dup\ndup:mov $22,%eax\nret\n')
         for flavor in ['bald', 'ld.lld']:
             for reference in [True, False]:
-                image, diagnostic = self.kept(flavor, [entry, first, later], [], reference)
+                # GNU's duplicate diagnostic has no severity word; F594 permits
+                # the candidate's warning. Keep the diagnostic-class/runtime checks.
+                image, diagnostic = self.kept(flavor, [entry, first, later], [], reference, gnu_error=False)
                 self.assertTrue('duplicate' in diagnostic or 'multiple definition' in diagnostic, diagnostic)
                 self.assertEqual(self.tool([image]).returncode, 11)
 
@@ -186,8 +191,9 @@ class NoInhibit(Audit):
     def test_gnu_preemptible_pc32_remains_a_fatal_reference_refusal(self):
         obj = self.obj('relative', '.text\n.globl f\nf:mov g(%rip),%eax\nret\n.data\n.globl g\ng:.quad 7\n')
         for reference in [True, False]:
-            result, _ = self.link('bald', [obj], ['-shared', '--noinhibit-exec'], reference=reference)
-            self.assertNotEqual(result.returncode, 0)
+            for flags in [[], ['--fatal-warnings']]:
+                result, _ = self.link('bald', [obj], ['-shared', '--noinhibit-exec', *flags], reference=reference)
+                self.assertNotEqual(result.returncode, 0)
 
     def test_malformed_object_bounds_remain_fatal(self):
         obj = self.obj('bad', '.globl _start\n_start:movabs $_start,%rax\nret\n.data\n.quad _start\n')
@@ -203,8 +209,9 @@ class NoInhibit(Audit):
         obj.write_bytes(data)
         for flavor in ['bald', 'ld.lld']:
             for reference in [True, False]:
-                result, _ = self.link(flavor, [obj], ['--noinhibit-exec'], reference=reference)
-                self.assertNotEqual(result.returncode, 0)
+                for flags in [[], ['--fatal-warnings']]:
+                    result, _ = self.link(flavor, [obj], ['--noinhibit-exec', *flags], reference=reference)
+                    self.assertNotEqual(result.returncode, 0)
 
 
 if __name__ == '__main__':

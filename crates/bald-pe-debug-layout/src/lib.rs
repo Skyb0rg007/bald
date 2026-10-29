@@ -2,6 +2,7 @@
 #![forbid(clippy::pub_use)]
 use anyhow::{Context, Result};
 use bald_coff::CoffObject;
+use bald_error::implementation::integer_context as int_context;
 use bald_pe_image_layout::{layout, symbols};
 use bald_pe_image_relocations::relocations;
 use bald_pe_incr_refs::RelocationOptions;
@@ -92,12 +93,12 @@ fn insert(
     let tail = prepared.order.split_off(first);
     // DWARF inputs have not written their data yet. Reuse the original
     // allocation without reserving an oversized relocation table or copying it.
-    file.truncate(usize::try_from(offset).context("PE prefix exceeds usize")?);
+    file.truncate(usize::try_from(offset).map_err(|e| int_context(e, "PE prefix exceeds usize"))?);
     let mut result = layout::append_base_relocations(file, prepared, &prefix, numbers, sites)?;
     rva = result.directory[0]
         .checked_add(result.directory[1])
         .context("PE relocation end overflows")?;
-    offset = u64::try_from(file.len()).context("PE image exceeds u64")?;
+    offset = u64::try_from(file.len()).map_err(|e| int_context(e, "PE image exceeds u64"))?;
     let mut shifts = vec![0; prepared.outsecs.len()];
     for id in tail {
         let section = &mut prepared.outsecs[id.index()];
@@ -121,8 +122,8 @@ fn insert(
                 .context("PE debug file size overflows")?;
         }
         prepared.order.push(id);
-        numbers[id.index()] =
-            u16::try_from(prepared.order.len()).context("too many PE sections")?;
+        numbers[id.index()] = u16::try_from(prepared.order.len())
+            .map_err(|e| int_context(e, "too many PE sections"))?;
     }
     for (id, merged) in prepared.merged.iter().enumerate() {
         if let Some(merged) = merged {
@@ -131,10 +132,11 @@ fn insert(
     }
     bald_pe_directory_merge::place_virtual(prepared)?;
     result.image_end = aligned_size(rva, prepared.sect_align)?;
-    u32::try_from(result.image_end).context("PE debug image exceeds 32-bit format")?;
-    u32::try_from(offset).context("PE debug file exceeds 32-bit format")?;
+    u32::try_from(result.image_end)
+        .map_err(|e| int_context(e, "PE debug image exceeds 32-bit format"))?;
+    u32::try_from(offset).map_err(|e| int_context(e, "PE debug file exceeds 32-bit format"))?;
     file.resize(
-        usize::try_from(offset).context("PE debug file exceeds usize")?,
+        usize::try_from(offset).map_err(|e| int_context(e, "PE debug file exceeds usize"))?,
         0,
     );
     for definition in symbols.definitions.values_mut() {

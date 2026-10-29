@@ -537,10 +537,20 @@ impl BaseEnv for LayoutEnv<'_> {
                 Some(align) if o.size == 0 => align.max(o.align),
                 _ => o.align,
             })
-            .or_else(|| self.empty.listed.get(name).map(|&(_, a)| a))
+            .or_else(|| {
+                self.empty
+                    .listed
+                    .contains_key(name)
+                    .then_some(u64::from(self.sc.lld))
+            })
             .or(made)
             // Listed but not reached yet: the next pass has it.
-            .or_else(|| self.sc.names().any(|n| n == name).then_some(1))
+            .or_else(|| {
+                self.sc
+                    .names()
+                    .any(|n| n == name)
+                    .then_some(u64::from(self.sc.lld))
+            })
     }
     fn headers_size(&self) -> u64 {
         self.headers_size
@@ -666,6 +676,7 @@ pub enum Event {
     Section(usize, Option<usize>),
 }
 pub struct PassInputs<'a> {
+    pub empty_retention: bald_script_empty_policy::Retention,
     pub reuse: Option<&'a bald_relink_reuse::Session>,
     pub layout: ScriptLayoutInputs<'a>,
     pub plans: &'a [ScriptSecPlan],
@@ -909,9 +920,15 @@ impl PassInputs<'_> {
         let flags = outsecs[section].flags & (SHF_WRITE | SHF_EXECINSTR);
         previous.filter(|&index| outsecs[index].flags & (SHF_WRITE | SHF_EXECINSTR) == flags)
     }
+    pub fn retained_empty_output(&self, output: &OutputSection) -> bool {
+        self.lld
+            && output
+                .script_index()
+                .is_some_and(|command| self.empty_retention.keeps(self.layout.sections, command))
+    }
     pub fn stripped_output(&self, section: usize, output: &OutputSection) -> bool {
         if self.relocatable
-            || self.lld && output.inputs.boundary()
+            || self.retained_empty_output(output)
             || self.lld
                 && output.size == 0
                 && bald_layout_script_types::output_description(self.layout.sections, output)
@@ -933,7 +950,11 @@ impl PassInputs<'_> {
     pub fn stripped_empty_section(&self, section: usize, output: &OutputSection) -> bool {
         if self.relocatable
             || output.size != 0
-            || self.lld && (output.inputs.any() || output.inputs.boundary())
+            || self.lld
+                && (output.inputs.any()
+                    || output.script_index().is_some_and(|command| {
+                        self.empty_retention.keeps(self.layout.sections, command)
+                    }))
         {
             return false;
         }

@@ -506,3 +506,59 @@ fn shifted(mut write: MergeWrite<'_>, base: u64) -> Result<MergeWrite<'_>> {
         .internal_context("internal error: merged write offset overflows")?;
     Ok(write)
 }
+
+/// Placement readers may overlap only finish steps that preserve placement kinds.
+/// The iterator is lazy: ordinary links never inspect per-input flags here.
+#[inline]
+pub fn scan_order(
+    script: bool,
+    sframe: bool,
+    inputs: impl IntoIterator<Item = (u64, bool)>,
+) -> bald_join::Order {
+    if sframe
+        || script
+            && inputs
+                .into_iter()
+                .any(|(flags, placed)| placed && flags & SHF_MERGE != 0)
+    {
+        bald_join::Order::SecondThenFirst
+    } else {
+        bald_join::Order::Concurrent
+    }
+}
+#[cfg(test)]
+mod scan_order_tests {
+    use super::scan_order;
+    use bald_elf_types::{SHF_EXECINSTR, SHF_MERGE};
+    #[test]
+    fn placement_writers_choose_the_required_scan_order() {
+        assert_eq!(
+            scan_order(
+                false,
+                false,
+                std::iter::from_fn(|| panic!("ordinary inputs scanned"))
+            ),
+            bald_join::Order::Concurrent
+        );
+        assert_eq!(
+            scan_order(true, false, [(SHF_EXECINSTR, true)]),
+            bald_join::Order::Concurrent
+        );
+        assert_eq!(
+            scan_order(true, false, [(SHF_MERGE, false)]),
+            bald_join::Order::Concurrent
+        );
+        assert_eq!(
+            scan_order(false, false, [(SHF_MERGE, true)]),
+            bald_join::Order::Concurrent
+        );
+        assert_eq!(
+            scan_order(true, false, [(SHF_MERGE, true)]),
+            bald_join::Order::SecondThenFirst
+        );
+        assert_eq!(
+            scan_order(false, true, []),
+            bald_join::Order::SecondThenFirst
+        );
+    }
+}

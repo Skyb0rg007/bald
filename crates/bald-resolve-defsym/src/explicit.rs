@@ -112,6 +112,18 @@ pub fn inject<'link>(
     errors: &mut Vec<String>,
     tls_candidates: &mut Vec<GlobalId>,
 ) -> Injected<'link> {
+    if inputs.defsyms.is_empty()
+        && inputs.just_symbols.0.is_empty()
+        && inputs.script_symbols.is_empty()
+        && inputs.script_reads.provides.is_empty()
+        && inputs.undefined.is_empty()
+        && inputs.version_nodes.is_empty()
+    {
+        return Injected {
+            originals: FxHashMap::default(),
+            provides: ProvideActivation::Resolved,
+        };
+    }
     let provides = capture_provides(&inputs, globals, shards, name_hash_keys);
     let mut originals = FxHashMap::default();
     inputs.storage.with_arena(|arena| {

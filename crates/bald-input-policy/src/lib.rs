@@ -1,5 +1,6 @@
 //! Policy and structural checks shared by the ELF input readers.
 pub mod versions;
+pub mod warnings;
 use anyhow::{Result, bail};
 use bald_elf_abi::Sym;
 use bald_elf_types::{SHN_LORESERVE, SHN_UNDEF, SHN_XINDEX};
@@ -65,4 +66,10 @@ pub fn names_merge_bytes(
     let name = &strtab[symbol.st_name as usize..];
     let local = symbol.binding() == bald_elf_types::STB_LOCAL;
     !(local && (name.first().is_none_or(|&byte| byte == 0) || name.starts_with(b".L")))
+}
+
+/// Linker-only intermediate representation never contributes final payload bytes.
+#[inline]
+pub fn is_linker_ir_section(name: &[u8]) -> bool {
+    name.starts_with(b".gnu.lto_") || name == b".llvmbc" || name == b".llvmcmd"
 }

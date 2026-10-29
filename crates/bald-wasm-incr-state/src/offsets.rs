@@ -1,5 +1,6 @@
 //! Function-relative fields whose values must follow CODE reflow.
 use anyhow::{Context as _, Result, ensure};
+use bald_error::implementation::integer_context as int_context;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Reference {
@@ -58,7 +59,7 @@ impl Reference {
     pub fn value(&self, body: u64, base: u64) -> Result<Vec<u8>> {
         let value = i128::from(body.checked_sub(base).context("function precedes CODE")?)
             + i128::from(self.delta);
-        let value = u64::try_from(value).context("function offset overflow")?;
+        let value = u64::try_from(value).map_err(|e| int_context(e, "function offset overflow"))?;
         ensure!(
             self.width == 8 || value <= u64::from(u32::MAX),
             "32-bit function offset overflow"

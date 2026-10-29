@@ -4,17 +4,8 @@ from pathlib import Path
 import struct
 import sys
 import unittest
-from correctness_completion_support import Audit, elf
+from correctness_completion_support import Audit, elf, elf_symbols as symbols
 
-
-def symbols(parsed):
-    row, data = parsed['sections']['.symtab']
-    strings = parsed['sections']['.strtab'][1]
-    result = {}
-    for at in range(0, len(data), row[9]):
-        name, info, other, index, value, size = struct.unpack_from(parsed['endian'] + 'IBBHQQ', data, at)
-        result[strings[name:].split(b'\0', 1)[0].decode()] = (value, index, info >> 4, other & 3, info & 15)
-    return result
 
 
 class SpecialSymbols(Audit):

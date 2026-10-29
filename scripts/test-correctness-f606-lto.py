@@ -150,7 +150,9 @@ class Policies(unittest.TestCase):
                     output = self.elink([obj], ['-T', script], reference, gnu, lto=False)
                     image = elf(output)
                     facts.append([(image['sections'][name][0][1], image['sections'][name][0][5], image['sections'][name][0][8]) for name in ['.bss', '.tbss']])
-                    self.assertTrue(all(kind == (1 if gnu else 8) for kind, _, _ in facts[-1]))
+                    self.assertTrue(all(kind == (1 if gnu else 8) for kind, _, _ in facts[-1]), (first, gnu, reference, facts[-1]))
+                    if gnu:
+                        facts[-1].extend(image['sections'][name][1] for name in ['.bss', '.tbss'])
                     self.assertEqual(self.tool([output], success=None).returncode, 0, (first, gnu, reference))
                 self.assertEqual(*facts)
 

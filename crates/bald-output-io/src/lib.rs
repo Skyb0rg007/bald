@@ -1,6 +1,7 @@
 //! Output-file allocation, prepopulation, and byte-copy support.
 
 use anyhow::{Context, Result, bail};
+use bald_error::implementation::{io_context as io_lit, io_context_message as io_msg};
 use bald_output_stage::staging::Staging;
 #[cfg(windows)]
 use memmap2::MmapMut;
@@ -130,9 +131,12 @@ impl OutputTransaction {
     }
 
     fn track(&self, path: &Path, working: Option<PathBuf>, file: &std::fs::File) -> Result<()> {
-        let metadata = file
-            .metadata()
-            .with_context(|| format!("cannot inspect opened output file {}", path.display()))?;
+        let metadata = file.metadata().map_err(|error| {
+            io_msg(
+                error,
+                format!("cannot inspect opened output file {}", path.display()),
+            )
+        })?;
         let identity = bald_output_stage::file_identity(file, &metadata)
             .with_context(|| format!("cannot identify opened output file {}", path.display()))?;
         let key = self.path_key(path)?;
@@ -182,8 +186,12 @@ impl OutputTransaction {
             let Some(working) = output.working.take() else {
                 continue;
             };
-            let previous = bald_output_stage::publish(&working, &output.path)
-                .with_context(|| format!("cannot publish output file {}", output.path.display()));
+            let previous = bald_output_stage::publish(&working, &output.path).map_err(|error| {
+                io_msg(
+                    error,
+                    format!("cannot publish output file {}", output.path.display()),
+                )
+            });
             self.staging.unstage(&output.path);
             match previous {
                 Ok(Some(aside)) => displaced.push(DisplacedOutput {
@@ -373,7 +381,7 @@ fn remove_tracked_output(staging: &Staging, output: &TrackedOutput) -> Result<()
     let identity = match bald_output_stage::entry_identity(&output.path) {
         Ok(identity) => identity,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
-        Err(error) => return Err(error).context("cannot inspect failed output"),
+        Err(error) => return Err(io_lit(error, "cannot inspect failed output")),
     };
     // A removed regular file's inode number can be reused by a replacement
     // symlink. The owned output was regular; never remove another file kind.
@@ -388,8 +396,12 @@ fn remove_tracked_output(staging: &Staging, output: &TrackedOutput) -> Result<()
             output.path.display()
         );
     }
-    std::fs::remove_file(&output.path)
-        .with_context(|| format!("cannot remove failed output {}", output.path.display()))
+    std::fs::remove_file(&output.path).map_err(|error| {
+        io_msg(
+            error,
+            format!("cannot remove failed output {}", output.path.display()),
+        )
+    })
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -435,7 +447,7 @@ fn write_file_mode(
     if let Some(mut file) = open_special(path)? {
         return file
             .write_all(bytes)
-            .with_context(|| format!("cannot write {}", path.display()));
+            .map_err(|error| io_msg(error, format!("cannot write {}", path.display())));
     }
     let (mut file, _) = open_output_mode(path, transaction, mode, reuse)?;
     #[cfg(windows)]
@@ -454,17 +466,26 @@ fn write_file_mode(
         drop(map);
         return Ok(());
     }
-    file.set_len(0)
-        .with_context(|| format!("cannot truncate output file {}", path.display()))?;
+    file.set_len(0).map_err(|error| {
+        io_msg(
+            error,
+            format!("cannot truncate output file {}", path.display()),
+        )
+    })?;
     file.write_all(bytes)
-        .with_context(|| format!("cannot write {}", path.display()))?;
+        .map_err(|error| io_msg(error, format!("cannot write {}", path.display())))?;
     #[cfg(unix)]
     if mode == OutputMode::Executable {
         use std::os::unix::fs::PermissionsExt;
         file.set_permissions(std::fs::Permissions::from_mode(
             bald_output_stage::output_mode(true),
         ))
-        .with_context(|| format!("cannot set permissions on {}", path.display()))?;
+        .map_err(|error| {
+            io_msg(
+                error,
+                format!("cannot set permissions on {}", path.display()),
+            )
+        })?;
     }
     Ok(())
 }
@@ -490,14 +511,14 @@ pub fn create_artifact(path: &Path, transaction: &OutputTransaction) -> Result<s
 fn standard_output() -> Result<std::fs::File> {
     std::io::stdout()
         .flush()
-        .context("cannot write standard output")?;
+        .map_err(|error| io_lit(error, "cannot write standard output"))?;
     #[cfg(unix)]
     let handle = std::os::fd::AsFd::as_fd(&std::io::stdout()).try_clone_to_owned();
     #[cfg(windows)]
     let handle = std::os::windows::io::AsHandle::as_handle(&std::io::stdout()).try_clone_to_owned();
-    Ok(std::fs::File::from(
-        handle.context("cannot write standard output")?,
-    ))
+    Ok(std::fs::File::from(handle.map_err(|error| {
+        io_lit(error, "cannot write standard output")
+    })?))
 }
 
 /// A path naming a device, FIFO or `/dev/stdout` (see
@@ -514,15 +535,19 @@ fn open_special(path: &Path) -> Result<Option<std::fs::File>> {
         .truncate(true)
         .open(path)
         .map(Some)
-        .with_context(|| format!("cannot open output file {}", path.display()))
+        .map_err(|error| io_msg(error, format!("cannot open output file {}", path.display())))
 }
 
 /// Write a fully assembled side artifact while preserving any predecessor
 /// until the whole link commits.
 pub fn write_artifact(path: &Path, bytes: &[u8], transaction: &OutputTransaction) -> Result<()> {
     let mut file = create_artifact(path, transaction)?;
-    file.write_all(bytes)
-        .with_context(|| format!("cannot write output artifact {}", path.display()))
+    file.write_all(bytes).map_err(|error| {
+        io_msg(
+            error,
+            format!("cannot write output artifact {}", path.display()),
+        )
+    })
 }
 
 /// Adopt a private clone only after its caller has proven the patch or payload.
@@ -666,7 +691,7 @@ pub fn write_pdb_artifact(
     let mut bytes = vec![0; size];
     populate(&mut bytes)?;
     file.write_all(&bytes)
-        .with_context(|| format!("cannot write PDB {}", path.display()))
+        .map_err(|error| io_msg(error, format!("cannot write PDB {}", path.display())))
 }
 
 fn path_key(path: &Path) -> Result<PathBuf> {
@@ -674,16 +699,24 @@ fn path_key(path: &Path) -> Result<PathBuf> {
         path.to_owned()
     } else {
         std::env::current_dir()
-            .context("cannot resolve output artifact path from the current directory")?
+            .map_err(|error| {
+                io_lit(
+                    error,
+                    "cannot resolve output artifact path from the current directory",
+                )
+            })?
             .join(path)
     };
     let Some(parent) = absolute.parent() else {
         return Ok(absolute);
     };
-    let parent = std::fs::canonicalize(parent).with_context(|| {
-        format!(
-            "cannot resolve parent directory for output file {}",
-            absolute.display()
+    let parent = std::fs::canonicalize(parent).map_err(|error| {
+        io_msg(
+            error,
+            format!(
+                "cannot resolve parent directory for output file {}",
+                absolute.display()
+            ),
         )
     })?;
     Ok(absolute
@@ -755,8 +788,12 @@ fn open_output_mode(
         transaction.ensure_path_untracked(path)?;
         if !metadata.is_dir() {
             let temporary = displaced_path(path);
-            std::fs::rename(path, &temporary)
-                .with_context(|| format!("cannot replace output file {}", path.display()))?;
+            std::fs::rename(path, &temporary).map_err(|error| {
+                io_msg(
+                    error,
+                    format!("cannot replace output file {}", path.display()),
+                )
+            })?;
             transaction.record_displaced(path, temporary);
         }
     } else {
@@ -770,9 +807,12 @@ fn open_output_mode(
     } else {
         0o666
     });
-    let file = options
-        .open(path)
-        .with_context(|| format!("cannot create output file {}", path.display()))?;
+    let file = options.open(path).map_err(|error| {
+        io_msg(
+            error,
+            format!("cannot create output file {}", path.display()),
+        )
+    })?;
     transaction.track_opened(path, &file)?;
     Ok((file, false))
 }

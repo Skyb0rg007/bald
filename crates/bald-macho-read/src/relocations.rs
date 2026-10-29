@@ -1,6 +1,7 @@
 //! Mach-O relocation shape validation shared by input parsers.
 //! Attribute rules follow LLVM lld/MachO/Arch/{ARM64,X86_64}.cpp.
-use anyhow::{Result, bail};
+use anyhow::Result;
+use bald_error::implementation::message;
 use bald_macho_types::{
     ARM64_RELOC_ADDEND, ARM64_RELOC_SUBTRACTOR, ARM64_RELOC_UNSIGNED, RelocationInfo,
     X86_64_RELOC_SUBTRACTOR,
@@ -115,13 +116,13 @@ fn invalid_shape(is_arm64: bool, relocation: RelocationInfo) -> Result<u64> {
     let attr = attributes[kind as usize];
     let name = attr.name;
     if relocation.pcrel() != (attr.pcrel != 0) {
-        bail!(
+        return Err(message(format!(
             "{name} relocation must {}be PC-relative",
             if attr.pcrel != 0 { "" } else { "not " }
-        );
+        )));
     }
     if attr.external && !relocation.is_extern() {
-        bail!("{name} relocation must be extern");
+        return Err(message(format!("{name} relocation must be extern")));
     }
     let declared = relocation.field_width();
     if is_arm64 && kind == ARM64_RELOC_SUBTRACTOR {
@@ -130,7 +131,9 @@ fn invalid_shape(is_arm64: bool, relocation: RelocationInfo) -> Result<u64> {
         )));
     }
     let required = 1 << attr.widths.trailing_zeros();
-    bail!("relocation type {kind} declares a {declared}-byte field but requires {required} bytes");
+    Err(message(format!(
+        "relocation type {kind} declares a {declared}-byte field but requires {required} bytes"
+    )))
 }
 
 #[inline]
@@ -173,7 +176,11 @@ pub fn validate_relocation_pair(
 #[inline(never)]
 fn invalid_pair(name: &str, index: usize, missing: bool) -> Result<()> {
     if missing {
-        bail!("{name}: paired relocation at index {index} has no following relocation");
+        return Err(message(format!(
+            "{name}: paired relocation at index {index} has no following relocation"
+        )));
     }
-    bail!("{name}: invalid paired relocation at index {index}");
+    Err(message(format!(
+        "{name}: invalid paired relocation at index {index}"
+    )))
 }

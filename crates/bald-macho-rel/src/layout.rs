@@ -1,4 +1,5 @@
 use anyhow::{Context, Result, bail};
+use bald_error::implementation::integer_context as int_context;
 use rustc_hash::FxHashMap;
 
 use bald_macho_atoms::Folds;
@@ -166,8 +167,8 @@ fn assign_addresses(
     }
     let mut out_number = vec![0; out.len()];
     for (number, &index) in order.iter().enumerate() {
-        out_number[index.index()] =
-            u32::try_from(number + 1).context("Mach-O -r section number exceeds u32")?;
+        out_number[index.index()] = u32::try_from(number + 1)
+            .map_err(|e| int_context(e, "Mach-O -r section number exceeds u32"))?;
     }
     let mut address = 0;
     let mut max_align = 3;
@@ -183,8 +184,9 @@ fn assign_addresses(
             .context("Mach-O -r virtual section layout exceeds u64")?;
         max_align = max_align.max(section.align_pow2);
         if !section.zerofill {
-            let size = usize::try_from(section.size)
-                .context("Mach-O -r section size exceeds addressable memory")?;
+            let size = usize::try_from(section.size).map_err(|error| {
+                int_context(error, "Mach-O -r section size exceeds addressable memory")
+            })?;
             section.bytes = vec![0; size];
         }
     }
@@ -231,8 +233,12 @@ fn copy_contents(
                 continue;
             }
             let bytes = object.section_bytes(section);
-            let destination = usize::try_from(placement.offset)
-                .context("Mach-O -r input placement exceeds addressable memory")?;
+            let destination = usize::try_from(placement.offset).map_err(|error| {
+                int_context(
+                    error,
+                    "Mach-O -r input placement exceeds addressable memory",
+                )
+            })?;
             let Some(removed) = live.carved_records.get(&atom) else {
                 let end = destination
                     .checked_add(bytes.len())

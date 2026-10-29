@@ -1,9 +1,11 @@
 use super::{
     CommonState, DiagnosticsState, ElfDynamicState, ElfLayoutState, ElfLinkState, InputScope,
-    MachoArgs, OptimizationState, PathBuf, PeArgs, Result, bail, check_emulation, handle_z,
+    MachoArgs, OptimizationState, PathBuf, PeArgs, Result, check_emulation, handle_z,
     parse_package_metadata, push_defsym, read_symbol_list,
 };
+use anyhow::bail;
 use bald_args_state::{ParseAction, PrintRequest};
+use bald_error::implementation::{literal, message as msg};
 pub(super) struct State<'state, 'arg> {
     pub input: InputScope<'state, 'arg>,
     pub input_position: usize,
@@ -40,9 +42,11 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
                 opt_level(&s[2..], state.common.lld || state.common.llvm_grammar)?;
         }
         "--no-accept-unknown-input-arch" | "--accept-unknown-input-arch" => {}
-        "--enable-non-contiguous-regions-warnings" => bail!(
-            "--enable-non-contiguous-regions-warnings is not implemented: Bald does not implement non-contiguous MEMORY-region placement"
-        ),
+        "--enable-non-contiguous-regions-warnings" => {
+            return Err(literal(
+                "--enable-non-contiguous-regions-warnings is not implemented: Bald does not implement non-contiguous MEMORY-region placement",
+            ));
+        }
         "--disable-multiple-abs-defs" => {}
         "--warn-section-align" => diagnostics.warn(format_args!(
             "--warn-section-align is ignored: bald does not report sections moved for alignment"
@@ -73,13 +77,13 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
         "-d" if state.common.lld => {}
         "-d" | "-dc" | "-dp" | "--dc" | "--dp" | "--define-common" => {
             if state.common.lld {
-                bail!("unknown argument: {arg}");
+                return Err(msg(format!("unknown argument: {arg}")));
             }
             state.elf_link.force_common = true
         }
         "--no-define-common" => {
             if state.common.lld {
-                bail!("unknown argument: {arg}");
+                return Err(msg(format!("unknown argument: {arg}")));
             }
             state.elf_link.inhibit_common = true;
         }
@@ -138,7 +142,7 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
         }
         "--package-metadata" if !state.common.lld => state.elf_layout.package_metadata = None,
         "--ld-generated-unwind-info" | "--no-ld-generated-unwind-info" => {
-            state.elf_layout.ld_generated_unwind_info = arg == "--ld-generated-unwind-info";
+            state.elf_layout.no_ld_generated_unwind_info = arg == "--no-ld-generated-unwind-info";
         }
         "--eh-frame-hdr" | "--no-eh-frame-hdr" => {
             state.elf_layout.eh_frame_hdr = arg == "--eh-frame-hdr";
@@ -151,13 +155,13 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
         "--start-group" | "-(" => {
             state.input.lld_bracket(true, false);
             if state.input.set_in_group(true) && state.common.lld {
-                bail!("{arg}: may not nest groups");
+                return Err(msg(format!("{arg}: may not nest groups")));
             }
         }
         "--end-group" | "-)" => {
             state.input.lld_bracket(false, false);
             if !state.input.set_in_group(false) {
-                bail!("{arg}: group ended before it began");
+                return Err(msg(format!("{arg}: group ended before it began")));
             }
         }
         // GNU ld and lld keep one discard mode, so either undoes an earlier
@@ -170,9 +174,8 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
             state.common.temporaries = bald_args_common::Temporaries::All;
             state.common.discard_locals = false;
         }
-        // -x discards ALL ordinary local symbols while retaining the
-        // static symbol table and its globals. Every backend reads the
-        // shared setting after the input format is known.
+        // -x keeps the static globals but discards all ordinary locals.
+        // Every backend reads this shared setting once the input format is known.
         "-x" | "--discard-all" | "-discard-all" => state.common.discard_locals = true,
         "-m" => emulation(&mut state, next("-m")?)?,
         s if s.starts_with("-m") && s.len() > 2 => emulation(&mut state, &s[2..])?,
@@ -215,7 +218,7 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
         // GNU -Ur also binds start/stop symbols within this partial output.
         "-r" | "--relocatable" | "-i" | "-Ur" => {
             if !state.common.lld && (state.common.shared || state.elf_layout.pie) {
-                bail!("-r and -shared/-pie may not be used together");
+                return Err(literal("-r and -shared/-pie may not be used together"));
             }
             state.elf_link.relocatable_constructors |= arg == "-Ur";
             state.common.relocatable = true;
@@ -249,7 +252,7 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
         "--push-state" => state.input.push_state(),
         "--pop-state" => {
             if !state.input.pop_state() {
-                bail!("--pop-state has no matching --push-state");
+                return Err(literal("--pop-state has no matching --push-state"));
             }
         }
         s if s == "--fix-cortex-a53-843419" || s.starts_with("--fix-cortex-a53-843419=") => {
@@ -293,7 +296,7 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
                 "none" => Vfp11Fix::None,
                 "scalar" => Vfp11Fix::Scalar,
                 "vector" => Vfp11Fix::Vector,
-                other => bail!("unrecognized VFP11 fix type '{other}'"),
+                other => return Err(msg(format!("unrecognized VFP11 fix type '{other}'"))),
             };
         }
         s if s == "--fix-stm32l4xx-629360" || s.starts_with("--fix-stm32l4xx-629360=") => {
@@ -326,7 +329,7 @@ fn pack_dyn_relocs(link: &mut ElfLinkState, mode: &str) -> Result<()> {
     link.z.pack_relative_relocs = match mode {
         "relr" | "android+relr" => true,
         "none" | "android" => false,
-        other => bail!("unsupported --pack-dyn-relocs mode: {other}"),
+        other => return Err(msg(format!("unsupported --pack-dyn-relocs mode: {other}"))),
     };
     Ok(())
 }
@@ -339,7 +342,7 @@ fn opt_level(level: &str, lld: bool) -> Result<u8> {
     };
     number
         .map(|level| level.min(3) as u8)
-        .ok_or_else(|| anyhow::anyhow!("-O: expected a number, got {level:?}"))
+        .ok_or_else(|| msg(format!("-O: expected a number, got {level:?}")))
 }
 fn emulation(state: &mut State<'_, '_>, emulation: &str) -> Result<()> {
     match check_emulation(emulation) {
@@ -401,7 +404,7 @@ fn z_option(
                 "zicfilp=never" | "zicfilp=implicit" | "zicfilp=unlabeled" | "zicfilp=func-sig"
             )
         {
-            bail!("unknown -z {value} value");
+            return Err(msg(format!("unknown -z {value} value")));
         }
         return Ok(());
     }

@@ -315,13 +315,16 @@ pub fn drop_empty_sections(
     let fed_cell = std::cell::OnceCell::new();
     let fed_fn = std::cell::Cell::new(Some(fed));
     let fed = || fed_cell.get_or_init(|| fed_fn.take().expect("computed once")());
+    let empty_retention = bald_script_empty_policy::Retention::default();
     let replacing = script.filter(|sc| sc.insert().is_none());
     let kept = |s: OutputSectionId| {
         let o = &outsecs[s];
         let inputs = || fed().0.get(s.index()).copied().unwrap_or(false);
         // LLD retains zero-size input sections, including their symbol identity.
         if keep_inputs
-            && (o.inputs.any()
+            && (o.script_index().is_some_and(|command| {
+                script.is_some_and(|script| empty_retention.keeps(script, command))
+            }) || o.inputs.any()
                 || o.inputs.boundary()
                 || script.is_some_and(|sc| {
                     bald_layout_script_types::output_description(sc, o)

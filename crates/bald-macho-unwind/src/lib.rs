@@ -7,6 +7,9 @@
 //! and LSDAs are carried through so exception frames resolve their handlers.
 
 use anyhow::{Context, Result, bail};
+use bald_error::implementation::{
+    integer_context as int_context, integer_context_message as int_context_message,
+};
 use bald_macho_types::UNWIND_SECOND_LEVEL_REGULAR;
 
 /// One resolved compact-unwind record, addresses image-relative.
@@ -94,11 +97,13 @@ pub fn encode(entries: &[UnwindEntry], personalities: &[u32], end_off: u32) -> R
         w32(&mut out, first_func);
         w32(
             &mut out,
-            u32::try_from(page_cursor).context("Mach-O unwind page offset exceeds u32")?,
+            u32::try_from(page_cursor)
+                .map_err(|e| int_context(e, "Mach-O unwind page offset exceeds u32"))?,
         );
         w32(
             &mut out,
-            u32::try_from(lsda_here).context("Mach-O unwind LSDA offset exceeds u32")?,
+            u32::try_from(lsda_here)
+                .map_err(|e| int_context(e, "Mach-O unwind LSDA offset exceeds u32"))?,
         );
         lsda_cursor += page.iter().filter(|e| e.lsda_off.is_some()).count();
         page_cursor = page_cursor
@@ -129,7 +134,9 @@ pub fn encode(entries: &[UnwindEntry], personalities: &[u32], end_off: u32) -> R
         out.extend_from_slice(&8u16.to_le_bytes());
         out.extend_from_slice(
             &u16::try_from(page.len())
-                .context("Mach-O regular unwind page has too many entries")?
+                .map_err(|error| {
+                    int_context(error, "Mach-O regular unwind page has too many entries")
+                })?
                 .to_le_bytes(),
         );
         for e in page.iter() {
@@ -205,7 +212,9 @@ impl UnwindLayout {
             })
             .context("Mach-O compact-unwind section size overflows usize")?;
         let to_u32 = |value, field| {
-            u32::try_from(value).with_context(|| format!("Mach-O {field} exceeds u32"))
+            u32::try_from(value).map_err(|conversion_error| {
+                int_context_message(conversion_error, format!("Mach-O {field} exceeds u32"))
+            })
         };
         to_u32(total, "unwind section size")?;
         Ok(Self {

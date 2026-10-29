@@ -1,7 +1,10 @@
 //! Plugin selection, compiler child setup and lifetime management for ELF LTO.
 #![cfg_attr(windows, allow(dead_code))]
+pub mod fat;
+pub mod generated;
 pub mod runtime;
-use anyhow::{Context, Result, bail};
+use anyhow::{Result, bail};
+use bald_error::implementation::{io_context as io_lit, io_context_message as io_msg};
 use bald_gcc_lto_discovery::{default_llvm_plugin, default_lto_wrapper, default_plugin};
 use bald_gcc_lto_route::{
     GccLtoWrapper, route_gcc_lto_options, route_gcc_lto_tunables, route_gcc_relocatable_options,
@@ -155,10 +158,13 @@ pub fn load_plugin<'link>(
         let Some(real_wrapper) = real_wrapper else {
             bail!("GCC LTO plugin {plugin_path} has no usable lto-wrapper");
         };
-        let wrapper = GccLtoWrapper::create(&real_wrapper).with_context(|| {
-            format!(
-                "cannot create child environment proxy for {}",
-                real_wrapper.display()
+        let wrapper = GccLtoWrapper::create(&real_wrapper).map_err(|error| {
+            io_msg(
+                error,
+                format!(
+                    "cannot create child environment proxy for {}",
+                    real_wrapper.display()
+                ),
             )
         })?;
         let proxy = bald_input_file_name::of_path(wrapper.plugin_path()).into_owned();
@@ -176,7 +182,7 @@ pub fn load_plugin<'link>(
                 .prefix("bald-lto-")
                 .suffix(".res")
                 .tempfile()
-                .context("cannot create GCC LTO resolution control file")?;
+                .map_err(|error| io_lit(error, "cannot create GCC LTO resolution control file"))?;
             options.push(format!(
                 "-fresolution={}",
                 bald_input_file_name::of_path(file.path())
@@ -318,7 +324,7 @@ pub fn finish_plugin(
         {
             wrapper
                 .set_collect_gcc_options(routed)
-                .context("cannot configure GCC relocatable LTO wrapper")?;
+                .map_err(|error| io_lit(error, "cannot configure GCC relocatable LTO wrapper"))?;
         }
         if final_executable && let Some(options) = wrapper.collect_gcc_options() {
             let cpus = std::thread::available_parallelism().map_or(1, usize::from);
@@ -327,7 +333,7 @@ pub fn finish_plugin(
                 options_routed = true;
                 wrapper
                     .set_collect_gcc_options(routed)
-                    .context("cannot configure GCC LTO child options")?;
+                    .map_err(|error| io_lit(error, "cannot configure GCC LTO child options"))?;
             }
         }
         if final_executable
@@ -336,7 +342,7 @@ pub fn finish_plugin(
         {
             wrapper
                 .set_glibc_tunables(tunables)
-                .context("cannot configure GCC LTO child allocator")?;
+                .map_err(|error| io_lit(error, "cannot configure GCC LTO child allocator"))?;
         }
         wrapper
             .configure_ltrans_route(
@@ -345,7 +351,7 @@ pub fn finish_plugin(
                 claimed_units,
                 claimed_bytes,
             )
-            .context("cannot configure GCC LTRANS child routing")?;
+            .map_err(|error| io_lit(error, "cannot configure GCC LTRANS child routing"))?;
     }
     plugin.finish(resolutions)
 }
@@ -411,11 +417,12 @@ pub fn load_plugins<'link>(
 
 /// Backend files must never acquire a directory inside the member parentheses.
 /// Original names remain on the units for provenance and archive exclusions.
-pub fn module_name(name: &str, archive_name_len: u32) -> std::borrow::Cow<'_, str> {
-    let public = bald_input_archive::lto_module_name(name, false);
-    if matches!(public, std::borrow::Cow::Owned(_)) {
-        return public;
-    }
+pub fn module_name(
+    name: &str,
+    archive_name_len: u32,
+    offset: Option<std::num::NonZeroU64>,
+    lld: bool,
+) -> std::borrow::Cow<'_, str> {
     let prefix = archive_name_len as usize;
     if prefix == 0 {
         return std::borrow::Cow::Borrowed(name);
@@ -427,6 +434,14 @@ pub fn module_name(name: &str, archive_name_len: u32) -> std::borrow::Cow<'_, st
     else {
         return std::borrow::Cow::Borrowed(name);
     };
+    if lld && let Some(offset) = offset {
+        return std::borrow::Cow::Owned(bald_input_archive::lto::format(
+            &name[..prefix],
+            member,
+            offset.get(),
+            bald_input_archive::lto::Port::Elf,
+        ));
+    }
     let basename = member.rsplit(['/', '\\']).next().unwrap_or(member);
     if basename == member {
         return std::borrow::Cow::Borrowed(name);

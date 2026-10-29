@@ -60,6 +60,26 @@ pub fn boundary_context_message(source: crate::Error, message: String) -> Error 
     Err::<(), _>(source).context(message).unwrap_err()
 }
 
+/// Preserve an I/O failure's typed source and literal operation context.
+#[cold]
+#[inline(never)]
+pub fn io_context(source: std::io::Error, message: &'static str) -> Error {
+    Err::<(), _>(source).context(message).unwrap_err()
+}
+
+/// Preserve an anyhow failure's existing chain and literal context.
+#[cold]
+#[inline(never)]
+pub fn anyhow_context(source: Error, message: &'static str) -> Error {
+    source.context(message)
+}
+
+/// Preserve an anyhow failure's existing chain and owned formatted context.
+#[cold]
+#[inline(never)]
+pub fn anyhow_context_message(source: Error, message: String) -> Error {
+    source.context(message)
+}
 /// Preserve a bare fallible integer conversion's typed error and source chain.
 #[cold]
 #[inline(never)]

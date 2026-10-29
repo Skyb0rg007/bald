@@ -1,3 +1,4 @@
+mod order;
 pub mod settings;
 mod weak;
 
@@ -26,6 +27,13 @@ pub fn run_lto<'link>(
     Session::require_support()?;
     let settings = settings::settings(request.options)?;
     let index_only = settings.adapter.index_only;
+    let mut eager = index_only.then(|| {
+        state
+            .bitcode
+            .iter()
+            .map(|input| input.bytes().as_ptr() as usize)
+            .collect::<FxHashSet<_>>()
+    });
     let mut unsupported_apple = None;
     let library = match request.options.lto_library.clone() {
         Some(library) => Some(library),
@@ -97,7 +105,15 @@ pub fn run_lto<'link>(
                 }
             }
         }
+        let before_autolink = state.bitcode.len();
         if autolink(state)? {
+            if let Some(eager) = &mut eager {
+                eager.extend(
+                    state.bitcode[before_autolink..]
+                        .iter()
+                        .map(|input| input.bytes().as_ptr() as usize),
+                );
+            }
             continue;
         }
         let native_count = state.objects.len();
@@ -143,7 +159,10 @@ pub fn run_lto<'link>(
             backend: &backend,
             tuning: tuning.as_ref(),
         };
-        let bitcode: Vec<_> = state.bitcode.iter().collect();
+        let bitcode = match &eager {
+            Some(eager) => order::indices(state, &lto, eager, roots, request.options.objc_load)?,
+            None => state.bitcode.iter().collect(),
+        };
         let mut compilation = lto
             .native_link(&bitcode, options)
             .with_adapter_options(settings.adapter.clone());
@@ -332,44 +351,68 @@ fn select_bitcode_archive_members(
         .iter()
         .map(|(_, module)| intern_lto_module_symbols(&mut names, lto, module))
         .collect::<Result<_>>()?;
-    let mut selected = vec![false; state.bitcode_members.len()];
-    if let Some(cache) = objc {
-        for (index, (symbols, (_, input))) in symbols.iter().zip(&state.bitcode_members).enumerate()
-        {
-            let bytes = input.bytes();
-            let key = (bytes.as_ptr() as usize, bytes.len());
-            let forced = if let Some(&forced) = cache.get(&key) {
-                forced
-            } else {
-                let class = symbols.defined.iter().any(|&name| {
-                    names[name].starts_with(b"_OBJC_CLASS_$_")
-                        || names[name].starts_with(b"_OBJC_METACLASS_$_")
-                });
+    let force_objc = objc.is_some();
+    let forced = if let Some(cache) = objc {
+        symbols
+            .iter()
+            .zip(&state.bitcode_members)
+            .map(|(symbols, (_, module))| {
+                let bytes = module.bytes();
+                let key = (bytes.as_ptr() as usize, bytes.len());
+                if let Some(&forced) = cache.get(&key) {
+                    return Ok(forced);
+                }
+                let class = symbols
+                    .defined
+                    .iter()
+                    .any(|&name| names[name].starts_with(b"_OBJC_CLASS_$_"));
                 let forced = class
                     || match lto.has_objc_category(bytes)? {
                         Some(category) => category,
                         None => bald_llvm_irsymtab::bitstream::has_objc_category(bytes)?,
                     };
                 cache.insert(key, forced);
-                forced
-            };
-            if forced {
-                selected[index] = true;
-                live.add_definitions(symbols.defined.iter().copied());
-                for &name in &symbols.undefined {
-                    live.reference(name);
-                }
-            }
+                Ok(forced)
+            })
+            .collect::<Result<Vec<_>>>()?
+    } else {
+        Vec::new()
+    };
+    let selected = if force_objc {
+        select_lto_members::<true, _>(&symbols, &forced, &mut live)
+    } else {
+        select_lto_members::<false, _>(&symbols, &forced, &mut live)
+    };
+    for ((name, input), selected) in std::mem::take(&mut state.bitcode_members)
+        .into_iter()
+        .zip(selected)
+    {
+        if selected {
+            state.bitcode.push(input);
+        } else {
+            state.bitcode_members.push((name, input));
         }
     }
+    Ok(())
+}
+
+// Select the rare force-load policy once, keeping ordinary LTO archive scans
+// free of per-member Objective-C flag or vector bounds checks.
+fn select_lto_members<const OBJC: bool, S: std::hash::BuildHasher + Default>(
+    symbols: &[LtoModuleSymbols],
+    forced: &[bool],
+    live: &mut bald_archive_providers::SymbolState<NameId, S>,
+) -> Vec<bool> {
+    let mut selected = vec![false; symbols.len()];
     loop {
         let mut progress = false;
         for (index, symbols) in symbols.iter().enumerate() {
             if selected[index]
-                || !symbols
-                    .defined
-                    .iter()
-                    .any(|name| live.references().contains(name) && !live.is_defined(name))
+                || !(OBJC && forced[index])
+                    && !symbols
+                        .defined
+                        .iter()
+                        .any(|name| live.references().contains(name) && !live.is_defined(name))
             {
                 continue;
             }
@@ -384,17 +427,7 @@ fn select_bitcode_archive_members(
             break;
         }
     }
-    for ((name, input), selected) in std::mem::take(&mut state.bitcode_members)
-        .into_iter()
-        .zip(selected)
-    {
-        if selected {
-            state.bitcode.push(input);
-        } else {
-            state.bitcode_members.push((name, input));
-        }
-    }
-    Ok(())
+    selected
 }
 
 struct LtoPreserveSet {

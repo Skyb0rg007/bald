@@ -6,6 +6,8 @@
 //! Parsers keep their own token handling; the policy itself lives here so
 //! that clauses with the same contract share one implementation.
 
+pub mod constraints;
+
 /// Which occurrence of a repeated scalar clause survives the reduction.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Keep {

@@ -13,6 +13,7 @@ pub struct NativeInput<'input> {
     linker_options: std::cell::OnceCell<Vec<u8>>,
     /// The input's path, which ThinLTO index files are named after.
     name: Option<String>,
+    identifier: Option<String>,
 }
 
 impl<'input> NativeInput<'input> {
@@ -22,6 +23,7 @@ impl<'input> NativeInput<'input> {
             metadata: std::cell::OnceCell::new(),
             linker_options: std::cell::OnceCell::new(),
             name: None,
+            identifier: None,
         }
     }
 
@@ -30,6 +32,12 @@ impl<'input> NativeInput<'input> {
             name: Some(name),
             ..Self::new(bytes)
         }
+    }
+
+    /// Keep compiler identity separate from the path shown in diagnostics.
+    pub fn with_identifier(mut self, identifier: Option<String>) -> Self {
+        self.identifier = identifier;
+        self
     }
 
     pub fn name(&self) -> Option<&str> {
@@ -94,7 +102,10 @@ impl<'session, 'input> NativeLink<'session, 'input> {
         Self {
             session,
             modules: inputs.iter().map(|input| input.bytes).collect(),
-            names: inputs.iter().map(|input| input.name.as_deref()).collect(),
+            names: inputs
+                .iter()
+                .map(|input| input.identifier.as_deref().or(input.name.as_deref()))
+                .collect(),
             options,
             adapter: adapter::Options::default(),
         }

@@ -6,6 +6,9 @@ use bald_elf_abi::Sym;
 use bald_elf_abi::{Verdaux, Verdef, Vernaux, Verneed};
 use bald_elf_hash::{GNU_HASH_SHIFT2, GnuHashShape, elf_hash, gnu_hash_cstr};
 use bald_elf_types::Arch;
+use bald_error::implementation::{
+    integer_context as int_context, integer_context_message as int_context_message,
+};
 use bald_input_types::DynamicSymbolId;
 use bald_layout_merge_types::{OutputSection, OutputSectionId};
 use bald_layout_types::{DynamicSymbolHash, VerDef, VerNeed};
@@ -23,13 +26,16 @@ pub struct HashLayout<'a> {
 }
 
 pub fn write_hash_tables(out: &mut [u8], layout: HashLayout<'_>, dynsyms: &[Sym]) -> Result<()> {
-    let word = usize::try_from(layout.arch.word_size()).context("ELF word size exceeds usize")?;
+    let word = usize::try_from(layout.arch.word_size())
+        .map_err(|e| int_context(e, "ELF word size exceeds usize"))?;
     // .hash: nbucket = nsym, standard SysV chains (covers aliases too — the
     // loader must find them to bind DSO-internal writes to the copies).
-    let nsym = u32::try_from(dynsyms.len()).context("ELF dynamic-symbol count exceeds u32")?;
+    let nsym = u32::try_from(dynsyms.len())
+        .map_err(|e| int_context(e, "ELF dynamic-symbol count exceeds u32"))?;
     let nbucket = nsym.max(1);
     let dynstr_name = |off: u32| -> Result<&[u8]> {
-        let off = usize::try_from(off).context("dynamic-string offset exceeds usize")?;
+        let off = usize::try_from(off)
+            .map_err(|e| int_context(e, "dynamic-string offset exceeds usize"))?;
         let rest = layout
             .dynstr
             .get(off..)
@@ -49,8 +55,8 @@ pub fn write_hash_tables(out: &mut [u8], layout: HashLayout<'_>, dynsyms: &[Sym]
         .hash_sec
         .filter(|&id| !layout.outsecs[id].is_nobits())
     {
-        let nbucket_usize =
-            usize::try_from(nbucket).context("ELF hash bucket count exceeds usize")?;
+        let nbucket_usize = usize::try_from(nbucket)
+            .map_err(|e| int_context(e, "ELF hash bucket count exceeds usize"))?;
         let required = 8usize
             .checked_add(
                 nbucket_usize
@@ -75,13 +81,14 @@ pub fn write_hash_tables(out: &mut [u8], layout: HashLayout<'_>, dynsyms: &[Sym]
             } else {
                 layout.dynsym_hashes[i - 1].elf
             };
-            let bucket =
-                usize::try_from(elf_h % nbucket).context("ELF hash bucket index exceeds usize")?;
+            let bucket = usize::try_from(elf_h % nbucket)
+                .map_err(|e| int_context(e, "ELF hash bucket index exceeds usize"))?;
             let b = buckets + bucket * 4;
             let mut bucket = bald_output_field::Field::<4>::at(out, b)
                 .context("ELF hash bucket is outside its validated table")?;
             let head = bucket.read_le();
-            let symbol = u32::try_from(i).context("ELF dynamic-symbol index exceeds u32")?;
+            let symbol = u32::try_from(i)
+                .map_err(|e| int_context(e, "ELF dynamic-symbol index exceeds u32"))?;
             bucket.write_le(symbol);
             write32(out, chains + i * 4, head);
         }
@@ -107,10 +114,11 @@ pub fn write_hash_tables(out: &mut [u8], layout: HashLayout<'_>, dynsyms: &[Sym]
         .filter(|&id| !layout.outsecs[id].is_nobits())
     {
         let symoffset = layout.gnu_hash_symoffset.get();
-        let symoffset_usize =
-            usize::try_from(symoffset).context("GNU hash dynamic-symbol offset exceeds usize")?;
+        let symoffset_usize = usize::try_from(symoffset)
+            .map_err(|e| int_context(e, "GNU hash dynamic-symbol offset exceeds usize"))?;
         let nexp = layout.gnu_hash_nexports;
-        let nexp_usize = usize::try_from(nexp).context("GNU hash export count exceeds usize")?;
+        let nexp_usize = usize::try_from(nexp)
+            .map_err(|e| int_context(e, "GNU hash export count exceeds usize"))?;
         let export_end = symoffset_usize
             .checked_add(nexp_usize)
             .context("GNU hash export range overflows usize")?;
@@ -120,12 +128,13 @@ pub fn write_hash_tables(out: &mut [u8], layout: HashLayout<'_>, dynsyms: &[Sym]
         if !layout.dynsym_hashes.is_empty() && nexp != 0 && symoffset == 0 {
             bail!("GNU hash exports cannot include the null dynamic symbol");
         }
-        let bits = u32::try_from(word * 8).context("ELF bloom width exceeds u32")?;
+        let bits =
+            u32::try_from(word * 8).map_err(|e| int_context(e, "ELF bloom width exceeds u32"))?;
         let shape = GnuHashShape::new(nexp, bits);
         let mask_words = shape.mask_words as usize;
         let nbucket = shape.nbucket as usize;
         let required = usize::try_from(shape.table_size(nexp, word as u64))
-            .context("GNU hash-table size overflows usize")?;
+            .map_err(|e| int_context(e, "GNU hash-table size overflows usize"))?;
         let g0 = section_start(out, layout.outsecs, gh_sec, required, ".gnu.hash")?;
         write32(out, g0, shape.nbucket);
         write32(out, g0 + 4, symoffset);
@@ -142,7 +151,7 @@ pub fn write_hash_tables(out: &mut [u8], layout: HashLayout<'_>, dynsyms: &[Sym]
         let hash_of = |k: usize| -> Result<u32> {
             if layout.dynsym_hashes.is_empty() {
                 let name = usize::try_from(dynsyms[symoffset_usize + k].st_name)
-                    .context("dynamic-string offset exceeds usize")?;
+                    .map_err(|e| int_context(e, "dynamic-string offset exceeds usize"))?;
                 Ok(gnu_hash_cstr(
                     layout
                         .dynstr
@@ -175,7 +184,7 @@ pub fn write_hash_tables(out: &mut [u8], layout: HashLayout<'_>, dynsyms: &[Sym]
                     out[chain_off + (k - 1) * 4] |= 1;
                 }
                 let symbol = u32::try_from(symoffset_usize + k)
-                    .context("ELF dynamic-symbol index exceeds u32")?;
+                    .map_err(|e| int_context(e, "ELF dynamic-symbol index exceeds u32"))?;
                 write32(out, bucket_off + 4 * bucket as usize, symbol);
             }
             previous_bucket = Some(bucket);
@@ -205,13 +214,21 @@ fn section_start(
     let section = outsecs
         .get(section.index())
         .with_context(|| format!("{name} output-section index is out of range"))?;
-    let declared = usize::try_from(section.size)
-        .with_context(|| format!("{name} section size exceeds usize"))?;
+    let declared = usize::try_from(section.size).map_err(|conversion_error| {
+        int_context_message(
+            conversion_error,
+            format!("{name} section size exceeds usize"),
+        )
+    })?;
     if required > declared {
         bail!("{name} reserved {declared} bytes, but emission needs {required}");
     }
-    let start = usize::try_from(section.offset)
-        .with_context(|| format!("{name} section offset exceeds usize"))?;
+    let start = usize::try_from(section.offset).map_err(|conversion_error| {
+        int_context_message(
+            conversion_error,
+            format!("{name} section offset exceeds usize"),
+        )
+    })?;
     let end = start
         .checked_add(required)
         .with_context(|| format!("{name} output range overflows usize"))?;
@@ -248,14 +265,16 @@ pub fn write_version_tables(out: &mut [u8], layout: VersionLayout<'_>) -> Result
     // .gnu.version_r: Verneed + Vernaux chains, one Verneed per DSO.
     if let Some(vr) = layout.gnu_version_r_sec {
         let required = layout.verneeds.iter().try_fold(0usize, |total, need| {
-            u16::try_from(need.auxes.len()).context("ELF version-need aux count exceeds u16")?;
+            u16::try_from(need.auxes.len())
+                .map_err(|e| int_context(e, "ELF version-need aux count exceeds u16"))?;
             let record = need
                 .auxes
                 .len()
                 .checked_mul(16)
                 .and_then(|size| size.checked_add(16))
                 .context("ELF version-need record size overflows usize")?;
-            u32::try_from(record).context("ELF version-need record size exceeds u32")?;
+            u32::try_from(record)
+                .map_err(|e| int_context(e, "ELF version-need record size exceeds u32"))?;
             total
                 .checked_add(record)
                 .context("ELF version-need table size overflows usize")
@@ -266,15 +285,17 @@ pub fn write_version_tables(out: &mut [u8], layout: VersionLayout<'_>) -> Result
             let last = vi + 1 == layout.verneeds.len();
             let vn_rec = Verneed {
                 vn_version: 1,
-                vn_cnt: u16::try_from(vn.auxes.len())
-                    .context("ELF version-need aux count exceeds u16")?,
+                vn_cnt: u16::try_from(vn.auxes.len()).map_err(|error| {
+                    int_context(error, "ELF version-need aux count exceeds u16")
+                })?,
                 vn_file: vn.soname_off.get(),
                 vn_aux: 16, // Vernaux immediately follows this Verneed
                 vn_next: if last {
                     0
                 } else {
-                    u32::try_from(16 + vn.auxes.len() * 16)
-                        .context("ELF version-need record size exceeds u32")?
+                    u32::try_from(16 + vn.auxes.len() * 16).map_err(|error| {
+                        int_context(error, "ELF version-need record size exceeds u32")
+                    })?
                 },
             };
             out[off..off + 16].copy_from_slice(bytemuck::bytes_of(&vn_rec));
@@ -306,8 +327,9 @@ pub fn write_version_tables(out: &mut [u8], layout: VersionLayout<'_>) -> Result
         let mut off = base;
         for (vi, ver) in layout.verdefs.iter().enumerate() {
             let last = vi + 1 == layout.verdefs.len();
-            let n_aux = u16::try_from(ver.parent_name_offsets.len() + 1)
-                .context("ELF version-definition auxiliary count exceeds u16")?;
+            let n_aux = u16::try_from(ver.parent_name_offsets.len() + 1).map_err(|error| {
+                int_context(error, "ELF version-definition auxiliary count exceeds u16")
+            })?;
             let rec_len = 20 + usize::from(n_aux) * 8;
             let vd_rec = Verdef {
                 vd_version: 1,
@@ -319,8 +341,9 @@ pub fn write_version_tables(out: &mut [u8], layout: VersionLayout<'_>) -> Result
                 vd_next: if last {
                     0
                 } else {
-                    u32::try_from(rec_len)
-                        .context("ELF version-definition record size exceeds u32")?
+                    u32::try_from(rec_len).map_err(|error| {
+                        int_context(error, "ELF version-definition record size exceeds u32")
+                    })?
                 },
             };
             out[off..off + 20].copy_from_slice(bytemuck::bytes_of(&vd_rec));

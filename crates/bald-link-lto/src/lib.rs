@@ -1,15 +1,18 @@
 //! Claim IR, settle plugin symbols and integrate generated native objects.
 #![cfg_attr(windows, allow(dead_code))]
-pub mod fat;
 pub mod summaries;
-use anyhow::{Context, Result};
+use anyhow::Result;
 use bald_dynamic::DsoRefKind;
+use bald_error::implementation::{io_context as io_lit, io_context_message as io_msg};
 use bald_input_load::InputContext;
 use bald_input_origin::archive_member_is_excluded;
 use bald_input_storage::LinkStorage;
 use bald_input_types::RawInput;
-use bald_link_lto_generated::GeneratedObjects;
 use bald_link_lto_generated::{LibraryOptions, integrate_generated};
+use bald_link_lto_plugin::generated::{
+    Metadata as GeneratedMetadata, Objects as GeneratedObjects,
+    version_definitions as version_definitions_of_claims,
+};
 use bald_link_lto_plugin::runtime::ArchiveSelection;
 use bald_link_lto_plugin::{
     BackendShape, PluginOptions, PluginSetup, Plugins, finish_plugin, load_plugins, module_name,
@@ -67,7 +70,7 @@ fn select_archive_ir<'link>(
     report: (
         bool,
         Option<&bald_args_diagnostics::Diagnostics>,
-        &mut Option<bald_lto_extraction_history::History<'link>>,
+        &mut Option<Box<bald_lto_extraction_history::History<'link>>>,
     ),
 ) -> Result<(Vec<RawInput<'link>>, Option<ArchiveSelection>)> {
     let (trace, trace_output) = tracing;
@@ -88,17 +91,22 @@ fn select_archive_ir<'link>(
             );
         }
         if report.0 {
-            *report.2 = Some(bald_lto_extraction_history::History::capture(
+            *report.2 = Some(Box::new(bald_lto_extraction_history::History::capture(
                 input_context.storage(),
                 &raw,
                 vec![true; raw.len()],
                 Vec::new(),
-            ));
+            )));
         }
         return Ok((raw, None));
     }
-    let Some(selected) =
-        bald_link_lto_plugin::runtime::select(input_context, &raw, roots, plugin_path, report.0)?
+    let Some(selected) = bald_link_lto_plugin::runtime::select(
+        input_context,
+        &raw,
+        roots,
+        plugin_path,
+        report.0 || roots.ld_lld && bald_lto_index::skipped::enabled(index_options),
+    )?
     else {
         return Ok((raw, None));
     };
@@ -113,7 +121,7 @@ fn select_archive_ir<'link>(
         if let Some(diagnostics) = report.1 {
             history.warn(&raw, diagnostics);
         }
-        *report.2 = Some(history);
+        *report.2 = Some(Box::new(history));
     }
     if !trace.is_empty() {
         let ir: Vec<_> = raw.iter().map(|u| matches!(u, RawInput::Lto(_))).collect();
@@ -132,7 +140,7 @@ fn select_archive_ir<'link>(
                 &raw,
                 &selection.load_at,
                 &selection.order,
-                selection.arrivals.as_deref(),
+                selection.load_order.as_deref(),
             )
         });
     let mut extracted = vec![0; raw.len()];
@@ -162,8 +170,15 @@ fn select_archive_ir<'link>(
         } else if bald_lto_index::skipped::enabled(index_options)
             && let RawInput::Lto(unit) = unit
         {
-            let name = module_name(unit.name, unit.archive_name_len);
-            bald_lto_index::skipped::emit(&name, index_options)?;
+            bald_lto_index::skipped::emit(
+                &module_name(
+                    unit.name,
+                    unit.archive_name_len,
+                    unit.archive_offset,
+                    roots.ld_lld,
+                ),
+                index_options,
+            )?;
         }
     }
     Ok((kept, Some(kept_selection)))
@@ -199,7 +214,7 @@ fn claim_inputs<'link: 'names, 'names>(
                 tempfile::Builder::new()
                     .prefix("bald-lto-in-")
                     .tempdir()
-                    .context("cannot create LTO temporary directory")?,
+                    .map_err(|error| io_lit(error, "cannot create LTO temporary directory"))?,
             );
         }
         let path = temporary_directory
@@ -207,8 +222,12 @@ fn claim_inputs<'link: 'names, 'names>(
             .expect("temporary directory was just created")
             .path()
             .join(format!("m{index}.o"));
-        std::fs::write(&path, data)
-            .with_context(|| format!("cannot write LTO temporary {}", path.display()))?;
+        std::fs::write(&path, data).map_err(|error| {
+            io_msg(
+                error,
+                format!("cannot write LTO temporary {}", path.display()),
+            )
+        })?;
         Ok(bald_input_file_name::of_path(&path).into_owned())
     };
     let raw_count = raw.len();
@@ -277,7 +296,12 @@ fn claim_inputs<'link: 'names, 'names>(
         };
         match unit {
             RawInput::Lto(unit) => {
-                let base_name = module_name(unit.name, unit.archive_name_len);
+                let base_name = module_name(
+                    unit.name,
+                    unit.archive_name_len,
+                    unit.archive_offset,
+                    symbol_options.extraction.ld_lld,
+                );
                 let seen = claim_names.entry(base_name.clone()).or_default();
                 *seen += 1;
                 let claim_name = if *seen == 1 {
@@ -389,7 +413,7 @@ fn dso_references<'a>(dso: &bald_dynamic::SharedObject<'a>) -> impl Iterator<Ite
         .map(|reference| reference.name)
 }
 pub struct RunOutput<'link> {
-    pub history: Option<bald_lto_extraction_history::History<'link>>,
+    pub history: Option<Box<bald_lto_extraction_history::History<'link>>>,
     pub raw_inputs: Vec<RawInput<'link>>,
     pub plugin: Option<Plugins<'link>>,
     pub excluded_symbols: ExcludedLtoSymbols,
@@ -400,7 +424,7 @@ impl<'link> RunOutput<'link> {
     fn unchanged(
         raw_inputs: Vec<RawInput<'link>>,
         trace: bald_elf_reports::symbol_trace::Deferred,
-        history: Option<bald_lto_extraction_history::History<'link>>,
+        history: Option<Box<bald_lto_extraction_history::History<'link>>>,
         version_definitions: Vec<&'link [u8]>,
     ) -> Self {
         Self {
@@ -410,7 +434,13 @@ impl<'link> RunOutput<'link> {
             plugin: None,
             excluded_symbols: ExcludedLtoSymbols::default(),
             lto_objects: GeneratedObjects {
-                version_definitions,
+                metadata: (!version_definitions.is_empty()).then(|| {
+                    Box::new(GeneratedMetadata {
+                        references: Vec::new(),
+                        undefined: Vec::new(),
+                        version_definitions,
+                    })
+                }),
                 ..Default::default()
             },
         }
@@ -470,6 +500,7 @@ pub fn run<'link: 'options, 'options>(
             &mut raw,
             &mut plugins,
             input_context.verbose(),
+            options.symbols.extraction.ld_lld,
         )?)
     } else {
         None
@@ -521,7 +552,7 @@ pub fn run<'link: 'options, 'options>(
     let report_names = options
         .plugin
         .lld
-        .then(|| bald_link_lto_generated::ReportNames::capture(&raw));
+        .then(|| bald_link_lto_generated::ReportNames::capture(&raw, options.plugin.lld));
     let archive_live = selection
         .as_ref()
         .map(|selection| selection.live.as_slice());
@@ -674,16 +705,18 @@ pub fn run<'link: 'options, 'options>(
             dynamic_list: options.symbols.dynamic_list,
         },
     )?;
+    if options.symbols.extraction.ld_lld && options.symbols.version_script.is_some() {
+        version_definitions.extend(version_definitions_of_claims(
+            storage,
+            &claimed,
+            &resolutions,
+        ));
+    }
     let prevailing = options
         .symbols
         .extraction
         .ld_lld
         .then(|| bald_lto_symbols::order::prevailing(&claimed, &resolutions));
-    version_definitions.extend(bald_link_lto_generated::version_definitions(
-        storage,
-        prevailing.as_ref(),
-        options.symbols.version_script.is_some(),
-    ));
     let generated_at = if options.symbols.extraction.ld_lld {
         kept.len()
     } else {
@@ -805,11 +838,13 @@ pub fn run<'link: 'options, 'options>(
         )),
         excluded_symbols,
         lto_objects: GeneratedObjects {
-            version_definitions,
             start: generated_at,
             count: generated_count + held,
-            references: lto_references.into_iter().map(text).collect(),
-            undefined: lto_undefined.into_iter().map(Into::into).collect(),
+            metadata: Some(Box::new(GeneratedMetadata {
+                references: lto_references.into_iter().map(text).collect(),
+                undefined: lto_undefined.into_iter().map(Into::into).collect(),
+                version_definitions,
+            })),
         },
     })
 }

@@ -1,6 +1,7 @@
 pub mod symbols;
 use anyhow::{Context, Result};
 use bald_codeview_types as types;
+use bald_error::implementation::integer_context as int_context;
 use bald_pdb_model::{
     Module, ModuleStream, begin_symbol_record, finish_symbol_record, push32, put16, put32,
 };
@@ -24,8 +25,10 @@ pub fn build_module_stream(
     bytes.reserve(capacity);
     let mut globals = Vec::new();
     symbols::append(&mut bytes, &mut globals, module, name_ids, type_map, ids)?;
-    let symbols_size = u32::try_from(bytes.len()).context("PDB module symbols are too large")?;
-    let c13_size = u32::try_from(module.c13.len()).context("PDB module lines are too large")?;
+    let symbols_size = u32::try_from(bytes.len())
+        .map_err(|e| int_context(e, "PDB module symbols are too large"))?;
+    let c13_size = u32::try_from(module.c13.len())
+        .map_err(|e| int_context(e, "PDB module lines are too large"))?;
     let extra = module
         .c13
         .len()

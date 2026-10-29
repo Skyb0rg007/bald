@@ -9,6 +9,7 @@ pub struct RelocationOptions<'a> {
     pub suppress_textrel: bool,
     pub report_errors: bool,
     pub lld: bool,
+    pub noinhibit_exec: bool,
     pub arm: ArmOptions,
     pub arm_cpu_arch: u64,
     pub x86_relax: bool,
@@ -53,6 +54,7 @@ impl<'a> RelocationOptions<'a> {
             x86_call_nop,
             x86_relax,
             lld,
+            noinhibit_exec,
             arm,
             arm_cpu_arch,
             unapplied: _,
@@ -65,6 +67,7 @@ impl<'a> RelocationOptions<'a> {
             suppress_textrel,
             report_errors: report_errors.is_some(),
             lld,
+            noinhibit_exec,
             arm,
             arm_cpu_arch,
             x86_relax,
@@ -81,6 +84,7 @@ impl<'a> RelocationOptions<'a> {
             suppress_textrel,
             report_errors,
             lld,
+            noinhibit_exec,
             arm,
             arm_cpu_arch,
             x86_relax,
@@ -110,6 +114,7 @@ impl<'a> RelocationOptions<'a> {
                 | u64::from(suffix) << 4
                 | u64::from(report_errors) << 5
                 | u64::from(suppress_textrel) << 6
+                | u64::from(noinhibit_exec) << 7
                 | u64::from(byte) << 8,
             u64::from(target1_rel)
                 | target2.map_or(0, |v| v as u64 + 1) << 1

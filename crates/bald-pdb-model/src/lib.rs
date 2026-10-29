@@ -1,4 +1,5 @@
-use anyhow::{Context, Result};
+use anyhow::Result;
+use bald_error::implementation::integer_context as int_context;
 pub mod injected;
 #[derive(Clone)]
 pub struct PublicSymbol<'a> {
@@ -193,8 +194,8 @@ pub fn finish_symbol_record(out: &mut Vec<u8>, start: usize) -> Result<()> {
     while !(out.len() - start).is_multiple_of(4) {
         out.push(0);
     }
-    let len =
-        u16::try_from(out.len() - start - 2).context("CodeView symbol record is too large")?;
+    let len = u16::try_from(out.len() - start - 2)
+        .map_err(|e| int_context(e, "CodeView symbol record is too large"))?;
     out[start..start + 2].copy_from_slice(&len.to_le_bytes());
     Ok(())
 }

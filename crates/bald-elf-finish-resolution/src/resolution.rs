@@ -1,15 +1,16 @@
 use anyhow::Result;
 use bald_args_elf::{SymbolPolicy, UndefAction, Unresolved};
 use bald_elf_common_policy::default_bounds;
-use bald_input_types::FileRef;
-use bald_resolve_run as resolve_run;
-use bald_resolve_types as resolve_types;
+use bald_elf_lto_diagnostics::check;
+use bald_input_types::{FileRef, GlobalId};
+use bald_layout_bin_types::{PreLayout, PreLayoutPrescan};
+use bald_resolve_types::{self as resolve_types, Resolution};
+use {bald_gc_pre::GcPre, bald_resolve_shards::ResolveMid};
 #[derive(Clone, Copy)]
 pub struct ResolveOptions<'a> {
     pub lto_undefined: &'a [bald_script_name::Name],
     pub shared: bool,
     pub pic: bool,
-    pub eh_frame_hdr: bool,
     pub relocatable: bool,
     pub allocate_common: bool,
     pub archive_visibility: Option<&'a bald_elf_common_policy::ArchiveVisibility<'a>>,
@@ -70,7 +71,6 @@ pub struct ResolutionRequest<'a, 'link> {
     pub force_undefined: &'a [bald_script_name::Name],
     pub file_indices: &'a [usize],
     pub dso_indices: &'a [usize],
-    pub native_arrivals: Option<&'a [u32]>,
     pub merge_pipeline: Option<&'a bald_layout_bin_merge_scan::MergePipeline<'link>>,
     pub bin_options: bald_layout_bin_core::BinOptions<'a>,
     pub phase1: bald_resolve_shards::Phase1<'link>,
@@ -80,29 +80,25 @@ pub struct ResolutionRequest<'a, 'link> {
 /// Prepared GC work, with disabled/ready states making phase order explicit.
 pub enum GcWork<'link> {
     Disabled,
-    Ready(bald_gc_pre::GcPre<'link>),
+    Ready(GcPre<'link>),
 }
 enum ResolveArm<'link> {
-    WithoutGc(bald_resolve_shards::ResolveMid<'link>),
-    GcAfterResolve(
-        bald_resolve_shards::ResolveMid<'link>,
-        bald_gc_pre::GcPre<'link>,
-    ),
+    WithoutGc(ResolveMid<'link>),
+    GcAfterResolve(ResolveMid<'link>, GcPre<'link>),
     GcOverlapped {
-        // Boxed: the other arms carry the much smaller pre-resolution state.
-        resolution: Box<resolve_types::Resolution<'link>>,
+        resolution: Box<Resolution<'link>>, // Other arms hold smaller pre-resolution state.
         early: bald_gc_mark::GcEarly<'link>,
     },
 }
 pub struct ResolutionOutput<'link> {
     pub discarded: Vec<Option<Vec<bool>>>,
-    pub resolution: resolve_types::Resolution<'link>,
+    pub resolution: Resolution<'link>,
     pub merge_roots: Option<Vec<bald_layout_merge_types::MergeRoot>>,
-    pub pre_core: Option<bald_layout_bin_types::PreLayout<'link>>,
+    pub pre_core: Option<PreLayout<'link>>,
 }
 pub fn run<'link>(
     input_context: &bald_input_load::InputContext<'link>,
-    diagnostics: &bald_args_diagnostics::Diagnostics,
+    diag: &bald_args_diagnostics::Diagnostics,
     request: ResolutionRequest<'_, 'link>,
 ) -> Result<ResolutionOutput<'link>> {
     let ResolutionRequest {
@@ -116,25 +112,28 @@ pub fn run<'link>(
         force_undefined,
         file_indices,
         dso_indices,
-        native_arrivals,
         merge_pipeline,
         bin_options,
         phase1,
         mut discarded,
         gc_work,
     } = request;
-    // Decide each whole ONLY_IF_RO/ONLY_IF_RW description before placement.
+    let late_constraints = gc.enabled
+        && resolve.symbols.ld_lld
+        && resolve
+            .script
+            .is_some_and(bald_elf_script_constraints::present);
     if let Some(sections) = resolve.script {
         if let Some(first) = files.first() {
             bald_layout_bin_names::bind_linker_file(sections, first.origin.source(first.name));
         }
-        if !gc.enabled || !resolve.symbols.ld_lld {
-            bald_layout_script_constraints::decide(
+        if !late_constraints {
+            bald_elf_script_constraints::decide(
                 sections,
                 files,
-                None,
                 resolve.synthetic,
                 resolve.relocatable,
+                None,
             );
         }
     }
@@ -152,7 +151,6 @@ pub fn run<'link>(
         .script
         .map(|sections| sections.symbols())
         .unwrap_or_default();
-    // `--section-order`'s `!SYMBOL`s are defined as script assignments are, valued by layout.
     script_symbols.extend(
         resolve
             .layout_control
@@ -174,75 +172,96 @@ pub fn run<'link>(
             script_reads.always.push(gc.entry);
         }
     }
-    let finish =
-        |mid: bald_resolve_shards::ResolveMid<'link>| -> Result<resolve_types::Resolution<'link>> {
-            let rejected = resolve
-                .script
-                .filter(|script| script.has_dropped())
-                .map(|script| bald_script_rejected::capture(script, &mid))
-                .unwrap_or_default();
-            let mut result = resolve_run::resolve_finish(
-                diagnostics,
-                mid,
-                resolve_run::ResolveInputs {
-                    storage: input_context.storage(),
-                    files,
-                    dsos,
-                    shared: resolve.shared,
-                    dynamic: resolve.synthetic.is_dynamic(),
-                    eh_frame_hdr: resolve.eh_frame_hdr,
-                    pic: resolve.pic,
-                    relocatable: resolve.relocatable,
-                    allocate_common: resolve.allocate_common,
-                    defsyms: resolve.defsyms,
-                    defsym_aliases: resolve.defsym_aliases,
-                    wrap: resolve.wrap,
-                    undefined: force_undefined,
-                    no_undefined: resolve.no_undefined,
-                    unresolved: resolve.unresolved,
-                    undef_action: resolve.undef_action,
-                    symbols: resolve.symbols,
-                    just_symbols: (&just_symbols, !resolve.lld_duplicates),
-                    script_layout: resolve.script,
-                    script_symbols: &script_symbols,
-                    script_reads: &script_reads,
-                    phys_start_stop: resolve.layout_control.physical_image_base.is_some(),
-                    version_script: gc.version_script,
-                    allow_multiple_definitions: resolve.allow_multiple_definitions,
-                    noinhibit_exec: resolve.noinhibit_exec,
-                    lld_duplicates: resolve.lld_duplicates,
-                    standard_symbols: resolve.script.is_none_or(|sc| sc.insert().is_some()),
-                },
+    let mut finish = |mid: ResolveMid<'link>| -> Result<Resolution<'link>> {
+        if resolve.synthetic.eh_frame_hdr() {
+            bald_elf_reserved_symbols::eh_frame_hdr(
+                &mid,
+                files,
+                resolve.script,
+                &mut script_symbols,
+                resolve.allow_multiple_definitions,
             )?;
-            default_bounds(resolve.script, &mut result, resolve.relocatable);
-            if !resolve.relocatable {
-                bald_resolve_dso_commons::finish(
-                    &mut result,
-                    dsos,
-                    files,
-                    (file_indices, dso_indices, native_arrivals),
-                    (resolve.symbols.ld_lld, resolve.shared, gc.needed),
-                    diagnostics,
-                )?;
-            }
-            if resolve.symbols.ld_lld && !resolve.wrap.is_empty() {
-                resolve_types::redirect_wrapped_definitions(files, &mut result, resolve.wrap);
-            }
+        }
+        let rejected = resolve
+            .script
+            .filter(|script| late_constraints || script.has_dropped())
+            .map(|script| {
+                if late_constraints {
+                    bald_script_rejected::capture_potential(script, &mid)
+                } else {
+                    bald_script_rejected::capture(script, &mid)
+                }
+            })
+            .unwrap_or_default();
+        let mut result = bald_resolve_run::resolve_finish(
+            diag,
+            mid,
+            bald_resolve_run::ResolveInputs {
+                storage: input_context.storage(),
+                files,
+                dsos,
+                shared: resolve.shared,
+                dynamic: resolve.synthetic.is_dynamic(),
+                pic: resolve.pic,
+                relocatable: resolve.relocatable,
+                allocate_common: resolve.allocate_common,
+                defsyms: resolve.defsyms,
+                defsym_aliases: resolve.defsym_aliases,
+                wrap: resolve.wrap,
+                undefined: force_undefined,
+                no_undefined: resolve.no_undefined,
+                unresolved: resolve.unresolved,
+                undef_action: resolve.undef_action,
+                symbols: resolve.symbols,
+                just_symbols: (&just_symbols, !resolve.lld_duplicates),
+                script_layout: resolve.script,
+                script_symbols: &script_symbols,
+                script_reads: &script_reads,
+                phys_start_stop: resolve.layout_control.physical_image_base.is_some(),
+                version_script: gc.version_script,
+                allow_multiple_definitions: resolve.allow_multiple_definitions,
+                noinhibit_exec: resolve.noinhibit_exec,
+                lld_duplicates: resolve.lld_duplicates,
+                standard_symbols: resolve.script.is_none_or(|sc| sc.insert().is_some()),
+            },
+        )?;
+        default_bounds(resolve.script, &mut result, resolve.relocatable);
+        if !resolve.relocatable {
+            bald_resolve_dso_commons::finish(
+                &mut result,
+                dsos,
+                files,
+                bald_resolve_dso_commons::CommonInputs {
+                    file_positions: file_indices,
+                    dso_positions: dso_indices,
+                    discarded: &discarded,
+                },
+                (resolve.symbols.ld_lld, resolve.shared, gc.needed),
+                diag,
+            )?;
+        }
+        if resolve.symbols.ld_lld && !resolve.wrap.is_empty() {
+            resolve_types::redirect_wrapped_definitions(files, &mut result, resolve.wrap);
+        }
+        if late_constraints {
+            bald_script_rejected::install_potential(rejected, &mut result);
+        } else {
             bald_script_rejected::install(rejected, &mut result);
-            if let Some(policy) = resolve
-                .archive_visibility
-                .filter(|_| !resolve.symbols.ld_lld || !resolve.relocatable)
-            {
-                bald_elf_common_policy::hide_excluded(
-                    files,
-                    &mut result,
-                    policy.libraries,
-                    policy.lto_symbols,
-                    resolve.symbols.ld_lld,
-                );
-            }
-            Ok(result)
-        };
+        }
+        if let Some(policy) = resolve
+            .archive_visibility
+            .filter(|_| !resolve.symbols.ld_lld || !resolve.relocatable)
+        {
+            bald_elf_common_policy::hide_excluded(
+                files,
+                &mut result,
+                policy.libraries,
+                policy.lto_symbols,
+                resolve.symbols.ld_lld,
+            );
+        }
+        Ok(result)
+    };
     let symbol_discarded = (!resolve.relocatable)
         .then(|| {
             bald_elf_section_edits::symbol_discard_masks(files, &discarded, resolve.symbols.ld_lld)
@@ -257,28 +276,30 @@ pub fn run<'link>(
                 symbol_discarded.as_deref().unwrap_or(&discarded),
                 phase1,
                 bald_resolve_shards::ResolvePolicy {
-                    duplicate_warnings: resolve.noinhibit_exec.then_some(diagnostics),
                     relocatable: resolve.relocatable,
                     allow_multiple_def: resolve.allow_multiple_definitions,
+                    duplicate_warnings: resolve.noinhibit_exec.then_some(diag),
                     lld_duplicates: resolve.lld_duplicates,
-                    demangle: diagnostics.demangles(),
+                    demangle: diag.demangles(),
                 },
             );
-            // Mark directly; retained-closure validation formerly cost 44 ms versus 6 ms uncached.
             match gc_work {
-                GcWork::Ready(gc_pre) if overlap_gc => {
+                GcWork::Ready(gc_pre)
+                    if overlap_gc
+                        && (resolve.symbols.ld_lld
+                            || dsos.is_empty()
+                            || !mid.shard_out.iter().any(|shard| shard.saw_common)) =>
+                {
                     let mut early = bald_gc_mark::gc_early(
                         input_context.storage(),
                         files,
                         &mid,
                         gc_pre,
                         gc.entry,
-                        (
-                            resolve.symbols.ld_lld,
-                            resolve
-                                .script
-                                .is_none_or(|script| script.insert().is_some()),
-                        ),
+                        resolve.symbols.ld_lld,
+                        resolve.script.is_some_and(|script| {
+                            script.insert().is_none() && !script.default_precedes
+                        }),
                     );
                     let (resolution, _) =
                         rayon::join(|| finish(mid), || bald_gc_mark::gc_drain(&mut early, files));
@@ -291,8 +312,8 @@ pub fn run<'link>(
                 GcWork::Disabled => Ok(ResolveArm::WithoutGc(mid)),
             }
         },
-        || -> anyhow::Result<Option<bald_layout_bin_types::PreLayout<'link>>> {
-            if !pre_layout.enabled {
+        || -> anyhow::Result<Option<PreLayout<'link>>> {
+            if !pre_layout.enabled || late_constraints {
                 return Ok(None);
             }
             let Some(pre) = bald_layout_bin_classify::classify_all(
@@ -336,16 +357,17 @@ pub fn run<'link>(
                         &pre,
                     )?,
                 };
-                Ok(Some(bald_layout_bin_types::PreLayout::Pre(Box::new(
-                    bald_layout_bin_types::PreLayoutPrescan { class: pre, merge },
-                ))))
+                Ok(Some(PreLayout::Pre(Box::new(PreLayoutPrescan {
+                    class: pre,
+                    merge,
+                }))))
             } else {
                 let merge =
                     merge_pipeline.map(|scans| bald_layout_bin_core::MergePreparation::Pipeline {
                         loaded_indices: file_indices,
                         scans,
                     });
-                Ok(Some(bald_layout_bin_types::PreLayout::Core(Box::new(
+                Ok(Some(PreLayout::Core(Box::new(
                     bald_layout_bin_core::bin_core(
                         input_context.storage(),
                         input_context.cache_recorder(),
@@ -438,18 +460,6 @@ pub fn run<'link>(
             (resolution, None)
         }
     };
-    if gc.enabled
-        && resolve.symbols.ld_lld
-        && let Some(sections) = resolve.script
-    {
-        bald_layout_script_constraints::decide(
-            sections,
-            files,
-            Some(&discarded),
-            resolve.synthetic,
-            resolve.relocatable,
-        );
-    }
     if gc.enabled {
         bald_gc_start_stop::unbracket_collected(
             files,
@@ -468,7 +478,7 @@ pub fn run<'link>(
         &discarded,
         resolve.symbols.ld_lld,
     );
-    if let Some(script) = resolve.script {
+    if !late_constraints && let Some(script) = resolve.script {
         bald_gc_start_stop::unbracket_script(
             files,
             &discarded,
@@ -478,6 +488,9 @@ pub fn run<'link>(
             resolve.no_undefined,
             resolve.unresolved,
         );
+    }
+    if late_constraints {
+        bald_script_rejected::prepare_common(&mut resolution);
     }
     if gc.enabled && resolution.has_common {
         bald_elf_common_policy::collect(
@@ -495,9 +508,33 @@ pub fn run<'link>(
             },
         )?;
     }
+    if late_constraints && let Some(script) = resolve.script {
+        bald_elf_script_constraints::decide(
+            script,
+            files,
+            resolve.synthetic,
+            resolve.relocatable,
+            Some((&discarded, &resolution)),
+        );
+        bald_script_rejected::retain_actual(script, &mut resolution);
+        bald_script_rejected::restore_late(
+            &mut resolution,
+            dsos,
+            resolve.shared && !resolve.relocatable,
+        );
+        bald_gc_start_stop::unbracket_script(
+            files,
+            &discarded,
+            &mut resolution,
+            script,
+            resolve.symbols.ld_lld && resolve.shared && !resolve.relocatable,
+            resolve.no_undefined,
+            resolve.unresolved,
+        );
+    }
     if resolve.allocate_common {
         bald_elf_section_edits::discard_common(
-            diagnostics,
+            diag,
             resolve.script,
             files,
             &discarded,
@@ -505,8 +542,8 @@ pub fn run<'link>(
         )?;
     }
     bald_elf_section_edits::check_script_discarded_references(
-        (diagnostics, resolve.symbols.ld_lld, resolve.relocatable),
-        resolve.undef_action == UndefAction::ReportOnly,
+        (diag, resolve.symbols.ld_lld, resolve.relocatable),
+        resolve.noinhibit_exec,
         resolve.shared && !resolve.no_undefined,
         (!resolve.relocatable || !resolve.symbols.ld_lld).then_some(resolve.script),
         files,
@@ -521,37 +558,29 @@ pub fn run<'link>(
         resolve.symbols.ld_lld,
         resolve.relocatable,
     )?;
-    bald_elf_lto_diagnostics::check(
-        diagnostics,
-        &resolution,
+    let policy = bald_elf_lto_diagnostics::Policy {
+        unresolved: resolve.unresolved,
+        action: resolve.undef_action,
+        shared: resolve.shared,
+        no_undefined: resolve.no_undefined,
+        ignored: resolve.ignore_unresolved,
+    };
+    check(diag, &resolution, files, resolve.lto_undefined, policy)?;
+    let diagnostic_inputs = bald_resolve_run::UndefinedDiagnosticInputs {
+        relocatable: resolve.relocatable,
+        script: resolve.script,
         files,
-        resolve.lto_undefined,
-        bald_elf_lto_diagnostics::Policy {
-            unresolved: resolve.unresolved,
-            action: resolve.undef_action,
-            shared: resolve.shared,
-            no_undefined: resolve.no_undefined,
-            ignored: resolve.ignore_unresolved,
-        },
-    )?;
-    resolve_run::diagnose_live_undefined(
-        diagnostics,
-        &mut resolution,
-        resolve_run::UndefinedDiagnosticInputs {
-            relocatable: resolve.relocatable,
-            script: resolve.script,
-            files,
-            discarded: &discarded,
-            unresolved: resolve.unresolved,
-            undef_action: resolve.undef_action,
-            ignore_unresolved: resolve.ignore_unresolved,
-            require_defined: resolve.require_defined,
-            shared: resolve.shared && !resolve.relocatable,
-            no_undefined: resolve.no_undefined,
-            ld_lld: resolve.symbols.ld_lld,
-            debug: pre_layout.strip_debug,
-        },
-    )?;
+        discarded: &discarded,
+        unresolved: resolve.unresolved,
+        undef_action: resolve.undef_action,
+        ignore_unresolved: resolve.ignore_unresolved,
+        require_defined: resolve.require_defined,
+        shared: resolve.shared && !resolve.relocatable,
+        no_undefined: resolve.no_undefined,
+        ld_lld: resolve.symbols.ld_lld,
+        debug: pre_layout.strip_debug,
+    };
+    bald_resolve_run::diagnose_live_undefined(diag, &mut resolution, diagnostic_inputs)?;
     if let Some(before) = before_gc {
         let file = gc
             .collected_sections_file
@@ -561,7 +590,7 @@ pub fn run<'link>(
             Some(file) => Box::new(std::io::BufWriter::new(file)),
             None => Box::new(std::io::stdout().lock()),
         };
-        report_collected_sections(files, &before, &discarded, &mut writer)?;
+        bald_gc_state::report::collected_sections(files, &before, &discarded, &mut writer)?;
         writer.flush()?;
     }
     if let Some(script) = resolve.script {
@@ -581,7 +610,7 @@ pub fn run<'link>(
         );
     }
     if resolve.warn_common {
-        bald_elf_common_policy::warnings::warn_common(diagnostics, files, &resolution);
+        bald_elf_common_policy::warnings::warn_common(diag, files, &resolution);
     }
     Ok(ResolutionOutput {
         discarded,
@@ -590,14 +619,13 @@ pub fn run<'link>(
         pre_core,
     })
 }
-
 fn gc_inputs<'a, 'link>(
     options: GcOptions<'a>,
     files: &'a [FileRef<'link>],
-    resolution: &'a resolve_types::Resolution<'link>,
+    resolution: &'a Resolution<'link>,
     discarded: &'a mut [Option<Vec<bool>>],
     undefined: &'a [bald_script_name::Name],
-    dynamic_globals: &'a [Option<bald_input_types::GlobalId>],
+    dynamic_globals: &'a [Option<GlobalId>],
 ) -> bald_gc_mark::GcInputs<'a, 'link> {
     bald_gc_mark::GcInputs {
         lld: options.lld,
@@ -614,29 +642,4 @@ fn gc_inputs<'a, 'link>(
         start_stop_gc: options.start_stop_gc,
         script: options.script,
     }
-}
-
-fn report_collected_sections(
-    files: &[FileRef<'_>],
-    before: &[Option<Vec<bool>>],
-    after: &[Option<Vec<bool>>],
-    writer: &mut dyn std::io::Write,
-) -> Result<()> {
-    for (file_index, object) in files.iter().enumerate() {
-        let Some(now) = &after[file_index] else {
-            continue;
-        };
-        let was = before[file_index].as_deref().unwrap_or(&[]);
-        for (shndx, section) in object.sections.iter().enumerate() {
-            if now.get(shndx) == Some(&true) && was.get(shndx) != Some(&true) {
-                writeln!(
-                    writer,
-                    "bald: removing unused section '{}' in file '{}'",
-                    String::from_utf8_lossy(object.section_name(section)),
-                    object.name
-                )?;
-            }
-        }
-    }
-    Ok(())
 }

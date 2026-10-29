@@ -165,6 +165,7 @@ pub fn assign_reusing(
             outsecs,
             &mut bin.placements,
             &PassInputs {
+                empty_retention: Default::default(),
                 reuse,
                 layout: ScriptLayoutInputs {
                     sections: sc,

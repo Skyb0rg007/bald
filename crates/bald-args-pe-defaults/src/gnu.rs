@@ -1,6 +1,7 @@
 //! Late and positional policies belonging to GNU-style PE command lines.
-use anyhow::{Result, bail};
+use anyhow::Result;
 use bald_args_state::ParseState;
+use bald_error::implementation::{literal, message};
 
 /// Take the PE spellings whose behavior differs from the format-neutral arm.
 pub fn option<'a>(
@@ -10,7 +11,7 @@ pub fn option<'a>(
 ) -> Result<bool> {
     if arg == "--dll" {
         if !state.common.lld && state.common.relocatable {
-            bail!("-r and --dll may not be used together");
+            return Err(literal("-r and --dll may not be used together"));
         }
         state.common.shared = true;
         state.pe.gnu_dll_only = !state.common.lld;
@@ -24,7 +25,7 @@ pub fn option<'a>(
             .strip_prefix("--entry=")
             .map(str::to_owned)
             .or_else(|| next().map(str::to_owned))
-            .ok_or_else(|| anyhow::anyhow!("{arg}: missing argument"))?;
+            .ok_or_else(|| message(format!("{arg}: missing argument")))?;
         state.pe.no_entry = entry.is_empty();
         state.common.entry = entry;
         state.common.entry_explicit = true;

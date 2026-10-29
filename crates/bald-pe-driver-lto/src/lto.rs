@@ -3,6 +3,7 @@
 use super::{Arc, Context, InputContext, ParsedCoff, Result, coff, mmap_input};
 use anyhow::{bail, ensure};
 use bald_coff_types::{IMAGE_SYM_CLASS_EXTERNAL, IMAGE_SYM_CLASS_WEAK_EXTERNAL};
+use bald_error::implementation::anyhow_context_message as context_error;
 use bald_llvm_lto::Session;
 use bald_llvm_lto::is_bitcode;
 use bald_llvm_lto_types::ModuleMetadata;
@@ -273,11 +274,13 @@ impl<'ctx, 'link> Lto<'ctx, 'link> {
             let session = self.session(bytes)?;
             let metadata = bitcode.metadata(session).map_err(|error| {
                 let version = session.runtime().version();
-                match bald_llvm_lto_adapter::discovery::too_new(version, bytes) {
-                    Some(why) => error.context(why),
-                    None => error,
-                }
-                .context(format!("{name}: reading LLVM bitcode"))
+                context_error(
+                    match bald_llvm_lto_adapter::discovery::too_new(version, bytes) {
+                        Some(why) => context_error(error, why),
+                        None => error,
+                    },
+                    format!("{name}: reading LLVM bitcode"),
+                )
             })?;
             let triple = std::str::from_utf8(&metadata.triple)?;
             ensure!(

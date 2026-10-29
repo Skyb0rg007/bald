@@ -1,6 +1,7 @@
 //! Script-declared program headers and their membership.
 mod padding;
 use bald_address_domains::Lma;
+use bald_error::implementation::integer_context as int_context;
 use bald_layout_script_phdr_expr as phdr_expr;
 
 use anyhow::Result;
@@ -269,6 +270,7 @@ fn implicit_phdrs(
 /// spans the sections assigned to it (`:name`, or the previous section's
 /// assignment), and `FILEHDR`/`PHDRS` pull it down over the ELF header and
 /// the table itself, which is how a PT_LOAD comes to start at file offset 0.
+/// LOAD alignment carries the natural requirement until final page policy is applied.
 pub fn declared_phdrs(inputs: &DeclaredPhdrInputs<'_>) -> Result<(Vec<Phdr>, Vec<String>)> {
     let warnings = RefCell::new(Vec::new());
     let &DeclaredPhdrInputs {
@@ -530,16 +532,13 @@ pub fn declared_phdrs(inputs: &DeclaredPhdrInputs<'_>) -> Result<(Vec<Phdr>, Vec
             p_filesz: file_end.saturating_sub(offset),
             p_memsz: if d.p_type == PT_LOAD {
                 u64::try_from(lma_end.saturating_sub(u128::from(load_base))).map_err(|error| {
-                    bald_error::implementation::integer_context(
-                        error,
-                        "PHDRS load segment size exceeds the address space",
-                    )
+                    int_context(error, "PHDRS load segment size exceeds the address space")
                 })?
             } else {
                 mem_end.saturating_sub(vaddr)
             },
             p_align: match d.p_type {
-                PT_LOAD => page.max(align),
+                PT_LOAD => align,
                 // lld aligns a segment to its widest member, the headers
                 // included: the table to the word, the ELF header to 1.
                 _ if lld && d.phdrs => align.max(arch.word_size()),

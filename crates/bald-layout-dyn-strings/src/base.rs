@@ -1,4 +1,5 @@
 use anyhow::{Context, Result};
+use bald_error::implementation::integer_context_message as int_context_message;
 use rustc_hash::FxHashMap;
 
 use bald_input_types::GlobalId;
@@ -17,7 +18,12 @@ pub fn validate_dynstr_growth(
         total.checked_add(length)?.checked_add(1)
     });
     let final_size = final_size.with_context(|| format!("{phase} string table overflows usize"))?;
-    u32::try_from(final_size).with_context(|| format!("{phase} string table exceeds 4 GiB"))?;
+    u32::try_from(final_size).map_err(|conversion_error| {
+        int_context_message(
+            conversion_error,
+            format!("{phase} string table exceeds 4 GiB"),
+        )
+    })?;
     Ok(())
 }
 

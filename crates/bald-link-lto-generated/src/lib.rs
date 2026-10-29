@@ -116,7 +116,7 @@ pub struct ReportNames {
     full: bool,
 }
 impl ReportNames {
-    pub fn capture(raw: &[RawInput<'_>]) -> Self {
+    pub fn capture(raw: &[RawInput<'_>], lld: bool) -> Self {
         let mut names = Self::default();
         for unit in raw {
             let RawInput::Lto(unit) = unit else {
@@ -126,7 +126,12 @@ impl ReportNames {
                 names.full = true;
                 continue;
             }
-            let module = bald_link_lto_plugin::module_name(unit.name, unit.archive_name_len);
+            let module = bald_link_lto_plugin::module_name(
+                unit.name,
+                unit.archive_name_len,
+                unit.archive_offset,
+                lld,
+            );
             let module = module
                 .rsplit(['/', '\\'])
                 .next()
@@ -177,16 +182,6 @@ impl ReportNames {
             format!("{}.lto.{index}.o", output.display())
         }
     }
-}
-
-#[derive(Default)]
-pub struct GeneratedObjects<'link> {
-    /// Known lazy and prevailing IR names remain valid after LTO.
-    pub version_definitions: Vec<&'link [u8]>,
-    pub start: usize,
-    pub count: usize,
-    pub references: Vec<String>,
-    pub undefined: Vec<bald_script_name::Name>,
 }
 
 /// Version validation observes prevailing IR even after its code disappears.

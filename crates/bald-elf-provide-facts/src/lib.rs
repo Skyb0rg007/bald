@@ -1,4 +1,5 @@
 //! Cold activation of GNU positional PROVIDEs by earlier selected inputs.
+pub mod defined;
 use bald_args_elf::LinkArgs;
 use bald_elf_driver_state::PreparedLink;
 use bald_input_script::provide::bound;
