@@ -75,9 +75,24 @@ impl Pattern {
             false,
         )?)))
     }
-    /// GNU section selectors use FNM_NOESCAPE, while symbol/version globs
-    /// retain their escape syntax. Normalize only selectors containing '\\'.
+    /// GNU section selectors use FNM_NOESCAPE; LLVM selectors unescape even
+    /// literal patterns, unlike version/symbol names.
     pub fn parse_section_bytes(bytes: &[u8], lld: bool) -> Result<Self, &'static str> {
+        if lld && bytes.contains(&b'\\') && !bald_llvm_glob::has_wildcards(bytes) {
+            let mut literal = Vec::with_capacity(bytes.len());
+            let mut at = 0;
+            while at < bytes.len() {
+                if bytes[at] == b'\\' {
+                    at += 1;
+                    if at == bytes.len() {
+                        return Err("invalid glob pattern: trailing backslash");
+                    }
+                }
+                literal.push(bytes[at]);
+                at += 1;
+            }
+            return Ok(Self::exact_bytes(&literal));
+        }
         if lld || !bytes.contains(&b'\\') {
             return Self::parse_bytes(bytes, lld);
         }
