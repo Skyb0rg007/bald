@@ -282,6 +282,7 @@ version = "1.0.0"
 dependencies = [
  "anyhow",
  "bald-args-diagnostics",
+ "bald-error",
  "bald-script-expr",
  "bald-script-parse-expr",
  "bald-script-parse-state",
@@ -538,6 +539,7 @@ dependencies = [
  "bald-args-spelling",
  "bald-args-state",
  "bald-chroot",
+ "bald-error",
  "bald-pe-definition",
 ]
 
@@ -9914,6 +9916,7 @@ name = "bald-output-rel-policy"
 version = "1.0.0"
 dependencies = [
  "anyhow",
+ "bald-error",
  "bald-input-types",
  "bald-layout-bin-types",
  "bald-layout-placement",
@@ -13033,6 +13036,7 @@ dependencies = [
  "bald-eh-frame-live",
  "bald-elf-types",
  "bald-elf-x86-64",
+ "bald-error",
  "bald-layout-placement",
  "bald-reloc-records",
  "bald-reloc-scan-loop",

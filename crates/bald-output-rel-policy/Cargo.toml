@@ -9,6 +9,7 @@ edition.workspace = true
 rust-version.workspace = true
 
 [dependencies]
+bald-error = { path = "../bald-error" }
 anyhow.workspace = true
 bald-input-types = { path = "../bald-input-types" }
 bald-layout-bin-types = { path = "../bald-layout-bin-types" }

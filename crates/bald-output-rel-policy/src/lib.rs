@@ -1,6 +1,7 @@
 //! Cold validation and explicit symbol retention for relocatable ELF output.
 #![forbid(clippy::pub_use)]
-use anyhow::{Result, bail};
+use anyhow::Result;
+use bald_error::implementation::message;
 use bald_input_types::{FileRef, InputSectionId};
 use bald_layout_bin_types::Bin;
 use bald_layout_placement::{DROPPED, Deletions};
@@ -10,20 +11,20 @@ pub fn validate(files: &[FileRef<'_>], bin: &Bin<'_>, deletions: &Deletions) -> 
     let placements = &bin.placements;
     let outsecs = &bin.outsecs.secs;
     if placements.len() != files.len() {
-        bail!(
+        return Err(message(format!(
             "relocatable plan has {} input files but {} placement tables",
             files.len(),
             placements.len()
-        );
+        )));
     }
     for (file_index, (object, object_placements)) in files.iter().zip(placements).enumerate() {
         if object_placements.len() != object.sections.len() {
-            bail!(
+            return Err(message(format!(
                 "{}: relocatable plan has {} sections but {} placements",
                 object.name,
                 object.sections.len(),
                 object_placements.len()
-            );
+            )));
         }
         for (section_index, placement) in object_placements.iter().enumerate() {
             if placement.out_sec == DROPPED {
@@ -31,10 +32,10 @@ pub fn validate(files: &[FileRef<'_>], bin: &Bin<'_>, deletions: &Deletions) -> 
             }
             let output_index = placement.out_sec.output_index();
             let Some(output_section) = outsecs.get(output_index) else {
-                bail!(
+                return Err(message(format!(
                     "{}: section {section_index} in input {file_index} references missing output section {output_index}",
                     object.name,
-                );
+                )));
             };
             // A compressed input's placement holds its decompressed bytes.
             let placement_end = add_u64(
@@ -47,12 +48,12 @@ pub fn validate(files: &[FileRef<'_>], bin: &Bin<'_>, deletions: &Deletions) -> 
                 "input-section placement",
             )?;
             if placement_end > output_section.size {
-                bail!(
+                return Err(message(format!(
                     "{}: section {section_index} ends at {placement_end:#x}, past output section {} size {:#x}",
                     object.name,
                     String::from_utf8_lossy(&output_section.name),
                     output_section.size
-                );
+                )));
             }
         }
     }

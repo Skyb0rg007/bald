@@ -98,7 +98,7 @@ impl<'a, 'link> EhLayout<'a, 'link> {
         let si = rela.sym() as usize;
         let value = self.values[frag.section.file().index()][si]
             .get(self.symbol_flags[frag.section.file().index()][si])
-            .context("undefined symbol in .eh_frame PC16 relocation")?;
+            .ok_or_else(|| missing("undefined symbol in .eh_frame PC16 relocation"))?;
         let (symbol, addend) =
             self.section_target(obj, frag.section.file(), si, value, rela.r_addend)?;
         Ok(Some(symbol.wrapping_add_signed(addend)))

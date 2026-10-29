@@ -1,10 +1,11 @@
 //! GNU x86-64 unwind demands, including GOT references to local symbols.
-use anyhow::{Result, bail};
+use anyhow::Result;
 use bald_elf_types::{
     R_X86_64_16, R_X86_64_32, R_X86_64_32S, R_X86_64_64, R_X86_64_GOTPCREL, R_X86_64_PC16,
     R_X86_64_PC32, R_X86_64_PC64, R_X86_64_PLT32,
 };
 use bald_elf_x86_64::rtype_name;
+use bald_error::implementation::message;
 use bald_reloc_scan_loop::demands::Demands;
 use bald_reloc_scan_loop::{EhField, FileCx, Site, eh_frame_relocation};
 
@@ -69,11 +70,11 @@ pub fn scan(
                     continue;
                 }
                 if rela.sym() as usize >= cx.obj.symbols.len() {
-                    bail!(
+                    return Err(message(format!(
                         "{}: .eh_frame relocation references bad symbol index {}",
                         cx.obj.name,
                         rela.sym()
-                    );
+                    )));
                 }
                 out.got_address(&Site {
                     cx,
