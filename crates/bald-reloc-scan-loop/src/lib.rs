@@ -341,7 +341,9 @@ impl Site<'_> {
                 self.si(),
             ));
         }
-        if self.shared() && flags & GF_INTERPOSABLE != 0 {
+        if self.shared()
+            && flags & (GF_INTERPOSABLE | bald_reloc_scan::GF_RELAXABLE) == GF_INTERPOSABLE
+        {
             return Err(preemptible_error(
                 name,
                 self.cx.obj,

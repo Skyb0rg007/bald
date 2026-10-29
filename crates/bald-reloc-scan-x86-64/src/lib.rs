@@ -301,6 +301,7 @@ impl RelocScan for X86<'_> {
                     out.import(global, ImportKind::AbsRef);
                     out.import(global, ImportKind::Direct);
                 }
+                RK_PLTCALL if s.flags() & bald_reloc_scan::GF_RELAXABLE != 0 => {}
                 RK_PLTCALL => out.import(global, ImportKind::PltCall),
                 // A position-dependent executable's weak reference nothing
                 // defines has size 0 at link time, as in GNU ld and lld (the
@@ -481,7 +482,10 @@ fn record_interposable_import(
         R_X86_64_TLSLD | R_X86_64_TPOFF32 | R_X86_64_TPOFF64 | R_X86_64_DTPOFF32
         | R_X86_64_DTPOFF64 => return Err(unsupported_imported_tls(s.cx.obj, s.rela)),
         R_X86_64_NONE | R_X86_64_TLSDESC_CALL => {}
-        R_X86_64_PLT32 | R_X86_64_PLTOFF64 => out.import(global, ImportKind::PltCall),
+        R_X86_64_PLT32 | R_X86_64_PLTOFF64 if s.flags & bald_reloc_scan::GF_RELAXABLE == 0 => {
+            out.import(global, ImportKind::PltCall)
+        }
+        R_X86_64_PLT32 | R_X86_64_PLTOFF64 => {}
         R_X86_64_64 if s.shared() || section.writable => out.import(global, ImportKind::AbsRef),
         R_X86_64_64 if s.flags & GF_DYNAMIC != 0 && nocopy_object_word(s.cx.common, global) => {
             nocopy_word(out, global);

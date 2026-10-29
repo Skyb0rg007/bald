@@ -1,6 +1,6 @@
 //! Symbolic binding shared by relocation scanning and identical-code folding.
 use bald_args_elf::Bsymbolic;
-use bald_elf_types::{STB_GNU_UNIQUE, STB_WEAK, STT_GNU_IFUNC, STT_OBJECT, STT_TLS};
+use bald_elf_types::{STB_GNU_UNIQUE, STB_WEAK, STT_FUNC, STT_GNU_IFUNC, STT_OBJECT, STT_TLS};
 use bald_input_origin::archive_member_is_excluded;
 use bald_input_types::{FileRef, GlobalId};
 use bald_resolve_types::{Definition, Resolution};
@@ -106,10 +106,9 @@ impl<'a> BindingPolicy<'a> {
         let global = &resolution.globals[id.index()];
         // Protection applies to every definition, including COMMON whose
         // storage has not yet been assigned to an input section.
-        if global.visibility() == 3
-            || !self.lld
-                && matches!(global.def, Definition::LinkerDefined)
-                && resolution.start_stop_defined.contains(&id)
+        if !self.lld
+            && matches!(global.def, Definition::LinkerDefined)
+            && resolution.start_stop_defined.contains(&id)
         {
             return false;
         }
@@ -133,6 +132,19 @@ impl<'a> BindingPolicy<'a> {
                 .then(|| resolution.script_symbol(id).map(|symbol| symbol.sym_type))
                 .flatten()
         });
+        if !self.lld
+            && global.visibility() == 3
+            && sym_type == Some(STT_FUNC)
+            && self.bsymbolic == Bsymbolic::Off
+            && !self.dynamic_list_symbolic
+        {
+            return true;
+        }
+        // GNU calls protected functions locally, but their address words
+        // follow an executable's canonical PLT unless symbolic binding applies.
+        if global.visibility() == 3 && (self.lld || sym_type != Some(STT_FUNC)) {
+            return false;
+        }
         if self.lld && self.dynamic_list_symbolic {
             let is_data = sym_type.is_some_and(|kind| matches!(kind, STT_OBJECT | STT_TLS))
                 || matches!(

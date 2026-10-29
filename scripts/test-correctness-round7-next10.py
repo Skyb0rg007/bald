@@ -54,20 +54,22 @@ class Round7(Audit):
                     segment = next(p for p in e.segments if p[0] == 1 and p[3] <= runtime < p[3] + p[6])
                     self.assertEqual(segment[4] + runtime - segment[3], load)
 
-    def test_f1346_aarch64_prel_unsigned_half_is_lld_only(self):
+    def test_f1346_F1415_aarch64_prel_fields_are_signed_in_both_modes(self):
         for target, byteorder in [('aarch64-linux-gnu', 'little'), ('aarch64_be-linux-gnu', 'big')]:
             for directive, bits in [('.hword', 16), ('.word', 32)]:
                 obj = self.obj('prel', '.data\n.globl _start\n_start: ' + directive + ' far - .\n', target)
-                for value in [-(1 << (bits - 1)), (1 << (bits - 1)) - 1, 1 << (bits - 1), (1 << bits) - 1]:
+                bound = 1 << (bits - 1)
+                for value in [-bound - 1, -bound, -1, 0, bound - 1, bound, (1 << bits) - 1, 1 << bits]:
                     flags = ['--defsym=far=_start+' + str(value)]
-                    e = self.linked('ld.lld', [obj], flags)
-                    field = e.section_bytes(e.sections['.data'])[:bits // 8]
-                    self.assertEqual(int.from_bytes(field, byteorder), value % (1 << bits))
-                    result, _ = self.link('bald', [obj], flags)
-                    self.assertEqual(result.returncode == 0, value < (1 << (bits - 1)))
-                for value in [-(1 << (bits - 1)) - 1, 1 << bits]:
-                    result, _ = self.link('ld.lld', [obj], ['--defsym=far=_start+' + str(value)])
-                    self.assertNotEqual(result.returncode, 0)
+                    valid = -bound <= value < bound
+                    for flavor in ['bald', 'ld.lld']:
+                        for reference in ([False, True] if flavor == 'ld.lld' else [False]):
+                            result, image = self.link(flavor, [obj], flags, reference=reference)
+                            self.assertEqual(result.returncode == 0, valid, (value, flavor, reference, result.stderr))
+                            if valid:
+                                e = Elf(image)
+                                field = e.section_bytes(e.sections['.data'])[:bits // 8]
+                                self.assertEqual(int.from_bytes(field, byteorder), value % (1 << bits))
 
     def test_f1347_gnu_lists_preserve_tls_and_ifunc_interposition(self):
         (self.root / 'library.c').write_text('''__thread int tv=5;

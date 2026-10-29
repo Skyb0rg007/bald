@@ -422,6 +422,21 @@ pub fn build<'link>(inputs: EmitRelocInputs<'_, 'link>) -> Result<EmitRelocOutpu
                                     Some(deletions),
                                 ) as i64,
                             )
+                        } else if !lld
+                            && target
+                                .is_some_and(|tp| tp.out_sec == bald_layout_placement::EH_FRAME_SEC)
+                            && let Some(section) = eh.0
+                        {
+                            // Value assignment already translated the label,
+                            // including empty inputs and deduplicated records.
+                            // Retain the applied S+A arithmetic in the record.
+                            (
+                                section_sym[section.index()],
+                                values[fi][si]
+                                    .resolved_value()
+                                    .wrapping_sub(outsecs[section].addr)
+                                    as i64,
+                            )
                         } else if local.sym_type() == STT_SECTION {
                             if in_merge {
                                 // A section symbol's addend is the offset into

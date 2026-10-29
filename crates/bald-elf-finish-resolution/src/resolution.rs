@@ -611,6 +611,11 @@ pub fn run<'link>(
             resolve.symbols.ld_lld,
         );
     }
+    bald_elf_absolute_assignments::numeric_assignments(
+        resolve.defsyms,
+        &mut resolution,
+        resolve.symbols.ld_lld,
+    );
     if resolve.warn_common {
         bald_elf_common_policy::warnings::warn_common(diag, files, &resolution);
     }

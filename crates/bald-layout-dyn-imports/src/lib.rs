@@ -7,7 +7,7 @@ use anyhow::{Result, bail};
 use rayon::prelude::*;
 use rustc_hash::FxHashMap;
 
-use bald_elf_types::{Arch, STT_GNU_IFUNC, STT_NOTYPE, STT_OBJECT};
+use bald_elf_types::{Arch, STT_FUNC, STT_GNU_IFUNC, STT_NOTYPE, STT_OBJECT};
 use bald_input_types::{FileRef, GlobalId};
 use bald_layout_dyn_select::{EffectiveDynamic, RefFlags};
 use bald_layout_types::{CopyRelocation, GlobalSet, PltSlotId};
@@ -84,7 +84,8 @@ pub fn classify(
         .map(|&global_index| {
             let mut flags = import_flags[&global_index];
             if flags.0 & RefFlags::NOTEXT_DIRECT != 0
-                && protected_dso(dsos, resolution, effective, global_index).is_none()
+                && (!policy.lld && protected::gnu(policy.arch).copy_with_warning
+                    || protected_dso(dsos, resolution, effective, global_index).is_none())
             {
                 // `ImportKind::NotextDirect`: a copy or canonical PLT entry
                 // but for a protected symbol, whose word stays symbolic.
@@ -157,6 +158,14 @@ pub fn classify(
                 };
             if flags.tls() {
                 return Ok(Outcome::Skip);
+            }
+            if policy.shared
+                && !policy.lld
+                && !is_import
+                && global.visibility() == 3
+                && symbol_type == STT_FUNC
+            {
+                flags.0 &= !RefFlags::PLT_CALL;
             }
             if flags.0 & RefFlags::TEXT_WORD != 0
                 && !(!policy.lld && protected::gnu(policy.arch).copy_with_warning)

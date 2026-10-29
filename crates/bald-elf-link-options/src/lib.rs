@@ -477,6 +477,9 @@ pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
         branch_to_branch: args.elf.optimization.branch_to_branch,
         optimize_bb_jumps: args.elf.optimization.optimize_bb_jumps,
         errata: bald_aarch64_errata_types::Errata {
+            ppc_got: arch == Arch::Ppc32
+                && !args.elf.linking.ld_lld
+                && args.elf.output_kind == bald_args_elf::OutputKind::Executable,
             a53_843419: args.elf.optimization.fix_cortex_a53_843419,
             a53_843419_adr: args.elf.optimization.fix_cortex_a53_843419_adr,
             // Decided by layout, which knows the merged attributes.

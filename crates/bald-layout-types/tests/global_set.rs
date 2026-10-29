@@ -7,6 +7,11 @@ fn membership_and_iteration_match_a_sorted_set_across_representation_boundary() 
     for (members, globals) in [
         (0, 0),
         (1, 8),
+        (255, 512),
+        (256, 512),
+        (257, 512),
+        (512, 512),
+        (256, 65536),
         (4095, 65536),
         (4096, 4096),
         (4096, 65536),

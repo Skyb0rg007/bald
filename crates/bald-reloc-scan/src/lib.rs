@@ -514,7 +514,7 @@ pub fn gotpcrel_relaxable(
 ) -> bool {
     match global {
         Some(flags) => {
-            flags & GF_RELAXABLE != 0
+            flags & (GF_RELAXABLE | GF_INTERPOSABLE) == GF_RELAXABLE
                 && (!pic || flags & GF_BASE_REL != 0)
                 && !(pic && ifuncs && flags & GF_IFUNC != 0)
         }

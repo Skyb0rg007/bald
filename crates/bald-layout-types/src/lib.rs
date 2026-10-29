@@ -412,9 +412,8 @@ pub struct DynInfo {
 
 /// Membership set over resolution-global indices.
 ///
-/// Ordinary dynamic links retain sparse sets. Large shared libraries can carry hundreds of
-/// thousands of exports or preemptible definitions; a hash table for almost every global is slower
-/// and much larger than one dense membership byte. Dense clones share that immutable bitmap.
+/// Sparse sets suit few members; dense sets avoid hashing for many or densely packed globals.
+/// Dense clones share their immutable membership bitmap.
 #[derive(Clone)]
 pub enum GlobalSet {
     Sparse(FxHashSet<GlobalId>),
@@ -429,7 +428,11 @@ impl Default for GlobalSet {
 
 impl GlobalSet {
     pub fn from_indices(indices: Vec<GlobalId>, globals: usize) -> Self {
-        Self::from_slice(&indices, globals)
+        if indices.len() >= 256 && indices.len() >= globals / 2 {
+            Self::dense_from_slice(&indices, globals)
+        } else {
+            Self::from_slice(&indices, globals)
+        }
     }
 
     pub fn from_slice(indices: &[GlobalId], globals: usize) -> Self {

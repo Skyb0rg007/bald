@@ -207,6 +207,31 @@ pub fn apply_section<'link>(
             continue;
         }
         let a = rela.r_addend;
+        if !pic
+            && !layout.lld
+            && sym
+                .checked_sub(obj.first_global)
+                .and_then(|i| resolution.file_globals[file.index()].get(i))
+                .is_some_and(|g| {
+                    bald_reloc_scan_ppc32::protected::imported(layout.global_flags[g.index()])
+                })
+            && matches!(rtype, R_PPC_ADDR16_HA | R_PPC_ADDR16_LO)
+        {
+            let address = slot(sym, GotEntry::Addr)? as u64;
+            if rtype == R_PPC_ADDR16_HA {
+                write16_be(dst, off, ha(address));
+            } else if bald_reloc_scan_ppc32::protected::pair(
+                obj.section_bytes(shndx)?,
+                relas,
+                index,
+            ) {
+                patch(dst, off - 2, 0xfc00_0000, 32 << 26);
+                write16_be(dst, off, lo(address));
+            } else {
+                write16_be(dst, off, lo(a as u64));
+            }
+            continue;
+        }
         let s = if symbol_flags[sym] & bald_input_types::symbol_flags::DISCARDED != 0 {
             (bald_output_apply_routing::discarded::value(job, obj, layout, sym, rela.r_offset, a)?
                 as i64)

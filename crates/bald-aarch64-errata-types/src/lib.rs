@@ -23,6 +23,9 @@ pub struct Patch {
 /// The kind of a patch's stub.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
 pub enum PatchKind {
+    /// PPC32 protected-data GOT load; holds a global ID until final layout,
+    /// then the absolute GOT-slot address in the published patch.
+    PpcGot(u32),
     /// AArch64's moved instruction, or 32-bit ARM's Cortex-A8 stub.
     #[default]
     Moved,
@@ -59,6 +62,8 @@ pub enum Stm32l4xxFix {
 /// Which errata a link works around.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Errata {
+    /// Automatic GNU PPC32 protected-data address stubs.
+    pub ppc_got: bool,
     /// `--fix-cortex-a53-843419`.
     pub a53_843419: bool,
     /// Its `full` and `adr` forms: an ADR where one reaches, as GNU ld does.
@@ -78,7 +83,7 @@ pub struct Errata {
 
 impl Errata {
     pub const fn any(self) -> bool {
-        self.a53_843419 || self.a53_835769 || self.arm()
+        self.a53_843419 || self.a53_835769 || self.arm() || self.ppc_got
     }
 
     /// Whether any 32-bit ARM stub is asked for.

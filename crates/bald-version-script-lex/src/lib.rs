@@ -128,7 +128,10 @@ fn tokenize_inner<const IMPLICIT: bool>(b: &[u8], lld: bool) -> Result<Vec<Tok>,
                 }
                 i += 2;
             }
-            b'(' | b')' | b'<' | b'>' | b',' | b'=' | b'+' | b'&' | b'|' | b'%' | b'~' => {
+            b'=' | b'+' | b'~' if !lld => {
+                return Err("invalid punctuation in unquoted version-script word");
+            }
+            b'(' | b')' | b'<' | b'>' | b',' | b'&' | b'|' | b'%' => {
                 return Err("invalid punctuation in unquoted version-script word");
             }
             b'{' => {
@@ -183,6 +186,10 @@ fn tokenize_inner<const IMPLICIT: bool>(b: &[u8], lld: bool) -> Result<Vec<Tok>,
                 };
                 while i < b.len() {
                     if !special[b[i] as usize] {
+                        i += 1;
+                        continue;
+                    }
+                    if lld && matches!(b[i], b'=' | b'+' | b'~') {
                         i += 1;
                         continue;
                     }

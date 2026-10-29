@@ -83,7 +83,13 @@ pub fn plan_sections(
                     && let Some(target) = obj
                         .sym_real_section(symbol)
                         .and_then(|section| placements[fi].get(section.index()))
-                        .and_then(|target| target.out_sec.output_section())
+                        .and_then(|target| {
+                            target.out_sec.output_section().or_else(|| {
+                                (!lld && target.out_sec == bald_layout_placement::EH_FRAME_SEC)
+                                    .then_some(eh.0)
+                                    .flatten()
+                            })
+                        })
                 {
                     named[target.index()] = true;
                 }

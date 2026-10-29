@@ -11,6 +11,7 @@
 
 use bald_got_types::GotEntry;
 pub mod calls;
+pub mod protected;
 
 use anyhow::Result;
 use bald_elf_abi::Rela;
@@ -102,7 +103,11 @@ impl RelocScan for Ppc32 {
             // no dynamic relocation may write, an import's address is its
             // canonical PLT entry or its copy, as in GNU ld and mold.
             R_PPC_ADDR32 | R_PPC_UADDR32 => {
-                if self.pic || s.cx.common.notext_words {
+                if !self.pic && !s.cx.common.lld && protected::imported(s.flags()) {
+                    let global = s.dso().expect("protected dynamic data");
+                    out.loader_word(s, global);
+                    out.import(global, ImportKind::TextWord);
+                } else if self.pic || s.cx.common.notext_words {
                     out.absolute_word(s);
                 } else {
                     out.absolute_word_or_canonical(s);
@@ -118,7 +123,17 @@ impl RelocScan for Ppc32 {
             | R_PPC_ADDR14_BRTAKEN
             | R_PPC_ADDR14_BRNTAKEN
             | R_PPC_ADDR24 => {
-                if let Some(global) = s
+                if !self.pic
+                    && !s.cx.common.lld
+                    && protected::imported(s.flags())
+                    && matches!(rtype, R_PPC_ADDR16_HA | R_PPC_ADDR16_LO)
+                {
+                    anyhow::ensure!(
+                        obj.sections[s.shndx].sh_flags & bald_elf_types::SHF_EXECINSTR != 0,
+                        "unsupported protected PPC32 address sequence"
+                    );
+                    out.got_address(s);
+                } else if let Some(global) = s
                     .dso()
                     .filter(|&global| bald_reloc_scan::nocopy_object_word(s.cx.common, global))
                 {

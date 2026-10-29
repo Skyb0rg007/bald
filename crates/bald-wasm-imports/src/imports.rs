@@ -42,8 +42,7 @@ pub struct ImportsInputs<'ctx, 'a> {
 }
 pub struct Imports<'a> {
     pub active: Vec<bool>,
-    /// Shared memory's TLS synthetics that garbage collection dropped, as
-    /// wasm-ld's --print-gc-sections names them.
+    /// Collected TLS synthetics, named as in wasm-ld's --print-gc-sections.
     pub collected_tls: Vec<&'static str>,
     pub defs: Definitions<'a>,
     pub dynamic_got: BTreeMap<(usize, usize), u32>,
@@ -425,6 +424,7 @@ pub fn run<'ctx, 'a>(input: ImportsInputs<'ctx, 'a>) -> Result<Imports<'a>> {
                     "{name} requires --shared-memory"
                 );
                 let mutable = o.globals[s.index as usize].ty & 0x100 != 0;
+                let constant_base = !opts.pic() && matches!(name, "__memory_base" | "__table_base");
                 if opts.multithreaded() && (name.starts_with("__tls_") || name == "__init_tls_base")
                 {
                     ensure!(
@@ -442,7 +442,7 @@ pub fn run<'ctx, 'a>(input: ImportsInputs<'ctx, 'a>) -> Result<Imports<'a>> {
                 let id = *synthetic_global_ids
                     .entry(name.to_owned())
                     .or_insert_with(|| {
-                        synthetic_globals.push((name.to_owned(), mutable));
+                        synthetic_globals.push((name.to_owned(), mutable && !constant_base));
                         next
                     });
                 ensure!(
@@ -454,7 +454,7 @@ pub fn run<'ctx, 'a>(input: ImportsInputs<'ctx, 'a>) -> Result<Imports<'a>> {
                     "__init_stack_pointer must be immutable"
                 );
                 ensure!(
-                    synthetic_globals[id as usize].1 == mutable,
+                    constant_base || synthetic_globals[id as usize].1 == mutable,
                     "global type mismatch for {name}"
                 );
                 synthetic_refs.push((*r, id));

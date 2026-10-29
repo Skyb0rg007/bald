@@ -493,7 +493,8 @@ impl Aarch64<'_> {
     /// Whether the scan relaxes this GOT load (bald-aarch64-got-relax).
     fn relaxed(&self, s: &Site<'_>) -> Result<bool> {
         let direct = s.gidx().map(|_| {
-            s.flags() & (GF_RELAXABLE | GF_BASE_REL | GF_IFUNC) == GF_RELAXABLE | GF_BASE_REL
+            s.flags() & (GF_RELAXABLE | GF_BASE_REL | GF_IFUNC | GF_INTERPOSABLE)
+                == GF_RELAXABLE | GF_BASE_REL
         });
         let section = s.section_bytes()?;
         let symbol = &s.cx.obj.symbols[s.si()];

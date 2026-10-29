@@ -30,23 +30,30 @@ pub struct AssignmentKinds {
 impl AssignmentKinds {
     /// GNU's absolute symbol-table expressions may still denote moving GOT addresses.
     pub fn moving_absolute(&self, lld: bool) -> Vec<GlobalId> {
-        if lld || self.absolute == self.fixed {
-            return Vec::new();
+        // GNU GOT slots for linker assignments follow the image base even
+        // for numeric literals. Native SHN_ABS inputs are not in this list.
+        if lld {
+            Vec::new()
+        } else {
+            self.absolute.clone()
         }
-        // Both classifications are sorted. Advance the fixed cursor once,
-        // rather than searching it again for every assigned global.
-        let mut fixed = 0;
-        let mut moving = Vec::new();
-        for &id in &self.absolute {
-            while self.fixed.get(fixed).is_some_and(|&other| other < id) {
-                fixed += 1;
-            }
-            if self.fixed.get(fixed) != Some(&id) {
-                moving.push(id);
-            }
-        }
-        moving
     }
+}
+/// Numeric CLI definitions bypass the script evaluator but have the same
+/// GNU GOT provenance. Keep native assembler absolute definitions distinct.
+pub fn numeric_assignments(numbers: &[(String, u64)], resolution: &mut Resolution<'_>, lld: bool) {
+    if lld || numbers.is_empty() {
+        return;
+    }
+    for (name, value) in numbers {
+        if let Some(id) = resolution.lookup_idx(name.as_bytes())
+            && matches!(resolution.globals[id.index()].def, Definition::Absolute { value: actual, .. } if actual == *value)
+        {
+            resolution.absolute_assigned.push(id);
+        }
+    }
+    resolution.absolute_assigned.sort_unstable();
+    resolution.absolute_assigned.dedup();
 }
 pub fn absolute_assignments(
     script: &Sections,

@@ -92,10 +92,14 @@ impl VeneerLayout<'_> {
 
     /// Bytes `write` writes for an erratum patch's stub (see `veneer_len`).
     pub fn patch_len(&self, patch: &bald_aarch64_errata_types::Patch) -> u64 {
+        if matches!(patch.kind, PatchKind::PpcGot(_)) {
+            return 16;
+        }
         if !self.arch.is_arm() {
             return 8;
         }
         match patch.kind {
+            PatchKind::PpcGot(_) => 16,
             PatchKind::Moved | PatchKind::V4bx => bald_arm_a8::STUB_SIZE,
             PatchKind::Vfp11 => bald_arm_errata::vfp11::VENEER_SIZE,
             PatchKind::Stm32l4xx => bald_arm_errata::stm32l4xx::VENEER_SIZE,
@@ -538,6 +542,15 @@ fn write_veneers(out: &mut [u8], layout: VeneerLayout<'_>) -> anyhow::Result<()>
             offset_in(layout.outsecs, patch.section, patch.site),
             offset_in(layout.outsecs, patch.section, patch.stub),
         ) {
+            if let PatchKind::PpcGot(got) = patch.kind {
+                bald_reloc_scan_ppc32::protected::write_stub(
+                    out,
+                    (site, patch.site),
+                    (stub, patch.stub),
+                    got,
+                )?;
+                continue;
+            }
             // 32-bit ARM's stubs make the site's branch or load themselves.
             // A big-endian site is still BE32 here (see `bald_arm_a8`).
             if layout.arch.is_arm() {
@@ -547,6 +560,7 @@ fn write_veneers(out: &mut [u8], layout: VeneerLayout<'_>) -> anyhow::Result<()>
                     (stub, patch.stub),
                 );
                 let (written, what) = match patch.kind {
+                    PatchKind::PpcGot(_) => unreachable!("PPC patch already written"),
                     PatchKind::Vfp11 => (
                         bald_arm_errata::vfp11::write(out, site, stub, big),
                         "VFP11 erratum veneer",

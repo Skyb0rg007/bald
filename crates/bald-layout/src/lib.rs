@@ -256,7 +256,11 @@ fn compute_retry<'link>(
             .sum::<u64>()
             .saturating_mul(2)
             >= retry.aarch64_branch_range.unsigned_abs();
-    let errata = errata::selected(retry.arch, retry.errata, retry.cortex_a8);
+    let errata = errata::selected(
+        (retry.arch, plan.build_inputs.dsos, resolution),
+        retry.errata,
+        retry.cortex_a8,
+    );
     let rebin = ((retry.arch.is_riscv() && retry.relax) || retry.loongarch.is_some())
         .then(|| {
             let b = &plan.build_inputs;
@@ -442,7 +446,6 @@ fn thunk_layout<'link>(
     } else {
         plan.retry.aarch64_branch_range
     };
-    // Reserve unknown calls, omit proven in-range calls, and retry any escape.
     let mut skip_near = true;
     let (veneer_plan, mut islands, mut layout, mut route) = loop {
         let stub_ends = patches.stub_ends(files, &planning.sections.placements);
@@ -753,7 +756,6 @@ fn prepare<'link>(
         deletions,
         merge_roots,
     };
-    // Prepare symbols with binning; ordered finish steps below protect placement-kind readers.
     let serial = rayon::current_num_threads() == 1;
     let (core, scan_prepare) = bald_join::join(
         serial,
@@ -932,7 +934,6 @@ fn prepare<'link>(
         &bin.placements,
         diagnostics,
     )?;
-    // GNU x86-64 PLTs have SFrame descriptions; retpolines do not.
     let plt = (shape.dyn_info.as_ref())
         .and_then(|info| info.layout.plt.entries().filter(|plt| !plt.retpoline));
     if let (Some(sframe), Some(plt)) = (bin.metadata.sframe.as_mut(), plt)
@@ -942,7 +943,6 @@ fn prepare<'link>(
         (sframe.value).add_x86_64_plt(plt.code, size, plt.header_size, plt.entry_size, plt.ibt);
         bin.outsecs.secs[sframe.section].size = sframe.value.size();
     }
-    // Place same-name inputs after the now-sized linker-made contents.
     bald_layout_bin::hosted::place_after(&mut bin);
     shape.eh = eh;
     Ok(Prepared {

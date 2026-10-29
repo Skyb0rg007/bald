@@ -23,7 +23,10 @@ pub const fn gnu(arch: Arch) -> Backend {
         | Arch::Riscv32
         | Arch::Riscv32Be
         | Arch::Riscv64
-        | Arch::Riscv64Be => Backend {
+        | Arch::Riscv64Be
+        | Arch::Ppc32
+        | Arch::S390x
+        | Arch::Sparc64 => Backend {
             copy_with_warning: true,
             function_address: FunctionAddress::Accept,
         },
@@ -35,12 +38,9 @@ pub const fn gnu(arch: Arch) -> Backend {
         | Arch::X86_64
         | Arch::Aarch64
         | Arch::Aarch64Be
-        | Arch::Ppc32
         | Arch::Ppc64
         | Arch::Ppc64Be
         | Arch::Ppc64V1
-        | Arch::S390x
-        | Arch::Sparc64
         | Arch::LoongArch32
         | Arch::LoongArch64 => Backend {
             copy_with_warning: false,
@@ -62,6 +62,9 @@ mod tests {
             Arch::Riscv32Be,
             Arch::Riscv64,
             Arch::Riscv64Be,
+            Arch::Ppc32,
+            Arch::S390x,
+            Arch::Sparc64,
         ] {
             assert!(gnu(arch).copy_with_warning);
             assert_eq!(gnu(arch).function_address, FunctionAddress::Accept);
@@ -75,12 +78,9 @@ mod tests {
             Arch::X86_64,
             Arch::Aarch64,
             Arch::Aarch64Be,
-            Arch::Ppc32,
             Arch::Ppc64,
             Arch::Ppc64Be,
             Arch::Ppc64V1,
-            Arch::S390x,
-            Arch::Sparc64,
             Arch::LoongArch32,
             Arch::LoongArch64,
         ] {

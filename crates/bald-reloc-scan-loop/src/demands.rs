@@ -192,7 +192,11 @@ impl Demands {
     /// an export the loader may interpose.
     #[inline(always)]
     pub fn call(&mut self, site: &Site<'_>) {
-        self.import_if(site.interposable(), ImportKind::PltCall);
+        self.import_if(
+            site.interposable()
+                .filter(|_| site.flags() & bald_reloc_scan::GF_RELAXABLE == 0),
+            ImportKind::PltCall,
+        );
     }
 
     /// An absolute field narrower than a pointer, or one built in

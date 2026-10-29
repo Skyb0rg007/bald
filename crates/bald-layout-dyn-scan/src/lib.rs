@@ -693,6 +693,9 @@ pub fn scan_pre(
     if matches!(opts.arch, Arch::Ppc64 | Arch::Ppc64Be) {
         bald_reloc_scan_ppc64::record_local_entries(files, resolution, &mut gflags);
     }
+    if opts.arch == Arch::Ppc32 && !pic && !opts.prepare.lld_exports {
+        bald_reloc_scan_ppc32::protected::mark(dsos, resolution, &mut gflags);
+    }
     // Scan relocations per file, then merge GOT demands in input order for
     // deterministic slot assignment. Indexed collect + serial unwrap preserves
     // diagnostic order; see `par_collect_ok`.

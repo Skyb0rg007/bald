@@ -39,6 +39,7 @@ pub fn map_stubs<'link>(
     let mut runs: Vec<(u64, &'static [u8], Option<usize>)> = Vec::new();
     for patch in &layout.relocations.erratum_patches {
         let name: &'static [u8] = match patch.kind {
+            PatchKind::PpcGot(_) => continue,
             PatchKind::Vfp11 | PatchKind::V4bx => b"$a",
             PatchKind::Stm32l4xx | PatchKind::Moved => b"$t",
         };

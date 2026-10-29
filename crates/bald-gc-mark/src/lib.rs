@@ -5,6 +5,11 @@ use bald_gc_edges::{GcEdge, GcEdgeTarget, GcFileEdges};
 use bald_gc_pre::{GcPre, dense_idx, script_keep_roots};
 use bald_gc_start_stop::StartStop;
 use bald_gc_start_stop::exports::{dynamic_list_roots, dynamic_reference_roots};
+use bald_gc_state::{Live, definition_section, group_ring, merge_roots_from_pre, sweep_pre};
+use bald_gc_unwind::{
+    ArmedFdeGroup, ArmedFdes, Fde, append_link_order_edges, arm_fdes, expand_live_dependents,
+    live_dependents,
+};
 use bald_input_storage::LinkStorage;
 use bald_input_types::{FileId, FileRef, GlobalId, InputSectionId, SectionId, SymbolId};
 use bald_parallel_write::prefetch_read;
@@ -12,12 +17,6 @@ use bald_resolve_types::{Definition, Resolution};
 use rayon::prelude::*;
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicU64, Ordering};
-
-use bald_gc_state::{Live, definition_section, group_ring, merge_roots_from_pre, sweep_pre};
-use bald_gc_unwind::{
-    ArmedFdeGroup, ArmedFdes, Fde, append_link_order_edges, arm_fdes, expand_live_dependents,
-    live_dependents,
-};
 
 /// Exported default/protected definitions are shared-library roots, even without
 /// input references. Hidden/internal and version-localized names use reachability.
@@ -742,7 +741,7 @@ pub fn gc_finish<'link>(
                     !lld && !start_stop_gc,
                 )
             });
-    let start_stop = start_stop.filter(|markers| !markers.is_empty());
+    let mut start_stop = start_stop.filter(|markers| !markers.is_empty());
     let mut late_roots: Vec<InputSectionId> = if keep_exported {
         exported_section_roots(files, resolution, version_script)
     } else {
@@ -785,7 +784,7 @@ pub fn gc_finish<'link>(
         .collect();
     let marker_root_start = late_roots.len();
     let mut marker_references = Vec::new();
-    if let Some(markers) = &start_stop
+    if let Some(markers) = &mut start_stop
         && (!start_stop_gc || !lld)
         && (start_stop_gc
             || !if keep_exported {
@@ -794,6 +793,7 @@ pub fn gc_finish<'link>(
                 markers.root_dynamic(dynamic_globals, &mut late_roots)
             })
     {
+        markers.first_reference_targets(start_stop_gc);
         let mut group = ArmedFdeGroup {
             fdes: Vec::new(),
             lsdas: Vec::new(),

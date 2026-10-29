@@ -27,6 +27,10 @@ use rayon::prelude::*;
 /// The final layout state the scan reads.
 #[derive(Clone, Copy)]
 pub struct ErrataLayout<'view, 'link> {
+    resolution: &'view Resolution<'link>,
+    flags: &'view [u8],
+    got: &'view bald_got_types::GotTable,
+    got_addr: u64,
     incremental: bool,
     outsecs: &'view [OutputSection],
     placements: &'view [&'link mut [Placement]],
@@ -51,6 +55,10 @@ impl<'view, 'link> ErrataLayout<'view, 'link> {
             .map(|plt| &layout.sections.outsecs[plt.code])
             .map(|plt| (plt.addr, plt.size));
         Self {
+            resolution,
+            flags: &layout.relocations.global_flags,
+            got: &layout.synthetic.got,
+            got_addr: layout.synthetic.got_addr,
             incremental: layout.image.incremental && layout.target.arch.is_aarch64(),
             outsecs: &layout.sections.outsecs,
             placements: &layout.sections.placements,
@@ -139,7 +147,9 @@ impl Patches {
         let full = errata.a53_835769 && !self.scanned_835769;
         self.scanned_835769 |= errata.a53_835769;
         self.arm = errata.arm();
-        self.stub_size = if errata.arm() {
+        self.stub_size = if errata.ppc_got {
+            16
+        } else if errata.arm() {
             arm_stub_size(errata)
         } else {
             bald_aarch64_errata::STUB_SIZE
@@ -148,7 +158,21 @@ impl Patches {
             .par_iter()
             .enumerate()
             .map(|(file, obj)| {
-                if errata.arm() {
+                if errata.ppc_got {
+                    Ok(bald_reloc_scan_ppc32::protected::sites(
+                        obj,
+                        file,
+                        layout.resolution,
+                        layout.flags,
+                        layout.placements[file],
+                        |section| layout.folded(file, section),
+                    )?
+                    .into_iter()
+                    .map(|(section, offset, global)| {
+                        Site::of(PatchKind::PpcGot(global), file, section, offset)
+                    })
+                    .collect())
+                } else if errata.arm() {
                     let mut sites = Vec::new();
                     if errata.cortex_a8 {
                         sites.extend(scan_file_a8(file, obj, layout)?);
@@ -407,7 +431,12 @@ impl Patches {
             for site in &group.sites {
                 let placement = layout.placements[site.file as usize][site.section as usize];
                 let address = osec.addr + placement.offset + u64::from(site.offset);
-                if !self.arm {
+                if matches!(site.kind, PatchKind::PpcGot(_)) {
+                    anyhow::ensure!(
+                        address.abs_diff(stub) < bald_elf_ppc32::BRANCH_RANGE as u64,
+                        "PPC32 protected-data stub at {stub:#x} is out of range of {address:#x}"
+                    );
+                } else if !self.arm {
                     let distance = stub as i64 - address as i64;
                     if distance.unsigned_abs() >= bald_aarch64_errata::BRANCH_RANGE as u64 {
                         return Err(bald_error::internal(format!(
@@ -425,7 +454,17 @@ impl Patches {
                     site: address,
                     stub,
                     adr,
-                    kind: site.kind,
+                    kind: if let PatchKind::PpcGot(global) = site.kind {
+                        let key =
+                            bald_got_types::GotEntry::Addr(bald_got_types::GotTarget::global(
+                                bald_input_types::GlobalId::from_u32(global),
+                            ));
+                        PatchKind::PpcGot(u32::try_from(
+                            layout.got_addr + layout.got.offset_of(key)?,
+                        )?)
+                    } else {
+                        site.kind
+                    },
                     section: group.output.index() as u32,
                 });
                 stub += self.stub_size;
@@ -454,6 +493,7 @@ fn stub_padding(align: u64, position: u64) -> u64 {
 /// and v4bx fixes, a Thumb-2 `b.w` for the others.
 fn arm_stub_reaches(kind: PatchKind, site: u64, stub: u64, size: u64) -> bool {
     let reaches: fn(u64, u64) -> bool = match kind {
+        PatchKind::PpcGot(_) => return false,
         PatchKind::Vfp11 | PatchKind::V4bx => bald_arm_a8::arm_reaches,
         PatchKind::Moved | PatchKind::Stm32l4xx => |from, to| {
             (-bald_arm_a8::BRANCH_RANGE..bald_arm_a8::BRANCH_RANGE)
@@ -466,6 +506,7 @@ fn arm_stub_reaches(kind: PatchKind, site: u64, stub: u64, size: u64) -> bool {
 /// What a 32-bit ARM stub is called in a diagnostic.
 fn arm_stub_name(kind: PatchKind) -> &'static str {
     match kind {
+        PatchKind::PpcGot(_) => "PPC32 protected-data stub",
         PatchKind::Moved => "Cortex-A8 erratum stub",
         PatchKind::V4bx => "--fix-v4bx-interworking glue",
         PatchKind::Vfp11 => "VFP11 erratum veneer",
@@ -766,9 +807,21 @@ pub fn requested(
 /// Cortex-A8 fix may depend on the merged attributes, known only once laid
 /// out, so it counts unless it is off.
 #[expect(clippy::wildcard_enum_match_arm)]
-pub fn selected(arch: bald_elf_types::Arch, errata: Errata, cortex_a8: Option<bool>) -> Errata {
+pub fn selected(
+    (arch, dsos, resolution): (
+        bald_elf_types::Arch,
+        &[bald_dynamic::SharedObject<'_>],
+        &Resolution<'_>,
+    ),
+    errata: Errata,
+    cortex_a8: Option<bool>,
+) -> Errata {
     use bald_elf_types::Arch;
     match arch {
+        Arch::Ppc32 => Errata {
+            ppc_got: errata.ppc_got && bald_reloc_scan_ppc32::protected::needed(dsos, resolution),
+            ..Errata::default()
+        },
         Arch::Aarch64 | Arch::Aarch64Be => errata,
         Arch::Arm | Arch::ArmBe => Errata {
             cortex_a8: cortex_a8 != Some(false),
@@ -793,7 +846,9 @@ pub fn settled(errata: Errata, cortex_a8: Option<bool>, v7a: bool) -> Errata {
 /// How far a stub may be from its site: a Thumb-2 `b.w` for the Cortex-A8
 /// fix, else the target's branch.
 pub fn stub_range(errata: Errata, branch_range: i64) -> i64 {
-    if errata.arm() {
+    if errata.ppc_got {
+        bald_elf_ppc32::BRANCH_RANGE
+    } else if errata.arm() {
         bald_arm_a8::BRANCH_RANGE
     } else {
         branch_range
