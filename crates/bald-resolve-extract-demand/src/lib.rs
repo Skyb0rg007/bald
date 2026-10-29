@@ -49,6 +49,7 @@ pub fn as_needed_libraries_demanded<'link, T: ExtractionInput<'link>>(
             .map(|scan| scan.kept.iter().map(|&library| (library, true)).collect())
             .unwrap_or_default(),
         group_definitions: FxHashMap::default(),
+        rescan_groups: true,
         shared: (0..files.len())
             .filter(|&index| matches!(files[index].extraction_view(), ExtractionView::Dso(_)))
             .collect(),
@@ -67,6 +68,30 @@ pub fn as_needed_libraries_demanded<'link, T: ExtractionInput<'link>>(
         .iter()
         .map(|library| demand.known.get(library).copied().unwrap_or(true))
         .collect()
+}
+
+/// Reuse the filtered demand facts, but distinguish first-read activation
+/// from a grouped library that becomes needed only on the group's rescan.
+pub fn as_needed_libraries_demanded_at_read<'link, T: ExtractionInput<'link>>(
+    keys: &NameHashKeys,
+    files: &[T],
+    library: usize,
+    live: &[bool],
+    cache: &mut Option<DemandScan>,
+) -> bool {
+    let mut demand = Demand {
+        name_hash_keys: keys,
+        files,
+        live,
+        known: FxHashMap::default(),
+        shared: (0..files.len())
+            .filter(|&index| matches!(files[index].extraction_view(), ExtractionView::Dso(_)))
+            .collect(),
+        group_definitions: FxHashMap::default(),
+        rescan_groups: false,
+    };
+    demand.evaluate(&[library], Some(cache));
+    demand.known.get(&library).copied().unwrap_or(false)
 }
 
 /// The names some libraries define, keyed by keyed identity hash and length
@@ -352,9 +377,17 @@ struct Demand<'a, T> {
     /// The shared libraries' input indices, ascending.
     shared: Vec<usize>,
     group_definitions: FxHashMap<usize, FxHashSet<&'a [u8]>>,
+    rescan_groups: bool,
 }
 
 impl<'a, 'link: 'a, T: ExtractionInput<'link>> Demand<'a, T> {
+    fn boundary(&self, library: usize) -> usize {
+        if self.rescan_groups {
+            group_limit(self.files, library)
+        } else {
+            library
+        }
+    }
     fn dso(&self, index: usize) -> Option<&'a SharedObject<'link>> {
         match self.files[index].extraction_view() {
             ExtractionView::Dso(dso) => Some(dso),
@@ -494,7 +527,7 @@ impl<'a, 'link: 'a, T: ExtractionInput<'link>> Demand<'a, T> {
         dso: &SharedObject<'link>,
         slots: &[usize],
     ) -> bool {
-        let boundary = group_limit(self.files, library);
+        let boundary = self.boundary(library);
         let regular = dso.defs.iter().zip(slots).any(|((name, symbol), &slot)| {
             let reference = seen.reference[slot] < boundary
                 && seen.definition[slot] >= library
@@ -580,7 +613,7 @@ impl<'a, 'link: 'a, T: ExtractionInput<'link>> Demand<'a, T> {
         // A library that needs this one by DT_NEEDED does not make it
         // needed; one whose own dependencies are missing still does (GNU
         // ld's rule).
-        let boundary = group_limit(self.files, library);
+        let boundary = self.boundary(library);
         let referrers: Vec<(usize, &'a SharedObject<'link>)> = self
             .shared_before(boundary)
             .filter(|(index, other)| {

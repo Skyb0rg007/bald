@@ -369,13 +369,14 @@ fn expand_inputs_mode<'arg: 'link, 'link>(
         if !format_events.is_empty() {
             bald_input_script::push_format_events(&mut formats, index, true, &mut scripts);
         }
-        let g = g?;
+        let mut g = g?;
         let before = out.len();
         group_ends.before(inputs[index].group, before);
         if !input_context.lld()
             && !inputs[index].script_applied
             && matches!(&g, RawGroup::Script(_, _, scripts, _) if scripts.iter().any(|s| s.sections.is_some()))
         {
+            g.defer_externs(before, &mut scripts);
             deferred.push((index, g));
             continue;
         }
