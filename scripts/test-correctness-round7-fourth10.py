@@ -187,7 +187,7 @@ class Round7(Audit):
         library.write_text("--- !tapi-tbd-v3\narchs: [ arm64, x86_64 ]\nplatform: macosx\ninstall-name: '/usr/lib/libSystem.B.dylib'\nexports:\n  - archs: [ arm64, x86_64 ]\n    symbols: [ dyld_stub_binder ]\n...\n")
         for arch, target in [('arm64', 'arm64-apple-macos11'), ('x86_64', 'x86_64-apple-macos11')]:
             body1 = 'mov w0,#1\nret' if arch == 'arm64' else 'movl $1,%eax\nret'
-            body2 = 'mov w0,#2\nret' if arch == 'arm64' else 'movl $2,%eax\nret'
+            body2 = 'nop\nmov w0,#2\nret' if arch == 'arm64' else 'nop\nmovl $2,%eax\nret'
             for label in ['_wloc', 'l_wloc']:
                 call = ('bl ' + label + '\nb _w') if arch == 'arm64' else ('call ' + label + '\njmp _w')
                 a = self.obj('wa', '.text\n.globl _w\n.weak_definition _w\n_w:\n' + label + ':\n.cfi_startproc\n' + body1 +

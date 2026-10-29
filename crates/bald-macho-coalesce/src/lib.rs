@@ -276,6 +276,105 @@ pub fn weak_folds(
     }) {
         return Vec::new();
     }
+    if !objects.iter().any(|object| {
+        object.symbols.iter().any(|symbol| {
+            !symbol.is_ext()
+                && symbol.is_defined_sect()
+                && !symbol.is_stab()
+                && !object.sym_name(symbol).starts_with(b"l")
+        }) || object
+            .sections
+            .iter()
+            .filter(|s| {
+                s.segname != "__DWARF"
+                    && !matches!(s.sectname.as_str(), "__eh_frame" | "__compact_unwind")
+            })
+            .any(|section| {
+                section.relocs.iter().any(|r| {
+                    if object.cputype != CPU_TYPE_X86_64 && r.r_type() == ARM64_RELOC_ADDEND {
+                        return false;
+                    }
+                    !r.is_extern()
+                        || object
+                            .symbols
+                            .get(r.symbolnum() as usize)
+                            .is_some_and(|s| !s.is_ext() && s.is_defined_sect())
+                })
+            })
+    }) {
+        return Vec::new();
+    }
+    // Only local references can keep a losing body independently of its name.
+    // Ordinary weak-only objects need no placement map or second winner table.
+    let needed: Vec<Vec<bool>> = objects
+        .iter()
+        .map(|object| {
+            let mut weak = vec![false; object.sections.len()];
+            for (si, symbol) in object.symbols.iter().enumerate() {
+                if symbol.is_ext()
+                    && symbol.is_weak_def()
+                    && symbol.is_defined_sect()
+                    && !symbol.is_stab()
+                {
+                    let section = object.sym_sect[si].index();
+                    if object
+                        .sections
+                        .get(section)
+                        .is_some_and(|s| s.addr == symbol.n_value)
+                    {
+                        weak[section] = true;
+                    }
+                }
+            }
+            let mut needed = vec![false; weak.len()];
+            for (si, symbol) in object.symbols.iter().enumerate() {
+                if !symbol.is_ext()
+                    && symbol.is_defined_sect()
+                    && !symbol.is_stab()
+                    && !object.sym_name(symbol).starts_with(b"l")
+                {
+                    let section = object.sym_sect[si].index();
+                    if weak.get(section) == Some(&true)
+                        && object.sections[section].addr == symbol.n_value
+                    {
+                        needed[section] = true;
+                    }
+                }
+            }
+            for section in &object.sections {
+                if section.segname == "__DWARF"
+                    || matches!(section.sectname.as_str(), "__eh_frame" | "__compact_unwind")
+                {
+                    continue;
+                }
+                for relocation in &section.relocs {
+                    if object.cputype != CPU_TYPE_X86_64
+                        && relocation.r_type() == ARM64_RELOC_ADDEND
+                    {
+                        continue;
+                    }
+                    let target = if relocation.is_extern() {
+                        let symbol = relocation.symbolnum() as usize;
+                        object
+                            .symbols
+                            .get(symbol)
+                            .filter(|s| !s.is_ext() && s.is_defined_sect())
+                            .map(|_| object.sym_sect[symbol].index())
+                    } else {
+                        InputSectionId::from_macho_ordinal(relocation.symbolnum())
+                            .map(|s| s.index())
+                    };
+                    if let Some(target) = target.filter(|&t| weak.get(t) == Some(&true)) {
+                        needed[target] = true;
+                    }
+                }
+            }
+            needed
+        })
+        .collect();
+    if !needed.iter().any(|row| row.contains(&true)) {
+        return Vec::new();
+    }
     let definitions = chosen_definitions(objects, object_names, names.len());
     let mut folds = Vec::new();
     for (oi, object) in objects.iter().enumerate() {
@@ -290,7 +389,7 @@ pub fn weak_folds(
             if let Some((chosen, _)) = definitions[name.index()] {
                 if chosen == atom {
                     independent[atom.section().index()] = true;
-                } else if symbol.is_weak_def() {
+                } else if symbol.is_weak_def() && needed[oi][atom.section().index()] {
                     folds.push((atom, chosen));
                 }
             }

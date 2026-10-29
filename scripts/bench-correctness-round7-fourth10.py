@@ -13,6 +13,7 @@ import re
 import statistics
 import subprocess
 import tempfile
+import uuid
 
 
 def main():
@@ -25,13 +26,13 @@ def main():
     parser.add_argument('--samples', type=int, default=3)
     args = parser.parse_args()
     binaries = [args.baseline.resolve(), args.candidate.resolve()]
-    report = {'counter': 'Callgrind Ir', 'cache': 'off', 'workers': 1,
+    report = {'counter': 'Callgrind Ir', 'cache': 'off except warm-* controls', 'workers': 1, 'RAYON_NUM_THREADS': '1',
               'build_profile': args.build_profile, 'limit_percent': 1,
               'binaries': {name: hashlib.sha256(path.read_bytes()).hexdigest()
                            for name, path in zip(['baseline', 'candidate'], binaries)}, 'cases': {}}
     with tempfile.TemporaryDirectory(prefix='bald-round7-bench-') as directory:
         root = Path(directory)
-        env = dict(os.environ, BALD_CACHE='off')
+        env = dict(os.environ, BALD_CACHE='off', RAYON_NUM_THREADS='1')
         env.pop('LINK', None)
         env.pop('_LINK_', None)
 
@@ -169,14 +170,25 @@ def main():
                     count = int(re.search(r'^summary: (\d+)', counter.read_text(), re.M)[1])
                     counts[index].append(count)
                     image = output.read_bytes()
+                    if case == 'pe-debug':
+                        at = image.index(b'RSDS') + 4
+                        guid = uuid.UUID(bytes_le=image[at:at + 16])
+                        summary = run(['llvm-pdbutil', 'dump', '-summary', root / 'out.pdb']).stdout.decode()
+                        assert str(guid).upper() in summary.upper()
+                        image = image[:at] + bytes(16) + image[at + 16:]
                     if expected is None:
                         expected = image
-                    assert image == expected, case
+                    assert image == expected, (case, len(expected), len(image), [(at,a,b) for at,(a,b) in enumerate(zip(expected,image)) if a!=b][:24])
             before, after = map(statistics.median, counts)
             report['cases'][case] = {'baseline': counts[0], 'candidate': counts[1],
                                      'change_percent': 100 * (after / before - 1)}
             print(case, f'{100 * (after / before - 1):+.3f}%', flush=True)
             report['cases'][case]['passed'] = after <= before * 1.01
+            if case == 'pe-debug':
+                report['cases'][case]['normalization'] = 'CodeView policy GUID only; independently checked against the generated PDB'
+            report['cases'][case]['cache'] = 'on, isolated per binary' if warm else 'off'
+            args.output.parent.mkdir(parents=True, exist_ok=True)
+            args.output.write_text(json.dumps(report, indent=2) + '\n')
     args.output.parent.mkdir(parents=True, exist_ok=True)
     args.output.write_text(json.dumps(report, indent=2) + '\n')
     assert all(case['passed'] for case in report['cases'].values()), report['cases']
