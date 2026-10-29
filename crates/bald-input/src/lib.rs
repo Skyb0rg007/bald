@@ -695,16 +695,16 @@ fn expand_input_script<'link>(
     // INPUT entries take ranks in turn; a GROUP shares one rank.
     let mut last = 0;
     for (index, mut entry) in script.inputs.into_iter().enumerate() {
-        if !context.input.lld() && !entry.path.to_str().is_some_and(|s| s.starts_with("-l")) {
-            if let Cow::Owned(mapped) = context
+        if !context.input.lld()
+            && !entry.path.to_str().is_some_and(|s| s.starts_with("-l"))
+            && let Cow::Owned(mapped) = context
                 .input
                 .remap_path_at(&entry.path, context.remap_position)
-            {
-                if mapped == Path::new("NUL") {
-                    continue;
-                }
-                entry.path = mapped;
+        {
+            if mapped == Path::new("NUL") {
+                continue;
             }
+            entry.path = mapped;
         }
         groups.enter(entry.group, units.len(), &mut scripts);
         if index == next_directive {

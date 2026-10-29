@@ -103,14 +103,20 @@ class Round7(Audit):
 
     def test_f1391_promoted_section_boundaries_have_no_twin(self):
         obj = self.obj('bounds', '.globl _main\n_main: adrp x0, _puts@GOTPAGE\nldr x0,[x0,_puts@GOTPAGEOFF]\nret\n.data\n.quad section$start$__DATA_CONST$__got,section$end$__DATA_CONST$__got\n', 'arm64-apple-macos11')
+        extra = self.obj('promoted', '.section __DATA,__const\n.quad 7\n.section __DATA,__mod_init_func,mod_init_funcs\n.quad _init\n.text\n_init: ret\n.data\n.quad section$start$__DATA_CONST$__const,section$end$__DATA_CONST$__const\n.quad section$start$__DATA_CONST$__mod_init_func,section$end$__DATA_CONST$__mod_init_func\n', 'arm64-apple-macos11')
         flags = self.macho_flags()
         for reference in [True, False]:
-            result, path = self.link('ld64.lld', [obj, 'libSystem.tbd'], flags, reference=reference)
+            result, path = self.link('ld64.lld', [obj, extra, 'libSystem.tbd'], flags, reference=reference)
             self.assertEqual(result.returncode, 0, result.stderr)
             image = macho(path); section = image['sections'][('__DATA_CONST','__got')]; data = image['sections'][('__DATA','__data')][3]
             self.assertEqual(struct.unpack('<QQ', data[:16]), (section[0], section[0]+section[1]))
             headers = self.checked(['llvm-objdump', '--macho', '--section-headers', path])
             self.assertEqual(len(re.findall(rb'\b__got\b', headers)), 1)
+            for i,name in enumerate(['__const','__mod_init_func']):
+                section=image['sections'][('__DATA_CONST',name)]
+                self.assertEqual(struct.unpack_from('<QQ',data,16+i*16),(section[0],section[0]+section[1]))
+                self.assertEqual(len(re.findall(rb'\b'+name.encode()+rb'\b',headers)),1)
+
 
     def pe_object(self, source, name='p'):
         path = self.root / (name + '.c'); path.write_text(source)
@@ -132,13 +138,15 @@ class Round7(Audit):
         obj = self.obj('options', '.globl _main\n_main: ret\n', 'arm64-apple-macos11')
         flags = self.macho_flags()
         for option in [['-deduplicate'],['-warn_duplicate_libraries'],['-warn_unused_dylibs'],['-no_warn_unused_dylibs'],['-tvos_simulator_version_min','14.0'],['-watchos_simulator_version_min','7.0']]:
-            base = flags[:2] if 'simulator' in option[0] else flags
-            result,_ = self.link('ld64.lld',[obj,'libSystem.tbd'],[*base,*option])
             if 'simulator' in option[0]:
-                self.assertNotIn(b'unknown argument', result.stderr)
-                self.assertIn(b'platform', result.stderr)
+                platform = 'tvos' if 'tvos' in option[0] else 'watchos'
+                obj = self.obj('sim', '.globl _main\n_main: ret\n', 'arm64-apple-'+platform+option[1]+'-simulator')
+                (self.root/'libSystem.tbd').write_text('--- !tapi-tbd-v4\ntbd-version: 4\ntargets: [ arm64-'+platform+'-simulator ]\ninstall-name: /usr/lib/libSystem.B.dylib\n...\n')
+                base = flags[:2]
             else:
-                self.assertEqual(result.returncode,0,result.stderr)
+                base = flags
+            result,_ = self.link('ld64.lld',[obj,'libSystem.tbd'],[*base,*option])
+            self.assertEqual(result.returncode,0,result.stderr)
 
     def test_f1397_reexport_preserves_tlv_kind(self):
         obj = self.obj('dylib', '.globl _anchor\n_anchor: ret\n', 'arm64-apple-macos11')

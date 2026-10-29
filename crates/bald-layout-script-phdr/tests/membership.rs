@@ -655,7 +655,9 @@ fn only_gnu_inherits_load_at_for_overlapping_null_segment() {
         );
         let mut out = output(4096);
         out.addr = 0x401000;
-        out.lma = Lma::new(0x401000);
+        // GNU placement has already applied PHDR AT to the section LMA.
+        // LLD keeps it at the VMA and changes only the segment's paddr.
+        out.lma = Lma::new(if lld { 0x401000 } else { 0x900000 });
         let mut mapped = load(4096);
         mapped.vaddr = 0x401000;
         mapped.paddr = 0x900000;

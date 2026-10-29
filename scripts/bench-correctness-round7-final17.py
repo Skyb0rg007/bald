@@ -10,7 +10,7 @@ def affected_controls(root, run, cases):
     script.write_text('SECTIONS { .text 0x400000 : AT(0x300000) { *(.text) } .rodata : { *(.rodata*) } }')
     cases['gnu-at-inheritance-control'] = ['-T',script.name,'m0.o']
     script = root / 'nested-align.ld'
-    script.write_text('SECTIONS { .text 0x400000 : { *(.text) } ' + ''.join(f's{i}=ALIGN(ALIGN({i*256},16),32);' for i in range(2048))+' }')
+    script.write_text('SECTIONS { .text 0x400000 : { *(.text) } ' + ''.join(f's{i} = ALIGN(ALIGN({i*256},16),32);' for i in range(2048))+' }')
     cases['lld-nested-align-dense'] = ['-flavor','gnu','-T',script.name,'m0.o']
     for width in [32,64]:
         source=root/('wasm'+str(width)+'.c')
