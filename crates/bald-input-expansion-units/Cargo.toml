@@ -7,7 +7,10 @@ description.workspace = true
 version = "1.0.0"
 edition.workspace = true
 [dependencies]
+bald-error = { path = "../bald-error" }
 bald-input-archive = { path = "../bald-input-archive" }
+bald-performance-policy = { path = "../bald-performance-policy" }
+rayon.workspace = true
 bald-ar = { path = "../bald-ar" }
 bald-binary-read = { path = "../bald-binary-read" }
 bald-elf-types = { path = "../bald-elf-types" }

@@ -36,13 +36,13 @@ fn report_range_error(
 #[cold]
 #[inline(never)]
 pub fn reloc_err(obj: &ObjectFile, rtype: u32, sym_idx: usize, what: &str) -> anyhow::Error {
-    anyhow::anyhow!(
+    bald_error::implementation::message(format!(
         "{}: relocation {} against `{}` {}",
         obj.name,
         rtype_name(rtype),
         obj.sym_display_name(sym_idx),
         what
-    )
+    ))
 }
 #[cold]
 #[inline(never)]

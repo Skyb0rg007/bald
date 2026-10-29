@@ -10,6 +10,7 @@ edition.workspace = true
 [dependencies]
 bald-error = { path = "../bald-error" }
 bald-link-lto-generated = { path = "../bald-link-lto-generated" }
+bald-resolve-extract-globs = { path = "../bald-resolve-extract-globs" }
 bald-args-diagnostics = { path = "../bald-args-diagnostics" }
 bald-lto-extraction-history = { path = "../bald-lto-extraction-history" }
 bald-lto-index = { path = "../bald-lto-index" }

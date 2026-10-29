@@ -88,6 +88,7 @@ fn capture_provides<'a, 'link: 'a>(
 
 #[derive(Clone, Copy)]
 pub struct Inputs<'a, 'link> {
+    pub duplicate_warnings: Option<&'a bald_args_diagnostics::Diagnostics>,
     pub dsos: &'a [bald_dynamic::SharedObject<'link>],
     pub storage: &'link LinkStorage,
     pub defsyms: &'a [(String, u64)],
@@ -145,7 +146,14 @@ pub fn inject<'link>(
             let index = intern_extra(shards, globals, name_hash_keys, name);
             let global = &mut globals[index.index()];
             let files = inputs.files;
-            errors.extend(crate::bind_just_symbol(global, symbol, files, gnu));
+            if let Some(message) = crate::bind_just_symbol(global, symbol, files, gnu) {
+                bald_args_diagnostics::report_duplicate(
+                    inputs.duplicate_warnings,
+                    errors,
+                    message,
+                    inputs.lld,
+                );
+            }
             if let Definition::Absolute { sym_type, .. } = global.def
                 && tls_mismatch(global.tls, sym_type == STT_TLS)
             {
@@ -158,7 +166,7 @@ pub fn inject<'link>(
             shards,
             globals,
             inputs.version_nodes,
-            inputs.files,
+            (inputs.files, inputs.duplicate_warnings),
             errors,
         );
         crate::force_names(arena, shards, globals, name_hash_keys, inputs.undefined);

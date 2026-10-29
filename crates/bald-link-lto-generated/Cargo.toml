@@ -7,6 +7,7 @@ license.workspace = true
 license-file.workspace = true
 description.workspace = true
 [dependencies]
+bald-resolve-scan-order = { path = "../bald-resolve-scan-order" }
 bald-llvm-irsymtab = { path = "../bald-llvm-irsymtab" }
 bald-performance-policy = { path = "../bald-performance-policy" }
 bald-input-file-name = { path = "../bald-input-file-name" }
@@ -21,5 +22,7 @@ bald-input-parse = { path = "../bald-input-parse" }
 bald-input-types = { path = "../bald-input-types" }
 bald-lto = { path = "../bald-lto" }
 bald-lto-wrap = { path = "../bald-lto-wrap" }
+bald-input-storage = { path = "../bald-input-storage" }
+bald-script-name = { path = "../bald-script-name" }
 [lints]
 workspace = true

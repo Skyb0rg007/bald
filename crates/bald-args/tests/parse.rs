@@ -483,13 +483,34 @@ fn defsym_parsing() {
     for bad in ["x=other+", "x=1;y=2"] {
         assert!(p(&["--defsym", bad, "o.o"]).is_err(), "{bad}");
     }
+    let environment = bald_script_expr::ConstEnv {
+        lld: false,
+        max_page_size: 4096,
+        common_page_size: 4096,
+    };
     let dot = ok(&["--defsym=x=.+4", "o.o"]);
-    let script = dot.elf.script.script_sections.as_deref().unwrap();
-    assert!(dot.elf.script.defsyms_only && script.insert().is_some());
-    assert_eq!(script.symbols(), vec![(b"x".as_slice(), false, false)]);
-    assert!(script.symbol_refs().is_empty());
-    // Immutable baseline also rejects nontrivial expressions under -r.
-    assert!(p(&["-r", "--defsym=x=other+4", "o.o"]).is_err());
+    assert!(dot.elf.script.defsyms_only);
+    let dot = dot.elf.script.script_sections.as_deref().unwrap();
+    assert!(dot.insert().is_some());
+    assert_eq!(dot.symbols(), vec![(b"x".as_slice(), false, false)]);
+    assert!(dot.symbol_refs().is_empty());
+    let assignment = dot
+        .effective_assignments()
+        .find(|assign| assign.name.as_bytes() == b"x")
+        .unwrap();
+    assert_eq!(
+        bald_script_expr::eval(&assignment.expr, &environment).unwrap(),
+        4
+    );
+    let partial = ok(&["-r", "--defsym=x=other+4", "o.o"]);
+    let partial = partial.elf.script.script_sections.as_deref().unwrap();
+    assert_eq!(partial.symbol_refs(), [b"other".as_slice()]);
+    let assignment = partial
+        .effective_assignments()
+        .find(|assign| assign.name.as_bytes() == b"x")
+        .unwrap();
+    // Valid forward-reference syntax still requires a definition during evaluation.
+    assert!(bald_script_expr::eval(&assignment.expr, &environment).is_err());
 }
 
 #[test]

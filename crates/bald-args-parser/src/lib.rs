@@ -27,6 +27,7 @@ pub fn parse_options<'arg, I: Iterator<Item = &'arg str> + Clone>(
     state.common.chroot = chroot;
     state.input.native_argv = native_argv;
     state.set_lld(lld, argv.lld_library_dirs());
+    diagnostics.set_lld(lld);
     state.common.llvm_grammar = driver.llvm();
     state.common.cross_driver_options = driver == Driver::Native;
     state.macho.ld64_syntax = driver == Driver::Macho;

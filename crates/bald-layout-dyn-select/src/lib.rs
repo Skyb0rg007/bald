@@ -1,3 +1,4 @@
+use bald_dso_selection_policy::order::InputOrder;
 mod metadata;
 mod selection;
 use anyhow::Result;
@@ -112,13 +113,6 @@ pub struct DynamicSelection {
     pub retained_dsos: Vec<DsoId>,
     pub participating_naked: Vec<GlobalId>,
     pub effective_dynamic: FxHashMap<GlobalId, EffectiveDynamic>,
-}
-
-#[derive(Clone, Copy)]
-pub struct InputOrder<'a> {
-    pub positional: bool,
-    pub file_positions: &'a [usize],
-    pub dso_positions: &'a [usize],
 }
 
 #[derive(Clone, Copy)]

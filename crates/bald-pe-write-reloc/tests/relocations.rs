@@ -1,6 +1,7 @@
 use bald_coff_types::{
-    IMAGE_FILE_MACHINE_ARM64, IMAGE_REL_AMD64_ADDR32NB, IMAGE_REL_AMD64_ADDR64,
-    IMAGE_REL_AMD64_REL32, IMAGE_REL_ARM64_ADDR64, IMAGE_REL_ARM64_REL21,
+    IMAGE_FILE_MACHINE_AMD64, IMAGE_FILE_MACHINE_ARM64, IMAGE_REL_AMD64_ADDR32NB,
+    IMAGE_REL_AMD64_ADDR64, IMAGE_REL_AMD64_REL32, IMAGE_REL_AMD64_REL32_5, IMAGE_REL_ARM64_ADDR64,
+    IMAGE_REL_ARM64_REL21,
 };
 use bald_pe_write_plan::IMAGE_REL_BASED_DIR64;
 use bald_pe_write_reloc::{RelocInput, apply_reloc, build_reloc};
@@ -58,18 +59,37 @@ fn addr32nb_preserves_signed_addends_and_checks_the_result() {
 }
 
 #[test]
-fn relative_relocations_reject_truncation() {
-    let mut field = 0i32.to_le_bytes();
-    let error = apply_reloc(
-        &mut field,
-        input(0, IMAGE_REL_AMD64_REL32, u64::from(u32::MAX), 0),
-        &mut Vec::new(),
-    )
-    .unwrap_err();
-    assert!(
-        error.to_string().contains("exceeds signed 32 bits"),
-        "{error}"
-    );
+fn amd64_relative_fields_wrap_like_lld_and_validate_storage() {
+    // GNU's overflow refusal is a frontend policy; this shared field writer
+    // retains LLD's modulo-32-bit displacement for every REL32_N encoding.
+    for kind in IMAGE_REL_AMD64_REL32..=IMAGE_REL_AMD64_REL32_5 {
+        for (target, site, addend, expected) in [
+            (u64::from(u32::MAX), 0, 0i32, 0xffff_fffbu32),
+            (0, u64::from(u32::MAX), 0, 0xffff_fffd),
+            (0x8000_3000, 0x2000, 0, 0x8000_0ffc),
+            (0x1000, 0x2000, -4, 0xffff_eff8),
+        ] {
+            let mut field = addend.to_le_bytes();
+            apply_reloc(
+                &mut field,
+                input(IMAGE_FILE_MACHINE_AMD64, kind, target, site),
+                &mut Vec::new(),
+            )
+            .unwrap();
+            assert_eq!(
+                u32::from_le_bytes(field),
+                expected.wrapping_sub(u32::from(kind - IMAGE_REL_AMD64_REL32)),
+            );
+        }
+        assert!(
+            apply_reloc(
+                &mut [0; 3],
+                input(IMAGE_FILE_MACHINE_AMD64, kind, 0x1000, 0),
+                &mut Vec::new(),
+            )
+            .is_err()
+        );
+    }
 }
 
 #[test]

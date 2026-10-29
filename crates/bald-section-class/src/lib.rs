@@ -66,6 +66,16 @@ impl SectionClass {
         bytes
     }
 
+    /// GNU stabs strings are owned debug payload, unlike linker string tables.
+    #[inline]
+    pub fn for_input(shdr: &Shdr, names: &[u8], lld: bool) -> Self {
+        let mut class = Self::of(shdr);
+        if stabs_strings(shdr, names, lld) {
+            class.0 |= Self::NAMED | Self::COPIED;
+        }
+        class
+    }
+
     #[inline]
     pub fn alloc(self) -> bool {
         self.0 & Self::ALLOC != 0
@@ -167,6 +177,17 @@ pub fn keeps_pin(name: &[u8], shdr: &Shdr, lld: bool, replacing: bool) -> bool {
     !is_pinned(name, shdr) || is_pinned_for(name, shdr, lld)
 }
 
+/// A replacing GNU script supplies its own KEEP roots; flags and notes stay intrinsic.
+pub fn keeps_pin_with_script(name: &[u8], shdr: &Shdr, lld: bool, builtin: bool) -> bool {
+    if lld || builtin {
+        return keeps_pin(name, shdr, lld);
+    }
+    !is_pinned(name, shdr)
+        || shdr.sh_flags & SHF_GNU_RETAIN != 0
+        || shdr.sh_type == bald_elf_types::SHT_NOTE
+            && shdr.sh_flags & bald_elf_types::SHF_GROUP == 0
+}
+
 /// The cached classifier is a personality-independent candidate set. Apply
 /// the selected linker's KEEP rules only to those few candidates at marking.
 pub fn is_pinned_for(name: &[u8], shdr: &Shdr, lld: bool) -> bool {
@@ -200,6 +221,40 @@ mod tests {
         shdr.sh_type = bald_elf_types::SHT_PROGBITS;
         shdr.sh_flags = flags;
         shdr
+    }
+
+    #[test]
+    fn replacing_gnu_script_retains_intrinsic_roots_only() {
+        for (name, lld_keeps) in [
+            (b".ctors".as_slice(), true),
+            (b".init".as_slice(), true),
+            // LLD retains constructor arrays by type; this PROGBITS name alone is not a root.
+            (b".fini_array".as_slice(), false),
+        ] {
+            let header = shdr(bald_elf_types::SHF_ALLOC);
+            assert!(!keeps_pin_with_script(name, &header, false, false));
+            assert!(keeps_pin_with_script(name, &header, false, true));
+            assert_eq!(keeps_pin_with_script(name, &header, true, false), lld_keeps);
+            assert!(keeps_pin_with_script(
+                name,
+                &shdr(SHF_GNU_RETAIN),
+                false,
+                false
+            ));
+        }
+        // A CIE personality edge is in pre.pinned but is not an implicit root.
+        assert!(keeps_pin_with_script(
+            b".text.personality",
+            &shdr(2),
+            false,
+            false
+        ));
+        let mut array = shdr(2);
+        array.sh_type = bald_elf_types::SHT_INIT_ARRAY;
+        assert!(!keeps_pin_with_script(b".custom", &array, false, false));
+        assert!(keeps_pin_with_script(b".custom", &array, true, false));
+        array.sh_type = bald_elf_types::SHT_NOTE;
+        assert!(keeps_pin_with_script(b".custom", &array, false, false));
     }
 
     #[test]
@@ -244,5 +299,44 @@ mod tests {
             class.with_gc_name(b".sframe", &alloc).gc_name(),
             Some((false, false, true))
         );
+    }
+}
+
+/// Exact-name exception to the structural SHT_STRTAB filter. Keep it on the
+/// string-table arm so ordinary PROGBITS sections never read their name here.
+#[inline]
+pub fn stabs_strings(header: &Shdr, names: &[u8], lld: bool) -> bool {
+    header.sh_type == bald_elf_types::SHT_STRTAB
+        && !lld
+        && names
+            .get(header.sh_name as usize..)
+            .is_some_and(|tail| tail.starts_with(b".stabstr\0"))
+}
+
+#[cfg(test)]
+mod stabs_payload {
+    use super::SectionClass;
+    use bald_elf_abi::Shdr;
+    use bald_elf_types::SHT_STRTAB;
+    use bytemuck::Zeroable;
+
+    #[test]
+    fn only_gnu_object_owned_stabstr_is_payload() {
+        let header = Shdr {
+            sh_type: SHT_STRTAB,
+            sh_name: 1,
+            ..Shdr::zeroed()
+        };
+        for (name, exact) in [
+            (b"\0.stabstr\0".as_slice(), true),
+            (b"\0.stabstr.extra\0", false),
+            (b"\0.strtab\0", false),
+        ] {
+            for lld in [false, true] {
+                let class = SectionClass::for_input(&header, name, lld);
+                assert_eq!(class.named(), exact && !lld);
+                assert_eq!(class.copied(), exact && !lld);
+            }
+        }
     }
 }

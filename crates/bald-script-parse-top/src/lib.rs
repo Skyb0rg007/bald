@@ -27,7 +27,6 @@ pub trait TopParser {
 }
 
 impl<'a> TopParser for Parser<'a> {
-    // --- Top level -------------------------------------------------------
     fn script_into(&mut self, acc: &mut Acc) -> Result<()> {
         loop {
             let quoted = self.script_name_is_quoted();
@@ -44,10 +43,13 @@ impl<'a> TopParser for Parser<'a> {
                 "SECTIONS" => {
                     self.expect("{")?;
                     acc.saw_sections = true;
+                    let start = acc.commands.len();
                     self.sections_body(&mut acc.commands)?;
                     // LLD recognizes INSERT only as the immediate SECTIONS trailer.
                     if self.st.lld && self.eat("INSERT") {
-                        parse_insert(self, acc)?;
+                        parse_insert(self, acc, start)?;
+                    } else {
+                        acc.replacing_sections = true;
                     }
                 }
                 // lld's: descriptions that replace SECTIONS' own of the same
@@ -169,7 +171,7 @@ impl<'a> TopParser for Parser<'a> {
                     acc.commands.push(Command::Assign(a));
                     self.assignment_end()?;
                 }
-                "INSERT" if !self.st.lld => parse_insert(self, acc)?,
+                "INSERT" if !self.st.lld => parse_insert(self, acc, 0)?,
                 "MEMORY" => parse_memory(self, acc)?,
                 "PHDRS" => parse_phdrs(self, acc)?,
                 "INCLUDE" => parse_top_include(self, acc)?,
@@ -348,6 +350,7 @@ impl<'a> TopParser for Parser<'a> {
                 std::str::from_utf8(raw_word).unwrap_or("")
             };
             match w {
+                "CLASS" if self.st.lld => bald_script_parse_class::parse(self)?,
                 "PROVIDE" | "PROVIDE_HIDDEN" | "HIDDEN" => {
                     out.push(Command::Assign(self.provide_call(w)?));
                     self.assignment_end()?;
@@ -387,7 +390,6 @@ impl<'a> TopParser for Parser<'a> {
                     self.overlay_command(out)?;
                 }
                 _ => {
-                    // SCRIPT NAME token boundaries apply before assignment probing.
                     self.pos = save;
                     let name = self.output_name()?;
                     match self.assignment_or_name(name, false, false)? {
@@ -415,7 +417,10 @@ impl<'a> TopParser for Parser<'a> {
 
     /// The `{ ... }` of an output section description.
     fn section_contents(&mut self, sec: &mut OutputSection) -> Result<()> {
-        section_items(self, &sec.name, &mut sec.body, false)
+        let before = self.st.class_references.len();
+        section_items(self, &sec.name, &mut sec.body, false)?;
+        sec.class_reference = self.st.class_output(&sec.name, before);
+        Ok(())
     }
 
     /// One `OVERLAY` member: `name { contents } [:phdr] [=fill]`.
@@ -689,8 +694,6 @@ fn trailer_stage(
     Ok(())
 }
 
-/// The commands of an output section body, up to its `}` or, in a file it
-/// INCLUDEs (which GNU ld allows there), the end of that file.
 fn section_items(
     p: &mut Parser<'_>,
     name: &bald_script_name::Name,
@@ -727,9 +730,7 @@ fn section_items(
     }
 }
 
-// `INSERT AFTER .data;` / `INSERT BEFORE .text;` adds script sections to the
-// built-in layout at that point rather than replacing it wholesale.
-fn parse_insert(parser: &mut Parser<'_>, acc: &mut Acc) -> Result<()> {
+fn parse_insert(parser: &mut Parser<'_>, acc: &mut Acc, start: usize) -> Result<()> {
     let where_ = parser.word()?;
     let after = match where_.as_str() {
         "AFTER" => true,
@@ -738,6 +739,11 @@ fn parse_insert(parser: &mut Parser<'_>, acc: &mut Acc) -> Result<()> {
     };
     // Each INSERT moves the commands since the previous one.
     acc.inserts.push(Insert {
+        start: if parser.st.lld && acc.replacing_sections {
+            start
+        } else {
+            acc.inserts.last().map_or(0, |insert| insert.end)
+        },
         after,
         section: parser.word_bytes()?,
         end: acc.commands.len(),
@@ -883,7 +889,9 @@ fn parse_memory_region(
     let length = parser.expr()?;
     // GNU lexes the next token before leaving expression mode. An unseparated
     // `bad` or `faceh` is therefore an integer, not the next region's NAME.
-    if !parser.st.lld && numeric_region_lookahead(&parser.src[parser.pos..]) {
+    if !parser.st.lld
+        && bald_script_parse_policy::numeric_region_lookahead(&parser.src[parser.pos..])
+    {
         return Err("expected MEMORY region name, found a numeric expression token".into());
     }
     Ok(MemoryRegion {
@@ -895,43 +903,12 @@ fn parse_memory_region(
     })
 }
 
-fn numeric_region_lookahead(source: &[u8]) -> bool {
-    if !matches!(source.first(), Some(b'a'..=b'f' | b'A'..=b'F' | b'$')) {
-        return false;
-    }
-    let end = source
-        .iter()
-        .take_while(|&&byte| {
-            byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'.' | b'/' | b'\\' | b'$' | b'~')
-        })
-        .count();
-    let token = &source[..end];
-    // Classify the complete token without decoding a value: an overflowing
-    // numeric prefix still loses to a longer NAME such as `ffffffffffhRAM`.
-    if let Some(digits) = token.strip_prefix(b"$") {
-        let digits = match digits.last() {
-            Some(b'K' | b'k' | b'M' | b'm') => &digits[..digits.len() - 1],
-            _ => digits,
-        };
-        return !digits.is_empty() && digits.iter().all(u8::is_ascii_hexdigit);
-    }
-    token.len() > 1
-        && matches!(
-            token.last(),
-            Some(b'h' | b'H' | b'x' | b'X' | b'o' | b'O' | b'b' | b'B' | b'd' | b'D')
-        )
-        && token[..token.len() - 1].iter().all(u8::is_ascii_hexdigit)
-}
-
-// INCLUDE "file": parse it here into the same script and document order.
 fn parse_top_include(parser: &mut Parser<'_>, acc: &mut Acc) -> Result<()> {
     let path = parser.file_word()?;
     parser.eat(";");
     parser.include(&path, |included, acc| included.script_into(acc), acc)
 }
 
-// REGION_ALIAS("alias", "region") lets one script serve differently laid
-// out boards by naming the same region through an alias.
 fn parse_region_alias(parser: &mut Parser<'_>, acc: &mut Acc) -> Result<()> {
     acc.include_implicit_regions(parser.st);
     parser.expect("(")?;

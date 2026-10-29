@@ -1,4 +1,4 @@
-//! A sampled collision upgrades once, avoiding pairwise comparisons of unequal files.
+//! At most two word discriminators precede full hashing, bounding collision work.
 use rustc_hash::{FxHashMap, FxHasher};
 use std::hash::Hasher;
 pub(super) struct Word {
@@ -24,7 +24,7 @@ pub(super) fn find(
             let first = *first;
             upgrade_word(bucket, first, input, data)
         }
-        Bucket::Word(word) => find_word(word, input, data, next),
+        Bucket::Word(word) => find_word::<true>(word, input, data, next),
         Bucket::Hashed(hashes) => hashed(hashes, input, data, next),
     }
 }
@@ -53,7 +53,7 @@ fn upgrade_word(bucket: &mut Bucket, first: usize, input: usize, data: &[&[u8]])
     None
 }
 #[inline(never)]
-fn find_word(
+fn find_word<const REFINE: bool>(
     words: &mut Word,
     input: usize,
     data: &[&[u8]],
@@ -71,10 +71,17 @@ fn find_word(
         Bucket::One(first) if data[*first] == data[input] => Some(*first),
         Bucket::One(first) => {
             let first = *first;
-            upgrade(leaf, first, input, data, next)
+            if REFINE {
+                upgrade_word(leaf, first, input, data)
+            } else {
+                upgrade(leaf, first, input, data, next)
+            }
         }
         Bucket::Hashed(hashes) => hashed(hashes, input, data, next),
-        Bucket::Word(_) => unreachable!("word discriminator depth is bounded to one"),
+        Bucket::Word(word) => {
+            assert!(REFINE, "word discriminator depth is bounded to two");
+            find_word::<false>(word, input, data, next)
+        }
     }
 }
 #[cold]
@@ -149,7 +156,7 @@ mod tests {
         assert_eq!(hashed(&mut hashes, 2, &data, &mut next), Some(1));
     }
     #[test]
-    fn a_second_unequal_word_collision_falls_back_to_full_hashing() {
+    fn a_second_unequal_word_collision_refines_before_full_hashing() {
         let data = [
             b"abcdefghXYZ".as_slice(),
             b"ibcdefghXYZ",
@@ -160,6 +167,71 @@ mod tests {
         let mut next = None;
         for (input, expected) in [None, None, None, Some(2)].into_iter().enumerate() {
             assert_eq!(find(&mut bucket, input, &data, &mut next), expected);
+        }
+        let Bucket::Word(first) = bucket else {
+            panic!("first discriminator missing");
+        };
+        assert!(
+            first
+                .buckets
+                .values()
+                .any(|leaf| matches!(leaf, Bucket::Word(_)))
+        );
+        assert!(
+            !first
+                .buckets
+                .values()
+                .any(|leaf| matches!(leaf, Bucket::Hashed(_)))
+        );
+    }
+    #[test]
+    fn a_third_unequal_word_collision_is_bounded_by_full_hashing() {
+        let data = [
+            b"abcdefghABCDEFGH12345678".as_slice(),
+            b"ibcdefghABCDEFGH12345678",
+            b"abcdefghIBCDEFGH12345678",
+            b"abcdefghABCDEFGH92345678",
+            b"abcdefghABCDEFGH92345678",
+            b"abcdefghABCDEFGH12345678",
+        ];
+        let mut bucket = Bucket::One(0);
+        let mut next = None;
+        for (input, expected) in [None, None, None, None, Some(3), Some(0)]
+            .into_iter()
+            .enumerate()
+        {
+            assert_eq!(find(&mut bucket, input, &data, &mut next), expected);
+        }
+        let Bucket::Word(first) = bucket else {
+            panic!("first discriminator missing");
+        };
+        assert!(first.buckets.values().any(|leaf| {
+            matches!(leaf, Bucket::Word(second) if second.buckets.values().any(|leaf| matches!(leaf, Bucket::Hashed(_))))
+        }));
+    }
+    #[test]
+    fn collision_groups_keep_first_equal_content_under_permutation() {
+        let originals: Vec<_> = (0..48)
+            .map(|value| {
+                let mut bytes = vec![0; 640];
+                bytes[0] = value % 2;
+                bytes[8] = value / 2 % 2;
+                bytes[16] = value / 4;
+                bytes
+            })
+            .collect();
+        for rotation in [0, 1, 17, 47] {
+            let mut order: Vec<_> = (0..48).cycle().skip(rotation).take(96).collect();
+            if rotation % 2 == 1 {
+                order.reverse();
+            }
+            let data: Vec<_> = order.iter().map(|&i| originals[i].as_slice()).collect();
+            let mut bucket = Bucket::One(0);
+            let mut next = None;
+            for input in 0..data.len() {
+                let expected = data[..input].iter().position(|&bytes| bytes == data[input]);
+                assert_eq!(find(&mut bucket, input, &data, &mut next), expected);
+            }
         }
     }
 }

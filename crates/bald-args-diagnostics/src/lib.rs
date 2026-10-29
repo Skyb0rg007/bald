@@ -1,5 +1,5 @@
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, AtomicUsize, Ordering};
 
 /// Per-link warning and diagnostic policy.
 pub struct Diagnostics {
@@ -7,7 +7,8 @@ pub struct Diagnostics {
     retained: Mutex<Option<Vec<String>>>,
     color: AtomicBool,
     quiet: AtomicBool,
-    demangle: AtomicBool,
+    // Bit 0 enables demangling; bit 1 selects LLVM rather than GNU spelling.
+    name_style: AtomicU8,
     error_limit: AtomicUsize,
     /// `--warn-backrefs`, and the `--warn-backrefs-exclude` globs.
     backrefs: AtomicBool,
@@ -22,7 +23,7 @@ impl Default for Diagnostics {
             color: AtomicBool::new(false),
             quiet: AtomicBool::new(false),
             // ld and mold demangle symbol names in diagnostics by default.
-            demangle: AtomicBool::new(true),
+            name_style: AtomicU8::new(1),
             error_limit: AtomicUsize::new(20),
             backrefs: AtomicBool::new(false),
             backrefs_exclude: Mutex::new(Vec::new()),
@@ -34,19 +35,44 @@ impl Diagnostics {
     /// Report something the link survived. `--fatal-warnings` relies on every
     /// warning going through this value.
     pub fn warn(&self, what: std::fmt::Arguments<'_>) {
+        self.emit(what, true);
+    }
+
+    /// GNU's retained error is suppressible, but is not a fatal-warning input.
+    pub fn recovered_error(&self, what: std::fmt::Arguments<'_>) {
+        self.emit(what, false);
+    }
+
+    pub fn replay_warning(&self, text: &str) {
+        if let Some(text) = text.strip_prefix(RECOVERED_ERROR) {
+            self.recovered_error(format_args!("{text}"));
+        } else {
+            self.warn(format_args!("{text}"));
+        }
+    }
+
+    #[cold]
+    fn emit(&self, what: std::fmt::Arguments<'_>, warning: bool) {
         if self.quiet.load(Ordering::Relaxed) {
             return;
         }
-        self.warnings.fetch_add(1, Ordering::Relaxed);
+        if warning {
+            self.warnings.fetch_add(1, Ordering::Relaxed);
+        }
         if let Ok(mut retained) = self.retained.lock()
             && let Some(messages) = retained.as_mut()
         {
-            messages.push(what.to_string());
+            messages.push(if warning {
+                what.to_string()
+            } else {
+                format!("{RECOVERED_ERROR}{what}")
+            });
         }
-        let prefix = if self.color.load(Ordering::Relaxed) {
-            "bald: \x1b[1;35mwarning:\x1b[0m "
-        } else {
-            "bald: warning: "
+        let prefix = match (warning, self.color.load(Ordering::Relaxed)) {
+            (true, true) => "bald: \x1b[1;35mwarning:\x1b[0m ",
+            (true, false) => "bald: warning: ",
+            (false, true) => "bald: \x1b[1;31merror:\x1b[0m ",
+            (false, false) => "bald: error: ",
         };
         // Input labels carry native names in their link-internal encoding.
         let text = format!("{prefix}{what}\n");
@@ -79,16 +105,26 @@ impl Diagnostics {
 
     /// `--demangle` / `--no-demangle`.
     pub fn set_demangle(&self, enabled: bool) {
-        self.demangle.store(enabled, Ordering::Relaxed);
+        let style = self.name_style.load(Ordering::Relaxed);
+        self.name_style
+            .store((style & !1) | u8::from(enabled), Ordering::Relaxed);
     }
 
     pub fn demangles(&self) -> bool {
-        self.demangle.load(Ordering::Relaxed)
+        self.name_style.load(Ordering::Relaxed) & 1 != 0
+    }
+
+    /// Configure the frontend before diagnostic-producing workers start.
+    pub fn set_lld(&self, lld: bool) {
+        let style = self.name_style.load(Ordering::Relaxed);
+        self.name_style
+            .store((style & !2) | (u8::from(lld) << 1), Ordering::Relaxed);
     }
 
     /// A symbol name as a diagnostic should show it.
     pub fn symbol<'a>(&self, name: &'a [u8]) -> std::borrow::Cow<'a, str> {
-        symbol_name(name, self.demangles())
+        let style = self.name_style.load(Ordering::Relaxed);
+        symbol_name(name, style & 1 != 0, style & 2 != 0)
     }
 
     pub fn warnings(&self) -> u64 {
@@ -134,23 +170,39 @@ impl Diagnostics {
     }
 }
 
-/// Render an ELF symbol name for a diagnostic: an Itanium (C++ or legacy
-/// Rust) name is demangled when `demangle` is set; anything that does not
-/// parse keeps its raw spelling.
-pub fn symbol_name(name: &[u8], demangle: bool) -> std::borrow::Cow<'_, str> {
+/// Render a symbol using its frontend's GNU or LLVM demangling policy.
+/// Names that do not parse, and names under `--no-demangle`, stay literal.
+pub fn symbol_name(name: &[u8], demangle: bool, lld: bool) -> std::borrow::Cow<'_, str> {
     if demangle
-        && let Ok(name) = std::str::from_utf8(name)
-        && let Ok(symbol) = rustc_demangle::try_demangle(name)
-    {
-        return std::borrow::Cow::Owned(format!("{symbol:#}"));
-    }
-    if demangle
-        && name.starts_with(b"_Z")
-        && let Some(text) = cpp_demangle::Symbol::new(name)
-            .ok()
-            .and_then(|symbol| symbol.demangle().ok())
+        && let Some(text) = if lld {
+            bald_demangle::llvm(name)
+        } else {
+            bald_demangle::gnu(name)
+        }
     {
         return std::borrow::Cow::Owned(text);
     }
     String::from_utf8_lossy(name)
 }
+
+/// A duplicate has already retained its first definition; only severity varies.
+#[cold]
+pub fn report_duplicate(
+    warnings: Option<&Diagnostics>,
+    errors: &mut Vec<String>,
+    message: String,
+    lld: bool,
+) {
+    if let Some(diagnostics) = warnings {
+        if lld {
+            diagnostics.warn(format_args!("{message}"));
+        } else {
+            diagnostics.recovered_error(format_args!("{message}"));
+        }
+    } else {
+        errors.push(message);
+    }
+}
+
+// Stored only inside the existing private warning envelope, never a disk path.
+const RECOVERED_ERROR: &str = "\0bald-recovered-error\0";

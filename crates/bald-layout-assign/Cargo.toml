@@ -8,7 +8,9 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-elf-reserved-symbols = { path = "../bald-elf-reserved-symbols" }
 bald-script-rejected = { path = "../bald-script-rejected" }
+bald-script-symbol-types = { path = "../bald-script-symbol-types" }
 bald-layout-script-state = { path = "../bald-layout-script-state" }
 bald-elf-cross-refs = { path = "../bald-elf-cross-refs" }
 bald-input-cache-state = { path = "../bald-input-cache-state" }

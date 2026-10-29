@@ -175,7 +175,7 @@ pub fn prepare_link_expanded<'link>(
                 .any(|unit| matches!(unit, input_types::RawInput::Dso(_)));
             let replay = (args.elf.linking.dependent_libraries
                 && !args.elf.output_kind.is_relocatable()
-                && lto::needs_summary_reconstruction(&raw))
+                && lto::summaries::needed(&raw))
             .then(|| raw.clone());
             let mut result = lto::run(
                 input_context,
@@ -192,6 +192,7 @@ pub fn prepare_link_expanded<'link>(
                         lld: args.elf.linking.ld_lld,
                     },
                     symbols: lto::SymbolOptions {
+                        duplicate_warnings: args.elf.linking.noinhibit_exec.then_some(diagnostics),
                         extraction_reports: args.elf.diagnostics.why_extract.is_some()
                             || args.elf.diagnostics.print_archive_stats.is_some()
                             || args.elf.diagnostics.print_symbol_counts.is_some()

@@ -107,15 +107,16 @@ fn write_reproduction(
         .common
         .inputs
         .iter()
-        .filter(|input| elf && input.binary)
-        .filter_map(|input| match &input.kind {
+        .enumerate()
+        .filter(|(_, input)| elf && input.binary)
+        .filter_map(|(position, input)| match &input.kind {
             bald_args_common::InputKind::File(name) => {
                 let source = std::path::Path::new(name.as_ref());
                 Some((
                     name.as_ref(),
                     remap
                         .as_ref()
-                        .and_then(|f| f(source))
+                        .and_then(|f| f(source, position))
                         .unwrap_or_else(|| source.to_owned()),
                 ))
             }
@@ -124,7 +125,7 @@ fn write_reproduction(
                     name,
                     remap
                         .as_ref()
-                        .and_then(|f| f(&file.path))
+                        .and_then(|f| f(&file.path, position))
                         .unwrap_or_else(|| file.path.clone()),
                 )
             }),

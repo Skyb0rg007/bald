@@ -131,3 +131,67 @@ pub fn positions(ranks: Option<Vec<u32>>, files: &mut [usize], dsos: &mut [usize
         }
     }
 }
+
+// Standalone chronology utilities retained for their ordering/validation tests.
+/// The LLD drain already knows which input it is reading. Record just that
+/// chronology; no name lookups, input reads, or recursive scans are needed.
+pub struct Arrival {
+    eager: Vec<bool>,
+    events: Vec<usize>,
+    next: usize,
+}
+impl Arrival {
+    pub fn new(eager: Vec<bool>) -> Self {
+        Self {
+            events: Vec::with_capacity(eager.len()),
+            eager,
+            next: 0,
+        }
+    }
+    pub fn advance(&mut self, input: usize) {
+        let stop = input.saturating_add(1).min(self.eager.len());
+        while self.next < stop {
+            if self.eager[self.next] {
+                self.events.push(self.next);
+            }
+            self.next += 1;
+        }
+    }
+    pub fn member(&mut self, member: usize) {
+        self.events.push(member);
+    }
+    pub fn finish(mut self) -> Vec<usize> {
+        self.advance(self.eager.len());
+        self.events
+    }
+}
+
+/// Merge regular input visits with the existing exact GNU member order.
+pub fn gnu_order(live: &[bool], visits: &[Visit], members: &[usize]) -> Vec<usize> {
+    let mut sequence = vec![0usize; live.len()];
+    for (position, &member) in members.iter().enumerate() {
+        sequence[member] = position + 1;
+    }
+    let mut events: Vec<_> = live
+        .iter()
+        .enumerate()
+        .filter_map(|(i, &yes)| yes.then_some(i))
+        .collect();
+    events.sort_unstable_by_key(|&i| (visits[i], sequence[i]));
+    events
+}
+
+/// Retained chronology must be a unique permutation of every live input.
+pub fn complete(live: &[bool], order: &[usize]) -> bool {
+    if order.len() != live.iter().filter(|&&yes| yes).count() {
+        return false;
+    }
+    let mut seen = vec![false; live.len()];
+    for &input in order {
+        if !live.get(input).copied().unwrap_or(false) || seen[input] {
+            return false;
+        }
+        seen[input] = true;
+    }
+    true
+}

@@ -24,10 +24,8 @@ use std::sync::atomic::{AtomicU8, Ordering};
 /// Phase 1 reads symbols only, allowing concurrent COMDAT dedup; phase 2 reads discard masks.
 pub struct Phase1<'link> {
     per_file: Vec<FileOccurrences<'link>>,
-    /// Per file: (symbol index, renamed name, route, identity) for
-    /// --wrap-redirected occurrences, in symbol order. The hashes let the
-    /// counting and scatter passes share the one rename lookup. Empty on
-    /// links without --wrap.
+    /// Wrapped occurrences in symbol order: symbol, renamed name, route, identity.
+    /// Counting and scatter share their hashes; empty without --wrap.
     wrapped: Vec<Vec<WrappedOccurrence<'link>>>,
     /// Per shard, the estimated distinct names on links large enough to
     /// sketch them.
@@ -439,7 +437,7 @@ pub fn resolve_mid<'link>(
     files: &[FileRef<'link>],
     discarded: &[Option<Vec<bool>>],
     phase1: Phase1<'link>,
-    policy: ResolvePolicy,
+    policy: ResolvePolicy<'_>,
 ) -> ResolveMid<'link> {
     if !policy.relocatable
         && files
@@ -457,7 +455,7 @@ fn resolve_mid_exclusions<'link, const EXCLUDE: bool>(
     files: &[FileRef<'link>],
     discarded: &[Option<Vec<bool>>],
     phase1: Phase1<'link>,
-    policy: ResolvePolicy,
+    policy: ResolvePolicy<'_>,
 ) -> ResolveMid<'link> {
     let ResolvePolicy {
         relocatable: _,
@@ -818,7 +816,7 @@ fn resolve_mid_exclusions<'link, const EXCLUDE: bool>(
                         };
                         let report = format!(
                             "duplicate symbol: {}\n>>> defined in {}\n>>> defined in {}",
-                            bald_args_diagnostics::symbol_name(name, demangle),
+                            bald_args_diagnostics::symbol_name(name, demangle, lld_duplicates),
                             prev,
                             obj.name
                         );

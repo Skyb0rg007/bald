@@ -203,6 +203,16 @@ pub fn load_plugin<'link>(
     if config.lld && !gcc {
         options.extend(["-function-sections".to_owned(), "-data-sections".to_owned()]);
     }
+    if config.lld
+        && !gcc
+        && options.iter().any(|option| option == "emit-llvm")
+        && raw.iter().any(|input| {
+            matches!(input, RawInput::Lto(unit)
+            if bald_llvm_irsymtab::bitstream::is_thin(unit.data).is_ok_and(|thin| thin))
+        })
+    {
+        options.push("bald-lld-emit-llvm".to_owned());
+    }
     let output = direct_assembly_output(&mut options, raw, config.output, config.save_temps);
     let mut index = if !gcc {
         bald_lto_index::Plan::take(

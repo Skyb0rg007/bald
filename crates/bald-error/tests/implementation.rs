@@ -130,3 +130,36 @@ fn shared_boundary_context_preserves_category_and_typed_source() {
         bald_error::ErrorKind::InvalidInvocation
     );
 }
+
+#[test]
+fn shared_bare_integer_errors_preserve_the_typed_payload_without_context() {
+    let source = u32::try_from(u64::MAX).unwrap_err();
+    let expected = Error::new(source);
+    let actual = implementation::integer(source);
+    same_display_and_chain(&actual, &expected);
+    assert!(actual.downcast_ref::<std::num::TryFromIntError>().is_some());
+    assert!(actual.downcast_ref::<&str>().is_none());
+    assert_eq!(actual.chain().count(), 1);
+    assert!(actual.source().is_none());
+}
+
+#[test]
+fn shared_dynamic_context_preserves_all_nested_typed_sources() {
+    let make_source = || Error::new(std::io::Error::from_raw_os_error(2)).context("inner context");
+    let message = "reading generated object /tmp/generated.o".to_owned();
+    let expected = Err::<(), _>(make_source())
+        .with_context(|| message.clone())
+        .unwrap_err();
+    let actual = implementation::context_message(make_source(), message.clone());
+    same_display_and_chain(&actual, &expected);
+    assert_eq!(actual.chain().count(), 3);
+    assert_eq!(actual.downcast_ref::<String>(), Some(&message));
+    assert_eq!(actual.downcast_ref::<&str>(), Some(&"inner context"));
+    assert_eq!(
+        actual
+            .downcast_ref::<std::io::Error>()
+            .unwrap()
+            .raw_os_error(),
+        Some(2)
+    );
+}

@@ -6,7 +6,7 @@ use bald_address_domains::{FileOffset, Lma};
 use bald_script_symbol_types::snapshots::Region;
 use std::cell::Cell;
 
-use anyhow::{Context, Result};
+use anyhow::Result;
 use rustc_hash::FxHashMap;
 
 use bald_elf_types::SHT_NOBITS;
@@ -30,7 +30,7 @@ pub fn map_prefix_at(
     let old_end = header
         .p_offset
         .checked_add(header.p_filesz)
-        .context("PHDRS file extent overflows")?;
+        .ok_or_else(|| bald_error::implementation::missing("PHDRS file extent overflows"))?;
     let mut order = members.to_vec();
     order.sort_by_key(|&s| sections[s].lma);
     let (paddr, file_start) = (Lma::new(header.p_paddr), FileOffset::new(header.p_offset));
@@ -41,32 +41,34 @@ pub fn map_prefix_at(
         let proposed = if section.script_index().is_none() {
             paddr
                 .checked_add(section.addr.saturating_sub(header.p_vaddr))
-                .context("PHDRS prefix load address overflows")?
+                .ok_or_else(|| {
+                    bald_error::implementation::missing("PHDRS prefix load address overflows")
+                })?
                 .max(section.lma)
         } else {
             section.lma
         };
         let physical = proposed.max(physical_end);
-        section.offset = file_start
-            .checked_add(physical - paddr)
-            .context("PHDRS prefix file offset overflows")?;
+        section.offset = file_start.checked_add(physical - paddr).ok_or_else(|| {
+            bald_error::implementation::missing("PHDRS prefix file offset overflows")
+        })?;
         if section.flags & bald_elf_types::SHF_TLS == 0 || !section.is_nobits() {
-            physical_end = physical
-                .checked_add(section.size)
-                .context("PHDRS prefix extent overflows")?;
+            physical_end = physical.checked_add(section.size).ok_or_else(|| {
+                bald_error::implementation::missing("PHDRS prefix extent overflows")
+            })?;
         }
         if !section.is_nobits() {
-            loaded_end = loaded_end.max(
-                section
-                    .offset
-                    .checked_add(section.size)
-                    .context("PHDRS prefix loaded extent overflows")?,
-            );
+            loaded_end =
+                loaded_end.max(section.offset.checked_add(section.size).ok_or_else(|| {
+                    bald_error::implementation::missing("PHDRS prefix loaded extent overflows")
+                })?);
         }
     }
     let removed = FileOffset::new(old_end)
         .checked_since(loaded_end)
-        .context("PHDRS prefix unexpectedly grows file range")?;
+        .ok_or_else(|| {
+            bald_error::implementation::missing("PHDRS prefix unexpectedly grows file range")
+        })?;
     for section in sections
         .iter_mut()
         .filter(|s| s.offset >= FileOffset::new(old_end))
@@ -80,9 +82,9 @@ pub fn map_prefix_at(
     }
     headers[index].p_filesz = (loaded_end - header.p_offset).get();
     headers[index].p_memsz = (physical_end - header.p_paddr).get();
-    *file_end = file_end
-        .checked_sub(removed)
-        .context("PHDRS prefix output size underflows")?;
+    *file_end = file_end.checked_sub(removed).ok_or_else(|| {
+        bald_error::implementation::missing("PHDRS prefix output size underflows")
+    })?;
     Ok(())
 }
 
@@ -224,7 +226,9 @@ fn data_writes_for(
         } else {
             bald_script_expr::eval::eval_data(&d.expr, &env)
         }
-        .map_err(|m| anyhow::anyhow!("linker script data command: {m}"))?;
+        .map_err(|m| {
+            bald_error::implementation::message(format!("linker script data command: {m}"))
+        })?;
         let mut pattern = [0u8; 8];
         pattern.copy_from_slice(&value.to_le_bytes());
         out.push(ScriptWrite {
@@ -314,14 +318,16 @@ pub fn apply_relocatable_bytes(
         if outsecs.get(index).is_none_or(OutputSection::is_nobits) || write.pattern.is_empty() {
             continue;
         }
-        let start = *starts
-            .get(index)
-            .context("script write names a missing output section")?;
+        let start = *starts.get(index).ok_or_else(|| {
+            bald_error::implementation::missing("script write names a missing output section")
+        })?;
         let range = usize::try_from(start + write.offset)
             .ok()
             .and_then(|at| Some(at..at.checked_add(usize::try_from(write.len).ok()?)?))
             .filter(|range| range.end <= out.len())
-            .context("script data exceeds the relocatable output")?;
+            .ok_or_else(|| {
+                bald_error::implementation::missing("script data exceeds the relocatable output")
+            })?;
         // A data command's value is stored little-endian, and a big-endian
         // target writes it reversed. A fill pattern is already its bytes,
         // most significant first on every target, as GNU ld and lld write it.

@@ -1,4 +1,5 @@
 //! State transferred between ELF layout-assignment phases.
+use bald_layout_script_types::EhFrames;
 
 use bald_got_types::GotTable;
 use bald_script_expr::eval::SymbolSection;
@@ -10,7 +11,7 @@ use bald_layout_merge_types::{
     FragMap, LinkOrderTarget, MergeWritePlan, OutputSection, OutputSectionId,
 };
 use bald_layout_placement::{Placement, Segment};
-use bald_layout_script_types::{EhFrames, MemoryRegionUsage, ScriptWrite, SectionNames};
+use bald_layout_script_types::{MemoryRegionUsage, ScriptWrite, SectionNames};
 use bald_layout_types::{
     DynInfo, IfuncSections, IpltTable, LinkWarning, MetadataLayout, OutputRelocationPlan, TlsInfo,
 };
@@ -48,8 +49,7 @@ impl PreparedLayout<'_> {
             && offset - u64::from(previous.in_off) < u64::from(previous.len)
         {
             return Some(
-                self.sections.outsecs[eh_sec].addr + eh.base + previous.out_off + offset
-                    - u64::from(previous.in_off),
+                self.sections.outsecs[eh_sec].addr + eh.relocation_offset(section, offset)?,
             );
         }
         let out_off = eh
@@ -117,6 +117,7 @@ pub struct PreparedImage {
 
 #[derive(Default)]
 pub struct PreparedScript {
+    pub type_choices: Option<Box<bald_script_type_choices::Choices>>,
     pub script_writes: Vec<ScriptWrite>,
     pub script_phdrs: Option<Vec<Phdr>>,
     pub script_regions: Vec<MemoryRegionUsage>,

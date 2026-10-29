@@ -13,7 +13,6 @@ bald-resolve-load-order = { path = "../bald-resolve-load-order" }
 bald-resolve-extract-shadows = { path = "../bald-resolve-extract-shadows" }
 bald-resolve-extract-expressions = { path = "../bald-resolve-extract-expressions" }
 bald-script-name = { path = "../bald-script-name" }
-bald-symbol-pattern = { path = "../bald-symbol-pattern" }
 rustc-hash.workspace = true
 bald-resolve-extract-worklist = { path = "../bald-resolve-extract-worklist" }
 bald-resolve-queries = { path = "../bald-resolve-queries" }

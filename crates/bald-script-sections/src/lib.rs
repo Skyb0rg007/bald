@@ -1,6 +1,6 @@
 use bald_input_origin::Source;
 use bald_script_decls::{AddressOverrides, Insert, MemoryRegion, PhdrDecl};
-use bald_script_expr::{Assign, Expr};
+use bald_script_expr::{Assign, AssignId, Expr};
 use bald_script_file_match::FilePattern;
 use bald_script_name::Name;
 use bald_script_spec_index::{SpecAt, SpecIndex, name_bit, pattern_bits};
@@ -15,7 +15,6 @@ use bald_script_sort_kind::{FileSort, SortKind};
 pub struct InputSpec {
     /// Script-wide encounter order across files, preserving hot/cold pattern order.
     pub rank: InputSpecId,
-    /// The file the sections must come from (`*` for any).
     pub file: FilePattern,
     /// `EXCLUDE_FILE(...)`: files this spec skips.
     pub exclude: Vec<FilePattern>,
@@ -115,18 +114,25 @@ const _: () = assert!(
     std::mem::size_of::<InputSpec>()
         == std::mem::size_of::<FilePattern>() + 3 * std::mem::size_of::<Vec<Pattern>>() + 32
 );
-fn spec_index(commands: &[Command]) -> (SpecIndex, bool) {
+fn spec_index(commands: &[Command]) -> (SpecIndex, bool, bool) {
+    let classes = commands
+        .iter()
+        .filter_map(Command::output)
+        .any(|output| output.class_reference);
     let mut idx = SpecIndex::default();
     let mut sensitive = false;
+    let mut common = false;
     for (ci, cmd) in commands.iter().enumerate() {
         match cmd {
             Command::Discard(specs) => {
                 for (ii, spec) in specs.iter().enumerate() {
                     sensitive |= spec.file_sensitive();
+                    common |= spec.common;
                     idx.add(
                         SpecAt {
                             ordinary: true,
-                            cmd_index: ci,
+                            priority: if classes { spec.rank.index() } else { ci },
+                            cmd_index: ci as u32,
                             item_index: ii,
                         },
                         &spec.sections,
@@ -137,10 +143,12 @@ fn spec_index(commands: &[Command]) -> (SpecIndex, bool) {
                 for (ii, c) in os.body.iter().enumerate() {
                     if let SecCommand::Input(spec) = c {
                         sensitive |= spec.file_sensitive();
+                        common |= spec.common;
                         idx.add(
                             SpecAt {
                                 ordinary: !os.overwrite,
-                                cmd_index: ci,
+                                priority: if classes { spec.rank.index() } else { ci },
+                                cmd_index: ci as u32,
                                 item_index: ii,
                             },
                             &spec.sections,
@@ -152,7 +160,7 @@ fn spec_index(commands: &[Command]) -> (SpecIndex, bool) {
         }
     }
     idx.finish();
-    (idx, sensitive)
+    (idx, sensitive, common)
 }
 /// A command inside an output section's body.
 #[derive(Clone, Debug)]
@@ -173,9 +181,7 @@ pub struct DataCommand {
     pub size: u8,
     pub expr: Expr,
 }
-/// A fill pattern: the bytes padding is made of. GNU ld takes the width from
-/// how the value was written — `=0x90` is one byte, `=0x90909090` four — and
-/// repeats it, most significant byte first.
+/// Source-width padding bytes, repeated most significant byte first.
 #[derive(Debug, Clone)]
 pub struct Fill {
     pub bytes: Vec<u8>,
@@ -217,6 +223,8 @@ pub struct OutputSection {
     /// (false) or only writable (true) input sections. ld's own script
     /// declares `.eh_frame` twice this way, once in each segment.
     pub only_if_write: Option<bool>,
+    /// A CLASS reference preserves its output header even after its inputs were consumed.
+    pub class_reference: bool,
     /// Membership in an `OVERLAY` group: every section in one group runs at
     /// the same address and is stored at a different one, so a program can
     /// swap them in and out of the same memory.
@@ -348,15 +356,17 @@ impl Command {
             .chain(body.iter().filter_map(SecCommand::input))
     }
 }
-/// The filter for one command: what its input specs can match.
 fn command_bloom(cmd: &Command) -> u64 {
     (cmd.input_specs())
         .flat_map(|spec| spec.sections.iter())
         .fold(0, |bits, pattern| bits | pattern_bits(pattern))
 }
-/// The `SECTIONS` command.
+pub type Classes = rustc_hash::FxHashMap<Name, bald_script_class_state::Class<InputSpec>>;
 #[derive(Clone, Debug, Default)]
 pub struct Sections {
+    pub type_observations: std::sync::OnceLock<Option<Box<rustc_hash::FxHashSet<AssignId>>>>,
+    pub assignment_dependencies: std::sync::OnceLock<bool>,
+    pub classes: Option<Box<Classes>>,
     pub check_assignment_arithmetic: bool,
     pub lld: bool,
     pub noinhibit_exec: bool,
@@ -385,7 +395,7 @@ pub struct Sections {
     index: SpecIndex,
     constrained: bool,
     file_sensitive: bool,
-    /// `-Ttext=`, `-Ttext-segment=` and the like.
+    has_common: bool,
     overrides: AddressOverrides,
     dropped: std::sync::OnceLock<Box<bald_script_clause_policy::constraints::Decision>>,
     linker_file: std::sync::OnceLock<Box<bald_input_origin::OwnedSource>>,
@@ -403,6 +413,9 @@ impl Sections {
         phdrs: Vec<PhdrDecl>,
     ) -> Self {
         let mut sections = Self {
+            classes: None,
+            type_observations: std::sync::OnceLock::new(),
+            assignment_dependencies: std::sync::OnceLock::new(),
             has_output_addresses: false,
             has_deferred_types: false,
             default_precedes: false,
@@ -425,6 +438,7 @@ impl Sections {
             index: SpecIndex::default(),
             constrained: false,
             file_sensitive: false,
+            has_common: false,
             overrides: AddressOverrides::default(),
             dropped: std::sync::OnceLock::new(),
             linker_file: std::sync::OnceLock::new(),
@@ -433,11 +447,11 @@ impl Sections {
         sections.rebuild();
         sections
     }
-    /// Every fact derived from the commands, recomputed from scratch.
     fn rebuild(&mut self) {
+        self.assignment_dependencies.take();
         let commands = &self.commands;
         self.bloom = commands.iter().map(command_bloom).fold(0, |a, b| a | b);
-        (self.index, self.file_sensitive) = spec_index(commands);
+        (self.index, self.file_sensitive, self.has_common) = spec_index(commands);
         let outputs = || commands.iter().filter_map(Command::output);
         self.constrained = outputs().any(|os| os.only_if_write.is_some());
         self.has_deferred_types = outputs().any(|os| os.type_expression.is_some());
@@ -449,12 +463,9 @@ impl Sections {
     pub fn commands(&self) -> &bald_script_assignments::commands::Commands<Command> {
         &self.commands
     }
-    /// Change the commands during argument preparation (renumber, reorder,
-    /// rewrite expressions or selectors), then rebuild every derived index,
-    /// filter and flag. `inserts` positions remain the caller's to keep.
-    ///
-    /// Panics after `decide_constraints`, whose decisions are indexed by
-    /// command and drawn from input facts this cannot recollect.
+    /// Edit during argument preparation and rebuild all derived caches.
+    /// Callers maintain INSERT positions. Panics after `decide_constraints`,
+    /// whose input facts cannot be recollected here.
     pub fn edit_commands<R>(&mut self, edit: impl FnOnce(&mut Vec<Command>) -> R) -> R {
         assert!(
             self.dropped.get().is_none(),
@@ -566,7 +577,7 @@ impl Sections {
             // section answers for itself.
             if let Some(os) = os
                 && match dropped {
-                    Some(dropped) => dropped.dropped[at.cmd_index],
+                    Some(dropped) => dropped.dropped[at.cmd_index as usize],
                     None => os.only_if_write.is_some_and(|w| w != writable),
                 }
             {
@@ -598,7 +609,7 @@ impl Sections {
     /// (None for `/DISCARD/`).
     #[inline(always)]
     fn spec_at(&self, at: SpecAt) -> Option<(&InputSpec, Option<&OutputSection>)> {
-        match &self.commands[at.cmd_index] {
+        match &self.commands[at.cmd_index as usize] {
             Command::Discard(specs) => Some((&specs[at.item_index], None)),
             Command::Output(os) => match &os.body[at.item_index] {
                 SecCommand::Input(spec) => Some((spec, Some(os))),
@@ -634,7 +645,7 @@ impl Sections {
             }
             match os {
                 Some(os) if os.only_if_write.is_some() => {
-                    let index = at.cmd_index as u32;
+                    let index = at.cmd_index;
                     if met.last() != Some(&index) {
                         met.push(index);
                     }
@@ -676,7 +687,6 @@ impl Sections {
             .get()
             .is_some_and(|decision| decision.dropped[command])
     }
-    /// The addresses the command line imposes on the layout.
     pub fn overrides(&self) -> &AddressOverrides {
         &self.overrides
     }
@@ -709,49 +719,47 @@ impl Sections {
     pub fn set_discard_orphans(&mut self) {
         self.discard_orphans = true;
     }
-    /// Default COMMON destination, including unmatched file-selected storage.
     pub fn common_place(&self) -> Option<Place<'_>> {
         self.common_place_for(None)
     }
     /// Output filters see zero flags; discard filters are ignored.
     pub fn common_place_for(&self, file: Option<Source<'_>>) -> Option<Place<'_>> {
-        if self.default_precedes && !self.common_before_default {
+        if !self.has_common || self.default_precedes && !self.common_before_default {
             return None;
         }
-        let owns = |s: &InputSpec| s.common && file.is_none_or(|file| s.matches_common_file(file));
-        let discards =
-            |s: &InputSpec| owns(s) && (file.is_some() || s.file.is_any() && s.exclude.is_empty());
-        for (ci, command) in self.commands.iter().enumerate() {
-            let spec = match command {
-                Command::Discard(specs) if specs.iter().any(discards) => {
-                    return Some(Place::Discard);
+        let mut candidates = self.commands.iter().enumerate().flat_map(|(ci, command)| {
+            command.input_specs().filter_map(move |spec| {
+                if !spec.common || file.is_some_and(|file| !spec.matches_common_file(file)) {
+                    return None;
                 }
-                Command::Output(output) if !self.dropped(ci) => {
-                    output.body.iter().find_map(|item| match item {
-                        SecCommand::Input(spec) if owns(spec) && spec.matches_flags(0) => {
-                            Some((output, spec))
+                let place = match command {
+                    Command::Discard(_)
+                        if file.is_some() || spec.file.is_any() && spec.exclude.is_empty() =>
+                    {
+                        Place::Discard
+                    }
+                    Command::Output(output) if !self.dropped(ci) && spec.matches_flags(0) => {
+                        Place::Into {
+                            name: output.name.as_bytes(),
+                            rank: spec.rank,
+                            sort: SortKind::None,
+                            keep: spec.keep,
                         }
-                        SecCommand::Assign(_)
-                        | SecCommand::Input(_)
-                        | SecCommand::Data(_)
-                        | SecCommand::Fill(_) => None,
-                    })
-                }
-                Command::Assign(_)
-                | Command::Output(_)
-                | Command::Discard(_)
-                | Command::Assert(..) => None,
-            };
-            if let Some((output, spec)) = spec {
-                return Some(Place::Into {
-                    name: output.name.as_bytes(),
-                    rank: spec.rank,
-                    sort: SortKind::None,
-                    keep: spec.keep,
-                });
-            }
+                    }
+                    Command::Assign(_)
+                    | Command::Output(_)
+                    | Command::Discard(_)
+                    | Command::Assert(..) => return None,
+                };
+                Some((spec.rank, place))
+            })
+        });
+        if self.classes.is_some() {
+            candidates.min_by_key(|(rank, _)| *rank)
+        } else {
+            candidates.next()
         }
-        None
+        .map(|(_, place)| place)
     }
 
     pub fn names(&self) -> impl Iterator<Item = &[u8]> {
@@ -798,7 +806,6 @@ impl Sections {
             .map(|a| a.name.as_bytes())
             .collect()
     }
-    /// Assigned names and PROVIDE/HIDDEN flags, before their values exist.
     pub fn symbols(&self) -> Vec<(&[u8], bool, bool)> {
         self.effective_assignments()
             .map(|a| (a.name.as_bytes(), a.provide, a.hidden))
@@ -878,11 +885,9 @@ impl Sections {
 
     /// Each INSERT moves only commands preceding that statement.
     pub fn insert_groups(&self) -> impl Iterator<Item = (&Insert, std::ops::Range<usize>)> {
-        self.inserts.iter().scan(0, |start, insert| {
+        self.inserts.iter().map(|insert| {
             let end = insert.end.min(self.commands.len());
-            let range = (*start).min(end)..end;
-            *start = end;
-            Some((insert, range))
+            (insert, insert.start.min(end)..end)
         })
     }
     /// Commands following the final INSERT stay before the default script.
@@ -892,7 +897,6 @@ impl Sections {
             .map_or(self.commands.len(), |insert| insert.end)..self.commands.len()
     }
 
-    /// The `MEMORY` regions the script declares.
     pub fn regions(&self) -> &[MemoryRegion] {
         &self.regions
     }
@@ -942,12 +946,10 @@ impl Sections {
         })
     }
 
-    /// The region a name refers to, following `REGION_ALIAS`.
     #[inline]
     pub fn region_of<'a>(&'a self, name: &'a [u8]) -> &'a [u8] {
         self.aliases.region_of(name)
     }
-    /// Script-declared program headers.
     pub fn phdrs(&self) -> &[PhdrDecl] {
         &self.phdrs
     }
@@ -978,8 +980,7 @@ impl Sections {
             .unwrap_or_default()
     }
 
-    /// The output section description of this name, if the script has one
-    /// the link kept.
+    /// The surviving output description of this name.
     pub fn output(&self, name: &[u8]) -> Option<&OutputSection> {
         self.commands
             .iter()
@@ -988,7 +989,6 @@ impl Sections {
             .find(|os| os.name.as_bytes() == name)
     }
 
-    /// Does any spec in the script use KEEP? (Lets gc skip the whole check.)
     pub fn has_keep(&self) -> bool {
         self.spec_flags.iter().any(|f| f.0)
     }

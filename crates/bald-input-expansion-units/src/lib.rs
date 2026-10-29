@@ -1,4 +1,5 @@
 //! Existing object/member constructors shared by input expansion.
+pub mod archive;
 pub mod kind;
 use anyhow::Result;
 use bald_input_binary_object::binary_object;
@@ -6,7 +7,7 @@ use bald_input_cache_format::Key;
 use bald_input_cache_state as cache;
 use bald_input_expansion_group::RawGroup;
 use bald_input_expansion_group::path::FilePath;
-use bald_input_load::{InputContext, InputTime, mmap_input};
+use bald_input_load::{InputContext, InputTime, mmap_input_at};
 use bald_input_parse::{parse_object, parse_object_or_lto};
 use bald_input_scan::{MemberScan, scan_member_retained};
 use bald_input_storage::LinkStorage;
@@ -22,12 +23,15 @@ pub fn lto_unit<'link>(
 ) -> RawInput<'link> {
     let (name, archive_offset) =
         match bald_input_archive::lto::parts(name, archive_name_len as usize) {
-            Some((archive, member, offset)) => (
-                storage
-                    .retain(bald_input_archive::lto::display(archive, member))
-                    .as_str(),
-                std::num::NonZeroU64::new(offset),
-            ),
+            Some((archive, member, offset)) => {
+                let shown = bald_input_archive::lto::display(archive, member);
+                let shown = if shown == name {
+                    name
+                } else {
+                    storage.retain(shown).as_str()
+                };
+                (shown, std::num::NonZeroU64::new(offset))
+            }
             None => (name, None),
         };
     // SAFETY: metadata teardown does not read borrowed input.
@@ -115,8 +119,9 @@ pub fn binary_input<'link>(
     input_context: &InputContext<'link>,
     path: FilePath<'link>,
     rank: u32,
+    position: usize,
 ) -> Result<RawGroup<'link>> {
-    let data = mmap_input(input_context, path.as_path())?;
+    let data = mmap_input_at(input_context, path.as_path(), position)?;
     let storage = input_context.storage();
     let obj = binary_object(storage, path.as_path(), data, input_context.lld());
     let path = path.name(storage);

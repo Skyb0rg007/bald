@@ -199,3 +199,32 @@ pub fn binary_operator(
     };
     Some((op, precedence, 1))
 }
+
+/// GNU MEMORY lookahead recognizes unseparated integer tokens before NAME.
+pub fn numeric_region_lookahead(source: &[u8]) -> bool {
+    if !matches!(source.first(), Some(b'a'..=b'f' | b'A'..=b'F' | b'$')) {
+        return false;
+    }
+    let end = source
+        .iter()
+        .take_while(|&&byte| {
+            byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'.' | b'/' | b'\\' | b'$' | b'~')
+        })
+        .count();
+    let token = &source[..end];
+    // Classify the complete token without decoding a value: an overflowing
+    // numeric prefix still loses to a longer NAME such as `ffffffffffhRAM`.
+    if let Some(digits) = token.strip_prefix(b"$") {
+        let digits = match digits.last() {
+            Some(b'K' | b'k' | b'M' | b'm') => &digits[..digits.len() - 1],
+            _ => digits,
+        };
+        return !digits.is_empty() && digits.iter().all(u8::is_ascii_hexdigit);
+    }
+    token.len() > 1
+        && matches!(
+            token.last(),
+            Some(b'h' | b'H' | b'x' | b'X' | b'o' | b'O' | b'b' | b'B' | b'd' | b'D')
+        )
+        && token[..token.len() - 1].iter().all(u8::is_ascii_hexdigit)
+}

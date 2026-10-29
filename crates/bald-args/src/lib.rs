@@ -192,6 +192,7 @@ fn finalize_state(diagnostics: &Diagnostics, state: &mut ParseState<'_>) -> Resu
     ) {
         sections.set_common_page_size(size);
     }
+    bald_args_script::validate_classes(state.script.script_sections.as_ref())?;
     bald_args_script::apply_address_overrides(state);
     if state.elf_layout.build_id_ignored {
         diagnostics.warn(format_args!("unrecognized --build-id style ignored"));

@@ -8,6 +8,8 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-error = { path = "../bald-error" }
+bald-args-diagnostics = { path = "../bald-args-diagnostics" }
 anyhow.workspace = true
 bald-script-gc-roots = { path = "../bald-script-gc-roots" }
 bald-dynamic = { path = "../bald-dynamic" }

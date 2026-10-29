@@ -36,6 +36,7 @@ pub struct Chosen<'link> {
     pub shared_commons: bald_resolve_extract_shadows::commons::Commons,
     /// Allocated only for requested/retained extraction reports.
     pub reasons: Option<Box<reasons::Index>>,
+    pub causal_only: bool,
     pub read_at: usize,
     /// Backward member loads: the input being read when they are extracted.
     pub load_at: Vec<(usize, usize)>,
@@ -222,28 +223,6 @@ impl<'tracking> Chosen<'tracking> {
         chosen
     }
 
-    pub fn seed_definitions(
-        &mut self,
-        file_seeds: &[bald_resolve_extract_seeds::FileSeed<'_, '_>],
-        shadows: &bald_resolve_extract_shadows::DsoShadows,
-    ) {
-        for (file, seed) in file_seeds.iter().enumerate() {
-            for &entry in &seed.strong_shadows {
-                if seed.dso {
-                    self.shared_commons.define(
-                        entry.key(),
-                        file,
-                        seed.as_needed && !shadows.is_active(file),
-                    );
-                } else {
-                    self.note_strong_definer(entry, file);
-                }
-            }
-            if self.lld_watch {
-                (self.lld_shadowed).extend(seed.shadows.iter().map(|entry| entry.key()));
-            }
-        }
-    }
     /// Note that the regular input at `file` defines `entry`'s name
     /// strongly, including before the first archive's COMMON provider.
     pub fn note_strong_definer(&mut self, entry: EntryRef<'_>, file: usize) {

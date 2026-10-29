@@ -11,7 +11,7 @@
 
 use std::collections::BTreeMap;
 
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result};
 use bald_elf_arm::{EF_ARM_ABI_FLOAT_HARD, EF_ARM_ABI_FLOAT_SOFT};
 use bald_input_types::{FileRef, InputSectionId};
 use bald_layout_bin_attrs::object_attributes::{self, Value, int};
@@ -135,11 +135,11 @@ fn merge_profile(out: u64, input: u64, name: &str) -> Result<u64> {
         Ok(input)
     } else {
         let letter = |profile: u64| char::from_u32(profile as u32).unwrap_or('?');
-        bail!(
+        Err(bald_error::implementation::message(format!(
             "{name}: conflicting architecture profiles {}/{}",
             letter(input),
             letter(out)
-        )
+        )))
     }
 }
 
@@ -186,11 +186,11 @@ fn merge(
         theirs
     } else {
         merge_arch(was, theirs).ok_or_else(|| {
-            anyhow::anyhow!(
+            bald_error::implementation::message(format!(
                 "conflicting CPU architectures {} vs {} in {name}",
                 arch_name(was),
                 arch_name(theirs)
-            )
+            ))
         })?
     };
     let (r9_out, r9_in) = (
@@ -198,7 +198,9 @@ fn merge(
         int(&input, TAG_ABI_PCS_R9_USE),
     );
     if !first_input && r9_out != r9_in && r9_out != 3 && r9_in != 3 {
-        bail!("{name}: conflicting use of R9");
+        return Err(bald_error::implementation::message(format!(
+            "{name}: conflicting use of R9"
+        )));
     }
     let r9 = if first_input || r9_out == 3 {
         r9_in
@@ -230,10 +232,10 @@ fn merge(
         } else {
             ("does not use", "does")
         };
-        bail!(
+        return Err(bald_error::implementation::message(format!(
             "{name} {uses} VFP register arguments and earlier inputs {other}; \
              hard-float and soft-float code cannot be linked together"
-        );
+        )));
     };
     // The CPU names follow the architecture: the input's (or none) when the
     // merge took its architecture, none when it took a third.
@@ -458,7 +460,7 @@ pub fn output_eflags(e_flags: u32, merged: &[u8], big: bool) -> Result<u32> {
     let claimed = e_flags & (EF_ARM_ABI_FLOAT_HARD | EF_ARM_ABI_FLOAT_SOFT);
     let fp_args = int(&parsed, TAG_ABI_FP_NUMBER_MODEL) != 0 && args != VFP_ARGS_COMPATIBLE;
     if claimed != 0 && claimed != float && fp_args {
-        bail!(
+        return Err(bald_error::implementation::message(format!(
             "the objects pass floating-point arguments in {} registers, but a shared \
              library on the link line is built for the other convention",
             if float == EF_ARM_ABI_FLOAT_HARD {
@@ -466,7 +468,7 @@ pub fn output_eflags(e_flags: u32, merged: &[u8], big: bool) -> Result<u32> {
             } else {
                 "core"
             }
-        );
+        )));
     }
     Ok((e_flags & !(EF_ARM_ABI_FLOAT_HARD | EF_ARM_ABI_FLOAT_SOFT)) | float)
 }
@@ -481,7 +483,9 @@ fn merge_lld(
         && *a != Value::Int(VFP_ARGS_COMPATIBLE)
         && *b != Value::Int(VFP_ARGS_COMPATIBLE)
     {
-        bail!("{name} has incompatible VFP register arguments");
+        return Err(bald_error::implementation::message(format!(
+            "{name} has incompatible VFP register arguments"
+        )));
     }
     let was = int(out, TAG_CPU_ARCH);
     let theirs = int(&input, TAG_CPU_ARCH);

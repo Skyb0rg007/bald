@@ -80,3 +80,16 @@ pub fn anyhow_context(source: Error, message: &'static str) -> Error {
 pub fn anyhow_context_message(source: Error, message: String) -> Error {
     source.context(message)
 }
+/// Preserve a bare fallible integer conversion's typed error and source chain.
+#[cold]
+#[inline(never)]
+pub fn integer(source: std::num::TryFromIntError) -> Error {
+    Error::new(source)
+}
+
+/// Preserve a dynamic implementation error's formatted context and typed roots.
+#[cold]
+#[inline(never)]
+pub fn context_message(source: Error, message: String) -> Error {
+    Err::<(), _>(source).context(message).unwrap_err()
+}

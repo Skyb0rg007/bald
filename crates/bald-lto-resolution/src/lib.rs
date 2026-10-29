@@ -1,12 +1,6 @@
 //! Settle each claimed IR symbol against the rest of the link and answer the
-//! plugin's resolution query.
-//!
-//! IR and native definitions compete under ELF's rules, as in GNU ld and lld:
-//! a strong definition beats a common one, which beats a weak one. Two strong
-//! definitions are a multiple-definition error; two commons merge (the larger
-//! wins, which the ordinary resolver settles when the IR one is compiled).
-//! Among equal weak definitions the first in input order wins, counting each
-//! IR file at its own place on the command line.
+//! plugin's resolution query. Strong beats common, then weak; equal weak
+//! definitions preserve command-line order, including each IR input's position.
 
 use anyhow::{Result, bail};
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -225,6 +219,7 @@ pub struct ResolutionOptions<'a> {
     /// A relocatable link keeps every prevailing IR definition visible.
     pub preserve_all: bool,
     pub allow_multiple_definitions: bool,
+    pub duplicate_warnings: Option<&'a bald_args_diagnostics::Diagnostics>,
     pub lld: bool,
     pub comdats: Option<&'a Selection>,
     pub demangle: bool,
@@ -248,7 +243,7 @@ fn settle(
     options: ResolutionOptions<'_>,
 ) -> Result<FxHashMap<Vec<u8>, Winner>> {
     let symbol_name = |name: &[u8]| -> String {
-        bald_args_diagnostics::symbol_name(name, options.demangle).into_owned()
+        bald_args_diagnostics::symbol_name(name, options.demangle, options.lld).into_owned()
     };
     let mut errors = Vec::new();
     // The strongest IR definition per name, the first one among equals.
@@ -292,12 +287,17 @@ fn settle(
                 && current_rank == RANK_STRONG
                 && !options.allow_multiple_definitions
             {
-                errors.push(format!(
-                    "duplicate symbol: {} defined in both {} and {}",
-                    symbol_name(&symbol.name),
-                    claimed[current_claim].name,
-                    file.name
-                ));
+                bald_args_diagnostics::report_duplicate(
+                    options.duplicate_warnings,
+                    &mut errors,
+                    format!(
+                        "duplicate symbol: {} defined in both {} and {}",
+                        symbol_name(&symbol.name),
+                        claimed[current_claim].name,
+                        file.name
+                    ),
+                    options.lld,
+                );
             } else if rank == current_rank && first(claim, current_claim) {
                 best.insert(&symbol.name, (claim, index));
             }
@@ -341,12 +341,17 @@ fn settle(
                 && rank == RANK_STRONG
                 && !options.allow_multiple_definitions
             {
-                errors.push(format!(
-                    "duplicate symbol: {} defined in both {} and {}",
-                    symbol_name(name),
-                    claimed[claim].name,
-                    definition.file
-                ));
+                bald_args_diagnostics::report_duplicate(
+                    options.duplicate_warnings,
+                    &mut errors,
+                    format!(
+                        "duplicate symbol: {} defined in both {} and {}",
+                        symbol_name(name),
+                        claimed[claim].name,
+                        definition.file
+                    ),
+                    options.lld,
+                );
             }
             // Equal ranks go to the earlier input, as in GNU ld and lld;
             // equal commons go to the IR so that its size takes part in the
@@ -422,15 +427,24 @@ fn settle_unique_history<'a>(
                     || previous.unique
                     || (previous.rank == RANK_COMMON && losing_unique.is_some())));
         if collision && !options.allow_multiple_definitions {
-            bail!(
+            let message = format!(
                 "duplicate symbol: {} defined in both {} and {}",
-                bald_args_diagnostics::symbol_name(name, options.demangle),
+                bald_args_diagnostics::symbol_name(name, options.demangle, options.lld),
                 losing_unique.unwrap_or(previous.file),
                 current.file
             );
+            if let Some(diagnostics) = options.duplicate_warnings {
+                if options.lld {
+                    diagnostics.warn(format_args!("{message}"));
+                } else {
+                    diagnostics.recovered_error(format_args!("{message}"));
+                }
+            } else {
+                bail!("{message}");
+            }
         }
         if collision
-            && options.allow_multiple_definitions
+            && (options.allow_multiple_definitions || options.duplicate_warnings.is_some())
             && current.rank <= previous.rank
             && !(current.unique && previous.rank == RANK_COMMON)
         {
@@ -469,7 +483,7 @@ pub fn build_resolutions(
     for (claim, file) in claimed.iter().enumerate() {
         for (index, symbol) in file.symbols.iter().enumerate() {
             if !options.lld
-                && options.allow_multiple_definitions
+                && (options.allow_multiple_definitions || options.duplicate_warnings.is_some())
                 && symbol.kind == LDPK_DEF
                 && winners.get(symbol.name.as_slice()) != Some(&Winner::Ir(claim, index))
                 && !options
@@ -629,6 +643,7 @@ mod tests {
             exports_all: false,
             preserve_all: false,
             allow_multiple_definitions: false,
+            duplicate_warnings: None,
             lld: false,
             comdats: None,
             demangle: false,
@@ -690,6 +705,7 @@ mod tests {
                 &native,
                 ResolutionOptions {
                     allow_multiple_definitions: false,
+                    duplicate_warnings: None,
                     ..opts
                 }
             )

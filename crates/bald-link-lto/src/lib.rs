@@ -10,7 +10,8 @@ use bald_input_storage::LinkStorage;
 use bald_input_types::RawInput;
 use bald_link_lto_generated::{LibraryOptions, integrate_generated};
 use bald_link_lto_plugin::generated::{
-    Metadata as GeneratedMetadata, Objects as GeneratedObjects, version_definitions,
+    Metadata as GeneratedMetadata, Objects as GeneratedObjects,
+    version_definitions as version_definitions_of_claims,
 };
 use bald_link_lto_plugin::runtime::ArchiveSelection;
 use bald_link_lto_plugin::{
@@ -24,9 +25,11 @@ use bald_lto_resolution::{
 };
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::ffi::c_int;
+
 pub type ExcludedLtoSymbols = FxHashSet<Vec<u8>>;
 #[derive(Clone, Copy)]
 pub struct SymbolOptions<'a> {
+    pub duplicate_warnings: Option<&'a bald_args_diagnostics::Diagnostics>,
     pub extraction_reports: bool,
     pub backrefs: Option<&'a bald_args_diagnostics::Diagnostics>,
     pub trace_symbols: &'a [String],
@@ -126,21 +129,39 @@ fn select_archive_ir<'link>(
             trace_output,
         );
     }
+    let index_order =
+        (roots.ld_lld && bald_lto_index::skipped::enabled(index_options)).then(|| {
+            bald_link_lto_generated::index_order::ranks(
+                &raw,
+                &selection.load_at,
+                &selection.order,
+                selection.load_order.as_deref(),
+            )
+        });
     let mut extracted = vec![0; raw.len()];
     for (order, &member) in selection.order.iter().enumerate() {
         extracted[member] = order as u32 + 1;
     }
     let mut kept = Vec::with_capacity(raw.len());
     let mut kept_selection = ArchiveSelection {
+        index_order: index_order.as_ref().map(|_| Vec::new()),
         runtime: selected.runtime,
         live: Vec::with_capacity(raw.len()),
         extracted: Vec::with_capacity(raw.len()),
     };
-    for ((unit, live), extracted) in raw.into_iter().zip(selection.live).zip(extracted) {
+    for (index, ((unit, live), extracted)) in raw
+        .into_iter()
+        .zip(selection.live)
+        .zip(extracted)
+        .enumerate()
+    {
         if live || !matches!(&unit, RawInput::Lto(lto) if lto.lazy) {
             kept.push(unit);
             kept_selection.live.push(live);
             kept_selection.extracted.push(extracted);
+            if let Some(order) = &mut kept_selection.index_order {
+                order.push(index_order.as_ref().unwrap()[index]);
+            }
         } else if bald_lto_index::skipped::enabled(index_options)
             && let RawInput::Lto(unit) = unit
         {
@@ -262,7 +283,8 @@ fn claim_inputs<'link: 'names, 'names>(
         native.references.extend(dso_references(dso));
     }
     let mut claim_names: FxHashMap<std::borrow::Cow<'_, str>, usize> = FxHashMap::default();
-    for (index, unit) in raw.into_iter().enumerate() {
+    let index_order = selection.and_then(|selection| selection.index_order.as_deref());
+    for (index, unit) in bald_link_lto_generated::index_order::inputs(raw, index_order) {
         let place = Place {
             index,
             extracted: selection.map_or(0, |selection| selection.extracted[index]),
@@ -363,6 +385,11 @@ fn claim_inputs<'link: 'names, 'names>(
         },
         &mut native,
     )?;
+    if index_order.is_some() {
+        let mut physical: Vec<_> = kept.into_iter().zip(kept_positions).collect();
+        physical.sort_by_key(|&(_, position)| position);
+        (kept, kept_positions) = physical.into_iter().unzip();
+    }
     Ok(ClaimedInputs {
         kept,
         kept_positions,
@@ -393,6 +420,7 @@ impl<'link> RunOutput<'link> {
         raw_inputs: Vec<RawInput<'link>>,
         trace: bald_elf_reports::symbol_trace::Deferred,
         history: Option<Box<bald_lto_extraction_history::History<'link>>>,
+        version_definitions: Vec<&'link [u8]>,
     ) -> Self {
         Self {
             history,
@@ -400,17 +428,22 @@ impl<'link> RunOutput<'link> {
             trace,
             plugin: None,
             excluded_symbols: ExcludedLtoSymbols::default(),
-            lto_objects: GeneratedObjects::default(),
+            lto_objects: GeneratedObjects {
+                metadata: (!version_definitions.is_empty()).then(|| {
+                    Box::new(GeneratedMetadata {
+                        references: Vec::new(),
+                        undefined: Vec::new(),
+                        version_definitions,
+                    })
+                }),
+                ..Default::default()
+            },
         }
     }
 }
 
 fn text(name: &[u8]) -> String {
     String::from_utf8_lossy(name).into_owned()
-}
-
-pub fn needs_summary_reconstruction(raw: &[RawInput<'_>]) -> bool {
-    summaries::needed(raw)
 }
 
 pub fn run<'link: 'options, 'options>(
@@ -454,7 +487,7 @@ pub fn run<'link: 'options, 'options>(
         plugin_wrap.sort_unstable();
         plugin_wrap.dedup();
     }
-    let opaque = needs_summary_reconstruction(&raw);
+    let opaque = summaries::needed(&raw);
     let reconstructed = if opaque {
         plugins = load_plugins(input_context, &raw, options.plugin, &plugin_wrap)?;
         Some(summaries::claim(
@@ -468,7 +501,7 @@ pub fn run<'link: 'options, 'options>(
         None
     };
     let expanded = (opaque && !options.symbols.undefined_globs.is_empty()).then(|| {
-        bald_resolve_extract::globs::expand(
+        bald_resolve_extract_globs::expand(
             options.symbols.undefined,
             options.symbols.undefined_globs,
             raw.iter().filter_map(|unit| match unit {
@@ -492,6 +525,10 @@ pub fn run<'link: 'options, 'options>(
         },
         ..options
     };
+    let mut version_definitions = bald_link_lto_generated::lazy_version_definitions(
+        &raw,
+        options.symbols.extraction.ld_lld && options.symbols.version_script.is_some(),
+    );
     let mut trace = bald_elf_reports::symbol_trace::Deferred::default();
     let mut history = None;
     let (mut raw, selection) = select_archive_ir(
@@ -521,14 +558,24 @@ pub fn run<'link: 'options, 'options>(
             setup.plugin.cleanup()?;
         }
         bald_link_lto_plugin::finish_empty_assembly(options.plugin.arguments)?;
-        return Ok(RunOutput::unchanged(raw, trace, history));
+        return Ok(RunOutput::unchanged(
+            raw,
+            trace,
+            history,
+            version_definitions,
+        ));
     }
     if reconstructed.is_none() {
         plugins = load_plugins(input_context, &raw, options.plugin, &plugin_wrap)?;
     }
     if plugins.is_empty() {
         bald_link_lto_plugin::finish_empty_assembly(options.plugin.arguments)?;
-        return Ok(RunOutput::unchanged(raw, trace, history));
+        return Ok(RunOutput::unchanged(
+            raw,
+            trace,
+            history,
+            version_definitions,
+        ));
     }
     if !options.symbols.extraction.ld_lld {
         let libraries: Vec<usize> = raw
@@ -591,7 +638,12 @@ pub fn run<'link: 'options, 'options>(
             setup.plugin.cleanup()?;
         }
         bald_link_lto_plugin::finish_empty_assembly(options.plugin.arguments)?;
-        return Ok(RunOutput::unchanged(kept, trace, history));
+        return Ok(RunOutput::unchanged(
+            kept,
+            trace,
+            history,
+            version_definitions,
+        ));
     }
 
     if plugins.len() > 1 {
@@ -640,6 +692,7 @@ pub fn run<'link: 'options, 'options>(
             exports_all: options.symbols.exports_all,
             preserve_all: options.plugin.kind.is_relocatable(),
             allow_multiple_definitions: options.symbols.allow_multiple_definitions,
+            duplicate_warnings: options.symbols.duplicate_warnings,
             lld: options.symbols.extraction.ld_lld,
             comdats: comdats.as_ref(),
             demangle: options.symbols.demangle,
@@ -647,12 +700,13 @@ pub fn run<'link: 'options, 'options>(
             dynamic_list: options.symbols.dynamic_list,
         },
     )?;
-    let version_definitions =
-        if options.symbols.extraction.ld_lld && options.symbols.version_script.is_some() {
-            version_definitions(storage, &claimed, &resolutions)
-        } else {
-            Vec::new()
-        };
+    if options.symbols.extraction.ld_lld && options.symbols.version_script.is_some() {
+        version_definitions.extend(version_definitions_of_claims(
+            storage,
+            &claimed,
+            &resolutions,
+        ));
+    }
     let prevailing = options
         .symbols
         .extraction

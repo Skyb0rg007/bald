@@ -3,7 +3,7 @@
 
 pub mod large;
 
-use anyhow::{Context, Result};
+use anyhow::Result;
 use bald_args_elf::SortCommon;
 use bald_elf_abi::{Shdr, Sym};
 use bald_elf_types::{SHF_ALLOC, SHF_WRITE, SHN_COMMON, SHT_NOBITS, STB_GLOBAL, STT_OBJECT};
@@ -17,7 +17,17 @@ use bytemuck::Zeroable;
 use rustc_hash::FxHashMap;
 
 /// File selectors make ownership relevant, even when later specs are universal.
+fn class_common(script: &Sections) -> bool {
+    script.classes.as_deref().is_some_and(|classes| {
+        classes
+            .values()
+            .any(|class| class.inputs.iter().any(|input| input.common))
+    })
+}
 pub fn selected(script: &Sections) -> bool {
+    if class_common(script) {
+        return true;
+    }
     let specific = |spec: &bald_script_sections::InputSpec| {
         spec.common
             && (!spec.file.is_any()
@@ -45,6 +55,9 @@ pub fn selected(script: &Sections) -> bool {
 /// One owning input matched by the default selector already fits the single
 /// block allocator. Keep it there, including large file-qualified scripts.
 pub fn requires_storage(script: &Sections, files: &[FileRef], resolution: &Resolution) -> bool {
+    if class_common(script) {
+        return true;
+    }
     if !script_commons(script, resolution).is_empty() {
         return true;
     }
@@ -177,9 +190,9 @@ fn materialize_owned<'link>(
     for (index, global) in resolution.globals.iter().enumerate() {
         if matches!(global.def, Definition::Common { .. }) {
             let id = GlobalId::from_usize_unchecked(index);
-            let owner = owners
-                .get(&id)
-                .context("allocated COMMON has no owning input")?;
+            let owner = owners.get(&id).ok_or_else(|| {
+                bald_error::implementation::missing("allocated COMMON has no owning input")
+            })?;
             groups[owner.file.index()].push(id);
         }
     }
@@ -232,13 +245,14 @@ fn materialize_owned<'link>(
             .unwrap_or(1);
         let source = files[owner_index];
         let file_id = FileId::from_usize_unchecked(files.len());
-        anyhow::ensure!(
-            !matches!(
-                script.common_place_for(Some(source.origin.source(source.name))),
-                Some(Place::Discard)
-            ),
-            "discarded COMMON reached allocation"
-        );
+        if matches!(
+            script.common_place_for(Some(source.origin.source(source.name))),
+            Some(Place::Discard)
+        ) {
+            return Err(bald_error::implementation::literal(
+                "discarded COMMON reached allocation",
+            ));
+        }
         let mut symbols = vec![Sym::zeroed()];
         let mut strtab = vec![0];
         let mut block_size = 0u64;
@@ -250,7 +264,7 @@ fn materialize_owned<'link>(
             let align = align.max(1);
             block_size = block_size
                 .checked_add(align - 1)
-                .context("COMMON alignment overflows")?
+                .ok_or_else(|| bald_error::implementation::missing("COMMON alignment overflows"))?
                 & !(align - 1);
             let name_offset = u32::try_from(strtab.len())
                 .map_err(|e| int_context(e, "COMMON symbol names exceed ELF limits"))?;
@@ -268,7 +282,7 @@ fn materialize_owned<'link>(
             });
             block_size = block_size
                 .checked_add(size)
-                .context("COMMON storage overflows")?;
+                .ok_or_else(|| bald_error::implementation::missing("COMMON storage overflows"))?;
             global.def = Definition::Section(InputSymbolId::new(
                 file_id,
                 SymbolId::from_u32(symbol_index),

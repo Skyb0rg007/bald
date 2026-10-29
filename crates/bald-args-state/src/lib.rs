@@ -300,7 +300,6 @@ pub struct ElfLayoutState {
     pub hash_style: HashStyle,
     pub compress_debug: DebugCompress,
     pub section_start: Vec<(String, u64)>,
-    /// LLD short section options override generic --section-start requests.
     pub section_start_short: [bool; 3],
     pub content: ContentOptions,
     pub control: bald_layout_control::LayoutControl,
@@ -714,7 +713,7 @@ pub struct OptimizationState {
     pub emulation: Option<bald_elf_types::Arch>,
     pub osabi: Option<u8>,
     pub emulation_error: Option<String>,
-    pub remap_inputs: Vec<(Vec<u8>, PathBuf)>,
+    pub remap_inputs: Vec<(Vec<u8>, PathBuf, usize)>,
     pub android_relr_tags: bool,
     pub memtag: Memtag,
     pub execute_only: bool,

@@ -180,6 +180,7 @@ const _: [(); 8] = [(); std::mem::size_of::<JobGap>()];
 /// preemptible PLT targets.
 #[derive(Clone, Copy)]
 pub struct DynamicLayout<'a> {
+    pub recovered_direct: Option<&'a bald_reloc_recovery_records::DirectSites>,
     arch: Arch,
     pub shared: bool,
     pub preemptible: &'a GlobalSet,
@@ -331,6 +332,7 @@ impl<'a, 'link> RelocationLayout<'a, 'link> {
             tls_vaddr: layout.synthetic.tls.map(|tls| tls.vaddr).unwrap_or(0),
             shared: layout.dynamic.shared,
             dynamic: layout.dynamic.info.as_ref().map(|dynamic| DynamicLayout {
+                recovered_direct: dynamic.metadata.recovered_direct.as_deref(),
                 arch: dynamic.metadata.arch,
                 shared: dynamic.metadata.shared,
                 preemptible: &dynamic.metadata.preemptible,

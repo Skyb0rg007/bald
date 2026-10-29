@@ -4,7 +4,7 @@ use bald_address_domains::Lma;
 use bald_error::implementation::integer_context as int_context;
 use bald_layout_script_phdr_expr as phdr_expr;
 
-use anyhow::{Context, Result};
+use anyhow::Result;
 use bald_elf_abi::Phdr;
 use bald_elf_types::{PF_R, PT_LOAD, PT_PHDR, PT_TLS, SHF_ALLOC, SHF_TLS};
 use bald_layout_merge_types::{OutputSection, OutputSectionId};
@@ -243,7 +243,9 @@ pub fn declared_phdrs(inputs: &DeclaredPhdrInputs<'_>) -> Result<(Vec<Phdr>, Vec
     let first = load_segments
         .len()
         .checked_sub(groups.len())
-        .context("PHDRS LOAD groups exceed placed segments")?;
+        .ok_or_else(|| {
+            bald_error::implementation::missing("PHDRS LOAD groups exceed placed segments")
+        })?;
     let mut loads = vec![None; decls.len()];
     for ((index, _), segment) in groups.iter().zip(&load_segments[first..]) {
         loads[*index] = Some(segment);
@@ -297,7 +299,11 @@ pub fn declared_phdrs(inputs: &DeclaredPhdrInputs<'_>) -> Result<(Vec<Phdr>, Vec
             let (_, group) = groups
                 .iter()
                 .find(|(index, _)| *index == di)
-                .context("PHDRS LOAD has no physical placement group")?;
+                .ok_or_else(|| {
+                    bald_error::implementation::missing(
+                        "PHDRS LOAD has no physical placement group",
+                    )
+                })?;
             lma_end = group
                 .iter()
                 .map(|&(_, index)| &outsecs[index])
@@ -401,11 +407,11 @@ pub fn declared_phdrs(inputs: &DeclaredPhdrInputs<'_>) -> Result<(Vec<Phdr>, Vec
             let back = offset.min(head_off);
             let distance = offset - back;
             if d.p_type == PT_LOAD && (vaddr < distance || !lld && paddr < distance) {
-                anyhow::bail!(if lld {
+                return Err(bald_error::implementation::literal(if lld {
                     "could not allocate headers"
                 } else {
                     "not enough room for program headers in LOAD segment"
-                });
+                }));
             }
             if lld && paddr < distance {
                 lma_end += 1u128 << 64;
@@ -447,11 +453,12 @@ pub fn declared_phdrs(inputs: &DeclaredPhdrInputs<'_>) -> Result<(Vec<Phdr>, Vec
         let load_base = paddr;
         if let Some(e) = &d.at {
             paddr = phdr_expr::evaluate(e, &env, false, ehdr_size(arch), Some(sc), Some(&warnings))
-                .map_err(|m| anyhow::anyhow!("PHDRS AT: {m}"))?;
+                .map_err(|m| bald_error::implementation::message(format!("PHDRS AT: {m}")))?;
         }
         if let Some(e) = &d.flags {
             flags = phdr_expr::evaluate(e, &env, true, ehdr_size(arch), Some(sc), Some(&warnings))
-                .map_err(|m| anyhow::anyhow!("PHDRS FLAGS: {m}"))? as u32;
+                .map_err(|m| bald_error::implementation::message(format!("PHDRS FLAGS: {m}")))?
+                as u32;
         } else if (secs.is_empty() && d.p_type == PT_PHDR) || d.filehdr || d.phdrs {
             // ld's default for the segment that describes the table, and
             // for one mapping the headers (BFD adds PF_R for FILEHDR and
@@ -560,13 +567,16 @@ pub fn declared_phdrs(inputs: &DeclaredPhdrInputs<'_>) -> Result<(Vec<Phdr>, Vec
     }
     if !lld {
         for phdr in out.iter().filter(|header| header.p_type == PT_PHDR) {
-            anyhow::ensure!(
-                out.iter().any(|load| load.p_type == PT_LOAD
+            if !out.iter().any(|load| {
+                load.p_type == PT_LOAD
                     && load.p_vaddr <= phdr.p_vaddr
                     && u128::from(phdr.p_vaddr) + u128::from(phdr.p_memsz)
-                        <= u128::from(load.p_vaddr) + u128::from(load.p_memsz)),
-                "PHDR segment not covered by LOAD segment"
-            );
+                        <= u128::from(load.p_vaddr) + u128::from(load.p_memsz)
+            }) {
+                return Err(bald_error::implementation::literal(
+                    "PHDR segment not covered by LOAD segment",
+                ));
+            }
         }
         for (index, declaration) in decls.iter().enumerate() {
             if declaration.p_type != bald_elf_types::PT_GNU_RELRO {
@@ -690,7 +700,7 @@ pub fn validate_relocatable_flags(
                 Some(sc),
                 Some(&warnings),
             )
-            .map_err(|m| anyhow::anyhow!("PHDRS FLAGS: {m}"))?;
+            .map_err(|m| bald_error::implementation::message(format!("PHDRS FLAGS: {m}")))?;
         }
     }
     Ok(warnings.into_inner())

@@ -236,8 +236,7 @@ fn compute_icf(
     Ok(folds)
 }
 
-/// SHF_LINK_ORDER dependents (`__patchable_function_entries`, `.stack_sizes`) follow their folded section,
-/// as in lld, so its representative is described once (`.ARM.exidx`, flagged or not, too).
+/// SHF_LINK_ORDER and `.ARM.exidx` dependents follow the representative of a folded section.
 fn discard_link_order_dependents(
     files: &[FileRef<'_>],
     folds: &[SectionFold],
@@ -266,11 +265,8 @@ fn discard_link_order_dependents(
     }
 }
 
-/// Sections defining a symbol the output exports, as far as that is known
-/// before layout: under -shared or --export-dynamic, the gc's exported roots;
-/// otherwise the names an input shared library defines or references, or
-/// --dynamic-list selects. Definitions also cause executable exports, even
-/// when the library itself has no relocation naming them.
+/// Known export sections: GC export roots for -shared/--export-dynamic, otherwise
+/// --dynamic-list and DSO definitions/references, including definitions without relocations.
 fn exported_sections(
     options: IcfOptions<'_>,
     files: &[FileRef<'_>],

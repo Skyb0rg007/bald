@@ -45,7 +45,7 @@ pub fn cached_foreign_relink(
 pub fn elf_input_names_matter(
     script: Option<&Sections>,
     exclude_libs: &[String],
-    remap_inputs: &[(Vec<u8>, std::path::PathBuf)],
+    remap_inputs: &[(Vec<u8>, std::path::PathBuf, usize)],
     inputs: &[Input<'_>],
 ) -> bool {
     let named = |spec: &InputSpec| {

@@ -185,6 +185,23 @@ impl OutputFile {
     /// rule the rest out: a command line's thousands of inputs are checked
     /// again, through symbolic links of other names, as they are opened.
     pub fn is_named_like(&self, input: &Path) -> bool {
+        #[cfg(unix)]
+        {
+            let bytes = input.as_os_str().as_encoded_bytes();
+            // Ordinary file names need only a suffix and separator check.
+            // Keep Path's component rules for trailing slashes and dots.
+            if bytes
+                .last()
+                .is_some_and(|last| !matches!(last, b'/' | b'.'))
+            {
+                return self.names.iter().any(|name| {
+                    let name = name.as_encoded_bytes();
+                    bytes.ends_with(name)
+                        && (bytes.len() == name.len()
+                            || bytes.get(bytes.len() - name.len() - 1) == Some(&b'/'))
+                }) && self.is(input);
+            }
+        }
         input
             .file_name()
             .is_some_and(|name| self.names.iter().any(|output| output == name))

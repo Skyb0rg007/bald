@@ -174,8 +174,26 @@ def main():
             assert b'rror-limit=1' in p.stderr
     if test('F699'):
         check_options('F699',[('ld64.lld',macho,options) for options in [['-Ur'],['--relocatable'],['-shared'],['-rpath=/opt/x'],['--gc-sections'],['-Bsymbolic'],['-z','now'],['--entry','_main'],['--as-needed'],['-soname','x'],['--whole-archive'],['-E'],['-N'],['-n'],['-q'],['--no-undefined'],['--build-id'],['--start-group'],['--defsym','x=1'],['-Ttext','0'],['--strip-all'],['-Bstatic'],['-nostdlib'],['-EL'],['--hash-style=gnu'],['--eh-frame-hdr'],['--emit-relocs'],['-dc'],['-G','0'],['-assert','definitions'],['--fatal-warnings'],['-wx'],['-hidden-l']]]
-          + [(flavor,[elf_obj],options) for flavor in ['ld','ld.lld'] for options in [['-dylib'],['-bundle'],['-arch','x86_64'],['-dead_strip'],['/dll'],['/out:foreign-output'],['--subsystem','console'],['-all_load'],['-install_name','x'],['-macos_version_min','11.0'],['-headerpad','0x100'],['-exported_symbol','_x'],['-no_uuid'],['-why_live','_x'],['/subsystem:console'],['-flat_namespace'],['-pagezero_size'],['-stack_size'],['-search_paths_first']]]
+          + [(flavor,[elf_obj],options) for flavor in ['ld','ld.lld'] for options in [['-dylib'],['-bundle'],['-arch','x86_64'],['-dead_strip'],['/dll'],['/out:foreign-output'],['--subsystem','console'],['-all_load'],['-install_name','x'],['-macos_version_min','11.0'],['-headerpad','0x100'],['-exported_symbol','_x'],['-no_uuid'],['-why_live','_x'],['/subsystem:console'],['-flat_namespace'],['-pagezero_size'],['-stack_size'],['-search_paths_first']] if not (flavor=='ld' and options==['-arch','x86_64'])]
           + [('ld.lld',[elf_obj],['-ObjC'])] + [('lld-link',coff,options) for options in [['-o','missing-foreign-input'],['-z','now'],['-soname','missing-soname-input']]])
+        # F1209 lets the name ld select Darwin grammar when its arguments and
+        # input are Darwin. Compare that explicit route with the pinned Darwin
+        # oracle; every other historical unsupported-membership row stays above.
+        routed_obj=asm('options-macho-routed','.globl _main\n_main: ret\n','x86_64-apple-macos13')
+        routed_system=write('libSystem-routed.tbd','--- !tapi-tbd-v3\narchs: [ x86_64 ]\nplatform: macosx\ninstall-name: /usr/lib/libSystem.B.dylib\nexports: [ { archs: [ x86_64 ], symbols: [] } ]\n...\n')
+        routed=['-arch','x86_64','-platform_version','macos','13','13','-no_uuid',routed_obj,routed_system]
+        reference,_=link('ld64.lld',routed,'F699-gnu-name-darwin',False)
+        expected=struct.unpack_from('<4I',reference.read_bytes())
+        assert expected[0]==0xfeedfacf and expected[1]==0x01000007 and expected[3]==2
+        for backend in ['bald-macho','bald']:
+            aliases=out/('aliases-F699-routed-'+backend);aliases.mkdir(exist_ok=True)
+            alias=aliases/'ld'
+            if not alias.exists():alias.symlink_to(bins/backend)
+            target=out/('F699-gnu-name-'+backend)
+            run([alias,*routed,'-o',target],cwd=out)
+            assert struct.unpack_from('<4I',target.read_bytes())==expected
+        option_evidence.append({'issue':'F699','driver':'ld','options':['-arch','x86_64'],
+                                'oracle_driver':'ld64.lld','input_format':'Mach-O','accepted':True})
         for candidate in [True,False]:
             path,_=link('ld',['-ObjC',elf_obj],'F699-gnu-objc',candidate)
             assert struct.unpack_from('<H',path.read_bytes(),16)[0]==2

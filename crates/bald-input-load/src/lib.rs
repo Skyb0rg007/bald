@@ -18,7 +18,7 @@ use std::fs::File;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-pub type Remap<'a> = Box<dyn Fn(&Path) -> Option<PathBuf> + Send + Sync + 'a>;
+pub type Remap<'a> = Box<dyn Fn(&Path, usize) -> Option<PathBuf> + Send + Sync + 'a>;
 #[cfg(target_os = "linux")]
 type MappingKey = (u64, u64, u64, i64, i64, i64, i64);
 #[cfg(target_os = "linux")]
@@ -140,9 +140,7 @@ impl<'a> InputContext<'a> {
             .map(|(_, position, dir)| (position, dir))
             .collect()
     }
-    /// Run `job` once the link has completed and its waiter was released,
-    /// after the relink cache is persisted. Jobs are best-effort: one that
-    /// never runs (a failed link, an early exit) must lose nothing but speed.
+    /// Best-effort work after completion, waiter release and cache persistence; never required for correctness.
     pub fn defer(&self, job: impl FnOnce(&InputContext<'a>) + Send + 'a) {
         self.deferred
             .lock_ignoring_poison()
@@ -171,8 +169,7 @@ impl<'a> InputContext<'a> {
             job(self);
         }
     }
-    /// Size the read-versus-map cutoff from the link's total input size and
-    /// worker-pool width.
+    /// Size the read-versus-map cutoff from total input bytes and worker count.
     pub fn with_read_cutoff(
         mut self,
         total_input_bytes: Option<u64>,
@@ -182,9 +179,7 @@ impl<'a> InputContext<'a> {
             bald_performance_policy::input::PRODUCTION.read_cutoff(total_input_bytes, workers);
         self
     }
-    /// Avoid computing racy digests above a consumer's inspection budget.
-    /// The consumer must reject these inputs before using content proofs;
-    /// their ledger stamps and parse keys remain explicitly untrusted.
+    /// Skip racy digests above the consumer's budget; it must reject their untrusted proofs.
     pub fn set_racy_hash_limit(&self, bytes: u64) {
         self.racy_hash_limit.store(
             usize::try_from(bytes).unwrap_or(usize::MAX),
@@ -448,7 +443,7 @@ impl<'a> InputContext<'a> {
     #[inline]
     pub fn note_dependency_order(&self, path: &Path, group: (usize, usize)) {
         if self.record_dependencies {
-            let mapped = self.remap.as_ref().and_then(|remap| remap(path));
+            let mapped = self.remap.as_ref().and_then(|remap| remap(path, group.1));
             self.dependencies
                 .note(mapped.as_deref().unwrap_or(path), group);
         }
@@ -456,9 +451,12 @@ impl<'a> InputContext<'a> {
 
     /// Resolve an archive's native parent without opening it or chaining rules.
     pub fn remap_path<'p>(&self, path: &'p Path) -> Cow<'p, Path> {
+        self.remap_path_at(path, 0)
+    }
+    pub fn remap_path_at<'p>(&self, path: &'p Path, position: usize) -> Cow<'p, Path> {
         self.remap
             .as_ref()
-            .and_then(|remap| remap(path))
+            .and_then(|remap| remap(path, position))
             .map_or(Cow::Borrowed(path), Cow::Owned)
     }
 
@@ -484,7 +482,7 @@ pub fn mmap_input_meta<'link>(
     context: &InputContext<'link>,
     path: &Path,
 ) -> Result<(&'link [u8], InputTime)> {
-    mmap_input_meta_impl::<true>(context, path, false, None, false)
+    mmap_input_meta_impl::<true>(context, path, false, None, false, 0)
 }
 
 /// `named`: the command line names `path`, which must not be the existing
@@ -494,22 +492,19 @@ pub fn mmap_input_meta_mode<'link>(
     path: &Path,
     prefer_known_len: bool,
     named: bool,
+    position: usize,
 ) -> Result<(&'link [u8], InputTime)> {
-    mmap_input_meta_impl::<true>(context, path, prefer_known_len, None, named)
+    mmap_input_meta_impl::<true>(context, path, prefer_known_len, None, named, position)
 }
 
-/// LLVM rewrites archive inputs, but not the external members they own.
-/// Keep native paths, mmap sizing and the ordinary cache ledger in both modes.
+/// Archive members retain their archive-owned paths under both GNU and LLVM remap rules.
 pub fn mmap_archive_member<'link>(
     context: &InputContext<'link>,
     path: &Path,
     size: Option<usize>,
+    position: usize,
 ) -> Result<(&'link [u8], InputTime)> {
-    if context.lld() {
-        mmap_input_meta_impl::<false>(context, path, false, size, false)
-    } else {
-        mmap_input_meta_impl::<true>(context, path, false, size, false)
-    }
+    mmap_input_meta_impl::<false>(context, path, false, size, false, position)
 }
 
 fn mmap_input_meta_impl<'link, const REMAP: bool>(
@@ -518,9 +513,10 @@ fn mmap_input_meta_impl<'link, const REMAP: bool>(
     prefer_known_len: bool,
     size_hint: Option<usize>,
     named: bool,
+    position: usize,
 ) -> Result<(&'link [u8], InputTime)> {
     let mapped = if REMAP {
-        remapped(context, path)
+        remapped(context, path, position)
     } else {
         Cow::Borrowed(path)
     };
@@ -602,10 +598,16 @@ fn mmap_input_meta_impl<'link, const REMAP: bool>(
             false,
         ),
     };
-    let known_len = meta.as_ref().and_then(|m| usize::try_from(m.len()).ok());
+    let known_len = meta
+        .as_ref()
+        .filter(|m| m.is_file())
+        .and_then(|m| usize::try_from(m.len()).ok());
     let (data, content_hash, stable) =
         mmap_opened_hinted(context, path, &file, known_len, meta.as_ref(), size_hint)?;
-    let source_size = meta.as_ref().map_or(data.len() as u64, |m| m.len());
+    let source_size = meta
+        .as_ref()
+        .filter(|m| m.is_file())
+        .map_or(data.len() as u64, |m| m.len());
     let content_hash = content_hash.or_else(|| {
         (racy && source_size > context.racy_hash_limit.load(Ordering::Relaxed) as u64)
             .then_some(bald_input_fingerprint::UNKNOWN_CONTENT_HASH)
@@ -635,11 +637,13 @@ fn mmap_input_meta_impl<'link, const REMAP: bool>(
     ))
 }
 
-/// `--remap-inputs`: a rule set that rewrites an input path just before it is
-/// opened. The result is still a logical path: `--chroot` rebases it only at
-/// the open, so dependency records and diagnostics keep the logical name.
-fn remapped<'a>(context: &InputContext<'_>, path: &'a Path) -> Cow<'a, Path> {
-    match context.remap.as_ref().and_then(|remap| remap(path)) {
+/// Apply positional remaps before opening; dependency/diagnostic names stay logical until chroot.
+fn remapped<'a>(context: &InputContext<'_>, path: &'a Path, position: usize) -> Cow<'a, Path> {
+    match context
+        .remap
+        .as_ref()
+        .and_then(|remap| remap(path, position))
+    {
         Some(to) => {
             if context.verbose {
                 eprintln!("bald: remapping {} to {}", path.display(), to.display());
@@ -650,15 +654,13 @@ fn remapped<'a>(context: &InputContext<'_>, path: &'a Path) -> Cow<'a, Path> {
     }
 }
 
-/// Map `path` only to look at it, neither recording nor reporting it as an
-/// input: for choosing a tool by what later inputs hold. `None` on any error,
-/// which reading it as an input reports.
+/// Unrecorded tool-selection peek; input loading reports any error suppressed here.
 pub fn peek_input<R>(
     context: &InputContext<'_>,
     path: &Path,
     look: impl FnOnce(&[u8]) -> R,
 ) -> Option<R> {
-    let remapped = context.remap.as_ref().and_then(|remap| remap(path));
+    let remapped = context.remap.as_ref().and_then(|remap| remap(path, 0));
     let file = File::open(context.resolve(remapped.as_deref().unwrap_or(path))).ok()?;
     // SAFETY: as for inputs, the mapping is only read, and dropped here.
     let map = unsafe { Mmap::map(&file) }.ok()?;
@@ -666,10 +668,17 @@ pub fn peek_input<R>(
 }
 
 pub fn mmap_input<'link>(context: &InputContext<'link>, path: &Path) -> Result<&'link [u8]> {
+    mmap_input_at(context, path, 0)
+}
+pub fn mmap_input_at<'link>(
+    context: &InputContext<'link>,
+    path: &Path,
+    position: usize,
+) -> Result<&'link [u8]> {
     if context.cache_recorder().is_enabled() || context.cache_paths.is_some() {
-        return mmap_input_meta(context, path).map(|(data, _)| data);
+        return mmap_input_meta_mode(context, path, false, false, position).map(|(data, _)| data);
     }
-    let path = &*remapped(context, path);
+    let path = &*remapped(context, path, position);
     let file = File::open(context.resolve(path))
         .map_err(|error| io_msg(error, format!("cannot open {}", path.display())))?;
     mmap_opened(context, path, &file, None, None)
@@ -691,12 +700,7 @@ fn mmap_opened<'link>(
     mmap_opened_hinted(context, path, file, known_len, metadata, None).map(|(data, _, _)| data)
 }
 
-/// A big-endian 64-bit object read into the link's own buffer — the latest
-/// allocation of this thread's arena — is transcoded right there, sparing
-/// the copy of the whole file `bald_input_elf32` otherwise makes; a ppc64
-/// object grows into the block's free tail when it has the room. The
-/// null-link ledger re-verifies an input by hashing the file, so when it is
-/// recording, it is handed the hash of the bytes as they were read.
+/// Transcode a staged BE object in the arena, preserving its original digest.
 fn transcode_staged<'link>(
     context: &InputContext<'link>,
     arena: &mut bald_input_storage::LinkArena<'_, 'link>,
@@ -761,10 +765,7 @@ fn mmap_opened_hinted<'link>(
             return Ok((context.storage().retain(bytes), None, true));
         }
     }
-    // Small files are read into the arena instead of mmapped: mmap takes the
-    // process-wide mmap_lock, while a plain read is much faster for small
-    // objects and also avoids later page faults. A known size permits a larger
-    // read because no failed probe has to be abandoned.
+    // Arena reads avoid mmap_lock and faults; known lengths allow larger reads.
     let staged = match known_len {
         // Below the cutoff a known length allows one exact read.
         Some(len) if len <= context.read_cutoff => context.storage().with_arena(|arena| {
@@ -781,9 +782,7 @@ fn mmap_opened_hinted<'link>(
             Ok(Some(transcode_staged(context, arena, buf)))
         }),
         Some(_) => Ok(None),
-        // Tiny-object-shaped links avoid a stat entirely. A failed optimistic
-        // read is abandoned: rewinding it would have to zero the bytes pread
-        // just dirtied before the arena can safely reuse them.
+        // An unsuccessful stat-free probe is abandoned: pread dirtied its arena bytes.
         None => context.storage().with_arena(|arena| {
             let policy = bald_performance_policy::input::PRODUCTION;
             let probe = size_hint
@@ -804,6 +803,12 @@ fn mmap_opened_hinted<'link>(
     match staged {
         Ok(Some(staged)) => return Ok((staged.0, staged.1, true)),
         Ok(None) => {}
+        Err(error) if context.lld && error.kind() == std::io::ErrorKind::NotSeekable => {
+            cache::veto_null(context.cache_recorder());
+            let bytes = bald_input_io::read_stream(file)
+                .map_err(|error| io_msg(error, format!("cannot read {}", path.display())))?;
+            return Ok((context.storage().retain(bytes), None, true));
+        }
         Err(error) => return Err(io_msg(error, format!("cannot read {}", path.display()))),
     }
     #[cfg(target_os = "linux")]
@@ -818,10 +823,8 @@ fn mmap_opened_hinted<'link>(
     let known_len = known_len.or_else(|| metadata.and_then(|m| usize::try_from(m.len()).ok()));
     #[cfg(target_os = "linux")]
     if let Some(meta) = metadata.filter(|meta| meta.is_file() && meta.len() >= 64 << 10) {
-        // Repeated archives still get separate logical input occurrences.
-        // Share only their immutable bytes within this invocation, using the
-        // opened handle's identity and generation rather than its path. Keep
-        // independent files concurrent; only openings of the same file wait.
+        // Share immutable bytes by opened generation while preserving occurrences.
+        // Only openings of the same file wait; independent files stay concurrent.
         use std::os::unix::fs::MetadataExt;
         let key = (
             meta.dev(),
@@ -854,11 +857,7 @@ fn map_large<'link>(
     file: &File,
     known_len: Option<usize>,
 ) -> Result<&'link [u8]> {
-    // Each `mmap` takes the process's mmap_lock in write mode, blocking every
-    // other worker's page faults, so opening inputs does not scale; the pool
-    // is sized around that. Serializing or gating the syscall was measured
-    // slower on full links: the pool already overlaps the contention, and
-    // throttling puts more on the critical path than it recovers.
+    // mmap_lock contention is overlapped by the pool; gating measured slower.
     // SAFETY: standard mmap caveat — the mapping is UB if the file is
     // concurrently truncated. Every linker accepts this.
     let mmap = match known_len {

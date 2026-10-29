@@ -130,11 +130,18 @@ fn plan(
             }
         }
     }
+    let section_rank = |section: &OutputSection| {
+        rank(
+            section,
+            sc,
+            lld && sc.overrides().section(&section.name).is_some(),
+        )
+    };
     let rank_of = |entry: Entry| match entry {
         Entry::Orphan(oi) => inherits
             .iter()
             .find_map(|&(at, value)| (at == oi).then_some(value))
-            .unwrap_or_else(|| rank(&outsecs[oi], sc)),
+            .unwrap_or_else(|| section_rank(&outsecs[oi])),
         Entry::Empty(_, value) => value,
         Entry::Command(_) => unreachable!(),
     };
@@ -169,10 +176,16 @@ fn plan(
             Entry::Command(_) | Entry::Orphan(_) | Entry::Empty(..) => 0,
         };
         let address = match entry {
-            Entry::Orphan(oi) => sc.overrides().section(&outsecs[oi].name).unwrap_or(0),
-            Entry::Empty(..) | Entry::Command(_) => 0,
+            Entry::Orphan(oi) if lld => sc.overrides().section(&outsecs[oi].name),
+            Entry::Command(_) | Entry::Orphan(_) | Entry::Empty(..) => None,
         };
-        (rank_of(entry), address, ci, synthetic)
+        (
+            address.is_none(),
+            address.unwrap_or(0),
+            rank_of(entry),
+            ci,
+            synthetic,
+        )
     });
     let output_of = |entry: Entry| match entry {
         Entry::Orphan(oi) => Some(oi),
@@ -193,8 +206,9 @@ fn plan(
         (fed.get(oi).copied().unwrap_or(false)
             || output.backend_metadata.produced()
             || output.inputs.merged()
+            || lld && output.inputs.boundary() && output.script_index().is_some_and(|index| matches!(&sc.commands()[index], Command::Output(description) if description.class_reference))
             || common == Some(output.name.as_ref()))
-        .then(|| rank(output, sc))
+        .then(|| section_rank(output))
     };
     // LLD leaves the initial image-start assignment ahead of every orphan.
     let begin = list.iter().position(|entry| match entry {
@@ -279,13 +293,9 @@ fn plan(
 /// has meaning on x86-64; other supported ELF targets do not use it here.
 /// Under `-z norelro` no section ranks as RELRO; under `-z now` `.got.plt`
 /// does.
-fn rank(section: &OutputSection, script: &Sections) -> u32 {
+fn rank(section: &OutputSection, script: &Sections, addressed: bool) -> u32 {
     let z = script.z;
-    let mut rank = if script.overrides().section(&section.name).is_some() {
-        0
-    } else {
-        1 << 27
-    };
+    let mut rank = if addressed { 0 } else { 1 << 27 };
     if section.flags & SHF_ALLOC == 0 {
         return rank | (1 << 26);
     }

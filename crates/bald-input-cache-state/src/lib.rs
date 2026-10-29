@@ -4,7 +4,7 @@ use bald_cache_output_metadata::{OutputMetadata, OutputMetadataSnapshot, ensure_
 use bald_env::CacheMode;
 use bald_input_cache_format::{CacheHeader, CacheOutputIdentity, Loaded, MergeScanSec, load};
 use bald_input_cache_io::output_digest::OutputDigests;
-use bald_input_cache_io::{open_loaded_cache, write_at};
+use bald_input_cache_io::{namespace, open_loaded_cache, write_at};
 use bald_input_cache_types::{FdeOutputSlot, SectionCopyRecord, SectionDeletion, SymbolSlot};
 use bald_input_name::NameHashKeys;
 use bald_input_note::{Bytes, Note};
@@ -90,7 +90,9 @@ impl<'link> CacheRead<'link> {
     }
     pub fn input_snapshots(self) -> Option<&'link bald_input_snapshots::Snapshots<'link>> {
         let s = self.0?;
-        if !self.input_snapshots_enabled() || s.loaded()?.index.len() < 64 {
+        if !self.input_snapshots_enabled()
+            || !namespace::snapshots_allowed(s.loaded()?, s.configuration.arguments)
+        {
             return None;
         }
         s.recording
@@ -876,9 +878,8 @@ pub fn finish_recording<'link>(
     })
 }
 
-/// Resolve the cache location for this link and load any existing cache.
-/// Call before input expansion. Never fails: a missing, torn, or
-/// mismatched cache file reads as absent.
+/// Resolve the cache before input expansion. Missing or mismatched caches read
+/// as absent; an unprovable namespace disables caching.
 pub fn open_for_output<'link>(
     storage: &'link LinkStorage,
     mode: &CacheMode,
@@ -893,17 +894,18 @@ pub fn open_for_output<'link>(
         CacheMode::Path(path) => path.clone(),
         CacheMode::Default => bald_env::default_cache_path(output)?,
     };
+    let arguments = namespace::bind(
+        &path,
+        ArgumentIdentity::new(args_hash.max(1), rename_args_hash.max(1), churn_args_hash),
+    )?;
     let loaded = load(storage, &path);
     let name_hash_keys = storage.name_hash().keys();
-    // Zero is the disabled sentinel in the on-disk format. Preserve real
-    // hashes that happen to land there by nudging them during the one setup
-    // transition rather than relying on later setter ordering.
     Some(CacheSession::new(
         path,
         output.to_path_buf(),
         name_hash_keys,
         loaded,
-        ArgumentIdentity::new(args_hash.max(1), rename_args_hash.max(1), churn_args_hash),
+        arguments,
         incremental,
     ))
 }

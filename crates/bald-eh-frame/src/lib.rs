@@ -50,7 +50,6 @@ struct CieKey<'link> {
     // (for example, R_RISCV_ADD8 versus R_RISCV_SUB8).
     relocs: Vec<(u64, GotTarget, i64)>,
 }
-
 fn cie_fragment(key: &CieKey<'_>, rec: &Rec) -> Result<FragKind> {
     let relative_at = if rec.is_cie & 2 != 0 {
         parse_cie(key.bytes, if rec.pc_enc == 0x1b { 4 } else { 8 })?
@@ -61,7 +60,6 @@ fn cie_fragment(key: &CieKey<'_>, rec: &Rec) -> Result<FragKind> {
     };
     Ok(FragKind::Cie { relative_at })
 }
-
 /// One parsed record, in input order. Everything here is derivable from the
 /// section alone; anything needing cross-section state (CIE dedup, fragment
 /// index, output offset) is left to the fold in `collect`.
@@ -79,7 +77,6 @@ struct Rec {
     pc_enc: u8,
     is_cie: u8,
 }
-
 const _: [(); 16] = [(); std::mem::size_of::<Rec>()];
 
 /// Parse and lay out all input .eh_frame sections.
@@ -506,6 +503,7 @@ fn parse_records<'link, const HEADER: bool>(
 ) -> Result<Option<ParsedRecords<'link>>> {
     let obj = files[section.file().index()];
     let data = obj.section_bytes(section.section().index())?;
+    *flags |= u8::from(!policy.lld && data.len() > 8) << 1;
     let unsorted = *flags & 1 != 0;
     let context = HEADER.then(|| {
         bald_eh_frame_plan::Context::new(

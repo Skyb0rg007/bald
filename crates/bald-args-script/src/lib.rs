@@ -180,6 +180,8 @@ fn load_linker_script(path: &str, state: &mut LinkerScriptState<'_, '_>) -> Resu
     *state.aux_hash = state.aux_hash.rotate_left(9) ^ fnv1a(&bytes);
     let text = bytes;
     let dirs = state.lib_dirs.clone();
+    // Replay earlier INCLUDEs in source order when joining INSERT scripts.
+    let replay = std::cell::RefCell::new(Vec::<Vec<u8>>::new().into_iter());
     let texts = std::cell::RefCell::new(Vec::<Vec<u8>>::new());
     let included_files = std::cell::RefCell::new(std::collections::BTreeMap::<
         std::ffi::OsString,
@@ -187,6 +189,9 @@ fn load_linker_script(path: &str, state: &mut LinkerScriptState<'_, '_>) -> Resu
     >::new());
     let include_hash = std::cell::Cell::new(*state.aux_hash);
     let load = |name: &Path| -> bald_error::Result<Vec<u8>> {
+        if let Some(text) = replay.borrow_mut().next() {
+            return Ok(text);
+        }
         let direct = name.to_path_buf();
         let found = if chroot(root, &direct).exists() {
             direct
@@ -214,14 +219,18 @@ fn load_linker_script(path: &str, state: &mut LinkerScriptState<'_, '_>) -> Resu
         Ok(text)
     };
     let mut memory = bald_script_types::memory::Memory::capture(state.sections.as_ref());
-    let mut parsed = bald_script_parse::parse_linking_bytes_with_memory(
+    let mut parsed = bald_script_parse::parse_linking_bytes_with_context(
         &text,
         Some(&load),
         state.linker_version,
         state.lld,
         state.pages,
         state.default_max_page_size,
-        memory.as_ref(),
+        bald_script_parse::Context {
+            memory: memory.as_ref(),
+            classes: state.sections.as_ref().and_then(|s| s.classes.as_deref()),
+            defer_classes: true,
+        },
     );
     if parsed.is_err() && state.lld {
         let (prior, files) = bald_args_script_files::memory::before(
@@ -237,14 +246,18 @@ fn load_linker_script(path: &str, state: &mut LinkerScriptState<'_, '_>) -> Resu
                 state.aux_files.push(file);
                 include_hash.set(include_hash.get().rotate_left(9) ^ fnv1a(&bytes));
             }
-            parsed = bald_script_parse::parse_linking_bytes_with_memory(
+            parsed = bald_script_parse::parse_linking_bytes_with_context(
                 &text,
                 Some(&load),
                 state.linker_version,
                 true,
                 state.pages,
                 state.default_max_page_size,
-                memory.as_ref(),
+                bald_script_parse::Context {
+                    memory: memory.as_ref(),
+                    classes: state.sections.as_ref().and_then(|s| s.classes.as_deref()),
+                    defer_classes: true,
+                },
             );
         }
     }
@@ -267,7 +280,7 @@ fn load_linker_script(path: &str, state: &mut LinkerScriptState<'_, '_>) -> Resu
             "{path}: unsupported script target `{name}`"
         )));
     }
-    let includes = texts.take();
+    let mut includes = texts.take();
     (state.warnings).extend(script.warnings.drain(..).map(|w| format!("{path}: {w}")));
     state.aux_files.extend(
         included_files
@@ -281,13 +294,43 @@ fn load_linker_script(path: &str, state: &mut LinkerScriptState<'_, '_>) -> Resu
             .insert()
             .is_some_and(|insert| !insert.section.is_empty())
     };
+    let mut text = text;
+    let full = script.sections.as_ref().is_some_and(|new| !inserting(new))
+        || state.sections.as_ref().is_some_and(|old| !inserting(old));
     state.search_dirs.1 |= !script.sections.as_ref().is_some_and(inserting);
-    if let Some(new) = script.sections.take() {
-        script.sections = Some(match state.sections.take() {
-            Some(old) => bald_script_append::combine(old, new, state.lld)
-                .map_err(|e| context_error(e, format!("linker script {path}")))?,
-            None => new,
-        });
+    if !state.insert_text.text.is_empty()
+        && state.sections.as_ref().is_some()
+        && script.sections.is_some()
+    {
+        // GNU ld applies each script's INSERTs in turn: the scripts read
+        // as one, each INSERT moving the commands since the last, into
+        // the built-in layout or into the SECTIONS of a script after them.
+        let earlier = std::mem::take(state.insert_text);
+        text = [earlier.text, vec![b'\n'], text].concat();
+        includes = [earlier.includes, includes].concat();
+        *replay.borrow_mut() = includes.clone().into_iter();
+        let joined = bald_script_parse::parse_linking_bytes_with_context(
+            &text,
+            Some(&load),
+            state.linker_version,
+            state.lld,
+            state.pages,
+            state.default_max_page_size,
+            bald_script_parse::Context {
+                memory: replay_memory.as_ref(),
+                classes: None,
+                defer_classes: true,
+            },
+        )
+        .map_err(|error| {
+            boundary_context_message(error, format!("failed to parse linker script {path}"))
+        })?;
+        script.sections = joined.sections;
+        if full && let Some(sections) = script.sections.as_mut() {
+            bald_script_inserts::apply(sections)
+                .map_err(|error| context_error(error, format!("linker script {path}")))?;
+        }
+        *state.sections = None;
     }
     let initial_output = script.take_initial_output(state.lld, !state.inputs.is_empty());
     for dir in script.search_dirs {
@@ -304,16 +347,14 @@ fn load_linker_script(path: &str, state: &mut LinkerScriptState<'_, '_>) -> Resu
         *state.insert_text = bald_script_text::replay::InsertScripts { text, includes };
         *state.sections = Some(new);
     }
-    if state.lld {
-        bald_input_script::record_explicit(
-            state.cli_script_order,
-            state.inputs.len(),
-            state.sections.as_ref(),
-            &script.input_command_ends,
-            script.output.is_some(),
-            replay_memory.as_ref(),
-        );
-    }
+    bald_input_script::record_explicit(
+        state.cli_script_order,
+        state.inputs.len(),
+        state.sections.as_ref(),
+        &script.input_command_ends,
+        script.output.is_some(),
+        replay_memory.as_ref(),
+    );
     if let Some(e) = script.entry {
         let keep = bald_script_clause_policy::Repeated::Entry.keep(state.lld);
         let _discarded = keep.offer(state.entry, e);
@@ -485,7 +526,7 @@ pub fn add_defsym_assignments(
     exprs: &[(String, String)],
     defsyms: &mut Vec<(String, u64)>,
     aliases: &mut Vec<(String, String)>,
-    relocatable: bool,
+    _relocatable: bool,
     lld: bool,
 ) -> Result<bool> {
     let mut assigns = Vec::new();
@@ -494,11 +535,6 @@ pub fn add_defsym_assignments(
             .map_err(|error| boundary_context_message(error, format!("--defsym {name}={text}")))?;
         if let Expr::Num(value) = expr {
             defsyms.push((name.clone(), value));
-        } else if relocatable {
-            // Keep nonconstant expressions outside the supported -r defsym syntax.
-            return Err(message(format!(
-                "--defsym {name}={text}: a -r link takes only an integer or a symbol name"
-            )));
         } else {
             assigns.push((name.clone(), bald_args_defsym_lex::command_line(expr, lld)));
         }
@@ -772,7 +808,11 @@ fn replace_layout(
             {
                 previous.inserts.retain(|insert| !insert.section.is_empty());
             }
-            layout = bald_script_append::combine(previous, layout, elf.linking.ld_lld)?;
+            let full = previous.insert().is_none() || layout.insert().is_none();
+            layout = bald_script_append::append(previous, layout);
+            if full {
+                bald_script_inserts::apply(&mut layout)?;
+            }
         } else {
             let assigns = previous
                 .commands()
@@ -794,6 +834,7 @@ fn replace_layout(
     }
     if !elf.linking.ld_lld && layout.inserts.is_empty() && layout.default_precedes {
         layout.inserts.push(bald_script_decls::Insert {
+            start: 0,
             after: true,
             section: Default::default(),
             end: layout.commands().len(),
@@ -912,4 +953,14 @@ pub fn expand_sysroot_inputs(inputs: &mut [Input<'_>], sysroot: Option<&Path>) {
             *path = value.to_string_lossy().into_owned().into();
         }
     }
+}
+
+/// Class definitions may be referenced by a later explicit script.
+pub fn validate_classes(sections: Option<&Sections>) -> Result<()> {
+    if let Some(classes) = sections.and_then(|s| s.classes.as_deref())
+        && let Some((name, _)) = classes.iter().find(|(_, class)| !class.used)
+    {
+        return Err(message(format!("section class '{name}' is unreferenced")));
+    }
+    Ok(())
 }

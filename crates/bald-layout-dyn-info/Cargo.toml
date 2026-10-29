@@ -9,6 +9,8 @@ edition.workspace = true
 
 [dependencies]
 bald-error = { path = "../bald-error" }
+bald-reloc-recovery-records = { path = "../bald-reloc-recovery-records" }
+
 bald-script-sections = { path = "../bald-script-sections" }
 bald-elf-abi = { path = "../bald-elf-abi" }
 bald-layout-dyn-strings = { path = "../bald-layout-dyn-strings" }

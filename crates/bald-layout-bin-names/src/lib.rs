@@ -535,6 +535,13 @@ pub fn name_irrelevant_type(sh_type: u32) -> bool {
     )
 }
 
+/// GNU keeps object-owned stabs strings; other string tables stay structural.
+#[inline]
+pub fn name_irrelevant_section(obj: &ObjectFile<'_>, header: &Shdr, lld: bool) -> bool {
+    name_irrelevant_type(header.sh_type)
+        && !bald_section_class::stabs_strings(header, obj.shstrtab, lld)
+}
+
 /// Allocated COMMON retains its owning file and GNU's zero input flags.
 #[inline]
 pub fn script_place<'a, const COMMON: bool>(
@@ -813,7 +820,6 @@ pub fn linker_made_type(name: &[u8]) -> u32 {
 pub fn discarded_note(script: Option<&bald_script_sections::Sections>, name: &[u8]) -> bool {
     script.and_then(|sc| sc.claim_linker_made(name)) == Some(bald_script_sections::Place::Discard)
 }
-
 /// A generated property note keeps the type of the input being rebuilt.
 pub fn property_type(
     files: &[bald_input_types::FileRef<'_>],
@@ -823,7 +829,6 @@ pub fn property_type(
         files[input.file().index()].sections[input.section().index()].sh_type
     })
 }
-
 /// An empty partial-link description has its name-derived ELF type.
 pub fn empty_output_type(name: &[u8]) -> u32 {
     if name.starts_with(b".note") {
@@ -832,7 +837,6 @@ pub fn empty_output_type(name: &[u8]) -> u32 {
         bald_elf_types::SHT_PROGBITS
     }
 }
-
 /// A removed property input cannot supply provisional storage for orphan placement.
 #[cold]
 pub fn clear_absent_property_storage(
@@ -861,7 +865,6 @@ pub fn clear_absent_property_storage(
         }
     }
 }
-
 /// Absorbed nonallocated metadata follows the host's final file placement.
 #[cold]
 pub fn refresh_metadata_offsets(
@@ -887,7 +890,6 @@ pub fn refresh_metadata_offsets(
         }
     }
 }
-
 /// Keep script-only descriptions distinct from actual rebuilt metadata storage.
 #[cold]
 #[expect(clippy::wildcard_enum_match_arm)]
@@ -926,7 +928,6 @@ pub fn mark_metadata_storage(
         outsecs[plan.out_sec].script_input_policy.restart(allocated);
     }
 }
-
 /// Ordinary inputs retain their permissions when metadata shares the output.
 #[cold]
 pub fn attribute_flags(
@@ -950,7 +951,6 @@ pub fn attribute_flags(
         0
     }
 }
-
 #[inline]
 pub fn classified_name<'link>(
     storage: &'link LinkStorage,

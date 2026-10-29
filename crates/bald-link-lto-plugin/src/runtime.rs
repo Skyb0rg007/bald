@@ -195,6 +195,8 @@ pub fn select<'link>(
 
 /// The archive members selected before the plugin runs, by retained input.
 pub struct ArchiveSelection {
+    /// Optional public-index ordering; ordinary code generation retains physical positions.
+    pub index_order: Option<Vec<usize>>,
     pub runtime: Runtime,
     pub live: Vec<bool>,
     /// When each member is extracted (from 1), as `Place::extracted`.

@@ -78,7 +78,7 @@ pub fn count_abs64_dynamic_relocations<const SCRIPTED: bool>(
     pic: bool,
     relr_word: Option<u64>,
     placed: (&[OutputSection], &[&mut [Placement]]),
-    (arch, lld): (bald_elf_types::Arch, bool),
+    (arch, lld, iplt): (bald_elf_types::Arch, bool, &bald_layout_types::IpltTable),
     deletions: &Deletions,
 ) -> Result<DynamicRelocCounts> {
     if !pic && !dynamic_present {
@@ -308,7 +308,7 @@ pub fn without_textrel(
     pic: bool,
     relr_word: Option<u64>,
     placed: (&[OutputSection], &[&mut [Placement]]),
-    arch: bald_elf_types::Arch,
+    (arch, iplt): (bald_elf_types::Arch, &bald_layout_types::IpltTable),
     deletions: &Deletions,
     scripted: bool,
 ) -> Result<DynamicRelocCounts> {
@@ -330,7 +330,7 @@ pub fn without_textrel(
         pic,
         relr_word,
         placed,
-        (arch, true),
+        (arch, true, iplt),
         deletions,
     )
 }

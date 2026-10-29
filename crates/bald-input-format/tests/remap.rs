@@ -19,15 +19,19 @@ fn remapping_precedes_serial_and_parallel_detection_and_chroot() {
         for input in &mut inputs[..count - 1] {
             input.kind = InputKind::Lib("ignored".into());
         }
-        let remap = |path: &Path| {
-            (path == Path::new("missing.o")).then(|| Path::new("/chosen.o").to_owned())
+        let remap = |path: &Path, position: usize| {
+            (path == Path::new("missing.o") && position == count - 1)
+                .then(|| Path::new("/chosen.o").to_owned())
         };
         let (detection, _, _) =
             detect_with_remap(Some(dir.path()), &inputs, &[], Some(&remap), true);
         assert!(matches!(detection, Detection::Recognized(InputFormat::Elf)));
     }
     std::fs::write(dir.path().join("missing.o"), b"contradictory text").unwrap();
-    let remap = |_: &Path| Some(Path::new("/chosen.o").to_owned());
+    let remap = |_: &Path, position: usize| {
+        assert_eq!(position, 0);
+        Some(Path::new("/chosen.o").to_owned())
+    };
     let inputs = [input];
     assert!(matches!(
         detect_with_remap(Some(dir.path()), &inputs, &[], Some(&remap), true).0,

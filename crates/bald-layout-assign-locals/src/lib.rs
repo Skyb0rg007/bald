@@ -8,7 +8,9 @@ use rustc_hash::FxHashSet;
 
 use bald_args_common::Temporaries;
 use bald_elf_abi::Sym;
-use bald_elf_types::{SHN_ABS, STT_FILE, STT_GNU_IFUNC, STT_SECTION, STT_TLS, plain_binding};
+use bald_elf_types::{
+    SHN_ABS, STT_FILE, STT_FUNC, STT_GNU_IFUNC, STT_SECTION, STT_TLS, plain_binding,
+};
 use bald_input_storage::LinkStorage;
 use bald_input_types::symbol_flags::{DISCARDED, MERGE, TLS};
 use bald_input_types::{
@@ -188,9 +190,9 @@ fn visit_local<'a, 'link, const CURSOR: bool, const IFUNCS: bool>(
     {
         *value_slot = SymbolValue::resolved(address);
     }
-    // `.symtab` keeps an IFUNC at its resolver, as GNU ld does; only
-    // references use the canonical stub.
+    // GNU records the resolver; a directly referenced lld IFUNC records its stub.
     let mut record_value = None;
+    let mut canonical_ifunc = false;
     if !undefined && !dropped {
         let value = if !CURSOR
             && context.deletions.is_empty()
@@ -247,7 +249,15 @@ fn visit_local<'a, 'link, const CURSOR: bool, const IFUNCS: bool>(
                 SymbolId::from_usize_unchecked(index),
             ))
         {
-            record_value = Some(value);
+            canonical_ifunc = context.prep.canonical_ifunc(
+                symbol,
+                iplt,
+                GotTarget::local(
+                    FileId::from_usize_unchecked(file_index),
+                    SymbolId::from_usize_unchecked(index),
+                ),
+            );
+            record_value = (!canonical_ifunc).then_some(value);
             *value_slot = SymbolValue::resolved(context.prep.ifunc_address(
                 slot,
                 context.layout.synthetic.iplt_addr,
@@ -284,7 +294,12 @@ fn visit_local<'a, 'link, const CURSOR: bool, const IFUNCS: bool>(
     {
         return None;
     }
-    let (shndx, extended) = if symbol.is_abs() {
+    let (shndx, extended) = if canonical_ifunc {
+        context
+            .prep
+            .ifunc_section(context.layout.synthetic.ifunc_sections)
+            .ok()?
+    } else if symbol.is_abs() {
         (SHN_ABS, 0)
     } else {
         let (_, placement) = placed?;
@@ -320,7 +335,7 @@ fn visit_local<'a, 'link, const CURSOR: bool, const IFUNCS: bool>(
             SymbolId::from_usize_unchecked(index),
         ))
     {
-        record.st_info = (record.st_info & 0xf0) | bald_elf_types::STT_FUNC;
+        record.st_info = (record.st_info & 0xf0) | STT_FUNC;
         record.st_value = value_slot.resolved_value();
         if let Some(sections) = context.layout.synthetic.ifunc_sections {
             (record.st_shndx, record.st_name) =

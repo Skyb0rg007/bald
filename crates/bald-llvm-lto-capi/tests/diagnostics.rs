@@ -174,25 +174,36 @@ fn thin_codegen_error_cannot_succeed() {
 fn eager_metadata_retains_autolink_options_in_a_disposable_context() {
     let directory = tempfile::tempdir().unwrap();
     let Some((lib, tools)) = sdk() else { return };
-    let bytes = bitcode(
-        directory.path(),
-        &tools,
-        "options",
-        "define i32 @foo() { ret i32 1 }\n!llvm.linker.options = !{!0}\n!0 = !{!\"-framework\", !\"Example\", !\"-lprovider\"}",
-        false,
-    );
-    for _ in 0..3 {
-        let metadata = Module::parse_metadata_eager(&lib, &bytes)
-            .unwrap()
-            .metadata();
-        assert_eq!(metadata.linker_options, b" -framework Example -lprovider");
-        assert!(metadata.symbols.iter().any(|(name, _)| name == b"_foo"));
+    for thin in [false, true] {
+        for options in [false, true] {
+            let body = if options {
+                "define i32 @foo() { ret i32 1 }\n!llvm.linker.options = !{!0}\n!0 = !{!\"-framework\", !\"Example\", !\"-lprovider\"}"
+            } else {
+                "define i32 @foo() { ret i32 1 }"
+            };
+            let bytes = bitcode(directory.path(), &tools, "options", body, thin);
+            for _ in 0..3 {
+                let module = Module::parse_metadata_eager(&lib, &bytes).unwrap();
+                let linker_options = module.linker_options();
+                let metadata = module.metadata();
+                assert_eq!(linker_options, metadata.linker_options);
+                assert_eq!(
+                    linker_options,
+                    if options {
+                        b" -framework Example -lprovider".as_slice()
+                    } else {
+                        b"".as_slice()
+                    }
+                );
+                assert!(metadata.symbols.iter().any(|(name, _)| name == b"_foo"));
+            }
+            assert!(
+                !Module::parse_metadata(&lib, &bytes)
+                    .unwrap()
+                    .metadata()
+                    .symbols
+                    .is_empty()
+            );
+        }
     }
-    assert!(
-        !Module::parse_metadata(&lib, &bytes)
-            .unwrap()
-            .metadata()
-            .symbols
-            .is_empty()
-    );
 }

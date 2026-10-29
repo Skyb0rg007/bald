@@ -400,7 +400,7 @@ fn select_definitions<'a>(
                 // Like wasm-ld, name the symbol demangled unless --no-demangle.
                 let message = format!(
                     "duplicate symbol {} in {} and {}",
-                    bald_args_diagnostics::symbol_name(s.name.as_bytes(), opts.demangle),
+                    bald_args_diagnostics::symbol_name(s.name.as_bytes(), opts.demangle, true),
                     member(&objects[pi].name),
                     member(&o.name)
                 );

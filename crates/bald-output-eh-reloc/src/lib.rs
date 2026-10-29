@@ -79,6 +79,7 @@ impl EhReloc {
 
 /// Map a target's `.eh_frame` relocation type to its effect. Returns `None` for
 /// anything that should not appear there.
+#[inline]
 pub fn kind<const EXTENDED: bool>(arch: Arch, rt: u32, lld: bool) -> Option<EhReloc> {
     Some(match arch {
         Arch::X86_64 => match rt {

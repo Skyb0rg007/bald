@@ -2,6 +2,8 @@
 //! phase receives. Binning, the dynamic scan and address assignment never
 //! see the unrelated configuration.
 
+pub mod retry;
+
 use bald_layout_options::Options;
 
 /// Translate the root linker configuration at the orchestration boundary;
@@ -196,7 +198,7 @@ where
             undefined_glob: opts.dynamic.undefined_glob,
             require_defined: opts.dynamic.require_defined,
             gc_sections: opts.sections.gc_sections,
-            order: bald_layout_dyn_select::InputOrder {
+            order: bald_dso_selection_policy::order::InputOrder {
                 positional: opts.dynamic.positional_input_order,
                 file_positions: opts.dynamic.file_input_indices,
                 dso_positions: opts.dynamic.dso_input_indices,
@@ -376,5 +378,22 @@ where
             )
             && !bald_layout_bin_names::discarded_note(opts.script.sections, b".eh_frame"),
         branch_sites: opts.target.branch_to_branch && !opts.image.relocatable,
+    }
+}
+
+/// Binding policy for a cold script-type reclassification check.
+pub fn binding_policy<'a>(
+    opts: &'a Options<'_>,
+) -> bald_layout_dyn_common::binding::BindingPolicy<'a> {
+    bald_layout_dyn_common::binding::BindingPolicy {
+        shared: opts.image.shared,
+        bsymbolic: opts.symbols.bsymbolic,
+        dynamic_list: opts.symbols.dynamic_list,
+        dynamic_list_symbolic: opts.symbols.dynamic_list_symbolic,
+        dynamic_data: opts.symbols.dynamic_data,
+        version_script: opts.symbols.version_script,
+        exclude_libs: opts.symbols.exclude_libs,
+        lld: opts.dynamic.lld_exports,
+        excluded_lto_symbols: opts.symbols.excluded_lto_symbols,
     }
 }

@@ -11,12 +11,23 @@ pub enum Port {
 /// Decode the loader's unique member name using its known archive boundary.
 pub fn parts(name: &str, archive_len: usize) -> Option<(&str, &str, u64)> {
     let archive = name.get(..archive_len)?;
-    let rest = name
-        .get(archive_len..)?
-        .strip_prefix("(at ")?
-        .strip_suffix(')')?;
-    let (offset, member) = rest.split_once(':')?;
-    Some((archive, member, offset.parse().ok()?))
+    let suffix = name.get(archive_len..)?;
+    if let Some(rest) = suffix
+        .strip_prefix("(at ")
+        .and_then(|s| s.strip_suffix(')'))
+    {
+        let (offset, member) = rest.split_once(':')?;
+        return Some((archive, member, offset.parse().ok()?));
+    }
+    if archive_len != 0
+        && let Some(native) = bald_input_origin::native::get(name)
+        && let Some((boundary, offset)) = native.lto_member
+    {
+        let archive = name.get(..boundary)?;
+        let member = name.get(boundary..)?.strip_prefix('(')?.strip_suffix(')')?;
+        return Some((archive, member, offset as u64));
+    }
+    None
 }
 
 pub fn display(archive: &str, member: &str) -> String {

@@ -9,6 +9,7 @@ edition.workspace = true
 
 [dependencies]
 bald-elf-lto-diagnostics = { path = "../bald-elf-lto-diagnostics" }
+bald-layout-script-constraints = { path = "../bald-layout-script-constraints" }
 bald-elf-reserved-symbols = { path = "../bald-elf-reserved-symbols" }
 bald-gc-state = { path = "../bald-gc-state" }
 bald-elf-script-constraints = { path = "../bald-elf-script-constraints" }

@@ -1,0 +1,75 @@
+//! Resolve each INSERT range against the combined replacing SECTIONS list.
+use bald_script_sections::{Command, Sections};
+type Result<T> = std::result::Result<T, bald_error::Diagnostic>;
+
+pub fn apply(sections: &mut Sections) -> Result<()> {
+    if sections.inserts.is_empty() {
+        return Ok(());
+    }
+    let inserts = std::mem::take(&mut sections.inserts);
+    let mut commands: Vec<_> = sections
+        .edit_commands(std::mem::take)
+        .into_iter()
+        .map(Some)
+        .collect();
+    let mut order: Vec<_> = (0..commands.len()).collect();
+    for insert in &inserts {
+        let range = insert.start..insert.end;
+        let group: Vec<_> = order
+            .iter()
+            .copied()
+            .filter(|index| range.contains(index))
+            .collect();
+        order.retain(|index| !range.contains(index));
+        let base: Vec<_> = order
+            .iter()
+            .map(|&index| commands[index].as_ref().unwrap())
+            .collect();
+        let at = insert_position(&base, insert)?;
+        order.splice(at..at, group);
+    }
+    sections.replace_commands(
+        order
+            .into_iter()
+            .map(|index| commands[index].take().unwrap())
+            .collect(),
+    );
+    Ok(())
+}
+/// Where GNU ld puts an INSERT's commands: after the named description, or
+/// after the one before it for BEFORE; past the symbol assignments there,
+/// but ahead of a `.` assignment, which positions what follows it.
+fn insert_position(commands: &[&Command], insert: &bald_script_decls::Insert) -> Result<usize> {
+    let output = |command: &&Command| matches!(command, Command::Output(_) | Command::Discard(_));
+    let named =
+        |command: &&Command| matches!(command, Command::Output(os) if os.name == insert.section);
+    if insert.section.is_empty() {
+        return Ok(commands.len());
+    }
+    let Some(found) = commands.iter().position(named) else {
+        return Err(format!("{} not found for insert", insert.section).into());
+    };
+    let (from, mut ignore_dot) = match insert.after {
+        true => (found + 1, false),
+        false => match commands[..found].iter().rposition(output) {
+            Some(before) => (before + 1, false),
+            // Before the first description: past the `.` assignment that
+            // starts the script, which GNU ld's walk passes over.
+            None => (0, true),
+        },
+    };
+    let mut dot = None;
+    for (at, command) in commands.iter().enumerate().skip(from) {
+        match command {
+            Command::Assign(assign) if dot.is_none() && assign.is_dot() => {
+                if !ignore_dot {
+                    dot = Some(at);
+                }
+                ignore_dot = false;
+            }
+            Command::Assign(_) | Command::Assert(..) => {}
+            Command::Output(_) | Command::Discard(_) => return Ok(dot.unwrap_or(at)),
+        }
+    }
+    Ok(commands.len())
+}

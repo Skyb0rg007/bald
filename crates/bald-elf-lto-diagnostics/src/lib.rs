@@ -1,6 +1,6 @@
 //! Diagnose surviving IR and wrapper demands without changing generated bindings.
 #![forbid(unsafe_code)]
-use anyhow::{Result, bail};
+use anyhow::Result;
 use bald_args_elf::{UndefAction, Unresolved};
 use bald_resolve_types::{Definition, DynamicSource, Resolution};
 
@@ -67,7 +67,9 @@ pub fn check(
     errors.sort();
     errors.dedup();
     if !errors.is_empty() {
-        bail!("{}", diagnostics.apply_error_limit(errors).join("\n"));
+        return Err(bald_error::implementation::message(
+            diagnostics.apply_error_limit(errors).join("\n"),
+        ));
     }
     Ok(())
 }

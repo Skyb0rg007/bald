@@ -42,6 +42,7 @@ pub fn retain_file_path(storage: &LinkStorage, path: PathBuf) -> FilePath<'_> {
 pub fn trailing_object_floor(
     context: &InputContext<'_>,
     trailing: Option<(&Input<'_>, u32)>,
+    position: usize,
 ) -> Option<u32> {
     let (input, rank) = trailing?;
     let path = match &input.kind {
@@ -50,7 +51,7 @@ pub fn trailing_object_floor(
         InputKind::ScriptFile(file) if !file.producer => &file.path,
         InputKind::ScriptFile(_) | InputKind::Lib(_) | InputKind::Framework(_) => return None,
     };
-    let mapped = context.remap_path(path);
+    let mapped = context.remap_path_at(path, position);
     let mut file = std::fs::File::open(context.resolve(&mapped)).ok()?;
     let mut header = [0; 20];
     std::io::Read::read_exact(&mut file, &mut header).ok()?;
@@ -75,7 +76,7 @@ pub fn library_target(input_context: &InputContext<'_>, inputs: &[Input<'_>]) ->
     {
         return None;
     }
-    inputs.iter().find_map(|input| {
+    inputs.iter().enumerate().find_map(|(position, input)| {
         let path = match &input.kind {
             InputKind::File(path) => Path::new(&**path),
             InputKind::NativeFile(path) => path,
@@ -83,7 +84,8 @@ pub fn library_target(input_context: &InputContext<'_>, inputs: &[Input<'_>]) ->
             InputKind::ScriptFile(_) | InputKind::Lib(_) | InputKind::Framework(_) => return None,
         };
         let mut head = [0u8; 20];
-        let mut file = std::fs::File::open(input_context.resolve(path)).ok()?;
+        let mapped = input_context.remap_path_at(path, position);
+        let mut file = std::fs::File::open(input_context.resolve(&mapped)).ok()?;
         std::io::Read::read_exact(&mut file, &mut head).ok()?;
         Target::of(&head)
     })

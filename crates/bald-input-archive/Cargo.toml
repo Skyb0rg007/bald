@@ -9,6 +9,7 @@ edition.workspace = true
 
 [dependencies]
 bald-error = { path = "../bald-error" }
+bald-input-origin = { path = "../bald-input-origin" }
 bald-input-file-name = { path = "../bald-input-file-name" }
 bald-script-text = { path = "../bald-script-text" }
 bald-memory-advice = { path = "../bald-memory-advice" }

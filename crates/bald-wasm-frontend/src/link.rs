@@ -47,9 +47,6 @@ pub fn link(
         {
             paths.check_declared(path)?;
         }
-        for (path, _) in &opts.inputs {
-            paths.check(path)?;
-        }
         for path in &opts.aux_files {
             paths.check_declared(path)?;
         }

@@ -9,6 +9,7 @@ edition.workspace = true
 
 [dependencies]
 bald-args-defsym-lex = { path = "../bald-args-defsym-lex" }
+bald-script-inserts = { path = "../bald-script-inserts" }
 bald-script-text = { path = "../bald-script-text" }
 bald-script-overwrite = { path = "../bald-script-overwrite" }
 bald-script-relro-types = { path = "../bald-script-relro-types" }

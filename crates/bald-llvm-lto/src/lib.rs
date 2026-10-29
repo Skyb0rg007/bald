@@ -213,10 +213,16 @@ impl Session {
         })
     }
 
-    /// Whether this bitcode buffer contains Objective-C class or category metadata.
     pub fn has_objc(&self, data: &[u8]) -> Result<bool> {
-        self.lib.has_objc(data)
+        match self.lib.has_objc_category(data)? {
+            Some(category) => Ok(category),
+            None => bald_llvm_irsymtab::bitstream::has_objc_category(data),
+        }
     }
+    pub fn has_objc_category(&self, data: &[u8]) -> Result<Option<bool>> {
+        self.lib.has_objc_category(data)
+    }
+
     /// Copy the metadata needed for format-specific symbol resolution.
     pub fn metadata(&self, data: &[u8]) -> Result<ModuleMetadata> {
         Ok(Module::parse_metadata(&self.lib, data)?.metadata())

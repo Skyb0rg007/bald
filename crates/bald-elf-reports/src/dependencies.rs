@@ -40,7 +40,7 @@ pub struct DependencyInputs<'a, 'link> {
     /// The sections COMDAT selection dropped, which mold leaves out;
     /// sections garbage collection dropped are still listed.
     pub comdat_discarded: &'a [Option<Vec<bool>>],
-    pub demangle: bool,
+    pub diagnostics: &'a bald_args_diagnostics::Diagnostics,
 }
 
 /// Runs only when the option is given, after resolution; an ordinary link
@@ -51,7 +51,7 @@ pub fn print_dependencies(inputs: DependencyInputs<'_, '_>) -> Result<()> {
         dsos,
         resolution,
         comdat_discarded,
-        demangle,
+        diagnostics,
     } = inputs;
     let owners = Owners::new(files, resolution);
     let file_names: Vec<String> = files.iter().map(|object| clean_path(object.name)).collect();
@@ -83,7 +83,7 @@ pub fn print_dependencies(inputs: DependencyInputs<'_, '_>) -> Result<()> {
             *live = true;
         }
     }
-    let symbol = |name: &[u8]| bald_args_diagnostics::symbol_name(name, demangle).into_owned();
+    let symbol = |name: &[u8]| diagnostics.symbol(name).into_owned();
     // The files' lines are formatted in parallel, each into its own buffer,
     // and written in file order: a big link prints hundreds of megabytes.
     let file_lines = |file_index: usize| -> Result<Vec<u8>> {

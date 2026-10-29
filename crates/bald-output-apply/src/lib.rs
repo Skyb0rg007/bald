@@ -22,6 +22,15 @@ pub fn apply_relocations<'link>(
     layout: &RelocationLayout<'_, 'link>,
     src: &'link [u8],
 ) -> Result<()> {
+    let filtered = match layout
+        .dynamic
+        .as_ref()
+        .and_then(|dynamic| dynamic.recovered_direct)
+    {
+        Some(sites) => bald_reloc_recovery::filter::object(obj, job.section, sites)?,
+        None => None,
+    };
+    let obj = filtered.as_ref().unwrap_or(obj);
     apply_section(job, dst, obj, resolution, layout, src)?;
     match layout.unapplied {
         Some(unapplied) => bald_output_apply_routing::unapplied::clear_dynamic_places(
@@ -225,7 +234,6 @@ fn apply_relocations_arch<
     src: &'link [u8],
     backend: impl Backend,
 ) -> Result<()> {
-    // Specialize inspection links so ordinary range errors retain their fatal path.
     if !A64
         && !X86
         && !ARM
@@ -297,8 +305,6 @@ fn apply_relocations_loop<
         && !M68K
         && layout.arch == Arch::X86_64
         && shared_dyn.is_none();
-    // Dynamic executables route undefined weak calls through the PLT.
-    // ARM unwind data and AArch64 PLT32 data can also name a PLT entry.
     let weak_calls = layout.dynamic.is_some()
         && obj.sections[shndx].sh_flags
             & if ARM || A64 {
@@ -307,7 +313,6 @@ fn apply_relocations_loop<
                 bald_elf_types::SHF_EXECINSTR
             }
             != 0;
-    // Only executable inputs can carry a branch instruction field.
     let branch_routes = layout
         .branch_routes
         .filter(|_| obj.sections[shndx].sh_flags & bald_elf_types::SHF_EXECINSTR != 0)
@@ -335,7 +340,6 @@ fn apply_relocations_loop<
     let mut twins = bald_output_apply_routing::KeptTwinCache::new(obj, layout, job);
     let mut i = 0;
     let mut aarch64_plt = (usize::MAX, None);
-    // Debug indices need validation; NONE relocations need not name symbols.
     let mut decoded = std::mem::MaybeUninit::uninit();
     while i < relas.len() {
         let mut rela = relas.at_with_scratch(i, &mut decoded);
@@ -359,7 +363,6 @@ fn apply_relocations_loop<
         }
         let off = rela.r_offset as usize;
         let rtype = rela.rtype();
-        // Bound debug offsets too, preventing overflow in later width checks.
         if off > dst.len() {
             anyhow::bail!(
                 "{}: relocation offset {:#x} is outside its {}-byte section",
@@ -369,9 +372,16 @@ fn apply_relocations_loop<
             );
         }
         if rtype == R_X86_64_NONE {
+            if !layout.lld {
+                bald_reloc_recovery::preflight::none(
+                    obj,
+                    job,
+                    layout,
+                    (rela.sym() as usize, rela.r_offset),
+                )?;
+            }
             continue;
         }
-        // A relaxed s390x TLS call's `__tls_get_offset` may have no value.
         if S390 && !layout.shared && bald_output_apply_s390x::relaxed_call(relas, i - 1) {
             continue;
         }
@@ -388,7 +398,6 @@ fn apply_relocations_loop<
         {
             continue;
         }
-        // Merge-heavy jobs use the fragment lookup before ordinary values.
         let (mut value, is_merge) = if merge_state.cached_symbol(sym_idx) {
             (0, true)
         } else {
@@ -435,13 +444,7 @@ fn apply_relocations_loop<
                         }
                     }
                 } else {
-                    discarded::check(
-                        obj,
-                        (shndx, sym_idx, rela.r_offset),
-                        layout.lld,
-                        layout.lld && layout.noinhibit_exec,
-                    )?;
-                    if bald_output_apply_routing::opd_tombstone(obj, shndx) {
+                    if discarded::check(obj, job, layout, sym_idx, rela.r_offset)? {
                         a = 0;
                     }
                 }
@@ -466,11 +469,9 @@ fn apply_relocations_loop<
             s = address;
         }
         // A section symbol's merge fragment depends on S+A, not S alone.
-        // Named merge symbols already have their fragment's value.
         if is_merge {
             // SAFETY: this context is fixed; sym_idx is bounded and is_merge proves its placement.
             let merged = unsafe { merge_state.resolve(job, obj, &merge_layout, sym_idx, a)? };
-            // Finish common debug words here. i386 uses different type numbers.
             if MERGE_FIRST && !X86 && rtype == R_X86_64_32 {
                 if off + 4 > dst.len() {
                     return Err(reloc_err(obj, rtype, sym_idx, "has out-of-bounds offset"));
@@ -616,7 +617,6 @@ fn apply_relocations_loop<
             )?;
             continue;
         }
-        // The generic per-architecture appliers' view of this relocation.
         let input = arch::ApplyInput {
             job,
             obj,
@@ -742,7 +742,6 @@ fn apply_relocations_loop<
             i += 1;
             continue;
         }
-
         if X86 {
             let site = bald_output_apply_types::site::Site {
                 job,
@@ -758,7 +757,6 @@ fn apply_relocations_loop<
             bald_output_apply_i386::site::apply_site(dst, site, &err)?;
             continue;
         }
-
         if x86_64::apply::<INSPECT>(
             dst,
             x86_64::ApplyInput {

@@ -7,9 +7,13 @@ use std::hash::Hasher as _;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct SpecAt {
     pub ordinary: bool,
-    pub cmd_index: usize,
+    pub priority: usize,
+    pub cmd_index: u32,
     pub item_index: usize,
 }
+
+#[cfg(target_pointer_width = "64")]
+const _: [(); 24] = [(); std::mem::size_of::<SpecAt>()];
 
 #[derive(Clone, Debug, Default)]
 pub struct SpecIndex {
@@ -218,7 +222,8 @@ mod tests {
     fn exact_ranges_keep_all_hash_collisions_and_merge_in_document_order() {
         let at = |i| SpecAt {
             ordinary: true,
-            cmd_index: i,
+            priority: i,
+            cmd_index: i as u32,
             item_index: 0,
         };
         for name in [b"".as_slice(), b"x", b".debug_case", b".\xffz"] {
@@ -281,7 +286,8 @@ mod tests {
             index.add(
                 SpecAt {
                     ordinary: true,
-                    cmd_index,
+                    priority: cmd_index,
+                    cmd_index: cmd_index as u32,
                     item_index: 0,
                 },
                 patterns,
@@ -299,14 +305,15 @@ mod tests {
             "unclaimed",
         ] {
             let matches = |at: &SpecAt| {
-                patterns[at.cmd_index]
+                patterns[at.cmd_index as usize]
                     .iter()
                     .any(|pattern| pattern.matches(name.as_bytes()))
             };
             let naive: Vec<_> = (0..patterns.len())
                 .map(|cmd_index| SpecAt {
                     ordinary: true,
-                    cmd_index,
+                    priority: cmd_index,
+                    cmd_index: cmd_index as u32,
                     item_index: 0,
                 })
                 .filter(matches)

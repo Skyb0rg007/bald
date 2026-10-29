@@ -331,7 +331,7 @@ pub fn finish_link_expanded<'link>(
                 dsos: &dsos,
                 resolution: &resolution,
                 comdat_discarded,
-                demangle: diagnostics.demangles(),
+                diagnostics,
             },
         )?;
     }
@@ -463,6 +463,7 @@ pub fn finish_link_expanded<'link>(
             None => None,
         };
         if let Some(symbols) = &script_symbols {
+            symbols.apply_types(script, &files, &mut resolution);
             for message in &symbols.warnings {
                 diagnostics.warn(format_args!("{message}"));
             }
@@ -937,7 +938,6 @@ pub fn finish_link_expanded<'link>(
     if args.elf.linking.in_implib.is_some() || args.elf.linking.out_implib.is_some() {
         cmse_import_library(args, &files, &resolution, &layout)?;
     }
-    // Let the plugin delete its temporary object files now the output exists.
     if let Some(plugin) = &mut lto {
         plugin.cleanup()?;
         timer.phase("lto-cleanup");

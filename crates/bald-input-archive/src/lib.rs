@@ -39,7 +39,19 @@ pub fn parse_archive<'link>(
     data: &'link [u8],
     thin: bool,
 ) -> Result<Vec<Member<'link>>> {
-    parse_archive_impl::<false>(context, archive_path, data, thin, true, false, None)
+    parse_archive_impl::<false, true>(context, archive_path, data, thin, true, false, (None, 0))
+        .map(|archive| archive.members)
+}
+
+/// Read exactly the same members for format detection, without registering
+/// ThinLTO identities in a throwaway storage context that cannot compile them.
+pub fn parse_archive_for_detection<'link>(
+    context: &InputContext<'link>,
+    archive_path: &'link str,
+    data: &'link [u8],
+    thin: bool,
+) -> Result<Vec<Member<'link>>> {
+    parse_archive_impl::<false, false>(context, archive_path, data, thin, true, false, (None, 0))
         .map(|archive| archive.members)
 }
 
@@ -52,7 +64,7 @@ pub fn parse_archive_at_path<'link>(
     data: &'link [u8],
     thin: bool,
 ) -> Result<Vec<Member<'link>>> {
-    parse_archive_impl::<false>(context, name, data, thin, true, false, Some(path))
+    parse_archive_impl::<false, true>(context, name, data, thin, true, false, (Some(path), 0))
         .map(|archive| archive.members)
 }
 
@@ -64,8 +76,17 @@ pub fn parse_archive_at_path_with_stats<'link>(
     path: &Path,
     data: &'link [u8],
     thin: bool,
+    position: usize,
 ) -> Result<ExpandedArchive<'link>> {
-    parse_archive_impl::<false>(context, name, data, thin, true, true, Some(path))
+    parse_archive_impl::<false, true>(
+        context,
+        name,
+        data,
+        thin,
+        true,
+        true,
+        (Some(path), position),
+    )
 }
 
 /// Include the member-header offset in each name. LLVM module identifiers and
@@ -77,7 +98,7 @@ pub fn parse_archive_with_unique_names<'link>(
     data: &'link [u8],
     thin: bool,
 ) -> Result<Vec<Member<'link>>> {
-    parse_archive_impl::<true>(context, archive_path, data, thin, true, false, None)
+    parse_archive_impl::<true, true>(context, archive_path, data, thin, true, false, (None, 0))
         .map(|archive| archive.members)
 }
 
@@ -90,7 +111,7 @@ pub fn parse_archive_with_unique_names_serial<'link>(
     data: &'link [u8],
     thin: bool,
 ) -> Result<Vec<Member<'link>>> {
-    parse_archive_impl::<true>(context, archive_path, data, thin, false, false, None)
+    parse_archive_impl::<true, true>(context, archive_path, data, thin, false, false, (None, 0))
         .map(|archive| archive.members)
 }
 
@@ -104,26 +125,26 @@ pub fn parse_archive_with_unique_names_at_path<'link>(
     thin: bool,
     allow_parallel: bool,
 ) -> Result<Vec<Member<'link>>> {
-    parse_archive_impl::<true>(
+    parse_archive_impl::<true, true>(
         context,
         archive_name,
         data,
         thin,
         allow_parallel,
         false,
-        Some(path),
+        (Some(path), 0),
     )
     .map(|archive| archive.members)
 }
 
-fn parse_archive_impl<'link, const UNIQUE_NAMES: bool>(
+fn parse_archive_impl<'link, const UNIQUE_NAMES: bool, const LTO_IDENTIFIERS: bool>(
     context: &InputContext<'link>,
     archive_name: &'link str,
     data: &'link [u8],
     thin: bool,
     allow_parallel: bool,
     joined_thin_names: bool,
-    source_path: Option<&Path>,
+    (source_path, position): (Option<&Path>, usize),
 ) -> Result<ExpandedArchive<'link>> {
     // A library-search input was charged a nominal size during pool selection.
     if data.len() >= 16 << 20 {
@@ -211,8 +232,12 @@ fn parse_archive_impl<'link, const UNIQUE_NAMES: bool>(
         };
     }
 
-    let archive_path =
-        thin.then(|| context.remap_path(source_path.unwrap_or_else(|| Path::new(archive_name))));
+    let archive_path = thin.then(|| {
+        context.remap_path_at(
+            source_path.unwrap_or_else(|| Path::new(archive_name)),
+            position,
+        )
+    });
     let archive_parent = archive_path
         .as_deref()
         .and_then(Path::parent)
@@ -257,11 +282,18 @@ fn parse_archive_impl<'link, const UNIQUE_NAMES: bool>(
             let member_path = archive_parent
                 .join(bald_script_text::native_path(raw_name).map_err(|e| anyhow!(e))?);
             let data = match nested_origin(&hdr[..16]) {
-                Some(origin) => nested_member(context, &member_path, origin, archive_name)?,
+                Some(origin) => {
+                    nested_member(context, &member_path, origin, archive_name, position)?
+                }
                 None => {
-                    bald_input_load::mmap_archive_member(context, &member_path, Some(size))
-                        .with_context(|| format!("{archive_name}: thin archive member"))?
-                        .0
+                    bald_input_load::mmap_archive_member(
+                        context,
+                        &member_path,
+                        Some(size),
+                        position,
+                    )
+                    .with_context(|| format!("{archive_name}: thin archive member"))?
+                    .0
                 }
             };
             let name = if joined_thin_names {
@@ -304,6 +336,14 @@ fn parse_archive_impl<'link, const UNIQUE_NAMES: bool>(
             context
                 .storage()
                 .note_native_name(name, bytes, archive_bytes.len());
+        }
+        if LTO_IDENTIFIERS
+            && !UNIQUE_NAMES
+            && (data.starts_with(b"BC\xc0\xde") || data.starts_with(&[0xde, 0xc0, 0x17, 0x0b]))
+        {
+            context
+                .storage()
+                .note_lto_archive_member(name, archive_name.len(), pos);
         }
         Ok(Member { name, data })
     };
@@ -352,8 +392,9 @@ fn nested_member<'link>(
     path: &Path,
     origin: usize,
     archive_name: &str,
+    position: usize,
 ) -> Result<&'link [u8]> {
-    let nested = bald_input_load::mmap_archive_member(context, path, None)
+    let nested = bald_input_load::mmap_archive_member(context, path, None, position)
         .with_context(|| format!("{archive_name}: thin archive member"))?
         .0;
     if !nested.starts_with(ARCHIVE_MAGIC) {
@@ -441,6 +482,35 @@ pub fn display_name(name: &str) -> Cow<'_, str> {
         Cow::Borrowed(prefix)
     } else {
         Cow::Owned([prefix, suffix].concat())
+    }
+}
+
+/// A port's public ThinLTO identifier, separate from the unique internal name.
+pub fn lto_module_name(name: &str, macho: bool) -> Cow<'_, str> {
+    let (prefix, suffix) = display_name_parts(name);
+    if suffix.is_empty() {
+        if name.ends_with(')')
+            && let Some(value) = bald_input_origin::native::get(name)
+            && let Some((archive_len, offset)) = value.lto_member
+        {
+            let (archive, member) = name.split_at(archive_len);
+            let member = &member[1..member.len() - 1];
+            return Cow::Owned(if macho {
+                format!("{archive}({member}){offset}")
+            } else {
+                format!("{archive}({member} at {offset})")
+            });
+        }
+        return Cow::Borrowed(name);
+    }
+    let offset = &name[prefix.len() + 3..];
+    let offset = offset.split_once(':').unwrap().0;
+    let archive = prefix.strip_suffix('(').unwrap();
+    let member = suffix.strip_suffix(')').unwrap();
+    if macho {
+        Cow::Owned(format!("{archive}({member}){offset}"))
+    } else {
+        Cow::Owned(format!("{archive}({member} at {offset})"))
     }
 }
 

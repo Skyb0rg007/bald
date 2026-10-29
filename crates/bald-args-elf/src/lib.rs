@@ -319,9 +319,8 @@ pub struct LayoutArgs {
     pub build_id: Option<BuildId>,
     /// Place RELRO sections in a PT_GNU_RELRO segment, enabled by default.
     pub relro: bool,
-    /// Build `.eh_frame_hdr` and the PT_GNU_EH_FRAME segment that points at
-    /// it. On by default; `--no-eh-frame-hdr` drops both, which is what
-    /// freestanding images that supply their own unwinder ask for.
+    /// Build `.eh_frame_hdr` and its PT_GNU_EH_FRAME program header.
+    /// `--no-eh-frame-hdr` suppresses both.
     pub eh_frame_hdr: bool,
     pub no_ld_generated_unwind_info: bool,
     /// Resolve all relocations at load time (BIND_NOW); makes .got.plt RELRO
@@ -660,7 +659,7 @@ pub struct OptimizationArgs {
     /// `<caller> <callee> <count>` lines instead of measured sections.
     pub call_graph_order: Vec<NamedCallGraphEdge>,
     /// Ordered byte-preserving input path rewrites, applied before opening.
-    pub remap_inputs: Vec<(Vec<u8>, PathBuf)>,
+    pub remap_inputs: Vec<(Vec<u8>, PathBuf, usize)>,
     /// Bare `--unique` gives each orphan input section its own output section.
     pub unique_orphans: bool,
     /// riscv64 linker relaxation (`--no-relax` turns it off), and its
@@ -698,7 +697,7 @@ pub struct OptimizationArgs {
 }
 
 /// An input path rewrite: the new path, or `None` to keep it.
-pub type InputRemap = Box<dyn Fn(&Path) -> Option<PathBuf> + Send + Sync>;
+pub type InputRemap = Box<dyn Fn(&Path, usize) -> Option<PathBuf> + Send + Sync>;
 
 impl OptimizationArgs {
     pub fn input_remap(&self) -> Option<InputRemap> {
@@ -708,24 +707,25 @@ impl OptimizationArgs {
         let rules: Vec<_> = self
             .remap_inputs
             .iter()
-            .map(|(from, to)| {
+            .map(|(from, to, before)| {
                 let pattern = std::str::from_utf8(from)
                     .map(bald_symbol_pattern::Pattern::parse)
                     .map_err(|_| from.clone());
-                (pattern, to.clone())
+                (pattern, to.clone(), *before)
             })
             .collect();
-        Some(Box::new(move |path: &Path| {
+        Some(Box::new(move |path: &Path, position: usize| {
             let name = path.as_os_str().as_encoded_bytes();
             rules
                 .iter()
-                .find(|(pattern, _)| {
-                    pattern.as_ref().map_or_else(
-                        |raw| bald_symbol_pattern::matches_wildcard_bytes(raw, name),
-                        |pattern| pattern.matches(name),
-                    )
+                .find(|(pattern, _, before)| {
+                    *before <= position
+                        && pattern.as_ref().map_or_else(
+                            |raw| bald_symbol_pattern::matches_wildcard_bytes(raw, name),
+                            |pattern| pattern.matches(name),
+                        )
                 })
-                .map(|(_, to)| to.clone())
+                .map(|(_, to, _)| to.clone())
         }))
     }
 }

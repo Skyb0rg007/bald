@@ -43,7 +43,9 @@ pub fn phdr_members_with_anchors(
                 }
             }
             if !found && name != "NONE" {
-                anyhow::bail!("linker script: no PHDRS segment `{name}`");
+                return Err(bald_error::implementation::message(format!(
+                    "linker script: no PHDRS segment `{name}`"
+                )));
             }
         }
         // LLD puts each section in its last selected LOAD; non-LOAD

@@ -9,8 +9,7 @@ edition.workspace = true
 
 [dependencies]
 bald-input-file-name = { path = "../bald-input-file-name" }
-cpp_demangle.workspace = true
-rustc-demangle = "0.1.27"
+bald-demangle = { path = "../bald-demangle" }
 
 [lints]
 workspace = true

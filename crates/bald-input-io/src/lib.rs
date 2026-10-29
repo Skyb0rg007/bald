@@ -25,3 +25,12 @@ pub fn read_full(file: &File, buf: &mut [u8]) -> std::io::Result<usize> {
     }
     Ok(done)
 }
+
+/// Read an unseekable input from its current (unconsumed) position to EOF.
+#[cold]
+pub fn read_stream(mut file: &File) -> std::io::Result<Vec<u8>> {
+    use std::io::Read;
+    let mut bytes = Vec::new();
+    file.read_to_end(&mut bytes)?;
+    Ok(bytes)
+}

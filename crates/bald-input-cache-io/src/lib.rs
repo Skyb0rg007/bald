@@ -4,6 +4,7 @@ use bald_input_name::{
     MetadataIdentity, NoteTime, change_time_ns, changed_recently, metadata_identity, note_time,
 };
 
+pub mod namespace;
 pub mod output_digest;
 
 /// Whether the file's mtime can still move when its dirty pages are written

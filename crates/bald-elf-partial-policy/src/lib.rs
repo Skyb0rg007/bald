@@ -67,7 +67,9 @@ pub fn validate_gc_roots(
                 .is_some_and(|name| defined(name.as_bytes()));
         if !entry_root && !lifecycle_root && !undefined.iter().any(|name| defined(name.as_bytes()))
         {
-            anyhow::bail!("--gc-sections requires a defined symbol root specified by -e or -u");
+            return Err(bald_error::implementation::literal(
+                "--gc-sections requires a defined symbol root specified by -e or -u",
+            ));
         }
     }
     Ok(())

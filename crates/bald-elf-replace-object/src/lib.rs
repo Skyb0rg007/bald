@@ -2,6 +2,8 @@
 //! sections, symbols, relocations and COMDAT groups, and which sections a
 //! `--gc-sections` link keeps.
 
+pub mod aliases;
+
 use bald_elf_replace_elf::{Elf, Rela, Symbol, u32_at};
 use bald_elf_types::{
     EM_X86_64, ET_REL, SHF_ALLOC, SHT_FINI_ARRAY, SHT_GROUP, SHT_INIT_ARRAY, SHT_NOTE,
@@ -195,6 +197,15 @@ impl<'a> Object<'a> {
             .sections
             .get(index)
             .is_some_and(|s| s.flags & SHF_ALLOC != 0)
+    }
+
+    /// Sections a patch never lays out: they describe the object, not its image.
+    pub fn ignored_by_patch(&self, index: usize) -> bool {
+        let section = self.elf.sections[index];
+        section.flags & SHF_ALLOC == 0
+            || section.kind == SHT_GROUP
+            || self.section_name(index) == b".eh_frame"
+            || (section.kind == SHT_NOTE && self.section_name(index) == b".note.gnu.property")
     }
 
     /// Sections whose place in their output section is their meaning.

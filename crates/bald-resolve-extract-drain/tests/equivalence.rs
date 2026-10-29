@@ -1,7 +1,7 @@
 //! Speculative draining must extract exactly what the serial drain does.
 
 use bald_input_name::NameHashContext;
-use bald_input_types::{GsymMeta, LazySym, LoadedFile, MemberUnit};
+use bald_input_types::{FileId, GsymMeta, LazySym, LoadedFile, MemberUnit};
 use bald_resolve_extract_chosen::Chosen;
 use bald_resolve_extract_drain::{DrainState, drain_with_threshold};
 use bald_resolve_extract_queue::QueueEntry;
@@ -27,6 +27,8 @@ impl Rng {
 
 /// A member's symbol kinds by symbol number.
 type Member = Vec<(u8, usize)>;
+type ReportCause = (usize, Option<usize>);
+type Outcome = (Vec<bool>, Vec<(usize, Option<ReportCause>)>);
 
 /// Seeds name a symbol and whether an input after its provider read it.
 fn scenario(seed: u64, members: usize, symbols: usize) -> (Vec<Member>, Vec<(usize, bool)>) {
@@ -56,8 +58,8 @@ fn run(
     scenario: &(Vec<Member>, Vec<(usize, bool)>),
     names: &[Vec<u8>],
     threshold: usize,
-) -> (Vec<bool>, Vec<(usize, Option<usize>)>) {
-    run_mode(scenario, names, threshold, None)
+) -> Outcome {
+    run_mode(scenario, names, threshold, None, true)
 }
 
 fn run_mode(
@@ -65,7 +67,26 @@ fn run_mode(
     names: &[Vec<u8>],
     threshold: usize,
     omit_lld_causes: Option<bool>,
-) -> (Vec<bool>, Vec<(usize, Option<usize>)>) {
+    command_line_causes: bool,
+) -> Outcome {
+    run_referrers(
+        scenario,
+        names,
+        threshold,
+        omit_lld_causes,
+        command_line_causes,
+        None,
+    )
+}
+
+fn run_referrers(
+    scenario: &(Vec<Member>, Vec<(usize, bool)>),
+    names: &[Vec<u8>],
+    threshold: usize,
+    omit_lld_causes: Option<bool>,
+    command_line_causes: bool,
+    referrers: Option<&[usize]>,
+) -> Outcome {
     let context = NameHashContext::default();
     let keys = context.keys();
     let (members, seeds) = scenario;
@@ -135,12 +156,22 @@ fn run_mode(
             })
         })
         .collect();
-    let mut causes: Vec<(&[u8], WhyReferrer)> = (0..queue.len())
-        .map(|index| {
-            (
-                names[index % names.len()].as_slice(),
-                WhyReferrer::CommandLine,
-            )
+    let mut causes: Vec<(&[u8], WhyReferrer)> = seeds
+        .iter()
+        .enumerate()
+        .filter_map(|(position, &(symbol, _))| {
+            entry(symbol).map(|_| {
+                (
+                    names[symbol].as_slice(),
+                    if command_line_causes {
+                        WhyReferrer::CommandLine
+                    } else {
+                        WhyReferrer::File(FileId::from_usize_unchecked(
+                            referrers.map_or(0, |files| files[position]),
+                        ))
+                    },
+                )
+            })
         })
         .collect();
     let mut live = vec![false; members.len()];
@@ -171,8 +202,14 @@ fn run_mode(
             read_definitions: &[],
         },
         |member, cause| {
-            let cause =
-                cause.map(|(name, _)| names.iter().position(|n| n.as_slice() == name).unwrap());
+            let cause = cause.map(|(name, referrer)| {
+                let symbol = names.iter().position(|n| n.as_slice() == name).unwrap();
+                let file = match referrer {
+                    WhyReferrer::CommandLine => None,
+                    WhyReferrer::File(file) => Some(file.index()),
+                };
+                (symbol, file)
+            });
             order.push((member, cause));
         },
         threshold,
@@ -200,12 +237,42 @@ fn speculative_drains_match_the_serial_drain() {
 }
 
 #[test]
+fn earlier_member_reference_supplies_the_archive_map_reason_for_a_root() {
+    let names = vec![b"f1".to_vec(), b"f2".to_vec(), b"f3".to_vec()];
+    let scenario = (
+        vec![vec![(2, 0), (0, 1)], vec![(2, 1), (2, 2)]],
+        vec![(0, false), (2, false)],
+    );
+    let serial = run(&scenario, &names, usize::MAX);
+    let threshold_zero = run(&scenario, &names, 0);
+    assert_eq!(
+        serial.1,
+        vec![(0, Some((0, None))), (1, Some((1, Some(0))))]
+    );
+    assert_eq!(serial, threshold_zero);
+}
+
+#[test]
+fn object_causes_keep_speculative_selection_order_and_reasons() {
+    for seed in 0..40 {
+        let names: Vec<Vec<u8>> = (0..400)
+            .map(|i| format!("object_name_{i}").into_bytes())
+            .collect();
+        let scenario = scenario(seed, 300, names.len());
+        let serial = run_mode(&scenario, &names, usize::MAX, None, false);
+        let speculative = run_mode(&scenario, &names, 0, None, false);
+        assert!(serial.1.len() > 10, "seed {seed} extracts too little");
+        assert_eq!(serial, speculative, "seed {seed}");
+    }
+}
+
+#[test]
 fn lld_cause_reporting_does_not_change_recursive_selection_or_order() {
     for seed in 0..40 {
         let names: Vec<Vec<u8>> = (0..400).map(|i| format!("name_{i}").into_bytes()).collect();
         let scenario = scenario(seed, 300, names.len());
-        let with_causes = run_mode(&scenario, &names, usize::MAX, Some(false));
-        let without_causes = run_mode(&scenario, &names, usize::MAX, Some(true));
+        let with_causes = run_mode(&scenario, &names, usize::MAX, Some(false), true);
+        let without_causes = run_mode(&scenario, &names, usize::MAX, Some(true), true);
         assert_eq!(with_causes.0, without_causes.0, "seed {seed}");
         assert_eq!(
             with_causes.1.iter().map(|v| v.0).collect::<Vec<_>>(),
@@ -213,4 +280,20 @@ fn lld_cause_reporting_does_not_change_recursive_selection_or_order() {
             "seed {seed}"
         );
     }
+}
+
+#[test]
+fn single_definition_generated_reference_retains_its_physical_referrer() {
+    let names = vec![b"first".to_vec(), b"second".to_vec()];
+    let scenario = (
+        vec![vec![(2, 0), (0, 1)], vec![(2, 1)], vec![]],
+        vec![(0, false), (1, false)],
+    );
+    let serial = run_referrers(&scenario, &names, usize::MAX, None, false, Some(&[2, 2]));
+    let speculative = run_referrers(&scenario, &names, 0, None, false, Some(&[2, 2]));
+    assert_eq!(
+        serial.1,
+        vec![(0, Some((0, Some(2)))), (1, Some((1, Some(0))))]
+    );
+    assert_eq!(serial, speculative);
 }

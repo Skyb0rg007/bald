@@ -1,6 +1,7 @@
-use crate::{InputOrder, SelectionOptions, UnresolvedPolicy};
+use crate::{SelectionOptions, UnresolvedPolicy};
 use anyhow::{Result, bail};
 use bald_args_elf::Unresolved;
+use bald_dso_selection_policy::order::InputOrder;
 use bald_dynamic::{DsoRefKind, SharedObject};
 use bald_input_types::{DsoId, FileId, FileRef, GlobalId};
 use bald_layout_dyn_common::groups::{Event, InputBoundary};
@@ -271,12 +272,20 @@ fn collect_history_events<'link>(
             ));
         }
     }
-    collect_common_positions(
-        files,
-        resolution,
-        order,
-        &common_globals,
-        &mut schedule.events,
+    schedule.events.extend(
+        bald_dso_selection_policy::common_positions(
+            files,
+            resolution,
+            order.file_positions,
+            &common_globals,
+        )
+        .into_iter()
+        .map(|(at, global)| {
+            (
+                at,
+                RegularEvent::CommonDefinition(resolution.globals[global.index()].name),
+            )
+        }),
     );
     for global_index in historical_globals {
         if !relevant_globals.contains(&global_index) {
@@ -348,34 +357,6 @@ fn mark_referenced_dso_definitions(
             })
             .collect();
         relevant.extend(defined);
-    }
-}
-fn collect_common_positions<'link>(
-    files: &[FileRef<'link>],
-    resolution: &Resolution<'link>,
-    order: InputOrder<'_>,
-    common_globals: &FxHashSet<GlobalId>,
-    events: &mut Vec<(usize, RegularEvent<'link>)>,
-) {
-    if common_globals.is_empty() {
-        return;
-    }
-    let mut positioned = FxHashSet::default();
-    for (file, globals) in resolution.file_globals.iter().enumerate() {
-        let object = files[file];
-        for (local, &global_index) in globals.iter().enumerate() {
-            if positioned.contains(&global_index)
-                || !common_globals.contains(&global_index)
-                || !object.symbols[object.first_global + local].is_common()
-            {
-                continue;
-            }
-            positioned.insert(global_index);
-            events.push((
-                order.file_positions.get(file).copied().unwrap_or(0),
-                RegularEvent::CommonDefinition(resolution.globals[global_index.index()].name),
-            ));
-        }
     }
 }
 fn collect_nonpositional_common<'link>(

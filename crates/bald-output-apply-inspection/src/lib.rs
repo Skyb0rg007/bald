@@ -1,11 +1,11 @@
 //! LLD keeps original fields of forbidden relocations in inspection images.
-use anyhow::{Context as _, Result};
+use anyhow::Result;
 use bald_elf_types::{
     Arch, R_X86_64_8, R_X86_64_16, R_X86_64_32, R_X86_64_32S, R_X86_64_64, R_X86_64_GOTOFF64,
     R_X86_64_PC8, R_X86_64_PC16, R_X86_64_PC32, R_X86_64_PC64, R_X86_64_TPOFF32, R_X86_64_TPOFF64,
     SHF_ALLOC, SHF_WRITE,
 };
-use bald_error::implementation::integer_context as int_context;
+use bald_error::implementation::{integer_context as int_context, missing};
 use bald_input_types::ObjectFile;
 use bald_output_apply_types::{Job, RelocationLayout};
 use bald_reloc_scan::{GF_BASE_REL, GF_DYNAMIC, GF_INTERPOSABLE};
@@ -117,10 +117,10 @@ pub fn restore_fields(
         let original = src
             .get(rela.r_offset as usize..)
             .and_then(|tail| tail.get(..width))
-            .context("inspection source field is out of bounds")?;
+            .ok_or_else(|| missing("inspection source field is out of bounds"))?;
         dst.get_mut(offset..)
             .and_then(|tail| tail.get_mut(..width))
-            .context("inspection destination field is out of bounds")?
+            .ok_or_else(|| missing("inspection destination field is out of bounds"))?
             .copy_from_slice(original);
     }
     Ok(())

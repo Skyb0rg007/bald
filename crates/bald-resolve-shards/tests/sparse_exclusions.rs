@@ -46,6 +46,7 @@ fn empty_file_shards_preserve_dense_symbol_targets() {
         &vec![None; files.len()],
         phase,
         ResolvePolicy {
+            duplicate_warnings: None,
             relocatable: false,
             allow_multiple_def: false,
             duplicate_warnings: None,
@@ -90,6 +91,7 @@ fn excluded_definitions_keep_frontend_and_partial_policy() {
                     &[None, None],
                     phase,
                     ResolvePolicy {
+                        duplicate_warnings: None,
                         relocatable: partial,
                         allow_multiple_def: false,
                         duplicate_warnings: None,

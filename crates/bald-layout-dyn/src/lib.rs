@@ -1,9 +1,10 @@
 use bald_got_types::GotTable;
+use bald_layout_script_types::EhFrames;
 mod sections;
 use anyhow::Result;
 #[cfg(test)]
 use bald_elf_hash::{elf_hash, gnu_hash};
-use bald_input_types::{DsoId, FileRef, SectionRelocationId};
+use bald_input_types::{DsoId, FileRef, SectionFold, SectionRelocationId};
 #[cfg(test)]
 use bald_layout_dyn_common::dynamic_symbol_hashes;
 use bald_layout_dyn_got::{IfuncRouting, configure_got_section, configure_ifunc_sections};
@@ -12,7 +13,7 @@ use bald_layout_dyn_scan::{ScanOptions, ScanPre};
 use bald_layout_dyn_select::SelectionOptions;
 use bald_layout_merge_types::OutputSectionId;
 use bald_layout_placement::{Deletions, Placement};
-use bald_layout_script_types::{EhFrames, OutSecs};
+use bald_layout_script_types::OutSecs;
 use bald_layout_types::{DynInfo, DynamicMetadata, GlobalSet, IfuncSections, IpltTable};
 use inputs::DynamicInputs;
 use relocations::{
@@ -204,7 +205,7 @@ pub fn build_dynamic_shape(
     dsos: &[bald_dynamic::SharedObject],
     mut access: bald_layout_dyn_version_nodes::ResolutionAccess<'_, '_>,
     outsecs: &mut OutSecs,
-    placements: &[&mut [Placement]],
+    (placements, folds): (&[&mut [Placement]], &[SectionFold]),
     opts: DynamicOptions<'_>,
     relr_size_hint: u64,
     auth_hints: bald_aarch64_auth_relr::Hints,
@@ -214,6 +215,7 @@ pub fn build_dynamic_shape(
     let pic = opts.output.pie || opts.output.shared;
     let relr = RelrPolicy::determine(dsos, opts.pack_relative_relocs, pic, relr_size_hint);
     let DynamicInputs {
+        direct_sites,
         mut exports,
         dso_name_globals,
         library_exports,
@@ -235,7 +237,7 @@ pub fn build_dynamic_shape(
         dsos,
         access.get(),
         outsecs,
-        placements,
+        (placements, folds),
         opts.scan,
         pre,
     )?;
@@ -328,6 +330,7 @@ pub fn build_dynamic_shape(
         )?;
         let mut metadata =
             bald_layout_dyn_info::build_dyn_info(bald_layout_dyn_info::DynInfoRequest {
+                direct_sites,
                 files,
                 dsos,
                 resolution: access.get(),
@@ -384,10 +387,10 @@ pub fn build_dynamic_shape(
         &mut global_flags,
     );
     if !opts.output.lld
-        && import_order.iter().any(|g| import_flags[g].size())
         && dynamic
             .metadata()
             .is_some_and(|m| !m.copies.is_empty() || m.canonical_plts.iter().next().is_some())
+        && import_order.iter().any(|g| import_flags[g].size())
     {
         bald_layout_dyn_inputs::sizes::local_definitions(
             opts.output.arch,
@@ -412,7 +415,7 @@ pub fn build_dynamic_shape(
         pic,
         relr.enabled.then(|| opts.output.arch.word_size()),
         (&outsecs.secs, placements),
-        (opts.output.arch, opts.output.lld),
+        (opts.output.arch, opts.output.lld, &iplt),
         deletions,
     )?;
     if let Some(sites) = auth_data_sites.as_deref() {
@@ -451,7 +454,7 @@ pub fn build_dynamic_shape(
                 pic,
                 relr.enabled.then(|| opts.output.arch.word_size()),
                 (&outsecs.secs, placements),
-                opts.output.arch,
+                (opts.output.arch, &iplt),
                 deletions,
                 opts.script.is_some(),
             )?;

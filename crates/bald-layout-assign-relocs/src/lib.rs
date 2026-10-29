@@ -267,7 +267,13 @@ pub fn build<'link>(inputs: EmitRelocInputs<'_, 'link>) -> Result<EmitRelocOutpu
                                 let gidx = resolution.file_globals[fi][si - obj.first_global];
                                 resolution.globals[gidx.index()].value() == Some(0)
                             }));
-                    if discarded {
+                    if discarded
+                        || rebuilt
+                            && eh.1.rewritten_field(
+                                InputSectionId::from_usize_unchecked(fi, shndx),
+                                rela.r_offset,
+                            )
+                    {
                         buckets[slot].push(Rela {
                             r_offset: sec_addr + p.offset + r_offset,
                             r_info: 0,

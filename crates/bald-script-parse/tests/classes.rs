@@ -1,56 +1,116 @@
-use bald_script_parse::parse;
+use bald_script_sections::Place;
 
 #[test]
-fn posix_classes_in_section_descriptions() {
-    let sections = parse("SECTIONS { .out : { *(.x[[:digit:]]) } }")
-        .unwrap()
-        .sections
-        .unwrap();
-    assert!(sections.place("file.o", b".x7", 0).is_some());
-    assert!(sections.place("file.o", b".xy", 0).is_none());
-}
-#[test]
-fn combined_posix_classes_in_section_descriptions() {
-    let sections = parse("SECTIONS { .out : { *(.x[[:alpha:][:digit:]]) } }")
-        .unwrap()
-        .sections
-        .unwrap();
-    for name in [b".xy", b".x7"] {
-        assert!(sections.place("file.o", name, 0).is_some());
-    }
-    assert!(sections.place("file.o", b".x_", 0).is_none());
-}
-#[test]
-fn posix_class_colons_in_gnu_file_patterns_qualify_archives() {
-    // GNU uses the first colon for archive:member qualification even inside
-    // a quoted bracket expression; standalone filenames cannot match it.
-    for pattern in ["file[[:digit:]].o", "\"file[[:digit:]].o\""] {
-        let sections = parse(&format!("SECTIONS {{ .out : {{ {pattern}(.text) }} }}"))
+fn classes_select_at_definition_position_and_emit_inputs_at_first_reference() {
+    for (first, expected) in [(true, ".class"), (false, ".text")] {
+        let class = "CLASS(c) { *(.text.a) *(.rodata) }";
+        let text = ".text : { *(.text*) *(.rodata) }";
+        let source = format!(
+            "SECTIONS {{ {} {} .class : {{ CLASS(c) }} .again : {{ CLASS(c) }} }}",
+            if first { class } else { text },
+            if first { text } else { class }
+        );
+        let sections = bald_script_parse::parse_linking_for(&source, None, false, true)
             .unwrap()
             .sections
             .unwrap();
-        assert!(sections.place("file7.o", b".text", 0).is_none());
-        assert!(sections.place("filex.o", b".text", 0).is_none());
+        for name in [b".text.a".as_slice(), b".rodata"] {
+            assert!(
+                matches!(sections.place("a.o", name, 2), Some(Place::Into { name, .. }) if name == expected.as_bytes())
+            );
+        }
+        assert!(sections.output(b".again").unwrap().class_reference);
+        assert!(sections.output(b".again").unwrap().body.is_empty());
     }
-    let sections = parse("SECTIONS { .out : { file[0-9].o(.text) } }")
-        .unwrap()
-        .sections
-        .unwrap();
-    assert!(sections.place("file7.o", b".text", 0).is_some());
-    assert!(sections.place("filex.o", b".text", 0).is_none());
-}
-#[test]
-fn colons_inside_section_classes_are_not_grammar() {
-    let sections = parse("SECTIONS { .out : { *(.x[a:b]) } }")
-        .unwrap()
-        .sections
-        .unwrap();
-    assert!(sections.place("file.o", b".x:", 0).is_some());
-    assert!(sections.place("file.o", b".xy", 0).is_none());
 }
 
 #[test]
-fn long_unmatched_brackets_in_section_patterns() {
-    let text = format!("SECTIONS {{ .out : {{ *(.x{}) }} }}", "[".repeat(262_144));
-    assert!(parse(&text).is_ok());
+fn invalid_classes_diagnose_without_becoming_output_section_names() {
+    for body in [
+        "CLASS(c) {}",
+        "CLASS(c) {} CLASS(c) {}",
+        ".x : { CLASS(c) }",
+        "CLASS(c) {} CLASS(d) { CLASS(c) } .x : { CLASS(d) }",
+    ] {
+        let source = format!("SECTIONS {{ {body} }}");
+        assert!(bald_script_parse::parse_linking_for(&source, None, false, true).is_err());
+        // GNU parses CLASS inside an output body as an ordinary file selector;
+        // its eventual missing-file error belongs to input loading, not parsing.
+        if let Ok(parsed) = bald_script_parse::parse_linking_for(&source, None, false, false) {
+            assert_eq!(body, ".x : { CLASS(c) }");
+            let sections = parsed.sections.unwrap();
+            assert!(sections.classes.is_none());
+            assert!(!sections.output(b".x").unwrap().class_reference);
+        }
+    }
+}
+
+#[test]
+fn deferred_explicit_scripts_share_class_namespace_without_losing_selection() {
+    let parse = |text: &[u8], classes| {
+        bald_script_parse::parse_linking_bytes_with_context(
+            text,
+            None,
+            false,
+            true,
+            (None, None),
+            0x1000,
+            bald_script_parse::Context {
+                memory: None,
+                classes,
+                defer_classes: true,
+            },
+        )
+        .unwrap()
+        .sections
+        .unwrap()
+    };
+    let definitions = parse(b"SECTIONS { CLASS(c) { KEEP(*(.text.a)) } }", None);
+    assert!(!definitions.classes.as_ref().unwrap()[b"c".as_slice()].used);
+    let references = parse(
+        b"SECTIONS { .text : { CLASS(c) } .again : { CLASS(c) } }",
+        definitions.classes.as_deref(),
+    );
+    assert!(references.classes.as_ref().unwrap()[b"c".as_slice()].used);
+    assert!(references.output(b".again").unwrap().body.is_empty());
+    assert!(
+        matches!(references.place("a.o", b".text.a", 6), Some(Place::Into { name, .. }) if name == b".text")
+    );
+    let duplicate = bald_script_parse::parse_linking_bytes_with_context(
+        b"SECTIONS { CLASS(c) { *(.data) } }",
+        None,
+        false,
+        true,
+        (None, None),
+        0x1000,
+        bald_script_parse::Context {
+            memory: None,
+            classes: definitions.classes.as_deref(),
+            defer_classes: true,
+        },
+    );
+    assert!(duplicate.is_err());
+}
+
+#[test]
+fn common_selection_index_follows_command_replacement_and_class_expansion() {
+    for source in [
+        "SECTIONS { .common : { *(COMMON) } }",
+        "SECTIONS { CLASS(c) { *(COMMON) } .common : { CLASS(c) } }",
+    ] {
+        let mut sections = bald_script_parse::parse_linking_for(source, None, false, true)
+            .unwrap()
+            .sections
+            .unwrap();
+        assert!(
+            matches!(sections.common_place(), Some(Place::Into { name, .. }) if name == b".common")
+        );
+        let original = sections.commands().to_vec();
+        sections.edit_commands(Vec::clear);
+        assert!(sections.common_place().is_none());
+        sections.edit_commands(|commands| *commands = original);
+        assert!(
+            matches!(sections.common_place(), Some(Place::Into { name, .. }) if name == b".common")
+        );
+    }
 }

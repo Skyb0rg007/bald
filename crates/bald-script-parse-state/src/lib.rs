@@ -34,6 +34,17 @@ fn long_comment_end(bytes: &[u8]) -> Option<usize> {
 pub type Result<T> = std::result::Result<T, bald_error::Diagnostic>;
 
 impl State {
+    pub fn class_output(&mut self, output: &bald_script_name::Name, start: usize) -> bool {
+        for name in &self.class_references[start..] {
+            self.classes
+                .get_mut(name)
+                .expect("parsed class exists")
+                .outputs
+                .push(output.clone());
+        }
+        self.class_references.len() != start
+    }
+
     /// Eager consumers (selectors and FILL) create GNU regions during parsing.
     /// Ordinary expressions must leave this until their evaluation phase.
     #[inline(always)]
@@ -143,6 +154,11 @@ impl Acc {
     }
 
     pub fn finish(mut self, mut st: State) -> Result<Script> {
+        for (name, class) in &st.classes {
+            if !class.used && !st.defer_classes {
+                return Err(format!("section class '{name}' is unreferenced").into());
+            }
+        }
         self.include_implicit_regions(&st);
         self.script.invalid_input_target = st.unsupported_target_used;
         self.script.invalid_filename_token = st.invalid_filename_token;
@@ -202,6 +218,7 @@ impl Acc {
                 self.inserts
             } else {
                 vec![Insert {
+                    start: 0,
                     after: true,
                     section: Default::default(),
                     end: self.commands.len(),
@@ -222,6 +239,11 @@ impl Acc {
             if seed_unchanged {
                 sections.seed_assignments(st.overlay_selection);
             }
+            if st.lld && self.replacing_sections {
+                bald_script_inserts::apply(&mut sections)?;
+            }
+            sections.classes =
+                (!st.classes.is_empty()).then(|| Box::new(std::mem::take(&mut st.classes)));
             sections.lld = st.lld;
             sections.check_assignment_arithmetic = st.check_assignment_arithmetic;
             if self.sane_expr {
@@ -382,6 +404,9 @@ pub struct State {
     /// overlay is parsed and merged into the script at the end.
     pub no_cross_refs: Vec<NoCrossRefs>,
     pub rank: u32,
+    pub classes: bald_script_sections::Classes,
+    pub class_references: Vec<bald_script_name::Name>,
+    pub defer_classes: bool,
     pub next_assign_id: u32,
     pub overlay_selection: bald_script_assignments::parsed::Parsed,
     pub next_data_id: u32,
@@ -406,6 +431,7 @@ pub struct Acc {
     /// `REGION_ALIAS("alias", "region")` pairs.
     pub aliases: FxHashMap<Box<[u8]>, Box<[u8]>>,
     pub saw_sections: bool,
+    pub replacing_sections: bool,
     /// `LD_FEATURE("SANE_EXPR")`.
     pub sane_expr: bool,
     /// `OVERWRITE_SECTIONS` descriptions, in order.

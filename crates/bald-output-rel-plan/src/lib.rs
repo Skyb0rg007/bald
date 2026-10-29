@@ -806,15 +806,12 @@ pub fn plan<'link>(
                     && obj
                         .sym_real_section(si)
                         .is_some_and(|section| placements[fi][section.index()].out_sec == DROPPED);
-                let discarded_alloc = !options.lld
+                let discarded_alloc =
+                    !options.lld && discarded_local && input_section.sh_flags & SHF_ALLOC != 0;
+                if !options.lld
                     && discarded_local
                     && !bald_output_apply_routing::discarded::gnu_ignored(
                         obj.section_name(input_section),
-                    );
-                if discarded_alloc
-                    && !matches!(
-                        obj.section_name(input_section),
-                        b".eh_frame" | b".gcc_except_table"
                     )
                 {
                     bail!(

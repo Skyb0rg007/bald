@@ -2,7 +2,7 @@
 //!
 //! LLVMgold's index-only backend exits its host. Isolating that backend lets
 //! the normal link also emit indexes, using exactly the same resolutions.
-//! Assembly tasks use a status-aware completion hook on glibc; other hosts
+//! Assembly and LLVM tasks use a status-aware completion hook on glibc; other hosts
 //! retain the isolated worker so each module gets its LLD output name.
 pub mod skipped;
 use anyhow::{Context, Result, bail, ensure};
@@ -23,6 +23,7 @@ pub struct Plan<'link> {
     wrap: Vec<String>,
     pub only: bool,
     assembly: bool,
+    llvm: bool,
     completion: std::cell::RefCell<Option<bald_lto_assembly::Registration>>,
     staging: Option<tempfile::TempDir>,
     native: Option<(String, String)>,
@@ -43,7 +44,8 @@ impl<'link> Plan<'link> {
         let only = options
             .iter()
             .any(|s| s == "thinlto-index-only" || s.starts_with("thinlto-index-only="));
-        let assembly = !only && options.iter().any(|s| s == "bald-lld-emit-asm");
+        let llvm = !only && options.iter().any(|s| s == "bald-lld-emit-llvm");
+        let assembly = llvm || !only && options.iter().any(|s| s == "bald-lld-emit-asm");
         let list = options
             .iter()
             .rev()
@@ -61,7 +63,10 @@ impl<'link> Plan<'link> {
                 let (new, native) = rest.split_once(';')?;
                 (!native.is_empty()).then(|| (new.to_owned(), native.to_owned()))
             });
-        options.retain(|s| !s.starts_with("bald-thinlto-") && s != "bald-lld-emit-asm");
+        options.retain(|s| {
+            !s.starts_with("bald-thinlto-")
+                && !matches!(s.as_str(), "bald-lld-emit-asm" | "bald-lld-emit-llvm")
+        });
         if !emit && !only && !assembly {
             return None;
         }
@@ -75,9 +80,13 @@ impl<'link> Plan<'link> {
         if assembly {
             worker_options
                 .retain(|s| !s.starts_with("obj-path=") && !s.starts_with("thinlto-index-only"));
-            worker_options.push("emit-asm".to_owned());
+            if !llvm {
+                worker_options.push("emit-asm".to_owned());
+            }
             options.retain(|s| !s.starts_with("obj-path="));
-            options.push("emit-asm".to_owned());
+            if !llvm {
+                options.push("emit-asm".to_owned());
+            }
         } else if !only {
             worker_options.push("thinlto-index-only".to_owned());
         }
@@ -90,6 +99,7 @@ impl<'link> Plan<'link> {
             wrap: wrap.to_vec(),
             only: only || assembly,
             assembly,
+            llvm,
             completion: Default::default(),
             staging: None,
             native,
@@ -200,6 +210,18 @@ impl<'link> Plan<'link> {
             .rev()
             .find_map(|option| option.strip_prefix("lto-partitions="))
             .map_or(Ok(1), str::parse::<u32>)?;
+        if self.llvm {
+            let mut last = partitions;
+            for (_, _, bytes) in &self.inputs {
+                if bald_llvm_irsymtab::bitstream::is_thin(bytes)? {
+                    last += 1;
+                }
+            }
+            ensure!(last > partitions, "missing ThinLTO module for LLVM output");
+            let mut source = prefix.as_os_str().to_owned();
+            source.push((last - 1).to_string());
+            return Ok(vec![(PathBuf::from(source), PathBuf::from(&self.output))]);
+        }
         let mut files = Vec::new();
         let mut task_file = |task: u32, module: &Path| {
             let mut source = prefix.as_os_str().to_owned();

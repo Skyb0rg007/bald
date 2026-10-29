@@ -1,5 +1,6 @@
 //! Target and personality policy for ELF linker-provided symbols.
 pub mod dynamic;
+pub mod headers;
 use bald_elf_types::Arch;
 use bald_resolve_types::{STANDARD_LINKER_SYMBOLS, is_other_iplt_bound};
 
@@ -203,4 +204,12 @@ pub fn eh_frame_hdr(
     }
     symbols.push((NAME, false, false));
     Ok(())
+}
+
+/// GNU synthetic definitions that stay local in the static symbol table.
+pub fn local_symbol(name: &[u8]) -> bool {
+    matches!(name, b"__ehdr_start" | b"__GNU_EH_FRAME_HDR")
+        || name.starts_with(b"__preinit_array_")
+        || name.starts_with(b"__init_array_")
+        || name.starts_with(b"__fini_array_")
 }

@@ -23,7 +23,7 @@ impl Claims {
         Some((owner, handle, symbols))
     }
 }
-pub(super) fn needed(raw: &[RawInput<'_>]) -> bool {
+pub fn needed(raw: &[RawInput<'_>]) -> bool {
     raw.iter().any(|unit| {
         matches!(unit, RawInput::Lto(unit)
         if unit.syms.is_none() && is_bitcode(unit.data))

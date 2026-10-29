@@ -33,6 +33,7 @@ use bald_resolve_types::{Definition, Resolution};
 
 #[derive(Clone, Copy)]
 pub struct AssignOptions<'a> {
+    pub noinhibit_exec: bool,
     pub no_cross_refs: bool,
     pub stats: bool,
     pub sections: SectionOptions<'a>,
@@ -111,6 +112,12 @@ pub fn assign_addresses<'link>(
         if let Some(script) = options.sections.script {
             moved_from_removed_sections(&mut symbols, &layout.sections, script);
         }
+    }
+    if let (Some(script), Some(choices)) = (
+        options.sections.script,
+        layout.script.type_choices.as_deref(),
+    ) {
+        bald_script_symbol_types::apply_choices(script, files, resolution, choices);
     }
     if options.no_cross_refs {
         bald_elf_cross_refs::record(
@@ -229,8 +236,37 @@ pub fn assign_addresses<'link>(
                 | Definition::Absolute { .. }
                 | Definition::DiscardedCommon { .. } => false,
             });
-    let all_relocation_needed = (options.emit_relocs
-        && (!resolution.rejected_symbols.is_empty() || options.retain_symbols.is_some()))
+    let header_index = resolution.lookup_idx(b"__ehdr_start");
+    let headers = header_index
+        .map(|_| {
+            bald_elf_reserved_symbols::headers::Policy::new(
+                options.sections.lld,
+                options.sections.script,
+                bald_elf_reserved_symbols::headers::Geometry {
+                    raw: options.sections.headerless,
+                    base: layout.image.base,
+                    arch: options.sections.arch,
+                    segments: &layout.image.segments,
+                    declared: layout.script.script_phdrs.as_deref(),
+                },
+                symbols.script_syms.contains_key(b"__ehdr_start".as_slice())
+                    || resolution
+                        .linker_aliases
+                        .iter()
+                        .any(|(alias, _)| *alias == b"__ehdr_start"),
+                options.noinhibit_exec,
+            )
+        })
+        .unwrap_or_else(bald_elf_reserved_symbols::headers::Policy::inactive);
+    let missing_header = headers.address.is_none()
+        && header_index.is_some_and(|id| {
+            let g = &resolution.globals[id.index()];
+            headers.auto(g.name)
+                && matches!(g.def, Definition::LinkerDefined | Definition::WeakUndef)
+        });
+    let all_relocation_needed = missing_header
+        || (options.emit_relocs
+            && (!resolution.rejected_symbols.is_empty() || options.retain_symbols.is_some()))
         || resolution.undefined.iter().any(|id| {
             resolution.globals[id.index()].lost_copy != bald_resolve_types::LostCopy::None
         });
@@ -264,6 +300,7 @@ pub fn assign_addresses<'link>(
         &symbols,
         &prep,
         GlobalResolvePolicy {
+            headers,
             script_metadata: bald_script_rejected::metadata::redefined(
                 files,
                 resolution,

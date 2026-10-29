@@ -9,6 +9,7 @@ edition.workspace = true
 
 [dependencies]
 bald-script-empty-policy = { path = "../bald-script-empty-policy" }
+bald-layout-section-init = { path = "../bald-layout-section-init" }
 bald-gnu-section-policy = { path = "../bald-gnu-section-policy" }
 bald-output-section-bits = { path = "../bald-output-section-bits" }
 bald-script-sort-kind = { path = "../bald-script-sort-kind" }

@@ -39,6 +39,43 @@ impl<'a> BindingPolicy<'a> {
         }
     }
 
+    /// Final script metadata may change binding or require TLS/IFUNC scanning.
+    #[cold]
+    pub fn script_types_change_scan(
+        &self,
+        files: &[FileRef],
+        resolution: &mut Resolution<'_>,
+        before: &mut Vec<bald_resolve_types::ScriptSymbol>,
+    ) -> bool {
+        let mut changed = Vec::new();
+        for symbol in &resolution.script_symbols {
+            let old = before
+                .binary_search_by_key(&symbol.global, |s| s.global)
+                .ok()
+                .map_or(0, |index| before[index].sym_type);
+            if old == symbol.sym_type {
+                continue;
+            }
+            let preemptible =
+                self.shared && self.preemptible_export(files, resolution, symbol.global);
+            if old == STT_TLS
+                || symbol.sym_type == STT_TLS
+                || !preemptible && (old == STT_GNU_IFUNC || symbol.sym_type == STT_GNU_IFUNC)
+            {
+                return true;
+            }
+            changed.push((symbol.global, preemptible));
+        }
+        if !self.shared || changed.is_empty() {
+            return false;
+        }
+        let current = std::mem::replace(&mut resolution.script_symbols, std::mem::take(before));
+        let affects_binding = changed.iter().any(|&(global, preemptible)| {
+            self.preemptible_export(files, resolution, global) != preemptible
+        });
+        *before = std::mem::replace(&mut resolution.script_symbols, current);
+        affects_binding
+    }
     /// Whether any export can remain interposable under this policy.
     pub fn may_preempt(&self) -> bool {
         self.shared

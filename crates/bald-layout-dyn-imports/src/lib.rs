@@ -35,6 +35,7 @@ pub struct ImportPolicy<'a> {
 }
 
 pub struct ClassifiedImports {
+    pub recovered_direct: Vec<GlobalId>,
     pub plt_syms: Vec<GlobalId>,
     pub plt_map: FxHashMap<GlobalId, PltSlotId>,
     pub canonical_plts: GlobalSet,
@@ -52,6 +53,7 @@ enum Outcome {
 }
 
 enum Slot {
+    RecoveredDirect { plt_call: bool },
     None,
     Plt { canonical: bool },
     Copy,
@@ -202,14 +204,14 @@ pub fn classify(
                             && protected_dso(dsos, resolution, effective, global_index)
                                 .is_some() =>
                     {
-                        force_diagnostic(
+                        recover_direct(
                             policy,
+                            flags,
                             format!(
                                 "cannot preempt protected data symbol `{}`",
                                 String::from_utf8_lossy(global.name)
                             ),
-                        )?;
-                        Slot::None
+                        )?
                     }
                     Slot::Plt { canonical: true } => canonical_unless_protected(
                         dsos,
@@ -234,6 +236,7 @@ pub fn classify(
         })
         .collect();
     let mut imports = ClassifiedImports {
+        recovered_direct: Vec::new(),
         plt_syms: Vec::new(),
         plt_map: FxHashMap::default(),
         canonical_plts: GlobalSet::default(),
@@ -248,7 +251,7 @@ pub fn classify(
             matches!(
                 outcome,
                 Ok(Outcome::Import {
-                    slot: Slot::Plt { .. },
+                    slot: Slot::Plt { .. } | Slot::RecoveredDirect { plt_call: true },
                     ..
                 })
             )
@@ -265,7 +268,19 @@ pub fn classify(
         if got {
             imports.glob_dat.push(global_index);
         }
+        let slot = if let Slot::RecoveredDirect { plt_call } = slot {
+            imports.recovered_direct.push(global_index);
+            imports.abs_imports.push(global_index);
+            if plt_call {
+                Slot::Plt { canonical: false }
+            } else {
+                Slot::None
+            }
+        } else {
+            slot
+        };
         match slot {
+            Slot::RecoveredDirect { .. } => unreachable!("recovery normalized above"),
             Slot::None => {}
             Slot::Plt { canonical: address } => {
                 let Some(index) = PltSlotId::try_from_usize(imports.plt_syms.len()) else {
@@ -403,18 +418,16 @@ fn canonical_unless_protected(
         }
         return Ok(Slot::Plt { canonical: true });
     }
-    let report = format!(
-        "cannot preempt symbol `{}': non-PIC code takes the address of a protected function \
+    recover_direct(
+        policy,
+        flags,
+        format!(
+            "cannot preempt symbol `{}': non-PIC code takes the address of a protected function \
          in {} (recompile with -fPIC)",
-        String::from_utf8_lossy(name),
-        dso.name
-    );
-    force_diagnostic(policy, report)?;
-    Ok(if flags.plt_call() {
-        Slot::Plt { canonical: false }
-    } else {
-        Slot::None
-    })
+            String::from_utf8_lossy(name),
+            dso.name
+        ),
+    )
 }
 
 fn classify_shared(name: &[u8], symbol_type: u8, is_import: bool, flags: RefFlags) -> Result<Slot> {
@@ -493,17 +506,15 @@ fn classify_executable(candidate: ImportCandidate<'_>, policy: ImportPolicy<'_>)
             // its stub's bytes for the data. lld refuses it too (GNU ld
             // copies zero bytes). m68k and SH-4 non-PIC code calls through
             // absolute addresses, which GNU ld (and so bald) accepts.
-            let report = format!(
-                "cannot refer directly to `{}', which its shared library defines without a \
+            return recover_direct(
+                policy,
+                candidate.flags,
+                format!(
+                    "cannot refer directly to `{}', which its shared library defines without a \
                  type, from an executable (recompile with -fPIC)",
-                String::from_utf8_lossy(candidate.name)
+                    String::from_utf8_lossy(candidate.name)
+                ),
             );
-            force_diagnostic(policy, report)?;
-            return Ok(if candidate.flags.plt_call() {
-                Slot::Plt { canonical: false }
-            } else {
-                Slot::None
-            });
         }
         // Address-taking references need a process-wide canonical stub. GNU's
         // RISC-V backend publishes one for every reference from a non-PIE
@@ -536,15 +547,16 @@ fn symbolic_writable_words(arch: Arch) -> bool {
         || arch.is_sh4()
 }
 
-/// The force-output policy is consulted only once an error is established.
 #[cold]
-fn force_diagnostic(policy: ImportPolicy<'_>, message: String) -> Result<()> {
+fn recover_direct(policy: ImportPolicy<'_>, flags: RefFlags, message: String) -> Result<Slot> {
     if policy.lld && policy.noinhibit_exec {
         if let Some(diagnostics) = policy.diagnostics {
             diagnostics.warn(format_args!("{message}"));
         }
-        Ok(())
+        Ok(Slot::RecoveredDirect {
+            plt_call: flags.plt_call(),
+        })
     } else {
-        Err(anyhow::anyhow!(message))
+        Err(bald_error::implementation::message(message))
     }
 }

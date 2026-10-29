@@ -77,6 +77,34 @@ pub fn read_remap_file(
     Ok(())
 }
 
+/// Store source positions only on opt-in remapping rules.
+pub fn push_remap_rule(
+    rules: &mut Vec<(Vec<u8>, PathBuf, usize)>,
+    text: &str,
+    position: usize,
+) -> Result<()> {
+    let (pattern, path) = parse_remap_bytes(text.as_bytes())?;
+    rules.push((pattern, path, position));
+    Ok(())
+}
+pub fn read_positioned_remap_file(
+    aux_files: &mut Vec<PathBuf>,
+    root: Option<&Path>,
+    path: &str,
+    rules: &mut Vec<(Vec<u8>, PathBuf, usize)>,
+    aux_hash: &mut u64,
+    position: usize,
+) -> Result<()> {
+    let mut parsed = Vec::new();
+    read_remap_file(aux_files, root, path, &mut parsed, aux_hash)?;
+    rules.extend(
+        parsed
+            .into_iter()
+            .map(|(pattern, path)| (pattern, path, position)),
+    );
+    Ok(())
+}
+
 /// INPUT opening names: GNU uses cwd/-L, LLD first tries its containing script.
 pub fn script_input_path(
     root: Option<&Path>,

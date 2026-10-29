@@ -1,11 +1,12 @@
 use super::{
     CommonState, DiagnosticsState, ElfLayoutState, IcfArg, OptimizationState, PathBuf, Result,
-    check_oformat, fnv1a, parse_remap_rule, read_remap_file,
+    check_oformat, fnv1a, parse_remap_rule,
 };
 use anyhow::Context as _;
 use bald_call_graph_types::CallGraphProfileSort;
 use bald_error::implementation::{io_context_message, literal, message};
 pub(super) struct State<'state> {
+    pub input_position: usize,
     pub common: &'state mut CommonState,
     pub diagnostics: &'state mut DiagnosticsState,
     pub elf_layout: &'state mut ElfLayoutState,
@@ -16,6 +17,11 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
     argv: &mut I,
     state: State<'_>,
 ) -> Result<bool> {
+    let position = if state.common.lld {
+        0
+    } else {
+        state.input_position
+    };
     let mut next = |flag: &str| bald_args_values::required_value(argv, flag);
     match arg {
         "--optimize-bb-jumps" => state.optimization.optimize_bb_jumps = true,
@@ -117,23 +123,26 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
             state.diagnostics.print_symbol_order =
                 Some(PathBuf::from(&s["--print-symbol-order=".len()..]))
         }
-        s if s.starts_with("--remap-inputs=") => state
-            .optimization
-            .remap_inputs
-            .push(parse_remap_rule(&s["--remap-inputs=".len()..])?),
-        "--remap-inputs" => state
-            .optimization
-            .remap_inputs
-            .push(parse_remap_rule(next(arg)?)?),
-        // One rule per line, blank lines and `#` comments skipped: the
-        // form a build system generates.
-        s if s.starts_with("--remap-inputs-file=") => read_remap_file(
-            &mut state.common.aux_files,
-            state.common.chroot.as_deref(),
-            &s["--remap-inputs-file=".len()..],
+        s if s.starts_with("--remap-inputs=") => bald_args_script_files::push_remap_rule(
             &mut state.optimization.remap_inputs,
-            &mut state.common.aux_hash,
+            &s["--remap-inputs=".len()..],
+            position,
         )?,
+        "--remap-inputs" => bald_args_script_files::push_remap_rule(
+            &mut state.optimization.remap_inputs,
+            next(arg)?,
+            position,
+        )?,
+        s if s.starts_with("--remap-inputs-file=") => {
+            bald_args_script_files::read_positioned_remap_file(
+                &mut state.common.aux_files,
+                state.common.chroot.as_deref(),
+                &s["--remap-inputs-file=".len()..],
+                &mut state.optimization.remap_inputs,
+                &mut state.common.aux_hash,
+                position,
+            )?
+        }
         s if s.starts_with("--split-by-file=") || s.starts_with("--split-by-reloc=") => {
             return Err(message(format!(
                 "{s} is not implemented: it splits an output section once it \

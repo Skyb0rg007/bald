@@ -305,7 +305,11 @@ where
             &*t
         })
         .collect();
-    // The cache's pages are released off the critical path.
+    if !lld {
+        bald_gc_state::gnu_frame_roots(&pre, files, &live, &mut worklist, |file, index| {
+            targets[file].get(index).and_then(|target| target.section())
+        });
+    }
     rayon::spawn(move || drop(cache));
     let rings = files.par_iter().map(|obj| group_ring(obj)).collect();
     for &section in &pre.pinned {
@@ -347,7 +351,6 @@ pub fn gc_early<'link>(
     lld: bool,
     replacing: bool,
 ) -> GcEarly<'link> {
-    // Cache keys: shard-global slots, laid out shard after shard.
     let mut shard_base = Vec::with_capacity(mid.shard_out.len());
     let mut keys = 0usize;
     for shard in &mid.shard_out {

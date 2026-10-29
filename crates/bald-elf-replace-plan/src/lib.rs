@@ -6,10 +6,7 @@ use bald_elf_replace_image::Image;
 use bald_elf_replace_object::Object;
 use bald_elf_replace_reloc::Target;
 use bald_elf_replace_spans::Spans;
-use bald_elf_types::{
-    SHF_ALLOC, SHF_EXECINSTR, SHF_TLS, SHF_WRITE, SHT_GROUP, SHT_NOBITS, SHT_NOTE, STB_WEAK,
-    STT_FUNC,
-};
+use bald_elf_types::{SHF_EXECINSTR, SHF_TLS, SHF_WRITE, SHT_NOBITS, SHT_NOTE, STB_WEAK, STT_FUNC};
 use rustc_hash::{FxHashMap, FxHashSet};
 const SHF_GNU_RETAIN: u64 = 0x20_0000;
 /// A name a changed object defines in the image now.
@@ -289,7 +286,13 @@ pub fn plan(
             &in_old,
         )?);
     }
-    let lives = liveness(objects, &discarded_sections, &definitions, options)?;
+    let lives = liveness(
+        objects,
+        &discarded_sections,
+        &definitions,
+        options,
+        image.pie,
+    )?;
     let mut reused: Vec<(u64, u64)> = Vec::new();
     for (((object, old), definitions), (live, eh)) in objects.iter().zip(definitions).zip(lives) {
         let laid = lay_out(
@@ -342,15 +345,6 @@ fn names_of<'a>(objects: &[(&Object<'a>, &Old)]) -> FxHashSet<&'a [u8]> {
         }
     }
     names
-}
-
-/// Sections a patch never lays out: they describe the object, not its image.
-fn ignored(object: &Object<'_>, index: usize) -> bool {
-    let section = object.elf.sections[index];
-    section.flags & SHF_ALLOC == 0
-        || section.kind == SHT_GROUP
-        || object.section_name(index) == b".eh_frame"
-        || (section.kind == SHT_NOTE && object.section_name(index) == b".note.gnu.property")
 }
 
 /// Pinned section names and provided globals (section, value, function).
@@ -491,6 +485,7 @@ fn live_from(
     (object, old): (&Object<'_>, &Old),
     discarded: &[bool],
     roots: Vec<usize>,
+    pic: bool,
 ) -> Result<Live, String> {
     let sections = object.elf.sections.len();
     let eh_section = (0..sections).find(|&i| object.section_name(i) == b".eh_frame");
@@ -517,6 +512,7 @@ fn live_from(
             &object.relocations_of(eh_index),
             &section_of,
             &|section| live.get(section).copied().unwrap_or(false),
+            pic,
         )?;
         let missing: Vec<usize> = (selected.lsdas.iter().copied())
             .filter(|&lsda| !live[lsda])
@@ -536,12 +532,15 @@ fn liveness(
     discarded: &[Vec<bool>],
     definitions: &[Definitions],
     options: &Options,
+    pic: bool,
 ) -> Result<Vec<Live>, String> {
     let mut roots: Vec<Vec<usize>> = Vec::with_capacity(objects.len());
     for (k, (object, old)) in objects.iter().enumerate() {
         roots.push(
             (0..object.elf.sections.len())
-                .filter(|&i| !ignored(object, i) && !discarded[k][i] && old.present.is_none())
+                .filter(|&i| {
+                    !object.ignored_by_patch(i) && !discarded[k][i] && old.present.is_none()
+                })
                 .filter(|&i| {
                     !options.gc
                         || !definitions[k].pinned_in[i].is_empty()
@@ -561,7 +560,7 @@ fn liveness(
     loop {
         let lives = (objects.iter().zip(discarded).zip(&roots))
             .map(|((&(object, old), discarded), roots)| {
-                live_from((object, old), discarded, roots.clone())
+                live_from((object, old), discarded, roots.clone(), pic)
             })
             .collect::<Result<Vec<_>, String>>()?;
         let mut grew = false;
@@ -608,16 +607,12 @@ fn lay_out(
     let sections = object.elf.sections.len();
     let eh_section = (0..sections).find(|&i| object.section_name(i) == b".eh_frame");
     let Definitions { pinned_in, defined } = definitions;
-    for pins in &pinned_in {
-        let mut prior = FxHashMap::default();
-        for &(value, pin) in pins {
-            if prior
-                .insert(value, pin.address)
-                .is_some_and(|at| at != pin.address)
-            {
-                return Err("new aliases had distinct addresses in the image".into());
-            }
-        }
+    if pinned_in.iter().any(|pins| {
+        bald_elf_replace_object::aliases::conflict(
+            pins.iter().map(|&(value, pin)| (value, pin.address)),
+        )
+    }) {
+        return Err("new aliases had distinct addresses in the image".into());
     }
     let mut address = vec![None; sections];
     for i in 0..sections {
@@ -627,8 +622,8 @@ fn lay_out(
             live[i] = false;
             continue;
         }
-        if !live[i] || ignored(object, i) {
-            live[i] &= !ignored(object, i);
+        if !live[i] || object.ignored_by_patch(i) {
+            live[i] &= !object.ignored_by_patch(i);
             continue;
         }
         let section = object.elf.sections[i];

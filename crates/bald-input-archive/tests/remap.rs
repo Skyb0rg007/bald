@@ -26,7 +26,8 @@ fn remapped_native_archive_parent_owns_thin_members_without_chaining() {
         let storage = LinkStorage::new();
         let replacement = raw.join("chosen.a");
         let decoy: PathBuf = decoy.clone();
-        let remap = move |path: &Path| {
+        let remap = move |path: &Path, position: usize| {
+            assert_eq!(position, 0);
             if path == Path::new("logical.a") {
                 Some(replacement.clone())
             } else if path.file_name().is_some_and(|p| p == "member.o") {
@@ -46,7 +47,7 @@ fn remapped_native_archive_parent_owns_thin_members_without_chaining() {
         let data = storage.retain(bytes.clone());
         let members = parse_archive(&context, "logical.a", data, true).unwrap();
         assert_eq!(members.len(), 1);
-        assert_eq!(members[0].data, if lld { &[1, 2, 3] } else { &[9, 9, 9] });
+        assert_eq!(members[0].data, &[1, 2, 3]);
     }
     std::fs::remove_dir_all(root).unwrap();
 }

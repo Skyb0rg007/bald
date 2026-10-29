@@ -9,6 +9,8 @@ edition.workspace = true
 
 [dependencies]
 bald-script-clause-policy = { path = "../bald-script-clause-policy" }
+rustc-hash.workspace = true
+bald-script-class-state = { path = "../bald-script-class-state" }
 bald-script-relro-types = { path = "../bald-script-relro-types" }
 bald-script-sort-kind = { path = "../bald-script-sort-kind" }
 bald-script-aliases = { path = "../bald-script-aliases" }

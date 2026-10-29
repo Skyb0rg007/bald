@@ -6,6 +6,52 @@ pub fn hash_byte(h: &mut u64, b: u8) {
     *h = (*h ^ b as u64).wrapping_mul(0x0000_0100_0000_01B3);
 }
 
+/// The same FNV byte stream, with amortized loop control and no changed ordering.
+#[inline]
+pub fn hash_bytes(hash: &mut u64, bytes: &[u8]) {
+    let (chunks, remainder) = bytes.as_chunks::<8>();
+    for chunk in chunks {
+        hash_byte(hash, chunk[0]);
+        hash_byte(hash, chunk[1]);
+        hash_byte(hash, chunk[2]);
+        hash_byte(hash, chunk[3]);
+        hash_byte(hash, chunk[4]);
+        hash_byte(hash, chunk[5]);
+        hash_byte(hash, chunk[6]);
+        hash_byte(hash, chunk[7]);
+    }
+    for &byte in remainder {
+        hash_byte(hash, byte);
+    }
+}
+
+#[inline]
+fn hash_pair(first: &mut u64, second: &mut u64, bytes: &[u8]) {
+    let (chunks, remainder) = bytes.as_chunks::<8>();
+    for chunk in chunks {
+        hash_byte(first, chunk[0]);
+        hash_byte(second, chunk[0]);
+        hash_byte(first, chunk[1]);
+        hash_byte(second, chunk[1]);
+        hash_byte(first, chunk[2]);
+        hash_byte(second, chunk[2]);
+        hash_byte(first, chunk[3]);
+        hash_byte(second, chunk[3]);
+        hash_byte(first, chunk[4]);
+        hash_byte(second, chunk[4]);
+        hash_byte(first, chunk[5]);
+        hash_byte(second, chunk[5]);
+        hash_byte(first, chunk[6]);
+        hash_byte(second, chunk[6]);
+        hash_byte(first, chunk[7]);
+        hash_byte(second, chunk[7]);
+    }
+    for &byte in remainder {
+        hash_byte(first, byte);
+        hash_byte(second, byte);
+    }
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct ArgumentHashes {
     /// Every argument as given.
@@ -131,6 +177,7 @@ pub fn argument_hashes<'a>(
     let mut rename = strict;
     let mut stable = strict;
     let mut churn = strict;
+    let mut distinct_names = false;
     let mut next_direct = direct_inputs.next();
     let mut ignored = ignored_args.peekable();
     let mut after_search_flag = false;
@@ -167,19 +214,14 @@ pub fn argument_hashes<'a>(
             });
         let a: &str = normalized.as_deref().unwrap_or(a);
         if is_direct {
-            for &b in a.as_bytes() {
-                hash_byte(&mut strict, b);
-            }
+            hash_bytes(&mut strict, a.as_bytes());
             // 0xff cannot occur in a UTF-8 command argument, so this is
             // unambiguous with a literal path. Input count and position
             // remain represented by one marker and terminator per token.
             hash_byte(&mut rename, 0xff);
         } else {
             // One walk feeds both: the two chains run side by side.
-            for &b in a.as_bytes() {
-                hash_byte(&mut strict, b);
-                hash_byte(&mut rename, b);
-            }
+            hash_pair(&mut strict, &mut rename, a.as_bytes());
         }
         hash_byte(&mut strict, 0);
         hash_byte(&mut rename, 0);
@@ -189,15 +231,23 @@ pub fn argument_hashes<'a>(
             } else {
                 std::borrow::Cow::Borrowed(a)
             };
-            for &b in named.as_bytes() {
-                hash_byte(&mut stable, b);
-            }
-            hash_byte(&mut stable, 0);
-            if !(is_direct && named.ends_with(".rcgu.o")) {
-                for &b in named.as_bytes() {
-                    hash_byte(&mut churn, b);
+            let skip_churn = is_direct && named.ends_with(".rcgu.o");
+            if !distinct_names
+                && !skip_churn
+                && named.len() == a.len()
+                && named.as_ptr() == a.as_ptr()
+            {
+                // Identical immutable slices and prefixes produce identical streams.
+                stable = strict;
+                churn = strict;
+            } else {
+                distinct_names = true;
+                hash_bytes(&mut stable, named.as_bytes());
+                hash_byte(&mut stable, 0);
+                if !skip_churn {
+                    hash_bytes(&mut churn, named.as_bytes());
+                    hash_byte(&mut churn, 0);
                 }
-                hash_byte(&mut churn, 0);
             }
         }
     }

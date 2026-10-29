@@ -172,11 +172,12 @@ pub fn discarded_target(
     shndx: usize,
     sym_idx: usize,
     offset: u64,
-    report_only: bool,
+    recovered: bool,
 ) -> anyhow::Result<()> {
     let section = obj.section_name(&obj.sections[shndx]);
     let sym = &obj.symbols[sym_idx];
-    if sym_idx >= obj.first_global
+    if recovered
+        || sym_idx >= obj.first_global
         || matches!(section, b".got2" | b".toc")
         || opd_tombstone(obj, shndx)
     {
@@ -196,14 +197,8 @@ pub fn discarded_target(
         obj.name,
         String::from_utf8_lossy(section),
     );
-    if report_only {
-        eprintln!("bald: warning: {report}");
-        Ok(())
-    } else {
-        Err(anyhow::anyhow!(report))
-    }
+    Err(bald_error::implementation::message(report))
 }
-
 /// ELFv1 descriptor tables that could not be split retain zero code words
 /// for losing COMDAT functions, like GNU's OPD editing. Ordinary references
 /// to discarded code remain errors.
@@ -212,7 +207,6 @@ pub fn opd_tombstone(obj: &ObjectFile<'_>, section: usize) -> bool {
         && obj.e_flags & bald_elf_ppc64_abi::EF_PPC64_ABI != 2
         && obj.section_name(&obj.sections[section]) == b".opd"
 }
-
 /// Where a debug reference into a discarded COMDAT copy of a section lands:
 /// the same place in the kept copy, as GNU ld resolves it, rather than the
 /// tombstone, which in `.debug_macro` is the first unit's offset. GNU ld
@@ -251,7 +245,6 @@ pub fn kept_twin(
     let output = &layout.outsecs[placement.out_sec.output_section()?];
     Some(output.addr + placement.offset + obj.symbols[sym_idx].st_value)
 }
-
 /// A section writer's last discarded-symbol lookup, including a missing twin.
 /// Borrow the context so cached values cannot be reused with another layout.
 pub struct KeptTwinCache<'a, 'data, 'link> {
@@ -261,7 +254,6 @@ pub struct KeptTwinCache<'a, 'data, 'link> {
     symbol: usize,
     value: Option<u64>,
 }
-
 impl<'a, 'data, 'link> KeptTwinCache<'a, 'data, 'link> {
     pub fn new(
         obj: &'a ObjectFile<'link>,
@@ -276,23 +268,22 @@ impl<'a, 'data, 'link> KeptTwinCache<'a, 'data, 'link> {
             value: None,
         }
     }
-
     #[inline]
     pub fn find(&mut self, symbol: usize, offset: u64) -> anyhow::Result<Option<u64>> {
         if self.symbol != symbol {
-            let section = self.job.section.section().index();
-            if !self.layout.lld
-                && !discarded::gnu_ignored(self.obj.section_name(&self.obj.sections[section]))
-            {
-                discarded_target(self.obj, section, symbol, offset, false)?;
-            }
-            self.value = kept_twin(self.obj, self.layout, self.job, symbol);
+            let source = &self.obj.sections[self.job.section.section().index()];
+            self.value =
+                if !self.layout.lld && !discarded::gnu_ignored(self.obj.section_name(source)) {
+                    discarded::check(self.obj, self.job, self.layout, symbol, offset)?;
+                    None // GNU retains an error's null value, never a COMDAT twin.
+                } else {
+                    kept_twin(self.obj, self.layout, self.job, symbol)
+                };
             self.symbol = symbol;
         }
         Ok(self.value)
     }
 }
-
 /// The loader-filled address slot of a locally bound IFUNC in a PIC x86
 /// image. Callers try the ordinary GOT-offset cache before this rare path.
 #[cold]
@@ -310,6 +301,9 @@ pub fn ifunc_address_slot(
     ) else {
         return Ok(None);
     };
+    if layout.lld && layout.iplt.canonical.contains(&ifunc) {
+        return Ok(None);
+    }
     let slot = layout.iplt.slots.get(&ifunc).ok_or_else(|| {
         anyhow::anyhow!("internal error: an IFUNC reference without an .iplt slot")
     })?;
@@ -317,7 +311,6 @@ pub fn ifunc_address_slot(
         slot.index() as u64 * layout.arch.word_size(),
     )))
 }
-
 /// The ordinary GOT offset, or an IFUNC resolver-result slot in a PIC image.
 #[inline]
 pub fn got_addr_offset(

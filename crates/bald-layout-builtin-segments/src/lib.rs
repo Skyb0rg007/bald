@@ -2,7 +2,7 @@
 //! placed in order, page-separated as the segment flags ask, with the
 //! RELRO run and `--section-start`/`-T` placements.
 
-use anyhow::{Context, Result};
+use anyhow::Result;
 use bald_args_elf::Magic;
 use bald_arithmetic::align_up_pow2 as align_up;
 use bald_elf_types::{PF_R, PF_W, PF_X, SHF_EXECINSTR, SHF_TLS, SHF_WRITE};
@@ -206,16 +206,17 @@ pub fn layout_reusing(
     // `restore` says whether what precedes it resumes at the base.
     let mut rotation = named_low.map(|first| (first, true));
     let (initial_base, initial_relro) = (*base, (*relro_start, *relro_end));
-    // Under -N/-n lld loads no headers ahead of a static image's code: its
-    // LOAD starts at the code. (GNU ld does too, but refuses the link when
-    // `__ehdr_start` is referenced, as static glibc does; bald maps the
-    // headers instead.) A dynamic image's loader must find them.
+    // Unpaged GNU images leave the headers outside their LOAD segments.
+    // LLD does likewise for static images; dynamic images retain a mapping.
     let raw_lld = headerless && control.ld_lld;
-    let compact = control.ld_lld
-        && (raw_lld
+    let compact = if control.ld_lld {
+        raw_lld
             || magic == Magic::NMagic
             || magic == Magic::OMagic
-                && !(outsecs.iter()).any(|s| matches!(&s.name[..], b".interp" | b".dynamic")));
+                && !(outsecs.iter()).any(|s| matches!(&s.name[..], b".interp" | b".dynamic"))
+    } else {
+        magic != Magic::Normal
+    };
     let headers_taken = 'attempt: loop {
         let visits: Vec<usize> = match rotation {
             Some((first, _)) => (first..segments.len()).chain(0..first).collect(),
@@ -242,10 +243,18 @@ pub fn layout_reusing(
             let flags = segments[seg_idx].flags;
             if address_first && visit > 0 && placed[seg_idx].is_none() {
                 let alignment = outsecs[order[segments[seg_idx].first]].align.max(1);
-                *vaddr = bald_arithmetic::checked_align_up_pow2(*vaddr, alignment)
-                    .context("section segment address alignment overflows")?;
-                *off = bald_arithmetic::checked_align_up_pow2(*off, alignment)
-                    .context("section segment file alignment overflows")?;
+                *vaddr =
+                    bald_arithmetic::checked_align_up_pow2(*vaddr, alignment).ok_or_else(|| {
+                        bald_error::implementation::missing(
+                            "section segment address alignment overflows",
+                        )
+                    })?;
+                *off =
+                    bald_arithmetic::checked_align_up_pow2(*off, alignment).ok_or_else(|| {
+                        bald_error::implementation::missing(
+                            "section segment file alignment overflows",
+                        )
+                    })?;
             }
             if visit == 0 && headers_apart && placed[seg_idx].is_none() {
                 headers_taken = true;
@@ -364,9 +373,11 @@ pub fn layout_reusing(
             if let Some(addr) = placed_addr {
                 let in_page = addr & (page - 1);
                 *off = if lld_carrier {
-                    addr.checked_sub(*base).context(
-                        "section address is smaller than image base; specify --image-base",
-                    )?
+                    addr.checked_sub(*base).ok_or_else(|| {
+                        bald_error::implementation::missing(
+                            "section address is smaller than image base; specify --image-base",
+                        )
+                    })?
                 } else if let Some(offset) = shared_offset {
                     offset
                 } else if unpaged {
@@ -456,13 +467,17 @@ pub fn layout_reusing(
                         (name.as_bytes() == outsecs[sec].name.as_ref()).then_some(*address)
                     })
                 {
-                    let gap = address
-                        .checked_sub(*vaddr)
-                        .context("explicit section address overlaps an earlier section")?;
+                    let gap = address.checked_sub(*vaddr).ok_or_else(|| {
+                        bald_error::implementation::missing(
+                            "explicit section address overlaps an earlier section",
+                        )
+                    })?;
                     if !outsecs[sec].is_nobits() {
-                        *off = off
-                            .checked_add(gap)
-                            .context("explicit section file offset overflows")?;
+                        *off = off.checked_add(gap).ok_or_else(|| {
+                            bald_error::implementation::missing(
+                                "explicit section file offset overflows",
+                            )
+                        })?;
                     }
                     *vaddr = address;
                 }
@@ -476,11 +491,15 @@ pub fn layout_reusing(
                 let section = &mut outsecs[sec];
                 if bss == Some(sec.index()) {
                     let start = bald_arithmetic::checked_align_up_pow2(*vaddr, section.align)
-                        .context("GNU BSS start alignment overflow")?;
+                        .ok_or_else(|| {
+                            bald_error::implementation::missing("GNU BSS start alignment overflow")
+                        })?;
                     let end = start
                         .checked_add(bss_size)
                         .and_then(|end| bald_arithmetic::checked_align_up_pow2(end, bss_word))
-                        .context("GNU BSS end alignment overflow")?;
+                        .ok_or_else(|| {
+                            bald_error::implementation::missing("GNU BSS end alignment overflow")
+                        })?;
                     section.size = end - start;
                 }
                 bald_layout_builtin_step::place(
@@ -507,11 +526,11 @@ pub fn layout_reusing(
                     },
                     session,
                 )
-                .with_context(|| {
-                    format!(
+                .ok_or_else(|| {
+                    bald_error::implementation::missing_message(format!(
                         "section {} address range overflows u64",
                         String::from_utf8_lossy(&section.name)
-                    )
+                    ))
                 })?;
             }
             // A terminal RELRO run still protects a whole page. Map its

@@ -290,6 +290,7 @@ pub(super) fn assign(
                 file_data_end: off,
                 block_bases: replayed.bases,
                 script: PreparedScript {
+                    type_choices: replayed.type_choices,
                     script_writes: fills,
                     script_regions: regions,
                     ..PreparedScript::default()

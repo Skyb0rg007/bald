@@ -1,13 +1,10 @@
 //! The relocation-scan loop every ELF target shares, and the vocabulary its
 //! per-target parts speak.
 //!
-//! Every target's scan walks a file's placed sections, reads each
-//! relocation's type, refuses what the writer cannot carry out, resolves the
-//! symbol, asks for IFUNC stubs, and records the GOT slots, PLT entries and
-//! dynamic symbols the reference needs. Only the classification differs, so
-//! that is all a target writes: an implementation of [`RelocScan`], whose
-//! hooks [`scan_file`] calls from one loop, monomorphised per target. The
-//! hooks are small and inlined; there is no dynamic dispatch in the loop.
+//! Each target classifies placed relocations, validates support, resolves
+//! symbols, and requests IFUNC stubs, GOT/PLT slots and dynamic symbols.
+//! [`RelocScan`] hooks specialize [`scan_file`]'s shared loop by target;
+//! its small inline hooks use no dynamic dispatch.
 //!
 //! The order of the loop's steps is part of the contract: demands are pushed
 //! in relocation order (first occurrences decide the link-wide slot order),

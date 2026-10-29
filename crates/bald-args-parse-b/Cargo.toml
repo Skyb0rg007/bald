@@ -9,6 +9,7 @@ edition.workspace = true
 
 [dependencies]
 bald-error = { path = "../bald-error" }
+bald-args-script-files = { path = "../bald-args-script-files" }
 bald-driver-options = { path = "../bald-driver-options" }
 bald-args-spelling = { path = "../bald-args-spelling" }
 bald-args-pe-values = { path = "../bald-args-pe-values" }

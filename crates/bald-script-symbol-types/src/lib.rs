@@ -20,15 +20,47 @@ use bald_resolve_types::{Definition, Resolution, ScriptSection, ScriptSymbol};
 use bald_script_expr::Expr;
 use bald_script_operators::BinOp;
 use bald_script_sections::{Command, SecCommand, Sections};
+use bald_script_type_choices::native::{Native, NativeTypes};
 use rustc_hash::FxHashMap;
 
 /// Assignments with inherited metadata, ascending by global.
-#[expect(clippy::wildcard_enum_match_arm)]
 pub fn script_symbols(
     script: &Sections,
     files: &[FileRef<'_>],
     resolution: &mut Resolution<'_>,
     ld_lld: bool,
+) -> Vec<ScriptSymbol> {
+    if ld_lld {
+        bald_script_type_choices::prime(script, files, resolution);
+    }
+    script_symbols_observed(script, files, resolution, ld_lld, None)
+}
+
+pub fn apply_choices(
+    script: &Sections,
+    files: &[FileRef<'_>],
+    resolution: &mut Resolution<'_>,
+    choices: &bald_script_type_choices::Choices,
+) {
+    let observed = script_symbols_observed(script, files, resolution, true, Some(choices));
+    for symbol in observed {
+        match resolution
+            .script_symbols
+            .binary_search_by_key(&symbol.global, |symbol| symbol.global)
+        {
+            Ok(index) => resolution.script_symbols[index] = symbol,
+            Err(index) => resolution.script_symbols.insert(index, symbol),
+        }
+    }
+}
+
+#[expect(clippy::wildcard_enum_match_arm)]
+fn script_symbols_observed(
+    script: &Sections,
+    files: &[FileRef<'_>],
+    resolution: &mut Resolution<'_>,
+    ld_lld: bool,
+    choices: Option<&bald_script_type_choices::Choices>,
 ) -> Vec<ScriptSymbol> {
     // The last assignment to a name is the one that counts, in order: a
     // type copied from an earlier one carries on.
@@ -43,12 +75,13 @@ pub fn script_symbols(
         .map(|a| a.id)
         .collect();
     let mut assigned: Vec<(&[u8], &Expr)> = Vec::new();
+    let mut ids = choices.map(|_| Vec::new());
     let mut last: FxHashMap<&[u8], usize> = FxHashMap::default();
     for assign in script.commands().iter().flat_map(|command| {
         let (top, body): (Option<_>, &[SecCommand]) = match command {
             Command::Assign(a) => (Some(a), &[]),
-            Command::Output(o) if !ld_lld => (None, &o.body),
-            Command::Output(_) | Command::Discard(_) | Command::Assert(..) => (None, &[]),
+            Command::Output(o) => (None, &o.body),
+            Command::Discard(_) | Command::Assert(..) => (None, &[]),
         };
         top.into_iter()
             .chain(body.iter().filter_map(|command| match command {
@@ -59,9 +92,20 @@ pub fn script_symbols(
         if !assign.is_dot() && (!assign.provide || effective.contains(&assign.id)) {
             last.insert(&assign.name, assigned.len());
             assigned.push((&assign.name, &assign.expr));
+            if let Some(ids) = &mut ids {
+                ids.push(assign.id);
+            }
         }
     }
-    let types = assignment_types(&assigned, &last, files, resolution, ld_lld);
+    let types = assignment_types(
+        &assigned,
+        &last,
+        files,
+        resolution,
+        ld_lld,
+        choices.zip(ids.as_deref()),
+        &|name| script.overrides().segment(name),
+    );
     let mut symbols = Vec::new();
     for (index, &(name, expr)) in assigned.iter().enumerate() {
         let Some(global) = resolution.lookup_idx(name) else {
@@ -88,7 +132,9 @@ pub fn script_symbols(
             symbol.visibility =
                 bald_resolve_types::merge_visibility(symbol.visibility(), visibility);
         }
-        if last[name] == index && (sym_type != STT_NOTYPE || section != ScriptSection::Evaluated) {
+        if last[name] == index
+            && (sym_type != STT_NOTYPE || section != ScriptSection::Evaluated || choices.is_some())
+        {
             // GNU ld copies the rest of a bare symbol's st_other too
             // (ppc64's local entry); ld.lld does not.
             let alias = match expr {
@@ -156,38 +202,29 @@ fn assignment_types(
     files: &[FileRef<'_>],
     resolution: &Resolution<'_>,
     ld_lld: bool,
+    choices: Option<(
+        &bald_script_type_choices::Choices,
+        &[bald_script_expr::AssignId],
+    )>,
+    segment: &dyn Fn(&str) -> Option<u64>,
 ) -> Vec<(u8, u8)> {
     let condition_values = std::cell::OnceCell::new();
     let mut previous = (assigned.len() != last.len()).then(FxHashMap::default);
     let mut nondefault_history = false;
     let mut sources = Vec::with_capacity(assigned.len());
+    let mut native_types = NativeTypes::default();
     for (index, &(name, expr)) in assigned.iter().enumerate() {
         let source = |name: &[u8]| {
-            let global = resolution.lookup(name)?;
-            Some(match global.def {
-                Definition::Section(r) => TypeSource::Value((
-                    files[r.file.index()].symbols[r.sym.index()].sym_type(),
-                    global.visibility(),
-                )),
-                Definition::Dynamic { sym_type, .. } => {
-                    TypeSource::Value((sym_type, global.visibility()))
-                }
-                Definition::Common { .. } => TypeSource::Value((STT_OBJECT, global.visibility())),
-                Definition::LinkerDefined => previous
+            Some(match native_types.get(name, files, resolution)? {
+                Native::Value(value) => TypeSource::Value(value),
+                Native::Script(visibility) => previous
                     .as_ref()
                     .and_then(|previous| previous.get(name))
                     .or_else(|| last.get(name))
                     .copied()
-                    .map_or(
-                        TypeSource::Value((STT_NOTYPE, global.visibility())),
-                        |index| TypeSource::Assignment(index, global.visibility()),
-                    ),
-                Definition::Absolute { sym_type, .. } => {
-                    TypeSource::Value((sym_type, global.visibility()))
-                }
-                Definition::WeakUndef
-                | Definition::DeferredUndef
-                | Definition::DiscardedCommon { .. } => return None,
+                    .map_or(TypeSource::Value((STT_NOTYPE, visibility)), |index| {
+                        TypeSource::Assignment(index, visibility)
+                    }),
             })
         };
         let defined = |name: &[u8]| {
@@ -209,7 +246,12 @@ fn assignment_types(
         let condition =
             |expr: &Expr| condition::value(expr, files, resolution, &defined, &value, ld_lld);
         let kind = if ld_lld {
-            lld_value_symbol(expr, &condition)
+            choices
+                .and_then(|(choices, ids)| choices.get(&ids[index]))
+                .map_or_else(
+                    || lld_value_symbol(expr, &condition, segment),
+                    |name| name.as_ref().map(|name| name.as_bytes()),
+                )
                 .and_then(source)
                 .unwrap_or(TypeSource::Value((STT_NOTYPE, 0)))
         } else {
@@ -311,13 +353,19 @@ fn assignment_types(
 fn lld_value_symbol<'e>(
     expr: &'e Expr,
     condition: &dyn Fn(&Expr) -> Option<u64>,
+    segment: &dyn Fn(&str) -> Option<u64>,
 ) -> Option<&'e [u8]> {
     match expr {
         Expr::Sym(name) => Some(name),
-        Expr::Absolute(inner) | Expr::Align(Some(inner), _) => lld_value_symbol(inner, condition),
+        Expr::Absolute(inner) | Expr::Align(Some(inner), _) => {
+            lld_value_symbol(inner, condition, segment)
+        }
+        Expr::SegmentStart(name, default) if segment(name).is_none() => {
+            lld_value_symbol(default, condition, segment)
+        }
         Expr::Cond(c, a, b) => match condition(c)? {
-            0 => lld_value_symbol(b, condition),
-            _ => lld_value_symbol(a, condition),
+            0 => lld_value_symbol(b, condition, segment),
+            _ => lld_value_symbol(a, condition, segment),
         },
         _ => None,
     }

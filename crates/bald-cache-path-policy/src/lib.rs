@@ -27,10 +27,8 @@ impl CachePaths {
             base,
         })
     }
-    #[inline]
+    #[inline(always)]
     pub fn check(&self, path: &Path) -> Result<()> {
-        // Cache basenames are prepared once. Ordinary inputs need only a tail
-        // scan, with no component iterator, allocation, or filesystem lookup.
         let name = tail_name(path);
         let base_name = &self.base.as_os_str().as_encoded_bytes()[self.base_name_start..];
         if namespace::contains(name, base_name) {
@@ -131,10 +129,12 @@ impl CachePaths {
 #[inline]
 fn tail_name(path: &Path) -> &[u8] {
     let bytes = path.as_os_str().as_encoded_bytes();
-    bytes
-        .iter()
-        .rposition(|&byte| byte == b'/' || cfg!(windows) && byte == b'\\')
-        .map_or(bytes, |at| &bytes[at + 1..])
+    let separator = if cfg!(windows) {
+        memchr::memrchr2(b'/', b'\\', bytes)
+    } else {
+        memchr::memrchr(b'/', bytes)
+    };
+    separator.map_or(bytes, |at| &bytes[at + 1..])
 }
 fn absolute(path: &Path) -> PathBuf {
     if path.is_absolute() {
@@ -216,8 +216,7 @@ pub fn native(args: &bald_args_types::Args<'_>, mode: &CacheMode) -> Result<Opti
         args.pe.manifest_file.as_deref(),
         args.pe.print_symbol_order.as_deref(),
     );
-    // Opened inputs are checked with their fd metadata, including searched
-    // files and aliases. Cache reuse proves the unchanged input manifest.
+    // Cache identities bind the namespace; full loads check every opened input.
     Ok(Some(paths))
 }
 /// GNU ld removes stale ordinary output files after a failed link.

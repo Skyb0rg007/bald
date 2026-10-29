@@ -1,10 +1,11 @@
 use super::{
     CommonState, DiagnosticsState, ElfDynamicState, ElfLayoutState, ElfLinkState, Magic,
     OptimizationState, Result, parse_hash_style, parse_section_address, parse_section_start,
-    parse_unresolved, read_remap_file,
+    parse_unresolved,
 };
 use bald_error::implementation::{literal, message};
 pub(super) struct State<'state> {
+    pub input_position: usize,
     pub common: &'state mut CommonState,
     pub diagnostics: &'state mut DiagnosticsState,
     pub elf_dynamic: &'state mut ElfDynamicState,
@@ -18,6 +19,11 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
     argv: &mut I,
     state: State<'_>,
 ) -> Result<bool> {
+    let position = if state.common.lld {
+        0
+    } else {
+        state.input_position
+    };
     let mut next = |flag: &str| bald_args_values::required_value(argv, flag);
     match arg {
         s if s.starts_with("--unique=") => {
@@ -69,12 +75,13 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
         s if s.starts_with("--max-cache-size=") => {}
         "--remap-inputs-file" => {
             let path = next(arg)?;
-            read_remap_file(
+            bald_args_script_files::read_positioned_remap_file(
                 &mut state.common.aux_files,
                 state.common.chroot.as_deref(),
                 path,
                 &mut state.optimization.remap_inputs,
                 &mut state.common.aux_hash,
+                position,
             )?;
         }
         "-Ttext" | "-Tdata" | "-Tbss" => {

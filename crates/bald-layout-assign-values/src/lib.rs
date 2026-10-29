@@ -2,7 +2,7 @@ use anyhow::{Context, Result};
 use bald_elf_abi::Sym;
 use bald_elf_types::{
     Arch, SHF_ALLOC, SHF_TLS, SHN_ABS, SHN_LORESERVE, SHN_UNDEF, STB_GLOBAL, STB_LOCAL, STB_WEAK,
-    STT_GNU_IFUNC, STT_NOTYPE, STT_OBJECT, STT_TLS, plain_binding,
+    STT_FUNC, STT_GNU_IFUNC, STT_NOTYPE, STT_OBJECT, STT_TLS, plain_binding,
 };
 use bald_got_types::GotTarget;
 use bald_input_types::{FileRef, GlobalId, InputSectionId, InputSymbolId, SymbolValue};
@@ -49,17 +49,16 @@ pub struct GlobalResolveContext<'a, 'link> {
     lld: bool,
     gc_sections: bool,
     gnu_arrays: bool,
-    headerless: bool,
     relocation_needed: &'a [bool],
     linker_aliases: &'a [(&'a [u8], &'a [u8])],
     start_stop_renamed: &'a [(&'a [u8], &'a [u8])],
-    /// Each linker alias's ordinary target with its value and
-    /// type; see [`Self::settle_alias_targets`].
     alias_targets: FxHashMap<&'a [u8], (u64, u8)>,
+    headers: bald_elf_reserved_symbols::headers::Policy,
     script_metadata: Option<Box<FxHashMap<GlobalId, (u8, u64)>>>,
 }
 #[derive(Clone)]
 pub struct GlobalResolvePolicy<'a> {
+    pub headers: bald_elf_reserved_symbols::headers::Policy,
     pub script_metadata: Option<Box<FxHashMap<GlobalId, (u8, u64)>>>,
     pub rejected: &'a rustc_hash::FxHashMap<GlobalId, bald_resolve_types::RejectedSymbol>,
     pub shared: bool,
@@ -82,7 +81,6 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
         policy: GlobalResolvePolicy<'a>,
         deletions: &'a Deletions,
     ) -> Self {
-        // Index allocated non-TLS sections, including end labels, for symtab.
         let mut by_addr: Vec<(u64, u64, u32)> = layout
             .sections
             .order
@@ -109,13 +107,13 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
             })
             .unwrap_or_default();
         Self {
+            headers: policy.headers,
             script_metadata: policy.script_metadata,
             rejected: policy.rejected,
             shared: policy.shared,
             lld: policy.lld,
             gc_sections: policy.gc_sections,
             gnu_arrays: !policy.lld && policy.script.is_none(),
-            headerless: policy.headerless,
             relocation_needed: policy.relocation_needed,
             linker_aliases: policy.linker_aliases,
             start_stop_renamed: policy.start_stop_renamed,
@@ -237,13 +235,8 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
             });
         }
         Ok(match name {
-            b"__ehdr_start" if !self.headerless => bald_layout_types::loaded_header_address(
-                self.layout.script.script_phdrs.as_deref(),
-                &self.layout.image.segments,
-                self.prep.arch.word_size(),
-            )
-            .unwrap_or(0),
-            b"__ehdr_start" | b"__executable_start" | b"__dso_handle" => self.layout.image.base,
+            b"__ehdr_start" => self.headers.address.unwrap_or(0),
+            b"__executable_start" | b"__dso_handle" => self.layout.image.base,
             b"__GNU_EH_FRAME_HDR" => self
                 .layout
                 .synthetic
@@ -251,7 +244,7 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
                 .map_or(0, |section| self.layout.sections.outsecs[section].addr),
             b"_edata" | b"edata" => self.prep.file_backed_end,
             b"etext" | b"_etext" | b"__etext" => self.prep.exec_end,
-            b"__bss_start" if self.lld => self.array_bounds(b".bss").0,
+            b"__bss_start" if self.lld => self.bounds(b".bss", false).0,
             b"__bss_start" => self.prep.bss_start,
             b"_end" | b"end" => bald_layout_symbol_range::end_value(
                 self.prep.image_end,
@@ -262,40 +255,46 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
             b"_TLS_MODULE_BASE_" => self.prep.tls_vaddr,
             b"__global_pointer$" => self.prep.gp_anchor,
             b".TOC." => self.layout.synthetic.got_addr + 0x8000,
-            b"_SDA_BASE_" => match self.array_bounds(b".sdata").0 {
+            b"_SDA_BASE_" => match self.bounds(b".sdata", false).0 {
                 0 => 0,
                 sdata => sdata + 0x8000,
             },
-            b"_DYNAMIC" => self.array_bounds(b".dynamic").0,
+            b"_DYNAMIC" => self.bounds(b".dynamic", false).0,
             b"__init_array_start" => self.init_array_bounds(b".init_array").0,
             b"__init_array_end" => self.init_array_bounds(b".init_array").1,
             b"__fini_array_start" => self.init_array_bounds(b".fini_array").0,
             b"__fini_array_end" => self.init_array_bounds(b".fini_array").1,
             b"__preinit_array_start" => self.init_array_bounds(b".preinit_array").0,
             b"__preinit_array_end" => self.init_array_bounds(b".preinit_array").1,
-            b"__exidx_start" => self.array_bounds(b".ARM.exidx").0,
-            b"__exidx_end" => self.array_bounds(b".ARM.exidx").1,
+            b"__exidx_start" => self.bounds(b".ARM.exidx", false).0,
+            b"__exidx_end" => self.bounds(b".ARM.exidx", false).1,
             b"__rela_iplt_start" | b"__rel_iplt_start" => self.symbols.rela_iplt_bounds.0,
             b"__rela_iplt_end" | b"__rel_iplt_end" => self.symbols.rela_iplt_bounds.1,
             name if name.starts_with(b"__start_") => {
-                self.array_bounds(bald_resolve_types::start_stop_section_name(
-                    self.start_stop_renamed,
-                    &name[b"__start_".len()..],
-                ))
+                self.bounds(
+                    bald_resolve_types::start_stop_section_name(
+                        self.start_stop_renamed,
+                        &name[b"__start_".len()..],
+                    ),
+                    false,
+                )
                 .0
             }
             name if name.starts_with(b"__stop_") => {
-                self.array_bounds(bald_resolve_types::start_stop_section_name(
-                    self.start_stop_renamed,
-                    &name[b"__stop_".len()..],
-                ))
+                self.bounds(
+                    bald_resolve_types::start_stop_section_name(
+                        self.start_stop_renamed,
+                        &name[b"__stop_".len()..],
+                    ),
+                    false,
+                )
                 .1
             }
             name if name.starts_with(b"__phys_start_") => {
-                self.load_bounds(&name[b"__phys_start_".len()..]).0
+                self.bounds(&name[b"__phys_start_".len()..], true).0
             }
             name if name.starts_with(b"__phys_stop_") => {
-                self.load_bounds(&name[b"__phys_stop_".len()..]).1
+                self.bounds(&name[b"__phys_stop_".len()..], true).1
             }
             _ => anyhow::bail!(
                 "undefined or cyclic linker alias `{}`",
@@ -303,52 +302,33 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
             ),
         })
     }
-    fn array_bounds(&self, name: &[u8]) -> (u64, u64) {
+    fn bounds(&self, name: &[u8], load: bool) -> (u64, u64) {
         self.symbols
             .by_name
             .get(name)
             .map(|section| {
                 let section = &self.layout.sections.outsecs[*section];
-                (section.addr, section.addr + section.size)
+                if load {
+                    (section.lma.get(), (section.lma + section.size).get())
+                } else {
+                    (section.addr, section.addr + section.size)
+                }
             })
             .unwrap_or((0, 0))
     }
-    /// Absent init/fini arrays use the image base, within startup's PC-relative reach.
     fn init_array_bounds(&self, name: &[u8]) -> (u64, u64) {
         match self.symbols.by_name.get(name) {
-            Some(_) => self.array_bounds(name),
+            Some(_) => self.bounds(name, false),
             None if self.gnu_arrays => {
-                let rank = bald_layout_script_order::rank::section_rank(
+                let value = bald_layout_symbol_range::array_fallback(
                     name,
-                    SHF_ALLOC
-                        | bald_elf_types::SHF_WRITE
-                        | if name == b".tdata" { SHF_TLS } else { 0 },
-                    bald_elf_types::SHT_PROGBITS,
+                    &self.layout.sections.outsecs,
+                    self.prep.image_end,
                 );
-                let value = self
-                    .layout
-                    .sections
-                    .outsecs
-                    .iter()
-                    .filter(|s| s.flags & SHF_ALLOC != 0 && u32::from(s.rank) >= rank)
-                    .map(|s| s.addr)
-                    .min()
-                    .unwrap_or(self.prep.image_end);
                 (value, value)
             }
             None => (self.layout.image.base, self.layout.image.base),
         }
-    }
-    /// `array_bounds` for the section's load image (`--physical-image-base`).
-    fn load_bounds(&self, name: &[u8]) -> (u64, u64) {
-        self.symbols
-            .by_name
-            .get(name)
-            .map(|section| {
-                let section = &self.layout.sections.outsecs[*section];
-                (section.lma.get(), (section.lma + section.size).get())
-            })
-            .unwrap_or((0, 0))
     }
     pub fn tls_vaddr(&self) -> u64 {
         self.prep.tls_vaddr
@@ -478,15 +458,13 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
                             )
                         })?
                 };
+                let ifunc_target = GotTarget::global(GlobalId::from_usize_unchecked(global_index));
+                let canonical_ifunc = self.prep.canonical_ifunc(symbol, iplt, ifunc_target);
                 global.value = SymbolValue::resolved(value);
                 // Referenced IFUNCs get a canonical .iplt stub address; the
                 // raw resolver address feeds the IRELATIVE record instead.
                 if symbol.sym_type() == STT_GNU_IFUNC
-                    && let Some(&slot) =
-                        iplt.slots
-                            .get(&GotTarget::global(GlobalId::from_usize_unchecked(
-                                global_index,
-                            )))
+                    && let Some(&slot) = iplt.slots.get(&ifunc_target)
                 {
                     global.value = SymbolValue::resolved(self.prep.ifunc_address(
                         slot,
@@ -497,15 +475,17 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
                 if !self.prep.emit_symtab {
                     None
                 } else {
-                    let (shndx, index) = if symbol.is_abs() {
+                    let (shndx, index) = if canonical_ifunc {
+                        self.prep
+                            .ifunc_section(self.layout.synthetic.ifunc_sections)?
+                    } else if symbol.is_abs() {
                         (SHN_ABS, 0)
                     } else {
-                        let (_, placement) = placed.with_context(|| {
-                            format!(
-                                "resolved symbol {} has no input section",
-                                String::from_utf8_lossy(global.name)
-                            )
-                        })?;
+                        let Some((_, placement)) = placed else {
+                            return Err(bald_layout_assign_symbols::prep::missing_section(
+                                global.name,
+                            ));
+                        };
                         if placement.out_sec == DROPPED {
                             return Ok(None);
                         }
@@ -526,17 +506,18 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
                     Some(GlobalOut {
                         symbol: Sym {
                             st_name: index,
-                            st_info: global
-                                .defined_info(plain_binding(symbol.st_info, self.gnu_unique)),
+                            st_info: global.defined_info(if canonical_ifunc {
+                                (symbol.st_info & 0xf0) | STT_FUNC
+                            } else {
+                                plain_binding(symbol.st_info, self.gnu_unique)
+                            }),
                             st_other: global.visibility()
                                 | (u8::from(global.variant_cc) << 7)
                                 | (symbol.st_other & self.prep.other_mask),
                             st_shndx: shndx,
-                            // An IFUNC's record names its resolver, as GNU
-                            // ld's does: its type and section say so, even
-                            // when references use the canonical stub.
                             st_value: match symbol.sym_type() {
                                 STT_TLS => self.prep.tls_offset(symbol, value, object.name)?,
+                                _ if canonical_ifunc => global.value.resolved_value(),
                                 _ => value,
                             },
                             st_size: placed.map_or(symbol.st_size, |(section, _)| {
@@ -608,6 +589,10 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
                 None
             }
             Definition::WeakUndef => {
+                if self.headers.missing(global, false, false)? {
+                    global.value = SymbolValue::ZERO;
+                    return Ok(None);
+                }
                 if global.name == b"_DYNAMIC"
                     && self.prep.arch.is_aarch64()
                     && self.layout.synthetic.dyn_info.is_some()
@@ -721,9 +706,8 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
                         (sym_type, size) = (t, s);
                     }
                 }
-                // An import is listed in .symtab too, as GNU ld, lld and
-                // Mold list it (and a relocation --emit-relocs keeps names
-                // it), without a version.
+                // An import is listed in .symtab too, as GNU ld, lld and Mold list it (and a
+                // relocation --emit-relocs keeps names it), without a version.
                 (self.prep.emit_symtab && listed).then(|| {
                     let value = global.value.resolved_value();
                     let (st_shndx, st_name, st_value, st_size) =
@@ -750,6 +734,15 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
                 })
             }
             Definition::LinkerDefined => {
+                if self.headers.missing(
+                    global,
+                    self.relocation_needed.get(global_index) == Some(&true),
+                    true,
+                )? {
+                    global.value = SymbolValue::ZERO;
+                    return Ok(None);
+                }
+                let ehdr = self.headers.auto(global.name);
                 if let (Some(StrongReference::File(file)), false) = (global.strong_ref, self.shared)
                     && self.symbols.unplaced_start_stop(global.name)
                 {
@@ -784,9 +777,7 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
                 let original = self
                     .rejected
                     .get(&GlobalId::from_usize_unchecked(global_index));
-                let (shndx, index) = if global.name == b"__ehdr_start"
-                    && !self.symbols.script_syms.contains_key(global.name)
-                {
+                let (shndx, index) = if ehdr {
                     self.layout
                         .sections
                         .order
@@ -857,8 +848,7 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
                             st_info: (original.map_or(
                                 if script_hidden
                                     || toc
-                                    || global.name == b"__ehdr_start"
-                                        && !self.symbols.script_syms.contains_key(global.name)
+                                    || ehdr
                                     || !self.lld
                                         && (global.name == b"__GNU_EH_FRAME_HDR"
                                             || global.name.starts_with(b"__preinit_array_")
@@ -887,7 +877,9 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
                                 } else {
                                     self.alias_type(global.name)
                                 },
-                            st_other: if original.is_some_and(|o| o.hidden) || script_hidden {
+                            st_other: if ehdr && self.lld {
+                                2
+                            } else if original.is_some_and(|o| o.hidden) || script_hidden {
                                 0
                             } else {
                                 global.visibility()

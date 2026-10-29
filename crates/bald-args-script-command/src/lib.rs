@@ -56,9 +56,7 @@ fn apply_now(state: &mut State<'_, '_>, path: &str, default: bool) -> Result<()>
     } else {
         state.input.inputs.len()
     };
-    if state.common.lld {
-        bald_args_defsym_order::implicit::before_script(state.elf_dynamic);
-    }
+    bald_args_defsym_order::implicit::before_script(state.elf_dynamic);
     let group = state.input.group();
     apply_linker_script(
         path,

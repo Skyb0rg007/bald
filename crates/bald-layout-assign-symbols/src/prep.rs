@@ -7,6 +7,21 @@ use bald_layout_merge_types::{OutputSection, OutputSectionId};
 use bald_layout_types::{DynInfo, IPLT_ENTRY_SIZE, IpltSlotId, TlsInfo};
 use bald_resolve_types::{Definition, Resolution};
 
+/// Keep the missing-placement diagnostic off every resolved global's path.
+#[cold]
+#[inline(never)]
+pub fn missing_section(name: &[u8]) -> anyhow::Error {
+    use anyhow::Context;
+    None::<()>
+        .with_context(|| {
+            format!(
+                "resolved symbol {} has no input section",
+                String::from_utf8_lossy(name)
+            )
+        })
+        .unwrap_err()
+}
+
 pub struct GlobalPrep {
     pub arch: Arch,
     /// Exact owners selected while synthesizing image/file/BSS/code bounds.
@@ -27,7 +42,7 @@ pub struct GlobalPrep {
     pub tls_vaddr: u64,
     /// ld.lld without a TLS segment (see [`GlobalPrep::tls_offset`]).
     refuse_tls: bool,
-    lld: bool,
+    pub lld: bool,
     /// One plus the index of a file with such a local TLS symbol.
     refused_local_tls: std::sync::atomic::AtomicUsize,
     /// st_other bits beyond visibility that travel from a definition to its
@@ -43,6 +58,30 @@ pub struct GlobalPrep {
 }
 
 impl GlobalPrep {
+    /// A directly referenced lld IFUNC exposes the canonical stub as FUNC.
+    #[inline]
+    pub fn canonical_ifunc(
+        &self,
+        symbol: &Sym,
+        table: &bald_layout_types::IpltTable,
+        target: bald_got_types::GotTarget,
+    ) -> bool {
+        symbol.sym_type() == bald_elf_types::STT_GNU_IFUNC
+            && self.lld
+            && table.canonical.contains(&target)
+    }
+    pub fn ifunc_section(
+        &self,
+        sections: Option<bald_layout_types::IfuncSections>,
+    ) -> anyhow::Result<(u16, u32)> {
+        let section = sections.ok_or_else(|| {
+            bald_error::implementation::missing("canonical IFUNC has no IPLT section")
+        })?;
+        Ok(bald_layout_placement::symbol_section(
+            self.sec_shndx[section.iplt.index()],
+        ))
+    }
+
     /// A TLS symbol's `.symtab` value. ld.lld cannot give one without a TLS
     /// segment, as when an STT_TLS symbol sits in an ordinary section, and
     /// refuses the link; GNU ld does not.

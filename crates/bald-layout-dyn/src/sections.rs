@@ -305,7 +305,6 @@ fn configure_symbol_tables(
         gnu_hash,
     }
 }
-
 fn configure_version_sections(
     metadata: &DynamicMetadata,
     outsecs: &mut OutSecs,
@@ -358,7 +357,6 @@ fn configure_version_sections(
         definitions,
     }
 }
-
 fn configure_dynamic_relocations(
     outsecs: &mut OutSecs,
     plan: DynamicRelocationPlan,
@@ -391,7 +389,6 @@ fn configure_dynamic_relocations(
     let relative = configure_relative_relocations(outsecs, plan);
     RelocationSections { dynamic, relative }
 }
-
 fn configure_relative_relocations(
     outsecs: &mut OutSecs,
     plan: DynamicRelocationPlan,

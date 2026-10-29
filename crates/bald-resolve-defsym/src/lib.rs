@@ -340,7 +340,10 @@ pub fn version_nodes<'link>(
     shards: &mut [Shard],
     globals: &mut Vec<Global<'link>>,
     nodes: &[bald_version_script::VersionNode],
-    files: &[bald_input_types::FileRef<'link>],
+    (files, duplicate_warnings): (
+        &[bald_input_types::FileRef<'link>],
+        Option<&bald_args_diagnostics::Diagnostics>,
+    ),
     errors: &mut Vec<String>,
 ) {
     for node in nodes {
@@ -350,7 +353,12 @@ pub fn version_nodes<'link>(
         let global = &mut globals[index.index()];
         let borrowed = JustSymbol::version_node();
         if let Some(error) = bind_just_symbol(global, &borrowed, files, true) {
-            errors.push(error.replace("a --just-symbols file", "the version script"));
+            bald_args_diagnostics::report_duplicate(
+                duplicate_warnings,
+                errors,
+                error.replace("a --just-symbols file", "the version script"),
+                false,
+            );
         } else if let Definition::Absolute { version_name, .. } = &mut global.def {
             *version_name = true;
         }
@@ -378,10 +386,10 @@ pub fn check_undefined_alias_target(
             })
     });
     if !weak_input {
-        anyhow::bail!(
+        return Err(bald_error::implementation::message(format!(
             "--defsym target `{}` is undefined",
             String::from_utf8_lossy(global.name)
-        );
+        )));
     }
     Ok(())
 }

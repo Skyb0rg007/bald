@@ -8,7 +8,6 @@
 
 use rustc_hash::FxHashMap;
 
-use bald_args_diagnostics::symbol_name;
 use bald_dynamic::SharedObject;
 use bald_elf_types::{SHF_TLS, SHN_ABS, STT_NOTYPE, STT_TLS};
 use bald_input_types::{FileRef, GlobalId};
@@ -29,7 +28,7 @@ pub fn diagnose_tls_mismatches(
     globals: &[Global<'_>],
     file_globals: &[&mut [GlobalId]],
     candidates: &[GlobalId],
-    demangle: bool,
+    diagnostics: &bald_args_diagnostics::Diagnostics,
     errors: &mut Vec<String>,
 ) {
     let mut pending: FxHashMap<u32, Mismatch> = FxHashMap::default();
@@ -131,7 +130,7 @@ pub fn diagnose_tls_mismatches(
                 format!("{} section COMMON", file_name(mismatch.common))
             }
         };
-        let name = symbol_name(global.name, demangle);
+        let name = diagnostics.symbol(global.name);
         let reference = file_name(mismatch.reference.map(|(index, _)| index));
         let kind = if mismatch.reference.is_some_and(|(_, defined)| defined) {
             "definition"

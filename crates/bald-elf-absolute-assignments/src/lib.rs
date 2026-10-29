@@ -87,6 +87,34 @@ pub fn absolute_assignments(
             nodes.push((expr, None));
         }
     }
+    // Repeated immutable input aliases have identical values and provenance at
+    // every top-level assignment. History reads and section contexts stay local.
+    let mut aliases = FxHashMap::default();
+    let shared: Vec<_> = nodes
+        .iter()
+        .take(if lld { nodes.len() } else { 0 })
+        .enumerate()
+        .map(|(index, &(expr, section))| {
+            if section.is_some() {
+                return None;
+            }
+            let mut expr = expr;
+            while let Expr::SegmentStart(_, default) = expr {
+                expr = default;
+            }
+            let Expr::Sym(name) = expr else { return None };
+            if history.contains_key(name.as_bytes()) {
+                return None;
+            }
+            match aliases.entry(name.as_bytes()) {
+                std::collections::hash_map::Entry::Occupied(first) => Some(*first.get()),
+                std::collections::hash_map::Entry::Vacant(first) => {
+                    first.insert(index);
+                    None
+                }
+            }
+        })
+        .collect();
     let identities = RefCell::new(FxHashMap::default());
     let native_sections = RefCell::new(FxHashMap::default());
     let probe = |base| Probe {
@@ -97,6 +125,7 @@ pub fn absolute_assignments(
         files,
         resolution,
         nodes: &nodes,
+        shared: &shared,
         history: &history,
         base,
         values: RefCell::new(vec![None; nodes.len()]),
@@ -175,6 +204,7 @@ struct Probe<'a, 'link> {
     files: &'a [FileRef<'link>],
     resolution: &'a Resolution<'link>,
     nodes: &'a [(&'a Expr, Option<&'a [u8]>)],
+    shared: &'a [Option<usize>],
     history: &'a FxHashMap<&'a [u8], Vec<usize>>,
     base: u64,
     /// Each assignment's value: None until visited, Some(None) while being
@@ -244,6 +274,14 @@ impl Probe<'_, '_> {
     fn value(&self, root: usize) -> Option<u64> {
         if let Some(ref known) = self.values.borrow()[root] {
             return known.as_ref().map(|value| value.0);
+        }
+        if let Some(first) = self.shared.get(root).copied().flatten() {
+            let known = self.values.borrow()[first].clone();
+            if let Some(value) = known {
+                let number = value.as_ref().map(|value| value.0);
+                self.values.borrow_mut()[root] = Some(value);
+                return number;
+            }
         }
         self.values.borrow_mut()[root] = Some(None);
         let mut stack = Vec::new();

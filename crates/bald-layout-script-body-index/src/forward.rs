@@ -40,6 +40,9 @@ fn assignment<'a>(sections: &'a Sections, event: &Event) -> Option<&'a Assign> {
 /// Cycles stay in document order for the existing layout diagnostics and history
 /// semantics. No graph is built for scripts without adjacent assignments.
 pub fn order(sections: &Sections, events: &mut [Event]) {
+    if sections.assignment_dependencies.get() == Some(&false) {
+        return;
+    }
     if !events.windows(2).any(|pair| {
         let (Some(left), Some(right)) = (
             assignment(sections, &pair[0]),
@@ -64,6 +67,19 @@ pub fn order(sections: &Sections, events: &mut [Event]) {
             }
             Command::Discard(_) | Command::Assert(..) => {}
         }
+    }
+    if !sections.assignment_dependencies.get_or_init(|| {
+        let mut refs = Vec::new();
+        sections.effective_assignments().any(|assign| {
+            if !independent(&assign.expr) {
+                return false;
+            }
+            refs.clear();
+            assign.expr.symbol_refs(&mut refs);
+            refs.iter().any(|name| counts.contains_key(name))
+        })
+    }) {
+        return;
     }
     let eligible = |event: &Event| {
         assignment(sections, event).filter(|a| {
@@ -192,5 +208,35 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn command_edits_reenable_forward_dependencies_after_an_input_only_run() {
+        let commands = [("a", Expr::Sym("input".into())), ("b", Expr::Num(7))]
+            .into_iter()
+            .enumerate()
+            .map(|(id, (name, expr))| {
+                Command::Assign(Assign {
+                    id: AssignId::from_u32(id as u32),
+                    name: name.into(),
+                    expr,
+                    provide: false,
+                    hidden: false,
+                    overlay_boundary: false,
+                })
+            })
+            .collect();
+        let mut script = Sections::from_parsed(commands, vec![], vec![], vec![], vec![], vec![]);
+        let mut events = [Event::Command(0), Event::Command(1)];
+        super::order(&script, &mut events);
+        assert!(matches!(events, [Event::Command(0), Event::Command(1)]));
+        script.edit_commands(|commands| {
+            let Command::Assign(assign) = &mut commands[0] else {
+                unreachable!()
+            };
+            assign.expr = Expr::Sym("b".into());
+        });
+        super::order(&script, &mut events);
+        assert!(matches!(events, [Event::Command(1), Event::Command(0)]));
     }
 }

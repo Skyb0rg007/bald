@@ -145,6 +145,21 @@ impl<'a> ExprParser for Parser<'a> {
         let save = self.pos;
         let raw = self.wild_slice()?;
         match std::str::from_utf8(raw).unwrap_or("") {
+            "CLASS" if self.st.lld && self.src[self.pos - 1] != b'"' => {
+                self.expect("(")?;
+                let name = self.symbol_name()?;
+                self.expect(")")?;
+                let class = self
+                    .st
+                    .classes
+                    .get_mut(&name)
+                    .ok_or_else(|| format!("undefined section class '{name}'"))?;
+                if !class.used {
+                    out.extend(class.inputs.iter().cloned().map(SecCommand::Input));
+                    class.used = true;
+                }
+                self.st.class_references.push(name);
+            }
             // ELF ignores these commands; they must not replace an active FILL.
             "CONSTRUCTORS" | "CREATE_OBJECT_SYMBOLS" if self.src[self.pos - 1] != b'"' => {
                 self.eat(";");
@@ -904,7 +919,13 @@ impl<'a> ExprParser for Parser<'a> {
                 self.expect(",")?;
                 let d = self.expr()?;
                 self.expect(")")?;
-                Ok(Expr::SegmentStart(segment, Box::new(d)))
+                // LLD forwards the default ExprValue, including its provenance
+                // and type, even when an explicit segment address exists.
+                if self.st.lld {
+                    Ok(d)
+                } else {
+                    Ok(Expr::SegmentStart(segment, Box::new(d)))
+                }
             }
             "ASSERT" => {
                 let (e, msg) = self.assert_call()?;

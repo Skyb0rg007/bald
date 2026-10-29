@@ -83,6 +83,10 @@ fn file_verdict(
     let Ok(metadata) = std::fs::metadata(check.disk_path.as_ref()) else {
         return None;
     };
+    // A stream must be opened exactly once by its loader, never by cache inspection.
+    if !metadata.is_file() {
+        return None;
+    }
     let identity = stat_id(&metadata);
     if !check.renamed
         && identity.size != check.size

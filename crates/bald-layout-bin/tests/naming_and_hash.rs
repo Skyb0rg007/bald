@@ -15,7 +15,9 @@ fn output_name_dispatch_preserves_prefix_rules() {
         (b".bss.foo", b".bss"),
         (b".init_array.101", b".init_array"),
         (b".fini_array.101", b".fini_array"),
-        (b".preinit_array.01000", b".preinit_array"),
+        // GNU and LLD default scripts only match the unsuffixed preinit list.
+        (b".preinit_array", b".preinit_array"),
+        (b".preinit_array.01000", b".preinit_array.01000"),
         (b".gcc_except_table.foo", b".gcc_except_table"),
         (b".ldata.foo", b".ldata"),
         (b".lrodata.foo", b".lrodata"),

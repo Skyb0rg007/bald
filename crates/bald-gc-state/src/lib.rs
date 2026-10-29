@@ -3,6 +3,7 @@ use bald_resolve_types::Definition;
 pub mod report;
 use bald_input_types::{FileId, FileRef, InputSectionId, SectionId};
 use bald_layout_merge_types::MergeRoot;
+use bald_resolve_types::Definition;
 use rayon::prelude::*;
 use std::sync::atomic::{AtomicU64, Ordering};
 /// Resolve a global definition to its input section for GC edges.
@@ -191,6 +192,47 @@ pub fn sweep_link_order(files: &[FileRef<'_>], discarded: &mut [Option<Vec<bool>
                 if dead {
                     discarded[fi].get_or_insert_with(|| vec![false; obj.sections.len()])[at] = true;
                 }
+            }
+        }
+    }
+}
+
+#[inline]
+pub fn definition_section(files: &[FileRef], def: Definition) -> Option<InputSectionId> {
+    let Definition::Section(r) = def else {
+        return None;
+    };
+    files[r.file.index()]
+        .sym_real_section(r.sym.index())
+        .map(|section| InputSectionId::new(r.file, section))
+}
+
+/// BFD cannot attach an undefined input PC symbol to a conditional FDE edge.
+/// Its ordinary reference keeps the resolved function alive instead. Local or
+/// input-defined symbols retain the usual function -> FDE direction.
+pub fn gnu_frame_roots(
+    pre: &GcPre<'_>,
+    files: &[FileRef<'_>],
+    live: &Live,
+    work: &mut Vec<InputSectionId>,
+    target: impl Fn(usize, usize) -> Option<InputSectionId>,
+) {
+    if pre.fde_groups.is_empty() {
+        return;
+    }
+    for (file, frames) in pre.fdes.iter().enumerate() {
+        let object = files[file];
+        for &(symbol, _) in frames {
+            if symbol.index() >= object.first_global
+                && object.symbols[symbol.index()].is_undef()
+                && let Some(section) = target(
+                    file,
+                    bald_gc_pre::dense_idx(pre.referenced[file], pre.rank[file], symbol.index())
+                        as usize,
+                )
+                && live.mark(section)
+            {
+                work.push(section);
             }
         }
     }

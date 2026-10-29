@@ -7,6 +7,7 @@ license.workspace = true
 license-file.workspace = true
 description.workspace = true
 [dependencies]
+bald-error = { path = "../bald-error" }
 bald-input-types = { path = "../bald-input-types" }
 anyhow.workspace = true
 bald-args-elf = { path = "../bald-args-elf" }

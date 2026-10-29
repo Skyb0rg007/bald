@@ -39,8 +39,13 @@ pub struct Frames {
 }
 
 fn uleb(data: &[u8], at: &mut usize) -> Option<u64> {
-    let mut value = 0u64;
-    let mut shift = 0;
+    let first = *data.get(*at)?;
+    *at += 1;
+    if first < 0x80 {
+        return Some(u64::from(first));
+    }
+    let mut value = u64::from(first & 0x7f);
+    let mut shift = 7;
     loop {
         let byte = *data.get(*at)?;
         *at += 1;
@@ -147,6 +152,8 @@ fn parse_cie(data: &[u8], body: usize, end: usize) -> Option<Cie> {
 /// The records of `data`, an `.eh_frame` section.
 pub fn parse(data: &[u8]) -> Result<Frames, String> {
     let mut cies = FxHashMap::default();
+    let mut last_cie_at = usize::MAX;
+    let mut last_cie = Cie::default();
     let mut fdes = Vec::new();
     let mut at = 0;
     while at + 4 <= data.len() {
@@ -164,37 +171,41 @@ pub fn parse(data: &[u8]) -> Result<Frames, String> {
         if length < 4 {
             return Err("an eh_frame record is shorter than its id".into());
         }
-        let end = at
-            .checked_add(4)
-            .and_then(|start| start.checked_add(length))
-            .ok_or("an eh_frame record length overflows")?;
-        if end > data.len() {
+        // The loop proves the four-byte length exists; subtraction checks
+        // both overflow and section bounds before computing the endpoint.
+        if length > data.len() - at - 4 {
             return Err("an eh_frame record overruns its section".into());
         }
+        let end = at + 4 + length;
         let id_at = at + 4;
         let id = u32_at(data, id_at).ok_or("eh_frame truncated")? as usize;
         if id == 0 {
             let cie = parse_cie(data, id_at + 4, end).ok_or("an unsupported CIE")?;
             cies.insert(at, (end, cie));
+            (last_cie_at, last_cie) = (at, cie);
         } else {
             let cie_at = id_at.checked_sub(id).ok_or("an FDE names no CIE")?;
-            let (_, cie) = *cies.get(&cie_at).ok_or("an FDE precedes its CIE")?;
+            if cie_at != last_cie_at {
+                last_cie = cies.get(&cie_at).ok_or("an FDE precedes its CIE")?.1;
+                last_cie_at = cie_at;
+            }
+            let cie = last_cie;
             let begin = id_at + 4;
             let w = width(cie.fde).ok_or("an FDE address encoding is not fixed-width")?;
+            if length < 4 + 2 * w {
+                return Err("an FDE is shorter than its address and range fields".into());
+            }
             let range = begin + w;
-            let mut after = range
-                .checked_add(w)
-                .filter(|&after| after <= end)
-                .ok_or("an FDE is shorter than its address and range fields")?;
+            let mut after = range + w;
             let mut lsda = None;
             if cie.augmented {
                 let length =
                     usize::try_from(uleb(&data[..end], &mut after).ok_or("eh_frame truncated")?)
                         .map_err(|_| "an FDE augmentation length exceeds usize")?;
-                let aug_end = after
-                    .checked_add(length)
-                    .filter(|&stop| stop <= end)
-                    .ok_or("an FDE augmentation exceeds its record")?;
+                if length > end - after {
+                    return Err("an FDE augmentation exceeds its record".into());
+                }
+                let aug_end = after + length;
                 if let Some(encoding) = cie.lsda.filter(|&e| e != OMIT && length > 0) {
                     let mut stop = after;
                     skip_encoded(&data[..aug_end], &mut stop, encoding)
@@ -283,6 +294,7 @@ pub fn select(
     relocations: &[Rela],
     section_of: &dyn Fn(&Rela) -> Option<usize>,
     live: &dyn Fn(usize) -> bool,
+    pic: bool,
 ) -> Result<Selected, String> {
     let frames = parse(data)?;
     // `R_X86_64_NONE` relocates nothing.
@@ -311,6 +323,9 @@ pub fn select(
         at
     };
     for fde in &frames.fdes {
+        if pic && fde.encoding & 0x70 == 0 {
+            return Err("absolute FDE conversion requires a full PIC layout".into());
+        }
         // A full link keeps an FDE whose initial location is a constant;
         // nothing ties it to a function a patch places.
         let Some(rela) = by_offset.get(&(fde.begin as u64)) else {

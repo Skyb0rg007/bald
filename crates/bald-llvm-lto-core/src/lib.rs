@@ -37,14 +37,20 @@ pub struct Lib {
 }
 
 impl Lib {
-    pub fn has_objc(&self, data: &[u8]) -> Result<bool> {
+    /// Older libLTO runtimes can omit this optional archive-selection query.
+    pub fn has_objc_category(&self, data: &[u8]) -> Result<Option<bool>> {
+        type Query = unsafe extern "C" fn(*const c_void, usize) -> bool;
+        // SAFETY: lookup is confined to this live library handle.
+        let symbol = unsafe { self.handle.symbol(c"lto_module_has_objc_category".as_ptr()) };
+        if symbol.is_null() {
+            return Ok(None);
+        }
+        // SAFETY: the C API specifies this signature; serialize LLVM access.
+        let query = unsafe { std::mem::transmute::<*mut c_void, Query>(symbol) };
         let _operation = runtime::operation()?;
-        type Check = unsafe extern "C" fn(*const c_void, usize) -> bool;
-        let check =
-            bald_dynamic_library::symbol!(self.handle(), "lto_module_has_objc_category", Check);
-        // SAFETY: llvm-c/lto.h API20 reads this live buffer for the call's duration.
-        Ok(unsafe { check(data.as_ptr().cast(), data.len()) })
+        Ok(Some(unsafe { query(data.as_ptr().cast(), data.len()) }))
     }
+
     pub fn runtime_libcalls(&self) -> Result<Option<Vec<Vec<u8>>>> {
         runtime_symbols::query(self)
     }
@@ -199,6 +205,17 @@ impl<'session> Module<'session> {
         })
     }
 
+    /// Copy only the autolink string when the caller needs no symbol metadata.
+    pub fn linker_options(&self) -> Vec<u8> {
+        // SAFETY: this live module owns the library's NUL-terminated string.
+        let pointer = unsafe { (self.lib.module_linkeropts)(self.raw) };
+        if pointer.is_null() {
+            Vec::new()
+        } else {
+            unsafe { CStr::from_ptr(pointer) }.to_bytes().to_vec()
+        }
+    }
+
     pub fn metadata(&self) -> ModuleMetadata {
         let string = |get: ModuleString| {
             // SAFETY: the module and library remain live while the returned
@@ -219,7 +236,7 @@ impl<'session> Module<'session> {
         ModuleMetadata {
             adapter_symbols_ordered: false,
             triple: string(self.lib.module_target),
-            linker_options: string(self.lib.module_linkeropts),
+            linker_options: self.linker_options(),
             symbols,
         }
     }

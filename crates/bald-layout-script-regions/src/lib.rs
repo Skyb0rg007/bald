@@ -67,6 +67,30 @@ impl RegionChecks {
             result => result,
         }
     }
+    pub fn assigned(
+        &mut self,
+        regions: &mut [Region],
+        index: Option<usize>,
+        output: &bald_layout_merge_types::OutputSection,
+        lld: bool,
+        overlay: bool,
+    ) -> Result<()> {
+        use bald_elf_types::{SHF_ALLOC, SHF_TLS, SHT_NOBITS};
+        if let Some(index) = index.filter(|_| lld || output.flags & SHF_ALLOC != 0) {
+            self.place(
+                &mut regions[index],
+                index,
+                &output.name,
+                (output.addr, output.size),
+                (
+                    lld || !(output.flags & SHF_TLS != 0 && output.sh_type == SHT_NOBITS),
+                    overlay,
+                    lld,
+                ),
+            )?;
+        }
+        Ok(())
+    }
     pub fn finish(mut self, regions: &[Region], defer: bool) -> Result<()> {
         if defer {
             return Ok(());
@@ -334,4 +358,18 @@ pub fn bind_dot(
         |index| inputs.stripped_empty_section(index, &outputs[index]),
         |index, previous| inputs.empty_predecessor(index, outputs, previous),
     )
+}
+
+/// LLD's relocatable walk evaluates raw addresses without placing in MEMORY.
+#[inline]
+pub fn placement_region(
+    inputs: &bald_layout_script_state::PassInputs<'_>,
+    regions: &[Region],
+    output: &bald_script_sections::OutputSection,
+) -> Result<Option<usize>> {
+    if inputs.lld && inputs.relocatable {
+        Ok(None)
+    } else {
+        bald_layout_script_state::declared_region(inputs.layout.sections, regions, output)
+    }
 }
