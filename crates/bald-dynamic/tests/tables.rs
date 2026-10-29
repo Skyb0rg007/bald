@@ -183,3 +183,33 @@ fn empty_dynamic_string_tables_allow_only_the_null_name() {
         }
     }
 }
+
+#[test]
+fn only_strong_non_tls_data_can_displace_regular_common() {
+    for (kind, weak, eligible) in [
+        (0, false, true),
+        (1, false, true),
+        (6, false, false),
+        (2, false, false),
+        (10, false, false),
+        (1, true, false),
+    ] {
+        let mut bytes = image(None, 0);
+        bytes[364] = (if weak { 2 } else { 1 }) << 4 | kind;
+        bytes[376..384].copy_from_slice(&8u64.to_le_bytes());
+        let storage = LinkStorage::new();
+        let dso =
+            SharedObject::parse(&storage, "test.so".into(), "test.so", &bytes, false).unwrap();
+        let symbol = dso.defs[b"foo".as_slice()];
+        assert_eq!(
+            dso.enlarges_common(symbol),
+            eligible,
+            "type {kind}, weak {weak}"
+        );
+        assert_eq!(
+            dso.displaces_common(symbol),
+            eligible,
+            "type {kind}, weak {weak}"
+        );
+    }
+}

@@ -17,7 +17,7 @@ use bald_elf_types::{
     Arch, DT_NEEDED, DT_RPATH, DT_RUNPATH, DT_SONAME, ELF_MAGIC, ELFCLASS64, ELFDATA2LSB,
     EM_AARCH64, ET_DYN, SHT_DYNAMIC, SHT_DYNSYM, SHT_GNU_VERDEF, SHT_GNU_VERNEED, SHT_GNU_VERSYM,
     SHT_NOBITS, SHT_NOTE, SHT_STRTAB, STB_LOCAL, STB_WEAK, STT_FUNC, STT_GNU_IFUNC, STT_NOTYPE,
-    VER_NDX_GLOBAL, VERSYM_HIDDEN, parse_gnu_properties,
+    STT_TLS, VER_NDX_GLOBAL, VERSYM_HIDDEN, parse_gnu_properties,
 };
 use bald_input_storage::LinkStorage;
 
@@ -217,7 +217,7 @@ impl<'link> SharedObject<'link> {
     /// GNU dynamic commons enlarge regular COMMON storage without taking
     /// over its definition. Weak and function definitions do neither.
     pub fn enlarges_common(&self, symbol: &DsoSym<'_>) -> bool {
-        !symbol.weak && !matches!(symbol.sym_type, STT_FUNC | STT_GNU_IFUNC)
+        !symbol.weak && !matches!(symbol.sym_type, STT_FUNC | STT_GNU_IFUNC | STT_TLS)
     }
 }
 

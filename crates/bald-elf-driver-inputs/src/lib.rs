@@ -211,9 +211,7 @@ pub fn check_shlib_undefined<'link>(
                         ..
                     }
             ) || (lld && g.strong_reference().is_none() && !collected_markers.contains(name))
-                || (!gc_sections
-                    && (matches!(g.strong_reference(), Some(resolve::StrongReference::Forced))
-                        || (!lld && g.strong_reference().is_some())))
+                || (!lld && !gc_sections && g.strong_reference().is_some())
         }) || providers.iter().any(|d| d.defs.contains_key(name))
             || (lld
                 && resolution
@@ -595,6 +593,26 @@ pub fn expand_inputs<'arg: 'link, 'link>(
         bald_performance_policy::input::PRODUCTION.prefetch_ahead(expanded.object_bytes),
     );
     Ok(expanded)
+}
+
+/// Forced original and wrapper names stay literal, while `__real_X` names X.
+/// Extraction must make this redirection before the wrapped GC-root pass.
+pub fn literal_wrap_roots(
+    roots: &[bald_script_name::Name],
+    wrap: &[String],
+) -> Vec<bald_script_name::Name> {
+    roots
+        .iter()
+        .map(|root| {
+            if let Some(real) = root.strip_prefix(b"__real_")
+                && wrap.iter().any(|name| name.as_bytes() == real)
+            {
+                real.into()
+            } else {
+                root.clone()
+            }
+        })
+        .collect()
 }
 
 /// LLD wraps option roots for symbol liveness after archive extraction.
