@@ -460,6 +460,7 @@ pub fn declared_phdrs(inputs: &DeclaredPhdrInputs<'_>) -> Result<(Vec<Phdr>, Vec
         let env = LayoutEnv {
             relocatable: false,
             assignment: None,
+            defined_at: None,
             dot_section: None,
             sc,
             body: &FxHashMap::default(),
@@ -705,6 +706,7 @@ pub fn validate_relocatable_flags(
         relocatable: true,
         sc,
         assignment: None,
+        defined_at: None,
         dot_section: None,
         body: &FxHashMap::default(),
         asserts: None,

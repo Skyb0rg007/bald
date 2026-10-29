@@ -55,6 +55,7 @@ fn forward_zero_defers_but_settled_zero_remains_an_error() {
     let mut env = LayoutEnv {
         relocatable: false,
         assignment: Some(b"chosen"),
+        defined_at: None,
         sc: &sections,
         dot: 0x400000,
         dot_section: None,

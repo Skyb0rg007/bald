@@ -27,6 +27,7 @@ fn combined_and_legacy_queries_preserve_body_current_previous_and_self_assignmen
     let mut env = LayoutEnv {
         relocatable: false,
         assignment: None,
+        defined_at: None,
         sc: &Sections::default(),
         dot: 0,
         dot_section: None,

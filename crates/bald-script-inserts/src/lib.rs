@@ -1,5 +1,6 @@
 //! Resolve each INSERT range against the combined replacing SECTIONS list.
-use bald_script_sections::{Command, Sections};
+use bald_script_expr::Expr;
+use bald_script_sections::{Command, SecCommand, Sections};
 type Result<T> = std::result::Result<T, bald_error::Diagnostic>;
 
 pub fn apply(sections: &mut Sections) -> Result<()> {
@@ -91,6 +92,18 @@ pub fn dot_owns_address(sections: &Sections, command: usize) -> bool {
 
 /// Converge only when INSERT commands can change an output's geometry.
 pub fn needs_reflow(sections: &Sections) -> bool {
+    needs_address_reflow(sections) || has_body_alignment(sections)
+}
+
+pub fn has_body_alignment(sections: &Sections) -> bool {
+    sections.commands().iter().any(|command| {
+        matches!(command, Command::Output(output)
+        if output.body.iter().any(|item| matches!(item, SecCommand::Assign(assign)
+            if assign.is_dot() && assign.expr.any(&|expr| matches!(expr, Expr::Align(..))))))
+    })
+}
+
+pub fn needs_address_reflow(sections: &Sections) -> bool {
     sections.has_output_addresses()
         || !sections.regions().is_empty()
         || !sections.lld
@@ -104,4 +117,12 @@ pub fn needs_reflow(sections: &Sections) -> bool {
                         || matches!(command, Command::Output(_))
                             && dot_owns_address(sections, index)
                 })
+}
+
+/// A replayed insertion-point address is a cursor hint, not an absolute segment base.
+pub fn relative_address(sections: &Sections, command: usize) -> bool {
+    !sections.command_owns_address(command)
+        && sections
+            .insert_groups()
+            .any(|(_, range)| range.contains(&command))
 }

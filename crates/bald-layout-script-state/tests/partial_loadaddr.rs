@@ -47,6 +47,7 @@ fn only_lld_partial_loadaddr_reads_vma_across_expression_phases() {
                     relocatable,
                     sc: &sc,
                     assignment: None,
+                    defined_at: None,
                     dot: 0,
                     dot_section: None,
                     syms: &Default::default(),

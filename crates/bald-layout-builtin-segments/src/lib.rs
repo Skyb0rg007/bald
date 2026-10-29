@@ -139,6 +139,14 @@ pub fn layout_reusing(
         .filter(|_| magic == Magic::Normal)
         .and_then(|script| insert_data_position(script, outsecs, order));
     let requested = user_placement::segment_addresses(control, segments, outsecs, order);
+    let relative = |section: &OutputSection| {
+        script_addresses.is_some()
+            && gnu_insert.is_some_and(|script| {
+                section
+                    .script_index()
+                    .is_some_and(|ci| bald_script_inserts::relative_address(script, ci))
+            })
+    };
     let placed: Vec<Option<u64>> = (0..segments.len())
         .map(|seg_idx| {
             let first_name = &outsecs[order[segments[seg_idx].first].index()].name;
@@ -148,6 +156,7 @@ pub fn layout_reusing(
                         .get(order[segments[seg_idx].first].index())
                         .copied()
                         .flatten()
+                        .filter(|_| !relative(&outsecs[order[segments[seg_idx].first]]))
                 })
                 .or_else(|| {
                     section_start.iter().find_map(|(name, addr)| {
@@ -190,12 +199,8 @@ pub fn layout_reusing(
     let low: Vec<bool> = (0..segments.len())
         .map(|i| detached[i] && placed[i].is_some_and(|addr| addr < *base))
         .collect();
-    // Without one, a named section placed below the image (`-Ttext`,
-    // `-Tdata`, `-Tbss` under the base) restarts the layout there, and its
-    // LOAD, the lowest, carries the headers on the page below it: it goes
-    // first in the file, and what precedes it in the order resumes after
-    // the headers at the base, as GNU ld lays it out. A placed first segment
-    // lower still keeps them (`-Ttext=0x10000 -Tdata=0x30000`).
+    // Low named placements carry the headers below them. Earlier sections
+    // resume after the headers; a placed first segment keeps its headers.
     let (initial_vaddr, initial_off) = (*vaddr, *off);
     let named_low = (!headerless && !low.contains(&true))
         .then(|| named_low_segment(&placed, &detached, *base))
@@ -354,20 +359,13 @@ pub fn layout_reusing(
                 .filter(|_| magic == Magic::Normal && !headerless)
                 .and_then(|addr| shared_page_offset(segments, &visits[..visit], addr, page));
             let seg = &mut segments[seg_idx];
-            // A placed first segment (`-Ttext` with nothing ahead of the
-            // code), the lowest, carries the headers as GNU ld maps them:
-            // on its own page when they fit below the code there, on the
-            // page below it otherwise, rather than at an unmapped base.
+            // The lowest placed first segment carries the headers below its code.
             let placed_first = !address_first
                 && visit == 0
                 && seg_idx == 0
                 && placed_addr
                     .is_some_and(|addr| placed.iter().flatten().all(|&other| other >= addr));
-            // An address below the layout so far restarts it there, as GNU ld
-            // does for `-Ttext=0x7c00`: what follows is laid out after it, and
-            // an actual overlap is the section-address check's to report.
-            // Under -N/-n GNU ld maps no headers there: the code follows them
-            // in the file, with no page to keep its offset congruent on.
+            // Low placements restart layout; -N/-n leave headers unmapped.
             let unpaged = placed_first && !headerless && magic != Magic::Normal;
             let lld_carrier = address_first && visit == 0 && !headers_apart && !headerless;
             if let Some(addr) = placed_addr {
@@ -409,10 +407,7 @@ pub fn layout_reusing(
                             && placed_addr.is_none()
                             && !headerless
                             && !headers_taken));
-            // A section aligned beyond the page (`_Alignas(1 << 20)`) keeps that
-            // alignment at run time only if p_align says so, and the loader then
-            // wants the offset congruent to the address modulo it, as lld lays
-            // it out. -N/-n images promise no alignment at all.
+            // Runtime alignment needs matching p_align and file-offset congruence.
             if address_first && !leads_headers {
                 let aligned = align_up(*vaddr, outsecs[order[seg.first]].align.max(1));
                 *off += aligned - *vaddr;
@@ -480,6 +475,13 @@ pub fn layout_reusing(
                         })?;
                     }
                     *vaddr = address;
+                }
+                if relative(&outsecs[sec])
+                    && let Some(address) =
+                        script_addresses.and_then(|addresses| addresses[sec.index()])
+                {
+                    *off += address.saturating_sub(*vaddr);
+                    *vaddr = (*vaddr).max(address);
                 }
                 let section = &outsecs[sec];
                 let relro = relro_enabled

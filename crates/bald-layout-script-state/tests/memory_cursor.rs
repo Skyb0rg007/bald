@@ -55,6 +55,7 @@ fn live_fields_use_current_cursor_and_final_fields_use_precomputed_values() {
         let env = LayoutEnv {
             relocatable: false,
             assignment: None,
+            defined_at: None,
             sc: &script,
             dot: 0x401031,
             dot_section: None,

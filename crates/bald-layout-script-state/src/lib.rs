@@ -39,6 +39,7 @@ impl EmptySections {
 pub struct LayoutEnv<'a> {
     pub relocatable: bool,
     pub assignment: Option<&'a [u8]>,
+    pub defined_at: Option<(AssignId, &'a [bald_script_early::Defined])>,
     pub sc: &'a Sections,
     pub dot: u64,
     pub dot_section: Option<usize>,
@@ -339,6 +340,12 @@ impl BaseEnv for LayoutEnv<'_> {
         })
     }
     fn defined(&self, name: &[u8]) -> bool {
+        if let Some(value) = self
+            .defined_at
+            .and_then(|(id, facts)| bald_script_early::observed_defined(facts, id, name))
+        {
+            return value;
+        }
         self.sc.cli_defined.contains(self.sc.lld, name)
             || self.body.contains_key(name)
             || self.syms.contains_key(name)
@@ -746,6 +753,16 @@ pub fn add_backend_symbols(
     }
 }
 impl PassInputs<'_> {
+    pub fn definition_facts(
+        &self,
+        id: Option<AssignId>,
+    ) -> Option<(AssignId, &[bald_script_early::Defined])> {
+        self.layout
+            .early_defined
+            .filter(|_| self.lld)
+            .zip(id)
+            .map(|(facts, id)| (id, facts.as_slice()))
+    }
     #[inline]
     pub fn resumes_counter(&self, index: usize, outputs: &[OutputSection]) -> bool {
         outputs[index].flags & bald_elf_types::SHF_ALLOC == 0

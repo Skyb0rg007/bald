@@ -459,7 +459,7 @@ impl Sections {
         self.constrained = outputs().any(|os| os.only_if_write.is_some());
         self.has_deferred_types = outputs().any(|os| os.type_expression.is_some());
         self.has_output_addresses = outputs().any(|os| {
-            os.has_fixed_addr() || os.region.is_some() || os.lma_region.is_some() || os.at.is_some()
+            os.addr.is_some() || os.region.is_some() || os.lma_region.is_some() || os.at.is_some()
         });
     }
     /// The commands in document order; [`Self::edit_commands`] changes them.

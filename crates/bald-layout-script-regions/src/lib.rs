@@ -266,12 +266,19 @@ pub fn needs_insert_placement(
     inputs: &bald_layout_script_state::PassInputs<'_>,
     loads: &LoadTracking,
     output: &bald_layout_merge_types::OutputSection,
+    dot: u64,
 ) -> bool {
     let script = inputs.layout.sections;
     !script.regions().is_empty()
+        || inputs.lld
+            && !inputs.injected_tails.is_empty()
+            && output.addr < dot
+            && !(output.is_nobits() && output.flags & bald_elf_types::SHF_TLS != 0)
         || output.script_index().is_some_and(|command| {
             script.command_owns_address(command)
                 || bald_script_inserts::dot_owns_address(script, command)
+                || !inputs.injected_tails.is_empty()
+                    && bald_script_inserts::relative_address(script, command)
         })
         || inputs.lld
             && loads

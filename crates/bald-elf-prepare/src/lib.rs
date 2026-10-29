@@ -463,6 +463,7 @@ pub fn prepare_link_expanded<'link>(
             &mut prepared,
             &definitions,
             &provides,
+            input_positions,
         );
         return secure_gateway_veneers(
             input_context,
@@ -499,6 +500,7 @@ pub fn prepare_link_expanded<'link>(
         &mut prepared,
         &definitions,
         &provides,
+        input_positions,
     );
     secure_gateway_veneers(
         input_context,

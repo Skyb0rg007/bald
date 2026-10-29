@@ -26,6 +26,7 @@ fn main() {
     let environment = LayoutEnv {
         relocatable: false,
         assignment: None,
+        defined_at: None,
         sc: &script,
         dot: 0,
         dot_section: None,

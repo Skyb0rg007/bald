@@ -240,7 +240,6 @@ pub fn apply_script_order(
     };
     let property_input_policy =
         (u8::from(notes.contains(b".note.gnu.property")) << 3) | (u8::from(notes.any()) << 4);
-    let insert_mode = sc.insert().is_some() && !sc.default_precedes;
     let x86_64 = files.first().map(|file| file.e_machine) == Some(bald_elf_types::EM_X86_64);
     let allocated_common = files.last().is_some_and(|file| {
         file.common_storage.is_some() && !file.section_features.has_large_common()
@@ -577,20 +576,15 @@ pub fn apply_script_order(
         }
         let mut sec_align = subalign.map_or(outsecs.secs[idx].align, |_| 1);
         // `: ALIGN(n)` raises section alignment; `.name ALIGN(n) :` sets
-        // only its address, except under INSERT's ordinary layout.
+        // only its address, which INSERT replay evaluates against the cursor.
         if let Some(header) = class_header {
             sec_align = sec_align.max(header_align(header.align, subalign, lld));
         }
-        let declared = os
-            .align
-            .iter()
-            .chain(os.alignments().filter(|_| insert_mode));
-        for e in declared {
-            if let Ok(a) = bald_script_expr::eval(e, &cenv)
-                && (lld || subalign.is_none())
-            {
-                sec_align = sec_align.max(output_alignment(a, lld)?);
-            }
+        if let Some(e) = &os.align
+            && let Ok(a) = bald_script_expr::eval(e, &cenv)
+            && (lld || subalign.is_none())
+        {
+            sec_align = sec_align.max(output_alignment(a, lld)?);
         }
         // Body commands plus everything its specs claimed: one allocation.
         let claimed: usize = os
@@ -612,16 +606,6 @@ pub fn apply_script_order(
                 SecCommand::Assign(a) if a.is_dot() => match bald_script_dot::dot_step(a, &cenv) {
                     Some(bald_script_dot::DotStep::Align(n)) => {
                         items.push(ScriptItem::Align(n.max(1)));
-                        // An INSERT script's sections are placed by the
-                        // ordinary layout, which only knows the section's
-                        // alignment; raising it is what makes the padding
-                        // inside land where the script asked. A replacing
-                        // script needs no such help — the replay sees the
-                        // real address — and raising it there would move a
-                        // section the script placed by hand.
-                        if insert_mode && outsecs.secs[idx].flags & SHF_ALLOC != 0 {
-                            sec_align = sec_align.max(power_of_two(n));
-                        }
                     }
                     Some(bald_script_dot::DotStep::Advance(n)) => {
                         items.push(ScriptItem::Advance(n))

@@ -18,6 +18,7 @@ def main():
     parser.add_argument('candidate', type=Path)
     parser.add_argument('--output', type=Path, required=True)
     parser.add_argument('--samples', type=int, default=3)
+    parser.add_argument('--case', action='append', help='Run only the named flavor-case control')
     args = parser.parse_args()
     binaries = [args.baseline.resolve(), args.candidate.resolve()]
     report = {'counter': 'Callgrind Ir', 'profile': 'release/ThinLTO, default features',
@@ -35,11 +36,14 @@ def main():
 
         (root / 'entry.s').write_text('.globl _start, b\n_start: ret\n.data\nb: .quad 2\n.section .payload,"aw"\n.long 7\n')
         run(['as', 'entry.s', '-o', 'entry.o'])
+        (root / 'aligned.s').write_text('.section .payload,"aw"\n.p2align 8\n.long 7\n')
+        run(['as', 'aligned.s', '-o', 'aligned.o'])
         scripts = {
             'assign.ld': 'a = 2;',
             'implicit.ld': 'other = 7;',
             'insert.ld': 'SECTIONS { .extra : { *(.payload) } end = .; } INSERT AFTER .data;',
             'address.ld': 'SECTIONS { .extra 0x410000 : { *(.payload) } } INSERT AFTER .data;',
+            'aligned-body.ld': 'SECTIONS { .extra : { *(.payload) . = ALIGN(16); } } INSERT AFTER .data;',
             'large.ld': '\n'.join(f'x{i} = {i};' for i in range(512)),
         }
         for name, text in scripts.items():
@@ -52,12 +56,17 @@ def main():
             'explicit-positional': ['-T', 'assign.ld', 'implicit.ld'],
             'positional-explicit': ['implicit.ld', '-T', 'assign.ld'],
             'large-explicit': ['-T', 'large.ld'],
+            'large-explicit-cli': ['-T', 'large.ld', '--defsym=pick=1'],
+            'large-explicit-positional': ['-T', 'large.ld', 'implicit.ld'],
+            'aligned-body': ['-T', 'aligned-body.ld', 'aligned.o'],
             'partial': ['-r', '--defsym=a=b+1', '-T', 'assign.ld'],
             'insert': ['-T', 'insert.ld'],
             'addressed-insert': ['-T', 'address.ld'],
         }
         for flavor in ['gnu', 'lld']:
             for name, flags in cases.items():
+                if args.case and flavor + '-' + name not in args.case:
+                    continue
                 options = [*(['-flavor', 'gnu'] if flavor == 'lld' else []), '--no-fork', '--threads=1',
                            *flags, 'entry.o', '-o', 'out']
                 counts = [[], []]

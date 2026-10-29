@@ -5002,6 +5002,7 @@ dependencies = [
  "bald-layout-user-placement",
  "bald-relink-reuse",
  "bald-script-decls",
+ "bald-script-inserts",
  "bald-script-sections",
 ]
 
@@ -14559,6 +14560,7 @@ version = "1.0.0"
 dependencies = [
  "bald-error",
  "bald-script-decls",
+ "bald-script-expr",
  "bald-script-parse",
  "bald-script-sections",
 ]

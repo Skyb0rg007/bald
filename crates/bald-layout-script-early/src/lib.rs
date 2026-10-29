@@ -40,6 +40,10 @@ impl bald_script_early::Inputs for Inputs<'_> {
             })
             .map_or_else(|| self.defined(name), |fact| fact.value)
     }
+    fn observed_defined(&self, name: &[u8], id: bald_script_expr::AssignId) -> Option<bool> {
+        self.0.layout.sections.lld.then_some(())?;
+        bald_script_early::observed_defined(self.0.layout.early_defined?, id, name)
+    }
     fn max_page_size(&self) -> u64 {
         self.0.layout.page
     }

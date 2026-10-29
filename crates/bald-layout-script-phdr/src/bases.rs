@@ -32,6 +32,7 @@ pub fn load_addresses(
     let env = LayoutEnv {
         relocatable: false,
         assignment: None,
+        defined_at: None,
         dot_section: None,
         sc,
         body: &FxHashMap::default(),

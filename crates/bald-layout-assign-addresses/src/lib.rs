@@ -71,7 +71,7 @@ pub fn assign_addresses(
 ) -> Result<AssignedAddresses> {
     if script_plan.is_none()
         && inputs.script.is_some_and(|script| {
-            script.insert().is_some() && bald_script_inserts::needs_reflow(script)
+            script.insert().is_some() && insert_reflow_needed(script, inputs.script_plans, outsecs)
         })
     {
         return insert::assign(
@@ -286,4 +286,18 @@ pub fn assign_addresses(
         relro_offset: relro_offset.get(),
         relro_size,
     })
+}
+
+// Input alignment can make a body ALIGN independent of its final address.
+fn insert_reflow_needed(
+    script: &Sections,
+    plans: &[bald_layout_script_types::ScriptSecPlan],
+    outputs: &[OutputSection],
+) -> bool {
+    bald_script_inserts::needs_address_reflow(script)
+        || bald_script_inserts::has_body_alignment(script) && plans.iter().any(|plan| {
+            let output = &outputs[plan.out_sec];
+            output.flags & SHF_ALLOC != 0 && plan.items.iter().any(|item| matches!(item,
+                bald_layout_script_types::ScriptItem::Align(n) if !output.align.is_multiple_of((*n).max(1))))
+        })
 }

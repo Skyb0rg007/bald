@@ -9,8 +9,6 @@ pub fn one_pass(
     let cursor = bald_layout_script_defaults::for_pass(inputs, outsecs, arch);
     let queries = cursor.as_ref().map_or_else(Default::default, |c| c.queries);
     let walker = walker::Walker::new(outsecs, placements, inputs, cursor)?;
-    Ok((
-        walker.run(arch.is_riscv() && !inputs.relocatable, arch)?,
-        queries,
-    ))
+    let pass = walker.run(arch.is_riscv() && !inputs.relocatable, arch)?;
+    Ok((pass, queries))
 }

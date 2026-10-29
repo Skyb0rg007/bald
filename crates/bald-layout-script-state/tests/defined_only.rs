@@ -17,6 +17,7 @@ fn dso_definition_has_presence_without_numeric_value() {
     let env = LayoutEnv {
         relocatable: false,
         assignment: None,
+        defined_at: None,
         sc: &sections,
         dot: 0,
         dot_section: None,

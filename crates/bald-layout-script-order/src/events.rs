@@ -208,7 +208,21 @@ pub fn events(
     }
     // Without a replacing SECTIONS block, LLD prepends the complete orphan
     // layout (including INSERT outputs) to its top-level assignment program.
-    if sections.lld && sections.insert().is_some() {
+    if sections.lld
+        && sections.insert().is_some()
+        && result
+            .iter()
+            .rposition(|event| match event {
+                Event::Section(..) => true,
+                Event::Command(index) => matches!(commands[*index], Command::Output(_)),
+            })
+            .is_some_and(|last| {
+                result[..last].iter().any(|event| {
+                    matches!(event,
+                Event::Command(index) if matches!(commands[*index], Command::Assign(_)))
+                })
+            })
+    {
         let mut assignments = Vec::new();
         result.retain(|event| {
             if let Event::Command(index) = event

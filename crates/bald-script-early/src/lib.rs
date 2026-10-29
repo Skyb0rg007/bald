@@ -3,7 +3,7 @@
 //! arithmetic diagnostics. It runs only for scripts containing division.
 pub mod defaults;
 use bald_script_env::{BaseEnv, SectionRef};
-use bald_script_expr::{Assign, Expr, eval::eval_in_section};
+use bald_script_expr::{Assign, AssignId, Expr, eval::eval_in_section};
 use bald_script_operators::BinOp;
 use bald_script_sections::{Command, SecCommand};
 use std::cell::{Cell, RefCell};
@@ -42,6 +42,9 @@ pub trait Inputs {
     fn defined(&self, name: &[u8]) -> bool;
     fn defined_at(&self, name: &[u8], _assignment: &Assign) -> bool {
         self.defined(name)
+    }
+    fn observed_defined(&self, _name: &[u8], _assignment: AssignId) -> Option<bool> {
+        None
     }
     fn max_page_size(&self) -> u64;
     fn common_page_size(&self) -> u64;
@@ -267,6 +270,11 @@ impl BaseEnv for Early<'_> {
         }
     }
     fn defined(&self, name: &[u8]) -> bool {
+        if let Some(value) = self.inputs.and_then(|inputs| {
+            inputs.observed_defined(name, self.assignments[self.cursor.get()].0.id)
+        }) {
+            return value;
+        }
         if self.inputs.is_none() {
             self.unavailable.set(true);
         }
@@ -301,6 +309,18 @@ pub struct Defined {
     pub name: Vec<u8>,
     pub value: bool,
 }
+
+pub fn observed_defined(facts: &[Defined], assignment: AssignId, name: &[u8]) -> Option<bool> {
+    facts
+        .binary_search_by(|fact| {
+            fact.kind
+                .cmp(&FactKind::Defined)
+                .then_with(|| fact.assignment.cmp(&Some(assignment)))
+                .then_with(|| fact.name.as_slice().cmp(name))
+        })
+        .ok()
+        .map(|index| facts[index].value)
+}
 /// Preserve ordered CLI definitions (including same-position defsym ties).
 /// Only DEFINED operands are probed; ordinary symbol tables are never scanned
 /// for scripts without such a query.
@@ -311,11 +331,7 @@ pub fn observe_definitions(
     definitions: &[(Vec<u8>, usize, bool)],
     input: &dyn Fn(&[u8], usize) -> bool,
 ) -> Vec<Defined> {
-    if !sections.effective_assignments().any(|assignment| {
-        assignment
-            .expr
-            .any(&|expr| matches!(expr, Expr::Defined(_)))
-    }) {
+    if !needs_definitions(sections) {
         return Vec::new();
     }
     // Flat successor links avoid a per-name allocation or a quadratic scan
@@ -373,6 +389,14 @@ pub fn observe_definitions(
             .then_with(|| a.name.cmp(&b.name))
     });
     facts
+}
+
+pub fn needs_definitions(sections: &bald_script_sections::Sections) -> bool {
+    sections.effective_assignments().any(|assignment| {
+        assignment
+            .expr
+            .any(&|expr| matches!(expr, Expr::Defined(_)))
+    })
 }
 
 /// Supplement non-DSO observations using sorted retained provider positions.

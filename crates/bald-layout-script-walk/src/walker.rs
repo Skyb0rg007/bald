@@ -394,7 +394,7 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
         Ok(())
     }
     fn read_placed_section(&mut self, section: usize) -> Result<()> {
-        if needs_insert_placement(self.inputs, &self.loads, &self.outsecs[section]) {
+        if needs_insert_placement(self.inputs, &self.loads, &self.outsecs[section], self.dot) {
             return self.place_section(section, self.outsecs[section].script_index());
         }
         let (address, size) = (self.outsecs[section].addr, self.outsecs[section].size);
@@ -606,6 +606,7 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
                 let environment = LayoutEnv {
                     relocatable: inputs.relocatable,
                     assignment: name.as_deref(),
+                    defined_at: inputs.definition_facts(Some(id)),
                     dot_section: None,
                     sc: inputs.layout.sections,
                     dot,
@@ -888,6 +889,7 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
         let environment = LayoutEnv {
             relocatable: self.inputs.relocatable,
             assignment: assignment.map(|assignment| assignment.name.as_bytes()),
+            defined_at: self.inputs.definition_facts(assignment.map(|a| a.id)),
             dot_section: self
                 .dot_sections
                 .owner(self.inputs.lld, self.empty.next_section),

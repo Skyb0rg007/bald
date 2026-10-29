@@ -197,6 +197,7 @@ fn data_writes_for(
         let env = LayoutEnv {
             relocatable,
             assignment: None,
+            defined_at: None,
             dot_section: Some(section_index),
             sc,
             body: &FxHashMap::default(),

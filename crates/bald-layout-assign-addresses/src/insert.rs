@@ -21,12 +21,18 @@ fn split_addresses(
     order: &[OutputSectionId],
     outputs: &[OutputSection],
     addresses: &[Option<u64>],
+    script: &bald_script_sections::Sections,
 ) {
     let old = std::mem::take(segments);
     for segment in old {
         let mut first = segment.first;
         for end in segment.first..=segment.last {
-            if end == segment.last || addresses[order[end + 1].index()].is_some() {
+            if end == segment.last
+                || addresses[order[end + 1].index()].is_some()
+                    && !outputs[order[end + 1]]
+                        .script_index()
+                        .is_some_and(|ci| bald_script_inserts::relative_address(script, ci))
+            {
                 segments.push(Segment {
                     first,
                     last: end,
@@ -78,7 +84,7 @@ pub(super) fn assign(
             (input.execute_only, script.lld),
             (false, (!script.lld).then_some(script), false),
         );
-        split_addresses(&mut segments, input.order, outputs, &addresses);
+        split_addresses(&mut segments, input.order, outputs, &addresses, script);
         let (mut base, mut vaddr, mut off) = (
             input.base,
             if input.headerless {

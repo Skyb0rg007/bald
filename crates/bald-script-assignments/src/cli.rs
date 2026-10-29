@@ -2,13 +2,21 @@
 use rustc_hash::FxHashSet;
 
 #[derive(Clone, Debug, Default)]
-pub struct Definitions(Option<Box<FxHashSet<Vec<u8>>>>);
+pub struct Definitions(Option<Box<FxHashSet<Vec<u8>>>>, Option<Box<[usize]>>);
 
 impl Definitions {
     pub fn insert(&mut self, name: &[u8]) {
         self.0
             .get_or_insert_with(Default::default)
             .insert(name.to_vec());
+    }
+
+    pub fn set_positions(&mut self, positions: Vec<usize>) {
+        self.1 = Some(positions.into_boxed_slice());
+    }
+
+    pub fn positions(&self) -> Option<&[usize]> {
+        self.1.as_deref()
     }
 
     /// Preserve declarations when independently parsed scripts are appended.
