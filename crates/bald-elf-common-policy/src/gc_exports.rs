@@ -50,15 +50,13 @@ fn needed<'link>(
         positional: options.dynamic.positional_input_order,
         file_positions: options.dynamic.file_input_indices,
         dso_positions: options.dynamic.dso_input_indices,
-        arrivals: options.dynamic.input_arrivals,
     };
-    let materialized = order.materialize();
     let (used, _) = bald_layout_dyn_select::selection::select_needed(
         files,
         dsos,
         resolution,
         SelectionOptions {
-            order: order.materialized(&materialized),
+            order,
             gc_sections: true,
             lld: false,
             undefined_glob: &[],

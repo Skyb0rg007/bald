@@ -224,7 +224,6 @@ fn apply(
                     positional: true,
                     file_positions,
                     dso_positions,
-                    arrivals,
                 },
                 unresolved: bald_layout_dyn_select::UnresolvedPolicy {
                     shared: true,
