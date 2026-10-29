@@ -7,7 +7,7 @@ use bald_error::implementation::{
 };
 mod more;
 
-use anyhow::{Context as _, Result, bail};
+use anyhow::{Result, bail};
 use bald_args_macho::MachoArgs;
 use bald_args_state::{CommonState, ElfLinkState};
 use bald_args_values::{
