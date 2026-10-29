@@ -85,10 +85,12 @@ pub struct DsoRef<'link> {
     /// The reference asks for a version (`foo@GLIBC_2.2.5`), which only a
     /// library's versioned definition can answer. Fits in the padding.
     pub versioned: bool,
+    pub symbol_index: u32,
 }
 const _: [(); 24] = [(); std::mem::size_of::<DsoRef<'static>>()];
 #[derive(Clone)]
 pub struct SharedObject<'link> {
+    dynsym_base: usize,
     /// Input scan rank; equal ranks belong to one archive group. Zero when unknown.
     pub rank: u32,
     /// Reconsider as-needed definitions when this archive group is rescanned.
@@ -142,7 +144,6 @@ pub struct SharedObject<'link> {
     /// padding after `e_flags`.
     pub aarch64_features: u32,
 }
-
 /// DSO definition/reference nominations in library order; GNU's final policy
 /// filters incompatible late definitions before exporting regular symbols.
 pub fn export_candidate_names<'link>(
@@ -158,8 +159,11 @@ pub fn export_candidate_names<'link>(
         })
         .collect()
 }
-
 impl<'link> SharedObject<'link> {
+    pub fn definition_index(&self, symbol: &DsoSym<'_>) -> u32 {
+        ((std::ptr::from_ref(symbol) as usize - self.dynsym_base)
+            / std::mem::size_of::<DsoSym<'_>>()) as u32
+    }
     /// Original input ABI, retained outside the hot DSO record.
     pub fn osabi(&self) -> u8 {
         self.sections.osabi
@@ -167,12 +171,10 @@ impl<'link> SharedObject<'link> {
     pub fn link_warnings(&self) -> &[(&'link [u8], &'link [u8])] {
         self.sections.warnings
     }
-
     /// Source provenance survives moves and clones without growing this hot struct.
     pub fn source_identity(&self) -> usize {
         self.sections.headers.as_ptr() as usize
     }
-
     /// LLD copy alignment: trailing address zeros capped by section alignment.
     pub fn copy_alignment(&self, symbol: &DsoSym<'_>) -> u64 {
         let mut log2 = if symbol.value == 0 {
@@ -187,7 +189,6 @@ impl<'link> SharedObject<'link> {
         }
         if log2 > 31 { 1 } else { 1 << log2 }
     }
-
     /// Initialized strong non-TLS data displaces COMMON, including typed
     /// zero-sized labels. Nonempty NOBITS data only enlarges its storage.
     pub fn displaces_common(&self, symbol: &DsoSym<'_>) -> bool {
@@ -196,13 +197,11 @@ impl<'link> SharedObject<'link> {
             && (self.sections.headers.get(usize::from(symbol.shndx)))
                 .is_none_or(|section| symbol.size == 0 || section.sh_type != SHT_NOBITS)
     }
-
     /// Only non-TLS strong data definitions enlarge regular COMMON storage.
     pub fn enlarges_common(&self, symbol: &DsoSym<'_>) -> bool {
         !symbol.weak && !matches!(symbol.sym_type, STT_FUNC | STT_GNU_IFUNC | STT_TLS)
     }
 }
-
 fn cast_slice<'link, T: bytemuck::Pod>(
     data: &'link [u8],
     off: u64,
@@ -219,7 +218,6 @@ fn cast_slice<'link, T: bytemuck::Pod>(
     }
     bytemuck::try_cast_slice(&data[start..end]).map_err(|e| msg(format!("{what}: bad cast: {e}")))
 }
-
 impl<'link> SharedObject<'link> {
     pub fn parse(
         storage: &'link LinkStorage,
@@ -241,7 +239,6 @@ impl<'link> SharedObject<'link> {
     ) -> Result<Self> {
         Self::parse_with_policy(storage, name, fallback_soname, data, as_needed, false)
     }
-
     /// Defined version index zero is GNU's unversioned spelling; LLD rejects it.
     pub fn parse_with_policy(
         storage: &'link LinkStorage,
@@ -289,7 +286,6 @@ impl<'link> SharedObject<'link> {
         };
         let sections: &'link [Shdr] = cast_slice(data, ehdr.e_shoff, shnum, "section headers")
             .with_context(|| format!("{name}: bad section headers"))?;
-
         let phdrs: &[bald_elf_abi::Phdr] = if ehdr.e_phnum == 0 {
             &[]
         } else {
@@ -311,6 +307,7 @@ impl<'link> SharedObject<'link> {
                         && sym.st_value - p.p_vaddr < p.p_memsz
                 })
         };
+        let mut dynsym_base = 0;
         let mut defs: FxHashMap<&'link [u8], &'link DsoSym<'link>> = FxHashMap::default();
         let mut strong_undefs: Vec<(&'link [u8], Option<NeededVersion<'link>>)> = Vec::new();
         // The versions references ask for, read once one does.
@@ -320,7 +317,6 @@ impl<'link> SharedObject<'link> {
         let (mut runpath, mut rpath): (Vec<&'link [u8]>, Vec<&'link [u8]>) = Default::default();
         let mut refs: Vec<DsoRef<'link>> = Vec::new();
         let mut soname: Option<Vec<u8>> = None;
-
         // Locate the version sections first so dynsym parsing can attach the
         // version name to each definition.
         let verdef_names = parse_verdef(&name, data, sections)?;
@@ -330,7 +326,6 @@ impl<'link> SharedObject<'link> {
         if lld {
             bald_input_policy::versions::check(&name, data, sections)?;
         }
-
         for shdr in sections {
             match shdr.sh_type {
                 SHT_DYNSYM => {
@@ -385,6 +380,7 @@ impl<'link> SharedObject<'link> {
                         Vec::new();
                     let entries =
                         storage.with_arena(|arena| arena.slice_uninit::<DsoSym<'link>>(count));
+                    dynsym_base = entries.as_ptr() as usize;
                     for (i, (sym, entry_slot)) in syms.iter().zip(entries).enumerate().skip(1) {
                         // SPARC application-register reservations are ABI metadata,
                         // even though their symbols have SHN_UNDEF.
@@ -425,6 +421,7 @@ impl<'link> SharedObject<'link> {
                                 strong_undefs.push((nm, version));
                             }
                             refs.push(DsoRef {
+                                symbol_index: i as u32,
                                 variant_cc: sym.st_other & 0x80 != 0,
                                 name: version
                                     .map_or(nm, |v| storage.retain([nm, b"@", v.name].concat())),
@@ -566,6 +563,7 @@ impl<'link> SharedObject<'link> {
                                 if !needed_name.is_empty() {
                                     needed.push(needed_name);
                                     refs.push(DsoRef {
+                                        symbol_index: 0,
                                         variant_cc: false,
                                         name: needed_name,
                                         kind: DsoRefKind::Needed,
@@ -595,7 +593,6 @@ impl<'link> SharedObject<'link> {
                 _ => {}
             }
         }
-
         // With no DT_SONAME the input's linker-visible name becomes its
         // dependency identity. Direct files retain their exact path; a -l
         // search retains the requested library filename rather than the
@@ -610,6 +607,7 @@ impl<'link> SharedObject<'link> {
         ) && (defs.values().any(|symbol| symbol.variant_cc)
             || refs.iter().any(|symbol| symbol.variant_cc));
         Ok(SharedObject {
+            dynsym_base,
             has_variant_cc,
             has_tls_definitions: sections
                 .iter()
@@ -639,7 +637,6 @@ impl<'link> SharedObject<'link> {
         })
     }
 }
-
 /// The GNU_PROPERTY_AARCH64_FEATURE_1_AND bits of an AArch64 library's
 /// property notes (any SHT_NOTE section, whatever its name); zero for other
 /// machines or a library without them.
@@ -667,7 +664,6 @@ fn aarch64_features(data: &[u8], sections: &[Shdr], ehdr: &Ehdr) -> u32 {
         .filter(|&(kind, _)| kind == GNU_PROPERTY_AARCH64_FEATURE_1_AND)
         .fold(0, |bits, (_, value)| bits | value)
 }
-
 fn parse_versym<'link>(
     name: &str,
     data: &'link [u8],
@@ -694,7 +690,6 @@ fn parse_versym<'link>(
         .with_context(|| format!("{name}: bad versym"))?;
     Ok(Some(entries))
 }
-
 /// Parse a DSO's .gnu.version_d into a map from version index to version
 /// name. The first Verdaux of each Verdef holds the name; index 1 is the
 /// library's own base version (treated as unversioned).
@@ -777,7 +772,6 @@ fn parse_verdef<'link>(
     }
     Ok(names)
 }
-
 /// A DSO's .gnu.version_r as a map from version index (`vna_other`) to the
 /// version a reference asks for and its library. A malformed table yields what was
 /// read before the damage: the versions only sharpen a diagnostic.
@@ -829,7 +823,6 @@ fn parse_verneed<'link>(
     }
     names
 }
-
 fn linked_strtab<'a>(
     data: &'a [u8],
     sections: &[Shdr],
@@ -853,7 +846,6 @@ fn linked_strtab<'a>(
         .and_then(|end| data.get(start..end))
         .ok_or_else(|| missing_message(format!("{name}: {range_name} out of range")))
 }
-
 fn c_str(strtab: &[u8], off: u64) -> Option<&[u8]> {
     let off = usize::try_from(off).ok()?;
     let rest = strtab.get(off..)?;
@@ -862,7 +854,6 @@ fn c_str(strtab: &[u8], off: u64) -> Option<&[u8]> {
     }
     Some(bald_input_name::c_str(rest, 0))
 }
-
 /// Validate a nonempty ELF string table's bounding NUL bytes. ELF also permits
 /// an empty table, where only the no-name index zero is valid. A borrowed NUL
 /// preserves that rule under the callers' existing bounds checks and name reads.
@@ -878,7 +869,6 @@ pub fn validate_elf_string_table<'a>(name: &str, table: &'a [u8], what: &str) ->
         "{name}: {what} must begin and end with a NUL byte"
     )))
 }
-
 #[cfg(test)]
 mod string_tests {
     #[test]

@@ -410,6 +410,7 @@ mod tests {
                     1 => dsos[position].grouped = true,
                     2 => dsos[position].needed.push(b"dependency.so"),
                     _ => dsos[position].refs.push(DsoRef {
+                        symbol_index: 0,
                         variant_cc: false,
                         name: b"dependency",
                         kind: DsoRefKind::Strong,

@@ -118,13 +118,16 @@ class Formats(Audit):
             for mode in [[], ['--no-separate-cstring-literal-sections'], ['--separate-cstring-literal-sections']]:
                 observations = []
                 for reference in self.refs():
-                    output = self.linked('ld64.lld', [obj], ['-arch', arch, '-platform_version', 'macos', '13', '13', '-static', '-e', '_main', *mode], reference)
+                    output = self.linked('ld64.lld', [obj], ['-arch', arch, '-platform_version', 'macos', '13', '13', '-static', '-e', '_main', '-no_fixup_chains', *mode], reference)
                     image = macho(output)
                     pointers = struct.unpack_from('<4Q', image['sections']['__DATA', '__data'][3])
                     separate = mode == ['--separate-cstring-literal-sections']
                     self.assertEqual(pointers[0] == pointers[1] == pointers[2], not separate)
                     self.assertNotEqual(pointers[0], pointers[3])
-                    facts = {str(name): (row[1], row[2] & 255, hashlib.sha256(row[3]).hexdigest()) for name, row in image['sections'].items()}
+                    for pointer in pointers:
+                        target = next(row for row in image['sections'].values() if row[0] <= pointer < row[0] + row[1])
+                        self.assertEqual(target[3][pointer - target[0]:pointer - target[0] + 6], b'hello\0')
+                    facts = {str(name): (row[1], row[2] & 255, hashlib.sha256(row[3]).hexdigest()) for name, row in image['sections'].items() if name != ('__DATA', '__data')}
                     observations.append(facts)
                 if len(observations) == 2:
                     self.assertEqual(*observations)

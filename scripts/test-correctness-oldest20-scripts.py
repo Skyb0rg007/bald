@@ -84,7 +84,7 @@ class Scripts(Audit):
     def test_f1300_gnu_queries_of_default_sections_emptied_by_gc(self):
         entry = self.obj('entry', '.globl _start\n_start:ret\n')
         data = self.obj('data', '.data\n.globl dead\ndead:.quad 1\n.bss\n.globl zero\nzero:.zero 16\n')
-        for section in ['.data', '.bss']:
+        for section in ['.data', '.bss', '.init', '.fini', '.rodata', '.rodata1', '.data1', '.tdata', '.tbss', '.init_array', '.fini_array', '.preinit_array', '.ctors', '.dtors', '.jcr', '.data.rel.ro', '.lrodata', '.ldata', '.lbss']:
             for query in ['ADDR', 'SIZEOF', 'ALIGNOF', 'LOADADDR']:
                 script = self.script('answer = ' + query + '(' + section + ')' + (' - ADDR(.text)' if query in ['ADDR', 'LOADADDR'] else '') + ';')
                 for objects in [[entry], [entry, data]]:
@@ -95,6 +95,24 @@ class Scripts(Audit):
             for reference in [True, False]:
                 result, _ = self.link(flavor, [entry], [invalid, '--gc-sections'], reference=reference or self.reference_only)
                 self.assertNotEqual(result.returncode, 0)
+
+
+    def test_f1300_retained_default_query_edits_match_fresh_and_null(self):
+        if self.reference_only:
+            self.skipTest('candidate-only route proof')
+        entry = self.obj('entry', '.globl _start\n_start:mov $60,%eax;mov $42,%edi;syscall\n')
+        data = self.obj('data', '.data\n.quad 7\n.bss\n.zero 8\n')
+        script = self.script('answer = SIZEOF(.data);')
+        for expression in ['SIZEOF(.data)', 'ADDR(.bss) - ADDR(.text)', 'ALIGNOF(.bss)']:
+            script.write_text('answer = ' + expression + ';\n')
+            expected = self.linked('bald', [entry, data], [script, '--gc-sections'], reference=True, output='oracle')
+            image, _ = self.compare('bald', [entry, data], [script, '--gc-sections'])
+            self.assertEqual(Elf(image).symbols()['answer'][0], expected.symbols()['answer'][0])
+            image, stderr = self.compare('bald', [entry, data], [script, '--gc-sections'])
+            self.assertIn('bald: null-link:', stderr)
+            self.assertEqual(self.tool([image]).returncode, 42)
+        script.write_text('answer = ADDR(.nonexistent);\n')
+        self.compare('bald', [entry, data], [script, '--gc-sections'], success=False)
 
 
 if __name__ == '__main__':

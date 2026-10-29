@@ -63,7 +63,7 @@ def main():
     cases = [('gnu-remap-128', 'ld', 'elf', ['logical.o'], ['--remap-inputs-file=' + str(remaps)], 'elf'),
              ('lld-remap-128', 'ld.lld', 'elf', ['logical.o'], ['--remap-inputs-file=' + str(remaps)], 'elf'),
              ('lld-raw-rwx', 'ld.lld', 'elf', [raw], ['--oformat=binary'], 'raw'),
-             ('gnu-mingw-builtin-search', 'x86_64-w64-mingw32-ld', 'pe', [importer], ['-lkernel32', '--build-id=none'], 'pe'),
+             ('gnu-mingw-builtin-search', 'x86_64-w64-mingw32-ld', 'pe', [importer, '-lkernel32'], ['--build-id=none'], 'pe'),
              ('gnu-dll-default-name', 'x86_64-w64-mingw32-ld', 'pe', [pe], ['--shared', '--build-id=none'], 'default'),
              ('lld-dll-default-name', 'ld.lld', 'pe', [pe], ['-m', 'i386pep', '--shared', '--build-id=none'], 'default')]
     for entry_flag in ['--no-entry', '--entry=__stack_pointer']:
@@ -75,7 +75,7 @@ def main():
                       '.section __TEXT,__custom,cstring_literals\n' + ''.join(f'c{i}:.asciz "string{i}"\n' for i in range(256)) +
                       '.data\n.quad l0,c0\n.subsections_via_symbols\n', arch + '-apple-macos13')
         for separate in [False, True]:
-            flags = ['-arch', arch, '-platform_version', 'macos', '13', '13', '-static', '-e', '_main', '-no_uuid']
+            flags = ['-arch', arch, '-platform_version', 'macos', '13', '13', '-static', '-e', '_main', '-no_uuid', '-no_fixup_chains']
             if separate:
                 flags += ['--separate-cstring-literal-sections']
             cases.append(('macho-' + arch + ('-separate' if separate else '-default'), 'ld64.lld', 'macho', [strings], flags, 'macho'))

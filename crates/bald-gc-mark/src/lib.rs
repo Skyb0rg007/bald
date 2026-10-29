@@ -809,8 +809,7 @@ pub fn gc_finish<'link>(
         fde_fixpoint(graph, &live, &fdes, &mut worklist);
     }
     if !lld {
-        bald_gc_state::sweep_metadata(&live, files, resolution, discarded)
-            .expect("GC metadata relocations were validated during input parsing");
+        bald_gc_state::sweep_metadata(&live, files, resolution, discarded);
     }
     sweep_pre(&pre, &live, files, discarded);
     bald_gc_state::sweep_link_order(files, discarded);

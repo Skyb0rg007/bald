@@ -361,9 +361,9 @@ pub(super) fn select_live_inputs<'link, T: ExtractionInput<'link>>(
     let compact = bald_resolve_extract_worklist::restart_on_conflict() || (ld_lld && why.is_some());
     // Conditional providers make speculative definitions provisional; settle them once in order.
     let conditional = ld_lld
-        && file_seeds
-            .iter()
-            .any(|seed| seed.as_needed && !seed.codegen_shadows.is_empty());
+        && file_seeds.iter().any(|seed| {
+            !seed.ordered_dso.is_empty() || seed.as_needed && !seed.codegen_shadows.is_empty()
+        });
     let ordered_gnu = || {
         Chosen::in_scan_order_seeded(
             name_hash_keys,
@@ -585,7 +585,7 @@ where
         }
         worklist
             .read_definitions
-            .sort_unstable_by_key(|&(input, _, _)| input);
+            .sort_unstable_by_key(bald_resolve_extract_queue::ReadDefinition::point);
     }
     let deferred_commons: Vec<_> = (file_seeds.iter())
         .flat_map(|file| file.deferred_commons.iter().copied())

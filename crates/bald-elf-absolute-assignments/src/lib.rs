@@ -6,7 +6,7 @@
 //! whose numeric values stay fixed when addresses move, for relaxation planning.
 //! `--defsym name=expr` is such an assignment.
 
-use bald_input_types::FileRef;
+use bald_input_types::{FileRef, GlobalId};
 use bald_resolve_types::{Definition, Resolution};
 use bald_script_env::{BaseEnv, SectionRef};
 use bald_script_expr::Expr;
@@ -26,6 +26,20 @@ const SHIFT: u64 = 0x1_0000_0000;
 pub struct AssignmentKinds {
     pub absolute: Vec<bald_input_types::GlobalId>,
     pub fixed: Vec<bald_input_types::GlobalId>,
+}
+impl AssignmentKinds {
+    /// GNU's absolute symbol-table expressions may still denote moving GOT addresses.
+    pub fn moving_absolute(&self, lld: bool) -> Vec<GlobalId> {
+        if lld {
+            Vec::new()
+        } else {
+            self.absolute
+                .iter()
+                .copied()
+                .filter(|id| self.fixed.binary_search(id).is_err())
+                .collect()
+        }
+    }
 }
 pub fn absolute_assignments(
     script: &Sections,

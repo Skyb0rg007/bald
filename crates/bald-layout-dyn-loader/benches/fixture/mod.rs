@@ -169,6 +169,7 @@ impl Fixture {
                 dso.refs = references
                     .iter()
                     .map(|(kind, name)| DsoRef {
+                        symbol_index: 0,
                         variant_cc: false,
                         name,
                         kind: *kind,

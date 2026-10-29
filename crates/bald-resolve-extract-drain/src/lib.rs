@@ -46,7 +46,7 @@ use bald_resolve_extract_chosen::{Chosen, MemberSymbols, later_provider, provide
 use bald_resolve_extract_members::symbols::{
     append_references, raise_and_record_definitions, raise_definitions,
 };
-use bald_resolve_extract_queue::{COMMON_DEF, Cause, NO_DEF, QueueEntry, WEAK_DEF};
+use bald_resolve_extract_queue::{COMMON_DEF, Cause, NO_DEF, QueueEntry, ReadDefinition, WEAK_DEF};
 use bald_resolve_extract_types::WhyReferrer;
 use bald_resolve_lazy_buffers::seen::DefinitionSet;
 use bald_resolve_lazy_table::LazyTable;
@@ -76,9 +76,6 @@ pub struct DrainState<'s, 'link, 'table> {
     /// when it reads the input (`Chosen::lld_order`).
     pub read_definitions: &'s [ReadDefinition<'table>],
 }
-
-/// A definition state an input raises when lld reads it.
-pub type ReadDefinition<'table> = (usize, &'table std::sync::atomic::AtomicU8, u8);
 
 /// Drain the queue. `members(index)` returns a lazy member's symbols (None
 /// for anything that is not a lazy summary); `on_extract(member, cause)`

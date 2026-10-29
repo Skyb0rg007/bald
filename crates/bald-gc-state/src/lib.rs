@@ -132,10 +132,13 @@ pub fn sweep_metadata(
     files: &[FileRef<'_>],
     resolution: &bald_resolve_types::Resolution<'_>,
     discarded: &mut [Option<Vec<bool>>],
-) -> anyhow::Result<()> {
+) {
     use bald_elf_types::{SHF_ALLOC, SHT_NOTE};
     let mut dropped = Vec::new();
     for (file, object) in files.iter().enumerate() {
+        if !object.name_flags.gc_metadata() {
+            continue;
+        }
         for (section, header) in object.sections.iter().enumerate() {
             if header.sh_flags & SHF_ALLOC != 0
                 || header.sh_type == SHT_NOTE
@@ -150,8 +153,15 @@ pub fn sweep_metadata(
             {
                 continue;
             }
-            for relocation in object.relas_for(section)? {
+            // Malformed lazy tables stay for the ordinary fallible writer.
+            let Ok(relocations) = object.relas_for(section) else {
+                continue;
+            };
+            for relocation in relocations {
                 let symbol = relocation.sym() as usize;
+                if symbol >= object.symbols.len() {
+                    continue;
+                }
                 let target = if symbol < object.first_global {
                     object
                         .sym_real_section(symbol)
@@ -180,7 +190,6 @@ pub fn sweep_metadata(
         discarded[file].get_or_insert_with(|| vec![false; files[file].sections.len()])[section] =
             true;
     }
-    Ok(())
 }
 
 /// Reuse the compact relocation graph as fragment-GC roots. Local merge

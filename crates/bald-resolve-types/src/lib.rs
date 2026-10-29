@@ -492,6 +492,8 @@ pub struct Resolution<'link> {
     pub absolute_assigned: Vec<GlobalId>,
     /// Script values invariant under address movement, independently of SHN_ABS provenance.
     pub fixed_assigned: Vec<GlobalId>,
+    /// GNU SHN_ABS expressions whose GOT addresses still move with the image.
+    pub moving_absolute_assigned: Vec<GlobalId>,
     /// The type and section of the globals a script assigns outside
     /// SECTIONS (`--defsym x=f+1` among them) where the reference linker
     /// gives them other than a plain script symbol's, ascending by global.

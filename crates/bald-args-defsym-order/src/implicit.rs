@@ -187,6 +187,25 @@ pub fn prepare(elf: &mut ElfArgs, scripts: &[ImplicitScript]) -> Result<Option<O
         },
         boundaries: vec![0; source_len + 1],
     };
+    // GNU INSERT bodies are part of the default script. CLI definitions
+    // belong to its leading (uninserted) commands, whatever their argv order.
+    let mut leading = Vec::new();
+    if !elf.linking.ld_lld
+        && order.original_sections.as_ref().is_some_and(|sections| {
+            sections
+                .inserts
+                .iter()
+                .any(|insert| !insert.section.is_empty())
+        })
+    {
+        order.events.retain(|(_, event)| match event {
+            CliScriptEvent::Defsym(_) | CliScriptEvent::Absolute(_) | CliScriptEvent::Frozen(_) => {
+                leading.push(event.clone());
+                false
+            }
+            CliScriptEvent::Script(_) | CliScriptEvent::DeferredScript(_) => true,
+        });
+    }
     let mut deferred = rustc_hash::FxHashMap::default();
     let mut command_start = 0;
     for (position, event) in &order.events {
@@ -239,6 +258,9 @@ pub fn prepare(elf: &mut ElfArgs, scripts: &[ImplicitScript]) -> Result<Option<O
         ordered.event(event, original, &numbers, &mut start, source.is_none())?;
     }
     ordered.extend(&original[start..], source.is_none(), start);
+    for event in leading {
+        ordered.event(event, original, &numbers, &mut start, false)?;
+    }
     Ok(Some(ordered))
 }
 
