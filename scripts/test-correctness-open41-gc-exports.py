@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """F1267: GNU selective-export GC roots follow actual dynamic output presence."""
 from pathlib import Path
+import signal
 import sys
 import unittest
 from correctness_completion_support import Audit
@@ -47,10 +48,54 @@ class ExportGc(Audit):
                   sum(segment[0] == 3 for segment in image.segments))
         self.assertEqual(actual, expected, (flavor, flags))
         if executable:
-            self.assertEqual(self.tool([path]).returncode, 7)
+            reference_run = self.tool([self.root / 'reference'])
+            if reference_run.returncode != 7:
+                # LLD permits PT_INTERP without PT_DYNAMIC. Glibc's loader
+                # cannot start that shape, although a freestanding loader can.
+                self.assertEqual(flavor, 'ld.lld')
+                self.assertEqual(reference_run.returncode, -signal.SIGSEGV)
+                self.assertFalse(expected[2])
+                self.assertIn(expected[3], [b'/lib/ld-linux.so.2\0', b'/lib64/ld-linux-x86-64.so.2\0'])
+                self.assertEqual(expected[4], 1)
+            self.assertEqual(self.tool([path]).returncode, reference_run.returncode)
         self.compare(flavor, objects, flags)
         _, route = self.compare(flavor, objects, flags)
         self.assertIn('null-link:', route)
+
+    def custom_interpreter(self, bits, marker):
+        # An ET_EXEC loader in a disjoint image range writes a marker, scans
+        # argv/envp to AT_ENTRY, and jumps to the original program entry point.
+        if bits == 64:
+            body = f"""push ${ord(marker)}
+mov $1,%eax; mov $2,%edi; mov %rsp,%rsi; mov $1,%edx; syscall
+add $8,%rsp
+mov (%rsp),%rax; lea 16(%rsp,%rax,8),%rax
+1: cmpq $0,(%rax); lea 8(%rax),%rax; jne 1b
+2: cmpq $9,(%rax); je 3f
+add $16,%rax; cmpq $0,(%rax); jne 2b
+mov $60,%eax; mov $99,%edi; syscall
+3: xor %edx,%edx; jmp *8(%rax)
+"""
+        else:
+            body = f"""push ${ord(marker)}
+mov $4,%eax; mov $2,%ebx; mov %esp,%ecx; mov $1,%edx; int $0x80
+add $4,%esp
+mov (%esp),%eax; lea 8(%esp,%eax,4),%eax
+1: cmpl $0,(%eax); lea 4(%eax),%eax; jne 1b
+2: cmpl $9,(%eax); je 3f
+add $8,%eax; cmpl $0,(%eax); jne 2b
+mov $1,%eax; mov $99,%ebx; int $0x80
+3: xor %edx,%edx; jmp *4(%eax)
+"""
+        obj = self.obj('loader' + str(bits) + marker,
+                       '.text\n.globl _start\n_start:\n' + body + '.section .note.GNU-stack,"",@progbits\n',
+                       target='x86_64-linux-gnu' if bits == 64 else 'i386-linux-gnu')
+        result, path = self.link('ld.lld', [obj], ['-static', '-e', '_start', '--image-base=0x10000000'],
+                                 reference=True, output='loader' + str(bits) + marker)
+        self.assertEqual(result.returncode, 0, result.stderr.decode())
+        self.assertNotIn('.dynamic', Elf(path).sections)
+        self.assertNotIn('.interp', Elf(path).sections)
+        return path
 
     def test_f1267_dynamic_export_roots_follow_loader_metadata(self):
         for bits in [32, 64]:
@@ -70,8 +115,10 @@ class ExportGc(Audit):
             interp = '/lib64/ld-linux-x86-64.so.2' if bits == 64 else '/lib/ld-linux.so.2'
             cases = [([], []), (['-static'], []), (['-dynamic-linker', interp], []),
                      (['--no-dynamic-linker'], []), (['-static', '--no-dynamic-linker'], []),
-                     (['-pie'], []), (['-shared'], []), ([], [libraries['empty']]),
-                     (['--as-needed'], [libraries['empty']]), (['--as-needed'], [libraries['provider']])]
+                     (['-pie', '--no-dynamic-linker'], []), (['-pie', '-dynamic-linker', interp], []),
+                     (['-shared'], []), (['-dynamic-linker', interp], [libraries['empty']]),
+                     (['--as-needed', '-dynamic-linker', interp], [libraries['empty']]),
+                     (['--as-needed', '-dynamic-linker', interp], [libraries['provider']])]
             for common in [False, True]:
                 for flags, dsos in cases:
                     needed = dsos == [libraries['provider']]
@@ -82,7 +129,19 @@ class ExportGc(Audit):
                                 continue
                             options = ['--gc-sections', '-e', '_start', *flags, *selector,
                                        '-rpath', str(self.root)]
+                            original = options
+                            if flags == ['-pie', '--no-dynamic-linker']:
+                                original = [option for option in options if option != '--no-dynamic-linker']
+                            elif dsos and '-dynamic-linker' in options:
+                                at = options.index('-dynamic-linker')
+                                original = options[:at] + options[at + 2:]
+                            # GNU's toolchain default path can be /usr/lib/libc.so.1,
+                            # unlike Bald's Linux ABI default. Explicit loader policy
+                            # makes execution portable; preserve every original GC,
+                            # dynsym and dynamic-table expectation independently.
+                            previous = self.reference(flavor, [entry, export, *dsos], original)
                             expected = self.reference(flavor, [entry, export, *dsos], options)
+                            self.assertEqual(expected[:3], previous[:3])
                             if not REFERENCE_ONLY:
                                 self.verify(flavor, [entry, export, *dsos], options, expected,
                                             executable=flags != ['-shared'])
@@ -108,14 +167,38 @@ class ExportGc(Audit):
                     self.assertEqual(expected[0], selector == ['--gc-keep-exported'])
                     if not REFERENCE_ONLY:
                         self.verify(flavor, [entry, export], flags, expected, executable=False)
+            # A real static loader makes the independent interpreter path
+            # executable. Distinct loader paths/markers expose stale payloads,
+            # and verify() checks retained/fresh bytes plus actual null routes.
+            entry, export = self.fixture(bits)
+            loaders = {marker: self.custom_interpreter(bits, marker) for marker in ['I', 'J']}
+            for pie in [False, True]:
+                for marker in ['I', 'J', 'I']:
+                    loader = loaders[marker]
+                    flags = [*(['-pie'] if pie else []), '--gc-sections', '-e', '_start', '--export-dynamic-symbol=gc',
+                             '-dynamic-linker', str(loader)]
+                    expected = self.reference('ld.lld', [entry, export], flags)
+                    self.assertEqual(expected[2], pie)
+                    self.assertEqual(expected[3], str(loader).encode() + b'\0')
+                    self.assertEqual(expected[4], 1)
+                    result = self.tool([self.root / 'reference'])
+                    self.assertEqual((result.returncode, result.stderr), (7, marker.encode()))
+                    if not REFERENCE_ONLY:
+                        self.verify('ld.lld', [entry, export], flags, expected)
+                        result = self.tool([self.root / 'out'])
+                        self.assertEqual((result.returncode, result.stderr), (7, marker.encode()))
+
             if not REFERENCE_ONLY:
                 # The same retained output must follow changes in dependency
                 # presence, then return through a real null link after each edit.
                 entry, export = self.fixture(bits)
                 for dsos in [[], [libraries['empty']], [], [libraries['empty']]]:
-                    flags = ['--gc-sections', '--export-dynamic-symbol=gc', '-e', '_start', '-rpath', str(self.root)]
-                    self.verify('bald', [entry, export, *dsos], flags,
-                                self.reference('bald', [entry, export, *dsos], flags))
+                    original = ['--gc-sections', '--export-dynamic-symbol=gc', '-e', '_start', '-rpath', str(self.root)]
+                    previous = self.reference('bald', [entry, export, *dsos], original)
+                    flags = [*original, '-dynamic-linker', interp]
+                    expected = self.reference('bald', [entry, export, *dsos], flags)
+                    self.assertEqual(expected[:3], previous[:3])
+                    self.verify('bald', [entry, export, *dsos], flags, expected)
 
 
 if __name__ == '__main__':

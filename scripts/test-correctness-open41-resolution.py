@@ -294,6 +294,26 @@ class Resolution(Audit):
             result,_=self.link('ld.lld',[reader],['-shared','-z','defs'],reference=reference,warm=not reference)
             self.assertNotEqual(result.returncode,0);self.assertIn(b'hidden',result.stderr)
 
+        # A discarded GLOBAL also remains a strong demand when its only
+        # surviving use is metadata. GNU rejects that demand; LLD permits
+        # nonallocated references and writes its normal metadata value.
+        for holder in ['.debug_info','.mymeta']:
+            for typed in [False,True]:
+                declaration=('.type hidden,@object\n.size hidden,8\n' if typed else '')
+                definition='.section .omit,"ae",@progbits\n.globl hidden\n'+declaration+'hidden:.quad 17\n'
+                use='.globl _start\n_start:ret\n.section '+holder+',"",@progbits\n.quad hidden\n'
+                same=self.obj('metadata-self',use+definition)
+                ref=self.obj('metadata-ref',use);owner=self.obj('metadata-owner',definition)
+                for objects in [[same],[ref,owner],[owner,ref]]:
+                    for flavor in ['bald','ld.lld']:
+                        for mode in [[],['-pie']]:
+                            for reference in [True,False]:
+                                result,path=self.link(flavor,objects,mode,reference=reference,warm=not reference)
+                                self.assertEqual(result.returncode==0,flavor=='ld.lld',(holder,typed,objects,mode,reference,result.stderr))
+                                if flavor=='bald':self.assertIn(b'hidden',result.stderr)
+                            self.compare(flavor,objects,mode,success=flavor=='ld.lld')
+
+
 
     def test_f1251_tls_shared_definition_does_not_displace_common(self):
         lib=self.shared('tls','.section .tdata,"awT",@progbits\n.globl xv\n.type xv,@tls_object\n.size xv,8\nxv:.quad 9\n')
