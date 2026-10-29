@@ -1,4 +1,5 @@
 //! Notes and attributes in partial links, including script-selected payloads.
+use bald_error::implementation::integer_context as integer;
 pub mod registers;
 pub mod script;
 pub mod symbol_bounds;
@@ -210,7 +211,7 @@ pub fn write(
             out,
             at,
             b"FDO\0",
-            u32::try_from(length).context("package metadata exceeds u32")?,
+            u32::try_from(length).map_err(|e| integer(e, "package metadata exceeds u32"))?,
             NT_FDO_PACKAGING_METADATA,
             big,
         )?;

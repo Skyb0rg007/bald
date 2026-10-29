@@ -15,7 +15,7 @@ use bald_elf_types::{
     SHT_GROUP, SHT_LLVM_CALL_GRAPH_PROFILE, SHT_PROGBITS, SHT_REL, SHT_RELA, SHT_STRTAB,
     SHT_SYMTAB, SHT_SYMTAB_SHNDX,
 };
-use bald_error::implementation::io_context_message as io_msg;
+use bald_error::implementation::{integer_context as integer, io_context_message as io_msg};
 use bald_input_storage::LinkStorage;
 use bald_input_types::FileRef;
 use bald_layout_bin_types::Bin;
@@ -192,12 +192,14 @@ fn layout_output(
     let string_offset = add(symbol_offset, symbol_size, "string-table offset")?;
     let section_name_offset = add(
         string_offset,
-        u64::try_from(plan.strtab.len()).context("string-table size exceeds u64")?,
+        u64::try_from(plan.strtab.len())
+            .map_err(|e| integer(e, "string-table size exceeds u64"))?,
         "section-name table offset",
     )?;
     let section_names_end = add(
         section_name_offset,
-        u64::try_from(names.table.len()).context("section-name table size exceeds u64")?,
+        u64::try_from(names.table.len())
+            .map_err(|e| integer(e, "section-name table size exceeds u64"))?,
         "section-name table layout",
     )?;
     let extended_index_offset = align_up(section_names_end, 4, "extended-index table")?;
@@ -228,7 +230,8 @@ fn layout_output(
         .and_then(|count| count.checked_add(3))
         .and_then(|count| count.checked_add(needs_extended_indices as usize))
         .context("relocatable section count overflows usize")?;
-    u32::try_from(section_count).context("relocatable section count exceeds u32")?;
+    u32::try_from(section_count)
+        .map_err(|e| integer(e, "relocatable section count exceeds u32"))?;
     let section_name_table_index = section_count
         .checked_sub(1 + needs_extended_indices as usize)
         .context("relocatable output has no section-name table")?;
@@ -241,7 +244,7 @@ fn layout_output(
         byte_size(section_count, shdr_size(arch), "section-header table")?,
         "relocatable output size",
     )?;
-    usize::try_from(total).context("relocatable output size exceeds usize")?;
+    usize::try_from(total).map_err(|e| integer(e, "relocatable output size exceeds usize"))?;
 
     Ok(OutputLayout {
         names,
@@ -615,7 +618,8 @@ fn append_table_headers(
         sh_flags: 0,
         sh_addr: 0,
         sh_offset: layout.tables.strings,
-        sh_size: u64::try_from(plan.strtab.len()).context("string-table size exceeds u64")?,
+        sh_size: u64::try_from(plan.strtab.len())
+            .map_err(|e| integer(e, "string-table size exceeds u64"))?,
         sh_link: 0,
         sh_info: 0,
         sh_addralign: 1,
@@ -628,7 +632,7 @@ fn append_table_headers(
         sh_addr: 0,
         sh_offset: layout.tables.section_names,
         sh_size: u64::try_from(layout.names.table.len())
-            .context("section-name table size exceeds u64")?,
+            .map_err(|e| integer(e, "section-name table size exceeds u64"))?,
         sh_link: 0,
         sh_info: 0,
         sh_addralign: 1,
@@ -682,7 +686,7 @@ fn write_section_headers(
     }
     if layout.section_name_table_index >= SHN_LORESERVE as usize {
         headers[0].sh_link = u32::try_from(layout.section_name_table_index)
-            .context("section-name table index exceeds u32")?;
+            .map_err(|e| integer(e, "section-name table index exceeds u32"))?;
     }
     if headers.len() != layout.section_count {
         bail!(

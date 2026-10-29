@@ -1,4 +1,7 @@
 use anyhow::{Context, Result, bail};
+use bald_error::implementation::{
+    anyhow_context_message as context_error, integer_context as integer,
+};
 
 use bald_elf_abi::{Shdr, Sym};
 use bald_elf_types::{Arch, SHN_LORESERVE, SHN_UNDEF, SHN_XINDEX, SHT_NOBITS, SHT_NULL};
@@ -590,7 +593,7 @@ pub fn aligned_slice<'link, T: bytemuck::Pod>(
     count: usize,
     what: &str,
 ) -> Result<&'link [T]> {
-    let offset = usize::try_from(offset).context("file offset is too large")?;
+    let offset = usize::try_from(offset).map_err(|e| integer(e, "file offset is too large"))?;
     let Some(end) = bald_binary_read::array_end(data, offset, count, std::mem::size_of::<T>())
     else {
         bail!(
@@ -782,7 +785,7 @@ impl<'link> ObjectFile<'link> {
         let count = (shdr.sh_size / 4) as usize;
         let content =
             aligned_slice::<u32>(storage, self.data, shdr.sh_offset, count, "section group")
-                .with_context(|| format!("{}: bad section group", self.name))?;
+                .map_err(|e| context_error(e, format!("{}: bad section group", self.name)))?;
         let (&flags, members) = content
             .split_first()
             .with_context(|| format!("{}: empty section group", self.name))?;
@@ -810,7 +813,7 @@ impl<'link> ObjectFile<'link> {
         match self.lazy_relas_for(idx) {
             Some(lazy) if relas.is_empty() => lazy
                 .decoded(self.storage)
-                .with_context(|| format!("{}: section {idx}", self.name)),
+                .map_err(|e| context_error(e, format!("{}: section {idx}", self.name))),
             _ => Ok(relas),
         }
     }
@@ -822,7 +825,7 @@ impl<'link> ObjectFile<'link> {
         match self.lazy_relas_for(idx) {
             Some(lazy) if relas.is_empty() => lazy
                 .scratch()
-                .with_context(|| format!("{}: section {idx}", self.name)),
+                .map_err(|e| context_error(e, format!("{}: section {idx}", self.name))),
             _ => Ok(ScratchRelocations::Kept(relas)),
         }
     }
