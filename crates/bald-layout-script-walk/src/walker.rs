@@ -10,10 +10,11 @@ use bald_layout_script_body_index::BodyAssignment;
 use bald_layout_script_defaults::provide;
 use bald_layout_script_order::events::{events, section_events};
 use bald_layout_script_output::{is_tbss, pass, place_absorbed};
-use bald_layout_script_regions::{RegionChecks, insert_dot, needs_insert_placement, needs_region};
+use bald_layout_script_regions::{
+    RegionChecks, declared_in, insert_dot, needs_insert_placement, needs_region,
+};
 use bald_layout_script_state::{
-    EmptySections, Event, LayoutEnv, PassInputs, PassResult, Replayed, declared_region,
-    layout_regions, region_index,
+    EmptySections, Event, LayoutEnv, PassInputs, PassResult, Replayed, layout_regions, region_index,
 };
 use bald_layout_script_types::{ReplayOut, ScriptItem, ScriptSecPlan, region_slot};
 use bald_script_env::SectionRef;
@@ -296,7 +297,7 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
                         .assign()
                         .filter(|a| !a.is_dot() && !inputs.unused_provide(a))
                 });
-                let region = declared_region(inputs.layout.sections, &self.regions, output)?;
+                let region = declared_in(inputs, &self.regions, output)?;
                 let start = if output.overwrite_orphan && output.nonalloc {
                     0
                 } else if let Some(index) = region.filter(|_| assigns.clone().next().is_some()) {
@@ -465,7 +466,7 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
             cmd.and_then(|index| script.commands().get(index))
         {
             let fixed_address = output.addr.is_some() || start.is_some();
-            let explicit_region = declared_region(script, &self.regions, output)?;
+            let explicit_region = declared_in(self.inputs, &self.regions, output)?;
             let implicit_region = if explicit_region.is_none()
                 && (!fixed_address || self.inputs.lld && start.is_none())
             {
@@ -568,6 +569,9 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
         Ok((declared_align, vma_region, self.dot.wrapping_sub(unaligned)))
     }
     fn implicit_region(&self, section: usize) -> Result<Option<usize>> {
+        if self.inputs.relocatable && self.inputs.lld {
+            return Ok(None);
+        }
         bald_layout_script_regions::implicit_region(
             self.inputs.layout.sections,
             &self.regions,
@@ -731,7 +735,7 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
             .map(|e| self.eval(e, address))
             .transpose()?;
         let declared = match output {
-            Some(output) => declared_region(script, &self.regions, output)?,
+            Some(output) => declared_in(self.inputs, &self.regions, output)?,
             None => bald_layout_script_regions::orphan_in(
                 self.inputs,
                 &self.regions,
@@ -739,7 +743,7 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
             )?,
         };
         let (tracking_region, lma_region) = pass::load_region(
-            output,
+            output.filter(|_| !self.inputs.relocatable || !self.inputs.lld),
             script,
             &self.regions,
             self.loads.previous,

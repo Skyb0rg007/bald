@@ -162,8 +162,7 @@ fn assign_options<'opts>(opts: &Options<'opts>) -> bald_layout_assign::AssignOpt
             no_section_headers: opts.image.no_section_headers,
             paged: opts.image.magic == bald_args_elf::Magic::Normal,
             max_page_size_explicit: opts.target.max_page_size_explicit,
-            bare_arm_default: !opts.dynamic.lld_exports
-                && opts.target.arch.is_arm()
+            bare_page_default: !opts.dynamic.lld_exports
                 && opts.target.arm.bare_metal
                 && opts.script.sections.is_none(),
             noinhibit_exec: opts.image.noinhibit_exec,

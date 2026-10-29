@@ -194,6 +194,24 @@ class Layout(Audit):
         result, _ = self.link('ld.lld', [obj], flags)
         self.assertNotEqual(result.returncode, 0)
 
+    def test_f1235_partial_memberships_preserve_logical_expressions(self):
+        for mode in ['explicit','implicit','unknown','address']:
+            member=(' > missing AT > absent' if mode=='unknown' else
+                    ' > ram AT > rom' if mode in ['explicit','address'] else '')
+            text=('MEMORY { rom (rx) : ORIGIN = 0x8000, LENGTH = 1 '
+                  'ram (rw) : ORIGIN = 0x20000000, LENGTH = 1 } SECTIONS { . = 0x1000; .text '+
+                  ('0x4000' if mode=='address' else '')+' : { *(.text) } '+
+                  ('> rom' if mode in ['explicit','address'] else '')+
+                  ' after_text = .; .data : { *(.data) } '+member+' after_data = .; } '
+                  'origin = ORIGIN(rom); length = LENGTH(ram); text_address = ADDR(.text); '
+                  'data_address = ADDR(.data); data_load = LOADADDR(.data);')
+            images=self.compared('partial-memberships',text,[('.text',1,6,1),('.data',8,3,1)])
+            expected={'after_text':1,'after_data':8,'origin':0x8000,'length':1,
+                      'text_address':0,'data_address':0,'data_load':0x4001 if mode=='address' else 0x1001}
+            for image in images:
+                self.assertEqual(self.values(image,list(expected)),expected,mode)
+                self.assertTrue(all(section[0][3]==0 for section in image['sections'].values()))
+
     def test_retained_partial_symbol_and_region_policies(self):
         obj = self.obj('retained', '.globl root,extra\nroot: ret\nextra: nop\nret\n.data\n.quad root\n')
         names = self.root / 'names.txt'
