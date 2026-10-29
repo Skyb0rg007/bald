@@ -203,23 +203,6 @@ impl<'link> MaterializedInputs<'link> {
     }
 }
 
-fn collect_parsed<'link, T: Send>(
-    inputs: Vec<T>,
-    parse: impl Fn(T) -> Result<(usize, FileRef<'link>)> + Sync + Send,
-) -> Result<Vec<(usize, FileRef<'link>)>> {
-    // With one worker, use the same parser without Rayon's indexed bridge
-    // and the separate positional Result-unwrapping pass.
-    if rayon::current_num_threads() == 1 {
-        let mut parsed = Vec::with_capacity(inputs.len());
-        for input in inputs {
-            parsed.push(parse(input)?);
-        }
-        Ok(parsed)
-    } else {
-        par_collect_ok(inputs.into_par_iter().map(parse))
-    }
-}
-
 /// The live subset chosen by the extraction fixpoint, plus the original loaded-file index of every returned
 /// object and DSO. The extraction pipeline uses object indices to attach
 /// per-member analyses prepared beside parsing; dynamic layout uses both
@@ -256,7 +239,7 @@ pub fn materialize_pre_indexed<'link>(
         .iter()
         .any(|(_, f)| matches!(f, LoadedFile::Lazy(_)))
     {
-        collect_parsed(objs, |(i, f)| {
+        par_collect_ok(objs.into_par_iter().map(|(i, f)| {
             let obj = match f {
                 LoadedFile::Eager(obj) => Ok(obj),
                 // Served from the drain's pipeline when it got there first; the
@@ -272,7 +255,7 @@ pub fn materialize_pre_indexed<'link>(
                 LoadedFile::Dso(_) => unreachable!(),
             }?;
             Ok((i, obj))
-        })?
+        }))?
     } else {
         objs.into_iter()
             .map(|(i, f)| match f {
@@ -314,26 +297,29 @@ pub fn materialize_selected_raw<'link>(
             other => objs.push((i, other)),
         }
     }
-    let indexed: Vec<(usize, FileRef<'link>)> = collect_parsed(objs, |(i, unit)| {
-        let obj = match unit {
-            RawInput::Object(obj) => Ok(obj),
-            RawInput::Member(member) => match pre.and_then(|p| p.take(i)) {
-                Some(result) => result,
-                None => parse_object_prehashed(storage, member.name, member.data, member.meta)
-                    .map(|obj| with_archive_origin(obj, (member.archive_name_len, member.rank))),
-            },
-            // The driver only selects this path after proving no LTO unit
-            // remains, but keep the failure explicit if that invariant is
-            // ever weakened.
-            RawInput::Lto(_) => {
-                return Err(bald_error::internal(
-                    "internal error: LTO unit in raw materialization",
-                ));
-            }
-            RawInput::Dso(_) => unreachable!(),
-        }?;
-        Ok((i, obj))
-    })?;
+    let indexed: Vec<(usize, FileRef<'link>)> =
+        par_collect_ok(objs.into_par_iter().map(|(i, unit)| {
+            let obj = match unit {
+                RawInput::Object(obj) => Ok(obj),
+                RawInput::Member(member) => match pre.and_then(|p| p.take(i)) {
+                    Some(result) => result,
+                    None => parse_object_prehashed(storage, member.name, member.data, member.meta)
+                        .map(|obj| {
+                            with_archive_origin(obj, (member.archive_name_len, member.rank))
+                        }),
+                },
+                // The driver only selects this path after proving no LTO unit
+                // remains, but keep the failure explicit if that invariant is
+                // ever weakened.
+                RawInput::Lto(_) => {
+                    return Err(bald_error::internal(
+                        "internal error: LTO unit in raw materialization",
+                    ));
+                }
+                RawInput::Dso(_) => unreachable!(),
+            }?;
+            Ok((i, obj))
+        }))?;
     Ok(MaterializedInputs::new(indexed, dsos, dso_indices))
 }
 
