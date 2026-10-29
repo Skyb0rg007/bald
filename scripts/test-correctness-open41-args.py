@@ -9,6 +9,7 @@ import struct
 import subprocess
 import sys
 import tempfile
+import tarfile
 import unittest
 
 PARSER=argparse.ArgumentParser(description=__doc__)
@@ -33,10 +34,10 @@ def save():DESTINATION.write_text(json.dumps(REPORT,indent=2)+'\n')
 class Arguments(unittest.TestCase):
     def setUp(self):
         self.root=ARGS.work/self._testMethodName;self.root.mkdir(parents=True,exist_ok=True)
-    def tool(self,command,env=None):
+    def tool(self,command,env=None,cwd=None):
         environment=dict(os.environ,BALD_CACHE='off');environment.pop('LINK',None);environment.pop('_LINK_',None)
         environment.update(env or {})
-        result=subprocess.run(list(map(str,command)),cwd=self.root,env=environment,capture_output=True,timeout=120)
+        result=subprocess.run(list(map(str,command)),cwd=cwd or self.root,env=environment,capture_output=True,timeout=120)
         REPORT['cases'].append(dict(test=self._testMethodName,command=list(map(str,command)),environment=env or {},exit=result.returncode,stderr=result.stderr.decode(errors='replace')));save()
         return result
     def good(self,command,env=None):
@@ -48,6 +49,39 @@ class Arguments(unittest.TestCase):
         folder=self.root/binary;folder.mkdir(exist_ok=True);path=folder/flavor
         if not path.exists():path.symlink_to(ARGS.bin_dir/binary)
         return [path,'--no-fork','--threads=1']
+    def test_f1243_remap_equals_and_reproducer_round_trip(self):
+        payload=b'payload\0\xffbinary'
+        for flavor in ['ld','ld.lld']:
+            routes=[('reference',['/usr/bin/ld' if flavor=='ld' else ARGS.reference_dir/flavor])]
+            if not ARGS.reference_only:routes.extend((binary,self.driver(flavor,binary)) for binary in ['bald-elf','bald'])
+            for route,driver in routes:
+                for file_rule in [False,True]:
+                    chosen=self.root/('chosen.bin' if file_rule else 'chosen=payload.bin');chosen.write_bytes(payload)
+                    rule='missing.bin='+chosen.name;remaps=self.root/'rules.txt';remaps.write_text(rule+'\n')
+                    option=['--remap-inputs-file='+str(remaps)] if file_rule else ['--remap-inputs='+rule]
+                    output=self.root/f'{route}-{flavor}-{file_rule}.o'
+                    result=self.tool([*driver,'-m','elf_x86_64','-r','-b','binary',*option,'missing.bin','-o',output])
+                    if flavor=='ld.lld' and not file_rule:
+                        self.assertNotEqual(result.returncode,0);self.assertIn(b'remap',result.stderr.lower());continue
+                    self.assertEqual(result.returncode,0,result.stderr)
+                    raw=output.with_suffix('.bin');self.good(['objcopy','-j','.data','-O','binary',output,raw]);self.assertEqual(raw.read_bytes(),payload)
+        if ARGS.reference_only:return
+        # Escaped '=' in a generated glob is Bald's exact-replay grammar;
+        # pinned LLD rejects all multiple-'=' spellings, including this one.
+        for flavor in ['ld','ld.lld']:
+            for binary in ['bald-elf','bald']:
+                driver=self.driver(flavor,binary)
+                for index,name in enumerate(['a=b.bin','glob[*?]=é.bin',r'back\slash=part.bin']):
+                    source=self.root/name;source.write_bytes(payload+bytes([index]))
+                    stem=f'repro-{flavor}-{binary}-{index}';archive=self.root/(stem+'.tar');output=self.root/(stem+'.o')
+                    self.good([*driver,'-m','elf_x86_64','-r','-b','binary',name,'--reproduce='+str(archive),'-o',output.name])
+                    expected=output.read_bytes();source.rename(source.with_name(source.name+'.removed'))
+                    extracted=self.root/(stem+'-unpacked');extracted.mkdir()
+                    with tarfile.open(archive) as tar:tar.extractall(extracted,filter='data')
+                    replay=extracted/stem
+                    result=self.tool([*driver,'@response.txt'],cwd=replay);self.assertEqual(result.returncode,0,result.stderr)
+                    self.assertEqual((replay/output.name).read_bytes(),expected)
+
     def test_f1275_link_environment_precedes_command_line(self):
         obj=self.obj('entry','.text\n.globl mainCRTStartup\nmainCRTStartup:ret\n','x86_64-pc-windows-msvc')
         routes=[('reference',[ARGS.reference_dir/'lld-link'])]

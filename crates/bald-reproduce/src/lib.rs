@@ -217,7 +217,7 @@ pub fn write(
         }
         let mut pattern = String::with_capacity(name.len());
         for c in name.chars() {
-            if matches!(c, '*' | '?' | '[' | '\\') {
+            if matches!(c, '*' | '?' | '[' | '\\' | '=') {
                 pattern.push('\\');
             }
             pattern.push(c);

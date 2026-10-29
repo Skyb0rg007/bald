@@ -71,7 +71,7 @@ pub fn read_remap_file(
             .map_or(start, |i| i + 1);
         let line = &line[start..end];
         if !line.is_empty() && !line.starts_with(b"#") {
-            rules.push(parse_remap_bytes(line)?);
+            rules.push(parse_remap_bytes(line, true)?);
         }
     }
     Ok(())
@@ -82,8 +82,9 @@ pub fn push_remap_rule(
     rules: &mut Vec<(Vec<u8>, PathBuf, usize)>,
     text: &str,
     position: usize,
+    lld: bool,
 ) -> Result<()> {
-    let (pattern, path) = parse_remap_bytes(text.as_bytes())?;
+    let (pattern, path) = parse_remap_bytes(text.as_bytes(), lld)?;
     rules.push((pattern, path, position));
     Ok(())
 }
