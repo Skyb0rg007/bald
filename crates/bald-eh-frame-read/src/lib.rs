@@ -246,35 +246,37 @@ pub struct RecordSpan {
 /// Find the last record without decoding every CIE/FDE identifier or copying
 /// complete records. Exceptional encodings keep the checked iterator's errors.
 pub fn last_record_span(bytes: &[u8], big: bool) -> Result<Option<RecordSpan>, Error> {
-    let mut reader = records_in(bytes, big);
+    let mut tail = bytes;
     let mut last = None;
     loop {
-        let start = reader.offset;
-        if start == bytes.len() {
-            return Ok(last);
-        }
-        let tail = &bytes[start..];
-        if let Some(prefix) = tail.first_chunk::<4>() {
+        let before = tail.len();
+        let mut last_before = before;
+        while let Some(prefix) = tail.first_chunk::<4>() {
             let length = if big {
                 u32::from_be_bytes(*prefix)
             } else {
                 u32::from_le_bytes(*prefix)
             };
-            if (4..0xffff_fff0).contains(&length)
-                && let Ok(length) = usize::try_from(length)
-                && length <= tail.len() - 4
-            {
-                // The remaining-slice bound proves both additions fit.
-                let end = start + 4 + length;
-                reader.offset = end;
-                last = Some(RecordSpan {
-                    offset: start,
-                    end,
-                    format: Format::Dwarf32,
-                });
-                continue;
+            let total = u64::from(length) + 4;
+            if !(4..0xffff_fff0).contains(&length) || total > tail.len() as u64 {
+                break;
             }
+            // The remaining-slice bound proves total fits usize and the slice.
+            last_before = tail.len();
+            tail = &tail[total as usize..];
         }
+        if tail.len() != before {
+            last = Some(RecordSpan {
+                offset: bytes.len() - last_before,
+                end: bytes.len() - tail.len(),
+                format: Format::Dwarf32,
+            });
+        }
+        if tail.is_empty() {
+            return Ok(last);
+        }
+        let mut reader = records_in(bytes, big);
+        reader.offset = bytes.len() - tail.len();
         match reader.next() {
             Some(Ok(Entry::Record(record))) => {
                 last = Some(RecordSpan {
@@ -287,6 +289,7 @@ pub fn last_record_span(bytes: &[u8], big: bool) -> Result<Option<RecordSpan>, E
             Some(Err(error)) => return Err(error),
             None => return Ok(last),
         }
+        tail = &bytes[reader.offset..];
     }
 }
 

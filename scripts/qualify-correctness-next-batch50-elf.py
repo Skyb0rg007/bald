@@ -21,7 +21,9 @@ def main():
     for name in ['baseline', 'candidate', 'baseline-manifest', 'candidate-manifest', 'output']:
         parser.add_argument('--' + name, required=True, type=Path)
     parser.add_argument('--cpu', type=int, default=29)
+    parser.add_argument('--pairs', type=int, default=15)
     options = parser.parse_args()
+    assert options.pairs > 0
     repo = Path(__file__).resolve().parents[1]
     output = options.output.resolve()
     output.mkdir(parents=True, exist_ok=True)
@@ -41,7 +43,8 @@ def main():
               'finding_ids': ['F1186','F1187','F1188','F1193','F1194','F1195','F1196','F1204',
                               'F1205','F1206','F1210','F1211','F1222','F1229','F1236'],
               'script_sha256': {name: digest(repo / 'scripts' / name) for name in scripts},
-              'cpu': options.cpu, 'correctness': {}, 'performance': {}, 'status': 'in_progress'}
+              'cpu': options.cpu, 'phase': 'qualification' if options.pairs == 15 else 'screen',
+              'correctness': {}, 'performance': {}, 'status': 'in_progress'}
     def save():
         (output / 'progress.json').write_text(json.dumps(report, indent=2) + '\n')
     def run(label, command, environment=None):
@@ -78,13 +81,13 @@ def main():
             directory = output / label
             command = [sys.executable, 'scripts/' + script, '--baseline', folders['baseline'] / binary,
                        '--candidate', folders['candidate'] / binary, '--out', directory,
-                       '--runs', '15', '--cpu', str(options.cpu)]
+                       '--runs', str(options.pairs), '--cpu', str(options.cpu)]
             result = run(label, command)
             data = json.loads((directory / 'report.json').read_text()) if (directory / 'report.json').exists() else {}
             summary = data.get('summary', {})
             expected = {arm: manifests[arm]['binaries'][binary]['sha256'] for arm in folders}
-            good = (result.returncode == 0 and len(summary) == cells and data.get('pairs') == 15
-                    and data.get('sha256') == expected and len(data.get('rows', [])) == cells * 30
+            good = (result.returncode == 0 and len(summary) == cells and data.get('pairs') == options.pairs
+                    and data.get('sha256') == expected and len(data.get('rows', [])) == cells * options.pairs * 2
                     and all(row['change_percent'] < 1 for row in summary.values()))
             report['performance'][label] = {'command': list(map(str, command)), 'pass': good,
                 'cells': len(summary), 'report_sha256': digest(directory / 'report.json') if data else None,
@@ -95,9 +98,10 @@ def main():
     good &= all(row['pass'] for row in report['performance'].values())
     report['status'] = 'passed' if good else 'failed'
     report['performance_cells'] = sum(row['cells'] for row in report['performance'].values())
-    report['pairs_per_cell'] = 15
+    report['pairs_per_cell'] = options.pairs
     save()
-    (output / 'qualification.json').write_text(json.dumps(report, indent=2) + '\n')
+    filename = 'qualification.json' if options.pairs == 15 else 'screen.json'
+    (output / filename).write_text(json.dumps(report, indent=2) + '\n')
     return 0 if good else 1
 
 

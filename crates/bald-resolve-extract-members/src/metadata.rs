@@ -66,38 +66,10 @@ pub fn shadowed_definitions<'link, T: ExtractionInput<'link>>(
     })
 }
 
-/// Prove an activation replay irrelevant before building its demand state.
-/// Default-version aliases retain the conservative path because one symbol
-/// can resolve to more than its literal table entry.
-pub fn conditional_definitions<'link, T: ExtractionInput<'link>>(
-    files: &[T],
-    selected: &[usize],
-    resolved: &super::ResolvedMembers<'_, 'link, '_>,
+/// Ambiguous compact providers retain the conservative replay path.
+pub fn conditional_definitions(
+    selected: &[bool],
     shadows: &bald_resolve_extract_shadows::DsoShadows,
 ) -> bool {
-    selected.iter().any(|&member| {
-        let ExtractionView::Summary {
-            syms,
-            meta,
-            lazy: true,
-            ..
-        } = files[member].extraction_view()
-        else {
-            return false;
-        };
-        syms.iter()
-            .zip(meta)
-            .zip(resolved.member(member))
-            .any(|((symbol, metadata), entry)| {
-                if !matches!(
-                    symbol,
-                    LazySym::Def(_) | LazySym::StrongDef(_) | LazySym::Common(_)
-                ) {
-                    return false;
-                }
-                metadata.flags & GsymMeta::DEFAULT_VERSION != 0
-                    || entry
-                        .is_some_and(|entry| shadows.conditional_before_member(entry.key(), member))
-            })
-    })
+    shadows.selected_conditional_provider(selected)
 }

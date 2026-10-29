@@ -3,12 +3,12 @@
 //! lookups, and the definitions that follow an archive's provider.
 
 pub mod activation;
-pub mod commons;
 pub mod shadows;
 
+use bald_resolve_extract_shadows::common_names::Names;
 use bald_resolve_lazy_providers::MemberIndex;
 use rayon::prelude::*;
-use rustc_hash::{FxHashMap, FxHashSet};
+use rustc_hash::FxHashMap;
 
 use bald_dynamic::{DsoRef, DsoRefKind};
 use bald_elf_abi::Sym;
@@ -99,7 +99,7 @@ pub fn collect_eager_seeds<'link, 'table, T, R>(
     rename: &R,
     has_wrap: bool,
     want_why: bool,
-    (demand, commons): (Option<&DemandScan>, &FxHashSet<usize>),
+    (demand, commons): (Option<&DemandScan>, &Names),
 ) -> Vec<FileSeed<'link, 'table>>
 where
     T: ExtractionInput<'link>,
@@ -729,12 +729,12 @@ fn collect_dso_definitions<'link, 'table>(
     file_index: usize,
     lazy: &'table LazyTable,
     lld: bool,
-    commons: &FxHashSet<usize>,
+    commons: &Names,
     seed: &mut FileSeed<'link, 'table>,
 ) {
     let mut record = |target: EntryRef<'table>, name: &[u8]| {
         if !lld
-            && commons.contains(&target.key())
+            && commons.contains(target.key())
             && dso
                 .defs
                 .get(name)

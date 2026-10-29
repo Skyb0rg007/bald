@@ -110,16 +110,26 @@ impl<'link, 'table> MemberResolver<'_, 'link, 'table> {
 }
 
 impl<'table> ResolvedMembers<'_, '_, 'table> {
+    #[inline(always)]
     pub fn member(&self, index: usize) -> &[Option<EntryRef<'table>>] {
         match &self.on_demand {
             None => &self.entries[self.starts[index]..self.starts[index + 1]],
-            Some(on_demand) => on_demand.cells[index].get_or_init(|| {
-                let syms = on_demand.syms[index];
-                let mut slots = vec![None; syms.len()].into_boxed_slice();
-                on_demand.resolver.resolve(index, syms, &mut slots);
-                slots
-            }),
+            Some(on_demand) => match on_demand.cells[index].get() {
+                Some(entries) => entries,
+                None => on_demand.initialize(index),
+            },
         }
+    }
+}
+impl<'table> OnDemand<'_, '_, 'table> {
+    #[inline(never)]
+    fn initialize(&self, index: usize) -> &[Option<EntryRef<'table>>] {
+        self.cells[index].get_or_init(|| {
+            let syms = self.syms[index];
+            let mut slots = vec![None; syms.len()].into_boxed_slice();
+            self.resolver.resolve(index, syms, &mut slots);
+            slots
+        })
     }
 }
 

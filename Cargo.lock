@@ -13309,13 +13309,17 @@ dependencies = [
 name = "bald-resolve-extract-shadows"
 version = "1.0.0"
 dependencies = [
+ "bald-dynamic",
  "bald-input-name",
  "bald-input-origin",
+ "bald-input-storage",
  "bald-input-types",
  "bald-resolve-extract-queue",
  "bald-resolve-extract-types",
+ "bald-resolve-lazy-providers",
  "bald-resolve-lazy-table",
  "bald-resolve-scan-order",
+ "bald-resolve-types",
  "rustc-hash",
 ]
 

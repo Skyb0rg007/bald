@@ -5,17 +5,20 @@ use bald_resolve_extract_shadows::DsoShadows;
 use bald_resolve_lazy_table::LazyTable;
 use std::ops::Range;
 /// Gather the shared definitions that follow an archive provider.
-pub fn dso_shadows<'link, R>(
+pub fn dso_shadows<'link, T, R>(
     name_hash_keys: &NameHashKeys,
     lazy: &LazyTable,
+    files: &[T],
     file_seeds: &[FileSeed<'link, '_>],
     (lto_objects, lto_references): (Range<usize>, &[String]),
     rename: &R,
 ) -> DsoShadows
 where
+    T: bald_resolve_extract_types::ExtractionInput<'link>,
     R: Fn(&[u8]) -> Option<&'link [u8]>,
 {
     let mut shadows = DsoShadows::default();
+    let mut aliases: Vec<Option<bool>> = Vec::new();
     for (file_index, file) in file_seeds.iter().enumerate() {
         for entry in &file.shadows {
             shadows.first.entry(entry.key()).or_insert(file_index);
@@ -24,11 +27,20 @@ where
             }
         }
         for entry in &file.codegen_shadows {
-            shadows
-                .needed
-                .entry(entry.key())
-                .or_default()
-                .push(file_index);
+            let unaliased = if entry.dup() || entry.multi() {
+                false
+            } else {
+                if aliases.is_empty() {
+                    aliases.resize(files.len(), None);
+                }
+                let member = entry.as_match(lazy).member.index();
+                !*aliases[member].get_or_insert_with(|| {
+                    !files[member].extraction_queries_complete() || matches!(files[member].extraction_view(),
+                        bald_resolve_extract_types::ExtractionView::Summary { meta, .. }
+                        if meta.iter().any(|meta| meta.flags & bald_input_types::GsymMeta::DEFAULT_VERSION != 0))
+                })
+            };
+            shadows.conditional(lazy, *entry, file_index, unaliased);
         }
         if !lto_objects.is_empty() {
             shadows

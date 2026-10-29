@@ -2,7 +2,15 @@
 use bald_resolve_extract_queue::QueueEntry;
 use bald_resolve_scan_order::ScanOrder;
 use rustc_hash::{FxHashMap, FxHashSet};
+pub mod common_names;
 pub mod commons;
+use bald_resolve_lazy_providers::MemberIndex;
+use bald_resolve_lazy_table::{EntryRef, LazyTable};
+#[derive(Clone)]
+pub struct ConditionalProvider {
+    libraries: Vec<usize>,
+    unique_member: Option<MemberIndex>,
+}
 use std::ops::Range;
 /// Where a shared library or an object defines a name after an archive that
 /// provides it. GNU ld scans an archive only at its position, and lld lets
@@ -32,7 +40,7 @@ pub struct DsoShadows {
     /// The same entries, valued by each such library in input order: a
     /// reference read before one binds to the first, and so needs it, where
     /// GNU ld's scan reaches it before the member the reference picked.
-    pub needed: FxHashMap<usize, Vec<usize>>,
+    pub needed: FxHashMap<usize, ConditionalProvider>,
 }
 
 impl DsoShadows {
@@ -61,12 +69,40 @@ impl DsoShadows {
     pub fn is_active(&self, input: usize) -> bool {
         self.active_inputs.contains(&input)
     }
-    /// Every activated provider that can remove a member must precede it,
-    /// including a provider whose group ends before the member.
-    pub fn conditional_before_member(&self, key: usize, member: usize) -> bool {
+    /// Preserve replay for compacted duplicate or version-alias providers.
+    pub fn conditional(
+        &mut self,
+        lazy: &LazyTable,
+        entry: EntryRef<'_>,
+        library: usize,
+        unaliased: bool,
+    ) {
+        let unique = unaliased && !entry.dup() && !entry.multi();
+        let provider = self
+            .needed
+            .entry(entry.key())
+            .or_insert_with(|| ConditionalProvider {
+                libraries: Vec::new(),
+                unique_member: unique.then(|| entry.as_match(lazy).member),
+            });
+        if !unique {
+            provider.unique_member = None;
+        }
+        provider.libraries.push(library);
+    }
+    pub fn selected_conditional_provider(&self, selected: &[bool]) -> bool {
         self.needed
-            .get(&key)
-            .is_some_and(|providers| providers.iter().any(|&library| library < member))
+            .values()
+            .any(|provider| match provider.unique_member {
+                None => true,
+                Some(member) => {
+                    selected[member.index()]
+                        && provider
+                            .libraries
+                            .iter()
+                            .any(|&library| library < member.index())
+                }
+            })
     }
     pub fn shared_before_member(&self, key: usize, member: usize) -> bool {
         self.first
@@ -121,6 +157,7 @@ impl DsoShadows {
         hidden
             || self.needed.get(&key).is_some_and(|libraries| {
                 libraries
+                    .libraries
                     .iter()
                     .find(|&&library| conditional_first(order, library, entry, file))
                     .is_some_and(|&library| read_first(order, library, entry, file))
@@ -151,7 +188,7 @@ impl DsoShadows {
         self.needed
             .get(&entry.entry.key())
             .into_iter()
-            .flatten()
+            .flat_map(|provider| &provider.libraries)
             .copied()
             .filter(|&definer| definer > file && read_first(order, definer, entry, file))
             .collect()
@@ -173,6 +210,7 @@ impl DsoShadows {
             && !entry.upgrade_common
             && (self.needed.get(&entry.entry.key())).is_some_and(|libraries| {
                 (libraries
+                    .libraries
                     .iter()
                     .find(|&&library| conditional_first(order, library, entry, file)))
                 .is_some_and(|&library| read_first(order, library, entry, file))

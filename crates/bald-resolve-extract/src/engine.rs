@@ -158,7 +158,8 @@ pub(super) fn select_live_inputs<'link, T: ExtractionInput<'link>>(
         lazy.keep_commons();
     }
     let mut scan = DemandScan::for_candidates(name_hash_keys, files, &lazy);
-    let common_names = bald_resolve_extract_seeds::commons::potential(name_hash_keys, files, &lazy);
+    let common_names =
+        bald_resolve_extract_shadows::common_names::potential(name_hash_keys, files, &lazy);
     let mut file_seeds = collect_eager_seeds(
         name_hash_keys,
         files,
@@ -201,6 +202,7 @@ pub(super) fn select_live_inputs<'link, T: ExtractionInput<'link>>(
     let mut shadows = dso_shadows(
         name_hash_keys,
         &lazy,
+        files,
         &file_seeds,
         (lto.start..lto.start + lto.count, lto.references),
         &rename,
@@ -388,12 +390,7 @@ pub(super) fn select_live_inputs<'link, T: ExtractionInput<'link>>(
     // Rebind its complete definition set and replay only when activation grows.
     if !ld_lld
         && bald_resolve_extract_seeds::activation::pending(&file_seeds, &active)
-        && bald_resolve_extract_members::metadata::conditional_definitions(
-            files,
-            &selected.order,
-            &resolved,
-            &shadows,
-        )
+        && bald_resolve_extract_members::metadata::conditional_definitions(&selected.live, &shadows)
     {
         let mut active = active;
         let mut activated = shadows.clone();

@@ -140,7 +140,12 @@ impl Commons {
                 .get(&key)
                 .is_some_and(|providers| providers.iter().any(eligible))
     }
+    #[inline(always)]
     pub fn before(&self, order: &ScanOrder, key: usize, visit: Visit) -> bool {
+        !self.definitions.is_empty() && self.before_populated(order, key, visit)
+    }
+    #[inline(never)]
+    fn before_populated(&self, order: &ScanOrder, key: usize, visit: Visit) -> bool {
         let eligible = |provider: &Provider| {
             !provider.conditional
                 && !self.local.contains(&key)

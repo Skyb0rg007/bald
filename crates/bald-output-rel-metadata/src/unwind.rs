@@ -143,68 +143,38 @@ pub fn bytes<'a>(
 
 /// Alignment between concatenated inputs must remain inside a valid record;
 /// otherwise four zero padding bytes terminate the partial table early.
-pub fn bridge(
-    files: &[FileRef<'_>],
-    bin: &bald_layout_bin_types::Bin<'_>,
-    offsets: &[u64],
-    deletions: &Deletions,
-    output: &mut [u8],
-    lld: bool,
-) -> Result<()> {
-    if lld && deletions.is_empty() {
-        return Ok(());
-    }
-    let mut spans = Vec::new();
-    for (file, object) in files.iter().enumerate() {
-        for (section, header) in object.sections.iter().enumerate() {
-            let Some(out) = bin.placements[file][section].out_sec.output_section() else {
-                continue;
-            };
-            let name = object.section_name(header);
-            if name != b".eh_frame" && !name.starts_with(b".eh_frame.") {
-                continue;
-            }
-            let id = InputSectionId::from_usize_unchecked(file, section);
-            let (input_size, align) = object.section_geometry(section);
-            let size = input_size - deletions.total(id);
-            if size != 0 {
-                spans.push((
-                    out.index(),
-                    bin.placements[file][section].offset,
-                    size,
-                    align,
-                    file,
-                    section,
-                ));
-            }
-        }
-    }
-    spans.sort_by_key(|span| (span.0, span.1));
+pub struct BridgeSpan<'a> {
+    pub section: usize,
+    pub start: u64,
+    pub size: u64,
+    pub align: u64,
+    pub big: bool,
+    pub data: Cow<'a, [u8]>,
+}
+
+/// Use contributions already decoded by the copy pass, including relaxed bytes.
+pub fn bridge(mut spans: Vec<BridgeSpan<'_>>, offsets: &[u64], output: &mut [u8]) -> Result<()> {
+    spans.sort_by_key(|span| (span.section, span.start));
     for pair in spans.windows(2) {
-        let &(section, start, size, _, file, input) = &pair[0];
-        let &(next_section, next, _, align, _, _) = &pair[1];
-        if section != next_section
+        let span = &pair[0];
+        let next_span = &pair[1];
+        let (section, start, size) = (span.section, span.start, span.size);
+        let next = next_span.start;
+        if section != next_span.section
             || next
-                != bald_arithmetic::checked_align_up_pow2(start + size, align)
+                != bald_arithmetic::checked_align_up_pow2(start + size, next_span.align)
                     .context("unwind input alignment overflow")?
         {
             continue;
         }
-        let object = files[file];
-        let id = InputSectionId::from_usize_unchecked(file, input);
-        let data = if deletions.is_empty() {
-            Cow::Borrowed(object.section_bytes(input)?)
-        } else {
-            bytes(object, input, id, deletions)?
-        };
-        let Some(record) = last_record_span(&data, object.big_endian)? else {
+        let Some(record) = last_record_span(&span.data, span.big)? else {
             continue;
         };
         let (last, end, format, big) = (
             record.offset as u64,
             record.end as u64,
             record.format,
-            object.big_endian,
+            span.big,
         );
         if start + end == next {
             continue;
