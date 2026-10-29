@@ -435,8 +435,7 @@ pub fn assign_addresses<'link>(
         bulk_copy_records(&mut global_records, resolution, &resolve_context, copies);
     }
     drop(resolve_context);
-    // Preserve the evaluator's section even when the value lies outside it.
-    // Only scripts exporting relative assignments allocate this side table.
+    // Preserve evaluated owners outside their sections; allocate only when needed.
     if layout.synthetic.dyn_info.is_some() && !symbols.script_sym_sections.is_empty() {
         use bald_script_env::SectionRef;
         use bald_script_expr::eval::SymbolSection;
@@ -478,23 +477,25 @@ pub fn assign_addresses<'link>(
         }
     }
 
-    // A virtual empty BSS cursor still moves with the image in .dynsym.
-    if layout.synthetic.dyn_info.is_some()
-        && let Some(owner) = prep.empty_end_owner
-    {
-        for name in [b"_end".as_slice(), b"end".as_slice()] {
+    // Empty default descriptions still move with the image in .dynsym.
+    if layout.synthetic.dyn_info.is_some() && prep.empty_bound_owners.iter().any(Option::is_some) {
+        for name in [
+            b"_end".as_slice(),
+            b"end",
+            b"_edata",
+            b"edata",
+            b"__bss_start",
+        ] {
             if !symbols.script_syms.contains_key(name)
                 && let Some(global) = resolution.lookup_idx(name)
                 && matches!(
                     resolution.globals[global.index()].def,
                     Definition::LinkerDefined
                 )
-                && prep
-                    .empty_end_section(
-                        name,
-                        resolution.globals[global.index()].value.resolved_value(),
-                    )
-                    .is_some()
+                && let Some(owner) = prep.empty_bound_owner(
+                    name,
+                    resolution.globals[global.index()].value.resolved_value(),
+                )
             {
                 resolution
                     .script_sections
@@ -504,8 +505,7 @@ pub fn assign_addresses<'link>(
         }
     }
 
-    // Preserve exact synthetic owners chosen while assigning their values.
-    // Assignment/common/early-LLD provenance above remains authoritative.
+    // Synthetic owners follow authoritative assignment/common/early-LLD provenance.
     if options.no_cross_refs {
         let mut owners = resolution.cross_ref_sections.take().unwrap_or_default();
         for (index, global) in resolution.globals.iter().enumerate() {

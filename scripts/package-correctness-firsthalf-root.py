@@ -15,6 +15,7 @@ p.add_argument('--raw', type=Path, required=True)
 p.add_argument('--evidence', type=Path, required=True)
 p.add_argument('--output', type=Path, required=True)
 p.add_argument('--integration-status', required=True)
+p.add_argument('--allow-partial', action='store_true')
 a = p.parse_args()
 assert not a.output.exists(), 'preserve previous evidence'
 a.output.mkdir(parents=True)
@@ -33,7 +34,8 @@ for name in ['scripts/bench-correctness-firsthalf-root.py', 'scripts/test-correc
     hashes[name] = hashlib.sha256(data).hexdigest()
 (a.output / 'harnesses.json').write_text(json.dumps(hashes, indent=2) + '\n')
 report = json.loads((a.raw / 'report.json').read_text())
-assert len(report['rows']) == 36 and all(len(r['instructions']['candidate']) == 3 for r in report['rows'])
+assert (a.allow_partial or len(report['rows']) == 36)
+assert all(len(r['instructions']['candidate']) == 3 for r in report['rows'])
 assert report['harness_sha256'] == hashes['scripts/bench-correctness-firsthalf-root.py']
 shutil.copy2(a.raw / 'report.json', a.output / 'performance.json')
 logs = list(Path('/tmp').glob('bald-firsthalf-root-' + a.phase + '-*'))
@@ -61,7 +63,8 @@ if size > 8 * 1024 * 1024:
 else:
     raw_reference = archive.name
 summary = {'source_commit': source, 'integration_status': a.integration_status,
-           'component_status': 'passed' if all(r['pass'] for r in report['rows']) else 'failed',
+           'component_status': ('interrupted' if len(report['rows']) != 36 else
+                                'passed' if all(r['pass'] for r in report['rows']) else 'failed'),
            'counter': report['counter'], 'cells': len(report['rows']),
            'maximum_instruction_ratio': max(r['instruction_ratio'] for r in report['rows']),
            'raw': raw_reference, 'raw_archive_sha256': archive_sha,

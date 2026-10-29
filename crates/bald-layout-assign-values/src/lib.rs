@@ -348,7 +348,6 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
     pub fn section_of_value(&self, value: u64) -> Option<u32> {
         bald_layout_symbol_range::section_of_value(&self.by_addr, value)
     }
-    /// Evaluated script owner, then numeric/default-cursor fallback.
     fn script_symbol_shndx(&self, name: &[u8], value: u64) -> (u16, u32) {
         let by_value = || {
             self.section_of_value(bald_layout_symbol_range::lookup_address(
@@ -360,7 +359,7 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
             ))
             .or_else(|| {
                 self.prep
-                    .empty_end_section(name, value)
+                    .empty_bound_section(name, value)
                     .filter(|_| !self.symbols.script_syms.contains_key(name))
             })
             .map_or((SHN_ABS, 0), symbol_section)
@@ -386,7 +385,6 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
             None => by_value(),
         }
     }
-    /// Prefetch a global's symbol or section placement.
     #[inline(always)]
     pub fn prefetch(&self, global: &Global<'link>, stage: PrefetchStage) {
         let Definition::Section(reference) = global.def else {
@@ -812,6 +810,8 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
                         .by_name
                         .get(b".bss".as_slice())
                         .and_then(|section| self.prep.sec_shndx.get(section.index()).copied())
+                        .filter(|&index| index != 0)
+                        .or_else(|| self.prep.empty_bound_section(global.name, value))
                         .map_or((SHN_ABS, 0), symbol_section)
                 } else if toc && !self.symbols.script_syms.contains_key(global.name) {
                     self.layout

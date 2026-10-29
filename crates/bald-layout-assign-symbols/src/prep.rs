@@ -45,8 +45,8 @@ pub struct GlobalPrep {
     pub lld: bool,
     /// GNU default/INSERT end alignment, independent of array fallback.
     pub gnu_end: bool,
-    /// The preceding emitted section owns a virtual empty-BSS end cursor.
-    pub empty_end_owner: Option<OutputSectionId>,
+    /// Emitted owners of virtual empty image/file/BSS cursors.
+    pub empty_bound_owners: [Option<OutputSectionId>; 3],
     /// One plus the index of a file with such a local TLS symbol.
     refused_local_tls: std::sync::atomic::AtomicUsize,
     /// st_other bits beyond visibility that travel from a definition to its
@@ -62,18 +62,27 @@ pub struct GlobalPrep {
 }
 
 impl GlobalPrep {
-    /// Keep virtual BSS cursors relative in PIEs without overriding script assignments.
-    pub fn empty_end_section(&self, name: &[u8], value: u64) -> Option<u32> {
-        self.empty_end_owner
-            .filter(|_| {
-                matches!(name, b"_end" | b"end")
-                    && value
-                        == bald_layout_symbol_range::end_value(
-                            self.image_end,
-                            self.arch.word_size(),
-                            self.gnu_end,
-                        )
-            })
+    /// Default empty descriptions retain the preceding emitted section's identity.
+    pub fn empty_bound_owner(&self, name: &[u8], value: u64) -> Option<OutputSectionId> {
+        let index = match name {
+            b"_end" | b"end"
+                if value
+                    == bald_layout_symbol_range::end_value(
+                        self.image_end,
+                        self.arch.word_size(),
+                        self.gnu_end,
+                    ) =>
+            {
+                0
+            }
+            b"_edata" | b"edata" if value == self.file_backed_end => 1,
+            b"__bss_start" if value == self.bss_start => 2,
+            _ => return None,
+        };
+        self.empty_bound_owners[index]
+    }
+    pub fn empty_bound_section(&self, name: &[u8], value: u64) -> Option<u32> {
+        self.empty_bound_owner(name, value)
             .and_then(|id| self.sec_shndx.get(id.index()).copied())
             .filter(|&index| index != 0)
     }
@@ -274,16 +283,15 @@ pub fn prepare_globals(request: GlobalPrepRequest<'_, '_>) -> GlobalPrep {
     }
     // The default end assignment follows even an empty BSS description.
     // Explicit statements after BSS keep their own cursor, including low VMAs.
-    let end_at_bss = bss.is_some_and(|bss| {
-        bss.size == 0
-            && image.last().is_none_or(|section| {
-                if let Some((position, after)) = inserted_at(section) {
-                    position < bss_statement || position == bss_statement && !after
-                } else {
-                    ordinary(section) && section.rank < bss.rank
-                }
-            })
-    });
+    let before_bss = |section: &&&OutputSection| {
+        if let Some((position, after)) = inserted_at(section) {
+            position < bss_statement || position == bss_statement && !after
+        } else {
+            ordinary(section) && bss.is_some_and(|bss| section.rank < bss.rank)
+        }
+    };
+    let empty_bss = bss.is_some_and(|bss| bss.size == 0);
+    let end_at_bss = empty_bss && image.last().is_none_or(|section| before_bss(&section));
     if end_at_bss {
         image_end = bss_start;
     }
@@ -296,15 +304,15 @@ pub fn prepare_globals(request: GlobalPrepRequest<'_, '_>) -> GlobalPrep {
         .take_while(|s| is_exec(s))
         .last()
         .map_or(base, end_of);
+    let owner = |section: Option<&&OutputSection>| {
+        section.and_then(|section| {
+            outsecs
+                .iter()
+                .position(|candidate| std::ptr::eq(*section, candidate))
+                .map(OutputSectionId::from_usize_unchecked)
+        })
+    };
     let crossref_bounds = if crossrefs {
-        let owner = |section: Option<&&OutputSection>| {
-            section.and_then(|section| {
-                outsecs
-                    .iter()
-                    .position(|candidate| std::ptr::eq(*section, candidate))
-                    .map(OutputSectionId::from_usize_unchecked)
-            })
-        };
         let file_owner = if empty_data {
             by_name
                 .get(b".data1".as_slice())
@@ -446,6 +454,18 @@ pub fn prepare_globals(request: GlobalPrepRequest<'_, '_>) -> GlobalPrep {
     } else {
         Vec::new()
     };
+    let virtual_owner = |enabled: bool, value: u64, section: Option<&&OutputSection>| {
+        enabled
+            .then(|| {
+                // Numeric ownership wins whenever an emitted section contains the cursor.
+                (!image
+                    .iter()
+                    .any(|s| s.addr <= value && value <= s.addr + s.size))
+                .then(|| owner(section))
+                .flatten()
+            })
+            .flatten()
+    };
     let common_shndx = if emit_symtab {
         common_sec
             .map(|section| bald_layout_placement::symbol_section(sec_shndx[section.index()]))
@@ -470,19 +490,17 @@ pub fn prepare_globals(request: GlobalPrepRequest<'_, '_>) -> GlobalPrep {
             .filter(|_| emit_symtab)
             .map(|s| bald_layout_placement::symbol_section(sec_shndx[s.index()]))
             .unwrap_or((SHN_ABS, 0)),
-        empty_end_owner: (end_at_bss
-            && script.is_none_or(|script| script.default_precedes || script.insert().is_some()))
-        .then(|| {
-            order.iter().rev().find_map(|id| {
-                let section = &outsecs[*id];
-                (section.flags & SHF_ALLOC != 0
-                    && section.size != 0
-                    && !(section.flags & SHF_TLS != 0 && section.is_nobits())
-                    && sec_shndx.get(id.index()).is_some_and(|&index| index != 0))
-                .then_some(*id)
-            })
-        })
-        .flatten(),
+        empty_bound_owners: if script
+            .is_none_or(|script| script.default_precedes || script.insert().is_some())
+        {
+            [
+                virtual_owner(end_at_bss, image_end, image.last()),
+                virtual_owner(empty_data, file_backed_end, file),
+                virtual_owner(empty_bss, bss_start, image.iter().rfind(before_bss)),
+            ]
+        } else {
+            [None; 3]
+        },
         sec_shndx,
         tls_vaddr,
         refuse_tls: lld && tls.is_none() && emit_symtab,

@@ -17,7 +17,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--evidence', type=Path, required=True)
     parser.add_argument('--output', type=Path, required=True)
-    parser.add_argument('--candidate-manifest', default='candidate6-artifacts.json')
+    parser.add_argument('--candidate-manifest', default='candidate7-artifacts.json')
     parser.add_argument('--baseline-manifest', default='new-baseline-artifacts.json')
     for domain in ['root', 'layout', 'archives', 'formats']:
         parser.add_argument('--' + domain, type=Path, required=True)

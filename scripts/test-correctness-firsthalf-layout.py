@@ -47,6 +47,8 @@ class Layout(Audit):
                     self.assertEqual(edata, symbols['edata'][0])
                     self.assertEqual(end, symbols['end'][0])
                     self.assertGreaterEqual(end, bss, (body, flavor, reference, symbols))
+                    for bound in ['_edata', '_end', '__bss_start']:
+                        self.assertNotEqual(symbols[bound][4], 0xfff1, (body, flavor, reference, bound))
                     initialized = [h[3] + h[5] for h in image.headers
                                    if h[2] & 3 == 3 and h[1] != 8 and h[5]]
                     if initialized:
@@ -79,24 +81,33 @@ class Layout(Audit):
                     self.assertIn('null-link:', self.routes[-1]['stderr'])
 
     def test_F1314_empty_aligned_bss_exported_end_is_relative(self):
-        shared = self.obj('shared-end', '.text\n.globl shared_end\nshared_end:mov _end@GOTPCREL(%rip),%rax;ret\n')
-        library = self.root / 'libend.so'
-        self.checked(['ld', '-shared', '-soname', 'libend.so', shared, '-o', library])
-        obj = self.obj('pie-end', '.text\n.globl _start\n_start:call shared_end@PLT\n'
-                       'lea _end(%rip),%rdx;cmp %rdx,%rax;mov $3,%edi;mov $42,%ecx;cmove %ecx,%edi;'
-                       'mov $60,%eax;syscall\n.data\n.quad 17\n.bss\n.p2align 12\n')
-        flags = ['-pie', '--export-dynamic', '--dynamic-linker', '/lib64/ld-linux-x86-64.so.2',
-                 '-rpath', str(self.root)]
-        for flavor in ['bald', 'ld.lld']:
-            for reference in [True, False]:
-                result, output = self.link(flavor, [obj, library], flags, reference=reference)
-                self.assertEqual(result.returncode, 0, result.stderr)
-                image = Elf(output)
-                self.assertNotEqual(image.symbols()['_end'][4], 0xfff1)
-                self.assertEqual(self.tool([output]).returncode, 42, (flavor, reference))
-            self.compare(flavor, [obj, library], flags)
-            self.compare(flavor, [obj, library], flags)
-            self.assertIn('null-link:', self.routes[-1]['stderr'])
+        for bound in ['_edata', 'edata', '__bss_start', '_end', 'end']:
+            shared = self.obj('shared-end', ('.text\n.globl shared_end\nshared_end:mov _end@GOTPCREL(%rip),%rax;ret\n').replace('_end@', bound + '@'))
+            library = self.root / 'libend.so'
+            self.checked(['ld', '-shared', '-soname', 'libend.so', shared, '-o', library])
+            for data in ['', '.data\n.quad 17\n']:
+                obj = self.obj('pie-end', ('.text\n.globl _start\n_start:call shared_end@PLT\n'
+                               'lea _end(%rip),%rdx;cmp %rdx,%rax;mov $3,%edi;mov $42,%ecx;cmove %ecx,%edi;'
+                               'mov $60,%eax;syscall\n').replace('lea _end', 'lea ' + bound)
+                               + data + '.bss\n.p2align 12\n.section .comment,"MS",@progbits,1\n.asciz "bound-override-control"\n')
+                flags = ['-pie', '--export-dynamic', '--dynamic-linker', '/lib64/ld-linux-x86-64.so.2',
+                         '-rpath', str(self.root)]
+                for flavor in ['bald', 'ld.lld']:
+                    for reference in [True, False]:
+                        result, output = self.link(flavor, [obj, library], flags, reference=reference)
+                        self.assertEqual(result.returncode, 0, result.stderr)
+                        image = Elf(output)
+                        self.assertNotEqual(image.symbols()[bound][4], 0xfff1, (bound, flavor, reference, data))
+                        self.assertEqual(self.tool([output]).returncode, 42, (bound, flavor, reference, data))
+                    self.compare(flavor, [obj, library], flags)
+                    self.compare(flavor, [obj, library], flags)
+                    self.assertIn('null-link:', self.routes[-1]['stderr'])
+                script = self.root / 'absolute.ld'
+                script.write_text('SECTIONS { ' + bound + ' = ABSOLUTE(0x777); } INSERT AFTER .comment;')
+                for flavor in ['bald', 'ld.lld']:
+                    for reference in [True, False]:
+                        _, image = self.linked(flavor, obj, [*flags, '-T', script, library], reference)
+                        self.assertEqual((image.symbols()[bound][0], image.symbols()[bound][4]), (0x777, 0xfff1), (bound, flavor, reference, data))
 
         # An explicit read-only INSERT can leave GNU's data cursor in an R-only
         # page. Record that oracle caveat; Bald's existing writable gap is safe.
