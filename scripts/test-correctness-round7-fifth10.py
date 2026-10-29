@@ -20,6 +20,11 @@ class Round7(Audit):
         for base in [0x120000000, 0x10000]:
             image = self.linked('bald', [obj], ['-static', '-Ttext=' + hex(base)])
             data = image.section_bytes(image.sections['.text'])
+            if os.environ.get('BALD_GNU_LOONGARCH_LD'):
+                oracle = self.root / 'gnu-la'
+                self.checked([os.environ['BALD_GNU_LOONGARCH_LD'], '-static', '-Ttext=' + hex(base), obj, '-o', oracle])
+                reference = Elf(oracle)
+                self.assertEqual(data, reference.section_bytes(reference.sections['.text']))
             # Every undefined weak branch has zero displacement in GNU mode.
             for word, mask in zip(struct.unpack('<4I', data[:16]), [0x3ffffff, 0x3ffffff, 0x3fffc1f, 0x3fffc00]):
                 self.assertEqual(word & mask, 0)
@@ -70,6 +75,13 @@ class Round7(Audit):
             self.assertEqual(len(targets), count)
             self.assertTrue(any(address < base for address in targets))
             self.assertTrue(any(address > base for address in targets))
+            if os.environ.get('BALD_GNU_PPC_LD'):
+                oracle = self.root / 'gnu-ppc'
+                self.checked([os.environ['BALD_GNU_PPC_LD'], *flags, obj, '-o', oracle])
+                reference = Elf(oracle)
+                refbase = reference.symbols()['_GLOBAL_OFFSET_TABLE_'][0]
+                self.assertEqual(refbase - reference.sections['.got'][3], base - got[3])
+                self.assertEqual(reference.bytes_at(refbase - 4, 4), image.bytes_at(base - 4, 4))
             if not flags and os.environ.get('BALD_QEMU_PPC'):
                 result = self.tool([os.environ['BALD_QEMU_PPC'], self.root / 'out'])
                 self.assertEqual(result.returncode, (count - 1) & 255, result.stderr)
