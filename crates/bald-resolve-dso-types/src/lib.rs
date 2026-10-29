@@ -420,7 +420,7 @@ fn apply(
                         // a stronger NOTYPE definition takes its binding.
                         let kind = match state {
                             State::Regular { kind: previous, .. } if kind == STT_NOTYPE => previous,
-                            _ => kind,
+                            State::Empty | State::Regular { .. } | State::Shared(_) => kind,
                         };
                         state = State::Regular {
                             kind,
