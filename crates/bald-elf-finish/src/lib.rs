@@ -192,8 +192,11 @@ pub fn finish_link_expanded<'link>(
         has_lto: lto.is_some(),
         rpath: rpath_joined.as_deref(),
     })?;
-    let force_undefined =
-        (args.elf.linking.ld_lld && !args.elf.dynamic.wrap.is_empty()).then(|| undefined.clone());
+    let (undefined, force_undefined) = bald_input_script::opening::gc_roots(
+        &args.elf.script.cli_script_order,
+        undefined,
+        args.elf.linking.ld_lld && !args.elf.dynamic.wrap.is_empty(),
+    );
     let undefined = bald_script_wrap::roots::wrap_roots(
         undefined,
         &args.elf.dynamic.wrap,

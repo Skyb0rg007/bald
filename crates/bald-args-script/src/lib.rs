@@ -667,6 +667,7 @@ pub fn apply_implicit_scripts(
     scripts: Vec<bald_input_script::ImplicitScript>,
 ) -> Result<()> {
     let ordered = bald_args_defsym_order::implicit::prepare(elf, &scripts)?;
+    bald_args_implicit_directives::capture_entry(common, elf, &scripts);
     let mut provides = (!elf.linking.ld_lld).then(bald_input_script::provide::Capture::default);
     let mut assigns = Vec::new();
     let mut literal_bindings = None;
@@ -678,6 +679,9 @@ pub fn apply_implicit_scripts(
         }
         bald_args_implicit_directives::apply(common, elf, &mut script, &mut format_selected)?;
         bald_script_wrap::rename_implicit(&mut script, &wrap);
+        if !elf.linking.ld_lld {
+            bald_input_script::opening::record(&mut elf.script.cli_script_order, &script);
+        }
         if let Some(layout) = script.sections.take() {
             if let Some(capture) = &mut provides {
                 capture.layout(
@@ -702,7 +706,9 @@ pub fn apply_implicit_scripts(
         {
             common.set_script_entry(entry.into_bytes());
         }
-        elf.dynamic.undefined.extend(script.externs);
+        if elf.linking.ld_lld {
+            elf.dynamic.undefined.extend(script.externs);
+        }
         if !common.relocatable {
             assigns.extend(script.assignments);
             continue;

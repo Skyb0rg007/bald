@@ -319,6 +319,7 @@ fn prepare_population<'link, P: ArchivePopulation<'link>>(
         order,
         load_at,
         arrivals,
+        script_undefined,
     } = if let Some(retained) = retained {
         why_records = retained.why;
         resolve::Selection {
@@ -326,6 +327,7 @@ fn prepare_population<'link, P: ArchivePopulation<'link>>(
             order: retained.order,
             load_at: retained.load_at,
             arrivals: retained.arrivals,
+            script_undefined: retained.script_undefined,
         }
     } else if let Some(pipeline) = gc_pipeline.as_ref() {
         rayon::join(select, || {
@@ -348,7 +350,7 @@ fn prepare_population<'link, P: ArchivePopulation<'link>>(
             &live,
             &order,
             &load_at,
-            arrivals.as_deref(),
+            (arrivals.as_deref(), script_undefined.as_deref()),
             &why_records,
             timer.prints_stats(),
         );
@@ -549,6 +551,8 @@ fn prepare_population<'link, P: ArchivePopulation<'link>>(
             };
         }
     }
+    let mut undefined = undefined;
+    undefined.extend(script_undefined.into_iter().flatten());
     Ok(PreparedLink {
         lto_undefined: Vec::new(),
         lazy_definitions: Vec::new(),

@@ -1,0 +1,490 @@
+//! Conditional GNU script definitions observe only inputs read before opening.
+use bald_input_name::NameHashKeys;
+use bald_input_types::LazySym;
+use bald_resolve_extract_queue::QueueEntry;
+use bald_resolve_extract_types::expressions::Read;
+use bald_resolve_extract_types::{ExtractionInput, ExtractionView};
+use bald_resolve_lazy_table::{EntryRef, LazyTable};
+use bald_resolve_scan_order::{ScanOrder, Visit};
+use bald_script_name::Name;
+use rustc_hash::{FxHashMap, FxHashSet};
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+enum Key {
+    Table(usize),
+    Missing(usize),
+}
+
+#[derive(Default)]
+struct Facts {
+    reference: Option<usize>,
+    definition: Option<usize>,
+    weak_reference: Option<usize>,
+    member_weak_reference: Option<Visit>,
+    external_reference: Option<usize>,
+    member_reference: Option<Visit>,
+    member_definition: Option<Visit>,
+}
+fn earlier<T: Ord + Copy>(slot: &mut Option<T>, at: T) {
+    *slot = Some(slot.map_or(at, |old| old.min(at)));
+}
+struct Provider {
+    key: Key,
+    position: usize,
+    scan_position: usize,
+    external: Option<Name>,
+    expression: bool,
+    provide: bool,
+    group: bool,
+    order: u64,
+    // A retained cause allocation survives queue compaction without growing QueueEntry.
+    cause: Option<usize>,
+}
+pub struct Seed<'table> {
+    pub entry: QueueEntry<'table>,
+    pub name: Name,
+    pub position: usize,
+    pub command: usize,
+    pub external: bool,
+}
+#[derive(Clone, Copy)]
+pub struct Commands<'a> {
+    pub definitions: &'a [(Vec<u8>, usize, bool)],
+    pub externs: &'a [Read],
+    pub reads: &'a [Read],
+    pub positions: &'a [bald_input_script::opening::Position],
+}
+pub struct State {
+    providers: Vec<Provider>,
+    facts: FxHashMap<Key, Facts>,
+    active: FxHashMap<Key, usize>,
+    names: FxHashMap<Vec<u8>, Key>,
+    suppressed: FxHashSet<usize>,
+    changed: FxHashSet<(u32, u32)>,
+    sources: FxHashMap<usize, (usize, Option<usize>)>,
+    undefined: Vec<Name>,
+    next: usize,
+}
+impl State {
+    pub fn new<'link, 'roots, T: ExtractionInput<'link>, R: Fn(&[u8]) -> Option<&'link [u8]>>(
+        keys: &NameHashKeys,
+        files: &[T],
+        lazy: &LazyTable,
+        rename: &R,
+        Commands {
+            definitions,
+            externs,
+            reads,
+            positions,
+        }: Commands<'_>,
+        roots: impl Iterator<Item = &'roots Name>,
+    ) -> Option<Box<Self>> {
+        if lazy.order().is_lld()
+            || (!definitions
+                .iter()
+                .any(|definition| definition.2 || definition.1 != 0)
+                && externs.is_empty()
+                && reads.is_empty())
+        {
+            return None;
+        }
+        let mut state = Self {
+            providers: Vec::new(),
+            facts: FxHashMap::default(),
+            active: FxHashMap::default(),
+            names: FxHashMap::default(),
+            suppressed: FxHashSet::default(),
+            changed: FxHashSet::default(),
+            sources: FxHashMap::default(),
+            undefined: Vec::new(),
+            next: 0,
+        };
+        for (index, (name, position, provide)) in definitions.iter().enumerate() {
+            if let Some(entry) = lazy.entry_by_name(keys, name) {
+                let descriptor = positions
+                    .binary_search_by_key(&index, |p| p.index)
+                    .ok()
+                    .map(|at| &positions[at]);
+                state.providers.push(Provider {
+                    key: Key::Table(entry.key()),
+                    position: *position,
+                    scan_position: descriptor.map_or(*position, |p| p.start),
+                    external: None,
+                    expression: false,
+                    provide: *provide,
+                    group: descriptor.is_some_and(|p| p.group),
+                    order: descriptor.map_or((*position as u64).saturating_mul(2), |p| p.order),
+                    cause: None,
+                });
+                state.names.insert(name.clone(), Key::Table(entry.key()));
+                state.facts.entry(Key::Table(entry.key())).or_default();
+            }
+        }
+        for (index, (read, expression)) in externs
+            .iter()
+            .map(|read| (read, false))
+            .chain(reads.iter().map(|read| (read, true)))
+            .enumerate()
+        {
+            let descriptor = positions
+                .binary_search_by_key(&(definitions.len() + index), |p| p.index)
+                .ok()
+                .map(|at| &positions[at]);
+            let key = lazy.entry_by_name(keys, read.name.as_bytes()).map_or_else(
+                || Key::Missing(state.names.len()),
+                |entry| Key::Table(entry.key()),
+            );
+            let key = *state
+                .names
+                .entry(read.name.as_bytes().to_vec())
+                .or_insert(key);
+            state.facts.entry(key).or_default();
+            state.providers.push(Provider {
+                key,
+                position: read.position,
+                scan_position: descriptor.map_or(read.scan_position, |p| p.start),
+                external: Some(read.name.clone()),
+                expression,
+                provide: false,
+                group: descriptor.map_or(read.scan_position != read.position, |p| p.group),
+                order: descriptor.map_or((read.position as u64).saturating_mul(2), |p| p.order),
+                cause: None,
+            });
+        }
+        if state.providers.is_empty() {
+            return None;
+        }
+        state.providers.sort_by_key(|p| {
+            (
+                lazy.order()
+                    .boundary(p.position, p.group.then_some(p.scan_position)),
+                p.position,
+                p.order,
+                p.external.is_none(),
+            )
+        });
+        for (name, position, provide) in definitions {
+            if !provide
+                && let Some(entry) = lazy.entry_by_name(keys, name)
+                && let Some(fact) = state.facts.get_mut(&Key::Table(entry.key()))
+            {
+                // An unconditional assignment at this opening precedes any archive.
+                earlier(&mut fact.definition, position.saturating_sub(1));
+            }
+        }
+        for name in roots {
+            if let Some(key) = lazy
+                .entry_by_name(keys, name.as_bytes())
+                .map(|entry| Key::Table(entry.key()))
+                .or_else(|| state.names.get(name.as_bytes()).copied())
+                && let Some(fact) = state.facts.get_mut(&key)
+            {
+                // Command-line roots exist before the first input boundary.
+                earlier(&mut fact.member_reference, Visit::default());
+            }
+        }
+        for (index, file) in files.iter().enumerate() {
+            let mut note = |name: &[u8], reference, weak| {
+                let name = rename(name).unwrap_or(name);
+                if let Some(key) = lazy
+                    .entry_by_name(keys, name)
+                    .map(|entry| Key::Table(entry.key()))
+                    .or_else(|| state.names.get(name).copied())
+                    && let Some(fact) = state.facts.get_mut(&key)
+                {
+                    earlier(
+                        if weak {
+                            &mut fact.weak_reference
+                        } else if reference {
+                            &mut fact.reference
+                        } else {
+                            &mut fact.definition
+                        },
+                        index,
+                    );
+                }
+            };
+            match file.extraction_view() {
+                ExtractionView::Object(object) => {
+                    for symbol in &object.symbols[object.first_global..] {
+                        note(
+                            object.sym_name(symbol),
+                            symbol.is_undef(),
+                            symbol.is_undef() && symbol.binding() == bald_elf_types::STB_WEAK,
+                        );
+                    }
+                }
+                ExtractionView::Summary {
+                    lazy: false, syms, ..
+                } => {
+                    for symbol in syms {
+                        match symbol {
+                            LazySym::StrongUndef(name) => note(name, true, false),
+                            LazySym::WeakUndef(name) => note(name, true, true),
+                            LazySym::Def(name)
+                            | LazySym::StrongDef(name)
+                            | LazySym::Common(name) => note(name, false, false),
+                        }
+                    }
+                }
+                ExtractionView::Dso(dso) => {
+                    for name in dso.defs.keys() {
+                        note(name, false, false);
+                    }
+                    for (name, _) in &dso.strong_undefs {
+                        note(name, true, false);
+                    }
+                    for reference in &dso.refs {
+                        if matches!(reference.kind, bald_dynamic::DsoRefKind::Weak) {
+                            note(reference.name, true, true);
+                        }
+                    }
+                }
+                ExtractionView::Summary { lazy: true, .. } => {}
+            }
+        }
+        Some(Box::new(state))
+    }
+    pub fn extracted(
+        &mut self,
+        visit: Visit,
+        symbols: &[LazySym<'_>],
+        entries: &[Option<EntryRef<'_>>],
+    ) {
+        for (symbol, entry) in symbols.iter().zip(entries) {
+            let (name, reference, weak) = match symbol {
+                LazySym::StrongUndef(name) => (*name, true, false),
+                LazySym::WeakUndef(name) => (*name, true, true),
+                LazySym::Def(name) | LazySym::StrongDef(name) | LazySym::Common(name) => {
+                    (*name, false, false)
+                }
+            };
+            let key = entry
+                .map(|entry| Key::Table(entry.key()))
+                .or_else(|| self.names.get(name).copied());
+            if let Some(fact) = key.and_then(|key| self.facts.get_mut(&key)) {
+                earlier(
+                    if weak {
+                        &mut fact.member_weak_reference
+                    } else if reference {
+                        &mut fact.member_reference
+                    } else {
+                        &mut fact.member_definition
+                    },
+                    visit,
+                );
+            }
+        }
+    }
+
+    pub fn seeds<'table>(
+        &mut self,
+        keys: &NameHashKeys,
+        lazy: &'table LazyTable,
+    ) -> Vec<Seed<'table>> {
+        let mut seeds = Vec::new();
+        for (command, provider) in self.providers.iter_mut().enumerate() {
+            let Some(name) = &provider.external else {
+                continue;
+            };
+            let Some(entry) = lazy.entry_by_name(keys, name.as_bytes()) else {
+                continue;
+            };
+            let position = provider
+                .scan_position
+                .min(lazy.order().inputs().saturating_sub(1));
+            let mut queued = QueueEntry::reference_from(lazy, entry, position);
+            queued.after_provider = provider.position > queued.target();
+            queued.in_group = queued.after_provider
+                && provider.group
+                && lazy.order().read(queued.target()).group_pass().0
+                    == lazy.order().read(position).group_pass().0;
+            queued.blocked = queued.after_provider && !queued.in_group;
+            seeds.push(Seed {
+                entry: queued,
+                name: name.clone(),
+                position,
+                command,
+                external: !provider.expression,
+            });
+        }
+        seeds
+    }
+    fn process(&mut self, order: &ScanOrder, final_pass: bool, visit: Visit) {
+        while let Some(provider) = self.providers.get(self.next) {
+            let at = order.boundary(
+                provider.position,
+                provider.group.then_some(provider.scan_position),
+            );
+            if !final_pass && at > visit {
+                break;
+            }
+            let fact = &self.facts[&provider.key];
+            let strong = fact.reference.is_some_and(|p| p < provider.position)
+                || fact.member_reference.is_some_and(|read| read < at)
+                || fact
+                    .external_reference
+                    .is_some_and(|p| p <= provider.position);
+            let weak = fact.weak_reference.is_some_and(|p| p < provider.position)
+                || fact.member_weak_reference.is_some_and(|read| read < at);
+            let defined = fact.definition.is_some_and(|p| p < provider.position)
+                || fact.member_definition.is_some_and(|read| read < at);
+            if let Some(name) = &provider.external {
+                if if provider.expression {
+                    weak && !strong && !defined
+                } else {
+                    strong || weak || defined
+                } {
+                    if let Some(cause) = provider.cause {
+                        self.suppressed.insert(cause);
+                    }
+                } else {
+                    if provider.group {
+                        self.changed.insert(at.group_pass());
+                    }
+                    earlier(
+                        &mut self
+                            .facts
+                            .get_mut(&provider.key)
+                            .unwrap()
+                            .external_reference,
+                        provider.position,
+                    );
+                }
+                if !provider.expression
+                    && (strong || defined || !weak)
+                    && !self.undefined.contains(name)
+                {
+                    self.undefined.push(name.clone());
+                }
+            } else if !provider.provide || (strong || weak) && !defined {
+                self.active.entry(provider.key).or_insert(provider.position);
+            }
+            self.next += 1;
+        }
+    }
+    pub fn group_allows(&self, visit: Visit) -> bool {
+        let (rank, pass) = visit.group_pass();
+        pass != 0 && self.changed.contains(&(rank, pass - 1))
+    }
+    pub fn advance(&mut self, order: &ScanOrder, visit: Visit) {
+        self.process(order, false, visit);
+    }
+    pub fn note_cause(&mut self, command: usize, cause: usize) {
+        let provider = &mut self.providers[command];
+        provider.cause = Some(cause);
+        self.sources.insert(
+            cause,
+            (
+                provider.position,
+                provider.group.then_some(provider.scan_position),
+            ),
+        );
+    }
+    pub fn source(&self, order: &ScanOrder, cause: &[u8]) -> Option<Visit> {
+        self.sources
+            .get(&(cause.as_ptr() as usize))
+            .map(|&(position, group)| order.boundary(position, group))
+    }
+    pub fn allows(
+        &mut self,
+        order: &ScanOrder,
+        entry: &QueueEntry<'_>,
+        cause: Option<&[u8]>,
+    ) -> bool {
+        if entry.after_provider && !entry.in_group {
+            self.process(order, true, Visit::default());
+        }
+        !cause.is_some_and(|cause| self.suppressed.contains(&(cause.as_ptr() as usize)))
+            && !self
+                .active
+                .get(&Key::Table(entry.entry.key()))
+                .is_some_and(|&position| position <= entry.target() || entry.after_provider)
+    }
+    pub fn finish(&mut self, order: &ScanOrder) -> Option<Vec<Name>> {
+        self.process(order, true, Visit::default());
+        self.providers
+            .iter()
+            .any(|p| p.external.is_some() && !p.expression)
+            .then(|| std::mem::take(&mut self.undefined))
+    }
+}
+
+/// Only expression names that could already be weak need ordered lookup history.
+pub fn weak_reads<'link, T: ExtractionInput<'link>>(files: &[T], reads: &[Read]) -> Vec<Read> {
+    if reads.is_empty() {
+        return Vec::new();
+    }
+    let wanted: FxHashSet<_> = reads.iter().map(|read| read.name.as_bytes()).collect();
+    let mut weak = FxHashSet::default();
+    for file in files {
+        match file.extraction_view() {
+            ExtractionView::Object(object) => {
+                for symbol in &object.symbols[object.first_global..] {
+                    let name = object.sym_name(symbol);
+                    if symbol.is_undef()
+                        && symbol.binding() == bald_elf_types::STB_WEAK
+                        && wanted.contains(name)
+                    {
+                        weak.insert(name);
+                    }
+                }
+            }
+            ExtractionView::Summary { syms, .. } => {
+                for symbol in syms {
+                    if let LazySym::WeakUndef(name) = symbol
+                        && wanted.contains(name)
+                    {
+                        weak.insert(*name);
+                    }
+                }
+            }
+            ExtractionView::Dso(dso) => {
+                for reference in &dso.refs {
+                    if matches!(reference.kind, bald_dynamic::DsoRefKind::Weak)
+                        && wanted.contains(reference.name)
+                    {
+                        weak.insert(reference.name);
+                    }
+                }
+            }
+        }
+    }
+    reads
+        .iter()
+        .filter(|read| weak.contains(read.name.as_bytes()))
+        .cloned()
+        .collect()
+}
+
+/// Borrow ordinary reads; allocate a split only for weak-name history.
+pub struct Reads<'a> {
+    pub ordinary: std::borrow::Cow<'a, [Read]>,
+    pub tracked: Vec<Read>,
+}
+impl<'a> Reads<'a> {
+    pub fn new<'link, T: ExtractionInput<'link>>(
+        files: &[T],
+        reads: &'a [Read],
+        lld: bool,
+    ) -> Self {
+        let tracked = if lld {
+            Vec::new()
+        } else {
+            weak_reads(files, reads)
+        };
+        let ordinary = if tracked.is_empty() {
+            std::borrow::Cow::Borrowed(reads)
+        } else {
+            let wanted: FxHashSet<_> = tracked.iter().collect();
+            std::borrow::Cow::Owned(
+                reads
+                    .iter()
+                    .filter(|read| !wanted.contains(read))
+                    .cloned()
+                    .collect(),
+            )
+        };
+        Self { ordinary, tracked }
+    }
+}

@@ -1,0 +1,24 @@
+[package]
+name = "bald-resolve-script-opening"
+include.workspace = true
+license.workspace = true
+license-file.workspace = true
+description.workspace = true
+version = "1.0.0"
+edition.workspace = true
+
+[dependencies]
+bald-input-script = { path = "../bald-input-script" }
+bald-dynamic = { path = "../bald-dynamic" }
+bald-elf-types = { path = "../bald-elf-types" }
+bald-resolve-extract-queue = { path = "../bald-resolve-extract-queue" }
+bald-input-name = { path = "../bald-input-name" }
+bald-input-types = { path = "../bald-input-types" }
+bald-resolve-extract-types = { path = "../bald-resolve-extract-types" }
+bald-resolve-lazy-table = { path = "../bald-resolve-lazy-table" }
+bald-resolve-scan-order = { path = "../bald-resolve-scan-order" }
+bald-script-name = { path = "../bald-script-name" }
+rustc-hash.workspace = true
+
+[lints]
+workspace = true

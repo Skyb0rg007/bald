@@ -7,6 +7,7 @@ description.workspace = true
 version = "1.0.0"
 edition.workspace = true
 [dependencies]
+bald-script-name = { path = "../bald-script-name" }
 bald-resolve-load-order = { path = "../bald-resolve-load-order" }
 rayon.workspace = true
 bald-input-note = { path = "../bald-input-note" }

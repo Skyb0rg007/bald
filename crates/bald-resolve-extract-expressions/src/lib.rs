@@ -102,6 +102,8 @@ pub fn expand<'link, T: ExtractionInput<'link>>(
     let mut current = Plan {
         lld: plan.lld,
         reads: plan.reads.clone(),
+        externs: plan.externs.clone(),
+        openings: plan.openings.clone(),
         provides: Vec::new(),
     };
     let mut active = vec![false; plan.provides.len()];

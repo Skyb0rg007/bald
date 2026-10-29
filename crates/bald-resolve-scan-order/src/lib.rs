@@ -180,6 +180,25 @@ impl ScanOrder {
         }
     }
 
+    /// A script boundary, including the closing edge of a group and end of input.
+    pub fn boundary(&self, input: usize, group: Option<usize>) -> Visit {
+        if let Some(group) = group.filter(|&group| group < self.inputs()) {
+            Visit {
+                rank: self.rank[group],
+                pass: 0,
+                archive: input as u32,
+            }
+        } else if input < self.inputs() {
+            self.read(input)
+        } else {
+            Visit {
+                rank: u32::MAX,
+                pass: u32::MAX,
+                archive: u32::MAX,
+            }
+        }
+    }
+
     /// When GNU ld's scan, at `from`, next visits `input`'s archive: in
     /// this pass of the group if the archive is at or after the one
     /// scanned, in the next if before it. One it has passed for good only

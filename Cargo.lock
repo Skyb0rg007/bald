@@ -1428,6 +1428,7 @@ dependencies = [
  "bald-relink-reuse",
  "bald-resolve-extract-types",
  "bald-resolve-load-order",
+ "bald-script-name",
 ]
 
 [[package]]
@@ -1695,6 +1696,7 @@ dependencies = [
  "bald-args",
  "bald-args-diagnostics",
  "bald-args-elf",
+ "bald-input-script",
  "bald-resolve-extract-types",
  "bald-script-expr",
  "bald-script-name",
@@ -1733,6 +1735,7 @@ dependencies = [
  "bald-gc-pre",
  "bald-gnu-properties",
  "bald-input-load",
+ "bald-input-script",
  "bald-input-types",
  "bald-join",
  "bald-layout",
@@ -2262,6 +2265,7 @@ dependencies = [
  "bald-input-storage",
  "bald-resolve-types",
  "bald-script-early",
+ "bald-script-linker-made",
  "bald-script-sections",
  "rustc-hash",
 ]
@@ -3904,6 +3908,7 @@ dependencies = [
  "bald-memory-advice",
  "bald-script",
  "bald-script-expr",
+ "bald-script-linker-made",
  "bald-script-name",
  "bald-script-parse",
  "bald-script-sections",
@@ -13368,6 +13373,7 @@ dependencies = [
  "anyhow",
  "bald-input-materialize",
  "bald-input-name",
+ "bald-input-script",
  "bald-input-storage",
  "bald-input-types",
  "bald-performance-policy",
@@ -13387,6 +13393,7 @@ dependencies = [
  "bald-resolve-load-order",
  "bald-resolve-map-walk",
  "bald-resolve-queries",
+ "bald-resolve-script-opening",
  "bald-resolve-types",
  "bald-script-name",
  "rustc-hash",
@@ -13551,6 +13558,7 @@ name = "bald-resolve-extract-types"
 version = "1.0.0"
 dependencies = [
  "bald-dynamic",
+ "bald-input-script",
  "bald-input-types",
  "bald-parallel-write",
  "bald-script-name",
@@ -13695,6 +13703,8 @@ dependencies = [
  "bald-resolve-extract-types",
  "bald-resolve-lazy-table",
  "bald-resolve-scan-order",
+ "bald-resolve-script-opening",
+ "bald-script-name",
  "rustc-hash",
 ]
 
@@ -13752,6 +13762,23 @@ name = "bald-resolve-scan-order"
 version = "1.0.0"
 dependencies = [
  "bald-resolve-extract-types",
+]
+
+[[package]]
+name = "bald-resolve-script-opening"
+version = "1.0.0"
+dependencies = [
+ "bald-dynamic",
+ "bald-elf-types",
+ "bald-input-name",
+ "bald-input-script",
+ "bald-input-types",
+ "bald-resolve-extract-queue",
+ "bald-resolve-extract-types",
+ "bald-resolve-lazy-table",
+ "bald-resolve-scan-order",
+ "bald-script-name",
+ "rustc-hash",
 ]
 
 [[package]]
@@ -16175,9 +16202,9 @@ dependencies = [
 
 [[package]]
 name = "cc"
-version = "1.8.0"
+version = "1.10.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "6651c9ed80effdc7db0ff72512157f901af5e3549e341e24b1dd4887d836d838"
+checksum = "86e055fa6e3e40ad6187ba25b6855eeb635d5271f8e0f0e1e9a5826b8d75bea0"
 dependencies = [
  "find-msvc-tools",
  "shlex",
@@ -16215,9 +16242,9 @@ dependencies = [
 
 [[package]]
 name = "crc32fast"
-version = "1.5.2"
+version = "1.5.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "01a7799fd6b852db0e61728dde9a204c423b44d689dbd432522543614b490e78"
+checksum = "0ba106e844045ddc02c20768ac4b0b7cb45f2cc2ecbd833ac9f5dacb183c2055"
 dependencies = [
  "cfg-if",
 ]
@@ -16275,15 +16302,15 @@ dependencies = [
 
 [[package]]
 name = "either"
-version = "1.18.0"
+version = "1.19.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "252afb9ae5eaa683babdc6a068b3f5726eb19e05070c731f9b2a23a7c3e8ed34"
+checksum = "0e9c71c2167ca323c882b99918929403426e2373ea17242ff5653e0d5e1058be"
 
 [[package]]
 name = "equivalent"
-version = "1.0.2"
+version = "1.0.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "877a4ace8713b0bcf2a4e7eec82529c029f1d0619886d18145fea96c3ffe5c0f"
+checksum = "00d174d5400e5e8fd687ad1049e2f578285fa914201b1af7e8b112a4546bd826"
 
 [[package]]
 name = "errno"
@@ -16303,9 +16330,9 @@ checksum = "da7c62ceae207dd37ea5b845da6a0696c799f85e97da1ab5b7910be3c1c80223"
 
 [[package]]
 name = "find-msvc-tools"
-version = "0.1.14"
+version = "0.1.15"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "aedcfb3409746eddb02b9e19ebda1c3394f759a152e48ee875a0844d1b955484"
+checksum = "1c66915cc5391097de7a2b0b972e8505aa33c0df401fd3a6811dbdb32881ba48"
 
 [[package]]
 name = "foldhash"
@@ -16401,9 +16428,9 @@ checksum = "09edd9e8b54e49e587e4f6295a7d29c3ea94d469cb40ab8ca70b288248a81db2"
 
 [[package]]
 name = "libc"
-version = "0.2.189"
+version = "0.2.191"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "3eaf3ede3fee6db1a4c2ee091bf8a8b4dccdc6d17f656fb07896ee72867612f2"
+checksum = "65cd87c9a6d60536580b316ad985726104730a5151c99845f2490428ef91240a"
 
 [[package]]
 name = "linux-raw-sys"
@@ -16509,9 +16536,9 @@ checksum = "6b1e7f9a428571be2dc5bc0505c13fb6bf936822b894ec87abf8a08a4e51742d"
 
 [[package]]
 name = "rustix"
-version = "1.1.5"
+version = "1.1.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "891efababe418670775f199f0d233d84843c227a0949a883ce15b37c78d6629d"
+checksum = "e5e76742e5294153d4dde1207dbec5bdd81eef6fabdc0d2118babadabfd858aa"
 dependencies = [
  "bitflags",
  "errno",

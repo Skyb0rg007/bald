@@ -127,6 +127,141 @@ class Arguments(unittest.TestCase):
                     else:
                         self.assertNotEqual(self.tool([*driver,output,replacement,'-o',final]).returncode,0)
 
+    def elf_routes(self,flavor):
+        routes=[('reference',['/usr/bin/ld' if flavor=='ld' else ARGS.reference_dir/flavor])]
+        if not ARGS.reference_only:routes.extend((binary,self.driver(flavor,binary)) for binary in ['bald-elf','bald'])
+        return routes
+    def facts(self,output):
+        result=self.good(['nm',output]).stdout.decode();symbols={}
+        for line in result.splitlines():
+            fields=line.split()
+            if len(fields)==3:symbols[fields[2]]=(int(fields[0],16),fields[1])
+            elif len(fields)==2:symbols[fields[1]]=(None,fields[0])
+        xa=symbols.get('xa')
+        return dict(ctor='archive_ctor' in symbols,xa_kind=xa[1] if xa else None,
+                    absolute=xa[0] if xa and xa[1].upper()=='A' else None)
+    def archive_fixture(self):
+        user=self.obj('user','.globl _start\n_start:mov $60,%eax;xor %edi,%edi;syscall\n.data\n.quad xa\n.section .note.GNU-stack,"",@progbits\n')
+        member=self.obj('member','.text\n.globl archive_ctor\narchive_ctor:ret\n.data\n.globl xa\nxa:.quad 0x111\n.section .init_array,"aw"\n.quad archive_ctor\n.section .note.GNU-stack,"",@progbits\n')
+        archive=self.root/'libmember.a';self.good(['ar','rcs',archive,member]);return user,archive
+    def test_f1253_explicit_providers_observe_opening_demand(self):
+        user,archive=self.archive_fixture()
+        scripts=['SECTIONS { . = 0x400000; .text : { *(.text) } . = ALIGN(0x1000); .data : { *(.data) } .init_array : { *(.init_array) } PROVIDE(xa = 0x1234); }',
+                 'SECTIONS { . = 0x400000; .text : { *(.text) } . = ALIGN(0x1000); .data : { *(.data) PROVIDE(xa = 0x1234); } .init_array : { *(.init_array) } }',
+                 'SECTIONS { PROVIDE(xa = 0x1234); } INSERT AFTER .text;']
+        for flavor in ['ld','ld.lld']:
+            for index,text in enumerate(scripts):
+                script=self.root/f'provider-{index}.ld';script.write_text(text)
+                for order in ['before','middle','after']:
+                    inputs=['-T',script,user,archive] if order=='before' else [user,'-T',script,archive] if order=='middle' else [user,archive,'-T',script]
+                    expected=None
+                    for route,driver in self.elf_routes(flavor):
+                        out=self.root/f'{flavor}-{route}-{index}-{order}.elf';self.good([*driver,*inputs,'-o',out]);facts=self.facts(out)
+                        if expected is None:
+                            expected=facts;self.assertEqual(facts['ctor'],flavor=='ld.lld' or order!='middle')
+                        self.assertEqual(facts,expected);self.good([out])
+    def test_f1254_implicit_assignments_are_positional_definitions(self):
+        user,archive=self.archive_fixture()
+        statements=['xa = 0x1234;', 'HIDDEN(xa = 0x1234);','PROVIDE(xa = 0x1234);','PROVIDE_HIDDEN(xa = 0x1234);',
+                    'SECTIONS { PROVIDE(xa = 0x1234); } INSERT AFTER .text;']
+        for flavor in ['ld','ld.lld']:
+            for index,text in enumerate(statements):
+                script=self.root/f'assignment-{index}.ld';script.write_text(text)
+                for order in ['before','middle','after']:
+                    inputs=[script,user,archive] if order=='before' else [user,script,archive] if order=='middle' else [user,archive,script]
+                    expected=None
+                    for route,driver in self.elf_routes(flavor):
+                        out=self.root/f'{flavor}-{route}-{index}-{order}.elf';self.good([*driver,*inputs,'-o',out]);facts=self.facts(out)
+                        if expected is None:expected=facts
+                        self.assertEqual(facts,expected);self.good([out])
+    def test_f1257_implicit_extern_keeps_weakness_and_gc_roots(self):
+        _,archive=self.archive_fixture()
+        for binding in ['.weak xa', '.globl xa']:
+            user=self.obj('weak' if binding.startswith('.weak') else 'strong',binding+'\n.globl _start\n_start:mov $60,%eax;xor %edi,%edi;syscall\n.data\n.quad xa\n.section .note.GNU-stack,"",@progbits\n')
+            script=self.root/'extern.ld';script.write_text('EXTERN(xa)')
+            for flavor in ['ld','ld.lld']:
+                for order in ['before','middle','after']:
+                    inputs=[script,user,archive] if order=='before' else [user,script,archive] if order=='middle' else [user,archive,script]
+                    for gc in [False,True]:
+                        expected=None
+                        for route,driver in self.elf_routes(flavor):
+                            out=self.root/f'{flavor}-{route}-{binding[1:5]}-{order}-{gc}.elf';self.good([*driver,*(['--gc-sections'] if gc else []),*inputs,'-o',out]);facts=self.facts(out)
+                            if expected is None:expected=facts
+                            self.assertEqual(facts,expected);self.good([out])
+        # A later weak definition is still an EXTERN GC root; the earlier weak
+        # undefined must not be promoted merely to preserve its section.
+        weak=self.obj('weak-reference','.weak xa\n.globl _start\n_start:mov $60,%eax;xor %edi,%edi;syscall\n.data\n.quad xa\n.section .note.GNU-stack,"",@progbits\n')
+        for kind in ['.weak','.globl']:
+            definition=self.obj('later-'+kind[1:],kind+' xa\n.section .keep,"aw"\nxa:.quad 17\n.section .note.GNU-stack,"",@progbits\n')
+            for order in ['before','after']:
+                script=self.root/'extern.ld';script.write_text('EXTERN(xa)')
+                inputs=[weak,script,definition] if order=='before' else [weak,definition,script]
+                expected=None
+                for route,driver in self.elf_routes('ld'):
+                    out=self.root/f'gc-{route}-{kind[1:]}-{order}.elf';self.good([*driver,'--gc-sections',*inputs,'-o',out]);facts=self.facts(out)
+                    if expected is None:expected=facts;self.assertIsNotNone(facts['xa_kind'])
+                    self.assertEqual(facts,expected)
+        # A GNU expression lookup also preserves a pre-existing weak undefined.
+        for flavor in ['ld','ld.lld']:
+            for route,driver in self.elf_routes(flavor):
+                out=self.root/f'alias-{flavor}-{route}.elf'
+                result=self.tool([*driver,weak,'--defsym=zz=xa',archive,'-o',out])
+                if flavor=='ld':
+                    self.assertNotEqual(result.returncode,0);self.assertIn(b'undefined symbol',result.stderr.lower())
+                else:
+                    self.assertEqual(result.returncode,0,result.stderr);self.assertTrue(self.facts(out)['ctor'])
+
+    def test_f1261_implicit_entry_does_not_extract_gnu_archive(self):
+        user=self.obj('start','.globl _start\n_start:mov $60,%eax;xor %edi,%edi;syscall\n.section .note.GNU-stack,"",@progbits\n')
+        member=self.obj('entry','.globl xe,archive_ctor\nxe:mov $60,%eax;mov $19,%edi;syscall\narchive_ctor:ret\n.section .init_array,"aw"\n.quad archive_ctor\n.section .note.GNU-stack,"",@progbits\n')
+        archive=self.root/'libentry.a';self.good(['ar','rcs',archive,member]);script=self.root/'entry.ld';script.write_text('ENTRY(xe)')
+        for flavor in ['ld','ld.lld']:
+            for mode in ['implicit','explicit','override']:
+                inputs=[user,script,archive] if mode=='implicit' else [user,'-T',script,archive]
+                if mode=='override':inputs=[*inputs,'-e','_start']
+                expected=None
+                for route,driver in self.elf_routes(flavor):
+                    out=self.root/f'{flavor}-{route}-{mode}.elf';r=self.good([*driver,'-Ttext=0x401000',*inputs,'-o',out]);facts=self.facts(out);facts['exit']=self.tool([out]).returncode
+                    if expected is None:
+                        expected=facts
+                        self.assertEqual(facts['ctor'],mode=='explicit' or mode=='implicit' and flavor=='ld.lld')
+                    self.assertEqual(facts,expected)
+
+    def test_positional_script_cache_null_edit_and_fresh(self):
+        if ARGS.reference_only:self.skipTest('candidate cache contract; reference semantics covered above')
+        user,archive=self.archive_fixture()
+        weak=self.obj('cached-weak','.weak xa\n.globl _start\n_start:mov $60,%eax;xor %edi,%edi;syscall\n.data\n.quad xa\n.section .note.GNU-stack,"",@progbits\n')
+        entry_user=self.obj('cached-entry','.globl _start,later_entry\n_start:mov $60,%eax;xor %edi,%edi;syscall\nlater_entry:mov $60,%eax;mov $3,%edi;syscall\n.section .note.GNU-stack,"",@progbits\n')
+        entry_member=self.obj('cached-entry-member','.globl xe,archive_ctor\nxe:ret\narchive_ctor:ret\n.section .init_array,"aw"\n.quad archive_ctor\n.section .note.GNU-stack,"",@progbits\n')
+        entry_archive=self.root/'libcachedentry.a';self.good(['ar','rcs',entry_archive,entry_member])
+        policies=[('F1253',user,archive,True,'SECTIONS { PROVIDE(xa = 0x1234); } INSERT AFTER .text;','SECTIONS { PROVIDE(xa = 0x2345); } INSERT AFTER .text;'),
+                  ('F1254',user,archive,False,'xa = 0x1234;','xa = 0x2345;'),
+                  ('F1257',weak,archive,False,'EXTERN(xa)','EXTERN(xa archive_ctor)'),
+                  ('F1261',entry_user,entry_archive,False,'ENTRY(xe)','ENTRY(later_entry)')]
+        for flavor in ['ld','ld.lld']:
+            for binary in ['bald-elf','bald']:
+                for issue,obj,library,explicit,before,after in policies:
+                    folder=self.root/f'{flavor}-{binary}-{issue}';folder.mkdir();script=folder/'script.ld';script.write_text(before)
+                    output=folder/'out';driver=self.driver(flavor,binary);cache=folder/'cache';env={'BALD_CACHE':str(cache)}
+                    inputs=[obj,*(['-T',script] if explicit else [script]),library]
+                    flags=['--build-id=none','-Ttext=0x401000']
+                    command=[*driver,'--stats','--incremental','--spare-program-headers=4',*flags,*inputs,'-o',output]
+                    self.good(command,env);first=output.read_bytes()
+                    r=self.good(command,env);self.assertIn(b'null-link:',r.stderr);self.assertEqual(output.read_bytes(),first)
+                    script.write_text(after)
+                    r=self.good(command,env);self.assertNotIn(b'null-link:',r.stderr)
+                    edited=output.read_bytes()
+                    r=self.good(command,env);self.assertIn(b'null-link:',r.stderr);self.assertEqual(output.read_bytes(),edited)
+                    fresh=folder/'fresh';fresh.mkdir();fresh_output=fresh/'out'
+                    self.good([*command[:-1],fresh_output],{'BALD_CACHE':str(fresh/'cache')});self.assertEqual(fresh_output.read_bytes(),edited)
+                    reference=['/usr/bin/ld' if flavor=='ld' else ARGS.reference_dir/flavor]
+                    oracle=folder/'oracle';self.good([*reference,*flags,*inputs,'-o',oracle]);self.assertEqual(self.facts(output),self.facts(oracle))
+                    self.assertEqual(self.tool([output]).returncode,self.tool([oracle]).returncode)
+                    # Restore the original script: the already-retained generation
+                    # must return to its original bindings and complete output.
+                    script.write_text(before);r=self.good(command,env);self.assertNotIn(b'null-link:',r.stderr)
+                    self.assertEqual(output.read_bytes(),first)
+
     def test_f1275_link_environment_precedes_command_line(self):
         obj=self.obj('entry','.text\n.globl mainCRTStartup\nmainCRTStartup:ret\n','x86_64-pc-windows-msvc')
         routes=[('reference',[ARGS.reference_dir/'lld-link'])]

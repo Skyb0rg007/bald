@@ -350,10 +350,13 @@ where
     let order = lazy.order();
     let mut pending = Waiting::default();
     for (position, entry) in queue.iter().enumerate().skip(*head) {
-        let from = match (causes.get(position), &chosen.visits) {
-            (Some(&(_, WhyReferrer::File(file))), Some(visits)) => visits[file.index()],
-            _ => Visit::default(),
-        };
+        let from = causes
+            .get(position)
+            .and_then(|cause| chosen.map_walk.script_source(lazy, cause.0))
+            .unwrap_or_else(|| match (causes.get(position), &chosen.visits) {
+                (Some(&(_, WhyReferrer::File(file))), Some(visits)) => visits[file.index()],
+                _ => Visit::default(),
+            });
         let target = entry.target();
         pending.push((order.next_visit(target, from), 0), target, position);
     }
@@ -366,7 +369,8 @@ where
         DefinitionSet::new(lazy.name_key_bound(), lazy.is_partitioned()),
     );
     while let Some((visit, sweep, position)) = pending.pop() {
-        if !chosen.group_passes.allows(visit) {
+        let script_growth = chosen.map_walk.script_visit(lazy, visit);
+        if !chosen.group_passes.allows(visit) && !script_growth {
             continue;
         }
         chosen.map_walk.advance(
@@ -375,6 +379,13 @@ where
             (visit, sweep, queue[position].target()),
             read_definitions,
         );
+        if !chosen.map_walk.script_allows(
+            lazy,
+            &queue[position],
+            causes.get(position).map(|cause| cause.0),
+        ) {
+            continue;
+        }
         if defined.0 != visit {
             defined.0 = visit;
             defined.1.clear();

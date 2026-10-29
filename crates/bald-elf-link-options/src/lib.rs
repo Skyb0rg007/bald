@@ -292,6 +292,13 @@ pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
         && !args.common.entry_explicit
         && !args.common.entry_from_script
         && args.elf.dynamic.undefined.is_empty()
+        && args
+            .elf
+            .script
+            .cli_script_order
+            .as_ref()
+            .and_then(|o| o.opening.as_ref())
+            .is_none_or(|o| o.externs.is_empty())
         && args.common.init.is_none()
         && args.elf.linking.fini.is_none()
         && !args.elf.linking.gc_keep_exported

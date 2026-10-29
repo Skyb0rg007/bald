@@ -19,6 +19,7 @@ type MemberSymbols<'a, 'link, 'table> = (
 
 #[derive(Default)]
 pub struct MapWalk {
+    script: Option<Box<bald_resolve_script_opening::State>>,
     at: Option<(Visit, u32, usize)>,
     skipped: FxHashSet<(usize, usize)>,
     read: usize,
@@ -30,6 +31,64 @@ pub struct MapWalk {
 }
 
 impl MapWalk {
+    pub fn script_providers<
+        'link,
+        'roots,
+        T: ExtractionInput<'link>,
+        R: Fn(&[u8]) -> Option<&'link [u8]>,
+    >(
+        &mut self,
+        keys: &NameHashKeys,
+        files: &[T],
+        lazy: &LazyTable,
+        rename: &R,
+        commands: bald_resolve_script_opening::Commands<'_>,
+        roots: impl Iterator<Item = &'roots bald_script_name::Name>,
+    ) {
+        self.script =
+            bald_resolve_script_opening::State::new(keys, files, lazy, rename, commands, roots);
+    }
+    pub fn script_visit(&mut self, lazy: &LazyTable, visit: Visit) -> bool {
+        self.script.as_mut().is_some_and(|script| {
+            script.advance(lazy.order(), visit);
+            script.group_allows(visit)
+        })
+    }
+    pub fn script_source(&self, lazy: &LazyTable, cause: &[u8]) -> Option<Visit> {
+        self.script
+            .as_ref()
+            .and_then(|script| script.source(lazy.order(), cause))
+    }
+    pub fn script_allows(
+        &mut self,
+        lazy: &LazyTable,
+        entry: &QueueEntry<'_>,
+        cause: Option<&[u8]>,
+    ) -> bool {
+        self.script
+            .as_mut()
+            .is_none_or(|script| script.allows(lazy.order(), entry, cause))
+    }
+    pub fn script_seeds<'table>(
+        &mut self,
+        keys: &NameHashKeys,
+        lazy: &'table LazyTable,
+    ) -> Vec<bald_resolve_script_opening::Seed<'table>> {
+        self.script
+            .as_mut()
+            .map_or_else(Vec::new, |script| script.seeds(keys, lazy))
+    }
+    pub fn script_cause(&mut self, command: usize, cause: &[u8]) {
+        self.script
+            .as_mut()
+            .unwrap()
+            .note_cause(command, cause.as_ptr() as usize);
+    }
+    pub fn finish_script(&mut self, lazy: &LazyTable) -> Option<Vec<bald_script_name::Name>> {
+        self.script
+            .as_mut()
+            .and_then(|script| script.finish(lazy.order()))
+    }
     /// Find every name that can ask whether the archive map skipped its
     /// provider. Include unselected members: extraction can reveal a COMMON
     /// after the map has already passed that name's strong definition.
@@ -113,6 +172,9 @@ impl MapWalk {
         entries: &[Option<EntryRef<'_>>],
     ) {
         self.references.extracted(member, visit, symbols, entries);
+        if let Some(script) = &mut self.script {
+            script.extracted(visit, symbols, entries);
+        }
     }
 
     pub fn skipped(&self, key: usize, member: usize) -> bool {

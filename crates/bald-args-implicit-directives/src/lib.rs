@@ -228,3 +228,27 @@ pub fn version_files(
     }
     Ok(script)
 }
+
+/// GNU freezes extraction roots before it opens positional script inputs.
+pub fn capture_entry(common: &CommonArgs<'_>, elf: &mut ElfArgs, scripts: &[ImplicitScript]) {
+    if elf.linking.ld_lld
+        || common.entry_explicit
+        || !scripts.iter().any(|script| script.entry.is_some())
+    {
+        return;
+    }
+    let default_script = elf
+        .script
+        .script_sections
+        .as_deref()
+        .is_none_or(|s| s.insert().is_some());
+    let root = (common.entry_from_script || default_script && !elf.output_kind.is_shared())
+        .then(|| common.entry_name().into());
+    elf.script
+        .cli_script_order
+        .get_or_insert_default()
+        .opening
+        .get_or_insert_default()
+        .entry
+        .get_or_insert(root);
+}
