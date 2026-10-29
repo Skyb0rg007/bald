@@ -97,6 +97,23 @@ class Round7(Audit):
                 self.assertIn('g', names)
                 self.assertEqual(names['h'][4], 0)
 
+    def test_f1359_arm_has_an_empty_rela_iplt_range(self):
+        obj = self.obj('ifunc', '.syntax unified\n.text\n.globl _start\n_start: bl f\nbx lr\n'
+                       '.type f,%gnu_indirect_function\n.globl f\nf: bx lr\n.data\n'
+                       '.long __rel_iplt_start,__rel_iplt_end,__rela_iplt_start,__rela_iplt_end\n',
+                       'armv7a-linux-gnueabihf')
+        for warm in [False, True, True]:
+            result, image = self.link('bald', [obj], ['-static'], warm=warm)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            elf = Elf(image)
+            symbols = elf.symbols()
+            rel_start, rel_end = [symbols[n][0] for n in ['__rel_iplt_start', '__rel_iplt_end']]
+            rela_start, rela_end = [symbols[n][0] for n in ['__rela_iplt_start', '__rela_iplt_end']]
+            self.assertEqual(rel_end - rel_start, 8)
+            self.assertEqual(rela_start, rel_end)
+            self.assertEqual(rela_start, rela_end)
+
+
 
 if __name__ == '__main__':
     Round7.binary = str(Path(sys.argv.pop(1)).resolve())
