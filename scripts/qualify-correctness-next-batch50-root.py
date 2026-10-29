@@ -61,7 +61,7 @@ def main():
         print(name, result.returncode, flush=True)
         return result
     for name, command in commands:
-        result = run(name, command)
+        result = run('correctness-' + name, command)
         report['correctness'][name] = {'returncode': result.returncode}
         if result.returncode:
             print((result.stdout + result.stderr).decode(errors='replace'))
