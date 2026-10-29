@@ -107,6 +107,7 @@ fn run_referrers(
                 .map(|&(kind, symbol)| match kind {
                     0 => LazySym::StrongUndef(&names[symbol]),
                     1 => LazySym::Def(&names[symbol]),
+                    3 => LazySym::Common(&names[symbol]),
                     _ => LazySym::StrongDef(&names[symbol]),
                 })
                 .collect()
@@ -294,6 +295,22 @@ fn single_definition_generated_reference_retains_its_physical_referrer() {
     assert_eq!(
         serial.1,
         vec![(0, Some((0, Some(2)))), (1, Some((1, Some(0))))]
+    );
+    assert_eq!(serial, speculative);
+}
+
+#[test]
+fn common_upgrade_supplies_the_archive_map_reason_before_an_existing_root() {
+    let names = vec![b"first".to_vec(), b"common".to_vec(), b"root".to_vec()];
+    let scenario = (
+        vec![vec![(2, 0), (3, 1)], vec![(2, 1), (2, 2)]],
+        vec![(0, false), (2, false)],
+    );
+    let serial = run(&scenario, &names, usize::MAX);
+    let speculative = run(&scenario, &names, 0);
+    assert_eq!(
+        serial.1,
+        vec![(0, Some((0, None))), (1, Some((1, Some(0))))]
     );
     assert_eq!(serial, speculative);
 }

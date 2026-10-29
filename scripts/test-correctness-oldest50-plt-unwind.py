@@ -138,7 +138,15 @@ class PltUnwind(Audit):
                         regions=self.plt_frames(image);self.assertTrue(regions)
                         self.assertEqual(bool(regions[0][2]),live and enabled)
                         if live and enabled:
-                            self.assertEqual(len({f[3]for f in frames(image)}),1)
+                            cies={f[3]for f in frames(image)};word=bits//8;ra=16 if bits==64 else 8
+                            initial=bytes([0x0c,7 if bits==64 else 4,word,0x80+ra,1,0,0])
+                            self.assertEqual({cie[:3]+cie[4:]for cie in cies},{(1,-word,ra,b'zR',initial)})
+                            # GNU reuses one pcrel32 CIE. Bald's x86-64 PLT CIE
+                            # uses pcrel64 for the separately tested far layout;
+                            # code/data alignment, RA and initial CFA stay identical.
+                            encodings={cie[3]for cie in cies}
+                            self.assertIn(0x1b,encodings)
+                            self.assertTrue(encodings <= ({0x1b,0x1c}if bits==64 and not reference else{0x1b}))
                             fde=regions[0][2][0];plt=regions[0][1][3];word=bits//8
                             self.assertEqual((fde[0],fde[1]),(plt,regions[0][1][5]))
                             for offset,depth in [(0,2),(5,2),(6,3),(15,3),(16,1),(21,1),(22,1),(26,1),(27,2),(31,2)]:self.assertEqual(cfa(fde,plt+offset,bits),depth*word)

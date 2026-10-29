@@ -281,7 +281,15 @@ where
             .iter()
             .position(|entry| entry.upgrade_common)
             .map_or(end, |offset| *head + offset);
-        if segment_end - *head < speculation_min.max(1) {
+        let serial_reasons = want_why
+            && !chosen.causal_only
+            && bald_resolve_extract_chosen::reasons::needs_serial(
+                lazy,
+                members,
+                &queue[*head..segment_end],
+                live,
+            );
+        if segment_end - *head < speculation_min.max(1) || serial_reasons {
             let stop = segment_end.max(*head + 1).min(end);
             while *head < stop && !chosen.needs_restart() {
                 serial_step::<false, _, _, _>(

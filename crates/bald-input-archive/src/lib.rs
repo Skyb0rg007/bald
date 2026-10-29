@@ -314,10 +314,7 @@ fn parse_archive_impl<'link, const UNIQUE_NAMES: bool, const LTO_IDENTIFIERS: bo
             context.storage(),
             archive_name,
             &name,
-            (UNIQUE_NAMES
-                || data.starts_with(b"BC\xc0\xde")
-                || data.starts_with(&[0xde, 0xc0, 0x17, 0x0b]))
-            .then_some(pos),
+            UNIQUE_NAMES.then_some(pos),
         );
         if native_member || native_archive {
             let member_bytes = if thin && joined_thin_names {
