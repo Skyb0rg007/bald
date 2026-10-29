@@ -307,6 +307,7 @@ pub fn finish(elf: &mut ElfArgs, ordered: Option<OrderedCommands>) {
     };
     elf.dynamic.defsyms.clear();
     elf.dynamic.defsym_aliases.clear();
+    let synthetic = elf.script.script_sections.is_none();
     let sections = elf.script.script_sections.get_or_insert_with(|| {
         elf.script.defsyms_only = true;
         let mut sections = Sections::from_parsed(
@@ -328,7 +329,7 @@ pub fn finish(elf: &mut ElfArgs, ordered: Option<OrderedCommands>) {
     });
     let sections = std::sync::Arc::make_mut(sections);
     for insert in &mut sections.inserts {
-        if let Some(&start) = ordered.boundaries.get(insert.start) {
+        if !synthetic && let Some(&start) = ordered.boundaries.get(insert.start) {
             insert.start = start;
         }
         if insert.section.is_empty() {
