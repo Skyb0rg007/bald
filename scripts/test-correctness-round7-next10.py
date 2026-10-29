@@ -3,6 +3,7 @@
 from pathlib import Path
 import sys
 import random
+import struct
 import unittest
 
 from correctness_completion_support import Audit, elf_object
@@ -143,6 +144,24 @@ int main(void){printf("%d %d\\n",readtv(),lib_call());}
                 reference = self.tool(['ld', '-shared', '--as-needed', library, regular, '-o', 'reference'])
                 result, _ = self.link('bald', [library, regular], ['-shared', '--as-needed'])
                 self.assertEqual(result.returncode == 0, reference.returncode == 0, (tls, typed, result.stderr, reference.stderr))
+
+        # A DSO TLS symbol is still TLS if its section lacks SHF_TLS.
+        plain = self.obj('plain', '.data\n.globl xv\n.type xv,@object\nxv: .long 5\n')
+        unusual = self.root / 'unusual.so'
+        self.checked(['ld', '-shared', plain, '-o', unusual])
+        e = Elf(unusual)
+        table = e.sections['.dynsym']
+        strings = e.section_bytes(e.headers[table[6]])
+        data = bytearray(e.data)
+        for at in range(table[4], table[4] + table[5], table[9]):
+            if Elf.string(strings, struct.unpack_from('<I', data, at)[0]) == 'xv':
+                data[at + 4] = (data[at + 4] & 0xf0) | 6
+        unusual.write_bytes(data)
+        reference = self.tool(['ld', '-shared', unusual, plain, '-o', 'reference'])
+        result, _ = self.link('bald', [unusual, plain], ['-shared'])
+        self.assertNotEqual(reference.returncode, 0)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn(b'TLS', result.stderr)
 
     def test_f1350_gnu_archive_names_only_match_literal_file_selectors(self):
         self.obj('entry', '.globl _start\n_start: call foo\n')
