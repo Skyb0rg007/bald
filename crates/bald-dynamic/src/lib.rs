@@ -119,6 +119,8 @@ pub struct SharedObject<'link> {
     pub refs: Vec<DsoRef<'link>>,
     /// Loaded under --as-needed: only record DT_NEEDED if actually used.
     pub as_needed: bool,
+    /// Archive member, with its -static mode; None for an ordinary DSO input.
+    pub archive_mode: Option<bool>,
     /// Read under `--copy-dt-needed-entries`: the libraries it needs join
     /// the link, binding its references as GNU ld's do.
     pub copy_needed: bool,
@@ -633,6 +635,7 @@ impl<'link> SharedObject<'link> {
             runpath,
             refs,
             as_needed,
+            archive_mode: None,
             rank: 0,
             grouped: false,
             copy_needed: false,

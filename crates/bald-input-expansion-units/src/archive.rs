@@ -16,7 +16,7 @@ pub fn expand<'link>(
     path: &'link str,
     data: &'link [u8],
     thin: bool,
-    whole_archive: bool,
+    (whole_archive, _as_needed, copy_needed, static_mode): (bool, bool, bool, bool),
     (rank, grouped): (u32, bool),
     (source_path, position): (&Path, usize),
 ) -> Result<RawGroup<'link>> {
@@ -45,8 +45,6 @@ pub fn expand<'link>(
         .into_par_iter()
         .with_min_len(min_len)
         .map(|member| {
-            // ELF shared objects and executables are not relocatable members.
-            // Like LLD, retain no extraction candidates for them in either mode.
             let nonrel = member.data.starts_with(b"\x7fELF")
                 && member.data.get(16..18).is_some_and(|kind| {
                     if member.data[5] == bald_elf_types::ELFDATA2MSB {
@@ -56,6 +54,39 @@ pub fn expand<'link>(
                     }
                 });
             if nonrel {
+                if !input_context.lld()
+                    && matches!(
+                        crate::kind::detect_kind(member.data),
+                        crate::kind::Kind::SharedObject
+                    )
+                {
+                    let fallback = archive::lto::parts(member.name, path.len())
+                        .map(|(_, name, _)| name)
+                        .or_else(|| {
+                            member
+                                .name
+                                .strip_prefix(path)?
+                                .strip_prefix('(')?
+                                .strip_suffix(')')
+                        })
+                        .unwrap_or(member.name);
+                    let data = storage.with_arena(|arena| arena.aligned_copy(member.data));
+                    let RawGroup::One(RawInput::Dso(mut dso), _) =
+                        bald_input_shared::expand_shared_object(
+                            input_context,
+                            (member.name, None),
+                            Some(fallback.as_bytes()),
+                            (!whole_archive, copy_needed),
+                            data,
+                            false,
+                            (rank, true),
+                        )?
+                    else {
+                        unreachable!("shared expansion returns one DSO")
+                    };
+                    dso.archive_mode = Some(static_mode);
+                    return Ok(RawInput::Dso(dso));
+                }
                 eprintln!(
                     "bald: warning: archive member '{}' is neither ET_REL nor LLVM bitcode",
                     member.name

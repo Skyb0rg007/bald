@@ -33,14 +33,14 @@ pub fn roots<'a, 'link>(
             || options.image.pie
             || options.dynamic.interp.is_empty()
             || dsos.iter().any(|dso| !dso.as_needed)
-            || !dsos.is_empty() && needed(options, files, dsos, resolution)?);
+            || !dsos.is_empty() && has_needed_libraries(options, files, dsos, resolution)?);
     Ok(Roots {
         keep_exported: keep_exported && active,
         dynamic_list: active.then_some(options.symbols.dynamic_list).flatten(),
     })
 }
 
-fn needed<'link>(
+pub fn has_needed_libraries<'link>(
     options: &Options<'_>,
     files: &[FileRef<'link>],
     dsos: &[bald_dynamic::SharedObject<'link>],
@@ -51,7 +51,7 @@ fn needed<'link>(
         file_positions: options.dynamic.file_input_indices,
         dso_positions: options.dynamic.dso_input_indices,
     };
-    let (used, _) = bald_layout_dyn_select::selection::select_needed(
+    let used = bald_layout_dyn_select::selection::select_needed(
         files,
         dsos,
         resolution,
@@ -74,7 +74,7 @@ fn needed<'link>(
         &[],
         &[],
     )?;
-    Ok(!used.is_empty())
+    Ok(!used.used_dsos.is_empty())
 }
 
 #[derive(Clone, Copy)]

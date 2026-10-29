@@ -60,6 +60,7 @@ fn build(
         explicit_ver: FxHashMap::default(),
         preemptible: GlobalSet::default(),
         selection: DynamicSelection {
+            archive_order: None,
             used_dsos: FxHashSet::default(),
             dso_identities: Vec::new(),
             retained_dsos: Vec::new(),
