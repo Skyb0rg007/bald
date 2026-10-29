@@ -295,7 +295,7 @@ pub fn pdb(
                 import_slot_rvas: &imports.slots,
                 thunk_rvas: &imports.thunks,
             },
-            true,
+            bald_pe_write_plan::LocalDiscard::Retarget,
         )
         .ok()
     };

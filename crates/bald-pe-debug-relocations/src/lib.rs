@@ -135,7 +135,7 @@ pub fn relocate(
         let out = target.out.or_else(|| {
             (!target.absolute)
                 .then(|| {
-                    bald_pe_write_reloc::section_at_rva(
+                    bald_pe_write_plan::section_at_rva(
                         context.output_sections,
                         context.pe_section_numbers,
                         target.rva,
@@ -239,14 +239,14 @@ pub fn record_missing(
                 object.symbols.get(index)?,
                 relocation.symbol,
                 context,
-                true,
+                bald_pe_write_plan::LocalDiscard::Retarget,
             )
             .ok()?;
             let out = target
                 .out
                 .or_else(|| {
                     (!target.absolute)
-                        .then(|| bald_pe_write_reloc::section_at_rva(outputs, numbers, target.rva))
+                        .then(|| bald_pe_write_plan::section_at_rva(outputs, numbers, target.rva))
                         .flatten()
                 })
                 .unwrap_or_else(|| {

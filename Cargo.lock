@@ -11998,6 +11998,7 @@ dependencies = [
  "bald-pe-incremental-debug",
  "bald-pe-incremental-proof",
  "bald-pe-pdb",
+ "bald-pe-relocation-routing",
  "bald-pe-write-plan",
  "bald-pe-write-prepare",
  "bald-pe-write-types",
@@ -12021,6 +12022,7 @@ dependencies = [
  "bald-pe-debug-relocations",
  "bald-pe-image-layout",
  "bald-pe-names",
+ "bald-pe-relocation-routing",
  "bald-pe-write-debug",
  "bald-pe-write-plan",
  "bald-pe-write-prepare",
@@ -12260,6 +12262,8 @@ name = "bald-pe-relocation-routing"
 version = "1.0.0"
 dependencies = [
  "anyhow",
+ "bald-coff-types",
+ "bald-error",
  "bald-parallel-write",
  "bald-pe-range-thunks",
  "bald-pe-write-plan",
@@ -12453,6 +12457,7 @@ dependencies = [
  "bald-coff-archive",
  "bald-coff-types",
  "bald-pe-image-layout",
+ "bald-pe-write-plan",
  "bald-pe-write-prepare",
  "bald-pe-write-reloc",
  "bald-rayon",

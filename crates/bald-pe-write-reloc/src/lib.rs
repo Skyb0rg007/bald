@@ -48,7 +48,7 @@ pub fn resolve_target(
     sym: &Symbol,
     idx: SymbolId,
     context: &RelocTargetContext<'_, '_>,
-    allow_discarded_local: bool,
+    discarded_local: bald_pe_write_plan::LocalDiscard,
 ) -> Result<RelocTarget> {
     // Bound the parallel local-symbol table independently.
     let rva = *context.local_rvas.get(idx.index()).with_context(|| {
@@ -89,7 +89,18 @@ pub fn resolve_target(
         && sym.storage_class != bald_coff_types::IMAGE_SYM_CLASS_EXTERNAL
         && sym.storage_class != bald_coff_types::IMAGE_SYM_CLASS_WEAK_EXTERNAL
     {
-        if allow_discarded_local && let Some(target) = discarded::resolve(o, sym, context)? {
+        if discarded_local == bald_pe_write_plan::LocalDiscard::Ignore
+            && bald_pe_write_plan::ignored_local(sym, context.placements)
+        {
+            return Ok(RelocTarget {
+                absolute: true,
+                rva: 0,
+                out: None,
+            });
+        }
+        if discarded_local == bald_pe_write_plan::LocalDiscard::Retarget
+            && let Some(target) = discarded::resolve(o, sym, context)?
+        {
             return Ok(target);
         }
         bail!(
@@ -191,24 +202,6 @@ pub fn section_relative(machine: u16, kind: u16) -> bool {
     } else {
         matches!(kind, IMAGE_REL_AMD64_SECTION | IMAGE_REL_AMD64_SECREL)
     }
-}
-
-/// Find a loader-visible section for a synthetic address. Hidden merged
-/// ranges share the parent's section number; the earliest RVA is the parent.
-pub fn section_at_rva(
-    sections: &[bald_pe_write_plan::OutSec],
-    numbers: &[u16],
-    rva: u64,
-) -> Option<bald_pe_write_types::OutputSectionId> {
-    sections
-        .iter()
-        .zip(numbers)
-        .enumerate()
-        .filter(|(_, (section, number))| {
-            **number != 0 && section.rva <= rva && rva - section.rva < section.size
-        })
-        .min_by_key(|(_, (section, _))| section.rva)
-        .map(|(index, _)| bald_pe_write_types::OutputSectionId::from_usize_unchecked(index))
 }
 
 /// Check the actual field width so valid narrow fields at the image end fit.

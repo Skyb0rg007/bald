@@ -854,6 +854,42 @@ pub struct RelocTarget {
     pub out: Option<OutputSectionId>,
 }
 
+/// Per-call policy in the former boolean slot; no per-relocation storage.
+#[repr(u8)]
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum LocalDiscard {
+    Refuse,
+    Retarget,
+    Ignore,
+}
+
+/// A losing local contribution has no address; collected inputs keep the GC policy.
+pub fn ignored_local(symbol: &bald_coff_types::Symbol, placements: &[Placement]) -> bool {
+    symbol.section_number > 0
+        && !matches!(
+            symbol.storage_class,
+            bald_coff_types::IMAGE_SYM_CLASS_EXTERNAL
+                | bald_coff_types::IMAGE_SYM_CLASS_WEAK_EXTERNAL
+        )
+        && placements
+            .get(symbol.section_number as usize - 1)
+            .is_some_and(|p| p.dropped && !p.collected)
+}
+
+/// Find a loader-visible section for a synthetic address. Hidden merged
+/// ranges share the parent's section number; the earliest RVA is the parent.
+pub fn section_at_rva(sections: &[OutSec], numbers: &[u16], rva: u64) -> Option<OutputSectionId> {
+    sections
+        .iter()
+        .zip(numbers)
+        .enumerate()
+        .filter(|(_, (section, number))| {
+            **number != 0 && section.rva <= rva && rva - section.rva < section.size
+        })
+        .min_by_key(|(_, (section, _))| section.rva)
+        .map(|(index, _)| OutputSectionId::from_usize_unchecked(index))
+}
+
 /// PE uses the same deterministic growth ladder as ELF incremental links.
 pub fn incremental_slot(object: &CoffObject<'_>, index: usize) -> u64 {
     let section = &object.sections[index];

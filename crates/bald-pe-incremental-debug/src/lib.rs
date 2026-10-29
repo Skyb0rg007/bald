@@ -6,13 +6,13 @@ use bald_coff_types::{
     IMAGE_FILE_MACHINE_ARM64, IMAGE_FILE_MACHINE_I386, IMAGE_REL_AMD64_ADDR32NB,
     IMAGE_REL_AMD64_REL32, IMAGE_REL_AMD64_REL32_5, IMAGE_REL_AMD64_SECREL,
     IMAGE_REL_AMD64_SECTION, IMAGE_REL_ARM64_ADDR32, IMAGE_REL_ARM64_ADDR64,
-    IMAGE_REL_ARM64_BRANCH26, IMAGE_REL_I386_DIR32, IMAGE_REL_I386_DIR32NB, IMAGE_REL_I386_REL32,
-    IMAGE_REL_I386_SECREL, IMAGE_REL_I386_SECTION, IMAGE_SCN_CNT_CODE,
+    IMAGE_REL_ARM64_BRANCH26, IMAGE_REL_I386_REL32, IMAGE_SCN_CNT_CODE,
     IMAGE_SCN_CNT_UNINITIALIZED_DATA, IMAGE_SYM_CLASS_STATIC, SectionHeader,
 };
 use bald_pdb_incremental::incremental;
 use bald_pe_comdat::Comdat;
 use bald_pe_image_layout::symbols::{ImportAddresses, Symbols};
+use bald_pe_relocation_routing::relocation_window;
 use bald_pe_write_plan::{self as plan, Def, OutSec, Placement};
 use bald_pe_write_prepare::Prepared;
 use bald_pe_write_reloc::{RelocInput, RelocTargetContext, apply_reloc, resolve_target};
@@ -63,27 +63,6 @@ fn is(name: &[u8], prefix: &[u8]) -> bool {
         || name
             .strip_prefix(prefix)
             .is_some_and(|v| v.starts_with(b"$"))
-}
-/// The bytes a relocation can rewrite. i386 never relaxes instructions;
-/// its fields can be protected exactly without freezing nearby constants.
-pub fn relocation_window(machine: u16, kind: u16, at: usize, len: usize) -> (usize, usize) {
-    if machine == IMAGE_FILE_MACHINE_I386 {
-        let width = match kind {
-            IMAGE_REL_I386_DIR32
-            | IMAGE_REL_I386_DIR32NB
-            | IMAGE_REL_I386_REL32
-            | IMAGE_REL_I386_SECREL => Some(4),
-            IMAGE_REL_I386_SECTION => Some(2),
-            _ => None,
-        };
-        if let Some(width) = width {
-            return (at.min(len), at.saturating_add(width).min(len));
-        }
-    }
-    (
-        at.saturating_sub(8).min(len),
-        at.saturating_add(16).min(len),
-    )
 }
 fn pc_relative(machine: u16, kind: u16) -> bool {
     match machine {
@@ -449,7 +428,24 @@ pub fn record(
         if editable {
             for r in o.relocs(si) {
                 let symbol = o.symbols.get(r.symbol.index())?;
-                let target = resolve_target(o, symbol, r.symbol, &targets, true).ok()?;
+                // Ignored MinGW locals need GNU/LLD-specific field and loader
+                // fixups; the ordinary target-only patch format cannot encode
+                // that policy. Replan these rare edits instead of recording a
+                // COMDAT twin which the full writer deliberately does not use.
+                if opts.mingw_driver
+                    && opts.machine == IMAGE_FILE_MACHINE_I386
+                    && plan::ignored_local(symbol, &p.placements[oi])
+                {
+                    return None;
+                }
+                let target = resolve_target(
+                    o,
+                    symbol,
+                    r.symbol,
+                    &targets,
+                    bald_pe_write_plan::LocalDiscard::Retarget,
+                )
+                .ok()?;
                 let (offset, number) = if let Some(id) = target.out {
                     (
                         Some(target.rva.checked_sub(p.outsecs[id.index()].rva)?),

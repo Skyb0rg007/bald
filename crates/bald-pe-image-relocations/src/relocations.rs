@@ -2,7 +2,7 @@ use anyhow::{Context, Result, bail};
 use bald_coff::CoffObject;
 use bald_parallel_write::SharedMut;
 use bald_pe_relocation_routing::{maybe_write_range_thunk, target_section};
-use bald_pe_write_plan::Placement;
+use bald_pe_write_plan::{LocalDiscard, Placement};
 use bald_pe_write_prepare::Prepared;
 use bald_pe_write_reloc::{RelocInput, RelocTargetContext, resolve_target};
 use bald_pe_write_types::RelocationSite;
@@ -163,6 +163,14 @@ fn apply_section(
     // Debug information is not loaded: its addresses need no base relocation.
     let mut unloaded = Vec::new();
     let dwarf = object.is_kept_dwarf(job.section);
+    let discarded_local = if opts.mingw && opts.machine == bald_coff_types::IMAGE_FILE_MACHINE_I386
+    {
+        LocalDiscard::Ignore
+    } else if opts.mingw || dwarf {
+        LocalDiscard::Retarget
+    } else {
+        LocalDiscard::Refuse
+    };
     let base_relocations = if dwarf {
         &mut unloaded
     } else {
@@ -202,7 +210,7 @@ fn apply_section(
             )
         })?;
         let mut target =
-            match resolve_target(object, symbol, reloc.symbol, &context, opts.mingw || dwarf) {
+            match resolve_target(object, symbol, reloc.symbol, &context, discarded_local) {
                 // GCC retains ordinary jump tables and unwind sections belonging
                 // to losing COMDAT copies. Their dead edges keep their input
                 // fields, as with lld-link's MinGW mode and GNU ld.
@@ -225,6 +233,21 @@ fn apply_section(
                 }
                 target => target?,
             };
+        if discarded_local == LocalDiscard::Ignore
+            && target.absolute
+            && target.rva == 0
+            && bald_pe_write_plan::ignored_local(symbol, placements)
+        {
+            bald_pe_relocation_routing::discarded::field(
+                file,
+                reloc,
+                opts.gnu,
+                dwarf || object.section_name_at(job.section) == b".eh_frame",
+                site_rva,
+                base_relocations,
+            )?;
+            continue;
+        }
         let gnu_unresolved = opts.gnu && target.absolute && {
             let out = placements[job.section].out;
             bald_pe_gnu_reach::bind_unresolved(

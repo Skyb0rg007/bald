@@ -189,7 +189,15 @@ fn unresolved<'a>(
                 {
                     continue;
                 }
-                if resolve_target(object, symbol, reloc.symbol, &context, true).is_err() {
+                if resolve_target(
+                    object,
+                    symbol,
+                    reloc.symbol,
+                    &context,
+                    bald_pe_write_plan::LocalDiscard::Retarget,
+                )
+                .is_err()
+                {
                     let name = object.symbol_name(symbol);
                     if placement.dropped && reaches_collected(name, prepared, &collected_names) {
                         continue;
