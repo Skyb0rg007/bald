@@ -444,10 +444,10 @@ impl<'a> Evaluator<'a> {
             _ => unreachable!("not a leaf: {e:?}"),
         })
     }
-    #[expect(clippy::wildcard_enum_match_arm)]
     fn eval(&mut self, e: &Expr) -> Result<Val, Error> {
         self.eval_pending(e, false)
     }
+    #[expect(clippy::wildcard_enum_match_arm)]
     fn eval_pending(&mut self, e: &Expr, discard_alignment: bool) -> Result<Val, Error> {
         let env = self.env;
         Ok(match e {
