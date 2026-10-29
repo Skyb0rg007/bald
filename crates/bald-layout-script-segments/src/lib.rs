@@ -257,11 +257,27 @@ pub fn layout(
     } else {
         sections.first().map(|&(_, s)| &outsecs[s])
     };
+    // LLD tests the lowest allocated VMA, including outputs appearing later
+    // in script order, and places headers immediately below that address.
+    let header_address = if policy.rules.lld.is_some() {
+        order
+            .iter()
+            .map(|id| &outsecs[id.index()])
+            .filter(|o| o.flags & SHF_ALLOC != 0)
+            .map(|o| o.addr)
+            .min()
+            .unwrap_or(base)
+    } else {
+        first.map_or(base, |o| o.lma.get())
+    };
     let mut headers_in_first = !policy.headerless
         && policy.rules.paging == Paging::Demand
         && first.is_some_and(|o| {
-            o.lma.get() & (page - 1) >= headers_size
-                || (policy.load_headers && o.lma.get() >= headers_size && o.addr >= headers_size)
+            header_address & (page - 1) >= headers_size
+                || (policy.load_headers
+                    && header_address >= headers_size
+                    && o.lma.get() >= headers_size
+                    && o.addr >= headers_size)
         });
     // lld keeps the headers off code with its read-only segment.
     let headers_off_code = match policy.rules.lld {
@@ -272,23 +288,23 @@ pub fn layout(
         && headers_off_code
         && let Some(o) = first.filter(|o| o.flags & SHF_EXECINSTR != 0)
     {
-        let mut header_lma = o.lma.get().wrapping_sub(headers_size) & !(page - 1);
+        let mut header_lma = header_address.wrapping_sub(headers_size) & !(page - 1);
         let shares_page =
             (header_lma + headers_size - 1) & !(page - 1) == o.lma.get() & !(page - 1);
-        if !shares_page || header_lma >= page {
-            if shares_page {
+        if policy.rules.lld.is_some() || !shares_page || header_lma >= page {
+            if shares_page && policy.rules.lld.is_none() {
                 header_lma -= page;
             }
             segments.push(Segment {
                 flags: PF_R,
                 first: 0,
                 last: 0,
-                vaddr: o.addr.wrapping_sub(headers_size) & !(page - 1),
-                paddr: if policy.rules.lld.is_some() {
-                    o.addr.wrapping_sub(headers_size) & !(page - 1)
-                } else {
+                vaddr: if policy.rules.lld.is_some() {
                     header_lma
+                } else {
+                    o.addr.wrapping_sub(headers_size) & !(page - 1)
                 },
+                paddr: header_lma,
                 offset: 0,
                 filesz: headers_size,
                 memsz: headers_size,
@@ -310,7 +326,11 @@ pub fn layout(
             // The section goes at the first offset past the headers that
             // its address allows, and the segment starts that far below
             // it: ld refuses a segment that would start below address 0.
-            let first = congruent(headers_size, o.addr, alignment);
+            let first = if policy.rules.lld.is_some() {
+                o.addr - (header_address - headers_size) / page * page
+            } else {
+                congruent(headers_size, o.addr, alignment)
+            };
             if o.addr < first || o.lma.get() < first {
                 return Err(bald_error::invalid_invocation(
                     "not enough room for program headers, try linking with -N",

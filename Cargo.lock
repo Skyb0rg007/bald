@@ -5823,6 +5823,7 @@ dependencies = [
  "bald-layout-script-output",
  "bald-layout-script-phdr",
  "bald-layout-script-state",
+ "bald-output-section-bits",
  "bald-script-sections",
  "bald-script-symbol-types",
 ]

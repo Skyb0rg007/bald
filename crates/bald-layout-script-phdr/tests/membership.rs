@@ -644,3 +644,45 @@ fn lld_memory_extent_uses_all_virtual_members_with_distinct_load_owners() {
         (8192, 0xa00000, 4, 4)
     );
 }
+
+#[test]
+fn only_gnu_inherits_load_at_for_overlapping_null_segment() {
+    for lld in [false, true] {
+        let sections = script(
+            "text PT_LOAD AT(0x900000); meta PT_NULL;",
+            ":text :meta",
+            lld,
+        );
+        let mut out = output(4096);
+        out.addr = 0x401000;
+        out.lma = Lma::new(0x401000);
+        let mut mapped = load(4096);
+        mapped.vaddr = 0x401000;
+        mapped.paddr = 0x900000;
+        let phdrs = declared_phdrs(&DeclaredPhdrInputs {
+            anchors: &[],
+            sections: &sections,
+            output_sections: &[out],
+            order: &ORDER,
+            load_segments: &[mapped],
+            symbols: ScriptSymbols {
+                values: &Default::default(),
+                sections: &Default::default(),
+            },
+            object_symbols: &Default::default(),
+            headers_size: 176,
+            page_size: 4096,
+            arch: bald_elf_types::Arch::X86_64,
+            lld,
+            relro: None,
+        })
+        .unwrap()
+        .0;
+        assert_eq!(phdrs[0].p_paddr, 0x900000);
+        assert_eq!(phdrs[1].p_paddr, if lld { 0x401000 } else { 0x900000 });
+        assert_eq!(
+            (phdrs[1].p_vaddr, phdrs[1].p_filesz, phdrs[1].p_memsz),
+            (0x401000, 12, 12)
+        );
+    }
+}

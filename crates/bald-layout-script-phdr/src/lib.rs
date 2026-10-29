@@ -534,7 +534,7 @@ pub fn declared_phdrs(inputs: &DeclaredPhdrInputs<'_>) -> Result<(Vec<Phdr>, Vec
     // PT_NOTE — takes its p_paddr from the moved LOAD, as in GNU ld: BFD
     // tools derive the sections' load addresses from both.
     for (index, d) in decls.iter().enumerate() {
-        if d.p_type == PT_LOAD || d.at.is_some() || members[index].is_empty() {
+        if lld || d.p_type == PT_LOAD || d.at.is_some() || members[index].is_empty() {
             continue;
         }
         let vaddr = out[index].p_vaddr;
