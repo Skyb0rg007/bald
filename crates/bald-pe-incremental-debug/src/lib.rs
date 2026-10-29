@@ -19,7 +19,6 @@ use bald_pe_write_prepare::Prepared;
 use bald_pe_write_reloc::{RelocInput, apply_reloc};
 use bald_pe_write_types::OutputSectionId;
 use rustc_hash::FxHashSet;
-
 struct Reloc {
     call: bool,
     symbol: usize,
