@@ -322,6 +322,7 @@ fn merge<'link>(
         for ((i, (&(in_off, len), &entry)), frag) in copies.zip(piece.iter_mut()) {
             let entry = entry as usize;
             *frag = MergeFrag {
+                discarded: false,
                 in_off,
                 out_off: entries_ref[entry].offset as u32,
                 len,
@@ -466,6 +467,7 @@ pub fn rebase<'link>(
                 .fragments()
                 .iter()
                 .map(|f| MergeFrag {
+                    discarded: false,
                     out_off: f.out_off - block.base as u32,
                     ..*f
                 })

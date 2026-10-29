@@ -7,9 +7,81 @@ import sys
 import unittest
 
 from correctness_completion_support import Audit, macho
+from correctness_elf_support import Elf
 
 
 class Withdrawn(Audit):
+    def test_f759_named_unreferenced_merge_inputs_are_collected(self):
+        source = '.text\n.globl _start\n_start: leaq live_string(%rip), %rax\n'
+        source += 'movl live_number(%rip), %edi\nmovl $60, %eax\nsyscall\n'
+        source += '.globl live_string, live_number\n'
+        source += '.section .rodata.str.live,"aMS",@progbits,1\nlive_string: .asciz "live"\n'
+        source += '.section .rodata.cst8.live,"aM",@progbits,8\nlive_number: .quad 7\n'
+        source += '.section .rodata.str.dead,"aMS",@progbits,1\ndead_local: .asciz "DEAD-NAMED-STRING"\n'
+        source += '.globl dead_global\n.hidden dead_global\ndead_global: .asciz "DEAD-GLOBAL-STRING"\n'
+        source += '.section .rodata.cst8.dead,"aM",@progbits,8\ndead_constant: .quad 0x123456789abcdef0\n'
+        source += '.section .note.GNU-stack,"",@progbits\n'
+        obj = self.obj('merge', source)
+        for flavor in ['bald', 'ld.lld']:
+            for reference in [True, False]:
+                result, image = self.link(flavor, [obj], ['--gc-sections', '-e', '_start'], reference=reference)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                elf = Elf(image)
+                rodata = elf.section_bytes(elf.sections['.rodata'])
+                self.assertNotIn(b'DEAD-', rodata)
+                self.assertNotIn(struct.pack('<Q', 0x123456789abcdef0), rodata)
+                if not reference or flavor == 'ld.lld':
+                    for name in ['dead_local', 'dead_global', 'dead_constant']:
+                        self.assertNotIn(name, elf.symbols())
+                self.assertEqual(self.tool([image]).returncode, 7)
+            for _ in range(2):
+                self.compare(flavor, [obj], ['--gc-sections', '-e', '_start'])
+            result, image = self.link(flavor, [obj], ['-e', '_start'])
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn('dead_global', Elf(image).symbols())
+
+    def test_f759_dead_fragments_in_a_live_merge_input(self):
+        for value in ['A', 'B']:
+            source = '.text\n.globl _start\n_start: movzbl live(%rip), %edi\nmovl $60, %eax\nsyscall\n'
+            source += '.section .rodata.str,"aMS",@progbits,1\n.globl live\n'
+            source += f'live: .asciz "{value}"\ndead_local: .asciz "DROP-SAME-INPUT"\n'
+            source += '.section .debug_info,"",@progbits\n.quad dead_local\n'
+            source += '.section .note.GNU-stack,"",@progbits\n'
+            obj = self.obj('same', source)
+            for flavor in ['bald', 'ld.lld']:
+                image, _ = self.compare(flavor, [obj], ['--gc-sections', '-e', '_start'])
+                elf = Elf(image)
+                self.assertEqual(elf.section_bytes(elf.sections['.rodata']), value.encode() + b'\0')
+                self.assertNotIn('dead_local', elf.symbols())
+                self.assertEqual(self.tool([image]).returncode, ord(value))
+                self.assertEqual(elf.section_bytes(elf.sections['.debug_info']), bytes(8))
+
+    def test_f759_explicit_and_exported_merge_roots_survive(self):
+        source = '.text\n.globl _start\n_start: movl $7, %edi\nmovl $60, %eax\nsyscall\n'
+        source += '.section .rodata.named,"aMS",@progbits,1\n.globl named\nnamed: .asciz "KEEP-NAMED"\n'
+        source += '.section .rodata.dead,"aMS",@progbits,1\n.hidden dead\n.globl dead\n'
+        source += 'dead: .asciz "DROP-NAMED"\n.section .note.GNU-stack,"",@progbits\n'
+        obj = self.obj('roots', source)
+        for flavor in ['bald', 'ld.lld']:
+            for extra in [['-u', 'named'], ['-pie', '--export-dynamic-symbol=named'], ['-shared']]:
+                flags = ['--gc-sections', '-e', '_start', *extra]
+                for reference in [True, False]:
+                    result, image = self.link(flavor, [obj], flags, reference=reference)
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    elf = Elf(image)
+                    self.assertIn('named', elf.symbols(), (flavor, extra, reference))
+                    self.assertEqual(elf.bytes_at(elf.symbols()['named'][0], 11), b'KEEP-NAMED\0')
+                    self.assertNotIn(b'DROP-NAMED', elf.section_bytes(elf.sections['.rodata']))
+                self.compare(flavor, [obj], flags)
+            script = self.root / 'keep.ld'
+            script.write_text('SECTIONS { . = 0x400000; .text : { *(.text) } '
+                              '.rodata : { KEEP(*(.rodata.named)) *(.rodata.dead) } }')
+            for reference in [True, False]:
+                result, image = self.link(flavor, [obj], ['--gc-sections', '-e', '_start', '-T', script],
+                                          reference=reference)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertIn('named', Elf(image).symbols())
+
     def test_f761_x86_section_relocations_keep_only_reached_literals(self):
         base = ['-arch', 'x86_64', '-platform_version', 'macos', '13', '13', '-dylib',
                 '-install_name', '/usr/lib/libtest.dylib', '-exported_symbol', '_live']
