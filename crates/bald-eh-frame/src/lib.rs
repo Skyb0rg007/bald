@@ -10,11 +10,14 @@
 //!      via PT_GNU_EH_FRAME) requires knowing every FDE's pc_begin anyway.
 //!
 //! Both mold and wild parse and rebuild .eh_frame for the same reasons.
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result};
 use bald_args_diagnostics::Diagnostics;
 use bald_eh_frame_read::augmentation::parse_cie;
 #[cfg(test)]
 use bald_eh_frame_read::augmentation::parse_cie_fde_enc;
+use bald_error::implementation::{
+    integer_context as integer, literal, message, missing, missing_message,
+};
 use bald_got_types::GotTarget;
 use bald_input_types::{FileId, FileRef, InputSectionId, ObjectFile, SymbolId};
 use bald_layout_placement::{DROPPED, EH_FRAME_SEC, Placement};
@@ -51,7 +54,7 @@ fn cie_fragment(key: &CieKey<'_>, rec: &Rec) -> Result<FragKind> {
     let relative_at = if rec.is_cie & 2 != 0 {
         parse_cie(key.bytes, if rec.pc_enc == 0x1b { 4 } else { 8 })?
             .absolute_at()
-            .context("converted CIE lacks its absolute encoding")?
+            .ok_or_else(|| missing("converted CIE lacks its absolute encoding"))?
     } else {
         0
     };
@@ -221,7 +224,7 @@ fn collect_parallel<'link>(
     // sections count what they emit, and only a prefix sum is serial.
     fn cie_key<'a, 'link>(keys: &'a [CieKey<'link>], rec: &Rec) -> Result<&'a CieKey<'link>> {
         keys.get(rec.payload as usize)
-            .context("CIE record has no deduplication key")
+            .ok_or_else(|| missing("CIE record has no deduplication key"))
     }
     let chunk = parsed
         .len()
@@ -281,7 +284,7 @@ fn collect_parallel<'link>(
         EhFrameFragmentId::try_from_usize(
             starts[section].0 + counts[section].before_cies[ordinal] + rank,
         )
-        .context("too many rebuilt .eh_frame records")
+        .ok_or_else(|| missing("too many rebuilt .eh_frame records"))
     };
     let owners: FxHashMap<&CieKey<'link>, EhFrameFragmentId> = firsts
         .iter()
@@ -344,7 +347,9 @@ fn collect_parallel<'link>(
                     let cie = plan.cies[..seen_cies]
                         .get(rec.payload as usize)
                         .map(|&(idx, _)| idx)
-                        .with_context(|| format!("FDE at {}: CIE not found", rec.in_off))?;
+                        .ok_or_else(|| {
+                            missing_message(format!("FDE at {}: CIE not found", rec.in_off))
+                        })?;
                     FragKind::Fde {
                         cie,
                         pc_enc: rec.pc_enc,
@@ -361,7 +366,7 @@ fn collect_parallel<'link>(
                 out_off += u64::from(rec.len);
             }
             if at != slot.len() {
-                bail!("rebuilt .eh_frame record count changed");
+                return Err(literal("rebuilt .eh_frame record count changed"));
             }
             Ok(())
         })
@@ -404,7 +409,7 @@ fn collect_serial<'link>(
                 let key = keys
                     .get_mut(rec.payload as usize)
                     .and_then(Option::take)
-                    .context("CIE record has no deduplication key")?;
+                    .ok_or_else(|| missing("CIE record has no deduplication key"))?;
                 match cie_dedup.entry(key) {
                     Entry::Occupied(e) => {
                         local_cies.push(*e.get());
@@ -412,7 +417,7 @@ fn collect_serial<'link>(
                     }
                     Entry::Vacant(e) => {
                         let idx = EhFrameFragmentId::try_from_usize(eh.frags.len())
-                            .context("too many rebuilt .eh_frame records")?;
+                            .ok_or_else(|| missing("too many rebuilt .eh_frame records"))?;
                         let kind = cie_fragment(e.key(), &rec)?;
                         e.insert(idx);
                         local_cies.push(idx);
@@ -423,7 +428,9 @@ fn collect_serial<'link>(
                 let cie = local_cies
                     .get(rec.payload as usize)
                     .copied()
-                    .with_context(|| format!("FDE at {}: CIE not found", rec.in_off))?;
+                    .ok_or_else(|| {
+                        missing_message(format!("FDE at {}: CIE not found", rec.in_off))
+                    })?;
                 eh.fde_count += 1;
                 FragKind::Fde {
                     cie,
@@ -468,7 +475,7 @@ fn parse_section<'link, const HEADER: bool>(
     let sorted = sorted_relas(obj, section.section().index())?;
     flags = 1;
     let (recs, keys, proof) = parse(&Relocations::Full(&sorted), &mut flags)?
-        .context("sorted relocations read as unsorted")?;
+        .ok_or_else(|| missing("sorted relocations read as unsorted"))?;
     Ok((recs, keys, flags, proof))
 }
 type ParsedRecords<'link> = (
@@ -538,11 +545,13 @@ fn parse_records<'link, const HEADER: bool>(
         let pos = record.offset();
         let end = record.end();
         let total = record.total_len();
-        let in_off = u32::try_from(pos).context(".eh_frame record offset does not fit u32")?;
-        let record_len =
-            u32::try_from(total).context(".eh_frame record length does not fit u32")?;
+        let in_off = u32::try_from(pos)
+            .map_err(|e| integer(e, ".eh_frame record offset does not fit u32"))?;
+        let record_len = u32::try_from(total)
+            .map_err(|e| integer(e, ".eh_frame record length does not fit u32"))?;
         let bytes = record.bytes();
-        let cie_ptr = u32::try_from(record.id()).context(".eh_frame record id exceeds u32")?;
+        let cie_ptr = u32::try_from(record.id())
+            .map_err(|e| integer(e, ".eh_frame record id exceeds u32"))?;
         // Checked records are contiguous, and the previous iteration consumed
         // every relocation below its end (which is this record's start).
         let record_rela_start = next_rela;
@@ -586,16 +595,21 @@ fn parse_records<'link, const HEADER: bool>(
                 let target = resolve_target(section.file(), obj, resolution, r.sym())?;
                 let record_offset = r
                     .r_offset
-                    .checked_sub(u64::try_from(pos).context(".eh_frame offset exceeds u64")?)
+                    .checked_sub(
+                        u64::try_from(pos)
+                            .map_err(|e| integer(e, ".eh_frame offset exceeds u64"))?,
+                    )
                     .and_then(|offset| u32::try_from(offset).ok())
-                    .context(".eh_frame relocation offset exceeds u32")?;
+                    .ok_or_else(|| missing(".eh_frame relocation offset exceeds u32"))?;
                 let location = (u64::from(record_offset) << 32) | u64::from(r.rtype());
                 relocs.push((location, target, r.r_addend));
             }
-            let key_index = u32::try_from(keys.len()).context("too many CIE records")?;
+            let key_index =
+                u32::try_from(keys.len()).map_err(|e| integer(e, "too many CIE records"))?;
             let key = CieKey { bytes, relocs };
             keys.push(key);
-            let record_index = u32::try_from(out.len()).context("too many .eh_frame records")?;
+            let record_index =
+                u32::try_from(out.len()).map_err(|e| integer(e, "too many .eh_frame records"))?;
             out.push(Rec {
                 in_off,
                 len: record_len,
@@ -610,12 +624,13 @@ fn parse_records<'link, const HEADER: bool>(
         } else {
             // FDE: find its CIE (cie_ptr counts back from the field at pos+4).
             let cie_off = u64::try_from(pos)
-                .context("FDE offset exceeds u64")?
+                .map_err(|e| integer(e, "FDE offset exceeds u64"))?
                 .checked_add(4)
-                .context("FDE CIE-pointer field offset overflows u64")?
+                .ok_or_else(|| missing("FDE CIE-pointer field offset overflows u64"))?
                 .checked_sub(cie_ptr as u64)
-                .with_context(|| format!("FDE at {pos}: bad CIE pointer"))?;
-            let cie_off_u32 = u32::try_from(cie_off).context(".eh_frame CIE offset exceeds u32")?;
+                .ok_or_else(|| missing_message(format!("FDE at {pos}: bad CIE pointer")))?;
+            let cie_off_u32 = u32::try_from(cie_off)
+                .map_err(|e| integer(e, ".eh_frame CIE offset exceeds u32"))?;
             let cached = first_cie
                 .filter(|c| c.0 == cie_off_u32)
                 .or_else(|| last_cie.filter(|c| c.0 == cie_off_u32));
@@ -623,8 +638,8 @@ fn parse_records<'link, const HEADER: bool>(
                 if let Some((_, index, encoding, relative)) = cached {
                     (index, encoding, relative)
                 } else {
-                    let &record = local_cies.get(&cie_off_u32).with_context(|| {
-                        format!("FDE at {pos}: CIE not found at offset {cie_off}")
+                    let &record = local_cies.get(&cie_off_u32).ok_or_else(|| {
+                        missing_message(format!("FDE at {pos}: CIE not found at offset {cie_off}"))
                     })?;
                     let cie = &out[record as usize];
                     (cie.payload, cie.pc_enc, cie.is_cie & 2 != 0)
@@ -633,7 +648,7 @@ fn parse_records<'link, const HEADER: bool>(
             // Drop FDEs whose function landed in a discarded section.
             let pc_start = pos
                 .checked_add(8)
-                .context("FDE pc_begin offset overflows usize")?;
+                .ok_or_else(|| missing("FDE pc_begin offset overflows usize"))?;
             let pc_rela = record_relas
                 .iter()
                 .find(|rela| rela.r_offset as usize == pc_start);
@@ -702,7 +717,6 @@ fn parse_records<'link, const HEADER: bool>(
             } else if policy.lld {
                 continue;
             }
-
             if let Some(proof) = &mut proof {
                 proof.observe(
                     context.as_ref().unwrap(),
@@ -739,13 +753,11 @@ fn parse_records<'link, const HEADER: bool>(
     }
     Ok(Some((out, keys, proof)))
 }
-
 #[inline(always)]
 pub fn frag_bytes<'link>(files: &[FileRef<'link>], frag: &Frag) -> Result<&'link [u8]> {
     let data = files[frag.section.file().index()].section_bytes(frag.section.section().index())?;
     Ok(&data[frag.in_off as usize..(frag.in_off + frag.len) as usize])
 }
-
 /// An input `.eh_frame`'s relocations in offset order, which the record
 /// walks rely on. Assemblers write them that way; a table that is not (a
 /// tool rewrote it; `EhFrames::unsorted`) is sorted into a copy, as lld
@@ -755,7 +767,6 @@ pub fn sorted_relas(obj: &ObjectFile<'_>, shndx: usize) -> Result<Vec<bald_elf_a
     sorted.sort_by_key(|r| r.r_offset);
     Ok(sorted)
 }
-
 /// The relocations inside one record, out of its section's `sorted_relas`.
 pub fn relas_for_frag<'r>(relas: &Relocations<'r>, frag: &Frag) -> Relocations<'r> {
     let start = frag.in_off as usize;
@@ -764,7 +775,6 @@ pub fn relas_for_frag<'r>(relas: &Relocations<'r>, frag: &Frag) -> Relocations<'
     let hi = relas.partition_point(|r| (r.r_offset as usize) < end);
     relas.slice(lo..hi)
 }
-
 fn resolve_target<'link>(
     file: FileId,
     obj: &ObjectFile<'link>,
@@ -773,7 +783,9 @@ fn resolve_target<'link>(
 ) -> Result<GotTarget> {
     let i = sym_idx as usize;
     if i >= obj.symbols.len() {
-        bail!("relocation references bad symbol index {i}");
+        return Err(message(format!(
+            "relocation references bad symbol index {i}"
+        )));
     }
     if i >= obj.first_global {
         Ok(GotTarget::global(
@@ -783,7 +795,6 @@ fn resolve_target<'link>(
         Ok(GotTarget::local(file, SymbolId::from_u32(sym_idx)))
     }
 }
-
 /// Decode an FDE's pc_begin field (already relocated) at absolute address
 /// `field_addr`, in a section of the given byte order, returning the
 /// function address and whether the pc_range after it, in the same format,
@@ -796,12 +807,12 @@ pub fn decode_pc_begin_in(
     big: bool,
 ) -> Result<(u64, bool)> {
     if enc == DW_EH_PE_OMIT {
-        bail!("eh_frame: FDE with omitted pc_begin");
+        return Err(literal("eh_frame: FDE with omitted pc_begin"));
     }
     let truncated = "eh_frame: truncated pc_begin";
     let u32_at = |bytes: &[u8]| {
         bald_binary_read::read_u32_le(bytes, 0)
-            .context(truncated)
+            .ok_or_else(|| missing(truncated))
             .map(|v| if big { v.swap_bytes() } else { v })
     };
     // A range too short to read covers something: the record is malformed,
@@ -809,14 +820,14 @@ pub fn decode_pc_begin_in(
     let empty4 = |bytes: &[u8]| bald_binary_read::read_u32_le(bytes, 4).is_some_and(|v| v == 0);
     let empty2 = |bytes: &[u8]| bald_binary_read::read_u16_le(bytes, 2).is_some_and(|v| v == 0);
     let u16_at = |bytes: &[u8]| {
-        let v = bald_binary_read::read_u16_le(bytes, 0).context(truncated)?;
+        let v = bald_binary_read::read_u16_le(bytes, 0).ok_or_else(|| missing(truncated))?;
         anyhow::Ok(if big { v.swap_bytes() } else { v })
     };
     let (raw, empty): (i64, bool) = match enc & 0x0f {
         DW_EH_PE_SIGNED if absptr == 4 => (u32_at(bytes)? as i32 as i64, empty4(bytes)),
         DW_EH_PE_ABSPTR if absptr == 4 => (u32_at(bytes)? as i64, empty4(bytes)),
         DW_EH_PE_ABSPTR | DW_EH_PE_SIGNED | DW_EH_PE_UDATA8 | DW_EH_PE_SDATA8 => {
-            let v = bald_binary_read::read_i64_le(bytes, 0).context(truncated)?;
+            let v = bald_binary_read::read_i64_le(bytes, 0).ok_or_else(|| missing(truncated))?;
             let empty = bald_binary_read::read_i64_le(bytes, 8).is_some_and(|v| v == 0);
             (if big { v.swap_bytes() } else { v }, empty)
         }
@@ -844,31 +855,25 @@ pub fn decode_pc_begin_in(
     // land above 4 GiB.
     Ok((if absptr == 4 { pc & 0xffff_ffff } else { pc }, empty))
 }
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
     #[test]
     fn truncated_pc_begin_is_an_error() {
         let error = decode_pc_begin_in(&[0; 3], DW_EH_PE_UDATA4, 0, 8, false).unwrap_err();
         assert!(error.to_string().contains("truncated pc_begin"));
     }
-
     #[test]
     fn cie_augmentation_cannot_consume_instructions() {
         let mut cie = vec![0; 8];
         cie.extend_from_slice(&[1, b'z', b'R', 0, 1, 0x7f, 16, 0, DW_EH_PE_PCREL]);
-
         let error = parse_cie_fde_enc(&cie, 8).unwrap_err();
         assert!(error.to_string().contains("truncated"), "{error}");
     }
 }
-
 #[cfg(test)]
 mod fragment_tests {
     use super::*;
-
     fn cie(in_off: u32, len: u32, key: u32) -> Rec {
         Rec {
             in_off,
@@ -878,7 +883,6 @@ mod fragment_tests {
             is_cie: 1,
         }
     }
-
     fn fde(in_off: u32, len: u32, cie_index: u32, pc_enc: u8) -> Rec {
         Rec {
             in_off,
@@ -888,14 +892,12 @@ mod fragment_tests {
             is_cie: 0,
         }
     }
-
     fn key(bytes: &'static [u8]) -> CieKey<'static> {
         CieKey {
             bytes,
             relocs: Vec::new(),
         }
     }
-
     fn parsed() -> Vec<(Vec<Rec>, Vec<CieKey<'static>>)> {
         vec![
             (
@@ -914,7 +916,6 @@ mod fragment_tests {
             ),
         ]
     }
-
     #[test]
     fn many_sections_deduplicate_across_chunks() {
         const KEYS: [&[u8]; 5] = [b"cie-a", b"cie-b", b"cie-c", b"cie-d", b"cie-e"];
@@ -959,7 +960,6 @@ mod fragment_tests {
             (parallel.size, parallel.fde_count)
         );
     }
-
     #[test]
     fn serial_and_parallel_fragment_lists_agree() {
         let sections = [
