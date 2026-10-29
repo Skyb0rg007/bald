@@ -2,6 +2,7 @@
 """Regression coverage for correctness round 7, F1344--F1353."""
 from pathlib import Path
 import sys
+import random
 import unittest
 
 from correctness_completion_support import Audit
@@ -158,6 +159,35 @@ int main(void){printf("%d %d\\n",readtv(),lib_call());}
                 def owner(image):
                     return list(image.sections)[image.symbols()['foo'][4]]
                 self.assertEqual(owner(e), owner(expected), (selector, flavor))
+
+    def test_f1351_mixed_overlapping_sort_patterns_match_gnu_tree(self):
+        self.obj('sort', '.section .s.b,"a"\n.p2align 3\n.globl mb\nmb: .byte 0x11\n'
+                 '.section .s.a,"a"\n.globl ma\nma: .byte 0x12\n'
+                 '.section .s.1,"a"\n.p2align 2\n.globl m1\nm1: .byte 0x13\n'
+                 '.section .s.c,"a"\n.p2align 4\n.globl mc\nmc: .byte 0x14\n')
+        patterns = ['SORT_BY_ALIGNMENT(.s.a*) SORT_BY_NAME(.s.*)',
+                    'SORT_BY_NAME(.s.*) SORT_BY_ALIGNMENT(.s.a*)',
+                    '.s.* SORT_BY_ALIGNMENT(.s.a*)',
+                    'SORT_BY_NAME(.s.*) SORT_BY_ALIGNMENT(.s.*)',
+                    'SORT_BY_ALIGNMENT(.s.*) SORT_BY_NAME(.s.*)']
+        rng = random.Random(1351)
+        wrappers = ['', 'SORT_BY_NAME', 'SORT_BY_ALIGNMENT', 'REVERSE',
+                    'SORT_BY_INIT_PRIORITY', 'SORT_BY_NAME(SORT_BY_ALIGNMENT',
+                    'SORT_BY_ALIGNMENT(SORT_BY_NAME']
+        for _ in range(120):
+            parts = []
+            for selector in ['.s.*', *rng.sample(['.s.a*', '.s.[ab]', '.s.1'], rng.choice([1, 2]))]:
+                wrapper = rng.choice(wrappers)
+                parts.append(wrapper + '(' + selector + ')' * (wrapper.count('(') + 1) if wrapper else selector)
+            rng.shuffle(parts)
+            patterns.append(' '.join(parts))
+        for pattern in patterns:
+            script = self.script('SECTIONS { . = 0x10000; .ordered : { sort.o(' + pattern + ') } }')
+            self.checked(['ld', '-T', script, 'sort.o', '-e', '0', '-o', 'reference'])
+            expected = Elf(self.root / 'reference')
+            e = self.linked('bald', ['sort.o'], ['-T', script, '-e', '0'])
+            for name in ['ma', 'mb', 'mc', 'm1']:
+                self.assertEqual(e.symbols()[name][0], expected.symbols()[name][0], pattern)
 
 
 if __name__ == '__main__':

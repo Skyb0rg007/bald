@@ -374,6 +374,13 @@ pub fn apply_script_order(
                     file_sort,
                     |c| (files[c.section.file().index()], c.name, c.align),
                 );
+            } else if mixed {
+                bald_layout_script_input_order::sort_gnu_contributions(
+                    bucket,
+                    specs[rank].unwrap(),
+                    file_sort,
+                    |c| (files[c.section.file().index()], c.name, c.align),
+                );
             } else {
                 tree_order(bucket, order);
             }
