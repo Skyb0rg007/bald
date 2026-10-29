@@ -68,6 +68,26 @@ pub struct BackendMetadata(u8);
 
 impl BackendMetadata {
     pub const NONE: Self = Self(0);
+    // A description with no producer uses the otherwise disjoint pair of flags.
+    const DEFAULT_DESCRIPTION: u8 = 192;
+    pub fn default_description(alignment: u64) -> Self {
+        Self(
+            Self::DEFAULT_DESCRIPTION
+                | if alignment == 0 {
+                    0
+                } else {
+                    Self::log2_plus_one(alignment)
+                },
+        )
+    }
+    pub const fn description_alignment(self) -> Option<u64> {
+        if self.0 & 192 == Self::DEFAULT_DESCRIPTION {
+            let bits = self.0 & 63;
+            Some(if bits == 0 { 0 } else { 1 << (bits - 1) })
+        } else {
+            None
+        }
+    }
 
     /// A generated section's alignment, and whether its own payload is
     /// empty (even if ordinary inputs are hosted).
@@ -88,11 +108,11 @@ impl BackendMetadata {
     /// Whether a producer recorded anything.
     #[inline]
     pub const fn produced(self) -> bool {
-        self.0 != 0
+        self.0 != 0 && self.0 & 192 != Self::DEFAULT_DESCRIPTION
     }
     #[inline]
     pub const fn alignment(self) -> Option<u64> {
-        if self.0 == 0 {
+        if !self.produced() {
             None
         } else {
             Some(1 << ((self.0 & 63) - 1))
@@ -100,11 +120,11 @@ impl BackendMetadata {
     }
     #[inline]
     pub const fn empty_payload(self) -> bool {
-        self.0 & 64 != 0
+        self.0 & 192 == 64
     }
     #[inline]
     pub const fn progbits_property(self) -> bool {
-        self.0 & 128 != 0
+        self.0 & 192 == 128
     }
 }
 

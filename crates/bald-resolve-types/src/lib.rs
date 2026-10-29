@@ -486,9 +486,9 @@ pub struct Resolution<'link> {
     /// names with no relocation or DSO definition. Dynamic layout's
     /// relocation scan cannot discover those potential imports on its own.
     pub strong_dynamic_references: Vec<GlobalId>,
-    /// The linker-defined globals a script assigns, outside SECTIONS, a value
-    /// that does not move with the image (`x = 0x5000;`, `--defsym
-    /// x=a-b`), ascending: nothing relocates a pointer to one.
+    /// Script-assigned globals with SHN_ABS symbol-table provenance, ascending.
+    /// GNU absolute data words follow it; moving_absolute_assigned preserves
+    /// GOT address movement independently of this symbol-table classification.
     pub absolute_assigned: Vec<GlobalId>,
     /// Script values invariant under address movement, independently of SHN_ABS provenance.
     pub fixed_assigned: Vec<GlobalId>,

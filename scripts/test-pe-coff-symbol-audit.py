@@ -245,18 +245,17 @@ class CoffSymbols(unittest.TestCase):
                                   [('leader', 0, 0, 2)])
                 inputs = [self.entry, *( [large, small] if large_first else [small, large]), ref]
                 for reference in [False, True]:
-                    # LLD retains an earlier loser for locals but rejects a
-                    # loser encountered after its winner. Bald redirects both.
-                    if reference and large_first:
+                    # A displaced earlier winner retains its local identity;
+                    # a copy that lost when read has no local contribution.
+                    if large_first:
                         self.link(inputs, ['/opt:ref,icf' if icf else '/opt:ref,noicf'],
-                                  reference=True, success=False)
+                                  reference=reference, success=False)
                         continue
                     image = self.link(inputs, ['/opt:ref,icf' if icf else '/opt:ref,noicf'], reference=reference)
                     leader = int.from_bytes(image.sections['.data'][1][:8], 'little')
-                    if not reference:
-                        self.assertEqual(image.pointer(), leader, (large_first, icf))
-                    # LLD can retain the losing copy for a local reference;
-                    # either policy must resolve it to live instruction bytes.
+                    self.assertNotEqual(image.pointer(), leader, (large_first, icf))
+                    # The local pointer addresses the earlier contribution,
+                    # while the global reference binds the final winner.
                     at = image.pointer() - image.address('.text')
                     self.assertGreaterEqual(at, 0)
                     self.assertEqual(image.sections['.text'][1][at:at+1], b'\xc3')
@@ -459,9 +458,16 @@ class CoffSymbols(unittest.TestCase):
                 large = self.object('large-offset', [('.text$c', b'uvwxyz', TEXT | 0x1000, [])],
                                     [('.text$c', 0, 1, 3, aux), ('leader', 1, 1, 2)])
                 inputs = [self.entry, *([large, small] if reverse else [small, large])]
-                image = self.link(inputs)
-                at = image.pointer() - image.address('.text')
-                self.assertEqual(image.sections['.text'][1][at:at+1], b'uvwxyz'[local:local+1])
+                if reverse:
+                    for reference in [False, True]:
+                        self.link(inputs, reference=reference, success=False)
+                else:
+                    image = self.link(inputs)
+                    oracle = self.link(inputs, reference=True)
+                    at = image.pointer() - image.address('.text')
+                    expected = oracle.pointer() - oracle.address('.text')
+                    self.assertEqual(at, expected)
+                    self.assertEqual(image.sections['.text'][1][at:at+1], oracle.sections['.text'][1][expected:expected+1])
                 # Change selected storage to a smaller winner: interior offset
                 # at its end cannot borrow padding from another contribution.
                 aux[14] = 2
@@ -473,12 +479,8 @@ class CoffSymbols(unittest.TestCase):
                 loser = self.object('loser-offset', [('.text$c', b'abcdef', TEXT | 0x1000, []),
                     ('.rdata', bytes(8), READ, [(0, 3, 1)])],
                     [('.text$c', 0, 1, 3, aux), ('leader', 2, 1, 2), ('inside', local, 1, 3)])
-                if local < 2:
-                    image = self.link([self.entry, winner, loser])
-                    at = image.pointer() - image.address('.text')
-                    self.assertEqual(image.sections['.text'][1][at:at+1], b'XY'[local:local+1])
-                else:
-                    self.link([self.entry, winner, loser], success=False)
+                for reference in [False, True]:
+                    self.link([self.entry, winner, loser], reference=reference, success=False)
 
 
     def test_f31_associative_loser_is_not_redirected_by_section_number(self):

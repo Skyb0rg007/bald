@@ -634,9 +634,10 @@ pub fn load<'link>(
             default_libraries.mark_loaded(path);
         }
     }
+    let mut import_wrap = bald_pe_driver_extract::import_wrap::Roots::default();
     let mut eager_entry_definitions = None;
     let (objects, imports) = loop {
-        let (objects, imports) = extract_coff_inputs(
+        let (mut objects, mut imports) = extract_coff_inputs(
             &paths,
             &datas,
             &entry,
@@ -773,6 +774,18 @@ pub fn load<'link>(
             input_context.cache_recorder(),
         )?
         else {
+            if (pe_args.lld_link || request.ld_lld)
+                && let Some(pending) =
+                    import_wrap.discover(&objects, &imports, &extraction_cache, wrap, i386)?
+            {
+                let bytes = directives::object(objects[0].header.machine, &pending.commands)?;
+                let bytes = input_context.storage().retain(bytes).as_slice();
+                if pending.append(&mut objects, &mut imports, &mut paths, &mut datas, bytes)? {
+                    extraction_cache.reset();
+                    eager_entry_definitions = None;
+                    continue;
+                }
+            }
             if (i386
                 || !pe_args.lld_link
                     && !request.ld_lld
@@ -792,12 +805,7 @@ pub fn load<'link>(
                 let bytes = directives::object(objects[0].header.machine, &directives)?;
                 paths.push("<stdcall-fixup>".into());
                 datas.push(input_context.storage().retain(bytes).as_slice());
-                extraction_cache = ExtractionCache {
-                    same_bytes: same_bytes.clone(),
-                    rewrite_member,
-                    eager_imports: whole_imports.clone(),
-                    ..ExtractionCache::default()
-                };
+                extraction_cache.reset();
                 eager_entry_definitions = None;
                 continue;
             }
@@ -813,12 +821,7 @@ pub fn load<'link>(
                 let bytes = auto_import::object(machine, &aliases)?;
                 paths.push("<auto-import>".into());
                 datas.push(input_context.storage().retain(bytes).as_slice());
-                extraction_cache = ExtractionCache {
-                    same_bytes: same_bytes.clone(),
-                    rewrite_member,
-                    eager_imports: whole_imports.clone(),
-                    ..ExtractionCache::default()
-                };
+                extraction_cache.reset();
                 eager_entry_definitions = None;
                 continue;
             }
@@ -877,12 +880,7 @@ pub fn load<'link>(
                         datas.push(object);
                     }
                 }
-                extraction_cache = ExtractionCache {
-                    same_bytes: same_bytes.clone(),
-                    rewrite_member,
-                    eager_imports: whole_imports.clone(),
-                    ..ExtractionCache::default()
-                };
+                extraction_cache.reset();
                 eager_entry_definitions = None;
                 timer.phase("pe-lto");
                 continue;

@@ -85,7 +85,11 @@ def main():
     report = {'phase': 'performance', 'counter': 'instructions:u', 'pairs': args.samples,
               'cpu': args.cpu, 'frontend': args.frontend, 'strict_limit_percent': 1,
               'environment': {'BALD_CACHE': 'off', 'workers': 1, 'filesystem': 'warm'},
-              'harness_sha256': digest(Path(__file__)), 'manifests': {}, 'rows': [],
+              'harness_sha256': digest(Path(__file__)),
+              'dependencies': {name: digest(Path(__file__).with_name(name)) for name in ['bench_env.py', 'correctness_elf_support.py', 'reference_lld.py']},
+              'references': {'gnu': run(['/usr/bin/ld', '--version']).stdout.decode().splitlines()[0],
+                             'lld': run([reference_lld('ld.lld'), '--version']).stdout.decode().splitlines()[0]},
+              'manifests': {}, 'rows': [],
               'inputs': {path.name: digest(path) for path in root.iterdir() if path.is_file()}}
     drivers = {}
     for arm in ['baseline', 'candidate']:
@@ -122,8 +126,10 @@ def main():
     rng = random.Random(12811300)
     for flavor in ['ld', 'ld.lld']:
         for case, objects, flags, names in cases:
-            if flavor == 'ld.lld' and case == 'dynamic-alias-needed':
-                continue  # LLD deliberately refuses aliases of shared definitions.
+            if flavor == 'ld.lld' and case in ['dynamic-alias-needed', 'insert-observation']:
+                # F1281/F1296 controls target GNU: LLD rejects shared aliases
+                # and has a separate, inherited INSERT DEFINED phase contract.
+                continue
             reference = '/usr/bin/ld' if flavor == 'ld' else reference_lld('ld.lld')
             oracle = root / 'oracle'
             reference_command = [reference, *flags, *objects, '-o', oracle]

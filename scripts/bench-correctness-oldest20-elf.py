@@ -86,6 +86,14 @@ def main():
     (index_dir / 'nested.o').write_bytes(nested.read_bytes())
     nested_archive = index_dir / 'nested.a'
     run(['llvm-ar', 'rcsT', nested_archive, index_dir / 'nested.o'])
+    mixed_ll = root / 'mixed.ll'
+    mixed_ll.write_text('target datalayout = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"\n'
+                        'target triple = "x86_64-unknown-linux-gnu"\n$foo = comdat any\n'
+                        '@foo = linkonce_odr global i32 31, comdat($foo), align 4\n@irmarker = global i32 91\n')
+    mixed_ir = root / 'mixed.o'
+    run(['llvm-as', mixed_ll, '-o', mixed_ir])
+    mixed_native = obj('mixed-native', '.section .data.foo,"awG",@progbits,foo,comdat\n.weak foo\n.type foo,@object\nfoo:.long 32\n.size foo,4\n')
+    mixed_entry = obj('mixed-entry', '.globl _start\n_start:mov foo(%rip),%edi;mov $60,%eax;syscall\n')
     cases = [
         ('ordinary', [ordinary], [], ['ld', 'ld.lld']),
         ('common-competing', [common, *libraries], ['--no-as-needed'], ['ld', 'ld.lld']),
@@ -97,13 +105,14 @@ def main():
         ('thinlto', [thin], ['-e', 'value'], ['ld.lld']),
         ('thinlto-nested', [nested_archive], ['-e', 'value'], ['ld.lld']),
         ('ir-group', [ir], ['-shared', '-u', 'irmarker'], ['ld.lld']),
+        ('ir-native-comdat', [mixed_entry, mixed_ir, mixed_native], ['-u', 'irmarker'], ['ld.lld']),
     ]
     def facts(path):
         image = Elf(path)
         symbols = image.symbols()
         return {'symbols': {name: [symbol[1], symbol[2], symbol[3], symbol[4] != 0,
                                     symbol[0] if symbol[4] == 0xfff1 else None]
-                            for name, symbol in symbols.items() if name in ['c0', 'c63', 's5', 's6', 'value', 'irmarker']},
+                            for name, symbol in symbols.items() if name in ['c0', 'c63', 's5', 's6', 'value', 'irmarker', 'foo']},
                 'metadata': '.mymeta' in image.sections,
                 'note': '.note.stapsdt' in image.sections,
                 'debug': '.debug_info' in image.sections,

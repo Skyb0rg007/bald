@@ -1,4 +1,3 @@
-mod default_queries;
 use anyhow::{Context, Result};
 use bald_args_diagnostics::Diagnostics;
 use bald_args_elf::Magic;
@@ -292,7 +291,14 @@ pub fn prepare<'link>(
         !common_offsets.is_empty() && common_sec.is_some_and(|id| outsecs.secs[id].size == 0),
         opts.script,
     );
-    default_queries::materialize(&mut outsecs, opts.script, opts.arch, opts.lld);
+    bald_layout_default_queries::materialize(
+        &mut outsecs,
+        opts.script,
+        opts.arch,
+        opts.shared,
+        opts.headerless,
+        opts.magic,
+    );
     let OutSecs {
         secs: mut outsecs,
         mut by_name,

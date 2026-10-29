@@ -1,4 +1,4 @@
-//! Cache the exact fixed-width name and import-group order once per contribution.
+//! Precompute numeric import-group order for fixed-width section names.
 use bald_coff::CoffObject;
 use bald_pe_section_plan::Contribution;
 
@@ -33,7 +33,7 @@ pub(super) fn sort(
             rank * 3 + usize::from(*role)
         })
         .collect();
-    contributions.sort_by_cached_key(|&(input, output, key)| {
+    contributions.sort_by_key(|&(input, output, key)| {
         let group = if matches!(
             key,
             super::IDATA_2_KEY | super::IDATA_4_KEY | super::IDATA_5_KEY

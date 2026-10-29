@@ -20,7 +20,9 @@ pub enum Comdat<'a> {
     /// Rejected by pre-LTO selection; never reconsider after optimization.
     Discarded,
     /// An earlier winner displaced later: local symbols still address its bytes.
-    LocalOnly,
+    LocalOnly {
+        key: &'a [u8],
+    },
     Leader {
         key: &'a [u8],
         selection: u8,
@@ -31,6 +33,14 @@ pub enum Comdat<'a> {
     /// LLVM private-linkage data: a COMDAT with a local (rather than external)
     /// leader. Its identity is object-local, so it is always independently kept.
     Unique,
+}
+
+impl Comdat<'_> {
+    /// Only the COMDAT leader is replaced; other external aliases still name
+    /// the earlier contribution and retain ordinary duplicate diagnostics.
+    pub fn replaces_name(self, name: &[u8]) -> bool {
+        matches!(self, Self::LocalOnly { key } if key == name)
+    }
 }
 
 /// Classify each of an object's sections that participates in a COMDAT. The
@@ -448,7 +458,9 @@ pub fn select_with_displaced<'a>(
     for &input in &displaced {
         let oi = input.object().index();
         let si = input.section().index();
-        info[oi][si] = Some(Comdat::LocalOnly);
+        if let Some(Comdat::Leader { key, .. }) = info[oi][si] {
+            info[oi][si] = Some(Comdat::LocalOnly { key });
+        }
         kept[oi][si] = true;
     }
     for ((object, roles), selected) in objects.iter().zip(info).zip(&mut kept) {
@@ -537,6 +549,11 @@ fn select_comdats_policy(
                     ));
                 }
             }
+            return;
+        }
+        if previous.selection == IMAGE_COMDAT_SELECT_ANY
+            && candidate.selection == IMAGE_COMDAT_SELECT_ANY
+        {
             return;
         }
         let old_input = previous.input;

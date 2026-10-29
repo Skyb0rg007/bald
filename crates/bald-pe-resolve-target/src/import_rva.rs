@@ -21,9 +21,7 @@ pub fn local(
     if relocations.len() != 1 {
         return None;
     }
-    let Some(relocation) = relocations.next() else {
-        return None;
-    };
+    let relocation = relocations.next()?;
     if !matches!(
         (machine, relocation.rtype),
         (IMAGE_FILE_MACHINE_AMD64, IMAGE_REL_AMD64_ADDR32NB)
@@ -31,9 +29,7 @@ pub fn local(
     ) {
         return None;
     }
-    let Some(symbol) = object.symbols.get(relocation.symbol.index()) else {
-        return None;
-    };
+    let symbol = object.symbols.get(relocation.symbol.index())?;
     if symbol.section_number <= 0
         || matches!(
             symbol.storage_class,
@@ -42,9 +38,7 @@ pub fn local(
     {
         return None;
     }
-    let Some(&target) = local.get(relocation.symbol.index()) else {
-        return None;
-    };
+    let &target = local.get(relocation.symbol.index())?;
     if target == NO_RVA {
         return None;
     }

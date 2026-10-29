@@ -138,6 +138,19 @@ pub struct ExtractionCache<'a> {
     pub rewrite_member: Option<&'a MemberRewrite<'a>>,
 }
 
+impl ExtractionCache<'_> {
+    /// Restart resolution after adding synthetic inputs or replacing codegen.
+    /// Retain immutable input policy; rebuild every index and binding history.
+    pub fn reset(&mut self) {
+        *self = Self {
+            same_bytes: self.same_bytes.clone(),
+            eager_imports: self.eager_imports.clone(),
+            rewrite_member: self.rewrite_member,
+            ..Self::default()
+        };
+    }
+}
+
 pub type MemberRewrite<'a> = dyn Fn(&'a [u8]) -> Option<&'a [u8]> + Sync + 'a;
 
 pub struct CompletedExtraction<'a> {

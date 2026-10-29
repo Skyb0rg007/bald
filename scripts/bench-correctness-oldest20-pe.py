@@ -87,6 +87,7 @@ def main():
     for library in ['gnu', 'short']:
         cases += [('wrapped-import-' + library, 'lld-link', [*imported, root / ('imported-' + library + ('.a' if library == 'gnu' else '.lib'))], [*base_flags, '/wrap:foo'], 2, 101),
                   ('wrapped-local-' + library, 'lld-link', [*local, root / ('local-' + library + ('.a' if library == 'gnu' else '.lib'))], [*base_flags, '/wrap:foo'], 2 if library == 'gnu' else 77, 77)]
+    cases.append(('wrapped-absent-short', 'lld-link', [local[0], root / 'local-short.lib'], [*base_flags, '/wrap:foo'], 2, 2))
     # GNU imported-wrapper baseline errors, so it remains a correctness-only witness.
     cases = [case for case in cases if case[0] != 'wrapped-import-gnu']
     report = {'phase': 'semantic-smoke' if args.oracle_only else 'performance', 'frontend': args.frontend,
@@ -182,6 +183,11 @@ def main():
                             # its import-library wrapper symbol, not the DLL body.
                             helper.execute(image, status)
                             facts[arm] = {'wine_exit': status, 'sha256': digest(image)}
+                            if name.startswith('gnu-import-512'):
+                                imports = ns['pe_import_counts'](image)
+                                expected_slots = 2 if name == 'gnu-import-512-gc' and arm == 'baseline' else 512
+                                assert imports == [('gc.dll', 512, expected_slots)], (case, arm, imports)
+                                facts[arm]['imports'] = imports
                 editable.write_bytes(original)
                 delta = None if args.oracle_only else (statistics.median(counts['candidate']) / statistics.median(counts['baseline']) - 1) * 100
                 row = {'case': case, 'flavor': flavor, 'samples': counts, 'commands': {arm: list(map(str, command)) for arm, command in commands.items()},

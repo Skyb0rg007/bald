@@ -16,6 +16,7 @@ pub struct Definitions<'a> {
 pub fn collect<'a>(
     objects: &'a [CoffObject<'a>],
     placements: &[Vec<Placement>],
+    replaced: impl Fn(usize, usize, &[u8]) -> bool + Sync,
     weak_lists: bool,
     mingw_driver: bool,
 ) -> Definitions<'a> {
@@ -47,7 +48,8 @@ pub fn collect<'a>(
                     let section = symbol.section_number as usize - 1;
                     if section < placements[oi].len()
                         && !placements[oi][section].dropped
-                        && !placements[oi][section].local_only
+                        && (!placements[oi][section].local_only
+                            || !replaced(oi, section, object.symbol_name(symbol)))
                     {
                         defined.push((object.symbol_name(symbol), ()));
                     }

@@ -164,15 +164,15 @@ pub fn check_script_discarded_references(
     let dropped = |fi: usize, si: usize| discarded[fi].as_ref().is_some_and(|mask| mask[si]);
     let section_gone = |fi: usize, file: &FileRef<'_>, si: usize, shdr: &Shdr| {
         !name_irrelevant_type(shdr.sh_type)
-            && !dropped(fi, si)
             && (excluded(file, shdr)
-                || script.is_some_and(|script| {
-                    script.place(
-                        file.origin.source(file.name),
-                        file.section_name(shdr),
-                        shdr.sh_flags,
-                    ) == Some(Place::Discard)
-                }))
+                || !dropped(fi, si)
+                    && script.is_some_and(|script| {
+                        script.place(
+                            file.origin.source(file.name),
+                            file.section_name(shdr),
+                            shdr.sh_flags,
+                        ) == Some(Place::Discard)
+                    }))
     };
     // Without script patterns, inspect winning definitions before allocating
     // masks for every section. Only these can need a report or import rewrite.

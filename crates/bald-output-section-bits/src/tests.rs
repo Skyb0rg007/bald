@@ -60,3 +60,27 @@ fn lazy_binding_slots_do_not_become_input_hosts_or_get_cleared() {
     assert!(!inputs.lazy_binding_slots());
     assert!(inputs.any() && inputs.boundary() && inputs.cleared());
 }
+
+#[test]
+fn default_descriptions_keep_zero_alignment_without_becoming_producers() {
+    for align in [0, 1, 4, 8, 4096] {
+        let description = BackendMetadata::default_description(align);
+        assert_eq!(description.description_alignment(), Some(align));
+        assert!(!description.produced());
+        assert!(!description.empty_payload());
+        assert!(!description.progbits_property());
+        assert_eq!(description.alignment(), None);
+    }
+    for alignment in [1, 4, 8, 4096] {
+        for ordinary in [
+            BackendMetadata::generated(alignment, false),
+            BackendMetadata::generated(alignment, true),
+            BackendMetadata::metadata(alignment, false),
+            BackendMetadata::metadata(alignment, true),
+        ] {
+            assert!(ordinary.produced());
+            assert_eq!(ordinary.description_alignment(), None);
+            assert_eq!(ordinary.alignment(), Some(alignment));
+        }
+    }
+}

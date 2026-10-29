@@ -71,7 +71,8 @@ pub fn resolve<'a>(
                             let si = symbol.section_number as usize - 1;
                             // A section past the table is malformed input,
                             // which relocation resolution reports.
-                            if matches!(roles[oi][si], Some(Comdat::LocalOnly))
+                            if roles[oi][si]
+                                .is_some_and(|role| role.replaces_name(object.symbol_name(symbol)))
                                 || !kept[oi].get(si).copied().unwrap_or(false)
                                 || object.is_droppable_section(si)
                             {
@@ -120,7 +121,8 @@ pub fn resolve<'a>(
                     let si = symbol.section_number as usize - 1;
                     // Match relocation resolution's object-local definition first.
                     if !(symbol.storage_class == IMAGE_SYM_CLASS_EXTERNAL
-                        && matches!(roles[oi][si], Some(Comdat::LocalOnly)))
+                        && roles[oi][si]
+                            .is_some_and(|role| role.replaces_name(object.symbol_name(symbol))))
                         && kept[oi].get(si).copied().unwrap_or(false)
                         && !object.is_droppable_section(si)
                     {
