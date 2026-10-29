@@ -30,6 +30,7 @@ fn serial_and_parallel_common_collection_preserve_full_map_history() {
                     let definition_symbols = [LazySym::StrongDef(b"shared")];
                     let common_symbols = [LazySym::Common(b"shared")];
                     let definition = MemberUnit {
+                        grouped: Default::default(),
                         has_deplibs: false,
                         name: "lib.a(member)",
                         archive_name_len: 5,
@@ -40,6 +41,7 @@ fn serial_and_parallel_common_collection_preserve_full_map_history() {
                         meta: &definition_metadata,
                     };
                     let common = MemberUnit {
+                        grouped: Default::default(),
                         syms: &common_symbols,
                         meta: &metadata,
                         read_until: Default::default(),

@@ -57,6 +57,7 @@ fn object(slim: bool) -> Vec<u8> {
 
 fn member<'a>(name: &'a str, data: &'a [u8], meta: &'a [GsymMeta]) -> MemberUnit<'a> {
     MemberUnit {
+        grouped: Default::default(),
         has_deplibs: false,
         name,
         archive_name_len: 5,
