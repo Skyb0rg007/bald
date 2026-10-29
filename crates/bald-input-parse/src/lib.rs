@@ -39,9 +39,7 @@ fn section_name_is_lazy(sh_type: u32) -> bool {
         SHT_NULL | SHT_SYMTAB | SHT_STRTAB | SHT_RELA | SHT_CREL | SHT_GROUP | SHT_LLVM_ADDRSIG
     )
 }
-/// How one object is parsed. With `probe_lto`, parsing stops as soon as a
-/// `.gnu.lto_*` section name is seen — the caller hands the raw bytes to the
-/// linker plugin instead of linking them.
+/// Parsing may stop at `.gnu.lto_*` for a linker-plugin claim.
 #[derive(Clone, Copy)]
 struct ParseOptions<'link> {
     lld: bool,
@@ -208,8 +206,7 @@ fn scan_sections<'link>(
         {
             bald_parallel_write::prefetch_read(byte);
         }
-        // Like lld, refuse alignments above 4 GiB: legal, but padding to one
-        // would make a terabyte-scale output out of a tiny object.
+        // As LLD, reject padding alignments above 4 GiB.
         if shdr.sh_name as usize >= headers.shstrtab.len()
             || shdr.sh_addralign > u64::from(u32::MAX)
             || shdr.sh_addralign & shdr.sh_addralign.wrapping_sub(1) != 0
@@ -222,8 +219,7 @@ fn scan_sections<'link>(
         let nm = name_at(headers.shstrtab, shdr.sh_name);
         scan.section_features.observe(shdr, nm);
         scan.name_facts.observe(shdr, nm);
-        // Prehashed globals can also come from a declined LTO archive
-        // member. Reusing hashes must not bypass slim-LTO rejection.
+        // Prehashed declined archive claims still require slim-LTO rejection.
         if nm.get(1) == Some(&b'g') {
             if nm.starts_with(b".gnu.lto_") {
                 if options.probe_lto {
@@ -785,21 +781,26 @@ fn object_parse_impl<'link>(
     let sec_class =
         storage.with_arena(|arena| arena.slice(headers.sections.len(), SectionClass::default()));
     let (mut copied_bytes, mut merge_bytes) = (0u64, 0u64);
-    // Section GC needs each allocated section's name; its lengths were just
-    // measured, so slicing it here is cheaper than GC's cold reread later.
     let gc_names = storage.gc_names_enabled();
-    // COMDAT also drops link-order dependents without GC. Record all section
-    // types here, including non-allocated metadata such as .stack_sizes.
     let mut may_have_link_order = false;
-    let name_flags = bald_section_class::features::NameFlags::new(
+    let mut name_flags = bald_section_class::features::NameFlags::new(
         headers.ehdr.e_ident[EI_OSABI] == ELFOSABI_GNU,
     )
     .with_gnu_warnings(scan.may_have_gnu_warning);
-    for ((class, shdr), length) in sec_class
+    for (index, ((class, shdr), length)) in sec_class
         .iter_mut()
         .zip(headers.sections)
         .zip(sec_name_lens)
+        .enumerate()
     {
+        if shdr.sh_flags & bald_elf_types::SHF_ALLOC == 0
+            && (!relas.get(index).is_empty()
+                || lazy_relas
+                    .binary_search_by_key(&(index as u32), |table| table.target)
+                    .is_ok())
+        {
+            name_flags.note_gc_metadata(c_str(headers.shstrtab, shdr.sh_name), shdr.sh_type);
+        }
         *class = SectionClass::of(shdr);
         may_have_link_order |= shdr.sh_flags & bald_elf_types::SHF_LINK_ORDER != 0;
         if options.lld
@@ -946,9 +947,7 @@ fn parse_non_lto<'link>(
     data: &'link [u8],
     prehashed_globals: Option<&'link [GsymMeta]>,
 ) -> Result<&'link mut ObjectFile<'link>> {
-    // Bitcode reaching here means LTO didn't consume it: no plugin was found,
-    // or the plugin declined it. Report that clearly rather than failing the
-    // ELF parse with a cryptic magic-mismatch error.
+    // Diagnose bitcode that no linker plugin consumed.
     if is_bitcode(data) {
         return Err(bald_error::unsupported(format!(
             "{name}: LLVM bitcode (LTO) object, but no linker plugin claimed it. \

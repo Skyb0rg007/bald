@@ -4,6 +4,21 @@ use bald_coff::CoffObject;
 use bald_coff_types::{IMAGE_FILE_MACHINE_I386, IMAGE_SYM_CLASS_EXTERNAL};
 use rustc_hash::FxHashSet;
 
+/// LLD wraps the import address symbol as well as the direct function name.
+/// Rename before archive extraction so the wrapper's import library is searched.
+pub fn renames(wrap: &[String], i386: bool, lld: bool) -> rustc_hash::FxHashMap<Vec<u8>, Vec<u8>> {
+    let mut names = super::wrap_renames(wrap, i386);
+    if lld {
+        let prefix = if i386 { "_" } else { "" };
+        for name in wrap {
+            names
+                .entry(format!("__imp_{prefix}{name}").into_bytes())
+                .or_insert_with(|| format!("__imp_{prefix}__wrap_{name}").into_bytes());
+        }
+    }
+    names
+}
+
 pub fn objects<'a>(
     inputs: &[CoffObject<'_>],
     imported: impl Iterator<Item = &'a [u8]>,
@@ -48,14 +63,15 @@ pub fn objects<'a>(
     for name in wrap {
         let source = format!("__imp_{prefix}{name}").into_bytes();
         let target = format!("{prefix}__wrap_{name}").into_bytes();
-        if !referenced.contains(source.as_slice()) || !seen.insert(source.clone()) {
+        let slot = [b"__imp_".as_slice(), target.as_slice()].concat();
+        if !referenced.contains(slot.as_slice()) || !seen.insert(source.clone()) {
             continue;
         }
-        let slot = [b"__imp_".as_slice(), target.as_slice()].concat();
-        if defined.contains(target.as_slice()) {
-            out.push(pointer(machine, &source, &slot, &target)?);
-        } else if imported.contains(target.as_slice()) {
-            out.push(alias(machine, &source, &slot)?);
+        if defined.contains(target.as_slice())
+            && !defined.contains(slot.as_slice())
+            && !imported.contains(target.as_slice())
+        {
+            out.push(pointer(machine, &slot, &target)?);
         }
     }
     Ok(out)
@@ -88,20 +104,7 @@ fn finish(mut out: Vec<u8>, mut strings: Vec<u8>) -> Result<Vec<u8>> {
     out.extend_from_slice(&strings);
     Ok(out)
 }
-fn alias(machine: u16, source: &[u8], target: &[u8]) -> Result<Vec<u8>> {
-    let mut out = vec![0; 20];
-    out[..2].copy_from_slice(&machine.to_le_bytes());
-    out[8..12].copy_from_slice(&20u32.to_le_bytes());
-    out[12..16].copy_from_slice(&3u32.to_le_bytes());
-    let mut strings = vec![0; 4];
-    symbol(&mut out, &mut strings, target, 0, 2, 0)?;
-    symbol(&mut out, &mut strings, source, 0, 105, 1)?;
-    let mut aux = [0; 18];
-    aux[4..8].copy_from_slice(&3u32.to_le_bytes());
-    out.extend_from_slice(&aux);
-    finish(out, strings)
-}
-fn pointer(machine: u16, source: &[u8], slot: &[u8], target: &[u8]) -> Result<Vec<u8>> {
+fn pointer(machine: u16, slot: &[u8], target: &[u8]) -> Result<Vec<u8>> {
     let word = if machine == IMAGE_FILE_MACHINE_I386 {
         4u32
     } else {
@@ -112,7 +115,7 @@ fn pointer(machine: u16, source: &[u8], slot: &[u8], target: &[u8]) -> Result<Ve
     out[2..4].copy_from_slice(&1u16.to_le_bytes());
     let symbols = u32::try_from(out.len())?;
     out[8..12].copy_from_slice(&symbols.to_le_bytes());
-    out[12..16].copy_from_slice(&4u32.to_le_bytes());
+    out[12..16].copy_from_slice(&2u32.to_le_bytes());
     out[20..26].copy_from_slice(b".rdata");
     out[36..40].copy_from_slice(&word.to_le_bytes());
     out[40..44].copy_from_slice(&60u32.to_le_bytes());
@@ -131,10 +134,5 @@ fn pointer(machine: u16, source: &[u8], slot: &[u8], target: &[u8]) -> Result<Ve
     let mut strings = vec![0; 4];
     symbol(&mut out, &mut strings, target, 0, 2, 0)?;
     symbol(&mut out, &mut strings, slot, 1, 2, 0)?;
-    symbol(&mut out, &mut strings, source, 0, 105, 1)?;
-    let mut aux = [0; 18];
-    aux[..4].copy_from_slice(&1u32.to_le_bytes());
-    aux[4..8].copy_from_slice(&3u32.to_le_bytes());
-    out.extend_from_slice(&aux);
     finish(out, strings)
 }

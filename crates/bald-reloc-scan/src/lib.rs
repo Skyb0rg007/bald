@@ -1,4 +1,5 @@
 //! Architecture-specific relocation classification and demand scanning.
+mod got_demands;
 pub mod x86_errors;
 
 use anyhow::Result;
@@ -55,7 +56,9 @@ impl ScanResult {
     /// the parallel per-file scan, keeps that work off the serial merge.
     #[inline(always)]
     pub fn deduped(mut self) -> Self {
-        dedup(&mut self.got);
+        if self.got.len() > 8 && !got_demands::dense_addresses(&mut self.got) {
+            dedup(&mut self.got);
+        }
         dedup(&mut self.imports);
         dedup(&mut self.ifunc_targets);
         if let Some(targets) = &mut self.canonical_ifuncs {

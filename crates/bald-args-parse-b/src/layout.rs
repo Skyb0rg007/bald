@@ -81,7 +81,7 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
                 path,
                 &mut state.optimization.remap_inputs,
                 &mut state.common.aux_hash,
-                position,
+                (position, state.common.lld),
             )?;
         }
         "-Ttext" | "-Tdata" | "-Tbss" => {

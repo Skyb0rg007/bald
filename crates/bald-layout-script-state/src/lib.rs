@@ -533,10 +533,7 @@ impl BaseEnv for LayoutEnv<'_> {
         self.outsecs
             .iter()
             .find(|o| o.name.as_ref() == name)
-            .map(|o| match made {
-                Some(align) if o.size == 0 => align.max(o.align),
-                _ => o.align,
-            })
+            .map(|o| bald_layout_script_bounds::alignment(o, made, self.sc.default_precedes))
             .or_else(|| {
                 self.empty
                     .listed

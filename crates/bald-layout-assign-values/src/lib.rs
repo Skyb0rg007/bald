@@ -141,7 +141,9 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
                 continue;
             };
             let global = &resolution.globals[index.index()];
-            bald_resolve_defsym::check_undefined_alias_target(self.files, resolution, index)?;
+            bald_resolve_defsym::check_undefined_alias_target(
+                self.files, resolution, index, self.lld,
+            )?;
             let sym_type = match global.def {
                 Definition::LinkerDefined => continue,
                 Definition::Common { .. } | Definition::DiscardedCommon { .. } => STT_OBJECT,

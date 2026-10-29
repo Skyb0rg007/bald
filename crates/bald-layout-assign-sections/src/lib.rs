@@ -1,3 +1,4 @@
+mod default_queries;
 use anyhow::{Context, Result};
 use bald_args_diagnostics::Diagnostics;
 use bald_args_elf::Magic;
@@ -119,8 +120,12 @@ fn order_sections(
                     let flags = outsecs[id].flags;
                     (
                         flags & SHF_ALLOC == 0,
-                        flags & SHF_WRITE != 0,
-                        flags & SHF_EXECINSTR != 0,
+                        match (flags & SHF_WRITE != 0, flags & SHF_EXECINSTR != 0) {
+                            (false, false) => 0,
+                            (false, true) => 1,
+                            (true, true) => 2,
+                            (true, false) => 3,
+                        },
                     )
                 });
             }
@@ -260,7 +265,7 @@ pub fn prepare<'link>(
     let requested_image_base = base;
     let page = page_size;
     let Bin {
-        outsecs,
+        mut outsecs,
         mut placements,
         merge,
         merge_inputs,
@@ -287,6 +292,7 @@ pub fn prepare<'link>(
         !common_offsets.is_empty() && common_sec.is_some_and(|id| outsecs.secs[id].size == 0),
         opts.script,
     );
+    default_queries::materialize(&mut outsecs, opts.script, opts.arch, opts.lld);
     let OutSecs {
         secs: mut outsecs,
         mut by_name,

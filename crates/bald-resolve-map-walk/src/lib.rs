@@ -9,7 +9,6 @@ use bald_resolve_scan_order::Visit;
 use rayon::prelude::*;
 use references::References;
 use rustc_hash::FxHashSet;
-use std::sync::atomic::AtomicU8;
 
 type MemberSymbols<'a, 'link, 'table> = (
     &'link [LazySym<'link>],
@@ -186,7 +185,7 @@ impl MapWalk {
         lazy: &LazyTable,
         members: &M,
         (visit, sweep, target): (Visit, u32, usize),
-        definitions: &[(usize, &AtomicU8, u8)],
+        definitions: &[bald_resolve_extract_queue::ReadDefinition<'_>],
     ) where
         M: Fn(usize) -> Option<MemberSymbols<'a, 'link, 'table>>,
     {
@@ -208,10 +207,10 @@ impl MapWalk {
         if self.at.is_some_and(|(old, _, _)| old != visit) {
             self.skipped.clear();
         }
-        while let Some(&(input, state, value)) = definitions.get(self.read)
-            && order.read(input) <= visit
+        while let Some(definition) = definitions.get(self.read)
+            && order.read(definition.input) <= visit
         {
-            raise_definition_state(state, value);
+            raise_definition_state(definition.state, definition.value);
             self.read += 1;
         }
         if empty {

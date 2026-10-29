@@ -55,6 +55,7 @@ fn lld_weak_then_lazy_then_dso_uses_original_input_rank_after_repacking() {
     let mut library =
         SharedObject::parse(&storage, "library.so".into(), "library.so", &image, false).unwrap();
     library.refs.push(DsoRef {
+        symbol_index: 0,
         name: b"hook",
         kind: DsoRefKind::Strong,
         versioned: false,

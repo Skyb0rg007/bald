@@ -77,7 +77,11 @@ pub fn collect(
     got.size = reserved * got.word;
     let mut iplt = IpltTable::default();
     let mut ifunc_aliases = FxHashMap::default();
+    let mut largest_got: &[bald_got_types::GotEntry] = &[];
     for scan in &per_file_got {
+        if scan.got.len() > largest_got.len() {
+            largest_got = &scan.got;
+        }
         if let Some(targets) = &scan.canonical_ifuncs {
             for &target in targets.iter() {
                 iplt.canonical.insert(target);
@@ -87,8 +91,10 @@ pub fn collect(
             }
         }
     }
-    // TensorFlow's 8k files name 380k imports 711k times: their flags and
-    // first-reference order are then gathered in parallel.
+    if largest_got.len() >= 64 {
+        got.reserve(largest_got, resolution.globals.len());
+    }
+    // Gather flags and first-reference order in parallel for repeated large import sets.
     let (import_flags, mut import_order) = dense_imports(&per_file_got, resolution.globals.len())
         .unwrap_or_else(|| {
             let mut flags: FxHashMap<GlobalId, RefFlags> = FxHashMap::default();
@@ -233,13 +239,11 @@ pub fn collect(
         }
     }
 
-    // Strong undefined symbol-table entries can retain as-needed providers
-    // even when no relocation names them. Keep them separate from imports
-    // carrying concrete reference flags. Under --gc-sections only a live
-    // section's relocation makes an import: a name only collected code
-    // used leaves .dynsym, and needs no library, as in lld (GNU ld drops
-    // the symbol too, but keeps an --as-needed library). A live call a TLS
-    // relaxation dropped still counts, as in lld and GNU ld.
+    // Symbol-table-only strong references retain as-needed providers separately
+    // from relocation imports. Under GC only live relocations import a symbol:
+    // LLD drops both symbol and provider used solely by collected code, whereas
+    // GNU drops the symbol but keeps the provider. Live calls removed by TLS
+    // relaxation still count in both.
     let mut naked_dynamic_imports: Vec<GlobalId> = match scan_options.prepare.gc_sections {
         true => {
             let mut seen = rustc_hash::FxHashSet::default();

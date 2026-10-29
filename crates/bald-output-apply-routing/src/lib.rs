@@ -315,7 +315,7 @@ pub fn ifunc_address_slot(
     )))
 }
 /// The ordinary GOT offset, or an IFUNC resolver-result slot in a PIC image.
-#[inline]
+#[inline(always)]
 pub fn got_addr_offset(
     obj: &ObjectFile,
     resolution: &Resolution,

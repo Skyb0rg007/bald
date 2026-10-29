@@ -395,6 +395,12 @@ pub fn bind(
                 }
             }
         }
+        let (copy_size, copy_align) = match state {
+            Binding::Common { size, align, .. } => (size, align),
+            Binding::Empty | Binding::Weak(_) | Binding::Dynamic { .. } => {
+                (common_size, common_align)
+            }
+        };
         let copy_provider = match state {
             Binding::Dynamic { binding, .. } => Some(binding),
             Binding::Common { provider, .. } => provider,
@@ -409,7 +415,7 @@ pub fn bind(
                     copy_alignment: if copy_provider.is_some_and(|provider| {
                         !dsos[provider].displaces_common(dsos[provider].defs[name])
                     }) {
-                        common_align.trailing_zeros() as u8 + 1
+                        copy_align.trailing_zeros() as u8 + 1
                     } else {
                         0
                     },
@@ -455,7 +461,7 @@ pub fn bind(
                     {
                         symbol.size
                     } else {
-                        common_size
+                        copy_size
                     },
                     weak: false,
                 };

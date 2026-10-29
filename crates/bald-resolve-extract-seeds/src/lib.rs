@@ -24,6 +24,8 @@ use bald_resolve_types::{name_confirm, name_hash};
 
 #[derive(Clone, Copy)]
 pub struct DefinitionSeed<'table> {
+    symbol: u32,
+    reference: bool,
     target: &'table std::sync::atomic::AtomicU8,
     state: u8,
 }
@@ -31,6 +33,8 @@ pub struct DefinitionSeed<'table> {
 impl<'table> DefinitionSeed<'table> {
     pub fn new(target: LazyMatch<'table>, state: u8) -> Self {
         Self {
+            symbol: 0,
+            reference: false,
             target: target.state,
             state,
         }
@@ -40,13 +44,26 @@ impl<'table> DefinitionSeed<'table> {
     /// references bind to.
     fn shared(lazy: &'table LazyTable, target: EntryRef<'table>, state: u8) -> Self {
         Self {
+            symbol: 0,
+            reference: false,
             target: target.shared_state(lazy),
             state,
         }
     }
 
-    pub fn read_at(&self, input: usize) -> (usize, &'table std::sync::atomic::AtomicU8, u8) {
-        (input, self.target, self.state)
+    pub fn read_at(&self, input: usize) -> bald_resolve_extract_queue::ReadDefinition<'table> {
+        bald_resolve_extract_queue::ReadDefinition {
+            input,
+            symbol: self.symbol,
+            state: self.target,
+            value: self.state,
+            reference: self.reference,
+        }
+    }
+    fn ordered(mut self, symbol: u32, reference: bool) -> Self {
+        self.symbol = symbol;
+        self.reference = reference;
+        self
     }
 
     #[inline]
@@ -57,6 +74,7 @@ impl<'table> DefinitionSeed<'table> {
 
 #[derive(Default)]
 pub struct FileSeed<'link, 'table> {
+    pub ordered_dso: Vec<DefinitionSeed<'table>>,
     pub definitions: Vec<DefinitionSeed<'table>>,
     pub weak_undefined: Vec<EntryRef<'table>>,
     /// GNU archive-map history, or LLD weak preservation for DSO references.
@@ -185,11 +203,21 @@ where
                     // A versioned need never extracts a plain definition.
                     // LLD can extract the exact qualified name below.
                     let strong = dso.refs.iter().filter(|reference| {
-                        matches!(reference.kind, DsoRefKind::Strong) && !reference.versioned
+                        matches!(reference.kind, DsoRefKind::Strong)
+                            && (lld || !reference.versioned)
                     });
-                    for &DsoRef { name, .. } in strong {
+                    for &DsoRef {
+                        name, symbol_index, ..
+                    } in strong
+                    {
                         if let Some(target) = lazy.entry_by_name(name_hash_keys, name) {
                             seed.queue.push(dso_reference(lazy, target, file_index));
+                            if lld {
+                                seed.ordered_dso.push(
+                                    DefinitionSeed::new(target.as_match(lazy), NO_DEF)
+                                        .ordered(symbol_index, true),
+                                );
+                            }
                             if want_why {
                                 seed.names.push(name);
                             }
@@ -197,7 +225,11 @@ where
                     }
                     {
                         let mut qualified = Vec::new();
-                        for &(name, version) in &dso.strong_undefs {
+                        for &(name, version) in dso.strong_undefs.iter().take(if lld {
+                            0
+                        } else {
+                            dso.strong_undefs.len()
+                        }) {
                             let Some(version) = version else {
                                 continue;
                             };
@@ -743,6 +775,13 @@ fn collect_dso_definitions<'link, 'table>(
     seed: &mut FileSeed<'link, 'table>,
 ) {
     let mut record = |target: EntryRef<'table>, name: &[u8]| {
+        if lld {
+            seed.ordered_dso.push(
+                DefinitionSeed::shared(lazy, target, REAL_DEF)
+                    .ordered(dso.definition_index(dso.defs[name]), false),
+            );
+            return;
+        }
         if !lld
             && commons.contains(target.key())
             && dso

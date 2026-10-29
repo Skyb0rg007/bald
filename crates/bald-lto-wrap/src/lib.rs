@@ -193,6 +193,38 @@ pub fn suppress_definitions(data: &[u8], losing: impl Fn(&[u8]) -> bool) -> Opti
     out
 }
 
+/// Preserve pre-LTO COMDAT losses when generated objects follow native ones.
+/// Excluded members retain their relocation/symbol provenance but cannot claim
+/// the signature ahead of the winning generated group.
+pub fn discard_groups(data: &[u8], discarded: &[bool]) -> Option<Vec<u8>> {
+    let Table {
+        layout,
+        section_offset,
+        entry_size,
+        sections,
+        ..
+    } = read_sections(data)?;
+    let mut out = data.to_vec();
+    for (index, section) in sections.iter().enumerate() {
+        let header = section_offset.checked_add(index.checked_mul(entry_size)?)?;
+        if discarded.get(index).copied().unwrap_or(false) {
+            let flags = layout.get(data, header + 8, layout.word())?;
+            layout.put(&mut out, header + 8, layout.word(), flags | 0x8000_0000);
+        }
+        if section.kind == 17 && section.size >= 4 {
+            let members = data.get(section.offset + 4..section.offset + section.size)?;
+            let lost = members.chunks_exact(4).any(|member| {
+                let index = layout.get(member, 0, 4).unwrap() as usize;
+                discarded.get(index).copied().unwrap_or(false)
+            });
+            if lost {
+                layout.put(&mut out, section.offset, 4, 0);
+            }
+        }
+    }
+    Some(out)
+}
+
 /// Preserve visibility constraints from eliminated IR symbols. Copies bytes
 /// only when a global's visibility actually changes, retaining ABI-specific
 /// bits in st_other and supporting both ELF classes and byte orders.

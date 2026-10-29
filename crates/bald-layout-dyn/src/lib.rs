@@ -183,7 +183,6 @@ impl DynamicMetadataState {
         }
     }
 }
-/// Whether an output has inputs, including deferred `bald_layout_bin::hosted` contents.
 
 #[expect(
     clippy::too_many_arguments,

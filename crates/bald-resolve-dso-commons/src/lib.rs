@@ -1,6 +1,7 @@
 //! Shared definitions can bind or enlarge regular COMMON storage.
 mod lld;
 mod replay;
+mod simple;
 use bald_dynamic::SharedObject;
 use bald_input_types::FileRef;
 use bald_resolve_types::Resolution;
@@ -26,6 +27,9 @@ pub fn bind(
             files,
             (input.file_positions, input.dso_positions, None),
         );
+        return Ok(());
+    }
+    if simple::bind(resolution, dsos, files) {
         return Ok(());
     }
     replay::bind(resolution, dsos, files, input)

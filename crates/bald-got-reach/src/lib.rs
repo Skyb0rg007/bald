@@ -122,7 +122,7 @@ fn file_far_targets(
             gotpcrel(rtype)
         }
     };
-    let got = &layout.synthetic.got.offsets;
+    let got = &layout.synthetic.got;
     let mut far = Vec::new();
     let values = &layout.symbols.values[file];
     let merge = &layout.symbols.symbol_flags[file];
@@ -177,7 +177,7 @@ fn file_far_targets(
             let in_reach = if aarch64 {
                 // The scan relaxed exactly the loads whose target it gave
                 // no slot. ADRP reaches the target's page from the site's.
-                if got.contains_key(&GotEntry::Addr(target)) {
+                if got.get(&GotEntry::Addr(target)).is_some() {
                     continue;
                 }
                 value.is_some_and(|value| {

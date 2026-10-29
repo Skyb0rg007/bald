@@ -379,8 +379,6 @@ pub fn load<'link>(
         object_datas.push(archive);
         object_modes.push(InputMode::default());
     }
-    // A GNU-style `.def` file's IMPORTS, after every other input, as GNU
-    // ld adds them once the inputs are loaded.
     if let Some(definition) = module_definition.as_ref().filter(|d| !d.imports.is_empty()) {
         let machine = (pe_args.machine)
             .or_else(|| {
@@ -398,8 +396,6 @@ pub fn load<'link>(
     }
     paths = object_paths;
     datas = object_datas;
-    // 32-bit x86 decorates C names with a leading underscore; the entry is
-    // spelled so (see `i386_entry`).
     let mut i386 = pe_args.machine == Some(bald_coff_types::IMAGE_FILE_MACHINE_I386)
         || datas.iter().any(|data| {
             (bald_coff::is_coff(data) || coff_archive::is_archive(data))
@@ -427,7 +423,11 @@ pub fn load<'link>(
     let eager_exports =
         bald_pe_auto_export::filter::eager_members(&paths, pe_args.lld_link || request.ld_lld);
     let wrapping: Option<&'link MemberRewrite<'link>> = (!wrap.is_empty()).then(|| {
-        let renames = bald_pe_command_symbols::wrap_renames(wrap, i386);
+        let renames = bald_pe_command_symbols::import_wrap::renames(
+            wrap,
+            i386,
+            pe_args.lld_link || request.ld_lld,
+        );
         let definitions = (pe_args.lld_link || request.ld_lld)
             .then(|| bald_pe_command_symbols::redirect::wrapped_definitions(wrap, i386));
         let storage = input_context.storage();

@@ -845,6 +845,9 @@ pub fn gc_finish<'link>(
         drain_pre(graph, &live, &mut worklist);
         fde_fixpoint(graph, &live, &fdes, &mut worklist);
     }
+    if !lld {
+        bald_gc_state::sweep_metadata(&live, files, resolution, discarded);
+    }
     sweep_pre(&pre, &live, files, discarded);
     bald_gc_state::sweep_link_order(files, discarded);
     let mut roots = if lld

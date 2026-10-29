@@ -1,9 +1,8 @@
 //! `--defsym` beside a `-T` script's assignment to the same name.
 //!
-//! GNU ld and ld.lld make both assignments in command-line order, so the
-//! later one decides the value: a `--defsym` before `-T s.ld` loses to the
-//! script's `marker = 0x1000;`, one after it wins. A `PROVIDE` in the
-//! script never competes, since a `--defsym` definition takes it up.
+//! Replacing scripts follow command-line order: the later assignment wins.
+//! GNU INSERT scripts are spliced into the default script and run after every
+//! command-line definition. PROVIDE never competes with an explicit definition.
 
 pub mod implicit;
 pub mod ordered;
@@ -79,7 +78,13 @@ pub fn order_against_script(
             provide: false,
             hidden: false,
         };
-        if index < before[slot] {
+        if index < before[slot]
+            || (!lld
+                && script
+                    .inserts
+                    .iter()
+                    .any(|insert| !insert.section.is_empty()))
+        {
             preceding.push(assign);
         } else {
             assigns.push(assign);

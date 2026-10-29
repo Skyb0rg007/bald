@@ -330,7 +330,10 @@ fn section_names<'a, const ROUTED: bool>(
     let names = match (section.segname.as_str(), section.sectname.as_str()) {
         ("__TEXT", "__StaticInit") => ("__TEXT", "__text"),
         ("__IMPORT", "__pointers") => ("__DATA", "__nl_symbol_ptr"),
-        (segment, section) => bald_macho_literal_fold::literal_names(segment, section, separate),
+        (segment, name) if section.sect_type() == 0x2 => {
+            bald_macho_literal_fold::literal_names(segment, name, separate)
+        }
+        names => names,
     };
     if ROUTED {
         routing.input(names.0, names.1)

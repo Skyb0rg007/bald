@@ -115,8 +115,7 @@ pub fn prove_header(out: &mut Vec<u8>, o: &CoffObject<'_>) {
         put(out, n);
     }
 }
-/// Appends a section header's proved fields, with `size` standing in for the
-/// raw size (a patchable slot proves its capacity instead).
+/// Appends proved header fields; `size` is raw size or patchable capacity.
 pub fn prove_section(out: &mut Vec<u8>, s: &SectionHeader, size: usize) {
     for n in [
         size,
@@ -128,10 +127,8 @@ pub fn prove_section(out: &mut Vec<u8>, s: &SectionHeader, size: usize) {
         put(out, n);
     }
 }
-/// Appends every symbol record and its aux bytes to a snapshot proof.
-/// `section_aux` receives each section definition's zero-based section index
-/// and aux record, and blanks the length and checksum fields that a patched
-/// slot or C13 range may legitimately change.
+/// Proves symbols and aux records. `section_aux` receives section indices and aux
+/// records, blanking length/checksum fields editable by a patch or C13 range.
 pub fn prove_symbols(
     out: &mut Vec<u8>,
     o: &CoffObject<'_>,
@@ -171,8 +168,7 @@ pub fn prove_symbols(
     }
     Some(())
 }
-/// The object's identity apart from editable bytes, or why it cannot patch.
-/// Returns the header-and-symbol proof and one proof per section.
+/// Returns header/symbol and section proofs, or why the object cannot patch.
 fn shape(o: &CoffObject<'_>, c: &Context) -> Result<([u8; 16], Vec<[u8; 16]>), &'static str> {
     const RANGE: &str = "a relocation or symbol is out of range";
     if o.sections.len() != c.sections.len() {
@@ -607,7 +603,7 @@ fn encode(c: &Context) -> Vec<u8> {
             s.placement.out.index(),
             s.placement.off as usize,
             usize::from(s.placement.dropped),
-            usize::from(s.placement.folded),
+            usize::from(s.placement.folded) | usize::from(s.placement.local_only) << 1,
             s.len,
             s.capacity,
             usize::from(s.editable),
@@ -716,12 +712,19 @@ fn decode(bytes: &[u8]) -> Option<Context> {
         if out >= outputs.len() {
             return None;
         }
+        let off = c.num()? as u64;
+        let dropped = c.flag()?;
+        let flags = c.num()?;
+        if flags > 3 {
+            return None;
+        }
         let placement = Placement {
             out: OutputSectionId::from_u32(u32::try_from(out).ok()?),
-            off: c.num()? as u64,
-            dropped: c.flag()?,
+            off,
+            dropped,
             collected: false,
-            folded: c.flag()?,
+            folded: flags & 1 != 0,
+            local_only: flags & 2 != 0,
         };
         let len = c.num()?;
         let capacity = c.num()?;

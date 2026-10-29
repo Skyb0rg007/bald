@@ -3,7 +3,7 @@ use bald_input_types::{FileRef, LazySym};
 use bald_resolve_extract_types::{ExtractionInput, ExtractionView};
 use bald_resolve_scan_order::{ScanOrder, Visit};
 
-mod eligibility;
+pub mod eligibility;
 
 /// Standard object-then-library links retain speculative extraction. A lazy
 /// input preceding an eager weak/common/COMDAT/linkonce definition can change

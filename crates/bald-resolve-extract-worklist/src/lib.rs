@@ -4,7 +4,7 @@ use bald_input_name::NameHashKeys;
 use bald_input_types::FileId;
 use bald_performance_policy::extraction::PRODUCTION as EXTRACTION;
 use bald_resolve_extract_chosen::Chosen;
-use bald_resolve_extract_drain::ReadDefinition;
+use bald_resolve_extract_queue::ReadDefinition;
 use bald_resolve_extract_queue::{Cause, NO_DEF, QueueEntry, REAL_DEF, WEAK_DEF};
 use bald_resolve_extract_seeds::FileSeed;
 use bald_resolve_extract_shadows::DsoShadows;
@@ -90,27 +90,37 @@ pub fn read_definitions<'table>(
 ) -> Vec<ReadDefinition<'table>> {
     let mut definitions = Vec::new();
     for (input, seed) in file_seeds.iter().enumerate() {
+        definitions.extend(seed.ordered_dso.iter().map(|event| event.read_at(input)));
         for &entry in &seed.shadows {
-            definitions.push(if seed.dso {
-                (
-                    input,
-                    entry.shared_state(lazy),
-                    if lazy.order().is_lld() {
-                        REAL_DEF
-                    } else {
-                        WEAK_DEF
-                    },
-                )
-            } else {
-                (input, entry.state(lazy), WEAK_DEF)
+            definitions.push(ReadDefinition {
+                input,
+                symbol: 0,
+                reference: false,
+                state: if seed.dso {
+                    entry.shared_state(lazy)
+                } else {
+                    entry.state(lazy)
+                },
+                value: if seed.dso && lazy.order().is_lld() {
+                    REAL_DEF
+                } else {
+                    WEAK_DEF
+                },
             });
         }
         if !seed.dso {
             for &entry in &seed.strong_shadows {
-                definitions.push((input, entry.state(lazy), REAL_DEF));
+                definitions.push(ReadDefinition {
+                    input,
+                    symbol: 0,
+                    reference: false,
+                    state: entry.state(lazy),
+                    value: REAL_DEF,
+                });
             }
         }
     }
+    definitions.sort_by_key(ReadDefinition::point);
     definitions
 }
 

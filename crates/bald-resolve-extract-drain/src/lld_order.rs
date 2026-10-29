@@ -18,7 +18,8 @@ use bald_resolve_extract_types::WhyReferrer;
 use bald_resolve_extract_waiting::Waiting;
 use bald_resolve_lazy_table::{LazyTable, raise_definition_state};
 
-use crate::{ReadDefinition, serial_step};
+use crate::serial_step;
+use bald_resolve_extract_queue::ReadDefinition;
 
 /// Drain the queue from `head` depth first, each reference when lld reads
 /// it. `causes` name every reference's referrer.
@@ -46,6 +47,16 @@ where
     let when = |entry: &QueueEntry<'_>, at: usize| entry.target().max(at);
     // Entry and script roots follow inputs; explicit -u roots precede them.
     let end = live.len();
+    let mut reference_order: Vec<Option<rustc_hash::FxHashMap<usize, u32>>> = Vec::new();
+    for event in read_definitions.iter().filter(|event| event.reference) {
+        if reference_order.is_empty() {
+            reference_order.resize_with(end, || None);
+        }
+        reference_order[event.input]
+            .get_or_insert_with(Default::default)
+            .entry(std::ptr::from_ref(event.state) as usize)
+            .or_insert(event.symbol);
+    }
     // The references queued so far, by when lld takes them up (sorted once:
     // there are many), and deferred references in stable per-input queues.
     let mut read: Vec<(usize, usize)> = (queue.iter().enumerate().skip(*head))
@@ -88,12 +99,27 @@ where
                     return Ok(());
                 };
                 now = at;
-                // What the inputs read by then define is defined (lld reads
-                // an input's definitions before its references).
-                while let Some(&(input, state, value)) = read_definitions.get(defined)
-                    && input <= now
+                let symbol = match causes.get(position) {
+                    Some(&(_, WhyReferrer::File(file))) if file.index() == now => reference_order
+                        .get(now)
+                        .and_then(Option::as_ref)
+                        .and_then(|order| {
+                            order.get(
+                                &(std::ptr::from_ref(queue[position].entry.state(lazy)) as usize),
+                            )
+                        })
+                        .copied()
+                        .unwrap_or(0),
+                    _ => 0,
+                };
+                // Native objects publish definitions first; shared libraries
+                // publish them at their exact dynsym point, between references.
+                while let Some(event) = read_definitions.get(defined)
+                    && event.point() <= (now, symbol)
                 {
-                    raise_definition_state(state, value);
+                    if !event.reference {
+                        raise_definition_state(event.state, event.value);
+                    }
                     defined += 1;
                 }
                 position

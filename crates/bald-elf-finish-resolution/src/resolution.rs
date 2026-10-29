@@ -603,6 +603,7 @@ pub fn run<'link>(
             &resolution,
             resolve.symbols.ld_lld,
         );
+        resolution.moving_absolute_assigned = kinds.moving_absolute(resolve.symbols.ld_lld);
         resolution.absolute_assigned = kinds.absolute;
         resolution.fixed_assigned = kinds.fixed;
         resolution.script_symbols = bald_script_symbol_types::script_symbols(

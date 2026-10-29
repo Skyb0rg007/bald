@@ -179,6 +179,7 @@ pub fn retain_reachable_reusing<'a>(
                         if *kept[oi]
                             .get(si)
                             .context("COFF definition names a missing input section")?
+                            && !matches!(roles[oi][si], Some(Comdat::LocalOnly))
                         {
                             definitions.push((
                                 name,

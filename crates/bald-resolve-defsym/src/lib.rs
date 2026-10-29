@@ -365,12 +365,14 @@ pub fn version_nodes<'link>(
     }
 }
 
-/// A dropped shared provider is not a genuine weak-zero expression operand.
+/// GNU alias expressions require a definition even for a weak object reference.
+/// LLD still permits a genuine weak-zero operand after dependency selection.
 #[cold]
 pub fn check_undefined_alias_target(
     files: &[bald_input_types::FileRef<'_>],
     resolution: &bald_resolve_types::Resolution<'_>,
     id: GlobalId,
+    lld: bool,
 ) -> anyhow::Result<()> {
     let global = &resolution.globals[id.index()];
     if !matches!(global.def, Definition::WeakUndef) {
@@ -385,7 +387,7 @@ pub fn check_undefined_alias_target(
                 index == id && symbol.is_undef() && symbol.st_info >> 4 == bald_elf_types::STB_WEAK
             })
     });
-    if !weak_input {
+    if !lld || !weak_input {
         return Err(bald_error::implementation::message(format!(
             "--defsym target `{}` is undefined",
             String::from_utf8_lossy(global.name)

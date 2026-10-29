@@ -125,6 +125,73 @@ pub fn sweep_pre(pre: &GcPre, live: &Live, files: &[FileRef], discarded: &mut [O
         });
 }
 
+/// GNU drops ordinary metadata that refers into collected code. A COMDAT
+/// loss predating GC still diagnoses, and debug/unwind holders keep tombstones.
+pub fn sweep_metadata(
+    live: &Live,
+    files: &[FileRef<'_>],
+    resolution: &bald_resolve_types::Resolution<'_>,
+    discarded: &mut [Option<Vec<bool>>],
+) {
+    use bald_elf_types::{SHF_ALLOC, SHT_NOTE};
+    let mut dropped = Vec::new();
+    for (file, object) in files.iter().enumerate() {
+        if !object.name_flags.gc_metadata() {
+            continue;
+        }
+        for (section, header) in object.sections.iter().enumerate() {
+            if header.sh_flags & SHF_ALLOC != 0
+                || header.sh_type == SHT_NOTE
+                || !object.sec_class[section].named()
+                || discarded[file].as_ref().is_some_and(|mask| mask[section])
+            {
+                continue;
+            }
+            let name = object.section_name(header);
+            if bald_layout_bin_names::gnu_debugging_section(name)
+                || matches!(name, b".eh_frame" | b".gcc_except_table")
+            {
+                continue;
+            }
+            // Malformed lazy tables stay for the ordinary fallible writer.
+            let Ok(relocations) = object.relas_for(section) else {
+                continue;
+            };
+            for relocation in relocations {
+                let symbol = relocation.sym() as usize;
+                if symbol >= object.symbols.len() {
+                    continue;
+                }
+                let target = if symbol < object.first_global {
+                    object
+                        .sym_real_section(symbol)
+                        .map(|section| InputSectionId::from_usize_unchecked(file, section.index()))
+                } else {
+                    resolution.file_globals[file]
+                        .get(symbol - object.first_global)
+                        .and_then(|id| {
+                            definition_section(files, resolution.globals[id.index()].def)
+                        })
+                };
+                if let Some(target) = target
+                    && files[target.file().index()].sec_class[target.section().index()].alloc()
+                    && !live.get(target)
+                    && !discarded[target.file().index()]
+                        .as_ref()
+                        .is_some_and(|mask| mask[target.section().index()])
+                {
+                    dropped.push((file, section));
+                    break;
+                }
+            }
+        }
+    }
+    for (file, section) in dropped {
+        discarded[file].get_or_insert_with(|| vec![false; files[file].sections.len()])[section] =
+            true;
+    }
+}
+
 /// Reuse the compact relocation graph as fragment-GC roots. Local merge
 /// references carry their target offset directly in the edge word. A global
 /// definition necessarily has a retained name and is already rooted by the

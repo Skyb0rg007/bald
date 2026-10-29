@@ -333,7 +333,9 @@ pub fn prepare<'ctx, 'a>(input: LiveInputs<'ctx, 'a>) -> Result<Prepared<'ctx, '
         .filter(|entry| roots.iter().any(|n| n == entry))
     {
         ensure!(
-            ((entry == "__wasm_call_ctors" || entry == opts.stack_pointer_name())
+            ((entry == "__wasm_call_ctors"
+                || entry == opts.stack_pointer_name()
+                || (opts.multithreaded() && runtime_names.contains(&entry)))
                 && synthesized(entry))
                 || defs
                     .get(&entry_name(entry))

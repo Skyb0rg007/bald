@@ -45,7 +45,10 @@ pub fn collect<'a>(
                 }
                 if symbol.section_number > 0 {
                     let section = symbol.section_number as usize - 1;
-                    if section < placements[oi].len() && !placements[oi][section].dropped {
+                    if section < placements[oi].len()
+                        && !placements[oi][section].dropped
+                        && !placements[oi][section].local_only
+                    {
                         defined.push((object.symbol_name(symbol), ()));
                     }
                 } else if symbol.section_number == bald_coff_types::IMAGE_SYM_ABSOLUTE {
