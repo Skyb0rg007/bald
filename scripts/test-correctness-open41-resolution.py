@@ -27,6 +27,43 @@ class Resolution(Audit):
         self.assertEqual(result.returncode,0,result.stderr)
         return path
 
+    def test_f1255_weak_default_versions_resolve_by_binding(self):
+        main=self.obj('version-main','.globl _start\n_start: mov xa@GOTPCREL(%rip),%rax\n mov (%rax),%edi\n mov $60,%eax\n syscall\n')
+        script=self.root/'versions.map';script.write_text('V1 { global: xa*; }; V2 { global: xa*; } V1; V3 { global: xa*; } V2;')
+        for weak in [True,False]:
+            one=self.obj('one','.data\n.globl xa_1\nxa_1:.long 7\n.symver xa_1,xa@@V1\n')
+            two=self.obj('two','.data\n'+('.weak' if weak else '.globl')+' xa_2\nxa_2:.long 11\n.symver xa_2,xa@@V2\n')
+            for flavor in ['bald','ld.lld']:
+                for objects in [[one,two],[two,one]]:
+                    for mode in [[],['-shared','--version-script='+str(script)]]:
+                        for reference in [True,False]:
+                            result,path=self.link(flavor,[main,*objects],mode,reference=reference,warm=not reference)
+                            self.assertEqual(result.returncode==0,weak,(flavor,objects,mode,result.stderr))
+                            if weak and not mode:self.assertEqual(self.tool([path]).returncode,7)
+                        self.compare(flavor,[main,*objects],mode,success=weak)
+        # A weak default between two strong defaults must not hide the collision.
+        three=self.obj('three','.data\n.globl xa_3\nxa_3:.long 13\n.symver xa_3,xa@@V3\n')
+        weak=self.obj('weak','.data\n.weak xa_2\nxa_2:.long 11\n.symver xa_2,xa@@V2\n')
+        for flavor in ['bald','ld.lld']:
+            self.compare(flavor,[main,one,weak,three],['--version-script='+str(script)],success=False)
+
+    def test_f1258_lazy_original_transfers_weak_binding_to_wrapper(self):
+        main=self.obj('weak-main','.globl _start\n_start: ret\n.weak xa\n.data\n.quad xa\n')
+        unused=self.obj('unused-main','.globl _start\n_start: ret\n')
+        original=self.obj('lazy-original','.data\n.globl xa\nxa:.quad 0x111\n')
+        wrapper=self.obj('lazy-wrapper','.data\n.globl __wrap_xa\n__wrap_xa:.quad 0x333\n')
+        a=self.root/'original.a';w=self.root/'wrapper.a'
+        self.checked(['ar','rcs',a,original]);self.checked(['ar','rcs',w,wrapper])
+        for m,expected in [(main,False),(unused,True)]:
+            for providers in [[a,w],[w,a],['--start-lib',original,wrapper,'--end-lib']]:
+                for extra in [[],['-u','__wrap_xa']]:
+                    for reference in [True,False]:
+                        result,path=self.link('ld.lld',[m,*providers],['--wrap=xa',*extra],reference=reference,warm=not reference)
+                        self.assertEqual(result.returncode,0,result.stderr)
+                        sym=symbols(path).get('__wrap_xa')
+                        self.assertEqual(sym is not None and sym[3]!=0,expected or bool(extra),(providers,extra,sym))
+                    self.compare('ld.lld',[m,*providers],['--wrap=xa',*extra])
+
     def test_f1238_excluded_global_definition_keeps_discarded_provenance(self):
         obj=self.obj('excluded','.globl _start\n_start: ret\n.data\n.quad hidden\n.section .omit,"ae",@progbits\n.globl hidden\nhidden:.quad 17\n')
         unused=self.obj('unused','.globl _start\n_start: ret\n.section .omit,"ae",@progbits\n.globl hidden\nhidden:.quad 17\n')

@@ -132,15 +132,18 @@ pub(super) fn select_live_inputs<'link, T: ExtractionInput<'link>>(
     if ld_lld && !wrap.is_empty() {
         wrapped_roots.extend_from_slice(undefined);
         for name in wrap {
-            if lazy
+            let lazy_original = lazy
                 .entry(
                     name_hash(name.as_bytes()),
                     name_confirm(name_hash_keys, name.as_bytes()),
                     name.len(),
                 )
-                .is_some()
-                || bald_resolve_extract_types::wrap::eager_original(files, name.as_bytes())
-            {
+                .is_some();
+            if bald_resolve_extract_types::wrap::forces_wrapper(
+                files,
+                name.as_bytes(),
+                lazy_original,
+            ) {
                 wrapped_roots.push(format!("__wrap_{name}").into());
             }
         }

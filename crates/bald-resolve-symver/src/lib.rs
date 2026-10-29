@@ -96,7 +96,7 @@ pub fn fold_versions<'link>(
     };
     let mut aliases = Aliases::default();
     // A name has one default version: GNU ld refuses foo@@V1 beside foo@@V2.
-    let mut default_of: FxHashMap<&[u8], &[u8]> = FxHashMap::default();
+    let mut default_of: FxHashMap<&[u8], (&[u8], u8)> = FxHashMap::default();
     // The same symbol, as `.symver foo,foo@@V` leaves it: one definition.
     let same_symbol = |a: Definition, b: Definition| match (a, b) {
         (Definition::Section(a), Definition::Section(b)) => {
@@ -125,9 +125,13 @@ pub fn fold_versions<'link>(
     // explicit requests for that same version. Preserve the definition's own
     // spelling for dynamic version metadata.
     for (canonical, name, at, mut def, mut value, mut rank) in defaults {
-        if let Some(other) = default_of.insert(&name[..at], name)
-            && !allow_multiple_definitions
-        {
+        let previous = default_of.entry(&name[..at]).or_insert((name, rank));
+        let other = previous.0;
+        let duplicate = previous.0 != name && previous.1 == RANK_STRONG && rank == RANK_STRONG;
+        if rank > previous.1 {
+            *previous = (name, rank);
+        }
+        if duplicate && !allow_multiple_definitions {
             bald_args_diagnostics::report_duplicate(
                 duplicate_warnings,
                 errors,
