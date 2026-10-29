@@ -337,7 +337,25 @@ pub fn build_lazy_table_query<
     lazy_metadata: &[(&'link [GsymMeta], usize)],
     queries: Option<F>,
 ) -> LazyTable {
-    let order = ScanOrder::new(files);
+    build_lazy_table_query_for_driver(keys, files, lazy_metadata, queries, false)
+}
+
+/// GNU COMMON upgrades require data; LLD accepts every strong non-common definition.
+pub fn build_lazy_table_query_for_driver<
+    'link,
+    T: ExtractionInput<'link>,
+    F: FnOnce() -> Option<NameQueries>,
+>(
+    keys: &NameHashKeys,
+    files: &[T],
+    lazy_metadata: &[(&'link [GsymMeta], usize)],
+    queries: Option<F>,
+    lld: bool,
+) -> LazyTable {
+    let mut order = ScanOrder::new(files);
+    if lld {
+        order.choose_as_lld();
+    }
     let definitions = lazy_metadata.iter().map(|(_, count)| *count).sum();
     // Twice the workers in shards: with NSHARDS / 2 (8), the table took 3 ms
     // with eight of Godot's 24 workers busy.
@@ -454,7 +472,8 @@ fn build_table<'link, T: ExtractionInput<'link>, const PARTITION: bool, const FI
                             LazySym::StrongDef(_) => true,
                         }
                     };
-                    let real = real && meta.flags & GsymMeta::NON_DATA_DEFINITION == 0;
+                    let real =
+                        real && (order.is_lld() || meta.flags & GsymMeta::NON_DATA_DEFINITION == 0);
                     if meta.flags & GsymMeta::DEFAULT_VERSION != 0 {
                         versioned.push((file_index, index, real));
                     }

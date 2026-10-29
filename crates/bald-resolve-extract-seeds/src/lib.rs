@@ -193,21 +193,19 @@ where
                             }
                         }
                     }
-                    if lld {
-                        let mut qualified = Vec::new();
-                        for &(name, version) in &dso.strong_undefs {
-                            let Some(version) = version else {
-                                continue;
-                            };
-                            qualified.clear();
-                            qualified.extend_from_slice(name);
-                            qualified.push(b'@');
-                            qualified.extend_from_slice(version.name);
-                            if let Some(target) = lazy.entry_by_name(name_hash_keys, &qualified) {
-                                seed.queue.push(dso_reference(lazy, target, file_index));
-                                if want_why {
-                                    seed.names.push(name);
-                                }
+                    let mut qualified = Vec::new();
+                    for &(name, version) in &dso.strong_undefs {
+                        let Some(version) = version else {
+                            continue;
+                        };
+                        qualified.clear();
+                        qualified.extend_from_slice(name);
+                        qualified.push(b'@');
+                        qualified.extend_from_slice(version.name);
+                        if let Some(target) = lazy.entry_by_name(name_hash_keys, &qualified) {
+                            seed.queue.push(dso_reference(lazy, target, file_index));
+                            if want_why {
+                                seed.names.push(name);
                             }
                         }
                     }
@@ -303,7 +301,7 @@ fn settle_late_commons<'link, 'table, T: ExtractionInput<'link>>(
                 let (file, common, _, common_name, upgrade) = &mut late[index];
                 if *common_name != name
                     || (lazy.order().is_lld() && member < *file)
-                    || meta.flags & GsymMeta::NON_DATA_DEFINITION != 0
+                    || (!lazy.order().is_lld() && meta.flags & GsymMeta::NON_DATA_DEFINITION != 0)
                 {
                     continue;
                 }

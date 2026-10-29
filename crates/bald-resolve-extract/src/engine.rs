@@ -20,7 +20,7 @@ use bald_resolve_extract_worklist::{
     initial_choice, keeps_seed, queue_file_seeds, read_definitions, release_needed_libraries,
     seed_command_line,
 };
-use bald_resolve_lazy_table::{LazyTable, build_lazy_table_query};
+use bald_resolve_lazy_table::{LazyTable, build_lazy_table_query_for_driver};
 use bald_resolve_types::{name_confirm, name_hash};
 use std::cell::Cell;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -112,7 +112,7 @@ pub(super) fn select_live_inputs<'link, T: ExtractionInput<'link>>(
     };
     let lazy_metadata = collect_lazy_metadata(files, pre);
     let filter_queries = ld_lld || (definitions.is_empty() && forced.is_empty() && lto.count == 0);
-    let mut lazy = build_lazy_table_query(
+    let mut lazy = build_lazy_table_query_for_driver(
         name_hash_keys,
         files,
         &lazy_metadata,
@@ -127,6 +127,7 @@ pub(super) fn select_live_inputs<'link, T: ExtractionInput<'link>>(
                 )
             }
         }),
+        ld_lld,
     );
     let mut wrapped_roots = Vec::new();
     if ld_lld && !wrap.is_empty() {

@@ -27,6 +27,83 @@ class Resolution(Audit):
         self.assertEqual(result.returncode,0,result.stderr)
         return path
 
+    def cobj(self,name,source,flags=()):
+        path=self.root/(name+'.c');path.write_text(source)
+        obj=path.with_suffix('.o');self.checked(['gcc','-c',*flags,path,'-o',obj]);return obj
+
+    def executable(self,flavor,objects,flags=(),reference=False):
+        from reference_lld import reference_lld
+        directory=self.root/('reference-'+flavor if reference else 'candidate-'+flavor)
+        directory.mkdir(exist_ok=True)
+        driver='ld' if flavor=='bald' else 'ld.lld'
+        target=Path('/usr/bin/ld') if reference and flavor=='bald' else reference_lld('ld.lld') if reference else self.binary
+        if not (directory/driver).exists():(directory/driver).symlink_to(target)
+        path=self.root/'program'
+        result=self.tool(['gcc','-B'+str(directory)+'/',*(['-fuse-ld=lld'] if flavor=='ld.lld' else []),
+                          *([] if reference else ['-Wl,--no-fork,--threads=1']),*flags,*objects,'-o',path])
+        self.assertEqual(result.returncode,0,result.stderr)
+        return path
+
+    def test_f1247_weak_archive_then_shared_strong_reference(self):
+        use=self.cobj('use','int hook(void); int lib_call(void){return hook();}', ['-fPIC'])
+        lib=self.root/'use.so';self.checked(['gcc','-shared',use,'-o',lib])
+        hook=self.cobj('hook','int hook(void){return 42;}')
+        main=self.cobj('main','#include <stdio.h>\nint hook(void) __attribute__((weak)); int lib_call(void); int main(){printf("%d %d\\n",hook?1:0,lib_call());}')
+        archive=self.root/'hook.a';self.checked(['ar','rcs',archive,hook])
+        for order,expected in [([main,archive,lib],b'1 42\n'),([archive,main,lib],b'1 42\n'),([main,lib,archive],None)]:
+            for reference in [True,False]:
+                path=self.executable('ld.lld',order,reference=reference);run=self.tool([path])
+                if expected is None:self.assertNotEqual(run.returncode,0);self.assertIn(b'hook',run.stderr)
+                else:self.assertEqual((run.returncode,run.stdout),(0,expected),run.stderr)
+
+    def test_f1259_lld_fortran_common_accepts_function_upgrade(self):
+        main=self.obj('common-function','.globl _start\n_start: ret\n.comm xa,4,4\n')
+        func=self.obj('func','.text\n.globl xa\n.type xa,@function\nxa: ret\n.data\n.globl member_marker\nmember_marker:.long 9\n')
+        archive=self.root/'functions.a';self.checked(['ar','rcs',archive,func])
+        for flavor,flags,upgrades in [('bald',[],False),('ld.lld',[],False),('ld.lld',['--fortran-common'],True)]:
+            for reference in [True,False]:
+                result,path=self.link(flavor,[main,archive],flags,reference=reference,warm=not reference)
+                self.assertEqual(result.returncode,0,result.stderr);table=symbols(path)
+                self.assertEqual(table['xa'][1],2 if upgrades else 1)
+                self.assertEqual('member_marker' in table,upgrades)
+            self.compare(flavor,[main,archive],flags)
+
+    def test_f1265_weak_and_bss_dso_preserve_common_archive_upgrades(self):
+        main=self.cobj('common-main','#include <stdio.h>\nextern int xa; int main(){printf("%d\\n",xa);}')
+        common=self.cobj('common','int xa;', ['-fcommon'])
+        member=self.cobj('strong','#include <stdio.h>\nint xa=9; __attribute__((constructor)) static void c(void){puts("member ctor");}')
+        archive=self.root/'strong.a';self.checked(['ar','rcs',archive,member])
+        for name,definition in [('weak','__attribute__((weak)) int xa=7;'),('bss','int xa;'),('function','int xa(void){return 7;}')]:
+            obj=self.cobj(name,definition,['-fPIC','-fno-common']);lib=self.root/(name+'.so');self.checked(['gcc','-shared',obj,'-o',lib])
+            for objects in [[main,lib,common,archive],[main,common,lib,archive]]:
+                for reference in [True,False]:
+                    path=self.executable('bald',objects,['-Wl,--no-as-needed'],reference=reference);run=self.tool([path])
+                    self.assertEqual((run.returncode,run.stdout),(0,b'member ctor\n9\n'),(name,run.stderr))
+                    self.assertNotEqual(symbols(path)['xa'][3],0)
+        # A strong initialized provider still binds the common and suppresses extraction.
+        obj=self.cobj('initialized','int xa=7;', ['-fPIC']);lib=self.root/'initialized.so';self.checked(['gcc','-shared',obj,'-o',lib])
+        for reference in [True,False]:
+            path=self.executable('bald',[main,lib,common,archive],['-Wl,--no-as-needed'],reference=reference);run=self.tool([path])
+            self.assertEqual((run.returncode,run.stdout),(0,b'7\n'),run.stderr)
+
+    def test_f1260_versioned_shared_need_extracts_matching_archive_only(self):
+        version=self.root/'version.map';version.write_text('V1 { global: xa; local: *; };')
+        provider=self.obj('provider','.text\n.globl xa\n.type xa,@function\nxa: mov $7,%eax\n ret\n')
+        result,libv=self.link('bald',[provider],['-shared','--version-script='+str(version),'-soname','libv.so'],output='libv.so',reference=True)
+        self.assertEqual(result.returncode,0,result.stderr)
+        use=self.obj('use-version','.text\n.globl lib_call\n.type lib_call,@function\nlib_call: sub $8,%rsp\n call xa@PLT\n add $8,%rsp\n ret\n')
+        result,libu=self.link('bald',[use,libv],['-shared','-soname','libu.so','-rpath',str(self.root)],output='libu.so',reference=True)
+        self.assertEqual(result.returncode,0,result.stderr)
+        main=self.cobj('version-main','#include <stdio.h>\nint lib_call(void); int main(){printf("%d\\n",lib_call());}')
+        for spelling in ['xa@@V1','xa@V1','xa','xa@@OTHER']:
+            source='.text\n.globl impl\n.type impl,@function\nimpl: mov $77,%eax\n ret\n'+('.symver impl,'+spelling+'\n' if spelling!='xa' else '.globl xa\n.set xa,impl\n')
+            member=self.obj('version-member',source);archive=self.root/'version.a';archive.unlink(missing_ok=True);self.checked(['ar','rcs',archive,member])
+            for flavor in ['bald','ld.lld']:
+                expected=77 if spelling=='xa@V1' or flavor=='bald' and spelling=='xa@@V1' else 7
+                for reference in [True,False]:
+                    path=self.executable(flavor,[main,libu,archive],['-Wl,-rpath,'+str(self.root),'-Wl,-rpath-link,'+str(self.root)],reference=reference)
+                    run=self.tool([path]);self.assertEqual((run.returncode,run.stdout),(0,str(expected).encode()+b'\n'),(flavor,spelling,run.stderr))
+
     def test_f1255_weak_default_versions_resolve_by_binding(self):
         main=self.obj('version-main','.globl _start\n_start: mov xa@GOTPCREL(%rip),%rax\n mov (%rax),%edi\n mov $60,%eax\n syscall\n')
         script=self.root/'versions.map';script.write_text('V1 { global: xa*; }; V2 { global: xa*; } V1; V3 { global: xa*; } V2;')
