@@ -1,7 +1,6 @@
 use crate::{Roots, Selection};
 use anyhow::{Context, Result};
 use bald_input_materialize::PreParsed;
-use bald_input_name::NameHashKeys;
 use bald_input_types::{FileId, LazySym, ObjectFile};
 use bald_performance_policy::extraction::PRODUCTION as EXTRACTION;
 use bald_resolve_extract_chosen::Chosen;
