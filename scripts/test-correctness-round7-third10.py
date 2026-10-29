@@ -152,6 +152,23 @@ class Round7(Audit):
                             self.assertTrue({'foo', 'foo3'} <= set(elf.symbols()))
                     self.assertEqual(sizes[0], sizes[1], (extra, flavor, objects))
 
+    def test_f1362_start_stop_retains_first_merge_piece(self):
+        start = self.obj('start', '.globl _start\n_start: ret\n'
+                         '.quad __start_mystr,__stop_mystr,__start_mycst,__stop_mycst\n')
+        objects = [start]
+        for name, value in [('a', 1), ('b', 3)]:
+            objects.append(self.obj(name, '.section mystr,"aMS",@progbits,1\n.asciz "' + name +
+                                    '"\n.asciz "discard' + name + '"\n.section mycst,"aM",@progbits,4\n.long '
+                                    + str(value) + ',99\n'))
+        for flavor in ['ld.lld', 'bald']:
+            for warm in [False, True, True]:
+                result, image = self.link(flavor, objects, ['--gc-sections', '-z', 'nostart-stop-gc'], warm=warm)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                elf = Elf(image)
+                symbols = elf.symbols()
+                self.assertEqual(symbols['__stop_mystr'][0] - symbols['__start_mystr'][0], 4 if flavor == 'ld.lld' else 22)
+                self.assertEqual(symbols['__stop_mycst'][0] - symbols['__start_mycst'][0], 8 if flavor == 'ld.lld' else 12)
+
 
 if __name__ == '__main__':
     Round7.binary = str(Path(sys.argv.pop(1)).resolve())
