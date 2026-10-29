@@ -1,6 +1,8 @@
 //! How an executable or shared library binds each symbol it imports: a
 //! PLT entry, a GOT slot, a copy relocation or a symbolic word.
 
+pub mod protected;
+
 use anyhow::{Result, bail};
 use rayon::prelude::*;
 use rustc_hash::FxHashMap;
@@ -154,7 +156,7 @@ pub fn classify(
                 return Ok(Outcome::Skip);
             }
             if flags.0 & RefFlags::TEXT_WORD != 0
-                && !(policy.arch.is_riscv() && !policy.lld)
+                && !(!policy.lld && protected::gnu(policy.arch).copy_with_warning)
                 && is_import
                 && !(policy.lld && policy.ignore_data_address_equality && symbol_type == STT_OBJECT)
             {
@@ -278,7 +280,7 @@ pub fn classify(
             }
             Slot::Copy => {
                 if !policy.lld
-                    && policy.arch.is_riscv()
+                    && protected::gnu(policy.arch).copy_with_warning
                     && protected_dso(dsos, resolution, effective, global_index).is_some()
                     && let Some(diagnostics) = policy.diagnostics
                 {
@@ -370,7 +372,8 @@ fn dso_ifunc(
 /// a library binding the function locally (STV_PROTECTED) would not use:
 /// an address taken that way is refused, as by lld ("cannot preempt
 /// symbol") and GNU ld; a RISC-V call alone takes an ordinary entry. On
-/// m68k and SH-4, which lld lacks, non-PIC code calls through an absolute
+/// ARM and RISC-V permit canonical addresses silently. On m68k and SH-4,
+/// which lld lacks, non-PIC code calls through an absolute
 /// address too, which GNU ld accepts with a warning, and so does this.
 fn canonical_unless_protected(
     dsos: &[bald_dynamic::SharedObject],
@@ -389,10 +392,11 @@ fn canonical_unless_protected(
     if !takes_address(flags, policy.arch) {
         return Ok(Slot::Plt { canonical: false });
     }
-    if !policy.lld && policy.arch.is_riscv() {
+    let backend = protected::gnu(policy.arch);
+    if !policy.lld && backend.function_address == protected::FunctionAddress::Accept {
         return Ok(Slot::Plt { canonical: true });
     }
-    if policy.arch == Arch::M68k || policy.arch.is_sh4() {
+    if backend.function_address == protected::FunctionAddress::Warn {
         if let Some(diagnostics) = policy.diagnostics {
             diagnostics.warn(format_args!(
                 "direct reference to protected function `{}' in `{}' may break pointer equality",
