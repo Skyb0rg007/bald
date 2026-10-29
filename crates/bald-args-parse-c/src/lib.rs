@@ -18,7 +18,6 @@ use bald_args_state::{
 };
 use bald_args_values::{
     check_oformat, fnv1a, parse_hash_style, parse_section_address, parse_u64, push_defsym,
-    set_build_id,
 };
 
 /// GNU PowerPC tuning options; unsupported stub contracts are refused.

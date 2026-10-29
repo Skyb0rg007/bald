@@ -73,6 +73,24 @@ class Round7(Audit):
                               '-Wl,-z,dead-reloc-in-nonalloc=' + table + '=' + dead, '-o', 'program'])
                 self.assertGreater(Elf(self.root / 'program').sections['.gdb_index'][5], 0)
 
+    def test_f1338_gnu_build_id_separators(self):
+        entry = self.obj('entry', '.globl _start\n_start: ret\n')
+        for style, expected in [('0x01-23:45ab', '012345ab'),
+                                ('0x-01--23:', '0123'),
+                                ('0x0123-4567-89ab-cdef', '0123456789abcdef')]:
+            result, image = self.link('bald', [entry], ['--fatal-warnings', '--build-id=' + style])
+            self.assertEqual(result.returncode, 0, result.stderr)
+            e = Elf(image)
+            note = e.section_bytes(e.sections['.note.gnu.build-id'])
+            self.assertEqual(note[16:16 + int.from_bytes(note[4:8], 'little')], bytes.fromhex(expected))
+            result, _ = self.link('ld.lld', [entry], ['--build-id=' + style])
+            self.assertNotEqual(result.returncode, 0)
+        for invalid in ['0x0-1', '0x01:2', '0x:', '0x01-zz']:
+            result, image = self.link('bald', [entry], ['--build-id=' + invalid])
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertNotIn('.note.gnu.build-id', Elf(image).sections)
+            self.assertIn(b'unrecognized --build-id', result.stderr)
+
 
 if __name__ == '__main__':
     Round7.binary = str(Path(sys.argv.pop(1)).resolve())
