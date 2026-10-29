@@ -60,15 +60,16 @@ class DiscardedUnwind(Audit):
             if warm:command+=['--incremental','--stats']
         full_command=[*command,*objects,'-o',path]
         if fresh_cache:
-            cache=self.root/('empty-cache-'+flavor);self.assertFalse(cache.exists())
+            index=getattr(self,'fresh_index',0);self.fresh_index=index+1
+            cache=self.root/('empty-cache-'+flavor+'-'+str(index));self.assertFalse(cache.exists())
             result=subprocess.run(list(map(str,full_command)),cwd=self.root,env=dict(os.environ,BALD_CACHE=str(cache)),capture_output=True,timeout=90)
         else:result=self.tool(full_command,cache=warm)
         self.assertEqual(result.returncode,0,result.stderr);return path,result
 
-    def inspect(self,path,section,flavor):
+    def inspect(self,path,section,flavor,addend=7):
         base,sections,records=image(path);key=section if section in sections else section[:8]
         rva,payload=sections[key];words=struct.unpack_from('<5I',payload)
-        self.assertEqual(words[:3],(0,0,0 if flavor=='gnu' else 7))
+        self.assertEqual(words[:3],(0,0,0 if flavor=='gnu' else addend))
         self.assertEqual(words[4],words[3]+7);self.assertGreaterEqual(words[3],base+sections['.text'][0]);self.assertLess(words[3],base+sections['.text'][0]+len(sections['.text'][1]))
         dead=[kind for site,kind in records if rva<=site<rva+12]
         self.assertEqual(dead,[3,3,3] if flavor=='gnu' and section not in ['.eh_frame','.debug_info'] else [])
@@ -117,6 +118,15 @@ class DiscardedUnwind(Audit):
             edited=path.read_bytes()
             fresh,_=self.pe_link(flavor,[winner,loser],warm=True,fresh_cache=True,strip_debug=True);self.assertEqual(edited,fresh.read_bytes())
             self.pe_link(flavor,[winner,loser],warm=True,strip_debug=True)
+            # Editing the ignored source field must replan rather than replay
+            # a winning twin from stale ordinary relocation patch state.
+            for addend in [9,7]:
+                loser=self.loser('retained','.section .rdata,"dr"',f'.long .Lbegin\n.long localinner\n.long .Lbegin+{addend}\n.long _cf\n.long _cf+7')
+                path,result=self.pe_link(flavor,[winner,loser],warm=True,strip_debug=True)
+                self.assertNotIn(b'null-link:',result.stderr);self.inspect(path,'.rdata',flavor,addend)
+                edited=path.read_bytes()
+                fresh,_=self.pe_link(flavor,[winner,loser],warm=True,strip_debug=True,fresh_cache=True)
+                self.assertEqual(edited,fresh.read_bytes())
             self.winner('0x90')
 
     def test_f1279_cpp_mixed_optimization_exceptions_destroy_all_guards(self):
