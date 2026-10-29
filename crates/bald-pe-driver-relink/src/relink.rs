@@ -111,6 +111,9 @@ fn attempt(
         bald_input_cache_state::veto_replan(context.cache_read());
     }
     if patchable {
+        if !request.section_starts.is_empty() {
+            return None;
+        }
         match patch(context, cache, request, timer, stats, &warned, selected) {
             Ok(result) => return Some(result),
             Err(miss) => {

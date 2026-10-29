@@ -2042,8 +2042,14 @@ ones, from COFF objects, import libraries and static archives.
   export exclusions are lld's MinGW lists, which differ from GNU ld's in
   a few names (cygwin entry points, `DllMain` spellings, `__profc_` and
   similar prefixes, runtime archives GNU ld does not know). `-r`/`-i`/`-Ur`
-  (GNU ld writes a relocatable COFF object), `--section-start`/`-Ttext`/
-  `-Tdata`/`-Tbss` are refused rather than ignored. GNU PE `-b binary` inputs
+  (GNU ld writes a relocatable COFF object) is refused. GNU PE
+  `--section-start`/`-Ttext`/`-Tdata`/`-Tbss` place sections at absolute virtual
+  addresses, relative to the image base for PE RVAs. Addresses must respect
+  section/input alignment and the 32-bit RVA range; header/section overlaps
+  are errors. GNU's unaligned or below-base malformed-image cases are refused.
+  Explicit placements retain null-link reuse; edits use full layout instead
+  of native section-moving patches. LLD mode retains its placement refusal.
+  GNU PE `-b binary` inputs
   embed bytes in `.data`, defining `_binary_<original-path>_start`, `_end`
   and absolute `_size` symbols, with byte-wise GNU name mangling. LLD mode
   retains its binary-input refusal.

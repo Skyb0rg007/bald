@@ -75,6 +75,7 @@ pub fn fingerprint(opts: &PeOptions) -> [u8; 16] {
         short_section_names,
         dos_stub,
         section_layout,
+        section_starts,
         duplicate_weak,
         discard_local_symbols,
         retain_symbols,
@@ -138,6 +139,10 @@ pub fn fingerprint(opts: &PeOptions) -> [u8; 16] {
         map_demangle: _,
     } = opts;
     let mut hash = PolicyHash(GuidHash::new());
+    if !section_starts.is_empty() {
+        "section-starts".hash(&mut hash);
+        section_starts.hash(&mut hash);
+    }
     if !command_absolute_values.is_empty() {
         "command-absolute-values".hash(&mut hash);
         command_absolute_values.hash(&mut hash);

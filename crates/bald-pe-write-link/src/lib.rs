@@ -214,10 +214,12 @@ fn link_output<'a>(
     }
     bald_pe_directory_merge::apply(&mut prepared, &opts.section_layout)?;
     phase("pe-security-reserve");
-    let image_layout = layout::place_sections(
+    let image_layout = layout::place_sections_at(
         &mut prepared,
         bald_pe_write_headers::pe_offset(opts.dos_stub.as_deref()),
         opts.replan.as_deref(),
+        &opts.section_starts,
+        opts.image_base,
     )?;
     let forced_roots = bald_pe_unresolved::roots(
         &prepared,
