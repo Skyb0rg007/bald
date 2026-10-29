@@ -1,11 +1,13 @@
 #!/usr/bin/env python3
 """Bind oldest10 regressions and retained prior performance controls to shipping hashes."""
 import argparse
+from collections import defaultdict
 import hashlib
 import json
 import os
 from pathlib import Path
 import subprocess
+import statistics
 import sys
 
 
@@ -77,7 +79,28 @@ def main():
                      '--baseline', a.baseline.resolve() / binary, '--candidate', a.candidate.resolve() / binary,
                      '--pairs', '15', '--cpu', a.cpu, '--out', output], 'performance')
         row.update(report=str(output / 'report.json'), expected_cells=23)
-    report['status'] = 'passed' if all(row['status'] == 0 for category in ['correctness', 'performance'] for row in report[category]) else 'failed'
+    cells = []
+    for path in root.rglob('report.json'):
+        leaf = json.loads(path.read_text())
+        if leaf.get('counter') != 'instructions:u':
+            continue
+        rows = leaf['rows']
+        if rows and 'samples' not in rows[0]:
+            grouped = defaultdict(lambda: {'baseline': [], 'candidate': []})
+            for row in rows:
+                grouped[row['case']][row['arm']].append(row['instructions'])
+            rows = [{'case': case, 'samples': samples} for case, samples in grouped.items()]
+        for row in rows:
+            samples = row['samples']
+            assert set(samples) == {'baseline', 'candidate'}
+            assert all(len(values) == 15 and all(type(value) is int and value > 0 for value in values)
+                       for values in samples.values())
+            baseline, candidate = (statistics.median(samples[arm]) for arm in ['baseline', 'candidate'])
+            cells.append({'report': str(path), 'case': row.get('case', row.get('mode')),
+                          'pass': candidate * 100 < baseline * 101})
+    assert len(cells) == 144, len(cells)
+    report['instruction_controls'] = cells
+    report['status'] = 'passed' if all(row['status'] == 0 for category in ['correctness', 'performance'] for row in report[category]) and all(row['pass'] for row in cells) else 'failed'
     report['harnesses'] = {str(path.name): digest(path) for path in scripts.glob('*correctness*oldest10*root.py')}
     (root / 'summary.json').write_text(json.dumps(report, indent=2) + '\n')
     raise SystemExit(0 if report['status'] == 'passed' else 1)

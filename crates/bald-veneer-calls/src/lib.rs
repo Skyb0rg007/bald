@@ -1,7 +1,7 @@
 //! The branch relocations of a laid-out image that range-extension thunks
 //! may serve: each one's site and target, found again in another layout.
 
-use bald_elf_arm::branch::{place_state, thunk_target};
+use bald_elf_arm::branch::{is_thunk_reloc, place_state, thunk_target};
 use bald_elf_arm::{R_ARM_CALL, R_ARM_JUMP24, R_ARM_PC24, R_ARM_PLT32};
 use bald_elf_types::{R_AARCH64_CALL26, R_AARCH64_JUMP26, SHF_EXECINSTR, STT_FUNC, STT_GNU_IFUNC};
 use bald_id::NonMaxU32;
@@ -333,6 +333,11 @@ pub fn file_calls(
                         });
                         continue;
                     };
+                    // Data relocations cannot request an ARM thunk or need
+                    // instruction-state decoding in the branch planner.
+                    if !is_thunk_reloc(rela.rtype()) {
+                        continue;
+                    }
                     let Some(mut value) = values
                         .get(sym)
                         .and_then(|value| value.get(layout.symbol_flags[file_idx][sym]))

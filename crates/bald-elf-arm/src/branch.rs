@@ -12,7 +12,6 @@ use crate::{
     R_ARM_CALL, R_ARM_JUMP24, R_ARM_PLT32, R_ARM_THM_CALL, R_ARM_THM_JUMP19, R_ARM_THM_JUMP24,
     R_ARM_THM_TLS_CALL, R_ARM_TLS_CALL,
 };
-
 /// Branch reach used to plan thunks: the Thumb range, less mold's margin,
 /// for both instruction sets.
 pub const THUNK_RANGE: i64 = (1 << 24) - 32;
@@ -21,7 +20,6 @@ pub const THUNK_RANGE: i64 = (1 << 24) - 32;
 /// without this bit.
 pub const FORCED: u64 = 1 << 63;
 pub const TLSDESC_TRAMPOLINE: u64 = u64::MAX;
-
 #[derive(Clone, Copy, Debug, Default)]
 pub struct BranchContext {
     pub plt: (u64, u64),
@@ -29,7 +27,6 @@ pub struct BranchContext {
     pub no_blx: bool,
     pub style: ThunkStyle,
 }
-
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum ThunkStyle {
     #[default]
@@ -45,7 +42,6 @@ pub enum ThunkStyle {
         pic: bool,
     },
 }
-
 impl ThunkStyle {
     pub fn new(cpu_arch: u64, m_profile: bool, pic: bool) -> Self {
         const V7: u64 = 10;
@@ -166,11 +162,11 @@ pub fn thunk_target(
     } else {
         rtype
     };
-    match rtype {
-        R_ARM_TLS_CALL | R_ARM_THM_TLS_CALL => return ctx.shared.then_some(TLSDESC_TRAMPOLINE),
-        R_ARM_CALL | R_ARM_JUMP24 | R_ARM_PLT32 | R_ARM_THM_CALL | R_ARM_THM_JUMP19
-        | R_ARM_THM_JUMP24 => {}
-        _ => return None,
+    if matches!(rtype, R_ARM_TLS_CALL | R_ARM_THM_TLS_CALL) {
+        return ctx.shared.then_some(TLSDESC_TRAMPOLINE);
+    }
+    if !is_thunk_reloc(rtype) {
+        return None;
     }
     if undef_weak {
         return None;
@@ -195,6 +191,22 @@ pub fn thunk_target(
     Some(if forced { dest | FORCED } else { dest })
 }
 
+/// Relocations whose branch or TLS call can request a range-extension thunk.
+#[inline]
+pub fn is_thunk_reloc(rtype: u32) -> bool {
+    matches!(
+        rtype,
+        crate::R_ARM_PC24
+            | R_ARM_CALL
+            | R_ARM_JUMP24
+            | R_ARM_PLT32
+            | R_ARM_THM_CALL
+            | R_ARM_THM_JUMP19
+            | R_ARM_THM_JUMP24
+            | R_ARM_TLS_CALL
+            | R_ARM_THM_TLS_CALL
+    )
+}
 /// Bytes of the thunk `thunk_code` writes for `target`.
 pub fn thunk_len(target: u64, style: ThunkStyle) -> u64 {
     if target == TLSDESC_TRAMPOLINE {

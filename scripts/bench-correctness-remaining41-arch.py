@@ -151,6 +151,7 @@ def main():
             print(case, flavor, change, flush=True)
     report['cells'] = len(report['rows']); report['all_pass'] = all(x['semantic_pass'] if a.oracle_only else x['pass'] for x in report['rows'])
     (root / 'report.json').write_text(json.dumps(report, indent=2) + '\n')
+    raise SystemExit(0 if report['all_pass'] else 1)
 
 
 if __name__ == '__main__': main()
