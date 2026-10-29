@@ -242,6 +242,28 @@ class Scripts(Audit):
                                      'normalized_values': normalized, 'image_bytes': list(map(len, images)),
                                      'data_offsets': [len(image) - 32 for image in images]})
 
+    def test_f1300_insert_scripts_keep_default_query_descriptions(self):
+        entry = self.obj('insert-query', '.globl _start\n.text\n_start:ret\n'
+                         '.section .foo,"a"\n.long 1\n.bss\n.zero 1\n')
+        queries = ('qa = ADDR(.gnu.build.attributes); ql = LOADADDR(.gnu.build.attributes); '
+                   'qs = SIZEOF(.gnu.build.attributes); qn = ALIGNOF(.gnu.build.attributes); '
+                   'qb = ADDR(.bss); qz = SIZEOF(.bss);')
+        for body in ['.inserted : { *(.foo) }',
+                     '.inserted 0x403000 : { *(.foo) }',
+                     '. = ALIGN(0x1000); .inserted : { *(.foo) }']:
+            script = self.script('SECTIONS { ' + body + ' ' + queries + ' } INSERT AFTER .text;')
+            with self.subTest(body=body):
+                names = ['qa', 'ql', 'qs', 'qn', 'qb', 'qz']
+                actual, expected = self.pair('bald', [entry], ['-T', script], names)
+                self.record({'kind': 'insert-query', 'body': body,
+                             'reference_values': {name: expected.symbols()[name][0] for name in names},
+                             'candidate_values': {name: actual.symbols()[name][0] for name in names}})
+        replacement = self.script('SECTIONS { .text : { *(.text) } ' + queries + ' }')
+        for oracle in [False, True]:
+            result, _ = self.link('bald', [entry], ['-T', replacement],
+                                  reference=oracle or self.reference_only)
+            self.assertNotEqual(result.returncode, 0)
+
     def test_f1300_retained_default_query_edits_match_fresh_and_null(self):
         if self.reference_only:
             self.skipTest('candidate-only route proof')
