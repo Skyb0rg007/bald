@@ -404,8 +404,8 @@ fn parse_symbol_tables<'link, const LLD: bool>(
                     headers.sections.len()
                 )));
             }
-            // Merge-fragment GC roots fragments at such symbols; a file
-            // with none skips that symbol walk.
+            // Named merge symbols may need live global-reference tracing;
+            // files with none leave the local-root fast path sufficient.
             if !has_merge_symbol && symbol.sym_type() != bald_elf_types::STT_SECTION {
                 // The walk reads each symbol's scattered section header.
                 if let Some(ahead) = symbols.get(i + 16)

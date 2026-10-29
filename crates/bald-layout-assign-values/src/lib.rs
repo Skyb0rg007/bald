@@ -436,9 +436,12 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
                             .get(index.index())
                             .map(|placement| (index, placement))
                     });
-                // Globals whose defining section was garbage-collected are
-                // unreferenced by construction; give them address 0.
-                if placed.is_some_and(|(_, placement)| placement.out_sec == DROPPED) {
+                // Collected definitions have no symbol-table record.
+                if placed.is_some_and(|(_, placement)| {
+                    placement.out_sec == DROPPED
+                        || (placement.out_sec == MERGE_SEC
+                            && merge[placement.merge_map().index()].is_discarded(symbol.st_value))
+                }) {
                     global.value = SymbolValue::ZERO;
                     return Ok(None);
                 }
@@ -991,7 +994,6 @@ pub fn defined_in_folded(
     defining_section(files, global).is_some_and(|section| folded.contains(&section))
 }
 /// Final-output localization of hidden/internal, GOT and marked script records.
-/// Partial output preserves globals through a separate emission path.
 #[inline]
 pub fn is_local_record(symbol: &Sym, name: &[u8]) -> bool {
     bald_layout_symbol_range::is_local_record(symbol, name)

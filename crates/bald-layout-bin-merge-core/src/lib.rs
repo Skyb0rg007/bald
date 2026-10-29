@@ -279,6 +279,7 @@ pub fn dedup_fragment_slice<'link, const CHECK_ALIGN: bool>(
                 output.write(
                     fi.index(),
                     MergeFrag {
+                        discarded: false,
                         in_off,
                         out_off: out,
                         len,
@@ -331,6 +332,7 @@ pub fn dedup_fragment_slice<'link, const CHECK_ALIGN: bool>(
             output.write(
                 fi.index(),
                 MergeFrag {
+                    discarded: false,
                     in_off,
                     out_off: out as u32,
                     len,

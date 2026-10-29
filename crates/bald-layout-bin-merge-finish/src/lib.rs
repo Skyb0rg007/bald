@@ -6,7 +6,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use bald_arithmetic::align_up_pow2 as align_up;
-use bald_elf_types::{SHF_ALLOC, SHF_EXECINSTR, STB_LOCAL, STT_SECTION};
+use bald_elf_types::{SHF_ALLOC, SHF_EXECINSTR, STT_SECTION};
 use bald_input_storage::LinkStorage;
 use bald_input_types::{FileRef, InputSectionId, InputSymbolId, ObjectFile, SymbolId};
 use bald_layout_bin_merge_core::merge_index::MergeIndex;
@@ -170,7 +170,6 @@ fn gc_merge_fragments<'link, const SHARDS: usize, const OFFSETS: usize>(
         (merge_inputs.iter()).map(|s| (s.file().index(), s.section().index())),
     );
     let mut wholly_live_names = vec![true; pd.names.len()];
-    let mut needs_symbol_roots = vec![false; files.len()];
 
     // the fragments for which an ordinary relocation happens to survive.
     const SHF_GNU_RETAIN: u64 = 1 << 21;
@@ -191,7 +190,6 @@ fn gc_merge_fragments<'link, const SHARDS: usize, const OFFSETS: usize>(
         let whole = shdr.sh_flags & SHF_ALLOC == 0 || shdr.sh_flags & SHF_GNU_RETAIN != 0 || keep;
         wholly_live_names[pd.sec_ni[si].index()] &= whole;
         whole_inputs[si] = whole;
-        needs_symbol_roots[section.file().index()] |= !whole && obj.has_merge_symbol;
     }
 
     if wholly_live_names.iter().all(|&whole| whole) {
@@ -208,50 +206,6 @@ fn gc_merge_fragments<'link, const SHARDS: usize, const OFFSETS: usize>(
         }
     }));
 
-    // A named symbol retained in the static/dynamic symbol tables must still
-    // denote bytes. Compiler-private .L names are omitted from the output and
-    // become live through their relocation sites instead.
-    let symbol_roots: Vec<Vec<(usize, u64)>> = files
-        .par_iter()
-        .enumerate()
-        .map(|(fi, obj)| {
-            let mut roots = Vec::new();
-            if !needs_symbol_roots[fi] {
-                return roots;
-            }
-            // Every symbol asks: a dense table beats a search per symbol.
-            let mut merge_of = vec![None; obj.sections.len()];
-            for &(shndx, id) in merge_index.file(fi) {
-                merge_of[shndx as usize] = Some(id);
-            }
-            for (sym_idx, sym) in obj.symbols.iter().enumerate() {
-                if sym.sym_type() == STT_SECTION || sym.is_undef() || sym.is_abs() {
-                    continue;
-                }
-                let Some(shndx) = obj.sym_real_section(sym_idx) else {
-                    continue;
-                };
-                let Some(si) = merge_of.get(shndx.index()).copied().flatten() else {
-                    continue;
-                };
-                // Decode the name only for symbols in a merge input.
-                let name = obj.sym_name(sym);
-                if sym.binding() == STB_LOCAL && (name.is_empty() || name.starts_with(b".L")) {
-                    continue;
-                }
-                let si = si.index();
-                if !wholly_live_names[pd.sec_ni[si].index()] {
-                    roots.push((si, sym.st_value));
-                }
-            }
-            roots
-        })
-        .collect();
-    symbol_roots.par_iter().for_each(|roots| {
-        for &(si, offset) in roots {
-            mark_merge_fragment(pd.fragments(si), &live, si, offset);
-        }
-    });
     // Relocations in discarded allocated sections do not keep their target;
     // every other allocated site does. Section GC normally already streamed
     // these relocations (`.eh_frame`'s included) into a compact root list;
@@ -324,6 +278,9 @@ fn gc_merge_fragments<'link, const SHARDS: usize, const OFFSETS: usize>(
         for rela in obj.relas_for(source)? {
             let input_sym = SymbolId::from_u32(rela.sym()).index();
             let target = if input_sym < obj.first_global {
+                if merge_roots.is_some() {
+                    continue;
+                }
                 Some(InputSymbolId::from_usize_unchecked(fi, input_sym))
             } else {
                 let Some(&gidx) = resolution.file_globals[fi].get(input_sym - obj.first_global)
@@ -374,7 +331,9 @@ fn gc_merge_fragments<'link, const SHARDS: usize, const OFFSETS: usize>(
         }
         Ok(())
     };
-    if merge_roots.is_none()
+    // The precomputed roots cover locals. Only files with a named merge symbol
+    // can need the extra global-reference scan, so ordinary string pools skip it.
+    if (merge_roots.is_none() || files.iter().any(|file| file.has_merge_symbol))
         && let Some(error) = files
             .par_iter()
             .enumerate()
@@ -585,6 +544,7 @@ fn gc_merge_fragments<'link, const SHARDS: usize, const OFFSETS: usize>(
                         None => {
                             f.out_off = 0;
                             f.owned = false;
+                            f.discarded = true;
                         }
                     }
                 }
