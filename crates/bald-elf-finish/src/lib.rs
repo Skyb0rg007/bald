@@ -731,8 +731,7 @@ pub fn finish_link_expanded<'link>(
                 },
                 warn_textrel: args.elf.diagnostics.warn_textrel,
                 rwx_segments: bald_elf_diagnostics::RwxSegmentOptions {
-                    // SPARC's loader rewrites its RWX PLT; binutils omits this
-                    // warning for SPARC, so only an explicit error applies.
+                    // SPARC's loader rewrites RWX PLTs; only explicit errors apply.
                     warn: args.elf.diagnostics.warn_rwx_segments
                         && (args.elf.script.script_sections.is_none()
                             || args.elf.script.defsyms_only
