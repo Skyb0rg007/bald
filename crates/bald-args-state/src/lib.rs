@@ -84,12 +84,10 @@ impl<'state, 'arg> InputScope<'state, 'arg> {
     pub fn set_whole_archive(&mut self, enabled: bool) {
         self.input.whole_archive = enabled;
     }
-
     /// See `InputState::lld_bracket`.
     pub fn lld_bracket(&mut self, start: bool, lib: bool) {
         self.input.lld_bracket(start, lib);
     }
-
     /// Enter (`true`) or leave a group; the previous state.
     pub fn set_in_group(&mut self, inside: bool) -> bool {
         let previous = self.input.in_group;
@@ -105,7 +103,6 @@ impl<'state, 'arg> InputScope<'state, 'arg> {
         previous
     }
 }
-
 #[derive(Default)]
 pub struct InputState<'arg> {
     pub native_argv: bald_native_argv::Parse,
@@ -131,7 +128,6 @@ pub struct InputState<'arg> {
     /// Last -Y [P,]DIRS default list, searched after -L.
     pub default_dirlist: Option<String>,
 }
-
 impl InputState<'_> {
     pub fn group(&self) -> u32 {
         if self.in_group { self.groups } else { 0 }
@@ -600,7 +596,9 @@ pub struct ScriptState {
     pub explicit_script: bool,
     pub script_sections: Option<bald_script_sections::Sections>,
     pub script_targets: Vec<String>,
+    pub target_output: Option<(usize, bool)>,
     pub format_events: Vec<bald_script_types::OutputFormatEvent>,
+    pub input_format_events: Vec<(usize, bool)>,
     pub script_output_arch: Option<String>,
     pub startup_file: Option<PathBuf>,
     pub output_from_script: Option<PathBuf>,
@@ -648,6 +646,9 @@ impl ParseState<'_> {
         use bald_args_elf_formats::RawFormat;
         let targets = &mut self.script.script_targets;
         let mut raw = targets.iter().find_map(|name| RawFormat::from_name(name));
+        if !self.common.lld && self.script.target_output == Some((self.input.inputs.len(), true)) {
+            raw = Some(RawFormat::Binary);
+        }
         targets.retain(|name| RawFormat::from_name(name).is_none());
         // Both frontends take only the first raw/native script OUTPUT_FORMAT.
         let mut first = None;

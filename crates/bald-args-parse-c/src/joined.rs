@@ -233,15 +233,8 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
         }
         s if s.starts_with("-L") => state.input.lib_dirs.push(PathBuf::from(&s[2..])),
         s if s.starts_with("-l") => state.input.push(InputKind::Lib(s[2..].to_string())),
-        // POSIX end of options: everything after it is a file, whatever
-        // it looks like.
-        "--" => {
-            for rest in argv.by_ref() {
-                if !state.input.native_argv.active() || !state.input.push_transported_file(rest)? {
-                    state.input.push_file(rest);
-                }
-            }
-        }
+        // GNU getopt stops processing the argument list at `--`.
+        "--" => for _ in argv.by_ref() {},
         s if s.starts_with("-f") && s.len() > 2 && !state.common.lld => {
             state.elf_dynamic.auxiliary.push(s[2..].to_string())
         }

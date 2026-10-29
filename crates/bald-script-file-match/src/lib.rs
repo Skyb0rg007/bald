@@ -179,11 +179,19 @@ impl FilePattern {
 
     #[inline]
     pub fn matches(&self, file: Source<'_>) -> bool {
+        self.matches_for::<false>(file)
+    }
+    #[inline]
+    pub fn matches_exclusion(&self, file: Source<'_>) -> bool {
+        self.matches_for::<true>(file)
+    }
+    #[inline]
+    fn matches_for<const EXCLUDE: bool>(&self, file: Source<'_>) -> bool {
         if self.is_any() {
             return true;
         }
         if let Self::Scoped(scoped) = self {
-            return scoped.0.matches(file);
+            return scoped.0.matches_for::<EXCLUDE>(file);
         }
         if let Self::Registered(registered) = self {
             return registered.1.binary_search(&file.buffer_key()).is_ok();
@@ -193,7 +201,8 @@ impl FilePattern {
         }
         file.with_native_parts(|archive, member| match self {
             Self::Name(pattern) => {
-                matches_name(pattern, archive)
+                ((member.is_none() || EXCLUDE || !pattern.is_wildcard())
+                    && matches_name(pattern, archive))
                     || member.is_some_and(|member| matches_name(pattern, member))
             }
             Self::Lld(_) | Self::Scoped(_) | Self::Registered(_) => unreachable!(),
@@ -416,14 +425,14 @@ impl ScopedExclusions {
         self.sections
             .iter()
             .find(|(at, _)| *at == index)
-            .is_none_or(|(_, patterns)| !patterns.iter().any(|p| p.matches(file)))
+            .is_none_or(|(_, patterns)| !patterns.iter().any(|p| p.matches_exclusion(file)))
     }
 
     pub fn common_matches(&self, file: Source<'_>) -> bool {
         self.common.as_ref().is_none_or(|alternatives| {
             alternatives
                 .iter()
-                .any(|patterns| !patterns.iter().any(|p| p.matches(file)))
+                .any(|patterns| !patterns.iter().any(|p| p.matches_exclusion(file)))
         })
     }
 

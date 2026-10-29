@@ -16,7 +16,8 @@ pub fn materialize(
     headerless: bool,
     magic: bald_args_elf::Magic,
 ) {
-    let Some(script) = script.filter(|s| !s.lld && s.default_precedes) else {
+    let Some(script) = script.filter(|s| !s.lld && (s.default_precedes || s.insert().is_some()))
+    else {
         return;
     };
     let addressed = RefCell::new(FxHashSet::default());
@@ -107,7 +108,7 @@ pub fn finish_empty(
     };
     let address = if magic == bald_args_elf::Magic::Normal {
         bald_layout_script_defaults::cursor(outputs, order, (arch, page, separate))
-            .image
+            .tail
             .value
     } else {
         let end = outputs
@@ -121,3 +122,6 @@ pub fn finish_empty(
     outputs[index].addr = address;
     outputs[index].lma = bald_address_domains::Lma::at_vma(address);
 }
+
+#[cfg(test)]
+mod tests;

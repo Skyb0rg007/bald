@@ -317,6 +317,7 @@ pub fn parse_target(parser: &mut Parser<'_>, acc: &mut Acc) -> Result<()> {
         }
         other => return Err(format!("TARGET({other}): unsupported input format").into()),
     };
+    acc.script.input_target = Some(parser.st.binary_inputs);
     Ok(())
 }
 

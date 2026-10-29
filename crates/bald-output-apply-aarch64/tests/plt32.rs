@@ -1,5 +1,5 @@
 use bald_elf_types::R_AARCH64_PLT32;
-use bald_output_apply_aarch64::{ApplyInput, apply};
+use bald_output_apply_aarch64::{ApplyInput, apply, apply_with_mode};
 
 #[test]
 fn plt32_is_signed() {
@@ -27,6 +27,16 @@ fn plt32_is_signed() {
             let mut be = [0u8; 4];
             let err = |message: &str| anyhow::anyhow!("{message}");
             let valid = i32::try_from(displacement).is_ok();
+            for lld in [false, true] {
+                assert_eq!(
+                    apply_with_mode::<false>(&mut le, input, lld, &err).is_ok(),
+                    valid
+                );
+                assert_eq!(
+                    apply_with_mode::<true>(&mut be, input, lld, &err).is_ok(),
+                    valid
+                );
+            }
             assert_eq!(apply::<false>(&mut le, input, &err).is_ok(), valid);
             assert_eq!(apply::<true>(&mut be, input, &err).is_ok(), valid);
             if valid {

@@ -133,6 +133,25 @@ class OldestElf(Audit):
                     path = self.exe([main, data, script], ['-pie', *flags], reference, flavor)
                     self.assertEqual(self.tool([path]).returncode, 42, (flavor, flags, reference))
 
+        # GNU SEGMENT_START is an address probe even with a fixed default;
+        # LLD evaluates that default. A preceding plain alias must not lend
+        # GNU's wrapper its fixedness through the repeated-expression memo.
+        fixed = self.obj('segment-fixed', '.globl fixed\n.set fixed,42\n')
+        for expression, value in [('fixed', 42), ('fixed + 8', 50), ('8 + fixed', 50)]:
+            for flavor in ['bald', 'ld.lld']:
+                source = ('extern int alias; extern char __ehdr_start[]; int main(void){return '
+                          '(unsigned long)&alias' + ('-(unsigned long)__ehdr_start' if flavor == 'bald' else '')
+                          + '==' + str(value) + '?42:3;}')
+                main = self.cc('segment-main', source, ['-fPIC'])
+                for reversed_order in [False, True]:
+                    assignments = ['unused = ' + expression + ';',
+                                   'alias = SEGMENT_START("missing", ' + expression + ');']
+                    script.write_text(' '.join(reversed(assignments) if reversed_order else assignments))
+                    for reference in self.arms():
+                        path = self.exe([main, fixed, script], ['-pie', '-Wl,--no-relax'], reference, flavor)
+                        self.assertEqual(self.tool([path]).returncode, 42,
+                                         (expression, flavor, reversed_order, reference))
+
     def test_f1287_mixed_fixed_and_moving_got_assignments(self):
         data = self.cc('mixed-data', 'int arr[4]={0,1,2,3};')
         declarations = 'extern unsigned long fixedvalues[];\n' + ''.join(f'extern int moved{i}[], nativefixed{i};\n' for i in range(8))

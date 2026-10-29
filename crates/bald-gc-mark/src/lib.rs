@@ -899,13 +899,23 @@ pub fn gc_finish<'link>(
     roots.extend(
         whole_marker_targets
             .into_iter()
-            .filter(|_| !lld)
             .filter(|section| {
                 files[section.file().index()].sections[section.section().index()].sh_flags
                     & bald_elf_types::SHF_MERGE
                     != 0
             })
-            .map(MergeRoot::whole),
+            .map(|section| {
+                if lld {
+                    MergeRoot {
+                        file: section.file(),
+                        source_section: section.section(),
+                        target_section: section.section(),
+                        offset: 0,
+                    }
+                } else {
+                    MergeRoot::whole(section)
+                }
+            }),
     );
     Some(roots)
 }

@@ -301,7 +301,39 @@ pub fn order(
                     SortKind::ByInitPriority | SortKind::ByInitPriorityReverse
                 )
             {
-                if group.pattern_order {
+                if !group.pattern_order
+                    && let Some(spec) = &group.patterns
+                {
+                    let ordered = bald_script_pattern_order::gnu_tree::order(
+                        spec,
+                        indices.len(),
+                        group.files != FileSort::None,
+                        |index| {
+                            let (name, _, _, source) = descriptors[indices[index]];
+                            let file = files.get(source.0).or_else(|| files.first());
+                            (
+                                file.map_or_else(
+                                    || "".into(),
+                                    |file| file.origin.source(file.name),
+                                ),
+                                name,
+                            )
+                        },
+                        |kind, a, b| {
+                            let (an, aa, active_a, source_a) = descriptors[indices[a]];
+                            let (bn, ba, active_b, source_b) = descriptors[indices[b]];
+                            active_b.cmp(&active_a).then_with(|| {
+                                compare_file_sources(
+                                    group.files,
+                                    files.get(source_a.0).copied(),
+                                    files.get(source_b.0).copied(),
+                                )
+                                .then_with(|| compare_sections(kind, (an, aa), (bn, ba)))
+                            })
+                        },
+                    );
+                    indices = ordered.into_iter().map(|index| indices[index]).collect();
+                } else if group.pattern_order {
                     indices.sort_by(compare);
                 } else {
                     tree_order(&mut indices, compare);
@@ -816,6 +848,34 @@ pub fn order_link_order_items(
     }
     Ok(())
 }
+/// Mixed GNU patterns insert every matching pair, rather than choosing one key.
+pub fn sort_gnu_contributions<'link, T: Copy>(
+    items: &mut [T],
+    spec: &bald_script_sections::InputSpec,
+    file_sort: FileSort,
+    descriptor: impl Fn(&T) -> (FileRef<'link>, &'link [u8], u64),
+) {
+    let order = bald_script_pattern_order::gnu_tree::order(
+        spec,
+        items.len(),
+        file_sort != FileSort::None,
+        |index| {
+            let (file, name, _) = descriptor(&items[index]);
+            (file.origin.source(file.name), name)
+        },
+        |kind, a, b| {
+            let (af, an, aa) = descriptor(&items[a]);
+            let (bf, bn, ba) = descriptor(&items[b]);
+            compare_file_sources(file_sort, Some(af), Some(bf))
+                .then_with(|| compare_sections(kind, (an, aa), (bn, ba)))
+        },
+    );
+    let old = items.to_vec();
+    for (to, from) in order.into_iter().enumerate() {
+        items[to] = old[from];
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::init_priority_of;

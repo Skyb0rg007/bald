@@ -155,6 +155,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-args-build-id"
+version = "1.0.0"
+dependencies = [
+ "anyhow",
+ "bald-args-elf",
+ "bald-args-state",
+ "bald-error",
+ "getrandom",
+]
+
+[[package]]
 name = "bald-args-common"
 version = "1.0.0"
 
@@ -330,6 +341,7 @@ name = "bald-args-parse-c"
 version = "1.0.0"
 dependencies = [
  "anyhow",
+ "bald-args-build-id",
  "bald-args-common",
  "bald-args-defsym-order",
  "bald-args-diagnostics",
@@ -613,7 +625,6 @@ dependencies = [
  "bald-error",
  "bald-input-script",
  "bald-layout-control",
- "getrandom",
 ]
 
 [[package]]

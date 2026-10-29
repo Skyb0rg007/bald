@@ -21,6 +21,7 @@ def main():
         parser.add_argument('--' + name, type=Path, required=True)
     parser.add_argument('--cpu', type=int, default=29)
     parser.add_argument('--phase', choices=['correctness', 'performance'], required=True)
+    parser.add_argument('--shared-growth', action='store_true')
     args = parser.parse_args()
     root = args.output.resolve()
     assert not root.exists(), 'preserve previous evidence'
@@ -53,6 +54,9 @@ def main():
               if args.phase == 'correctness' else
               [('scoped', 'bench-correctness-oldest20-elf.py', []),
                ('previous41-resolve', 'bench-correctness-remaining41-resolve.py', [])])
+    if args.shared_growth:
+        assert args.phase == 'performance'
+        suites = [('shared-growth', 'bench-correctness-oldest20-elf-shared.py', [])]
     for filename in [*[suite[1] for suite in suites], 'bench_env.py', 'correctness_completion_support.py',
                      'correctness_elf_support.py', 'correctness_remaining41_resolve_support.py',
                      'reference_lld.py', 'script_support.py', Path(__file__).name]:

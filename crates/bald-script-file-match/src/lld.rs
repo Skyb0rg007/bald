@@ -22,22 +22,8 @@ impl LldPattern {
         }
         let pattern = if quoted {
             Pattern::exact_bytes(bytes)
-        } else if bytes.contains(&b'\\') && !bytes.iter().any(|b| matches!(b, b'*' | b'?' | b'[')) {
-            let mut literal = Vec::with_capacity(bytes.len());
-            let mut at = 0;
-            while at < bytes.len() {
-                if bytes[at] == b'\\' {
-                    at += 1;
-                    if at == bytes.len() {
-                        return Err("invalid glob pattern: trailing backslash");
-                    }
-                }
-                literal.push(bytes[at]);
-                at += 1;
-            }
-            Pattern::exact_bytes(&literal)
         } else {
-            Pattern::parse_bytes(bytes, true)?
+            Pattern::parse_section_bytes(bytes, true)?
         };
         Ok(Self { pattern, kind })
     }

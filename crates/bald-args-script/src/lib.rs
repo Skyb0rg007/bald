@@ -100,6 +100,7 @@ pub struct LinkerScriptState<'a, 'arg> {
     pub aux_hash: &'a mut u64,
     pub aux_files: &'a mut Vec<PathBuf>,
     pub targets: &'a mut Vec<String>,
+    pub target_output: &'a mut Option<(usize, bool)>,
     pub format_events: &'a mut Vec<bald_script_types::OutputFormatEvent>,
     pub output_arch: &'a mut Option<String>,
     pub output: &'a mut Option<PathBuf>,
@@ -357,6 +358,11 @@ fn load_linker_script(path: &str, state: &mut LinkerScriptState<'_, '_>) -> Resu
     if let Some(e) = script.entry {
         let keep = bald_script_clause_policy::Repeated::Entry.keep(state.lld);
         let _discarded = keep.offer(state.entry, e);
+    }
+    if !state.lld
+        && let Some(binary) = script.input_target
+    {
+        *state.target_output = Some((state.inputs.len(), binary));
     }
     state.targets.extend(script.target_constraints);
     if script.output_arch.is_some() {

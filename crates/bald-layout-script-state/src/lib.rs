@@ -530,10 +530,11 @@ impl BaseEnv for LayoutEnv<'_> {
                 .map(|index| self.outsecs[index].align);
         }
         let made = self.empty.made_align(name);
+        let defaults = self.sc.default_precedes || self.sc.insert().is_some();
         self.outsecs
             .iter()
             .find(|o| o.name.as_ref() == name)
-            .map(|o| bald_layout_script_bounds::alignment(o, made, self.sc.default_precedes))
+            .map(|o| bald_layout_script_bounds::alignment(o, made, defaults))
             .or_else(|| {
                 self.empty
                     .listed
@@ -718,7 +719,7 @@ pub fn declared_region(
     let load = output
         .lma_region
         .as_deref()
-        .filter(|_| output.addr.is_none());
+        .filter(|_| !sections.lld && output.addr.is_none());
     let name = output.region.as_deref().or(load);
     name.map(|name| region_index(sections, regions, name))
         .transpose()
@@ -748,7 +749,7 @@ impl PassInputs<'_> {
     #[inline]
     pub fn resumes_counter(&self, index: usize, outputs: &[OutputSection]) -> bool {
         outputs[index].flags & bald_elf_types::SHF_ALLOC == 0
-            && !outputs[index].allocated_script_inputs()
+            && (self.lld || !outputs[index].allocated_script_inputs())
     }
     #[inline]
     pub fn unused_provide(&self, assignment: &bald_script_expr::Assign) -> bool {

@@ -68,7 +68,12 @@ def pe_import_counts(image):
     while any(data[at:at + 20]):
         lookup, _, _, name, iat = struct.unpack_from('<5I', data, at)
         label = data[offset(name):].split(b'\0', 1)[0].decode()
-        result.append((label, count_slots(lookup or iat), count_slots(iat, iat_end)))
+        lookup_count, iat_count = count_slots(lookup or iat), count_slots(iat, iat_end)
+        if lookup_count == iat_count:
+            width = 8 if wide else 4
+            first, second = offset(lookup or iat), offset(iat)
+            assert data[first:first + lookup_count * width] == data[second:second + iat_count * width], 'IAT/ILT order mismatch'
+        result.append((label, lookup_count, iat_count))
         at += 20
     return result
 

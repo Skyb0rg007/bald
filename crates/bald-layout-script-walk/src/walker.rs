@@ -831,6 +831,7 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
             return Ok(());
         }
         if let Some(index) = lma_region
+            && (!self.inputs.lld || lma_region != vma_region)
             && size != 0
             && (!self.outsecs[section].is_nobits() || self.inputs.lld)
         {

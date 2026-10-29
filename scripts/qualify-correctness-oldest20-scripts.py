@@ -51,7 +51,8 @@ def main():
     python = sys.executable
     for frontend in ['native', 'universal']:
         binary = args.candidate.resolve() / ('bald-elf' if frontend == 'native' else 'bald')
-        environment = dict(os.environ, BALD_COMPLETION_ROUTES=str(root / ('routes-' + frontend + '.jsonl')))
+        environment = dict(os.environ, BALD_COMPLETION_ROUTES=str(root / ('routes-' + frontend + '.jsonl')),
+                           BALD_OLDEST20_SCRIPT_CASES=str(root / ('cases-' + frontend + '.jsonl')))
         invoke('scoped-' + frontend, [python, scripts / 'test-correctness-oldest20-scripts.py', binary, '-v'], 'correctness', environment)
         invoke('prior-scripts-' + frontend, [python, scripts / 'test-correctness-remaining41-scripts.py', binary, '-v'], 'correctness', environment)
         invoke('prior-f435-' + frontend, [python, scripts / 'test-correctness-audit-arguments.py', binary,

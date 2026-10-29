@@ -70,3 +70,16 @@ fn llvm_special_names_and_template_spacing() {
         );
     }
 }
+
+#[test]
+fn expression_types_keep_llvm_substitution_numbers() {
+    assert_eq!(
+        bald_itanium_demangle::demangle_llvm(b"_Z2szIiEDTplszfp_atT_ES0_").as_deref(),
+        Some("decltype(sizeof (fp) + alignof (int)) sz<int>(int)")
+    );
+    assert_eq!(
+        bald_itanium_demangle::demangle_llvm(b"_Z7newexprIiEDTcmcmnw_T_Ena_A2_S0_EcvPS0_LDnEES0_")
+            .as_deref(),
+        Some("decltype(new int, new[] int [2], (int*)(nullptr)) newexpr<int>(int)")
+    );
+}

@@ -45,7 +45,23 @@ pub fn expand<'link>(
         .into_par_iter()
         .with_min_len(min_len)
         .map(|member| {
-            if whole_archive {
+            // ELF shared objects and executables are not relocatable members.
+            // Like LLD, retain no extraction candidates for them in either mode.
+            let nonrel = member.data.starts_with(b"\x7fELF")
+                && member.data.get(16..18).is_some_and(|kind| {
+                    if member.data[5] == bald_elf_types::ELFDATA2MSB {
+                        kind != [0, 1]
+                    } else {
+                        kind != [1, 0]
+                    }
+                });
+            if nonrel {
+                eprintln!(
+                    "bald: warning: archive member '{}' is neither ET_REL nor LLVM bitcode",
+                    member.name
+                );
+            }
+            if whole_archive && !nonrel {
                 let recorder = cache::CacheRecorder::disabled();
                 return eager_unit(
                     storage,
@@ -56,7 +72,8 @@ pub fn expand<'link>(
                     (archive_name_len, rank),
                 );
             }
-            let foreign = !member.data.starts_with(b"\x7fELF") && !is_bitcode(member.data);
+            let foreign =
+                nonrel || (!member.data.starts_with(b"\x7fELF") && !is_bitcode(member.data));
             if foreign || (rlib && member.name.ends_with("(lib.rmeta)")) {
                 return Ok(RawInput::Member(storage.with_arena(|arena| unsafe {
                     arena.boxed_borrowed(MemberUnit {

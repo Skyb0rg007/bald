@@ -88,6 +88,7 @@ fn apply_now(state: &mut State<'_, '_>, path: &str, default: bool) -> Result<()>
             aux_hash: &mut state.common.aux_hash,
             aux_files: &mut state.common.aux_files,
             targets: &mut state.script.script_targets,
+            target_output: &mut state.script.target_output,
             format_events: &mut state.script.format_events,
             output_arch: &mut state.script.script_output_arch,
             output: &mut state.script.output_from_script,

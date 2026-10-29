@@ -178,6 +178,52 @@ std::cout<<std::regex_match(s,r)<<ss.str()<<std::get<std::string>(v)<<"\\n";}
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertEqual(Elf(image).sections['.bss'][5], 1)
 
+    def test_f1342_lld_nonallocated_sections_restore_the_location_counter(self):
+        for input_flags in ['a', '']:
+            obj = self.obj('nonalloc', '.globl _start\n.text\n_start: ret\n'
+                           '.section .rodata,"a"\n.quad 1,2\n.section .foo,"' + input_flags + '"\n.long 1\n.data\n.quad 3\n')
+            for kind in ['INFO', 'COPY', 'OVERLAY']:
+                script = self.root / 'nonalloc.ld'
+                script.write_text('SECTIONS { . = 0x10000; .text : { *(.text) } '
+                                  '.info (' + kind + ') : { *(.foo) } '
+                                  '.rodata : { *(.rodata) } .data : { *(.data) } }')
+                for flavor, reference in [('ld.lld', 'ld.lld'), ('bald', 'ld')]:
+                    self.checked([reference, '-T', script, obj, '-o', 'reference'])
+                    expected = Elf(self.root / 'reference')
+                    for warm in [False, True, True]:
+                        result, image = self.link(flavor, [obj], ['-T', script], warm=warm)
+                        self.assertEqual(result.returncode, 0, result.stderr)
+                        actual = Elf(image)
+                        for name in ['.text', '.info', '.rodata', '.data']:
+                            address = expected.sections[name][3]
+                            # Incremental links reserve spare code bytes, advancing dot.
+                            if warm and name != '.text' and address:
+                                address += actual.sections['.text'][5] - expected.sections['.text'][5]
+                            self.assertEqual(actual.sections[name][3], address,
+                                             (input_flags, kind, flavor, warm, name))
+                        self.assertEqual(actual.sections['.info'][2] & 2, 0)
+
+    def test_f1343_gnu_unpaged_sections_honor_explicit_starts(self):
+        obj = self.obj('unpaged', '.globl _start\n.text\n_start: ret\n'
+                       '.section .foo,"a"\n.long 1\n.data\nd: .quad 1\n.bss\nb: .zero 8\n')
+        for magic in ['-n', '-N']:
+            for placement in [['-Tdata=0x800000'], ['-Tbss=0x900000'],
+                              ['--section-start=.foo=0x300000'],
+                              ['-Ttext=0x500000', '-Tdata=0x800000', '-Tbss=0x900000']]:
+                flags = [magic, *placement]
+                self.checked(['ld', *flags, obj, '-o', 'reference'])
+                expected = Elf(self.root / 'reference')
+                result, image = self.link('bald', [obj], flags)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                actual = Elf(image)
+                for name in ['.text', '.foo', '.data', '.bss']:
+                    # GNU and Bald use different default bases under -N.
+                    if any(flag.startswith(('--section-start=' + name + '=', '-T' + name[1:] + '='))
+                           for flag in placement):
+                        self.assertEqual(actual.sections[name][3], expected.sections[name][3],
+                                         (flags, name))
+                self.assertTrue(all(p[7] == 1 for p in actual.segments if p[0] == 1))
+
 
 if __name__ == '__main__':
     Round7.binary = str(Path(sys.argv.pop(1)).resolve())

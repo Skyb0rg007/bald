@@ -270,6 +270,9 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
             b"__preinit_array_end" => self.init_array_bounds(b".preinit_array").1,
             b"__exidx_start" => self.bounds(b".ARM.exidx", false).0,
             b"__exidx_end" => self.bounds(b".ARM.exidx", false).1,
+            b"__rela_iplt_start" if !self.lld && self.prep.arch.is_arm() => {
+                self.symbols.rela_iplt_bounds.1
+            }
             b"__rela_iplt_start" | b"__rel_iplt_start" => self.symbols.rela_iplt_bounds.0,
             b"__rela_iplt_end" | b"__rel_iplt_end" => self.symbols.rela_iplt_bounds.1,
             name if name.starts_with(b"__start_") => {

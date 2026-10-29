@@ -144,6 +144,11 @@ impl<'a> BindingPolicy<'a> {
                     .dynamic_list
                     .is_some_and(|list| list.matches(global.name, is_data));
         }
+        // GNU leaves exported TLS and IFUNC lookup to the loader, including
+        // with a dynamic list; DT_SYMBOLIC supplies full symbolic binding.
+        if !self.lld && sym_type.is_some_and(|kind| matches!(kind, STT_TLS | STT_GNU_IFUNC)) {
+            return true;
+        }
         // Function-only binding leaves TLS interposable even when an
         // explicit list replaces its ordinary data exemption. IFUNCs also
         // retain their established implicit exemption.

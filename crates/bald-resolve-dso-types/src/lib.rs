@@ -120,9 +120,17 @@ fn apply(
     shared: bool,
 ) -> anyhow::Result<()> {
     let libraries: Vec<_> = dsos.iter().chain(needed).collect();
-    // Shared output exports all its definitions; only cross-library TLS
-    // collisions need this policy pass there.
-    if shared && libraries.len() < 2 {
+    // Shared output exports all its definitions; only TLS collisions
+    // between native or shared definitions need this policy pass there.
+    let native_tls = shared
+        && resolution
+            .globals
+            .iter()
+            .any(|global| global.tls & bald_resolve_types::TLS_REFERENCE != 0);
+    if shared
+        && !native_tls
+        && !libraries.iter().any(|library| library.has_tls_definitions)
+    {
         return Ok(());
     }
     let history: FxHashSet<_> = resolution
@@ -170,7 +178,7 @@ fn apply(
     // Most DSO-heavy links only import these names. The lookup already proves
     // there is no regular definition/history to replay, and a single library
     // cannot have the cross-library TLS conflict checked below.
-    if !regular && libraries.len() < 2 {
+    if !shared && !regular && libraries.len() < 2 {
         resolution.dso_name_globals = cache;
         return Ok(());
     }
@@ -187,16 +195,27 @@ fn apply(
                         .is_some_and(|other| other.sym_type != STT_TLS)
                 });
             let global = if shared {
-                tls_collision.then(|| resolution.lookup_idx(name)).flatten()
+                (tls_collision || native_tls || symbol.sym_type == STT_TLS)
+                    .then(|| resolution.lookup_idx(name))
+                    .flatten()
             } else {
                 cache[offset + ordinal]
             };
+            let native_tls_collision = (native_tls || symbol.sym_type == STT_TLS)
+                && global.is_some_and(|id| {
+                    let global = &resolution.globals[id.index()];
+                    matches!(global.def, Definition::Section(_))
+                        && (shared && global.tls & bald_resolve_types::TLS_REFERENCE != 0
+                            || kind(files, resolution, id).is_some_and(|kind| {
+                                (kind == STT_TLS) != (symbol.sym_type == STT_TLS)
+                            }))
+                });
             let collision = regular
                 && global.is_some_and(|id| {
                     kind(files, resolution, id).is_some_and(|kind| conflict(kind, symbol.sym_type))
                         || history.contains(&id)
                 });
-            if (collision || tls_collision) && !names.contains_key(name) {
+            if (collision || tls_collision || native_tls_collision) && !names.contains_key(name) {
                 names.insert(name, candidates.len());
                 candidates.push(Candidate {
                     name,

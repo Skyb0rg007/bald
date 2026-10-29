@@ -412,11 +412,16 @@ impl<'t, 'a> Printer<'t, 'a> {
             }
             Kind::Number => self.num(node.num),
             Kind::Decltype => {
+                let mods = self.modifiers;
+                if self.llvm {
+                    self.modifiers = None;
+                }
                 self.s(if self.llvm { "decltype(" } else { "decltype (" });
                 self.expression_context.parentheses += 1;
                 self.comp(node.left);
                 self.expression_context.parentheses -= 1;
                 self.c(b')');
+                self.modifiers = mods;
             }
             Kind::Lambda => self.lambda(id),
             Kind::UnnamedType => {

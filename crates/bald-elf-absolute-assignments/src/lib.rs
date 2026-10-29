@@ -119,8 +119,10 @@ pub fn absolute_assignments(
                 return None;
             }
             let mut expr = expr;
-            while let Expr::SegmentStart(_, default) = expr {
-                expr = default;
+            if lld {
+                while let Expr::SegmentStart(_, default) = expr {
+                    expr = default;
+                }
             }
             let (name, operator, number, reversed) = match expr {
                 Expr::Sym(name) => (name, u8::MAX, 0, false),

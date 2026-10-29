@@ -543,12 +543,14 @@ impl DependentLibraries {
         }
     }
 }
-
 pub fn expand_inputs<'arg: 'link, 'link>(
     input_context: &InputContext<'link>,
     args: &bald_args_elf::LinkArgs<'_, 'arg>,
     known_lengths: bool,
 ) -> bald_error::Result<ExpandedInputs<'link>> {
+    input_context
+        .script_format
+        .configure_modes(&args.elf.script.input_format_events);
     input_context.script_format.configure(
         args.elf
             .script

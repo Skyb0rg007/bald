@@ -1,4 +1,5 @@
 //! Per-pattern sorting policy for a script input description.
+pub mod gnu_tree;
 use bald_input_origin::Source;
 use bald_script_sections::{Command, InputSpec, SecCommand, Sections};
 use bald_script_sort_kind::SortKind;

@@ -163,11 +163,22 @@ pub struct ApplyInput {
     pub got_addr: u64,
 }
 
-// Keep per-site argument setup and field checks fused into the writing loop.
+/// Apply GNU's signed PREL range policy for callers without a driver mode.
 #[inline(always)]
 pub fn apply<const BE: bool>(
     dst: &mut [u8],
     input: ApplyInput,
+    err: &dyn Fn(&str) -> Error,
+) -> Result<()> {
+    apply_with_mode::<BE>(dst, input, false, err)
+}
+
+// Keep per-site argument setup and field checks fused into the writing loop.
+#[inline(always)]
+pub fn apply_with_mode<const BE: bool>(
+    dst: &mut [u8],
+    input: ApplyInput,
+    lld: bool,
     err: &dyn Fn(&str) -> Error,
 ) -> Result<()> {
     let ApplyInput {
@@ -241,14 +252,16 @@ pub fn apply<const BE: bool>(
         }
         R_AARCH64_PREL32 | R_AARCH64_PLT32 => {
             let v = sa.wrapping_sub(p);
-            if i32::try_from(v).is_err() {
+            if i32::try_from(v).is_err()
+                && !(lld && rtype == R_AARCH64_PREL32 && u32::try_from(v).is_ok())
+            {
                 return Err(err("out of range for PREL32"));
             }
             put32::<BE>(&mut dst[off..], v as u32);
         }
         R_AARCH64_PREL16 => {
             let v = sa.wrapping_sub(p);
-            if i16::try_from(v).is_err() {
+            if i16::try_from(v).is_err() && !(lld && u16::try_from(v).is_ok()) {
                 return Err(err("out of range for PREL16"));
             }
             put16::<BE>(&mut dst[off..], v as u16);

@@ -51,22 +51,6 @@ pub fn build_load_segments(
                         bald_layout_builtin_segments::insert_rank(script, &outsecs[i], outsecs);
                     bald_layout_builtin_segments::insert_perm(rank)
                 });
-            if one_segment {
-                let after_bss = gnu_insert.is_some()
-                    && !outsecs[i].is_nobits()
-                    && segments.last().is_some_and(|segment| {
-                        let previous = &outsecs[order[segment.last]];
-                        previous.is_nobits() && previous.flags & SHF_TLS == 0
-                    });
-                match segments.last_mut() {
-                    Some(seg) if !after_bss => {
-                        seg.last = pos;
-                        seg.flags |= perm;
-                    }
-                    _ => segments.push(empty_segment(perm, pos)),
-                }
-                continue;
-            }
             // A section placed by hand starts its own LOAD segment even when
             // its permissions match the previous one.
             let name = &outsecs[i].name;
@@ -77,6 +61,22 @@ pub fn build_load_segments(
                 &mut after_orphan,
                 !lld && bald_layout_builtin_segments::orphan_placement(name, section_start),
             );
+            if one_segment {
+                let after_bss = gnu_insert.is_some()
+                    && !outsecs[i].is_nobits()
+                    && segments.last().is_some_and(|segment| {
+                        let previous = &outsecs[order[segment.last]];
+                        previous.is_nobits() && previous.flags & SHF_TLS == 0
+                    });
+                match segments.last_mut() {
+                    Some(seg) if !after_bss && (!placed || lld && scriptless) && !resumes => {
+                        seg.last = pos;
+                        seg.flags |= perm;
+                    }
+                    _ => segments.push(empty_segment(perm, pos)),
+                }
+                continue;
+            }
             // File contents after a NOBITS section start a LOAD of their
             // own, as in lld: the segment's file image cannot skip the
             // zero-filled tail (`.ldata` after `.bss`).
