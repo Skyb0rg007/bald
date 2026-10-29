@@ -50,6 +50,31 @@ pub fn initial_choice<'link>(ld_lld: bool, compact: bool) -> Chosen<'link> {
     chosen.restart_on_conflict = compact && !chosen.lld_order;
     chosen
 }
+/// Seed regular owners and the visibility-aware shared COMMON providers.
+pub fn seed_definitions(
+    chosen: &mut Chosen<'_>,
+    file_seeds: &[FileSeed<'_, '_>],
+    shadows: &DsoShadows,
+) {
+    for (file, seed) in file_seeds.iter().enumerate() {
+        for &entry in &seed.strong_shadows {
+            if seed.dso {
+                chosen.shared_commons.define(
+                    entry.key(),
+                    file,
+                    seed.as_needed && !shadows.is_active(file),
+                );
+            } else {
+                chosen.note_strong_definer(entry, file);
+            }
+        }
+        if chosen.lld_watch {
+            chosen
+                .lld_shadowed
+                .extend(seed.shadows.iter().map(|entry| entry.key()));
+        }
+    }
+}
 /// The definitions each input makes after its name's first provider, in
 /// input order: shared libraries' (not --as-needed ones') raise the state
 /// shared libraries give, objects' the regular one.

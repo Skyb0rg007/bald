@@ -4325,6 +4325,7 @@ version = "1.0.0"
 dependencies = [
  "anyhow",
  "bald-aarch64-got-relax",
+ "bald-eh-frame-policy",
  "bald-elf-abi",
  "bald-elf-ppc32",
  "bald-elf-types",
@@ -4335,6 +4336,7 @@ dependencies = [
  "bald-layout-placement",
  "bald-layout-script-types",
  "bald-layout-types",
+ "bald-output-eh-reloc",
  "bald-rayon",
  "bald-reloc",
  "bald-reloc-scan",
@@ -13520,6 +13522,7 @@ version = "1.0.0"
 dependencies = [
  "anyhow",
  "bald-args-elf",
+ "bald-dso-selection-policy",
  "bald-dynamic",
  "bald-elf-types",
  "bald-input-types",

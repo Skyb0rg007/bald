@@ -1,4 +1,4 @@
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result};
 use bald_error::implementation::{integer_context as int_context, literal, message, missing};
 use rayon::prelude::*;
 

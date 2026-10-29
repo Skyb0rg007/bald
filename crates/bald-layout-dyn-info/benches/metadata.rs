@@ -37,7 +37,6 @@ fn build(
             dso_positions: &[],
             arch: Arch::X86_64,
             lld: false,
-            noinhibit_exec: false,
             shared: false,
             pie: false,
             export_dynamic: !exports.is_empty(),

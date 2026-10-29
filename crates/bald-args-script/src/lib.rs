@@ -10,7 +10,7 @@ impl<'arg> LinkConfiguration<'_, 'arg> {
         }
     }
 }
-use anyhow::Result;
+use anyhow::{Context as _, Result};
 use bald_args_common::{Input, InputKind};
 use bald_args_defsym_order::append_assignments;
 use bald_args_values::fnv1a;
@@ -327,7 +327,7 @@ fn load_linker_script(path: &str, state: &mut LinkerScriptState<'_, '_>) -> Resu
         script.sections = joined.sections;
         if full && let Some(sections) = script.sections.as_mut() {
             bald_script_inserts::apply(sections)
-                .map_err(|error| boundary_context_message(error, format!("linker script {path}")))?;
+                .with_context(|| format!("linker script {path}"))?;
         }
         *state.sections = None;
     }

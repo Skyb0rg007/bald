@@ -513,7 +513,7 @@ where
     let command_line_seeds = worklist.queue.len();
     chosen.map_walk.strong_roots(&worklist.queue);
     let mut scan = (*scan).clone();
-    chosen.seed_definitions(file_seeds, shadows);
+    bald_resolve_extract_worklist::seed_definitions(chosen, file_seeds, shadows);
     chosen
         .shared_commons
         .configure(name_hash_keys, files, lazy, excluded_libraries);

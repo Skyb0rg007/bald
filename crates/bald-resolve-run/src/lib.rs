@@ -409,6 +409,7 @@ pub fn resolve_finish<'link>(
         &mut globals,
         name_hash_keys,
         bald_resolve_defsym::explicit::Inputs {
+            duplicate_warnings: (undef_action == UndefAction::ReportOnly).then_some(diagnostics),
             lld: symbols.ld_lld,
             aliases: defsym_aliases,
             dsos,
@@ -468,6 +469,8 @@ pub fn resolve_finish<'link>(
             &mut globals,
             &mut file_globals,
             bald_resolve_symver::SymverInputs {
+                duplicate_warnings: (undef_action == UndefAction::ReportOnly)
+                    .then_some(diagnostics),
                 files,
                 shards: &mut shards,
                 name_hash_keys,
@@ -531,7 +534,7 @@ pub fn resolve_finish<'link>(
             &globals,
             &file_globals,
             &tls_candidates,
-            diagnostics.demangles(),
+            diagnostics,
             &mut errors,
         );
     }

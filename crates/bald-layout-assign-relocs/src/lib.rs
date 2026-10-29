@@ -203,6 +203,7 @@ pub fn build<'link>(inputs: EmitRelocInputs<'_, 'link>) -> Result<EmitRelocOutpu
                     &outsecs[output_section].name,
                 )?;
                 let relas = obj.relas_for(shndx)?;
+                let mut relative_fields = None;
                 for (relocation_index, rela) in relas.iter().enumerate() {
                     if sec_dels.is_some_and(|sd| !sd.emits_record(rela.r_offset)) {
                         continue;
@@ -269,10 +270,24 @@ pub fn build<'link>(inputs: EmitRelocInputs<'_, 'link>) -> Result<EmitRelocOutpu
                             }));
                     if discarded
                         || rebuilt
-                            && eh.1.rewritten_field(
-                                InputSectionId::from_usize_unchecked(fi, shndx),
-                                rela.r_offset,
+                            && pic
+                            && !lld
+                            && Arch::from_header(
+                                obj.e_machine,
+                                obj.elf32,
+                                obj.big_endian,
+                                obj.e_flags,
                             )
+                            .and_then(|arch| bald_output_eh_reloc::kind::<true>(arch, rtype, lld))
+                            .is_some_and(|kind| kind.absolute())
+                            && bald_eh_frame_policy::converted_field(
+                                obj,
+                                shndx,
+                                rela,
+                                resolution,
+                                resolution.file_globals[fi],
+                                &mut relative_fields,
+                            )?
                     {
                         buckets[slot].push(Rela {
                             r_offset: sec_addr + p.offset + r_offset,

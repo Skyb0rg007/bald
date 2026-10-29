@@ -8,6 +8,8 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-eh-frame-policy = { path = "../bald-eh-frame-policy" }
+bald-output-eh-reloc = { path = "../bald-output-eh-reloc" }
 bald-elf-ppc32 = { path = "../bald-elf-ppc32" }
 bald-x86-got-relax = { path = "../bald-x86-got-relax" }
 bald-aarch64-got-relax = { path = "../bald-aarch64-got-relax" }

@@ -520,6 +520,7 @@ impl<'a> Lto<'a> {
                     }
                 }
             }
+            let mut worker_modules = Vec::with_capacity(self.inputs.len());
             for (i, (bytes, metadata)) in self.inputs.iter().enumerate() {
                 use bald_llvm_lto_types::Resolutions;
                 let mut resolutions =

@@ -1,7 +1,8 @@
 //! Shared definitions can bind or enlarge regular COMMON storage.
+use bald_dso_selection_policy::order::InputOrder;
 use bald_dynamic::SharedObject;
 use bald_input_types::{DsoId, FileRef, GlobalId};
-use bald_layout_dyn_select::{ImportFlags, InputOrder, SelectionOptions, UnresolvedPolicy};
+use bald_layout_dyn_select::{ImportFlags, SelectionOptions, UnresolvedPolicy};
 use bald_resolve_types::{Definition, DynamicSource, PositionalHistory, RANK_UNDEF, Resolution};
 
 mod replay;

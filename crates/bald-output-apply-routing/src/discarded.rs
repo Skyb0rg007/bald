@@ -129,13 +129,13 @@ pub fn check(
     let recovered = layout.symbol_flags[job.section.file().index()][symbol]
         & bald_input_types::symbol_flags::RECOVER_DISCARDED
         != 0;
-    if layout.lld || !ignored {
-        if let Err(error) = crate::discarded_target(obj, section, symbol, offset, recovered) {
-            if layout.lld && layout.noinhibit_exec {
-                eprintln!("bald: warning: {error}");
-            } else {
-                return Err(error);
-            }
+    if (layout.lld || !ignored)
+        && let Err(error) = crate::discarded_target(obj, section, symbol, offset, recovered)
+    {
+        if layout.lld && layout.noinhibit_exec {
+            eprintln!("bald: warning: {error}");
+        } else {
+            return Err(error);
         }
     }
     Ok(crate::opd_tombstone(obj, section) || !layout.lld && (ignored || recovered))

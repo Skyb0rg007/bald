@@ -3,7 +3,6 @@ use bald_resolve_types::Definition;
 pub mod report;
 use bald_input_types::{FileId, FileRef, InputSectionId, SectionId};
 use bald_layout_merge_types::MergeRoot;
-use bald_resolve_types::Definition;
 use rayon::prelude::*;
 use std::sync::atomic::{AtomicU64, Ordering};
 /// Resolve a global definition to its input section for GC edges.
@@ -195,16 +194,6 @@ pub fn sweep_link_order(files: &[FileRef<'_>], discarded: &mut [Option<Vec<bool>
             }
         }
     }
-}
-
-#[inline]
-pub fn definition_section(files: &[FileRef], def: Definition) -> Option<InputSectionId> {
-    let Definition::Section(r) = def else {
-        return None;
-    };
-    files[r.file.index()]
-        .sym_real_section(r.sym.index())
-        .map(|section| InputSectionId::new(r.file, section))
 }
 
 /// BFD cannot attach an undefined input PC symbol to a conditional FDE edge.
