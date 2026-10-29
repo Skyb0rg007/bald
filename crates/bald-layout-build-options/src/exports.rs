@@ -31,11 +31,7 @@ pub fn check<'link>(
             }
             // GNU dependency decisions precede GC. Reuse the same selector and
             // its recorded strong-reference chronology only on this cold path.
-            let materialized = dynamic.selection.order.materialize();
-            let selection = bald_layout_dyn_select::SelectionOptions {
-                order: dynamic.selection.order.materialized(&materialized),
-                ..dynamic.selection
-            };
+            let selection = dynamic.selection;
             let (needed, _) = bald_layout_dyn_select::selection::select_needed(
                 files,
                 dsos,
