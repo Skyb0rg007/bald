@@ -2,6 +2,7 @@
 """Regressions for findings previously withdrawn from the correctness count."""
 from pathlib import Path
 import json
+import struct
 import sys
 import unittest
 
@@ -9,6 +10,61 @@ from correctness_completion_support import Audit, macho
 
 
 class Withdrawn(Audit):
+    def test_f761_x86_section_relocations_keep_only_reached_literals(self):
+        base = ['-arch', 'x86_64', '-platform_version', 'macos', '13', '13', '-dylib',
+                '-install_name', '/usr/lib/libtest.dylib', '-exported_symbol', '_live']
+        for reverse in [False, True]:
+            source = '.text\n.globl _live, _dead\n_live:\nleaq Llive(%rip), %rax\n'
+            source += 'cmpb $5, Llive(%rip)\nmovsd Lnumber(%rip), %xmm0\nret\n'
+            source += '_dead:\nleaq Ldead(%rip), %rax\nmovsd Lunused(%rip), %xmm0\nret\n'
+            strings = ['Llive: .asciz "live"', 'Ldead: .asciz "DEAD-LITERAL"']
+            numbers = ['Lnumber: .quad 0x400921fb54442d18', 'Lunused: .quad 0x4005bf0a8b145769']
+            if reverse:
+                strings.reverse()
+                numbers.reverse()
+            literals = '.section __TEXT,__cstring,cstring_literals\n' + '\n'.join(strings) + '\n'
+            literals += '.section __TEXT,__literal8,8byte_literals\n.p2align 3\n' + '\n'.join(numbers) + '\n'
+            source = literals + source if reverse else source + literals
+            source += '\n.subsections_via_symbols\n'
+            obj = self.obj('literals', source, 'x86_64-apple-macos')
+            for reference in [True, False]:
+                result, image = self.link('ld64.lld', [obj], [*base, '-dead_strip'], reference=reference)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                parsed = macho(image)
+                literal = '__literals' if reference else '__literal8'
+                self.assertEqual(parsed['sections'][('__TEXT', '__cstring')][3], b'live\0')
+                self.assertEqual(parsed['sections'][('__TEXT', literal)][3],
+                                 struct.pack('<Q', 0x400921fb54442d18))
+                addr, _, _, text = parsed['sections'][('__TEXT', '__text')]
+                for field, next_pc, key in [(3, 7, '__cstring'), (9, 14, '__cstring'),
+                                            (18, 22, literal)]:
+                    target = addr + next_pc + struct.unpack_from('<i', text, field)[0]
+                    self.assertEqual(target, parsed['sections'][('__TEXT', key)][0])
+            for _ in range(2):
+                self.compare('ld64.lld', [obj], [*base, '-dead_strip'])
+            result, image = self.link('ld64.lld', [obj], base)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn(b'DEAD-LITERAL', macho(image)['sections'][('__TEXT', '__cstring')][3])
+
+    def test_f761_fixed_width_literal_boundaries(self):
+        base = ['-arch', 'x86_64', '-platform_version', 'macos', '13', '13', '-dylib',
+                '-dead_strip', '-exported_symbol', '_live', '-install_name', '/usr/lib/libtest.dylib']
+        for width, kind, instruction in [(4, '4byte_literals', 'movss'),
+                                         (8, '8byte_literals', 'movsd'),
+                                         (16, '16byte_literals', 'movups')]:
+            keep = bytes(range(16, 16 + width))
+            dead = bytes(range(32, 32 + width))
+            data = '.byte ' + ','.join(map(str, keep + dead))
+            obj = self.obj('fixed', '.text\n.globl _live\n_live:\n'
+                           f'{instruction} Lvalue(%rip), %xmm0\nret\n'
+                           f'.section __TEXT,__literal{width},{kind}\nLvalue:\n{data}\n'
+                           '.subsections_via_symbols\n', 'x86_64-apple-macos')
+            for reference in [True, False]:
+                result, image = self.link('ld64.lld', [obj], base, reference=reference)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                name = '__literals' if reference else f'__literal{width}'
+                self.assertEqual(macho(image)['sections'][('__TEXT', name)][3], keep)
+
     def test_f908_unsafe_dylibs_obey_fatal_warnings(self):
         obj = self.obj('lib', '.globl _f\n_f: ret\n', 'arm64-apple-macos')
         base = ['-arch', 'arm64', '-platform_version', 'macos', '13', '13', '-dylib',
