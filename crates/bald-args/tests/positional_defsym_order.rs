@@ -383,8 +383,14 @@ fn explicit_layout_replays_late_cli_aliases_without_an_implicit_script() {
                 ]
             };
             let mut args = parsed(program, &options);
-            bald_args_script::apply_implicit_scripts(&mut args.common, &mut args.elf, vec![])
-                .unwrap();
+            let (_, replayed) = bald_args_script::implicit_script_args_mut(
+                &args.common,
+                &mut args.elf,
+                &mut vec![],
+            )
+            .unwrap()
+            .expect("explicit CLI aliases require ordered replay");
+            args.elf = replayed;
             assert!(args.elf.dynamic.defsym_aliases.is_empty());
             let assignments = assignments(&args);
             assert_eq!(assignments.len(), 2);
