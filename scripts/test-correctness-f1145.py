@@ -20,6 +20,28 @@ class UnwindPointers(Audit):
     def arms(self):
         return [True] if REFERENCE_ONLY else [True, False]
 
+    def test_extended_writer_restarts_after_normal_fdes_without_duplicate_rows(self):
+        for encoding, personality in [(0x1b, True), (0x12, False), (0x1a, False)]:
+            ordinary_source = source(personality=False).replace('probe', 'ordinary')
+            ordinary = self.obj('ordinary', ordinary_source)
+            extended = self.obj('extended', source(encoding, personality=personality))
+            options = flags(self, 'exec', encoding == 0x12)
+            for reference in self.arms():
+                path = linked(self, [ordinary, extended], options, reference)
+                _, _, fdes = frames(path)
+                self.assertEqual(len(fdes), 2)
+                inspect(self, path, personality=False, function='ordinary')
+                inspect(self, path, personality=personality, encoding=encoding)
+            if not REFERENCE_ONLY:
+                for changed in [False, True, True]:
+                    if changed:
+                        self.obj('ordinary', ordinary_source.replace('ret\n.Lend:', 'nop;nop;ret\n.Lend:'))
+                    path, _ = self.compare('bald', [ordinary, extended], options)
+                    _, record = inspect(self, path, personality=False, function='ordinary')
+                    self.assertEqual(record['extent'], 3 if changed else 1)
+                    inspect(self, path, personality=personality, encoding=encoding)
+                    self.assertEqual(len(frames(path)[2]), 2)
+
     def test_personality_got_slot_bindings_and_addends(self):
         for binding in ['local', 'hidden', 'global']:
             for addend in [-8, 0, 8]:

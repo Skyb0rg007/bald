@@ -6,7 +6,7 @@ use bald_elf_types::{
 };
 use bald_elf_x86_64::rtype_name;
 use bald_reloc_scan_loop::demands::Demands;
-use bald_reloc_scan_loop::{EhField, FileCx, Site, eh_frame_relocation, scan_eh_frame};
+use bald_reloc_scan_loop::{EhField, FileCx, Site, eh_frame_relocation};
 
 // Preserve the batched local-symbol fast path. A GOT relocation, unlike a
 // direct FDE pointer, requires a slot even when its target is a local symbol.
@@ -18,17 +18,6 @@ pub fn scan(
     placements: &[bald_layout_placement::Placement],
 ) -> Result<()> {
     let relas = cx.obj.relas_for(shndx)?;
-    let got = match *relas {
-        bald_reloc_records::Relocations::Full(rows) => rows
-            .iter()
-            .fold(false, |got, row| got | (row.rtype() == R_X86_64_GOTPCREL)),
-        bald_reloc_records::Relocations::Compact(rows) => rows.iter().fold(false, |got, row| {
-            got | (row.decode().rtype() == R_X86_64_GOTPCREL)
-        }),
-    };
-    if !got {
-        return scan_eh_frame(cx, shndx, out, rtype_name, field);
-    }
     let mut dead = None;
     let mut relative_fields = None;
     let first_global = cx.obj.first_global as u32;
