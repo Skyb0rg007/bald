@@ -31,7 +31,7 @@ def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--baseline',required=True,type=Path);parser.add_argument('--candidate',required=True,type=Path)
     parser.add_argument('--out',required=True,type=Path);parser.add_argument('--runs',type=int,default=15);parser.add_argument('--cpu',type=int,default=91)
-    parser.add_argument('--case',action='append',default=[]);parser.add_argument('--warmups',type=int,default=3)
+    parser.add_argument('--baseline-has-plt-unwind',action='store_true');parser.add_argument('--case',action='append',default=[]);parser.add_argument('--warmups',type=int,default=3)
     args=parser.parse_args();os.sched_setaffinity(0,{args.cpu})
     binaries={'baseline':args.baseline.resolve(),'candidate':args.candidate.resolve()}
     saved=sys.argv;sys.argv=['plt-helpers',str(args.baseline)]
@@ -54,7 +54,7 @@ def main():
             (root/'provider.s').write_text(provider);run(['clang','-c','provider.s','-o','provider.o'],root,env)
             run(['ld','-shared','-soname','libprovider.so','provider.o','-o','libprovider.so'],root,env)
             flags=['--eh-frame-hdr','-dynamic-linker','/lib64/ld-linux-x86-64.so.2','-rpath','$ORIGIN','input.o','libprovider.so']
-            comparison='newly-enabled-feature: baseline lacks GNU PLT CFIs; outputs intentionally differ'
+            comparison=('identical-input-and-output' if args.baseline_has_plt_unwind else 'newly-enabled-feature: baseline lacks GNU PLT CFIs; outputs intentionally differ')
         else:
             source='.text\n.globl _start,fn,other\n_start: mov $60,%eax\nmov $42,%edi\nsyscall\nfn: ret\nother: ret\n'
             if kind=='manual-typed-alias':source += '.type fn,@function\n.type other,@object\n'
@@ -79,8 +79,8 @@ def main():
             if kind=='gnu-plt-unwind':
                 actual=helpers['PltUnwind'].plt_frames(None,image);expected=helpers['PltUnwind'].plt_frames(None,oracle)
                 assert expected and all(covered for _,_,covered in expected)
-                assert all(bool(covered)==(arm=='candidate')for _,_,covered in actual)
-                if arm=='candidate':
+                assert all(bool(covered)==(arm=='candidate' or args.baseline_has_plt_unwind)for _,_,covered in actual)
+                if arm=='candidate' or args.baseline_has_plt_unwind:
                     for name,row,covered in actual:
                         frame=covered[0]
                         for delta in [0,5,6,15,16,26,27,row[5]-1]:assert helpers['cfa'](frame,row[3]+delta,64)==8*helpers['actual_stack_words'](image,name,row,delta)
@@ -93,7 +93,7 @@ def main():
             warm=command+['--incremental','--stats'];run(warm,directory,cache_env);null=run(warm,directory,cache_env)
             assert b'null-link:'in null.stderr,null.stderr
             state[arm]={'directory':directory,'command':command,'warm':warm,'cache_env':cache_env,'cold_sha256':cold,'null_sha256':digest(directory/'out')}
-        if kind!='gnu-plt-unwind':
+        if kind!='gnu-plt-unwind' or args.baseline_has_plt_unwind:
             assert state['baseline']['cold_sha256']==state['candidate']['cold_sha256'],(label,'cold outputs differ')
             assert state['baseline']['null_sha256']==state['candidate']['null_sha256'],(label,'null outputs differ')
         checks[label]={'kind':comparison,'input_sha256':digest(root/'input.o'),'scripts':scripts,'script_sha256':{arm:hashlib.sha256(text.encode()).hexdigest()for arm,text in scripts.items()},'reference':reference_checks,
