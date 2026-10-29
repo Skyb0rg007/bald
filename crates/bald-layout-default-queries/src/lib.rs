@@ -121,3 +121,6 @@ pub fn finish_empty(
     outputs[index].addr = address;
     outputs[index].lma = bald_address_domains::Lma::at_vma(address);
 }
+
+#[cfg(test)]
+mod tests;

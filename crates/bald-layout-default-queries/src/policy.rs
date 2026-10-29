@@ -100,7 +100,15 @@ pub fn description(
         flags |= SHF_TLS | SHF_WRITE;
     }
     let x86 = matches!(arch, Arch::X86 | Arch::X86_64);
-    let align = if (x86 || shared)
+    let align = if shared && !raw && name == b".gnu.version" {
+        2
+    } else if shared && !raw && matches!(name, b".gnu.version_d" | b".gnu.version_r") {
+        arch.word_size()
+    } else if shared && !raw && x86 && name == b".plt.got" {
+        8
+    } else if shared && !raw && x86 && name == b".eh_frame" {
+        arch.word_size()
+    } else if (x86 || shared)
         && !raw
         && (matches!(name, b".got" | b".got.plt") || matches!(rel, Some(b"dyn" | b"plt" | b"got")))
     {
