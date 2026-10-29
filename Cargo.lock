@@ -282,6 +282,7 @@ version = "1.0.0"
 dependencies = [
  "anyhow",
  "bald-args-diagnostics",
+ "bald-error",
  "bald-script-expr",
  "bald-script-parse-expr",
  "bald-script-parse-state",

@@ -114,7 +114,11 @@ pub fn wrapper(text: &str, lld: bool) -> Result<Option<bald_script_expr::Assign>
     };
     parser.expect("(")?;
     let (name, remaining, compound) = parse(&text[parser.pos..], false, None)?;
-    anyhow::ensure!(compound.is_none(), "{kind} requires `=`");
+    if compound.is_some() {
+        return Err(bald_error::implementation::message(format!(
+            "{kind} requires `=`"
+        )));
+    }
     // Plain --defsym already implements expression-state assignment names.
     // Rewind its '=' so the shared assignment parser retains PROVIDE demand.
     parser.pos = text.len() - remaining.len() - 1;
@@ -124,7 +128,9 @@ pub fn wrapper(text: &str, lld: bool) -> Result<Option<bald_script_expr::Assign>
             kind != "HIDDEN",
             kind != "PROVIDE",
         )?
-        .ok_or_else(|| anyhow::anyhow!("{kind} requires an assignment"))?;
+        .ok_or_else(|| {
+            bald_error::implementation::message(format!("{kind} requires an assignment"))
+        })?;
     parser.expect(")")?;
     parser.eat(";");
     parser.skip_ws();

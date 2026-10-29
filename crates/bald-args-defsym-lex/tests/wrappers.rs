@@ -27,3 +27,13 @@ fn wrapper_rejects_trailing_or_missing_assignments_and_stays_gnu_only() {
     }
     assert!(wrapper("HIDDEN(a=3)", true).unwrap().is_none());
 }
+
+#[test]
+fn wrapper_compound_errors_keep_owned_messages() {
+    for kind in ["HIDDEN", "PROVIDE", "PROVIDE_HIDDEN"] {
+        let error = wrapper(&format!("{kind}(name+=3)"), false).unwrap_err();
+        let expected = format!("{kind} requires `=`");
+        assert_eq!(error.to_string(), expected);
+        assert_eq!(error.downcast_ref::<String>(), Some(&expected));
+    }
+}
