@@ -82,6 +82,28 @@ class Arguments(unittest.TestCase):
                     result=self.tool([*driver,'@response.txt'],cwd=replay);self.assertEqual(result.returncode,0,result.stderr)
                     self.assertEqual((replay/output.name).read_bytes(),expected)
 
+    def test_f1244_lld_response_quoting_modes_and_arity(self):
+        source='.globl _start\n_start:mov $60,%eax;xor %edi,%edi;syscall\n.section .note.GNU-stack,"",@progbits\n'
+        windows=self.obj("apostrophe's",source);posix=self.obj('posix space',source)
+        routes=[('reference',[ARGS.reference_dir/'ld.lld'])]
+        if not ARGS.reference_only:
+            routes.extend((binary,self.driver('ld.lld',binary)) for binary in ['bald-elf','bald'])
+            routes.append(('flavor',[ARGS.bin_dir/'bald','-flavor','gnu','--no-fork','--threads=1']))
+        for route,driver in routes:
+            for mode,obj in [('windows',windows),('posix',posix)]:
+                inner=self.root/(mode+'-inner.rsp');inner.write_text(obj.name if mode=='windows' else '"'+obj.name+'"')
+                outer=self.root/(mode+'-outer.rsp');outer.write_text('@'+inner.name)
+                for spelling in [["--rsp-quoting="+mode],["--rsp-quoting",mode]]:
+                    output=self.root/(route+'-'+mode+'.elf');self.good([*driver,*spelling,'@'+outer.name,'-o',output]);self.good([output])
+            for flags in [['--rsp-quoting=bogus'],['--rsp-quoting','bogus'],['--rsp-quoting']]:
+                result=self.tool([*driver,*flags]);self.assertNotEqual(result.returncode,0)
+        gnu=[('reference',['/usr/bin/ld'])]
+        if not ARGS.reference_only:gnu.extend((binary,self.driver('ld',binary)) for binary in ['bald-elf','bald'])
+        for route,driver in gnu:
+            for flags in [['--rsp-quoting=posix'],['--rsp-quoting=windows'],['--rsp-quoting','posix']]:
+                result=self.tool([*driver,*flags,posix,'-o',self.root/'gnu-negative']);self.assertNotEqual(result.returncode,0)
+                self.assertIn(b'unrecognized option',result.stderr.lower())
+
     def test_f1275_link_environment_precedes_command_line(self):
         obj=self.obj('entry','.text\n.globl mainCRTStartup\nmainCRTStartup:ret\n','x86_64-pc-windows-msvc')
         routes=[('reference',[ARGS.reference_dir/'lld-link'])]

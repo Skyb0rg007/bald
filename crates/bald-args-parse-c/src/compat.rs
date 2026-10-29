@@ -11,9 +11,6 @@ pub(super) fn handle(arg: &str) -> Result<bool> {
                        implement split stacks"
             )
         }
-        s if s.starts_with("--rsp-quoting") => {
-            bail!("{s} is not implemented: bald reads response files with POSIX quoting")
-        }
         // Bald's existing default.
         "--no-xosegment" => Ok(true),
         s if s.starts_with("--randomize-section-padding") => {
