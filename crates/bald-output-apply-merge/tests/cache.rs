@@ -86,6 +86,8 @@ fn exercise<const PREPARED: bool>(base: u64, shift: u32) {
     }];
     let layout = MergeLayout {
         tombstone: None,
+        resolution: None,
+        files: &[],
         placements: &placements,
         merge: &maps,
         outsecs: &sections,

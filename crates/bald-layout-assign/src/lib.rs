@@ -62,7 +62,7 @@ pub struct AssignInputs<'a, 'link> {
 pub fn assign_addresses<'link>(
     inputs: AssignInputs<'_, 'link>,
     resolution: &mut Resolution<'link>,
-    mut bin: Bin<'link>,
+    bin: Bin<'link>,
     shape: DynShape,
 ) -> Result<Layout<'link>> {
     let AssignInputs {
@@ -75,7 +75,7 @@ pub fn assign_addresses<'link>(
         folds,
         incremental_recording,
     } = inputs;
-    let script_merge = std::mem::take(&mut bin.script_merge);
+    let script_merge = bin.script_merge.clone();
     let icf_folded = bald_folded_sections::FoldedSections::new(
         folds,
         files.iter().map(|file| file.sections.len()),

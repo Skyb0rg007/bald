@@ -178,7 +178,9 @@ pub fn suppress_definitions(data: &[u8], losing: impl Fn(&[u8]) -> bool) -> Opti
     let mut out: Option<Vec<u8>> = None;
     for index in symtab.info..symtab.size / size {
         let symbol = symtab.offset.checked_add(index * size)?;
-        if layout.get(data, symbol + shndx_at, 2)? == 0 {
+        // Keep COMMON declarations so generated COMMON merges size and alignment.
+        // A generated strong definition still overrides them during native resolution.
+        if matches!(layout.get(data, symbol + shndx_at, 2)?, 0 | 0xfff2) {
             continue;
         }
         let name = strings.get(layout.get(data, symbol, 4)? as usize..)?;

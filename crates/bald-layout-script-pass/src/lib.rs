@@ -258,12 +258,14 @@ pub fn assign(
     let mut prev_relro_len = None;
     let mut relro_adjuster = relro::Adjuster::default();
     let mut common_block = None;
+    let mut merge_bases = Vec::new();
     let (mut previous_requested, mut segment_floor) = (None, 0u64);
     // A symbol an expression names can itself move between passes — the
     // input section holding it is placed by the same walk — so each pass
     // starts by re-reading where they landed.
     for _ in 0..8 {
         refresh_objsyms(&mut objsyms, placements);
+        bald_layout_script_state::refresh_merged_symbols(&mut objsyms, &merge_bases);
         bald_layout_script_state::refresh_common_symbols(&mut objsyms, common_block);
         let objsyms_view = &objsyms;
         let phnum = declared.unwrap_or(nseg + extras);
@@ -328,6 +330,7 @@ pub fn assign(
             });
         }
         common_block = pass.replayed.bases.commons;
+        merge_bases.clone_from(&pass.replayed.bases.merged);
         let segment_count = pass.segments.len();
         let live_relro = live_relro(&pass, outsecs);
         let has_relro = relro_phdr && live_relro.is_some();
@@ -626,6 +629,12 @@ pub fn symbols(
     for _ in 0..8 {
         if moved_inputs {
             refresh_objsyms(objects.to_mut(), placements);
+            if let Some(last) = &previous {
+                bald_layout_script_state::refresh_merged_symbols(
+                    objects.to_mut(),
+                    &last.replayed.bases.merged,
+                );
+            }
             refresh_common_symbols(
                 objects.to_mut(),
                 previous

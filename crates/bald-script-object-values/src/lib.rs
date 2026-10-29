@@ -13,6 +13,8 @@ pub fn object_symbols(
     resolution: &Resolution,
     files: &[FileRef],
     placements: &[&mut [Placement]],
+    merge: &[bald_layout_merge_types::FragMap<'_>],
+    blocks: &[bald_layout_script_types::ScriptMergeBlock],
 ) -> FxHashMap<Vec<u8>, ObjSym> {
     let Some(sc) = sc else {
         return FxHashMap::default();
@@ -48,6 +50,24 @@ pub fn object_symbols(
                     } else {
                         let section = object.sym_real_section(reference.sym.index())?;
                         let placement = placements[reference.file.index()].get(section.index())?;
+                        if placement.out_sec == bald_layout_placement::MERGE_SEC {
+                            let index = placement.merge_map().index();
+                            let map = &merge[index];
+                            let off = map.map_offset(symbol.st_value).ok()?;
+                            let block = blocks
+                                .iter()
+                                .enumerate()
+                                .find(|(_, b)| b.maps.contains(&index));
+                            return Some((
+                                name.to_vec(),
+                                ObjSym::Merged {
+                                    sec: map.outsec,
+                                    off,
+                                    block: block.map_or(u32::MAX, |(i, _)| i as u32),
+                                    base: block.map_or(0, |(_, b)| b.base),
+                                },
+                            ));
+                        }
                         let Some(sec) = placement.out_sec.output_section() else {
                             return if matches!(g.def, Definition::LinkerDefined) {
                                 Some((name.to_vec(), ObjSym::Undefined(symbol.st_value)))

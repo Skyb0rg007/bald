@@ -18,7 +18,7 @@ pub fn key(l: RelocationLayout<'_, '_>, r: &Resolution<'_>, job: &Job) -> Option
     let section = job.section.section().index();
     let obj = l.files.get(file)?;
     let flags = obj.sections.get(section)?.sh_flags;
-    let merge_layout = MergeLayout::new(&l, job, obj);
+    let merge_layout = MergeLayout::new(&l, job, obj, r);
     let mut merge = MergeState::<false>::new(job, obj, &merge_layout);
     for rela in obj.relas_for(section).ok()? {
         if l.deletions

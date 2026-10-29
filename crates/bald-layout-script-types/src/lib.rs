@@ -929,7 +929,6 @@ pub fn partial_noload_array(plan: &mut ScriptSecPlan, output: &mut OutputSection
         plan.zero_contents = true;
     }
 }
-/// LLD gives inputless descriptions the preceding input's allocation/write flags.
 #[cold]
 pub fn lld_empty_header(
     plan: &ScriptSecPlan,
@@ -952,7 +951,9 @@ pub fn lld_empty_header(
         .iter()
         .filter(|section| {
             section.script_index().is_some_and(|index| index < command)
-                && (section.inputs.any() || section.backend_metadata.produced())
+                && ((section.size != 0 && section.flags & SHF_ALLOC != 0)
+                    || section.inputs.any()
+                    || section.backend_metadata.produced())
         })
         .max_by_key(|section| section.script_index())
         .map_or(SHF_ALLOC, |section| section.flags & (SHF_ALLOC | SHF_WRITE));
@@ -974,7 +975,6 @@ pub fn lld_empty_header(
         output.sh_type = bald_elf_types::SHT_NOBITS;
     }
 }
-/// Update storage and apply the driver's empty-description contract.
 pub fn update_output(
     plan: &ScriptSecPlan,
     outsecs: &mut [OutputSection],

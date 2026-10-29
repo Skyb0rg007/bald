@@ -80,6 +80,12 @@ SECTIONS { .text : { *(.text) _etext = .; } > FLASH .data : AT(_etext) { *(.data
                     image, reference = self.image(source, script, mode)
                     self.equal_values(image, reference, ['load'])
 
+    def test_f1426_empty_flash_assignment_breaks_bss_chain(self):
+        source = '.globl _start\n.text\n_start:ret\n.data\n.byte 2\n.bss\n.zero 32\n'
+        script = 'MEMORY { RAM (rwx) : ORIGIN = 0x20000000, LENGTH = 128K FLASH (rx) : ORIGIN = 0x8000000, LENGTH = 1024K } SECTIONS { .text : { *(.text) } >FLASH .data : { *(.data) } >RAM AT>FLASH .gnu.sgstubs : ALIGN(32) { . = ALIGN(32); __veneer_base = .; *(.gnu.sgstubs*) . = ALIGN(32); } >FLASH .bss (NOLOAD) : ALIGN(4) { *(.bss) } >RAM load = LOADADDR(.bss); }'
+        image, reference = self.image(source, script, flags=['--nmagic', '-z', 'max-page-size=0x1000'])
+        self.equal_values(image, reference, ['load', '__veneer_base'])
+
     def test_f1427_retained_empty_load_region(self):
         source = '.globl _start\n.text\n_start:.byte 1\n.data\n.byte 2,4\n'
         for mode in ['bald', 'ld.lld']:

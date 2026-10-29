@@ -280,7 +280,7 @@ pub fn prepare<'link>(
         script_fills,
         has_eh_frame: _,
         hosted,
-        script_merge: _,
+        script_merge,
         metadata,
         stack_exec,
         link_warnings,
@@ -453,8 +453,14 @@ pub fn prepare<'link>(
         .checked_add(fixed_extra_phdrs)
         .context("program-header count overflows")?;
     validate_elf_program_header_count(extra_phdrs)?;
-    let mut script_objsyms =
-        bald_script_object_values::object_symbols(opts.script, resolution, files, &placements);
+    let mut script_objsyms = bald_script_object_values::object_symbols(
+        opts.script,
+        resolution,
+        files,
+        &placements,
+        &merge,
+        &script_merge,
+    );
     if let Some(dynamic) = &dyn_info {
         let section = |name: &[u8]| by_name.get(name).copied();
         bald_layout_script_imports::add(

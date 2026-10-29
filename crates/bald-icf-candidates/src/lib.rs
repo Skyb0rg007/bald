@@ -833,9 +833,8 @@ pub fn build_candidate(
     let fde_index = context.fde_indexes[file.index()].as_ref()?;
     let fdes = fde_index.span(input);
     let mut seed = h(0xB0_1D, 0);
-    // Executable, read-only and RELRO candidates land in different output
-    // sections and must never share a class.
-    seed = h(seed, section_header.sh_flags & (SHF_EXECINSTR | SHF_WRITE));
+    // LLD keeps distinct input flags, including GNU_RETAIN, in separate classes.
+    seed = h(seed, section_header.sh_flags);
     let mut targets = TargetBuilder::with_capacity(
         obj.relocation_count(input.index()),
         relocations.target_context,

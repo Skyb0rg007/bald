@@ -9,15 +9,28 @@ use bald_merge_radix::PreparedOffsetMap;
 use bald_output_apply_types::{Job, RelocationLayout};
 
 #[derive(Clone, Copy)]
+pub struct GlobalSections<'a> {
+    pub globals: &'a [bald_resolve_types::Global<'a>],
+    pub files: &'a [&'a mut [bald_input_types::GlobalId]],
+}
+
+#[derive(Clone, Copy)]
 pub struct MergeLayout<'a, 'link> {
     pub tombstone: Option<u64>,
+    pub resolution: Option<GlobalSections<'a>>,
+    pub files: &'a [bald_input_types::FileRef<'link>],
     pub placements: &'a [&'link mut [Placement]],
     pub merge: &'a [FragMap<'link>],
     pub outsecs: &'a [OutputSection],
 }
 
 impl<'a, 'link> MergeLayout<'a, 'link> {
-    pub fn new(layout: &RelocationLayout<'a, 'link>, job: &Job, obj: &ObjectFile<'link>) -> Self {
+    pub fn new(
+        layout: &RelocationLayout<'a, 'link>,
+        job: &Job,
+        obj: &ObjectFile<'link>,
+        resolution: &'a bald_resolve_types::Resolution<'_>,
+    ) -> Self {
         let section = job.section.section().index();
         let tombstone = if obj.sections[section].sh_flags & bald_elf_types::SHF_ALLOC == 0 {
             bald_output_apply_routing::discarded::tombstone(
@@ -30,6 +43,11 @@ impl<'a, 'link> MergeLayout<'a, 'link> {
             None
         };
         Self {
+            resolution: Some(GlobalSections {
+                globals: &resolution.globals,
+                files: &resolution.file_globals,
+            }),
+            files: layout.files,
             tombstone,
             placements: layout.placements,
             merge: layout.merge,
@@ -294,6 +312,11 @@ impl<'a, 'link, const PREPARED: bool> MergeState<'a, 'link, PREPARED> {
                 self.last_sym_value,
             )
         } else {
+            if sym_idx >= obj.first_global
+                && let Some(resolution) = layout.resolution
+            {
+                return global_section_value(layout, resolution, job, obj, sym_idx, addend);
+            }
             let shndx = SectionId::from_u32(obj.sym_shndx(sym_idx));
             let cached = if self.last_shndx.is(shndx) {
                 debug_assert!(!self.last_map.is_null());
@@ -343,4 +366,37 @@ impl<'a, 'link, const PREPARED: bool> MergeState<'a, 'link, PREPARED> {
         };
         Ok(base + mapped)
     }
+}
+
+/// Resolve global section identity through the selected definition before S+A mapping.
+#[cold]
+fn global_section_value(
+    layout: &MergeLayout<'_, '_>,
+    resolution: GlobalSections<'_>,
+    job: &Job,
+    obj: &ObjectFile<'_>,
+    sym: usize,
+    addend: i64,
+) -> Result<u64> {
+    let global = resolution.files[job.section.file().index()][sym - obj.first_global];
+    let bald_resolve_types::Definition::Section(reference) = resolution.globals[global.index()].def
+    else {
+        anyhow::bail!("merge section symbol has no selected definition");
+    };
+    let target = layout.files[reference.file.index()];
+    let section = target
+        .sym_real_section(reference.sym.index())
+        .ok_or_else(|| anyhow::anyhow!("merge section symbol has no input section"))?;
+    let placement = &layout.placements[reference.file.index()][section.index()];
+    let map = &layout.merge[placement.merge_map().index()];
+    let offset = target.symbols[reference.sym.index()]
+        .st_value
+        .wrapping_add(addend as u64);
+    if let Some(tombstone) = layout.tombstone
+        && layout.outsecs[map.outsec].flags & bald_elf_types::SHF_ALLOC != 0
+        && map.is_discarded(offset)
+    {
+        return Ok(tombstone);
+    }
+    map.map_addr(layout.outsecs, offset)
 }

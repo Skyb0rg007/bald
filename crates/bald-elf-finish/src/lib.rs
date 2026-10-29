@@ -524,6 +524,8 @@ pub fn finish_link_expanded<'link>(
                 &resolution,
                 &files,
                 &bin.placements,
+                &bin.merge,
+                &bin.script_merge,
             );
             bald_layout_script_state::add_common_symbols(
                 Some(sc),

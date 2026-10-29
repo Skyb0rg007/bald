@@ -106,7 +106,10 @@ pub fn build(
         precompiled,
         machine,
         opts.timestamp,
-        lld_mingw || opts.lld_mingw,
+        (
+            lld_mingw || opts.lld_mingw,
+            !lld_mingw && !opts.lld_mingw && !opts.lld_link,
+        ),
         &mut duplicates,
     );
     // lld-link's diagnostic; `/FORCE:MULTIPLERES` keeps the first and warns.
@@ -380,5 +383,6 @@ fn manifest_object(manifest: &[u8], id: u16, machine: u16, timestamp: u32) -> Re
     coff::put32(&mut resource, 72, payload as u32);
     coff::put32(&mut resource, 76, u32::try_from(manifest.len())?);
     resource.extend_from_slice(manifest);
-    coff::wrap(&resource, &[72], machine, timestamp).context("manifest COFF size overflow")
+    bald_pe_resource_values::object::wrap(&resource, &[72], machine, timestamp)
+        .context("manifest COFF size overflow")
 }

@@ -86,6 +86,13 @@ pub enum ObjSym {
         input: InputSectionId,
         val: u64,
     },
+    /// Merged input offset, refreshed when its script block moves.
+    Merged {
+        sec: OutputSectionId,
+        off: u64,
+        block: u32,
+        base: u64,
+    },
     /// Defined by a DSO, without an available numeric script value.
     DefinedOnly,
 }
@@ -99,6 +106,7 @@ impl ObjSym {
             ObjSym::Bound(bound) => bound.value(outsecs),
             ObjSym::Sec { sec, off, .. }
             | ObjSym::Common { sec, off, .. }
+            | ObjSym::Merged { sec, off, .. }
             | ObjSym::Output(sec, off) => outsecs[sec].addr.wrapping_add(off),
         })
     }
@@ -168,6 +176,22 @@ pub fn refresh_objsyms(objsyms: &mut FxHashMap<Vec<u8>, ObjSym>, placements: &[&
             && p.out_sec.output_section() == Some(*sec)
         {
             *off = p.offset + *val;
+        }
+    }
+}
+/// Script merge offsets follow the preceding pass's replayed block bases.
+pub fn refresh_merged_symbols(symbols: &mut FxHashMap<Vec<u8>, ObjSym>, bases: &[(u32, u64)]) {
+    if bases.is_empty() {
+        return;
+    }
+    for symbol in symbols.values_mut() {
+        if let ObjSym::Merged {
+            block, base, off, ..
+        } = symbol
+            && let Some((_, next)) = bases.iter().find(|(id, _)| id == block)
+        {
+            *off = off.wrapping_sub(*base).wrapping_add(*next);
+            *base = *next;
         }
     }
 }
@@ -396,13 +420,17 @@ impl BaseEnv for LayoutEnv<'_> {
                     .section(self.outsecs)
                     .map(|sec| SectionRef::Output(sec.index() as u32)),
                 ObjSym::Undefined(_) => Some(SectionRef::Undefined),
-                ObjSym::Sec { sec, .. } | ObjSym::Common { sec, .. } | ObjSym::Output(sec, _) => {
-                    Some(SectionRef::Output(sec.index() as u32))
-                }
+                ObjSym::Sec { sec, .. }
+                | ObjSym::Common { sec, .. }
+                | ObjSym::Merged { sec, .. }
+                | ObjSym::Output(sec, _) => Some(SectionRef::Output(sec.index() as u32)),
             };
             let origin = if matches!(
                 object,
-                ObjSym::Sec { .. } | ObjSym::Common { .. } | ObjSym::Undefined(_)
+                ObjSym::Sec { .. }
+                    | ObjSym::Common { .. }
+                    | ObjSym::Merged { .. }
+                    | ObjSym::Undefined(_)
             ) {
                 SymbolOrigin::Input
             } else {

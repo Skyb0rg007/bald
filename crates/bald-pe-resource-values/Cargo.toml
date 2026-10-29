@@ -1,0 +1,12 @@
+[package]
+name = "bald-pe-resource-values"
+version = "1.0.0"
+include.workspace = true
+license.workspace = true
+license-file.workspace = true
+description.workspace = true
+edition.workspace = true
+[dependencies]
+bald-binary-read = { path = "../bald-binary-read" }
+[lints]
+workspace = true

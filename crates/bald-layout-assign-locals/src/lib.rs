@@ -104,12 +104,64 @@ const SPLIT_LOCALS: usize = 1 << 15;
 pub fn build_file_symbols<'link>(
     context: &FileSymbolContext<'_, 'link, '_>,
 ) -> Vec<FileSymbols<'link>> {
-    if context.prep.arch == bald_elf_types::Arch::X86_64
+    let mut result = if context.prep.arch == bald_elf_types::Arch::X86_64
         && !context.layout.synthetic.got.no_relaxable_addresses
     {
         build_file_symbols_with_wide::<true>(context)
     } else {
         build_file_symbols_with_wide::<false>(context)
+    };
+    if context
+        .prep
+        .merge_section_globals
+        .load(std::sync::atomic::Ordering::Relaxed)
+    {
+        global_merge_sections(context, &mut result);
+    }
+    result
+}
+
+/// Global section symbols keep source identity even when their base fragment dies.
+#[cold]
+fn global_merge_sections<'link>(
+    context: &FileSymbolContext<'_, 'link, '_>,
+    result: &mut [FileSymbols<'link>],
+) {
+    let globals: FxHashSet<_> = context
+        .resolution
+        .globals
+        .iter()
+        .enumerate()
+        .filter_map(|(index, global)| {
+            let bald_resolve_types::Definition::Section(reference) = global.def else {
+                return None;
+            };
+            let object = context.files[reference.file.index()];
+            let symbol = &object.symbols[reference.sym.index()];
+            let section = object.sym_real_section(reference.sym.index())?;
+            (symbol.sym_type() == STT_SECTION
+                && context.layout.sections.placements[reference.file.index()][section.index()]
+                    .out_sec
+                    == MERGE_SEC)
+                .then_some(bald_input_types::GlobalId::from_usize_unchecked(index))
+        })
+        .collect();
+    for (file, symbols) in result.iter_mut().enumerate() {
+        let first = context.files[file].first_global;
+        let mut flags = None;
+        for (offset, global) in context.resolution.file_globals[file].iter().enumerate() {
+            if globals.contains(global) {
+                let bytes = flags.get_or_insert_with(|| symbols.symbol_flags.to_vec());
+                bytes[first + offset] = (bytes[first + offset] & !DISCARDED) | MERGE;
+            }
+        }
+        if let Some(flags) = flags {
+            symbols.symbol_flags = context.storage.with_arena(|arena| {
+                let bytes = arena.slice(flags.len(), 0u8);
+                bytes.copy_from_slice(&flags);
+                &*bytes
+            });
+        }
     }
 }
 

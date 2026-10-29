@@ -12,6 +12,7 @@ use bald_pe_write_types::OutputSectionId;
 
 pub struct ImageLayout {
     pub headers_size: u64,
+    pub explicit_reloc: Option<u64>,
     next_rva: u64,
     pub next_file_offset: u64,
     image_end: u64,
@@ -22,6 +23,7 @@ impl ImageLayout {
     pub fn prefix(&self, next_rva: u64, next_file_offset: u64) -> Self {
         Self {
             headers_size: self.headers_size,
+            explicit_reloc: self.explicit_reloc,
             next_rva,
             next_file_offset,
             image_end: next_rva,
@@ -101,7 +103,23 @@ pub fn place_sections_at(
     if starts.is_empty() {
         return place_sections(prepared, pe_offset, reuse);
     }
-    place_sections_impl::<true>(prepared, pe_offset, reuse, starts, image_base)
+    let mut layout = place_sections_impl::<true>(prepared, pe_offset, reuse, starts, image_base)?;
+    if let Some((_, address)) = starts.iter().rev().find(|(name, _)| name == ".reloc") {
+        let rva = address
+            .checked_sub(image_base)
+            .context("PE section address is below the image base")?;
+        anyhow::ensure!(
+            rva >= checked_align_up(layout.headers_size, prepared.sect_align)?,
+            "PE section overlaps image headers"
+        );
+        anyhow::ensure!(
+            rva % prepared.sect_align.max(4) == 0,
+            "PE section address is not a multiple of its alignment"
+        );
+        checked_pe_size(rva, "relocation RVA")?;
+        layout.explicit_reloc = Some(rva);
+    }
+    Ok(layout)
 }
 
 fn place_sections_impl<const EXPLICIT: bool>(
@@ -218,6 +236,7 @@ fn place_sections_impl<const EXPLICIT: bool>(
     usize::try_from(file_offset).map_err(|e| int_context(e, "PE file size exceeds usize"))?;
     bald_pe_directory_merge::place_virtual(prepared)?;
     Ok(ImageLayout {
+        explicit_reloc: None,
         headers_size,
         next_rva: if EXPLICIT { image_end } else { rva },
         next_file_offset: file_offset,
@@ -256,7 +275,22 @@ pub fn append_base_relocations(
         });
     }
 
-    let rva = checked_align_up(layout.next_rva, prepared.sect_align)?;
+    let rva = match layout.explicit_reloc {
+        Some(rva) => rva,
+        None => checked_align_up(layout.next_rva, prepared.sect_align)?,
+    };
+    let end = rva
+        .checked_add(size)
+        .context("PE relocation image layout overflows u64")?;
+    if layout.explicit_reloc.is_some() {
+        for &index in &prepared.order {
+            let section = &prepared.outsecs[index.index()];
+            anyhow::ensure!(
+                section.rva + section.size <= rva || end <= section.rva,
+                "PE output sections overlap deferred .reloc"
+            );
+        }
+    }
     let file_offset = if prepared.sect_align < 0x1000 {
         rva
     } else {
@@ -297,7 +331,7 @@ pub fn append_base_relocations(
         u16::try_from(prepared.order.len())
             .map_err(|e| int_context(e, "too many PE output sections"))?,
     );
-    file.resize(output_size, 0);
+    file.resize(output_size.max(file.len()), 0);
     let end = output_offset
         .checked_add(bytes.len())
         .context("PE relocation output range overflows usize")?;

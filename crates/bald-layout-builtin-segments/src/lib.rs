@@ -69,8 +69,7 @@ pub struct BuiltinLayout<'a, 'opts> {
     /// INSERT address replay keeps GNU's default-script segment boundaries.
     pub script_addresses: Option<&'opts [Option<u64>]>,
     pub scriptless: bool,
-    /// The image base, lowered when the headers' segment has to move below
-    /// a `-Ttext` (or other `--section-start`) address on its page.
+    /// Image base, lowered when explicit starts move headers below it.
     pub base: &'a mut u64,
     pub page: u64,
     /// GNU default-script BSS end alignment; zero for replacing/INSERT scripts and LLD.
@@ -175,9 +174,7 @@ pub fn layout_reusing(
     } else {
         separate
     };
-    // A section GNU ld's default script does not name, placed by
-    // `--section-start`, leaves the rest of the layout where it was: ld puts
-    // such an orphan's statement ahead of the script.
+    // GNU places explicit orphans ahead of its default script.
     let detached: Vec<bool> = (0..segments.len())
         .map(|seg_idx| {
             !address_first
@@ -193,26 +190,21 @@ pub fn layout_reusing(
                 )
         })
         .collect();
-    // One below the image goes first in the file, and the lowest LOAD
-    // carries the headers, as in GNU ld: loaders find the program headers
-    // from the first LOAD.
+    // The lowest LOAD carries the headers, as in GNU ld.
     let low: Vec<bool> = (0..segments.len())
         .map(|i| detached[i] && placed[i].is_some_and(|addr| addr < *base))
         .collect();
-    // Low named placements carry the headers below them. Earlier sections
-    // resume after the headers; a placed first segment keeps its headers.
+    // The lowest named paged LOAD carries headers below the base.
     let (initial_vaddr, initial_off) = (*vaddr, *off);
-    let named_low = (!headerless && !low.contains(&true))
+    let named_low = (!headerless && magic == Magic::Normal && !low.contains(&true))
         .then(|| named_low_segment(&placed, &detached, *base))
         .flatten()
         .filter(|&(addr, _)| align_up(initial_off, page) + (addr & (page - 1)) <= addr)
         .map(|(_, i)| i);
-    // The run from `first` goes first in the file and carries the headers;
-    // `restore` says whether what precedes it resumes at the base.
+    // `first` carries headers; `restore` resumes earlier sections at the base.
     let mut rotation = named_low.map(|first| (first, true));
     let (initial_base, initial_relro) = (*base, (*relro_start, *relro_end));
-    // Unpaged GNU images leave the headers outside their LOAD segments.
-    // LLD does likewise for static images; dynamic images retain a mapping.
+    // Unpaged headers stay unmapped except for dynamic LLD images.
     let raw_lld = headerless && control.ld_lld;
     let compact = if control.ld_lld {
         raw_lld
@@ -270,19 +262,28 @@ pub fn layout_reusing(
                 // Back from the low sections, the image goes on right after the
                 // headers in memory.
                 *vaddr = initial_vaddr;
-                if !control.ld_lld && separate != SeparateCode::Off && flags & PF_X != 0 {
+                if !control.ld_lld
+                    && magic == Magic::Normal
+                    && separate != SeparateCode::Off
+                    && flags & PF_X != 0
+                {
                     *vaddr = align_up(*vaddr, page);
                 }
                 *off += vaddr.wrapping_sub(*off) & (page - 1);
             } else if std::mem::take(&mut resume) {
                 // Back from the headers' orphan, the image goes on right after
                 // the headers in memory.
-                if !control.ld_lld && separate != SeparateCode::Off && flags & PF_X != 0 {
+                if !control.ld_lld
+                    && magic == Magic::Normal
+                    && separate != SeparateCode::Off
+                    && flags & PF_X != 0
+                {
                     *vaddr = align_up(*vaddr, page);
                 }
                 *off += vaddr.wrapping_sub(*off) & (page - 1);
             } else if visit > 0
-                && !(control.ld_lld && (magic != Magic::Normal || raw_lld)
+                && !(magic != Magic::Normal
+                    || control.ld_lld && raw_lld
                     || script_segment
                     || previous_inserted && prev_flags == flags)
             {
@@ -328,6 +329,7 @@ pub fn layout_reusing(
                 && !detached
                 && !headerless
                 && !headers_taken
+                && magic == Magic::Normal
                 && seg_idx > 0
                 && placed[..seg_idx].iter().all(Option::is_none)
                 && addr >= *base
@@ -365,7 +367,7 @@ pub fn layout_reusing(
                 && seg_idx == 0
                 && placed_addr
                     .is_some_and(|addr| placed.iter().flatten().all(|&other| other >= addr));
-            // Low placements restart layout; -N/-n leave headers unmapped.
+            // Explicit unpaged starts leave headers unmapped and file bytes compact.
             let unpaged = placed_first && !headerless && magic != Magic::Normal;
             let lld_carrier = address_first && visit == 0 && !headers_apart && !headerless;
             if let Some(addr) = placed_addr {
@@ -378,7 +380,7 @@ pub fn layout_reusing(
                     })?
                 } else if let Some(offset) = shared_offset {
                     offset
-                } else if unpaged {
+                } else if magic != Magic::Normal {
                     *off
                 } else if placed_first && !headerless && in_page >= *off {
                     in_page
@@ -441,7 +443,8 @@ pub fn layout_reusing(
                 0
             };
             let mut prev_relro = false;
-            let mut wrote_writable = false;
+            let mut wrote_writable =
+                placed_addr.is_some() && outsecs[order[seg.first]].flags & SHF_WRITE != 0;
             let mut tbss_cursor = None;
             for (position, &sec) in order.iter().enumerate().take(seg.last + 1).skip(seg.first) {
                 if data_start == Some(position) && position > seg.first {

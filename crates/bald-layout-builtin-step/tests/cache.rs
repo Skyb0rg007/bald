@@ -67,7 +67,7 @@ fn snapshot(s: &Step<'_>) -> [u64; 12] {
 }
 fn legacy_key(s: &Step<'_>) -> [u8; 16] {
     let mut k = Key::default();
-    k.bytes(b"elf-address-step-v3");
+    k.bytes(b"elf-address-step-v4");
     k.bytes(format!("{:?}", s.magic).as_bytes());
     for n in [
         s.page,

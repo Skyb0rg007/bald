@@ -23,6 +23,7 @@ pub fn missing_section(name: &[u8]) -> anyhow::Error {
 }
 
 pub struct GlobalPrep {
+    pub merge_section_globals: std::sync::atomic::AtomicBool,
     pub arch: Arch,
     /// Exact owners selected while synthesizing image/file/BSS/code bounds.
     pub crossref_bounds: [Option<OutputSectionId>; 4],
@@ -62,6 +63,20 @@ pub struct GlobalPrep {
 }
 
 impl GlobalPrep {
+    #[inline]
+    pub fn note_merge_section(
+        &self,
+        symbol: &Sym,
+        placement: Option<&bald_layout_placement::Placement>,
+    ) {
+        if symbol.sym_type() == bald_elf_types::STT_SECTION
+            && placement.is_some_and(|p| p.out_sec == bald_layout_placement::MERGE_SEC)
+        {
+            self.merge_section_globals
+                .store(true, std::sync::atomic::Ordering::Relaxed);
+        }
+    }
+
     /// Default empty descriptions retain the preceding emitted section's identity.
     pub fn empty_bound_owner(&self, name: &[u8], value: u64) -> Option<OutputSectionId> {
         let index = match name {
@@ -475,6 +490,7 @@ pub fn prepare_globals(request: GlobalPrepRequest<'_, '_>) -> GlobalPrep {
     };
     let tls_vaddr = tls.map(|t| t.vaddr).unwrap_or(0);
     GlobalPrep {
+        merge_section_globals: std::sync::atomic::AtomicBool::new(false),
         arch,
         crossref_bounds,
         image_end,

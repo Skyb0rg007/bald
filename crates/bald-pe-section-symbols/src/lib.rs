@@ -1,4 +1,5 @@
 //! Section-class undefined symbols name the start of a grouped input section.
+#![forbid(clippy::pub_use)]
 use bald_coff::CoffObject;
 use bald_pe_write_plan::Def;
 use bald_pe_write_prepare::Prepared;
@@ -8,7 +9,7 @@ fn group(name: &[u8]) -> &[u8] {
 }
 
 #[cold]
-pub(super) fn resolve(name: &[u8], objects: &[CoffObject<'_>], p: &Prepared<'_>) -> Option<Def> {
+pub fn resolve(name: &[u8], objects: &[CoffObject<'_>], p: &Prepared<'_>) -> Option<Def> {
     let declared = name;
     let name = group(name);
     // Empty declarations participate at their suffix's sorted position, with

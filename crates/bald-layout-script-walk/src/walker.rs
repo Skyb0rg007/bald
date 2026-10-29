@@ -828,7 +828,7 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
         if tracked && lma_region.is_none() {
             self.loads.last[region_slot(vma_region)] = Some((address, lma));
         }
-        if allocated || script.lld {
+        if allocated || script.lld || output.is_some_and(|o| !o.nonalloc) {
             self.loads.previous = Some((tracking_region, lma_region));
         }
         if self.inputs.empty_backend_orphan(&self.outsecs[section]) {

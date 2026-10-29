@@ -149,6 +149,22 @@ impl<'l, 'c> Shelf<'l, 'c> {
         }
     }
 
+    pub fn previously_named(&self, key: &str, name: &[u8]) -> bool {
+        if let Some(record) = self
+            .state
+            .and_then(|s| s.objects.iter().find(|o| o.key == key))
+        {
+            return record.undefined.iter().any(|old| old == name);
+        }
+        let hash = bald_input_name::name_bytes_hash(name);
+        let confirm = bald_input_name::name_confirm(self.keys, name);
+        self.loaded.index.get(key.as_bytes()).is_some_and(|entry| {
+            entry
+                .meta
+                .iter()
+                .any(|meta| meta.len as usize == name.len() && meta.h == hash && meta.c == confirm)
+        })
+    }
     /// The unchanged input files the cache records, mapped.
     fn maps(&self) -> &[(String, Option<memmap2::Mmap>)] {
         self.maps.get_or_init(|| {

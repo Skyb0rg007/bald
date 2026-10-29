@@ -434,7 +434,7 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
                             .get(index.index())
                             .map(|placement| (index, placement))
                     });
-                // Collected definitions have no symbol-table record.
+                self.prep.note_merge_section(symbol, placed.map(|(_, p)| p));
                 if placed.is_some_and(|(_, placement)| {
                     placement.out_sec == DROPPED
                         || (placement.out_sec.output_section().is_none()

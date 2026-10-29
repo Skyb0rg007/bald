@@ -8,6 +8,8 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-layout-merge-types = { path = "../bald-layout-merge-types" }
+bald-layout-script-types = { path = "../bald-layout-script-types" }
 bald-layout-script-state = { path = "../bald-layout-script-state" }
 bald-layout-placement = { path = "../bald-layout-placement" }
 bald-resolve-types = { path = "../bald-resolve-types" }

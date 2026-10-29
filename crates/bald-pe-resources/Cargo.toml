@@ -8,6 +8,7 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-pe-resource-values = { path = "../bald-pe-resource-values" }
 bald-input-cache-io = { path = "../bald-input-cache-io" }
 bald-binary-read = { path = "../bald-binary-read" }
 tempfile.workspace = true

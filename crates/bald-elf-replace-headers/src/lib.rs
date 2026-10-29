@@ -66,7 +66,20 @@ pub fn section_of<'a>(image: &'a Image<'_>, state: &'a State) -> impl Fn(u64) ->
         }
         (image.elf.sections.iter().enumerate())
             .find(|(_, s)| {
-                s.flags & SHF_ALLOC != 0 && s.addr <= address && address < s.addr + s.size
+                s.flags & SHF_ALLOC != 0
+                    && !(s.kind == bald_elf_types::SHT_NOBITS
+                        && s.flags & bald_elf_types::SHF_TLS != 0)
+                    && s.addr <= address
+                    && address < s.addr + s.size
+            })
+            .or_else(|| {
+                image.elf.sections.iter().enumerate().rev().find(|(_, s)| {
+                    s.flags & SHF_ALLOC != 0
+                        && s.size != 0
+                        && !(s.kind == bald_elf_types::SHT_NOBITS
+                            && s.flags & bald_elf_types::SHF_TLS != 0)
+                        && address == s.addr.saturating_add(s.size)
+                })
             })
             .map_or(bald_elf_types::SHN_ABS.into(), |(i, _)| i as u32)
     }

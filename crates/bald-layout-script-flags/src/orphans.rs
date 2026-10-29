@@ -12,11 +12,17 @@ struct Description {
     class: OnceLock<Option<(bool, bool, u32)>>,
 }
 
+struct Ordinary<'a> {
+    names: FxHashMap<&'a [u8], usize>,
+    descriptions: Vec<(Description, Option<usize>)>,
+}
+
 pub struct Classes<'a, 'link> {
     script: &'a Sections,
     files: &'a [FileRef<'link>],
     discarded: &'a [Option<Vec<bool>>],
     names: FxHashMap<&'a [u8], Vec<Description>>,
+    ordinary: OnceLock<Ordinary<'a>>,
 }
 impl<'a, 'link> Classes<'a, 'link> {
     pub fn new(
@@ -58,6 +64,7 @@ impl<'a, 'link> Classes<'a, 'link> {
             files,
             discarded,
             names,
+            ordinary: Default::default(),
         }
     }
     // BFD compares allocation, load and the ELF type before final emission.
@@ -68,9 +75,6 @@ impl<'a, 'link> Classes<'a, 'link> {
             let Command::Output(output) = &self.script.commands()[description.command] else {
                 unreachable!()
             };
-            if !output.noload && !output.nonalloc {
-                return None;
-            }
             let data = output
                 .body
                 .iter()
@@ -116,12 +120,58 @@ impl<'a, 'link> Classes<'a, 'link> {
             if output.noload {
                 return first_type.map(|_| (allocated, false, 0));
             }
+            if !output.nonalloc {
+                return first_type
+                    .map(|kind| (allocated, loaded, kind))
+                    .or_else(|| data.then_some((true, true, bald_elf_types::SHT_PROGBITS)));
+            }
             if let Some(kind) = first_type {
                 Some((false, loaded, if allocated { 0 } else { kind }))
             } else {
                 data.then_some((false, false, 0))
             }
         })
+    }
+    // Ordinary descriptions need an input-class scan only when an orphan
+    // actually collides. Large fully matched scripts allocate no name cache.
+    fn ordinary_separate(&self, name: &[u8], class: (bool, bool, u32)) -> bool {
+        let cached = self.ordinary.get_or_init(|| {
+            let mut names = FxHashMap::default();
+            let mut descriptions = Vec::new();
+            for (command, item) in self.script.commands().iter().enumerate() {
+                if let Some(output) = item.output()
+                    && !self.script.dropped(command)
+                {
+                    let previous = names.insert(output.name.as_bytes(), descriptions.len());
+                    descriptions.push((
+                        Description {
+                            command,
+                            class: OnceLock::new(),
+                        },
+                        previous,
+                    ));
+                }
+            }
+            Ordinary {
+                names,
+                descriptions,
+            }
+        });
+        let Some(&first) = cached.names.get(name) else {
+            return false;
+        };
+        let mut next = Some(first);
+        while let Some(index) = next {
+            let (description, previous) = &cached.descriptions[index];
+            if self
+                .class(description)
+                .is_none_or(|expected| expected == class)
+            {
+                return false;
+            }
+            next = *previous;
+        }
+        true
     }
     pub fn section(
         &self,
@@ -137,12 +187,15 @@ impl<'a, 'link> Classes<'a, 'link> {
             kind,
         );
         let separate = !lld
-            && self.names.get(name).is_some_and(|descriptions| {
-                descriptions.iter().all(|description| {
-                    self.class(description)
-                        .is_some_and(|expected| expected != class)
-                })
-            });
+            && self.names.get(name).map_or_else(
+                || self.ordinary_separate(name, class),
+                |descriptions| {
+                    descriptions.iter().all(|description| {
+                        self.class(description)
+                            .is_some_and(|expected| expected != class)
+                    })
+                },
+            );
         if !separate {
             return outputs.get_sec_for(name, flags, kind, lld);
         }

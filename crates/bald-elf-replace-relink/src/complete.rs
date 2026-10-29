@@ -301,6 +301,31 @@ fn transitions<'s>(
             }
         }
     }
+    let possibly_lost: FxHashSet<Vec<u8>> = image
+        .import_names()
+        .into_iter()
+        .filter(|name| {
+            !undefined.contains(*name)
+                && changed
+                    .iter()
+                    .any(|c| c.old.present.is_none() && shelf.previously_named(&c.key, name))
+        })
+        .map(<[u8]>::to_vec)
+        .collect();
+    if !possibly_lost.is_empty() {
+        let tables = tables.get_or_init(|| shelf.tables());
+        let skip = changed
+            .iter()
+            .map(|c| c.object.elf.data.as_ptr() as usize)
+            .collect();
+        let (seen, _) = shelf.scan(tables, &possibly_lost, &skip);
+        if seen.incomplete.is_some() {
+            return Err("cannot prove existing import references".into());
+        }
+        if let Some(name) = possibly_lost.iter().find(|name| !seen.used.contains(*name)) {
+            return Err(format!("{} loses its last import reference", lossy(name)));
+        }
+    }
     let known = if new.is_empty() {
         FxHashMap::default()
     } else {

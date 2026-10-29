@@ -9116,6 +9116,7 @@ dependencies = [
  "bald-output-apply-routing",
  "bald-output-apply-types",
  "bald-output-section-bits",
+ "bald-resolve-types",
 ]
 
 [[package]]
@@ -11378,6 +11379,7 @@ dependencies = [
  "bald-layout-sequence",
  "bald-pe-directory-merge",
  "bald-pe-names",
+ "bald-pe-section-symbols",
  "bald-pe-symbol-events",
  "bald-pe-write-plan",
  "bald-pe-write-prepare",
@@ -12651,6 +12653,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-pe-resource-values"
+version = "1.0.0"
+dependencies = [
+ "bald-binary-read",
+]
+
+[[package]]
 name = "bald-pe-resources"
 version = "1.0.0"
 dependencies = [
@@ -12662,6 +12671,7 @@ dependencies = [
  "bald-error",
  "bald-input-cache-io",
  "bald-input-cache-state",
+ "bald-pe-resource-values",
  "tempfile",
  "twox-hash",
 ]
@@ -12784,6 +12794,15 @@ dependencies = [
  "bald-relink-reuse",
  "rustc-hash",
  "serde_json",
+]
+
+[[package]]
+name = "bald-pe-section-symbols"
+version = "1.0.0"
+dependencies = [
+ "bald-coff",
+ "bald-pe-write-plan",
+ "bald-pe-write-prepare",
 ]
 
 [[package]]
@@ -14607,8 +14626,10 @@ version = "1.0.0"
 dependencies = [
  "bald-elf-types",
  "bald-input-types",
+ "bald-layout-merge-types",
  "bald-layout-placement",
  "bald-layout-script-state",
+ "bald-layout-script-types",
  "bald-resolve-types",
  "bald-script-sections",
  "rustc-hash",

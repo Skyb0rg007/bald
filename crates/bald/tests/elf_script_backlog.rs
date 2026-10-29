@@ -836,24 +836,28 @@ fn absolute_script_expressions_take_no_relative_relocation_in_pie() {
          sd = _start * 2; se = 0 - _start; sf = dv + 8;",
     )
     .unwrap();
-    let image = t.path("pie");
-    let result = Command::new(bald_executable())
-        .env("BALD_CACHE", "off")
-        .args(["--no-fork", "-pie"])
-        .arg(&object)
-        .arg(&script)
-        .arg("-o")
-        .arg(&image)
-        .output()
-        .unwrap();
-    assert_linked(&result);
-    // As in lld: only `dv + 8`, an address in the image, is relocated.
-    let relocations = readelf_stdout(&["-rW"], &image);
-    let relative = relocations
-        .lines()
-        .filter(|line| line.contains("R_X86_64_RELATIVE"))
-        .count();
-    assert_eq!(relative, 1, "{relocations}");
+    // GNU treats these positional assignments as absolute; LLD preserves the
+    // image-relative provenance of `dv + 8`.
+    for (flavor, expected) in [(Vec::new(), 0), (vec!["-flavor", "gnu"], 1)] {
+        let image = t.path("pie");
+        let result = Command::new(bald_executable())
+            .env("BALD_CACHE", "off")
+            .args(flavor)
+            .args(["--no-fork", "-pie"])
+            .arg(&object)
+            .arg(&script)
+            .arg("-o")
+            .arg(&image)
+            .output()
+            .unwrap();
+        assert_linked(&result);
+        let relocations = readelf_stdout(&["-rW"], &image);
+        let relative = relocations
+            .lines()
+            .filter(|line| line.contains("R_X86_64_RELATIVE"))
+            .count();
+        assert_eq!(relative, expected, "{relocations}");
+    }
 }
 
 #[test]

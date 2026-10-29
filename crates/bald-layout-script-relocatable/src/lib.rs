@@ -146,8 +146,14 @@ pub fn assign_reusing(
         .iter()
         .map(|d| (d.assignment, d.offset))
         .collect();
-    let mut object_symbols =
-        bald_script_object_values::object_symbols(Some(sc), resolution, files, &bin.placements);
+    let mut object_symbols = bald_script_object_values::object_symbols(
+        Some(sc),
+        resolution,
+        files,
+        &bin.placements,
+        &bin.merge,
+        &bin.script_merge,
+    );
     bald_layout_script_state::add_common_symbols(
         Some(sc),
         resolution,

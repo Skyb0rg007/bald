@@ -1,7 +1,7 @@
-use crate::section_symbols;
 use anyhow::{Result, bail, ensure};
 use bald_coff::CoffObject;
 use bald_pe_names::names::NameMap;
+use bald_pe_section_symbols as section_symbols;
 use bald_pe_symbol_events::Definition;
 use bald_pe_write_plan::{Def, NO_RVA};
 use bald_pe_write_prepare::Prepared;

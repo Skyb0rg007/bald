@@ -45,7 +45,14 @@ pub fn rewrite(
         let mut kept = *symbol;
         // A thread-local symbol's value is an offset in the template.
         if kept.in_section() && kept.kind() != STT_TLS {
-            kept.shndx = section_of(kept.value);
+            let owner = image.elf.sections.get(kept.shndx as usize);
+            let same = owner.is_some_and(|s| {
+                s.addr <= kept.value && kept.value <= s.addr.saturating_add(s.size)
+            }) && image.elf.section_name(kept.shndx as usize)
+                != Some(b".eh_frame".as_slice());
+            if !same {
+                kept.shndx = section_of(kept.value);
+            }
         }
         if i < first_global {
             locals.push(kept);

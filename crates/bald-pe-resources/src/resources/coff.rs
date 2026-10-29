@@ -3,11 +3,12 @@
 //! Wire layouts:
 //! https://learn.microsoft.com/en-us/windows/win32/menurc/resourceheader
 //! https://learn.microsoft.com/en-us/windows/win32/debug/pe-format#the-rsrc-section
+use std::borrow::Cow;
 use std::collections::BTreeMap;
 
 use bald_binary_read::{read_u16_le as u16_at, read_u32_le as u32_at};
 
-type Languages<'a> = BTreeMap<u16, (&'a [u8], u32)>;
+type Languages<'a> = BTreeMap<u16, (Cow<'a, [u8]>, u32)>;
 // Strings precede integer IDs in PE resource directories.
 #[derive(Clone, Eq, PartialEq, Ord, PartialOrd)]
 pub(super) enum Name {
@@ -178,7 +179,7 @@ pub(super) fn object<'a>(
     precompiled: Vec<(String, Vec<Resource<'a>>)>,
     machine: u16,
     timestamp: u32,
-    mingw: bool,
+    (mingw, gnu): (bool, bool),
     duplicates: &mut Vec<String>,
 ) -> Option<Vec<u8>> {
     let mut sources = precompiled;
@@ -198,21 +199,32 @@ pub(super) fn object<'a>(
                 describe(&resource.name, false),
                 resource.language
             );
+            let string_table = gnu && resource.typ == Name::Id(6);
             let languages = types
                 .entry(resource.typ)
                 .or_default()
                 .entry(resource.name)
                 .or_default();
-            if let std::collections::btree_map::Entry::Vacant(slot) =
-                languages.entry(resource.language)
-            {
-                slot.insert((resource.data, resource.codepage));
-                owners.insert(key, source.clone());
-            } else {
-                duplicates.push(format!(
-                    "duplicate resource: {key}, in {} and in {source}",
-                    owners[&key],
-                ));
+            match languages.entry(resource.language) {
+                std::collections::btree_map::Entry::Vacant(slot) => {
+                    slot.insert((Cow::Borrowed(resource.data), resource.codepage));
+                    owners.insert(key, source.clone());
+                }
+                std::collections::btree_map::Entry::Occupied(mut slot) => {
+                    if string_table
+                        && let Some(merged) = bald_pe_resource_values::strings::merge_strings(
+                            &slot.get().0,
+                            resource.data,
+                        )
+                    {
+                        slot.get_mut().0 = Cow::Owned(merged);
+                    } else {
+                        duplicates.push(format!(
+                            "duplicate resource: {key}, in {} and in {source}",
+                            owners[&key],
+                        ));
+                    }
+                }
             }
         }
     }
@@ -262,8 +274,8 @@ pub(super) fn object<'a>(
                 name,
                 name_dir,
             )?;
-            for (li, (&language, &(data, codepage))) in languages.iter().enumerate() {
-                leaves.push((name_dir + 16 + li * 8, language, data, codepage));
+            for (li, (&language, (data, codepage))) in languages.iter().enumerate() {
+                leaves.push((name_dir + 16 + li * 8, language, data.as_ref(), *codepage));
             }
         }
     }
@@ -297,59 +309,7 @@ pub(super) fn object<'a>(
     }
     resource.resize(resource.len().checked_next_multiple_of(8)?, 0);
     let relocations: Vec<_> = data_entries.iter().map(|&(at, _)| at).collect();
-    wrap(&resource, &relocations, machine, timestamp)
-}
-
-/// Wraps a `.rsrc` payload in a one-section COFF object with ADDR32NB
-/// relocations at `relocations` against the section symbol `$R000000`.
-/// i386's also has cvtres's `@feat.00` of 0x11, SafeSEH-compatible.
-pub(super) fn wrap(
-    resource: &[u8],
-    relocations: &[usize],
-    machine: u16,
-    timestamp: u32,
-) -> Option<Vec<u8>> {
-    let i386 = machine == 0x14c;
-    let reloc_table = 60usize.checked_add(resource.len())?;
-    let symbols = reloc_table.checked_add(relocations.len() * 10)?;
-    let strings = symbols + if i386 { 36 } else { 18 };
-    let mut out = vec![0; strings.checked_add(4)?];
-    put16(&mut out, 0, machine);
-    put16(&mut out, 2, 1);
-    put32(&mut out, 4, timestamp);
-    put32(&mut out, 8, u32::try_from(symbols).ok()?);
-    put32(&mut out, 12, if i386 { 2 } else { 1 });
-    out[20..25].copy_from_slice(b".rsrc");
-    put32(&mut out, 36, u32::try_from(resource.len()).ok()?);
-    put32(&mut out, 40, 60);
-    put32(&mut out, 44, u32::try_from(reloc_table).ok()?);
-    put16(&mut out, 52, u16::try_from(relocations.len()).ok()?);
-    put32(&mut out, 56, 0x4040_0040); // read-only initialized data, eight-byte alignment
-    out[60..reloc_table].copy_from_slice(resource);
-    for (i, &at) in relocations.iter().enumerate() {
-        put32(&mut out, reloc_table + i * 10, u32::try_from(at).ok()?);
-        put16(
-            &mut out,
-            reloc_table + i * 10 + 8,
-            // ADDR32NB: ARM64's 2, AMD64's 3, i386's 7 (DIR32NB).
-            match machine {
-                0xaa64 => 2,
-                0x14c => 7,
-                _ => 3,
-            },
-        );
-    }
-    out[symbols..symbols + 8].copy_from_slice(b"$R000000");
-    put16(&mut out, symbols + 12, 1);
-    out[symbols + 16] = 3;
-    if i386 {
-        out[symbols + 18..symbols + 26].copy_from_slice(b"@feat.00");
-        put32(&mut out, symbols + 26, 0x11);
-        put16(&mut out, symbols + 30, 0xffff); // absolute
-        out[symbols + 34] = 3;
-    }
-    put32(&mut out, strings, 4);
-    Some(out)
+    bald_pe_resource_values::object::wrap(&resource, &relocations, machine, timestamp)
 }
 
 #[cfg(test)]
@@ -395,7 +355,7 @@ mod tests {
             Vec::new(),
             machine,
             timestamp,
-            false,
+            (false, false),
             &mut duplicates,
         );
         object.filter(|_| duplicates.is_empty())
@@ -424,7 +384,16 @@ mod tests {
             ("t.res".to_owned(), inputs()),
             ("u.res".to_owned(), inputs()),
         ];
-        super::object(&[], &[], sources, 0x8664, 0, false, &mut duplicates).unwrap();
+        super::object(
+            &[],
+            &[],
+            sources,
+            0x8664,
+            0,
+            (false, false),
+            &mut duplicates,
+        )
+        .unwrap();
         assert_eq!(
             duplicates,
             [

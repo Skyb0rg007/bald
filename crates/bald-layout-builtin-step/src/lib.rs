@@ -44,7 +44,7 @@ pub fn place(s: Step<'_>, session: Option<&Session>) -> Option<()> {
     let key = session.map(|_| {
         // Two byte fields and seventeen words have a fixed 184-byte encoding.
         let mut k = Key::with_capacity(184);
-        k.bytes(b"elf-address-step-v3");
+        k.bytes(b"elf-address-step-v4");
         k.bytes(match s.magic {
             Magic::Normal => b"Normal",
             Magic::NMagic => b"NMagic",
@@ -89,9 +89,14 @@ pub fn place(s: Step<'_>, session: Option<&Session>) -> Option<()> {
     }
     if s.magic == Magic::NMagic && !*s.wrote_writable && s.section.flags & SHF_WRITE != 0 {
         *s.wrote_writable = true;
-        let aligned = align_up(*s.address, s.page)?;
-        *s.offset = s.offset.checked_add(aligned - *s.address)?;
-        *s.address = aligned;
+        // GNU's unpaged data transition keeps dot's within-page offset.
+        let gap = if s.address.is_multiple_of(s.page) {
+            0
+        } else {
+            s.page
+        };
+        *s.offset = s.offset.checked_add(gap)?;
+        *s.address = s.address.checked_add(gap)?;
     }
     if s.section.flags & SHF_TLS != 0 && s.section.is_nobits() {
         s.section.addr = align_up(s.tbss_cursor.unwrap_or(*s.address), s.section.align)?;
