@@ -2,6 +2,7 @@
 """Regressions for correctness round 7, F1354--F1363."""
 from pathlib import Path
 import sys
+import subprocess
 import unittest
 from correctness_completion_support import Audit
 from correctness_elf_support import Elf
@@ -168,6 +169,37 @@ class Round7(Audit):
                 symbols = elf.symbols()
                 self.assertEqual(symbols['__stop_mystr'][0] - symbols['__start_mystr'][0], 4 if flavor == 'ld.lld' else 22)
                 self.assertEqual(symbols['__stop_mycst'][0] - symbols['__start_mycst'][0], 8 if flavor == 'ld.lld' else 12)
+
+    def test_f1363_mapped_executable_keeps_old_pages(self):
+        child = ('import hashlib,mmap,sys; '
+                 'f=open(sys.argv[1],"rb"); m=mmap.mmap(f.fileno(),0,access=mmap.ACCESS_READ); f.close(); '
+                 'print(hashlib.sha256(m).hexdigest(),flush=True); '
+                 'sys.stdin.readline(); print(hashlib.sha256(m).hexdigest(),flush=True)')
+        for warm in [False, True]:
+            obj = self.obj('mapped', '.globl _start\n_start: ret\n.section .rodata\n.asciz "old"\n')
+            for _ in range(2):
+                result, image = self.link('bald', [obj], warm=warm)
+                self.assertEqual(result.returncode, 0, result.stderr)
+            inode = image.stat().st_ino
+            process = subprocess.Popen([sys.executable, '-c', child, str(image)],
+                                       stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+            try:
+                original = process.stdout.readline()
+                self.assertTrue(original.strip())
+                obj = self.obj('mapped', '.globl _start\n_start: nop; ret\n.section .rodata\n.asciz "new"\n')
+                result, image = self.link('bald', [obj], warm=warm)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertNotEqual(inode, image.stat().st_ino)
+                process.stdin.write('check\n')
+                process.stdin.flush()
+                self.assertEqual(process.stdout.readline(), original)
+                self.assertEqual(process.wait(timeout=10), 0)
+            finally:
+                if process.poll() is None:
+                    process.kill()
+                    process.wait()
+                process.stdin.close()
+                process.stdout.close()
 
 
 if __name__ == '__main__':

@@ -121,11 +121,10 @@ impl Staging {
     }
 
     /// Overwrite an existing output in place only while no other process has
-    /// it open or mapped (shared libraries); call before the output is
+    /// it open or mapped; call before the output is
     /// opened. Overwriting keeps its page-cache storage, but every process
-    /// with the old file mapped sees the new bytes: a running executable is
-    /// protected (writing to it fails with ETXTBSY), a loaded shared library
-    /// is not.
+    /// with the old file mapped sees the new bytes. ETXTBSY protects only
+    /// execve images; loaders and emulators map executables without it.
     pub fn reuse_in_place_only_when_unused(&self) {
         self.0.only_when_unused.store(true, Ordering::Relaxed);
     }
