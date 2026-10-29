@@ -189,6 +189,42 @@ class Layout(Audit):
                     self.assertEqual(self.lmas(image)['.ccc'][1], 0x500000 + (1 << power))
                 self.replay('bald', [obj], ['-T', script])
 
+        # Zero-sized input statements preserve explicit AT/AT> history even
+        # when an aligned empty GOT computes a different, unused load address.
+        for bits in [32, 64]:
+            code = self.entry(bits)
+            data = self.obj('empty-input' + str(bits), '.data\n.section .d2,"aw"\n.quad 1\n', target='x86_64-linux-gnu' if bits == 64 else 'i386-linux-gnu')
+            for at, load in [('AT(_etext)', ''), ('', 'AT>FLASH')]:
+                script = self.script('MEMORY { FLASH (rx) : ORIGIN = 0x400000, LENGTH = 1M RAM (rwx) : ORIGIN = 0x600000, LENGTH = 1M } '
+                    'SECTIONS { .text : { *(.text) _etext = .; } >FLASH .data : ' + at +
+                    ' { *(.data) } >RAM ' + load + ' .data2 : { *(.d2) } >RAM }')
+                expected = None
+                for reference in self.arms():
+                    image = self.good('bald', [code, data], ['-T', script], reference)
+                    actual = self.lmas(image)['.data2']
+                    self.assertEqual(actual[1], Elf(image).symbols()['_etext'][0])
+                    if reference:
+                        expected = actual
+                    else:
+                        self.assertEqual(actual, expected)
+                    self.assertEqual(self.tool([image]).returncode, 7)
+                self.replay('bald', [code, data], ['-T', script])
+            script = self.script('SECTIONS { .text 0x401000 : { *(.text) } .data 0x403000 : { *(.d2) } '
+                '.empty : AT(0x700000) ALIGN(4096) { empty_start = .; } query = LOADADDR(.empty); }')
+            for reference in self.arms():
+                image = self.good('bald', [code, data], ['-T', script], reference)
+                self.assertEqual(Elf(image).symbols()['query'][0], 0x700000)
+                self.assertEqual(Elf(image).symbols()['empty_start'][0], 0x404000)
+                self.assertEqual(self.tool([image]).returncode, 7)
+            self.replay('bald', [code, data], ['-T', script])
+            script = self.script('SECTIONS { . = 0x401000; .text : { *(.text) } .data : { *(.d2) } }')
+            for reference in self.arms():
+                result, image = self.link('bald', [code, data], ['-T', script], reference=reference)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertNotIn('dot moved backwards', result.stderr.decode())
+                self.assertEqual(self.tool([image]).returncode, 7)
+            self.replay('bald', [code, data], ['-T', script])
+
     def test_f1270_lld_inherits_exact_lma_delta_without_realignment(self):
         for bits in [32, 64]:
             code = self.entry(bits)

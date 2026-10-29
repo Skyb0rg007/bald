@@ -73,13 +73,14 @@ pub fn absent_overlay_member(
     overlay.end
 }
 
-/// An absent output still diagnoses its VMA header. Its AT clause has no
-/// effect unless it starts an OVERLAY, whose following members use that LMA.
+/// An absent output diagnoses its header. An assignment-owned empty output
+/// retains its AT query value; an OVERLAY also establishes following LMAs.
 pub fn absent_header(
     output: &bald_script_sections::OutputSection,
     start: u64,
     dot: u64,
     lld: bool,
+    at_required: bool,
     mut eval: impl FnMut(&bald_script_expr::Expr, u64, bool) -> anyhow::Result<u64>,
 ) -> anyhow::Result<(u64, u64, Option<u64>)> {
     let address = output
@@ -120,7 +121,7 @@ pub fn absent_header(
             eval(&bald_script_expr::Expr::Sym(name.into()), address, false)?;
         }
     }
-    let at = if output.overlay.is_some() {
+    let at = if output.overlay.is_some() || !lld && at_required {
         output
             .at
             .as_ref()
@@ -311,7 +312,10 @@ pub fn finish_empty_load(
         *dot = section.addr;
         return true;
     }
-    if backend {
+    if backend
+        && loads.last[bald_layout_script_types::region_slot(regions.0)]
+            .is_none_or(|(previous, _)| section.addr > previous)
+    {
         note_load(
             loads,
             regions,
@@ -359,8 +363,11 @@ pub fn warn_inherited_backwards(
         && !output
             .and_then(|output| output.overlay)
             .is_some_and(|group| overlay.group == Some(group))
-        && last.is_some_and(|(previous, _)| {
-            section.addr < previous && section.size != 0 && section.addr + section.size <= previous
+        && last.is_some_and(|(previous, physical)| {
+            previous != physical
+                && section.addr < previous
+                && section.size != 0
+                && section.addr + section.size <= previous
         })
     {
         script.lazy_warnings.push_once(format!(

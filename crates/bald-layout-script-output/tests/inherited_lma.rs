@@ -94,6 +94,12 @@ fn backwards_warning_is_deduplicated_and_requires_inherited_non_overlay_placemen
         &script,
         (&section, None),
         &Overlay::default(),
+        (None, None, Some((0x20008, 0x20008))),
+    );
+    warn_inherited_backwards(
+        &script,
+        (&section, None),
+        &Overlay::default(),
         (Some(0x30000), None, Some((0x20008, 0x1108))),
     );
     warn_inherited_backwards(

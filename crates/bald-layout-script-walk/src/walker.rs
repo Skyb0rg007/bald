@@ -305,11 +305,13 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
                 } else {
                     self.dot
                 };
+                let has_assignments = assigns.clone().next().is_some();
                 let (body_dot, align, at) = pass::absent_header(
                     output,
                     start,
                     self.dot,
                     inputs.lld,
+                    has_assignments,
                     |expression, dot, address| {
                         if address {
                             self.eval_address(expression, dot)
@@ -347,7 +349,6 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
                         Some(region_index(inputs.layout.sections, &self.regions, name)?),
                     ));
                 }
-                let has_assignments = assigns.clone().next().is_some();
                 let section = SectionRef::Name(output.name.clone());
                 let owner = self
                     .default_cursor
