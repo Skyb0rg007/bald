@@ -3,14 +3,17 @@
 mod history;
 mod tls;
 use bald_dynamic::SharedObject;
-use bald_elf_types::{STT_GNU_IFUNC, STT_NOTYPE, STT_OBJECT};
+use bald_elf_types::{STT_FUNC, STT_GNU_IFUNC, STT_NOTYPE, STT_OBJECT};
 use bald_input_types::{FileRef, GlobalId};
 use bald_resolve_types::{Definition, RANK_UNDEF, Resolution};
 use rayon::prelude::*;
 use rustc_hash::FxHashMap;
 fn incompatible(regular: u8, shared: u8) -> bool {
-    (regular == STT_GNU_IFUNC) != (shared == STT_GNU_IFUNC)
-        || (regular != STT_NOTYPE && shared != STT_NOTYPE && regular != shared)
+    regular != STT_NOTYPE
+        && shared != STT_NOTYPE
+        && regular != shared
+        && !(matches!(regular, STT_FUNC | STT_GNU_IFUNC)
+            && matches!(shared, STT_FUNC | STT_GNU_IFUNC))
 }
 pub fn prepare(
     resolution: &mut Resolution<'_>,
@@ -44,6 +47,7 @@ pub fn prepare(
         .collect();
     let mut common_owners: Option<FxHashMap<GlobalId, usize>> = None;
     let mut history = history::NativeTypes::default();
+    let mut common_references = None;
     let native = history::Inputs {
         files,
         discarded,
@@ -128,7 +132,34 @@ pub fn prepare(
                     .before(resolution, &native, id, at)
                     .or((before < at).then_some(kind))
             };
-            if prior.is_some_and(|kind| incompatible(kind, symbol.sym_type)) {
+            let late_common = before > at
+                && matches!(global.def, Definition::Common { .. })
+                && matches!(symbol.sym_type, STT_FUNC | STT_GNU_IFUNC)
+                && global.strong_reference().is_none()
+                && !common_references
+                    .get_or_insert_with(|| {
+                        let mut refs = rustc_hash::FxHashSet::default();
+                        for (index, file) in files.iter().enumerate() {
+                            for (symbol, &id) in file.symbols[file.first_global..]
+                                .iter()
+                                .zip(resolution.file_globals[index].iter())
+                            {
+                                if symbol.is_undef() {
+                                    refs.insert(id);
+                                }
+                            }
+                        }
+                        refs
+                    })
+                    .contains(&id);
+            let earlier_version_conflict = before > at
+                && symbol.version.is_some()
+                && (incompatible(kind, symbol.sym_type)
+                    || ((kind == STT_GNU_IFUNC) != (symbol.sym_type == STT_GNU_IFUNC)));
+            if late_common
+                || earlier_version_conflict
+                || prior.is_some_and(|kind| incompatible(kind, symbol.sym_type))
+            {
                 *slot = None;
             }
         }

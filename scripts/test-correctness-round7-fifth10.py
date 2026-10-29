@@ -47,17 +47,20 @@ class Round7(Audit):
 
     def test_f1377_ppc32_got_uses_signed_window(self):
         count = 12000
-        obj = self.obj('got', '.globl _start\n_start:\n' + ''.join(f'lwz 3,v{i}@got(30)\n' for i in range(count)) + 'blr\n.data\n' + ''.join(f'.globl v{i}\nv{i}: .long {i}\n' for i in range(count)), 'powerpc-linux-gnu')
+        obj = self.obj('got', '.globl _start\n_start:\n' + ''.join(f'lwz 3,v{i}@got(30)\n' for i in range(count)) + 'blr\n.data\n.long _GLOBAL_OFFSET_TABLE_\n' + ''.join(f'.globl v{i}\nv{i}: .long {i}\n' for i in range(count)), 'powerpc-linux-gnu')
         for flags in [[], ['-pie'], ['-shared']]:
             image = self.linked('bald', [obj], flags)
             got = image.sections['.got']; base = image.symbols()['_GLOBAL_OFFSET_TABLE_'][0]
             self.assertEqual(base - got[3], 0x8000)
             words = struct.unpack('>' + 'I' * count, image.section_bytes(image.sections['.text'])[:count * 4])
             targets = set()
-            for word in words:
+            symbols = image.symbols()
+            for index, word in enumerate(words):
                 offset = struct.unpack('>h', struct.pack('>H', word & 0xffff))[0]
                 self.assertTrue(got[3] <= base + offset < got[3] + got[5])
                 targets.add(base + offset)
+                if flags != ['-shared']:
+                    self.assertEqual(struct.unpack('>I', image.bytes_at(base + offset, 4))[0], symbols[f'v{index}'][0])
             self.assertEqual(len(targets), count)
             self.assertTrue(any(address < base for address in targets))
             self.assertTrue(any(address > base for address in targets))
@@ -71,6 +74,20 @@ class Round7(Audit):
                 for flavor in ['bald', 'ld.lld']:
                     actual = self.linked(flavor, [obj], flags)
                     self.assertEqual(actual.section_bytes(actual.sections['.text']), expected.section_bytes(expected.sections['.text']))
+        # A typed ARM function alias must still interwork from Thumb.
+        obj = self.obj('typed', '.syntax unified\n.arch armv7-a\n.thumb\n.globl _start\n.thumb_func\n_start: bl rom_entry\n.section .rom,"ax",%progbits\n.arm\n.globl target\n.type target,%function\ntarget: bx lr\n', 'thumbv7a-linux-gnueabihf')
+        script = self.root / 'typed.ld'; script.write_text('ENTRY(_start) SECTIONS { .text 0x10000 : { *(.text) } .rom 0x20000 : { *(.rom) } rom_entry = target; }')
+        for flags in [['-T', script], ['-Ttext=0x10000', '--section-start=.rom=0x20000', '--defsym=rom_entry=target']]:
+            expected = self.linked('ld.lld', [obj], flags, True)
+            for flavor in ['bald', 'ld.lld']:
+                actual = self.linked(flavor, [obj], flags)
+                self.assertEqual(actual.section_bytes(actual.sections['.text']), expected.section_bytes(expected.sections['.text']))
+        obj = self.obj('mprofile', '.syntax unified\n.arch armv7-m\n.thumb\n.globl _start\n.thumb_func\n_start: bl rom_entry\n', 'thumbv7m-linux-gnueabi')
+        flags = ['-Ttext=0x10000', '--defsym=rom_entry=0x11000']
+        expected = self.linked('ld.lld', [obj], flags, True)
+        for flavor in ['bald', 'ld.lld']:
+            actual = self.linked(flavor, [obj], flags)
+            self.assertEqual(actual.section_bytes(actual.sections['.text']), expected.section_bytes(expected.sections['.text']))
         obj = self.obj('literal', '.syntax unified\n.arch armv7-a\n.thumb\n.globl _start\n.thumb_func\n_start:\nldrb.w r0,flagbyte\nbx lr\n.byte 1,2,3,4\n', 'thumbv7a-linux-gnueabihf')
         flags = ['-Ttext=0x10000', '--defsym=flagbyte=0x10009']
         expected = self.linked('ld.lld', [obj], flags, True)
@@ -84,7 +101,7 @@ class Round7(Audit):
     def library(self, kind='function', versioned=False):
         source = {'function':'int status(void){return 7;}', 'ifunc':'static int impl(void){return 7;} static void *resolver(void){return impl;} int status(void) __attribute__((ifunc("resolver")));', 'object':'int status=7;'}[kind]
         source += 'int lib_call(void){return ' + ('status;' if kind == 'object' else 'status();') + '}'
-        obj = self.compile('library', source, ['-fPIC'])
+        obj = self.compile('library', source, ['-fPIC', '-O0'])
         flags = []
         if versioned:
             path = self.root / 'v.map'; path.write_text('V1 { global: *; };'); flags = ['-Wl,--version-script=' + str(path)]
@@ -119,12 +136,17 @@ class Round7(Audit):
     def test_f1381_strong_untyped_dso_displaces_common(self):
         obj = self.obj('data', '.data\n.globl x\nx: .quad 7\n.section .note.GNU-stack,"",@progbits\n')
         lib = self.root / 'libdata.so'; self.checked(['ld', '-shared', obj, '-o', lib])
-        main = self.compile('main', '#include <stdio.h>\nlong x; int main(){printf("%ld\\n",x);}', ['-fcommon', '-fPIC'])
-        for objects in [[main, lib], [lib, main]]:
-            for reference in [True, False]:
-                path = self.executable(objects, reference)
-                self.assertEqual(self.checked([path]), b'7\n')
-                self.assertEqual(Elf(path).symbols(True)['x'][4], 0)
+        for mode in ['-fPIC', '-fPIE']:
+            main = self.compile('main', '#include <stdio.h>\nlong x; int main(){printf("%ld\\n",x);}', ['-fcommon', mode])
+            for objects in [[main, lib], [lib, main]]:
+                for reference in [True, False]:
+                    path = self.executable(objects, reference)
+                    self.assertEqual(self.checked([path]), b'7\n' if mode == '-fPIC' else b'0\n', (mode, reference))
+                    if mode == '-fPIC':
+                        self.assertEqual(Elf(path).symbols(True)['x'][4], 0)
+                    else:
+                        relocations = self.checked(['llvm-readelf', '-r', path])
+                        self.assertIn(b'R_X86_64_COPY', relocations)
 
     def test_f1382_func_ifunc_interposition(self):
         main = self.compile('main', '#include <stdio.h>\nint status(void); int lib_call(void); int main(){printf("%d %d\\n",status(),lib_call());}')
@@ -132,7 +154,7 @@ class Round7(Audit):
             own = self.compile('own', own_source); lib = self.library(kind)
             for reference in [True, False]:
                 path = self.executable([main, own, lib], reference)
-                self.assertEqual(self.checked([path]), b'5 5\n')
+                self.assertEqual(self.checked([path]), b'5 5\n', (kind, reference))
                 self.assertNotEqual(Elf(path).symbols(True)['status'][4], 0)
 
     def test_f1383_implicit_search_dirs_expand_sysroot(self):

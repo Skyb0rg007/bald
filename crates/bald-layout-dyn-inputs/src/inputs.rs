@@ -270,6 +270,9 @@ pub fn collect(
             scan_options.pie,
         );
     }
+    if scan_options.arch == bald_elf_types::Arch::Ppc32 && !scan_options.prepare.lld_exports {
+        got.arrange_ppc32();
+    }
     Ok(DynamicInputs {
         direct_sites,
         exports,

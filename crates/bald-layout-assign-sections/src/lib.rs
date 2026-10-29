@@ -501,6 +501,11 @@ pub fn prepare<'link>(
             dyn_info.as_ref().map(|dynamic| dynamic.layout.dynamic_sec),
             &mut script_objsyms,
         );
+        if let Some(bald_layout_script_state::ObjSym::Output(_, offset)) =
+            script_objsyms.get_mut(b"_GLOBAL_OFFSET_TABLE_".as_slice())
+        {
+            *offset += got.ppc32_base;
+        }
     }
     bald_layout_script_state::add_common_symbols(
         opts.script,
@@ -794,7 +799,7 @@ pub fn prepare<'link>(
             .map(|section| outsecs[section].addr)
             .unwrap_or(got_addr)
     } else {
-        got_addr
+        got_addr + got.ppc32_base
     };
     let iplt_addr = ifunc_sections
         .map(|sections| outsecs[sections.iplt].addr | u64::from(metadata.arm_thumb(arch)))

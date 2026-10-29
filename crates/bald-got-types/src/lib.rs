@@ -140,6 +140,8 @@ pub struct GotTable {
     /// The target's word size: 4 on i386, 8 elsewhere. A GOT of the wrong
     /// stride is a table the code indexes past.
     pub word: u64,
+    /// GNU ppc32 GOT anchor; zero on other targets.
+    pub ppc32_base: u64,
     /// Allocated only for GNU PPC64 references with nonzero addends.
     pub addends: Option<Box<GotAddends>>,
     /// Cold index avoids scanning ordinary slots for authenticated pointers.
@@ -179,6 +181,34 @@ impl GotTable {
             word: arch.word_size(),
             ..Default::default()
         }
+    }
+    /// Move GNU ppc32's four-word header between the negative and positive
+    /// signed-16-bit windows. Never split a multiword TLS entry.
+    pub fn arrange_ppc32(&mut self) {
+        let cut = self
+            .entries
+            .iter()
+            .find(|(entry, offset)| offset - 4 + entry.size(4) > 0x7ffc)
+            .map_or(self.size - 4, |(_, offset)| offset - 4);
+        let remap = |offset: &mut u64| {
+            *offset -= 4;
+            if *offset >= cut {
+                *offset += 16;
+            }
+        };
+        for (_, offset) in &mut self.entries {
+            remap(offset);
+        }
+        for offset in self.offsets.values_mut() {
+            remap(offset);
+        }
+        if let Some(slots) = &mut self.global_addr {
+            for offset in slots.iter_mut().flatten() {
+                remap(offset);
+            }
+        }
+        self.ppc32_base = cut + 4;
+        self.size += 12;
     }
     /// Reserve for a known per-file demand set before the serial merge. Using
     /// the largest set bounds spare capacity when many files share their GOT.

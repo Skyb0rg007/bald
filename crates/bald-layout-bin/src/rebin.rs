@@ -5,18 +5,14 @@
 //! unrelaxed layout all stand. So the relaxed layout bins the code again,
 //! without any merge work, and grafts its placements into the unrelaxed
 //! binning.
-
+use crate::BinFinishOptions;
 use anyhow::Result;
-
 use bald_input_storage::LinkStorage;
 use bald_input_types::FileRef;
 use bald_layout_bin_core::{BinOptions, MergePreparation, bin_core};
 use bald_layout_bin_types::Bin;
 use bald_layout_merge_types::MergeWritePlan;
 use bald_layout_placement::Deletions;
-
-use crate::BinFinishOptions;
-
 /// Re-bins code for the relaxed layout (see the module comment).
 pub struct CodeRebin<'a, 'link> {
     storage: &'link LinkStorage,
@@ -25,7 +21,6 @@ pub struct CodeRebin<'a, 'link> {
     discarded: &'a [Option<Vec<bool>>],
     options: BinOptions<'a>,
 }
-
 impl<'a, 'link> CodeRebin<'a, 'link> {
     /// `None` unless the serial tail of binning moves no code, so that code
     /// placements are exactly what the parallel core decides: a script, an
@@ -58,7 +53,6 @@ impl<'a, 'link> CodeRebin<'a, 'link> {
             options,
         })
     }
-
     /// `bin`, a copy of the unrelaxed layout's binning, with its code laid
     /// out under `deletions`, carrying the merge write plan out of `writes`
     /// (the plan only travels with the final layout); `None`, with `writes`
@@ -104,7 +98,6 @@ impl<'a, 'link> CodeRebin<'a, 'link> {
         Ok(Some(bin))
     }
 }
-
 /// Detects a relaxation loop that revisits a plan: x86-64 basic-block jump
 /// relaxation (`--optimize-bb-jumps`) still iterates. Brent's cycle
 /// detection retains one plan, avoiding a growing history of section maps.
@@ -115,7 +108,6 @@ pub struct RelaxationCycle<T> {
     distance: usize,
     window: usize,
 }
-
 impl<T: Clone + Eq> RelaxationCycle<T> {
     pub fn new(checkpoint: T) -> Self {
         Self {
