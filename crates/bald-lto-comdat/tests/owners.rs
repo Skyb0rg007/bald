@@ -68,3 +68,12 @@ fn anchors_exist_only_for_missing_ir_winners_with_native_contenders() {
     assert!(!selected.native_lost(&earlier[0]));
     assert!(selected.missing(&[], &ir).is_empty());
 }
+
+#[test]
+fn plugin_added_native_group_is_outside_original_ir_selection() {
+    let storage = LinkStorage::new();
+    let selected =
+        bald_lto_comdat::Selection::new(storage.name_hash().keys(), &[], &[], true).unwrap();
+    let added = holder(&storage, &[b"late-plugin-native-group"]).unwrap();
+    assert!(selected.native_ir_mask(added).is_none());
+}

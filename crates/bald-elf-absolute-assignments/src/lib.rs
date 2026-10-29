@@ -30,15 +30,22 @@ pub struct AssignmentKinds {
 impl AssignmentKinds {
     /// GNU's absolute symbol-table expressions may still denote moving GOT addresses.
     pub fn moving_absolute(&self, lld: bool) -> Vec<GlobalId> {
-        if lld {
-            Vec::new()
-        } else {
-            self.absolute
-                .iter()
-                .copied()
-                .filter(|id| self.fixed.binary_search(id).is_err())
-                .collect()
+        if lld || self.absolute == self.fixed {
+            return Vec::new();
         }
+        // Both classifications are sorted. Advance the fixed cursor once,
+        // rather than searching it again for every assigned global.
+        let mut fixed = 0;
+        let mut moving = Vec::new();
+        for &id in &self.absolute {
+            while self.fixed.get(fixed).is_some_and(|&other| other < id) {
+                fixed += 1;
+            }
+            if self.fixed.get(fixed) != Some(&id) {
+                moving.push(id);
+            }
+        }
+        moving
     }
 }
 pub fn absolute_assignments(
@@ -106,7 +113,6 @@ pub fn absolute_assignments(
     let mut aliases = FxHashMap::default();
     let shared: Vec<_> = nodes
         .iter()
-        .take(if lld { nodes.len() } else { 0 })
         .enumerate()
         .map(|(index, &(expr, section))| {
             if section.is_some() {
@@ -116,11 +122,45 @@ pub fn absolute_assignments(
             while let Expr::SegmentStart(_, default) = expr {
                 expr = default;
             }
-            let Expr::Sym(name) = expr else { return None };
+            let (name, operator, number, reversed) = match expr {
+                Expr::Sym(name) => (name, u8::MAX, 0, false),
+                Expr::Bin(operator, left, right) => match (&**left, &**right) {
+                    (Expr::Sym(name), Expr::Num(number)) => (name, *operator as u8, *number, false),
+                    (Expr::Num(number), Expr::Sym(name)) => (name, *operator as u8, *number, true),
+                    _ => return None,
+                },
+                Expr::Num(_)
+                | Expr::Dot
+                | Expr::CommandLine(_)
+                | Expr::Neg(_)
+                | Expr::Not(_)
+                | Expr::LogicalNot(_)
+                | Expr::Chain(..)
+                | Expr::Cond(..)
+                | Expr::Align(..)
+                | Expr::Addr(_)
+                | Expr::LoadAddr(_)
+                | Expr::Origin(_)
+                | Expr::Length(_)
+                | Expr::SizeOf(_)
+                | Expr::AlignOf(_)
+                | Expr::SizeOfHeaders
+                | Expr::Defined(_)
+                | Expr::Constant(_)
+                | Expr::Max(..)
+                | Expr::Min(..)
+                | Expr::Log2Ceil(_)
+                | Expr::Absolute(_)
+                | Expr::SegmentStart(..)
+                | Expr::Assert(..)
+                | Expr::DataSegmentAlign(..)
+                | Expr::DataSegmentRelroEnd(..)
+                | Expr::DataSegmentEnd(_) => return None,
+            };
             if history.contains_key(name.as_bytes()) {
                 return None;
             }
-            match aliases.entry(name.as_bytes()) {
+            match aliases.entry((name.as_bytes(), operator, number, reversed)) {
                 std::collections::hash_map::Entry::Occupied(first) => Some(*first.get()),
                 std::collections::hash_map::Entry::Vacant(first) => {
                     first.insert(index);

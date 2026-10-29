@@ -136,19 +136,15 @@ pub fn bound(name: &[u8], outsecs: &[OutputSection], base: u64) -> Option<Bound>
     }
 }
 
-/// Unmaterialized GNU descriptions have no input-derived alignment unless
-/// the default script forces an output. Placement still uses alignment one.
+/// Empty default descriptions keep their query alignment independently of the
+/// nonzero internal placement alignment and real backend producer metadata.
 pub fn alignment(output: &OutputSection, made: Option<u64>, gnu_default: bool) -> u64 {
     if gnu_default
-        && made.is_none()
         && output.size == 0
         && !output.inputs.any()
-        && !matches!(
-            output.name.as_ref(),
-            b".bss" | b".tdata" | b".ldata" | b".preinit_array" | b".init_array" | b".fini_array"
-        )
+        && let Some(align) = output.backend_metadata.description_alignment()
     {
-        0
+        align
     } else if let Some(made) = made.filter(|_| output.size == 0) {
         made.max(output.align)
     } else {

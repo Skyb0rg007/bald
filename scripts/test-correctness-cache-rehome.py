@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """A retained cache must revalidate its current namespace after being moved."""
 import argparse
+import fcntl
 import hashlib
 import json
 import struct
@@ -24,7 +25,14 @@ WITNESSES=[]
 class RehomedNamespace(unittest.TestCase):
     def run_link(self,command,cache,cwd):
         environment=controlled_environment();environment['BALD_CACHE']=str(cache)
-        return subprocess.run(list(map(str,command)),cwd=cwd,env=environment,capture_output=True,timeout=60)
+        result=subprocess.run(list(map(str,command)),cwd=cwd,env=environment,capture_output=True,timeout=60)
+        # Wasm publishes output before its forked child finishes cache recording.
+        # Rehoming and cleanup require the existing recording lock to be released.
+        recording=Path(str(command[-1])+'.bald-cache.lock')
+        if not recording.is_absolute():recording=cwd/recording
+        if recording.exists():
+            with recording.open('rb') as lock:fcntl.flock(lock,fcntl.LOCK_EX)
+        return result
 
     def check_case(self,root,backend,universal,chroot=False,storage="direct",valid_rehome=False):
         root.mkdir()

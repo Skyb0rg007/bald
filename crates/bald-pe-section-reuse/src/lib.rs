@@ -98,7 +98,10 @@ pub fn key(
                     key.word(parent.index() as u64);
                 }
                 Some(Comdat::Unique) => key.word(4),
-                Some(Comdat::LocalOnly) => key.word(5),
+                Some(Comdat::LocalOnly { key: name }) => {
+                    key.word(5);
+                    key.bytes(name);
+                }
             }
             let candidate = contents
                 && kept[oi][index]

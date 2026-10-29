@@ -178,10 +178,11 @@ impl Selection {
     pub fn native_ir_mask(&self, object: FileRef<'_>) -> Option<Vec<bool>> {
         let mut mask = None;
         for group in object.comdat_groups.iter().filter(|group| group.comdat) {
-            if matches!(
-                self.owners[&(group.confirm, group.sig_len)].origin,
-                Origin::Ir { .. }
-            ) {
+            if self
+                .owners
+                .get(&(group.confirm, group.sig_len))
+                .is_some_and(|owner| matches!(owner.origin, Origin::Ir { .. }))
+            {
                 let mask = mask.get_or_insert_with(|| vec![false; object.sections.len()]);
                 for member in group.members {
                     mask[member.index()] = true;

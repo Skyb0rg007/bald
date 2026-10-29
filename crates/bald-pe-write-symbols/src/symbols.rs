@@ -62,6 +62,7 @@ pub fn plan<'a>(
     } = bald_pe_symbol_declarations::collect(
         objects,
         &sections.placements,
+        |oi, si, name| sections.comdats[oi][si].is_some_and(|role| role.replaces_name(name)),
         !stdcall.msvc || stdcall.mingw,
         mingw_driver,
     );

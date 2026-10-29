@@ -288,16 +288,10 @@ pub fn bind(
                         state = if ignored.weak
                             && !matches!(ignored.sym_type, STT_FUNC | STT_GNU_IFUNC | STT_TLS)
                         {
-                            initialized_provider.map_or(
-                                Binding::Dynamic {
-                                    source: binding,
-                                    binding,
-                                },
-                                |provider| Binding::Dynamic {
-                                    source: provider,
-                                    binding: provider,
-                                },
-                            )
+                            Binding::Dynamic {
+                                source: binding,
+                                binding,
+                            }
                         } else {
                             first_provider = None;
                             Binding::Empty

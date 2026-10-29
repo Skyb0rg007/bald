@@ -385,8 +385,8 @@ impl<'ctx, 'link> Lto<'ctx, 'link> {
         }
         self.visible.extend(roots.collect(objects)?);
         self.visible.extend(self.wrap.visible.iter().cloned());
-        // A dllimport declaration in IR is represented by __imp_X in the
-        // summary. Preserve X so optimization can resolve the local IR body.
+        // Native and IR dllimport references name __imp_X. Preserve the IR
+        // definition X before optimization, whichever input holds the caller.
         let ir_definitions: rustc_hash::FxHashSet<&[u8]> = objects
             .iter()
             .filter(|object| {
@@ -401,10 +401,7 @@ impl<'ctx, 'link> Lto<'ctx, 'link> {
                 })
             })
             .collect();
-        for object in objects.iter().filter(|object| {
-            self.summaries
-                .contains_key(&(object.data.as_ptr() as usize))
-        }) {
+        for object in objects {
             for symbol in &object.symbols {
                 if symbol.section_number == 0
                     && symbol.value == 0

@@ -48,13 +48,22 @@ fn fresh<'a, const EMPTY: bool>(
             )));
             break;
         };
-        if placement.local_only && symbol.storage_class == IMAGE_SYM_CLASS_EXTERNAL {
-            continue;
-        }
         if placement.dropped {
-            if placement.collected && symbol.storage_class == IMAGE_SYM_CLASS_EXTERNAL {
+            if placement.collected
+                && !(placement.local_only
+                    && prepared.comdats[object_index][section_index]
+                        .is_some_and(|role| role.replaces_name(object.symbol_name(symbol))))
+                && symbol.storage_class == IMAGE_SYM_CLASS_EXTERNAL
+            {
                 events.push(Definition::Collected(object.symbol_name(symbol)));
             }
+            continue;
+        }
+        if placement.local_only
+            && symbol.storage_class == IMAGE_SYM_CLASS_EXTERNAL
+            && prepared.comdats[object_index][section_index]
+                .is_some_and(|role| role.replaces_name(object.symbol_name(symbol)))
+        {
             continue;
         }
         // An output section with no storage is omitted from the image. Its

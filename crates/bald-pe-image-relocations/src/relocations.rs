@@ -39,8 +39,7 @@ pub fn apply(
     imports: &ImportAddresses,
     section_numbers: &[u16],
 ) -> Result<Applied> {
-    // Small images have little job-discovery work to eliminate. Keep their
-    // section-level parallelism, including large contributions from one object.
+    // Small images retain section parallelism: discovery is cheap, even for one object.
     if file.len() < 8 * 1024 * 1024 {
         return apply_by_section(
             file,
@@ -90,8 +89,7 @@ fn concat(results: Vec<Result<Applied>>) -> Result<Applied> {
     Ok(applied)
 }
 
-/// Run `each` on the relocation job of every retained, file-backed section
-/// of one object.
+/// Run `each` on every retained, file-backed section relocation job in one object.
 fn object_jobs(
     object_index: usize,
     object: &CoffObject<'_>,
@@ -160,6 +158,17 @@ fn apply_section(
     }
     let relocs = object.relocs(job.section);
     if relocs.len() == 0 {
+        return Ok(());
+    }
+    if !stage_debug
+        && opts.interiors.is_none()
+        && symbols.local_rvas.get(job.object).is_some_and(|local| {
+            bald_pe_resolve_target::import_rva::local(object, job.section, opts.machine, local)
+                .is_some_and(|(field, target)| {
+                    bald_pe_write_reloc::imports::write_local_rva(file, field, target)
+                })
+        })
+    {
         return Ok(());
     }
     // Debug information is not loaded: its addresses need no base relocation.
@@ -312,10 +321,8 @@ fn apply_section(
             target,
         )?;
         let target_absolute = target_absolute && !gnu_section_relative;
-        // DWARF's references between debug sections are section offsets,
-        // even when COFF encodes them as absolute address relocations. These
-        // sections are not loaded at image_base, as lld-link's debug RVAs
-        // model by cancelling the image base.
+        // DWARF-to-DWARF references are section offsets even for absolute COFF relocs.
+        // lld-link's debug RVAs cancel image_base because debug sections are not loaded.
         let debug_target = dwarf
             && matches!(
                 (opts.machine, reloc.rtype),
@@ -541,8 +548,7 @@ pub fn finish_deferred(
     Ok(())
 }
 
-/// Entry symbols may also name an absolute, the image base or an import.
-/// Keep those uncommon forms on the ordinary relocation name-resolution path.
+/// Resolve absolute/image-base/import entries through ordinary name resolution.
 pub fn entry_rva(
     name: &str,
     image_base: u64,

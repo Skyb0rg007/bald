@@ -203,7 +203,16 @@ impl<'a> LibrarySearch<'a> {
         if dir.as_os_str().is_empty() && !input_context.lld() {
             return Err(dir.clone());
         }
-        let path = dir.join(file);
+        // A literal -l: name is appended even when it begins with '/'.
+        // Keep the ordinary relative-name join on its allocation-efficient path.
+        let path = if file.starts_with('/') {
+            let mut path = dir.as_os_str().to_os_string();
+            path.push("/");
+            path.push(file);
+            PathBuf::from(path)
+        } else {
+            dir.join(file)
+        };
         let listed = self.listings[index].get().is_some()
             || self.probes[index].fetch_add(1, Ordering::Relaxed) >= LIST_AFTER_PROBES;
         if listed && !file.contains('/') {

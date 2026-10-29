@@ -2,6 +2,8 @@
 """Differential regressions for F1281/F1283/F1296/F1300."""
 from pathlib import Path
 import sys
+import re
+import shutil
 import unittest
 from correctness_completion_support import Audit
 from correctness_elf_support import Elf
@@ -81,6 +83,28 @@ class Scripts(Audit):
                 flags = ['--defsym=marker=256', '-T', script] if before else ['-T', script, '--defsym=marker=256']
                 self.pair(flavor, [entry], flags, ['marker'])
 
+    def test_f1296_insert_observes_cli_definition_before_overwriting_it(self):
+        entry = self.obj('entry', '.globl _start\n_start:ret\n')
+        script = self.script('SECTIONS { seen = DEFINED(marker) ? marker : 99; marker = 5; after = marker; } INSERT AFTER .text;')
+        for rhs in ['256', '128+128']:
+            for before in [False, True]:
+                flags = ['--defsym=marker=' + rhs, '-T', script] if before else ['-T', script, '--defsym=marker=' + rhs]
+                self.pair('bald', [entry], flags, ['seen', 'marker', 'after'])
+
+    def test_f1296_retained_insert_edits_match_fresh_and_null(self):
+        if self.reference_only:
+            self.skipTest('candidate-only route proof')
+        entry = self.obj('entry', '.globl _start\n_start:mov $60,%eax;mov $42,%edi;syscall\n')
+        script = self.script('SECTIONS { marker = 5; } INSERT AFTER .text;')
+        flags = ['-T', script, '--defsym=marker=256']
+        for value in [5, 9]:
+            script.write_text('SECTIONS { marker = ' + str(value) + '; } INSERT AFTER .text;\n')
+            image, _ = self.compare('bald', [entry], flags)
+            self.assertEqual(Elf(image).symbols()['marker'][0], value)
+            image, stderr = self.compare('bald', [entry], flags)
+            self.assertIn('bald: null-link:', stderr)
+            self.assertEqual(self.tool([image]).returncode, 42)
+
     def test_f1300_gnu_queries_of_default_sections_emptied_by_gc(self):
         entry = self.obj('entry', '.globl _start\n_start:ret\n')
         data = self.obj('data', '.data\n.globl dead\ndead:.quad 1\n.bss\n.globl zero\nzero:.zero 16\n')
@@ -96,6 +120,66 @@ class Scripts(Audit):
                 result, _ = self.link(flavor, [entry], [invalid, '--gc-sections'], reference=reference or self.reference_only)
                 self.assertNotEqual(result.returncode, 0)
 
+
+    def test_f1300_all_canonical_default_descriptions_and_real_execution(self):
+        targets = [('x86_64', 'x86_64-linux-gnu', 'ld', [], '.globl _start\n_start:mov $60,%eax;mov $42,%edi;syscall\n'),
+                   ('i386', 'i386-linux-gnu', 'ld', ['-m', 'elf_i386'], '.globl _start\n_start:mov $1,%eax;mov $42,%ebx;int $0x80\n'),
+                   ('aarch64', 'aarch64-linux-gnu', 'aarch64-linux-gnu-ld', [], '.globl _start\n_start:mov x8,#93;mov x0,#42;svc #0\n'),
+                   ('riscv64', 'riscv64-linux-gnu', 'riscv64-linux-gnu-ld', [], '.globl _start\n_start:li a7,93;li a0,42;ecall\n')]
+        for arch, target, reference, emulation, text in targets:
+            if not shutil.which(reference):
+                continue
+            entry = self.obj('entry-' + arch, text, target=target)
+            for mode in [[], ['-shared'], ['-N']]:
+                listing = self.checked([reference, *emulation, *mode, '--verbose']).decode()
+                names = list(dict.fromkeys(re.findall(r'^\s*(\.[\w.-]+)\s+(?:0\s+|ALIGN[^\n]*\s+)?(?::|\(INFO\))', listing, re.M)))
+                self.assertGreater(len(names), 60)
+                for name in names:
+                    script = self.script('qa = ADDR(' + name + '); ql = LOADADDR(' + name + '); qs = SIZEOF(' + name + '); qn = ALIGNOF(' + name + '); qt = ADDR(.text); qh = SIZEOF_HEADERS;')
+                    parsed = []
+                    for oracle in [True, False]:
+                        output = self.root / ('oracle' if oracle else 'candidate')
+                        if oracle or self.reference_only:
+                            result = self.tool([reference, *emulation, *mode, entry, script, '--gc-sections', '-o', output])
+                        else:
+                            result, output = self.link('bald', [entry], [*emulation, *mode, script, '--gc-sections'], output='candidate')
+                        with self.subTest(arch=arch, mode=mode, name=name, oracle=oracle):
+                            self.assertEqual(result.returncode, 0, result.stderr.decode(errors='replace'))
+                        if result.returncode:
+                            continue
+                        image = Elf(output)
+                        symbols = image.symbols()
+                        values = {n: symbols[n][0] for n in ['qa', 'ql', 'qs', 'qn', 'qt', 'qh']}
+                        self.assertEqual(values['qa'], values['ql'], (arch, mode, name, values))
+                        if name not in image.sections or image.sections[name][5] == 0:
+                            self.assertEqual(values['qs'], 0, (arch, mode, name, values))
+                        else:
+                            self.assertEqual(values['qs'], image.sections[name][5])
+                        if arch in ['x86_64', 'i386'] and not mode:
+                            self.assertFalse(any(row[0] in [2, 3] for row in image.segments), (name, image.segments))
+                            self.assertEqual(self.tool([output]).returncode, 42, (name, image.segments))
+                        parsed.append((image, values))
+                    if len(parsed) != 2:
+                        continue
+                    expected, actual = parsed
+                    with self.subTest(arch=arch, mode=mode, name=name):
+                        self.assertEqual(actual[1]['qn'], expected[1]['qn'])
+                        if arch in ['x86_64', 'i386'] and not mode:
+                            ev, av = expected[1], actual[1]
+                            if ev['qa'] == 0:
+                                self.assertEqual(av['qa'], 0)
+                            elif ev['qa'] < ev['qt']:
+                                # Metadata begins after the tool's own PHDR table.
+                                self.assertEqual(av['qa'] - av['qh'], ev['qa'] - ev['qh'])
+                            else:
+                                self.assertEqual(av['qa'] - av['qt'], ev['qa'] - ev['qt'])
+                        if name.startswith(('.debug', '.stab')) or name in ['.line', '.comment', '.gnu.attributes', '.ARM.attributes', '.note.gnu.arm.ident']:
+                            self.assertEqual(actual[1]['qa'], expected[1]['qa'])
+            for absent in ['.not_declared', '.note.custom', '.note.ABI-tag', '.text.child', '.data.child', '.iplt' if arch in ['x86_64', 'i386'] else '.ldata']:
+                script = self.script('qa = ADDR(' + absent + ');')
+                for oracle in [True, False]:
+                    result = self.tool([reference, *emulation, entry, script, '--gc-sections', '-o', self.root / 'oracle']) if oracle or self.reference_only else self.link('bald', [entry], [*emulation, script, '--gc-sections'])[0]
+                    self.assertNotEqual(result.returncode, 0, (arch, absent, oracle))
 
     def test_f1300_retained_default_query_edits_match_fresh_and_null(self):
         if self.reference_only:

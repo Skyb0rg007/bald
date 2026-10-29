@@ -125,6 +125,67 @@ pub fn sweep_pre(pre: &GcPre, live: &Live, files: &[FileRef], discarded: &mut [O
         });
 }
 
+/// An explicit KEEP of ordinary metadata roots its allocated relocation targets.
+/// The live bitmap already reflects the actual script's KEEP selections.
+pub fn kept_metadata_targets(
+    live: &Live,
+    files: &[FileRef<'_>],
+    resolution: &bald_resolve_types::Resolution<'_>,
+    discarded: &[Option<Vec<bool>>],
+) -> Vec<InputSectionId> {
+    let mut roots = Vec::new();
+    for (file, object) in files.iter().enumerate() {
+        if !object.name_flags.gc_metadata() {
+            continue;
+        }
+        for (section, header) in object.sections.iter().enumerate() {
+            if header.sh_flags & bald_elf_types::SHF_ALLOC != 0
+                || header.sh_type == bald_elf_types::SHT_NOTE
+                || !object.sec_class[section].named()
+                || !live.get(InputSectionId::from_usize_unchecked(file, section))
+                || discarded[file].as_ref().is_some_and(|mask| mask[section])
+            {
+                continue;
+            }
+            let name = object.section_name(header);
+            if bald_layout_bin_names::gnu_debugging_section(name)
+                || matches!(name, b".eh_frame" | b".gcc_except_table")
+            {
+                continue;
+            }
+            let Ok(relocations) = object.relas_for(section) else {
+                continue;
+            };
+            for relocation in relocations {
+                let symbol = relocation.sym() as usize;
+                if symbol >= object.symbols.len() {
+                    continue;
+                }
+                let target = if symbol < object.first_global {
+                    object
+                        .sym_real_section(symbol)
+                        .map(|section| InputSectionId::from_usize_unchecked(file, section.index()))
+                } else {
+                    resolution.file_globals[file]
+                        .get(symbol - object.first_global)
+                        .and_then(|id| {
+                            definition_section(files, resolution.globals[id.index()].def)
+                        })
+                };
+                if let Some(target) = target
+                    && files[target.file().index()].sec_class[target.section().index()].alloc()
+                    && !discarded[target.file().index()]
+                        .as_ref()
+                        .is_some_and(|mask| mask[target.section().index()])
+                {
+                    roots.push(target);
+                }
+            }
+        }
+    }
+    roots
+}
+
 /// GNU drops ordinary metadata that refers into collected code. A COMDAT
 /// loss predating GC still diagnoses, and debug/unwind holders keep tombstones.
 pub fn sweep_metadata(
@@ -143,6 +204,7 @@ pub fn sweep_metadata(
             if header.sh_flags & SHF_ALLOC != 0
                 || header.sh_type == SHT_NOTE
                 || !object.sec_class[section].named()
+                || live.get(InputSectionId::from_usize_unchecked(file, section))
                 || discarded[file].as_ref().is_some_and(|mask| mask[section])
             {
                 continue;

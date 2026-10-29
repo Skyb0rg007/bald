@@ -1,38 +1,34 @@
-//! Queried default descriptions survive even when GC removes every input.
-use bald_elf_types::{Arch, SHF_ALLOC, SHF_WRITE, SHT_NOBITS, SHT_PROGBITS};
+//! Preserve GNU default descriptions queried after GC emptied their inputs.
+mod policy;
+use bald_elf_types::Arch;
 use bald_layout_script_types::OutSecs;
+use bald_output_section_bits::BackendMetadata;
 use bald_script_expr::Expr;
 use bald_script_sections::Sections;
 
-pub fn materialize(outputs: &mut OutSecs, script: Option<&Sections>, arch: Arch, lld: bool) {
-    let Some(script) = script.filter(|s| !lld && s.default_precedes) else {
+pub fn materialize(
+    outputs: &mut OutSecs,
+    script: Option<&Sections>,
+    arch: Arch,
+    shared: bool,
+    headerless: bool,
+    magic: bald_args_elf::Magic,
+) {
+    let Some(script) = script.filter(|s| !s.lld && s.default_precedes) else {
         return;
     };
-    let names = script.refs(collect);
-    for name in names {
+    for name in script.refs(collect) {
         if outputs.by_name.contains_key(name) {
             continue;
         }
-        let write = match name {
-            b".text" | b".init" | b".fini" | b".rodata" | b".rodata1" => false,
-            b".data" | b".data1" | b".bss" | b".data.rel.ro" | b".tdata" | b".tbss"
-            | b".init_array" | b".fini_array" | b".preinit_array" | b".ctors" | b".dtors"
-            | b".jcr" => true,
-            b".lrodata" | b".ldata" | b".lbss" if arch == Arch::X86_64 => name != b".lrodata",
-            _ => continue,
+        let Some((flags, kind, alignment)) =
+            policy::description(arch, name, shared, headerless, magic)
+        else {
+            continue;
         };
-        let flags = SHF_ALLOC
-            | if write { SHF_WRITE } else { 0 }
-            | bald_gnu_section_policy::name_flags(name, false, arch == Arch::X86_64);
-        outputs.get_sec(
-            name,
-            flags,
-            if matches!(name, b".bss" | b".tbss" | b".lbss") {
-                SHT_NOBITS
-            } else {
-                SHT_PROGBITS
-            },
-        );
+        let id = outputs.get_sec(name, flags, kind);
+        outputs.secs[id].align = alignment.max(1);
+        outputs.secs[id].backend_metadata = BackendMetadata::default_description(alignment);
     }
 }
 

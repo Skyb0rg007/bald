@@ -7,7 +7,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use std::collections::hash_map::Entry;
 use std::ffi::c_int;
 
-use bald_elf_types::{STB_GNU_UNIQUE, STB_WEAK};
+use bald_elf_types::{STB_GLOBAL, STB_GNU_UNIQUE, STB_WEAK};
 use bald_input_types::{LazySym, ObjectFile};
 use bald_lto_abi::{
     LDPK_COMMON, LDPK_DEF, LDPK_UNDEF, LDPK_WEAKDEF, LDPK_WEAKUNDEF, LDPR_PREEMPTED_IR,
@@ -44,7 +44,6 @@ struct NativeDefinition<'a> {
 pub struct NativeSymbols<'a> {
     /// The strongest definition per name; the first one among equals.
     definitions: FxHashMap<&'a [u8], NativeDefinition<'a>>,
-    // Only UNIQUE names require an ordered native history around IR inputs.
     unique_history: FxHashMap<&'a [u8], Vec<NativeDefinition<'a>>>,
     pub lld: bool,
     comdats: FxHashSet<(u64, u32)>,
@@ -57,10 +56,7 @@ pub struct NativeSymbols<'a> {
 }
 
 impl<'a> NativeSymbols<'a> {
-    /// Record one global of a native input. A member of an archive that is
-    /// not known to load contributes no definition: ordinary archive
-    /// semantics never pull a member to override a definition, so its copy
-    /// can neither preempt IR nor duplicate it.
+    /// Unselected archive members cannot preempt or duplicate IR.
     pub fn record(&mut self, symbol: LazySym<'a>, file: &'a str, position: Place, loaded: bool) {
         self.record_binding(symbol, file, position, loaded, false);
     }
@@ -115,8 +111,17 @@ impl<'a> NativeSymbols<'a> {
                     .sym_real_section(index)
                     .is_some_and(|section| mask[section.index()])
             }) {
-                // A discarded native copy cannot preempt IR, but its presence
-                // still requires a prevailing IR definition to stay external.
+                // A losing strong declaration still preempts weak IR in LLD;
+                // its absent value diagnoses only if a live reference needs it.
+                if self.lld && symbol.binding() == STB_GLOBAL {
+                    self.record_binding(
+                        LazySym::StrongDef(name),
+                        object.name,
+                        position,
+                        true,
+                        false,
+                    );
+                }
                 if preserve(name) {
                     self.references.insert(name);
                 }

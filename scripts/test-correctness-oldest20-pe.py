@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Oldest twenty PE: COMDAT order, import wrap, LTO imports and GNU IAT GC."""
 import argparse
+import hashlib
+import json
 import os
 from pathlib import Path
 import struct
@@ -31,6 +33,46 @@ def pe_sections(image):
     return data, result
 
 
+def pe_import_counts(image):
+    data, sections = pe_sections(image)
+    pe = struct.unpack_from('<I', data, 0x3c)[0]
+    optional = pe + 24
+    wide = struct.unpack_from('<H', data, optional)[0] == 0x20b
+    directory = optional + (112 if wide else 96)
+    imports = struct.unpack_from('<I', data, directory + 8)[0]
+    def offset(rva):
+        for section_rva, content, _ in sections.values():
+            if section_rva <= rva < section_rva + len(content):
+                # Locate by the corresponding section's original file pointer.
+                count = struct.unpack_from('<H', data, pe + 6)[0]
+                table = optional + struct.unpack_from('<H', data, pe + 20)[0]
+                for index in range(count):
+                    at = table + index * 40
+                    if struct.unpack_from('<I', data, at + 12)[0] == section_rva:
+                        return struct.unpack_from('<I', data, at + 20)[0] + rva - section_rva
+        raise AssertionError('unmapped import RVA ' + hex(rva))
+    iat_start, iat_size = struct.unpack_from('<II', data, directory + 12 * 8)
+    iat_end = offset(iat_start) + iat_size if iat_start else None
+    def count_slots(rva, end=None):
+        at, count = offset(rva), 0
+        width = 8 if wide else 4
+        while (end is None or at + width <= end) and int.from_bytes(data[at:at + width], 'little'):
+            count += 1
+            at += width
+            assert count < 100000
+        return count
+    result = []
+    if not imports:
+        return result
+    at = offset(imports)
+    while any(data[at:at + 20]):
+        lookup, _, _, name, iat = struct.unpack_from('<5I', data, at)
+        label = data[offset(name):].split(b'\0', 1)[0].decode()
+        result.append((label, count_slots(lookup or iat), count_slots(iat, iat_end)))
+        at += 20
+    return result
+
+
 class Pe(Audit):
     binary = options.binaries.resolve() / ('bald-pe' if options.frontend == 'native' else 'bald')
 
@@ -45,7 +87,15 @@ class Pe(Audit):
         if warm:
             process += ['--stats', '/incremental'] if flavor == 'lld-link' else ['--stats', '--incremental']
         out = ['/out:' + str(destination)] if flavor == 'lld-link' else ['-o', str(destination)]
-        result = self.tool([binary, *process, *flags, *objects, *out], cache=warm)
+        command = [binary, *process, *flags, *objects, *out]
+        result = self.tool(command, cache=warm)
+        if os.environ.get('BALD_COMPLETION_ROUTES'):
+            entry = {'test': self.id(), 'reference': reference, 'warm': warm,
+                     'command': list(map(str, command)), 'status': result.returncode,
+                     'stderr': result.stderr.decode(errors='replace'),
+                     'sha256': hashlib.sha256(destination.read_bytes()).hexdigest() if result.returncode == 0 else None}
+            with open(os.environ['BALD_COMPLETION_ROUTES'], 'a') as stream:
+                stream.write(json.dumps(entry) + '\n')
         return result, destination
 
     def good(self, *args, **kwargs):
@@ -101,6 +151,20 @@ class Pe(Audit):
                     image = self.good('lld-link', [entry, small, large], ['/entry:entry', '/subsystem:console', '/nodefaultlib', '/opt:' + gc + ',noicf'], reference)
                     self.execute(image, 49)
 
+    def test_F1285_nonleader_external_aliases_preserve_original_identity(self):
+        for local_reference in [False, True]:
+            small = self.obj('small-alias', '.section .text$c,"xr",largest,leader\n.globl leader,helper\nleader:\nlocal:\nhelper:mov $7,%eax;ret\n' + ('.section .rdata,"dr"\n.quad local\n' if local_reference else ''), 'x86_64-pc-windows-msvc')
+            entry = self.obj('entry-alias', '.text\n.globl entry\nentry:sub $40,%rsp;call helper;mov %eax,32(%rsp);call leader;add 32(%rsp),%eax;add $40,%rsp;ret\n', 'x86_64-pc-windows-msvc')
+            for duplicate in [False, True]:
+                large = self.obj('large-alias', '.section .text$c,"xr",largest,leader\n.globl leader\nleader:\n' + ('.globl helper\nhelper:\n' if duplicate else '') + 'mov $42,%eax;ret;nop;nop\n', 'x86_64-pc-windows-msvc')
+                for gc in ['ref', 'noref']:
+                    for reference in ([True] if options.reference_only else [True, False]):
+                        with self.subTest(local_reference=local_reference, duplicate=duplicate, gc=gc, reference=reference):
+                            result, image = self.image('lld-link', [entry, small, large], ['/entry:entry', '/subsystem:console', '/nodefaultlib', '/opt:' + gc + ',noicf'], reference)
+                            self.assertEqual(result.returncode == 0, not duplicate, result.stderr.decode())
+                            if not duplicate:
+                                self.execute(image, 49)
+
     def test_F1285_retained_local_body_edit_matches_fresh(self):
         if options.reference_only:
             return
@@ -131,22 +195,46 @@ class Pe(Audit):
                             image = self.good(flavor, [*objects, library], flags, reference)
                             self.execute(image, 77 if local else 101)
 
+    def test_F1288_absent_archive_and_default_library_wrapper(self):
+        caller, wrapper = self.objects(True)
+        self.checked(['llvm-ar', 'rcs', 'wrapper.lib', wrapper])
+        directive = self.obj('default-wrapper', '.section .drectve,"yn"\n.ascii " /defaultlib:wrapper.lib"\n', 'x86_64-pc-windows-msvc')
+        for library in ['gnu.a', 'short.lib']:
+            for mode in ['absent', 'archive', 'default-library']:
+                objects = [caller, library]
+                if mode == 'archive':
+                    objects.append('wrapper.lib')
+                elif mode == 'default-library':
+                    objects.append(directive)
+                for reference in ([True] if options.reference_only else [True, False]):
+                    with self.subTest(library=library, mode=mode, reference=reference):
+                        flags = ['/entry:entry', '/subsystem:console', '/nodefaultlib' if mode != 'default-library' else '/libpath:' + str(self.root), '/wrap:foo']
+                        if mode == 'absent' and library == 'gnu.a':
+                            result, _ = self.image('lld-link', objects, flags, reference)
+                            self.assertNotEqual(result.returncode, 0, result.stderr.decode())
+                        else:
+                            image = self.good('lld-link', objects, flags, reference)
+                            self.execute(image, 2 if mode == 'absent' else 77)
+
     def test_F1293_dllimport_local_definition_bitcode_matrix(self):
         for target in ['x86_64-pc-windows-msvc', 'i686-pc-windows-msvc']:
-            (self.root / 'imp.c').write_text('__declspec(dllimport) int foo(int); int entry(void){return foo(2);}\n')
-            (self.root / 'def.c').write_text('__declspec(dllexport) int foo(int x){return x*10;}\n')
-            for source in ['imp', 'def']:
-                for kind in ['native', 'ir']:
-                    self.checked(['clang', '--target=' + target, '-O2', *(['-flto'] if kind == 'ir' else []), '-c', source + '.c', '-o', source + '-' + kind + '.obj'])
-            for imp, definition in [('ir', 'ir'), ('native', 'ir'), ('ir', 'native'), ('native', 'native')]:
-                for reverse in [False, True]:
-                    objects = ['imp-' + imp + '.obj', 'def-' + definition + '.obj']
-                    if reverse:
-                        objects.reverse()
-                    for reference in ([True] if options.reference_only else [True, False]):
-                        with self.subTest(target=target, imp=imp, definition=definition, reverse=reverse, reference=reference):
-                            image = self.good('lld-link', objects, ['/nodefaultlib', '/entry:entry', '/subsystem:console'], reference)
-                            self.execute(image, 20)
+            for exported in [False, True]:
+                (self.root / 'imp.c').write_text('__declspec(dllimport) int foo(int); int entry(void){return foo(2);}\n')
+                (self.root / 'def.c').write_text(('__declspec(dllexport) ' if exported else '') + 'int foo(int x){return x*10;}\n')
+                for source in ['imp', 'def']:
+                    for kind in ['native', 'ir']:
+                        self.checked(['clang', '--target=' + target, '-O2', *(['-flto'] if kind == 'ir' else []), '-c', source + '.c', '-o', source + '-' + kind + '.obj'])
+                for imp, definition in [('ir', 'ir'), ('native', 'ir'), ('ir', 'native'), ('native', 'native')]:
+                    for reverse in [False, True]:
+                        objects = ['imp-' + imp + '.obj', 'def-' + definition + '.obj']
+                        if reverse:
+                            objects.reverse()
+                        for reference in ([True] if options.reference_only else [True, False]):
+                            with self.subTest(target=target, exported=exported, imp=imp, definition=definition, reverse=reverse, reference=reference):
+                                image = self.good('lld-link', objects, ['/nodefaultlib', '/entry:entry', '/subsystem:console'], reference)
+                                if exported or not reference:
+                                    self.execute(image, 20)
+
 
     def test_F1299_GNU_import_GC_keeps_IAT_in_lockstep(self):
         dll = self.obj('gc-dll', '.text\n.globl f1\nf1: mov $1,%eax;ret\n.globl f2\nf2: mov $2,%eax;ret\n.globl f3\nf3: mov $3,%eax;ret\n', 'x86_64-pc-windows-msvc')
@@ -158,6 +246,7 @@ class Pe(Audit):
             for gc in [False, True]:
                 with self.subTest(reference=reference, gc=gc):
                     image = self.good('ld', [caller, 'gc.a'], ['-m', 'i386pep', '--entry=entry', '--subsystem=console', *(['--gc-sections'] if gc else [])], reference)
+                    self.assertEqual(pe_import_counts(image), [('gc.dll', 3, 3)])
                     self.execute(image, 4)
 
 

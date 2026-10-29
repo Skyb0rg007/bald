@@ -1,6 +1,7 @@
 //! A reference queued for the archive-extraction drain, and the definition
 //! states it is settled by.
 
+pub mod order;
 use bald_resolve_extract_types::WhyReferrer;
 use bald_resolve_lazy_providers::MemberIndex;
 use bald_resolve_lazy_table::{EntryRef, LazyTable};

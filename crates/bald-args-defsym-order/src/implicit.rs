@@ -227,6 +227,9 @@ pub fn prepare(elf: &mut ElfArgs, scripts: &[ImplicitScript]) -> Result<Option<O
         .map(|s| s.commands().as_slice())
         .unwrap_or_default();
     let mut start = 0;
+    for event in leading {
+        ordered.event(event, original, &numbers, &mut start, false)?;
+    }
     for (index, script) in scripts.iter().enumerate() {
         while events
             .peek()
@@ -259,9 +262,6 @@ pub fn prepare(elf: &mut ElfArgs, scripts: &[ImplicitScript]) -> Result<Option<O
         ordered.event(event, original, &numbers, &mut start, source.is_none())?;
     }
     ordered.extend(&original[start..], source.is_none(), start);
-    for event in leading {
-        ordered.event(event, original, &numbers, &mut start, false)?;
-    }
     Ok(Some(ordered))
 }
 
