@@ -258,31 +258,16 @@ pub fn bind(
                     common_align = common_align.max(align);
                     regular_common = Some((common_size, common_align));
                     if let Binding::Dynamic { binding, .. } = state
-                        && !dsos[binding].displaces_common(dsos[binding].defs[name])
-                        && let Some(provider) = initialized_provider
-                    {
-                        state = Binding::Dynamic {
-                            source: provider,
-                            binding: provider,
-                        };
-                    }
-                    if let Binding::Dynamic { binding, .. } = state
                         && !dsos[binding].enlarges_common(dsos[binding].defs[name])
                     {
                         let ignored = dsos[binding].defs[name];
                         state = if ignored.weak
                             && !matches!(ignored.sym_type, STT_FUNC | STT_GNU_IFUNC | STT_TLS)
                         {
-                            initialized_provider.map_or(
-                                Binding::Dynamic {
-                                    source: binding,
-                                    binding,
-                                },
-                                |provider| Binding::Dynamic {
-                                    source: provider,
-                                    binding: provider,
-                                },
-                            )
+                            Binding::Dynamic {
+                                source: binding,
+                                binding,
+                            }
                         } else {
                             first_provider = None;
                             Binding::Empty
@@ -379,6 +364,16 @@ pub fn bind(
                     }
                 }
             }
+        }
+        // A later native weak definition can clear non-displacing DSO
+        // provenance without replacing COMMON. Choose its final fallback only
+        // after those events, retaining COMMON geometry for COPY metadata.
+        if let Binding::Common {
+            provider: Some(source),
+            ..
+        } = &mut state
+        {
+            *source = initialized_provider.unwrap_or(*source);
         }
         let (copy_size, copy_align) = match state {
             Binding::Common { size, align, .. } => (size, align),
