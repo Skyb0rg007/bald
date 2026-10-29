@@ -1,6 +1,7 @@
 use anyhow::{Context, Error};
 use bald_error::implementation::{
-    anyhow_context, anyhow_context_message, io_context, io_context_message,
+    anyhow_context, anyhow_context_message, integer_context, integer_context_message, io_context,
+    io_context_message,
 };
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
@@ -218,6 +219,22 @@ fn allocation_probe_child() {
         "anyhow/owned",
         || Err::<(), _>(a).context(am).unwrap_err(),
         || anyhow_context_message(b, bm),
+    );
+    let a = u8::try_from(u16::MAX).unwrap_err();
+    let b = a;
+    check_allocation(
+        "integer/literal",
+        || Err::<(), _>(a).context("outer context").unwrap_err(),
+        || integer_context(b, "outer context"),
+    );
+    let a = u8::try_from(u16::MAX).unwrap_err();
+    let b = a;
+    let am = String::from("outer context");
+    let bm = am.clone();
+    check_allocation(
+        "integer/owned",
+        || Err::<(), _>(a).context(am).unwrap_err(),
+        || integer_context_message(b, bm),
     );
 }
 fn check_allocation(name: &str, original: impl FnOnce() -> Error, shared: impl FnOnce() -> Error) {
