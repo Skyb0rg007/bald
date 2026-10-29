@@ -161,7 +161,7 @@ pub fn assign_addresses(
                 gnu_insert: script.filter(|script| !script.lld && script.insert().is_some()),
                 base: &mut base,
                 page,
-                bss_word: if control.ld_lld || script.is_some() {
+                bss_word: if control.ld_lld || script.is_some_and(|s| s.insert().is_none()) {
                     0
                 } else if arch.is_32bit() {
                     4

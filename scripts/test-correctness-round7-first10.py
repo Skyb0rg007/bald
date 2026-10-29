@@ -157,6 +157,27 @@ std::cout<<std::regex_match(s,r)<<ss.str()<<std::get<std::string>(v)<<"\\n";}
                     self.assertEqual(actual.symbols()['__myend'][0], actual.sections['.myins'][3] + 4)
 
 
+    def test_f1341_gnu_insert_preserves_default_bss_word_padding(self):
+        for target, emulation, word in [('x86_64-linux-gnu', 'elf_x86_64', 8),
+                                        ('i386-linux-gnu', 'elf_i386', 4)]:
+            obj = self.obj('bss', '.globl _start\n.text\n_start: ret\n'
+                           '.section .foo,"a"\n.byte 1\n.bss\n.byte 0\n', target)
+            script = self.root / 'bss.ld'
+            for leading in ['', '. = ALIGN(0x100);']:
+                script.write_text('SECTIONS { ' + leading + ' .myins : { *(.foo) } } INSERT AFTER .text;')
+                for warm in [False, True, True]:
+                    result, image = self.link('bald', [obj], ['-m', emulation, '-T', script], warm=warm)
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    e = Elf(image)
+                    bss = e.sections['.bss']
+                    self.assertEqual(bss[5], word)
+                    self.assertEqual(e.symbols()['_end'][0], bss[3] + word)
+                    self.assertEqual(e.symbols()['_end'][0] % word, 0)
+            script.write_text('SECTIONS { . = 0x10000; .text : { *(.text) } .foo : { *(.foo) } .bss : { *(.bss) } }')
+            result, image = self.link('bald', [obj], ['-m', emulation, '-T', script])
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(Elf(image).sections['.bss'][5], 1)
+
 
 if __name__ == '__main__':
     Round7.binary = str(Path(sys.argv.pop(1)).resolve())
