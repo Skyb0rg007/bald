@@ -46,6 +46,16 @@ class Round7(Audit):
                     self.assertEqual(self.lma(actual, name), self.lma(reference, name), name)
                 self.assertEqual(sum(p[0] == 1 for p in actual.segments), sum(p[0] == 1 for p in reference.segments))
 
+        writable = self.obj('writable', '.globl _start\n_start: .space 12\n.data\n.byte 1\n.section .tail,"aw"\n.byte 1\n')
+        for memory in ['', 'MEMORY { R : ORIGIN = 0x1000, LENGTH = 0x10000 }']:
+            region = '>R' if memory else ''
+            for fixed in ['', '0x4000']:
+                script = self.script(f'{memory} SECTIONS {{ .text 0x1000 : AT(0x2000) {{ *(.text) }} {region} .data {fixed} : {{ *(.data) }} {region} .tail : {{ *(.tail) }} {region} }}')
+                reference = self.linked('bald', [writable], ['-T', script], True)
+                actual = self.linked('bald', [writable], ['-T', script])
+                for name in ['.text', '.data', '.tail']:
+                    self.assertEqual(self.lma(actual, name), self.lma(reference, name), (memory, fixed, name))
+
     def test_f1386_gnu_explicit_address_aligns_inherited_lma(self):
         obj = self.obj('align', '.globl _start\n_start: ret\n.section .a1,"a"\n.p2align 3\n.zero 16\n.section .a2,"a"\n.zero 3\n')
         script = self.script('SECTIONS { . = 0x400000; .text : { *(.text) } .o0 : AT(0x400001) { *(.a1) } .o2 0x400100 : ALIGN(0x100) { *(.a2) } /DISCARD/ : { *(*) } }')
