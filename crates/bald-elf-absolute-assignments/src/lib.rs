@@ -6,7 +6,7 @@
 //! whose numeric values stay fixed when addresses move, for relaxation planning.
 //! `--defsym name=expr` is such an assignment.
 
-use bald_input_types::FileRef;
+use bald_input_types::{FileRef, GlobalId};
 use bald_resolve_types::{Definition, Resolution};
 use bald_script_env::{BaseEnv, SectionRef};
 use bald_script_expr::Expr;
@@ -26,6 +26,20 @@ const SHIFT: u64 = 0x1_0000_0000;
 pub struct AssignmentKinds {
     pub absolute: Vec<bald_input_types::GlobalId>,
     pub fixed: Vec<bald_input_types::GlobalId>,
+}
+impl AssignmentKinds {
+    /// GNU's absolute symbol-table expressions may still denote moving GOT addresses.
+    pub fn moving_absolute(&self, lld: bool) -> Vec<GlobalId> {
+        if lld {
+            Vec::new()
+        } else {
+            self.absolute
+                .iter()
+                .copied()
+                .filter(|id| self.fixed.binary_search(id).is_err())
+                .collect()
+        }
+    }
 }
 pub fn absolute_assignments(
     script: &Sections,
@@ -92,7 +106,6 @@ pub fn absolute_assignments(
     let mut aliases = FxHashMap::default();
     let shared: Vec<_> = nodes
         .iter()
-        .take(if lld { nodes.len() } else { 0 })
         .enumerate()
         .map(|(index, &(expr, section))| {
             if section.is_some() {
@@ -102,11 +115,19 @@ pub fn absolute_assignments(
             while let Expr::SegmentStart(_, default) = expr {
                 expr = default;
             }
-            let Expr::Sym(name) = expr else { return None };
+            let (name, operator, number, reversed) = match expr {
+                Expr::Sym(name) => (name, u8::MAX, 0, false),
+                Expr::Bin(operator, left, right) => match (&**left, &**right) {
+                    (Expr::Sym(name), Expr::Num(number)) => (name, *operator as u8, *number, false),
+                    (Expr::Num(number), Expr::Sym(name)) => (name, *operator as u8, *number, true),
+                    _ => return None,
+                },
+                _ => return None,
+            };
             if history.contains_key(name.as_bytes()) {
                 return None;
             }
-            match aliases.entry(name.as_bytes()) {
+            match aliases.entry((name.as_bytes(), operator, number, reversed)) {
                 std::collections::hash_map::Entry::Occupied(first) => Some(*first.get()),
                 std::collections::hash_map::Entry::Vacant(first) => {
                     first.insert(index);

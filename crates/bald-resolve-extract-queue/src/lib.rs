@@ -1,6 +1,7 @@
 //! A reference queued for the archive-extraction drain, and the definition
 //! states it is settled by.
 
+pub mod order;
 use bald_resolve_extract_types::WhyReferrer;
 use bald_resolve_lazy_providers::MemberIndex;
 use bald_resolve_lazy_table::{EntryRef, LazyTable};
@@ -12,6 +13,24 @@ pub const COMMON_DEF: u8 = 2;
 pub const REAL_DEF: u8 = 3;
 
 pub type Cause<'link> = (&'link [u8], WhyReferrer);
+
+/// A definition or reference's exact point within an eager input. Ordinary
+/// objects publish definitions at zero; DSOs retain dynsym order. The symbol
+/// rank and reference marker occupy the former tuple's padding.
+#[derive(Clone, Copy)]
+pub struct ReadDefinition<'table> {
+    pub input: usize,
+    pub state: &'table std::sync::atomic::AtomicU8,
+    pub symbol: u32,
+    pub value: u8,
+    pub reference: bool,
+}
+impl ReadDefinition<'_> {
+    pub fn point(&self) -> (usize, u32) {
+        (self.input, self.symbol)
+    }
+}
+const _: [(); 24] = [(); std::mem::size_of::<ReadDefinition<'_>>()];
 
 /// A queued reference, already resolved to its extraction-table entry.
 /// Names absent from the table can never extract a member and are not queued.

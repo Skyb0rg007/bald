@@ -432,7 +432,7 @@ pub fn select_with_displaced<'a>(
     info: &mut [Vec<Option<Comdat<'a>>>],
     mingw: bool,
     force_multiple: Option<&mut Vec<String>>,
-) -> Result<Vec<Vec<bool>>> {
+) -> Result<(Vec<Vec<bool>>, Vec<InputSectionRef>)> {
     let mut displaced = Vec::new();
     let mut kept = select_comdats_policy(
         objects,
@@ -442,7 +442,10 @@ pub fn select_with_displaced<'a>(
         None,
         Some(&mut displaced),
     )?;
-    for input in displaced {
+    if displaced.is_empty() {
+        return Ok((kept, displaced));
+    }
+    for &input in &displaced {
         let oi = input.object().index();
         let si = input.section().index();
         info[oi][si] = Some(Comdat::LocalOnly);
@@ -451,7 +454,7 @@ pub fn select_with_displaced<'a>(
     for ((object, roles), selected) in objects.iter().zip(info).zip(&mut kept) {
         resolve_comdat_associations(object, roles, selected)?;
     }
-    Ok(kept)
+    Ok((kept, displaced))
 }
 
 fn select_comdats_policy(

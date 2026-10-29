@@ -1,7 +1,7 @@
 //! Coordinate COMDAT selection, reachability, folding and section placement.
 use anyhow::Result;
 use bald_coff::CoffObject;
-use bald_pe_comdat::{Comdat, comdat_info, select_with_displaced};
+use bald_pe_comdat::{comdat_info, select_with_displaced};
 use bald_pe_section_gc::gc::{self, GcOptions};
 use bald_pe_section_icf::{IcfOptions, addrsig, icf};
 use bald_pe_section_plan::{CallGraphOptions, DefaultMerges, SectionPlan};
@@ -29,13 +29,16 @@ pub fn plan_with_security_timed<'a>(
     phase("pe-comdat-info");
     let mut warnings = Vec::new();
     let mut gnu_warnings = Vec::new();
-    let mut comdat_kept = if discovery.gnu_ld {
-        bald_pe_comdat::select_comdats_gnu(
-            objects,
-            &comdat_info,
-            discovery.force_multiple.then_some(&mut warnings),
-            &mut gnu_warnings,
-        )?
+    let (mut comdat_kept, displaced) = if discovery.gnu_ld {
+        (
+            bald_pe_comdat::select_comdats_gnu(
+                objects,
+                &comdat_info,
+                discovery.force_multiple.then_some(&mut warnings),
+                &mut gnu_warnings,
+            )?,
+            Vec::new(),
+        )
     } else {
         select_with_displaced(
             objects,
@@ -123,10 +126,8 @@ pub fn plan_with_security_timed<'a>(
         &folds,
         discovery,
     );
-    for (placements, roles) in discovered.placements.iter_mut().zip(&comdat_info) {
-        for (placement, role) in placements.iter_mut().zip(roles) {
-            placement.local_only = matches!(role, Some(Comdat::LocalOnly));
-        }
+    for input in displaced {
+        discovered.placements[input.object().index()][input.section().index()].local_only = true;
     }
     phase("pe-section-discovery");
     discovered.contributions = bald_pe_section_order::order(

@@ -104,6 +104,7 @@ impl Fixture {
             strong_dynamic_references: vec![],
             absolute_assigned: vec![],
             fixed_assigned: Vec::new(),
+            moving_absolute_assigned: Vec::new(),
             script_symbols: vec![],
             dso_name_globals: vec![],
             rejected_symbols: Default::default(),

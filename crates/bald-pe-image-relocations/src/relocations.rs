@@ -162,6 +162,17 @@ fn apply_section(
     if relocs.len() == 0 {
         return Ok(());
     }
+    if !stage_debug
+        && opts.interiors.is_none()
+        && symbols.local_rvas.get(job.object).is_some_and(|local| {
+            bald_pe_resolve_target::import_rva::local(object, job.section, opts.machine, local)
+                .is_some_and(|(field, target)| {
+                    bald_pe_write_reloc::imports::write_local_rva(file, field, target)
+                })
+        })
+    {
+        return Ok(());
+    }
     // Debug information is not loaded: its addresses need no base relocation.
     let mut unloaded = Vec::new();
     let dwarf = object.is_kept_dwarf(job.section);

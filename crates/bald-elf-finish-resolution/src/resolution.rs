@@ -1,7 +1,6 @@
 use anyhow::Result;
 use bald_args_elf::{SymbolPolicy, UndefAction, Unresolved};
 use bald_elf_common_policy::default_bounds;
-use bald_elf_lto_diagnostics::check;
 use bald_input_types::{FileRef, GlobalId};
 use bald_layout_bin_types::{PreLayout, PreLayoutPrescan};
 use bald_resolve_types::{self as resolve_types, Resolution};
@@ -565,7 +564,7 @@ pub fn run<'link>(
         no_undefined: resolve.no_undefined,
         ignored: resolve.ignore_unresolved,
     };
-    check(diag, &resolution, files, resolve.lto_undefined, policy)?;
+    bald_elf_lto_diagnostics::check(diag, &resolution, files, resolve.lto_undefined, policy)?;
     let diagnostic_inputs = bald_resolve_run::UndefinedDiagnosticInputs {
         relocatable: resolve.relocatable,
         script: resolve.script,
@@ -600,6 +599,7 @@ pub fn run<'link>(
             &resolution,
             resolve.symbols.ld_lld,
         );
+        resolution.moving_absolute_assigned = kinds.moving_absolute(resolve.symbols.ld_lld);
         resolution.absolute_assigned = kinds.absolute;
         resolution.fixed_assigned = kinds.fixed;
         resolution.script_symbols = bald_script_symbol_types::script_symbols(

@@ -44,6 +44,17 @@ pub fn events(
     } else {
         std::iter::once(0..commands.len()).collect()
     };
+    // CLI assignments prepended to an INSERT run before the default layout,
+    // just like commands following its final INSERT statement.
+    let prefix = sections
+        .inserts
+        .first()
+        .filter(|insert| insert.start != 0)
+        .map(|insert| {
+            let group = groups.len();
+            groups.push(0..insert.start);
+            group
+        });
     let trailing = sections.insert_trailing();
     let leading = (!trailing.is_empty()).then(|| {
         let group = groups.len();
@@ -118,7 +129,7 @@ pub fn events(
     // Commands run where the sections around them say: an orphan anchored
     // between the image's first `. =` and a second one (see `order_keys`)
     // comes between them, as in ld.
-    if let Some(group) = leading {
+    for group in prefix.into_iter().chain(leading) {
         run_to(&mut events, &mut cursors, group, usize::MAX);
     }
     for (position, &section) in order.iter().enumerate() {

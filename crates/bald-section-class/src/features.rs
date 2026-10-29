@@ -469,6 +469,27 @@ impl NameFlags {
         self.0 = (self.0 & !8) | (u8::from(warnings) << 3);
         self
     }
+    /// Parsed ordinary nonalloc relocation holders may disappear with GC.
+    pub fn note_gc_metadata(&mut self, name: &[u8], kind: u32) {
+        if kind != SHT_NOTE
+            && ![
+                b".debug".as_slice(),
+                b".zdebug",
+                b".line",
+                b".stab",
+                b".gnu.linkonce.wi.",
+                b".gnu.debuglto_.debug_",
+            ]
+            .iter()
+            .any(|prefix| name.starts_with(prefix))
+            && !matches!(name, b".eh_frame" | b".gcc_except_table" | b".gdb_index")
+        {
+            self.0 |= 16;
+        }
+    }
+    pub fn gc_metadata(self) -> bool {
+        self.0 & 16 != 0
+    }
     pub fn gnu_warnings(self) -> bool {
         self.0 & 8 != 0
     }

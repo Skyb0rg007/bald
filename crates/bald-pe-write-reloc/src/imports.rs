@@ -51,3 +51,76 @@ pub fn write_import_thunk(
     }
     Ok(())
 }
+
+/// Apply a bounded local RVA field without changing any bytes on fallback.
+pub fn write_local_rva(file: &mut [u8], field: usize, target: u64) -> bool {
+    let Some(end) = field.checked_add(4) else {
+        return false;
+    };
+    let Some(bytes) = file.get_mut(field..end) else {
+        return false;
+    };
+    let addend = i32::from_le_bytes(bytes.try_into().expect("checked four-byte field"));
+    let value = i128::from(target) + i128::from(addend);
+    let value = if value < 0 {
+        value + (1i128 << 32)
+    } else {
+        value
+    };
+    let Ok(value) = u32::try_from(value) else {
+        return false;
+    };
+    bytes.copy_from_slice(&value.to_le_bytes());
+    true
+}
+
+#[cfg(test)]
+mod tests {
+    use super::write_local_rva;
+    use crate::{RelocInput, apply_reloc};
+    #[test]
+    fn checked_rva_fields_match_general_relocations_at_boundaries() {
+        for (machine, rtype) in [(0x8664, 3), (0x14c, 7)] {
+            for target in [0, 1, 0x1000, u64::from(u32::MAX), u64::MAX] {
+                for addend in [i32::MIN, -1, 0, 1, i32::MAX] {
+                    for field in [0usize, 3, 9, usize::MAX] {
+                        let mut input = [0x55; 12];
+                        if let Some(bytes) = field
+                            .checked_add(4)
+                            .and_then(|end| input.get_mut(field..end))
+                        {
+                            bytes.copy_from_slice(&addend.to_le_bytes());
+                        }
+                        let mut fast = input;
+                        let mut general = input;
+                        let used = write_local_rva(&mut fast, field, target);
+                        let result = apply_reloc(
+                            &mut general,
+                            RelocInput {
+                                target_absolute: false,
+                                machine,
+                                field,
+                                rtype,
+                                target_rva: target,
+                                target_section_offset: None,
+                                target_section_number: None,
+                                site_rva: 0,
+                                image_base: 0x140000000,
+                            },
+                            &mut Vec::new(),
+                        );
+                        assert_eq!(
+                            used,
+                            result.is_ok(),
+                            "{machine:x} {target:x} {addend} {field}"
+                        );
+                        assert_eq!(fast, general);
+                        if !used {
+                            assert_eq!(fast, input);
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

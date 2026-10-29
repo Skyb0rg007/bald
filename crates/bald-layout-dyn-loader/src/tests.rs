@@ -21,6 +21,7 @@ fn id(index: usize) -> DsoId {
 }
 fn needed(name: &[u8]) -> DsoRef<'_> {
     DsoRef {
+        symbol_index: 0,
         variant_cc: false,
         name,
         kind: DsoRefKind::Needed,
@@ -105,6 +106,7 @@ fn randomized_closures_match_independent_queue_with_cycles_and_duplicate_identit
                             &names[next() % count]
                         };
                         DsoRef {
+                            symbol_index: 0,
                             kind,
                             ..needed(name)
                         }

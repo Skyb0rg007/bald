@@ -213,7 +213,7 @@ pub fn discard_groups(data: &[u8], discarded: &[bool]) -> Option<Vec<u8>> {
         }
         if section.kind == 17 && section.size >= 4 {
             let members = data.get(section.offset + 4..section.offset + section.size)?;
-            let lost = members.chunks_exact(4).any(|member| {
+            let lost = members.as_chunks::<4>().0.iter().any(|member| {
                 let index = layout.get(member, 0, 4).unwrap() as usize;
                 discarded.get(index).copied().unwrap_or(false)
             });

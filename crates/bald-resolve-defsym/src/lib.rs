@@ -365,7 +365,8 @@ pub fn version_nodes<'link>(
     }
 }
 
-/// A dropped shared provider is not a genuine weak-zero expression operand.
+/// GNU alias expressions require a definition even for a weak object reference.
+/// LLD still permits a genuine weak-zero operand after dependency selection.
 #[cold]
 pub fn check_undefined_alias_target(
     files: &[bald_input_types::FileRef<'_>],

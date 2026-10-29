@@ -72,11 +72,12 @@ fn read_remap_file_for(
         .with_context(|| format!("cannot read {path}"))?;
     *aux_hash = aux_hash.rotate_left(7) ^ fnv1a(&text);
     for line in text.split(|b| *b == b'\n') {
-        let line = if lld {
-            line
-        } else {
-            line.split(|&b| b == b'#').next().unwrap()
-        };
+        if !lld {
+            if let Some(rule) = gnu_remap(line)? {
+                rules.push(rule);
+            }
+            continue;
+        }
         // LLD trims ASCII separators and recognizes only whole-line comments.
         // Hashes and Unicode whitespace within a rule are filename bytes.
         let space = |b: &u8| b.is_ascii_whitespace() || *b == 0x0b;
@@ -87,11 +88,7 @@ fn read_remap_file_for(
             .map_or(start, |i| i + 1);
         let line = &line[start..end];
         if !line.is_empty() && !line.starts_with(b"#") {
-            rules.push(if lld {
-                parse_remap_bytes(line)?
-            } else {
-                gnu_remap(line)?
-            });
+            rules.push(parse_remap_bytes(line)?);
         }
     }
     Ok(())
@@ -100,24 +97,42 @@ fn read_remap_file_for(
 // GNU's file grammar reads two words separated by whitespace or a single
 // equals. Further words are ignored; unlike direct rules, filenames cannot
 // contain those separators. In particular a second equals yields an empty name.
-fn gnu_remap(line: &[u8]) -> Result<(Vec<u8>, PathBuf)> {
+fn gnu_remap(line: &[u8]) -> Result<Option<(Vec<u8>, PathBuf)>> {
     let space = |b: &u8| b.is_ascii_whitespace();
+    let Some(start) = line.iter().position(|b| !space(b)) else {
+        return Ok(None);
+    };
+    let line = &line[start..];
+    if line.starts_with(b"#") {
+        return Ok(None);
+    }
     let separator = |b: &u8| space(b) || *b == b'=';
-    let at = line.iter().position(separator).with_context(|| {
-        format!(
-            "malformed remap file entry: {:?}",
-            String::from_utf8_lossy(line)
-        )
-    })?;
+    let at = line
+        .iter()
+        .position(|b| separator(b) || *b == b'#')
+        .filter(|&at| line[at] != b'#')
+        .with_context(|| {
+            format!(
+                "malformed remap file entry: {:?}",
+                String::from_utf8_lossy(line)
+            )
+        })?;
     let rest = &line[at + 1..];
-    let start = rest.iter().position(|b| !space(b)).with_context(|| {
-        format!(
-            "malformed remap file entry: {:?}",
-            String::from_utf8_lossy(line)
-        )
-    })?;
+    let start = rest
+        .iter()
+        .position(|b| !space(b))
+        .filter(|&start| rest[start] != b'#')
+        .with_context(|| {
+            format!(
+                "malformed remap file entry: {:?}",
+                String::from_utf8_lossy(line)
+            )
+        })?;
     let rest = &rest[start..];
-    let to = &rest[..rest.iter().position(separator).unwrap_or(rest.len())];
+    let to = &rest[..rest
+        .iter()
+        .position(|b| separator(b) || *b == b'#')
+        .unwrap_or(rest.len())];
     #[cfg(unix)]
     let path = {
         use std::os::unix::ffi::OsStrExt;
@@ -125,7 +140,7 @@ fn gnu_remap(line: &[u8]) -> Result<(Vec<u8>, PathBuf)> {
     };
     #[cfg(not(unix))]
     let path = PathBuf::from(std::str::from_utf8(to)?);
-    Ok((line[..at].to_vec(), path))
+    Ok(Some((line[..at].to_vec(), path)))
 }
 
 /// Store source positions only on opt-in remapping rules.
