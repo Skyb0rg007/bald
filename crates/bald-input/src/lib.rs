@@ -1,5 +1,6 @@
 //! Input loading and borrowed parsing with mappings retained in [`bald_input_storage::LinkStorage`].
 use anyhow::{Context, Result, bail};
+use bald_args_common::{Input, InputKind};
 use bald_error::implementation::integer_context as int_context;
 use bald_error::{ErrorKind, ResultExt as _};
 use bald_input_archive as archive;
@@ -23,7 +24,6 @@ use bald_input_types::{ExpandedInputs, MemberUnit, RawInput};
 use rayon::prelude::*;
 use std::borrow::Cow;
 use std::path::{Path, PathBuf};
-use bald_args_common::{Input, InputKind};
 /// Expand libraries and archives after `preceding`, keeping its DSO identities. A non-as-needed repeat can make an earlier DSO required by the loader.
 pub fn expand_inputs<'arg: 'link, 'link>(
     input_context: &InputContext<'link>,
