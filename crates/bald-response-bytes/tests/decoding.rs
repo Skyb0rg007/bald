@@ -31,7 +31,7 @@ fn decodes_response_byte_order_marks_and_rejects_corrupt_utf16() {
 #[test]
 fn llvm_native_posix_tokens_keep_vertical_whitespace() {
     use bald_response_bytes::tokens;
-    for separator in [b'\x0b', b'\x0c'] {
+    for separator in *b"\x0b\x0c" {
         for quoted in [false, true] {
             let mut input = if quoted {
                 b"\"left\"".to_vec()
