@@ -85,7 +85,6 @@ pub fn own_contents(outsecs: &OutSecs, plans: &[ScriptSecPlan]) -> Vec<(OutputSe
         .map(|section| (section, outsecs.secs[section].size))
         .collect()
 }
-
 /// Put those sizes back after binning's replay sized the sections whole;
 /// the walk sizes them again around the contents.
 pub fn restore_own(outsecs: &mut OutSecs, own: Vec<(OutputSectionId, u64)>) {
