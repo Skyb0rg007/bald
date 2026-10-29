@@ -875,6 +875,7 @@ pub fn sort_gnu_contributions<'link, T: Copy>(
         items[to] = old[from];
     }
 }
+
 #[cfg(test)]
 mod tests {
     use super::init_priority_of;

@@ -1,6 +1,7 @@
 //! Personality-aware option dispatch, independent of finalized argument types.
 #![forbid(clippy::pub_use)]
 mod pe_lld;
+mod short;
 use anyhow::{Result, bail};
 use bald_args_common::InputKind;
 use bald_args_diagnostics::Diagnostics;
@@ -35,7 +36,8 @@ pub fn parse_options<'arg, I: Iterator<Item = &'arg str> + Clone>(
     state.pe.lld_mingw = driver == Driver::Mingw;
     let mut empty_input = false;
     let mut mingw_build_id = pe_lld::BuildId::default();
-    while let Some(arg) = argv.next() {
+    let mut short_options = Vec::new();
+    while let Some(arg) = short_options.pop().or_else(|| argv.next()) {
         if state.input.native_argv.active() && bald_args_native::handle(&mut state, arg)? {
             continue;
         }
@@ -197,6 +199,20 @@ pub fn parse_options<'arg, I: Iterator<Item = &'arg str> + Clone>(
             .map_err(anyhow::Error::msg)?
         {
             argv.prepend(Box::leak(expanded.into_boxed_str()));
+            continue;
+        }
+        if !lld
+            && !state.macho.ld64_syntax
+            && let Some(flags) = short::expand(arg)?
+        {
+            for flag in &flags[1..] {
+                if flag.as_bytes()[1] != arg.as_bytes()[1] {
+                    diagnostics.warn(format_args!(
+                        "grouped short command line options are deprecated: {arg}"
+                    ));
+                }
+            }
+            short_options.extend(flags.into_iter().rev());
             continue;
         }
         let long = pe_gnu.then(|| bald_args_pe_gnu::long_option(arg)).flatten();

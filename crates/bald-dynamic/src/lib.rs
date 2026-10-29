@@ -308,6 +308,7 @@ impl<'link> SharedObject<'link> {
                 })
         };
         let mut dynsym_base = 0;
+        let mut tls_definition = false;
         let mut defs: FxHashMap<&'link [u8], &'link DsoSym<'link>> = FxHashMap::default();
         let mut strong_undefs: Vec<(&'link [u8], Option<NeededVersion<'link>>)> = Vec::new();
         // The versions references ask for, read once one does.
@@ -437,6 +438,7 @@ impl<'link> SharedObject<'link> {
                             });
                             continue;
                         }
+                        tls_definition |= sym.sym_type() == STT_TLS;
                         // versym index: strip the hidden bit; a hidden entry
                         // is a non-default (compat) version, not the default
                         // this name should bind to. Index 0/1 = unversioned.
@@ -609,9 +611,10 @@ impl<'link> SharedObject<'link> {
         Ok(SharedObject {
             dynsym_base,
             has_variant_cc,
-            has_tls_definitions: sections
-                .iter()
-                .any(|header| header.sh_flags & bald_elf_types::SHF_TLS != 0),
+            has_tls_definitions: tls_definition
+                || sections
+                    .iter()
+                    .any(|header| header.sh_flags & bald_elf_types::SHF_TLS != 0),
             has_version_definitions: !verdef_names.is_empty(),
             name,
             soname,

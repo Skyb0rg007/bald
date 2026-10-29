@@ -203,6 +203,29 @@ int main(void){printf("%d %d\\n",readtv(),lib_call());}
             self.assertIn('.chosen', e.sections)
             self.assertEqual(e.section_bytes(e.sections['.chosen']), marker)
 
+    def test_f1353_gnu_grouped_short_options_keep_order_and_diagnostics(self):
+        obj = self.obj('cluster', '.text\n.globl f\nf: ret\nlocal: ret\n.Ltmp: ret\n.section .debug_foo,""\n.byte 1\n', flags=['-Wa,-L'])
+        for cluster in ['-sx', '-Ss', '-xs', '-sX', '-sS', '-xX', '-Xx', '-gS', '-ss']:
+            self.checked(['ld', '-shared', obj, cluster, '-o', 'reference'])
+            expected = Elf(self.root / 'reference')
+            result, image = self.link('bald', [obj], ['-shared', cluster])
+            self.assertEqual(result.returncode, 0, result.stderr)
+            actual = Elf(image)
+            relevant = {'f', 'local', '.Ltmp'}
+            self.assertEqual(set(actual.symbols()) & relevant, set(expected.symbols()) & relevant, cluster)
+            self.assertEqual('.debug_foo' in actual.sections, '.debug_foo' in expected.sections, cluster)
+            self.assertEqual(b'grouped short command line options are deprecated' in result.stderr, cluster != '-ss')
+        for cluster in ['-sx', '-ss']:
+            result, _ = self.link('bald', [obj], ['-shared', '--fatal-warnings', cluster])
+            self.assertEqual(result.returncode == 0, cluster == '-ss')
+        for cluster in ['-sLfoo', '-sxo']:
+            reference = self.tool(['ld', '-shared', obj, cluster, '-o', 'reference'])
+            result, _ = self.link('bald', [obj], ['-shared', cluster])
+            self.assertNotEqual(reference.returncode, 0)
+            self.assertNotEqual(result.returncode, 0)
+        result, _ = self.link('ld.lld', [obj], ['-shared', '-sx'])
+        self.assertNotEqual(result.returncode, 0)
+
 
 if __name__ == '__main__':
     Round7.binary = str(Path(sys.argv.pop(1)).resolve())

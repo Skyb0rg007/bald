@@ -1,6 +1,7 @@
 //! GNU DSO nominations and native definition type compatibility.
 #![forbid(clippy::pub_use)]
 mod history;
+mod tls;
 use bald_dynamic::SharedObject;
 use bald_elf_types::{STT_GNU_IFUNC, STT_NOTYPE, STT_OBJECT};
 use bald_input_types::{FileRef, GlobalId};
@@ -27,29 +28,15 @@ pub fn prepare(
     if lld || dsos.is_empty() {
         return Ok(());
     }
-    // Shared outputs need no export nominations. Preserve that fast path when
-    // neither side can supply TLS; untyped labels in TLS sections count too.
-    // Inspect symbol types as well as the DSO summary so accepted unusual
-    // section/type combinations retain the ordinary diagnostic path.
-    if exports_all
-        && !resolution
-            .globals
-            .iter()
-            .any(|global| global.tls & bald_resolve_types::TLS_REFERENCE != 0)
-        && !files.iter().any(|file| {
-            file.sections
-                .iter()
-                .any(|section| section.sh_flags & bald_elf_types::SHF_TLS != 0)
-        })
-        && !dsos.iter().chain(needed).any(|dso| {
-            dso.has_tls_definitions
-                || dso
-                    .defs
-                    .values()
-                    .any(|symbol| symbol.sym_type == bald_elf_types::STT_TLS)
-        })
-    {
-        return Ok(());
+    if exports_all {
+        return tls::validate(
+            files,
+            dsos,
+            needed,
+            resolution,
+            (file_positions, dso_positions, arrivals),
+            kept,
+        );
     }
     let mut found: Vec<_> = bald_dynamic::export_candidate_names(dsos, needed)
         .par_iter()
@@ -127,31 +114,12 @@ pub fn prepare(
                 | Definition::Dynamic { .. }
                 | Definition::DiscardedCommon { .. } => continue,
             };
-            if let Definition::Section(reference) = global.def
-                && !(dso.as_needed
-                    && kept.is_some_and(|kept| {
-                        !kept.contains(&bald_input_types::DsoId::from_usize_unchecked(dso_index))
-                    }))
+            if !dso.as_needed
+                || kept.is_none_or(|kept| {
+                    kept.contains(&bald_input_types::DsoId::from_usize_unchecked(dso_index))
+                })
             {
-                let file = files[reference.file.index()];
-                let regular_tls = kind == bald_elf_types::STT_TLS
-                    || kind == STT_NOTYPE
-                        && file
-                            .sym_real_section(reference.sym.index())
-                            .is_some_and(|section| {
-                                file.sections[section.index()].sh_flags & bald_elf_types::SHF_TLS
-                                    != 0
-                            });
-                if regular_tls != (symbol.sym_type == bald_elf_types::STT_TLS)
-                    && (before >= at || kind == STT_NOTYPE)
-                {
-                    anyhow::bail!(
-                        "{}: TLS definition in {} mismatches non-TLS definition in {}",
-                        String::from_utf8_lossy(global.name),
-                        if regular_tls { file.name } else { &dso.name },
-                        if regular_tls { &dso.name } else { file.name }
-                    );
-                }
+                tls::check(files, global, dso, symbol.sym_type, before, at)?;
             }
             let prior = if before < at && kind != STT_NOTYPE {
                 Some(kind)
@@ -170,9 +138,7 @@ pub fn prepare(
             .filter(|reference| reference.kind != bald_dynamic::DsoRefKind::Needed)
             .count();
     }
-    if !exports_all {
-        resolution.dso_name_globals = found;
-    }
+    resolution.dso_name_globals = found;
     Ok(())
 }
 
