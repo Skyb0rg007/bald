@@ -2,6 +2,7 @@
 use crate::types::{u16_at, u32_at};
 use crate::{Contribution, push16, push32, put16, put32};
 use anyhow::{Context, Result, ensure};
+use bald_error::implementation::integer_context as int_context;
 use rayon::prelude::*;
 
 pub fn headers(image: &[u8]) -> Result<Vec<u8>> {
@@ -45,8 +46,9 @@ pub fn contributions(
     if all.is_empty() {
         return Ok((vec![], vec![]));
     }
-    let mut order: Vec<u32> =
-        (0..u32::try_from(all.len()).context("too many PDB contributions")?).collect();
+    let mut order: Vec<u32> = (0..u32::try_from(all.len())
+        .map_err(|e| int_context(e, "too many PDB contributions"))?)
+        .collect();
     order.par_sort_by_key(|&i| {
         let c = &all[i as usize];
         (c.section, c.offset, c.module)

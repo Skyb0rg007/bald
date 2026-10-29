@@ -1,4 +1,5 @@
 use anyhow::{Context, Result, bail, ensure};
+use bald_error::implementation::integer_context as int_context;
 use rayon::prelude::*;
 use rustc_hash::{FxHashMap, FxHasher};
 use std::{
@@ -318,12 +319,13 @@ pub fn parse_record<'a>(b: &'a [u8], refs: &mut Vec<Reference>) -> Result<Record
         }
         _ => {}
     }
-    u32::try_from(refs.len()).context("too many CodeView references")?;
+    u32::try_from(refs.len()).map_err(|e| int_context(e, "too many CodeView references"))?;
     Ok(Record {
         bytes: b,
-        refs_start: u32::try_from(refs_start).context("too many CodeView references")?,
+        refs_start: u32::try_from(refs_start)
+            .map_err(|e| int_context(e, "too many CodeView references"))?,
         refs_len: u16::try_from(refs.len() - refs_start)
-            .context("too many references in one CodeView record")?,
+            .map_err(|e| int_context(e, "too many references in one CodeView record"))?,
         space,
     })
 }
@@ -616,7 +618,8 @@ pub fn merge_records_seeded(
                 }
             }
             pad_record(&mut bytes);
-            let length = u16::try_from(bytes.len() - 2).context("PDB type record is too large")?;
+            let length = u16::try_from(bytes.len() - 2)
+                .map_err(|e| int_context(e, "PDB type record is too large"))?;
             put16(&mut bytes, 0, length);
             let value = if rec.space == Space::Type {
                 tpi.insert(&bytes)?
@@ -792,7 +795,8 @@ pub fn stream_after(
             .checked_add(u32::try_from(count)?)
             .context("too many PDB types")?,
     );
-    let size = u32::try_from(out.len() - 56).context("PDB type stream exceeds 4 GiB")?;
+    let size = u32::try_from(out.len() - 56)
+        .map_err(|e| int_context(e, "PDB type stream exceeds 4 GiB"))?;
     put32(&mut out, 16, size);
     put16(&mut out, 20, hash_stream);
     put16(&mut out, 22, u16::MAX);

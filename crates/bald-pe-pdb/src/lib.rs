@@ -4,6 +4,7 @@
 //! symbols are remapped into those shared index spaces. The writer also emits
 //! C13 lines/checksums, DBI modules, and the global `/names` table.
 
+use bald_error::implementation::integer_context as int_context;
 use bald_pdb_index::index;
 use bald_pdb_model::{
     Contribution, Module, ModuleStream, OutputWriter, TypeSource, hash_string_v1, info_stream,
@@ -277,7 +278,8 @@ pub fn write_pdb_with_prepared_types_timed(
             && (i - modules.len()).is_multiple_of(2)
     };
     let stream_count = module_streams.len() - import_modules.len();
-    let hash_index = u16::try_from(7 + stream_count).context("too many PDB module streams")?;
+    let hash_index = u16::try_from(7 + stream_count)
+        .map_err(|e| int_context(e, "too many PDB module streams"))?;
     let id_hash_index = hash_index
         .checked_add(1)
         .context("too many PDB module streams")?;
@@ -304,7 +306,7 @@ pub fn write_pdb_with_prepared_types_timed(
             .context("PDB global references overflow")?;
         push32(
             stream,
-            u32::try_from(size).context("PDB global references overflow")?,
+            u32::try_from(size).map_err(|e| int_context(e, "PDB global references overflow"))?,
         );
         for &offset in refs {
             push32(stream, offset);
@@ -533,7 +535,8 @@ fn build_names_with_extra<'a>(
         if ids.contains_key(source.as_str()) {
             continue;
         }
-        let id = u32::try_from(buffer.len()).context("PDB name table exceeds 4 GiB")?;
+        let id = u32::try_from(buffer.len())
+            .map_err(|e| int_context(e, "PDB name table exceeds 4 GiB"))?;
         ids.insert(source, id);
         buffer.extend_from_slice(&bald_input_file_name::restore(source.as_bytes()));
         buffer.push(0);
@@ -551,7 +554,7 @@ fn build_names_with_extra<'a>(
         let mut i = usize::try_from(hash_string_v1(&bald_input_file_name::restore(
             name.as_bytes(),
         )))
-        .context("PDB name hash exceeds usize")?
+        .map_err(|e| int_context(e, "PDB name hash exceeds usize"))?
             & (capacity - 1);
         while buckets[i] != 0 {
             i = (i + 1) & (capacity - 1);
@@ -563,12 +566,12 @@ fn build_names_with_extra<'a>(
     push32(&mut out, 1);
     push32(
         &mut out,
-        u32::try_from(buffer.len()).context("PDB name buffer exceeds 4 GiB")?,
+        u32::try_from(buffer.len()).map_err(|e| int_context(e, "PDB name buffer exceeds 4 GiB"))?,
     );
     out.extend_from_slice(&buffer);
     push32(
         &mut out,
-        u32::try_from(capacity).context("PDB name-bucket count exceeds u32")?,
+        u32::try_from(capacity).map_err(|e| int_context(e, "PDB name-bucket count exceeds u32"))?,
     );
     for bucket in buckets {
         push32(&mut out, bucket);
@@ -580,7 +583,7 @@ fn build_names_with_extra<'a>(
                 .checked_add(1)
                 .context("PDB name count overflows usize")?,
         )
-        .context("PDB name count exceeds u32")?,
+        .map_err(|e| int_context(e, "PDB name count exceeds u32"))?,
     ); // include the empty string
     Ok((out, ids))
 }

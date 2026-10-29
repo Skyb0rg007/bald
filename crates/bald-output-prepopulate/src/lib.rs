@@ -3,6 +3,7 @@
 //! layout.
 
 use anyhow::{Context, Result, bail};
+use bald_error::implementation::integer_context as int_context;
 use bald_output_io::OutputTransaction;
 use bald_output_stage::staging::Staging;
 use memmap2::MmapMut;
@@ -267,7 +268,7 @@ impl LayoutPrepopulate {
         }
         let len = if reused {
             usize::try_from(metadata.len())
-                .context("existing output exceeds address space")?
+                .map_err(|e| int_context(e, "existing output exceeds address space"))?
                 .min(len)
         } else if !streaming_supported && len < 1024 << 20 {
             len / 2

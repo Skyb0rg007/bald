@@ -8,6 +8,7 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-error = { path = "../bald-error" }
 bald-pdb-uses = { path = "../bald-pdb-uses" }
 bald-pdb-incremental-linker = { path = "../bald-pdb-incremental-linker" }
 bald-pdb-type-index = { path = "../bald-pdb-type-index" }

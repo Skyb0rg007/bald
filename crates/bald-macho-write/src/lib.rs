@@ -1,6 +1,7 @@
 //! The Mach-O output symbol table and its string table.
 
 use anyhow::{Context, Result};
+use bald_error::implementation::integer_context as int_context;
 use bald_macho_write_inputs::{SymtabInputs, View};
 use rustc_hash::{FxHashMap, FxHashSet};
 
@@ -87,8 +88,8 @@ pub fn build_symtab(input: &SymtabInputs<'_>) -> Result<BuiltSymtab> {
         builder.write_header_symbol(header_name, text_section, input.base, false)?;
     }
     builder.write_common_symbols(input, true)?;
-    let mut nlocal =
-        u32::try_from(builder.nlists.len()).context("too many local Mach-O symbols")?;
+    let mut nlocal = u32::try_from(builder.nlists.len())
+        .map_err(|e| int_context(e, "too many local Mach-O symbols"))?;
 
     builder.emit(input.names, defined_events)?;
     builder.write_common_symbols(input, false)?;
@@ -96,8 +97,8 @@ pub fn build_symtab(input: &SymtabInputs<'_>) -> Result<BuiltSymtab> {
         builder.write_header_symbol(header_name, text_section, input.base, true)?;
     }
     builder.write_aliases(input, &mut nlocal)?;
-    let defined_end =
-        u32::try_from(builder.nlists.len()).context("too many defined Mach-O symbols")?;
+    let defined_end = u32::try_from(builder.nlists.len())
+        .map_err(|e| int_context(e, "too many defined Mach-O symbols"))?;
     let ndef = defined_end
         .checked_sub(nlocal)
         .context("Mach-O defined-symbol range precedes locals")?;
@@ -348,15 +349,16 @@ impl<'data> SymtabBuilder<'data> {
         let mut import_index = FxHashMap::default();
         for &name in imports {
             let bytes = &names[name];
-            let n_strx =
-                u32::try_from(self.strtab.len()).context("Mach-O string table exceeds 4 GiB")?;
+            let n_strx = u32::try_from(self.strtab.len())
+                .map_err(|e| int_context(e, "Mach-O string table exceeds 4 GiB"))?;
             let new_size = self
                 .strtab
                 .len()
                 .checked_add(bytes.len())
                 .and_then(|size| size.checked_add(1))
                 .context("Mach-O string-table size overflows usize")?;
-            u32::try_from(new_size).context("Mach-O string table exceeds 4 GiB")?;
+            u32::try_from(new_size)
+                .map_err(|e| int_context(e, "Mach-O string table exceeds 4 GiB"))?;
             self.strtab.extend_from_slice(bytes);
             self.strtab.push(0);
             let ordinal = match import_ordinals
@@ -365,8 +367,9 @@ impl<'data> SymtabBuilder<'data> {
                 .unwrap_or(DylibOrdinal::SELF)
                 .raw()
             {
-                value if value >= 1 => u16::try_from(value)
-                    .context("Mach-O import ordinal exceeds the n_desc field")?,
+                value if value >= 1 => u16::try_from(value).map_err(|error| {
+                    int_context(error, "Mach-O import ordinal exceeds the n_desc field")
+                })?,
                 // `-bundle_loader`'s exports: EXECUTABLE_ORDINAL, as ld64 and
                 // lld write it; anything else is DYNAMIC_LOOKUP_ORDINAL.
                 value if value == i64::from(BIND_SPECIAL_DYLIB_MAIN_EXECUTABLE) => 0xff,
@@ -396,7 +399,7 @@ impl<'data> SymtabBuilder<'data> {
 
 fn output_section_number(input: &View<'_, '_>, output_section: OutputSectionId) -> Result<u8> {
     u8::try_from(out_sec_number(input.sec_order, output_section))
-        .context("Mach-O section number exceeds u8")
+        .map_err(|e| int_context(e, "Mach-O section number exceeds u8"))
 }
 
 fn is_exported(input: &View<'_, '_>, name: &[u8]) -> bool {

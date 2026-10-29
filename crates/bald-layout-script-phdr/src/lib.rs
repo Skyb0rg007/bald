@@ -1,6 +1,7 @@
 //! Script-declared program headers and their membership.
 mod padding;
 use bald_address_domains::Lma;
+use bald_error::implementation::integer_context as int_context;
 use bald_layout_script_phdr_expr as phdr_expr;
 
 use anyhow::{Context, Result};
@@ -465,8 +466,9 @@ pub fn declared_phdrs(inputs: &DeclaredPhdrInputs<'_>) -> Result<(Vec<Phdr>, Vec
             p_paddr: paddr,
             p_filesz: file_end.saturating_sub(offset),
             p_memsz: if d.p_type == PT_LOAD {
-                u64::try_from(lma_end.saturating_sub(u128::from(load_base)))
-                    .context("PHDRS load segment size exceeds the address space")?
+                u64::try_from(lma_end.saturating_sub(u128::from(load_base))).map_err(|error| {
+                    int_context(error, "PHDRS load segment size exceeds the address space")
+                })?
             } else {
                 mem_end.saturating_sub(vaddr)
             },

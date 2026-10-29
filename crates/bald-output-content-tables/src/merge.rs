@@ -1,7 +1,8 @@
-use anyhow::{Context, Result};
+use anyhow::Result;
 use bald_address_domains::FileOffset;
 use bald_elf_types::SHF_COMPRESSED;
 use bald_error::InternalErrorExt as _;
+use bald_error::implementation::integer_context as int_context;
 use bald_input_types::{FileRef, InputSectionId};
 use bald_layout_merge_types::{FragMap, MergeFrag, OutputSection};
 use bald_output_bytes::copy_bytes;
@@ -84,7 +85,8 @@ fn validate_discovered(
             "internal error: merge inputs and fragment maps differ in length",
         ));
     }
-    let output_len = u64::try_from(output_len).context("output image exceeds 64-bit offsets")?;
+    let output_len = u64::try_from(output_len)
+        .map_err(|e| int_context(e, "output image exceeds 64-bit offsets"))?;
     merge_inputs
         .par_iter()
         .zip(merge.par_iter())
@@ -118,7 +120,7 @@ fn validate_discovered(
             })?;
             let data = object.section_bytes(section.section().index())?;
             let input_len =
-                u64::try_from(data.len()).context("merge input section is too large")?;
+                u64::try_from(data.len()).map_err(|e| int_context(e, "merge input section is too large"))?;
             for fragment in fragments
                 .fragments()
                 .iter()

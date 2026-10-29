@@ -1,6 +1,7 @@
 //! ELF class and byte order for post-link rewriting.
 use anyhow::{Context, Result, bail};
 use bald_binary_read::endian::Endian;
+use bald_error::implementation::integer_context as int_context;
 
 #[derive(Clone, Copy, Debug)]
 pub struct Format {
@@ -67,7 +68,9 @@ impl Format {
             self.endian.bytes64(value).to_vec()
         } else {
             self.endian
-                .bytes32(u32::try_from(value).context("ELF32 field exceeds u32")?)
+                .bytes32(
+                    u32::try_from(value).map_err(|e| int_context(e, "ELF32 field exceeds u32"))?,
+                )
                 .to_vec()
         })
     }
@@ -76,11 +79,9 @@ impl Format {
         if self.is64 {
             out.extend_from_slice(&self.endian.bytes64(value));
         } else {
-            out.extend_from_slice(
-                &self
-                    .endian
-                    .bytes32(u32::try_from(value).context("ELF32 field exceeds u32")?),
-            );
+            out.extend_from_slice(&self.endian.bytes32(
+                u32::try_from(value).map_err(|e| int_context(e, "ELF32 field exceeds u32"))?,
+            ));
         }
         Ok(())
     }

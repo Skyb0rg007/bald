@@ -1,19 +1,15 @@
 use rustc_hash::FxHashMap;
-
 use bald_macho_core::Arch;
 use bald_macho_ids::{AtomId, InputSectionId, InputSymbolId, SymbolId};
 use bald_macho_input::MachoObject;
 use bald_macho_types::{ARM64_RELOC_ADDEND, RelocationInfo, S_ATTR_NO_DEAD_STRIP};
 use bald_ragged_table::RaggedTable;
-
 const CU_RECORD: u64 = 32;
-
 pub(super) struct Reachability {
     pub dropped: RaggedTable<bool>,
     pub debug_aliases: FxHashMap<AtomId, bald_macho_rel_symbols::DebugAlias>,
     pub carved_records: FxHashMap<AtomId, Vec<bool>>,
 }
-
 impl Reachability {
     pub fn kept_size(&self, objects: &[MachoObject], atom: AtomId) -> u64 {
         let object = atom.object().index();
@@ -26,7 +22,6 @@ impl Reachability {
             None => input.size,
         }
     }
-
     pub fn carved_offset(&self, atom: AtomId, offset: u64) -> Option<u64> {
         let Some(removed) = self.carved_records.get(&atom) else {
             return Some(offset);
@@ -42,19 +37,16 @@ impl Reachability {
         Some(offset - before * CU_RECORD)
     }
 }
-
 /// An ARM64_RELOC_ADDEND carries the next relocation's addend, not a target.
 fn is_addend(arch: Arch, relocation: &RelocationInfo) -> bool {
     arch == Arch::Arm64 && relocation.r_type() == ARM64_RELOC_ADDEND
 }
-
 /// Whether `relocation` sits in a carved-out compact-unwind record.
 fn in_removed_record(removed: Option<&Vec<bool>>, relocation: &RelocationInfo) -> bool {
     removed.is_some_and(|removed| {
         removed.get((relocation.r_address as u64 / CU_RECORD) as usize) == Some(&true)
     })
 }
-
 pub(super) fn plan(
     objects: &[MachoObject],
     arch: Arch,
@@ -73,10 +65,8 @@ pub(super) fn plan(
         carved_records,
     }
 }
-
 fn initial_dropped(objects: &[MachoObject], demoted: &[InputSymbolId]) -> RaggedTable<bool> {
-    // An atom is removable only when every definition on it lost the global
-    // merge. One surviving alias keeps the shared atom.
+    // An atom is removable only when every definition on it lost the global merge. One surviving alias keeps the shared atom.
     let mut definitions =
         RaggedTable::filled(objects.iter().map(|object| object.sections.len()), 0u32);
     let mut lost = definitions.clone();

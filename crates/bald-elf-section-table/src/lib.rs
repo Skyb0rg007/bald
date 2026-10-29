@@ -6,6 +6,7 @@
 use crate::format::Format;
 use anyhow::{Context, Result, bail};
 use bald_binary_read::{array_end, slice_u64};
+use bald_error::implementation::integer_context as int_context;
 pub mod format;
 use bald_elf_types::{
     SHN_LORESERVE, SHN_XINDEX, SHT_NOBITS, SHT_NULL, SHT_PROGBITS, SHT_REL, SHT_RELA, SHT_STRTAB,
@@ -167,7 +168,9 @@ pub fn parse(data: &[u8]) -> Result<Image> {
             let o = e_shoff + i * format.shdr_size();
             let name_index =
                 usize::try_from(endian.read32(data, o).context("truncated section header")?)
-                    .context("section-name offset does not fit this host")?;
+                    .map_err(|error| {
+                        int_context(error, "section-name offset does not fit this host")
+                    })?;
             Ok(Shdr {
                 name: name_at(name_index)?,
                 sh_type: endian
@@ -283,7 +286,7 @@ pub fn write_trailing_shdrs(
             0,
             0,
             offset,
-            u64::try_from(len).context("ELF extra-section size exceeds u64")?,
+            u64::try_from(len).map_err(|e| int_context(e, "ELF extra-section size exceeds u64"))?,
             0,
             0,
             4,
@@ -298,7 +301,8 @@ pub fn write_trailing_shdrs(
         0,
         0,
         shstrtab_offset,
-        u64::try_from(shstrtab_len).context("ELF section-name table size exceeds u64")?,
+        u64::try_from(shstrtab_len)
+            .map_err(|e| int_context(e, "ELF section-name table size exceeds u64"))?,
         0,
         0,
         1,
@@ -319,8 +323,10 @@ pub struct Numbering {
 
 impl Numbering {
     pub fn new(count: usize, names: usize) -> Result<Self> {
-        let count = u64::try_from(count).context("ELF section count exceeds u64")?;
-        let names = u32::try_from(names).context("ELF section-name index exceeds u32")?;
+        let count =
+            u64::try_from(count).map_err(|e| int_context(e, "ELF section count exceeds u64"))?;
+        let names = u32::try_from(names)
+            .map_err(|e| int_context(e, "ELF section-name index exceeds u32"))?;
         let small = |value: u64| u16::try_from(value).ok().filter(|&v| v < SHN_LORESERVE);
         Ok(Self {
             e_shnum: small(count).unwrap_or(0),

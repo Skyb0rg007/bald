@@ -1,5 +1,8 @@
 //! Shared PE32/PE32+ writer options, layouts, symbol roots and import plans.
 
+use bald_error::implementation::{
+    integer_context as int_context, integer_context_message as int_context_message,
+};
 use bald_pe_guid::{GuidHash, GuidImports};
 use bstr::BString;
 
@@ -37,7 +40,8 @@ pub fn validate_options<'a>(
     opts: ValidationOptions,
 ) -> Result<(u64, u64, bool, u64)> {
     let total_sections = objects.iter().try_fold(0usize, |total, object| {
-        u32::try_from(object.sections.len()).context("PE object section count exceeds u32")?;
+        u32::try_from(object.sections.len())
+            .map_err(|e| int_context(e, "PE object section count exceeds u32"))?;
         total
             .checked_add(object.sections.len())
             .context("aggregate PE section count overflows usize")
@@ -107,14 +111,15 @@ pub fn validate_options<'a>(
 }
 
 fn validate_id_capacities(objects: usize, input_sections: usize) -> Result<()> {
-    u32::try_from(objects).context("PE object count exceeds u32")?;
+    u32::try_from(objects).map_err(|e| int_context(e, "PE object count exceeds u32"))?;
     // Preparation can add at most the ctor/dtor/common sections plus five
     // import/export/debug/thunk sections. Reserve all eight up front so every
     // subsequent ID construction is a branch-free cast.
     let output_section_bound = input_sections
         .checked_add(8)
         .context("PE output-section bound overflows usize")?;
-    u32::try_from(output_section_bound).context("PE output-section count exceeds u32")?;
+    u32::try_from(output_section_bound)
+        .map_err(|e| int_context(e, "PE output-section count exceeds u32"))?;
     Ok(())
 }
 
@@ -881,8 +886,9 @@ pub fn output_range(
     width: usize,
     field: &str,
 ) -> Result<std::ops::Range<usize>> {
-    let start =
-        usize::try_from(offset).with_context(|| format!("PE {field} offset exceeds usize"))?;
+    let start = usize::try_from(offset).map_err(|conversion_error| {
+        int_context_message(conversion_error, format!("PE {field} offset exceeds usize"))
+    })?;
     let end = start
         .checked_add(width)
         .with_context(|| format!("PE {field} range overflows usize"))?;

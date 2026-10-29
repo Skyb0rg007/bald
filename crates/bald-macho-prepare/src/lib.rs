@@ -1,3 +1,4 @@
+use bald_error::implementation::integer_context as int_context;
 use bald_macho_link_synthetics::common::Definition as CommonDefinition;
 use bald_symbol_pattern::bytes::BytePattern;
 mod atoms;
@@ -78,7 +79,8 @@ pub fn prepare<'link>(
 ) -> Result<Prepared<'link>> {
     let splits_atoms = opts.icf.folds_code() || opts.dead_strip || opts.order_file.is_some();
     let total_sections = objects.iter().try_fold(0usize, |total, object| {
-        u32::try_from(object.sections.len()).context("Mach-O object section count exceeds u32")?;
+        u32::try_from(object.sections.len())
+            .map_err(|e| int_context(e, "Mach-O object section count exceeds u32"))?;
         let section_bound = if splits_atoms {
             object
                 .sections
@@ -88,13 +90,15 @@ pub fn prepare<'link>(
         } else {
             object.sections.len()
         };
-        u32::try_from(section_bound).context("Mach-O split-section count exceeds u32")?;
+        u32::try_from(section_bound)
+            .map_err(|e| int_context(e, "Mach-O split-section count exceeds u32"))?;
         total
             .checked_add(section_bound)
             .context("aggregate Mach-O section count overflows usize")
     })?;
     let total_symbols = objects.iter().try_fold(0usize, |total, object| {
-        u32::try_from(object.symbols.len()).context("Mach-O object symbol count exceeds u32")?;
+        u32::try_from(object.symbols.len())
+            .map_err(|e| int_context(e, "Mach-O object symbol count exceeds u32"))?;
         total
             .checked_add(object.symbols.len())
             .context("aggregate Mach-O symbol count overflows usize")
@@ -349,10 +353,11 @@ fn validate_id_capacities(
     aliases: usize,
     dylibs: usize,
 ) -> Result<()> {
-    u32::try_from(objects).context("Mach-O object count exceeds u32")?;
+    u32::try_from(objects).map_err(|e| int_context(e, "Mach-O object count exceeds u32"))?;
     // Every merged output section and every section-derived slot is a subset
     // of the input sections. Prove that shared bound before those phases run.
-    u32::try_from(sections).context("aggregate Mach-O section count exceeds u32")?;
+    u32::try_from(sections)
+        .map_err(|e| int_context(e, "aggregate Mach-O section count exceeds u32"))?;
     let name_bound = symbols
         .checked_add(dylib_exports)
         .and_then(|count| {
@@ -362,7 +367,8 @@ fn validate_id_capacities(
         })
         .and_then(|count| count.checked_add(2))
         .context("Mach-O interned-name bound overflows usize")?;
-    u32::try_from(name_bound).context("Mach-O interned-name count exceeds u32")?;
+    u32::try_from(name_bound)
+        .map_err(|e| int_context(e, "Mach-O interned-name count exceeds u32"))?;
     if dylibs >= i64::MAX as usize {
         anyhow::bail!("Mach-O dylib load-command count exceeds i64");
     }

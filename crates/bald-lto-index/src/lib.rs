@@ -6,7 +6,7 @@
 //! retain the isolated worker so each module gets its LLD output name.
 pub mod skipped;
 use anyhow::{Context, Result, bail, ensure};
-use bald_error::implementation::io_context as io_lit;
+use bald_error::implementation::{integer_context as int_context, io_context as io_lit};
 use bald_lto::{InputFdPolicy, LtoPlugin};
 use std::ffi::c_int;
 use std::io::Write;
@@ -251,7 +251,7 @@ impl<'a> Reader<'a> {
     }
     fn number(&mut self) -> Result<usize> {
         usize::try_from(u64::from_le_bytes(self.bytes(8)?.try_into().unwrap()))
-            .context("ThinLTO index request value is too large")
+            .map_err(|e| int_context(e, "ThinLTO index request value is too large"))
     }
     fn blob(&mut self) -> Result<&'a [u8]> {
         let size = self.number()?;

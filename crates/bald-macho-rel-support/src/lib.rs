@@ -3,6 +3,7 @@
 pub mod eh_frame;
 
 use anyhow::{Context, Result};
+use bald_error::implementation::integer_context as int_context;
 use bald_name_table::{NameEntry, find, hash_slice};
 use hashbrown::HashTable;
 use rustc_hash::FxHashMap;
@@ -87,15 +88,16 @@ impl Strtab {
         if let Some(off) = find(&self.map, &self.bytes, hash, name) {
             return Ok(off);
         }
-        let off =
-            u32::try_from(self.bytes.len()).context("Mach-O -r string table exceeds 4 GiB")?;
+        let off = u32::try_from(self.bytes.len())
+            .map_err(|e| int_context(e, "Mach-O -r string table exceeds 4 GiB"))?;
         let new_len = self
             .bytes
             .len()
             .checked_add(name.len())
             .and_then(|size| size.checked_add(1))
             .context("Mach-O -r string-table size exceeds usize")?;
-        u32::try_from(new_len).context("Mach-O -r string table exceeds 4 GiB")?;
+        u32::try_from(new_len)
+            .map_err(|e| int_context(e, "Mach-O -r string table exceeds 4 GiB"))?;
         self.bytes.extend_from_slice(name);
         self.bytes.push(0);
         self.map.insert_unique(
@@ -321,7 +323,8 @@ fn linker_option_size(option: &[String]) -> Result<u32> {
             .and_then(|size| size.checked_add(1))
             .context("Mach-O -r linker-option strings exceed usize")
     })?;
-    let strings = u32::try_from(strings).context("Mach-O -r linker-option strings exceed u32")?;
+    let strings = u32::try_from(strings)
+        .map_err(|e| int_context(e, "Mach-O -r linker-option strings exceed u32"))?;
     let unaligned = 12u32
         .checked_add(strings)
         .context("Mach-O -r linker-option command exceeds u32")?;
@@ -358,7 +361,8 @@ pub fn build_output(spec: OutputSpec<'_>) -> Result<Vec<u8>> {
             }
         }
     }
-    let section_count = u32::try_from(out.len()).context("Mach-O -r section count exceeds u32")?;
+    let section_count = u32::try_from(out.len())
+        .map_err(|e| int_context(e, "Mach-O -r section count exceeds u32"))?;
     let seg_cmd_size = section_count
         .checked_mul(80)
         .and_then(|size| size.checked_add(72))
@@ -385,7 +389,7 @@ pub fn build_output(spec: OutputSpec<'_>) -> Result<Vec<u8>> {
             .context("Mach-O -r load-command region exceeds u32")
     })?;
     let linker_option_count = u32::try_from(linker_options.len())
-        .context("Mach-O -r linker-option command count exceeds u32")?;
+        .map_err(|e| int_context(e, "Mach-O -r linker-option command count exceeds u32"))?;
     let ncmds = (4u32 + u32::from(dic_cmd_size != 0))
         .checked_add(linker_option_count)
         .context("Mach-O -r load-command count exceeds u32")?;
@@ -428,8 +432,9 @@ pub fn build_output(spec: OutputSpec<'_>) -> Result<Vec<u8>> {
             continue;
         }
         reloff[i.index()] = file_offset(cursor)?;
-        let count = u32::try_from(section.relocs.len())
-            .context("Mach-O -r section relocation count exceeds u32")?;
+        let count = u32::try_from(section.relocs.len()).map_err(|error| {
+            int_context(error, "Mach-O -r section relocation count exceeds u32")
+        })?;
         reloc_counts[i.index()] = count;
         cursor = cursor
             .checked_add(
@@ -444,22 +449,24 @@ pub fn build_output(spec: OutputSpec<'_>) -> Result<Vec<u8>> {
         .checked_add(data_in_code.len() as u64)
         .context("Mach-O -r data-in-code table exceeds u64")?;
     let symoff = checked_align_up(cursor, 8, "-r symbol table start")?;
-    let symbol_count = u32::try_from(syms.len()).context("Mach-O -r symbol count exceeds u32")?;
+    let symbol_count = u32::try_from(syms.len())
+        .map_err(|e| int_context(e, "Mach-O -r symbol count exceeds u32"))?;
     let symbol_bytes = u64::from(symbol_count)
         .checked_mul(16)
         .context("Mach-O -r symbol table size exceeds u64")?;
     let stroff = symoff
         .checked_add(symbol_bytes)
         .context("Mach-O -r string-table offset exceeds u64")?;
-    let string_size =
-        u32::try_from(strtab.bytes.len()).context("Mach-O -r string table exceeds 4 GiB")?;
+    let string_size = u32::try_from(strtab.bytes.len())
+        .map_err(|e| int_context(e, "Mach-O -r string table exceeds 4 GiB"))?;
     let total = stroff
         .checked_add(u64::from(string_size))
         .context("Mach-O -r output size exceeds u64")?;
     let symoff = file_offset(symoff)?;
     let stroff = file_offset(stroff)?;
 
-    let total = usize::try_from(total).context("Mach-O -r output exceeds addressable memory")?;
+    let total = usize::try_from(total)
+        .map_err(|e| int_context(e, "Mach-O -r output exceeds addressable memory"))?;
     let mut buf = vec![0u8; total];
 
     // Header. MH_SUBSECTIONS_VIA_SYMBOLS is a promise about every byte of the
@@ -542,8 +549,8 @@ pub fn build_output(spec: OutputSpec<'_>) -> Result<Vec<u8>> {
         let cmdsize = linker_option_size(opt)?;
         bald_macho_core::put(&mut buf, &mut off, &LC_LINKER_OPTION.to_le_bytes());
         bald_macho_core::put(&mut buf, &mut off, &cmdsize.to_le_bytes());
-        let option_count =
-            u32::try_from(opt.len()).context("Mach-O -r linker-option count exceeds u32")?;
+        let option_count = u32::try_from(opt.len())
+            .map_err(|e| int_context(e, "Mach-O -r linker-option count exceeds u32"))?;
         bald_macho_core::put(&mut buf, &mut off, &option_count.to_le_bytes());
         let start = off;
         for s in opt {

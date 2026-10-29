@@ -61,8 +61,7 @@ impl DsoSym<'_> {
         }
     }
 }
-/// A version an undefined reference asks for, and the library its
-/// `.gnu.version_r` entry names (`vn_file`).
+/// A version an undefined reference asks for, and the library its `.gnu.version_r` entry names (`vn_file`).
 #[derive(Clone, Copy)]
 pub struct NeededVersion<'link> {
     pub name: &'link [u8],

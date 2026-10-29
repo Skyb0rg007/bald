@@ -3,6 +3,7 @@
 use anyhow::{Context, Result, bail};
 use bald_ar::{ARCHIVE_MAGIC, THIN_MAGIC};
 use bald_binary_read::FixedRecord;
+use bald_error::implementation::integer_context as int_context;
 use bstr::{BStr, BString, ByteSlice};
 
 const IMAGE_FILE_MACHINE_AMD64: u16 = 0x8664;
@@ -290,7 +291,7 @@ fn parse_first_linker_member<'a>(
     };
     let width = if wide { 8 } else { 4 };
     let count = usize::try_from(word(0).context("archive linker member is too small")?)
-        .context("archive symbol count exceeds memory")?;
+        .map_err(|e| int_context(e, "archive symbol count exceeds memory"))?;
     let names_start = bald_binary_read::array_end(body, width, count, width)
         .context("archive symbol index is truncated")?;
     let mut name_cur = names_start;
@@ -346,7 +347,7 @@ fn parse_bsd_linker_member<'a>(
     for i in 0..count {
         let at = width + i * 2 * width;
         let string = usize::try_from(word(at, big).unwrap())
-            .context("BSD archive string offset exceeds usize")?;
+            .map_err(|e| int_context(e, "BSD archive string offset exceeds usize"))?;
         let name = strings
             .get(string..)
             .context("BSD archive symbol name is out of bounds")?;

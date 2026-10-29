@@ -1,5 +1,6 @@
 //! Import jumps shared by full and incremental PE links.
 use anyhow::{Context, Result};
+use bald_error::implementation::integer_context as int_context;
 
 /// Write an ARM64 page-relative or AMD64 RIP-relative jump through an IAT slot.
 /// Validate the whole thunk before writing; leave any trailing padding intact.
@@ -13,8 +14,10 @@ pub fn write_import_thunk(
         if file.len() < 12 {
             anyhow::bail!("ARM64 PE import thunk is shorter than 12 bytes");
         }
-        let slot_page = i64::try_from(slot_rva >> 12).context("PE IAT page exceeds i64")?;
-        let thunk_page = i64::try_from(thunk_rva >> 12).context("PE thunk page exceeds i64")?;
+        let slot_page =
+            i64::try_from(slot_rva >> 12).map_err(|e| int_context(e, "PE IAT page exceeds i64"))?;
+        let thunk_page = i64::try_from(thunk_rva >> 12)
+            .map_err(|e| int_context(e, "PE thunk page exceeds i64"))?;
         let page = slot_page
             .checked_sub(thunk_page)
             .context("PE ARM64 import-thunk page delta overflows i64")?;
@@ -39,8 +42,9 @@ pub fn write_import_thunk(
             .checked_add(6)
             .context("PE AMD64 import-thunk RVA overflows u64")?;
         let displacement = i128::from(slot_rva) - i128::from(next_instruction);
-        let displacement = i32::try_from(displacement)
-            .context("PE AMD64 import thunk cannot reach its IAT slot")?;
+        let displacement = i32::try_from(displacement).map_err(|error| {
+            int_context(error, "PE AMD64 import thunk cannot reach its IAT slot")
+        })?;
         file[0] = 0xff;
         file[1] = 0x25;
         file[2..6].copy_from_slice(&displacement.to_le_bytes());

@@ -7,6 +7,7 @@ use anyhow::{Context, Result};
 use bald_args_elf::SortCommon;
 use bald_elf_abi::{Shdr, Sym};
 use bald_elf_types::{SHF_ALLOC, SHF_WRITE, SHN_COMMON, SHT_NOBITS, STB_GLOBAL, STT_OBJECT};
+use bald_error::implementation::integer_context as int_context;
 use bald_input_storage::LinkStorage;
 use bald_input_types::{FileId, FileRef, GlobalId, InputSymbolId, ObjectFile, SymbolId};
 use bald_resolve_types::{Definition, Resolution};
@@ -251,11 +252,12 @@ fn materialize_owned<'link>(
                 .checked_add(align - 1)
                 .context("COMMON alignment overflows")?
                 & !(align - 1);
-            let name_offset =
-                u32::try_from(strtab.len()).context("COMMON symbol names exceed ELF limits")?;
+            let name_offset = u32::try_from(strtab.len())
+                .map_err(|e| int_context(e, "COMMON symbol names exceed ELF limits"))?;
             strtab.extend_from_slice(global.name);
             strtab.push(0);
-            let symbol_index = u32::try_from(symbols.len()).context("too many COMMON symbols")?;
+            let symbol_index = u32::try_from(symbols.len())
+                .map_err(|e| int_context(e, "too many COMMON symbols"))?;
             symbols.push(Sym {
                 st_name: name_offset,
                 st_info: (STB_GLOBAL << 4) | STT_OBJECT,
@@ -292,7 +294,9 @@ fn materialize_owned<'link>(
             storage.retain_borrowed(ObjectFile {
                 cache_record: None,
                 common_storage: std::num::NonZeroU32::new(
-                    u32::try_from(owner_index).context("COMMON owner exceeds input limits")? + 1,
+                    u32::try_from(owner_index)
+                        .map_err(|e| int_context(e, "COMMON owner exceeds input limits"))?
+                        + 1,
                 ),
                 section_features: Default::default(),
                 has_deplibs: false,

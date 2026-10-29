@@ -1,5 +1,6 @@
 //! Translate source debug coordinates through the current atom placements.
 use anyhow::{Context, Result};
+use bald_error::implementation::integer_context as int_context;
 use bald_macho_commands::out_sec_number;
 use bald_macho_core::{MachoPlacements, OutSec};
 use bald_macho_ids::{AtomId, InputSectionId, ObjectId, OutputSectionId};
@@ -37,7 +38,7 @@ pub fn translate_input_address(
             .context("Mach-O translated symbol address overflows u64")?;
         return Ok(Some((
             u8::try_from(out_sec_number(sec_order, placement.out_sec))
-                .context("Mach-O section number exceeds u8")?,
+                .map_err(|e| int_context(e, "Mach-O section number exceeds u8"))?,
             address,
         )));
     }

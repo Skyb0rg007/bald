@@ -1,5 +1,6 @@
 use anyhow::{Context, Result, bail};
 use bald_coff::CoffObject;
+use bald_error::implementation::integer_context as int_context;
 use bald_parallel_write::SharedMut;
 use bald_pe_relocation_routing::{maybe_write_range_thunk, target_section};
 use bald_pe_write_plan::Placement;
@@ -431,8 +432,8 @@ fn section_job(
         .file_off
         .checked_add(placement.off)
         .context("PE input-section file offset overflows u64")?;
-    let file_start =
-        usize::try_from(file_start).context("PE input-section file offset exceeds usize")?;
+    let file_start = usize::try_from(file_start)
+        .map_err(|e| int_context(e, "PE input-section file offset exceeds usize"))?;
     let file_end = file_start
         .checked_add(object.section_data(&object.sections[section_index]).len())
         .context("PE input-section file range overflows usize")?;

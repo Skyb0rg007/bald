@@ -2,6 +2,7 @@
 use anyhow::{Context, Result, bail};
 use bald_dynamic::{DsoRefKind, SharedObject};
 use bald_elf_abi::Sym;
+use bald_error::implementation::integer_context as int_context;
 use bald_input_types::{DsoId, DynamicSymbolId, FileRef};
 use bald_layout_types::DynamicSymbolHash;
 use bald_resolve_types::Resolution;
@@ -68,12 +69,13 @@ pub(super) fn build(
                     .context("SPARC register has no dynamic global")?;
                 (index, symbols.name_offsets[global].get())
             } else {
-                let index = DynamicSymbolId::from_u32(
-                    u32::try_from(next).context("SPARC dynamic-symbol count exceeds u32")?,
-                );
+                let index = DynamicSymbolId::from_u32(u32::try_from(next).map_err(|error| {
+                    int_context(error, "SPARC dynamic-symbol count exceeds u32")
+                })?);
                 next += 1;
-                let offset = u32::try_from(symbols.dynstr.len())
-                    .context("SPARC dynamic string table exceeds 4 GiB")?;
+                let offset = u32::try_from(symbols.dynstr.len()).map_err(|error| {
+                    int_context(error, "SPARC dynamic string table exceeds 4 GiB")
+                })?;
                 symbols.dynstr.extend_from_slice(name);
                 symbols.dynstr.push(0);
                 if !symbols.hashes.is_empty() {

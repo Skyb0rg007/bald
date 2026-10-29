@@ -1,5 +1,6 @@
 use crate::{Roots, Selection};
-use anyhow::{Context, Result};
+use anyhow::Result;
+use bald_error::implementation::integer_context as int_context;
 use bald_input_materialize::PreParsed;
 use bald_input_name::NameHashKeys;
 use bald_input_types::{FileId, GsymMeta, LazySym, ObjectFile};
@@ -60,7 +61,7 @@ pub(super) fn select_live_inputs<'link, T: ExtractionInput<'link>>(
         expressions: expanded.as_ref().or(roots.expressions),
         ..roots
     };
-    u32::try_from(files.len()).context("linker input count exceeds u32")?;
+    u32::try_from(files.len()).map_err(|e| int_context(e, "linker input count exceeds u32"))?;
     let name_hash_keys = storage.name_hash().keys();
     let live = eager_inputs(files);
     if live.iter().all(|is_live| *is_live) {

@@ -2,6 +2,7 @@ mod aliases;
 mod dynsym;
 mod registers;
 
+use bald_error::implementation::integer_context as int_context;
 use bald_layout_dyn_strings::{base, strings, versions};
 
 use anyhow::{Context, Result};
@@ -134,7 +135,8 @@ pub fn build_dyn_info(request: DynInfoRequest<'_>) -> Result<DynamicMetadata> {
         import_order,
         &effective_dynamic,
     )?;
-    u32::try_from(imports.copies.len()).context("COPY relocation count exceeds u32")?;
+    u32::try_from(imports.copies.len())
+        .map_err(|e| int_context(e, "COPY relocation count exceeds u32"))?;
     let mut dynstr = vec![0];
     let definitions = versions::build_definitions(
         &mut dynstr,
@@ -211,7 +213,8 @@ pub fn build_dyn_info(request: DynInfoRequest<'_>) -> Result<DynamicMetadata> {
         .checked_add(aliases.records.len())
         .and_then(|count| count.checked_add(1))
         .context("dynamic-symbol count overflows usize")?;
-    u32::try_from(total_dynamic_symbols).context("dynamic-symbol count exceeds u32")?;
+    u32::try_from(total_dynamic_symbols)
+        .map_err(|e| int_context(e, "dynamic-symbol count exceeds u32"))?;
     let gnu_hash_symoffset = symbols
         .dynsyms
         .len()
@@ -219,10 +222,11 @@ pub fn build_dyn_info(request: DynInfoRequest<'_>) -> Result<DynamicMetadata> {
         .and_then(|count| count.checked_add(1))
         .context("defined dynamic-symbol count exceeds the dynamic table")?;
     let gnu_hash_symoffset = DynamicSymbolId::from_u32(
-        u32::try_from(gnu_hash_symoffset).context("dynamic-symbol offset exceeds u32")?,
+        u32::try_from(gnu_hash_symoffset)
+            .map_err(|e| int_context(e, "dynamic-symbol offset exceeds u32"))?,
     );
-    let gnu_hash_nexports =
-        u32::try_from(gnu_hash_nexports).context("GNU hash export count exceeds u32")?;
+    let gnu_hash_nexports = u32::try_from(gnu_hash_nexports)
+        .map_err(|e| int_context(e, "GNU hash export count exceeds u32"))?;
     let mut requirements = versions::build_requirements(
         &mut symbols.dynstr,
         dsos,

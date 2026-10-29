@@ -4,12 +4,13 @@
 //! write them. Linkers that import through objects (GNU ld turns each short
 //! import into one that references `__IMPORT_DESCRIPTOR_<dll>`) need them.
 
-use anyhow::{Context, Result};
+use anyhow::Result;
 use bald_coff_types::{
     IMAGE_FILE_MACHINE_AMD64, IMAGE_FILE_MACHINE_ARM64, IMAGE_REL_AMD64_ADDR32NB,
     IMAGE_REL_ARM64_ADDR32NB, IMAGE_REL_I386_DIR32NB, IMAGE_SCN_CNT_INITIALIZED_DATA,
     IMAGE_SCN_MEM_READ, IMAGE_SCN_MEM_WRITE, IMAGE_SYM_CLASS_EXTERNAL, IMAGE_SYM_CLASS_STATIC,
 };
+use bald_error::implementation::integer_context as int_context;
 use bstr::ByteSlice;
 
 const IMAGE_SYM_CLASS_SECTION: u8 = 104;
@@ -105,7 +106,8 @@ pub(crate) fn members(machine: u16, dll_name: &[u8]) -> Result<Vec<(Vec<u8>, Vec
 /// relocations, the symbol table and the string table.
 fn object(machine: u16, sections: &[Section<'_>], symbols: &[Symbol<'_>]) -> Result<Vec<u8>> {
     let wide = matches!(machine, IMAGE_FILE_MACHINE_AMD64 | IMAGE_FILE_MACHINE_ARM64);
-    let u32_of = |n: usize| u32::try_from(n).context("import descriptor exceeds u32");
+    let u32_of =
+        |n: usize| u32::try_from(n).map_err(|e| int_context(e, "import descriptor exceeds u32"));
     let mut offset = 20 + 40 * sections.len();
     let mut placed = Vec::with_capacity(sections.len());
     for section in sections {

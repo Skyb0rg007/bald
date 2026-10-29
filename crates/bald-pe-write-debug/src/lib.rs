@@ -10,6 +10,7 @@ use bald_coff_types::IMAGE_FILE_MACHINE_AMD64;
 use bald_coff_types::{
     IMAGE_COMDAT_SELECT_ANY, IMAGE_SCN_CNT_CODE, IMAGE_SYM_CLASS_EXTERNAL, is_codeview_type_section,
 };
+use bald_error::implementation::integer_context as int_context;
 use bald_pdb_model::{C13Patch, Module, PublicSymbol};
 use bald_pe_comdat::{Comdat, comdat_info};
 use bald_pe_debug_relocations::{
@@ -388,7 +389,8 @@ fn append_c13_records(
         }
         let record = module.c13.len();
         module.c13.extend_from_slice(&kind.to_le_bytes());
-        let data_len = u32::try_from(data.len()).context("CodeView subsection exceeds 4 GiB")?;
+        let data_len = u32::try_from(data.len())
+            .map_err(|e| int_context(e, "CodeView subsection exceeds 4 GiB"))?;
         module.c13.extend_from_slice(&data_len.to_le_bytes());
         module.c13.extend_from_slice(data);
         while !module.c13.len().is_multiple_of(4) {

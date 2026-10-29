@@ -11,6 +11,7 @@ use bald_coff_archive::{
 use bald_coff_types::{
     IMAGE_FILE_MACHINE_AMD64, IMAGE_FILE_MACHINE_ARM64, IMAGE_FILE_MACHINE_I386,
 };
+use bald_error::implementation::integer_context as int_context;
 use bald_pe_write_types::ExportSymbol;
 use bstr::{BStr, BString, ByteSlice, ByteVec};
 
@@ -397,8 +398,8 @@ fn short_import(
         .and_then(|size| size.checked_add(1))
         .and_then(|size| size.checked_add(export_name.map_or(0, |name| name.len() + 1)))
         .context("PE short-import name storage overflows usize")?;
-    let data_size_u32 =
-        u32::try_from(data_size).context("PE short-import name storage exceeds u32")?;
+    let data_size_u32 = u32::try_from(data_size)
+        .map_err(|e| int_context(e, "PE short-import name storage exceeds u32"))?;
     let capacity = 20usize
         .checked_add(data_size)
         .context("PE short-import member size overflows usize")?;

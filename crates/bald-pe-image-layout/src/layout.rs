@@ -2,6 +2,9 @@ use anyhow::{Context, Result, bail};
 use bald_coff_types::{
     IMAGE_SCN_CNT_INITIALIZED_DATA, IMAGE_SCN_MEM_DISCARDABLE, IMAGE_SCN_MEM_READ,
 };
+use bald_error::implementation::{
+    integer_context as int_context, integer_context_message as int_context_message,
+};
 use bald_pe_write_plan::OutSec;
 use bald_pe_write_prepare::Prepared;
 use bald_pe_write_reloc::build_reloc;
@@ -70,8 +73,12 @@ fn checked_align_up(value: u64, alignment: u64) -> Result<u64> {
 }
 
 fn checked_pe_size(value: u64, field: &str) -> Result<()> {
-    u32::try_from(value)
-        .with_context(|| format!("PE {field} {value:#x} exceeds the 32-bit image format"))?;
+    u32::try_from(value).map_err(|conversion_error| {
+        int_context_message(
+            conversion_error,
+            format!("PE {field} {value:#x} exceeds the 32-bit image format"),
+        )
+    })?;
     Ok(())
 }
 
@@ -87,11 +94,11 @@ pub fn place_sections(
         .checked_add(if prepared.reserves.is_empty() { 1 } else { 6 })
         .context("PE section count overflows usize")?;
     let section_headers = u64::try_from(nsec_hint)
-        .context("PE section count exceeds u64")?
+        .map_err(|e| int_context(e, "PE section count exceeds u64"))?
         .checked_mul(40)
         .context("PE section-header size overflows u64")?;
     let headers_size = u64::try_from(pe_offset + 4 + 20 + 240)
-        .context("PE fixed-header size exceeds u64")?
+        .map_err(|e| int_context(e, "PE fixed-header size exceeds u64"))?
         .checked_add(section_headers)
         .context("PE header size overflows u64")?;
     let headers_size = checked_align_up(headers_size, prepared.file_align)?;
@@ -138,7 +145,7 @@ pub fn place_sections(
     checked_pe_size(headers_size, "header size")?;
     checked_pe_size(image_end, "image size")?;
     checked_pe_size(file_offset, "file size")?;
-    usize::try_from(file_offset).context("PE file size exceeds usize")?;
+    usize::try_from(file_offset).map_err(|e| int_context(e, "PE file size exceeds usize"))?;
     bald_pe_directory_merge::place_virtual(prepared)?;
     Ok(ImageLayout {
         headers_size,
@@ -151,7 +158,8 @@ pub fn place_sections(
 pub fn section_numbers(prepared: &Prepared<'_>) -> Result<Vec<u16>> {
     let mut numbers = vec![0; prepared.outsecs.len()];
     for (index, &out) in prepared.order.iter().enumerate() {
-        numbers[out.index()] = u16::try_from(index + 1).context("too many PE output sections")?;
+        numbers[out.index()] =
+            u16::try_from(index + 1).map_err(|e| int_context(e, "too many PE output sections"))?;
     }
     for (id, merged) in prepared.merged.iter().enumerate() {
         if let Some(merged) = merged {
@@ -169,7 +177,8 @@ pub fn append_base_relocations(
     sites: &[(u64, u16)],
 ) -> Result<RelocLayout> {
     let bytes = build_reloc(sites)?;
-    let size = u64::try_from(bytes.len()).context("PE relocation table exceeds u64")?;
+    let size = u64::try_from(bytes.len())
+        .map_err(|e| int_context(e, "PE relocation table exceeds u64"))?;
     if bytes.is_empty() {
         return Ok(RelocLayout {
             directory: [0, 0],
@@ -197,8 +206,10 @@ pub fn append_base_relocations(
     checked_pe_size(file_offset, "relocation file offset")?;
     checked_pe_size(file_size, "file size")?;
     checked_pe_size(image_end, "image size")?;
-    let output_size = usize::try_from(file_size).context("PE file size exceeds usize")?;
-    let output_offset = usize::try_from(file_offset).context("PE file offset exceeds usize")?;
+    let output_size =
+        usize::try_from(file_size).map_err(|e| int_context(e, "PE file size exceeds usize"))?;
+    let output_offset =
+        usize::try_from(file_offset).map_err(|e| int_context(e, "PE file offset exceeds usize"))?;
     prepared.outsecs.push(OutSec {
         name: b".reloc".to_vec(),
         chars: IMAGE_SCN_CNT_INITIALIZED_DATA | IMAGE_SCN_MEM_READ | IMAGE_SCN_MEM_DISCARDABLE,
@@ -212,8 +223,10 @@ pub fn append_base_relocations(
     prepared.order.push(OutputSectionId::from_usize_unchecked(
         prepared.outsecs.len() - 1,
     ));
-    section_numbers
-        .push(u16::try_from(prepared.order.len()).context("too many PE output sections")?);
+    section_numbers.push(
+        u16::try_from(prepared.order.len())
+            .map_err(|e| int_context(e, "too many PE output sections"))?,
+    );
     file.resize(output_size, 0);
     let end = output_offset
         .checked_add(bytes.len())

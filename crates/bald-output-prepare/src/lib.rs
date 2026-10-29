@@ -3,6 +3,7 @@
 use anyhow::{Context, Result};
 use bald_address_domains::FileOffset;
 use bald_error::InternalErrorExt as _;
+use bald_error::implementation::integer_context as int_context;
 use memmap2::MmapMut;
 use rayon::prelude::*;
 #[cfg(target_os = "linux")]
@@ -181,8 +182,9 @@ pub fn open_and_plan(request: OpenPlanRequest<'_, '_>) -> Result<OpenPlan> {
             } else {
                 &mut upfront
             };
-            let mut previous_end = usize::try_from(output.offset)
-                .context("output-section offset exceeds address space")?;
+            let mut previous_end = usize::try_from(output.offset).map_err(|error| {
+                int_context(error, "output-section offset exceeds address space")
+            })?;
             let output_end = output
                 .offset
                 .checked_add(output.size)
@@ -219,8 +221,9 @@ pub fn open_and_plan(request: OpenPlanRequest<'_, '_>) -> Result<OpenPlan> {
                     leading
                 };
                 job_gaps.push(JobGap::new(
-                    u32::try_from(leading)
-                        .context("reused output gap exceeds the supported 4 GiB limit")?,
+                    u32::try_from(leading).map_err(|error| {
+                        int_context(error, "reused output gap exceeds the supported 4 GiB limit")
+                    })?,
                     0,
                 ));
                 previous_end = job.output.end();
@@ -253,10 +256,9 @@ pub fn open_and_plan(request: OpenPlanRequest<'_, '_>) -> Result<OpenPlan> {
                     _ => 0,
                 };
                 pieces_to.extend(pieces);
-                last.set_trailing(
-                    u32::try_from(trailing)
-                        .context("reused output gap exceeds the supported 4 GiB limit")?,
-                );
+                last.set_trailing(u32::try_from(trailing).map_err(|error| {
+                    int_context(error, "reused output gap exceeds the supported 4 GiB limit")
+                })?);
             }
         }
     }
@@ -472,8 +474,10 @@ pub fn map_output(request: MapRequest<'_>) -> Result<MappedOutput> {
         upfront,
         upfront_code: (upfront_code, arch, lld),
     } = request;
-    let mapped_len = usize::try_from(total_size).context("output file exceeds address space")?;
-    let content_len = usize::try_from(symtab_off).context("symbol table exceeds address space")?;
+    let mapped_len = usize::try_from(total_size)
+        .map_err(|e| int_context(e, "output file exceeds address space"))?;
+    let content_len = usize::try_from(symtab_off)
+        .map_err(|e| int_context(e, "symbol table exceeds address space"))?;
     if content_len > mapped_len {
         return Err(bald_error::internal(
             "internal error: symbol table starts past the output file",
@@ -689,8 +693,10 @@ fn validate_upfront_ranges(
     let mut checked = Vec::with_capacity(ranges.len());
     let mut previous_end = 0usize;
     for &(start, end) in ranges {
-        let start = usize::try_from(start).context("output clear range exceeds address space")?;
-        let end = usize::try_from(end).context("output clear range exceeds address space")?;
+        let start = usize::try_from(start)
+            .map_err(|e| int_context(e, "output clear range exceeds address space"))?;
+        let end = usize::try_from(end)
+            .map_err(|e| int_context(e, "output clear range exceeds address space"))?;
         if start < previous_end || end < start || end > output_len {
             return Err(bald_error::internal(
                 "internal error: output clear ranges overlap or exceed the output image",

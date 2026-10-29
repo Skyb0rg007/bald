@@ -2,6 +2,7 @@ use anyhow::{Context, Result};
 use bald_binary_write::write_u32_le as write_u32;
 use bald_coff::CoffObject;
 use bald_coff_types::IMAGE_SCN_CNT_CODE;
+use bald_error::implementation::integer_context as int_context;
 use bald_pe_import as import;
 use bald_pe_write_plan::{aligned_size, output_range};
 use bald_pe_write_prepare::{IdataSection, Prepared};
@@ -11,8 +12,8 @@ use crate::layout::ImageLayout;
 use crate::symbols::ImportAddresses;
 
 pub fn build(prepared: &Prepared<'_>, layout: &ImageLayout) -> Result<Vec<u8>> {
-    let file_size =
-        usize::try_from(layout.next_file_offset).context("PE file size exceeds usize")?;
+    let file_size = usize::try_from(layout.next_file_offset)
+        .map_err(|e| int_context(e, "PE file size exceeds usize"))?;
     let mut file = vec![0; file_size];
     fill_code_padding(&mut file, prepared)?;
     write_list_sentinels(&mut file, prepared)?;
@@ -27,7 +28,7 @@ fn fill_code_padding(file: &mut [u8], prepared: &Prepared<'_>) -> Result<()> {
             continue;
         }
         let width = usize::try_from(aligned_size(section.raw_size(), prepared.file_align)?)
-            .context("PE code-section size exceeds usize")?;
+            .map_err(|e| int_context(e, "PE code-section size exceeds usize"))?;
         let range = output_range(file.len(), section.file_off, width, "code section")?;
         if prepared.arm64 {
             for word in file[range].as_chunks_mut::<4>().0 {
@@ -124,8 +125,8 @@ fn write_debug_directory(file: &mut [u8], prepared: &Prepared<'_>) -> Result<()>
         .context("PE CodeView-record file offset overflows u64")?;
     let directory_range = output_range(file.len(), directory_offset, 28, "debug directory")?;
     let directory = directory_range.start;
-    let record_size =
-        usize::try_from(debug.record_size).context("PE CodeView record exceeds usize")?;
+    let record_size = usize::try_from(debug.record_size)
+        .map_err(|e| int_context(e, "PE CodeView record exceeds usize"))?;
     let record_range = output_range(file.len(), record_offset, record_size, "CodeView record")?;
     let record = record_range.start;
     let required_record_size = 24usize
@@ -141,8 +142,10 @@ fn write_debug_directory(file: &mut [u8], prepared: &Prepared<'_>) -> Result<()>
         .rva
         .checked_add(debug.record_off)
         .context("PE CodeView-record RVA overflows u64")?;
-    let record_rva = u32::try_from(record_rva).context("PE CodeView-record RVA exceeds u32")?;
-    let record_pointer = u32::try_from(record).context("PE CodeView file offset exceeds u32")?;
+    let record_rva = u32::try_from(record_rva)
+        .map_err(|e| int_context(e, "PE CodeView-record RVA exceeds u32"))?;
+    let record_pointer =
+        u32::try_from(record).map_err(|e| int_context(e, "PE CodeView file offset exceeds u32"))?;
     write_u32(file, directory + 4, debug.timestamp);
     write_u32(file, directory + 12, 2);
     write_u32(file, directory + 16, debug.record_size);
@@ -184,7 +187,7 @@ pub fn write_imports(
                 .checked_add(offset)
                 .context("PE import-thunk file offset overflows u64")?;
             let thunk_size = usize::try_from(prepared.thunk_size)
-                .context("PE import-thunk size exceeds usize")?;
+                .map_err(|e| int_context(e, "PE import-thunk size exceeds usize"))?;
             let range = output_range(file.len(), file_offset, thunk_size, "import thunk")?;
             let thunk_rva = text_section
                 .rva
@@ -197,8 +200,9 @@ pub fn write_imports(
             if let Some(image_base) = i386_base {
                 // jmp dword [slot]: the slot's address, which the loader
                 // moves with the image.
-                let slot = u32::try_from(image_base + *slot_rva)
-                    .context("a 32-bit import slot's address exceeds u32")?;
+                let slot = u32::try_from(image_base + *slot_rva).map_err(|error| {
+                    int_context(error, "a 32-bit import slot's address exceeds u32")
+                })?;
                 let thunk = &mut file[range];
                 thunk[..2].copy_from_slice(&[0xff, 0x25]);
                 thunk[2..6].copy_from_slice(&slot.to_le_bytes());
@@ -211,10 +215,10 @@ pub fn write_imports(
     if let Some(idata_section) = prepared.idata_section {
         let idata = idata_section.id().index();
         let at = usize::try_from(prepared.outsecs[idata].file_off)
-            .context("PE import-table file offset exceeds usize")?;
+            .map_err(|e| int_context(e, "PE import-table file offset exceeds usize"))?;
         if matches!(idata_section, IdataSection::Mixed(_)) {
             let size = usize::try_from(prepared.original_size(idata_section.id()))
-                .context("PE import-table size exceeds usize")?;
+                .map_err(|e| int_context(e, "PE import-table size exceeds usize"))?;
             let end = at
                 .checked_add(size)
                 .context("PE import-table output range overflows usize")?;

@@ -4,6 +4,7 @@ use crate::Pub;
 use anyhow::{Context, Result, bail};
 use bald_binary_read::endian::Endian;
 use bald_dwarf_read::{Reader, short};
+use bald_error::implementation::integer_context as int_context;
 
 /// Pubnames units in table order, decoded on demand so that no occurrence
 /// list has to be materialized for the whole link.
@@ -49,8 +50,8 @@ fn read_unit<'a>(
     if unit_length == 0 {
         return Ok(());
     }
-    let unit_length =
-        usize::try_from(unit_length).context("DWARF pubnames unit length exceeds usize")?;
+    let unit_length = usize::try_from(unit_length)
+        .map_err(|e| int_context(e, "DWARF pubnames unit length exceeds usize"))?;
     let end = r
         .bytes
         .position()

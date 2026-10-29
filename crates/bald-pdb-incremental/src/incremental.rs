@@ -1,6 +1,7 @@
 //! Rebuild changed modules while retaining type and public/global identities.
 //! Type indices may be repaired globally; MSF allocation follows the normal writer.
 pub mod reindex;
+use bald_error::implementation::integer_context as int_context;
 use reindex::Reindex;
 
 use crate::{
@@ -327,8 +328,9 @@ fn prepare_checked(
                 Ok((
                     (c.input.dbi_name.as_ref())
                         .map_or((name, name), |(m, o)| (m.as_str(), o.as_str())),
-                    u16::try_from(first + k).context("too many PDB streams")?,
-                    u16::try_from(c.input.sources.len()).context("too many source files")?,
+                    u16::try_from(first + k).map_err(|e| int_context(e, "too many PDB streams"))?,
+                    u16::try_from(c.input.sources.len())
+                        .map_err(|e| int_context(e, "too many source files"))?,
                 ))
             })
             .collect::<Result<_>>()?;

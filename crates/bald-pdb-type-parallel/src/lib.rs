@@ -8,6 +8,7 @@ use bald_codeview_types::{
     FIRST, Index, Map, Merged, Record, Records, Reference, Space, is_precompiled_end, parse_record,
     record_iter, u32_at,
 };
+use bald_error::implementation::integer_context as int_context;
 use bald_parallel_write::{SharedMut, UninitVec};
 use bald_pdb_model::{TypeSource, put16, put32};
 use bald_pdb_type_server::type_server::{Dependency, Server};
@@ -55,7 +56,8 @@ fn normalized(record: &Record<'_>, bytes: &mut Vec<u8>) -> Result<()> {
     for n in (1..=padding).rev() {
         bytes.push(0xf0 + n as u8);
     }
-    let length = u16::try_from(bytes.len() - 2).context("PDB type record is too large")?;
+    let length = u16::try_from(bytes.len() - 2)
+        .map_err(|e| int_context(e, "PDB type record is too large"))?;
     put16(bytes, 0, length);
     Ok(())
 }
@@ -194,7 +196,8 @@ fn matches_remapped(
     expected: &[u8],
 ) -> Result<bool> {
     let size = record.bytes.len().next_multiple_of(4);
-    let length = u16::try_from(size - 2).context("PDB type record is too large")?;
+    let length =
+        u16::try_from(size - 2).map_err(|e| int_context(e, "PDB type record is too large"))?;
     if expected.len() != size || expected[..2] != length.to_le_bytes() {
         return Ok(false);
     }

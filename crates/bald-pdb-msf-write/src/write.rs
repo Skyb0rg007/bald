@@ -2,6 +2,7 @@
 //! with the free-page maps every interval reserves, and parallel page
 //! writes balanced across threads.
 use anyhow::{Context, Result, bail, ensure};
+use bald_error::implementation::integer_context as int_context;
 use bald_pdb_model::{push32, put32};
 use rayon::prelude::*;
 
@@ -147,11 +148,13 @@ pub fn write_msf(
         BLOCK_SIZES.contains(&block_size),
         "unsupported PDB page size: {block_size}"
     );
-    let stream_count = u32::try_from(streams.len()).context("PDB stream count exceeds u32")?;
+    let stream_count =
+        u32::try_from(streams.len()).map_err(|e| int_context(e, "PDB stream count exceeds u32"))?;
     let stream_sizes: Vec<u32> = streams
         .iter()
         .map(|stream| {
-            let size = u32::try_from(stream.len()).context("PDB stream exceeds 4 GiB")?;
+            let size = u32::try_from(stream.len())
+                .map_err(|e| int_context(e, "PDB stream exceeds 4 GiB"))?;
             ensure!(
                 size != u32::MAX,
                 "PDB stream size uses the absent-stream sentinel"
@@ -163,7 +166,8 @@ pub fn write_msf(
     let mut stream_blocks = Vec::with_capacity(streams.len());
     for stream in streams {
         let count = stream.len().div_ceil(block_size);
-        let count = u32::try_from(count).context("PDB stream block count exceeds u32")?;
+        let count = u32::try_from(count)
+            .map_err(|e| int_context(e, "PDB stream block count exceeds u32"))?;
         stream_blocks.push(allocate_blocks(&mut next_block, count, block_size)?);
     }
 
@@ -183,16 +187,17 @@ pub fn write_msf(
         .checked_add(stream_size_bytes)
         .and_then(|size| size.checked_add(block_bytes))
         .context("PDB stream directory overflows usize")?;
-    let encoded_directory_size =
-        u32::try_from(directory_size).context("PDB stream directory exceeds 4 GiB")?;
+    let encoded_directory_size = u32::try_from(directory_size)
+        .map_err(|e| int_context(e, "PDB stream directory exceeds 4 GiB"))?;
     let directory_count = directory_size.div_ceil(block_size);
     if directory_count > block_size / 4 {
         bail!("PDB stream directory is too large for one block map");
     }
-    let directory_count =
-        u32::try_from(directory_count).context("PDB directory block count exceeds u32")?;
+    let directory_count = u32::try_from(directory_count)
+        .map_err(|e| int_context(e, "PDB directory block count exceeds u32"))?;
     let directory_blocks = allocate_blocks(&mut next_block, directory_count, block_size)?;
-    let block_count = usize::try_from(next_block).context("PDB block count exceeds usize")?;
+    let block_count =
+        usize::try_from(next_block).map_err(|e| int_context(e, "PDB block count exceeds usize"))?;
 
     let output_size = block_count
         .checked_mul(block_size)

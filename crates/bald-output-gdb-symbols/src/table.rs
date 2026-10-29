@@ -3,6 +3,7 @@
 //! its collision chains depend on first-occurrence insertion order.
 
 use anyhow::{Context, Result};
+use bald_error::implementation::integer_context as int_context;
 use bald_output_gdb_cu_vector::CuVector;
 use bald_output_gdb_hash::symbol_hash;
 use hashbrown::HashTable;
@@ -41,9 +42,11 @@ impl Plan {
 /// Size the table as lld does, so both produce the same slots for the same
 /// symbols, deduplicate each CU vector, and assign every pool offset.
 pub fn plan(symbols: &mut [(&[u8], CuVector)]) -> Result<Plan> {
-    let count = u32::try_from(symbols.len()).context(".gdb_index has too many symbols")?;
+    let count = u32::try_from(symbols.len())
+        .map_err(|e| int_context(e, ".gdb_index has too many symbols"))?;
     let table_size = table_size(symbols.len())?;
-    let mask = u32::try_from(table_size - 1).context(".gdb_index hash table exceeds u32 slots")?;
+    let mask = u32::try_from(table_size - 1)
+        .map_err(|e| int_context(e, ".gdb_index hash table exceeds u32 slots"))?;
     let hashes: Vec<u32> = symbols
         .par_iter()
         .map(|(name, _)| symbol_hash(name))
@@ -83,7 +86,8 @@ pub fn plan(symbols: &mut [(&[u8], CuVector)]) -> Result<Plan> {
     let (vector_starts, name_starts) = (vector_starts?, name_starts?);
     let vector_total = u64::from(vector_starts.last().copied().unwrap_or(0));
     let name_total = u64::from(name_starts.last().copied().unwrap_or(0));
-    u32::try_from(vector_total + name_total).context(".gdb_index constant pool exceeds u32")?;
+    u32::try_from(vector_total + name_total)
+        .map_err(|e| int_context(e, ".gdb_index constant pool exceeds u32"))?;
     let vector_offsets = canonical
         .par_iter()
         .map(|&first| vector_starts[first as usize])
@@ -218,7 +222,7 @@ fn prefix_sums(len: usize, size: impl Fn(usize) -> u64 + Sync) -> Result<Vec<u32
         chunk_starts.push(total);
         total += chunk;
     }
-    u32::try_from(total).context(".gdb_index constant pool exceeds u32")?;
+    u32::try_from(total).map_err(|e| int_context(e, ".gdb_index constant pool exceeds u32"))?;
     let mut starts = vec![0u32; len + 1];
     starts[len] = total as u32;
     starts[..len]

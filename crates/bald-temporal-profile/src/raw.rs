@@ -5,6 +5,7 @@ use bald_binary_read::leb128::read_uleb128;
 use bald_binary_read::{
     read_u16_be, read_u16_le, read_u32_be, read_u32_le, read_u64_be, read_u64_le,
 };
+use bald_error::implementation::integer_context as int_context;
 use rustc_hash::FxHashMap;
 
 const CORRELATION_REQUIRED: &str = "raw temporal profile requires external correlation data; \
@@ -67,7 +68,7 @@ pub fn has_format(bytes: &[u8]) -> bool {
 }
 
 fn size(value: u64) -> Result<usize> {
-    usize::try_from(value).context("raw profile size exceeds address space")
+    usize::try_from(value).map_err(|e| int_context(e, "raw profile size exceeds address space"))
 }
 fn product(a: usize, b: usize) -> Result<usize> {
     a.checked_mul(b).context("raw profile size overflow")

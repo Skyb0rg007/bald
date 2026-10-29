@@ -4,6 +4,7 @@
 use anyhow::{Context, Result};
 use bald_address_domains::FileOffset;
 use bald_error::InternalErrorExt as _;
+use bald_error::implementation::integer_context as int_context;
 use bald_input_types::FileRef;
 use bald_layout_merge_types::OutputSection;
 use bald_output_apply_types::{Job, JobGap, JobSpan, OutputRange, prefetch_job_source};
@@ -36,12 +37,12 @@ pub fn validate_jobs(
             })?;
         let section_index = job.section.section().index();
         let source = object.section_bytes(section_index)?;
-        let source_size = u64::try_from(source.len()).context("input section is too large")?;
+        let source_size = u64::try_from(source.len()).map_err(|e| int_context(e, "input section is too large"))?;
         let copied_size = source_size
             .checked_sub(deletions.total(job.section))
             .internal_context("internal error: relaxed bytes exceed input section size")?;
         let copied_size =
-            usize::try_from(copied_size).context("copy-job size exceeds address space")?;
+            usize::try_from(copied_size).map_err(|e| int_context(e, "copy-job size exceeds address space"))?;
         if copied_size != job.output.len() {
             return Err(bald_error::internal(format!(
                 "internal error: copy job size {} does not match input section size {copied_size}",
@@ -85,7 +86,7 @@ pub fn validate_spans(
             ));
         }
         let section_start = usize::try_from(output_section.offset)
-            .context("output-section offset exceeds address space")?;
+            .map_err(|e| int_context(e, "output-section offset exceeds address space"))?;
         let section_end = output_section
             .offset
             .checked_add(output_section.size)
@@ -134,10 +135,12 @@ pub fn validate_reused_gaps(
         let mut previous_end = output_section.offset;
         for (offset, job) in jobs[range.clone()].iter().enumerate() {
             let gap = gaps[range.start + offset];
-            let job_start = u64::try_from(job.output.start())
-                .context("copy-job offset exceeds 64-bit output offsets")?;
-            let job_end = u64::try_from(job.output.end())
-                .context("copy-job end exceeds 64-bit output offsets")?;
+            let job_start = u64::try_from(job.output.start()).map_err(|error| {
+                int_context(error, "copy-job offset exceeds 64-bit output offsets")
+            })?;
+            let job_end = u64::try_from(job.output.end()).map_err(|error| {
+                int_context(error, "copy-job end exceeds 64-bit output offsets")
+            })?;
             let leading = FileOffset::new(job_start)
                 .checked_since(previous_end)
                 .internal_context("internal error: reused copy-job ranges overlap")?;
@@ -172,8 +175,8 @@ pub struct ValidatedOutput {
 impl ValidatedOutput {
     #[inline]
     pub fn new(len: usize, content_end: u64) -> Result<Self> {
-        let content_end =
-            usize::try_from(content_end).context("output content end exceeds address space")?;
+        let content_end = usize::try_from(content_end)
+            .map_err(|e| int_context(e, "output content end exceeds address space"))?;
         if content_end > len {
             return Err(bald_error::internal(
                 "internal error: output content extends past the mapped image",
@@ -184,8 +187,10 @@ impl ValidatedOutput {
 
     #[inline]
     pub fn range(self, start: u64, len: u64) -> Result<OutputRange> {
-        let start = usize::try_from(start).context("copy-job offset exceeds address space")?;
-        let len = usize::try_from(len).context("copy-job size exceeds address space")?;
+        let start = usize::try_from(start)
+            .map_err(|e| int_context(e, "copy-job offset exceeds address space"))?;
+        let len = usize::try_from(len)
+            .map_err(|e| int_context(e, "copy-job size exceeds address space"))?;
         let end = start
             .checked_add(len)
             .internal_context("internal error: copy-job output range overflows")?;

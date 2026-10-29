@@ -2,6 +2,7 @@
 //! by bucket, and the global records whose references change.
 use anyhow::{Context, Result, ensure};
 use bald_codeview_types::{numeric_end, u16_at, u32_at};
+use bald_error::implementation::integer_context as int_context;
 use bald_pdb_index::index::{
     GlobalRecord, MAX_RECORD_NAME, compare, global_records, name, named_record_size, record_name,
     scope_free_records,
@@ -204,7 +205,8 @@ impl GlobalsHash {
             bitmap[b / 32] |= 1 << (b % 32);
             push32(
                 &mut starts,
-                u32::try_from(count * 12).context("PDB hash bucket overflow")?,
+                u32::try_from(count * 12)
+                    .map_err(|e| int_context(e, "PDB hash bucket overflow"))?,
             );
             for &offset in bucket {
                 let offset = offset
@@ -274,7 +276,8 @@ pub fn replace_procedures(
             false
         })
     });
-    let imod = u16::try_from(module + 1).context("PDB module index exceeds u16")?;
+    let imod =
+        u16::try_from(module + 1).map_err(|e| int_context(e, "PDB module index exceeds u16"))?;
     let retired = |record: &[u8]| {
         u16_at(record, 2).is_ok_and(|kind| matches!(kind, 0x1125 | 0x1127))
             && u16_at(record, 12).is_ok_and(|m| m == imod)
@@ -288,7 +291,8 @@ pub fn replace_procedures(
     let mut added = Vec::new();
     for r in b.iter().filter(|r| procedure(r.kind)) {
         let size = named_record_size(r.name)?;
-        let offset = u32::try_from(global.len()).context("PDB symbols size overflow")?;
+        let offset =
+            u32::try_from(global.len()).map_err(|e| int_context(e, "PDB symbols size overflow"))?;
         let start = global.len();
         global.resize(start + size, 0);
         let record = &mut global[start..];
@@ -307,7 +311,8 @@ pub fn replace_procedures(
             continue;
         };
         count[1] -= 1;
-        let offset = u32::try_from(global.len()).context("PDB symbols size overflow")?;
+        let offset =
+            u32::try_from(global.len()).map_err(|e| int_context(e, "PDB symbols size overflow"))?;
         global.extend_from_slice(r.record);
         added.push((r.name, offset));
     }
@@ -361,7 +366,8 @@ pub fn replace_global_references(
         let offset = match found.or_else(|| appended.get(record.record).copied()) {
             Some(offset) => offset,
             None => {
-                let offset = u32::try_from(global.len()).context("PDB symbols size overflow")?;
+                let offset = u32::try_from(global.len())
+                    .map_err(|e| int_context(e, "PDB symbols size overflow"))?;
                 global.extend_from_slice(record.record);
                 appended.insert(record.record, offset);
                 added.push((record.name, offset));
@@ -436,7 +442,8 @@ pub fn replace_publics(
     let mut added = Vec::with_capacity(publics.len());
     for public in publics {
         let size = named_record_size(public.name)?;
-        let offset = u32::try_from(global.len()).context("PDB symbols size overflow")?;
+        let offset =
+            u32::try_from(global.len()).map_err(|e| int_context(e, "PDB symbols size overflow"))?;
         let start = global.len();
         global.resize(start + size, 0);
         let record = &mut global[start..];

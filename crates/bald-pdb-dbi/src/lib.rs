@@ -1,6 +1,7 @@
 //! The DBI stream: module records, section contributions and map, source
 //! files, the EC name table and the optional debug streams.
 use anyhow::{Context, Result};
+use bald_error::implementation::integer_context as int_context;
 use bald_pdb_model::{pad4, push16, put16, put32};
 use rustc_hash::FxHashMap;
 use std::collections::hash_map::Entry;
@@ -58,7 +59,7 @@ pub fn dbi_stream(
             &mut out,
             start + 48,
             u16::try_from(module.sources.len())
-                .context("too many source files in one PDB module")?,
+                .map_err(|e| int_context(e, "too many source files in one PDB module"))?,
         );
         put32(&mut out, start + 60, module.ec_name);
         out.extend_from_slice(&bald_input_file_name::restore(
@@ -84,12 +85,13 @@ pub fn dbi_stream(
     put32(
         &mut out,
         24,
-        u32::try_from(modules_size).context("PDB module table is too large")?,
+        u32::try_from(modules_size).map_err(|e| int_context(e, "PDB module table is too large"))?,
     );
     put32(
         &mut out,
         36,
-        u32::try_from(file_info.len()).context("PDB file table is too large")?,
+        u32::try_from(file_info.len())
+            .map_err(|e| int_context(e, "PDB file table is too large"))?,
     );
     put32(
         &mut out,
@@ -112,7 +114,8 @@ pub fn dbi_stream(
     put32(
         &mut out,
         52,
-        u32::try_from(ec_names.len()).context("PDB EC name table is too large")?,
+        u32::try_from(ec_names.len())
+            .map_err(|e| int_context(e, "PDB EC name table is too large"))?,
     );
     put16(&mut out, 58, machine);
     out.reserve(
@@ -201,7 +204,7 @@ fn build_file_info(modules: &[DbiModule<'_>]) -> Result<Vec<u8>> {
     let mut out = Vec::new();
     push16(
         &mut out,
-        u16::try_from(modules.len()).context("PDB module count exceeds u16")?,
+        u16::try_from(modules.len()).map_err(|e| int_context(e, "PDB module count exceeds u16"))?,
     );
     // NumSourceFiles is a legacy, saturated count of unique names. Readers
     // derive the actual offset-array length from the per-module file counts.
@@ -209,14 +212,14 @@ fn build_file_info(modules: &[DbiModule<'_>]) -> Result<Vec<u8>> {
     for index in 0..modules.len() {
         push16(
             &mut out,
-            u16::try_from(index).context("PDB module index exceeds u16")?,
+            u16::try_from(index).map_err(|e| int_context(e, "PDB module index exceeds u16"))?,
         );
     }
     for module in modules {
         push16(
             &mut out,
             u16::try_from(module.sources.len())
-                .context("PDB module source-file count exceeds u16")?,
+                .map_err(|e| int_context(e, "PDB module source-file count exceeds u16"))?,
         );
     }
     let offsets_at = out.len();
@@ -235,8 +238,8 @@ fn build_file_info(modules: &[DbiModule<'_>]) -> Result<Vec<u8>> {
             let offset = match names.entry(source.as_str()) {
                 Entry::Occupied(entry) => *entry.get(),
                 Entry::Vacant(entry) => {
-                    let offset =
-                        u32::try_from(name_bytes.len()).context("PDB source names exceed 4 GiB")?;
+                    let offset = u32::try_from(name_bytes.len())
+                        .map_err(|e| int_context(e, "PDB source names exceed 4 GiB"))?;
                     entry.insert(offset);
                     name_bytes.extend_from_slice(&bald_input_file_name::restore(source.as_bytes()));
                     name_bytes.push(0);

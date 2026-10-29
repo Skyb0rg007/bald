@@ -2,6 +2,7 @@
 
 use anyhow::{Context, Result, bail};
 use bald_binary_read::{read_u32_le, read_u64_le};
+use bald_error::implementation::integer_context as int_context;
 use rayon::prelude::*;
 use rustc_hash::{FxHashMap, FxHashSet};
 
@@ -115,10 +116,10 @@ pub fn write_unwind_info(out: &mut [u8], inputs: &UnwindInfoInputs<'_>) -> Resul
     let section = out_secs
         .get(unwind_sec.index())
         .context("Mach-O unwind output-section index is out of range")?;
-    let off =
-        usize::try_from(section.offset).context("Mach-O unwind output offset exceeds usize")?;
-    let reserved =
-        usize::try_from(section.size).context("Mach-O unwind output size exceeds usize")?;
+    let off = usize::try_from(section.offset)
+        .map_err(|e| int_context(e, "Mach-O unwind output offset exceeds usize"))?;
+    let reserved = usize::try_from(section.size)
+        .map_err(|e| int_context(e, "Mach-O unwind output size exceeds usize"))?;
     if blob.len() > reserved {
         bail!(
             "Mach-O unwind section reserved {reserved} bytes, but encoding produced {}",
@@ -270,8 +271,12 @@ pub fn personalities(inputs: &UnwindInfoInputs<'_>) -> Result<Vec<u32>> {
             let offset = slot
                 .checked_sub(base)
                 .context("Mach-O compact-unwind personality precedes the image base")?;
-            *personality = u32::try_from(offset)
-                .context("Mach-O compact-unwind personality offset exceeds u32")?;
+            *personality = u32::try_from(offset).map_err(|error| {
+                int_context(
+                    error,
+                    "Mach-O compact-unwind personality offset exceeds u32",
+                )
+            })?;
         }
     }
     Ok(personalities)
@@ -313,8 +318,9 @@ pub fn object_entries(inputs: &UnwindInfoInputs<'_>, oi: usize) -> Result<(Vec<U
             relocations: &reloc_at,
             base,
         };
-        let n = usize::try_from(sec.size / 32)
-            .context("Mach-O compact-unwind record count exceeds usize")?;
+        let n = usize::try_from(sec.size / 32).map_err(|error| {
+            int_context(error, "Mach-O compact-unwind record count exceeds usize")
+        })?;
         for e in 0..n {
             let bebase = e
                 .checked_mul(32)
@@ -401,8 +407,9 @@ pub fn object_entries(inputs: &UnwindInfoInputs<'_>, oi: usize) -> Result<(Vec<U
                 }
                 encoding = (encoding & !UNWIND_DWARF_OFFSET_MASK) | o;
             }
-            let func_off = u32::try_from(func_off)
-                .context("Mach-O compact-unwind function offset exceeds u32")?;
+            let func_off = u32::try_from(func_off).map_err(|error| {
+                int_context(error, "Mach-O compact-unwind function offset exceeds u32")
+            })?;
             let function_end = func_off
                 .checked_add(length)
                 .context("Mach-O compact-unwind function end exceeds u32")?;

@@ -4,6 +4,7 @@
 use crate::{LinkerEdits, append_thunks, import_stream, modules};
 use anyhow::{Context, Result};
 use bald_codeview_types::{u16_at, u32_at};
+use bald_error::implementation::integer_context as int_context;
 use bald_pdb_incremental_edits::edits::{module_count, module_record};
 use bald_pdb_model::{Contribution, ImportThunk, put32};
 use rustc_hash::FxHashMap;
@@ -29,7 +30,8 @@ impl Thunks {
     pub fn records(&self, first: usize) -> Result<Vec<ModuleRecord<'_>>> {
         let mut out = Vec::new();
         for (j, (dll, import, library, _, _)) in self.dlls.iter().enumerate() {
-            let stream = u16::try_from(first + j).context("too many PDB streams")?;
+            let stream =
+                u16::try_from(first + j).map_err(|e| int_context(e, "too many PDB streams"))?;
             out.push(((dll.as_str(), library.as_str()), u16::MAX, 0));
             out.push(((import.as_str(), library.as_str()), stream, 0));
         }

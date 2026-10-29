@@ -8,6 +8,7 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-error = { path = "../bald-error" }
 bald-pe-guid-policy = { path = "../bald-pe-guid-policy" }
 bald-pe-debug-layout = { path = "../bald-pe-debug-layout" }
 bald-input-file-name = { path = "../bald-input-file-name" }

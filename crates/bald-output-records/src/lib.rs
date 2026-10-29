@@ -6,6 +6,7 @@
 
 use anyhow::{Context, Result, bail};
 use bald_elf_types::SHF_ALLOC;
+use bald_error::implementation::integer_context as int_context;
 use bald_input_types::FileRef;
 use bald_layout_merge_types::OutputSection;
 use bald_layout_placement::Placement;
@@ -224,8 +225,10 @@ pub fn srec(elf: &[u8], pieces: &[Piece], entry: u64, name: &str) -> Result<Vec<
 }
 
 fn bytes<'a>(elf: &'a [u8], piece: &Piece) -> Result<&'a [u8]> {
-    let start = usize::try_from(piece.offset).context("section offset exceeds address space")?;
-    let size = usize::try_from(piece.size).context("section size exceeds address space")?;
+    let start = usize::try_from(piece.offset)
+        .map_err(|e| int_context(e, "section offset exceeds address space"))?;
+    let size = usize::try_from(piece.size)
+        .map_err(|e| int_context(e, "section size exceeds address space"))?;
     elf.get(start..start + size)
         .context("loaded section extends past the staged ELF file")
 }

@@ -3,6 +3,7 @@
 mod tls;
 
 use anyhow::{Context, Result, bail};
+use bald_error::implementation::integer_context as int_context;
 use bald_macho_core::{Arch, Def, Imports, MachoPlacements, OutSec, Placement};
 use bald_macho_ids::{AtomId, InputSectionId, ObjectId, OutputSectionId, PersonalityId};
 use bald_macho_input::MachoObject;
@@ -382,9 +383,9 @@ pub fn write_unwind(input: UnwindInput<'_>) -> Result<()> {
         .find(|section| section.sectname == "__eh_frame" && !section.zerofill)
         .map(|section| -> Result<_> {
             let offset = usize::try_from(section.offset)
-                .context("Mach-O __eh_frame offset exceeds usize")?;
-            let size =
-                usize::try_from(section.size).context("Mach-O __eh_frame size exceeds usize")?;
+                .map_err(|e| int_context(e, "Mach-O __eh_frame offset exceeds usize"))?;
+            let size = usize::try_from(section.size)
+                .map_err(|e| int_context(e, "Mach-O __eh_frame size exceeds usize"))?;
             let end = offset
                 .checked_add(size)
                 .context("Mach-O __eh_frame range overflows usize")?;

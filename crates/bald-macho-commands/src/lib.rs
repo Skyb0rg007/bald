@@ -1,6 +1,7 @@
 //! Mach-O header, load-command, and segment emission.
 
 use anyhow::{Context, Result};
+use bald_error::implementation::integer_context as int_context;
 use bald_macho_core::{
     ARM_THREAD_STATE64, ARM_THREAD_STATE64_COUNT, Arch, BUILD_VERSION_CMD_SIZE, DYLD_INFO_CMD_SIZE,
     DYSYMTAB_CMD_SIZE, LINKEDIT_DATA_CMD_SIZE, MAIN_CMD_SIZE, OutSec, OutputMode,
@@ -129,7 +130,8 @@ pub fn write_header_and_commands(
     } = commands;
     let commands_end = 32usize
         .checked_add(
-            usize::try_from(segments.sizeofcmds).context("Mach-O command size exceeds usize")?,
+            usize::try_from(segments.sizeofcmds)
+                .map_err(|e| int_context(e, "Mach-O command size exceeds usize"))?,
         )
         .context("Mach-O command range overflows usize")?;
     if commands_end > out.len() {
@@ -216,8 +218,10 @@ pub fn write_header_and_commands(
             .text_filesize
             .checked_sub(cryptoff)
             .context("encrypted text precedes its payload")?;
-        let cryptoff = u32::try_from(cryptoff).context("encrypted text offset exceeds u32")?;
-        let cryptsize = u32::try_from(cryptsize).context("encrypted text size exceeds u32")?;
+        let cryptoff = u32::try_from(cryptoff)
+            .map_err(|e| int_context(e, "encrypted text offset exceeds u32"))?;
+        let cryptsize = u32::try_from(cryptsize)
+            .map_err(|e| int_context(e, "encrypted text size exceeds u32"))?;
         for field in [
             bald_macho_types::LC_ENCRYPTION_INFO_64,
             bald_macho_types::ENCRYPTION_INFO_64_CMD_SIZE,
@@ -286,18 +290,18 @@ fn build_mach_header(
 
     // The historical command counts assumed one data segment. The signed
     // adjustment also handles images with no data segment at all.
-    let data_segment_count =
-        u32::try_from(segments.data_segs.len()).context("Mach-O data-segment count exceeds u32")?;
+    let data_segment_count = u32::try_from(segments.data_segs.len())
+        .map_err(|e| int_context(e, "Mach-O data-segment count exceeds u32"))?;
     let adjust = |count: u32| -> Result<u32> {
         count
             .checked_sub(1)
             .and_then(|count| count.checked_add(data_segment_count))
             .context("Mach-O load-command count exceeds u32")
     };
-    let dependency_count =
-        u32::try_from(header.dylib_names.len()).context("Mach-O dependency count exceeds u32")?;
-    let rpath_count =
-        u32::try_from(header.rpaths.len()).context("Mach-O rpath count exceeds u32")?;
+    let dependency_count = u32::try_from(header.dylib_names.len())
+        .map_err(|e| int_context(e, "Mach-O dependency count exceeds u32"))?;
+    let rpath_count = u32::try_from(header.rpaths.len())
+        .map_err(|e| int_context(e, "Mach-O rpath count exceeds u32"))?;
     let two_level = if header.flat_namespace {
         0
     } else {
@@ -774,7 +778,8 @@ fn write_segment_with_sects(
         flags,
         members,
     } = segment;
-    let nsects = u32::try_from(members.len()).context("too many sections in a Mach-O segment")?;
+    let nsects = u32::try_from(members.len())
+        .map_err(|e| int_context(e, "too many sections in a Mach-O segment"))?;
     let cmdsize = nsects
         .checked_mul(80)
         .and_then(|size| size.checked_add(72))

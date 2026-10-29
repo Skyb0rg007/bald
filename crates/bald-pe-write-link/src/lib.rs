@@ -164,8 +164,7 @@ fn link_output<'a>(
             section_layout: &opts.section_layout,
         },
     };
-    // Type graphs need no output addresses. Overlap their merge with COMDAT,
-    // GC and layout planning for substantial PDB links, joining before either
+    // Type graphs need no output addresses. Overlap their merge with COMDAT, GC and layout planning for substantial PDB links, joining before either
     // result is consumed. Error selection still prefers section planning.
     let type_sources = if opts.pdb_path.is_some() && rayon::current_num_threads() > 1 {
         // Of the objects the PDB has modules for (`pdb_hidden_objects`).
@@ -275,10 +274,8 @@ fn link_output<'a>(
     let mut section_numbers = layout::section_numbers(&prepared)?;
     phase("pe-image-copy");
     let entry_definition = symbols.definitions.get(opts.entry.as_bytes());
-    // A patch that defines an executable's missing entry would leave the
-    // entry point at its fallback: record no re-placing state, so the
-    // relink is in full. A DLL's entry is optional (none under /NOENTRY);
-    // a patch that defines a missing one links in full (`missing_entry`).
+    // A patch that defines an executable's missing entry would leave the entry point at its fallback: record no re-placing state, so the
+    // relink is in full. A DLL's entry is optional (none under /NOENTRY); a patch that defines a missing one links in full (`missing_entry`).
     let record = record_candidate
         && (prepared.merged.is_empty() || bald_pe_incr_record::ordered_renames(&prepared, objects))
         && (entry_definition.is_some() || opts.dll);
@@ -367,8 +364,7 @@ fn link_output<'a>(
         &relocated.absolute_sections,
         reloc_layout.directory[1] != 0,
     );
-    // The SECTION sentinel counts the image's sections, which a patch that
-    // adds `.reloc` or an output section would change even in objects it
+    // The SECTION sentinel counts the image's sections, which a patch that adds `.reloc` or an output section would change even in objects it
     // leaves alone: an image with any relinks in full.
     let sentinels = !relocated.absolute_sections.is_empty();
     let exception_directory =

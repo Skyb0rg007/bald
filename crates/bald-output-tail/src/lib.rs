@@ -1,4 +1,5 @@
 use anyhow::{Context, Result, bail};
+use bald_error::implementation::integer_context as int_context;
 use rayon::prelude::*;
 
 use bald_elf_abi::{Elf32RangeError, Shdr, Shdr32, Sym, Sym32};
@@ -157,8 +158,8 @@ impl SectionNumbering {
         let section_count = output_count
             .checked_add(5)
             .context("ELF section count overflows usize")?;
-        let section_count =
-            u32::try_from(section_count).context("ELF section count exceeds u32")?;
+        let section_count = u32::try_from(section_count)
+            .map_err(|e| int_context(e, "ELF section count exceeds u32"))?;
         Ok(Self {
             output_count,
             symtab: section_count - 4,
@@ -271,7 +272,8 @@ pub fn write_tail(
     } = request;
     #[cfg(not(target_os = "linux"))]
     let _ = (streaming_write, giant_write);
-    let tail_off = usize::try_from(symtab_off).context("symbol-table offset exceeds usize")?;
+    let tail_off = usize::try_from(symtab_off)
+        .map_err(|e| int_context(e, "symbol-table offset exceeds usize"))?;
     // --- Symbol table and string table.
     if !strip {
         // Assemble .symtab/.strtab in place: [null sym] + locals +
@@ -305,14 +307,15 @@ pub fn write_tail(
                 .checked_sub(symtab_off)
                 .context("section-name table precedes the symbol table")?,
         )
-        .context("symbol and string tables exceed usize")?;
-        let symtab_size =
-            usize::try_from(symtab_size).context("symbol-table size exceeds usize")?;
+        .map_err(|e| int_context(e, "symbol and string tables exceed usize"))?;
+        let symtab_size = usize::try_from(symtab_size)
+            .map_err(|e| int_context(e, "symbol-table size exceeds usize"))?;
         let table_region = tail
             .get_mut(..tables_size)
             .context("symbol and string tables exceed the tail buffer")?;
         let (sym_region, str_region) = table_region.split_at_mut(symtab_size);
-        let strtab_len = usize::try_from(strtab_size).context("string-table size exceeds usize")?;
+        let strtab_len = usize::try_from(strtab_size)
+            .map_err(|e| int_context(e, "string-table size exceeds usize"))?;
         let (str_region, shndx_region) = str_region.split_at_mut(strtab_len.min(str_region.len()));
         // The padding up to `.symtab_shndx` and its entries, zero but for
         // the `SHN_XINDEX` ones: none at all in an ordinary link.
@@ -326,7 +329,7 @@ pub fn write_tail(
         // ELF classes differ here: the table is built out of 64-bit
         // symbols either way and narrowed as each is stored.
         let stride = usize::try_from(sym_size(layout.arch))
-            .context("ELF symbol-table stride exceeds usize")?;
+            .map_err(|e| int_context(e, "ELF symbol-table stride exceeds usize"))?;
         if local_meta.len() != local_chunks.len() {
             bail!("local symbol metadata count does not match the local chunks");
         }
@@ -559,16 +562,16 @@ pub fn write_tail(
             }
         }
         let numbering = SectionNumbering::new(layout.order.len())?;
-        let verneed_count =
-            u32::try_from(layout.verneed_count).context("ELF version-need count exceeds u32")?;
+        let verneed_count = u32::try_from(layout.verneed_count)
+            .map_err(|e| int_context(e, "ELF version-need count exceeds u32"))?;
         let verdef_count = u32::try_from(layout.verdef_count)
-            .context("ELF version-definition count exceeds u32")?;
+            .map_err(|e| int_context(e, "ELF version-definition count exceeds u32"))?;
         let shstr_start = usize::try_from(
             shstrtab_off
                 .checked_sub(symtab_off)
                 .context("section-name table precedes the tail")?,
         )
-        .context("section-name table offset exceeds usize")?;
+        .map_err(|e| int_context(e, "section-name table offset exceeds usize"))?;
         let shstr_end = shstr_start
             .checked_add(shstrtab.len())
             .context("section-name table range overflows usize")?;
@@ -577,7 +580,7 @@ pub fn write_tail(
                 .checked_sub(symtab_off)
                 .context("section-header table precedes the tail")?,
         )
-        .context("section-header table offset exceeds usize")?;
+        .map_err(|e| int_context(e, "section-header table offset exceeds usize"))?;
         if shstr_end > shoff_relative {
             bail!("section-name table overlaps the section-header table");
         }
@@ -771,7 +774,8 @@ pub fn write_tail(
             sh_flags: 0,
             sh_addr: 0,
             sh_offset: shstrtab_off,
-            sh_size: u64::try_from(shstrtab.len()).context("section-name table exceeds u64")?,
+            sh_size: u64::try_from(shstrtab.len())
+                .map_err(|e| int_context(e, "section-name table exceeds u64"))?,
             sh_link: 0,
             sh_info: 0,
             sh_addralign: 1,
@@ -780,12 +784,12 @@ pub fn write_tail(
         let section_count = shdrs.len();
         let section_name_index = section_count - 1;
         if section_count >= usize::from(SHN_LORESERVE) {
-            shdrs[0].sh_size =
-                u64::try_from(section_count).context("ELF section-header count exceeds u64")?;
+            shdrs[0].sh_size = u64::try_from(section_count)
+                .map_err(|e| int_context(e, "ELF section-header count exceeds u64"))?;
         }
         if section_name_index >= usize::from(SHN_LORESERVE) {
             shdrs[0].sh_link = u32::try_from(section_name_index)
-                .context("section-name table index exceeds u32")?;
+                .map_err(|e| int_context(e, "section-name table index exceeds u32"))?;
         }
         let narrowed: Vec<Shdr32>;
         let shdr_bytes: &[u8] = if layout.arch.is_32bit() {
@@ -808,11 +812,13 @@ pub fn write_tail(
     if layout.arch.big_endian() {
         let class = bald_elf_byteorder::Class::of(layout.arch.is_32bit());
         if !strip {
-            let symtab = usize::try_from(symtab_size).context("symbol-table size exceeds usize")?;
+            let symtab = usize::try_from(symtab_size)
+                .map_err(|e| int_context(e, "symbol-table size exceeds usize"))?;
             bald_elf_byteorder::swap_records(&mut tail[..symtab], class.sym);
         }
         if !no_shdrs {
-            let at = usize::try_from(shoff - symtab_off).context("section headers exceed usize")?;
+            let at = usize::try_from(shoff - symtab_off)
+                .map_err(|e| int_context(e, "section headers exceed usize"))?;
             bald_elf_byteorder::swap_records(&mut tail[at..], class.shdr);
         }
     }

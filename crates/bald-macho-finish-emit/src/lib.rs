@@ -1,6 +1,7 @@
 //! Emit Mach-O symbol/linkedit tables, load commands, UUID, signature, and file.
 use anyhow::{Context, Result};
 use bald_arithmetic::align_up_pow2 as align_up;
+use bald_error::implementation::integer_context as int_context;
 use bald_macho_commands::{
     CommandHeader, CommandInputs, CommandLinkedit, CommandSegments, write_header_and_commands,
 };
@@ -585,10 +586,10 @@ fn emit_parts(
             strtab: &strtab,
         };
         let layout = LinkeditLayout::new(linkedit_fileoff, &payload, signature_path, signed)?;
-        let file_end =
-            usize::try_from(layout.file_end).context("Mach-O output size exceeds usize")?;
+        let file_end = usize::try_from(layout.file_end)
+            .map_err(|e| int_context(e, "Mach-O output size exceeds usize"))?;
         let code_signature = usize::try_from(layout.code_signature)
-            .context("Mach-O code-signature offset exceeds usize")?;
+            .map_err(|e| int_context(e, "Mach-O code-signature offset exceeds usize"))?;
         let mut linkedit = Vec::new();
         let mut linkedit_start = image_len;
         if early_file.is_none() {
@@ -598,21 +599,23 @@ fn emit_parts(
         // to the writer, with a copy of what precedes them on their first page.
         let boundary =
             early_file.map(|_| bald_macho_linkedit::gather(&before_pieces, symtab_page..symtab_at));
-        let rebase_size =
-            u32::try_from(rebase.len()).context("Mach-O rebase info exceeds 4 GiB")?;
-        let bind_size = u32::try_from(bind.len()).context("Mach-O bind info exceeds 4 GiB")?;
-        let weak_bind_size =
-            u32::try_from(weak_bind.len()).context("Mach-O weak-bind info exceeds 4 GiB")?;
-        let export_size = u32::try_from(export.len()).context("Mach-O exports exceed 4 GiB")?;
-        let chained_size =
-            u32::try_from(chained_fixups.len()).context("Mach-O chained fixups exceed 4 GiB")?;
+        let rebase_size = u32::try_from(rebase.len())
+            .map_err(|e| int_context(e, "Mach-O rebase info exceeds 4 GiB"))?;
+        let bind_size = u32::try_from(bind.len())
+            .map_err(|e| int_context(e, "Mach-O bind info exceeds 4 GiB"))?;
+        let weak_bind_size = u32::try_from(weak_bind.len())
+            .map_err(|e| int_context(e, "Mach-O weak-bind info exceeds 4 GiB"))?;
+        let export_size = u32::try_from(export.len())
+            .map_err(|e| int_context(e, "Mach-O exports exceed 4 GiB"))?;
+        let chained_size = u32::try_from(chained_fixups.len())
+            .map_err(|e| int_context(e, "Mach-O chained fixups exceed 4 GiB"))?;
         let function_starts_size = layout.function_starts_size;
-        let symbol_count =
-            u32::try_from(nlists.len()).context("Mach-O symbol count exceeds u32")?;
+        let symbol_count = u32::try_from(nlists.len())
+            .map_err(|e| int_context(e, "Mach-O symbol count exceeds u32"))?;
         let undefined_count = u32::try_from(import_symbols.len())
-            .context("Mach-O undefined-symbol count exceeds u32")?;
-        let indirect_count =
-            u32::try_from(indirect.len()).context("Mach-O indirect-symbol count exceeds u32")?;
+            .map_err(|e| int_context(e, "Mach-O undefined-symbol count exceeds u32"))?;
+        let indirect_count = u32::try_from(indirect.len())
+            .map_err(|e| int_context(e, "Mach-O indirect-symbol count exceeds u32"))?;
         let string_table_size = layout.strtab_size;
         let (indirect_at, strtab_at) = (layout.indirect as usize, layout.strtab as usize);
         let rest = early_file.zip(boundary).map(|(file, boundary)| {
@@ -706,8 +709,9 @@ fn emit_parts(
                 func_starts_off: layout.function_starts,
                 func_starts_size: function_starts_size,
                 data_in_code_off: layout.data_in_code,
-                data_in_code_size: u32::try_from(data_in_code.len())
-                    .context("Mach-O data-in-code entries exceed 4 GiB")?,
+                data_in_code_size: u32::try_from(data_in_code.len()).map_err(|error| {
+                    int_context(error, "Mach-O data-in-code entries exceed 4 GiB")
+                })?,
                 symoff: layout.symtab,
                 nsyms: symbol_count,
                 nlocal,
@@ -726,7 +730,7 @@ fn emit_parts(
             identifier: layout.signature_identifier.clone(),
             code_signature,
             size: usize::try_from(layout.code_signature_size)
-                .context("Mach-O code-signature size exceeds usize")?,
+                .map_err(|e| int_context(e, "Mach-O code-signature size exceeds usize"))?,
             exec_limit: text_filesize,
             main_binary: !dylib,
         };
@@ -859,7 +863,9 @@ fn assign_indirect_starts(
             .context("Mach-O stubs reference a missing output section")?
             .reserved1 = cursor;
         cursor = cursor
-            .checked_add(u32::try_from(stub_count).context("too many Mach-O stubs")?)
+            .checked_add(
+                u32::try_from(stub_count).map_err(|e| int_context(e, "too many Mach-O stubs"))?,
+            )
             .context("Mach-O indirect-symbol index overflows u32")?;
     }
     if let Some(section) = got {
@@ -868,7 +874,10 @@ fn assign_indirect_starts(
             .context("Mach-O GOT references a missing output section")?
             .reserved1 = cursor;
         cursor = cursor
-            .checked_add(u32::try_from(got_count).context("too many Mach-O GOT entries")?)
+            .checked_add(
+                u32::try_from(got_count)
+                    .map_err(|e| int_context(e, "too many Mach-O GOT entries"))?,
+            )
             .context("Mach-O indirect-symbol index overflows u32")?;
     }
     if let Some(section) = tlvp {

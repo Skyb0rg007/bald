@@ -1,7 +1,10 @@
 //! Parallel final ELF symbol resolution.
-use anyhow::{Context, Result, bail};
+use anyhow::{Result, bail};
 use bald_cardinality::Cardinality;
 use bald_elf_types::{SHF_TLS, STB_WEAK, STT_NOTYPE, STT_TLS};
+use bald_error::implementation::{
+    integer_context as int_context, integer_context_message as int_context_message,
+};
 use bald_input_name::NameHashKeys;
 use bald_input_storage::{ArenaAlloc, LinkStorage};
 use bald_input_types::{FileId, FileRef, InputSymbolId};
@@ -84,11 +87,16 @@ pub fn resolve_phase1<'link>(
     // lifetime.
     let wrap_rename = build_wrap_rename(storage, wrap);
     // Establish representation bounds before the parallel counting/scatter.
-    u32::try_from(files.len()).context("regular input-file count exceeds u32")?;
+    u32::try_from(files.len())
+        .map_err(|e| int_context(e, "regular input-file count exceeds u32"))?;
     let mut occurrences = 0usize;
     for obj in files {
-        u32::try_from(obj.symbols.len())
-            .with_context(|| format!("{}: symbol count exceeds u32", obj.name))?;
+        u32::try_from(obj.symbols.len()).map_err(|conversion_error| {
+            int_context_message(
+                conversion_error,
+                format!("{}: symbol count exceeds u32", obj.name),
+            )
+        })?;
         let global_count = obj.symbols.len() - obj.first_global.min(obj.symbols.len());
         if obj.gsym_meta_all().len() != global_count {
             bail!("{}: global-symbol metadata count is inconsistent", obj.name);

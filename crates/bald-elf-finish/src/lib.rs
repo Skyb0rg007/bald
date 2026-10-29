@@ -10,6 +10,7 @@ use bald_elf_memory::{
     live_unmerged_section_bytes,
 };
 use bald_elf_post::post_process_debug;
+use bald_error::implementation::integer_context as int_context;
 use bald_input_load::InputContext;
 use bald_layout as layout;
 use bald_layout_bin_types::PreLayout;
@@ -59,8 +60,8 @@ pub fn finish_link_expanded<'link>(
         elf: typed.as_deref().unwrap_or(args.elf),
     };
     let script_warnings = bald_elf_diagnostics::script_warnings(args.elf, diagnostics);
-    u32::try_from(files.len()).context("too many regular input files")?;
-    u32::try_from(dsos.len()).context("too many shared-object inputs")?;
+    u32::try_from(files.len()).map_err(|e| int_context(e, "too many regular input files"))?;
+    u32::try_from(dsos.len()).map_err(|e| int_context(e, "too many shared-object inputs"))?;
     bald_elf_prepare::capacity::validate(
         &files,
         args.elf.script.script_sections.as_deref(),
@@ -932,8 +933,7 @@ pub fn finish_link_expanded<'link>(
         )?;
         timer.phase("debug-split");
     }
-    // Drop the output mapping before reporting completion; without a fork
-    // parent, exit reports it and teardown runs beside the arena discard.
+    // Drop the output mapping before reporting completion; without a fork parent, exit reports it and teardown runs beside the arena discard.
     if let Some(pending) = pending_unmap {
         if !args.common.fork && input_context.storage().is_one_shot() {
             bald_output_unmap::defer_until_exit(pending);

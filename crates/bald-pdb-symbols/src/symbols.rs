@@ -4,6 +4,7 @@ use crate::{
     types::{self, FIRST, Map, Space, u16_at, u32_at},
 };
 use anyhow::{Context, Result, ensure};
+use bald_error::implementation::integer_context as int_context;
 use rustc_hash::FxHashMap;
 
 fn references(bytes: &mut [u8], map: &Map, at: usize, count: usize, space: Space) -> Result<()> {
@@ -220,7 +221,8 @@ pub fn append(
             while !bytes.len().is_multiple_of(4) {
                 bytes.push(0);
             }
-            let size = u16::try_from(bytes.len() - 2).context("PDB symbol record is too large")?;
+            let size = u16::try_from(bytes.len() - 2)
+                .map_err(|e| int_context(e, "PDB symbol record is too large"))?;
             put16(&mut bytes, 0, size);
             if global_only {
                 globals.extend_from_slice(&bytes);

@@ -6,6 +6,7 @@
 //! rebuild — need no extra logic).
 
 use anyhow::{Context, Result};
+use bald_error::implementation::integer_context as int_context;
 use rayon::prelude::*;
 
 use bald_cache_gc_codec::GcPreParts;
@@ -859,7 +860,7 @@ pub fn precompute<'link>(
 
 #[inline]
 fn validate_fde_capacity(count: usize) -> Result<()> {
-    u32::try_from(count).context("FDE count exceeds u32")?;
+    u32::try_from(count).map_err(|e| int_context(e, "FDE count exceeds u32"))?;
     Ok(())
 }
 

@@ -1052,6 +1052,7 @@ version = "1.0.0"
 dependencies = [
  "anyhow",
  "bald-binary-read",
+ "bald-error",
  "bald-pdb-model",
  "bald-rayon",
  "memchr",
@@ -1492,6 +1493,7 @@ version = "1.0.0"
 dependencies = [
  "anyhow",
  "bald-elf-abi",
+ "bald-error",
  "bald-reloc-records",
 ]
 
@@ -2683,6 +2685,7 @@ dependencies = [
  "anyhow",
  "bald-binary-read",
  "bald-elf-types",
+ "bald-error",
 ]
 
 [[package]]
@@ -2893,6 +2896,7 @@ dependencies = [
  "bald-eh-frame-read",
  "bald-elf-abi",
  "bald-elf-types",
+ "bald-error",
  "bald-gc-edges",
  "bald-input-cache-state",
  "bald-input-cache-store",
@@ -3068,6 +3072,7 @@ dependencies = [
  "anyhow",
  "bald-args-diagnostics",
  "bald-elf-types",
+ "bald-error",
  "bald-icf-candidates",
  "bald-icf-merge-targets",
  "bald-icf-refine",
@@ -3582,6 +3587,7 @@ version = "1.0.0"
 dependencies = [
  "anyhow",
  "bald-args-common",
+ "bald-error",
  "bald-input-dedup",
  "bald-input-file-name",
  "bald-input-libsearch",
@@ -4878,6 +4884,7 @@ dependencies = [
  "bald-arithmetic",
  "bald-elf-abi",
  "bald-elf-types",
+ "bald-error",
  "bald-input-relocations",
  "bald-input-storage",
  "bald-input-types",
@@ -5038,6 +5045,7 @@ dependencies = [
  "bald-dynamic",
  "bald-elf-abi",
  "bald-elf-types",
+ "bald-error",
  "bald-input-name",
  "bald-input-types",
  "bald-layout-dyn-common",
@@ -5209,6 +5217,7 @@ dependencies = [
  "bald-dynamic",
  "bald-elf-hash",
  "bald-elf-types",
+ "bald-error",
  "bald-input-file-name",
  "bald-input-types",
  "bald-layout-dyn-select",
@@ -5690,6 +5699,7 @@ dependencies = [
  "bald-elf-abi",
  "bald-elf-arm",
  "bald-elf-types",
+ "bald-error",
  "bald-layout-merge-types",
  "bald-layout-placement",
  "bald-layout-script-output",
@@ -6498,6 +6508,7 @@ dependencies = [
  "anyhow",
  "bald-elf-abi",
  "bald-elf-types",
+ "bald-error",
  "bald-input-name",
  "bald-input-parse",
  "bald-input-storage",
@@ -6559,6 +6570,7 @@ name = "bald-lto-request"
 version = "1.0.0"
 dependencies = [
  "anyhow",
+ "bald-error",
  "bald-llvm-lto-types",
 ]
 
@@ -6676,6 +6688,7 @@ name = "bald-macho-commands"
 version = "1.0.0"
 dependencies = [
  "anyhow",
+ "bald-error",
  "bald-macho-core",
  "bald-macho-ids",
  "bald-macho-types",
@@ -6721,6 +6734,7 @@ dependencies = [
  "bald-ar",
  "bald-binary-read",
  "bald-env",
+ "bald-error",
  "bald-input-file-name",
  "bald-macho-commands",
  "bald-macho-core",
@@ -7046,6 +7060,7 @@ version = "1.0.0"
 dependencies = [
  "anyhow",
  "bald-binary-read",
+ "bald-error",
  "bald-macho-types",
  "memchr",
 ]
@@ -7127,6 +7142,7 @@ dependencies = [
  "anyhow",
  "bald-arithmetic",
  "bald-binary-read",
+ "bald-error",
  "bald-execution",
  "bald-macho-atoms",
  "bald-macho-commands",
@@ -7157,6 +7173,7 @@ name = "bald-macho-finish-relocate"
 version = "1.0.0"
 dependencies = [
  "anyhow",
+ "bald-error",
  "bald-macho-atoms",
  "bald-macho-core",
  "bald-macho-ids",
@@ -7688,6 +7705,7 @@ dependencies = [
  "anyhow",
  "bald-bumpalloc",
  "bald-env",
+ "bald-error",
  "bald-input-cache-state",
  "bald-input-storage",
  "bald-layout-sequence",
@@ -7750,6 +7768,7 @@ version = "1.0.0"
 dependencies = [
  "anyhow",
  "bald-arithmetic",
+ "bald-error",
  "bald-macho-commands",
  "bald-macho-core",
  "bald-macho-ids",
@@ -7767,6 +7786,7 @@ name = "bald-macho-link-synthetics"
 version = "1.0.0"
 dependencies = [
  "anyhow",
+ "bald-error",
  "bald-macho-core",
  "bald-macho-ids",
  "bald-macho-names",
@@ -7801,6 +7821,7 @@ name = "bald-macho-linkedit"
 version = "1.0.0"
 dependencies = [
  "anyhow",
+ "bald-error",
  "bald-macho-sign",
  "bald-macho-types",
  "bald-parallel-write",
@@ -7998,6 +8019,7 @@ name = "bald-macho-prepare"
 version = "1.0.0"
 dependencies = [
  "anyhow",
+ "bald-error",
  "bald-macho-atoms",
  "bald-macho-coalesce",
  "bald-macho-core",
@@ -8074,6 +8096,7 @@ version = "1.0.0"
 dependencies = [
  "anyhow",
  "bald-eh-frame-read",
+ "bald-error",
  "bald-macho-core",
  "bald-macho-debug",
  "bald-macho-ids",
@@ -8168,6 +8191,7 @@ name = "bald-macho-sign"
 version = "1.0.0"
 dependencies = [
  "anyhow",
+ "bald-error",
  "bald-macho-types",
  "bald-rayon",
  "bald-sha256",
@@ -8192,6 +8216,7 @@ name = "bald-macho-strtab"
 version = "1.0.0"
 dependencies = [
  "anyhow",
+ "bald-error",
  "bald-name-table",
  "bald-parallel-write",
  "bald-rayon",
@@ -8299,6 +8324,7 @@ dependencies = [
  "anyhow",
  "bald-binary-read",
  "bald-eh-frame-read",
+ "bald-error",
  "bald-macho-types",
 ]
 
@@ -8320,6 +8346,7 @@ version = "1.0.0"
 dependencies = [
  "anyhow",
  "bald-binary-read",
+ "bald-error",
  "bald-macho-core",
  "bald-macho-ids",
  "bald-macho-input",
@@ -8345,6 +8372,7 @@ name = "bald-macho-write"
 version = "1.0.0"
 dependencies = [
  "anyhow",
+ "bald-error",
  "bald-input-file-name",
  "bald-macho-aliases",
  "bald-macho-commands",
@@ -8777,6 +8805,7 @@ version = "1.0.0"
 dependencies = [
  "anyhow",
  "bald-elf-types",
+ "bald-error",
  "bald-input-types",
  "bald-output-apply-types",
  "bald-reloc-scan",
@@ -9061,6 +9090,7 @@ version = "1.0.0"
 dependencies = [
  "anyhow",
  "bald-elf-types",
+ "bald-error",
  "bald-layout-merge-types",
 ]
 
@@ -9240,6 +9270,7 @@ dependencies = [
  "bald-bumpalloc",
  "bald-byte-search",
  "bald-dwarf-read",
+ "bald-error",
  "hashbrown 0.15.5",
  "rustc-hash",
 ]
@@ -9270,6 +9301,7 @@ dependencies = [
  "bald-binary-read",
  "bald-elf-section-table",
  "bald-elf-types",
+ "bald-error",
  "bald-test-support-elf-rewrite",
  "crc32fast",
 ]
@@ -9317,6 +9349,7 @@ dependencies = [
  "bald-elf-abi",
  "bald-elf-hash",
  "bald-elf-types",
+ "bald-error",
  "bald-input-types",
  "bald-layout-merge-types",
  "bald-layout-types",
@@ -9471,6 +9504,7 @@ dependencies = [
  "anyhow",
  "bald-binary-read",
  "bald-dwarf-read",
+ "bald-error",
  "bald-output-gdb-cu-vector",
  "bald-output-gdb-hash",
  "bald-output-gdb-inputs",
@@ -9526,6 +9560,7 @@ version = "1.0.0"
 dependencies = [
  "anyhow",
  "bald-binary-read",
+ "bald-error",
  "bald-output-gdb-symbols",
  "bald-output-gdb-units",
  "bald-rayon",
@@ -9540,6 +9575,7 @@ dependencies = [
  "anyhow",
  "bald-binary-read",
  "bald-dwarf-read",
+ "bald-error",
  "bald-output-gdb-cu-vector",
  "bald-output-gdb-hash",
  "bald-parallel-write",
@@ -9748,6 +9784,7 @@ name = "bald-output-prepopulate"
 version = "1.0.0"
 dependencies = [
  "anyhow",
+ "bald-error",
  "bald-execution",
  "bald-output-compare-policy",
  "bald-output-io",
@@ -9781,6 +9818,7 @@ dependencies = [
  "anyhow",
  "bald-bumpalloc",
  "bald-elf-types",
+ "bald-error",
  "bald-input-types",
  "bald-layout-merge-types",
  "bald-layout-placement",
@@ -10030,6 +10068,7 @@ dependencies = [
  "bald-elf-abi",
  "bald-elf-byteorder",
  "bald-elf-types",
+ "bald-error",
  "bald-layout-merge-types",
  "bald-layout-placement",
  "bald-layout-types",
@@ -10120,6 +10159,7 @@ name = "bald-pdb-dbi"
 version = "1.0.0"
 dependencies = [
  "anyhow",
+ "bald-error",
  "bald-input-file-name",
  "bald-pdb-linker",
  "bald-pdb-model",
@@ -10133,6 +10173,7 @@ dependencies = [
  "anyhow",
  "bald-bumpalloc",
  "bald-codeview-types",
+ "bald-error",
  "bald-pdb-index",
  "bald-pdb-model",
  "bald-pdb-uses",
@@ -10147,6 +10188,7 @@ dependencies = [
  "anyhow",
  "bald-codeview-reindex",
  "bald-codeview-types",
+ "bald-error",
  "bald-pdb-globals",
  "bald-pdb-incremental-edits",
  "bald-pdb-incremental-linker",
@@ -10168,6 +10210,7 @@ version = "1.0.0"
 dependencies = [
  "anyhow",
  "bald-codeview-types",
+ "bald-error",
  "bald-pdb-dbi",
  "bald-pdb-linker",
  "bald-pdb-model",
@@ -10184,6 +10227,7 @@ version = "1.0.0"
 dependencies = [
  "anyhow",
  "bald-codeview-types",
+ "bald-error",
  "bald-pdb-dbi",
  "bald-pdb-incremental-edits",
  "bald-pdb-linker",
@@ -10236,6 +10280,7 @@ name = "bald-pdb-model"
 version = "1.0.0"
 dependencies = [
  "anyhow",
+ "bald-error",
  "crc32fast",
  "rustc-hash",
 ]
@@ -10246,6 +10291,7 @@ version = "1.0.0"
 dependencies = [
  "anyhow",
  "bald-codeview-types",
+ "bald-error",
  "bald-pdb-model",
  "bald-pdb-msf-write",
  "bald-rayon",
@@ -10256,6 +10302,7 @@ name = "bald-pdb-msf-write"
 version = "1.0.0"
 dependencies = [
  "anyhow",
+ "bald-error",
  "bald-parallel-write",
  "bald-pdb-model",
  "bald-rayon",
@@ -10267,6 +10314,7 @@ version = "1.0.0"
 dependencies = [
  "anyhow",
  "bald-codeview-types",
+ "bald-error",
  "bald-pdb-model",
  "bald-rayon",
 ]
@@ -10277,6 +10325,7 @@ version = "1.0.0"
 dependencies = [
  "anyhow",
  "bald-codeview-types",
+ "bald-error",
  "bald-input-file-name",
  "bald-pdb-model",
  "rustc-hash",
@@ -10313,6 +10362,7 @@ version = "1.0.0"
 dependencies = [
  "anyhow",
  "bald-codeview-types",
+ "bald-error",
  "bald-parallel-write",
  "bald-pdb-model",
  "bald-pdb-type-server",
@@ -10327,6 +10377,7 @@ version = "1.0.0"
 dependencies = [
  "anyhow",
  "bald-codeview-types",
+ "bald-error",
  "bald-pdb-model",
  "bald-pdb-msf",
  "rustc-hash",
@@ -10371,6 +10422,7 @@ name = "bald-pe-auto-import-loader"
 version = "1.0.0"
 dependencies = [
  "anyhow",
+ "bald-error",
  "bald-pe-image-layout",
  "bald-pe-write-prepare",
  "bald-pe-write-types",
@@ -10424,6 +10476,7 @@ dependencies = [
  "anyhow",
  "bald-arithmetic",
  "bald-coff",
+ "bald-error",
  "bald-pe-directory-merge",
  "bald-pe-image-layout",
  "bald-pe-image-relocations",
@@ -10439,6 +10492,7 @@ dependencies = [
  "anyhow",
  "bald-coff",
  "bald-coff-types",
+ "bald-error",
  "bald-output-field",
  "bald-pe-names",
  "bald-pe-write-plan",
@@ -11019,6 +11073,7 @@ dependencies = [
  "bald-arithmetic",
  "bald-coff",
  "bald-coff-types",
+ "bald-error",
  "bald-layout-sequence",
  "bald-pe-directory-merge",
  "bald-pe-names",
@@ -11041,6 +11096,7 @@ dependencies = [
  "bald-coff",
  "bald-coff-archive",
  "bald-coff-types",
+ "bald-error",
  "bald-input-file-name",
  "bald-pdb-linker",
  "bald-pdb-model",
@@ -11066,6 +11122,7 @@ dependencies = [
  "anyhow",
  "bald-coff",
  "bald-coff-types",
+ "bald-error",
  "bald-output-bytes",
  "bald-parallel-write",
  "bald-pe-auto-import-loader",
@@ -11109,6 +11166,7 @@ dependencies = [
  "anyhow",
  "bald-bumpalloc",
  "bald-coff-archive",
+ "bald-error",
  "mold-mimalloc-sys",
 ]
 
@@ -12071,6 +12129,7 @@ dependencies = [
  "bald-coff",
  "bald-coff-archive",
  "bald-coff-types",
+ "bald-error",
  "bald-pe-image-layout",
  "bald-pe-write-plan",
  "bald-pe-write-prepare",
@@ -12160,6 +12219,7 @@ version = "1.0.0"
 dependencies = [
  "anyhow",
  "bald-codeview-types",
+ "bald-error",
  "bald-input-file-name",
  "bald-pdb-dbi",
  "bald-pdb-incremental-state",
@@ -12208,6 +12268,7 @@ dependencies = [
  "bald-arithmetic",
  "bald-coff",
  "bald-coff-types",
+ "bald-error",
  "bald-parallel-write",
  "bald-pe-section-plan",
  "bald-pe-write-plan",
@@ -12475,6 +12536,7 @@ dependencies = [
  "bald-binary-read",
  "bald-coff",
  "bald-coff-types",
+ "bald-error",
  "bald-pdb-model",
  "bald-pe-comdat",
  "bald-pe-debug-relocations",
@@ -12524,6 +12586,7 @@ dependencies = [
  "bald-coff",
  "bald-coff-archive",
  "bald-coff-types",
+ "bald-error",
  "bald-execution",
  "bald-input-file-name",
  "bald-pdb-model",
@@ -13338,6 +13401,7 @@ name = "bald-resolve-extract"
 version = "1.0.0"
 dependencies = [
  "anyhow",
+ "bald-error",
  "bald-input-materialize",
  "bald-input-name",
  "bald-input-storage",
@@ -13731,6 +13795,7 @@ dependencies = [
  "bald-cardinality",
  "bald-elf-error-policy",
  "bald-elf-types",
+ "bald-error",
  "bald-input-name",
  "bald-input-parse",
  "bald-input-storage",
@@ -14437,6 +14502,7 @@ version = "1.0.0"
 dependencies = [
  "anyhow",
  "bald-binary-read",
+ "bald-error",
  "bald-temporal-text",
  "miniz_oxide",
  "rustc-hash",
@@ -15410,6 +15476,7 @@ name = "bald-wasm-incr-state"
 version = "1.0.0"
 dependencies = [
  "anyhow",
+ "bald-error",
  "bald-execution",
  "bald-input-fingerprint",
  "bald-input-name",

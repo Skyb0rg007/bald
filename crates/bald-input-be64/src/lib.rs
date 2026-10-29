@@ -20,6 +20,7 @@
 //! (and mostly instead of) being parsed, so those get a partial image of
 //! just the tables their reader looks at (`partial`, `keeps`).
 
+use bald_error::implementation::integer_context as int_context;
 use std::ops::Range;
 
 use anyhow::{Context, Result, bail};
@@ -223,9 +224,10 @@ fn partial<'link>(
         if u32::from_be_bytes(header[..4].try_into().unwrap()) != bald_elf_types::PT_GNU_PROPERTY {
             continue;
         }
-        let start =
-            usize::try_from(be64(*header, 8)).context("GNU property offset exceeds usize")?;
-        let size = usize::try_from(be64(*header, 32)).context("GNU property size exceeds usize")?;
+        let start = usize::try_from(be64(*header, 8))
+            .map_err(|e| int_context(e, "GNU property offset exceeds usize"))?;
+        let size = usize::try_from(be64(*header, 32))
+            .map_err(|e| int_context(e, "GNU property size exceeds usize"))?;
         let end = start
             .checked_add(size)
             .context("GNU property range overflows")?;

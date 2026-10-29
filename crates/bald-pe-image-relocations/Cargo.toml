@@ -8,6 +8,7 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-error = { path = "../bald-error" }
 bald-pe-relocation-routing = { path = "../bald-pe-relocation-routing" }
 bstr.workspace = true
 bald-pe-auto-import-loader = { path = "../bald-pe-auto-import-loader" }

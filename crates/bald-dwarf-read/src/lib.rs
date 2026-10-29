@@ -1,6 +1,7 @@
-use anyhow::{Context, Result};
+use anyhow::Result;
 use bald_binary_read::endian::Endian;
 use bald_binary_read::leb128::Leb128Error;
+use bald_error::implementation::integer_context as int_context;
 
 pub struct Reader<'a> {
     pub endian: Endian,
@@ -118,7 +119,8 @@ pub fn parse_abbrevs_traced(
     offset: u64,
     trace: impl FnOnce(usize, bool),
 ) -> Result<Abbrevs> {
-    let offset = usize::try_from(offset).context("DWARF abbreviation offset exceeds usize")?;
+    let offset = usize::try_from(offset)
+        .map_err(|e| int_context(e, "DWARF abbreviation offset exceeds usize"))?;
     let mut r = Reader::at(section, offset)?;
     let mut decls = rustc_hash::FxHashMap::default();
     let mut terminated = false;
@@ -253,12 +255,14 @@ pub fn read_form(
             Value::Other
         }
         DW_FORM_BLOCK4 => {
-            let n = usize::try_from(r.u32()?).context("DWARF block length exceeds usize")?;
+            let n = usize::try_from(r.u32()?)
+                .map_err(|e| int_context(e, "DWARF block length exceeds usize"))?;
             r.bytes(n)?;
             Value::Other
         }
         DW_FORM_BLOCK | DW_FORM_EXPRLOC => {
-            let n = usize::try_from(r.uleb()?).context("DWARF block length exceeds usize")?;
+            let n = usize::try_from(r.uleb()?)
+                .map_err(|e| int_context(e, "DWARF block length exceeds usize"))?;
             r.bytes(n)?;
             Value::Other
         }
