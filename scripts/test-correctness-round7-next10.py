@@ -125,12 +125,30 @@ int main(void){printf("%d %d\\n",readtv(),lib_call());}
             self.checked(['gcc', '-fPIC', '-c', source, '-o', 'provider.o'])
             library = self.root / 'libprovider.so'
             self.checked(['ld', '-shared', 'provider.o', '-o', library])
-            for typed in ['untyped-data', 'untyped-tls', 'typed-opposite']:
+            for typed in ['untyped-data', 'implicit-tls', 'raw-notype-tls', 'typed-opposite']:
                 if typed == 'typed-opposite':
                     declaration = ('.data' if tls else '.section .tdata,"awT",@progbits') + '\n.globl xv\n.type xv,@' + ('object' if tls else 'tls_object') + '\nxv: .long 5\n'
                 else:
                     declaration = ('.data' if typed == 'untyped-data' else '.section .tdata,"awT",@progbits') + '\n.globl xv\nxv: .long 5\n'
                 regular = self.obj('regular', declaration)
+                if typed == 'raw-notype-tls':
+                    # Assemblers infer STT_TLS from .tdata. Exercise an actual
+                    # NOTYPE label independently of that assembly convenience.
+                    image = Elf(regular)
+                    self.assertEqual(image.symbols()['xv'][2], 6)
+                    table = image.sections['.symtab']
+                    strings = image.section_bytes(image.headers[table[6]])
+                    data = bytearray(image.data)
+                    for at in range(table[4], table[4] + table[5], table[9]):
+                        name = Elf.string(strings, int.from_bytes(data[at:at + 4], 'little'))
+                        if name == 'xv':
+                            data[at + 4] &= 0xf0
+                    regular.write_bytes(data)
+                    self.assertEqual(Elf(regular).symbols()['xv'][2], 0)
+                elif typed == 'implicit-tls':
+                    self.assertEqual(Elf(regular).symbols()['xv'][2], 6)
+                elif typed == 'untyped-data':
+                    self.assertEqual(Elf(regular).symbols()['xv'][2], 0)
                 for first in [False, True]:
                     objects = [regular, library] if first else [library, regular]
                     reference = self.tool(['ld', '-shared', *objects, '-o', 'reference'])
