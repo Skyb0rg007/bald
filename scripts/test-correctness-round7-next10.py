@@ -52,6 +52,21 @@ class Round7(Audit):
                     segment = next(p for p in e.segments if p[0] == 1 and p[3] <= runtime < p[3] + p[6])
                     self.assertEqual(segment[4] + runtime - segment[3], load)
 
+    def test_f1346_aarch64_prel_unsigned_half_is_lld_only(self):
+        for target, byteorder in [('aarch64-linux-gnu', 'little'), ('aarch64_be-linux-gnu', 'big')]:
+            for directive, bits in [('.hword', 16), ('.word', 32)]:
+                obj = self.obj('prel', '.data\n.globl _start\n_start: ' + directive + ' far - .\n', target)
+                for value in [-(1 << (bits - 1)), (1 << (bits - 1)) - 1, 1 << (bits - 1), (1 << bits) - 1]:
+                    flags = ['--defsym=far=_start+' + str(value)]
+                    e = self.linked('ld.lld', [obj], flags)
+                    field = e.section_bytes(e.sections['.data'])[:bits // 8]
+                    self.assertEqual(int.from_bytes(field, byteorder), value % (1 << bits))
+                    result, _ = self.link('bald', [obj], flags)
+                    self.assertEqual(result.returncode == 0, value < (1 << (bits - 1)))
+                for value in [-(1 << (bits - 1)) - 1, 1 << bits]:
+                    result, _ = self.link('ld.lld', [obj], ['--defsym=far=_start+' + str(value)])
+                    self.assertNotEqual(result.returncode, 0)
+
 
 if __name__ == '__main__':
     Round7.binary = str(Path(sys.argv.pop(1)).resolve())
