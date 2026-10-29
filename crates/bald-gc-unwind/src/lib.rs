@@ -126,11 +126,20 @@ pub fn link_order_edges(files: &[FileRef]) -> Vec<ArmedFdeGroup> {
                 if !dependent || link == 0 || link >= obj.sections.len() {
                     continue;
                 }
-                group.fdes.push(Fde {
-                    func: InputSectionId::new(file, SectionId::from_usize_unchecked(link)),
-                    lsda_start: group.lsdas.len() as u32,
-                    lsda_len: 1,
-                });
+                let func = InputSectionId::new(file, SectionId::from_usize_unchecked(link));
+                // Consecutive dependents of one section activate together. One
+                // trigger avoids repeating the same liveness test and allocation.
+                if let Some(last) = group.fdes.last_mut()
+                    && last.func == func
+                {
+                    last.lsda_len += 1;
+                } else {
+                    group.fdes.push(Fde {
+                        func,
+                        lsda_start: group.lsdas.len() as u32,
+                        lsda_len: 1,
+                    });
+                }
                 group.lsdas.push(InputSectionId::new(
                     file,
                     SectionId::from_usize_unchecked(index),

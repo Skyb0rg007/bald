@@ -1,5 +1,4 @@
-//! Which provider each name with several takes, as the archive-extraction
-//! drain chooses them, and where GNU ld's scan may have chosen another.
+//! Archive provider choices and where GNU scan order may choose another.
 
 pub mod reasons;
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -214,6 +213,7 @@ impl<'tracking> Chosen<'tracking> {
         let mut chosen = Self::in_scan_order(lazy, files.len());
         chosen.map_walk.track_commons(keys, files, lazy, rename);
         chosen.map_walk.track_weak(
+            keys,
             files,
             lazy,
             seeds.iter().enumerate().map(|(index, seed)| {

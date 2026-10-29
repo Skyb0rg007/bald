@@ -27,7 +27,7 @@ impl<'link> ExtractionInput<'link> for Input {
 }
 
 #[test]
-fn lone_group_revisits_a_common_promoted_from_definition_but_not_reference() {
+fn weak_definitions_and_references_do_not_invent_new_group_demand() {
     let weak = [LazySym::Def(b"x")];
     let common = [LazySym::Common(b"x")];
     for define_weak in [false, true] {
@@ -50,7 +50,7 @@ fn lone_group_revisits_a_common_promoted_from_definition_but_not_reference() {
             tracker.extracted(&lazy, (1, visit), &weak, &[], &[None], &rename);
         }
         tracker.extracted(&lazy, (2, visit), &common, &[], &[None], &rename);
-        assert_eq!(tracker.allows(visit.next_group_pass()), define_weak);
+        assert!(!tracker.allows(visit.next_group_pass()));
         assert!(!tracker.allows(visit.next_group_pass().next_group_pass()));
     }
 }

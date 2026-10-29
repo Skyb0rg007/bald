@@ -1,6 +1,6 @@
 //! BFD repeats an archive map only when a member extends its undefined list.
 use bald_input_name::NameHashKeys;
-use bald_input_types::LazySym;
+use bald_input_types::{GsymMeta, LazySym};
 use bald_resolve_extract_queue::QueueEntry;
 use bald_resolve_extract_types::{ExtractionInput, ExtractionView};
 use bald_resolve_lazy_table::LazyTable;
@@ -24,30 +24,87 @@ impl Seen {
 pub(super) struct Revisit {
     names: FxHashMap<Box<[u8]>, Seen>,
     growth: Option<(Visit, u32)>,
+    bloom: u64,
 }
 impl Revisit {
     pub(super) fn collect<'link, T: ExtractionInput<'link>>(
         &mut self,
+        keys: &NameHashKeys,
         files: &[T],
         lazy: &LazyTable,
+        references: &crate::references::References,
     ) {
-        for file in files {
+        for (index, file) in files.iter().enumerate() {
             if let ExtractionView::Summary {
-                syms, lazy: true, ..
+                syms,
+                meta,
+                lazy: true,
+                ..
             } = file.extraction_view()
             {
-                for symbol in syms {
+                for (symbol, metadata) in syms.iter().zip(meta) {
                     if let LazySym::StrongUndef(name)
                     | LazySym::WeakUndef(name)
                     | LazySym::Common(name) = symbol
                     {
-                        self.names.entry((*name).into()).or_default();
+                        if lazy
+                            .entry(metadata.h, metadata.c, metadata.len as usize)
+                            .is_some_and(|entry| {
+                                references.known_at(
+                                    entry.key(),
+                                    lazy.order().read(index),
+                                    matches!(symbol, LazySym::StrongUndef(_)),
+                                )
+                            })
+                        {
+                            continue;
+                        }
+                        if !self.names.contains_key(*name) {
+                            self.names.insert((*name).into(), Seen::default());
+                            self.bloom |= 1 << (metadata.h & 63);
+                        }
                     }
                 }
             }
         }
+        if self.names.is_empty() {
+            return;
+        }
+        // Dropped --as-needed inputs restore their hash-table snapshot:
+        // their names cannot prevent a later member extending the undef list.
+        let libraries: Vec<_> = files
+            .iter()
+            .enumerate()
+            .filter_map(|(index, file)| match file.extraction_view() {
+                ExtractionView::Dso(dso)
+                    if dso.as_needed
+                        && (dso.defs.keys().any(|name| self.names.contains_key(*name))
+                            || dso
+                                .strong_undefs
+                                .iter()
+                                .any(|(name, _)| self.names.contains_key(*name))) =>
+                {
+                    Some(index)
+                }
+                ExtractionView::Object(_)
+                | ExtractionView::Summary { .. }
+                | ExtractionView::Dso(_) => None,
+            })
+            .collect();
+        let kept = if libraries.is_empty() {
+            Vec::new()
+        } else {
+            bald_resolve_extract_demand::as_needed_libraries_demanded(
+                keys,
+                files,
+                &libraries,
+                &bald_resolve_extract_types::eager_inputs(files),
+                &mut None,
+            )
+        };
         for (index, file) in files.iter().enumerate() {
             let visit = lazy.order().read(index);
+            let bloom = self.bloom;
             let mut note = |name: &[u8], weak| {
                 if let Some(first) = self.names.get_mut(name) {
                     first.note(visit, weak);
@@ -55,7 +112,15 @@ impl Revisit {
             };
             match file.extraction_view() {
                 ExtractionView::Object(object) => {
-                    for symbol in &object.symbols[object.first_global..] {
+                    let metadata = object.gsym_meta_all();
+                    for (global, symbol) in object.symbols[object.first_global..].iter().enumerate()
+                    {
+                        if metadata
+                            .get(global)
+                            .is_some_and(|meta| bloom & (1 << (meta.h & 63)) == 0)
+                        {
+                            continue;
+                        }
                         note(
                             object.sym_name(symbol),
                             symbol.is_undef() && symbol.binding() == bald_elf_types::STB_WEAK,
@@ -63,13 +128,28 @@ impl Revisit {
                     }
                 }
                 ExtractionView::Summary {
-                    syms, lazy: false, ..
+                    syms,
+                    meta,
+                    lazy: false,
+                    ..
                 } => {
-                    for symbol in syms {
+                    for (index, symbol) in syms.iter().enumerate() {
+                        if meta
+                            .get(index)
+                            .is_some_and(|meta| bloom & (1 << (meta.h & 63)) == 0)
+                        {
+                            continue;
+                        }
                         note(name(symbol), matches!(symbol, LazySym::WeakUndef(_)));
                     }
                 }
                 ExtractionView::Dso(dso) => {
+                    if libraries
+                        .binary_search(&index)
+                        .is_ok_and(|slot| !kept[slot])
+                    {
+                        continue;
+                    }
                     for name in dso.defs.keys() {
                         note(name, false);
                     }
@@ -98,20 +178,25 @@ impl Revisit {
             }
         }
     }
-    pub(super) fn extracted(&mut self, point: (Visit, u32), symbols: &[LazySym<'_>]) {
+    pub(super) fn extracted(
+        &mut self,
+        point: (Visit, u32),
+        symbols: &[LazySym<'_>],
+        metadata: &[GsymMeta],
+    ) {
         if self.names.is_empty() {
             return;
         }
         let visit = point.0;
-        for symbol in symbols {
+        for (symbol, metadata) in symbols.iter().zip(metadata) {
+            if self.bloom & (1 << (metadata.h & 63)) == 0 {
+                continue;
+            }
             if let Some(first) = self.names.get_mut(name(symbol)) {
                 let strong = matches!(symbol, LazySym::StrongUndef(_));
                 let previous = if strong { first.binding } else { first.any };
                 if previous.is_none_or(|first| first > visit)
-                    && matches!(
-                        symbol,
-                        LazySym::StrongUndef(_) | LazySym::WeakUndef(_) | LazySym::Common(_)
-                    )
+                    && matches!(symbol, LazySym::StrongUndef(_) | LazySym::Common(_))
                 {
                     self.growth = Some(point);
                 }

@@ -14096,12 +14096,14 @@ dependencies = [
  "bald-input-name",
  "bald-input-types",
  "bald-rayon",
+ "bald-resolve-extract-demand",
  "bald-resolve-extract-queue",
  "bald-resolve-extract-types",
  "bald-resolve-lazy-table",
  "bald-resolve-scan-order",
  "bald-resolve-script-opening",
  "bald-script-name",
+ "hashbrown 0.15.5",
  "rustc-hash",
 ]
 

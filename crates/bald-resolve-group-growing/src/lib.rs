@@ -40,7 +40,7 @@ pub fn note_reference(flags: &mut u8, kind: u8) -> bool {
         *flags = (*flags | COMMON) & !WEAK_DEFINED;
         if promoted {
             *flags = (*flags | SEEN) & !WEAK_ONLY;
-            return true;
+            return false;
         }
     }
     if kind == 3 {

@@ -19,6 +19,15 @@ fn note(history: &mut FxHashMap<usize, [Option<Visit>; 2]>, key: usize, visit: V
 }
 
 impl References {
+    pub(super) fn known_at(&self, key: usize, visit: Visit, strong: bool) -> bool {
+        self.history.get(&key).is_some_and(|&[defined, weak]| {
+            defined.is_some_and(|old| old <= visit)
+                || !strong && weak.is_some_and(|old| old <= visit)
+        })
+    }
+    pub(super) fn tracked_names(&self) -> usize {
+        self.history.len()
+    }
     pub(super) fn has_history(&self) -> bool {
         !self.history.is_empty()
     }

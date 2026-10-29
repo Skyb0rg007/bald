@@ -8,6 +8,8 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+hashbrown.workspace = true
+bald-resolve-extract-demand = { path = "../bald-resolve-extract-demand" }
 bald-elf-types = { path = "../bald-elf-types" }
 bald-resolve-script-opening = { path = "../bald-resolve-script-opening" }
 bald-script-name = { path = "../bald-script-name" }

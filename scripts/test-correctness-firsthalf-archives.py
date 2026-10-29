@@ -33,6 +33,7 @@ class FirstHalfArchives(previous.OldestArchives):
             main = self.cc('main', '#include <stdio.h>\nextern int s6; extern int s2 __attribute__((weak)); '
                 'int effect; int main(void){printf("%d %d %d\\n",s6,&s2?s2:-1,effect);return 0;}')
             for order in [[m3, m1, m0], [m1, m3, m0]]:
+                (self.root / 'members.a').unlink(missing_ok=True)
                 archive = self.archive('members', order)
                 for flavor in ['bald', 'ld.lld']:
                     self.compare_runtime(flavor, [main, archive], [], ['s2', 'archive_marker'], '0 2002 1\n')
@@ -58,6 +59,50 @@ class FirstHalfArchives(previous.OldestArchives):
         archive = self.archive('already_known', [first, strong, common])
         for flavor in ['bald', 'ld.lld']:
             self.compare_runtime(flavor, [main, archive], [], ['s2', 'archive_marker'], '0 0\n')
+
+    def test_f1312_command_root_is_already_known_demand(self):
+        first = self.cc('first', 'int s6; int s0(void); void *r3=(void*)&s0;')
+        strong = self.cc('strong', 'int s2=2002; int archive_marker=1;')
+        common = self.cc('common', 'int s0(void){return 1000;} int s2;')
+        main = self.cc('main', '#include <stdio.h>\nextern int s6; extern int s2 __attribute__((weak)); '
+            'int main(void){printf("%d %d\\n",s6,&s2?s2:-1);return 0;}')
+        archive = self.archive('command_known', [first, strong, common])
+        for flavor in ['bald', 'ld.lld']:
+            self.compare_runtime(flavor, [main, archive], ['-Wl,-u,s0'], ['s2', 'archive_marker'], '0 0\n')
+
+    def test_f1312_dropped_as_needed_names_do_not_hide_new_demand(self):
+        provider = self.library('case1312unused', 'int s0(void){return 5000;}')
+        first = self.cc('first', 'int s6; int s0(void); void *r3=(void*)&s0;')
+        strong = self.cc('strong', 'int s2=2002; int archive_marker=1;')
+        common = self.cc('common', 'int s0(void){return 1000;} int s2;')
+        main = self.cc('main', '#include <stdio.h>\nextern int s6; extern int s2 __attribute__((weak)); '
+            'int main(void){printf("%d %d\\n",s6,&s2?s2:-1);return 0;}')
+        archive = self.archive('dropped_provider', [first, strong, common])
+        self.compare_runtime('bald', [main, '-Wl,--as-needed', provider, archive], [],
+                             ['s2', 'archive_marker'], '0 2002\n')
+
+    def test_f1312_kept_as_needed_names_remain_known(self):
+        provider = self.library('case1312kept', 'int y=9; int anchor=1;')
+        first = self.cc('first', 'int s6; int s0(void); extern int y; void *r3[]={&s0,&y};')
+        strong = self.cc('strong', 'int s2=2002; int archive_marker=1;')
+        common = self.cc('common', 'int s0(void){return 1000;} int s2;')
+        main = self.cc('main', '#include <stdio.h>\nextern int s6,anchor; extern int s2 __attribute__((weak)); '
+            'int s0(void); void *keep=(void*)s0; '
+            'int main(void){printf("%d %d %d\\n",s6,&s2?s2:-1,anchor);return 0;}')
+        archive = self.archive('kept_provider', [first, strong, common])
+        self.compare_runtime('bald', [main, '-Wl,--as-needed', provider, archive], [],
+                             ['s2', 'archive_marker'], '0 0 1\n')
+
+    def test_f1312_new_weak_or_common_names_also_repeat_map(self):
+        strong = self.cc('strong', 'int s2=2002; int archive_marker=1;')
+        main = self.cc('main', '#include <stdio.h>\nextern int s1; extern int s2 __attribute__((weak)); '
+            'int main(void){printf("%d %d\\n",s1,&s2?s2:-1);return 0;}')
+        for declaration, expected in [('extern int missing __attribute__((weak)); void *keep=&missing;', '7 0\n'), ('int newcommon;', '7 2002\n')]:
+            common = self.cc('common', 'int s1=7; int s2;' + declaration)
+            (self.root / 'new_names.a').unlink(missing_ok=True)
+            archive = self.archive('new_names', [strong, common])
+            for flavor in ['bald', 'ld.lld']:
+                self.compare_runtime(flavor, [main, archive], [], ['s2', 'archive_marker'], expected)
 
     def test_f1312_direct_object_demand_preserves_f532(self):
         strong = self.cc('strong', 'int s2=2002; int archive_marker=1;')

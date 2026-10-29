@@ -94,6 +94,25 @@ class FirstHalfRoot(Audit):
                     self.compare(flavor, [obj], ['--gc-sections'])
                     self.compare(flavor, [obj], ['--gc-sections'])
 
+    def test_F1315_multiple_note_dependents_preserve_every_live_edge(self):
+        source = '.globl _start\n.section .text._start,"ax"\n_start:ret\n.section .text.dead,"ax"\ndead:ret\n'
+        for i in range(12):
+            linked = '.text._start' if i < 8 else '.text.dead'
+            source += (f'.section .text.f{i},"ax"\nf{i}:ret\n'
+                       f'.section .note.edge{i},"o",@note,{linked}\n'
+                       f'.long 4,8,1\n.ascii "abc\\0"\n.quad f{i}\n')
+        obj = self.obj('multiple-notes', source)
+        for flavor in ['bald', 'ld.lld']:
+            for reference in self.arms():
+                result, path = self.link(flavor, [obj], ['--gc-sections'], reference=reference)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                names = {row.split()[-1] for row in self.checked(['nm', path]).splitlines()}
+                for i in range(12):
+                    self.assertEqual(('f' + str(i)).encode() in names, i < 8)
+            if not REFERENCE_ONLY:
+                self.compare(flavor, [obj], ['--gc-sections'])
+                self.compare(flavor, [obj], ['--gc-sections'])
+
     def test_F1316_nonalloc_references_to_same_object_exclusions(self):
         for name in ['.debug_info', '.mymeta', '.data']:
             flags = 'aw' if name == '.data' else ''
