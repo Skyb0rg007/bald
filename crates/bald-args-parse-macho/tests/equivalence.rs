@@ -51,7 +51,13 @@ fn frozen_macho_membership_messages_and_operand_consumption_agree() {
                             state.macho.warnings,
                         )
                     };
-                    assert_eq!(run(false), run(true), "{arg:?}, ld64={lld}, {operands:?}");
+                    if arg == "-encryptable" {
+                        // F578 now implements this flag; its emitted encryption
+                        // commands have direct LLD differential coverage.
+                        assert_eq!(run(false), (Ok(true), operands.to_vec(), Vec::new()));
+                    } else {
+                        assert_eq!(run(false), run(true), "{arg:?}, ld64={lld}, {operands:?}");
+                    }
                 }
             }
         }
