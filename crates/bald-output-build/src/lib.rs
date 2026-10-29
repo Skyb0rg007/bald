@@ -417,31 +417,28 @@ pub fn build_jobs<'link>(
     // Stage 1: per-file job lists (section order) + per-output-section counts.
     // Stage 1 also proves each job's ranges (`check_job`) on this same walk
     // instead of a separate pass over every section header.
-    let per_file: Vec<(&[StagedJob], &[u32])> = files
-        .par_iter()
-        .enumerate()
-        .map(|(file_idx, obj)| -> Result<_> {
-            // Most input sections do not become copy jobs. Leave the backing
-            // table uninitialized and write the compact prefix once instead
-            // of filling a slot per section before overwriting it.
-            let (out, counts) = storage.with_arena(|arena| {
-                (
-                    arena.slice_uninit::<StagedJob>(obj.sections.len()),
-                    arena.slice_zeroed::<u32>(nsec),
-                )
-            });
-            let mut n = 0usize;
-            let mut file_jobs = Vec::new();
-            let mut file_dels = Vec::new();
-            for (shndx, shdr) in obj.sections.iter().enumerate() {
-                let p = &layout.placements[file_idx][shndx];
-                let Some(output_section) = p.out_sec.output_section() else {
-                    continue;
-                };
-                if record && shdr.sh_size == 0 {
-                    file_jobs.push(SectionCopyRecord::unwritten(shndx));
-                }
-                if shdr.sh_type == SHT_NOBITS
+    let stage = |(file_idx, obj): (usize, &FileRef<'link>)| -> Result<_> {
+        // Most input sections do not become copy jobs. Leave the backing
+        // table uninitialized and write the compact prefix once instead
+        // of filling a slot per section before overwriting it.
+        let (out, counts) = storage.with_arena(|arena| {
+            (
+                arena.slice_uninit::<StagedJob>(obj.sections.len()),
+                arena.slice_zeroed::<u32>(nsec),
+            )
+        });
+        let mut n = 0usize;
+        let mut file_jobs = Vec::new();
+        let mut file_dels = Vec::new();
+        for (shndx, shdr) in obj.sections.iter().enumerate() {
+            let p = &layout.placements[file_idx][shndx];
+            let Some(output_section) = p.out_sec.output_section() else {
+                continue;
+            };
+            if record && shdr.sh_size == 0 {
+                file_jobs.push(SectionCopyRecord::unwritten(shndx));
+            }
+            if shdr.sh_type == SHT_NOBITS
                     || shdr.sh_size == 0
                     // --icf: a folded placement aliases its representative's
                     // range; the representative's job writes the bytes.
@@ -449,74 +446,79 @@ pub fn build_jobs<'link>(
                         && layout
                             .icf_folded
                             .contains(&InputSectionId::from_usize_unchecked(file_idx, shndx)))
-                {
-                    continue;
+            {
+                continue;
+            }
+            let osec = layout
+                .outsecs
+                .get(output_section.index())
+                .internal_context(
+                    "internal error: copy-job placement references missing output section",
+                )?;
+            if osec.is_nobits() || osec.ignores_input_contents() {
+                if record && osec.is_nobits() {
+                    file_jobs.push(SectionCopyRecord::unwritten(shndx));
                 }
-                let osec = layout
-                    .outsecs
-                    .get(output_section.index())
-                    .internal_context(
-                        "internal error: copy-job placement references missing output section",
-                    )?;
-                if osec.is_nobits() || osec.ignores_input_contents() {
-                    if record && osec.is_nobits() {
-                        file_jobs.push(SectionCopyRecord::unwritten(shndx));
-                    }
-                    continue;
-                }
-                // A compressed .debug_* section's bytes come from its pre-built
-                // blob (memcpy'd in content_side), not from per-input-section
-                // copy jobs — skip them so nothing writes the uncompressed image.
-                if osec.flags & SHF_COMPRESSED != 0 {
-                    continue;
-                }
-                let section_id = InputSectionId::from_usize_unchecked(file_idx, shndx);
-                check_job(obj, section_id, p, osec, layout.deletions)?;
-                let out_off = osec.offset + p.offset;
-                // riscv relaxation shrinks the copied span (0 elsewhere).
-                let size = obj.section_geometry(shndx).0
-                    - layout
+                continue;
+            }
+            // A compressed .debug_* section's bytes come from its pre-built
+            // blob (memcpy'd in content_side), not from per-input-section
+            // copy jobs — skip them so nothing writes the uncompressed image.
+            if osec.flags & SHF_COMPRESSED != 0 {
+                continue;
+            }
+            let section_id = InputSectionId::from_usize_unchecked(file_idx, shndx);
+            check_job(obj, section_id, p, osec, layout.deletions)?;
+            let out_off = osec.offset + p.offset;
+            // riscv relaxation shrinks the copied span (0 elsewhere).
+            let size = obj.section_geometry(shndx).0
+                - layout
+                    .deletions
+                    .total(InputSectionId::from_usize_unchecked(file_idx, shndx));
+            out[n].write(StagedJob {
+                shndx: SectionId::from_usize_unchecked(shndx),
+                // The routed outputs are below 4 GiB. Preserve the
+                // general ELF case with a recompute sentinel instead of
+                // widening every one of a million ordinary records.
+                out_off: InlineU32::new(out_off.get()),
+                // Preserve support for enormous ELF sections without
+                // making every ordinary staged job carry eight-byte size.
+                // The sentinel is recomputed once during scatter.
+                size: InlineU32::new(size),
+                outsec: output_section,
+            });
+            counts[output_section.index()] += 1;
+            n += 1;
+            if record {
+                let section = SectionId::from_usize_unchecked(shndx);
+                file_jobs.push(SectionCopyRecord::new(section, out_off.get(), size));
+                let input = InputSectionId::from_usize_unchecked(file_idx, shndx);
+                file_dels.extend(
+                    layout
                         .deletions
-                        .total(InputSectionId::from_usize_unchecked(file_idx, shndx));
-                out[n].write(StagedJob {
-                    shndx: SectionId::from_usize_unchecked(shndx),
-                    // The routed outputs are below 4 GiB. Preserve the
-                    // general ELF case with a recompute sentinel instead of
-                    // widening every one of a million ordinary records.
-                    out_off: InlineU32::new(out_off.get()),
-                    // Preserve support for enormous ELF sections without
-                    // making every ordinary staged job carry eight-byte size.
-                    // The sentinel is recomputed once during scatter.
-                    size: InlineU32::new(size),
-                    outsec: output_section,
-                });
-                counts[output_section.index()] += 1;
-                n += 1;
-                if record {
-                    let section = SectionId::from_usize_unchecked(shndx);
-                    file_jobs.push(SectionCopyRecord::new(section, out_off.get(), size));
-                    let input = InputSectionId::from_usize_unchecked(file_idx, shndx);
-                    file_dels.extend(
-                        layout
-                            .deletions
-                            .ranges(input)
-                            .iter()
-                            .map(|&(start, len)| SectionDeletion::new(section, start, len)),
-                    );
-                }
+                        .ranges(input)
+                        .iter()
+                        .map(|&(start, len)| SectionDeletion::new(section, start, len)),
+                );
             }
-            if record && !file_jobs.is_empty() {
-                cache::record_jobs(cache_session, obj.cache_record, file_jobs, file_dels);
-            }
-            if record && !layout.icf_folded.is_empty() {
-                record_folded_comdats(cache_session, file_idx, obj, layout.icf_folded);
-            }
-            // SAFETY: slots 0..n were each initialized exactly once above;
-            // slots n.. are never exposed.
-            let out = unsafe { assume_init_prefix(out, n) };
-            Ok((out, &counts[..]))
-        })
-        .collect::<Result<_>>()?;
+        }
+        if record && !file_jobs.is_empty() {
+            cache::record_jobs(cache_session, obj.cache_record, file_jobs, file_dels);
+        }
+        if record && !layout.icf_folded.is_empty() {
+            record_folded_comdats(cache_session, file_idx, obj, layout.icf_folded);
+        }
+        // SAFETY: slots 0..n were each initialized exactly once above;
+        // slots n.. are never exposed.
+        let out = unsafe { assume_init_prefix(out, n) };
+        Ok((out, &counts[..]))
+    };
+    let staged: Result<Vec<_>> = if rayon::current_num_threads() == 1 {
+        files.iter().enumerate().map(stage).collect()
+    } else {
+        files.par_iter().enumerate().map(stage).collect()
+    };
+    let per_file = staged?;
     let validated = ValidatedJobInputs;
     // Stage 2: totals per output section, group order, and each file's start
     // slot within each group.
