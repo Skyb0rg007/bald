@@ -116,7 +116,7 @@ pub fn collect(
     );
     for (file, mut scan) in per_file_got.into_iter().enumerate() {
         crate::eligibility::retain_local_targets(
-            &files[file],
+            files[file],
             placements[file],
             FileId::from_usize_unchecked(file),
             &folded,
