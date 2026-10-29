@@ -1,4 +1,5 @@
 //! Initialized shared data can displace only globally visible COMMONs.
+mod history;
 use bald_input_name::NameHashKeys;
 use bald_input_origin::archive_member_is_excluded;
 use bald_input_types::{GsymMeta, LazySym};
@@ -13,6 +14,7 @@ struct Provider {
 }
 #[derive(Default)]
 pub struct Commons {
+    history: history::History,
     definitions: FxHashMap<usize, Provider>,
     extra: FxHashMap<usize, Vec<Provider>>,
     local: FxHashSet<usize>,
@@ -40,6 +42,8 @@ impl Commons {
         if self.definitions.is_empty() {
             return;
         }
+        self.history
+            .seed(keys, files, lazy, &self.definitions, &self.extra);
         for (index, file) in files.iter().enumerate() {
             match file.extraction_view() {
                 ExtractionView::Object(object) => {
@@ -94,7 +98,7 @@ impl Commons {
     #[inline(always)]
     pub fn selected(
         &mut self,
-        file: usize,
+        (file, visit): (usize, Visit),
         symbols: &[LazySym<'_>],
         metadata: &[GsymMeta],
         entries: &[Option<EntryRef<'_>>],
@@ -102,6 +106,7 @@ impl Commons {
         if self.definitions.is_empty() {
             return;
         }
+        self.history.selected((file, visit), symbols, entries);
         self.selected_visible(file, symbols, metadata, entries);
     }
     #[inline(never)]
@@ -126,7 +131,14 @@ impl Commons {
             }
         }
     }
-    pub fn blocks(&self, order: &ScanOrder, key: usize, member: usize, upgrade: usize) -> bool {
+    pub fn blocks(
+        &self,
+        order: &ScanOrder,
+        key: usize,
+        member: usize,
+        upgrade: usize,
+        from: Visit,
+    ) -> bool {
         let eligible = |provider: &Provider| {
             !self.local.contains(&key)
                 && (!provider.conditional
@@ -134,6 +146,13 @@ impl Commons {
                 && (provider.file < member
                     || order.key(provider.file, member) < order.key(upgrade, member))
         };
+        if let Some(bound) = self.history.bound(
+            key,
+            order.next_visit(upgrade, from.max(order.read(member))),
+            eligible,
+        ) {
+            return bound;
+        }
         self.definitions.get(&key).is_some_and(eligible)
             || self
                 .extra
@@ -151,6 +170,9 @@ impl Commons {
                 && !self.local.contains(&key)
                 && order.read(provider.file) <= visit
         };
+        if let Some(bound) = self.history.bound(key, visit, eligible) {
+            return bound;
+        }
         self.definitions.get(&key).is_some_and(eligible)
             || self
                 .extra

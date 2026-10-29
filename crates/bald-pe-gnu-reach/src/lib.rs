@@ -76,12 +76,11 @@ pub fn truncated(field: Field) -> Option<String> {
         return None;
     }
     if field.machine == IMAGE_FILE_MACHINE_AMD64 && field.rtype == IMAGE_REL_AMD64_ADDR32 {
-        let address = i128::from(field.target)
-            + if field.absolute {
-                0
-            } else {
-                i128::from(field.image_base)
-            };
+        let address = if field.absolute {
+            i128::from(field.target as i64)
+        } else {
+            i128::from(field.target) + i128::from(field.image_base)
+        };
         return (!(-(1i128 << 32)..(1i128 << 32)).contains(&(address + i128::from(field.addend))))
             .then(|| "IMAGE_REL_AMD64_ADDR32".to_owned());
     }
@@ -126,10 +125,11 @@ pub fn bind_unresolved(
     target: &mut bald_pe_write_plan::RelocTarget,
     section: (u64, bald_pe_write_types::OutputSectionId),
 ) -> bool {
-    if target.rva != u64::MAX {
+    if !target.unresolved {
         return false;
     }
     *target = bald_pe_write_plan::RelocTarget {
+        unresolved: false,
         absolute: false,
         rva: section.0,
         out: Some(section.1),

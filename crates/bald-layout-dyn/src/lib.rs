@@ -530,11 +530,11 @@ pub fn build_dynamic_shape(
         opts.output.retpoline_plt,
         opts.output.pac_plt,
     );
-    // SPARC needs GOT above code; moved sections/replacing scripts use writable orphan policy.
+    // GNU augmenting scripts use writable GOT orphans too.
     let writable = dyn_info.is_some()
         || opts.output.arch == bald_elf_types::Arch::Sparc64
         || opts.output.placed_sections
-        || opts.script.is_some_and(|script| script.insert().is_none());
+        || matches!(opts.script, Some(s) if !opts.output.lld || s.insert().is_none());
     let got_sec = configure_got_section(outsecs, &got, access.get(), writable, toc_base);
     if dyn_info.is_none()
         && got_sec.is_some()

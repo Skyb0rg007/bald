@@ -136,6 +136,15 @@ impl<'a, V: Copy + Send + Sync> NameMap<'a, V> {
     pub fn insert_if_absent(&mut self, name: &'a [u8], value: V) {
         self.insert_with(name, value, false);
     }
+    /// Remove a section-backed binding superseded by a command-line absolute.
+    pub fn remove(&mut self, name: &[u8]) -> Option<V> {
+        let hash = hash(name);
+        let index = shard(hash) & (self.shards.len() - 1);
+        self.shards[index]
+            .find_entry(hash, |entry| entry.name == name)
+            .ok()
+            .map(|entry| entry.remove().0.value)
+    }
     fn insert_with(&mut self, name: &'a [u8], value: V, replace: bool) {
         let hash = hash(name);
         let index = shard(hash) & (self.shards.len() - 1);

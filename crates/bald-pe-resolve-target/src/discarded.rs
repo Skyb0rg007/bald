@@ -23,6 +23,7 @@ pub(super) fn resolve(
     let roles = comdat_info(object)?;
     if policy == DiscardedLocal::Zero && roles.get(si).is_some_and(Option::is_some) {
         return Ok(Some(RelocTarget {
+            unresolved: false,
             absolute: true,
             rva: 0,
             out: None,
@@ -62,6 +63,7 @@ pub(super) fn resolve(
         return Ok(None);
     };
     Ok(Some(RelocTarget {
+        unresolved: false,
         absolute: false,
         rva: base + u64::from(symbol.value),
         out: Some(definition.out),

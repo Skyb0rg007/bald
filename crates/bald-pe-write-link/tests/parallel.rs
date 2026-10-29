@@ -1,4 +1,4 @@
-use super::alongside_image;
+use bald_pe_write_link::parallel::alongside_image;
 use std::sync::{
     Arc,
     atomic::{AtomicBool, Ordering},

@@ -1,7 +1,7 @@
 //! Immutable name lookup plus mutable, dense group-rescan state.
 use bald_input_name::{NameHashKeys, name_confirm};
 use bald_input_types::{GsymMeta, LazySym};
-use bald_resolve_group_growing::{DEFINED, EagerName, SEEN, WEAK_ONLY, note_reference};
+use bald_resolve_group_growing::{EagerName, SEEN, WEAK_ONLY, note_definition, note_reference};
 use bald_resolve_lazy_table::{EntryRef, LazyTable};
 use bald_resolve_scan_order::Visit;
 use hashbrown::HashTable;
@@ -85,8 +85,8 @@ impl<'link> DensePasses<'link> {
                 break;
             }
             let flags = &mut self.states[id].flags;
-            if kind == 2 {
-                *flags |= DEFINED;
+            if kind == 2 || kind == 4 {
+                note_definition(flags, kind == 4);
             } else if note_reference(flags, kind) {
                 self.changed.insert(at.group_pass());
             }
@@ -149,7 +149,10 @@ impl<'link> DensePasses<'link> {
             if let LazySym::Def(name) | LazySym::StrongDef(name) = symbol
                 && let Some(id) = self.find(hash(index, name), name)
             {
-                self.states[id].flags |= DEFINED;
+                note_definition(
+                    &mut self.states[id].flags,
+                    matches!(symbol, LazySym::Def(_)),
+                );
             }
         }
     }
@@ -198,8 +201,8 @@ impl<'link> DensePasses<'link> {
         if grew {
             self.changed.insert(visit.group_pass());
         }
-        for &id in &actions.definitions {
-            self.states[id].flags |= DEFINED;
+        for &packed in &actions.definitions {
+            note_definition(&mut self.states[packed >> 1].flags, packed & 1 != 0);
         }
     }
 }

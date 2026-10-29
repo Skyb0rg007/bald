@@ -8,6 +8,9 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-dynamic = { path = "../bald-dynamic" }
+bald-elf-types = { path = "../bald-elf-types" }
+bald-resolve-extract-types = { path = "../bald-resolve-extract-types" }
 bald-script-name = { path = "../bald-script-name" }
 bald-input-name = { path = "../bald-input-name" }
 bald-input-types = { path = "../bald-input-types" }
@@ -18,7 +21,6 @@ rayon.workspace = true
 rustc-hash.workspace = true
 
 [dev-dependencies]
-bald-resolve-extract-types = { path = "../bald-resolve-extract-types" }
 bald-resolve-queries = { path = "../bald-resolve-queries" }
 
 [lints]

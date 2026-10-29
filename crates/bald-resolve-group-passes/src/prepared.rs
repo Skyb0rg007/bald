@@ -63,7 +63,11 @@ pub(super) fn collect<
                     } else if reference {
                         actions.references.push((id, index, common));
                     } else {
-                        actions.definitions.push(id);
+                        // Dense states occupy at least one byte, so the Vec's
+                        // allocation bound leaves one spare ordinal bit.
+                        actions
+                            .definitions
+                            .push((id << 1) | usize::from(matches!(symbol, LazySym::Def(_))));
                     }
                 }
             }

@@ -13,10 +13,11 @@ pub enum Definition<'a> {
     Error(anyhow::Error),
 }
 
-fn fresh<'a, const EMPTY: bool>(
+fn fresh<'a, const EMPTY: bool, const WIDE: bool>(
     object_index: usize,
     object: &'a CoffObject<'a>,
     prepared: &Prepared<'a>,
+    absolute_values: &[u64],
 ) -> (Vec<u64>, Vec<Definition<'a>>) {
     let mut local = vec![NO_RVA; object.symbols.len()];
     let mut events = Vec::new();
@@ -32,7 +33,11 @@ fn fresh<'a, const EMPTY: bool>(
             {
                 events.push(Definition::Absolute(
                     object.symbol_name(symbol),
-                    u64::from(symbol.value),
+                    if WIDE {
+                        absolute_values[symbol_index]
+                    } else {
+                        u64::from(symbol.value)
+                    },
                     symbol_index,
                 ));
             }
@@ -95,12 +100,16 @@ pub fn events<'a>(
     index: usize,
     o: &'a CoffObject<'a>,
     p: &Prepared<'a>,
+    absolute_values: &[u64],
 ) -> (Vec<u64>, Vec<Definition<'a>>) {
     // Omitted outputs are uncommon. Keep their validation out of the normal
     // per-symbol loop; the section list is much smaller than a symbol table.
-    if p.outsecs.iter().any(|section| section.size == 0) {
-        fresh::<true>(index, o, p)
-    } else {
-        fresh::<false>(index, o, p)
+    let empty = p.outsecs.iter().any(|section| section.size == 0);
+    let wide = !absolute_values.is_empty() && index == 0 && o.name == "<defsym>";
+    match (empty, wide) {
+        (true, true) => fresh::<true, true>(index, o, p, absolute_values),
+        (true, false) => fresh::<true, false>(index, o, p, &[]),
+        (false, true) => fresh::<false, true>(index, o, p, absolute_values),
+        (false, false) => fresh::<false, false>(index, o, p, &[]),
     }
 }

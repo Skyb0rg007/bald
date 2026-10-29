@@ -105,9 +105,8 @@ pub struct FileSeed<'link, 'table> {
     /// only once the references read before them, which extract the earlier
     /// provider in GNU ld, are queued.
     pub deferred_commons: Vec<DefinitionSeed<'table>>,
-    /// The names of `DemandScan` interest the input references strongly
-    /// (true) or defines, by slot.
-    pub demand_hits: Vec<(usize, bool)>,
+    /// Native reference, COMMON or definition facts for `DemandScan` names.
+    pub demand_hits: Vec<(usize, bald_resolve_extract_demand::DemandKind)>,
 }
 
 pub fn collect_eager_seeds<'link, 'table, T, R>(

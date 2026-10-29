@@ -314,7 +314,7 @@ pub fn image(input: Image<'_, '_>) -> Result<Linked> {
                 (
                     Some(1),
                     *table_ids
-                        .for_symbol(Some(r), values[&r])
+                        .for_symbol(symbol.undefined().then_some(symbol.name), values[&r])
                         .expect("missing function table index"),
                 )
             }

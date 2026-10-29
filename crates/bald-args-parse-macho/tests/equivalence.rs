@@ -15,6 +15,11 @@ fn current_model<'a>(name: &str, arg: &str, operands: &[&'a str]) -> Option<Outc
     match name {
         "-encryptable" if arg == name => Some(unchanged_operands(true)),
         "-encryptable" if arg == "--encryptable" => Some(unchanged_operands(false)),
+        "--slop_scale" if arg == "--slop_scale=value" => Some((
+            Err("--slop_scale=: expected a non-negative integer, but got 'value'".into()),
+            operands.to_vec(),
+            Vec::new(),
+        )),
         "--slop_scale" => Some(unchanged_operands(false)),
         "--no-separate-cstring-literal-sections"
         | "--separate-cstring-literal-sections"
@@ -201,8 +206,9 @@ fn current_llvm_policies_preserve_values_and_operand_consumption() {
                 assert_eq!(operands.next(), Some("sentinel"));
             }
         }
-        // This handler no longer owns the slop option's rejection policy.
-        for flag in ["--slop_scale", "--slop_scale=1"] {
+        // The slop option accepts only its joined spelling.
+        {
+            let flag = "--slop_scale";
             let mut operands = ["sentinel"].into_iter();
             assert!(
                 !bald_args_parse_macho::handle(

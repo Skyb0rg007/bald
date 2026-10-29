@@ -2,7 +2,7 @@ use super::*;
 use crate::GroupPasses;
 use bald_input_name::NameHashContext;
 use bald_resolve_extract_types::{ExtractionInput, ExtractionView};
-use bald_resolve_group_growing::{EagerName, GrowingPasses};
+use bald_resolve_group_growing::{DEFINED, EagerName, GrowingPasses};
 use bald_resolve_scan_order::ScanOrder;
 
 struct Input(&'static str);

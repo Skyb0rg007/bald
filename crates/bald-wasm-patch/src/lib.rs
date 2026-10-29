@@ -17,7 +17,7 @@ pub struct Patcher<'ctx, 'a> {
     pub values: &'ctx bald_wasm_values::values::SymbolValues,
     pub dynamic_got: &'ctx std::collections::BTreeMap<(usize, usize), u32>,
     pub got: &'ctx std::collections::BTreeMap<(usize, usize), u32>,
-    pub table_ids: &'ctx bald_wasm_values::values::TableIndices,
+    pub table_ids: &'ctx bald_wasm_values::values::TableIndices<'a>,
     pub custom_strings: &'ctx bald_wasm_strings::strings::Strings,
     pub strings: &'ctx bald_wasm_strings::strings::Strings,
     pub address_limit: u64,
@@ -139,7 +139,7 @@ impl Patcher<'_, '_> {
                     || symbol.flags & 0x100 != 0
                     || (matches!(r.kind, 2 | 19)
                         && (table_ids
-                            .for_symbol(Some(target), values[&target])
+                            .for_symbol(symbol.undefined().then_some(symbol.name), values[&target])
                             .is_none()
                             || is_stub(values[&target])))
                 {
@@ -274,7 +274,13 @@ impl Patcher<'_, '_> {
             if matches!(r.kind, 1 | 2 | 12 | 18 | 19 | 24) {
                 // wasm-ld 18 assigns table slots only from code and data
                 // relocations and writes 0 for a function without one.
-                value = match table_ids.for_symbol(target, value) {
+                value = match table_ids.for_symbol(
+                    target.and_then(|t| {
+                        let symbol = &objects[t.0].symbols[t.1];
+                        symbol.undefined().then_some(symbol.name)
+                    }),
+                    value,
+                ) {
                     Some(&index) if !is_stub(value) => {
                         index
                             - if matches!(r.kind, 12 | 24) {

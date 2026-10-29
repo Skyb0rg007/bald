@@ -22,6 +22,15 @@ mod preparation;
 
 const NOWHERE: usize = usize::MAX;
 
+#[derive(Clone, Copy)]
+pub enum DemandKind {
+    Reference,
+    WeakDefinition,
+    StrongDefinition,
+    Common,
+}
+const _: [(); 16] = [(); std::mem::size_of::<(usize, DemandKind)>()];
+
 /// For each --as-needed shared library at the ascending input indices
 /// `libraries`, whether the link keeps it given the inputs `live` now.
 pub fn as_needed_libraries_demanded<'link, T: ExtractionInput<'link>>(
@@ -143,6 +152,8 @@ impl Interest {
 struct FirstSeen {
     reference: Vec<usize>,
     definition: Vec<usize>,
+    common: Vec<usize>,
+    strong_definition: Vec<usize>,
 }
 
 /// One scan of the regular inputs for the names some --as-needed libraries
@@ -172,6 +183,8 @@ impl DemandScan {
             seen: FirstSeen {
                 reference: vec![NOWHERE; interest.slots.len()],
                 definition: vec![NOWHERE; interest.slots.len()],
+                common: vec![NOWHERE; interest.slots.len()],
+                strong_definition: vec![NOWHERE; interest.slots.len()],
             },
             interest,
             slots,
@@ -225,6 +238,8 @@ impl DemandScan {
             seen: FirstSeen {
                 reference: vec![NOWHERE; interest.slots.len()],
                 definition: vec![NOWHERE; interest.slots.len()],
+                common: vec![NOWHERE; interest.slots.len()],
+                strong_definition: vec![NOWHERE; interest.slots.len()],
             },
             interest,
             slots,
@@ -237,7 +252,7 @@ impl DemandScan {
         &self,
         name_hash_keys: &NameHashKeys,
         object: &ObjectFile<'_>,
-        hits: &mut Vec<(usize, bool)>,
+        hits: &mut Vec<(usize, DemandKind)>,
     ) {
         scan_object(name_hash_keys, object, &self.interest, hits);
     }
@@ -246,25 +261,31 @@ impl DemandScan {
         &self,
         syms: &[LazySym<'_>],
         meta: &[GsymMeta],
-        hits: &mut Vec<(usize, bool)>,
+        hits: &mut Vec<(usize, DemandKind)>,
     ) {
         scan_summary(syms, meta, &self.interest, hits);
     }
 
     /// Take in what the seed pass saw of the inputs `live` before it.
-    pub fn absorb(&mut self, hits: impl Iterator<Item = Vec<(usize, bool)>>, live: &[bool]) {
+    pub fn absorb(&mut self, hits: impl Iterator<Item = Vec<(usize, DemandKind)>>, live: &[bool]) {
         self.merge(hits);
         let limit = self.scanned.len();
         self.scanned.copy_from_slice(&live[..limit]);
     }
 
-    fn merge(&mut self, hits: impl Iterator<Item = Vec<(usize, bool)>>) {
+    fn merge(&mut self, hits: impl Iterator<Item = Vec<(usize, DemandKind)>>) {
         for (file, hits) in hits.enumerate() {
-            for (slot, reference) in hits {
-                let first = if reference {
+            for (slot, kind) in hits {
+                let first = if matches!(kind, DemandKind::Reference) {
                     &mut self.seen.reference[slot]
                 } else {
                     &mut self.seen.definition[slot]
+                };
+                *first = (*first).min(file);
+                let first = match kind {
+                    DemandKind::Common => &mut self.seen.common[slot],
+                    DemandKind::StrongDefinition => &mut self.seen.strong_definition[slot],
+                    DemandKind::Reference | DemandKind::WeakDefinition => continue,
                 };
                 *first = (*first).min(file);
             }
@@ -369,7 +390,12 @@ impl<'a, 'link: 'a, T: ExtractionInput<'link>> Demand<'a, T> {
 
     /// Every live regular input before `limit` not scanned yet, by the
     /// names of interest it references strongly or defines.
-    fn hits(&self, interest: &Interest, limit: usize, scanned: &[bool]) -> Vec<Vec<(usize, bool)>> {
+    fn hits(
+        &self,
+        interest: &Interest,
+        limit: usize,
+        scanned: &[bool],
+    ) -> Vec<Vec<(usize, DemandKind)>> {
         self.files[..limit]
             .par_iter()
             .zip(&self.live[..limit])
@@ -421,15 +447,32 @@ impl<'a, 'link: 'a, T: ExtractionInput<'link>> Demand<'a, T> {
         dso: &SharedObject<'link>,
         slots: &[usize],
     ) -> bool {
-        let names = dso.defs.keys();
         let boundary = group_limit(self.files, library);
-        let regular = names.zip(slots).any(|(name, &slot)| {
-            seen.reference[slot] < boundary
+        let regular = dso.defs.iter().zip(slots).any(|((name, symbol), &slot)| {
+            let reference = seen.reference[slot] < boundary
                 && seen.definition[slot] >= library
                 && (seen.reference[slot] < library
                     || seen.definition[slot] >= boundary
                     || !self.settled_at_group_end(boundary, name, dso))
-                && !self.shared_definition_before(library, name)
+                && !self.shared_definition_before(library, name);
+            // An initialized definition supplies a preceding tentative demand,
+            // while NOBITS/weak/TLS providers and hidden COMMONs do not.
+            let common = seen.common[slot] < boundary
+                && dso.displaces_common(symbol)
+                && seen.strong_definition[slot]
+                    >= if seen.common[slot] < library {
+                        library
+                    } else {
+                        boundary
+                    }
+                && !self.shared_before(library).any(|(index, earlier)| {
+                    self.kept(index, earlier)
+                        && earlier
+                            .defs
+                            .get(*name)
+                            .is_some_and(|symbol| earlier.displaces_common(symbol))
+                });
+            reference || common
         });
         regular || self.demanded_by_shared(interest, seen, library, dso)
     }
@@ -542,17 +585,30 @@ fn scan_object(
     name_hash_keys: &NameHashKeys,
     object: &ObjectFile<'_>,
     interest: &Interest,
-    hits: &mut Vec<(usize, bool)>,
+    hits: &mut Vec<(usize, DemandKind)>,
 ) {
     let first_global = object.first_global.min(object.symbols.len());
     let globals = object.symbols.len() - first_global;
     let metadata = object.gsym_meta_all();
     let mut note = |index: usize, slot: usize| {
         let symbol = &object.symbols[index];
-        let reference = symbol.is_undef();
-        if !reference || symbol.binding() != STB_WEAK {
-            hits.push((slot, reference));
-        }
+        let kind = if symbol.is_undef() {
+            if symbol.binding() == STB_WEAK {
+                return;
+            }
+            DemandKind::Reference
+        } else if symbol.is_common() {
+            if symbol.st_other & 3 != 0 {
+                DemandKind::StrongDefinition
+            } else {
+                DemandKind::Common
+            }
+        } else if symbol.binding() == STB_WEAK {
+            DemandKind::WeakDefinition
+        } else {
+            DemandKind::StrongDefinition
+        };
+        hits.push((slot, kind));
     };
     // Most symbols die at the Bloom filter on their compact metadata.
     if metadata.len() >= globals {
@@ -577,19 +633,24 @@ fn scan_summary(
     syms: &[LazySym<'_>],
     meta: &[GsymMeta],
     interest: &Interest,
-    hits: &mut Vec<(usize, bool)>,
+    hits: &mut Vec<(usize, DemandKind)>,
 ) {
     for (meta, symbol) in meta.iter().zip(syms) {
         if !interest.may_contain(meta.c) {
             continue;
         }
-        let reference = match symbol {
-            LazySym::StrongUndef(_) => true,
+        let kind = match symbol {
+            LazySym::StrongUndef(_) => DemandKind::Reference,
             LazySym::WeakUndef(_) => continue,
-            LazySym::Common(_) | LazySym::Def(_) | LazySym::StrongDef(_) => false,
+            LazySym::Common(_) if meta.flags & GsymMeta::LOCAL_REFERENCE != 0 => {
+                DemandKind::StrongDefinition
+            }
+            LazySym::Common(_) => DemandKind::Common,
+            LazySym::Def(_) => DemandKind::WeakDefinition,
+            LazySym::StrongDef(_) => DemandKind::StrongDefinition,
         };
         if let Some(slot) = interest.find(meta.c, meta.len as usize) {
-            hits.push((slot, reference));
+            hits.push((slot, kind));
         }
     }
 }

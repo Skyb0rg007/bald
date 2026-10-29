@@ -80,7 +80,7 @@ pub struct Layout<'a> {
     pub table_size: u64,
     pub import_table: bool,
     pub tables: bald_wasm_tables::tables::Tables<'a>,
-    pub table_ids: bald_wasm_values::values::TableIndices,
+    pub table_ids: bald_wasm_values::values::TableIndices<'a>,
     pub emit_ctors: bool,
     pub wrappers: Vec<(u32, Vec<u8>)>,
     pub wrapper_ids: HashMap<Ref, u32>,
@@ -315,7 +315,7 @@ pub fn prepare<'ctx, 'a>(mut input: Image<'ctx, 'a>) -> Result<(Image<'ctx, 'a>,
                     && !(served && dynamic_got.contains_key(&target))
                     && if objects[target.0].symbols[target.1].undefined() {
                         let slot = opts.table_base + table_functions.len() as u64;
-                        match imported_slots.entry(target) {
+                        match imported_slots.entry(objects[target.0].symbols[target.1].name) {
                             hashbrown::hash_map::Entry::Vacant(entry) => {
                                 entry.insert(slot);
                                 true

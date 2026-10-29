@@ -213,6 +213,9 @@ pub struct ArchiveRecord {
 }
 
 pub struct PeOptions {
+    /// Full command-line absolute values, in the synthetic object's symbol order.
+    /// Empty when every value fits its ordinary COFF record.
+    pub command_absolute_values: Vec<u64>,
     pub replan: Option<std::sync::Arc<bald_relink_reuse::Session>>,
     pub auto_import: bool,
     /// `/IGNORE:4217`: no LNK4217 warning for a locally defined import.
@@ -390,6 +393,7 @@ pub struct PeOptions {
 impl Default for PeOptions {
     fn default() -> Self {
         PeOptions {
+            command_absolute_values: Vec::new(),
             replan: None,
             auto_import: false,
             ignore_local_imports: false,
@@ -857,6 +861,8 @@ impl Def {
 #[derive(Clone, Copy)]
 pub struct RelocTarget {
     pub absolute: bool,
+    /// A GNU --noinhibit-exec placeholder, distinct from every u64 absolute.
+    pub unresolved: bool,
     pub rva: u64,
     pub out: Option<OutputSectionId>,
 }

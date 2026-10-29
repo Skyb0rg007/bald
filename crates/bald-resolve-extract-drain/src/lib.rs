@@ -543,7 +543,7 @@ where
         if !LLD {
             chosen
                 .shared_commons
-                .selected(member, symbols.0, symbols.1, symbols.2);
+                .selected((member, chosen.visit), symbols.0, symbols.1, symbols.2);
         }
         append_references::<LLD, _>(
             lazy, chosen, symbols, rename, want_why, member, live, queue, causes,
@@ -610,7 +610,7 @@ where
         if let Some(symbols) = members(member) {
             chosen
                 .shared_commons
-                .selected(member, symbols.0, symbols.1, symbols.2);
+                .selected((member, chosen.visit), symbols.0, symbols.1, symbols.2);
         }
         let cause = chosen.extraction_cause(lazy, member, members, (queue, causes), head + offset);
         on_extract(member, cause);

@@ -5,8 +5,7 @@ use bald_coff_types::{IMAGE_SCN_CNT_CODE, IMAGE_SCN_MEM_EXECUTE, IMAGE_SYM_CLASS
 use bald_pe_incr_model::{ObjectDetail, ObjectState, OutputState, Pinned, Resolved, SectionState};
 use bald_pe_incr_record_types::Inputs;
 use bald_pe_incr_state::state::{State, name_key};
-use bald_pe_write_plan::image_base::is_symbol as is_image_base;
-use bald_pe_write_plan::{Def, NO_RVA};
+use bald_pe_write_plan::{Def, NO_RVA, image_base::is_symbol as is_image_base};
 use bald_pe_write_prepare::Prepared;
 use rayon::prelude::*;
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -110,12 +109,14 @@ fn record_inner(inputs: &Inputs<'_, '_>) -> State<'static> {
             )
         },
     );
-    names.extend(
-        inputs
-            .absolutes
-            .iter()
-            .map(|(name, &value)| (name_key(name), Resolved::Absolute(value), used(name), None)),
-    );
+    names.extend(inputs.absolutes.iter().map(|(name, &value)| {
+        (
+            name_key(name),
+            inputs.absolute(name, value),
+            used(name),
+            None,
+        )
+    }));
     names.extend(inputs.import_slots.iter().map(|(name, &rva)| {
         let name = [b"__imp_".as_slice(), name.as_slice()].concat();
         (
@@ -141,7 +142,7 @@ fn record_inner(inputs: &Inputs<'_, '_>) -> State<'static> {
             return Some(Resolved::Defined { rva: def.rva, out });
         }
         if let Some(&value) = inputs.absolutes.get(name) {
-            return Some(Resolved::Absolute(value));
+            return Some(inputs.absolute(name, value));
         }
         if matches!(name, b"__ImageBase" | b"___ImageBase" | b"__image_base__") {
             return Some(Resolved::Address(0));

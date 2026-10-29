@@ -14,6 +14,7 @@ bald-pe-write-prepare = { path = "../bald-pe-write-prepare" }
 bald-pe-incr-refs = { path = "../bald-pe-incr-refs" }
 bald-pe-incr-synthetic = { path = "../bald-pe-incr-synthetic" }
 bald-pe-names = { path = "../bald-pe-names" }
+bald-pe-incr-model = { path = "../bald-pe-incr-model" }
 rustc-hash.workspace = true
 
 [lints]

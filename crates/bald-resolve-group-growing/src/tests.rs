@@ -157,7 +157,7 @@ fn closed_queries_prune_unused_definitions_without_losing_renamed_weak_history()
             0
         }
     );
-    assert_eq!(state(b"common"), SEEN);
+    assert_eq!(state(b"common"), SEEN | COMMON);
     assert_eq!(state(b"__wrap_weak"), SEEN);
     assert!(
         growing

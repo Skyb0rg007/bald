@@ -32,6 +32,29 @@ impl NativeBackend for Backend {
         // lld's MinGW driver takes no version script.
         let lld = args.pe.lld_link || args.pe.lld_mingw || args.elf.linking.ld_lld;
         let version_script = args.elf.dynamic.version_script.as_ref().filter(|_| !lld);
+        let repeated;
+        let defsyms = if args.elf.script.defsyms_only
+            && let Some(sections) = &args.elf.script.script_sections
+        {
+            repeated = (!lld).then(|| bald_pe_command_symbols::absolute::numeric_assignments(sections)).flatten()
+                .ok_or_else(|| bald_error::message(ErrorKind::UnsupportedFeature,
+                    "--defsym takes only numeric assignments or a unique symbol name in a PE link"))?;
+            repeated.as_slice()
+        } else {
+            args.elf.dynamic.defsyms.as_slice()
+        };
+        if lld
+            && let Some((name, _)) = defsyms
+                .iter()
+                .find(|(_, value)| *value > u64::from(u32::MAX))
+        {
+            return Err(bald_error::message(
+                ErrorKind::UnsupportedFeature,
+                format!(
+                    "--defsym {name}: a PE absolute symbol is a nonempty name with a 32-bit value"
+                ),
+            ));
+        }
         let mut request = bald_pe_driver_types::LinkRequest {
             script_sections: args
                 .elf
@@ -78,21 +101,13 @@ impl NativeBackend for Backend {
             require_defined: &args.elf.dynamic.require_defined,
             version_script,
             wrap: &args.elf.dynamic.wrap,
-            defsyms: &args.elf.dynamic.defsyms,
+            defsyms,
             defsym_aliases: &args.elf.dynamic.defsym_aliases,
             gnu_build_id: args.elf.layout.build_id.as_ref().map(gnu_build_id_guid),
             discard_locals: args.common.discard_locals,
             retain_symbols: args.elf.linking.retain_symbols.as_deref(),
             omagic: args.elf.layout.magic == bald_args_elf::Magic::OMagic,
         };
-        // `--defsym name=expr` (or a name defined twice) is a script
-        // assignment, which a PE link cannot evaluate.
-        if args.elf.script.defsyms_only && args.elf.script.script_sections.is_some() {
-            return Err(bald_error::message(
-                ErrorKind::UnsupportedFeature,
-                "--defsym takes only a number or a symbol name, once per name, in a PE link",
-            ));
-        }
         // GNU ld writes a relocatable COFF object and places sections at
         // fixed addresses; bald does neither for PE, so refuses as ld.lld's
         // MinGW driver does.
