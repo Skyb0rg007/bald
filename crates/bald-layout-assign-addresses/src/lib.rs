@@ -183,6 +183,12 @@ pub fn assign_addresses(
         )?;
         match script {
             Some(sc) => {
+                bald_layout_default_queries::finish_empty(
+                    outsecs,
+                    order,
+                    (arch, page, control.script_separate_code(arch)),
+                    magic,
+                );
                 let settled = script::symbols(
                     arch,
                     ScriptLayoutInputs {

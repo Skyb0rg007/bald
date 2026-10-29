@@ -45,9 +45,11 @@ def main():
                ('type-history', 'test-correctness-remaining41-type-history.py', []),
                ('common-completion', 'test-correctness-common-completion.py', []),
                ('common-direct', 'test-correctness-remaining41-common-direct.py', []),
+               ('incoming-common-chronology', 'test-correctness-oldest50-arch.py', ['-k', 'f534']),
                ('absolute-data-provenance', 'test-correctness-401-assigned.py', []),
                ('discarded-comdat-metadata', 'test-correctness-next-batch50-layout.py', ['-k', 'f1237']),
-               ('excluded-references', 'test-correctness-remaining41-root.py', ['-k', 'F1238'])]
+               ('excluded-references', 'test-correctness-remaining41-root.py', ['-k', 'F1238']),
+               ('canonical-thinlto-artifacts', 'test-correctness-round2-lto-repro.py', ['-k', 'F858'])]
               if args.phase == 'correctness' else
               [('scoped', 'bench-correctness-oldest20-elf.py', []),
                ('previous41-resolve', 'bench-correctness-remaining41-resolve.py', [])])

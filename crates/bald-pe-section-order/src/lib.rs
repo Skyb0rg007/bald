@@ -25,6 +25,14 @@ fn stable_radix_sort(contributions: &mut Vec<Contribution>) {
     if contributions.len() < 2 {
         return;
     }
+    let mut scratch = vec![contributions[0]; contributions.len()];
+    stable_radix_sort_reusing(contributions, &mut scratch);
+}
+
+fn stable_radix_sort_reusing(
+    contributions: &mut Vec<Contribution>,
+    scratch: &mut Vec<Contribution>,
+) {
     // One variability pass is cheaper than counting every invariant high byte
     // in the section-name and output-section keys.
     let first = contributions[0];
@@ -34,24 +42,23 @@ fn stable_radix_sort(contributions: &mut Vec<Contribution>) {
         output_diff |= output.get() ^ first.1.get();
         key_diff |= key ^ first.2;
     }
-    let mut scratch = vec![contributions[0]; contributions.len()];
     for shift in (0..64).step_by(8) {
         if (key_diff >> shift) as u8 == 0 {
             continue;
         }
-        radix_pass(contributions, &mut scratch, |contribution| {
+        radix_pass(contributions, scratch, |contribution| {
             (contribution.2 >> shift) as u8
         });
-        std::mem::swap(contributions, &mut scratch);
+        std::mem::swap(contributions, scratch);
     }
     for shift in (0..32).step_by(8) {
         if (output_diff >> shift) as u8 == 0 {
             continue;
         }
-        radix_pass(contributions, &mut scratch, |contribution| {
+        radix_pass(contributions, scratch, |contribution| {
             (contribution.1.get() >> shift) as u8
         });
-        std::mem::swap(contributions, &mut scratch);
+        std::mem::swap(contributions, scratch);
     }
 }
 

@@ -59,9 +59,7 @@ fn group_companions(obj: &ObjectFile<'_>, collectable: &mut [u64]) {
     }
 }
 
-/// Sections a script's `KEEP(...)` names: roots, whatever references them.
-/// ld keeps a section any KEEP matches, even one an earlier pattern claims.
-/// A script that keeps nothing pays one branch for the whole link.
+/// Explicit KEEP roots; GNU ordinary metadata also roots allocated targets.
 pub fn script_keep_roots(
     files: &[FileRef],
     sc: &bald_script_sections::Sections,
@@ -92,8 +90,15 @@ pub fn script_keep_roots(
                 .iter()
                 .enumerate()
                 .filter_map(move |(si, shdr)| {
-                    (shdr.sh_flags & SHF_ALLOC != 0 && keeps_section(obj, shdr))
-                        .then_some(InputSectionId::from_usize_unchecked(fi, si))
+                    ((shdr.sh_flags & SHF_ALLOC != 0
+                        || !sc.lld
+                            && obj.name_flags.gc_metadata()
+                            && obj.sec_class[si].named()
+                            && obj
+                                .name_flags
+                                .gc_metadata_section(obj.section_name(shdr), shdr.sh_type))
+                        && keeps_section(obj, shdr))
+                    .then_some(InputSectionId::from_usize_unchecked(fi, si))
                 })
         })
         .collect()

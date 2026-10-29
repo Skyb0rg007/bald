@@ -100,11 +100,13 @@ pub fn description(
         flags |= SHF_TLS | SHF_WRITE;
     }
     let x86 = matches!(arch, Arch::X86 | Arch::X86_64);
-    let align = if x86
+    let align = if (x86 || shared)
         && !raw
-        && (matches!(name, b".got" | b".got.plt") || matches!(rel, Some(b"dyn" | b"plt")))
+        && (matches!(name, b".got" | b".got.plt") || matches!(rel, Some(b"dyn" | b"plt" | b"got")))
     {
         arch.word_size()
+    } else if shared && !raw && name == b".plt" {
+        16
     } else if matches!(
         name,
         b".bss" | b".tdata" | b".ldata" | b".preinit_array" | b".init_array" | b".fini_array"
@@ -116,4 +118,14 @@ pub fn description(
         0
     };
     Some((flags, if nobits { SHT_NOBITS } else { SHT_PROGBITS }, align))
+}
+
+/// AArch64 materializes its backend PLT with instruction alignment, while
+/// ordinary empty descriptions acquire only BFD's minimum alignment.
+pub fn addressed_alignment(arch: Arch, name: &[u8], raw: bool) -> u64 {
+    if arch.is_aarch64() && name == b".plt" && !raw {
+        16
+    } else {
+        1
+    }
 }

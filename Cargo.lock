@@ -4257,6 +4257,7 @@ dependencies = [
  "bald-layout-builtin-reuse",
  "bald-layout-builtin-segments",
  "bald-layout-control",
+ "bald-layout-default-queries",
  "bald-layout-merge-types",
  "bald-layout-placement",
  "bald-layout-script-imports",
@@ -4992,14 +4993,18 @@ dependencies = [
 name = "bald-layout-default-queries"
 version = "1.0.0"
 dependencies = [
+ "bald-address-domains",
  "bald-args-elf",
  "bald-elf-types",
  "bald-gnu-section-policy",
  "bald-layout-insert-contract",
+ "bald-layout-merge-types",
+ "bald-layout-script-defaults",
  "bald-layout-script-types",
  "bald-output-section-bits",
  "bald-script-expr",
  "bald-script-sections",
+ "rustc-hash",
 ]
 
 [[package]]
@@ -10754,6 +10759,8 @@ dependencies = [
  "bald-coff-archive",
  "bald-coff-types",
  "bald-input-file-name",
+ "bald-input-load",
+ "bald-pe-driver-directives",
  "bald-pe-driver-lto",
  "bald-pe-extract-load",
  "bald-pe-extract-traverse",
