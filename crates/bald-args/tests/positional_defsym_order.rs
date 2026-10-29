@@ -341,7 +341,8 @@ fn cli_provide_wrappers_keep_unique_ids_and_conditional_flags() {
     bald_args_script::apply_implicit_scripts(&mut args.common, &mut args.elf, vec![]).unwrap();
     let sections = args.elf.script.script_sections.as_ref().unwrap();
     let groups: Vec<_> = sections.insert_groups().map(|(_, range)| range).collect();
-    assert_eq!(groups, [0..3]);
+    assert_eq!(groups.len(), 1);
+    assert_eq!(groups[0], 0..3);
     let actual: Vec<_> = sections
         .effective_assignments()
         .map(|a| (a.id.get(), a.name.as_bytes(), a.provide, a.hidden))
